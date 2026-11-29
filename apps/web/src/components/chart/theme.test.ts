@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import {
   buildAxisTooltipFormatter,
@@ -96,6 +97,72 @@ describe('shared ECharts theme & option builder', () => {
       { offset: 0, color: 'rgba(24, 24, 27, 0.16)' },
       { offset: 1, color: 'rgba(24, 24, 27, 0.01)' },
     ])
+  })
+
+  it('supports explicit yAxisMin and auto-scales narrow non-zero line trajectories while keeping bar/area anchored', () => {
+    const narrowLine = buildChartOption(
+      {
+        type: 'line',
+        categories: ['W0', 'W4', 'W8'],
+        series: [{ name: 'Weight', data: [78, 73, 68] }],
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean, min?: number } }
+    expect(narrowLine.yAxis.scale).toBe(true)
+
+    const explicitMin = buildChartOption(
+      {
+        type: 'line',
+        categories: ['W0', 'W4'],
+        series: [{ name: 'Weight', data: [78, 68] }],
+        yAxisMin: 60,
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean, min?: number } }
+    expect(explicitMin.yAxis.min).toBe(60)
+    expect(explicitMin.yAxis.scale).toBeUndefined()
+
+    const narrowBar = buildChartOption(
+      {
+        type: 'bar',
+        categories: ['A', 'B'],
+        series: [{ name: 'Score', data: [78, 68] }],
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean } }
+    expect(narrowBar.yAxis.scale).toBeUndefined()
+
+    const explicitZeroMin = buildChartOption(
+      {
+        type: 'line',
+        categories: ['W0', 'W4'],
+        series: [{ name: 'Weight', data: [78, 68] }],
+        yAxisMin: 0,
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean, min?: number } }
+    expect(explicitZeroMin.yAxis.min).toBe(0)
+    expect(explicitZeroMin.yAxis.scale).toBeUndefined()
+
+    const flatLine = buildChartOption(
+      {
+        type: 'line',
+        categories: ['D1', 'D2', 'D3'],
+        series: [{ name: 'Flat', data: [75, 75, 75] }],
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean } }
+    expect(flatLine.yAxis.scale).toBeUndefined()
+
+    const singlePointLine = buildChartOption(
+      {
+        type: 'line',
+        categories: ['D1'],
+        series: [{ name: 'Single', data: [75] }],
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean } }
+    expect(singlePointLine.yAxis.scale).toBeUndefined()
   })
 
   it('escapes HTML entities in axis and item tooltip formatters', () => {

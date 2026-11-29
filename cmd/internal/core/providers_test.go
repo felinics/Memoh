@@ -46,6 +46,28 @@ func TestACPToolProvidersIncludeAskUser(t *testing.T) {
 	}
 }
 
+func TestACPToolProvidersExcludesGenerativeUIAndFederation(t *testing.T) {
+	providers := acpToolProviders([]agenttools.ToolProvider{
+		nil,
+		agenttools.NewAskUserProvider(slog.Default()),
+		agenttools.NewFederationProvider(slog.Default(), nil),
+		agenttools.NewGenerativeUIProvider(slog.Default()),
+		agenttools.NewSkillProvider(slog.Default()),
+	})
+
+	if len(providers) != 2 {
+		t.Fatalf("filtered providers = %d, want 2", len(providers))
+	}
+	for _, provider := range providers {
+		switch provider.(type) {
+		case *agenttools.GenerativeUIProvider:
+			t.Fatal("GenerativeUIProvider must remain native-agent-only and never be exposed via ACP/MCP tool gateway")
+		case *agenttools.FederationProvider:
+			t.Fatal("FederationProvider must not be re-exposed via ACP tool source")
+		}
+	}
+}
+
 func TestAgentLimitsFromConfigUsesCustomValues(t *testing.T) {
 	got := agentLimitsFromConfig(config.AgentConfig{
 		ToolOutputMaxBytes:  1234,

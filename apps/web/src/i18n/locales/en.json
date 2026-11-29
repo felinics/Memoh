@@ -1073,6 +1073,7 @@
     },
     "process": {
       "starting": "Working on your request",
+      "generatingUi": "Building this view",
       "browse": "Read {count} files",
       "edit": "Edited {count} files",
       "run": "Ran {count} commands",
@@ -1346,6 +1347,7 @@
       "use_skill": "Use skill",
       "list_skills": "List skills",
       "tool_describe": "Load tools",
+      "get_generative_ui_guide": "Load UI guide",
       "list_models": "List models",
       "list_workdirs": "List workdirs",
       "list_acp_agents": "List ACP agents",

@@ -1382,7 +1382,7 @@ import { useUnfocusedComposerInput } from '../composables/useUnfocusedComposerIn
 import { useComposerKeyboardFocus } from '../composables/useComposerKeyboardFocus'
 import { useComposerPair } from '../composables/useComposerPair'
 import { COMPOSER_MASK_BELOW_PX, useComposerLayout } from '../composables/useComposerLayout'
-import { provideChatViewTarget } from '../composables/useChatViewContext'
+import { provideChatInlinePromptReady, provideChatInlinePromptSender, provideChatViewTarget } from '../composables/useChatViewContext'
 import { provideConnectorLogos } from '../composables/useConnectorLogos'
 import { enqueueSteerQueue, enqueueFollowUpQueue, fetchSafeSkillCatalog, fetchSession, type ChatAttachment, type CommandActionListItem, type CommandEventResponse, type RequestedSkillSelection, type UIUserInput } from '@/composables/api/useChat'
 import { parseSessionQueueCommand, SessionQueueSubmissionGate } from './session-queue-submission'
@@ -3428,33 +3428,39 @@ useUnfocusedComposerInput({
   onPaste: handlePaste,
 })
 
+function composerBaseActionInput() {
+  return {
+    streaming: streaming.value,
+    awaitingFirstSend: firstSendAwaiting.value,
+    stopping: stopPending.value,
+    queuePending: queueSubmissionGate.pending,
+    active: isActive.value,
+    hasBot: !!currentBotId.value,
+    hasSession: !!activeSessionId.value,
+    readOnly: composerReadOnly.value,
+    // An unresolved session summary holds the send the same way loading history does.
+    loadingMessages: loadingMessages.value || activeSessionSummaryUnresolved.value,
+    configPending: composerAgentConfigPending.value ? ('agent' as const)
+      : runtimeModeChanging.value ? ('mode' as const)
+        : composerHasNoModel.value && composerModelResolving.value ? ('model' as const)
+          : false as const,
+    hasNoModel: composerHasNoModel.value,
+    modeUnavailable: !!runtimeModeUnavailableReason.value,
+    modeChangeDisabled: runtimeModeDisabled.value,
+    agentUnavailable: !!defaultExternalAgentComposerError.value && !hasExplicitSessionSelection.value,
+    runtimeCommands: composerRuntimeCommands.value,
+    runtimeCommandsUnresolved: activeUsesExternalAgentComposer.value && !runtimeControlSnapshot.value,
+    goalBlocked: !!goalExecutionBlockedReason.value,
+  }
+}
+
 const composerAction = computed(() => resolveComposerAction({
+  ...composerBaseActionInput(),
   text: inputText.value,
   hasFiles: pendingFiles.value.length > 0,
   hasSkills: skillSlashEnabled.value && requestedSkills.value.length > 0,
-  streaming: streaming.value,
-  awaitingFirstSend: firstSendAwaiting.value,
-  stopping: stopPending.value,
-  queuePending: queueSubmissionGate.pending,
-  active: isActive.value,
-  hasBot: !!currentBotId.value,
-  hasSession: !!activeSessionId.value,
-  readOnly: composerReadOnly.value,
-  // An unresolved session summary holds the send the same way loading history does.
-  loadingMessages: loadingMessages.value || activeSessionSummaryUnresolved.value,
-  configPending: composerAgentConfigPending.value ? 'agent'
-    : runtimeModeChanging.value ? 'mode'
-      : composerHasNoModel.value && composerModelResolving.value ? 'model'
-        : false,
-  hasNoModel: composerHasNoModel.value,
-  modeUnavailable: !!runtimeModeUnavailableReason.value,
-  modeChangeDisabled: runtimeModeDisabled.value,
-  agentUnavailable: !!defaultExternalAgentComposerError.value && !hasExplicitSessionSelection.value,
   localCommand: localQuickActionIDForSlash(inputText.value.trim()),
-  runtimeCommands: composerRuntimeCommands.value,
-  runtimeCommandsUnresolved: activeUsesExternalAgentComposer.value && !runtimeControlSnapshot.value,
   goalDraft: goalDraftEnabled.value,
-  goalBlocked: !!goalExecutionBlockedReason.value,
 }))
 const composerButton = computed(() => composerActionPresentation(composerAction.value))
 const composerActionReason = computed(() => {
@@ -4528,5 +4534,71 @@ async function executeComposerSend(action: Extract<ComposerAction, { kind: 'send
 function handleSendButton() {
   void handleSend('button')
 }
+
+const inlinePromptSending = ref(false)
+
+const canSendInlinePrompt = computed(() => {
+  if (inlinePromptSending.value || activeChatReadOnly.value || creatingSession.value) return false
+  const probe = resolveComposerAction({
+    ...composerBaseActionInput(),
+    active: true,
+    text: 'x',
+    hasFiles: false,
+    hasSkills: false,
+    localCommand: '',
+    goalDraft: false,
+  })
+  return probe.kind === 'send' && !probe.blockedReason
+})
+
+async function sendInlinePrompt(prompt: string) {
+  const sendText = prompt.trim()
+  if (!sendText || sendText.startsWith('/') || !canSendInlinePrompt.value) return
+  const sentContext = captureChatPaneSendContext(paneTarget.value, inputDraftKey.value || 'chat')
+  if (!sentContext.target.botId) return
+  inlinePromptSending.value = true
+  const pairSend = composerPair.captureSend()
+  const sentWorkspaceTargetId = sendWorkspaceTargetId.value
+  composerError.value = ''
+  let rollbackPin: (() => void) | null = null
+  try {
+    const result = await chatStore.sendMessage(sendText, undefined, {
+      target: sentContext.target,
+      modelId: pairSend.pair.modelId,
+      reasoningEffort: pairSend.pair.reasoningEffort,
+      workspaceTargetId: sentWorkspaceTargetId,
+      composerScope: sentContext.composerScope,
+      restoreDraftOnFailure: false,
+      onBeforeMessageSend: () => pairSend.begin(),
+      onModelPreferenceSettled: () => pairSend.finish(false),
+      onBeforeTurnAppend: (target) => {
+        const onSentPane = matchesChatPaneSendContext(
+          { ...sentContext, target },
+          { ...paneTarget.value, sessionId: paneView.value.sessionId },
+          inputDraftKey.value || 'chat',
+        )
+        if (!onSentPane) return
+        rollbackPin = pinAfterSend()
+      },
+      onTurnAppendAborted: () => {
+        rollbackPin?.()
+        rollbackPin = null
+      },
+    })
+    rollbackPin = null
+    pairSend.finish(result.messageSent === true || result.stage === 'stream')
+    await refreshACPComposerConfigAfterSelectionError(result)
+    if (!result.ok && matchesChatPaneSendContext(sentContext, paneTarget.value, inputDraftKey.value || 'chat')) {
+      composerError.value = result.error ?? t('chat.sendFailed')
+    }
+  } finally {
+    inlinePromptSending.value = false
+    pairSend.finish(false)
+    pairSend.releaseReads()
+  }
+}
+
+provideChatInlinePromptSender(sendInlinePrompt)
+provideChatInlinePromptReady(canSendInlinePrompt)
 
 </script>

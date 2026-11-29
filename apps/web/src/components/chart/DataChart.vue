@@ -47,6 +47,7 @@ const props = withDefaults(defineProps<{
   showSymbol?: boolean
   legend?: ChartLegendPosition
   height?: string | number
+  yAxisMin?: number
   yAxisMax?: number
   xAxisLabelRotate?: number
   xAxisLabelFormatter?: (label: string) => string
@@ -87,6 +88,7 @@ const option = computed(() =>
       smooth: props.smooth,
       showSymbol: props.showSymbol,
       legend: props.legend,
+      yAxisMin: props.yAxisMin,
       yAxisMax: props.yAxisMax,
       xAxisLabelRotate: props.xAxisLabelRotate,
       xAxisLabelFormatter: props.xAxisLabelFormatter,
