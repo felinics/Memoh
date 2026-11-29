@@ -77,7 +77,7 @@ import LoadingButton from '@/components/loading-button/index.vue'
 import PasswordInput from '@/components/password-input/index.vue'
 import DotMatrixBg from '@/pages/login/components/dot-matrix-bg.vue'
 import { sanitizeReturnTo } from '@/router-guards/return-to'
-import { resolveLoginErrorNotification, submitLogin } from './login-submit'
+import { resolveLoginErrorMessage, submitLogin } from './login-submit'
 import { safeSessionGet, safeSessionRemove, safeSessionSet } from '@/utils/safe-storage'
 import { resolveApiErrorMessage } from '@/utils/api-error'
 import { ONBOARDING_KEYS } from '@/pages/onboarding/constants'
@@ -156,13 +156,9 @@ const login = async () => {
       },
       notifyLoginError: (error) => {
         // 可显隐密码框:失败不清空,用户多半只改账号或笔误。
-        const { message, description } = resolveLoginErrorNotification(
-          error,
-          t('auth.loginFailed'),
-          t('auth.retryHint'),
-        )
+        const message = resolveLoginErrorMessage(error, t('auth.loginFailed'))
         if (!message) return
-        toast.error(message, description ? { description } : undefined)
+        toast.error(message)
       },
     },
   )

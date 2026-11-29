@@ -80,6 +80,7 @@ func (h *WorkdirHandler) Register(e *echo.Echo) {
 // @Failure 403 {object} server.Problem
 // @Failure 404 {object} server.Problem
 // @Failure 409 {object} server.Problem
+// @Failure 503 {object} server.Problem
 // @Router /bots/{bot_id}/workdirs [post].
 func (h *WorkdirHandler) Create(c echo.Context) error {
 	botID, identityID, err := h.requirePermission(c, bots.PermissionManage)
@@ -266,6 +267,8 @@ func workdirHTTPError(err error) error {
 		return apperror.Wrap(apperror.CodeWorkdirPathAlreadyExists, err, nil)
 	case errors.Is(err, workdir.ErrWorkdirArchived):
 		return apperror.Wrap(apperror.CodeWorkdirArchived, err, nil)
+	case errors.Is(err, bridge.ErrUnavailable):
+		return apperror.Wrap(apperror.CodeWorkspaceUnreachable, err, nil)
 	default:
 		if mapped := remoteRuntimeTargetError(err); mapped != nil {
 			return mapped

@@ -637,6 +637,7 @@ func (h *ContainerdHandler) writeArchiveEntry(ctx context.Context, client *bridg
 // @Success 200 {object} fsOpResponse
 // @Failure 400 {object} server.Problem
 // @Failure 403 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Failure 503 {object} server.Problem
 // @Router /bots/{bot_id}/container/fs/write [post].

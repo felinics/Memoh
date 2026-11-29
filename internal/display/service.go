@@ -261,8 +261,24 @@ func dialRFBSocket(ctx context.Context, socketPath string) (net.Conn, error) {
 	return dialer.DialContext(ctx, "unix", filepath.Clean(socketPath))
 }
 
-func (s *Service) Status(ctx context.Context, botID string) Status {
+func (s *Service) Status(ctx context.Context, botID string) (Status, error) {
+	if s == nil || s.workspace == nil {
+		return Status{
+			Transport:         TransportWebRTC,
+			Encoder:           EncoderGStreamer,
+			UnavailableReason: "manager not configured",
+		}, nil
+	}
+	enabled, err := s.workspace.BotDisplayEnabled(ctx, botID)
+	if err != nil {
+		return Status{}, err
+	}
+	return s.StatusWithEnabled(ctx, botID, enabled), nil
+}
+
+func (s *Service) StatusWithEnabled(ctx context.Context, botID string, enabled bool) Status {
 	status := Status{
+		Enabled:   enabled,
 		Transport: TransportWebRTC,
 		Encoder:   EncoderGStreamer,
 	}
@@ -271,15 +287,6 @@ func (s *Service) Status(ctx context.Context, botID string) Status {
 		return status
 	}
 
-	enabled, err := s.workspace.BotDisplayEnabled(ctx, botID)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.WarnContext(ctx, "failed to check bot display setting", slog.String("bot_id", botID), slog.Any("error", err))
-		}
-		status.UnavailableReason = "display settings unavailable"
-		return status
-	}
-	status.Enabled = enabled
 	gstLaunch, gstErr := resolveGSTLaunch()
 	status.EncoderAvailable = gstErr == nil && strings.TrimSpace(gstLaunch) != ""
 

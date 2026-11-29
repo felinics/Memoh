@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { resolveLoginErrorNotification, submitLogin, type SubmitLoginDependencies } from './login-submit'
+import { resolveLoginErrorMessage, submitLogin, type SubmitLoginDependencies } from './login-submit'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -194,65 +194,67 @@ describe('submitLogin', () => {
   })
 })
 
-describe('resolveLoginErrorNotification', () => {
-  it('shows invalid credentials copy with retry hint for auth.invalid_credentials', () => {
+describe('resolveLoginErrorMessage', () => {
+  it('shows invalid credentials copy for auth.invalid_credentials', () => {
     expect(
-      resolveLoginErrorNotification(
+      resolveLoginErrorMessage(
         { code: 'auth.invalid_credentials', status: 401 },
         'Login Failed',
-        'Check your credentials',
       ),
-    ).toEqual({
-      message: 'Incorrect username or password.',
-      description: 'Check your credentials',
-    })
+    ).toBe('Incorrect username or password.')
   })
 
-  it('shows deactivated account copy without retry hint for auth.account_inactive', () => {
+  it('maps older server http.unauthorized 401 to invalid credentials instead of sign-in prompt', () => {
     expect(
-      resolveLoginErrorNotification(
+      resolveLoginErrorMessage(
+        { code: 'http.unauthorized', status: 401 },
+        'Login Failed',
+      ),
+    ).toBe('Incorrect username or password.')
+  })
+
+  it('maps older server bare 401 without code to invalid credentials instead of sign-in prompt', () => {
+    expect(
+      resolveLoginErrorMessage(
+        { status: 401 },
+        'Login Failed',
+      ),
+    ).toBe('Incorrect username or password.')
+  })
+
+  it('shows deactivated account copy for auth.account_inactive', () => {
+    expect(
+      resolveLoginErrorMessage(
         { code: 'auth.account_inactive', status: 403 },
         'Login Failed',
-        'Check your credentials',
       ),
-    ).toEqual({
-      message: 'This account is inactive. Contact an administrator.',
-    })
+    ).toBe('This account is inactive. Contact an administrator.')
   })
 
   it('shows server error copy instead of invalid credentials for 500 internal errors', () => {
     expect(
-      resolveLoginErrorNotification(
+      resolveLoginErrorMessage(
         { code: 'internal', status: 500 },
         'Login Failed',
-        'Check your credentials',
       ),
-    ).toEqual({
-      message: 'Something went wrong on the server. Please try again.',
-    })
+    ).toBe('Something went wrong on the server. Please try again.')
   })
 
   it('returns an empty message for canceled 499 requests so the UI skips toasting', () => {
     expect(
-      resolveLoginErrorNotification(
+      resolveLoginErrorMessage(
         { status: 499 },
         'Login Failed',
-        'Check your credentials',
       ),
-    ).toEqual({
-      message: '',
-    })
+    ).toBe('')
   })
 
   it('falls back to Login Failed when no structured error is available', () => {
     expect(
-      resolveLoginErrorNotification(
+      resolveLoginErrorMessage(
         null,
         'Login Failed',
-        'Check your credentials',
       ),
-    ).toEqual({
-      message: 'Login Failed',
-    })
+    ).toBe('Login Failed')
   })
 })

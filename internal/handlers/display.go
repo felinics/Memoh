@@ -98,7 +98,7 @@ func (h *ContainerdHandler) GetDisplayInfo(c echo.Context) error {
 		return c.JSON(http.StatusOK, resp)
 	}
 
-	status := h.displayService.Status(ctx, botID)
+	status := h.displayService.StatusWithEnabled(ctx, botID, enabled)
 	resp.Available = status.Available
 	resp.Running = status.Running
 	resp.Transport = status.Transport
@@ -143,7 +143,7 @@ func displayOfferHTTPError(err error) error {
 	case errors.Is(err, displaypkg.ErrOfferInvalid), errors.Is(err, displaypkg.ErrCodecUnsupported):
 		return apperror.FieldInvalid("sdp", err)
 	case errors.Is(err, displaypkg.ErrEncoderUnavailable), errors.Is(err, displaypkg.ErrDisplayUnavailable):
-		return apperror.Wrap(apperror.CodeHTTPServiceUnavailable, err, nil)
+		return echo.NewHTTPError(http.StatusServiceUnavailable).WithInternal(err)
 	default:
 		return errs.Wrap(err, "display webrtc offer")
 	}

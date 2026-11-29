@@ -251,11 +251,12 @@ func TestChatStatusDoesNotFallbackToBuiltinWhenConfiguredProviderIsUnavailable(t
 	if err == nil {
 		t.Fatal("expected configured provider lookup error")
 	}
-	if got := apperror.CodeOf(err); got != apperror.CodeHTTPServiceUnavailable {
-		t.Fatalf("code = %q, want %q", got, apperror.CodeHTTPServiceUnavailable)
+	var httpErr *echo.HTTPError
+	if !errors.As(err, &httpErr) {
+		t.Fatalf("expected echo HTTP error, got %T", err)
 	}
-	if def, ok := apperror.Lookup(apperror.CodeOf(err)); !ok || def.HTTPStatus != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", def.HTTPStatus)
+	if httpErr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", httpErr.Code)
 	}
 }
 

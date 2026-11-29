@@ -105,6 +105,7 @@ func (h *ModelsHandler) Register(e *echo.Echo) {
 // @Param payload body models.AddRequest true "Model configuration"
 // @Success 201 {object} models.AddResponse
 // @Failure 400 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models [post].
 func (h *ModelsHandler) Create(c echo.Context) error {
@@ -187,6 +188,7 @@ func (h *ModelsHandler) GetByID(c echo.Context) error {
 // @Success 200 {object} models.GetResponse
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/model/{modelId} [get].
 func (h *ModelsHandler) GetByModelID(c echo.Context) error {
@@ -219,6 +221,7 @@ func (h *ModelsHandler) GetByModelID(c echo.Context) error {
 // @Success 200 {object} models.GetResponse
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/{id} [put].
 func (h *ModelsHandler) UpdateByID(c echo.Context) error {
@@ -248,6 +251,7 @@ func (h *ModelsHandler) UpdateByID(c echo.Context) error {
 // @Success 200 {object} models.GetResponse
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/model/{modelId} [put].
 func (h *ModelsHandler) UpdateByModelID(c echo.Context) error {
@@ -306,6 +310,7 @@ func (h *ModelsHandler) DeleteByID(c echo.Context) error {
 // @Success 204 "No Content"
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/model/{modelId} [delete].
 func (h *ModelsHandler) DeleteByModelID(c echo.Context) error {

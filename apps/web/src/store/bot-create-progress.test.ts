@@ -300,7 +300,7 @@ describe('useBotCreateProgressStore', () => {
 
     expect(store.status).toBe('error')
     expect(store.errorCode).toBe('bot.create_request_deleted')
-    expect(store.setupError).toBe('The Bot from this creation request is being deleted. Start a new creation request.')
+    expect(store.setupError).toBe('This Bot is being deleted. Go back and create a new one.')
     expect(store.canRetry).toBe(false)
 
     await store.retry()
@@ -321,7 +321,7 @@ describe('useBotCreateProgressStore', () => {
 
     expect(store.status).toBe('error')
     expect(store.errorCode).toBe('bot.name_taken')
-    expect(store.setupError).toBe('This action could not be completed in the current state.')
+    expect(store.setupError).toBe('We couldn\'t complete this action in the current state.')
   })
 
   it('applies model and memory settings after the bot is ready', async () => {

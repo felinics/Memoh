@@ -652,13 +652,16 @@ func (*AppsHandler) httpError(err error) error {
 		return apperror.Wrap(apperror.CodeAppNotFound, err, nil)
 	case errors.Is(err, apps.ErrInvalidRequest), errors.Is(err, apps.ErrConnectorNotReferenced):
 		return apperror.Wrap(apperror.CodeAppRequestInvalid, err, nil)
+	case errors.Is(err, apps.ErrDependenciesUnavailable):
+		return apperror.Wrap(apperror.CodeAppDependenciesUnavailable, err, nil)
 	case errors.Is(err, connectors.ErrInvalidInput), errors.Is(err, connectors.ErrNotConfigured), errors.Is(err, connectors.ErrUpstreamUnavailable):
 		return connectorHTTPError(err)
-	case errors.Is(err, workspacedeps.ErrWorkspaceNotRunning), errors.Is(err, workspacedeps.ErrWorkspaceMissing),
-		errors.Is(err, workspacedeps.ErrBusy),
-		errors.Is(err, workspacedeps.ErrDependencyNotFound), errors.Is(err, workspacedeps.ErrCatalogUnavailable),
-		errors.Is(err, workspacedeps.ErrDefinitionInvalid), errors.Is(err, workspacedeps.ErrDefinitionUnavailable):
+	case workspacedeps.CodeOf(err) != "":
 		return workspaceDependencyError(err)
+	case errors.Is(err, context.Canceled):
+		return errs.Wrap(err, "app operation")
+	case errors.Is(err, context.DeadlineExceeded):
+		return apperror.Wrap(apperror.CodeAppOperationTimeout, err, nil)
 	default:
 		if connectors.CodeOf(err) != "" {
 			return connectorHTTPError(err)

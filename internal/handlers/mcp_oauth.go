@@ -171,6 +171,7 @@ type oauthExchangeRequest struct {
 // @Param payload body oauthExchangeRequest true "Authorization code and state"
 // @Success 200 {object} map[string]bool
 // @Failure 400 {object} server.Problem
+// @Failure 502 {object} server.Problem
 // @Router /bots/{bot_id}/mcp/{id}/oauth/exchange [post].
 func (h *MCPOAuthHandler) Exchange(c echo.Context) error {
 	var req oauthExchangeRequest

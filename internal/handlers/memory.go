@@ -146,12 +146,12 @@ func (h *MemoryHandler) Register(e *echo.Echo) {
 func (h *MemoryHandler) checkService(ctx context.Context, botID string) (memprovider.Provider, error) {
 	p, err := h.resolveProvider(ctx, botID)
 	if err != nil {
-		return nil, apperror.Wrap(apperror.CodeHTTPServiceUnavailable, err, nil)
+		return nil, echo.NewHTTPError(http.StatusServiceUnavailable, "memory provider unavailable").WithInternal(err)
 	}
 	if p != nil {
 		return p, nil
 	}
-	return nil, apperror.Wrap(apperror.CodeHTTPServiceUnavailable, errs.New("memory service not available"), nil)
+	return nil, echo.NewHTTPError(http.StatusServiceUnavailable, "memory service not available")
 }
 
 // --- Bot-level memory endpoints ---

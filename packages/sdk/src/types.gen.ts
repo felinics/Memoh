@@ -8344,6 +8344,10 @@ export type PostBotsByBotIdContainerFsWriteErrors = {
      */
     403: ServerProblem;
     /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
      * Internal Server Error
      */
     500: ServerProblem;
@@ -9949,6 +9953,10 @@ export type PostBotsByBotIdMcpByIdOauthExchangeErrors = {
      * Bad Request
      */
     400: ServerProblem;
+    /**
+     * Bad Gateway
+     */
+    502: ServerProblem;
 };
 
 export type PostBotsByBotIdMcpByIdOauthExchangeError = PostBotsByBotIdMcpByIdOauthExchangeErrors[keyof PostBotsByBotIdMcpByIdOauthExchangeErrors];
@@ -12968,6 +12976,10 @@ export type PostBotsByBotIdSettingsErrors = {
      */
     400: ServerProblem;
     /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
      * Internal Server Error
      */
     500: ServerProblem;
@@ -13008,6 +13020,10 @@ export type PutBotsByBotIdSettingsErrors = {
      * Bad Request
      */
     400: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
     /**
      * Internal Server Error
      */
@@ -13873,6 +13889,10 @@ export type PostBotsByBotIdWorkdirsErrors = {
      * Conflict
      */
     409: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
 };
 
 export type PostBotsByBotIdWorkdirsError = PostBotsByBotIdWorkdirsErrors[keyof PostBotsByBotIdWorkdirsErrors];
@@ -14175,6 +14195,14 @@ export type PutBotsByBotIdWorkspaceTargetsPrimaryErrors = {
      * Not Found
      */
     404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
 };
 
 export type PutBotsByBotIdWorkspaceTargetsPrimaryError = PutBotsByBotIdWorkspaceTargetsPrimaryErrors[keyof PutBotsByBotIdWorkspaceTargetsPrimaryErrors];
@@ -14300,6 +14328,14 @@ export type PutBotsByBotIdWorkspaceTargetsByTargetIdToolApprovalErrors = {
      * Not Found
      */
     404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
 };
 
 export type PutBotsByBotIdWorkspaceTargetsByTargetIdToolApprovalError = PutBotsByBotIdWorkspaceTargetsByTargetIdToolApprovalErrors[keyof PutBotsByBotIdWorkspaceTargetsByTargetIdToolApprovalErrors];
@@ -15271,6 +15307,10 @@ export type PostModelsErrors = {
      */
     400: ServerProblem;
     /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
      * Internal Server Error
      */
     500: ServerProblem;
@@ -15343,6 +15383,10 @@ export type DeleteModelsModelByModelIdErrors = {
      */
     404: ServerProblem;
     /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
      * Internal Server Error
      */
     500: ServerProblem;
@@ -15378,6 +15422,10 @@ export type GetModelsModelByModelIdErrors = {
      * Not Found
      */
     404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
     /**
      * Internal Server Error
      */
@@ -15419,6 +15467,10 @@ export type PutModelsModelByModelIdErrors = {
      * Not Found
      */
     404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
     /**
      * Internal Server Error
      */
@@ -15534,6 +15586,10 @@ export type PutModelsByIdErrors = {
      * Not Found
      */
     404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
     /**
      * Internal Server Error
      */

@@ -300,7 +300,7 @@ func (h *UsersHandler) UpdateUser(c echo.Context) error {
 	}
 	_, err = h.service.Get(c.Request().Context(), targetID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, db.ErrNotFound) {
 			return apperror.Wrap(apperror.CodeUserNotFound, err, nil)
 		}
 		return errs.Wrap(err, "update user")

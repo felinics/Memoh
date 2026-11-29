@@ -17,6 +17,7 @@ import (
 	"github.com/felinics/memoh/internal/acl"
 	"github.com/felinics/memoh/internal/agent/application"
 	"github.com/felinics/memoh/internal/apperror"
+	"github.com/felinics/memoh/internal/apps"
 	"github.com/felinics/memoh/internal/bots"
 	session "github.com/felinics/memoh/internal/chat/thread"
 	"github.com/felinics/memoh/internal/db"
@@ -29,6 +30,7 @@ import (
 	"github.com/felinics/memoh/internal/workdir"
 	"github.com/felinics/memoh/internal/workspace"
 	"github.com/felinics/memoh/internal/workspace/bridge"
+	"github.com/felinics/memoh/internal/workspacedeps"
 )
 
 type errorMapperSentinelCase struct {
@@ -62,6 +64,11 @@ func renderMappedProblem(t *testing.T, req *http.Request, err error) (int, serve
 
 func assertErrorMapperContract(t *testing.T, mapper func(error) error, cases []errorMapperSentinelCase) {
 	t.Helper()
+	assertErrorMapperContractWithFallback(t, mapper, cases, apperror.CodeInternal)
+}
+
+func assertErrorMapperContractWithFallback(t *testing.T, mapper func(error) error, cases []errorMapperSentinelCase, unknownCode apperror.Code) {
+	t.Helper()
 
 	for _, tc := range cases {
 		t.Run("sentinel/"+tc.name, func(t *testing.T) {
@@ -94,8 +101,8 @@ func assertErrorMapperContract(t *testing.T, mapper func(error) error, cases []e
 		if status != http.StatusInternalServerError {
 			t.Fatalf("unknown error status = %d, want 500 (problem=%+v)", status, problem)
 		}
-		if problem.Code != string(apperror.CodeInternal) {
-			t.Fatalf("unknown error code = %q, want %q", problem.Code, apperror.CodeInternal)
+		if problem.Code != string(unknownCode) {
+			t.Fatalf("unknown error code = %q, want %q", problem.Code, unknownCode)
 		}
 		if problem.Fault != apperror.FaultServer {
 			t.Fatalf("unknown error fault = %q, want %q", problem.Fault, apperror.FaultServer)
@@ -166,6 +173,7 @@ func TestErrorMapperContracts(t *testing.T) {
 			{name: "db not found", sentinel: db.ErrNotFound, wantCode: apperror.CodeWorkdirNotFound, wantStatus: http.StatusNotFound},
 			{name: "duplicate path", sentinel: workdir.ErrDuplicatePath, wantCode: apperror.CodeWorkdirPathAlreadyExists, wantStatus: http.StatusConflict},
 			{name: "archived", sentinel: workdir.ErrWorkdirArchived, wantCode: apperror.CodeWorkdirArchived, wantStatus: http.StatusConflict},
+			{name: "bridge unavailable", sentinel: bridge.ErrUnavailable, wantCode: apperror.CodeWorkspaceUnreachable, wantStatus: http.StatusServiceUnavailable},
 			{name: "runtime offline", sentinel: workspace.ErrRemoteRuntimeOffline, wantCode: apperror.CodeWorkspaceTargetOffline, wantStatus: http.StatusConflict},
 			{name: "runtime revoked", sentinel: workspace.ErrRemoteRuntimeRevoked, wantCode: apperror.CodeWorkspaceTargetRevoked, wantStatus: http.StatusConflict},
 			{name: "owner mismatch", sentinel: workspace.ErrRemoteRuntimeOwnerMismatch, wantCode: apperror.CodeWorkspaceTargetOwnerMismatch, wantStatus: http.StatusConflict},
@@ -213,12 +221,6 @@ func TestErrorMapperContracts(t *testing.T) {
 		t.Parallel()
 		assertErrorMapperContract(t, terminalWorkspaceClientError, []errorMapperSentinelCase{
 			{name: "bridge unavailable", sentinel: bridge.ErrUnavailable, wantCode: apperror.CodeWorkspaceUnreachable, wantStatus: http.StatusServiceUnavailable},
-			{name: "target not found", sentinel: workspace.ErrWorkspaceTargetNotFound, wantCode: apperror.CodeWorkspaceTargetNotFound, wantStatus: http.StatusNotFound},
-			{name: "runtime not usable", sentinel: workspace.ErrRemoteRuntimeNotUsable, wantCode: apperror.CodeWorkspaceTargetNotFound, wantStatus: http.StatusNotFound},
-			{name: "runtime offline", sentinel: workspace.ErrRemoteRuntimeOffline, wantCode: apperror.CodeWorkspaceTargetOffline, wantStatus: http.StatusConflict},
-			{name: "runtime revoked", sentinel: workspace.ErrRemoteRuntimeRevoked, wantCode: apperror.CodeWorkspaceTargetRevoked, wantStatus: http.StatusConflict},
-			{name: "owner mismatch", sentinel: workspace.ErrRemoteRuntimeOwnerMismatch, wantCode: apperror.CodeWorkspaceTargetOwnerMismatch, wantStatus: http.StatusConflict},
-			{name: "client update required", sentinel: workspace.ErrRemoteRuntimeClientUpdateNeeded, wantCode: apperror.CodeWorkspaceTargetClientUpdateRequired, wantStatus: http.StatusConflict},
 		})
 	})
 
@@ -309,5 +311,20 @@ func TestErrorMapperContracts(t *testing.T) {
 			{name: "oauth state invalid", sentinel: mcp.ErrOAuthStateInvalid, wantCode: apperror.CodeOAuthStateInvalid, wantStatus: http.StatusBadRequest, wantFault: apperror.FaultClient},
 			{name: "token exchange failed", sentinel: mcp.ErrTokenExchange, wantCode: apperror.CodeMCPOAuthTokenExchangeFailed, wantStatus: http.StatusBadGateway, wantFault: apperror.FaultDependency},
 		})
+	})
+
+	t.Run("appsHandlerHTTPError", func(t *testing.T) {
+		t.Parallel()
+		assertErrorMapperContractWithFallback(t, (*AppsHandler)(nil).httpError, []errorMapperSentinelCase{
+			{name: "not installed", sentinel: apps.ErrNotInstalled, wantCode: apperror.CodeAppNotFound, wantStatus: http.StatusNotFound},
+			{name: "invalid request", sentinel: apps.ErrInvalidRequest, wantCode: apperror.CodeAppRequestInvalid, wantStatus: http.StatusBadRequest},
+			{name: "connector not referenced", sentinel: apps.ErrConnectorNotReferenced, wantCode: apperror.CodeAppRequestInvalid, wantStatus: http.StatusBadRequest},
+			{name: "dependencies unavailable", sentinel: apps.ErrDependenciesUnavailable, wantCode: apperror.CodeAppDependenciesUnavailable, wantStatus: http.StatusServiceUnavailable},
+			{name: "platform unsupported", sentinel: workspacedeps.ErrPlatformUnsupported, wantCode: apperror.CodeWorkspaceDependencyPlatformUnsupported, wantStatus: http.StatusUnprocessableEntity},
+			{name: "rollback unavailable", sentinel: workspacedeps.ErrRollbackUnavailable, wantCode: apperror.CodeWorkspaceDependencyRollbackUnavailable, wantStatus: http.StatusConflict},
+			{name: "action unsupported", sentinel: workspacedeps.ErrActionUnsupported, wantCode: apperror.CodeWorkspaceDependencyActionUnsupported, wantStatus: http.StatusUnprocessableEntity},
+			{name: "operation uncertain", sentinel: workspacedeps.ErrOperationUncertain, wantCode: apperror.CodeWorkspaceDependencyOperationUnknown, wantStatus: http.StatusGatewayTimeout},
+			{name: "deadline exceeded", sentinel: context.DeadlineExceeded, wantCode: apperror.CodeAppOperationTimeout, wantStatus: http.StatusGatewayTimeout},
+		}, apperror.CodeAppOperationFailed)
 	})
 }

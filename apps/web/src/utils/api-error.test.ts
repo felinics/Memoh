@@ -333,7 +333,7 @@ describe('resolveApiErrorMessage', () => {
   })
 
   it.each([
-    ['client', 409, 'This action could not be completed in the current state.'],
+    ['client', 409, 'We couldn\'t complete this action in the current state.'],
     ['client', 422, 'We couldn\'t process this request.'],
     ['dependency', 429, 'Too many requests. Wait a moment and try again.'],
     ['client', 500, 'Something went wrong on the server. Please try again.'],

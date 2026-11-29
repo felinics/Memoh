@@ -190,10 +190,14 @@ func (h *SupermarketHandler) GetRegistryAppRelease(c echo.Context) error {
 	}
 	pkg, err := h.upstream.FetchAppRelease(c.Request().Context(), registryID, appID, revision)
 	if err != nil {
-		if supermarketclient.ErrorKindOf(err) == supermarketclient.ErrorNotFound {
+		switch supermarketclient.ErrorKindOf(err) {
+		case supermarketclient.ErrorNotFound:
 			return apperror.Wrap(apperror.CodeSupermarketNotFound, err, nil)
+		case supermarketclient.ErrorInvalidResponse:
+			return apperror.Wrap(apperror.CodeRegistryAppInvalid, err, nil)
+		default:
+			return apperror.Wrap(apperror.CodeRegistryUnavailable, errs.WrapDependency(err, "fetch supermarket app release"), nil)
 		}
-		return apperror.Wrap(apperror.CodeRegistryUnavailable, errs.WrapDependency(err, "fetch supermarket app release"), nil)
 	}
 	pkg.Categories = appCategories(pkg.Skills)
 	return c.JSON(http.StatusOK, pkg)

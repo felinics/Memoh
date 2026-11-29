@@ -15,7 +15,6 @@ import (
 
 	"github.com/felinics/memoh/internal/bots"
 	"github.com/felinics/memoh/internal/errs"
-	"github.com/felinics/memoh/internal/workspace"
 	"github.com/felinics/memoh/internal/workspace/bridge"
 	pb "github.com/felinics/memoh/internal/workspace/bridgepb"
 	"github.com/felinics/memoh/internal/workspace/shellenv"
@@ -214,19 +213,10 @@ func (h *ContainerdHandler) serveTerminal(ctx context.Context, conn *websocket.C
 }
 
 func terminalWorkspaceClientError(err error) error {
-	switch {
-	case errors.Is(err, bridge.ErrUnavailable):
+	if errors.Is(err, bridge.ErrUnavailable) {
 		return workspaceUnavailableError(err)
-	case errors.Is(err, workspace.ErrWorkspaceTargetNotFound),
-		errors.Is(err, workspace.ErrRemoteRuntimeNotUsable),
-		errors.Is(err, workspace.ErrRemoteRuntimeOffline),
-		errors.Is(err, workspace.ErrRemoteRuntimeRevoked),
-		errors.Is(err, workspace.ErrRemoteRuntimeOwnerMismatch),
-		errors.Is(err, workspace.ErrRemoteRuntimeClientUpdateNeeded):
-		return workspaceTargetHTTPError(err)
-	default:
-		return errs.Wrap(err, "connect workspace terminal")
 	}
+	return errs.Wrap(err, "connect workspace terminal")
 }
 
 func parseUint32Query(c echo.Context, name string, fallback uint32) uint32 {

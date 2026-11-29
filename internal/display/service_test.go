@@ -584,8 +584,7 @@ func TestServicePropagatesBotDisplayEnabledErrors(t *testing.T) {
 	if err := svc.ControlInputs(context.Background(), "bot-1", nil); !errors.Is(err, dbErr) || errors.Is(err, ErrDisplayDisabled) {
 		t.Fatalf("ControlInputs() error = %v, want %v (not ErrDisplayDisabled)", err, dbErr)
 	}
-	status := svc.Status(context.Background(), "bot-1")
-	if status.Enabled || status.Available || status.UnavailableReason != "display settings unavailable" {
-		t.Fatalf("Status() = %+v, want UnavailableReason=%q", status, "display settings unavailable")
+	if _, err := svc.Status(context.Background(), "bot-1"); !errors.Is(err, dbErr) {
+		t.Fatalf("Status() error = %v, want %v", err, dbErr)
 	}
 }

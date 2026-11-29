@@ -86,14 +86,14 @@ func (s *Service) Login(ctx context.Context, identity, password string) (Account
 		}
 		return Account{}, err
 	}
-	if !row.IsActive {
-		return Account{}, ErrInactiveAccount
-	}
 	if !row.HasPasswordHash {
 		return Account{}, ErrInvalidCredentials
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(row.PasswordHash), []byte(password)); err != nil {
 		return Account{}, ErrInvalidCredentials
+	}
+	if !row.IsActive {
+		return Account{}, ErrInactiveAccount
 	}
 	if err := s.store.UpdateLastLogin(ctx, row.ID); err != nil {
 		if s.logger != nil {

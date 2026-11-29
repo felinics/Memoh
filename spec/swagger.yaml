@@ -11007,6 +11007,10 @@ paths:
           description: Forbidden
           schema:
             $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
           schema:
@@ -12374,6 +12378,10 @@ paths:
             type: object
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "502":
+          description: Bad Gateway
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Exchange OAuth authorization code for tokens
@@ -14955,6 +14963,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
           schema:
@@ -14987,6 +14999,10 @@ paths:
             $ref: '#/definitions/settings.Settings'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/server.Problem'
         "500":
@@ -15747,6 +15763,10 @@ paths:
           description: Conflict
           schema:
             $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/server.Problem'
       summary: Create a Bot workdir
       tags:
       - workdirs
@@ -16050,6 +16070,14 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/server.Problem'
       summary: Update tool approval for one workspace target
       tags:
       - workspace-targets
@@ -16082,6 +16110,14 @@ paths:
             $ref: '#/definitions/server.Problem'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Set a Bot's Primary workspace target
@@ -17082,6 +17118,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
           schema:
@@ -17171,6 +17211,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
           schema:
@@ -17256,6 +17300,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
           schema:
@@ -17282,6 +17330,10 @@ paths:
             $ref: '#/definitions/server.Problem'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/server.Problem'
         "500":
@@ -17316,6 +17368,10 @@ paths:
             $ref: '#/definitions/server.Problem'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/server.Problem'
         "500":

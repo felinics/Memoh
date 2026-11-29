@@ -1,22 +1,16 @@
 import type { Ref } from 'vue'
 import type { UserInfo } from '@/store/user'
-import { isApiErrorCode, resolveApiErrorMessage } from '@/utils/api-error'
+import { apiErrorStatus, parseMemohError, resolveApiErrorMessage } from '@/utils/api-error'
 
-export interface LoginErrorNotification {
-  message: string
-  description?: string
-}
-
-export function resolveLoginErrorNotification(
+export function resolveLoginErrorMessage(
   error: unknown,
   fallbackMessage: string,
-  retryHint: string,
-): LoginErrorNotification {
-  const message = resolveApiErrorMessage(error, fallbackMessage)
-  if (isApiErrorCode(error, 'auth.invalid_credentials')) {
-    return { message, description: retryHint }
+): string {
+  const code = parseMemohError(error)?.code
+  if (code === 'http.unauthorized' || (!code && apiErrorStatus(error) === 401)) {
+    return resolveApiErrorMessage({ code: 'auth.invalid_credentials' }, fallbackMessage)
   }
-  return { message }
+  return resolveApiErrorMessage(error, fallbackMessage)
 }
 
 export interface LoginCredentials {

@@ -159,6 +159,8 @@ func (h *BotRemoteRuntimeHandler) Delete(c echo.Context) error {
 // @Failure 400 {object} server.Problem
 // @Failure 403 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
+// @Failure 503 {object} server.Problem
 // @Router /bots/{bot_id}/workspace-targets/primary [put].
 func (h *BotRemoteRuntimeHandler) SetPrimary(c echo.Context) error {
 	botID, err := h.requirePermission(c, bots.PermissionManage)
@@ -190,6 +192,8 @@ func (h *BotRemoteRuntimeHandler) SetPrimary(c echo.Context) error {
 // @Failure 400 {object} server.Problem
 // @Failure 403 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
+// @Failure 503 {object} server.Problem
 // @Router /bots/{bot_id}/workspace-targets/{target_id}/tool-approval [put].
 func (h *BotRemoteRuntimeHandler) UpdateToolApproval(c echo.Context) error {
 	botID, err := h.requirePermission(c, bots.PermissionManage)

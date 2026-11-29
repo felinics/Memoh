@@ -235,6 +235,16 @@ describe('file viewer save snapshot', () => {
     expect(toast.error).toHaveBeenCalledWith('bots.files.externalChange.saveConflict')
   })
 
+  it('does not treat a 409 with a non-revision error code as a file revision conflict', async () => {
+    const view = await mountViewer()
+    await view.edit('A')
+    sdk.write.mockRejectedValueOnce({ code: 'workspace_target.offline', status: 409 })
+    expect(await view.save()).toBe(false)
+    expect(host.querySelector('[role="status"]')).toBeNull()
+    expect(toast.error).not.toHaveBeenCalledWith('bots.files.externalChange.saveConflict')
+    expect(toast.error).toHaveBeenCalledTimes(1)
+  })
+
   it('ignores an old file conflict response after switching files', async () => {
     const view = await mountViewer()
     await view.edit('A')
