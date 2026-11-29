@@ -6483,6 +6483,10 @@ export type GetBotsByBotIdAppsErrors = {
      * Service Unavailable
      */
     503: ServerProblem;
+    /**
+     * Gateway Timeout
+     */
+    504: ServerProblem;
 };
 
 export type GetBotsByBotIdAppsError = GetBotsByBotIdAppsErrors[keyof GetBotsByBotIdAppsErrors];
@@ -6566,6 +6570,14 @@ export type PostBotsByBotIdAppsCheckUpdatesErrors = {
      * Bad Gateway
      */
     502: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
+    /**
+     * Gateway Timeout
+     */
+    504: ServerProblem;
 };
 
 export type PostBotsByBotIdAppsCheckUpdatesError = PostBotsByBotIdAppsCheckUpdatesErrors[keyof PostBotsByBotIdAppsCheckUpdatesErrors];
@@ -6696,6 +6708,14 @@ export type GetBotsByBotIdAppsByInstallationIdErrors = {
      * Internal Server Error
      */
     500: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
+    /**
+     * Gateway Timeout
+     */
+    504: ServerProblem;
 };
 
 export type GetBotsByBotIdAppsByInstallationIdError = GetBotsByBotIdAppsByInstallationIdErrors[keyof GetBotsByBotIdAppsByInstallationIdErrors];
@@ -6753,6 +6773,10 @@ export type PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeApiKeyEr
      * Service Unavailable
      */
     503: ServerProblem;
+    /**
+     * Gateway Timeout
+     */
+    504: ServerProblem;
 };
 
 export type PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeApiKeyError = PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeApiKeyErrors[keyof PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeApiKeyErrors];
@@ -6810,6 +6834,10 @@ export type PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeOauthErr
      * Service Unavailable
      */
     503: ServerProblem;
+    /**
+     * Gateway Timeout
+     */
+    504: ServerProblem;
 };
 
 export type PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeOauthError = PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeOauthErrors[keyof PostBotsByBotIdAppsByInstallationIdConnectorsByConnectorTypeOauthErrors];
@@ -6852,6 +6880,14 @@ export type GetBotsByBotIdAppsByInstallationIdRemovalPreviewErrors = {
      * Internal Server Error
      */
     500: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
+    /**
+     * Gateway Timeout
+     */
+    504: ServerProblem;
 };
 
 export type GetBotsByBotIdAppsByInstallationIdRemovalPreviewError = GetBotsByBotIdAppsByInstallationIdRemovalPreviewErrors[keyof GetBotsByBotIdAppsByInstallationIdRemovalPreviewErrors];
@@ -8908,6 +8944,10 @@ export type GetBotsByBotIdContainerTerminalWsErrors = {
      * Internal Server Error
      */
     500: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
 };
 
 export type GetBotsByBotIdContainerTerminalWsError = GetBotsByBotIdContainerTerminalWsErrors[keyof GetBotsByBotIdContainerTerminalWsErrors];
@@ -11414,6 +11454,14 @@ export type PostBotsByBotIdSessionsErrors = {
      * Forbidden
      */
     403: ServerProblem;
+    /**
+     * Not Found
+     */
+    404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
 };
 
 export type PostBotsByBotIdSessionsError = PostBotsByBotIdSessionsErrors[keyof PostBotsByBotIdSessionsErrors];
@@ -13733,9 +13781,21 @@ export type PostBotsByBotIdWebMessagesErrors = {
      */
     403: ServerProblem;
     /**
+     * Not Found
+     */
+    404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
      * Internal Server Error
      */
     500: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
 };
 
 export type PostBotsByBotIdWebMessagesError = PostBotsByBotIdWebMessagesErrors[keyof PostBotsByBotIdWebMessagesErrors];

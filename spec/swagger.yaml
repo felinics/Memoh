@@ -9418,6 +9418,10 @@ paths:
           description: Service Unavailable
           schema:
             $ref: '#/definitions/server.Problem'
+        "504":
+          description: Gateway Timeout
+          schema:
+            $ref: '#/definitions/server.Problem'
       summary: List the Apps installed for a bot
       tags:
       - apps
@@ -9535,6 +9539,14 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "504":
+          description: Gateway Timeout
+          schema:
+            $ref: '#/definitions/server.Problem'
       summary: Get one installed App
       tags:
       - apps
@@ -9591,6 +9603,10 @@ paths:
             $ref: '#/definitions/server.Problem'
         "503":
           description: Service Unavailable
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "504":
+          description: Gateway Timeout
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Connect an API-key connector an App references
@@ -9651,6 +9667,10 @@ paths:
           description: Service Unavailable
           schema:
             $ref: '#/definitions/server.Problem'
+        "504":
+          description: Gateway Timeout
+          schema:
+            $ref: '#/definitions/server.Problem'
       summary: Authorize a connector an App references
       tags:
       - apps
@@ -9684,6 +9704,14 @@ paths:
             $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "504":
+          description: Gateway Timeout
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Preview what removing an App would do
@@ -9752,6 +9780,14 @@ paths:
             $ref: '#/definitions/server.Problem'
         "502":
           description: Bad Gateway
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "504":
+          description: Gateway Timeout
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Check installed Apps for newer releases
@@ -11437,6 +11473,10 @@ paths:
             $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Interactive WebSocket terminal for bot workspace
@@ -13656,6 +13696,14 @@ paths:
           description: Forbidden
           schema:
             $ref: '#/definitions/server.Problem'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
       summary: Create a new chat session
       tags:
       - sessions
@@ -15624,8 +15672,20 @@ paths:
           description: Forbidden
           schema:
             $ref: '#/definitions/server.Problem'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
         "500":
           description: Internal Server Error
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Send a message to a local channel

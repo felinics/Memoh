@@ -74,6 +74,7 @@ func (h *ContainerdHandler) GetTerminalInfo(c echo.Context) error {
 // @Success 101 "WebSocket upgrade"
 // @Failure 400 {object} server.Problem
 // @Failure 500 {object} server.Problem
+// @Failure 503 {object} server.Problem
 // @Router /bots/{bot_id}/container/terminal/ws [get].
 func (h *ContainerdHandler) HandleTerminalWS(c echo.Context) error {
 	botID, err := h.requireBotAccessWithPermission(c, bots.PermissionWorkspaceExec)

@@ -209,6 +209,8 @@ type forkSessionRequest struct {
 // @Success 201 {object} session.Thread
 // @Failure 400 {object} server.Problem
 // @Failure 403 {object} server.Problem
+// @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Router /bots/{bot_id}/sessions [post].
 func (h *SessionHandler) CreateSession(c echo.Context) error {
 	channelIdentityID, err := RequireChannelIdentityID(c)

@@ -378,6 +378,7 @@ import {
   postBotsByBotIdContainerFsUpload,
   postBotsByBotIdContainerFsMkdir,
   postBotsByBotIdContainerFsDelete,
+  postBotsByBotIdContainerFsExtract,
   postBotsByBotIdContainerFsRename,
   postBotsByBotIdContainerFsWrite,
 } from '@memohai/sdk'
@@ -1138,20 +1139,11 @@ async function handleExtract(entry: HandlersFsFileInfo) {
   if (!entry.path || extractLoading.value) return
   extractLoading.value = true
   try {
-    const response = await fetch(sdkApiUrl({
-      url: '/bots/{bot_id}/container/fs/extract',
+    await postBotsByBotIdContainerFsExtract({
       path: { bot_id: props.botId },
-    }), {
-      method: 'POST',
-      headers: {
-        ...authHeaders(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ path: entry.path }),
+      body: { path: entry.path },
+      throwOnError: true,
     })
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response, t('bots.files.extractFailed')))
-    }
     toast.success(t('bots.files.extractSuccess'))
     reloadAndBroadcast()
   } catch (error) {

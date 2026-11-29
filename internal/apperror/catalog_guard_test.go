@@ -341,6 +341,7 @@ var declaredFaults = map[Code]Fault{
 	CodeExternalRuntimeSessionResumeFailed: FaultDependency,
 	CodeMCPOAuthDiscoveryFailed:            FaultDependency,
 	CodeMCPOAuthTokenExchangeFailed:        FaultDependency,
+	CodeRegistryAppInvalid:                 FaultDependency,
 	CodeRegistryUnavailable:                FaultDependency,
 	CodeExternalRuntimeUsageLimited:        FaultDependency,
 	CodeACPConfigUpdateFailed:              FaultDependency,

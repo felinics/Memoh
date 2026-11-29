@@ -617,7 +617,9 @@ async function handleSave(force = false): Promise<boolean> {
   } catch (error) {
     if (snapshot.generation !== fileGeneration) return false
     const errorCode = parseMemohError(error)?.code
-    if (errorCode ? errorCode === 'workspace_file.revision_conflict' : apiErrorStatus(error) === 409) {
+    const isRevisionConflict = errorCode === 'workspace_file.revision_conflict'
+      || ((!errorCode || errorCode === 'http.conflict') && apiErrorStatus(error) === 409)
+    if (isRevisionConflict) {
       // A 409 means our baseline is stale; bumping the disk state surfaces
       // "Try again" (Reload) as the chip's primary affordance and prevents a
       // Cmd+S loop from re-POSTing with the same stale expectedRevision.

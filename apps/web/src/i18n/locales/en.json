@@ -517,7 +517,7 @@
     },
     "user": {
       "cannot_remove_self": "You cannot remove yourself. Ask another admin to remove you.",
-      "last_active_admin": "You need at least one active admin. Make another member an admin before changing or removing this one.",
+      "last_active_admin": "You need at least one active admin. Add or enable another admin before disabling or removing this one.",
       "not_found": "This user no longer exists. Refresh the member list and try again."
     },
     "user_input": {
@@ -539,13 +539,13 @@
       "not_found": "This video provider no longer exists. Refresh the list and choose another one."
     },
     "workdir": {
-      "archived": "This working directory has been archived. Choose another working directory.",
+      "archived": "This folder has been archived. Choose another folder.",
       "git_branch_unavailable": "This local branch is unavailable. Refresh and select an existing branch.",
       "git_busy": "An agent is using this working directory. Wait for it to finish before switching branches.",
       "git_switch_failed": "Git could not switch branches. Check uncommitted changes and whether the branch is used by another worktree.",
       "git_unavailable": "The Git working directory could not be read. Check the workspace and try again.",
       "not_found": "This working directory no longer exists. Refresh the list and choose another one.",
-      "path_already_exists": "This directory path has already been added. Use the existing folder or choose a different path.",
+      "path_already_exists": "A folder for this directory already exists. Use the existing folder or choose another directory.",
       "remote_unsupported_for_agent": "External agent sessions cannot use a remote computer. Choose a workdir on the native workspace instead."
     },
     "workspace": {
@@ -611,10 +611,10 @@
     "workspace_start_failed": "Failed to start the workspace. Please try again.",
     "workspace_stop_failed": "Failed to stop the workspace. Please try again.",
     "workspace_target": {
-      "client_update_required": "The Memoh client on this computer needs an update. Update it on that computer and try again, or switch to another computer.",
+      "client_update_required": "The Memoh client on this computer needs an update. Update it and try again, or switch to another computer.",
       "not_found": "This workspace target is no longer available. Refresh and choose another one.",
       "offline": "This computer is offline. Reconnect it and try again, or switch to another computer.",
-      "owner_mismatch": "This computer doesn't belong to this Bot's owner. Switch to another computer, or ask the owner to grant this Bot access to their computer.",
+      "owner_mismatch": "This computer doesn't belong to this Bot's owner. Switch to Cloud Computer or a computer connected by the owner.",
       "revoked": "This computer has been disconnected or its access was removed. Switch to another computer."
     }
   },

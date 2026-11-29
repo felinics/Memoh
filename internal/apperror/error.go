@@ -599,7 +599,7 @@ var catalog = map[Code]Definition{
 	},
 	CodeUserLastActiveAdmin: {
 		HTTPStatus: http.StatusConflict,
-		Detail:     "You need at least one active admin. Make another member an admin before changing or removing this one.",
+		Detail:     "You need at least one active admin. Add or enable another admin before disabling or removing this one.",
 	},
 	CodeCompactionModelUnavailable: {
 		HTTPStatus:  http.StatusBadRequest,
@@ -885,6 +885,7 @@ var catalog = map[Code]Definition{
 	CodeRegistryAppInvalid: {
 		HTTPStatus: http.StatusBadGateway,
 		Detail:     "The App is invalid.",
+		Fault:      FaultDependency,
 	},
 	CodeRegistryAppInstallFailed: {
 		HTTPStatus: http.StatusInternalServerError,
@@ -1396,13 +1397,13 @@ var catalog = map[Code]Definition{
 	CodeUserNotFound:                        {HTTPStatus: http.StatusNotFound, Detail: "This user no longer exists. Refresh the member list and try again."},
 	CodeUserRuntimeNameTaken:                {HTTPStatus: http.StatusConflict, Detail: "A computer with this name already exists. Choose a different name."},
 	CodeUserRuntimeNotFound:                 {HTTPStatus: http.StatusNotFound, Detail: "This runtime is no longer registered to your account. Refresh the list and try again."},
-	CodeWorkdirArchived:                     {HTTPStatus: http.StatusConflict, Detail: "This working directory has been archived. Choose another working directory."},
+	CodeWorkdirArchived:                     {HTTPStatus: http.StatusConflict, Detail: "This folder has been archived. Choose another folder."},
 	CodeWorkdirNotFound:                     {HTTPStatus: http.StatusNotFound, Detail: "This working directory no longer exists. Refresh the list and choose another one."},
-	CodeWorkdirPathAlreadyExists:            {HTTPStatus: http.StatusConflict, Detail: "This directory path has already been added. Use the existing folder or choose a different path."},
-	CodeWorkspaceTargetClientUpdateRequired: {HTTPStatus: http.StatusConflict, Detail: "The Memoh client on this computer needs an update. Update it on that computer and try again, or switch to another computer."},
+	CodeWorkdirPathAlreadyExists:            {HTTPStatus: http.StatusConflict, Detail: "A folder for this directory already exists. Use the existing folder or choose another directory."},
+	CodeWorkspaceTargetClientUpdateRequired: {HTTPStatus: http.StatusConflict, Detail: "The Memoh client on this computer needs an update. Update it and try again, or switch to another computer."},
 	CodeWorkspaceTargetNotFound:             {HTTPStatus: http.StatusNotFound, Detail: "This workspace target is no longer available. Refresh and choose another one."},
 	CodeWorkspaceTargetOffline:              {HTTPStatus: http.StatusConflict, Detail: "This computer is offline. Reconnect it and try again, or switch to another computer."},
-	CodeWorkspaceTargetOwnerMismatch:        {HTTPStatus: http.StatusConflict, Detail: "This computer doesn't belong to this Bot's owner. Switch to another computer, or ask the owner to grant this Bot access to their computer."},
+	CodeWorkspaceTargetOwnerMismatch:        {HTTPStatus: http.StatusConflict, Detail: "This computer doesn't belong to this Bot's owner. Switch to Cloud Computer or a computer connected by the owner."},
 	CodeWorkspaceTargetRevoked:              {HTTPStatus: http.StatusConflict, Detail: "This computer has been disconnected or its access was removed. Switch to another computer."},
 	CodeSupermarketNotFound:                 {HTTPStatus: http.StatusNotFound, Detail: "This item is no longer in the Supermarket. Refresh the list and try again."},
 	CodeMCPEndpointInvalid: {

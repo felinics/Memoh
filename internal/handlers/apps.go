@@ -261,6 +261,7 @@ type AppStreamEvent struct {
 // @Failure 404 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Failure 503 {object} server.Problem
+// @Failure 504 {object} server.Problem
 // @Router /bots/{bot_id}/apps [get].
 func (h *AppsHandler) List(c echo.Context) error {
 	botID, err := h.authorize(c)
@@ -284,6 +285,8 @@ func (h *AppsHandler) List(c echo.Context) error {
 // @Failure 403 {object} server.Problem
 // @Failure 404 {object} server.Problem
 // @Failure 500 {object} server.Problem
+// @Failure 503 {object} server.Problem
+// @Failure 504 {object} server.Problem
 // @Router /bots/{bot_id}/apps/{installation_id} [get].
 func (h *AppsHandler) Get(c echo.Context) error {
 	botID, err := h.authorize(c)
@@ -311,6 +314,8 @@ func (h *AppsHandler) Get(c echo.Context) error {
 // @Failure 403 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Failure 502 {object} server.Problem
+// @Failure 503 {object} server.Problem
+// @Failure 504 {object} server.Problem
 // @Router /bots/{bot_id}/apps/check-updates [post].
 func (h *AppsHandler) CheckUpdates(c echo.Context) error {
 	botID, err := h.authorize(c)
@@ -334,6 +339,8 @@ func (h *AppsHandler) CheckUpdates(c echo.Context) error {
 // @Failure 403 {object} server.Problem
 // @Failure 404 {object} server.Problem
 // @Failure 500 {object} server.Problem
+// @Failure 503 {object} server.Problem
+// @Failure 504 {object} server.Problem
 // @Router /bots/{bot_id}/apps/{installation_id}/removal-preview [get].
 func (h *AppsHandler) RemovalPreview(c echo.Context) error {
 	botID, err := h.authorize(c)
@@ -501,6 +508,7 @@ func (h *AppsHandler) Remove(c echo.Context) error {
 // @Failure 404 {object} server.Problem
 // @Failure 502 {object} server.Problem
 // @Failure 503 {object} server.Problem
+// @Failure 504 {object} server.Problem
 // @Router /bots/{bot_id}/apps/{installation_id}/connectors/{connector_type}/oauth [post].
 func (h *AppsHandler) BeginConnectorOAuth(c echo.Context) error {
 	botID, err := h.authorize(c)
@@ -538,6 +546,7 @@ func (h *AppsHandler) BeginConnectorOAuth(c echo.Context) error {
 // @Failure 404 {object} server.Problem
 // @Failure 502 {object} server.Problem
 // @Failure 503 {object} server.Problem
+// @Failure 504 {object} server.Problem
 // @Router /bots/{bot_id}/apps/{installation_id}/connectors/{connector_type}/api-key [post].
 func (h *AppsHandler) CreateConnectorCredential(c echo.Context) error {
 	botID, err := h.authorize(c)
@@ -658,8 +667,6 @@ func (*AppsHandler) httpError(err error) error {
 		return connectorHTTPError(err)
 	case workspacedeps.CodeOf(err) != "":
 		return workspaceDependencyError(err)
-	case errors.Is(err, context.Canceled):
-		return errs.Wrap(err, "app operation")
 	case errors.Is(err, context.DeadlineExceeded):
 		return apperror.Wrap(apperror.CodeAppOperationTimeout, err, nil)
 	default:
