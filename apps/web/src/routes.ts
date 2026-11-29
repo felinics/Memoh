@@ -350,6 +350,11 @@ export function createAppRoutes(platform: 'web' | 'desktop'): RouteRecordRaw[] {
             path: '/dev/components',
             component: () => import('@/pages/dev/components/index.vue'),
           },
+          {
+            name: 'dev-generative-ui',
+            path: '/dev/generative-ui',
+            component: () => import('@/pages/dev/generative-ui/index.vue'),
+          },
         ]
       : []),
     {

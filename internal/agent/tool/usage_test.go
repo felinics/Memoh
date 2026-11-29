@@ -201,7 +201,8 @@ func TestBuiltInToolsHaveUsageGuidanceOrExplicitExemption(t *testing.T) {
 		ToolComputerAction():       "browser",
 		ToolBrowserRemoteSession(): "browser",
 
-		ToolAskUser(): "user-input",
+		ToolAskUser():              "user-input",
+		ToolGetGenerativeUIGuide(): "generative-ui",
 
 		ToolGenerateImage(): "image-gen",
 	}

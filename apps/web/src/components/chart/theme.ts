@@ -34,6 +34,7 @@ export interface DataChartOptionInput {
   smooth?: boolean
   showSymbol?: boolean
   legend?: ChartLegendPosition
+  yAxisMin?: number
   yAxisMax?: number
   xAxisLabelRotate?: number
   xAxisLabelFormatter?: (label: string) => string
@@ -345,6 +346,18 @@ export function buildChartOption(
   const categories = input.categories ?? []
   const legend = buildLegendConfig(legendPos, seriesList.map(s => s.name), theme)
 
+  let autoScaleLine = false
+  if (input.type === 'line' && input.yAxisMin === undefined) {
+    const vals = seriesList.flatMap(s => s.data).filter(v => Number.isFinite(v))
+    if (vals.length >= 2) {
+      const minVal = Math.min(...vals)
+      const maxVal = Math.max(...vals)
+      if (minVal > 0 && maxVal > minVal && (maxVal - minVal) / maxVal < 0.4) {
+        autoScaleLine = true
+      }
+    }
+  }
+
   const gridTop = legendPos === 'top' ? 36 : 14
   const gridBottom = input.xAxisLabelRotate
     ? 64
@@ -436,7 +449,9 @@ export function buildChartOption(
     },
     yAxis: {
       type: 'value',
+      ...(input.yAxisMin !== undefined ? { min: input.yAxisMin } : {}),
       ...(input.yAxisMax !== undefined ? { max: input.yAxisMax } : {}),
+      ...(autoScaleLine ? { scale: true } : {}),
       axisLine: { show: false },
       splitLine: { lineStyle: { color: theme.line } },
       axisLabel: {

@@ -1073,6 +1073,7 @@
     },
     "process": {
       "starting": "正在处理你的请求",
+      "generatingUi": "正在生成界面",
       "browse": "浏览 {count} 个文件",
       "edit": "修改 {count} 个文件",
       "run": "运行 {count} 条命令",
@@ -1358,6 +1359,7 @@
       "use_skill": "使用技能",
       "list_skills": "列出技能",
       "tool_describe": "加载工具",
+      "get_generative_ui_guide": "加载界面规范",
       "list_models": "列出模型",
       "list_workdirs": "列出工作目录",
       "list_acp_agents": "列出 ACP Agent",

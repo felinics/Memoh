@@ -553,6 +553,16 @@
 :is([data-chat-content], .markstream-vue) .heading-3 .chat-cjk { font-weight: var(--chat-cjk-h3); }
 :is([data-chat-content], .markstream-vue) :is(.heading-4, .heading-5) .chat-latin { font-weight: var(--chat-latin-h4); }
 :is([data-chat-content], .markstream-vue) :is(.heading-4, .heading-5) .chat-cjk { font-weight: var(--chat-cjk-h4); }
+/* Inline Generative UI (`[data-generative-ui]`) emits the same `.chat-latin` /
+ * `.chat-cjk` runs as `md-text`, mapped onto the same paired chat weight tokens
+ * so tables, spec grids, and labels share exact CJK/Latin weight harmony with
+ * surrounding prose. Display figures keep `1em` so hero digits do not shrink. */
+:is([data-chat-content], .markstream-vue) [data-genui-tier="medium"] .chat-latin { font-weight: var(--chat-latin-h4); }
+:is([data-chat-content], .markstream-vue) [data-genui-tier="medium"] .chat-cjk { font-weight: var(--chat-cjk-h4); }
+:is([data-chat-content], .markstream-vue) [data-genui-tier="heading"] .chat-latin { font-weight: var(--chat-latin-h3); }
+:is([data-chat-content], .markstream-vue) [data-genui-tier="heading"] .chat-cjk { font-weight: var(--chat-cjk-h3); }
+:is([data-chat-content], .markstream-vue) [data-genui-tier="figure"] .chat-latin { font-weight: var(--chat-latin-h2); font-size: 1em; letter-spacing: inherit; }
+:is([data-chat-content], .markstream-vue) [data-genui-tier="figure"] .chat-cjk { font-weight: var(--chat-cjk-h2); }
 
 /* User prompt text — ONE rule shared by the sent bubble (collapsible-user-text)
  * and its in-place edit field (message-item.vue), so pressing Edit changes no
@@ -1114,6 +1124,52 @@
   font-size: var(--memoh-code-font-size, 13px);
   font-family: var(--memoh-code-font-family, var(--memoh-code-font-family-default));
   line-height: 1.5;
+}
+
+/* markstream-vue ships unlayered preflight and Tailwind v3 utility rules
+ * (`:where(.markstream-vue) button`, `.markstream-vue .font-medium { 500 }`,
+ * `.markstream-vue .font-semibold { 600 }`, `.markstream-vue .rounded-md`, etc.)
+ * which outrank Tailwind v4's `@layer components` and `@layer utilities` —
+ * stripping `@felinic/ui` button/toggle chrome and bypassing `:lang(zh)` CJK
+ * font-weight de-emphasis (315/335/370/410) so Chinese text inside `[data-generative-ui]`
+ * rendered at raw 400/500/600. Reset base body weight off `.prose`'s 400 and
+ * roll unlayered markstream utility overrides back via `revert-layer`. */
+[data-generative-ui] {
+  font-weight: var(--font-weight-normal);
+}
+:lang(zh) [data-generative-ui] {
+  font-weight: 335;
+}
+.markstream-vue [data-generative-ui] button {
+  appearance: revert-layer;
+  background-color: revert-layer;
+  background-image: revert-layer;
+  border-color: revert-layer;
+  border-style: revert-layer;
+  border-width: revert-layer;
+  font-family: revert-layer;
+  font-size: revert-layer;
+  font-weight: revert-layer;
+  line-height: revert-layer;
+  color: revert-layer;
+}
+.markstream-vue [data-generative-ui] :is(.font-medium, .font-semibold, .font-mono) {
+  font-weight: revert-layer;
+  font-family: revert-layer;
+}
+.markstream-vue [data-generative-ui] :is(.rounded, .rounded-md, .rounded-lg) {
+  border-radius: revert-layer;
+}
+.markstream-vue [data-generative-ui] :is(.text-xs, .text-sm, .leading-none, .leading-relaxed) {
+  font-size: revert-layer;
+  line-height: revert-layer;
+}
+.markstream-vue [data-generative-ui] :is(.border, .border-b, .border-t) {
+  border-width: revert-layer;
+  border-style: revert-layer;
+}
+.markstream-vue [data-generative-ui] .shadow {
+  box-shadow: revert-layer;
 }
 
 /* Blockquote — a single rounded vertical bar, no fill. The old accent tint

@@ -1382,7 +1382,7 @@ import { useUnfocusedComposerInput } from '../composables/useUnfocusedComposerIn
 import { useComposerKeyboardFocus } from '../composables/useComposerKeyboardFocus'
 import { useComposerPair } from '../composables/useComposerPair'
 import { COMPOSER_MASK_BELOW_PX, useComposerLayout } from '../composables/useComposerLayout'
-import { provideChatViewTarget } from '../composables/useChatViewContext'
+import { provideChatInlinePromptSender, provideChatViewTarget } from '../composables/useChatViewContext'
 import { provideConnectorLogos } from '../composables/useConnectorLogos'
 import { enqueueSteerQueue, enqueueFollowUpQueue, fetchSafeSkillCatalog, fetchSession, type ChatAttachment, type CommandActionListItem, type CommandEventResponse, type RequestedSkillSelection, type UIUserInput } from '@/composables/api/useChat'
 import { parseSessionQueueCommand, SessionQueueSubmissionGate } from './session-queue-submission'
@@ -4528,5 +4528,52 @@ async function executeComposerSend(action: Extract<ComposerAction, { kind: 'send
 function handleSendButton() {
   void handleSend('button')
 }
+
+async function sendInlinePrompt(prompt: string) {
+  const sendText = prompt.trim()
+  if (!sendText || streaming.value || loadingMessages.value || activeChatReadOnly.value) return
+  const sentContext = captureChatPaneSendContext(paneTarget.value, inputDraftKey.value || 'chat')
+  if (!sentContext.target.botId) return
+  const pairSend = composerPair.captureSend()
+  const sentWorkspaceTargetId = selectedWorkspaceTargetId.value
+  composerError.value = ''
+  let rollbackPin: (() => void) | null = null
+  try {
+    const result = await chatStore.sendMessage(sendText, undefined, {
+      target: sentContext.target,
+      modelId: pairSend.pair.modelId,
+      reasoningEffort: pairSend.pair.reasoningEffort,
+      workspaceTargetId: sentWorkspaceTargetId,
+      composerScope: sentContext.composerScope,
+      restoreDraftOnFailure: false,
+      onBeforeMessageSend: () => pairSend.begin(),
+      onModelPreferenceSettled: () => pairSend.finish(false),
+      onBeforeTurnAppend: (target) => {
+        const onSentPane = matchesChatPaneSendContext(
+          { ...sentContext, target },
+          { ...paneTarget.value, sessionId: paneView.value.sessionId },
+          inputDraftKey.value || 'chat',
+        )
+        if (!onSentPane) return
+        rollbackPin = pinAfterSend()
+      },
+      onTurnAppendAborted: () => {
+        rollbackPin?.()
+        rollbackPin = null
+      },
+    })
+    rollbackPin = null
+    pairSend.finish(result.messageSent === true || result.stage === 'stream')
+    await refreshACPComposerConfigAfterSelectionError(result)
+    if (!result.ok && matchesChatPaneSendContext(sentContext, paneTarget.value, inputDraftKey.value || 'chat')) {
+      composerError.value = result.error ?? t('chat.sendFailed')
+    }
+  } finally {
+    pairSend.finish(false)
+    pairSend.releaseReads()
+  }
+}
+
+provideChatInlinePromptSender(sendInlinePrompt)
 
 </script>

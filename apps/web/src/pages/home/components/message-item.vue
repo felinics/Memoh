@@ -457,17 +457,19 @@
 <script lang="ts">
 import { setCustomComponents } from 'markstream-vue'
 import ChatCodeBlock from './chat-code-block.vue'
+import ChatFencedBlock from './chat-fenced-block.vue'
 import MdImage from '@/components/markdown/md-image.vue'
 import { registerSharedMarkdownComponents } from '@/components/markdown'
 import ThemedMermaidBlock from '@/components/themed-mermaid-block/index.vue'
 
 // Scope the chat renderer ("chat-msg"): replace markstream's heavy Monaco code
 // block (and its font-size/expand/preview toolbar that surfaced raw i18n keys)
-// with a clean integral code block — both `code_block` and `shell` map to it so
-// shell/bash blocks render identically — and register the shared design-system
-// node components (library Checkbox task markers, link-language footnotes).
+// with a clean integral code block — `code_block` routes `spec` fences to the
+// inline Generative UI renderer while falling back to `ChatCodeBlock` for all
+// other languages — and register the shared design-system node components
+// (library Checkbox task markers, link-language footnotes).
 // Runs once at module load.
-registerSharedMarkdownComponents('chat-msg', { code_block: ChatCodeBlock, shell: ChatCodeBlock, image: MdImage })
+registerSharedMarkdownComponents('chat-msg', { code_block: ChatFencedBlock, shell: ChatCodeBlock, image: MdImage })
 // Mermaid is registered globally so the appearance preference wins over the
 // markstream default (which only follows the host renderer's isDark flag). One
 // registration covers chat + file preview + any future MarkdownRender call site.
