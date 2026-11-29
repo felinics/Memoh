@@ -348,13 +348,19 @@ export function buildChartOption(
 
   let autoScaleLine = false
   if (input.type === 'line' && input.yAxisMin === undefined) {
-    const vals = seriesList.flatMap(s => s.data).filter(v => Number.isFinite(v))
-    if (vals.length >= 2) {
-      const minVal = Math.min(...vals)
-      const maxVal = Math.max(...vals)
-      if (minVal > 0 && maxVal > minVal && (maxVal - minVal) / maxVal < 0.4) {
-        autoScaleLine = true
+    let minVal = Infinity
+    let maxVal = -Infinity
+    let finiteCount = 0
+    for (const s of seriesList) {
+      for (const v of s.data) {
+        if (!Number.isFinite(v)) continue
+        finiteCount += 1
+        if (v < minVal) minVal = v
+        if (v > maxVal) maxVal = v
       }
+    }
+    if (finiteCount >= 2 && minVal > 0 && maxVal > minVal && (maxVal - minVal) / maxVal < 0.4) {
+      autoScaleLine = true
     }
   }
 

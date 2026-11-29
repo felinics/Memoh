@@ -22,7 +22,7 @@
           <Button
             size="sm"
             variant="outline"
-            @click="toggleDark()"
+            @click="toggleTheme()"
           >
             {{ isDark ? '浅色' : '深色' }}
           </Button>
@@ -106,12 +106,13 @@
 // Dev-only zero-token streaming bench for Generative UI (`/dev/generative-ui`).
 // Replays recorded JSONL specs using only Memoh-native catalog primitives and
 // official `@json-render/directives` (`$math`, `$format`, `$concat`, `$cond`).
-import { useDark, useToggle } from '@vueuse/core'
+import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Badge, Button, SegmentedControl, toast } from '@felinic/ui'
 import ChatGenerativeUiBlock from '@/components/generative-ui/chat-generative-ui-block.vue'
 import { GenUiScriptText } from '@/components/generative-ui/script-text'
 import { provideChatInlinePromptSender, provideChatViewTarget } from '@/pages/home/composables/useChatViewContext'
+import { useSettingsStore } from '@/store/settings'
 
 interface BenchPreset {
   id: string
@@ -127,11 +128,12 @@ const PRESETS: BenchPreset[] = [
     label: '云服务器配置器',
     leadText: '调整配置即可实时比较费用。估算采用示例单价，不是云厂商实时报价；底部按钮只生成预算明细，不会开通或扣费。',
     spec: [
-      '{"op":"add","path":"/root","value":"calc"}',
+      '{"op":"add","path":"/root","value":"page"}',
       '{"op":"add","path":"/state/unitPrice","value":"76"}',
       '{"op":"add","path":"/state/cpu","value":8}',
       '{"op":"add","path":"/state/discount","value":"0.75"}',
-      '{"op":"add","path":"/elements/calc","value":{"type":"Card","props":{"title":"云服务器配置与成本估算","description":"单台实例 · 人民币 · 仅含 CPU 与配套内存","badge":"交互式估算","badgeTone":"neutral"},"children":["controls","sep","metrics","load-chart"],"slots":{"footer":["submit-btn"]}}}',
+      '{"op":"add","path":"/elements/page","value":{"type":"Stack","props":{"gap":"lg"},"children":["calc","load-chart"]}}',
+      '{"op":"add","path":"/elements/calc","value":{"type":"Card","props":{"title":"云服务器配置与成本估算","description":"单台实例 · 人民币 · 仅含 CPU 与配套内存","badge":"交互式估算","badgeTone":"neutral"},"slots":{"footer":["submit-btn"]},"children":["controls","sep","metrics"]}}',
       '{"op":"add","path":"/elements/controls","value":{"type":"Stack","props":{"gap":"md"},"children":["region","cpu","cycle"]}}',
       '{"op":"add","path":"/elements/region","value":{"type":"Segmented","props":{"label":"部署地域","value":{"$bindState":"/unitPrice"},"options":[{"value":"76","label":"杭州"},{"value":"80","label":"北京"},{"value":"125","label":"新加坡"}]},"children":[]}}',
       '{"op":"add","path":"/elements/cpu","value":{"type":"Slider","props":{"label":"CPU 核数","value":{"$bindState":"/cpu"},"min":2,"max":32,"step":2,"unit":"vCPU","help":"每增加 1 核，内存同步增加 2 GiB。"},"children":[]}}',
@@ -141,8 +143,8 @@ const PRESETS: BenchPreset[] = [
       '{"op":"add","path":"/elements/m-price","value":{"type":"Metric","props":{"label":"折后预估月费","value":{"$format":"currency","locale":"zh-CN","currency":"CNY","options":{"maximumFractionDigits":0},"value":{"$math":"multiply","a":{"$math":"multiply","a":{"$state":"/cpu"},"b":{"$state":"/unitPrice"}},"b":{"$state":"/discount"}}},"sub":{"$cond":{"$state":"/discount","eq":"0.75"},"$then":"按年 7.5 折摊算","$else":"按月 9 折"}},"children":[]}}',
       '{"op":"add","path":"/elements/m-spec","value":{"type":"Metric","props":{"label":"计算规格","value":{"$template":"${/cpu} vCPU"},"sub":{"$concat":[{"$math":"multiply","a":{"$state":"/cpu"},"b":2}," GiB 内存"]}},"children":[]}}',
       '{"op":"add","path":"/elements/m-unit","value":{"type":"Metric","props":{"label":"未折基准单价","value":{"$template":"¥${/unitPrice} / 核·月"},"sub":"含配套内存"},"children":[]}}',
-      '{"op":"add","path":"/elements/load-chart","value":{"type":"Chart","props":{"type":"area","title":"近半年典型负载趋势","subtitle":"2026 年 5–10 月 · 月均利用率","xAxis":["5 月","6 月","7 月","8 月","9 月","10 月"],"series":[{"name":"CPU 利用率","data":[32,38,45,42,51,47]},{"name":"内存利用率","data":[48,50,54,53,59,57]}],"unit":"%","yAxisMax":100,"height":"sm","footnote":"曲线为示例工作负载，并非实例监控数据。"},"children":[]}}',
       '{"op":"add","path":"/elements/submit-btn","value":{"type":"Button","props":{"label":"按当前配置生成开通预算明细单","variant":"primary","fullWidth":true},"on":{"press":{"action":"sendPrompt","params":{"prompt":"请按当前配置（单价 ¥{{unitPrice}}/核·月 · {{cpu}} 核 · 折扣系数 {{discount}}）生成正式开通预算明细单。","includeState":false}}},"children":[]}}',
+      '{"op":"add","path":"/elements/load-chart","value":{"type":"Chart","props":{"type":"area","title":"近半年典型负载趋势","subtitle":"2026 年 5–10 月 · 月均利用率","xAxis":["5 月","6 月","7 月","8 月","9 月","10 月"],"series":[{"name":"CPU 利用率","data":[32,38,45,42,51,47]},{"name":"内存利用率","data":[48,50,54,53,59,57]}],"unit":"%","yAxisMax":100,"height":"sm","footnote":"曲线为示例工作负载，并非实例监控数据。"},"children":[]}}',
     ].join('\n'),
   },
   {
@@ -168,10 +170,11 @@ const PRESETS: BenchPreset[] = [
     label: '方案对比与切换',
     leadText: '以下为三档常用套餐的月度成本与配额对比，可直接切换计费周期查看实时折算结果。',
     spec: [
-      '{"op":"add","path":"/root","value":"compare"}',
+      '{"op":"add","path":"/root","value":"compare-page"}',
       '{"op":"add","path":"/state/billing","value":"yearly"}',
       '{"op":"add","path":"/state/seats","value":12}',
-      '{"op":"add","path":"/elements/compare","value":{"type":"Card","props":{"title":"团队套餐费用测算","description":"按成员数与计费周期实时换算"},"children":["controls","sep","summary-grid","bar-chart"]}}',
+      '{"op":"add","path":"/elements/compare-page","value":{"type":"Stack","props":{"gap":"lg"},"children":["compare","bar-chart"]}}',
+      '{"op":"add","path":"/elements/compare","value":{"type":"Card","props":{"title":"团队套餐费用测算","description":"按成员数与计费周期实时换算"},"children":["controls","sep","summary-grid"]}}',
       '{"op":"add","path":"/elements/controls","value":{"type":"Stack","props":{"gap":"md"},"children":["billing-seg","seats-slider"]}}',
       '{"op":"add","path":"/elements/billing-seg","value":{"type":"Segmented","props":{"label":"计费周期","value":{"$bindState":"/billing"},"options":[{"value":"monthly","label":"按月付费"},{"value":"yearly","label":"按年付费 · 8 折"}]},"children":[]}}',
       '{"op":"add","path":"/elements/seats-slider","value":{"type":"Slider","props":{"label":"团队席位数","value":{"$bindState":"/seats"},"min":5,"max":50,"step":1,"unit":"人"},"children":[]}}',
@@ -191,8 +194,12 @@ const speedOptions = [
   { value: 'fast', label: '快放 2.5×' },
 ]
 
-const isDark = useDark()
-const toggleDark = useToggle(isDark)
+const settings = useSettingsStore()
+const { theme } = storeToRefs(settings)
+const isDark = computed(() => theme.value === 'dark')
+function toggleTheme() {
+  settings.setTheme(isDark.value ? 'light' : 'dark')
+}
 
 const selectedPresetId = ref('configurator')
 const speedKey = ref<'slow' | 'normal' | 'fast'>('normal')

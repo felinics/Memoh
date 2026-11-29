@@ -1382,7 +1382,7 @@ import { useUnfocusedComposerInput } from '../composables/useUnfocusedComposerIn
 import { useComposerKeyboardFocus } from '../composables/useComposerKeyboardFocus'
 import { useComposerPair } from '../composables/useComposerPair'
 import { COMPOSER_MASK_BELOW_PX, useComposerLayout } from '../composables/useComposerLayout'
-import { provideChatInlinePromptSender, provideChatViewTarget } from '../composables/useChatViewContext'
+import { provideChatInlinePromptReady, provideChatInlinePromptSender, provideChatViewTarget } from '../composables/useChatViewContext'
 import { provideConnectorLogos } from '../composables/useConnectorLogos'
 import { enqueueSteerQueue, enqueueFollowUpQueue, fetchSafeSkillCatalog, fetchSession, type ChatAttachment, type CommandActionListItem, type CommandEventResponse, type RequestedSkillSelection, type UIUserInput } from '@/composables/api/useChat'
 import { parseSessionQueueCommand, SessionQueueSubmissionGate } from './session-queue-submission'
@@ -4529,13 +4529,34 @@ function handleSendButton() {
   void handleSend('button')
 }
 
+const inlinePromptSending = ref(false)
+
+const canSendInlinePrompt = computed(() =>
+  !streaming.value
+  && !creatingSession.value
+  && !firstSendAwaiting.value
+  && !stopPending.value
+  && !loadingMessages.value
+  && !activeSessionSummaryUnresolved.value
+  && !composerReadOnly.value
+  && !activeChatReadOnly.value
+  && !!currentBotId.value
+  && !composerAgentConfigPending.value
+  && !runtimeModeChanging.value
+  && !runtimeModeUnavailableReason.value
+  && !(defaultExternalAgentComposerError.value && !hasExplicitSessionSelection.value)
+  && !composerHasNoModel.value
+  && !inlinePromptSending.value,
+)
+
 async function sendInlinePrompt(prompt: string) {
   const sendText = prompt.trim()
-  if (!sendText || streaming.value || loadingMessages.value || activeChatReadOnly.value) return
+  if (!sendText || sendText.startsWith('/') || !canSendInlinePrompt.value) return
   const sentContext = captureChatPaneSendContext(paneTarget.value, inputDraftKey.value || 'chat')
   if (!sentContext.target.botId) return
+  inlinePromptSending.value = true
   const pairSend = composerPair.captureSend()
-  const sentWorkspaceTargetId = selectedWorkspaceTargetId.value
+  const sentWorkspaceTargetId = sendWorkspaceTargetId.value
   composerError.value = ''
   let rollbackPin: (() => void) | null = null
   try {
@@ -4569,11 +4590,13 @@ async function sendInlinePrompt(prompt: string) {
       composerError.value = result.error ?? t('chat.sendFailed')
     }
   } finally {
+    inlinePromptSending.value = false
     pairSend.finish(false)
     pairSend.releaseReads()
   }
 }
 
 provideChatInlinePromptSender(sendInlinePrompt)
+provideChatInlinePromptReady(canSendInlinePrompt)
 
 </script>

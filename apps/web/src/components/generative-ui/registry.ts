@@ -1,5 +1,6 @@
-import { defineComponent, h } from 'vue'
-import { type ComponentRegistry, defineRegistry, useBoundProp } from '@json-render/vue'
+import { defineComponent, h, provide, ref, useId, watch } from 'vue'
+import { getByPath } from '@json-render/core'
+import { type ComponentRegistry, defineRegistry, useStateStore } from '@json-render/vue'
 import {
   Accordion,
   AccordionContent,
@@ -21,7 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
   Separator,
-  SettingsRow,
   Slider,
   SurfaceCard,
   Switch,
@@ -42,9 +42,16 @@ import { canOpenDesktopExternalUrl, openDesktopExternalUrl, parseSafeHttpUrl } f
 import { generativeUiCatalog } from './catalog'
 import GenUiStreamReveal from './gen-ui-stream-reveal.vue'
 import { renderScriptText } from './script-text'
-import { composeActionPrompt } from './spec-stream'
 import {
+  composeActionPrompt,
+  hasForbiddenPointerSegment,
+  normalizeJsonPointer,
+  type SendPromptActionParams,
+} from './spec-stream'
+import {
+  GENERATIVE_UI_ELEMENT_HOST_KEY,
   GenerativeUiScope,
+  useGenerativeUiElementHost,
   useInsideGenerativeUiCard,
 } from './surface-context'
 
@@ -67,22 +74,50 @@ export function resolveSafeExternalUrl(rawUrl: unknown): string | null {
   }
 }
 
-function elementDispatchesAction(element: unknown, actionName: string): boolean {
-  if (!element || typeof element !== 'object') return false
+function extractPressBindings(element: unknown): Array<Record<string, unknown>> {
+  if (!element || typeof element !== 'object') return []
   const onMap = (element as { on?: Record<string, unknown> }).on
-  if (!onMap || typeof onMap !== 'object') return false
+  if (!onMap || typeof onMap !== 'object') return []
   const pressBinding = onMap.press
-  if (!pressBinding) return false
-  const bindings = Array.isArray(pressBinding) ? pressBinding : [pressBinding]
-  return bindings.some(
-    binding => Boolean(binding && typeof binding === 'object' && (binding as { action?: unknown }).action === actionName),
+  if (!pressBinding) return []
+  const list = Array.isArray(pressBinding) ? pressBinding : [pressBinding]
+  return list.filter(
+    (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)),
   )
 }
 
-let fieldIdSeq = 0
-function nextFieldId(prefix: string): string {
-  fieldIdSeq += 1
-  return `genui-${prefix}-${fieldIdSeq}`
+function resolveDynamicStringParam(raw: unknown, state: Record<string, unknown>): string {
+  if (typeof raw === 'string') return raw
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const statePtr = (raw as { $state?: unknown }).$state
+    if (typeof statePtr === 'string' && !hasForbiddenPointerSegment(statePtr)) {
+      const resolved = getByPath(state, normalizeJsonPointer(statePtr))
+      return resolved === null || resolved === undefined ? '' : String(resolved)
+    }
+  }
+  return ''
+}
+
+function extractSendPromptBindingParams(
+  element: unknown,
+  state: Record<string, unknown>,
+): SendPromptActionParams | null {
+  for (const binding of extractPressBindings(element)) {
+    if (binding.action !== 'sendPrompt') continue
+    const params = binding.params
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      return { prompt: '' }
+    }
+    const record = params as Record<string, unknown>
+    return {
+      prompt: resolveDynamicStringParam(record.prompt, state),
+      includeState: typeof record.includeState === 'boolean' ? record.includeState : undefined,
+      statePaths: Array.isArray(record.statePaths)
+        ? record.statePaths.filter((p): p is string => typeof p === 'string')
+        : undefined,
+    }
+  }
+  return null
 }
 
 function mapBadgeVariant(
@@ -91,10 +126,40 @@ function mapBadgeVariant(
   return !tone || tone === 'neutral' ? 'secondary' : tone
 }
 
-function formatChartValue(value: number, unit?: string): string {
-  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)
-  if (!unit) return formatted
-  return unit === '%' ? `${formatted}%` : `${formatted} ${unit}`
+const PREFIX_CURRENCY_UNITS = new Set([
+  '$',
+  'US$',
+  'HK$',
+  'NT$',
+  '¥',
+  '￥',
+  'CN¥',
+  'JP¥',
+  '€',
+  '£',
+  '₩',
+])
+
+export function formatChartValue(value: number, unit?: string): string {
+  const safeVal = Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : 0
+  if (!unit) {
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(safeVal)
+  }
+  const trimmedUnit = unit.trim()
+  if (!trimmedUnit) {
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(safeVal)
+  }
+  if (trimmedUnit === '%') {
+    const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(safeVal)
+    return `${formatted}%`
+  }
+  if (PREFIX_CURRENCY_UNITS.has(trimmedUnit)) {
+    const absFormatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(Math.abs(safeVal))
+    const sign = safeVal < 0 ? '-' : ''
+    return `${sign}${trimmedUnit}${absFormatted}`
+  }
+  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(safeVal)
+  return `${formatted} ${trimmedUnit}`
 }
 
 const CHART_HEIGHTS = { sm: 180, md: 224, lg: 280 } as const
@@ -106,6 +171,25 @@ const GRID_COLS = {
   '4': 'grid-cols-2 sm:grid-cols-4',
 } as const
 const NON_REVEAL_TYPES = new Set(['Stack', 'Grid'])
+
+interface OptionItem {
+  value: string
+  label: string
+}
+
+function sanitizeOptionItems(raw: unknown): OptionItem[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((opt): opt is Record<string, unknown> => Boolean(opt && typeof opt === 'object' && typeof (opt as { value?: unknown }).value === 'string'))
+    .map(opt => ({
+      value: String(opt.value),
+      label: String(opt.label ?? opt.value),
+    }))
+}
+
+function isTransientNumericDraft(trimmed: string): boolean {
+  return trimmed === '' || trimmed === '-' || trimmed === '+' || trimmed === '.' || trimmed === '-.' || trimmed === '+.'
+}
 
 function wrapRegistryWithStreamReveal(
   registry: ComponentRegistry,
@@ -123,6 +207,57 @@ function wrapRegistryWithStreamReveal(
         loading: { type: Boolean, default: undefined },
       },
       setup(componentProps, { slots }) {
+        const fieldId = useId()
+        const stateCtx = useStateStore()
+        const initialVal = (componentProps.element as { props?: Record<string, unknown> })?.props?.value
+        const isInputFocused = ref(false)
+        const inputDraft = ref(initialVal === undefined || initialVal === null ? '' : String(initialVal))
+        let lastCommitted: unknown = initialVal
+
+        if (name === 'Input') {
+          watch(
+            () => (componentProps.element as { props?: Record<string, unknown> })?.props?.value,
+            (next) => {
+              if (isInputFocused.value && Object.is(next, lastCommitted)) return
+              lastCommitted = next
+              inputDraft.value = next === undefined || next === null ? '' : String(next)
+            },
+          )
+        }
+
+        provide(GENERATIVE_UI_ELEMENT_HOST_KEY, {
+          fieldId,
+          setState: stateCtx.set,
+          isInputFocused,
+          inputDraft,
+          focusInputDraft(currentValue: unknown) {
+            lastCommitted = currentValue
+            inputDraft.value = currentValue === undefined || currentValue === null ? '' : String(currentValue)
+            isInputFocused.value = true
+          },
+          updateInputDraft(rawStr: string, isNumber: boolean, bindingPath?: string): boolean {
+            isInputFocused.value = true
+            inputDraft.value = rawStr
+            if (isNumber) {
+              const trimmed = rawStr.trim()
+              if (isTransientNumericDraft(trimmed)) return false
+              const parsed = Number(trimmed)
+              if (!Number.isFinite(parsed)) return false
+              lastCommitted = parsed
+              if (bindingPath) stateCtx.set(bindingPath, parsed)
+              return true
+            }
+            lastCommitted = rawStr
+            if (bindingPath) stateCtx.set(bindingPath, rawStr)
+            return true
+          },
+          blurInputDraft(currentValue: unknown) {
+            isInputFocused.value = false
+            lastCommitted = currentValue
+            inputDraft.value = currentValue === undefined || currentValue === null ? '' : String(currentValue)
+          },
+        })
+
         return () => {
           const el = componentProps.element as { props?: Record<string, unknown>, on?: Record<string, unknown> }
           const elProps = el?.props
@@ -133,12 +268,25 @@ function wrapRegistryWithStreamReveal(
               : name === 'Card'
                 ? 'fill'
                 : 'block'
-          const forceDisabled = name === 'Button'
-            && elementDispatchesAction(el, 'sendPrompt')
-            && Boolean(callbacks.isSendingDisabled?.())
+
+          let forceDisabled = false
+          let buttonTitle: string | undefined
+          if (name === 'Button') {
+            const sendPromptParams = extractSendPromptBindingParams(el, stateCtx.state.value)
+            if (sendPromptParams) {
+              const preview = composeActionPrompt(sendPromptParams, stateCtx.state.value)
+              const blockedPrompt = !preview || preview.startsWith('/')
+              forceDisabled = blockedPrompt || Boolean(callbacks.isSendingDisabled?.())
+              if (!blockedPrompt) {
+                buttonTitle = preview
+              }
+            }
+          }
+
           const forwardedElement = forceDisabled
             ? { ...el, props: { ...elProps, disabled: true } }
             : el
+
           return h(
             GenUiStreamReveal,
             { streaming: Boolean(componentProps.loading), layout, blur: name !== 'Card' },
@@ -150,6 +298,7 @@ function wrapRegistryWithStreamReveal(
                 on: componentProps.on,
                 bindings: componentProps.bindings,
                 loading: componentProps.loading,
+                ...(buttonTitle ? { title: buttonTitle } : {}),
               },
               slots,
             ),
@@ -180,15 +329,15 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
                           ? 'text-control font-medium text-foreground leading-snug'
                           : 'text-title font-semibold text-foreground leading-snug',
                       },
-                      renderScriptText(props.title),
+                      renderScriptText(String(props.title)),
                     )
                   : null,
                 props.description
-                  ? h('p', { class: 'text-body text-muted-foreground' }, renderScriptText(props.description))
+                  ? h('p', { class: 'text-body text-muted-foreground' }, renderScriptText(String(props.description)))
                   : null,
               ]),
               props.badge
-                ? h(Badge, { variant: mapBadgeVariant(props.badgeTone), class: 'shrink-0' }, () => renderScriptText(props.badge))
+                ? h(Badge, { variant: mapBadgeVariant(props.badgeTone), class: 'shrink-0' }, () => String(props.badge))
                 : null,
             ])
           : null
@@ -223,13 +372,13 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
           center: 'items-center',
           end: 'items-end',
           stretch: 'items-stretch',
-        }[props.align ?? (isHorizontal ? 'center' : 'stretch')]
+        }[props.align ?? (isHorizontal ? 'center' : 'stretch')] ?? 'items-stretch'
         const justify = {
           start: 'justify-start',
           center: 'justify-center',
           end: 'justify-end',
           between: 'justify-between',
-        }[props.justify ?? 'start']
+        }[props.justify ?? 'start'] ?? 'justify-start'
 
         return h(
           'div',
@@ -237,7 +386,7 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
             class: [
               'flex min-w-0',
               isHorizontal ? 'flex-row' : 'flex-col',
-              STACK_GAPS[props.gap ?? 'md'],
+              STACK_GAPS[props.gap ?? 'md'] ?? 'gap-4',
               align,
               justify,
               props.wrap ? 'flex-wrap' : '',
@@ -249,7 +398,7 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
 
       Grid: ({ props, children }) => h(
         'div',
-        { class: ['grid w-full min-w-0 items-stretch gap-x-6 gap-y-4', GRID_COLS[props.columns ?? '2']] },
+        { class: ['grid w-full min-w-0 items-stretch gap-x-6 gap-y-4', GRID_COLS[props.columns ?? '2'] ?? GRID_COLS['2']] },
         h(GenerativeUiScope, null, () => children),
       ),
 
@@ -282,9 +431,9 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
       },
 
       Metric: ({ props }) => h(MetricReadout, {
-        label: props.label,
+        label: String(props.label ?? ''),
         value: String(props.value ?? ''),
-        sub: props.sub,
+        sub: props.sub !== undefined ? String(props.sub) : undefined,
         status: props.status,
         framed: false,
         bordered: false,
@@ -293,14 +442,14 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
       Badge: ({ props }) => h(
         Badge,
         { variant: props.variant ?? 'secondary' },
-        () => renderScriptText(props.label),
+        () => String(props.label ?? ''),
       ),
 
       Callout: ({ props }) => {
         const insideCard = useInsideGenerativeUiCard()
         return h(CalloutBanner, {
-          title: props.title,
-          description: props.description,
+          title: props.title !== undefined ? String(props.title) : undefined,
+          description: props.description !== undefined ? String(props.description) : undefined,
           tone: props.tone ?? 'neutral',
           size: 'sm',
           bare: insideCard || Boolean(props.bare),
@@ -308,13 +457,14 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
       },
 
       Progress: ({ props }) => {
-        const clamped = Math.max(0, Math.min(100, Number(props.value ?? 0)))
-        const readout = props.valueLabel ?? `${Math.round(clamped)}%`
+        const rawNum = Number(props.value ?? 0)
+        const clamped = Number.isFinite(rawNum) ? Math.max(0, Math.min(100, rawNum)) : 0
+        const readout = props.valueLabel !== undefined ? String(props.valueLabel) : `${Math.round(clamped)}%`
         return h('div', { class: 'w-full space-y-1.5' }, [
           props.label || props.valueLabel !== undefined
             ? h('div', { class: 'flex items-center justify-between gap-2 text-body' }, [
-                h('span', { class: 'truncate text-muted-foreground' }, renderScriptText(props.label ?? '')),
-                h('span', { 'data-genui-tier': 'medium', class: 'shrink-0 font-medium tabular-nums text-foreground' }, renderScriptText(readout)),
+                h('span', { class: 'truncate text-muted-foreground' }, renderScriptText(String(props.label ?? ''))),
+                h('span', { 'data-genui-tier': 'medium', class: 'shrink-0 font-medium tabular-nums text-foreground' }, readout),
               ])
             : null,
           h(Progress, { modelValue: clamped }),
@@ -322,38 +472,49 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
       },
 
       Table: ({ props }) => {
+        const columns = Array.isArray(props.columns)
+          ? props.columns.filter(col => Boolean(col && typeof col === 'object' && typeof col.key === 'string'))
+          : []
+        if (columns.length === 0) return null
+        const rows = Array.isArray(props.rows)
+          ? props.rows.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object' && !Array.isArray(row)))
+          : []
+        const summary = props.summary && typeof props.summary === 'object' && !Array.isArray(props.summary)
+          ? props.summary
+          : undefined
+
         const insideCard = useInsideGenerativeUiCard()
         const alignClass = (align?: 'left' | 'center' | 'right') =>
           align === 'right' ? 'text-right tabular-nums' : align === 'center' ? 'text-center' : 'text-left whitespace-normal'
 
         return h('div', { class: 'w-full space-y-2' }, [
           props.title
-            ? h('h4', { 'data-genui-tier': 'medium', class: 'text-control font-medium text-foreground leading-snug' }, renderScriptText(props.title))
+            ? h('h4', { 'data-genui-tier': 'medium', class: 'text-control font-medium text-foreground leading-snug' }, renderScriptText(String(props.title)))
             : null,
           h(Table, { bordered: insideCard }, () => [
             h(TableHeader, null, () =>
               h(TableRow, null, () =>
-                props.columns.map(col =>
-                  h(TableHead, { key: col.key, class: alignClass(col.align) }, () => renderScriptText(col.label)),
+                columns.map(col =>
+                  h(TableHead, { key: col.key, class: alignClass(col.align) }, () => String(col.label ?? col.key)),
                 ),
               ),
             ),
             h(TableBody, null, () =>
-              props.rows.map((row, rowIdx) =>
+              rows.map((row, rowIdx) =>
                 h(TableRow, { key: rowIdx }, () =>
-                  props.columns.map((col) => {
-                    const raw = row[col.key]
+                  columns.map((col) => {
+                    const raw = Object.hasOwn(row, col.key) ? row[col.key] : undefined
                     const cellText = raw === null || raw === undefined ? '—' : String(raw)
                     return h(TableCell, { key: col.key, class: alignClass(col.align) }, () => renderScriptText(cellText))
                   }),
                 ),
               ),
             ),
-            props.summary
+            summary
               ? h(TableFooter, null, () =>
                   h(TableRow, null, () =>
-                    props.columns.map((col) => {
-                      const raw = props.summary?.[col.key]
+                    columns.map((col) => {
+                      const raw = Object.hasOwn(summary, col.key) ? summary[col.key] : undefined
                       const cellText = raw === null || raw === undefined ? '' : String(raw)
                       return h(
                         TableCell,
@@ -366,87 +527,134 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
               : null,
           ]),
           props.footnote
-            ? h('p', { class: 'text-caption text-muted-foreground' }, renderScriptText(props.footnote))
+            ? h('p', { class: 'text-caption text-muted-foreground' }, renderScriptText(String(props.footnote)))
             : null,
         ])
       },
 
       Chart: ({ props }) => {
+        const rawSeries = Array.isArray(props.series) ? props.series : []
+        const series = rawSeries
+          .filter(s => Boolean(s && typeof s === 'object'))
+          .map(s => ({
+            name: String(s.name ?? ''),
+            data: Array.isArray(s.data)
+              ? s.data.map((v) => {
+                  const n = typeof v === 'number' ? v : Number(v)
+                  return Number.isFinite(n) ? n : 0
+                })
+              : [],
+          }))
+        if (series.length === 0) return null
+
+        const categories = Array.isArray(props.xAxis) ? props.xAxis.map(v => String(v ?? '')) : []
         const formatter = (value: number) => formatChartValue(value, props.unit)
+
         return h('div', { class: 'w-full space-y-2' }, [
           props.title || props.subtitle
             ? h('div', { class: 'space-y-0.5' }, [
                 props.title
-                  ? h('h4', { 'data-genui-tier': 'medium', class: 'text-control font-medium text-foreground leading-snug' }, renderScriptText(props.title))
+                  ? h('h4', { 'data-genui-tier': 'medium', class: 'text-control font-medium text-foreground leading-snug' }, renderScriptText(String(props.title)))
                   : null,
                 props.subtitle
-                  ? h('p', { class: 'text-body text-muted-foreground' }, renderScriptText(props.subtitle))
+                  ? h('p', { class: 'text-body text-muted-foreground' }, renderScriptText(String(props.subtitle)))
                   : null,
               ])
             : null,
           h(DataChart, {
-            type: props.type,
-            categories: props.xAxis ?? [],
-            series: props.series,
+            type: props.type ?? 'bar',
+            categories,
+            series,
             stacked: Boolean(props.stacked),
-            height: CHART_HEIGHTS[props.height ?? 'md'],
-            yAxisMin: props.yAxisMin,
-            yAxisMax: props.yAxisMax,
+            height: CHART_HEIGHTS[props.height ?? 'md'] ?? CHART_HEIGHTS.md,
+            yAxisMin: typeof props.yAxisMin === 'number' && Number.isFinite(props.yAxisMin) ? props.yAxisMin : undefined,
+            yAxisMax: typeof props.yAxisMax === 'number' && Number.isFinite(props.yAxisMax) ? props.yAxisMax : undefined,
             yAxisLabelFormatter: props.unit ? formatter : undefined,
             valueFormatter: formatter,
           }),
           props.footnote
-            ? h('p', { class: 'text-caption text-muted-foreground' }, renderScriptText(props.footnote))
+            ? h('p', { class: 'text-caption text-muted-foreground' }, renderScriptText(String(props.footnote)))
             : null,
         ])
       },
 
       Tabs: ({ props, slots, bindings, emit }) => {
-        const [boundValue, setBoundValue] = useBoundProp<string>(props.value, bindings?.value)
-        const isBound = Boolean(bindings?.value)
-        const defaultTab = props.defaultValue ?? props.items[0]?.value ?? ''
-        const hasNamedPanels = props.items.some(item => typeof slots[item.value] === 'function')
+        const items = sanitizeOptionItems(props.items)
+        if (items.length === 0) return null
+        const host = useGenerativeUiElementHost()
+        const bindingPath = bindings?.value
+        const isBound = Boolean(bindingPath)
+        const currentValue = typeof props.value === 'string' ? props.value : undefined
+        const defaultTab = (typeof props.defaultValue === 'string' ? props.defaultValue : undefined) ?? items[0]?.value ?? ''
+        const hasNamedPanels = items.some(item => typeof slots[item.value] === 'function')
 
         return h(
           Tabs,
           {
-            ...(isBound ? { modelValue: boundValue ?? defaultTab } : { defaultValue: props.value ?? defaultTab }),
+            ...(isBound ? { modelValue: currentValue ?? defaultTab } : { defaultValue: currentValue ?? defaultTab }),
             class: 'w-full',
             'onUpdate:modelValue': (next: string | number) => {
               const str = String(next)
-              if (isBound) setBoundValue(str)
+              if (bindingPath) host?.setState(bindingPath, str)
               emit('change')
             },
           },
           () => [
             h(TabsList, null, () =>
-              props.items.map(item => h(TabsTrigger, { key: item.value, value: item.value }, () => renderScriptText(item.label))),
+              items.map(item => h(TabsTrigger, { key: item.value, value: item.value }, () => item.label)),
             ),
             ...(hasNamedPanels
-              ? props.items.map(item =>
+              ? items.map(item =>
                   h(TabsContent, { key: item.value, value: item.value, class: 'pt-3 space-y-4' }, () => slots[item.value]?.()),
                 )
-              : slots.default
-                ? [h('div', { class: 'pt-3 space-y-4' }, slots.default())]
+              : typeof slots.default === 'function'
+                ? items.map(item =>
+                    h(TabsContent, { key: item.value, value: item.value, class: 'pt-3 space-y-4' }, () => slots.default?.()),
+                  )
                 : []),
           ],
         )
       },
 
-      Accordion: ({ props, slots }) => h(
-        Accordion,
-        { type: props.type ?? 'single', collapsible: true, defaultValue: props.defaultValue, class: 'w-full' },
-        () => props.items.map(item =>
-          h(AccordionItem, { key: item.value, value: item.value }, () => [
-            h(AccordionTrigger, null, () => renderScriptText(item.title)),
-            h(
-              AccordionContent,
-              null,
-              () => slots[item.value]?.() ?? (item.content ? h('p', { class: 'text-body text-muted-foreground' }, renderScriptText(item.content)) : null),
-            ),
-          ]),
-        ),
-      ),
+      Accordion: ({ props, slots }) => {
+        const items = Array.isArray(props.items)
+          ? props.items.filter(item => Boolean(item && typeof item === 'object' && typeof item.value === 'string'))
+          : []
+        if (items.length === 0) return null
+
+        const mode = props.type === 'multiple' ? 'multiple' : 'single'
+        const normalizedDefaultValue = mode === 'multiple'
+          ? (Array.isArray(props.defaultValue)
+              ? props.defaultValue.map(String)
+              : typeof props.defaultValue === 'string' && props.defaultValue
+                ? [props.defaultValue]
+                : [])
+          : (typeof props.defaultValue === 'string'
+              ? props.defaultValue
+              : Array.isArray(props.defaultValue)
+                ? (typeof props.defaultValue[0] === 'string' ? props.defaultValue[0] : undefined)
+                : undefined)
+
+        return h(
+          Accordion,
+          {
+            type: mode,
+            collapsible: true,
+            defaultValue: normalizedDefaultValue,
+            class: 'w-full',
+          },
+          () => items.map(item =>
+            h(AccordionItem, { key: item.value, value: item.value }, () => [
+              h(AccordionTrigger, null, () => String(item.title ?? item.value)),
+              h(
+                AccordionContent,
+                null,
+                () => slots[item.value]?.() ?? (item.content ? h('p', { class: 'text-body text-muted-foreground' }, renderScriptText(String(item.content))) : null),
+              ),
+            ]),
+          ),
+        )
+      },
 
       Button: ({ props, on }) => {
         const press = on('press')
@@ -460,56 +668,68 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
             disabled: Boolean(props.disabled),
             onClick: () => press.emit(),
           },
-          () => props.label,
+          () => String(props.label ?? ''),
         )
       },
 
       Segmented: ({ props, bindings, emit }) => {
-        const [val, setVal] = useBoundProp<string>(props.value, bindings?.value)
-        const current = val ?? props.options[0]?.value
+        const options = sanitizeOptionItems(props.options)
+        if (options.length === 0) return null
+        const host = useGenerativeUiElementHost()
+        const bindingPath = bindings?.value
+        const current = (props.value !== undefined ? String(props.value) : undefined) ?? options[0]?.value
+        const label = props.label !== undefined ? String(props.label) : undefined
+        const help = props.help !== undefined ? String(props.help) : undefined
+
         const control = h(SegmentedControl, {
           modelValue: current,
-          items: props.options,
+          items: options,
+          ariaLabel: label || undefined,
           class: 'w-fit self-start',
           'onUpdate:modelValue': (next: string | number) => {
-            setVal(String(next))
+            if (bindingPath) host?.setState(bindingPath, String(next))
             emit('change')
           },
         })
-        if (!props.label && !props.help) return control
-        return h(FieldStack, { label: props.label ?? '', help: props.help }, () => control)
+        if (!label && !help) return control
+        return h(FieldStack, { label: label ?? '', help }, () => control)
       },
 
       Slider: ({ props, bindings, emit }) => {
-        const min = props.min ?? 0
-        const max = props.max ?? 100
-        const step = props.step ?? 1
-        const [val, setVal] = useBoundProp<number>(props.value, bindings?.value)
-        const numericVal = typeof val === 'number' && Number.isFinite(val) ? val : min
+        const host = useGenerativeUiElementHost()
+        const labelId = host?.fieldId ?? 'genui-slider'
+        const bindingPath = bindings?.value
+        const min = typeof props.min === 'number' && Number.isFinite(props.min) ? props.min : 0
+        const max = typeof props.max === 'number' && Number.isFinite(props.max) ? props.max : 100
+        const step = typeof props.step === 'number' && Number.isFinite(props.step) && props.step > 0 ? props.step : 1
+        const coercedVal = typeof props.value === 'number' ? props.value : Number(props.value)
+        const numericVal = Number.isFinite(coercedVal) ? coercedVal : min
         const stepDecimals = String(step).includes('.') ? (String(step).split('.')[1]?.length ?? 0) : 0
         const formatted = stepDecimals > 0 ? numericVal.toFixed(stepDecimals) : String(numericVal)
-        const readout = props.unit
-          ? (props.unit === '%' ? `${formatted}%` : `${formatted} ${props.unit}`)
-          : formatted
+        const readout = formatChartValue(Number(formatted), props.unit)
+        const label = props.label !== undefined ? String(props.label) : ''
+        const help = props.help !== undefined ? String(props.help) : undefined
 
         return h(
           FieldStack,
-          { help: props.help },
+          { help },
           {
             label: () => h('div', { class: 'flex items-baseline justify-between gap-3' }, [
-              h(Label, null, () => renderScriptText(props.label ?? '')),
-              h('span', { 'data-genui-tier': 'figure', class: 'shrink-0 text-control font-semibold tabular-nums text-foreground' }, renderScriptText(readout)),
+              h(Label, { id: labelId }, () => label),
+              h('span', { 'data-genui-tier': 'figure', class: 'shrink-0 text-control font-semibold tabular-nums text-foreground' }, readout),
             ]),
             default: () => h(Slider, {
               modelValue: [numericVal],
               min,
               max,
               step,
+              'aria-label': label || undefined,
+              'aria-labelledby': label ? labelId : undefined,
               class: 'py-1',
               'onUpdate:modelValue': (next?: number[]) => {
                 const first = next?.[0]
-                if (typeof first === 'number') {
-                  setVal(first)
+                if (typeof first === 'number' && Number.isFinite(first)) {
+                  if (bindingPath) host?.setState(bindingPath, first)
                   emit('change')
                 }
               },
@@ -519,60 +739,107 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
       },
 
       Input: ({ props, bindings, emit }) => {
-        const [val, setVal] = useBoundProp<string | number>(props.value, bindings?.value)
-        const fieldId = nextFieldId('input')
+        const host = useGenerativeUiElementHost()
+        const fieldId = host?.fieldId ?? 'genui-input'
+        const bindingPath = bindings?.value
+        const inputType = props.type ?? 'text'
+        const isNumber = inputType === 'number'
+        const label = props.label !== undefined ? String(props.label) : undefined
+        const help = props.help !== undefined ? String(props.help) : undefined
+        const placeholder = props.placeholder !== undefined ? String(props.placeholder) : undefined
+
+        const resolvedValueStr = props.value === undefined || props.value === null ? '' : String(props.value)
         const inputNode = h(Input, {
           id: fieldId,
-          type: props.type ?? 'text',
-          modelValue: val === undefined ? '' : String(val),
-          placeholder: props.placeholder,
+          type: isNumber ? 'text' : inputType,
+          inputmode: isNumber ? 'decimal' : undefined,
+          'aria-label': !label ? (placeholder || inputType || 'Input') : undefined,
+          modelValue: host && host.isInputFocused.value ? host.inputDraft.value : resolvedValueStr,
+          placeholder,
           'onUpdate:modelValue': (next: string | number) => {
-            setVal(props.type === 'number' ? (next === '' ? 0 : Number(next)) : String(next))
-            emit('change')
+            const committed = host?.updateInputDraft(String(next), isNumber, bindingPath) ?? false
+            if (committed) emit('change')
+          },
+          onFocus: () => {
+            host?.focusInputDraft(props.value)
+          },
+          onBlur: () => {
+            host?.blurInputDraft(props.value)
           },
         })
-        if (!props.label && !props.help) return inputNode
-        return h(FieldStack, { label: props.label ?? '', for: fieldId, help: props.help }, () => inputNode)
+
+        if (!label && !help) return inputNode
+        return h(FieldStack, { label: label ?? '', for: fieldId, help }, () => inputNode)
       },
 
       Select: ({ props, bindings, emit }) => {
-        const [val, setVal] = useBoundProp<string>(props.value, bindings?.value)
-        const fieldId = nextFieldId('select')
+        const options = sanitizeOptionItems(props.options)
+        if (options.length === 0) return null
+        const host = useGenerativeUiElementHost()
+        const fieldId = host?.fieldId ?? 'genui-select'
+        const bindingPath = bindings?.value
+        const label = props.label !== undefined ? String(props.label) : undefined
+        const help = props.help !== undefined ? String(props.help) : undefined
+        const placeholder = props.placeholder !== undefined ? String(props.placeholder) : undefined
+
         const selectNode = h(
           Select,
           {
-            modelValue: val,
+            modelValue: props.value !== undefined ? String(props.value) : undefined,
             'onUpdate:modelValue': (next: unknown) => {
               if (next !== null && next !== undefined) {
-                setVal(String(next))
+                if (bindingPath) host?.setState(bindingPath, String(next))
                 emit('change')
               }
             },
           },
           () => [
-            h(SelectTrigger, { id: fieldId, class: 'w-full' }, () => h(SelectValue, { placeholder: props.placeholder })),
+            h(
+              SelectTrigger,
+              {
+                id: fieldId,
+                'aria-label': !label ? (placeholder || 'Select option') : undefined,
+                class: 'w-full',
+              },
+              () => h(SelectValue, { placeholder }),
+            ),
             h(SelectContent, null, () =>
-              props.options.map(opt => h(SelectItem, { key: opt.value, value: opt.value }, () => renderScriptText(opt.label))),
+              options.map(opt => h(SelectItem, { key: opt.value, value: opt.value }, () => opt.label)),
             ),
           ],
         )
-        if (!props.label && !props.help) return selectNode
-        return h(FieldStack, { label: props.label ?? '', for: fieldId, help: props.help }, () => selectNode)
+        if (!label && !help) return selectNode
+        return h(FieldStack, { label: label ?? '', for: fieldId, help }, () => selectNode)
       },
 
       Switch: ({ props, bindings, emit }) => {
-        const [checked, setChecked] = useBoundProp<boolean>(props.checked, bindings?.checked)
-        return h(
-          SettingsRow,
-          { label: props.label, description: props.description, divider: false },
-          () => h(Switch, {
-            modelValue: Boolean(checked),
+        const host = useGenerativeUiElementHost()
+        const fieldId = host?.fieldId ?? 'genui-switch'
+        const bindingPath = bindings?.checked
+        const label = String(props.label ?? '')
+        const description = props.description !== undefined ? String(props.description) : undefined
+
+        return h('div', { class: 'flex items-center justify-between gap-4 py-1' }, [
+          h('div', { class: 'min-w-0 space-y-1' }, [
+            h(
+              Label,
+              { for: fieldId, class: 'cursor-pointer text-control font-medium leading-snug text-foreground' },
+              () => label,
+            ),
+            description
+              ? h('p', { class: 'text-body leading-relaxed text-muted-foreground' }, renderScriptText(description))
+              : null,
+          ]),
+          h(Switch, {
+            id: fieldId,
+            'aria-label': label || undefined,
+            modelValue: Boolean(props.checked),
             'onUpdate:modelValue': (next: boolean) => {
-              setChecked(Boolean(next))
+              if (bindingPath) host?.setState(bindingPath, Boolean(next))
               emit('change')
             },
           }),
-        )
+        ])
       },
     },
 
@@ -580,7 +847,8 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
       sendPrompt: async (params, _setState, state) => {
         if (!params || callbacks.isSendingDisabled?.()) return
         const composed = composeActionPrompt(params, state)
-        if (composed) await callbacks.onSendPrompt(composed)
+        if (!composed || composed.startsWith('/')) return
+        await callbacks.onSendPrompt(composed)
       },
       copyText: async (params) => {
         if (params?.text) await callbacks.onCopyText(params.text)

@@ -107,9 +107,13 @@ func (s *NativeToolSource) SetProviders(providers []ToolProvider) {
 	}
 	filtered := make([]ToolProvider, 0, len(providers))
 	for _, provider := range providers {
-		if provider != nil {
-			filtered = append(filtered, provider)
+		if provider == nil {
+			continue
 		}
+		if _, ok := provider.(*GenerativeUIProvider); ok {
+			continue
+		}
+		filtered = append(filtered, provider)
 	}
 	s.mu.Lock()
 	s.providers = filtered
@@ -481,7 +485,7 @@ func (s *NativeToolSource) allowed(name string) bool {
 		return false
 	}
 	normalized := strings.TrimSpace(name)
-	if normalized == "" {
+	if normalized == "" || normalized == ToolGetGenerativeUIGuide().String() {
 		return false
 	}
 	if _, ok := s.allow[normalized]; ok {

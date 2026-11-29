@@ -18,15 +18,19 @@ var generativeUIGuideRaw string
 var generativeUIGuideText = strings.TrimSpace(generativeUIGuideRaw)
 
 // GenerativeUIProvider registers the read-only on-demand guide tool for inline
-// Generative UI (`spec` blocks) in chat sessions whose client renders them
-// (Memoh Web and Desktop). External IM platforms, subagents, discuss, and
-// scheduled runs never see the tool, keeping the catalog and layout
-// specification out of the static system prompt until a turn actually needs it.
+// Generative UI (`spec` blocks) strictly for Memoh's native agent runtime in
+// chat sessions whose client renders them (Memoh Web and Desktop). External
+// runtimes (Claude Code, Codex, OpenCode, ACP/MCP tool gateways), external IM
+// platforms, subagents, discuss, and scheduled runs never see the tool, keeping
+// the catalog and layout specification out of the static system prompt until a
+// native Web/Desktop chat turn actually needs it.
 type GenerativeUIProvider struct{}
 
 func NewGenerativeUIProvider(_ *slog.Logger) *GenerativeUIProvider {
 	return &GenerativeUIProvider{}
 }
+
+func (*GenerativeUIProvider) ProviderLabel() string { return "generative_ui" }
 
 func (*GenerativeUIProvider) Usage(_ context.Context, _ SessionContext, available AvailableTools) string {
 	guideRef, ok := available.Ref(ToolGetGenerativeUIGuide())
@@ -46,8 +50,28 @@ func (*GenerativeUIProvider) Usage(_ context.Context, _ SessionContext, availabl
 	})
 }
 
+// ToolNotice warns non-rendering external IM chat sessions not to continue
+// emitting ```spec blocks when a shared thread previously loaded the guide on
+// Web or Desktop.
+func (*GenerativeUIProvider) ToolNotice(_ context.Context, session SessionContext) string {
+	if session.IsSubagent {
+		return ""
+	}
+	if session.SessionType != "" && session.SessionType != sessionmode.Chat {
+		return ""
+	}
+	if strings.TrimSpace(session.CurrentPlatform) == "" || PlatformRendersGenerativeUI(session.CurrentPlatform) {
+		return ""
+	}
+	return usageSection("Inline Generative UI", []string{
+		"This channel does not render `spec` blocks; reply in ordinary Markdown even if earlier turns loaded the UI guide or emitted `spec` blocks.",
+	})
+}
+
 type getGenerativeUIGuideArgs struct{}
 
+// Tools exposes get_generative_ui_guide exclusively to Memoh's native chat
+// runtime on platforms that render inline Generative UI (Web and Desktop).
 func (*GenerativeUIProvider) Tools(_ context.Context, session SessionContext) ([]toolexec.Tool, error) {
 	if session.IsSubagent {
 		return nil, nil

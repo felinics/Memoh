@@ -78,8 +78,6 @@ export const generativeUiCatalog = defineCatalog(schema, {
         value: z.union([z.string(), z.number()]),
         sub: z.string().optional(),
         status: z.enum(['ok', 'warn', 'error']).optional(),
-        framed: z.boolean().optional(),
-        bordered: z.boolean().optional(),
       }),
     },
     Badge: {
@@ -133,22 +131,20 @@ export const generativeUiCatalog = defineCatalog(schema, {
       }),
     },
     Tabs: {
-      description: 'Underline tab bar for switching panels (`slots.<value>` or bound `value` + `visible`).',
+      description: 'Underline tab bar for switching panels (`slots.<value>`).',
       props: z.object({
         items: z.array(optionSchema).min(1),
         value: z.string().optional(),
         defaultValue: z.string().optional(),
       }),
-      slots: ['default'],
     },
     Accordion: {
       description: 'Collapsible disclosure list for expandable sections.',
       props: z.object({
         items: z.array(accordionItemSchema).min(1),
         type: z.enum(['single', 'multiple']).optional(),
-        defaultValue: z.string().optional(),
+        defaultValue: z.union([z.string(), z.array(z.string())]).optional(),
       }),
-      slots: ['default'],
     },
     Button: {
       description: 'Action button. Bind `on.press` to `sendPrompt`, `openUrl`, `setState`, or `copyText`.',

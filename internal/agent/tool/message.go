@@ -52,6 +52,7 @@ func (*MessageProvider) Usage(_ context.Context, session SessionContext, availab
 		}
 		parts = append(parts, "Reference images as ![description](/data/path.png) and files as [name](/data/path) in Markdown text. There is no attachments parameter. If the result reports partial=true, prose was delivered but some media could not be shared; do not resend the whole message.")
 		parts = append(parts, "Use `message.parts` only when a messaging tool needs precise structured output such as link/code_block/mention/heading/blockquote/list_item parts or inline styles; keep ordinary prose and Markdown in `text`.")
+		parts = append(parts, "Never put inline `spec` Generative UI blocks in "+sendRef+" messages; external channels do not render them, so write ordinary Markdown instead.")
 		if messagingSessionSupportsMarkdownMath(session) {
 			parts = append(parts, "For Telegram targets, write math in Markdown text as `\\(...\\)` for inline LaTeX and `\\[...\\]` for display LaTeX; do not use `$` or `$$` as math delimiters, write prices as plain text, and do not wrap formulas in code blocks unless you want to show source code.")
 		}

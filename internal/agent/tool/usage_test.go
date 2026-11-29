@@ -241,8 +241,12 @@ func TestMessageProviderUsageGatesRegisteredTools(t *testing.T) {
 
 	got := provider.Usage(context.Background(), session, availableToolsForTest(ToolSend()))
 	assertUsageItemsAreBulleted(t, got)
+	assertNoMultipleToolSentencesOnOneLine(t, got)
 	if !strings.Contains(got, "`send`") {
 		t.Fatalf("Usage with send should mention send, got:\n%s", got)
+	}
+	if !strings.Contains(got, "`spec`") || !strings.Contains(got, "ordinary Markdown") {
+		t.Fatalf("Usage with send should forbid inline spec blocks in outbound channel messages, got:\n%s", got)
 	}
 	if strings.Contains(got, "`react`") {
 		t.Fatalf("Usage with only send should not mention react, got:\n%s", got)
@@ -253,8 +257,8 @@ func TestMessageProviderUsageGatesRegisteredTools(t *testing.T) {
 	if !strings.Contains(got, "`react`") {
 		t.Fatalf("Usage with react should mention react, got:\n%s", got)
 	}
-	if strings.Contains(got, "`send`") {
-		t.Fatalf("Usage with only react should not mention send, got:\n%s", got)
+	if strings.Contains(got, "`send`") || strings.Contains(got, "`spec`") {
+		t.Fatalf("Usage with only react should not mention send or spec, got:\n%s", got)
 	}
 
 	currentSession := SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "telegram", ReplyTarget: "chat-1"}

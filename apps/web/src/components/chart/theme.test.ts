@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import {
   buildAxisTooltipFormatter,
@@ -130,6 +131,38 @@ describe('shared ECharts theme & option builder', () => {
       mockTheme,
     ) as { yAxis: { scale?: boolean } }
     expect(narrowBar.yAxis.scale).toBeUndefined()
+
+    const explicitZeroMin = buildChartOption(
+      {
+        type: 'line',
+        categories: ['W0', 'W4'],
+        series: [{ name: 'Weight', data: [78, 68] }],
+        yAxisMin: 0,
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean, min?: number } }
+    expect(explicitZeroMin.yAxis.min).toBe(0)
+    expect(explicitZeroMin.yAxis.scale).toBeUndefined()
+
+    const flatLine = buildChartOption(
+      {
+        type: 'line',
+        categories: ['D1', 'D2', 'D3'],
+        series: [{ name: 'Flat', data: [75, 75, 75] }],
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean } }
+    expect(flatLine.yAxis.scale).toBeUndefined()
+
+    const singlePointLine = buildChartOption(
+      {
+        type: 'line',
+        categories: ['D1'],
+        series: [{ name: 'Single', data: [75] }],
+      },
+      mockTheme,
+    ) as { yAxis: { scale?: boolean } }
+    expect(singlePointLine.yAxis.scale).toBeUndefined()
   })
 
   it('escapes HTML entities in axis and item tooltip formatters', () => {

@@ -1058,7 +1058,8 @@ func acpToolProviders(providers []agenttools.ToolProvider) []agenttools.ToolProv
 		if provider == nil {
 			continue
 		}
-		if _, ok := provider.(*agenttools.FederationProvider); ok {
+		switch provider.(type) {
+		case *agenttools.FederationProvider, *agenttools.GenerativeUIProvider:
 			continue
 		}
 		filtered = append(filtered, provider)
