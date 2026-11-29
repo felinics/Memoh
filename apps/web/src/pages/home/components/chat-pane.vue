@@ -3428,33 +3428,39 @@ useUnfocusedComposerInput({
   onPaste: handlePaste,
 })
 
+function composerBaseActionInput() {
+  return {
+    streaming: streaming.value,
+    awaitingFirstSend: firstSendAwaiting.value,
+    stopping: stopPending.value,
+    queuePending: queueSubmissionGate.pending,
+    active: isActive.value,
+    hasBot: !!currentBotId.value,
+    hasSession: !!activeSessionId.value,
+    readOnly: composerReadOnly.value,
+    // An unresolved session summary holds the send the same way loading history does.
+    loadingMessages: loadingMessages.value || activeSessionSummaryUnresolved.value,
+    configPending: composerAgentConfigPending.value ? ('agent' as const)
+      : runtimeModeChanging.value ? ('mode' as const)
+        : composerHasNoModel.value && composerModelResolving.value ? ('model' as const)
+          : false as const,
+    hasNoModel: composerHasNoModel.value,
+    modeUnavailable: !!runtimeModeUnavailableReason.value,
+    modeChangeDisabled: runtimeModeDisabled.value,
+    agentUnavailable: !!defaultExternalAgentComposerError.value && !hasExplicitSessionSelection.value,
+    runtimeCommands: composerRuntimeCommands.value,
+    runtimeCommandsUnresolved: activeUsesExternalAgentComposer.value && !runtimeControlSnapshot.value,
+    goalBlocked: !!goalExecutionBlockedReason.value,
+  }
+}
+
 const composerAction = computed(() => resolveComposerAction({
+  ...composerBaseActionInput(),
   text: inputText.value,
   hasFiles: pendingFiles.value.length > 0,
   hasSkills: skillSlashEnabled.value && requestedSkills.value.length > 0,
-  streaming: streaming.value,
-  awaitingFirstSend: firstSendAwaiting.value,
-  stopping: stopPending.value,
-  queuePending: queueSubmissionGate.pending,
-  active: isActive.value,
-  hasBot: !!currentBotId.value,
-  hasSession: !!activeSessionId.value,
-  readOnly: composerReadOnly.value,
-  // An unresolved session summary holds the send the same way loading history does.
-  loadingMessages: loadingMessages.value || activeSessionSummaryUnresolved.value,
-  configPending: composerAgentConfigPending.value ? 'agent'
-    : runtimeModeChanging.value ? 'mode'
-      : composerHasNoModel.value && composerModelResolving.value ? 'model'
-        : false,
-  hasNoModel: composerHasNoModel.value,
-  modeUnavailable: !!runtimeModeUnavailableReason.value,
-  modeChangeDisabled: runtimeModeDisabled.value,
-  agentUnavailable: !!defaultExternalAgentComposerError.value && !hasExplicitSessionSelection.value,
   localCommand: localQuickActionIDForSlash(inputText.value.trim()),
-  runtimeCommands: composerRuntimeCommands.value,
-  runtimeCommandsUnresolved: activeUsesExternalAgentComposer.value && !runtimeControlSnapshot.value,
   goalDraft: goalDraftEnabled.value,
-  goalBlocked: !!goalExecutionBlockedReason.value,
 }))
 const composerButton = computed(() => composerActionPresentation(composerAction.value))
 const composerActionReason = computed(() => {
@@ -4531,23 +4537,19 @@ function handleSendButton() {
 
 const inlinePromptSending = ref(false)
 
-const canSendInlinePrompt = computed(() =>
-  !streaming.value
-  && !creatingSession.value
-  && !firstSendAwaiting.value
-  && !stopPending.value
-  && !loadingMessages.value
-  && !activeSessionSummaryUnresolved.value
-  && !composerReadOnly.value
-  && !activeChatReadOnly.value
-  && !!currentBotId.value
-  && !composerAgentConfigPending.value
-  && !runtimeModeChanging.value
-  && !runtimeModeUnavailableReason.value
-  && !(defaultExternalAgentComposerError.value && !hasExplicitSessionSelection.value)
-  && !composerHasNoModel.value
-  && !inlinePromptSending.value,
-)
+const canSendInlinePrompt = computed(() => {
+  if (inlinePromptSending.value || activeChatReadOnly.value || creatingSession.value) return false
+  const probe = resolveComposerAction({
+    ...composerBaseActionInput(),
+    active: true,
+    text: 'x',
+    hasFiles: false,
+    hasSkills: false,
+    localCommand: '',
+    goalDraft: false,
+  })
+  return probe.kind === 'send' && !probe.blockedReason
+})
 
 async function sendInlinePrompt(prompt: string) {
   const sendText = prompt.trim()

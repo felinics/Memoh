@@ -71,11 +71,10 @@ import { type Spec } from '@json-render/core'
 import { JSONUIProvider, Renderer } from '@json-render/vue'
 import { AutoHeight, Skeleton, toast, useClipboard } from '@felinic/ui'
 import { useI18n } from 'vue-i18n'
-import { canOpenDesktopExternalUrl, openDesktopExternalUrl } from '@/lib/external-url'
 import { prefersReducedMotion } from '@/lib/runtime-env'
 import { useChatInlinePromptReady, useChatInlinePromptSender } from '@/pages/home/composables/useChatViewContext'
 import ChatCodeBlock from '@/pages/home/components/chat-code-block.vue'
-import { createGenerativeUiRegistry, resolveSafeExternalUrl } from './registry'
+import { createGenerativeUiRegistry } from './registry'
 import { createSafeStateStore, generativeUiDirectives, IncrementalSpecCompiler } from './spec-stream'
 
 const props = withDefaults(defineProps<{
@@ -95,7 +94,6 @@ const compiler = new IncrementalSpecCompiler(stateStore)
 const compiledSpec = shallowRef<Spec | null>(null)
 const hasRenderableRoot = shallowRef(false)
 const renderFailed = ref(false)
-const localPromptInFlight = ref(false)
 
 onErrorCaptured(() => {
   renderFailed.value = true
@@ -130,7 +128,6 @@ function expandStatusLine() {
     statusExpanded.value = true
     return
   }
-  // Paint one collapsed 0fr frame first so initial streaming mount animates open smoothly.
   statusFrame1 = requestAnimationFrame(() => {
     statusFrame1 = null
     statusFrame2 = requestAnimationFrame(() => {
@@ -147,7 +144,6 @@ function collapseStatusLine() {
     statusMounted.value = false
     return
   }
-  // Fallback unmount in case background-tab throttling skips transitionend.
   statusUnmountTimer = setTimeout(() => {
     statusUnmountTimer = null
     if (!statusExpanded.value) statusMounted.value = false
@@ -155,8 +151,7 @@ function collapseStatusLine() {
 }
 
 function handleStatusTransitionEnd(event: TransitionEvent) {
-  if (event.target !== event.currentTarget) return
-  if (event.propertyName !== 'grid-template-rows') return
+  if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') return
   if (!statusExpanded.value) {
     clearStatusTimers()
     statusMounted.value = false
@@ -180,18 +175,7 @@ watch(
 )
 
 const { registry, handlers } = createGenerativeUiRegistry({
-  onSendPrompt: async (prompt: string) => {
-    const trimmed = prompt.trim()
-    if (!trimmed || trimmed.startsWith('/')) return
-    if (localPromptInFlight.value || !canSendInlinePrompt.value || Boolean(props.streaming)) return
-    localPromptInFlight.value = true
-    try {
-      await sendInlinePrompt(trimmed)
-    }
-    finally {
-      localPromptInFlight.value = false
-    }
-  },
+  onSendPrompt: prompt => sendInlinePrompt(prompt),
   onCopyText: async (text: string) => {
     const ok = await copyText(text)
     if (!ok) {
@@ -200,17 +184,7 @@ const { registry, handlers } = createGenerativeUiRegistry({
     }
     toast.success(t('common.copied'))
   },
-  onOpenUrl: async (url: string) => {
-    const safeUrl = resolveSafeExternalUrl(url)
-    if (!safeUrl) return
-    if (canOpenDesktopExternalUrl()) {
-      await openDesktopExternalUrl(safeUrl)
-      return
-    }
-    window.open(safeUrl, '_blank', 'noopener,noreferrer')
-  },
-  isSendingDisabled: () =>
-    localPromptInFlight.value || !canSendInlinePrompt.value || Boolean(props.streaming),
+  isSendingDisabled: () => !canSendInlinePrompt.value || Boolean(props.streaming),
 })
 
 const actionHandlers = computed(() =>

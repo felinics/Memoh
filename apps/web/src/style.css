@@ -556,13 +556,11 @@
 /* Inline Generative UI (`[data-generative-ui]`) emits the same `.chat-latin` /
  * `.chat-cjk` runs as `md-text`, mapped onto the same paired chat weight tokens
  * so tables, spec grids, and labels share exact CJK/Latin weight harmony with
- * surrounding prose. Display figures keep `1em` so hero digits do not shrink. */
+ * surrounding prose. */
 :is([data-chat-content], .markstream-vue) [data-genui-tier="medium"] .chat-latin { font-weight: var(--chat-latin-h4); }
 :is([data-chat-content], .markstream-vue) [data-genui-tier="medium"] .chat-cjk { font-weight: var(--chat-cjk-h4); }
 :is([data-chat-content], .markstream-vue) [data-genui-tier="heading"] .chat-latin { font-weight: var(--chat-latin-h3); }
 :is([data-chat-content], .markstream-vue) [data-genui-tier="heading"] .chat-cjk { font-weight: var(--chat-cjk-h3); }
-:is([data-chat-content], .markstream-vue) [data-genui-tier="figure"] .chat-latin { font-weight: var(--chat-latin-h2); font-size: 1em; letter-spacing: inherit; }
-:is([data-chat-content], .markstream-vue) [data-genui-tier="figure"] .chat-cjk { font-weight: var(--chat-cjk-h2); }
 
 /* User prompt text — ONE rule shared by the sent bubble (collapsible-user-text)
  * and its in-place edit field (message-item.vue), so pressing Edit changes no

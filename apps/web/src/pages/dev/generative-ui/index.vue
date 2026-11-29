@@ -111,7 +111,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Badge, Button, SegmentedControl, toast } from '@felinic/ui'
 import ChatGenerativeUiBlock from '@/components/generative-ui/chat-generative-ui-block.vue'
 import { GenUiScriptText } from '@/components/generative-ui/script-text'
-import { provideChatInlinePromptSender, provideChatViewTarget } from '@/pages/home/composables/useChatViewContext'
+import {
+  provideChatInlinePromptReady,
+  provideChatInlinePromptSender,
+  provideChatViewTarget,
+} from '@/pages/home/composables/useChatViewContext'
 import { useSettingsStore } from '@/store/settings'
 
 interface BenchPreset {
@@ -212,6 +216,7 @@ let streamTimer: ReturnType<typeof setInterval> | null = null
 
 const dummyTarget = ref({ botId: 'dev-bench', sessionId: 'dev-session', viewId: 'chat' })
 provideChatViewTarget(dummyTarget)
+provideChatInlinePromptReady(computed(() => !isStreaming.value))
 provideChatInlinePromptSender(async (prompt: string) => {
   lastSentPrompt.value = prompt
   toast.success(`捕获追问：${prompt}`)
