@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	dbstore "github.com/felinics/memoh/internal/db/store"
 )
 
@@ -42,8 +44,8 @@ func (s *testAccountStore) GetByUserID(context.Context, string) (dbstore.Account
 	return s.record, s.getErr
 }
 
-func (*testAccountStore) GetByIdentity(context.Context, string) (dbstore.AccountRecord, error) {
-	return dbstore.AccountRecord{}, errors.New("not implemented")
+func (s *testAccountStore) GetByIdentity(context.Context, string) (dbstore.AccountRecord, error) {
+	return s.record, s.getErr
 }
 
 func (*testAccountStore) List(context.Context) ([]dbstore.AccountRecord, error) { return nil, nil }
@@ -190,4 +192,60 @@ func TestUpdateProfileMergesChatExamplesSidebarEntryHidden(t *testing.T) {
 	if got, want := store.profileUpdated.Metadata, `{"chat_examples_sidebar_entry_hidden":false,"onboarding_completed":true}`; got != want {
 		t.Fatalf("metadata = %s, want %s", got, want)
 	}
+}
+
+func TestLoginVerifiesPasswordBeforeCheckingInactiveStatus(t *testing.T) {
+	t.Parallel()
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+
+	t.Run("inactive account with wrong password returns ErrInvalidCredentials", func(t *testing.T) {
+		t.Parallel()
+		svc := NewService(nil, &testAccountStore{
+			record: dbstore.AccountRecord{
+				ID:              "user-1",
+				Username:        "alice",
+				PasswordHash:    string(hash),
+				HasPasswordHash: true,
+				IsActive:        false,
+			},
+		})
+		if _, err := svc.Login(context.Background(), "alice", "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("Login() error = %v, want ErrInvalidCredentials", err)
+		}
+	})
+
+	t.Run("inactive account without password hash returns ErrInvalidCredentials", func(t *testing.T) {
+		t.Parallel()
+		svc := NewService(nil, &testAccountStore{
+			record: dbstore.AccountRecord{
+				ID:              "user-1",
+				Username:        "alice",
+				HasPasswordHash: false,
+				IsActive:        false,
+			},
+		})
+		if _, err := svc.Login(context.Background(), "alice", "any-password"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("Login() error = %v, want ErrInvalidCredentials", err)
+		}
+	})
+
+	t.Run("inactive account with matching password returns ErrInactiveAccount", func(t *testing.T) {
+		t.Parallel()
+		svc := NewService(nil, &testAccountStore{
+			record: dbstore.AccountRecord{
+				ID:              "user-1",
+				Username:        "alice",
+				PasswordHash:    string(hash),
+				HasPasswordHash: true,
+				IsActive:        false,
+			},
+		})
+		if _, err := svc.Login(context.Background(), "alice", "correct-password"); !errors.Is(err, ErrInactiveAccount) {
+			t.Fatalf("Login() error = %v, want ErrInactiveAccount", err)
+		}
+	})
 }

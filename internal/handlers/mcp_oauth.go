@@ -171,6 +171,7 @@ type oauthExchangeRequest struct {
 // @Param payload body oauthExchangeRequest true "Authorization code and state"
 // @Success 200 {object} map[string]bool
 // @Failure 400 {object} server.Problem
+// @Failure 502 {object} server.Problem
 // @Router /bots/{bot_id}/mcp/{id}/oauth/exchange [post].
 func (h *MCPOAuthHandler) Exchange(c echo.Context) error {
 	var req oauthExchangeRequest
@@ -189,17 +190,21 @@ func (h *MCPOAuthHandler) Exchange(c echo.Context) error {
 
 	_, err := h.oauthService.HandleCallback(c.Request().Context(), state, code)
 	if err != nil {
-		switch {
-		case errors.Is(err, mcp.ErrOAuthStateInvalid):
-			return apperror.Wrap(apperror.CodeOAuthStateInvalid, err, nil)
-		case errors.Is(err, mcp.ErrTokenExchange):
-			return apperror.Wrap(apperror.CodeHTTPBadGateway, errs.WrapDependency(err, "exchange mcp oauth code"), nil)
-		default:
-			return errs.Wrap(err, "exchange mcp oauth code")
-		}
+		return mcpOAuthExchangeError(err)
 	}
 
 	return c.JSON(http.StatusOK, map[string]bool{"success": true})
+}
+
+func mcpOAuthExchangeError(err error) error {
+	switch {
+	case errors.Is(err, mcp.ErrOAuthStateInvalid):
+		return apperror.Wrap(apperror.CodeOAuthStateInvalid, err, nil)
+	case errors.Is(err, mcp.ErrTokenExchange):
+		return apperror.Wrap(apperror.CodeMCPOAuthTokenExchangeFailed, errs.WrapDependency(err, "exchange mcp oauth code"), nil)
+	default:
+		return errs.Wrap(err, "exchange mcp oauth code")
+	}
 }
 
 // Callback godoc

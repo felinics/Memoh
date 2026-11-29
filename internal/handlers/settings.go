@@ -92,6 +92,7 @@ func (h *SettingsHandler) Get(c echo.Context) error {
 // @Param payload body settings.UpsertRequest true "Settings payload"
 // @Success 200 {object} settings.Settings
 // @Failure 400 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 503 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /bots/{bot_id}/settings [put]
@@ -127,7 +128,7 @@ func (h *SettingsHandler) Upsert(c echo.Context) error {
 			return modelRefErr
 		}
 		if errors.Is(err, settings.ErrModelIDAmbiguous) {
-			return echo.NewHTTPError(http.StatusConflict, "model_id is duplicated across providers; select by model UUID")
+			return apperror.Wrap(apperror.CodeModelIDAmbiguous, err, nil)
 		}
 		return errs.Wrap(err, "update bot settings")
 	}

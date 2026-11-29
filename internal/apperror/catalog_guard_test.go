@@ -301,8 +301,11 @@ func TestCatalogGolden(t *testing.T) {
 }
 
 // sessionCodes are the codes that answer 401. The Web client signs out on a
-// 401, so only a missing or invalid Memoh session answers with it.
+// 401, so only a missing or invalid Memoh session answers with it, plus
+// auth.invalid_credentials on /auth/login (which the Web API client exempts
+// from global sign-out).
 var sessionCodes = map[Code]struct{}{
+	CodeAuthInvalidCredentials:                 {},
 	CodeHTTPUnauthorized:                       {},
 	CodeContextLifecycleAuthenticationRequired: {},
 }
@@ -337,6 +340,9 @@ var declaredFaults = map[Code]Fault{
 	CodeRuntimePromptFailed:                FaultDependency,
 	CodeExternalRuntimeSessionResumeFailed: FaultDependency,
 	CodeMCPOAuthDiscoveryFailed:            FaultDependency,
+	CodeMCPOAuthTokenExchangeFailed:        FaultDependency,
+	CodeRegistryAppInvalid:                 FaultDependency,
+	CodeRegistryUnavailable:                FaultDependency,
 	CodeExternalRuntimeUsageLimited:        FaultDependency,
 	CodeACPConfigUpdateFailed:              FaultDependency,
 	CodeConnectorOAuthClientNotConfigured:  FaultDependency,

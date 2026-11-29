@@ -193,15 +193,22 @@
       "dependencies_unavailable": "此服务器未启用工作区依赖服务，应用无法管理依赖。请联系管理员。",
       "not_found": "未找到该应用安装记录",
       "operation_failed": "应用操作失败",
+      "operation_timeout": "应用操作超时，请先查看应用状态再重试",
       "prerequisite_failed": "所需的前置依赖安装失败。请先处理该依赖，再重试。",
       "request_invalid": "应用请求无效"
     },
+    "auth": {
+      "account_inactive": "这个账号已停用，请联系管理员",
+      "invalid_credentials": "用户名或密码不正确"
+    },
     "bot": {
+      "create_request_deleted": "这个 Bot 正在删除，请返回重新创建",
       "name_invalid": "名称需为 2-63 个小写字母、数字或连字符，并以字母或数字开头；部分名称为保留名",
       "name_taken": "该名称已被占用",
       "not_found": "这个 Bot 已不存在，请返回 Bot 列表重新选择"
     },
     "bot_access": {
+      "grant_exists": "该成员已有此 Bot 的访问权限，请直接在成员列表中修改权限",
       "grant_not_found": "这条访问授权已不存在，请刷新成员列表后重试"
     },
     "bot_agent": {
@@ -302,11 +309,11 @@
       "user_message_failed": "消息未能通过消息 Hook，请检查 Hook 配置后重试"
     },
     "http": {
-      "bad_gateway": "上游服务返回了无效响应，请重试",
-      "bad_request": "请求无效",
-      "conflict": "请求与当前状态冲突，请刷新后重试",
+      "bad_gateway": "所连接的服务返回了异常响应，请稍后重试",
+      "bad_request": "我们没能处理这个请求",
+      "conflict": "当前状态下无法完成这项操作",
       "forbidden": "你没有执行此操作的权限",
-      "gateway_timeout": "上游服务响应超时，请重试",
+      "gateway_timeout": "所连接的服务响应超时，请稍后重试",
       "method_not_allowed": "此处不允许使用该请求方法",
       "not_found": "请求的资源不存在",
       "not_implemented": "服务器不支持此操作",
@@ -325,19 +332,23 @@
       "name_taken": "已存在同名的 MCP 连接",
       "oauth_client_id_required": "该服务器无法自动注册客户端。请填写你在该服务器上注册的 OAuth 应用的 Client ID。",
       "oauth_discovery_failed": "无法从该 MCP 服务器发现 OAuth 配置。请确认 URL 正确且服务器支持 OAuth。",
-      "oauth_not_discovered": "请先对该连接执行 OAuth 发现"
+      "oauth_not_discovered": "请先对该连接执行 OAuth 发现",
+      "oauth_token_exchange_failed": "无法完成该 MCP 服务器的 OAuth 授权，请重新授权，或检查 Client ID 与 Client Secret"
     },
     "media": {
       "asset_not_found": "这个文件已不存在，如仍需要请重新上传",
       "reference_unavailable": "文件未能分享，请让 Agent 重新生成或再次分享"
     },
     "memory": {
-      "compact_unsupported": "当前记忆提供方不支持记忆压缩，请在 Bot 的记忆设置中换用支持压缩的提供方"
+      "compact_unsupported": "当前记忆提供方不支持记忆压缩，请在 Bot 的记忆设置中换用支持压缩的提供方",
+      "operation_unsupported": "当前记忆提供方不支持这项操作"
     },
     "message": {
       "not_found": "这条消息已不存在，请刷新会话后重试"
     },
     "model": {
+      "id_ambiguous": "多个服务商下都有这个模型 ID，请选择具体服务商下的模型",
+      "id_taken": "该服务商下已有相同 ID 的模型",
       "not_found": "这个模型已不存在，请刷新列表后重新选择"
     },
     "native_history_lost": "Agent 无法恢复此前的对话上下文，已重新开始。上方消息仅保留作历史记录；继续前，请重新提供所需信息。",
@@ -430,6 +441,10 @@
       "type_conflict": "该搜索提供方已完成配置"
     },
     "session": {
+      "agent_locked": "会话已有消息，无法切换 Agent，请新建会话",
+      "fork_anchor_missing": "无法从这条回复分叉，请从更新的回复分叉，或新建会话",
+      "fork_runtime_unsupported": "当前 Agent 不支持分叉会话，请直接新建会话",
+      "fork_source_invalid": "只能从对话中的回复分叉",
       "model_preference_conflict": "模型选择已在其他位置更新，请刷新，或发送消息以使用当前选择",
       "not_found": "会话不存在"
     },
@@ -502,6 +517,7 @@
     },
     "user": {
       "cannot_remove_self": "不能移除自己，请让其他管理员操作",
+      "last_active_admin": "至少需要保留一名启用中的管理员，请先新建或启用另一名管理员",
       "not_found": "这个用户已不存在，请刷新成员列表后重试"
     },
     "user_input": {
@@ -510,6 +526,7 @@
       "operation_failed": "答案处理失败"
     },
     "user_runtime": {
+      "name_taken": "已存在同名电脑，请换一个名称",
       "not_found": "这个运行环境已不在你的账号下，请刷新列表后重试"
     },
     "video": {
@@ -522,11 +539,13 @@
       "not_found": "这个视频服务商已不存在，请刷新列表后重新选择"
     },
     "workdir": {
+      "archived": "这个文件夹已归档，请改选其他文件夹",
       "git_branch_unavailable": "该本地分支已不可用，请刷新后选择已有分支",
       "git_busy": "有 Agent 正在使用此工作目录，请等待执行结束后再切换分支",
       "git_switch_failed": "Git 无法切换分支，请检查未提交的修改，以及目标分支是否被其他 Worktree 使用",
       "git_unavailable": "无法读取 Git 工作目录，请检查工作区后重试",
       "not_found": "这个工作目录已不存在，请刷新列表后重新选择",
+      "path_already_exists": "该目录已有对应的文件夹，请直接使用已有文件夹，或选择其他目录",
       "remote_unsupported_for_agent": "外部 Agent 会话不支持远程电脑，请改选原生工作区中的工作目录"
     },
     "workspace": {
@@ -564,7 +583,9 @@
     "workspace_dependency_operation_unknown": "操作结果尚未确认，请刷新依赖列表查看状态",
     "workspace_display_disabled": "工作区桌面未启用",
     "workspace_file": {
-      "not_found": "工作区里已没有这个文件或文件夹，请刷新后重试"
+      "already_exists": "这里已有同名文件或文件夹，请先将它重命名或删除后再试",
+      "not_found": "工作区里已没有这个文件或文件夹，请刷新后重试",
+      "revision_conflict": "文件在你打开后已被修改或删除，请先重新加载或对比最新版本再保存"
     },
     "workspace_load_failed": "加载工作区信息失败，请重试",
     "workspace_manager_unavailable": "服务器未配置工作区管理",
@@ -590,7 +611,11 @@
     "workspace_start_failed": "启动工作区失败，请重试",
     "workspace_stop_failed": "停止工作区失败，请重试",
     "workspace_target": {
-      "not_found": "这个工作区目标已不可用，请刷新后重新选择"
+      "client_update_required": "这台电脑上的 Memoh 客户端需要更新，请更新后重试，或换用其他电脑",
+      "not_found": "这个工作区目标已不可用，请刷新后重新选择",
+      "offline": "这台电脑当前离线，请重新连接后重试，或换用其他电脑",
+      "owner_mismatch": "这台电脑不属于当前 Bot 的所有者，请改用云端电脑，或换用所有者已连接的电脑",
+      "revoked": "这台电脑已断开连接或已移除访问权限，请换用其他电脑"
     }
   },
   "auth": {

@@ -318,18 +318,50 @@ func TestCreateRemoteStoresBindingID(t *testing.T) {
 
 func TestCreateMapsUniqueViolationToDuplicatePath(t *testing.T) {
 	client := newStatTestClient(t, &statTestContainerService{dirs: map[string]bool{"/data/site": true}})
-	store := &fakeWorkdirStore{createFn: func(dbstore.CreateBotWorkdirInput) (dbstore.BotWorkdirRecord, error) {
-		return dbstore.BotWorkdirRecord{}, &pgconn.PgError{Code: "23505"}
-	}}
+
+	t.Run("matching constraint wraps ErrDuplicatePath and preserves pgErr", func(t *testing.T) {
+		pgErr := &pgconn.PgError{Code: "23505", ConstraintName: "bot_workdirs_target_path_unique"}
+		service := &Service{
+			store: &fakeWorkdirStore{createFn: func(dbstore.CreateBotWorkdirInput) (dbstore.BotWorkdirRecord, error) {
+				return dbstore.BotWorkdirRecord{}, pgErr
+			}},
+			targets: &fakeTargetResolver{target: workspace.ResolvedWorkspaceTarget{
+				TargetID: workspace.WorkspaceTargetNative, Kind: TargetKindNative, Client: client,
+			}},
+		}
+		_, err := service.Create(context.Background(), "b1", "u1", CreateRequest{Name: "Site", Path: "/data/site"})
+		if !errors.Is(err, ErrDuplicatePath) || !errors.Is(err, pgErr) {
+			t.Fatalf("error = %v, want ErrDuplicatePath wrapping %v", err, pgErr)
+		}
+	})
+
+	t.Run("unrelated unique constraint does not map to ErrDuplicatePath", func(t *testing.T) {
+		pgErr := &pgconn.PgError{Code: "23505", ConstraintName: "bot_workdirs_other_unique"}
+		service := &Service{
+			store: &fakeWorkdirStore{createFn: func(dbstore.CreateBotWorkdirInput) (dbstore.BotWorkdirRecord, error) {
+				return dbstore.BotWorkdirRecord{}, pgErr
+			}},
+			targets: &fakeTargetResolver{target: workspace.ResolvedWorkspaceTarget{
+				TargetID: workspace.WorkspaceTargetNative, Kind: TargetKindNative, Client: client,
+			}},
+		}
+		_, err := service.Create(context.Background(), "b1", "u1", CreateRequest{Name: "Site", Path: "/data/site"})
+		if errors.Is(err, ErrDuplicatePath) || !errors.Is(err, pgErr) {
+			t.Fatalf("error = %v, want raw %v without ErrDuplicatePath", err, pgErr)
+		}
+	})
+}
+
+func TestCreateRejectsUnreachableTargetClient(t *testing.T) {
 	service := &Service{
-		store: store,
+		store: &fakeWorkdirStore{},
 		targets: &fakeTargetResolver{target: workspace.ResolvedWorkspaceTarget{
-			TargetID: workspace.WorkspaceTargetNative, Kind: TargetKindNative, Client: client,
+			TargetID: workspace.WorkspaceTargetNative, Kind: TargetKindNative, Client: nil,
 		}},
 	}
 	_, err := service.Create(context.Background(), "b1", "u1", CreateRequest{Name: "Site", Path: "/data/site"})
-	if !errors.Is(err, ErrDuplicatePath) {
-		t.Fatalf("error = %v, want ErrDuplicatePath", err)
+	if !errors.Is(err, bridge.ErrUnavailable) {
+		t.Fatalf("error = %v, want bridge.ErrUnavailable", err)
 	}
 }
 
