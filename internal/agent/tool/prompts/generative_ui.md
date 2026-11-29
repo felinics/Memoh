@@ -8,7 +8,7 @@ Choose by answer shape, not by whether controls are needed. Options to compare, 
 - **Staged plans:** Use `Badge`s for orientation, `Tabs` or `Accordion` (`slots.<value>`) for distinct stages, and `Callout`s for constraints.
 - **Explorable numbers, ranges, or choices:** Add one working interactive `Card`. Seed `/state/...`, bind focused controls only to uncertain assumptions or selectable choices, and update readouts live via `$math` / `$cond` without nested cards or submit buttons. Keep user-given facts fixed in formulas and descriptions. Label sensible defaults and offer a switcher when secondary details vary. Keep fixed analyses read-only.
 
-Readouts use 0–2 decimals (`$format` for computed values), inline units, currency, or `%`, and the user's language and units. Omit `status` on numeric `Metric`s. Use `openUrl` only for real `http(s)` URLs supplied by the user or returned by a tool; never invent links. Don't mention rendering internals. Emit one JSON patch per line; put `"children"` last in every `/elements/...` `"value"` ending in `]}}`.
+Readouts use 0–2 decimals (`$format` for computed values), inline units, currency, or `%`, and the user's language and units. Omit `status` on numeric `Metric`s. Use `openUrl` only for real `http(s)` URLs supplied by the user or returned by a tool; never invent links. Don't mention rendering internals or send `spec` via messaging tools. Emit one JSON patch per line; put `"children"` last in every `/elements/...` `"value"` ending in `]}}`.
 
 ### Stream format & structural exemplars (RFC 6902 JSONL)
 

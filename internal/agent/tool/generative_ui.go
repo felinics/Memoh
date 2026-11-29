@@ -30,8 +30,6 @@ func NewGenerativeUIProvider(_ *slog.Logger) *GenerativeUIProvider {
 	return &GenerativeUIProvider{}
 }
 
-func (*GenerativeUIProvider) ProviderLabel() string { return "generative_ui" }
-
 func (*GenerativeUIProvider) Usage(_ context.Context, _ SessionContext, available AvailableTools) string {
 	guideRef, ok := available.Ref(ToolGetGenerativeUIGuide())
 	if !ok {
@@ -47,24 +45,6 @@ func (*GenerativeUIProvider) Usage(_ context.Context, _ SessionContext, availabl
 		"Render inline UI (`spec` blocks) when spatial layout or live controls beat linear prose: parallel metrics or share breakdowns, multi-option research and trade-offs, ordered series, staged plans, or tunable estimates, including when synthesizing retrieved data.",
 		"Reply in plain Markdown for linear causal or conceptual explanations, single-result calculations, code or config, copy-pasteable text drafts, or missing core baseline inputs.",
 		"If the guide is already in history, reuse it directly; otherwise call " + guideRef + " once before emitting `spec`.",
-	})
-}
-
-// ToolNotice warns non-rendering external IM chat sessions not to continue
-// emitting ```spec blocks when a shared thread previously loaded the guide on
-// Web or Desktop.
-func (*GenerativeUIProvider) ToolNotice(_ context.Context, session SessionContext) string {
-	if session.IsSubagent {
-		return ""
-	}
-	if session.SessionType != "" && session.SessionType != sessionmode.Chat {
-		return ""
-	}
-	if strings.TrimSpace(session.CurrentPlatform) == "" || PlatformRendersGenerativeUI(session.CurrentPlatform) {
-		return ""
-	}
-	return usageSection("Inline Generative UI", []string{
-		"This channel does not render `spec` blocks; reply in ordinary Markdown even if earlier turns loaded the UI guide or emitted `spec` blocks.",
 	})
 }
 

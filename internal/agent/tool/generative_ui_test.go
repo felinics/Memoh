@@ -53,53 +53,45 @@ func TestGenerativeUIProviderGating(t *testing.T) {
 	}
 }
 
-func TestGenerativeUIProviderToolNotice(t *testing.T) {
+func TestGenerativeUIProviderNoToolNoticeOrNonRenderingLeak(t *testing.T) {
 	t.Parallel()
 
 	provider := NewGenerativeUIProvider(nil)
-	if provider.ProviderLabel() != "generative_ui" {
-		t.Fatalf("ProviderLabel() = %q, want generative_ui", provider.ProviderLabel())
+	var asProvider ToolProvider = provider
+	if _, ok := asProvider.(ToolNotice); ok {
+		t.Fatal("GenerativeUIProvider must not implement ToolNotice")
 	}
 
-	cases := []struct {
-		name       string
-		session    SessionContext
-		wantNotice bool
+	nonRendering := []struct {
+		name    string
+		session SessionContext
 	}{
-		{name: "default empty session", session: SessionContext{}, wantNotice: false},
-		{name: "chat empty platform", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "   "}, wantNotice: false},
-		{name: "web chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "web"}, wantNotice: false},
-		{name: "local desktop chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "local"}, wantNotice: false},
-		{name: "telegram chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "telegram"}, wantNotice: true},
-		{name: "telegram implicit chat", session: SessionContext{CurrentPlatform: "telegram"}, wantNotice: true},
-		{name: "discord chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "discord"}, wantNotice: true},
-		{name: "feishu chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "feishu"}, wantNotice: true},
-		{name: "slack chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "slack"}, wantNotice: true},
-		{name: "weixin chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "weixin"}, wantNotice: true},
-		{name: "telegram discuss", session: SessionContext{SessionType: sessionmode.Discuss, CurrentPlatform: "telegram"}, wantNotice: false},
-		{name: "telegram schedule", session: SessionContext{SessionType: sessionmode.Schedule, CurrentPlatform: "telegram"}, wantNotice: false},
-		{name: "telegram subagent mode", session: SessionContext{SessionType: sessionmode.Subagent, CurrentPlatform: "telegram"}, wantNotice: false},
-		{name: "telegram subagent flag", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "telegram", IsSubagent: true}, wantNotice: false},
-		{name: "telegram acp mode", session: SessionContext{SessionType: sessionmode.ACPAgent, CurrentPlatform: "telegram"}, wantNotice: false},
+		{name: "empty session", session: SessionContext{}},
+		{name: "telegram chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "telegram"}},
+		{name: "discord chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "discord"}},
+		{name: "feishu chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "feishu"}},
+		{name: "slack chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "slack"}},
+		{name: "weixin chat", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "weixin"}},
+		{name: "web discuss", session: SessionContext{SessionType: sessionmode.Discuss, CurrentPlatform: "web"}},
+		{name: "web schedule", session: SessionContext{SessionType: sessionmode.Schedule, CurrentPlatform: "web"}},
+		{name: "web subagent mode", session: SessionContext{SessionType: sessionmode.Subagent, CurrentPlatform: "web"}},
+		{name: "web subagent flag", session: SessionContext{SessionType: sessionmode.Chat, CurrentPlatform: "web", IsSubagent: true}},
+		{name: "web acp mode", session: SessionContext{SessionType: sessionmode.ACPAgent, CurrentPlatform: "web"}},
 	}
 
-	for _, tc := range cases {
+	for _, tc := range nonRendering {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := provider.ToolNotice(context.Background(), tc.session)
-			if !tc.wantNotice {
-				if got != "" {
-					t.Fatalf("ToolNotice() = %q, want empty", got)
-				}
-				return
+			registered, err := provider.Tools(context.Background(), tc.session)
+			if err != nil {
+				t.Fatalf("Tools() error = %v", err)
 			}
-			assertUsageItemsAreBulleted(t, got)
-			assertNoMultipleToolSentencesOnOneLine(t, got)
-			for _, want := range []string{"### Inline Generative UI", "does not render `spec` blocks", "ordinary Markdown"} {
-				if !strings.Contains(got, want) {
-					t.Fatalf("ToolNotice() missing %q in:\n%s", want, got)
-				}
+			if len(registered) != 0 {
+				t.Fatalf("Tools() len = %d, want 0", len(registered))
+			}
+			if got := provider.Usage(context.Background(), tc.session, NewAvailableTools(registered)); got != "" {
+				t.Fatalf("Usage() = %q, want empty", got)
 			}
 		})
 	}
