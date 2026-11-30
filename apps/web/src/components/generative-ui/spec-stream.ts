@@ -194,7 +194,50 @@ function sanitizeElementEvents(type: string, rawOn: unknown): Record<string, Act
   return Object.keys(cleanOn).length > 0 ? cleanOn : undefined
 }
 
-function normalizeAndStripCycles(rawElements: unknown, preferredRoot?: string): Spec['elements'] {
+function stripRedundantStatePrefix(rawPath: string, stateObj?: Record<string, unknown>): string {
+  const trimmed = rawPath.trim()
+  const hasTopState = Boolean(stateObj && Object.hasOwn(stateObj, 'state'))
+  if (!hasTopState) {
+    if (trimmed.startsWith('/state/') && trimmed.length > '/state/'.length) return trimmed.slice('/state'.length)
+    if (trimmed.startsWith('state/') && trimmed.length > 'state/'.length) return `/${trimmed.slice('state/'.length)}`
+    if (trimmed.startsWith('state.') && trimmed.length > 'state.'.length) return trimmed.slice('state.'.length)
+    return rawPath
+  }
+  const innerState = stateObj?.state
+  const hasNestedState = Boolean(isPlainObject(innerState) && Object.hasOwn(innerState, 'state'))
+  if (!hasNestedState && trimmed.startsWith('/state/state/') && trimmed.length > '/state/state/'.length) {
+    return trimmed.slice('/state'.length)
+  }
+  return rawPath
+}
+
+function normalizeStateRefsInValue(val: unknown, stateObj: Record<string, unknown> | undefined, skip: boolean, depth = 0): unknown {
+  if (skip || depth >= MAX_SPEC_DEPTH || !val || typeof val !== 'object') return val
+  if (Array.isArray(val)) return val.map(item => normalizeStateRefsInValue(item, stateObj, skip, depth + 1))
+  if (!isPlainObject(val)) return val
+  const hasTopState = Boolean(stateObj && Object.hasOwn(stateObj, 'state'))
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(val)) {
+    if (FORBIDDEN_SEGMENTS.has(k)) continue
+    if ((k === '$state' || k === '$bindState' || k === 'statePath') && typeof v === 'string') {
+      out[k] = stripRedundantStatePrefix(v, stateObj)
+    }
+    else if (k === '$template' && typeof v === 'string' && !hasTopState) {
+      out[k] = v.replace(/\$\{\s*(?:\/state\/|state\/)([^}]+?)\s*\}/g, (_m, rest: string) => `\${/${rest.trim()}}`)
+    }
+    else {
+      out[k] = normalizeStateRefsInValue(v, stateObj, skip, depth + 1)
+    }
+  }
+  return out
+}
+
+function normalizeAndStripCycles(
+  rawElements: unknown,
+  preferredRoot?: string,
+  stateObj?: Record<string, unknown>,
+  skipStateRefNorm = true,
+): Spec['elements'] {
   if (!isPlainObject(rawElements)) return {}
   const base: Spec['elements'] = {}
   const filterKeys = (arr: unknown): string[] =>
@@ -211,14 +254,21 @@ function normalizeAndStripCycles(rawElements: unknown, preferredRoot?: string): 
       }
       if (Object.keys(cleanSlots).length > 0) slots = cleanSlots
     }
-    const on = sanitizeElementEvents(rawEl.type, rawEl.on)
+    const rawOn = sanitizeElementEvents(rawEl.type, rawEl.on)
+    const on = rawOn ? (normalizeStateRefsInValue(rawOn, stateObj, skipStateRefNorm) as Record<string, ActionBinding | ActionBinding[]>) : undefined
+    const props = isPlainObject(rawEl.props)
+      ? (normalizeStateRefsInValue(rawEl.props, stateObj, skipStateRefNorm) as Record<string, unknown>)
+      : {}
+    const visible = rawEl.visible !== undefined
+      ? (normalizeStateRefsInValue(rawEl.visible, stateObj, skipStateRefNorm) as Spec['elements'][string]['visible'])
+      : undefined
     base[key] = {
       type: rawEl.type,
-      props: isPlainObject(rawEl.props) ? rawEl.props : {},
+      props,
       children: filterKeys(rawEl.children),
       ...(slots ? { slots } : {}),
       ...(on ? { on } : {}),
-      ...(rawEl.visible !== undefined ? { visible: rawEl.visible as Spec['elements'][string]['visible'] } : {}),
+      ...(visible !== undefined ? { visible } : {}),
     }
   }
   if (preferredRoot === undefined) return base
@@ -300,7 +350,7 @@ export class IncrementalSpecCompiler {
       const patch = parseCompletedSpecLine(line)
       if (!patch) continue
       try {
-        applySpecPatch(this.workingSpec, patch)
+        applySpecPatch(this.workingSpec, structuredClone(patch))
       }
       catch {
         continue
@@ -317,7 +367,10 @@ export class IncrementalSpecCompiler {
 
     this.processedLineCount = completeCount
     this.processedSource = streaming ? lines.slice(0, completeCount).join('\n') : rawCode
-    if (didReset || newlyApplied > 0) this.normalizedElements = normalizeAndStripCycles(this.workingSpec.elements)
+    if (didReset || newlyApplied > 0) {
+      const stateObj = isPlainObject(this.workingSpec.state) ? this.workingSpec.state : undefined
+      this.normalizedElements = normalizeAndStripCycles(this.workingSpec.elements, undefined, stateObj, false)
+    }
 
     const rootKey = this.workingSpec.root || (!streaming ? inferSingleRootKey(this.normalizedElements) : '')
     const hasRenderableRoot = Boolean(rootKey && Object.hasOwn(this.normalizedElements, rootKey))
@@ -402,15 +455,65 @@ const safeFormatDirective = defineDirective({
       return formatDirective.resolve({ ...raw, value: num, locale, currency: iso, options: opts }, ctx)
     }
     catch {
-      const absStr = new Intl.NumberFormat(locale, opts as Intl.NumberFormatOptions).format(Math.abs(num))
+      const fallbackOpts: Intl.NumberFormatOptions = {
+        ...(typeof opts.minimumFractionDigits === 'number' && Number.isFinite(opts.minimumFractionDigits)
+          ? { minimumFractionDigits: opts.minimumFractionDigits }
+          : {}),
+        ...(typeof opts.maximumFractionDigits === 'number' && Number.isFinite(opts.maximumFractionDigits)
+          ? { maximumFractionDigits: opts.maximumFractionDigits }
+          : {}),
+      }
+      const absStr = new Intl.NumberFormat(locale, fallbackOpts).format(Math.abs(num))
       return raw.$format === 'currency' ? `${num < 0 && !Object.is(num, -0) ? '-' : ''}${currTrim || '$'}${absStr}` : String(num)
     }
   },
 })
 
-export const generativeUiDirectives: DirectiveDefinition[] = standardDirectives.map(
-  d => (d.name === '$format' ? (safeFormatDirective as unknown as DirectiveDefinition) : (d as unknown as DirectiveDefinition)),
-)
+function toComparableNumber(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v === 'string' && v.trim() !== '') {
+    const parsed = Number(v)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+const cmpDirective = defineDirective({
+  name: '$cmp',
+  description: 'Compares two resolved expressions (`a` and `b`) and returns `$then`/`$else` (or a boolean when omitted).',
+  schema: z.object({
+    $cmp: z.enum(['lt', 'lte', 'gt', 'gte', 'eq', 'neq']),
+    a: z.unknown(),
+    b: z.unknown(),
+    $then: z.unknown().optional(),
+    $else: z.unknown().optional(),
+  }),
+  resolve(raw, ctx) {
+    const lhs = resolvePropValue(raw.a, ctx)
+    const rhs = resolvePropValue(raw.b, ctx)
+    const numA = toComparableNumber(lhs)
+    const numB = toComparableNumber(rhs)
+    const bothNum = numA !== null && numB !== null
+    let matched = false
+    switch (raw.$cmp) {
+      case 'lt': matched = bothNum && numA < numB; break
+      case 'lte': matched = bothNum && numA <= numB; break
+      case 'gt': matched = bothNum && numA > numB; break
+      case 'gte': matched = bothNum && numA >= numB; break
+      case 'eq': matched = bothNum ? numA === numB : Object.is(lhs, rhs); break
+      case 'neq': matched = bothNum ? numA !== numB : !Object.is(lhs, rhs); break
+    }
+    const hasBranch = raw.$then !== undefined || raw.$else !== undefined
+    return hasBranch ? resolvePropValue(matched ? raw.$then : raw.$else, ctx) : matched
+  },
+})
+
+export const generativeUiDirectives: DirectiveDefinition[] = [
+  ...standardDirectives.map(
+    d => (d.name === '$format' ? (safeFormatDirective as unknown as DirectiveDefinition) : (d as unknown as DirectiveDefinition)),
+  ),
+  cmpDirective as unknown as DirectiveDefinition,
+]
 
 export interface SendPromptActionParams {
   prompt: string
@@ -425,7 +528,7 @@ function formatStateValue(v: unknown): string {
 }
 
 function resolvePromptStatePointer(rawPath: string, state: Record<string, unknown>): string | null {
-  const trimmed = rawPath.trim()
+  const trimmed = stripRedundantStatePrefix(rawPath, state).trim()
   if (!trimmed) return null
   if (trimmed.startsWith('/')) return hasForbiddenPointerSegment(trimmed) || normalizeJsonPointer(trimmed) === '/' ? null : normalizeJsonPointer(trimmed)
   if (!FORBIDDEN_SEGMENTS.has(trimmed) && Object.hasOwn(state, trimmed)) return `/${trimmed}`

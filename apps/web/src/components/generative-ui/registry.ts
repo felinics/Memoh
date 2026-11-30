@@ -40,8 +40,16 @@ import {
 import { DataChart } from '@/components/chart'
 import { canOpenDesktopExternalUrl, openDesktopExternalUrl, parseSafeHttpUrl } from '@/lib/external-url'
 import { generativeUiCatalog } from './catalog'
+import {
+  formatChartValue,
+  GenUiSegmentedBar,
+  renderBarList,
+  renderStatusList,
+  renderSteps,
+} from './data-blocks'
 import GenUiStreamReveal from './gen-ui-stream-reveal.vue'
 import { renderScriptText } from './script-text'
+import { GenUiSvg } from './svg-canvas'
 import {
   composeActionPrompt,
   hasForbiddenPointerSegment,
@@ -109,19 +117,7 @@ function mapBadgeVariant(tone?: 'neutral' | 'success' | 'warning' | 'info' | 'de
   return !tone || tone === 'neutral' ? 'secondary' : tone
 }
 
-const PREFIX_CURRENCY_UNITS = new Set(['$', 'US$', 'HK$', 'NT$', '¥', '￥', 'CN¥', 'JP¥', '€', '£', '₩'])
-
-export function formatChartValue(value: number, unit?: string): string {
-  const safeVal = Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : 0
-  const trimmedUnit = unit?.trim()
-  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(
-    trimmedUnit && PREFIX_CURRENCY_UNITS.has(trimmedUnit) ? Math.abs(safeVal) : safeVal,
-  )
-  if (!trimmedUnit) return formatted
-  if (trimmedUnit === '%') return `${formatted}%`
-  if (PREFIX_CURRENCY_UNITS.has(trimmedUnit)) return `${safeVal < 0 ? '-' : ''}${trimmedUnit}${formatted}`
-  return `${formatted} ${trimmedUnit}`
-}
+export { formatChartValue } from './data-blocks'
 
 const CHART_HEIGHTS = { sm: 180, md: 224, lg: 280 } as const
 const STACK_GAPS = { sm: 'gap-2', md: 'gap-4', lg: 'gap-6' } as const
@@ -230,7 +226,7 @@ function wrapRegistryWithStreamReveal(registry: ComponentRegistry, callbacks: Ge
         const elProps = (componentProps.element as { props?: Record<string, unknown> } | undefined)?.props
         return h(
           GenUiStreamReveal,
-          { streaming: Boolean(componentProps.loading), layout: resolveRevealLayout(name, elProps), blur: name !== 'Card' },
+          { streaming: Boolean(componentProps.loading), layout: resolveRevealLayout(name, elProps), blur: name !== 'Card' && name !== 'Svg' },
           () => h(InnerComponent, componentProps, slots),
         )
       }) as unknown as Component
@@ -505,6 +501,7 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
             : null,
           h(DataChart, {
             type: props.type ?? 'bar',
+            orientation: props.orientation === 'horizontal' ? 'horizontal' : 'vertical',
             categories,
             series,
             stacked: Boolean(props.stacked),
@@ -517,6 +514,34 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
           props.footnote ? h('p', { class: 'text-caption text-muted-foreground' }, renderScriptText(String(props.footnote))) : null,
         ])
       },
+
+      BarList: ({ props }) => renderBarList(props),
+
+      SegmentedBar: ({ props }) => h(GenUiSegmentedBar, {
+        title: props.title,
+        subtitle: props.subtitle,
+        items: props.items,
+        total: props.total,
+        unit: props.unit,
+        showPercent: props.showPercent,
+        footnote: props.footnote,
+      }),
+
+      StatusList: ({ props }) => renderStatusList(props),
+
+      Steps: ({ props }) => renderSteps(props),
+
+      Svg: ({ props }) => h(GenUiSvg, {
+        viewBox: String(props.viewBox ?? ''),
+        title: props.title,
+        subtitle: props.subtitle,
+        caption: props.caption,
+        label: props.label,
+        maxWidth: props.maxWidth,
+        framed: props.framed,
+        legend: props.legend,
+        items: props.items,
+      }),
 
       Tabs: ({ props, slots, bindings, emit }) => {
         const items = sanitizeOptions(props.items)

@@ -132,7 +132,7 @@ func TestGenerativeUIProviderReturnsEmbeddedGuide(t *testing.T) {
 		t.Fatalf("next_step should tell the model not to call again: %q", nextStep)
 	}
 	guide, _ := val["guide"].(string)
-	for _, want := range []string{"```spec", "`Card`:", "`sendPrompt`:", "`setState`:", "`copyText`:", "`openUrl`:"} {
+	for _, want := range []string{"```spec", "`Card`:", "`BarList`:", "`SegmentedBar`:", "`StatusList`:", "`Steps`:", "`Svg`:", "`$cmp`", "`sendPrompt`:", "`setState`:", "`copyText`:", "`openUrl`:"} {
 		if !strings.Contains(guide, want) {
 			t.Fatalf("guide missing expected marker %q", want)
 		}

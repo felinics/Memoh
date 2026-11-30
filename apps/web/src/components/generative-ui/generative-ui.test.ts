@@ -21,6 +21,12 @@ import {
   generativeUiDirectives,
   IncrementalSpecCompiler,
 } from './spec-stream'
+import {
+  normalizeSvgViewBox,
+  sanitizeSvgPath,
+  sanitizeSvgPoints,
+  sanitizeSvgTransform,
+} from './svg-canvas'
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -31,9 +37,18 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 }
 
 vi.mock('vue-echarts', () => ({
-  default: (props: { option?: { series?: unknown[] } }) => h('div', {
+  default: (props: {
+    option?: {
+      series?: unknown[]
+      xAxis?: { type?: string }
+      yAxis?: { type?: string, inverse?: boolean }
+    }
+  }) => h('div', {
     'data-testid': 'gen-ui-vchart',
     'data-series-count': Array.isArray(props.option?.series) ? props.option.series.length : 0,
+    'data-xaxis-type': props.option?.xAxis?.type ?? '',
+    'data-yaxis-type': props.option?.yAxis?.type ?? '',
+    'data-yaxis-inverse': String(Boolean(props.option?.yAxis?.inverse)),
   }),
 }))
 
@@ -319,11 +334,33 @@ describe('composeActionPrompt & formatChartValue', () => {
     expect(message).toBe('Deploy billing-api v=42 to staging (8 vCPU)\n- cmp.cycle: year')
   })
 
-  it('formats prefix currencies before the number (including negatives) and suffix units after', () => {
+  it('formats prefix currencies, tight suffixes (%, ×, °C), minFractionDigits, and spaced suffix units', () => {
     expect(formatChartValue(120, '$')).toBe('$120')
     expect(formatChartValue(-50, '¥')).toBe('-¥50')
     expect(formatChartValue(45, '%')).toBe('45%')
+    expect(formatChartValue(2.45, '×')).toBe('2.45×')
+    expect(formatChartValue(1, '×', 2)).toBe('1.00×')
+    expect(formatChartValue(3.6, '×', 2)).toBe('3.60×')
+    expect(formatChartValue(22, '°C')).toBe('22°C')
     expect(formatChartValue(24, 'ms')).toBe('24 ms')
+  })
+})
+
+describe('$cmp directive', () => {
+  const cmpDir = generativeUiDirectives.find(d => d.name === '$cmp')!
+
+  it('compares numbers and numeric strings, returns $then/$else or boolean fallback, and guards non-numeric ordering', () => {
+    const ctx = {
+      stateModel: { strNum: '18', badStr: 'n/a', mode: 'fast' },
+      directives: generativeUiDirectives,
+    } as unknown as Parameters<typeof cmpDir.resolve>[1]
+
+    expect(cmpDir.resolve({ $cmp: 'lte', a: { $state: '/strNum' }, b: 20, $then: 'ok', $else: 'error' }, ctx)).toBe('ok')
+    expect(cmpDir.resolve({ $cmp: 'gt', a: { $state: '/strNum' }, b: 20, $then: 'high', $else: 'low' }, ctx)).toBe('low')
+    expect(cmpDir.resolve({ $cmp: 'lt', a: { $state: '/badStr' }, b: 20, $then: 'yes', $else: 'no' }, ctx)).toBe('no')
+    expect(cmpDir.resolve({ $cmp: 'eq', a: '18', b: 18 }, ctx)).toBe(true)
+    expect(cmpDir.resolve({ $cmp: 'eq', a: { $state: '/mode' }, b: 'fast' }, ctx)).toBe(true)
+    expect(cmpDir.resolve({ $cmp: 'neq', a: { $state: '/mode' }, b: 'slow' }, ctx)).toBe(true)
   })
 })
 
@@ -819,6 +856,302 @@ describe('ChatGenerativeUiBlock integration', () => {
     finally {
       warnSpy.mockRestore()
     }
+  })
+
+  it('renders SegmentedBar, StatusList, BarList, Steps, and horizontal Chart with live $math/$cond updates and zero NaN%', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const specLines = [
+      '{"op":"add","path":"/root","value":"page"}',
+      '{"op":"add","path":"/state/precision","value":"1"}',
+      '{"op":"add","path":"/state/capTotal","value":"100"}',
+      '{"op":"add","path":"/elements/page","value":{"type":"Stack","props":{"gap":"lg"},"children":["calc","zero-seg","str-total-seg","ranked-bars","grouped-bars","steps","horiz-chart"]}}',
+      '{"op":"add","path":"/elements/calc","value":{"type":"Card","props":{"title":"Capacity Planner"},"children":["prec-seg","mem-split","checks"]}}',
+      '{"op":"add","path":"/elements/prec-seg","value":{"type":"Segmented","props":{"label":"Precision","value":{"$bindState":"/precision"},"options":[{"value":"1","label":"8-bit"},{"value":"0.5","label":"4-bit"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/mem-split","value":{"type":"SegmentedBar","props":{"title":"Memory Split","unit":"GiB","items":[{"label":"Weights","value":{"$math":"multiply","a":24,"b":{"$state":"/precision"}},"tone":"blue"},{"label":"KV Cache","value":6,"tone":"teal"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/checks","value":{"type":"StatusList","props":{"title":"Node Fit","items":[{"label":"24 GiB Single Card","sub":"Edge tier","meta":"$0.90/h","status":{"$cmp":"lte","a":{"$math":"add","a":{"$math":"multiply","a":24,"b":{"$state":"/precision"}},"b":6},"b":24,"$then":"ok","$else":"error"},"value":{"$cmp":"lte","a":{"$math":"add","a":{"$math":"multiply","a":24,"b":{"$state":"/precision"}},"b":6},"b":24,"$then":"Fits (18 GiB)","$else":"Over limit (30 GiB)"}},{"label":"48 GiB Node","status":"info","value":"Headroom available"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/zero-seg","value":{"type":"SegmentedBar","props":{"title":"Empty Guard","items":[{"label":"Idle","value":0},{"label":"Reserved","value":0}]},"children":[]}}',
+      '{"op":"add","path":"/elements/str-total-seg","value":{"type":"SegmentedBar","props":{"title":"String Total","total":{"$state":"/capTotal"},"unit":"%","items":[{"label":"Used","value":42,"tone":"emerald"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/ranked-bars","value":{"type":"BarList","props":{"title":"Delta Ranking","unit":"%","sort":"desc","items":[{"label":"Declining Tier","value":-12,"tone":"rose"},{"label":"Growing Tier","value":36,"tone":"emerald"},{"label":"Flat Tier","value":0}]},"children":[]}}',
+      '{"op":"add","path":"/elements/grouped-bars","value":{"type":"BarList","props":{"title":"Speedup Multipliers","unit":"×","series":[{"name":"Throughput","tone":"blue"},{"name":"Cost","tone":"teal"}],"items":[{"label":"Baseline","values":[1,1]},{"label":"Accelerated","values":[2.45,1.6]}]},"children":[]}}',
+      '{"op":"add","path":"/elements/steps","value":{"type":"Steps","props":{"title":"Cutover Plan","items":[{"title":"Shadow Traffic","badge":"5m","status":"done","description":"Mirror requests."},{"title":"Canary Slice","badge":"15m","status":"current"},{"title":"Rollback Watch","status":"warn"},{"title":"Full Traffic","status":"upcoming"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/horiz-chart","value":{"type":"Chart","props":{"type":"bar","orientation":"horizontal","title":"Regional Throughput","xAxis":["Region East","Region West"],"series":[{"name":"RPS","data":[420,380]}]},"children":[]}}',
+    ].join('\n')
+
+    try {
+      const { host, cleanup } = mountGenerativeUiBlock(specLines)
+      await nextTick()
+      await nextTick()
+
+      expect(warnSpy).not.toHaveBeenCalled()
+      expect(host.textContent).not.toContain('NaN')
+      expect(host.textContent).toContain('24 GiB')
+      expect(host.textContent).toContain('Over limit (30 GiB)')
+      expect(host.textContent).toContain('$0.90/h')
+      expect(host.textContent).toContain('42%')
+
+      const statusRows = [...host.querySelectorAll('[data-genui-status-row]')]
+      expect(statusRows[0]?.getAttribute('data-status')).toBe('error')
+
+      // Zero-denominator SegmentedBar renders 0% cleanly without positive segments or NaN%
+      const zeroStrip = host.querySelectorAll('[data-genui-segmented-strip]')[1]
+      expect(zeroStrip?.querySelectorAll('[data-genui-segment]').length).toBe(0)
+      expect(host.textContent).toContain('0%')
+
+      // Hovering first segment dims sibling segment & row cleanly via reactive state
+      const firstSeg = host.querySelector('[data-genui-segment]') as HTMLElement | null
+      const allSegs = [...host.querySelectorAll('[data-genui-segmented-strip]')[0]!.querySelectorAll('[data-genui-segment]')]
+      expect(allSegs.length).toBe(2)
+      firstSeg!.dispatchEvent(new MouseEvent('mouseenter'))
+      await nextTick()
+      expect(allSegs[0]?.className).not.toContain('opacity-40')
+      expect(allSegs[1]?.className).toContain('opacity-40')
+      firstSeg!.dispatchEvent(new MouseEvent('mouseleave'))
+      await nextTick()
+      expect(allSegs[1]?.className).not.toContain('opacity-40')
+
+      // Switch precision to 4-bit -> live $math updates Weights to 12 GiB and $cond flips StatusList row to ok!
+      const fourBitBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.trim() === '4-bit')
+      expect(fourBitBtn).toBeTruthy()
+      fourBitBtn!.click()
+      await nextTick()
+      await nextTick()
+
+      expect(host.textContent).toContain('12 GiB')
+      expect(host.textContent).toContain('Fits (18 GiB)')
+      expect(statusRows[0]?.getAttribute('data-status')).toBe('ok')
+
+      // BarList sort="desc" preserves negative -12% formatting while clamping its bar width to 0
+      const rankedEl = host.querySelectorAll('[data-genui-barlist]')[0]!
+      expect(rankedEl.textContent).toContain('-12%')
+      expect(rankedEl.textContent?.indexOf('Growing Tier')).toBeLessThan(rankedEl.textContent?.indexOf('Flat Tier') ?? 0)
+      expect(rankedEl.textContent?.indexOf('Flat Tier')).toBeLessThan(rankedEl.textContent?.indexOf('Declining Tier') ?? 0)
+      const rankedBars = [...rankedEl.querySelectorAll('[data-genui-bar]')] as HTMLElement[]
+      expect(rankedBars[0]?.style.width).toBe('100%')
+      expect(rankedBars[2]?.style.width).toBe('')
+      expect(rankedBars[2]?.className).toContain('w-0.5')
+
+      expect(host.querySelector('[data-genui-barlist-legend]')?.textContent).toContain('Throughput')
+      expect(host.querySelector('[data-genui-barlist-legend]')?.textContent).toContain('Cost')
+      const groupedEl = host.querySelectorAll('[data-genui-barlist]')[1]!
+      expect(groupedEl.textContent).toContain('1.00×')
+      expect(groupedEl.textContent).toContain('2.45×')
+      expect(groupedEl.textContent).toContain('1.60×')
+      expect(host.querySelector('[data-slot="progress"]')).toBeNull()
+
+      // Steps renders all 4 step states
+      const stepNodes = [...host.querySelectorAll('[data-genui-step]')]
+      expect(stepNodes.map(n => n.getAttribute('data-status'))).toEqual(['done', 'current', 'warn', 'upcoming'])
+
+      // Horizontal Chart forwards orientation: 'horizontal' to ECharts option builder
+      const vchart = host.querySelector('[data-testid="gen-ui-vchart"]')
+      expect(vchart?.getAttribute('data-xaxis-type')).toBe('value')
+      expect(vchart?.getAttribute('data-yaxis-type')).toBe('category')
+      expect(vchart?.getAttribute('data-yaxis-inverse')).toBe('true')
+
+      cleanup()
+    }
+    finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('renders Svg nested top-left/center rects, normalized paths, arc-flag & empty/degenerate guards, point-marker halos, and portrait maxWidth caps', async () => {
+    expect(normalizeSvgViewBox('0 0 520 240')).toBe('0 0 520 240')
+    expect(normalizeSvgViewBox('invalid')).toBe('0 0 400 240')
+    expect(normalizeSvgViewBox('0 0 -10 100')).toBe('0 0 400 240')
+
+    expect(sanitizeSvgPath('M 10 20, L 120 40')).toBe('M 10 20 L 120 40')
+    expect(sanitizeSvgPath('M 10 20 C 30 40, 50 60, 70 80')).toBe('M 10 20 C 30 40 50 60 70 80')
+    expect(sanitizeSvgPath('M 0 0 A 10 10 0 1 0 20 20')).toBe('M 0 0 A 10 10 0 1 0 20 20')
+    // Invalid arc flag (`2`), incomplete streamed Bezier, missing M, or partial scientific notation must return null
+    expect(sanitizeSvgPath('M 0 0 A 10 10 0 2 0 20 20')).toBeNull()
+    expect(sanitizeSvgPath('M 10 20 C 30 40')).toBeNull()
+    expect(sanitizeSvgPath('M 10 20 L 1e-')).toBeNull()
+    expect(sanitizeSvgPath('L 10 20')).toBeNull()
+    expect(sanitizeSvgPath('<script>')).toBeNull()
+
+    expect(sanitizeSvgPoints('10,20 30,40 50,60')).toBe('10 20 30 40 50 60')
+    expect(sanitizeSvgPoints('10,20 30')).toBeNull()
+    expect(sanitizeSvgTransform('translate(12, 24) scale(1.2)')).toBe('translate(12 24) scale(1.2)')
+    expect(sanitizeSvgTransform('matrix(1,0,0,1,0,0)')).toBeUndefined()
+
+    const baseLines = [
+      '{"op":"add","path":"/root","value":"page"}',
+      '{"op":"add","path":"/elements/page","value":{"type":"Stack","props":{"gap":"lg"},"children":["standalone-svg","empty-svg","card-with-svg"]}}',
+      '{"op":"add","path":"/elements/standalone-svg","value":{"type":"Svg","props":{"title":"Layered Architecture","viewBox":"0 0 420 200","legend":[{"label":"Gateway","tone":"blue"},{"label":"Curve","tone":"teal"}],"items":[{"kind":"rect","x":16,"y":12,"width":388,"height":170,"tone":"surface","label":"Outer Boundary","sublabel":"Host Layer","labelAlign":"top-left"},{"kind":"rect","x":36,"y":68,"width":130,"height":52,"tone":"blue","label":"Edge Router","sublabel":"HTTP"},{"kind":"line","x1":166,"y1":94,"x2":224,"y2":94,"tone":"blue","arrow":"both","label":"RPC"},{"kind":"line","x1":50,"y1":50,"x2":50,"y2":50,"arrow":"end"},{"kind":"line","x1":180,"y1":140,"x2":212,"y2":140,"arrow":"end","label":"IPC"},{"kind":"circle","cx":310,"cy":150,"r":5,"tone":"teal","label":"Sweet Spot"},{"kind":"group","transform":"translate(224, 68)","children":[{"kind":"rect","x":0,"y":0,"width":140,"height":52,"tone":"emerald","label":"Sandbox"}]},{"kind":"path","d":"M 36 150 C 90 120","tone":"teal"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/empty-svg","value":{"type":"Svg","props":{"title":"Empty Should Hide","viewBox":"0 0 400 240","items":[{"kind":"line","x1":10,"y1":10,"x2":10,"y2":10},{"kind":"path","d":"M 10 10 C 20"}]}},"children":[]}}',
+      '{"op":"add","path":"/elements/card-with-svg","value":{"type":"Card","props":{"title":"Schematic Card"},"children":["inner-svg"]}}',
+      '{"op":"add","path":"/elements/inner-svg","value":{"type":"Svg","props":{"viewBox":"0 0 220 390","items":[{"kind":"circle","cx":110,"cy":195,"r":32,"tone":"amber","label":"Core"}]},"children":[]}}',
+    ]
+
+    const { host, liveCode, liveStreaming, cleanup } = mountGenerativeUiBlock(
+      `${baseLines.join('\n')}\n`,
+      async () => {},
+      true,
+    )
+    await nextTick()
+    await nextTick()
+
+    // Empty/all-invalid `empty-svg` returns null and renders no SVG or SurfaceCard
+    expect(host.textContent).not.toContain('Empty Should Hide')
+    const svgs = [...host.querySelectorAll('svg[data-genui-svg]')] as SVGSVGElement[]
+    expect(svgs.length).toBe(2)
+
+    // Portrait 220x390 phone schematic auto-caps maxWidth to Math.round(220 * 1.05) = 231px
+    expect(svgs[1]?.style.maxWidth).toBe('231px')
+
+    // Standalone Svg gets 1 SurfaceCard frame; Card-nested Svg does NOT add a nested SurfaceCard (total = 2 SurfaceCards)
+    expect(host.querySelectorAll('[data-slot="surface-card"]').length).toBe(2)
+
+    const firstSvg = svgs[0]!
+    const marker = firstSvg.querySelector('defs marker')
+    expect(marker).toBeTruthy()
+    const markerId = marker?.getAttribute('id')
+    expect(markerId).toBeTruthy()
+
+    // Zero-length line (50,50 -> 50,50) was dropped; only the 2 non-degenerate lines render
+    const lines = [...firstSvg.querySelectorAll('line')]
+    expect(lines.length).toBe(2)
+    expect(lines[0]?.getAttribute('marker-start')).toBe(`url(#${markerId})`)
+    expect(lines[0]?.getAttribute('marker-end')).toBe(`url(#${markerId})`)
+
+    // Short 32px line (`IPC`) uses stroke halo instead of `<rect>` pill; small r=5 point marker offsets label above cy (150 - 5 - 7 = 138)
+    const ipcLabel = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'IPC') as SVGTextElement | undefined
+    expect(ipcLabel?.style.paintOrder).toBe('stroke')
+    const dotLabel = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'Sweet Spot')
+    expect(dotLabel?.getAttribute('y')).toBe('138')
+
+    // Incomplete `C 90 120` path is skipped cleanly (only the 1 path inside `<defs><marker>` exists)
+    expect(firstSvg.querySelectorAll('path').length).toBe(1)
+
+    // Top-left rect places header at x + 14 = 30, y + 22 = 34
+    const outerHeader = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'Outer Boundary')
+    expect(outerHeader?.getAttribute('x')).toBe('30')
+    expect(outerHeader?.getAttribute('y')).toBe('34')
+    expect(outerHeader?.getAttribute('text-anchor')).toBe('start')
+
+    // Centered rect places label at x + width/2 = 36 + 65 = 101
+    const centeredLabel = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'Edge Router')
+    expect(centeredLabel?.getAttribute('x')).toBe('101')
+    expect(centeredLabel?.getAttribute('text-anchor')).toBe('middle')
+
+    // Replace with comma-before-command path -> normalized without commas and rendered cleanly
+    liveCode.value += '{"op":"replace","path":"/elements/standalone-svg/props/items/7/d","value":"M 36 150, L 180 120, L 260 148"}\n'
+    liveStreaming.value = false
+    await nextTick()
+    await nextTick()
+
+    const allPaths = [...firstSvg.querySelectorAll('path')]
+    expect(allPaths.length).toBe(2)
+    expect(allPaths[1]?.getAttribute('d')).toBe('M 36 150 L 180 120 L 260 148')
+    expect(allPaths[1]?.getAttribute('fill')).toBe('none')
+    expect(allPaths[1]?.getAttribute('stroke')).toBe('var(--accent-teal)')
+    expect(host.querySelector('[data-genui-svg-legend]')?.textContent).toContain('Gateway')
+
+    cleanup()
+  })
+
+  it('normalizes redundant /state/<key> pointers across $bindState, $state, $template, visible, setState, and sendPrompt, supports atomic $cmp StatusList rows, and preserves literal /state/state/<key>', async () => {
+    const sentPrompts: string[] = []
+    const prefixedSpec = [
+      '{"op":"add","path":"/root","value":"calc"}',
+      '{"op":"add","path":"/state/weight","value":"30"}',
+      '{"op":"add","path":"/state/context","value":4}',
+      '{"op":"add","path":"/elements/calc","value":{"type":"Card","props":{"title":"Prefixed Pointer Calc"},"slots":{"footer":["reset-btn","ask-btn"]},"children":["w-seg","total-txt","vis-note","atomic-checks"]}}',
+      '{"op":"add","path":"/elements/w-seg","value":{"type":"Segmented","props":{"label":"Weight","value":{"$bindState":"/state/weight"},"options":[{"value":"30","label":"Medium"},{"value":"15","label":"Compact"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/total-txt","value":{"type":"Metric","props":{"label":"Footprint","value":{"$concat":[{"$math":"add","a":{"$state":"/state/weight"},"b":{"$state":"/state/context"}}," GiB"]},"sub":{"$template":"Weights: ${/state/weight} GiB"}},"children":[]}}',
+      '{"op":"add","path":"/elements/vis-note","value":{"type":"Text","visible":{"$state":"/state/weight","eq":"15"},"props":{"text":"Compact mode active"},"children":[]}}',
+      '{"op":"add","path":"/elements/atomic-checks","value":{"type":"StatusList","props":{"items":[{"$cmp":"lte","a":{"$math":"add","a":{"$state":"/state/weight"},"b":{"$state":"/state/context"}},"b":24,"$then":{"label":"24 GiB Tier","meta":"$0.85/h","value":"Fits cleanly","status":"ok"},"$else":{"label":"24 GiB Tier","meta":"$0.85/h","value":"Insufficient","status":"error"}}]},"children":[]}}',
+      '{"op":"add","path":"/elements/reset-btn","value":{"type":"Button","props":{"label":"Set 15","variant":"outline"},"on":{"press":{"action":"setState","params":{"statePath":"/state/weight","value":"15"}}},"children":[]}}',
+      '{"op":"add","path":"/elements/ask-btn","value":{"type":"Button","props":{"label":"Send Summary","variant":"primary"},"on":{"press":{"action":"sendPrompt","params":{"prompt":"Check {{/state/weight}} GiB with ${/state/context} GiB cache","statePaths":["/state/weight","state.context"]}}},"children":[]}}',
+    ].join('\n')
+
+    const { host, cleanup } = mountGenerativeUiBlock(prefixedSpec, async (p) => {
+      sentPrompts.push(p)
+    })
+    await nextTick()
+    await nextTick()
+
+    // Initial paint resolves `/state/weight` (30) + `/state/context` (4) = 34 GiB (`Insufficient`, `error`)
+    expect(host.textContent).toContain('34 GiB')
+    expect(host.textContent).toContain('Weights: 30 GiB')
+    expect(host.textContent).toContain('Insufficient')
+    expect(host.textContent).not.toContain('Compact mode active')
+    expect(host.querySelector('[data-genui-status-row]')?.getAttribute('data-status')).toBe('error')
+
+    // Click `Set 15` (`statePath: "/state/weight"`) -> updates Footprint to 19 GiB, reveals `vis-note`, and flips atomic `$cmp` row to `ok`!
+    const setBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Set 15'))
+    setBtn!.click()
+    await nextTick()
+    await nextTick()
+
+    expect(host.textContent).toContain('19 GiB')
+    expect(host.textContent).toContain('Weights: 15 GiB')
+    expect(host.textContent).toContain('Compact mode active')
+    expect(host.textContent).toContain('Fits cleanly')
+    expect(host.querySelector('[data-genui-status-row]')?.getAttribute('data-status')).toBe('ok')
+
+    // Click `Send Summary` -> interpolates `{{/state/weight}}` and `${/state/context}` without duplicating in statePaths
+    const askBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Send Summary'))
+    askBtn!.click()
+    await nextTick()
+    await Promise.resolve()
+    expect(sentPrompts).toEqual(['Check 15 GiB with 4 GiB cache'])
+    cleanup()
+
+    // Literal `/state/state/foo` spec preserves `state.foo` without stripping `/state/foo` to `/foo`
+    const literalStateSpec = [
+      '{"op":"add","path":"/root","value":"stack"}',
+      '{"op":"add","path":"/state/state/foo","value":"literal-kept"}',
+      '{"op":"add","path":"/elements/stack","value":{"type":"Stack","children":["t1","t2"]}}',
+      '{"op":"add","path":"/elements/t1","value":{"type":"Text","props":{"text":{"$state":"/state/foo"}},"children":[]}}',
+      '{"op":"add","path":"/elements/t2","value":{"type":"Text","props":{"text":{"$state":"/state/state/foo"}},"children":[]}}',
+    ].join('\n')
+    const { host: hostLit, cleanup: cleanupLit } = mountGenerativeUiBlock(literalStateSpec)
+    await nextTick()
+    await nextTick()
+    expect(hostLit.querySelectorAll('p')[0]?.textContent).toBe('literal-kept')
+    expect(hostLit.querySelectorAll('p')[1]?.textContent).toBe('literal-kept')
+    cleanupLit()
+  })
+
+  it('isolates workingSpec nested object clones on patch apply, sanitizes fallback $format options, and keeps large integers decimal-free in BarList', async () => {
+    // 1. P2-1: nested object reference in workingSpec must not alias StateStore snapshot
+    const store = createSafeStateStore({})
+    const compiler = new IncrementalSpecCompiler(store)
+    compiler.update('{"op":"add","path":"/state/cfg","value":{"meta":{"tier":"starter"}}}\n', false)
+    const beforeCfg = store.get('/cfg') as { meta?: { tier?: string } } | undefined
+    expect(beforeCfg?.meta?.tier).toBe('starter')
+
+    // User modifies a sibling key `/cfg/userLocked` -> marks `/cfg/userLocked` dirty, while `/cfg/meta/tier` is replaced by compiler
+    store.set('/cfg/userLocked', true)
+    compiler.update(
+      '{"op":"add","path":"/state/cfg","value":{"meta":{"tier":"starter"}}}\n{"op":"replace","path":"/state/cfg/userLocked","value":false}\n',
+      false,
+    )
+    expect(store.get('/cfg/userLocked')).toBe(true)
+
+    // 2. P2-2: malformed `options: { style: "unit" }` (missing `unit`) must not re-throw inside $format catch fallback
+    const formatDir = generativeUiDirectives.find(d => d.name === '$format')!
+    const ctx = { stateModel: {} } as Parameters<typeof formatDir.resolve>[1]
+    expect(() =>
+      formatDir.resolve({ $format: 'currency', currency: 'NON_ISO', value: 1200, options: { style: 'unit', maximumFractionDigits: 0 } }, ctx),
+    ).not.toThrow()
+    expect(
+      String(formatDir.resolve({ $format: 'number', value: 42, options: { style: 'unit' } }, ctx)),
+    ).toBe('42')
+
+    // 3. P3-3: large integer >= 1e14 in BarList must not acquire spurious `.00`
+    const bigIntSpec = [
+      '{"op":"add","path":"/root","value":"bars"}',
+      '{"op":"add","path":"/elements/bars","value":{"type":"BarList","props":{"items":[{"label":"Large Counter","value":100000000000003}]},"children":[]}}',
+    ].join('\n')
+    const { host, cleanup } = mountGenerativeUiBlock(bigIntSpec)
+    await nextTick()
+    await nextTick()
+    expect(host.textContent).not.toContain('.00')
+    expect(host.textContent).toContain('100,000,000,000,003')
+    cleanup()
   })
 })
 

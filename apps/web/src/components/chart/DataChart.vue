@@ -20,6 +20,7 @@ import {
   buildChartOption,
   useChartTheme,
   type ChartLegendPosition,
+  type ChartOrientation,
   type ChartPieItem,
   type ChartSeries,
   type ChartType,
@@ -39,6 +40,7 @@ const UPDATE_OPTIONS = { notMerge: true } as const
 
 const props = withDefaults(defineProps<{
   type: ChartType
+  orientation?: ChartOrientation
   categories?: string[]
   series?: ChartSeries[]
   pieItems?: ChartPieItem[]
@@ -55,6 +57,7 @@ const props = withDefaults(defineProps<{
   valueFormatter?: (value: number) => string
   tooltipValueLabel?: string
 }>(), {
+  orientation: 'vertical',
   categories: () => [],
   series: () => [],
   pieItems: undefined,
@@ -81,6 +84,7 @@ const option = computed(() =>
   buildChartOption(
     {
       type: props.type,
+      orientation: props.orientation,
       categories: props.categories,
       series: props.series,
       pieItems: props.pieItems,

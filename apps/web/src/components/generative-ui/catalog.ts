@@ -1,6 +1,7 @@
 import { defineCatalog } from '@json-render/core'
 import { schema } from '@json-render/vue/schema'
 import { z } from 'zod'
+import type { SvgColorToken, SvgTone } from './svg-canvas'
 
 const optionSchema = z.object({
   value: z.string(),
@@ -25,6 +26,245 @@ const chartSeriesSchema = z.object({
 })
 
 const semanticToneSchema = z.enum(['neutral', 'success', 'warning', 'info', 'destructive'])
+const accentToneSchema = z.enum(['neutral', 'blue', 'emerald', 'teal', 'amber', 'violet', 'rose'])
+const svgToneSchema = z.enum(['neutral', 'surface', 'card', 'blue', 'emerald', 'teal', 'amber', 'violet', 'rose'])
+const svgColorTokenSchema = z.enum([
+  'none',
+  'ink',
+  'muted',
+  'border',
+  'surface',
+  'card',
+  'neutral',
+  'blue',
+  'emerald',
+  'teal',
+  'amber',
+  'violet',
+  'rose',
+  'blue-soft',
+  'emerald-soft',
+  'teal-soft',
+  'amber-soft',
+  'violet-soft',
+  'rose-soft',
+])
+const svgArrowSchema = z.union([z.boolean(), z.enum(['end', 'start', 'both'])])
+
+const barListItemSchema = z.object({
+  label: z.string(),
+  value: z.number().optional(),
+  valueLabel: z.string().optional(),
+  values: z.array(z.number()).optional(),
+  valueLabels: z.array(z.string()).optional(),
+  sub: z.string().optional(),
+  tone: accentToneSchema.optional(),
+})
+
+const barListSeriesSchema = z.object({
+  name: z.string(),
+  tone: accentToneSchema.optional(),
+})
+
+const segmentedBarItemSchema = z.object({
+  label: z.string(),
+  value: z.number(),
+  valueLabel: z.string().optional(),
+  tone: accentToneSchema.optional(),
+})
+
+const statusListItemSchema = z.object({
+  label: z.string(),
+  value: z.union([z.string(), z.number()]),
+  sub: z.string().optional(),
+  meta: z.string().optional(),
+  status: z.enum(['ok', 'warn', 'error', 'info', 'neutral']).optional(),
+})
+
+const stepItemSchema = z.object({
+  title: z.string(),
+  description: z.string().optional(),
+  badge: z.string().optional(),
+  status: z.enum(['done', 'current', 'upcoming', 'warn']).optional(),
+})
+
+const svgLegendItemSchema = z.object({
+  label: z.string(),
+  tone: svgToneSchema.optional(),
+})
+
+interface SvgPaintFields {
+  tone?: SvgTone
+  fill?: SvgColorToken
+  stroke?: SvgColorToken
+  strokeWidth?: number
+  dashed?: boolean
+  opacity?: number
+}
+
+export type SvgNodeCatalogItem
+  = | (SvgPaintFields & {
+    kind: 'rect'
+    x: number
+    y: number
+    width: number
+    height: number
+    rx?: number
+    label?: string
+    sublabel?: string
+    labelAlign?: 'center' | 'top-left'
+  })
+  | (SvgPaintFields & {
+    kind: 'circle'
+    cx: number
+    cy: number
+    r: number
+    label?: string
+  })
+  | (SvgPaintFields & {
+    kind: 'ellipse'
+    cx: number
+    cy: number
+    rx: number
+    ry: number
+    label?: string
+  })
+  | {
+    kind: 'line'
+    x1: number
+    y1: number
+    x2: number
+    y2: number
+    tone?: SvgTone
+    stroke?: SvgColorToken
+    strokeWidth?: number
+    dashed?: boolean
+    opacity?: number
+    arrow?: boolean | 'end' | 'start' | 'both'
+    label?: string
+  }
+  | (SvgPaintFields & {
+    kind: 'path'
+    d: string
+    arrow?: boolean | 'end' | 'start' | 'both'
+  })
+  | (SvgPaintFields & {
+    kind: 'polygon'
+    points: string
+  })
+  | (SvgPaintFields & {
+    kind: 'polyline'
+    points: string
+  })
+  | {
+    kind: 'text'
+    x: number
+    y: number
+    text: string | number
+    tone?: SvgTone
+    size?: number
+    weight?: 'normal' | 'medium' | 'semibold'
+    anchor?: 'start' | 'middle' | 'end'
+    fill?: SvgColorToken
+    opacity?: number
+  }
+  | {
+    kind: 'group'
+    transform?: string
+    opacity?: number
+    children: SvgNodeCatalogItem[]
+  }
+
+const svgPaintProps = {
+  tone: svgToneSchema.optional(),
+  fill: svgColorTokenSchema.optional(),
+  stroke: svgColorTokenSchema.optional(),
+  strokeWidth: z.number().optional(),
+  dashed: z.boolean().optional(),
+  opacity: z.number().optional(),
+}
+
+const svgNodeSchema: z.ZodType<SvgNodeCatalogItem> = z.lazy(() =>
+  z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('rect'),
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+      rx: z.number().optional(),
+      ...svgPaintProps,
+      label: z.string().optional(),
+      sublabel: z.string().optional(),
+      labelAlign: z.enum(['center', 'top-left']).optional(),
+    }),
+    z.object({
+      kind: z.literal('circle'),
+      cx: z.number(),
+      cy: z.number(),
+      r: z.number(),
+      ...svgPaintProps,
+      label: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal('ellipse'),
+      cx: z.number(),
+      cy: z.number(),
+      rx: z.number(),
+      ry: z.number(),
+      ...svgPaintProps,
+      label: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal('line'),
+      x1: z.number(),
+      y1: z.number(),
+      x2: z.number(),
+      y2: z.number(),
+      tone: svgToneSchema.optional(),
+      stroke: svgColorTokenSchema.optional(),
+      strokeWidth: z.number().optional(),
+      dashed: z.boolean().optional(),
+      opacity: z.number().optional(),
+      arrow: svgArrowSchema.optional(),
+      label: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal('path'),
+      d: z.string(),
+      ...svgPaintProps,
+      arrow: svgArrowSchema.optional(),
+    }),
+    z.object({
+      kind: z.literal('polygon'),
+      points: z.string(),
+      ...svgPaintProps,
+    }),
+    z.object({
+      kind: z.literal('polyline'),
+      points: z.string(),
+      ...svgPaintProps,
+    }),
+    z.object({
+      kind: z.literal('text'),
+      x: z.number(),
+      y: z.number(),
+      text: z.union([z.string(), z.number()]),
+      tone: svgToneSchema.optional(),
+      size: z.number().optional(),
+      weight: z.enum(['normal', 'medium', 'semibold']).optional(),
+      anchor: z.enum(['start', 'middle', 'end']).optional(),
+      fill: svgColorTokenSchema.optional(),
+      opacity: z.number().optional(),
+    }),
+    z.object({
+      kind: z.literal('group'),
+      transform: z.string().optional(),
+      opacity: z.number().optional(),
+      children: z.array(svgNodeSchema),
+    }),
+  ]),
+)
 
 export const generativeUiCatalog = defineCatalog(schema, {
   components: {
@@ -115,9 +355,10 @@ export const generativeUiCatalog = defineCatalog(schema, {
       }),
     },
     Chart: {
-      description: 'Borderless inline Memoh ECharts visualization (`bar`, `line`, `area`, `pie`).',
+      description: 'Borderless inline Memoh ECharts visualization (`bar`, `line`, `area`, `pie`, optional `orientation: "horizontal"` for bar comparisons).',
       props: z.object({
         type: z.enum(['bar', 'line', 'area', 'pie']),
+        orientation: z.enum(['vertical', 'horizontal']).optional(),
         title: z.string().optional(),
         subtitle: z.string().optional(),
         xAxis: z.array(z.string()).optional(),
@@ -128,6 +369,63 @@ export const generativeUiCatalog = defineCatalog(schema, {
         yAxisMin: z.number().optional(),
         yAxisMax: z.number().optional(),
         footnote: z.string().optional(),
+      }),
+    },
+    BarList: {
+      description: 'Proportional horizontal ranked or multi-series grouped comparison bars with dot legend and right-aligned tabular readouts.',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(barListItemSchema).min(1),
+        series: z.array(barListSeriesSchema).optional(),
+        max: z.number().optional(),
+        unit: z.string().optional(),
+        sort: z.enum(['none', 'desc', 'asc']).optional(),
+        footnote: z.string().optional(),
+      }),
+    },
+    SegmentedBar: {
+      description: 'Multi-segment part-to-whole composition strip with aligned dot legend breakdown (`value` supports `$math` for live interactive splits).',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(segmentedBarItemSchema).min(1),
+        total: z.number().optional(),
+        unit: z.string().optional(),
+        showPercent: z.boolean().optional(),
+        footnote: z.string().optional(),
+      }),
+    },
+    StatusList: {
+      description: 'Compact check/compatibility or key-value rows with semantic icons and right-aligned readouts (`status` and `value` support `$cond`).',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(statusListItemSchema).min(1),
+        divided: z.boolean().optional(),
+        footnote: z.string().optional(),
+      }),
+    },
+    Steps: {
+      description: 'Vertical numbered or status step rail for linear workflows, rollouts, and procedures.',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(stepItemSchema).min(1),
+      }),
+    },
+    Svg: {
+      description: 'Semantic responsive vector diagram canvas for layered architecture/containment boxes, conceptual curves, and UI/layout schematics.',
+      props: z.object({
+        viewBox: z.string(),
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        caption: z.string().optional(),
+        label: z.string().optional(),
+        maxWidth: z.number().optional(),
+        framed: z.boolean().optional(),
+        legend: z.array(svgLegendItemSchema).optional(),
+        items: z.array(svgNodeSchema).min(1),
       }),
     },
     Tabs: {

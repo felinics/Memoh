@@ -189,6 +189,37 @@ const PRESETS: BenchPreset[] = [
       '{"op":"add","path":"/elements/bar-chart","value":{"type":"Chart","props":{"type":"bar","title":"各版本人均配额对比（千次调用 / 月）","xAxis":["基础版","标准版","专业版"],"series":[{"name":"标准模型","data":[50,180,450]},{"name":"推理模型","data":[10,45,140]}],"stacked":true,"height":"sm"},"children":[]}}',
     ].join('\n'),
   },
+  {
+    id: 'memory-budget',
+    label: '显存与规格核对',
+    leadText: '切换量化精度与并发窗口即可实时拆解显存构成，并核对不同加速卡的适配状态与吞吐表现。',
+    spec: [
+      '{"op":"add","path":"/root","value":"mem-page"}',
+      '{"op":"add","path":"/state/bytesPerParam","value":"1"}',
+      '{"op":"add","path":"/state/ctxK","value":16}',
+      '{"op":"add","path":"/elements/mem-page","value":{"type":"Stack","props":{"gap":"lg"},"children":["mem-card","throughput-bars"]}}',
+      '{"op":"add","path":"/elements/mem-card","value":{"type":"Card","props":{"title":"32B 模型部署显存拆解","description":"含权重、KV 缓存与运行时预留开销","badge":"实时估算","badgeTone":"info"},"children":["mem-controls","mem-split","mem-sep","device-checks"]}}',
+      '{"op":"add","path":"/elements/mem-controls","value":{"type":"Stack","props":{"gap":"md"},"children":["quant-seg","ctx-slider"]}}',
+      '{"op":"add","path":"/elements/quant-seg","value":{"type":"Segmented","props":{"label":"权重精度","value":{"$bindState":"/bytesPerParam"},"options":[{"value":"2","label":"BF16 (16-bit)"},{"value":"1","label":"FP8 / INT8 (8-bit)"},{"value":"0.5","label":"AWQ (4-bit)"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/ctx-slider","value":{"type":"Slider","props":{"label":"并发上下文窗口","value":{"$bindState":"/ctxK"},"min":4,"max":64,"step":4,"unit":"K tokens"},"children":[]}}',
+      '{"op":"add","path":"/elements/mem-split","value":{"type":"SegmentedBar","props":{"title":"总显存占用拆解","unit":"GiB","items":[{"label":"模型权重","value":{"$math":"multiply","a":32,"b":{"$state":"/bytesPerParam"}},"tone":"blue"},{"label":"KV 缓存","value":{"$math":"multiply","a":{"$state":"/ctxK"},"b":0.25},"tone":"teal"},{"label":"激活与运行时预留","value":3,"tone":"amber"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/mem-sep","value":{"type":"Separator","props":{},"children":[]}}',
+      '{"op":"add","path":"/elements/device-checks","value":{"type":"StatusList","props":{"title":"节点显存适配检查","items":[{"$cmp":"lte","a":{"$math":"add","a":{"$math":"multiply","a":32,"b":{"$state":"/bytesPerParam"}},"b":{"$math":"add","a":{"$math":"multiply","a":{"$state":"/ctxK"},"b":0.25},"b":3}},"b":22,"$then":{"label":"24 GiB 单卡节点","sub":"工作站与轻量推理规格","meta":"¥3.2 / 小时","status":"ok","value":"可单卡运行"},"$else":{"label":"24 GiB 单卡节点","sub":"工作站与轻量推理规格","meta":"¥3.2 / 小时","status":"error","value":"超出显存上限"}},{"$cmp":"lte","a":{"$math":"add","a":{"$math":"multiply","a":32,"b":{"$state":"/bytesPerParam"}},"b":{"$math":"add","a":{"$math":"multiply","a":{"$state":"/ctxK"},"b":0.25},"b":3}},"b":44,"$then":{"label":"48 GiB 单卡节点","sub":"主流单卡生产规格","meta":"¥6.8 / 小时","status":"ok","value":"余量充足"},"$else":{"label":"48 GiB 单卡节点","sub":"主流单卡生产规格","meta":"¥6.8 / 小时","status":"warn","value":"建议压缩精度或窗口"}},{"label":"96 GiB 双卡张量并行","sub":"高并发长窗口规格","meta":"¥13.5 / 小时","status":"ok","value":"全精度可运行"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/throughput-bars","value":{"type":"BarList","props":{"title":"不同精度下的典型推理吞吐对比","subtitle":"单并发基准 · 数值越高越快","unit":"tok/s","series":[{"name":"首字预填充 ( ÷10 )","tone":"blue"},{"name":"持续解码","tone":"teal"}],"items":[{"label":"AWQ 4-bit","sub":"体积最小，解码带宽优势明显","values":[145,78]},{"label":"FP8 8-bit","sub":"精度与吞吐均衡","values":[138,54]},{"label":"BF16 16-bit","sub":"原始精度基线","values":[112,31]}],"footnote":"示例吞吐用于布局演示，实际表现受批次大小与互联带宽影响。"},"children":[]}}',
+    ].join('\n'),
+  },
+  {
+    id: 'svg-diagrams',
+    label: '架构与权衡图',
+    leadText: '矢量示意图与部署步骤直接复用同一套明暗语义色板，无硬编码色值，缩放不失真。',
+    spec: [
+      '{"op":"add","path":"/root","value":"diagram-page"}',
+      '{"op":"add","path":"/elements/diagram-page","value":{"type":"Stack","props":{"gap":"lg"},"children":["arch-svg","curve-svg","rollout-steps"]}}',
+      '{"op":"add","path":"/elements/arch-svg","value":{"type":"Svg","props":{"title":"分层网关与沙箱运行时边界","subtitle":"外层嵌套框展示宿主隔离边界，有向箭头展示调用方向","viewBox":"0 0 560 230","caption":"宿主服务与工作区容器之间仅通过受控域套接字通信。","items":[{"kind":"rect","x":12,"y":12,"width":536,"height":206,"rx":12,"tone":"surface","label":"平台服务平面","sublabel":"统一鉴权与会话编排","labelAlign":"top-left"},{"kind":"rect","x":30,"y":64,"width":148,"height":134,"rx":10,"tone":"blue","label":"接入层","sublabel":"HTTP / Webhook","labelAlign":"top-left"},{"kind":"rect","x":46,"y":118,"width":116,"height":62,"rx":8,"tone":"card","label":"路由与限流","sublabel":"多渠道归一化"},{"kind":"rect","x":216,"y":64,"width":314,"height":134,"rx":10,"tone":"teal","label":"推理与沙箱编排层","sublabel":"会话状态与隔离执行","labelAlign":"top-left"},{"kind":"rect","x":234,"y":118,"width":126,"height":62,"rx":8,"tone":"card","label":"Agent 编排器","sublabel":"记忆 + 工具流"},{"kind":"rect","x":390,"y":118,"width":122,"height":62,"rx":8,"tone":"amber","label":"隔离工作区","sublabel":"受限容器环境"},{"kind":"line","x1":162,"y1":149,"x2":232,"y2":149,"tone":"blue","arrow":"end","label":"gRPC"},{"kind":"line","x1":360,"y1":149,"x2":388,"y2":149,"tone":"teal","arrow":"both","label":"UDS"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/curve-svg","value":{"type":"Svg","props":{"title":"并发批次大小与延迟 / 吞吐定性权衡","viewBox":"0 0 480 200","legend":[{"label":"系统总吞吐","tone":"teal"},{"label":"单请求尾延迟","tone":"amber"}],"items":[{"kind":"line","x1":48,"y1":164,"x2":444,"y2":164,"stroke":"border","arrow":"end"},{"kind":"line","x1":48,"y1":164,"x2":48,"y2":24,"stroke":"border","arrow":"end"},{"kind":"line","x1":256,"y1":28,"x2":256,"y2":164,"tone":"neutral","dashed":true},{"kind":"text","x":262,"y":40,"text":"推荐甜点区","size":11,"fill":"muted"},{"kind":"path","d":"M 56 150 C 130 92, 220 52, 432 42","tone":"teal"},{"kind":"path","d":"M 56 146 C 180 142, 275 118, 432 34","tone":"amber"},{"kind":"text","x":440,"y":182,"text":"批处理并发度","size":11,"anchor":"end","fill":"muted"},{"kind":"text","x":58,"y":28,"text":"相对指标","size":11,"fill":"muted"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/rollout-steps","value":{"type":"Steps","props":{"title":"灰度上线步骤","items":[{"title":"压测基线采集","badge":"已完成","status":"done","description":"回放线上峰值请求分布，确认尾延迟阈值。"},{"title":"甜点并发参数灰度","badge":"进行中","status":"current","description":"先切入 10% 流量观察队列等待时长与缓存命中率。"},{"title":"全量切换与自动扩缩容","badge":"待执行","status":"upcoming","description":"指标稳定 24 小时后开启按队列深度弹性扩缩。"}]},"children":[]}}',
+    ].join('\n'),
+  },
 ]
 
 const presetOptions = PRESETS.map(p => ({ value: p.id, label: p.label }))
