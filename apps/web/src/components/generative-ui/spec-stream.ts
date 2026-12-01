@@ -528,7 +528,17 @@ function formatStateValue(v: unknown): string {
 }
 
 function resolvePromptStatePointer(rawPath: string, state: Record<string, unknown>): string | null {
-  const trimmed = stripRedundantStatePrefix(rawPath, state).trim()
+  const rawTrimmed = rawPath.trim()
+  if (!rawTrimmed) return null
+  if (rawTrimmed.startsWith('/')) {
+    if (hasForbiddenPointerSegment(rawTrimmed) || normalizeJsonPointer(rawTrimmed) === '/') return null
+    const topSeg = rawTrimmed.slice(1).split('/')[0] ?? ''
+    if (topSeg && Object.hasOwn(state, topSeg)) return normalizeJsonPointer(rawTrimmed)
+  }
+  else if (!FORBIDDEN_SEGMENTS.has(rawTrimmed) && Object.hasOwn(state, rawTrimmed)) {
+    return `/${rawTrimmed}`
+  }
+  const trimmed = stripRedundantStatePrefix(rawTrimmed, state).trim()
   if (!trimmed) return null
   if (trimmed.startsWith('/')) return hasForbiddenPointerSegment(trimmed) || normalizeJsonPointer(trimmed) === '/' ? null : normalizeJsonPointer(trimmed)
   if (!FORBIDDEN_SEGMENTS.has(trimmed) && Object.hasOwn(state, trimmed)) return `/${trimmed}`

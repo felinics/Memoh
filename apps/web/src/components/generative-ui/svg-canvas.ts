@@ -331,7 +331,7 @@ export const GenUiSvg = defineComponent({
       const hasSubtitle = p.subtitle != null && String(p.subtitle).length > 0
       const headerNode = hasTitle || hasSubtitle
         ? h('div', { class: 'space-y-0.5' }, [
-            hasTitle ? h('h4', { class: 'text-control font-medium leading-snug text-foreground' }, renderScriptText(String(p.title))) : null,
+            hasTitle ? h('h4', { class: 'text-control font-semibold leading-snug text-foreground' }, renderScriptText(String(p.title))) : null,
             hasSubtitle ? h('p', { class: 'text-body text-muted-foreground' }, renderScriptText(String(p.subtitle))) : null,
           ])
         : null

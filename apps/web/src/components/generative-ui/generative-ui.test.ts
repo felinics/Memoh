@@ -327,6 +327,7 @@ describe('composeActionPrompt & formatChartValue', () => {
       },
     )
     expect(message).toBe('Deploy billing-api v=42 to staging (8 vCPU)\n- cmp.cycle: year')
+    expect(composeActionPrompt({ prompt: 'Tax: {{state.tax}}', statePaths: ['state.tax'] }, { 'state.tax': '6%', tax: '99%' })).toBe('Tax: 6%')
   })
 
   it('formats prefix currencies, tight suffixes (%, ×, °C), minFractionDigits, and spaced suffix units', () => {
@@ -898,11 +899,11 @@ describe('ChatGenerativeUiBlock integration', () => {
       expect(allSegs.length).toBe(2)
       firstSeg!.dispatchEvent(new MouseEvent('mouseenter'))
       await nextTick()
-      expect(allSegs[0]?.className).not.toContain('opacity-40')
-      expect(allSegs[1]?.className).toContain('opacity-40')
+      expect(allSegs[0]?.hasAttribute('data-dimmed')).toBe(false)
+      expect(allSegs[1]?.hasAttribute('data-dimmed')).toBe(true)
       firstSeg!.dispatchEvent(new MouseEvent('mouseleave'))
       await nextTick()
-      expect(allSegs[1]?.className).not.toContain('opacity-40')
+      expect(allSegs[1]?.hasAttribute('data-dimmed')).toBe(false)
 
       // Switch precision to 4-bit -> live $math updates Weights to 12 GiB and $cond flips StatusList row to ok!
       const fourBitBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.trim() === '4-bit')
