@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   AudioLines,
+  BellRing,
   Bot,
   Boxes,
   Braces,
@@ -88,6 +89,7 @@ import ToolCallDetailSpawn from './tool-call-detail-spawn.vue'
 import ToolCallDetailWebFetch from './tool-call-detail-web-fetch.vue'
 import ToolCallDetailWebSearch from './tool-call-detail-web-search.vue'
 import ToolCallDetailWrite from './tool-call-detail-write.vue'
+import { execLeftRunning } from './tool-call-exec-status'
 import { isGuiToolName } from '@/utils/gui-tools'
 import { splitUnifiedDiffFiles } from '@/composables/useShikiHighlighter'
 
@@ -152,6 +154,13 @@ export function isReadOnlyTool(toolName: string): boolean {
   return READONLY_TOOLS.has(toolName)
 }
 
+// tool_describe and get_generative_ui_guide only load on-demand definitions or
+// UI specs before the real work runs; the group header counts the work, not
+// the loading step.
+export function isToolLoadingStep(toolName: string): boolean {
+  return toolName === 'tool_describe' || toolName === 'get_generative_ui_guide'
+}
+
 // Buckets used to summarize a finished multi-tool run in the collapsed group
 // header. They live here, next to the tool catalog itself, so the header and
 // the per-row registry cannot drift apart as tools are added.
@@ -169,7 +178,7 @@ const BUCKETS: Array<[ToolBucket, Set<string>]> = [
   ])],
   ['edit', new Set(['write', 'edit', 'apply_patch'])],
   ['run', new Set(['exec'])],
-  ['message', new Set(['send', 'react', 'speak'])],
+  ['message', new Set(['send', 'react', 'speak', 'notify_user'])],
   ['schedule', new Set(['create_schedule', 'update_schedule', 'delete_schedule'])],
   ['media', new Set(['generate_image', 'generate_video', 'transcribe_audio'])],
   ['agent', new Set(['spawn_agent', 'send_message', 'list_agents'])],
@@ -197,7 +206,7 @@ export type SummaryFragment = 'fileOperations' | 'searches' | 'commands' | 'mess
 const FRAGMENT_TOOLS: Array<[SummaryFragment, Set<string>]> = [
   ['fileOperations', new Set(['read', 'list', 'write', 'edit', 'apply_patch'])],
   ['commands', new Set(['exec'])],
-  ['messages', new Set(['send', 'react', 'speak'])],
+  ['messages', new Set(['send', 'react', 'speak', 'notify_user'])],
   ['schedules', new Set(['create_schedule', 'update_schedule', 'delete_schedule'])],
   ['media', new Set(['generate_image', 'generate_video', 'transcribe_audio'])],
   ['agents', new Set(['spawn_agent', 'send_message', 'list_agents'])],
@@ -792,9 +801,10 @@ export function getToolDisplay(block: ToolCallBlock): ToolDisplay {
       const cmd = pickString(input, 'command')
       const description = pickString(input, 'description').trim()
       const background = input.run_in_background === true || input.runInBackground === true
+      const leftRunning = execLeftRunning(resultObject(block)) !== null
       return {
         icon: SquareTerminal,
-        actionKey: background ? 'exec_background' : 'exec',
+        actionKey: leftRunning ? 'exec_left_running' : background ? 'exec_background' : 'exec',
         // No fullTarget: the full command lives in the exec detail, not a tooltip.
         target: firstLine(description || cmd, 80),
         hideAction: Boolean(description),
@@ -1033,6 +1043,9 @@ export function getToolDisplay(block: ToolCallBlock): ToolDisplay {
         target: pickString(input, 'name', 'id'),
         expandable: true,
       }
+    case 'notify_user':
+      // No arguments: the call itself is the whole message ("told you about this run").
+      return { icon: BellRing, actionKey: 'notify_user', target: '', expandable: true }
     case 'delete_schedule':
       return {
         icon: CalendarMinus,
@@ -1126,6 +1139,29 @@ export function getToolDisplay(block: ToolCallBlock): ToolDisplay {
       return {
         icon: Sparkles,
         actionKey: 'list_skills',
+        target: '',
+        expandable: true,
+      }
+    // tool_describe loads on-demand tool definitions; the bridged tool_call
+    // arrives already unwrapped to the tool it ran.
+    case 'tool_describe': {
+      const names = Array.isArray(input.names)
+        ? input.names.filter((name): name is string => typeof name === 'string')
+        : []
+      const query = pickString(input, 'query')
+      const target = [names.join(', '), query ? `"${query}"` : ''].filter(Boolean).join(' · ')
+      return {
+        icon: Boxes,
+        actionKey: 'tool_describe',
+        target: truncate(target, 80),
+        fullTarget: target,
+        expandable: true,
+      }
+    }
+    case 'get_generative_ui_guide':
+      return {
+        icon: AppWindow,
+        actionKey: 'get_generative_ui_guide',
         target: '',
         expandable: true,
       }

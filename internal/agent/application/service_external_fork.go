@@ -10,7 +10,6 @@ import (
 
 	"github.com/felinics/memoh/internal/agent/runtime/external"
 	"github.com/felinics/memoh/internal/agent/turn"
-	"github.com/felinics/memoh/internal/apperror"
 	session "github.com/felinics/memoh/internal/chat/thread"
 	"github.com/felinics/memoh/internal/db"
 	"github.com/felinics/memoh/internal/db/postgres/sqlc"
@@ -48,20 +47,18 @@ func (s *Service) prepareExternalFork(ctx context.Context, botID, sessionID, tur
 	}
 	sess, err := s.sessionService.Get(ctx, sessionID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, db.ErrNotFound) {
+			return nil, fmt.Errorf("%w: %w", session.ErrForkSourceNotFound, err)
+		}
 		return nil, err
 	}
 	if err := validateSessionBot(botID, sessionID, sess.BotID); err != nil {
 		return nil, err
 	}
-	if !session.IsDirectRuntime(sess) {
-		return nil, fmt.Errorf("session %s is not on an external runtime", sessionID)
+	if sess.Type != session.TypeChat {
+		return nil, session.ErrForkSourceNotChat
 	}
-	runtimeType := strings.TrimSpace(sess.RuntimeType)
-	driver, ok := s.externalDrivers[runtimeType]
-	if !ok {
-		return nil, apperror.New(apperror.CodeExternalRuntimeUnavailable, map[string]string{"runtime": runtimeType})
-	}
-	forker, ok := driver.(external.ThreadForker)
+	forker, ok := external.As[external.ThreadForker](s.runtimes, session.RuntimeTypeOf(sess))
 	if !ok {
 		return nil, ErrExternalForkUnsupported
 	}
@@ -102,6 +99,19 @@ func (s *Service) runtimeTurnIDForTurn(ctx context.Context, botID, sessionID, tu
 	pgTurnID, err := db.ParseUUID(turnID)
 	if err != nil {
 		return "", fmt.Errorf("invalid turn id: %w", err)
+	}
+	historyTurn, err := s.queries.GetHistoryTurnByID(ctx, sqlc.GetHistoryTurnByIDParams{
+		OldTurnID: pgTurnID,
+		SessionID: pgSessionID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, db.ErrNotFound) {
+			return "", fmt.Errorf("%w: %w", session.ErrForkSourceNotReply, err)
+		}
+		return "", fmt.Errorf("load fork source turn: %w", err)
+	}
+	if !historyTurn.AssistantMessageID.Valid {
+		return "", session.ErrForkSourceNotReply
 	}
 	runtimeTurnID, err := s.queries.GetTurnAgentTurnID(ctx, sqlc.GetTurnAgentTurnIDParams{
 		BotID:     pgBotID,

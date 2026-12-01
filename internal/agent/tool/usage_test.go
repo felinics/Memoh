@@ -201,7 +201,8 @@ func TestBuiltInToolsHaveUsageGuidanceOrExplicitExemption(t *testing.T) {
 		ToolComputerAction():       "browser",
 		ToolBrowserRemoteSession(): "browser",
 
-		ToolAskUser(): "user-input",
+		ToolAskUser():              "user-input",
+		ToolGetGenerativeUIGuide(): "generative-ui",
 
 		ToolGenerateImage(): "image-gen",
 	}
@@ -212,6 +213,9 @@ func TestBuiltInToolsHaveUsageGuidanceOrExplicitExemption(t *testing.T) {
 		ToolListACPAgents():   "self-describing two-tier listing tool; schedule Usage references it",
 		ToolGenerateVideo():   "self-describing media generation tool",
 		ToolTranscribeAudio(): "self-describing media transcription tool",
+		ToolNotifyUser():      "self-describing parameterless tool, registered only in a schedule run that tells its owner on request",
+		ToolDescribe():        "on-demand bridge; its description lists the tools it loads and returns their usage",
+		ToolCall():            "on-demand bridge; its description says how to run a loaded tool",
 	}
 
 	for _, name := range BuiltInToolNames() {
@@ -237,8 +241,12 @@ func TestMessageProviderUsageGatesRegisteredTools(t *testing.T) {
 
 	got := provider.Usage(context.Background(), session, availableToolsForTest(ToolSend()))
 	assertUsageItemsAreBulleted(t, got)
+	assertNoMultipleToolSentencesOnOneLine(t, got)
 	if !strings.Contains(got, "`send`") {
 		t.Fatalf("Usage with send should mention send, got:\n%s", got)
+	}
+	if strings.Contains(got, "`spec`") || strings.Contains(got, "Generative UI") {
+		t.Fatalf("MessageProvider.Usage must not leak Generative UI terminology, got:\n%s", got)
 	}
 	if strings.Contains(got, "`react`") {
 		t.Fatalf("Usage with only send should not mention react, got:\n%s", got)
@@ -951,7 +959,7 @@ func TestScheduleProviderUsageGatesRegisteredTools(t *testing.T) {
 	if !strings.Contains(got, "explicit `platform` and `target`") {
 		t.Fatalf("Usage with create_schedule/send should require explicit delivery target in scheduled commands, got:\n%s", got)
 	}
-	for _, want := range []string{"effective timezone", "end the turn", "do not wait", "poll schedules or messages"} {
+	for _, want := range []string{"effective timezone", "end the turn", "do not wait", "poll schedules or messages", "`notify_policy`", "only inside such runs and not in this conversation"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Usage with create_schedule should contain %q, got:\n%s", want, got)
 		}

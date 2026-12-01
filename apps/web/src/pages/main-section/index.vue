@@ -5,7 +5,7 @@
   >
     <!-- PUSH/PULL. The sidebar (a flex sibling) slides out left and the dock,
          flex-1, grows to fill the freed space — content shifts rather than being
-         covered. dockview relays out per frame (no gating) to keep panels matched
+         covered. The workbench relays out per frame to keep panels matched
          the whole way. -->
     <!-- This row is also the BASE file-drop zone: files dragged anywhere that
          no region zone claims (e.g. the sidebar on a non-Files view) go to the
@@ -59,6 +59,9 @@ import { registerWorkbenchCommands } from '@/pages/home/commands/workbench-comma
 import { appKeyboardCommands } from '@/lib/keyboard-commands'
 import { useWorkspaceTabsStore } from '@/store/workspace-tabs'
 import { useChatStore } from '@/store/chat-list'
+import { useUnreadStore } from '@/store/unread'
+import { useSessionNotifications } from '@/composables/useSessionNotifications'
+import { onAuthSessionCleared } from '@/lib/auth-session'
 import ChatExampleGalleryDialog from '@/components/chat-examples/chat-example-gallery-dialog.vue'
 import { useChatExamplesUi } from '@/components/chat-examples/use-chat-examples-ui'
 import { useI18n } from 'vue-i18n'
@@ -112,6 +115,14 @@ const keyboardRegistry = inject(KEYBOARD_REGISTRY, null)
 if (keyboardRegistry) onScopeDispose(registerWorkbenchCommands(keyboardRegistry, workspaceTabs))
 const { isMobile } = storeToRefs(workspaceTabs)
 const { currentBotId } = storeToRefs(useChatStore())
+
+// Unread state lives as long as the authenticated app area does: MainSection is
+// mounted for chat and settings alike and unmounts at the auth boundary.
+const unread = useUnreadStore()
+useSessionNotifications()
+onMounted(() => unread.start())
+onScopeDispose(onAuthSessionCleared(() => unread.reset()))
+onScopeDispose(() => unread.stop())
 const { galleryOpen } = useChatExamplesUi()
 const route = useRoute()
 useKeyboardCommand(appKeyboardCommands.toggleSidebar, () => {

@@ -380,38 +380,6 @@ func TestWSWriterIgnoresLateSendsAfterClose(t *testing.T) {
 	}
 }
 
-func TestLocalChannelHandlerIssueRuntimeOwnerBearerToken(t *testing.T) {
-	t.Parallel()
-
-	const secret = "local-ws-runtime-secret" //nolint:gosec // G101 false positive: test fixture, not a real credential.
-	handler := &LocalChannelHandler{logger: slog.Default()}
-	handler.SetAuthTokenConfig(secret, time.Hour)
-
-	got := handler.issueRuntimeOwnerBearerToken("runtime-owner", "Bearer caller-token")
-	raw := strings.TrimSpace(strings.TrimPrefix(got, "Bearer "))
-	parsed, err := jwt.Parse(raw, func(token *jwt.Token) (interface{}, error) {
-		if token.Method != jwt.SigningMethodHS256 {
-			t.Fatalf("unexpected signing method: %v", token.Header["alg"])
-		}
-		return []byte(secret), nil
-	})
-	if err != nil || !parsed.Valid {
-		t.Fatalf("parse runtime token: token valid=%v err=%v", parsed != nil && parsed.Valid, err)
-	}
-	claims, ok := parsed.Claims.(jwt.MapClaims)
-	if !ok {
-		t.Fatalf("claims type = %T, want jwt.MapClaims", parsed.Claims)
-	}
-	if gotSub := claims["sub"]; gotSub != "runtime-owner" {
-		t.Fatalf("runtime token subject = %v, want runtime-owner", gotSub)
-	}
-
-	handler.SetAuthTokenConfig("", time.Hour)
-	if fallback := handler.issueRuntimeOwnerBearerToken("runtime-owner", "Bearer caller-token"); fallback != "Bearer caller-token" {
-		t.Fatalf("fallback token = %q, want original bearer", fallback)
-	}
-}
-
 func TestWSRequestedSkillTurnRegistryReserve(t *testing.T) {
 	t.Parallel()
 
@@ -1336,7 +1304,7 @@ func TestExecuteQuickActionPermissionEnforcesSessionVisibility(t *testing.T) {
 	}
 
 	body := strings.NewReader(`{"action_id":"permission","session_id":"` + sessionID + `","params":{"mode_id":"bypassPermissions"}}`)
-	req := httptest.NewRequest(http.MethodPost, "/bots/"+botID+"/quick-actions/execute", body)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/bots/"+botID+"/quick-actions/execute", body)
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e := echo.New()
@@ -1390,7 +1358,7 @@ func TestExecuteQuickActionAcceptsSessionIDAsCapabilityContext(t *testing.T) {
 	}
 
 	body := strings.NewReader(`{"action_id":"help","session_id":"` + sessionID + `","invocation_id":"inv-1","composer_scope":"scope-1"}`)
-	req := httptest.NewRequest(http.MethodPost, "/bots/"+botID+"/quick-actions/execute", body)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/bots/"+botID+"/quick-actions/execute", body)
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e := echo.New()
@@ -1491,7 +1459,7 @@ func TestPostMessageRejectsSlashOnLegacyRESTEndpoint(t *testing.T) {
 	}
 
 	body := strings.NewReader(`{"message":{"text":"/help"}}`)
-	req := httptest.NewRequest(http.MethodPost, "/bots/"+botID+"/local/messages", body)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/bots/"+botID+"/local/messages", body)
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e := echo.New()
@@ -1588,7 +1556,7 @@ func TestLocalChannelWSSessionSupportsRequestedSkills(t *testing.T) {
 
 func testEchoContext(userID string) echo.Context {
 	e := echo.New()
-	req := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ws", nil)
 	rec := httptest.NewRecorder()
 	return testAuthContext(e, req, rec, userID)
 }
@@ -1906,7 +1874,7 @@ func TestWebQueueCommandErrorsUsePublicCatalog(t *testing.T) {
 	} {
 		for _, action := range []string{"steer", "queue"} {
 			event := decodeWSTestEvent(t, func(w *wsWriter) {
-				h.executeWSQueueCommand(context.Background(), w, wsClientMessage{SessionID: tc.session, InvocationID: "invocation"}, "user", "bot", action, tc.text)
+				h.executeWSQueueCommand(context.Background(), nil, w, wsClientMessage{SessionID: tc.session, InvocationID: "invocation"}, "user", "bot", action, tc.text)
 			})
 			definition, _ := apperror.Lookup(tc.code)
 			_, nested := event["error"]

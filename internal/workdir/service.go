@@ -69,8 +69,8 @@ func (s *Service) Create(ctx context.Context, botID, userID string, req CreateRe
 	}
 	record, err := s.store.CreateWorkdir(ctx, input)
 	if err != nil {
-		if db.IsUniqueViolation(err) {
-			return Workdir{}, ErrDuplicatePath
+		if db.IsUniqueViolationConstraint(err, "bot_workdirs_target_path_unique") {
+			return Workdir{}, fmt.Errorf("%w: %w", ErrDuplicatePath, err)
 		}
 		return Workdir{}, err
 	}
@@ -247,7 +247,7 @@ func (s *Service) Archive(ctx context.Context, botID, workdirID string) error {
 // requires an existing directory.
 func (*Service) requireDirectory(ctx context.Context, target workspace.ResolvedWorkspaceTarget, normalized string) error {
 	if target.Client == nil {
-		return errors.New("workspace target is not reachable")
+		return fmt.Errorf("%w: workspace target is not reachable", bridge.ErrUnavailable)
 	}
 	entry, err := target.Client.Stat(ctx, normalized)
 	if err != nil {

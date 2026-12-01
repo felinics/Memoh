@@ -14,7 +14,6 @@ const installAgent = vi.fn()
 const patchAgent = vi.fn()
 const getAgent = vi.fn()
 const getAgents = vi.fn()
-const getAuthorization = vi.fn()
 const getBot = vi.fn()
 const getBotChecks = vi.fn()
 const grantAccess = vi.fn()
@@ -33,7 +32,6 @@ vi.mock('@memohai/sdk', () => ({
   patchBotsByBotIdAgentsById: (...args: unknown[]) => patchAgent(...args),
   getBotsByBotIdAgentsById: (...args: unknown[]) => getAgent(...args),
   getBotsByBotIdAgents: (...args: unknown[]) => getAgents(...args),
-  getAgentAuthorizationsById: (...args: unknown[]) => getAuthorization(...args),
   getBotsById: (...args: unknown[]) => getBot(...args),
   getBotsByIdChecks: (...args: unknown[]) => getBotChecks(...args),
   postBotsByBotIdAgents: (...args: unknown[]) => postBotsByBotIdAgents(...args),
@@ -69,7 +67,6 @@ describe('useBotCreateProgressStore', () => {
     patchAgent.mockReset().mockResolvedValue({})
     getAgent.mockReset().mockResolvedValue({ data: { id: 'agent-1', runtime: 'codex', enabled: false, agent_credential_id: 'credential-1' } })
     getAgents.mockReset().mockResolvedValue({ data: { items: [] } })
-    getAuthorization.mockReset().mockResolvedValue({ data: { auth_kind: 'openai_codex_oauth' } })
     getBot.mockReset().mockResolvedValue({ data: { id: 'bot-1', name: 'ada', display_name: 'Ada', status: 'ready' } })
     getBotChecks.mockReset().mockResolvedValue({ data: { items: [] } })
     grantAccess.mockReset().mockResolvedValue({ data: {} })
@@ -286,6 +283,30 @@ describe('useBotCreateProgressStore', () => {
     expect(store.canRetry).toBe(true)
   })
 
+  it('disables retry when a creation request bot is being deleted', async () => {
+    postBotsStream.mockResolvedValue({
+      stream: (async function* (): AsyncGenerator<BotCreateStreamEvent, void, unknown> {
+        throw {
+          code: 'bot.create_request_deleted',
+          args: {},
+          detail: 'The Bot from this creation request is being deleted. Start a new creation request.',
+          status: 409,
+        }
+      })(),
+    })
+
+    const store = useBotCreateProgressStore()
+    await store.start({ name: 'ada', display_name: 'Ada' })
+
+    expect(store.status).toBe('error')
+    expect(store.errorCode).toBe('bot.create_request_deleted')
+    expect(store.setupError).toBe('This Bot is being deleted. Go back and create a new one.')
+    expect(store.canRetry).toBe(false)
+
+    await store.retry()
+    expect(postBotsStream).toHaveBeenCalledTimes(1)
+  })
+
   it('recovers the name conflict from a legacy code-less 409 rejection', async () => {
     postBotsStream.mockResolvedValue({
       stream: (async function* (): AsyncGenerator<BotCreateStreamEvent, void, unknown> {
@@ -300,7 +321,7 @@ describe('useBotCreateProgressStore', () => {
 
     expect(store.status).toBe('error')
     expect(store.errorCode).toBe('bot.name_taken')
-    expect(store.setupError).toBe('The request conflicts with the current state. Refresh and try again.')
+    expect(store.setupError).toBe('We couldn\'t complete this action in the current state.')
   })
 
   it('applies model and memory settings after the bot is ready', async () => {

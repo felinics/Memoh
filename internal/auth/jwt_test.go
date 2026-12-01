@@ -112,39 +112,13 @@ func TestJWTMiddlewareRejectsInactiveAccountSession(t *testing.T) {
 	}))
 	e.GET("/protected", func(c echo.Context) error { return c.NoContent(http.StatusNoContent) })
 
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/protected", nil)
 	req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Equal(t, "user-123", validatedUserID)
-}
-
-func TestJWTMiddlewareDoesNotValidateChatRouteTokenAsAccount(t *testing.T) {
-	const secret = "test-secret"
-	token, _, err := GenerateChatToken(ChatToken{
-		BotID:  "bot-1",
-		ChatID: "chat-1",
-		UserID: "channel-identity-1",
-	}, secret, time.Hour)
-	require.NoError(t, err)
-
-	validatorCalled := false
-	e := echo.New()
-	e.Use(JWTMiddleware(secret, func(echo.Context) bool { return false }, func(context.Context, string) error {
-		validatorCalled = true
-		return nil
-	}))
-	e.GET("/chat-route", func(c echo.Context) error { return c.NoContent(http.StatusNoContent) })
-
-	req := httptest.NewRequest(http.MethodGet, "/chat-route", nil)
-	req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusNoContent, rec.Code)
-	assert.False(t, validatorCalled)
 }
 
 // The token a handler forwards has to be the one that was checked. A browser
@@ -168,7 +142,7 @@ func TestRawTokenFromContextIsTheValidatedToken(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/protected", nil)
 			setup(req)
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
@@ -179,7 +153,7 @@ func TestRawTokenFromContextIsTheValidatedToken(t *testing.T) {
 }
 
 func TestRawTokenFromContextWithoutToken(t *testing.T) {
-	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
+	c := echo.New().NewContext(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil), httptest.NewRecorder())
 	assert.Empty(t, RawTokenFromContext(c))
 }
 

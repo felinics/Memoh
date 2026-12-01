@@ -20,8 +20,10 @@ const (
 	CodeWorkspaceDependencyDefinitionUnavailable Code = "workspace_dependency.definition_unavailable"
 	CodeWorkspaceDependencyDefinitionInvalid     Code = "workspace_dependency.definition_invalid"
 	CodeWorkspaceDependencyCatalogUnavailable    Code = "workspace_dependency.catalog_unavailable"
+	CodeBotCreateRequestDeleted                  Code = "bot.create_request_deleted"
 	CodeBotNameTaken                             Code = "bot.name_taken"
 	CodeBotNameInvalid                           Code = "bot.name_invalid"
+	CodeBotAccessGrantExists                     Code = "bot_access.grant_exists"
 	CodeBotAgentNotFound                         Code = "bot_agent.not_found"
 	CodeBotAgentNameTaken                        Code = "bot_agent.name_taken"
 	CodeBotAgentInvalidRuntime                   Code = "bot_agent.invalid_runtime"
@@ -37,6 +39,7 @@ const (
 	CodeChannelBindingRequired                   Code = "channel.binding_required"
 	CodeNetworkProviderNotConfigured             Code = "network.provider_not_configured"
 	CodeUserCannotRemoveSelf                     Code = "user.cannot_remove_self"
+	CodeUserLastActiveAdmin                      Code = "user.last_active_admin"
 	CodeCompactionModelUnavailable               Code = "compaction.model_unavailable" // Deprecated: no longer returned; kept because it was published.
 	CodeSettingsReasoningEffortInvalid           Code = "settings.reasoning_effort_invalid"
 	CodeSettingsReasoningUnavailable             Code = "settings.reasoning_options_unavailable"
@@ -97,6 +100,7 @@ const (
 	CodeAppRequestInvalid                        Code = "app.request_invalid"
 	CodeAppBusy                                  Code = "app.busy"
 	CodeAppOperationFailed                       Code = "app.operation_failed"
+	CodeAppOperationTimeout                      Code = "app.operation_timeout"
 	CodeAppDependenciesUnavailable               Code = "app.dependencies_unavailable"
 	CodeAppPrerequisiteFailed                    Code = "app.prerequisite_failed"
 	CodeRegistryUnavailable                      Code = "registry.unavailable"
@@ -110,7 +114,6 @@ const (
 	CodeACPAccessForbidden                       Code = "acp.access_forbidden"
 	CodeACPRuntimeNotFound                       Code = "acp.runtime_not_found"
 	CodeACPRuntimeConflict                       Code = "acp.runtime_conflict"
-	CodeACPRuntimeLimitReached                   Code = "acp.runtime_limit_reached"
 	CodeACPOperationFailed                       Code = "acp.operation_failed"
 	CodeACPCommandNotFound                       Code = "acp.command_not_found"
 	CodeExternalAgentTurnReplacementUnsupported  Code = "external_agent.turn_replacement_unsupported"
@@ -151,6 +154,7 @@ const (
 	CodeExternalRuntimeOverloaded                Code = "external_runtime.overloaded"
 	CodeExternalRuntimeUpstreamUnreachable       Code = "external_runtime.upstream_unreachable"
 	CodeExternalRuntimeRequestBlocked            Code = "external_runtime.request_blocked"
+	CodeExternalRuntimeReported                  Code = "external_runtime.reported"
 	CodeToolApprovalForbidden                    Code = "tool_approval.forbidden"
 	CodeToolApprovalNotFound                     Code = "tool_approval.not_found"
 	CodeToolApprovalExpired                      Code = "tool_approval.expired"
@@ -160,6 +164,10 @@ const (
 	CodeUserInputForbidden                       Code = "user_input.forbidden"
 	CodeUserInputExpired                         Code = "user_input.expired"
 	CodeUserInputOperationFailed                 Code = "user_input.operation_failed"
+	CodeSessionAgentLocked                       Code = "session.agent_locked"
+	CodeSessionForkAnchorMissing                 Code = "session.fork_anchor_missing"
+	CodeSessionForkRuntimeUnsupported            Code = "session.fork_runtime_unsupported"
+	CodeSessionForkSourceInvalid                 Code = "session.fork_source_invalid"
 	CodeSessionModelPreferenceConflict           Code = "session.model_preference_conflict"
 	CodeSessionBusy                              Code = "session_runtime.session_busy"
 	CodeSessionInvocationConflict                Code = "session_runtime.invocation_conflict"
@@ -185,6 +193,7 @@ const (
 	CodeScheduleSessionModeUnsupported           Code = "schedule.session_mode_unsupported"
 	CodeScheduleNotFound                         Code = "schedule.not_found"
 	CodeAgentResponseInterrupted                 Code = "agent.response_interrupted"
+	CodeAgentEmptyResponse                       Code = "agent.empty_response"
 	CodeAgentProviderOverloaded                  Code = "agent.provider_overloaded"
 	CodeAgentProviderRateLimited                 Code = "agent.provider_rate_limited"
 	CodeAgentProviderQuotaExhausted              Code = "agent.provider_quota_exhausted"
@@ -227,7 +236,6 @@ const (
 	CodeAgentCredentialEncryptionUnavailable   Code = "agent_credential.encryption_unavailable"   //nolint:gosec // Stable public error code.
 	CodeAgentCredentialRuntimeBusy             Code = "agent_credential.runtime_busy"             //nolint:gosec // Stable public error code.
 	CodeAgentCredentialMaterializationFailed   Code = "agent_credential.materialization_failed"   //nolint:gosec // Stable public error code.
-	CodeAgentCredentialUsageAuthExpired        Code = "agent_credential.usage_auth_expired"       //nolint:gosec // Stable public error code.
 	CodeAgentCredentialUsageUnavailable        Code = "agent_credential.usage_unavailable"        //nolint:gosec // Stable public error code.
 
 	// Boundary codes for failures that carry no public error of their own:
@@ -261,48 +269,62 @@ const (
 	CodeSessionNotFound Code = "session.not_found"
 
 	// Resources a request named that do not exist (or no longer exist).
-	CodeBotNotFound                   Code = "bot.not_found"
-	CodeBotAccessGrantNotFound        Code = "bot_access.grant_not_found"
-	CodeChannelConfigNotFound         Code = "channel.config_not_found"
-	CodeChannelIdentityConfigNotFound Code = "channel.identity_config_not_found"
-	CodeChannelRouteNotFound          Code = "channel_route.not_found"
-	CodeBrowserSessionNotFound        Code = "browser.session_not_found"
-	CodeDisplaySessionNotFound        Code = "display.session_not_found"
-	CodeFetchProviderNotFound         Code = "fetch_provider.not_found"
-	CodeSearchProviderNotFound        Code = "search_provider.not_found"
-	CodeWorkspaceFileNotFound         Code = "workspace_file.not_found"
-	CodeMCPConnectionNotFound         Code = "mcp.connection_not_found"
-	CodeMediaAssetNotFound            Code = "media.asset_not_found"
-	CodeMessageNotFound               Code = "message.not_found"
-	CodeModelNotFound                 Code = "model.not_found"
-	CodeProviderNotFound              Code = "provider.not_found"
-	CodeTTSProviderNotFound           Code = "tts_provider.not_found"
-	CodeTTSModelNotFound              Code = "tts_model.not_found"
-	CodeTranscriptionModelNotFound    Code = "transcription_model.not_found"
-	CodeVideoProviderNotFound         Code = "video_provider.not_found"
-	CodeVideoModelNotFound            Code = "video_model.not_found"
-	CodeUserNotFound                  Code = "user.not_found"
-	CodeUserRuntimeNotFound           Code = "user_runtime.not_found"
-	CodeWorkdirNotFound               Code = "workdir.not_found"
-	CodeWorkspaceTargetNotFound       Code = "workspace_target.not_found"
-	CodeSupermarketNotFound           Code = "supermarket.not_found"
+	CodeBotNotFound                         Code = "bot.not_found"
+	CodeBotAccessGrantNotFound              Code = "bot_access.grant_not_found"
+	CodeChannelConfigNotFound               Code = "channel.config_not_found"
+	CodeChannelIdentityConfigNotFound       Code = "channel.identity_config_not_found"
+	CodeChannelRouteNotFound                Code = "channel_route.not_found"
+	CodeBrowserSessionNotFound              Code = "browser.session_not_found"
+	CodeDisplaySessionNotFound              Code = "display.session_not_found"
+	CodeFetchProviderNotFound               Code = "fetch_provider.not_found"
+	CodeSearchProviderNotFound              Code = "search_provider.not_found"
+	CodeWorkspaceFileAlreadyExists          Code = "workspace_file.already_exists"
+	CodeWorkspaceFileNotFound               Code = "workspace_file.not_found"
+	CodeWorkspaceFileRevisionConflict       Code = "workspace_file.revision_conflict"
+	CodeMCPConnectionNotFound               Code = "mcp.connection_not_found"
+	CodeMediaAssetNotFound                  Code = "media.asset_not_found"
+	CodeMessageNotFound                     Code = "message.not_found"
+	CodeModelIDAmbiguous                    Code = "model.id_ambiguous"
+	CodeModelIDTaken                        Code = "model.id_taken"
+	CodeModelNotFound                       Code = "model.not_found"
+	CodeProviderNotFound                    Code = "provider.not_found"
+	CodeTTSProviderNotFound                 Code = "tts_provider.not_found"
+	CodeTTSModelNotFound                    Code = "tts_model.not_found"
+	CodeTranscriptionModelNotFound          Code = "transcription_model.not_found"
+	CodeVideoProviderNotFound               Code = "video_provider.not_found"
+	CodeVideoModelNotFound                  Code = "video_model.not_found"
+	CodeUserNotFound                        Code = "user.not_found"
+	CodeUserRuntimeNameTaken                Code = "user_runtime.name_taken"
+	CodeUserRuntimeNotFound                 Code = "user_runtime.not_found"
+	CodeWorkdirArchived                     Code = "workdir.archived"
+	CodeWorkdirNotFound                     Code = "workdir.not_found"
+	CodeWorkdirPathAlreadyExists            Code = "workdir.path_already_exists"
+	CodeWorkspaceTargetClientUpdateRequired Code = "workspace_target.client_update_required"
+	CodeWorkspaceTargetNotFound             Code = "workspace_target.not_found"
+	CodeWorkspaceTargetOffline              Code = "workspace_target.offline"
+	CodeWorkspaceTargetOwnerMismatch        Code = "workspace_target.owner_mismatch"
+	CodeWorkspaceTargetRevoked              Code = "workspace_target.revoked"
+	CodeSupermarketNotFound                 Code = "supermarket.not_found"
 
 	// MCP connection codes, and the OAuth state code that MCP shares with
 	// provider sign-in.
-	CodeMCPEndpointInvalid       Code = "mcp.endpoint_invalid"
-	CodeMCPNameTaken             Code = "mcp.name_taken"
-	CodeMCPOAuthDiscoveryFailed  Code = "mcp.oauth_discovery_failed"
-	CodeMCPOAuthNotDiscovered    Code = "mcp.oauth_not_discovered"
-	CodeMCPOAuthClientIDRequired Code = "mcp.oauth_client_id_required"
-	CodeOAuthStateInvalid        Code = "oauth.state_invalid"
+	CodeMCPEndpointInvalid          Code = "mcp.endpoint_invalid"
+	CodeMCPNameTaken                Code = "mcp.name_taken"
+	CodeMCPOAuthDiscoveryFailed     Code = "mcp.oauth_discovery_failed"
+	CodeMCPOAuthNotDiscovered       Code = "mcp.oauth_not_discovered"
+	CodeMCPOAuthClientIDRequired    Code = "mcp.oauth_client_id_required"
+	CodeMCPOAuthTokenExchangeFailed Code = "mcp.oauth_token_exchange_failed" //nolint:gosec // error code identifier, not a credential
+	CodeOAuthStateInvalid           Code = "oauth.state_invalid"
+
+	// Authentication codes for login failures.
+	CodeAuthAccountInactive    Code = "auth.account_inactive"
+	CodeAuthInvalidCredentials Code = "auth.invalid_credentials" //nolint:gosec // error code identifier, not a credential
 
 	// External Agent codes. They keep the values the removed agent feedback
 	// protocol published and history rows still store.
 	CodeACPAgentNotFound            Code = "acp_agent_not_found"
 	CodeACPAgentNotEnabled          Code = "acp_agent_not_enabled"
 	CodeACPAgentNotConfigured       Code = "acp_agent_not_configured"
-	CodeCodexOAuthIncomplete        Code = "codex_oauth_incomplete"
-	CodeCodexAuthTokenMissing       Code = "codex_auth_token_missing" //nolint:gosec // Stable public error code.
 	CodeACPAgentAuthInvalid         Code = "acp_agent_auth_invalid"
 	CodeNoWorkspaceExec             Code = "no_workspace_exec"
 	CodeACPRuntimeOwnerMissing      Code = "acp_runtime_owner_missing"
@@ -363,7 +385,8 @@ const (
 	CodeSlashUnknownCommand             Code = "slash.unknown_command"
 	CodeSlashUnsupportedInWeb           Code = "slash.unsupported_in_web"
 
-	CodeMemoryCompactUnsupported Code = "memory.compact_unsupported"
+	CodeMemoryCompactUnsupported   Code = "memory.compact_unsupported"
+	CodeMemoryOperationUnsupported Code = "memory.operation_unsupported"
 
 	// Bot and workspace codes published by the workspace HTTP handlers and the
 	// bot creation, display and dependency event streams.
@@ -398,6 +421,10 @@ const (
 	CodeWorkspacePreservedDataNotFound          Code = "workspace_preserved_data_not_found"
 	CodeWorkspaceRestoreFailed                  Code = "workspace_restore_failed"
 )
+
+// ProviderErrorArgUpstream is the public argument key holding a length-bounded
+// verbatim summary of an upstream provider or internal error detail.
+const ProviderErrorArgUpstream = "upstream"
 
 // Fault is who a failure is attributed to. The values are the fault values of
 // the error contract: the fault field of a Problem and the fault metadata of
@@ -491,13 +518,13 @@ var catalog = map[Code]Definition{
 		HTTPStatus: http.StatusInternalServerError,
 		Detail:     "The Agent credential could not be prepared for this runtime.",
 	},
-	CodeAgentCredentialUsageAuthExpired: {
-		HTTPStatus: http.StatusConflict,
-		Detail:     "The account sign-in has expired. It renews after the next conversation; if usage still cannot load, connect the account again.",
-	},
 	CodeAgentCredentialUsageUnavailable: {
 		HTTPStatus: http.StatusBadGateway,
 		Detail:     "Usage limits could not be loaded right now. Try again later.",
+	},
+	CodeBotCreateRequestDeleted: {
+		HTTPStatus: http.StatusConflict,
+		Detail:     "This Bot is being deleted. Go back and create a new one.",
 	},
 	CodeBotNameTaken: {
 		HTTPStatus:  http.StatusConflict,
@@ -507,6 +534,10 @@ var catalog = map[Code]Definition{
 	CodeBotNameInvalid: {
 		HTTPStatus: http.StatusBadRequest,
 		Detail:     "The bot name is invalid or reserved.",
+	},
+	CodeBotAccessGrantExists: {
+		HTTPStatus: http.StatusConflict,
+		Detail:     "This member already has access to this Bot. Edit their permissions in the member list instead.",
 	},
 	CodeBotAgentNotFound: {
 		HTTPStatus: http.StatusNotFound,
@@ -565,6 +596,10 @@ var catalog = map[Code]Definition{
 	CodeUserCannotRemoveSelf: {
 		HTTPStatus: http.StatusBadRequest,
 		Detail:     "You cannot remove yourself.",
+	},
+	CodeUserLastActiveAdmin: {
+		HTTPStatus: http.StatusConflict,
+		Detail:     "You need at least one active admin. Add or enable another admin before disabling or removing this one.",
 	},
 	CodeCompactionModelUnavailable: {
 		HTTPStatus:  http.StatusBadRequest,
@@ -818,6 +853,10 @@ var catalog = map[Code]Definition{
 		HTTPStatus: http.StatusInternalServerError,
 		Detail:     "The App operation failed.",
 	},
+	CodeAppOperationTimeout: {
+		HTTPStatus: http.StatusGatewayTimeout,
+		Detail:     "The App operation timed out. Check the App's status before trying again.",
+	},
 	CodeAppDependenciesUnavailable: {
 		HTTPStatus: http.StatusServiceUnavailable,
 		Detail:     "Workspace dependencies are unavailable on this server, so the App cannot manage them.",
@@ -826,9 +865,18 @@ var catalog = map[Code]Definition{
 		HTTPStatus: http.StatusConflict,
 		Detail:     "A dependency this one needs failed to install. Fix that dependency first, then retry.",
 	},
+	CodeAuthAccountInactive: {
+		HTTPStatus: http.StatusForbidden,
+		Detail:     "This account is inactive. Contact an administrator.",
+	},
+	CodeAuthInvalidCredentials: {
+		HTTPStatus: http.StatusUnauthorized,
+		Detail:     "Incorrect username or password.",
+	},
 	CodeRegistryUnavailable: {
 		HTTPStatus: http.StatusBadGateway,
 		Detail:     "The Supermarket is unavailable.",
+		Fault:      FaultDependency,
 	},
 	CodeRegistryAppNotFound: {
 		HTTPStatus: http.StatusNotFound,
@@ -837,6 +885,7 @@ var catalog = map[Code]Definition{
 	CodeRegistryAppInvalid: {
 		HTTPStatus: http.StatusBadGateway,
 		Detail:     "The App is invalid.",
+		Fault:      FaultDependency,
 	},
 	CodeRegistryAppInstallFailed: {
 		HTTPStatus: http.StatusInternalServerError,
@@ -870,10 +919,6 @@ var catalog = map[Code]Definition{
 		HTTPStatus: http.StatusConflict,
 		Detail:     "The Agent runtime is not ready for this operation. Refresh and try again.",
 	},
-	CodeACPRuntimeLimitReached: {
-		HTTPStatus: http.StatusTooManyRequests,
-		Detail:     "Too many Agent runtimes are active. Close one and try again.",
-	},
 	CodeACPOperationFailed: {
 		HTTPStatus: http.StatusInternalServerError,
 		Detail:     "The Agent runtime operation failed. Please try again.",
@@ -901,7 +946,7 @@ var catalog = map[Code]Definition{
 	CodeRuntimeControlCancelled:               {HTTPStatus: http.StatusConflict, Detail: "The runtime operation was cancelled."},
 	CodeRuntimeControlSteerFailed:             {HTTPStatus: http.StatusConflict, Detail: "The additional instruction could not be delivered. Send it again after this turn finishes."},
 	CodeRuntimeControlForkLatestOnly:          {HTTPStatus: http.StatusConflict, Detail: "Only the latest reply can be forked. Select the latest reply and try again."},
-	CodeExternalRuntimeBusy:                   {HTTPStatus: http.StatusConflict, Detail: "This Agent is finishing an earlier operation. Try again when it has finished."},
+	CodeExternalRuntimeBusy:                   {HTTPStatus: http.StatusConflict, Detail: "This conversation is still in use by an earlier run of the Agent. Your context is intact; try again shortly."},
 	CodeRuntimeControlFailed:                  {HTTPStatus: http.StatusInternalServerError, Detail: "The runtime control could not be completed. Try again."},
 	CodeRuntimeControlForbidden:               {HTTPStatus: http.StatusForbidden, Detail: "You do not have access to this conversation."},
 	CodeRuntimeControlRequestInvalid:          {HTTPStatus: http.StatusBadRequest, Detail: "The runtime control request is invalid."},
@@ -913,15 +958,32 @@ var catalog = map[Code]Definition{
 		HTTPStatus: http.StatusServiceUnavailable,
 		Detail:     "The external agent runtime for this session is not available on this server.",
 	},
-	// The request to resume the external agent's own session (a Codex thread)
-	// failed before the agent could accept or refuse it, so a retry may still
-	// resume it. The turn is treated as not run; the user retries or starts a
-	// fresh conversation.
+	// The request to resume the external agent's own session (a Codex or Grok
+	// thread, an ACP session) failed before the agent could accept or refuse
+	// it, so a retry may still resume it. The turn is treated as not run; the
+	// user retries, starts a fresh conversation or, in an ACP chat, gives the
+	// session up.
 	CodeExternalRuntimeSessionResumeFailed: {
 		HTTPStatus: http.StatusBadGateway,
 		Detail:     "The session could not be resumed. Try again or start a new conversation.",
 		Fault:      FaultDependency,
 	},
+	// The external agent failed the turn and said why. Its own words are the
+	// copy, as the user would read them in the agent's own client; mapping
+	// them onto categories of ours could never cover every agent and only
+	// hid what happened. They are redacted of URLs and bounded before they
+	// become the argument.
+	CodeExternalRuntimeReported: {
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "The external agent reported an error.",
+		AllowedArgs: []string{"message"},
+		Fault:       FaultDependency,
+	},
+	// The usage_limited, rate_limited, context_window_exceeded, overloaded,
+	// upstream_unreachable and request_blocked codes are no longer produced:
+	// the agent's own message is shown instead. They stay registered for the
+	// runs and history written with them.
+	//
 	// The external agent's own account has no usage left: a plan allowance
 	// that resets, a billing quota that does not, or a plan that does not
 	// include the agent. The agent reports them as one condition, so the copy
@@ -1044,6 +1106,10 @@ var catalog = map[Code]Definition{
 	// A session runs one turn at a time, so this is ordinary backpressure and
 	// the same submission succeeds once the session frees up. It is the one
 	// conflict in this catalog that a client should retry unchanged.
+	CodeSessionAgentLocked:             {HTTPStatus: http.StatusConflict, Detail: "The Agent can't be changed after messages are sent. Start a new conversation instead."},
+	CodeSessionForkAnchorMissing:       {HTTPStatus: http.StatusConflict, Detail: "Can't fork from this reply. Fork from a newer reply, or start a new conversation."},
+	CodeSessionForkRuntimeUnsupported:  {HTTPStatus: http.StatusConflict, Detail: "This Agent does not support forking conversations. Start a new conversation instead."},
+	CodeSessionForkSourceInvalid:       {HTTPStatus: http.StatusConflict, Detail: "You can only fork from a reply in a chat conversation."},
 	CodeSessionModelPreferenceConflict: {HTTPStatus: http.StatusConflict, Detail: "The conversation model selection has changed. Refresh and try again."},
 	CodeSessionBusy: {
 		HTTPStatus: http.StatusConflict,
@@ -1112,8 +1178,12 @@ var catalog = map[Code]Definition{
 		HTTPStatus: http.StatusInternalServerError,
 		Detail:     "The conversation was deleted, but its running task could not be stopped. Refresh and try again.",
 	},
-	CodeSessionInterrupted:       {HTTPStatus: http.StatusServiceUnavailable, Detail: "The server interrupted this run during shutdown. It can resume from saved progress after restart."},
-	CodeAgentToolTimeout:         {HTTPStatus: http.StatusGatewayTimeout, Detail: "The tool stopped reporting progress. Review its saved result before retrying."},
+	CodeSessionInterrupted: {HTTPStatus: http.StatusServiceUnavailable, Detail: "The server interrupted this run during shutdown. It can resume from saved progress after restart."},
+	CodeAgentToolTimeout: {
+		HTTPStatus:  http.StatusGatewayTimeout,
+		Detail:      "The tool stopped reporting progress. Review its saved result before retrying.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+	},
 	CodeScheduleExecutionTimeout: {HTTPStatus: http.StatusGatewayTimeout, Detail: "This scheduled run reached its execution limit. Review its progress or increase the limit."},
 	CodeScheduleRunTargetConflict: {
 		HTTPStatus:  http.StatusBadRequest,
@@ -1147,51 +1217,65 @@ var catalog = map[Code]Definition{
 	// request Memoh refused. A content moderation refusal would be the one
 	// client fault.
 	CodeAgentResponseTimeout: {
-		HTTPStatus: http.StatusGatewayTimeout,
-		Detail:     "The model did not respond in time. Please try again.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusGatewayTimeout,
+		Detail:      "The model did not respond in time. Please try again.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
 	CodeAgentResponseInterrupted: {
-		HTTPStatus: http.StatusBadGateway,
-		Detail:     "The model response was interrupted. Please try again.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "The model response was interrupted. Please try again.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
+	},
+	CodeAgentEmptyResponse: {
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "The model returned an empty response. Please try again.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
 	CodeAgentProviderOverloaded: {
-		HTTPStatus: http.StatusServiceUnavailable,
-		Detail:     "The model provider is unavailable or overloaded right now. Please try again in a moment.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusServiceUnavailable,
+		Detail:      "The model provider is unavailable or overloaded right now. Please try again in a moment.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
 	CodeAgentProviderRateLimited: {
-		HTTPStatus: http.StatusTooManyRequests,
-		Detail:     "The model provider rate limit was reached. Please wait a moment before sending again.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusTooManyRequests,
+		Detail:      "The model provider rate limit was reached. Please wait a moment before sending again.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
-	// A provider's rejected key or exhausted quota answers 502: a 401 would
-	// sign the Web client out, and RFC 9110 reserves 402.
 	CodeAgentProviderQuotaExhausted: {
-		HTTPStatus: http.StatusBadGateway,
-		Detail:     "The model provider account has no remaining balance or quota.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusPaymentRequired,
+		Detail:      "The model provider account has no remaining balance or quota.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
+	// A provider's rejected key answers 502: a 401 would sign the Web client out.
 	CodeAgentProviderAuthFailed: {
-		HTTPStatus: http.StatusBadGateway,
-		Detail:     "The model provider rejected the credentials. Check the provider API key.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "The model provider rejected the credentials. Check the provider API key.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
 	CodeAgentProviderPermissionDenied: {
-		HTTPStatus: http.StatusBadGateway,
-		Detail:     "The model provider denied access to this model or resource. Check that the provider account can use this model.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "The model provider denied access to this model or resource. Check that the provider account can use this model.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
 	CodeAgentProviderRequestRejected: {
-		HTTPStatus: http.StatusBadGateway,
-		Detail:     "The model provider rejected the request. Check the model settings, or try another model.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "The model provider rejected the request. Check the model settings, or try another model.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
 	CodeAgentProviderUnreachable: {
-		HTTPStatus: http.StatusBadGateway,
-		Detail:     "Memoh could not reach the model provider. Check the provider address and that the service is running.",
-		Fault:      FaultDependency,
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "Memoh could not reach the model provider. Check the provider address and that the service is running.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
 	},
 	CodeQueueSteerUnsupported: {
 		HTTPStatus: http.StatusConflict,
@@ -1262,51 +1346,66 @@ var catalog = map[Code]Definition{
 		Detail:     "Context lifecycle diagnostics could not be loaded. Please try again.",
 	},
 	// Returned when a failure has no public error of its own.
-	CodeInternal: {HTTPStatus: http.StatusInternalServerError, Detail: "Something went wrong on the server. Please try again."},
+	CodeInternal: {
+		HTTPStatus:  http.StatusInternalServerError,
+		Detail:      "Something went wrong on the server. Please try again.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+	},
 	// 499 is the de facto status for a request the client canceled.
-	CodeCanceled:                      {HTTPStatus: 499, Detail: "The request was canceled."},
-	CodeHTTPBadRequest:                {HTTPStatus: http.StatusBadRequest, Detail: "The request is invalid."},
-	CodeHTTPUnauthorized:              {HTTPStatus: http.StatusUnauthorized, Detail: "Sign in to continue."},
-	CodeHTTPForbidden:                 {HTTPStatus: http.StatusForbidden, Detail: "You do not have permission to perform this action."},
-	CodeHTTPNotFound:                  {HTTPStatus: http.StatusNotFound, Detail: "The requested resource was not found."},
-	CodeHTTPMethodNotAllowed:          {HTTPStatus: http.StatusMethodNotAllowed, Detail: "This request method is not allowed here."},
-	CodeHTTPConflict:                  {HTTPStatus: http.StatusConflict, Detail: "The request conflicts with the current state. Refresh and try again."},
-	CodeHTTPPayloadTooLarge:           {HTTPStatus: http.StatusRequestEntityTooLarge, Detail: "The request is too large."},
-	CodeHTTPUnsupportedMediaType:      {HTTPStatus: http.StatusUnsupportedMediaType, Detail: "The request content type is not supported."},
-	CodeHTTPUpgradeRequired:           {HTTPStatus: http.StatusUpgradeRequired, Detail: "This endpoint requires a different protocol."},
-	CodeHTTPTooManyRequests:           {HTTPStatus: http.StatusTooManyRequests, Detail: "Too many requests. Please wait a moment and try again."},
-	CodeHTTPNotImplemented:            {HTTPStatus: http.StatusNotImplemented, Detail: "This operation is not supported by the server."},
-	CodeHTTPBadGateway:                {HTTPStatus: http.StatusBadGateway, Detail: "An upstream service returned an invalid response. Please try again."},
-	CodeHTTPServiceUnavailable:        {HTTPStatus: http.StatusServiceUnavailable, Detail: "The service is temporarily unavailable. Please try again shortly."},
-	CodeHTTPGatewayTimeout:            {HTTPStatus: http.StatusGatewayTimeout, Detail: "An upstream service did not respond in time. Please try again."},
-	CodeRequestFieldRequired:          {HTTPStatus: http.StatusBadRequest, Detail: "A required field is missing.", AllowedArgs: []string{"field"}},
-	CodeRequestFieldInvalid:           {HTTPStatus: http.StatusBadRequest, Detail: "A field has an invalid value.", AllowedArgs: []string{"field"}},
-	CodeSessionNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "The conversation was not found."},
-	CodeBotNotFound:                   {HTTPStatus: http.StatusNotFound, Detail: "This bot no longer exists. Go back to the bot list and pick another one."},
-	CodeBotAccessGrantNotFound:        {HTTPStatus: http.StatusNotFound, Detail: "This access grant no longer exists. Refresh the member list and try again."},
-	CodeChannelConfigNotFound:         {HTTPStatus: http.StatusNotFound, Detail: "This channel is not configured for the bot. Set it up first, then try again."},
-	CodeChannelIdentityConfigNotFound: {HTTPStatus: http.StatusNotFound, Detail: "You have not set up this channel yet. Set it up first, then try again."},
-	CodeChannelRouteNotFound:          {HTTPStatus: http.StatusNotFound, Detail: "This conversation route no longer exists. Start a new conversation from the channel."},
-	CodeBrowserSessionNotFound:        {HTTPStatus: http.StatusNotFound, Detail: "This browser session has expired or was closed. Open a new one."},
-	CodeDisplaySessionNotFound:        {HTTPStatus: http.StatusNotFound, Detail: "This display session has ended. Open a new one."},
-	CodeFetchProviderNotFound:         {HTTPStatus: http.StatusNotFound, Detail: "This fetch provider no longer exists. Refresh the list and choose another one."},
-	CodeSearchProviderNotFound:        {HTTPStatus: http.StatusNotFound, Detail: "This search provider no longer exists. Refresh the list and choose another one."},
-	CodeWorkspaceFileNotFound:         {HTTPStatus: http.StatusNotFound, Detail: "This file or folder no longer exists in the workspace. Refresh and try again."},
-	CodeMCPConnectionNotFound:         {HTTPStatus: http.StatusNotFound, Detail: "This MCP connection no longer exists or has closed. Refresh the list and reconnect."},
-	CodeMediaAssetNotFound:            {HTTPStatus: http.StatusNotFound, Detail: "This file no longer exists. Upload it again if you still need it."},
-	CodeMessageNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "This message no longer exists. Refresh the conversation and try again."},
-	CodeModelNotFound:                 {HTTPStatus: http.StatusNotFound, Detail: "This model no longer exists. Refresh the list and choose another one."},
-	CodeProviderNotFound:              {HTTPStatus: http.StatusNotFound, Detail: "This provider no longer exists. Refresh the list and choose another one."},
-	CodeTTSProviderNotFound:           {HTTPStatus: http.StatusNotFound, Detail: "This speech provider no longer exists. Refresh the list and choose another one."},
-	CodeTTSModelNotFound:              {HTTPStatus: http.StatusNotFound, Detail: "This speech model no longer exists. Refresh the list and choose another one."},
-	CodeTranscriptionModelNotFound:    {HTTPStatus: http.StatusNotFound, Detail: "This transcription model no longer exists. Refresh the list and choose another one."},
-	CodeVideoProviderNotFound:         {HTTPStatus: http.StatusNotFound, Detail: "This video provider no longer exists. Refresh the list and choose another one."},
-	CodeVideoModelNotFound:            {HTTPStatus: http.StatusNotFound, Detail: "This video model no longer exists. Refresh the list and choose another one."},
-	CodeUserNotFound:                  {HTTPStatus: http.StatusNotFound, Detail: "This user no longer exists. Refresh the member list and try again."},
-	CodeUserRuntimeNotFound:           {HTTPStatus: http.StatusNotFound, Detail: "This runtime is no longer registered to your account. Refresh the list and try again."},
-	CodeWorkdirNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "This working directory no longer exists. Refresh the list and choose another one."},
-	CodeWorkspaceTargetNotFound:       {HTTPStatus: http.StatusNotFound, Detail: "This workspace target is no longer available. Refresh and choose another one."},
-	CodeSupermarketNotFound:           {HTTPStatus: http.StatusNotFound, Detail: "This item is no longer in the Supermarket. Refresh the list and try again."},
+	CodeCanceled:                            {HTTPStatus: 499, Detail: "The request was canceled."},
+	CodeHTTPBadRequest:                      {HTTPStatus: http.StatusBadRequest, Detail: "We couldn't process this request."},
+	CodeHTTPUnauthorized:                    {HTTPStatus: http.StatusUnauthorized, Detail: "Sign in to continue."},
+	CodeHTTPForbidden:                       {HTTPStatus: http.StatusForbidden, Detail: "You do not have permission to perform this action."},
+	CodeHTTPNotFound:                        {HTTPStatus: http.StatusNotFound, Detail: "The requested resource was not found."},
+	CodeHTTPMethodNotAllowed:                {HTTPStatus: http.StatusMethodNotAllowed, Detail: "This request method is not allowed here."},
+	CodeHTTPConflict:                        {HTTPStatus: http.StatusConflict, Detail: "We couldn't complete this action in the current state."},
+	CodeHTTPPayloadTooLarge:                 {HTTPStatus: http.StatusRequestEntityTooLarge, Detail: "The request is too large."},
+	CodeHTTPUnsupportedMediaType:            {HTTPStatus: http.StatusUnsupportedMediaType, Detail: "The request content type is not supported."},
+	CodeHTTPUpgradeRequired:                 {HTTPStatus: http.StatusUpgradeRequired, Detail: "This endpoint requires a different protocol."},
+	CodeHTTPTooManyRequests:                 {HTTPStatus: http.StatusTooManyRequests, Detail: "Too many requests. Wait a moment and try again."},
+	CodeHTTPNotImplemented:                  {HTTPStatus: http.StatusNotImplemented, Detail: "This operation is not supported by the server."},
+	CodeHTTPBadGateway:                      {HTTPStatus: http.StatusBadGateway, Detail: "A connected service returned an unexpected response. Try again in a moment."},
+	CodeHTTPServiceUnavailable:              {HTTPStatus: http.StatusServiceUnavailable, Detail: "This service is temporarily unavailable. Try again in a moment."},
+	CodeHTTPGatewayTimeout:                  {HTTPStatus: http.StatusGatewayTimeout, Detail: "A connected service took too long to respond. Try again in a moment."},
+	CodeRequestFieldRequired:                {HTTPStatus: http.StatusBadRequest, Detail: "A required field is missing.", AllowedArgs: []string{"field"}},
+	CodeRequestFieldInvalid:                 {HTTPStatus: http.StatusBadRequest, Detail: "A field has an invalid value.", AllowedArgs: []string{"field"}},
+	CodeSessionNotFound:                     {HTTPStatus: http.StatusNotFound, Detail: "The conversation was not found."},
+	CodeBotNotFound:                         {HTTPStatus: http.StatusNotFound, Detail: "This bot no longer exists. Go back to the bot list and pick another one."},
+	CodeBotAccessGrantNotFound:              {HTTPStatus: http.StatusNotFound, Detail: "This access grant no longer exists. Refresh the member list and try again."},
+	CodeChannelConfigNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "This channel is not configured for the bot. Set it up first, then try again."},
+	CodeChannelIdentityConfigNotFound:       {HTTPStatus: http.StatusNotFound, Detail: "You have not set up this channel yet. Set it up first, then try again."},
+	CodeChannelRouteNotFound:                {HTTPStatus: http.StatusNotFound, Detail: "This conversation route no longer exists. Start a new conversation from the channel."},
+	CodeBrowserSessionNotFound:              {HTTPStatus: http.StatusNotFound, Detail: "This browser session has expired or was closed. Open a new one."},
+	CodeDisplaySessionNotFound:              {HTTPStatus: http.StatusNotFound, Detail: "This display session has ended. Open a new one."},
+	CodeFetchProviderNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "This fetch provider no longer exists. Refresh the list and choose another one."},
+	CodeSearchProviderNotFound:              {HTTPStatus: http.StatusNotFound, Detail: "This search provider no longer exists. Refresh the list and choose another one."},
+	CodeWorkspaceFileAlreadyExists:          {HTTPStatus: http.StatusConflict, Detail: "A file or folder with this name already exists here. Rename or delete it, then try again."},
+	CodeWorkspaceFileNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "This file or folder no longer exists in the workspace. Refresh and try again."},
+	CodeWorkspaceFileRevisionConflict:       {HTTPStatus: http.StatusConflict, Detail: "This file was changed or deleted after you opened it. Reload or compare the latest version before saving."},
+	CodeMCPConnectionNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "This MCP connection no longer exists or has closed. Refresh the list and reconnect."},
+	CodeMediaAssetNotFound:                  {HTTPStatus: http.StatusNotFound, Detail: "This file no longer exists. Upload it again if you still need it."},
+	CodeMessageNotFound:                     {HTTPStatus: http.StatusNotFound, Detail: "This message no longer exists. Refresh the conversation and try again."},
+	CodeModelIDAmbiguous:                    {HTTPStatus: http.StatusConflict, Detail: "More than one provider has a model with this ID. Select the model under a specific provider."},
+	CodeModelIDTaken:                        {HTTPStatus: http.StatusConflict, Detail: "This provider already has a model with this ID."},
+	CodeModelNotFound:                       {HTTPStatus: http.StatusNotFound, Detail: "This model no longer exists. Refresh the list and choose another one."},
+	CodeProviderNotFound:                    {HTTPStatus: http.StatusNotFound, Detail: "This provider no longer exists. Refresh the list and choose another one."},
+	CodeTTSProviderNotFound:                 {HTTPStatus: http.StatusNotFound, Detail: "This speech provider no longer exists. Refresh the list and choose another one."},
+	CodeTTSModelNotFound:                    {HTTPStatus: http.StatusNotFound, Detail: "This speech model no longer exists. Refresh the list and choose another one."},
+	CodeTranscriptionModelNotFound:          {HTTPStatus: http.StatusNotFound, Detail: "This transcription model no longer exists. Refresh the list and choose another one."},
+	CodeVideoProviderNotFound:               {HTTPStatus: http.StatusNotFound, Detail: "This video provider no longer exists. Refresh the list and choose another one."},
+	CodeVideoModelNotFound:                  {HTTPStatus: http.StatusNotFound, Detail: "This video model no longer exists. Refresh the list and choose another one."},
+	CodeUserNotFound:                        {HTTPStatus: http.StatusNotFound, Detail: "This user no longer exists. Refresh the member list and try again."},
+	CodeUserRuntimeNameTaken:                {HTTPStatus: http.StatusConflict, Detail: "A computer with this name already exists. Choose a different name."},
+	CodeUserRuntimeNotFound:                 {HTTPStatus: http.StatusNotFound, Detail: "This runtime is no longer registered to your account. Refresh the list and try again."},
+	CodeWorkdirArchived:                     {HTTPStatus: http.StatusConflict, Detail: "This folder has been archived. Choose another folder."},
+	CodeWorkdirNotFound:                     {HTTPStatus: http.StatusNotFound, Detail: "This working directory no longer exists. Refresh the list and choose another one."},
+	CodeWorkdirPathAlreadyExists:            {HTTPStatus: http.StatusConflict, Detail: "A folder for this directory already exists. Use the existing folder or choose another directory."},
+	CodeWorkspaceTargetClientUpdateRequired: {HTTPStatus: http.StatusConflict, Detail: "The Memoh client on this computer needs an update. Update it and try again, or switch to another computer."},
+	CodeWorkspaceTargetNotFound:             {HTTPStatus: http.StatusNotFound, Detail: "This workspace target is no longer available. Refresh and choose another one."},
+	CodeWorkspaceTargetOffline:              {HTTPStatus: http.StatusConflict, Detail: "This computer is offline. Reconnect it and try again, or switch to another computer."},
+	CodeWorkspaceTargetOwnerMismatch:        {HTTPStatus: http.StatusConflict, Detail: "This computer doesn't belong to this Bot's owner. Switch to Cloud Computer or a computer connected by the owner."},
+	CodeWorkspaceTargetRevoked:              {HTTPStatus: http.StatusConflict, Detail: "This computer has been disconnected or its access was removed. Switch to another computer."},
+	CodeSupermarketNotFound:                 {HTTPStatus: http.StatusNotFound, Detail: "This item is no longer in the Supermarket. Refresh the list and try again."},
 	CodeMCPEndpointInvalid: {
 		HTTPStatus:  http.StatusBadRequest,
 		Detail:      "Specify either a command or a URL for the MCP server, not both and not neither.",
@@ -1330,6 +1429,11 @@ var catalog = map[Code]Definition{
 		HTTPStatus: http.StatusBadRequest,
 		Detail:     "The authorization server cannot register a client automatically; a client_id is required.",
 	},
+	CodeMCPOAuthTokenExchangeFailed: {
+		HTTPStatus: http.StatusBadGateway,
+		Detail:     "Could not complete OAuth authorization with the MCP server. Authorize again, or check the Client ID and Client Secret.",
+		Fault:      FaultDependency,
+	},
 	CodeOAuthStateInvalid: {
 		HTTPStatus: http.StatusBadRequest,
 		Detail:     "The authorization is unknown or has expired.",
@@ -1337,8 +1441,6 @@ var catalog = map[Code]Definition{
 	CodeACPAgentNotFound:         {HTTPStatus: http.StatusBadRequest, Detail: "The selected external agent is unavailable."},
 	CodeACPAgentNotEnabled:       {HTTPStatus: http.StatusForbidden, Detail: "The selected external agent is disabled for this bot."},
 	CodeACPAgentNotConfigured:    {HTTPStatus: http.StatusBadRequest, Detail: "External agent setup is incomplete for this bot."},
-	CodeCodexOAuthIncomplete:     {HTTPStatus: http.StatusConflict, Detail: "Codex ChatGPT sign-in is not complete for this bot workspace."},
-	CodeCodexAuthTokenMissing:    {HTTPStatus: http.StatusConflict, Detail: "Codex authentication is missing or incomplete for this bot workspace."},
 	CodeACPAgentAuthInvalid:      {HTTPStatus: http.StatusConflict, Detail: "External agent authentication is invalid. Update the agent setup and try again."},
 	CodeNoWorkspaceExec:          {HTTPStatus: http.StatusForbidden, Detail: "You do not have permission to run workspace commands for this bot."},
 	CodeACPRuntimeOwnerMissing:   {HTTPStatus: http.StatusConflict, Detail: "This external-agent session has no runtime owner. Start a new session to continue."},
@@ -1359,8 +1461,17 @@ var catalog = map[Code]Definition{
 	CodeExternalAgentAccountUnbound:             {HTTPStatus: http.StatusForbidden, Detail: "Your chat account is not linked to a Memoh account, so it cannot use this bot's workspace. Link it from Profile, Connected Accounts, then try again.", AllowedArgs: []string{"link"}},
 	CodeExternalAgentContainerWorkspaceRequired: {HTTPStatus: http.StatusConflict, Detail: "This agent runtime needs a container workspace. Switch the bot to its container workspace, then try again."},
 	CodeAgentChatModelNotConfigured:             {HTTPStatus: http.StatusConflict, Detail: "No chat model is selected. Set a default chat model in Bot settings → General, then try again."},
-	CodeRuntimeRunFailed:                        {HTTPStatus: http.StatusInternalServerError, Detail: "The response could not be completed. Please try again."},
-	CodeRuntimePromptFailed:                     {HTTPStatus: http.StatusBadGateway, Detail: "The agent runtime could not complete this response. Please try again.", Fault: FaultDependency},
+	CodeRuntimeRunFailed: {
+		HTTPStatus:  http.StatusInternalServerError,
+		Detail:      "The response could not be completed. Please try again.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+	},
+	CodeRuntimePromptFailed: {
+		HTTPStatus:  http.StatusBadGateway,
+		Detail:      "The agent runtime could not complete this response. Please try again.",
+		AllowedArgs: []string{ProviderErrorArgUpstream},
+		Fault:       FaultDependency,
+	},
 	// Reaper codes: the run was ended because its owner or live state disappeared.
 	CodeRuntimeOwnerLeaseExpired: {HTTPStatus: http.StatusServiceUnavailable, Detail: "The server handling this response stopped responding, so the response was ended. Please try again."},
 	CodeRuntimeLiveBackendLost:   {HTTPStatus: http.StatusServiceUnavailable, Detail: "The live state of this response was lost, so the response was ended. Please try again."},
@@ -1390,6 +1501,7 @@ var catalog = map[Code]Definition{
 	CodeSlashUnknownCommand:                     {HTTPStatus: http.StatusBadRequest, Detail: "Unknown slash command. Send /help to see the available commands."},
 	CodeSlashUnsupportedInWeb:                   {HTTPStatus: http.StatusBadRequest, Detail: "This slash command is not available in Web chat."},
 	CodeMemoryCompactUnsupported:                {HTTPStatus: http.StatusNotImplemented, Detail: "The selected memory provider does not support memory compaction. Choose a provider that supports it in the bot's memory settings."},
+	CodeMemoryOperationUnsupported:              {HTTPStatus: http.StatusConflict, Detail: "The selected memory provider does not support this operation."},
 	CodeBotReadyUpdateFailed:                    {HTTPStatus: http.StatusInternalServerError, Detail: "The bot could not be loaded after its workspace was set up. Refresh the page."},
 	CodeWorkspaceSetupTimeout:                   {HTTPStatus: http.StatusGatewayTimeout, Detail: "Workspace setup is still in progress. Check the bot's workspace page."},
 	CodeWorkspaceSetupFailed:                    {HTTPStatus: http.StatusInternalServerError, Detail: "Something went wrong while setting up the workspace."},

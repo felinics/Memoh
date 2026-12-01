@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,15 +18,19 @@ import (
 	"github.com/felinics/memoh/internal/schedule"
 )
 
-// attachCurrentTurnPrompt routes a trigger's rich prompt through Query so the
-// context view classifies it as the live current request rather than history.
-func attachCurrentTurnPrompt(cfg native.RunConfig, prompt string) native.RunConfig {
+// attachCurrentTurnPrompt makes a trigger's rich prompt the run's input: the
+// context view classifies it as the live current request rather than history,
+// and the turn stores it as sent, so every later request renders the input
+// the way this run sent it. The turn still displays the trigger's own text.
+func attachCurrentTurnPrompt(req ChatRequest, cfg native.RunConfig, prompt string) (ChatRequest, native.RunConfig) {
+	req.RawQuery = cmp.Or(req.RawQuery, req.Query)
+	req.Query = prompt
 	cfg.Query = prompt
-	return cfg
+	return req, cfg
 }
 
 // TriggerSchedule executes a scheduled command via the internal agent.
-func (s *Service) TriggerSchedule(ctx context.Context, botID string, payload schedule.TriggerPayload, token string) (triggerResult schedule.TriggerResult, err error) {
+func (s *Service) TriggerSchedule(ctx context.Context, botID string, payload schedule.TriggerPayload) (triggerResult schedule.TriggerResult, err error) {
 	endActiveTurn, beginErr := s.activeTurns.begin()
 	if beginErr != nil {
 		return schedule.TriggerResult{}, beginErr
@@ -90,7 +95,7 @@ func (s *Service) TriggerSchedule(ctx context.Context, botID string, payload sch
 		return schedule.TriggerResult{}, err
 	}
 	if dispatch.kind == dispatchExternal {
-		return s.triggerScheduleRuntime(ctx, botID, payload, token, admission.RunID, dispatch.driver)
+		return s.triggerScheduleRuntime(ctx, botID, payload, admission.RunID, dispatch.driver)
 	}
 
 	req := ChatRequest{
@@ -101,7 +106,7 @@ func (s *Service) TriggerSchedule(ctx context.Context, botID string, payload sch
 		RunHandle:       admission.Handle,
 		Query:           payload.Command,
 		UserID:          payload.OwnerUserID,
-		Token:           token,
+		ActorAccountID:  payload.OwnerUserID,
 		Model:           payload.ModelID,
 		ReasoningEffort: payload.ReasoningEffort,
 		SessionType:     sessionmode.Schedule,
@@ -125,14 +130,16 @@ func (s *Service) TriggerSchedule(ctx context.Context, botID string, payload sch
 	cfg.ContextScope.ChannelIdentityID = strings.TrimSpace(payload.OwnerUserID)
 
 	schedulePrompt := native.GenerateSchedulePrompt(native.Schedule{
-		ID:          payload.ID,
-		Name:        payload.Name,
-		Description: payload.Description,
-		Pattern:     payload.Pattern,
-		MaxCalls:    payload.MaxCalls,
-		Command:     payload.Command,
+		ID:               payload.ID,
+		Name:             payload.Name,
+		Description:      payload.Description,
+		Pattern:          payload.Pattern,
+		MaxCalls:         payload.MaxCalls,
+		Command:          payload.Command,
+		NoChannelContact: payload.NoChannelContact,
+		NotifiesEveryRun: payload.NotifiesEveryRun,
 	})
-	cfg = attachCurrentTurnPrompt(cfg, schedulePrompt)
+	req, cfg = attachCurrentTurnPrompt(req, cfg, schedulePrompt)
 	cfg = s.prepareRunConfig(ctx, cfg)
 	terminal := s.contextLifecycleTerminal(ctx, cfg)
 	var lifecycleCause error
@@ -368,7 +375,7 @@ func (s *Service) consumeTriggeredStreamWithIdle(ctx context.Context, events <-c
 		return schedule.TriggerResult{}, streamErr
 	case streamErr != nil && !hasSnapshot:
 		if idle != nil && idle.DidFire() {
-			if _, storeErr := s.persistTurnFailure(context.WithoutCancel(ctx), req, rc, snapshotFailureCode(true, streamErr)); storeErr != nil {
+			if _, storeErr := s.persistTurnFailure(context.WithoutCancel(ctx), req, rc, snapshotFailureCode(true, streamErr), snapshotFailureArgs(true, streamErr)); storeErr != nil {
 				s.logger.ErrorContext(ctx, "triggered run timeout persist failed", slog.Any("error", storeErr))
 			}
 		}

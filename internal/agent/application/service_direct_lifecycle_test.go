@@ -59,13 +59,6 @@ func (*directLifecycleQueries) GetBotByID(
 	return sqlc.GetBotByIDRow{}, pgx.ErrNoRows
 }
 
-func (*directLifecycleQueries) ListCompactionArtifactLineageBySession(
-	context.Context,
-	pgtype.UUID,
-) ([]sqlc.BotHistoryMessageCompact, error) {
-	return nil, nil
-}
-
 type directLifecycleFixture struct {
 	service    *Service
 	lifecycles *synchronizedLifecycleStore
@@ -297,6 +290,7 @@ func newDirectLifecycleFixture(t *testing.T, mode directLifecycleModelMode) dire
 	runtime := &lifecycleTurnAdmitter{admission: lifecycleTestAdmission()}
 	service := &Service{
 		agent:                  native.New(native.Deps{Logger: logger}),
+		checkpoints:            emptyHistoryCheckpoints(),
 		modelsService:          models.NewService(logger, queries),
 		queries:                queries,
 		contextLifecycles:      lifecycles,
@@ -341,7 +335,9 @@ func TestDirectChatWithoutCallerDeadlineUsesBoundedNonStreamingClient(t *testing
 	case <-fixture.started:
 	case <-time.After(time.Second):
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			t.Logf("Chat() after cancel: %v", err)
+		}
 		t.Fatal("provider did not receive synchronous Chat request")
 	}
 
@@ -355,7 +351,9 @@ func TestDirectChatWithoutCallerDeadlineUsesBoundedNonStreamingClient(t *testing
 		}
 	case <-time.After(500 * time.Millisecond):
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			t.Logf("Chat() after cancel: %v", err)
+		}
 		t.Fatal("Chat() remained blocked after the bounded response-header window")
 	}
 }

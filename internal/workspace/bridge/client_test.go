@@ -507,7 +507,7 @@ func TestServeReverseHTTPForwardsRequests(t *testing.T) {
 
 	deadline := time.Now().Add(time.Second)
 	for {
-		req := httptest.NewRequest(http.MethodPost, "/mcp?q=1", strings.NewReader("ping"))
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/mcp?q=1", strings.NewReader("ping"))
 		req.Header.Set("X-Test", "ok")
 		rec := httptest.NewRecorder()
 		broker.ServeHTTP(rec, req)
@@ -521,6 +521,32 @@ func TestServeReverseHTTPForwardsRequests(t *testing.T) {
 			t.Fatalf("reverse HTTP response code = %d body=%q", rec.Code, rec.Body.String())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// An agent may connect to a route the moment it is handed one, before the
+// broker has registered the route's stream; the request waits for it.
+func TestReverseHTTPRequestWaitsForItsRoute(t *testing.T) {
+	broker := bridgesvc.NewReverseHTTPBroker()
+	client := newTestClient(t, bridgesvc.New(bridgesvc.Options{ReverseHTTP: broker}))
+
+	got := make(chan string, 1)
+	go func() { got <- reverseHTTPTestRequest(t, broker, "/mcp/late") }()
+	time.Sleep(50 * time.Millisecond)
+	stop, err := client.ServeReverseHTTPRoute(t.Context(), "/mcp/late", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("late"))
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	select {
+	case body := <-got:
+		if body != "late" {
+			t.Fatalf("response = %q, want the route's handler", body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not reach the route registered after it")
 	}
 }
 
@@ -584,7 +610,7 @@ func TestServeReverseHTTPStopWaitsForInFlightRequests(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader("ping")).WithContext(reqCtx)
+			req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/mcp", strings.NewReader("ping"))
 			rec := httptest.NewRecorder()
 			broker.ServeHTTP(rec, req)
 		}()
@@ -634,7 +660,7 @@ func TestServeReverseHTTPStopWaitsForInFlightRequests(t *testing.T) {
 
 func reverseHTTPTestRequest(t *testing.T, broker http.Handler, target string) string {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader("ping"))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, target, strings.NewReader("ping"))
 	rec := httptest.NewRecorder()
 	broker.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -974,4 +1000,14 @@ func TestClientTunnelCloseUnblocksServerTargetWrite(t *testing.T) {
 	}
 	_ = target.Close()
 	<-wrote
+}
+
+func TestPoolGetMissingDialTargetWrapsErrUnavailable(t *testing.T) {
+	t.Parallel()
+
+	pool := NewPool(func(string) string { return "" })
+	_, err := pool.Get(context.Background(), "bot-missing")
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Pool.Get() error = %v, want ErrUnavailable", err)
+	}
 }

@@ -119,20 +119,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { SidebarInset } from '@felinic/ui'
 import MainLayout from '@/layout/main-layout/index.vue'
 import SettingsSidebar from '@/components/settings-sidebar/index.vue'
 import MobileTopBar from './components/mobile-top-bar.vue'
-import { DesktopShellKey } from '@/lib/desktop-shell'
+import { useCompactShell, useDesktopShell } from '@/composables/useEnvironment'
 import { useMacTrafficReserve } from '@/composables/useMacTrafficReserve'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { usePreviousRoute } from '@/composables/useBackOr'
 import { useBackToChatRoute } from '@/composables/useBackToChat'
 
-const desktopShell = inject(DesktopShellKey, false)
-const isMobile = useIsMobile()
+const desktopShell = useDesktopShell()
+const isMobile = useCompactShell()
 
 const route = useRoute()
 const router = useRouter()
@@ -220,9 +219,15 @@ function onAfterLeave(): void {
 [data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > [data-view-swap] {
   display: flow-root;
 }
-[data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > :not([data-view-swap]):not(:has([data-settings-detail-back])),
+[data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > :not([data-view-swap]):not([data-providers-shell]):not(:has([data-settings-detail-back])),
 [data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > [data-view-swap] > :not(:has([data-settings-detail-back])) {
   margin-top: calc(var(--spacing) * 11);
+}
+[data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > [data-providers-shell] > [data-providers-header] {
+  top: calc(var(--spacing) * 11);
+}
+[data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > [data-providers-shell] > [data-view-swap] > :not(:has([data-settings-detail-back])) {
+  margin-top: calc(var(--providers-header-offset, 0px) + var(--spacing) * 11);
 }
 /* Cached KeepAlive pages are detached; the separate settings home bar is
    unaffected. The overlay can hide without resizing the scroll viewport. */

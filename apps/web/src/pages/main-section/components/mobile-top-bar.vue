@@ -67,7 +67,14 @@
             {{ t('chat.tabBarToolkit.openDesktop') }}
           </DropdownMenuItem>
           <template v-if="!activePanelIsChat">
-            <DropdownMenuSeparator v-if="canWorkspaceExec || canManage" />
+            <DropdownMenuSeparator v-if="currentBotId || canWorkspaceExec || canManage" />
+            <DropdownMenuItem
+              v-if="previewPath"
+              @select="openPreviewToSide"
+            >
+              <Eye class="mr-2 size-3.5" />
+              {{ t('chat.openPreviewToSide') }}
+            </DropdownMenuItem>
             <DropdownMenuItem @select="closeActivePanel">
               <X class="mr-2 size-3.5" />
               {{ t('chat.topBar.closePanel') }}
@@ -86,10 +93,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
-import { ChevronLeft, Globe, Menu, MessageCircle, Monitor, Plus, Terminal, X } from 'lucide-vue-next'
+import { ChevronLeft, Eye, Globe, Menu, MessageCircle, Monitor, Plus, Terminal, X } from 'lucide-vue-next'
 import {
   Button,
   DropdownMenu,
@@ -105,12 +112,14 @@ import { useChatStore } from '@/store/chat-list'
 import { routeConversationLabel } from '@/store/chat-list.utils'
 import { useChatSelectionStore } from '@/store/chat-selection'
 import { useWorkspaceTabsStore } from '@/store/workspace-tabs'
+import { isHtmlFile, isMarkdownFile } from '@/components/file-manager/utils'
 import { hasBotPermission } from '@/utils/bot-permissions'
+import { workbenchFileBaseName } from '@/workbench/titles'
 
 const { t } = useI18n()
 
 const workspaceTabs = useWorkspaceTabsStore()
-const { activePanelIsChat, activeId, api } = storeToRefs(workspaceTabs)
+const { activePanelIsChat, activeId } = storeToRefs(workspaceTabs)
 const chatStore = useChatStore()
 const { currentBotId, bots } = storeToRefs(chatStore)
 const selectionStore = useChatSelectionStore()
@@ -120,11 +129,25 @@ const currentBot = computed(() =>
 )
 const currentPermissions = computed(() => currentBot.value?.current_user_permissions ?? [])
 // Same gates as the desktop tab-strip "+" menu (header-add-actions).
+const canWorkspaceRead = computed(() => hasBotPermission(currentPermissions.value, 'workspace_read'))
 const canWorkspaceExec = computed(() => hasBotPermission(currentPermissions.value, 'workspace_exec'))
 const canManage = computed(() => hasBotPermission(currentPermissions.value, 'manage'))
 const hasAnyAction = computed(() =>
   !!currentBotId.value || canWorkspaceExec.value || canManage.value || !activePanelIsChat.value,
 )
+
+const previewPath = computed(() => {
+  if (!canWorkspaceRead.value || !activeId.value) return null
+  const tab = workspaceTabs.workbench.tabs[activeId.value]
+  if (!tab || tab.target.kind !== 'file') return null
+  const name = workbenchFileBaseName(tab.target.filePath)
+  return isMarkdownFile(name) || isHtmlFile(name) ? tab.target.filePath : null
+})
+
+function openPreviewToSide() {
+  if (!previewPath.value) return
+  workspaceTabs.openPreview(previewPath.value, workspaceTabs.activeGroupId ?? undefined)
+}
 
 const leftLabel = computed(() =>
   activePanelIsChat.value ? t('chat.topBar.openNav') : t('common.back'),
@@ -138,24 +161,9 @@ const botLabel = computed(() =>
   currentBot.value?.display_name || currentBot.value?.name || '',
 )
 
-// Secondary-panel titles live on the dock panel, outside the reactive stores;
-// subscribe to the active panel's title event so renames / browser address
-// edits reach the bar. Chat titles are NOT read from here — they stay live
-// through chatStore.activeSession (server-assigned titles arrive late).
-const activePanelTitle = ref('')
-let titleSub: { dispose: () => void } | null = null
-watch([activeId, api], ([id, dock]) => {
-  titleSub?.dispose()
-  titleSub = null
-  const panel = id ? dock?.getPanel(id) : undefined
-  activePanelTitle.value = panel?.api.title ?? ''
-  if (panel) {
-    titleSub = panel.api.onDidTitleChange(() => {
-      activePanelTitle.value = panel.api.title ?? ''
-    })
-  }
-}, { immediate: true })
-onBeforeUnmount(() => titleSub?.dispose())
+const activePanelTitle = computed(() =>
+  activeId.value ? workspaceTabs.resolveTabTitle(activeId.value) : '',
+)
 
 const title = computed(() => {
   if (!activePanelIsChat.value) return activePanelTitle.value || botLabel.value

@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue'
+import { ref, shallowReactive, type Ref } from 'vue'
 import { createComposerPairSync } from './composer-pair-sync'
 import { createTranscriptController, type TranscriptDeps } from './transcript'
 import type {
@@ -25,6 +25,10 @@ export interface ChatViewEntry {
   attachedPanelIds: Set<string>
   visiblePanelIds: Set<string>
   initialized: boolean
+  // True when the first history load failed and the view has nothing to show.
+  // Without it that state is indistinguishable from an empty session once the
+  // loading mask clears. Any applied history clears it.
+  initialLoadFailed: Ref<boolean>
   workspaceTargetId: Ref<string>
   workspaceTargetSnapshot: Ref<ChatWorkspaceTargetSnapshot | null>
   workspaceTargetSelectionSource: Ref<ChatWorkspaceTargetSelectionSource>
@@ -113,10 +117,13 @@ function hasPendingInteraction(messages: ChatMessage[]): boolean {
 }
 
 // Owns the in-memory working set for chat panes. Session entries are shared by
-// (bot, session); drafts are isolated by their stable dockview panel id.
+// (bot, session); drafts are isolated by their stable workbench tab id.
 export function createChatViewRegistry(deps: ChatViewRegistryDeps) {
   const cacheLimit = Math.max(0, deps.cacheLimit ?? CHAT_SESSION_VIEW_CACHE_LIMIT)
-  const views = new Map<string, ChatViewEntry>()
+  // Per-key shallow reactivity ensures KeepAlive-cached ChatPane computeds
+  // rebind when a hidden session's entry is evicted and later recreated,
+  // without deep-proxying entries or invalidating unrelated open panes.
+  const views = shallowReactive(new Map<string, ChatViewEntry>())
   const panelKeys = new Map<string, string>()
   const coveredBots = new Set<string>()
   let accessClock = 0
@@ -156,6 +163,7 @@ export function createChatViewRegistry(deps: ChatViewRegistryDeps) {
       attachedPanelIds: new Set<string>(),
       visiblePanelIds: new Set<string>(),
       initialized: false,
+      initialLoadFailed: ref(false),
       workspaceTargetId: ref(''),
       workspaceTargetSnapshot: ref(null),
       workspaceTargetSelectionSource: ref('unset'),
@@ -170,6 +178,7 @@ export function createChatViewRegistry(deps: ChatViewRegistryDeps) {
     }
     transcript.setRefreshAppliedHook((targetSessionId, latestTimestamp, refreshToken) => {
       view.initialized = true
+      view.initialLoadFailed.value = false
       // A mark that landed mid-refresh is not covered by the history this
       // refresh fetched — keep the flag so the next revisit still masks.
       if (refreshToken === undefined || refreshToken === view.staleMarkVersion) {
@@ -193,6 +202,18 @@ export function createChatViewRegistry(deps: ChatViewRegistryDeps) {
   function getSession(botId: string, sessionId: string): ChatViewEntry | undefined {
     const view = views.get(chatSessionViewKey(botId, sessionId))
     return view ? touch(view) : undefined
+  }
+
+  function visibleSessionIds(botId: string): string[] {
+    const bid = normalize(botId)
+    if (!bid) return []
+    const ids: string[] = []
+    for (const view of views.values()) {
+      if (view.botId === bid && view.kind === 'session' && view.sessionId && view.visiblePanelIds.size > 0) {
+        ids.push(view.sessionId)
+      }
+    }
+    return ids
   }
 
   function getDraft(botId: string, viewId: string): ChatViewEntry | undefined {
@@ -298,11 +319,13 @@ export function createChatViewRegistry(deps: ChatViewRegistryDeps) {
     return { view, activatedSession, deactivatedSession }
   }
 
-  function unbindPanel(panelId: string): ChatViewEntry | null {
+  function unbindPanel(panelId: string, expectedBotId?: string): ChatViewEntry | null {
     const id = normalize(panelId)
     const key = panelKeys.get(id)
     const view = key ? views.get(key) : undefined
     if (!view) return null
+    const expected = normalize(expectedBotId)
+    if (expected && view.botId !== expected) return null
     const deactivated = removePanelFromView(id, view)
     prune()
     return deactivated
@@ -450,6 +473,7 @@ export function createChatViewRegistry(deps: ChatViewRegistryDeps) {
     get,
     getOrCreate,
     getSession,
+    visibleSessionIds,
     getDraft,
     getPanel,
     bindPanel,

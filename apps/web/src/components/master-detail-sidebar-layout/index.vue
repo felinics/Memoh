@@ -6,11 +6,11 @@
   >
     <template v-if="!isMobile">
       <!-- Fixed width, never w-fit: the panel must not be sized by its content, or a
-           long back label / name would stretch the whole sidebar. Web keeps
-           responsive widths; desktop matches SettingsSidebar's fixed 15rem width. -->
+           long back label / name would stretch the whole sidebar. Nested web panels keep
+           responsive widths; flush mode and desktop match SettingsSidebar's fixed 15rem width. -->
       <Sidebar
         class="relative! **:[[role=navigation]]:relative! sidebar-container h-full! border-0! [&_[data-sidebar=sidebar]]:bg-transparent!"
-        :class="desktopShell ? 'w-(--desktop-sidebar-width)!' : 'w-48! lg:w-52! xl:w-60!'"
+        :class="desktopShell ? 'w-(--desktop-sidebar-width)!' : flush ? 'w-60!' : 'w-48! lg:w-52! xl:w-60!'"
       >
         <SidebarContent
           class="overflow-hidden h-full flex flex-col"
@@ -21,8 +21,6 @@
                it goes edge-to-edge with a right divider, matching SettingsSidebar. -->
           <div
             class="flex-1 flex flex-col overflow-hidden min-h-0"
-            :data-native-sidebar-surface="flush || undefined"
-            :data-native-sidebar-tint="flush || undefined"
             :class="flush
               ? 'workspace-divider-r bg-sidebar'
               : 'border border-border-soft bg-muted/10 rounded-lg'"
@@ -123,7 +121,7 @@
 
 <script setup lang="ts">
 import { ChevronLeft } from 'lucide-vue-next'
-import { computed, inject, ref, useSlots, watch } from 'vue'
+import { computed, ref, useSlots, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   SidebarContent,
@@ -135,8 +133,7 @@ import {
 } from '@felinic/ui'
 import MobileBar from '@/components/mobile-bar/index.vue'
 import MobileBarIconButton from '@/components/mobile-bar/icon-button.vue'
-import { DesktopShellKey } from '@/lib/desktop-shell'
-import { useIsMobile } from '@/composables/useIsMobile'
+import { useCompactShell, useDesktopShell } from '@/composables/useEnvironment'
 
 const props = withDefaults(defineProps<{
   // When true, this layout acts as the primary (only) sidebar: it drops the
@@ -161,8 +158,8 @@ defineSlots<{
 }>()
 
 const slots = useSlots()
-const desktopShell = inject(DesktopShellKey, false)
-const isMobile = useIsMobile()
+const desktopShell = useDesktopShell()
+const isMobile = useCompactShell()
 const { t } = useI18n()
 
 const direction = ref<'forward' | 'back'>('forward')

@@ -1,3 +1,4 @@
+import { computed } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { createChatViewRegistry } from './view-registry'
 import type { ChatAssistantTurn, ChatUserTurn } from './types'
@@ -221,6 +222,58 @@ describe('chat view registry', () => {
     expect(rebound.transcript.messages).toEqual([])
   })
 
+  it('invalidates only the evicted session paneView binding without recomputing unrelated open panes', () => {
+    const { registry } = makeRegistry({ cacheLimit: 0 })
+    const targetA = { botId: 'bot-1', sessionId: 'session-a', viewId: 'chat:1' }
+    const targetB = { botId: 'bot-1', sessionId: 'session-b', viewId: 'chat:2' }
+    let bEvaluations = 0
+    const paneViewA = computed(() => registry.getOrCreate(targetA))
+    const paneViewB = computed(() => {
+      bEvaluations += 1
+      return registry.getOrCreate(targetB)
+    })
+
+    const initialA = registry.bindPanel('chat:1', targetA, true).view
+    const visibleB = registry.bindPanel('chat:2', targetB, true).view
+    initialA.transcript.appendToView(userTurn('old'))
+    expect(paneViewA.value).toBe(initialA)
+    expect(paneViewB.value).toBe(visibleB)
+    expect(bEvaluations).toBe(1)
+
+    registry.setPanelVisible('chat:1', false)
+    registry.prune()
+
+    const recreatedA = registry.bindPanel('chat:1', targetA, true).view
+    recreatedA.transcript.appendToView(userTurn('fresh'))
+    expect(recreatedA).not.toBe(initialA)
+    expect(paneViewA.value).toBe(recreatedA)
+    expect(paneViewA.value.transcript.messages.map(message => message.id)).toEqual(['fresh'])
+    expect(paneViewB.value).toBe(visibleB)
+    expect(bEvaluations).toBe(1)
+  })
+
+  it('lists only visible session ids for a bot', () => {
+    const { registry } = makeRegistry()
+    registry.bindPanel('chat:1', { botId: 'bot-1', sessionId: 'session-visible-1', viewId: 'chat:1' }, true)
+    registry.bindPanel('chat:2', { botId: 'bot-1', sessionId: 'session-visible-2', viewId: 'chat:2' }, true)
+    registry.bindPanel('chat:3', { botId: 'bot-1', sessionId: 'session-hidden', viewId: 'chat:3' }, false)
+    registry.bindPanel('chat:4', { botId: 'bot-1', sessionId: null, viewId: 'chat:4' }, true)
+    registry.bindPanel('chat:5', { botId: 'bot-2', sessionId: 'other-bot-session', viewId: 'chat:5' }, true)
+
+    expect(registry.visibleSessionIds('bot-1').sort()).toEqual(['session-visible-1', 'session-visible-2'])
+  })
+
+  it('clears a failed initial load once history is applied', async () => {
+    const { registry } = makeRegistry()
+    const view = registry.getOrCreate({ botId: 'bot-1', sessionId: 'session-1', viewId: 'chat:1' })
+    expect(view.initialLoadFailed.value).toBe(false)
+    view.initialLoadFailed.value = true
+
+    await view.transcript.refreshCurrentSession('bot-1', 'session-1')
+
+    expect(view.initialLoadFailed.value).toBe(false)
+  })
+
   it('counts attached hidden Sessions against the shared cache limit', () => {
     const { registry } = makeRegistry({ cacheLimit: 1 })
     registry.bindPanel('chat:1', {
@@ -331,5 +384,20 @@ describe('stale-while-hidden marks', () => {
     fetchMessages.mockResolvedValueOnce([])
     await view.transcript.loadInitialMessages('bot-1', 'session-1', async applyHistory => applyHistory())
     expect(view.staleWhileHidden).toBe(false)
+  })
+
+  it('ignores stale expectedBotId when unbinding a panel id reused across bots', () => {
+    const { registry } = makeRegistry()
+    const botBView = registry.bindPanel('chat:1', {
+      botId: 'bot-b',
+      sessionId: 'session-b',
+      viewId: 'chat:1',
+    }, true).view
+
+    const deactivated = registry.unbindPanel('chat:1', 'bot-a')
+
+    expect(deactivated).toBeNull()
+    expect(registry.getPanel('chat:1')).toBe(botBView)
+    expect(botBView.visiblePanelIds).toEqual(new Set(['chat:1']))
   })
 })

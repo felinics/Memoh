@@ -68,7 +68,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Input } from '@felinic/ui'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { toast } from '@felinic/ui'
 import { useI18n } from 'vue-i18n'
@@ -76,12 +76,14 @@ import { postAuthLogin, putUsersMe } from '@memohai/sdk'
 import LoadingButton from '@/components/loading-button/index.vue'
 import PasswordInput from '@/components/password-input/index.vue'
 import DotMatrixBg from '@/pages/login/components/dot-matrix-bg.vue'
-import { submitLogin } from './login-submit'
+import { sanitizeReturnTo } from '@/router-guards/return-to'
+import { resolveLoginErrorMessage, submitLogin } from './login-submit'
 import { safeSessionGet, safeSessionRemove, safeSessionSet } from '@/utils/safe-storage'
 import { resolveApiErrorMessage } from '@/utils/api-error'
 import { ONBOARDING_KEYS } from '@/pages/onboarding/constants'
 import { LOGIN_ENTRY_ANIMATION_KEY } from './transition'
 
+const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 
@@ -119,11 +121,12 @@ const readBrowserTimezone = (): string | null => {
 
 const login = async () => {
   if (!canSubmit.value || isSubmitting.value) return
+  const destination = sanitizeReturnTo(route.query.return_to)
   await submitLogin(
     { username: username.value.trim(), password: password.value },
     isSubmitting,
     {
-      authenticate: (body) => postAuthLogin({ body }),
+      authenticate: (body) => postAuthLogin({ body, throwOnError: true }),
       applyLogin: loginHandle,
       // 登录边界自动上报浏览器时区(#1148):凭据就绪后走与手动修改 profile
       // 相同的 putUsersMe;仅在登录成功路径触发,普通刷新不会反复覆盖手选时区。
@@ -149,13 +152,13 @@ const login = async () => {
         exiting.value = true
         safeSessionSet(ONBOARDING_KEYS.entryAnimation, '1')
         await new Promise<void>(resolve => setTimeout(resolve, 175))
-        await router.replace({ path: '/' })
+        await router.replace(destination)
       },
-      notifyInvalidCredentials: () => {
+      notifyLoginError: (error) => {
         // 可显隐密码框:失败不清空,用户多半只改账号或笔误。
-        toast.error(t('auth.invalidCredentials'), {
-          description: t('auth.retryHint'),
-        })
+        const message = resolveLoginErrorMessage(error, t('auth.loginFailed'))
+        if (!message) return
+        toast.error(message)
       },
     },
   )

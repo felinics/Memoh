@@ -32,14 +32,9 @@ func TestToolApprovalHTTPUsesJWTUserIDForPermissionActor(t *testing.T) {
 		accountID         = "11111111-1111-1111-1111-111111111111"
 		channelIdentityID = "22222222-2222-2222-2222-222222222222"
 	)
-	token, _, err := auth.GenerateChatToken(auth.ChatToken{
-		BotID:             "33333333-3333-3333-3333-333333333333",
-		ChatID:            "chat-1",
-		UserID:            accountID,
-		ChannelIdentityID: channelIdentityID,
-	}, secret, time.Minute)
+	token, _, err := auth.GenerateToken(accountID, secret, time.Minute)
 	if err != nil {
-		t.Fatalf("GenerateChatToken() error = %v", err)
+		t.Fatalf("GenerateToken() error = %v", err)
 	}
 
 	responder := &recordingToolApprovalResponder{}
@@ -47,7 +42,7 @@ func TestToolApprovalHTTPUsesJWTUserIDForPermissionActor(t *testing.T) {
 	e := echo.New()
 	e.Use(auth.JWTMiddleware(secret, func(echo.Context) bool { return false }))
 	handler.Register(e)
-	req := httptest.NewRequest(http.MethodPost, "/bots/bot-1/tool-approvals/approval-1/approve", strings.NewReader(`{"control_id":"control-1","option_id":"allow-once"}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/bots/bot-1/tool-approvals/approval-1/approve", strings.NewReader(`{"control_id":"control-1","option_id":"allow-once"}`))
 	req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()

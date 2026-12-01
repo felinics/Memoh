@@ -105,6 +105,7 @@ func (h *ModelsHandler) Register(e *echo.Echo) {
 // @Param payload body models.AddRequest true "Model configuration"
 // @Success 201 {object} models.AddResponse
 // @Failure 400 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models [post].
 func (h *ModelsHandler) Create(c echo.Context) error {
@@ -115,9 +116,6 @@ func (h *ModelsHandler) Create(c echo.Context) error {
 
 	resp, err := h.service.Create(c.Request().Context(), req)
 	if err != nil {
-		if errors.Is(err, models.ErrModelIDAlreadyExists) {
-			return echo.NewHTTPError(http.StatusConflict, "model_id already exists under the selected provider")
-		}
 		return modelWriteError(err, "create model")
 	}
 	return c.JSON(http.StatusCreated, resp)
@@ -190,6 +188,7 @@ func (h *ModelsHandler) GetByID(c echo.Context) error {
 // @Success 200 {object} models.GetResponse
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/model/{modelId} [get].
 func (h *ModelsHandler) GetByModelID(c echo.Context) error {
@@ -206,7 +205,7 @@ func (h *ModelsHandler) GetByModelID(c echo.Context) error {
 	resp, err := h.service.GetByModelID(c.Request().Context(), modelID)
 	if err != nil {
 		if errors.Is(err, models.ErrModelIDAmbiguous) {
-			return echo.NewHTTPError(http.StatusConflict, "model_id is duplicated across providers; use /models/{id} instead")
+			return apperror.Wrap(apperror.CodeModelIDAmbiguous, err, nil)
 		}
 		return resourceLookupError(err, "modelId", apperror.CodeModelNotFound, "get model by model id")
 	}
@@ -222,6 +221,7 @@ func (h *ModelsHandler) GetByModelID(c echo.Context) error {
 // @Success 200 {object} models.GetResponse
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/{id} [put].
 func (h *ModelsHandler) UpdateByID(c echo.Context) error {
@@ -237,9 +237,6 @@ func (h *ModelsHandler) UpdateByID(c echo.Context) error {
 
 	resp, err := h.service.UpdateByID(c.Request().Context(), id, req)
 	if err != nil {
-		if errors.Is(err, models.ErrModelIDAlreadyExists) {
-			return echo.NewHTTPError(http.StatusConflict, "model_id already exists under the selected provider")
-		}
 		return modelWriteError(err, "update model")
 	}
 	return c.JSON(http.StatusOK, h.withReasoningOne(c.Request().Context(), resp))
@@ -254,6 +251,7 @@ func (h *ModelsHandler) UpdateByID(c echo.Context) error {
 // @Success 200 {object} models.GetResponse
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/model/{modelId} [put].
 func (h *ModelsHandler) UpdateByModelID(c echo.Context) error {
@@ -274,12 +272,6 @@ func (h *ModelsHandler) UpdateByModelID(c echo.Context) error {
 
 	resp, err := h.service.UpdateByModelID(c.Request().Context(), modelID, req)
 	if err != nil {
-		if errors.Is(err, models.ErrModelIDAlreadyExists) {
-			return echo.NewHTTPError(http.StatusConflict, "model_id already exists under the selected provider")
-		}
-		if errors.Is(err, models.ErrModelIDAmbiguous) {
-			return echo.NewHTTPError(http.StatusConflict, "model_id is duplicated across providers; use /models/{id} instead")
-		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperror.Wrap(apperror.CodeModelNotFound, err, nil)
 		}
@@ -318,6 +310,7 @@ func (h *ModelsHandler) DeleteByID(c echo.Context) error {
 // @Success 204 "No Content"
 // @Failure 400 {object} server.Problem
 // @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
 // @Failure 500 {object} server.Problem
 // @Router /models/model/{modelId} [delete].
 func (h *ModelsHandler) DeleteByModelID(c echo.Context) error {
@@ -333,7 +326,7 @@ func (h *ModelsHandler) DeleteByModelID(c echo.Context) error {
 
 	if err := h.service.DeleteByModelID(c.Request().Context(), modelID); err != nil {
 		if errors.Is(err, models.ErrModelIDAmbiguous) {
-			return echo.NewHTTPError(http.StatusConflict, "model_id is duplicated across providers; use /models/{id} instead")
+			return apperror.Wrap(apperror.CodeModelIDAmbiguous, err, nil)
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperror.Wrap(apperror.CodeModelNotFound, err, nil)
@@ -377,14 +370,17 @@ func (h *ModelsHandler) Test(c echo.Context) error {
 		return errs.Wrap(err, "test model")
 	}
 	if resp.Cause != nil {
-		// The response carries only the code; this event is where the cause
-		// is kept.
+		// The response carries only the catalog code and allowlisted args;
+		// this event is where the cause is kept.
 		failure := probeError(resp.Cause, resp.Status == models.TestStatusAuthError)
 		result := errlog.Event(ctx, "model.test", failure, errlog.Options{})
 		h.logger.LogAttrs(ctx, result.Level, "model test failed", append([]slog.Attr{
 			slog.String("model_id", id), slog.String("status", string(resp.Status)),
 		}, result.Attrs()...)...)
 		resp.Code = string(apperror.CodeOf(failure))
+		if args := apperror.ArgsOf(failure); len(args) > 0 {
+			resp.Args = args
+		}
 	}
 
 	return c.JSON(http.StatusOK, resp)
@@ -417,9 +413,15 @@ func (h *ModelsHandler) Count(c echo.Context) error {
 	return c.JSON(http.StatusOK, models.CountResponse{Count: count})
 }
 
-// modelWriteError names the request field a rejected model write came from and
-// treats any other failure as an internal failure of op.
+// modelWriteError names the request field or conflict a rejected model write
+// came from and treats any other failure as an internal failure of op.
 func modelWriteError(err error, op string) error {
+	if errors.Is(err, models.ErrModelIDAlreadyExists) {
+		return apperror.Wrap(apperror.CodeModelIDTaken, err, nil)
+	}
+	if errors.Is(err, models.ErrModelIDAmbiguous) {
+		return apperror.Wrap(apperror.CodeModelIDAmbiguous, err, nil)
+	}
 	var fieldErr *models.FieldError
 	if errors.As(err, &fieldErr) {
 		code := apperror.CodeRequestFieldInvalid

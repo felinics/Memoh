@@ -1,199 +1,182 @@
 <template>
   <div
     ref="rootEl"
-    class="flex flex-col flex-1 h-full min-w-0 bg-background"
-    :class="{ 'memoh-dock-dragging': store.panelDragging }"
+    class="workbench-root relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background"
+    :data-workbench-dragging="store.panelDragging ? 'true' : undefined"
   >
-    <DockviewVue
-      class="h-full w-full"
-      :components="panelComponents"
-      :watermark-component="watermarkComponent"
-      :default-tab-component="defaultTabComponent"
-      :prefix-header-actions-component="prefixHeaderActionsComponent"
-      :left-header-actions-component="leftHeaderActionsComponent"
-      :right-header-actions-component="rightHeaderActionsComponent"
-      :theme="memohTheme"
-      :disable-floating-groups="true"
-      :disable-tabs-overflow-list="true"
-      :disable-auto-resizing="true"
-      :scrollbars="'native'"
-      :get-tab-context-menu-items="getTabContextMenuItems"
-      @ready="onReady"
+    <!-- Desktop split tree & group tab bars -->
+    <WorkbenchTree
+      v-show="!store.isMobile && hasAnyTabs"
+      :key="store.workbench.root.id"
+      :node="store.workbench.root"
     />
-    <TabCloseConfirm />
+
+    <!-- Empty workspace placeholder -->
+    <div
+      v-if="!hasAnyTabs"
+      class="flex flex-1 flex-col bg-background"
+    >
+      <header
+        v-if="!store.isMobile"
+        data-workbench-empty-header
+        class="workbench-header flex w-full shrink-0 items-center overflow-hidden"
+        :class="store.panelDragging ? '[-webkit-app-region:no-drag]' : '[-webkit-app-region:drag]'"
+      >
+        <WorkbenchPrefixNav />
+      </header>
+      <div
+        class="min-h-0 flex-1"
+        :data-workbench-slot-group-id="store.workbench.root.kind === 'group' ? store.workbench.root.id : undefined"
+        data-workbench-empty-slot="true"
+      >
+        <PanePlaceholder :title="t('chat.workspaceEmpty')">
+          {{ t('chat.workspaceEmptyHint') }}
+        </PanePlaceholder>
+      </div>
+    </div>
+
+    <!-- Single flat keep-alive panel stage -->
+    <WorkbenchStage v-show="hasAnyTabs" />
+
+    <!-- Transparent pointer shield during tab drag or sash resize so iframes never steal events -->
+    <div
+      v-if="store.panelDragging"
+      class="absolute inset-0 z-(--z-overlay)"
+      @contextmenu.prevent
+    />
+
+    <!-- Drop zone preview & floating drag chip -->
+    <div
+      v-if="dropPreviewStyle"
+      data-workbench-drop-preview
+      class="pointer-events-none absolute z-(--z-overlay)"
+      :class="activeDrag?.target?.isInsertionLine ? 'bg-(--wb-drop-line) rounded-full' : 'workbench-drop-preview'"
+      :style="dropPreviewStyle"
+    />
+    <div
+      v-if="dragChipStyle && activeDrag"
+      data-workbench-drag-chip
+      class="pointer-events-none fixed left-0 top-0 z-(--z-top) max-w-52 truncate rounded-md border border-border bg-popover px-2.5 py-1 text-label text-popover-foreground shadow-[var(--shadow-md)] will-change-transform"
+      :style="dragChipStyle"
+    >
+      {{ activeDrag.title }}
+    </div>
+
+    <!-- Unsaved file close confirmation dialog -->
+    <Dialog
+      :open="!!pendingClose"
+      @update:open="onConfirmOpenChange"
+    >
+      <DialogContent
+        class="sm:max-w-105"
+        @close-auto-focus="onCloseAutoFocus"
+      >
+        <DialogHeader>
+          <DialogTitle>{{ t('chat.unsaved.title', { name: pendingClose?.title ?? '' }) }}</DialogTitle>
+          <DialogDescription>{{ t('chat.unsaved.description') }}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter class="mt-4">
+          <Button
+            variant="ghost"
+            @click="resolveClose('cancel')"
+          >
+            {{ t('common.cancel') }}
+          </Button>
+          <Button
+            variant="outline"
+            @click="resolveClose('discard')"
+          >
+            {{ t('chat.unsaved.dontSave') }}
+          </Button>
+          <Button
+            :disabled="savingClose"
+            @click="onSaveAndClose"
+          >
+            {{ t('chat.unsaved.save') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import {
-  DockviewVue,
-  type DockviewReadyEvent,
-  type DockviewTheme,
-  type GetTabContextMenuItemsParams,
-  type ContextMenuItem,
-  type VueComponent,
-} from 'dockview-vue'
-import 'dockview-vue/dist/styles/dockview.css'
-import '@/styles/dockview-theme.css'
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  PanePlaceholder,
+} from '@felinic/ui'
+import '@/styles/workbench.css'
 import { useWorkspaceTabsStore } from '@/store/workspace-tabs'
-import { openInFileManagerKey, openAssetPreviewKey } from '../composables/useFileManagerProvider'
+import { openAssetPreviewKey, openInFileManagerKey } from '../composables/useFileManagerProvider'
 import { normalizeFileManagerPath } from './file-manager-path'
-import { DesktopShellKey, DesktopWindowKey } from '@/lib/desktop-shell'
-import PanelChat from './dockview/panel-chat.vue'
-import PanelFile from './dockview/panel-file.vue'
-import PanelPreview from './dockview/panel-preview.vue'
-import PanelAsset from './dockview/panel-asset.vue'
-import PanelTerminal from './dockview/panel-terminal.vue'
-import PanelBrowser from './dockview/panel-browser.vue'
-import PanelDisplay from './dockview/panel-display.vue'
-import PanelSchedule from './dockview/panel-schedule.vue'
-import WorkspaceWatermark from './dockview/workspace-watermark.vue'
-import WorkspaceTab from './dockview/workspace-tab.vue'
-import GroupActions from './dockview/group-actions.vue'
-import HeaderAddActions from './dockview/header-add-actions.vue'
-import PrefixHeaderActions from './dockview/prefix-header-actions.vue'
-import TabCloseConfirm from './dockview/tab-close-confirm.vue'
+import { activeWorkbenchDrag, cancelActiveWorkbenchDrag, getElementScale } from '@/workbench/drag'
+import WorkbenchPrefixNav from './workbench/workbench-prefix-nav.vue'
+import WorkbenchTree from './workbench/workbench-tree.vue'
+import WorkbenchStage from './workbench/workbench-stage.vue'
 
 const { t } = useI18n()
 const store = useWorkspaceTabsStore()
-const { api } = storeToRefs(store)
+const { pendingClose } = storeToRefs(store)
+const activeDrag = activeWorkbenchDrag
 
-// dockview's own auto-resize is disabled at construction (:disable-auto-resizing);
-// we drive layout from this ResizeObserver instead. The dock is a flex-1 sibling
-// of the sidebar (push/pull model), so when the sidebar slides out/in this root's
-// width changes frame-by-frame; the observer relays layout before paint, keeping
-// panels matched to the latest container size without an extra frame of lag. The
-// right edge is pinned (viewport edge), so the right-side actions ("+") never move
-// while the width changes - no snap.
-// (NOTE: dockview 6.6.1 ignores updateOptions({ disableAutoResizing }) at runtime
-// — a guard checks the wrong key — so toggling the prop reactively does nothing;
-// owning the observer is the reliable route.)
 const rootEl = ref<HTMLElement | null>(null)
-let resizeObserver: ResizeObserver | null = null
-let lastLayoutSize = { width: -1, height: -1 }
+const savingClose = ref(false)
 
-function normalizeLayoutSize(width: number, height: number): { width: number, height: number } | null {
-  const normalized = {
-    width: Math.round(width),
-    height: Math.round(height),
+const hasAnyTabs = computed(() => Object.keys(store.workbench.tabs).length > 0)
+
+const dropPreviewStyle = computed<Record<string, string> | null>(() => {
+  const target = activeDrag.value?.target
+  const root = rootEl.value
+  if (!target || !root) return null
+  const rr = root.getBoundingClientRect()
+  // Unscale viewport coords in case an ancestor (e.g. MainSection entry transition) applies CSS scale.
+  const { x: sx, y: sy } = getElementScale(root, rr)
+  return {
+    left: `${(target.rect.left - rr.left) / sx}px`,
+    top: `${(target.rect.top - rr.top) / sy}px`,
+    width: `${target.rect.width / sx}px`,
+    height: `${target.rect.height / sy}px`,
   }
-  if (normalized.width <= 0 || normalized.height <= 0) return null
-  return normalized
+})
+
+const dragChipStyle = computed<Record<string, string> | null>(() => {
+  const drag = activeDrag.value
+  if (!drag || drag.railTab) return null
+  return {
+    transform: `translate3d(${drag.clientX + 8}px, ${drag.clientY + 8}px, 0)`,
+  }
+})
+
+function resolveClose(action: 'save' | 'discard' | 'cancel') {
+  void store.resolvePendingClose(action)
 }
 
-function readLayoutSize(): { width: number, height: number } | null {
-  const el = rootEl.value
-  if (!el) return null
-
-  return normalizeLayoutSize(el.clientWidth, el.clientHeight)
+async function onSaveAndClose() {
+  savingClose.value = true
+  try {
+    await store.resolvePendingClose('save')
+  } finally {
+    savingClose.value = false
+  }
 }
 
-function readObservedSize(entry: ResizeObserverEntry): { width: number, height: number } | null {
-  return normalizeLayoutSize(entry.contentRect.width, entry.contentRect.height)
+function onConfirmOpenChange(open: boolean) {
+  if (!open) resolveClose('cancel')
 }
 
-function applyLayoutSize(size: { width: number, height: number }) {
-  const dock = api.value
-  if (!dock) return
-  if (size.width === lastLayoutSize.width && size.height === lastLayoutSize.height) return
-
-  lastLayoutSize = size
-  dock.layout(size.width, size.height)
+function onCloseAutoFocus(event: Event) {
+  event.preventDefault()
+  rootEl.value?.querySelector<HTMLElement>('[data-workbench-active-panel="true"]')?.focus()
 }
-
-function applyLayout() {
-  const size = readLayoutSize()
-  if (!size) return
-  applyLayoutSize(size)
-}
-
-function handleResize(entry?: ResizeObserverEntry) {
-  const size = entry ? readObservedSize(entry) : readLayoutSize()
-  if (!size) return
-  applyLayoutSize(size)
-}
-
-// Panel components are looked up by name when panels are added or restored
-// from a serialized layout. dockview-vue types frameworks components as
-// DefineComponent<T> (single generic), which script-setup SFC types do not
-// structurally match, hence the casts.
-const panelComponents: Record<string, VueComponent> = {
-  chat: PanelChat as unknown as VueComponent,
-  file: PanelFile as unknown as VueComponent,
-  preview: PanelPreview as unknown as VueComponent,
-  asset: PanelAsset as unknown as VueComponent,
-  terminal: PanelTerminal as unknown as VueComponent,
-  browser: PanelBrowser as unknown as VueComponent,
-  display: PanelDisplay as unknown as VueComponent,
-  schedule: PanelSchedule as unknown as VueComponent,
-}
-
-const watermarkComponent = WorkspaceWatermark as unknown as VueComponent
-const defaultTabComponent = WorkspaceTab as unknown as VueComponent
-// "+" cluster: leftActions renders right after the tabs (so it hugs the last
-// tab, Chrome-style), while Preview pins to rightActions at the strip's far
-// right. The growing void between them is dockview's droppable empty header.
-const leftHeaderActionsComponent = HeaderAddActions as unknown as VueComponent
-const rightHeaderActionsComponent = GroupActions as unknown as VueComponent
-const prefixHeaderActionsComponent = PrefixHeaderActions as unknown as VueComponent
-
-const memohTheme: DockviewTheme = {
-  name: 'memoh',
-  className: 'dockview-theme-memoh',
-  gap: 0,
-  dndTabIndicator: 'line',
-}
-
-// Closes route through the store guard so dirty files prompt to save instead of
-// discarding edits silently — close-others / close-all walk the dialog per file.
-function getTabContextMenuItems({ panel, group }: GetTabContextMenuItemsParams): ContextMenuItem[] {
-  return [
-    {
-      label: t('chat.tabMenu.close'),
-      action: () => store.requestCloseTab(panel.id),
-    },
-    {
-      label: t('chat.tabMenu.closeOthers'),
-      disabled: group.panels.length <= 1,
-      action: () => store.requestCloseTabs(
-        group.panels.filter(other => other.id !== panel.id).map(other => other.id),
-      ),
-    },
-    {
-      label: t('chat.tabMenu.closeAll'),
-      action: () => store.requestCloseTabs(group.panels.map(other => other.id)),
-    },
-  ]
-}
-
-function onReady(event: DockviewReadyEvent) {
-  // registerApi owns restoration and the only empty-dock fallback. Keeping a
-  // second "no chat panel" fallback here rewrites a valid file/preview-only
-  // workspace by opening New Session into its ephemeral slot.
-  store.registerApi(event.api)
-  applyLayout()
-}
-
-// dockview-vue renders panel/tab/header-action components by mounting fresh
-// vNodes whose appContext.provides is rebuilt from THIS component's own
-// instance.provides (it spreads parent.provides). A plain `inject` in a child
-// like prefix-header-actions therefore only sees what this component *provides*
-// itself — the normal Vue provide chain (chat/App.vue → … → here) does NOT cross
-// the manual mount boundary. DesktopShellKey is provided at the desktop chat root
-// to enable the macOS traffic-light reserve; without re-providing it here, the
-// dock's header-actions children read it as `false` and never reserve the gutter,
-// so hiding the sidebar slides the tab strip straight under the traffic lights.
-// Re-inject + re-provide so the value survives the dockview mount boundary.
-const desktopShell = inject(DesktopShellKey, false)
-provide(DesktopShellKey, desktopShell)
-// Same boundary for the fullscreen bridge: without re-providing, the dock's
-// header-actions read no DesktopWindowKey and keep the traffic-light gutter
-// in fullscreen (see useMacTrafficReserve).
-const desktopWindow = inject(DesktopWindowKey, undefined)
-provide(DesktopWindowKey, desktopWindow)
 
 provide(openInFileManagerKey, (path: string, isDir = false) => {
   const normalizedPath = normalizeFileManagerPath(path)
@@ -207,15 +190,11 @@ provide(openInFileManagerKey, (path: string, isDir = false) => {
 provide(openAssetPreviewKey, args => store.openAsset(args))
 
 onMounted(() => {
-  resizeObserver = new ResizeObserver(([entry]) => {
-    handleResize(entry)
-  })
-  if (rootEl.value) resizeObserver.observe(rootEl.value)
+  store.mountWorkspace()
 })
 
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
-  store.releaseApi()
+  cancelActiveWorkbenchDrag()
+  store.unmountWorkspace()
 })
 </script>

@@ -108,6 +108,7 @@ func TestAgentResponseErrorCatalog(t *testing.T) {
 	}{
 		{CodeAgentResponseTimeout, http.StatusGatewayTimeout, "The model did not respond in time. Please try again."},
 		{CodeAgentResponseInterrupted, http.StatusBadGateway, "The model response was interrupted. Please try again."},
+		{CodeAgentEmptyResponse, http.StatusBadGateway, "The model returned an empty response. Please try again."},
 	}
 	for _, test := range tests {
 		t.Run(string(test.code), func(t *testing.T) {
@@ -119,8 +120,8 @@ func TestAgentResponseErrorCatalog(t *testing.T) {
 			if definition.HTTPStatus != test.status || definition.Detail != test.detail {
 				t.Fatalf("Lookup(%q) = %#v, want status %d and detail %q", test.code, definition, test.status, test.detail)
 			}
-			if len(definition.AllowedArgs) != 0 {
-				t.Fatalf("Lookup(%q).AllowedArgs = %#v, want none", test.code, definition.AllowedArgs)
+			if len(definition.AllowedArgs) != 1 || definition.AllowedArgs[0] != ProviderErrorArgUpstream {
+				t.Fatalf("Lookup(%q).AllowedArgs = %#v, want [%q]", test.code, definition.AllowedArgs, ProviderErrorArgUpstream)
 			}
 		})
 	}

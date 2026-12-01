@@ -54,11 +54,16 @@ type Options struct {
 	BackoffCap        time.Duration
 	MaxAttempts       int32
 	SlowRetryInterval time.Duration
-	Batch             int32
 	Concurrency       int
-	ProvisionTimeout  time.Duration
-	TeardownTimeout   time.Duration
-	WriteTimeout      time.Duration
+	// TeardownConcurrency gives removals (rows whose desired state is absent)
+	// slots of their own beside Concurrency's, so a removal never waits
+	// behind provisionings. Zero, the default, keeps one pool of Concurrency
+	// slots for both: a removal that exports data competes with image pulls
+	// for the same host.
+	TeardownConcurrency int
+	ProvisionTimeout    time.Duration
+	TeardownTimeout     time.Duration
+	WriteTimeout        time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -101,9 +106,6 @@ func (o Options) withDefaults() Options {
 	if o.SlowRetryInterval <= 0 {
 		o.SlowRetryInterval = 15 * time.Minute
 	}
-	if o.Batch <= 0 {
-		o.Batch = 20
-	}
 	if o.Concurrency <= 0 {
 		o.Concurrency = 4
 	}
@@ -138,8 +140,10 @@ type Service struct {
 	kick      chan struct{}
 	lastDrift time.Time
 
-	runMu   sync.Mutex
-	running map[string]struct{}
+	runMu sync.Mutex
+	// running maps each row this process is reconciling to the slot pool it
+	// holds.
+	running map[string]pool
 
 	stop   chan struct{}
 	done   chan struct{}
@@ -161,7 +165,7 @@ func New(repo Repository, backend Backend, log *slog.Logger, opts Options) *Serv
 		rnd:     rand.Float64,
 		subs:    make(map[string]map[chan ProgressEvent]struct{}),
 		kick:    make(chan struct{}, 1),
-		running: make(map[string]struct{}),
+		running: make(map[string]pool),
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -389,7 +393,7 @@ func (s *Service) loop(ctx context.Context) {
 		case <-ticker.C:
 		case <-s.kick:
 		}
-		if _, err := s.reconcileOnce(ctx, &wg); err != nil {
+		if _, _, _, err := s.reconcileOnce(ctx, &wg); err != nil {
 			s.event(ctx, "reconcile pass failed", errs.Wrap(err, "claim workspaces"))
 		}
 		if s.now().Sub(s.lastDrift) >= s.opts.DriftInterval {
@@ -402,25 +406,67 @@ func (s *Service) loop(ctx context.Context) {
 // ReconcileOnce runs a single pass synchronously (tests, admin tooling).
 func (s *Service) ReconcileOnce(ctx context.Context) (int, error) {
 	var wg sync.WaitGroup
-	n, err := s.reconcileOnce(ctx, &wg)
+	n, _, _, err := s.reconcileOnce(ctx, &wg)
 	wg.Wait()
 	return n, err
 }
 
-func (s *Service) reconcileOnce(ctx context.Context, wg *sync.WaitGroup) (int, error) {
-	limit := s.freeSlots()
+// pool names the slots a claimed row runs in: the desired state its rows are
+// claimed by, or poolShared when removals have no slots of their own.
+type pool string
+
+const (
+	poolShared    pool = ""
+	poolRemoval   pool = DesiredAbsent
+	poolProvision pool = DesiredPresent
+)
+
+// pools lists the pools a pass claims for, removals first.
+func (s *Service) pools() []pool {
+	if s.opts.TeardownConcurrency > 0 {
+		return []pool{poolRemoval, poolProvision}
+	}
+	return []pool{poolShared}
+}
+
+func (s *Service) poolSize(p pool) int {
+	if p == poolRemoval {
+		return s.opts.TeardownConcurrency
+	}
+	return s.opts.Concurrency
+}
+
+// reconcileOnce claims due rows for the free slots of every pool and starts
+// them. It reports what the pass may have left behind for want of a slot:
+// skipped, a pool had no free slot, so its rows were not looked at; more, a
+// pool's claim returned as many rows as it asked for.
+func (s *Service) reconcileOnce(ctx context.Context, wg *sync.WaitGroup) (started int, skipped, more bool, err error) {
+	for _, p := range s.pools() {
+		n, poolSkipped, poolMore, err := s.claimInto(ctx, wg, p)
+		started += n
+		skipped = skipped || poolSkipped
+		more = more || poolMore
+		if err != nil {
+			return started, skipped, more, err
+		}
+	}
+	return started, skipped, more, nil
+}
+
+// claimInto claims due rows for the free slots of one pool and starts them.
+func (s *Service) claimInto(ctx context.Context, wg *sync.WaitGroup, p pool) (started int, skipped, more bool, err error) {
+	limit := s.freeSlots(p)
 	if limit == 0 {
-		return 0, nil
+		return 0, true, false, nil
 	}
 	claimCtx, cancel := context.WithTimeout(ctx, s.opts.WriteTimeout)
-	rows, err := s.repo.Claim(claimCtx, s.opts.Owner, s.opts.Lease, limit)
+	rows, err := s.repo.Claim(claimCtx, s.opts.Owner, s.opts.Lease, string(p), limit)
 	cancel()
 	if err != nil {
-		return 0, err
+		return 0, false, false, err
 	}
-	started := 0
 	for _, w := range rows {
-		if !s.markRunning(w.BotID) {
+		if !s.markRunning(w.BotID, p) {
 			// This instance is still processing the row (its lease expired but
 			// the goroutine is alive). Do not release: Release matches by
 			// owner and would strip the lease from the running goroutine. The
@@ -432,36 +478,60 @@ func (s *Service) reconcileOnce(ctx context.Context, wg *sync.WaitGroup) (int, e
 		wg.Add(1)
 		go func(w Workspace) {
 			defer wg.Done()
-			defer s.unmarkRunning(w.BotID)
-			s.reconcileOne(ctx, w)
+			rec := &passRecord{}
+			defer func() {
+				// However the pass ended, the row is released here, before
+				// its slot: every path through it is covered, and so is a
+				// claim that slipped in while the row still counted as running
+				// here, whose lease was then skipped. Release checks the owner,
+				// so a row another instance took over is left alone, and one
+				// the pass already released stays as it is.
+				s.release(ctx, w.BotID)
+				s.unmarkRunning(w.BotID)
+				// The freed slot may be what a waiting row needs: an intent
+				// that arrived while every slot was busy, rows a pass had to
+				// leave behind, or this very row, released with an intent that
+				// arrived while it was leased (a removal requested
+				// mid-creation). The loop runs now rather than on the next
+				// tick. A pass that left nothing recorded wakes nothing: see
+				// passRecord.
+				if rec.recorded {
+					s.Kick()
+				}
+			}()
+			s.reconcileOne(context.WithValue(ctx, passRecordKey{}, rec), w)
 		}(w)
 	}
-	return started, nil
+	return started, false, len(rows) >= int(limit), nil
 }
 
-// freeSlots is how many rows a pass may claim: a claimed row holds a lease,
-// so claiming more than can start immediately would park leased rows in a
-// queue until the lease expires and another instance takes them over.
-func (s *Service) freeSlots() int32 {
+// freeSlots is how many rows a pass may claim for a pool: a claimed row holds
+// a lease, so claiming more than can start immediately would park leased rows
+// in a queue until the lease expires and another instance takes them over.
+func (s *Service) freeSlots(p pool) int32 {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
-	free := s.opts.Concurrency - len(s.running)
+	free := s.poolSize(p)
+	for _, held := range s.running {
+		if held == p {
+			free--
+		}
+	}
 	if free <= 0 {
 		return 0
 	}
-	if free > int(s.opts.Batch) {
-		return s.opts.Batch
-	}
-	return int32(free) //nolint:gosec // free <= Batch, which is an int32
+	return int32(free) //nolint:gosec // free <= the pool's size, a handful of slots
 }
 
-func (s *Service) markRunning(botID string) bool {
+// markRunning reserves a slot of pool p for the row. A row is processed once
+// per process whichever pool it was claimed for.
+func (s *Service) markRunning(botID string, p pool) bool {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
 	if _, ok := s.running[botID]; ok {
 		return false
 	}
-	s.running[botID] = struct{}{}
+	s.running[botID] = p
 	return true
 }
 
@@ -471,21 +541,31 @@ func (s *Service) unmarkRunning(botID string) {
 	delete(s.running, botID)
 }
 
+// passRecord tracks whether the last version-checked write of a claimed row's
+// pass left something recorded: the write landed, or it lost to a concurrent
+// change (a new intent, a takeover) that recorded something newer. Only then
+// does the freed slot wake the loop. Otherwise the row is as due as the pass
+// found it: the pass wrote nothing, or its last write failed for another
+// reason and left the row released mid-way, a provisioning whose outcome was
+// never written. A wake would claim it again at once and fail the same way,
+// over and over until the database takes writes again, calling the backend
+// each time. Work that found the only slot held by such a row
+// waits for the next kick or tick, as all waiting work did before.
+type passRecord struct{ recorded bool }
+
+type passRecordKey struct{}
+
 func (s *Service) reconcileOne(ctx context.Context, w Workspace) {
-	switch Decide(w, s.now()) {
+	switch Decide(w) {
 	case ActionNone:
 		if w.ObservedGeneration < w.DesiredGeneration {
 			if _, err := s.writeObserved(ctx, w, ObservedWrite{
 				Observed: w.Observed, ObservedGeneration: w.DesiredGeneration,
 				Attempts: 0, NextAttemptAt: s.now(), ReleaseLease: true,
-			}); err != nil {
+			}); err != nil && !superseded(ctx, err) {
 				s.event(ctx, "catch up generation failed", errs.Wrap(err, "catch up observed generation"), slog.String("bot_id", w.BotID))
 			}
-			return
 		}
-		s.release(ctx, w.BotID)
-	case ActionWait:
-		s.release(ctx, w.BotID)
 	case ActionProvision:
 		_ = job.Run(ctx, s.log, "workspace.provision", job.Options{}, func(ctx context.Context) error {
 			return s.provision(ctx, w)
@@ -525,7 +605,6 @@ func (s *Service) provision(ctx context.Context, w Workspace) error {
 		Attempts: w.Attempts, NextAttemptAt: s.now(), ReleaseLease: false,
 	})
 	if err != nil {
-		s.release(ctx, w.BotID)
 		if superseded(ctx, err) {
 			return nil
 		}
@@ -554,7 +633,6 @@ func (s *Service) provision(ctx context.Context, w Workspace) error {
 		Attempts: 0, NextAttemptAt: s.now(), ReleaseLease: true,
 	})
 	if err != nil {
-		s.release(ctx, w.BotID)
 		if superseded(ctx, err) {
 			return nil
 		}
@@ -591,7 +669,6 @@ func (s *Service) fail(ctx context.Context, w Workspace, step *StepError) error 
 	})
 	if err != nil {
 		s.event(ctx, "record failure failed", errs.Wrap(err, "record provisioning failure"), slog.String("bot_id", w.BotID))
-		s.release(ctx, w.BotID)
 	} else {
 		s.deriveBotStatus(ctx, final)
 		// The failure text stays on the unit's result record; the event carries
@@ -633,7 +710,6 @@ func (s *Service) teardown(ctx context.Context, w Workspace) error {
 		Attempts: w.Attempts, NextAttemptAt: s.now(), ReleaseLease: false,
 	})
 	if err != nil {
-		s.release(ctx, w.BotID)
 		if superseded(ctx, err) {
 			return nil
 		}
@@ -667,7 +743,6 @@ func (s *Service) teardown(ctx context.Context, w Workspace) error {
 			Attempts: attempts, NextAttemptAt: next, ReleaseLease: true,
 		}); werr != nil {
 			s.event(ctx, "record teardown failure failed", errs.Wrap(werr, "record teardown failure"), slog.String("bot_id", w.BotID))
-			s.release(ctx, w.BotID)
 		}
 		// The unit's result names the same code the row records.
 		failure := apperror.Wrap(apperror.CodeWorkspaceTeardownFailed, errs.Wrap(err, "tear down workspace",
@@ -683,7 +758,6 @@ func (s *Service) teardown(ctx context.Context, w Workspace) error {
 		Attempts: 0, NextAttemptAt: s.now(), ReleaseLease: true,
 	})
 	if err != nil {
-		s.release(ctx, w.BotID)
 		if superseded(ctx, err) {
 			return nil
 		}
@@ -760,7 +834,11 @@ func (s *Service) writeObserved(ctx context.Context, w Workspace, write Observed
 	write.ExpectedVersion = w.Version
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.opts.WriteTimeout)
 	defer cancel()
-	return s.repo.WriteObserved(wctx, write)
+	cur, err := s.repo.WriteObserved(wctx, write)
+	if rec, ok := ctx.Value(passRecordKey{}).(*passRecord); ok {
+		rec.recorded = err == nil || errors.Is(err, ErrVersionConflict)
+	}
+	return cur, err
 }
 
 func (s *Service) release(ctx context.Context, botID string) {
