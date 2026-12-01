@@ -515,7 +515,7 @@ func cloneStringMap(values map[string]string) map[string]string {
 	return cloned
 }
 
-// extractVersion extracts a semantic version from command output.
+// extractVersion extracts the first version token from command output.
 func extractVersion(output string) string {
 	return versionPattern.FindString(output)
 }
