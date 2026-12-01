@@ -21,12 +21,7 @@ import {
   generativeUiDirectives,
   IncrementalSpecCompiler,
 } from './spec-stream'
-import {
-  normalizeSvgViewBox,
-  sanitizeSvgPath,
-  sanitizeSvgPoints,
-  sanitizeSvgTransform,
-} from './svg-canvas'
+import { parseSvgViewBox } from './svg-canvas'
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -889,17 +884,17 @@ describe('ChatGenerativeUiBlock integration', () => {
       expect(host.textContent).toContain('$0.90/h')
       expect(host.textContent).toContain('42%')
 
-      const statusRows = [...host.querySelectorAll('[data-genui-status-row]')]
+      const statusRows = [...host.querySelectorAll('[data-slot="status-list-row"]')]
       expect(statusRows[0]?.getAttribute('data-status')).toBe('error')
 
       // Zero-denominator SegmentedBar renders 0% cleanly without positive segments or NaN%
-      const zeroStrip = host.querySelectorAll('[data-genui-segmented-strip]')[1]
-      expect(zeroStrip?.querySelectorAll('[data-genui-segment]').length).toBe(0)
+      const zeroStrip = host.querySelectorAll('[data-slot="segmented-bar-strip"]')[1]
+      expect(zeroStrip?.querySelectorAll('[data-slot="segmented-bar-segment"]').length).toBe(0)
       expect(host.textContent).toContain('0%')
 
       // Hovering first segment dims sibling segment & row cleanly via reactive state
-      const firstSeg = host.querySelector('[data-genui-segment]') as HTMLElement | null
-      const allSegs = [...host.querySelectorAll('[data-genui-segmented-strip]')[0]!.querySelectorAll('[data-genui-segment]')]
+      const firstSeg = host.querySelector('[data-slot="segmented-bar-segment"]') as HTMLElement | null
+      const allSegs = [...host.querySelectorAll('[data-slot="segmented-bar-strip"]')[0]!.querySelectorAll('[data-slot="segmented-bar-segment"]')]
       expect(allSegs.length).toBe(2)
       firstSeg!.dispatchEvent(new MouseEvent('mouseenter'))
       await nextTick()
@@ -921,25 +916,25 @@ describe('ChatGenerativeUiBlock integration', () => {
       expect(statusRows[0]?.getAttribute('data-status')).toBe('ok')
 
       // BarList sort="desc" preserves negative -12% formatting while clamping its bar width to 0
-      const rankedEl = host.querySelectorAll('[data-genui-barlist]')[0]!
+      const rankedEl = host.querySelectorAll('[data-slot="bar-list"]')[0]!
       expect(rankedEl.textContent).toContain('-12%')
       expect(rankedEl.textContent?.indexOf('Growing Tier')).toBeLessThan(rankedEl.textContent?.indexOf('Flat Tier') ?? 0)
       expect(rankedEl.textContent?.indexOf('Flat Tier')).toBeLessThan(rankedEl.textContent?.indexOf('Declining Tier') ?? 0)
-      const rankedBars = [...rankedEl.querySelectorAll('[data-genui-bar]')] as HTMLElement[]
+      const rankedBars = [...rankedEl.querySelectorAll('[data-slot="bar-list-bar"]')] as HTMLElement[]
       expect(rankedBars[0]?.style.width).toBe('100%')
       expect(rankedBars[2]?.style.width).toBe('')
       expect(rankedBars[2]?.className).toContain('w-0.5')
 
-      expect(host.querySelector('[data-genui-barlist-legend]')?.textContent).toContain('Throughput')
-      expect(host.querySelector('[data-genui-barlist-legend]')?.textContent).toContain('Cost')
-      const groupedEl = host.querySelectorAll('[data-genui-barlist]')[1]!
+      expect(host.querySelector('[data-slot="bar-list-legend"]')?.textContent).toContain('Throughput')
+      expect(host.querySelector('[data-slot="bar-list-legend"]')?.textContent).toContain('Cost')
+      const groupedEl = host.querySelectorAll('[data-slot="bar-list"]')[1]!
       expect(groupedEl.textContent).toContain('1.00×')
       expect(groupedEl.textContent).toContain('2.45×')
       expect(groupedEl.textContent).toContain('1.60×')
       expect(host.querySelector('[data-slot="progress"]')).toBeNull()
 
       // Steps renders all 4 step states
-      const stepNodes = [...host.querySelectorAll('[data-genui-step]')]
+      const stepNodes = [...host.querySelectorAll('[data-slot="steps-item"]')]
       expect(stepNodes.map(n => n.getAttribute('data-status'))).toEqual(['done', 'current', 'warn', 'upcoming'])
 
       // Horizontal Chart forwards orientation: 'horizontal' to ECharts option builder
@@ -955,46 +950,29 @@ describe('ChatGenerativeUiBlock integration', () => {
     }
   })
 
-  it('renders Svg nested top-left/center rects, normalized paths, arc-flag & empty/degenerate guards, point-marker halos, and portrait maxWidth caps', async () => {
-    expect(normalizeSvgViewBox('0 0 520 240')).toBe('0 0 520 240')
-    expect(normalizeSvgViewBox('invalid')).toBe('0 0 400 240')
-    expect(normalizeSvgViewBox('0 0 -10 100')).toBe('0 0 400 240')
-
-    expect(sanitizeSvgPath('M 10 20, L 120 40')).toBe('M 10 20 L 120 40')
-    expect(sanitizeSvgPath('M 10 20 C 30 40, 50 60, 70 80')).toBe('M 10 20 C 30 40 50 60 70 80')
-    expect(sanitizeSvgPath('M 0 0 A 10 10 0 1 0 20 20')).toBe('M 0 0 A 10 10 0 1 0 20 20')
-    // Invalid arc flag (`2`), incomplete streamed Bezier, missing M, or partial scientific notation must return null
-    expect(sanitizeSvgPath('M 0 0 A 10 10 0 2 0 20 20')).toBeNull()
-    expect(sanitizeSvgPath('M 10 20 C 30 40')).toBeNull()
-    expect(sanitizeSvgPath('M 10 20 L 1e-')).toBeNull()
-    expect(sanitizeSvgPath('L 10 20')).toBeNull()
-    expect(sanitizeSvgPath('<script>')).toBeNull()
-
-    expect(sanitizeSvgPoints('10,20 30,40 50,60')).toBe('10 20 30 40 50 60')
-    expect(sanitizeSvgPoints('10,20 30')).toBeNull()
-    expect(sanitizeSvgTransform('translate(12, 24) scale(1.2)')).toBe('translate(12 24) scale(1.2)')
-    expect(sanitizeSvgTransform('matrix(1,0,0,1,0,0)')).toBeUndefined()
+  it('renders full native Svg (gradients, clipPath, tspan, built-in #arrow, ID scoping, portrait cap) while stripping XSS vectors and external URLs', async () => {
+    expect(parseSvgViewBox('0 0 520 240').attr).toBe('0 0 520 240')
+    expect(parseSvgViewBox('invalid').attr).toBe('0 0 480 260')
+    expect(parseSvgViewBox('0 0 -10 100').attr).toBe('0 0 480 260')
 
     const baseLines = [
       '{"op":"add","path":"/root","value":"page"}',
       '{"op":"add","path":"/elements/page","value":{"type":"Stack","props":{"gap":"lg"},"children":["standalone-svg","empty-svg","card-with-svg"]}}',
-      '{"op":"add","path":"/elements/standalone-svg","value":{"type":"Svg","props":{"title":"Layered Architecture","viewBox":"0 0 420 200","legend":[{"label":"Gateway","tone":"blue"},{"label":"Curve","tone":"teal"}],"items":[{"kind":"rect","x":16,"y":12,"width":388,"height":170,"tone":"surface","label":"Outer Boundary","sublabel":"Host Layer","labelAlign":"top-left"},{"kind":"rect","x":36,"y":68,"width":130,"height":52,"tone":"blue","label":"Edge Router","sublabel":"HTTP"},{"kind":"line","x1":166,"y1":94,"x2":224,"y2":94,"tone":"blue","arrow":"both","label":"RPC"},{"kind":"line","x1":50,"y1":50,"x2":50,"y2":50,"arrow":"end"},{"kind":"line","x1":180,"y1":140,"x2":212,"y2":140,"arrow":"end","label":"IPC"},{"kind":"circle","cx":310,"cy":150,"r":5,"tone":"teal","label":"Sweet Spot"},{"kind":"group","transform":"translate(224, 68)","children":[{"kind":"rect","x":0,"y":0,"width":140,"height":52,"tone":"emerald","label":"Sandbox"}]},{"kind":"path","d":"M 36 150 C 90 120","tone":"teal"}]},"children":[]}}',
-      '{"op":"add","path":"/elements/empty-svg","value":{"type":"Svg","props":{"title":"Empty Should Hide","viewBox":"0 0 400 240","items":[{"kind":"line","x1":10,"y1":10,"x2":10,"y2":10},{"kind":"path","d":"M 10 10 C 20"}]}},"children":[]}}',
+      '{"op":"add","path":"/elements/standalone-svg","value":{"type":"Svg","props":{"title":"Layered Architecture","legend":[{"label":"Gateway","tone":"blue"},{"label":"Curve","tone":"teal"}],"code":"<svg viewBox=\\"0 0 420 200\\"><defs><linearGradient id=\\"area\\" gradientUnits=\\"userSpaceOnUse\\"><stop offset=\\"0%\\" stop-color=\\"var(--accent-teal)\\" stop-opacity=\\"0.3\\"/><stop offset=\\"100%\\" stop-color=\\"var(--accent-teal)\\" stop-opacity=\\"0\\"/></linearGradient><clipPath id=\\"clip-box\\"><rect x=\\"0\\" y=\\"0\\" width=\\"400\\" height=\\"190\\"/></clipPath></defs><script>window.__xss=1</script><foreignObject><iframe src=\\"https://evil.example\\"></iframe></foreignObject><g clip-path=\\"url(#clip-box)\\" onclick=\\"alert(1)\\"><rect x=\\"16\\" y=\\"12\\" width=\\"388\\" height=\\"170\\" rx=\\"10\\" fill=\\"url(#area)\\" style=\\"stroke: var(--border-hairline); background-image: url(https://evil.example/p.png)\\"/><line x1=\\"40\\" y1=\\"94\\" x2=\\"220\\" y2=\\"94\\" stroke=\\"var(--accent-blue)\\" marker-start=\\"url(#arrow)\\" marker-end=\\"url(#arrow)\\"/><text x=\\"130\\" y=\\"84\\" style=\\"paint-order: stroke; stroke: var(--card); stroke-width: 4px\\">R&D <tspan font-weight=\\"600\\">&amp; IPC</tspan></text><use href=\\"https://evil.example/sprite.svg#x\\"/><animate attributeName=\\"href\\" to=\\"javascript:alert(1)\\"/></g></svg>"},"children":[]}}',
+      '{"op":"add","path":"/elements/empty-svg","value":{"type":"Svg","props":{"title":"Empty Should Hide","code":"<svg><script>alert(1)</script><foreignObject><div>bad</div></foreignObject></svg>"},"children":[]}}',
       '{"op":"add","path":"/elements/card-with-svg","value":{"type":"Card","props":{"title":"Schematic Card"},"children":["inner-svg"]}}',
-      '{"op":"add","path":"/elements/inner-svg","value":{"type":"Svg","props":{"viewBox":"0 0 220 390","items":[{"kind":"circle","cx":110,"cy":195,"r":32,"tone":"amber","label":"Core"}]},"children":[]}}',
+      '{"op":"add","path":"/elements/inner-svg","value":{"type":"Svg","props":{"code":"<svg viewBox=\\"0 0 220 390\\"><defs><linearGradient id=\\"area\\"><stop offset=\\"0%\\" stop-color=\\"var(--accent-orange)\\"/></linearGradient></defs><circle cx=\\"110\\" cy=\\"195\\" r=\\"32\\" fill=\\"url(#area)\\"/></svg>"},"children":[]}}',
     ]
 
-    const { host, liveCode, liveStreaming, cleanup } = mountGenerativeUiBlock(
-      `${baseLines.join('\n')}\n`,
-      async () => {},
-      true,
-    )
+    const { host, cleanup } = mountGenerativeUiBlock(`${baseLines.join('\n')}\n`)
     await nextTick()
     await nextTick()
 
-    // Empty/all-invalid `empty-svg` returns null and renders no SVG or SurfaceCard
+    // Empty/all-dangerous `empty-svg` returns null and renders no SVG or SurfaceCard
     expect(host.textContent).not.toContain('Empty Should Hide')
-    const svgs = [...host.querySelectorAll('svg[data-genui-svg]')] as SVGSVGElement[]
+    expect(host.querySelectorAll('script, foreignObject, iframe').length).toBe(0)
+
+    const svgs = [...host.querySelectorAll('svg[data-slot="gen-ui-svg"]')] as SVGSVGElement[]
     expect(svgs.length).toBe(2)
 
     // Portrait 220x390 phone schematic auto-caps maxWidth to Math.round(220 * 1.05) = 231px
@@ -1004,49 +982,34 @@ describe('ChatGenerativeUiBlock integration', () => {
     expect(host.querySelectorAll('[data-slot="surface-card"]').length).toBe(2)
 
     const firstSvg = svgs[0]!
-    const marker = firstSvg.querySelector('defs marker')
-    expect(marker).toBeTruthy()
-    const markerId = marker?.getAttribute('id')
+    const secondSvg = svgs[1]!
+
+    // Built-in `#arrow` marker AND author `#area` gradient IDs are scoped uniquely per Svg block (zero cross-SVG collision)
+    const grad1Id = firstSvg.querySelector('linearGradient')?.getAttribute('id')
+    const grad2Id = secondSvg.querySelector('linearGradient')?.getAttribute('id')
+    expect(grad1Id).toBeTruthy()
+    expect(grad2Id).toBeTruthy()
+    expect(grad1Id).not.toBe(grad2Id)
+    expect(firstSvg.querySelector('rect[rx="10"]')?.getAttribute('fill')).toBe(`url(#${grad1Id})`)
+    expect(secondSvg.querySelector('circle')?.getAttribute('fill')).toBe(`url(#${grad2Id})`)
+
+    const markerId = firstSvg.querySelector('defs marker')?.getAttribute('id')
     expect(markerId).toBeTruthy()
+    const line = firstSvg.querySelector('line')
+    expect(line?.getAttribute('marker-start')).toBe(`url(#${markerId})`)
+    expect(line?.getAttribute('marker-end')).toBe(`url(#${markerId})`)
 
-    // Zero-length line (50,50 -> 50,50) was dropped; only the 2 non-degenerate lines render
-    const lines = [...firstSvg.querySelectorAll('line')]
-    expect(lines.length).toBe(2)
-    expect(lines[0]?.getAttribute('marker-start')).toBe(`url(#${markerId})`)
-    expect(lines[0]?.getAttribute('marker-end')).toBe(`url(#${markerId})`)
+    // Security assertions: onclick stripped, external <use href="https://..."> stripped, <animate attributeName="href"> dropped, external CSS url() stripped
+    expect(firstSvg.querySelector('[onclick]')).toBeNull()
+    expect(firstSvg.querySelector('use')).toBeNull()
+    expect(firstSvg.querySelector('animate')).toBeNull()
+    expect(firstSvg.querySelector('rect[rx="10"]')?.getAttribute('style')).not.toContain('evil.example')
 
-    // Short 32px line (`IPC`) uses stroke halo instead of `<rect>` pill; small r=5 point marker offsets label above cy (150 - 5 - 7 = 138)
-    const ipcLabel = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'IPC') as SVGTextElement | undefined
-    expect(ipcLabel?.style.paintOrder).toBe('stroke')
-    const dotLabel = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'Sweet Spot')
-    expect(dotLabel?.getAttribute('y')).toBe('138')
-
-    // Incomplete `C 90 120` path is skipped cleanly (only the 1 path inside `<defs><marker>` exists)
-    expect(firstSvg.querySelectorAll('path').length).toBe(1)
-
-    // Top-left rect places header at x + 14 = 30, y + 22 = 34
-    const outerHeader = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'Outer Boundary')
-    expect(outerHeader?.getAttribute('x')).toBe('30')
-    expect(outerHeader?.getAttribute('y')).toBe('34')
-    expect(outerHeader?.getAttribute('text-anchor')).toBe('start')
-
-    // Centered rect places label at x + width/2 = 36 + 65 = 101
-    const centeredLabel = [...firstSvg.querySelectorAll('text')].find(t => t.textContent === 'Edge Router')
-    expect(centeredLabel?.getAttribute('x')).toBe('101')
-    expect(centeredLabel?.getAttribute('text-anchor')).toBe('middle')
-
-    // Replace with comma-before-command path -> normalized without commas and rendered cleanly
-    liveCode.value += '{"op":"replace","path":"/elements/standalone-svg/props/items/7/d","value":"M 36 150, L 180 120, L 260 148"}\n'
-    liveStreaming.value = false
-    await nextTick()
-    await nextTick()
-
-    const allPaths = [...firstSvg.querySelectorAll('path')]
-    expect(allPaths.length).toBe(2)
-    expect(allPaths[1]?.getAttribute('d')).toBe('M 36 150 L 180 120 L 260 148')
-    expect(allPaths[1]?.getAttribute('fill')).toBe('none')
-    expect(allPaths[1]?.getAttribute('stroke')).toBe('var(--accent-teal)')
-    expect(host.querySelector('[data-genui-svg-legend]')?.textContent).toContain('Gateway')
+    // Bare `&` + `<tspan>` and inline `paint-order: stroke` preserved cleanly
+    const textEl = firstSvg.querySelector('text') as SVGTextElement | null
+    expect(textEl?.textContent).toBe('R&D & IPC')
+    expect(textEl?.getAttribute('paint-order')).toBe('stroke')
+    expect(host.querySelector('[data-slot="gen-ui-svg-legend"]')?.textContent).toContain('Gateway')
 
     cleanup()
   })
@@ -1077,7 +1040,7 @@ describe('ChatGenerativeUiBlock integration', () => {
     expect(host.textContent).toContain('Weights: 30 GiB')
     expect(host.textContent).toContain('Insufficient')
     expect(host.textContent).not.toContain('Compact mode active')
-    expect(host.querySelector('[data-genui-status-row]')?.getAttribute('data-status')).toBe('error')
+    expect(host.querySelector('[data-slot="status-list-row"]')?.getAttribute('data-status')).toBe('error')
 
     // Click `Set 15` (`statePath: "/state/weight"`) -> updates Footprint to 19 GiB, reveals `vis-note`, and flips atomic `$cmp` row to `ok`!
     const setBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Set 15'))
@@ -1089,7 +1052,7 @@ describe('ChatGenerativeUiBlock integration', () => {
     expect(host.textContent).toContain('Weights: 15 GiB')
     expect(host.textContent).toContain('Compact mode active')
     expect(host.textContent).toContain('Fits cleanly')
-    expect(host.querySelector('[data-genui-status-row]')?.getAttribute('data-status')).toBe('ok')
+    expect(host.querySelector('[data-slot="status-list-row"]')?.getAttribute('data-status')).toBe('ok')
 
     // Click `Send Summary` -> interpolates `{{/state/weight}}` and `${/state/context}` without duplicating in statePaths
     const askBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Send Summary'))

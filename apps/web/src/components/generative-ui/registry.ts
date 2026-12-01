@@ -8,13 +8,16 @@ import {
   AccordionTrigger,
   Badge,
   type BadgeVariants,
+  BarList,
   Button,
   CalloutBanner,
   FieldStack,
+  formatDataValue as formatChartValue,
   Input,
   Label,
   MetricReadout,
   Progress,
+  SegmentedBar,
   SegmentedControl,
   Select,
   SelectContent,
@@ -23,6 +26,8 @@ import {
   SelectValue,
   Separator,
   Slider,
+  StatusList,
+  Steps,
   SurfaceCard,
   Switch,
   Table,
@@ -40,13 +45,6 @@ import {
 import { DataChart } from '@/components/chart'
 import { canOpenDesktopExternalUrl, openDesktopExternalUrl, parseSafeHttpUrl } from '@/lib/external-url'
 import { generativeUiCatalog } from './catalog'
-import {
-  formatChartValue,
-  GenUiSegmentedBar,
-  renderBarList,
-  renderStatusList,
-  renderSteps,
-} from './data-blocks'
 import GenUiStreamReveal from './gen-ui-stream-reveal.vue'
 import { renderScriptText } from './script-text'
 import { GenUiSvg } from './svg-canvas'
@@ -117,7 +115,7 @@ function mapBadgeVariant(tone?: 'neutral' | 'success' | 'warning' | 'info' | 'de
   return !tone || tone === 'neutral' ? 'secondary' : tone
 }
 
-export { formatChartValue } from './data-blocks'
+export { formatChartValue }
 
 const CHART_HEIGHTS = { sm: 180, md: 224, lg: 280 } as const
 const STACK_GAPS = { sm: 'gap-2', md: 'gap-4', lg: 'gap-6' } as const
@@ -515,24 +513,44 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
         ])
       },
 
-      BarList: ({ props }) => renderBarList(props),
-
-      SegmentedBar: ({ props }) => h(GenUiSegmentedBar, {
-        title: props.title,
-        subtitle: props.subtitle,
+      BarList: ({ props }) => h(BarList, {
+        title: props.title != null ? String(props.title) : undefined,
+        subtitle: props.subtitle != null ? String(props.subtitle) : undefined,
         items: props.items,
-        total: props.total,
-        unit: props.unit,
-        showPercent: props.showPercent,
-        footnote: props.footnote,
+        series: props.series,
+        max: props.max != null ? Number(props.max) : undefined,
+        unit: props.unit != null ? String(props.unit) : undefined,
+        sort: props.sort,
+        footnote: props.footnote != null ? String(props.footnote) : undefined,
       }),
 
-      StatusList: ({ props }) => renderStatusList(props),
+      SegmentedBar: ({ props }) => h(SegmentedBar, {
+        title: props.title != null ? String(props.title) : undefined,
+        subtitle: props.subtitle != null ? String(props.subtitle) : undefined,
+        items: props.items,
+        total: props.total,
+        unit: props.unit != null ? String(props.unit) : undefined,
+        showPercent: props.showPercent !== false && (props.showPercent as unknown) !== 'false',
+        footnote: props.footnote != null ? String(props.footnote) : undefined,
+      }),
 
-      Steps: ({ props }) => renderSteps(props),
+      StatusList: ({ props }) => h(StatusList, {
+        title: props.title != null ? String(props.title) : undefined,
+        subtitle: props.subtitle != null ? String(props.subtitle) : undefined,
+        items: props.items,
+        divided: props.divided !== false && (props.divided as unknown) !== 'false',
+        footnote: props.footnote != null ? String(props.footnote) : undefined,
+      }),
+
+      Steps: ({ props }) => h(Steps, {
+        title: props.title != null ? String(props.title) : undefined,
+        subtitle: props.subtitle != null ? String(props.subtitle) : undefined,
+        items: props.items,
+      }),
 
       Svg: ({ props }) => h(GenUiSvg, {
-        viewBox: String(props.viewBox ?? ''),
+        code: String(props.code ?? ''),
+        viewBox: props.viewBox,
         title: props.title,
         subtitle: props.subtitle,
         caption: props.caption,
@@ -540,7 +558,6 @@ export function createGenerativeUiRegistry(callbacks: GenerativeUiActionCallback
         maxWidth: props.maxWidth,
         framed: props.framed,
         legend: props.legend,
-        items: props.items,
       }),
 
       Tabs: ({ props, slots, bindings, emit }) => {
