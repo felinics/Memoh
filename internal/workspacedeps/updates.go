@@ -135,8 +135,9 @@ type groupKey struct {
 
 // RunOnce performs one round: installed, unpinned dependencies with a
 // check_update script on running native workspaces are grouped by
-// (dependency, installed version, platform), each group runs check_update once, and the result
-// fans out to every member. It returns how many upstream checks ran.
+// (dependency, installed version, platform), each group runs check_update
+// once, and the result fans out to every member. It returns how many
+// upstream checks ran.
 func (w *UpdateWorker) RunOnce(ctx context.Context) (int, error) {
 	ctx, _, catalogErr := w.service.prepareCatalog(ctx, true, false)
 	if catalogErr != nil {

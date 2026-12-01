@@ -47,11 +47,13 @@ type Installation struct {
 	ID                 string
 	BotID              string
 
-	DependencyID         string
-	Source               string
-	Status               Status
-	InstalledVersion     string
-	LatestVersion        string
+	DependencyID     string
+	Source           string
+	Status           Status
+	InstalledVersion string
+	LatestVersion    string
+	// UpdateAvailable is the last check_update verdict; it speaks only for
+	// the installed version named by UpdateCheckedVersion.
 	UpdateAvailable      bool
 	UpdateCheckedVersion string
 	LastCheckedAt        *time.Time

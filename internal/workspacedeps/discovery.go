@@ -116,9 +116,9 @@ const (
 	markerEnd          = "__MEMOH_END__"
 )
 
-// versionPattern extracts the first semantic-version-looking token from a
-// `--version` output. An optional pre-release suffix is kept so
-// a release candidate never passes for the release it precedes.
+// versionPattern extracts the first version-looking token from a
+// `--version` output. Extra numeric segments and pre-release or metadata
+// suffixes are kept: 25.2.3.2 and 2.9.0-0 must never pass for 25.2.3 or 2.9.0.
 var versionPattern = regexp.MustCompile(`\d+\.\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?`)
 
 // discoveryPreamble defines the helpers the generated script relies on. It
