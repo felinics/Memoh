@@ -37,6 +37,7 @@ apps/desktop/
 │   └── build-icons.mjs            # checked-in app/tray icon generator
 ├── src/
 │   ├── main/index.ts              # Electron main process and IPC handlers
+│   ├── main/updates.ts            # native updater state and IPC
 │   ├── main/remote-runtime.ts     # safeStorage-backed Remote Runtime lifecycle
 │   ├── preload/index.ts           # typed renderer bridge
 │   ├── preload/global.d.ts        # renderer API typings
@@ -44,6 +45,7 @@ apps/desktop/
 │   └── renderer/
 │       ├── src/main.ts            # Vue renderer bootstrap
 │       ├── src/chat/App.vue       # persistent shell root
+│       ├── src/connect/           # hosted-server connect page
 │       └── types/                 # local stubs for reused web/ui exports
 ├── resources/
 │   ├── icon.png
@@ -108,21 +110,17 @@ behavior. Keep it small and typed in both `src/preload/index.ts` and
 
 Current Desktop IPC includes:
 
-- `desktop:server-status`
-- `desktop:runtime-state`
-- `desktop:configure-runtime`
-- `desktop:set-runtime-paused`
-- `desktop:updates:get-info`
-- `desktop:updates:get-state`
-- `desktop:updates:check`
-- `desktop:updates:download`
-- `desktop:updates:install`
-- `desktop:updates:state-changed`
+- `desktop:server-status`, `desktop:probe-server`, `desktop:connect-server`
+- `desktop:runtime-state`, `desktop:configure-runtime`,
+  `desktop:set-runtime-paused`, and the `desktop:runtime-state-changed` event
+- `desktop:updates:get-info`, `desktop:updates:get-state`,
+  `desktop:updates:check`, `desktop:updates:set-auto-update`,
+  `desktop:updates:install`, and the `desktop:updates:state-changed` event
 - `desktop:set-menu-accelerators`
 - `desktop:open-external-url`
-- `desktop:broadcast-invalidate`
-- `window:close-self`
-- `window:ignore-menu-shortcuts`
+- `desktop:notify`, `desktop:set-badge-count`, `desktop:set-tray-bots`
+- `desktop:load-remote-icon`, `desktop:is-fullscreen`
+- `window:close-self`, `window:ignore-menu-shortcuts`
 
 Remote Runtime IPC is intentionally narrower than the SDK: the renderer may
 only read status, pass `{ runtimeId, name, key } | null`, or pause and resume
