@@ -34,7 +34,7 @@ const CANONICAL_SVG_TAGS: Record<string, string> = {
 }
 
 const CANONICAL_SVG_ATTRS: Record<string, string> = {
-  viewbox: 'viewBox', preserveaspectratio: 'preserveAspectRatio',
+  viewbox: 'viewBox', preserveaspectratio: 'preserveAspectRatio', pathlength: 'pathLength',
   gradientunits: 'gradientUnits', gradienttransform: 'gradientTransform', spreadmethod: 'spreadMethod',
   patternunits: 'patternUnits', patterncontentunits: 'patternContentUnits', patterntransform: 'patternTransform',
   clippathunits: 'clipPathUnits', maskunits: 'maskUnits', maskcontentunits: 'maskContentUnits',
@@ -47,20 +47,20 @@ const CANONICAL_SVG_ATTRS: Record<string, string> = {
 
 const ALLOWED_SVG_ATTRS = new Set([
   'id', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'fr',
-  'width', 'height', 'd', 'points', 'pathLength', 'transform', 'viewBox', 'preserveAspectRatio',
+  'width', 'height', 'd', 'path', 'points', 'pathLength', 'transform', 'viewBox', 'preserveAspectRatio',
   'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity',
   'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
   'opacity', 'color', 'paint-order', 'vector-effect', 'shape-rendering',
   'font-size', 'font-weight', 'font-family', 'font-style', 'font-variant-numeric', 'letter-spacing',
   'text-anchor', 'dominant-baseline', 'alignment-baseline', 'dx', 'dy', 'rotate', 'textLength', 'lengthAdjust', 'startOffset',
   'marker-start', 'marker-mid', 'marker-end', 'markerUnits', 'markerWidth', 'markerHeight', 'refX', 'refY', 'orient',
-  'clip-path', 'clip-rule', 'mask', 'ClipPathUnits', 'clipPathUnits', 'maskUnits', 'maskContentUnits',
+  'clip-path', 'clip-rule', 'mask', 'clipPathUnits', 'maskUnits', 'maskContentUnits',
   'gradientUnits', 'gradientTransform', 'spreadMethod', 'offset', 'stop-color', 'stop-opacity',
   'patternUnits', 'patternContentUnits', 'patternTransform',
-  'filter', 'filterUnits', 'primitiveUnits', 'in', 'in2', 'result', 'stdDeviation', ' flood-color', 'flood-color', 'flood-opacity',
+  'filter', 'filterUnits', 'primitiveUnits', 'in', 'in2', 'result', 'stdDeviation', 'flood-color', 'flood-opacity',
   'operator', 'mode', 'type', 'values', 'k1', 'k2', 'k3', 'k4', 'radius',
   'href', 'xlink:href', 'style', 'role', 'aria-label', 'aria-hidden',
-  'attributeName', 'from', 'to', 'by', 'dur', 'begin', 'end', 'repeatCount', 'calcMode', 'keySplines', 'keyTimes', 'keyPoints',
+  'attributeName', 'attributeType', 'from', 'to', 'by', 'dur', 'begin', 'end', 'repeatCount', 'calcMode', 'keySplines', 'keyTimes', 'keyPoints',
 ])
 
 const SAFE_STYLE_PROPS = new Set([
@@ -71,10 +71,21 @@ const SAFE_STYLE_PROPS = new Set([
   'stop-color', 'stop-opacity', 'flood-color', 'flood-opacity',
 ])
 
-const FORBIDDEN_ANIMATE_TARGETS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction'])
+const ALLOWED_ANIMATE_TARGETS = new Set([
+  'opacity', 'fill-opacity', 'stroke-opacity', 'stroke-dashoffset', 'stroke-dasharray', 'stroke-width',
+  'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
+  'width', 'height', 'd', 'points', 'pathLength', 'transform', 'offset', 'stdDeviation',
+  'fill', 'stroke', 'stop-color', 'stop-opacity', 'flood-color', 'flood-opacity',
+])
+const ANIMATE_TAGS = new Set(['animate', 'animateTransform'])
+const ANIMATE_VALUE_ATTRS = new Set(['from', 'to', 'by', 'values'])
 const URL_REF_ATTRS = new Set(['fill', 'stroke', 'filter', 'clip-path', 'mask', 'marker-start', 'marker-mid', 'marker-end'])
 const SAFE_FRAGMENT_ID_RE = /^[A-Za-z_][\w.-]*$/
+const STRICT_LOCAL_URL_RE = /^\s*url\(\s*(['"]?)#([A-Za-z_][\w.-]*)\1\s*\)(?:\s+(none|currentColor|var\(--[A-Za-z0-9_-]+\)|#[0-9a-fA-F]{3,8}))?\s*$/i
+const UNSAFE_SVG_VALUE_RE = /\\|expression\s*\(|@import|image-set\s*\(|javascript:|vbscript:|data:|https?:|file:|blob:|(?:^|[\s('"(:])\/\//i
 const MAX_SVG_DEPTH = 12
+const MAX_SVG_NODES = 400
+const MAX_SVG_USES = 24
 
 export interface ParsedSvgViewBox {
   attr: string
@@ -96,27 +107,51 @@ export function parseSvgViewBox(raw: unknown): ParsedSvgViewBox {
   return { attr: `${minX} ${minY} ${width} ${height}`, width, height }
 }
 
+interface SvgSanitizeContext {
+  scopePrefix: string
+  knownIds: ReadonlySet<string>
+  useSafeIds: ReadonlySet<string>
+  nodes: number
+  uses: number
+}
+
 function rewriteUrlFragments(value: string, scopePrefix: string, knownIds: ReadonlySet<string>): string | null {
+  if (UNSAFE_SVG_VALUE_RE.test(value)) return null
   if (!/url\s*\(/i.test(value)) return value
-  let blocked = false
-  const rewritten = value.replace(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi, (_m, _q, target: string) => {
-    const trimmed = target.trim()
-    if (!trimmed.startsWith('#')) {
-      blocked = true
-      return 'none'
+  const match = value.match(STRICT_LOCAL_URL_RE)
+  if (!match) return null
+  const frag = match[2]!
+  if (!knownIds.has(frag) && frag !== 'arrow') return null
+  return `url(#${scopePrefix}-${frag})${match[3] ? ` ${match[3]}` : ''}`
+}
+
+function sanitizeAnimationValue(
+  canonicalName: string,
+  rawVal: string,
+  scopePrefix: string,
+  knownIds: ReadonlySet<string>,
+): string | null {
+  if (!rawVal || UNSAFE_SVG_VALUE_RE.test(rawVal)) return null
+  if (canonicalName !== 'values') {
+    return rewriteUrlFragments(rawVal, scopePrefix, knownIds)
+  }
+  const rawFrames = rawVal.split(';')
+  const sanitizedFrames: string[] = []
+  for (const rawFrame of rawFrames) {
+    const trimmed = rawFrame.trim()
+    if (!trimmed) {
+      sanitizedFrames.push('')
+      continue
     }
-    const frag = trimmed.slice(1)
-    if (!SAFE_FRAGMENT_ID_RE.test(frag) || (!knownIds.has(frag) && frag !== 'arrow')) {
-      blocked = true
-      return 'none'
-    }
-    return `url(#${scopePrefix}-${frag})`
-  })
-  return blocked && rewritten.trim() === 'none' ? null : rewritten
+    const cleanFrame = rewriteUrlFragments(trimmed, scopePrefix, knownIds)
+    if (cleanFrame === null) return null
+    sanitizedFrames.push(cleanFrame)
+  }
+  return sanitizedFrames.join(';')
 }
 
 function sanitizeInlineStyle(rawStyle: string, scopePrefix: string, knownIds: ReadonlySet<string>): string | undefined {
-  if (/expression\s*\(|@import|javascript:|data:/i.test(rawStyle)) return undefined
+  if (/\\|expression\s*\(|@import/i.test(rawStyle)) return undefined
   const kept: string[] = []
   for (const decl of rawStyle.split(';')) {
     const colonIdx = decl.indexOf(':')
@@ -126,21 +161,23 @@ function sanitizeInlineStyle(rawStyle: string, scopePrefix: string, knownIds: Re
     const rawVal = decl.slice(colonIdx + 1).trim()
     if (!rawVal) continue
     const safeVal = rewriteUrlFragments(rawVal, scopePrefix, knownIds)
-    if (safeVal && !/url\s*\(\s*(?!#)/i.test(safeVal)) kept.push(`${prop}: ${safeVal}`)
+    if (safeVal) kept.push(`${prop}: ${safeVal}`)
   }
   return kept.length > 0 ? kept.join('; ') : undefined
 }
 
 function sanitizeSvgElement(
   el: Element,
-  scopePrefix: string,
-  knownIds: ReadonlySet<string>,
+  ctx: SvgSanitizeContext,
   depth: number,
 ): VNode | null {
-  if (depth > MAX_SVG_DEPTH) return null
+  if (depth > MAX_SVG_DEPTH || ctx.nodes >= MAX_SVG_NODES) return null
   const canonicalTag = CANONICAL_SVG_TAGS[el.tagName.toLowerCase()]
   if (!canonicalTag || canonicalTag === 'svg') return null
+  if (canonicalTag === 'use' && ctx.uses >= MAX_SVG_USES) return null
+  ctx.nodes += 1
 
+  const { scopePrefix, knownIds, useSafeIds } = ctx
   const attrs: Record<string, string> = {}
   for (const attr of Array.from(el.attributes)) {
     const lowerName = attr.name.toLowerCase()
@@ -156,15 +193,25 @@ function sanitizeSvgElement(
     if (canonicalName === 'href' || canonicalName === 'xlink:href') {
       if (val.startsWith('#')) {
         const frag = val.slice(1)
-        if (SAFE_FRAGMENT_ID_RE.test(frag) && (knownIds.has(frag) || frag === 'arrow')) {
+        const allowedRef = canonicalTag === 'use'
+          ? useSafeIds.has(frag)
+          : (knownIds.has(frag) || frag === 'arrow')
+        if (SAFE_FRAGMENT_ID_RE.test(frag) && allowedRef) {
           attrs.href = `#${scopePrefix}-${frag}`
         }
       }
       continue
     }
     if (canonicalName === 'attributeName') {
-      if (FORBIDDEN_ANIMATE_TARGETS.has(val.toLowerCase()) || val.toLowerCase().startsWith('on')) return null
-      attrs[canonicalName] = val
+      const targetAttr = CANONICAL_SVG_ATTRS[val.toLowerCase()] ?? val.toLowerCase()
+      if (!ALLOWED_ANIMATE_TARGETS.has(targetAttr)) return null
+      attrs[canonicalName] = targetAttr
+      continue
+    }
+    if (ANIMATE_VALUE_ATTRS.has(canonicalName)) {
+      const cleanAnimVal = sanitizeAnimationValue(canonicalName, val, scopePrefix, knownIds)
+      if (cleanAnimVal === null) return null
+      attrs[canonicalName] = cleanAnimVal
       continue
     }
     if (canonicalName === 'style') {
@@ -181,16 +228,18 @@ function sanitizeSvgElement(
       if (rewritten) attrs[canonicalName] = rewritten
       continue
     }
-    if (/javascript:|data:\s*text\/html/i.test(val)) continue
+    if (canonicalName !== 'aria-label' && (UNSAFE_SVG_VALUE_RE.test(val) || /url\s*\(/i.test(val))) continue
     attrs[canonicalName] = val
   }
 
-  if (canonicalTag === 'use' && !attrs.href) return null
+  if ((canonicalTag === 'use' || canonicalTag === 'mpath') && !attrs.href) return null
+  if (ANIMATE_TAGS.has(canonicalTag) && !attrs.attributeName) return null
+  if (canonicalTag === 'use') ctx.uses += 1
 
   const children: Array<VNode | string> = []
   for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === 1) {
-      const childVNode = sanitizeSvgElement(child as Element, scopePrefix, knownIds, depth + 1)
+      const childVNode = sanitizeSvgElement(child as Element, ctx, depth + 1)
       if (childVNode) children.push(childVNode)
     }
     else if (child.nodeType === 3 && (canonicalTag === 'text' || canonicalTag === 'tspan' || canonicalTag === 'textPath' || canonicalTag === 'title' || canonicalTag === 'desc')) {
@@ -225,16 +274,29 @@ export function compileSafeSvgMarkup(rawCode: unknown, fallbackViewBox: unknown,
   if (!svgEl) return null
 
   const knownIds = new Set<string>()
+  const useSafeIds = new Set<string>()
   for (const node of Array.from(svgEl.querySelectorAll('[id]'))) {
     const idVal = node.getAttribute('id')?.trim()
-    if (idVal && SAFE_FRAGMENT_ID_RE.test(idVal)) knownIds.add(idVal)
+    if (idVal && SAFE_FRAGMENT_ID_RE.test(idVal)) {
+      knownIds.add(idVal)
+      if (node.tagName.toLowerCase() !== 'use' && !node.querySelector('use')) {
+        useSafeIds.add(idVal)
+      }
+    }
   }
 
+  const ctx: SvgSanitizeContext = {
+    scopePrefix,
+    knownIds,
+    useSafeIds,
+    nodes: 0,
+    uses: 0,
+  }
   const viewBox = parseSvgViewBox(svgEl.getAttribute('viewBox') ?? svgEl.getAttribute('viewbox') ?? fallbackViewBox)
   const ariaLabel = svgEl.getAttribute('aria-label')?.trim() || undefined
   const children: VNode[] = []
   for (const child of Array.from(svgEl.children)) {
-    const clean = sanitizeSvgElement(child, scopePrefix, knownIds, 1)
+    const clean = sanitizeSvgElement(child, ctx, 1)
     if (clean) children.push(clean)
   }
   return children.length > 0 ? { viewBox, children, ariaLabel } : null
