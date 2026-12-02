@@ -71,11 +71,9 @@ func (*GenerativeUIProvider) Tools(_ context.Context, session SessionContext) ([
 			"Skip for verbal Q&A, single math, code/config, copyable text, or missing inputs.",
 		Parameters: toolexec.SchemaFor[getGenerativeUIGuideArgs](),
 		Execute: toolexec.Typed(func(_ *toolexec.ToolExecContext, _ getGenerativeUIGuideArgs) (sdk.ToolOutput, error) {
-			return toolexec.OutputFromValue(map[string]any{
-				"guide":     generativeUIGuideText,
-				"next_step": "Guide loaded. Do not call get_generative_ui_guide again while this guide remains in context. Finish any remaining data lookups if needed, then include a ```spec code fence when visual structure or interactive controls materially clarify the answer—or reply in plain Markdown if prose alone is clearer.",
-				"status":    "loaded",
-			}), nil
+			return sdk.TextOutput(
+				generativeUIGuideText + "\n\n---\nGuide loaded. Do not call get_generative_ui_guide again while this guide remains in context. Finish any remaining data lookups if needed, then include a ```spec code fence when visual structure or interactive controls clarify the answer—or reply in plain Markdown if prose alone is clearer.",
+			), nil
 		}),
 	}}, nil
 }

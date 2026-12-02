@@ -116,22 +116,24 @@ func TestGenerativeUIProviderReturnsEmbeddedGuide(t *testing.T) {
 		t.Fatalf("Description should tell the model not to re-call when already in context: %q", registered[0].Description)
 	}
 
-	out, err := registered[0].Execute(&toolexec.ToolExecContext{Context: context.Background()}, sdk.ToolArguments{})
+	wrapped := WrapToolOutputLimits(registered, ToolOutputLimit{
+		MaxBytes: 32768,
+		MaxLines: 2000,
+	})
+	out, err := wrapped[0].Execute(&toolexec.ToolExecContext{Context: context.Background()}, sdk.ToolArguments{})
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	val, ok := toolexec.OutputValue(out).(map[string]any)
+	guide, ok := toolexec.OutputValue(out).(string)
 	if !ok {
-		t.Fatalf("output value = %T, want map[string]any", toolexec.OutputValue(out))
+		t.Fatalf("output value = %T, want string", toolexec.OutputValue(out))
 	}
-	if val["status"] != "loaded" {
-		t.Fatalf("status = %v, want loaded", val["status"])
+	if strings.Contains(guide, "[memoh pruned]") {
+		t.Fatalf("guide output exceeded 32 KiB tool output limit and got pruned:\n%s", guide[:min(512, len(guide))])
 	}
-	nextStep, _ := val["next_step"].(string)
-	if !strings.Contains(nextStep, "Do not call get_generative_ui_guide again") {
-		t.Fatalf("next_step should tell the model not to call again: %q", nextStep)
+	if !strings.Contains(guide, "Do not call get_generative_ui_guide again") {
+		t.Fatalf("guide output should tell the model not to call again")
 	}
-	guide, _ := val["guide"].(string)
 	for _, want := range []string{"```spec", "`Card`:", "`BarList`:", "`SegmentedBar`:", "`StatusList`:", "`Steps`:", "`Svg`:", "`$cmp`", "`sendPrompt`:", "`setState`:", "`copyText`:", "`openUrl`:"} {
 		if !strings.Contains(guide, want) {
 			t.Fatalf("guide missing expected marker %q", want)
