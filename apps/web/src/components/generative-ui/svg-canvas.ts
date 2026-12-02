@@ -83,6 +83,9 @@ const URL_REF_ATTRS = new Set(['fill', 'stroke', 'filter', 'clip-path', 'mask', 
 const SAFE_FRAGMENT_ID_RE = /^[A-Za-z_][\w.-]*$/
 const STRICT_LOCAL_URL_RE = /^\s*url\(\s*(['"]?)#([A-Za-z_][\w.-]*)\1\s*\)(?:\s+(none|currentColor|var\(--[A-Za-z0-9_-]+\)|#[0-9a-fA-F]{3,8}))?\s*$/i
 const UNSAFE_SVG_VALUE_RE = /\\|expression\s*\(|@import|image-set\s*\(|javascript:|vbscript:|data:|https?:|file:|blob:|(?:^|[\s('"(:])\/\//i
+const SAFE_SVG_SELECTOR_RE = /^(?:[a-zA-Z][\w-]*|\.[a-zA-Z_][\w-]*|#[a-zA-Z_][\w-]*)(?:\s+(?:[a-zA-Z][\w-]*|\.[a-zA-Z_][\w-]*|#[a-zA-Z_][\w-]*))*$/
+const NEUTRAL_SLAB_FILL_RE = /^var\(\s*--(?:card|muted|secondary|popover)\s*\)$/i
+const MAX_SVG_STYLE_CHARS = 8192
 const MAX_SVG_DEPTH = 12
 const MAX_SVG_NODES = 400
 const MAX_SVG_USES = 24
@@ -166,10 +169,67 @@ function sanitizeInlineStyle(rawStyle: string, scopePrefix: string, knownIds: Re
   return kept.length > 0 ? kept.join('; ') : undefined
 }
 
+function inlineScopedSvgStyles(svgEl: Element): void {
+  const styleNodes = Array.from(svgEl.querySelectorAll('style'))
+  if (styleNodes.length === 0) return
+
+  const combined = styleNodes
+    .map(node => node.textContent ?? '')
+    .join('\n')
+    .slice(0, MAX_SVG_STYLE_CHARS)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+
+  const ruleMap = new Map<Element, string[]>()
+  const ruleRe = /([^{}@]+)\{([^{}]*)\}/g
+  for (const match of combined.matchAll(ruleRe)) {
+    const rawSelectors = match[1]?.trim()
+    const decls = match[2]?.trim().replace(/;+\s*$/, '')
+    if (!rawSelectors || !decls) continue
+
+    for (const rawSel of rawSelectors.split(',')) {
+      const sel = rawSel.trim()
+      if (!sel || !SAFE_SVG_SELECTOR_RE.test(sel)) continue
+      let targets: NodeListOf<Element>
+      try {
+        targets = svgEl.querySelectorAll(sel)
+      }
+      catch {
+        continue
+      }
+      let matched = 0
+      for (const target of Array.from(targets)) {
+        if (matched >= MAX_SVG_NODES) break
+        matched += 1
+        const list = ruleMap.get(target)
+        if (list) list.push(decls)
+        else ruleMap.set(target, [decls])
+      }
+    }
+  }
+
+  for (const [target, declList] of ruleMap.entries()) {
+    const existing = target.getAttribute('style')?.trim()
+    const prefix = declList.join('; ')
+    target.setAttribute('style', existing ? `${prefix}; ${existing}` : prefix)
+  }
+}
+
+function hasStyleProp(styleStr: string | undefined, propName: string): boolean {
+  if (!styleStr) return false
+  return new RegExp(`(?:^|;\\s*)${propName}\\s*:`, 'i').test(styleStr)
+}
+
+function extractStyleProp(styleStr: string | undefined, propName: string): string | undefined {
+  if (!styleStr) return undefined
+  const m = styleStr.match(new RegExp(`(?:^|;\\s*)${propName}\\s*:\\s*([^;]+)`, 'i'))
+  return m?.[1]?.trim()
+}
+
 function sanitizeSvgElement(
   el: Element,
   ctx: SvgSanitizeContext,
   depth: number,
+  inheritedFill = false,
 ): VNode | null {
   if (depth > MAX_SVG_DEPTH || ctx.nodes >= MAX_SVG_NODES) return null
   const canonicalTag = CANONICAL_SVG_TAGS[el.tagName.toLowerCase()]
@@ -218,8 +278,8 @@ function sanitizeSvgElement(
       const cleanStyle = sanitizeInlineStyle(val, scopePrefix, knownIds)
       if (cleanStyle) {
         attrs.style = cleanStyle
-        const paintMatch = cleanStyle.match(/(?:^|;\s*)paint-order:\s*([^;]+)/i)
-        if (paintMatch?.[1] && !attrs['paint-order']) attrs['paint-order'] = paintMatch[1].trim()
+        const paintMatch = extractStyleProp(cleanStyle, 'paint-order')
+        if (paintMatch && !attrs['paint-order']) attrs['paint-order'] = paintMatch
       }
       continue
     }
@@ -236,10 +296,36 @@ function sanitizeSvgElement(
   if (ANIMATE_TAGS.has(canonicalTag) && !attrs.attributeName) return null
   if (canonicalTag === 'use') ctx.uses += 1
 
+  // Strip opaque neutral card/muted slab fills on <rect> so diagrams stay transparent on the chat surface
+  // instead of punching gray/black holes inside nested containers.
+  if (canonicalTag === 'rect') {
+    const rawFill = attrs.fill ?? extractStyleProp(attrs.style, 'fill')
+    if (rawFill && NEUTRAL_SLAB_FILL_RE.test(rawFill)) {
+      const hasStroke = Boolean(attrs.stroke && attrs.stroke !== 'none') || hasStyleProp(attrs.style, 'stroke')
+      attrs.fill = hasStroke ? 'none' : 'var(--background)'
+      if (!hasStroke) attrs.stroke = 'var(--border-hairline)'
+      if (attrs.style && hasStyleProp(attrs.style, 'fill')) {
+        const filtered = attrs.style
+          .split(';')
+          .map(s => s.trim())
+          .filter(s => s && !/^fill\s*:/i.test(s))
+          .join('; ')
+        if (filtered) attrs.style = filtered
+        else delete attrs.style
+      }
+    }
+  }
+
+  const ownFill = Boolean(attrs.fill) || hasStyleProp(attrs.style, 'fill')
+  if (canonicalTag === 'text' && !inheritedFill && !ownFill) {
+    attrs.fill = 'var(--foreground)'
+  }
+  const nextInheritedFill = inheritedFill || ownFill
+
   const children: Array<VNode | string> = []
   for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === 1) {
-      const childVNode = sanitizeSvgElement(child as Element, ctx, depth + 1)
+      const childVNode = sanitizeSvgElement(child as Element, ctx, depth + 1, nextInheritedFill)
       if (childVNode) children.push(childVNode)
     }
     else if (child.nodeType === 3 && (canonicalTag === 'text' || canonicalTag === 'tspan' || canonicalTag === 'textPath' || canonicalTag === 'title' || canonicalTag === 'desc')) {
@@ -272,6 +358,8 @@ export function compileSafeSvgMarkup(rawCode: unknown, fallbackViewBox: unknown,
     ? xmlDoc.documentElement
     : parser.parseFromString(wrapped, 'text/html').querySelector('svg')
   if (!svgEl) return null
+
+  inlineScopedSvgStyles(svgEl)
 
   const knownIds = new Set<string>()
   const useSafeIds = new Set<string>()
@@ -401,7 +489,7 @@ export const GenUiSvg = defineComponent({
         ? h('p', { class: 'text-caption text-muted-foreground' }, renderScriptText(String(p.caption)))
         : null
 
-      const useOuterFrame = p.framed !== false && p.framed !== 'false' && !insideCard
+      const useOuterFrame = (p.framed === true || p.framed === 'true') && !insideCard
       return h('div', { class: 'w-full space-y-2.5' }, [
         headerNode,
         useOuterFrame

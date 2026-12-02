@@ -979,8 +979,8 @@ describe('ChatGenerativeUiBlock integration', () => {
     // Portrait 220x390 phone schematic auto-caps maxWidth to Math.round(220 * 1.05) = 231px
     expect(svgs[1]?.style.maxWidth).toBe('231px')
 
-    // Standalone Svg gets 1 SurfaceCard frame; Card-nested Svg does NOT add a nested SurfaceCard (total = 2 SurfaceCards)
-    expect(host.querySelectorAll('[data-slot="surface-card"]').length).toBe(2)
+    // Standalone Svg is unframed by default (0 SurfaceCard); only outer `card-with-svg` renders a SurfaceCard (total = 1)
+    expect(host.querySelectorAll('[data-slot="surface-card"]').length).toBe(1)
 
     const firstSvg = svgs[0]!
     const secondSvg = svgs[1]!
@@ -1193,6 +1193,34 @@ describe('ChatGenerativeUiBlock integration', () => {
     expect(capped?.children.length).toBe(400)
 
     cleanup()
+
+    // Scoped <style> rules inline safely without mounting <style>, stroked var(--card)/var(--muted) rects normalize to fill="none",
+    // bare <text> gets var(--foreground) default fill, and framed: true explicitly opts into SurfaceCard
+    const styledSvg = [
+      '<svg viewBox="0 0 300 120">',
+      '  <style>.axis { stroke: var(--muted-foreground); stroke-width: 1.5; background-image: url(https://evil.example/bg.png) } .sub { fill: var(--muted-foreground) }</style>',
+      '  <rect id="outer-box" x="10" y="10" width="280" height="100" rx="10" fill="var(--card)" stroke="var(--border-hairline)"/>',
+      '  <line id="x-axis" x1="20" y1="90" x2="270" y2="90" class="axis"/>',
+      '  <text id="bare-title" x="24" y="34">Architecture</text>',
+      '  <text id="sub-note" x="24" y="54" class="sub">Caption</text>',
+      '</svg>',
+    ].join('\n')
+    const styledSpec = [
+      '{"op":"add","path":"/root","value":"s2"}',
+      `{"op":"add","path":"/elements/s2","value":{"type":"Svg","props":{"framed":true,"code":${JSON.stringify(styledSvg)}},"children":[]}}`,
+    ].join('\n')
+    const { host: host2, cleanup: cleanup2 } = mountGenerativeUiBlock(styledSpec)
+    await nextTick()
+    await nextTick()
+
+    expect(host2.querySelectorAll('style').length).toBe(0)
+    expect(host2.querySelectorAll('[data-slot="surface-card"]').length).toBe(1)
+    expect(host2.innerHTML).not.toContain('evil.example')
+    expect(host2.querySelector('rect[id$="-outer-box"]')?.getAttribute('fill')).toBe('none')
+    expect(host2.querySelector('line[id$="-x-axis"]')?.getAttribute('style')).toContain('stroke: var(--muted-foreground)')
+    expect(host2.querySelector('text[id$="-bare-title"]')?.getAttribute('fill')).toBe('var(--foreground)')
+    expect(host2.querySelector('text[id$="-sub-note"]')?.getAttribute('style')).toContain('fill: var(--muted-foreground)')
+    cleanup2()
   })
 })
 
