@@ -86,7 +86,7 @@ func (s *Service) buildRuntimeContextSections(ctx context.Context, req ChatReque
 		AgentID:                   agentID,
 		ProjectPath:               projectPath,
 		SourceChannelIdentityID:   req.SourceChannelIdentityID,
-		DisplayName:               req.DisplayName,
+		DisplayName:               s.resolveKnownDisplayName(ctx, req),
 		CurrentChannel:            req.CurrentChannel,
 		ConversationType:          req.ConversationType,
 		ConversationName:          req.ConversationName,
