@@ -10,6 +10,18 @@
       <ContextMenuItem @select="tab.pinned ? store.unpinTab(tab.id) : store.pinTab(tab.id)">
         {{ tab.pinned ? t('chat.tabMenu.unpin') : t('chat.tabMenu.pin') }}
       </ContextMenuItem>
+      <template v-if="filePathOf(tab)">
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          :disabled="!canWorkspaceRead || !currentBotId"
+          @select="handleDownloadTabFile(tab)"
+        >
+          {{ t('bots.files.download') }}
+        </ContextMenuItem>
+        <ContextMenuItem @select="handleCopyTabFilePath(tab)">
+          {{ t('chat.tabMenu.copyFilePath') }}
+        </ContextMenuItem>
+      </template>
       <template v-if="!isMobile">
         <ContextMenuSeparator />
         <ContextMenuItem @select="activateAndSplit(tab.id, 'right')">
@@ -346,6 +358,8 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  toast,
+  useClipboard,
 } from '@felinic/ui'
 import { isHtmlFile, isMarkdownFile } from '@/components/file-manager/utils'
 import { useChatStore } from '@/store/chat-list'
@@ -364,6 +378,7 @@ const props = defineProps<{
 const [DefineTabMenu, ReuseTabMenu] = createReusableTemplate<{ tab: WorkbenchTab }>({ inheritAttrs: false })
 
 const { t } = useI18n()
+const { copyText } = useClipboard()
 const store = useWorkspaceTabsStore()
 const { isMobile, panelDragging } = storeToRefs(store)
 const chatStore = useChatStore()
@@ -418,6 +433,32 @@ const groupTabs = computed<WorkbenchTab[]>(() =>
 )
 
 const pinnedTabs = computed(() => groupTabs.value.filter(tab => tab.pinned))
+
+function filePathOf(tab: WorkbenchTab): string | null {
+  if (tab.target.kind === 'file' || tab.target.kind === 'preview') {
+    const path = tab.target.filePath.trim()
+    return path || null
+  }
+  return null
+}
+
+function handleDownloadTabFile(tab: WorkbenchTab) {
+  const path = filePathOf(tab)
+  if (!path) return
+  if (!store.downloadFile(path)) {
+    toast.error(t('chat.workspaceLinkUnavailable'))
+  }
+}
+
+async function handleCopyTabFilePath(tab: WorkbenchTab) {
+  const path = filePathOf(tab)
+  if (!path) return
+  if (await copyText(path)) {
+    toast.success(t('common.copied'))
+  } else {
+    toast.error(t('common.copyFailed'))
+  }
+}
 const unpinnedTabs = computed(() => groupTabs.value.filter(tab => !tab.pinned))
 const isLastRegularTabActive = computed(() => {
   const last = unpinnedTabs.value.at(-1) ?? pinnedTabs.value.at(-1)

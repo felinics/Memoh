@@ -6,6 +6,7 @@ import { useCoarsePointer, useCompactShell } from '@/composables/useEnvironment'
 import { focusIsInTextInput } from '@/lib/keyboard-context'
 import { useChatStore } from '@/store/chat-list'
 import { useChatSelectionStore } from '@/store/chat-selection'
+import { sdkApiUrl, sdkAuthQuery } from '@/lib/api-client'
 import { onAuthSessionCleared } from '@/lib/auth-session'
 import { hasBotPermission, type BotPermission } from '@/utils/bot-permissions'
 import { parseBrowserAddress } from '@/utils/browser-address'
@@ -38,7 +39,7 @@ import {
   splitGroupWithTab,
   updateTabTarget,
 } from '@/workbench/tree'
-import { resolveWorkbenchTabTitle } from '@/workbench/titles'
+import { resolveWorkbenchTabTitle, workbenchFileBaseName } from '@/workbench/titles'
 import type {
   WorkbenchDropZone,
   WorkbenchSplitDirection,
@@ -1009,6 +1010,23 @@ export const useWorkspaceTabsStore = defineStore('workspace-tabs', () => {
     return openTab({ id: `file:${path}`, pinned: false, target: { kind: 'file', filePath: path } }, { preview: true })
   }
 
+  function downloadFile(filePath: string): boolean {
+    if (!hasCurrentPermission('workspace_read')) return false
+    const botId = activeBotId()
+    const path = (filePath ?? '').trim()
+    if (!botId || !path) return false
+    const url = sdkApiUrl({
+      url: '/bots/{bot_id}/container/fs/download',
+      path: { bot_id: botId },
+      query: { path, ...sdkAuthQuery() },
+    })
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = workbenchFileBaseName(path) || 'file'
+    anchor.click()
+    return true
+  }
+
   function openFilePinned(filePath: string, groupId?: string) {
     if (!hasCurrentPermission('workspace_read')) return
     const path = (filePath ?? '').trim()
@@ -1620,6 +1638,7 @@ export const useWorkspaceTabsStore = defineStore('workspace-tabs', () => {
     openSessionChatPinned,
     openDraftChat,
     openFile,
+    downloadFile,
     openFilePinned,
     openFileToSide,
     openPreview,

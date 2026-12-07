@@ -1709,6 +1709,7 @@
       "keepOpen": "Keep open",
       "pin": "Pin tab",
       "unpin": "Unpin tab",
+      "copyFilePath": "Copy file path",
       "close": "Close",
       "closeOthers": "Close others",
       "closeToRight": "Close to the right",
