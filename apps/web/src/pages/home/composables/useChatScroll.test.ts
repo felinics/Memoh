@@ -396,6 +396,178 @@ describe('useChatScroll gesture and layout handling', () => {
     expect(harness.scrollTo).toHaveBeenCalledWith({ top: 800, behavior: 'auto' })
   })
 
+  it('preserves viewport anchor across prepend and offscreen reflow when overflow-anchor is unsupported', async () => {
+    vi.stubGlobal('CSS', {
+      ...(globalThis.CSS ?? {}),
+      escape: (value: string) => value.replaceAll('"', '\\"'),
+      supports: () => false,
+    })
+    const harness = mountHarness([userMessage('msg-1'), assistantMessage('msg-2')])
+    harness.geometry.scrollHeight = 1_000
+    harness.geometry.clientHeight = 200
+    harness.viewport.scrollTop = 100
+    harness.scroll.markEscaped()
+
+    let shiftAbove = 0
+    const msg1 = document.createElement('div')
+    msg1.dataset.messageId = 'msg-1'
+    msg1.getBoundingClientRect = () => rect(80 + shiftAbove - harness.viewport.scrollTop, 100)
+    const msg2 = document.createElement('div')
+    msg2.dataset.messageId = 'msg-2'
+    msg2.getBoundingClientRect = () => rect(180 + shiftAbove - harness.viewport.scrollTop, 100)
+    harness.content.append(msg1, msg2)
+    await flushDom()
+
+    // Prepend older messages (400px inserted above msg-1, matching iOS WebKit
+    // without native CSS overflow-anchor).
+    harness.scroll.suppressAutoScrollForPrepend()
+    const older = document.createElement('div')
+    older.dataset.messageId = 'old-1'
+    older.getBoundingClientRect = () => rect(80 - harness.viewport.scrollTop, 400)
+    shiftAbove = 400
+    harness.geometry.scrollHeight = 1_400
+    harness.messages.value.unshift(userMessage('old-1'))
+    harness.content.prepend(older)
+    await flushDom()
+
+    expect(harness.viewport.scrollTop).toBe(500)
+    expect(msg1.getBoundingClientRect().top).toBe(-20)
+
+    // Subsequent async offscreen reflow above the viewport (e.g. lazy image or
+    // Shiki code highlight in prepended history) must keep msg-1 stationary.
+    shiftAbove = 520
+    harness.geometry.scrollHeight = 1_520
+    ResizeObserverMock.instances[0]?.trigger(harness.content)
+    expect(harness.viewport.scrollTop).toBe(620)
+    expect(msg1.getBoundingClientRect().top).toBe(-20)
+
+    // Removing the top loading spinner shrinks content above msg-1 by 40px.
+    shiftAbove = 480
+    harness.geometry.scrollHeight = 1_480
+    ResizeObserverMock.instances[0]?.trigger(harness.content)
+    expect(harness.viewport.scrollTop).toBe(580)
+    expect(msg1.getBoundingClientRect().top).toBe(-20)
+  })
+
+  it('leaves prepend anchoring to the browser when CSS overflow-anchor is supported', async () => {
+    vi.stubGlobal('CSS', {
+      ...(globalThis.CSS ?? {}),
+      escape: (value: string) => value.replaceAll('"', '\\"'),
+      supports: (prop: string, value: string) => prop === 'overflow-anchor' && value === 'auto',
+    })
+    const harness = mountHarness([userMessage('msg-1')])
+    harness.geometry.scrollHeight = 1_000
+    harness.geometry.clientHeight = 200
+    harness.viewport.scrollTop = 100
+    harness.scroll.markEscaped()
+
+    let shiftAbove = 0
+    const msg1 = document.createElement('div')
+    msg1.dataset.messageId = 'msg-1'
+    msg1.getBoundingClientRect = () => rect(80 + shiftAbove - harness.viewport.scrollTop, 100)
+    harness.content.append(msg1)
+    await flushDom()
+
+    harness.scroll.suppressAutoScrollForPrepend()
+    shiftAbove = 400
+    harness.geometry.scrollHeight = 1_400
+    harness.messages.value.unshift(userMessage('old-1'))
+    harness.content.prepend(document.createElement('div'))
+    await flushDom()
+
+    // Native overflow-anchor owns scrollTop on Chromium/Firefox; JS must not
+    // double-adjust it.
+    expect(harness.viewport.scrollTop).toBe(100)
+  })
+
+  it('defers stickToBottomNow across touchcancel compositor handoff and iOS viewport resize', () => {
+    const harness = mountHarness([userMessage('user-1')])
+    harness.scrollTo.mockClear()
+
+    // Browser fires touchcancel to hand scrolling off to compositor before
+    // touchmove crosses the 6px threshold.
+    harness.viewport.dispatchEvent(touchEvent('touchstart', { clientX: 180, clientY: 400 }))
+    window.dispatchEvent(new Event('touchcancel'))
+
+    // iOS Chrome address bar collapse/expand resizes viewport + stream grows
+    // during the handoff window — must NOT yank back to bottom.
+    harness.geometry.clientHeight = 240
+    harness.geometry.scrollHeight = 1_060
+    ResizeObserverMock.instances[0]?.trigger(harness.viewport)
+    ResizeObserverMock.instances[0]?.trigger(harness.content)
+    expect(harness.scrollTo).not.toHaveBeenCalled()
+
+    // Compositor delivers the upward scroll event: escape latches cleanly.
+    harness.viewport.scrollTop = 720
+    harness.viewport.dispatchEvent(new Event('scroll'))
+
+    harness.geometry.scrollHeight = 1_160
+    ResizeObserverMock.instances[0]?.trigger(harness.content)
+    expect(harness.viewport.scrollTop).toBe(720)
+    expect(harness.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('resumes deferred follow after touchcancel settles without upward escape', () => {
+    const harness = mountHarness([userMessage('user-1')])
+    harness.scrollTo.mockClear()
+
+    harness.viewport.dispatchEvent(touchEvent('touchstart', { clientX: 180, clientY: 400 }))
+    window.dispatchEvent(new Event('touchcancel'))
+    harness.geometry.scrollHeight = 1_080
+    ResizeObserverMock.instances[0]?.trigger(harness.content)
+    expect(harness.scrollTo).not.toHaveBeenCalled()
+
+    harness.viewport.dispatchEvent(new Event('scrollend'))
+    expect(harness.scrollTo).toHaveBeenCalledWith({ top: 880, behavior: 'auto' })
+  })
+
+  it('treats slow touch momentum tail frames (350ms gap) as physical scrolling', () => {
+    let now = 1_000
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      const harness = mountHarness([userMessage('user-1')])
+      harness.scrollTo.mockClear()
+
+      harness.viewport.dispatchEvent(new Event('touchstart', { bubbles: true }))
+      window.dispatchEvent(new Event('touchend'))
+
+      // First momentum frame arrives 350ms later (> 250ms wheel grace, < 500ms
+      // touch momentum grace): must still count as physical upward escape.
+      now += 350
+      harness.viewport.scrollTop = 700
+      harness.viewport.dispatchEvent(new Event('scroll'))
+      expect(harness.viewport.scrollTop).toBe(700)
+      expect(harness.scrollTo).not.toHaveBeenCalled()
+
+      // Subsequent content growth stays parked.
+      harness.geometry.scrollHeight = 1_120
+      ResizeObserverMock.instances[0]?.trigger(harness.content)
+      expect(harness.scrollTo).not.toHaveBeenCalled()
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('does not falsely disarm follow on iOS bottom rubber-band overscroll bounce-back', () => {
+    const harness = mountHarness([userMessage('user-1')])
+    harness.scrollTo.mockClear()
+
+    harness.viewport.dispatchEvent(touchEvent('touchstart', { clientX: 180, clientY: 500 }))
+    // Overscroll past maxScrollTop (800 -> 840) then rubber-band back to 800.
+    harness.viewport.scrollTop = 840
+    harness.viewport.dispatchEvent(new Event('scroll'))
+    window.dispatchEvent(new Event('touchend'))
+    harness.viewport.scrollTop = 815
+    harness.viewport.dispatchEvent(new Event('scroll'))
+    harness.viewport.scrollTop = 800
+    harness.viewport.dispatchEvent(new Event('scroll'))
+
+    // Follow must remain armed so the next streamed update sticks to bottom.
+    harness.geometry.scrollHeight = 1_100
+    ResizeObserverMock.instances[0]?.trigger(harness.content)
+    expect(harness.scrollTo).toHaveBeenCalledWith({ top: 900, behavior: 'auto' })
+  })
+
   it('re-arms follow after a downward wheel reaches the bottom', async () => {
     const harness = mountHarness([userMessage('user-1')])
     harness.scroll.markEscaped()

@@ -76,6 +76,129 @@ export function useChatScroll(options: UseChatScrollOptions) {
   let stickDeferred = false
   let lastScrollTop = 0
 
+  // Fallback scroll anchor for engines without native CSS `overflow-anchor`
+  // (notably iOS Safari / iOS Chrome on WKWebView). Tracks the first visible
+  // message's document-space top coordinate (`absTop`), which is invariant
+  // across user scrolling and only shifts when layout above it grows/shrinks
+  // (prepend of older history, loading spinner toggle, lazy images, Shiki).
+  let scrollAnchor: { id: string, absTop: number } | null = null
+  let scrollAnchorRaf = 0
+
+  function supportsOverflowAnchor(): boolean {
+    return typeof CSS !== 'undefined'
+      && typeof CSS.supports === 'function'
+      && CSS.supports('overflow-anchor', 'auto')
+  }
+
+  function clearScrollAnchor() {
+    scrollAnchor = null
+    if (scrollAnchorRaf) {
+      cancelAnimationFrame(scrollAnchorRaf)
+      scrollAnchorRaf = 0
+    }
+  }
+
+  // Binary search over chronological `[data-message-id]` rows for the first
+  // element whose bottom edge extends into the viewport (`O(log N)` layout
+  // reads instead of scanning every message on each frame).
+  function captureScrollAnchor(el: HTMLElement | null = scrollEl.value) {
+    if (!el || supportsOverflowAnchor()) {
+      scrollAnchor = null
+      return
+    }
+    const items = el.querySelectorAll<HTMLElement>('[data-message-id]')
+    if (items.length === 0) {
+      scrollAnchor = null
+      return
+    }
+    const rootTop = el.getBoundingClientRect().top
+    let lo = 0
+    let hi = items.length - 1
+    let foundIndex = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const itemRect = items[mid]!.getBoundingClientRect()
+      if (itemRect.bottom > rootTop + 1) {
+        foundIndex = mid
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+    while (foundIndex !== -1 && foundIndex < items.length) {
+      const rect = items[foundIndex]!.getBoundingClientRect()
+      if (rect.height > 0) break
+      foundIndex++
+    }
+    if (foundIndex === -1 || foundIndex >= items.length) {
+      scrollAnchor = null
+      return
+    }
+    const anchor = items[foundIndex]!
+    const id = anchor.dataset.messageId
+    if (!id) {
+      scrollAnchor = null
+      return
+    }
+    scrollAnchor = {
+      id,
+      absTop: el.scrollTop + anchor.getBoundingClientRect().top - rootTop,
+    }
+  }
+
+  function scheduleScrollAnchorCapture(el: HTMLElement | null = scrollEl.value) {
+    if (supportsOverflowAnchor()) return
+    if (!scrollAnchor) {
+      captureScrollAnchor(el)
+      return
+    }
+    if (scrollAnchorRaf) return
+    scrollAnchorRaf = requestAnimationFrame(() => {
+      scrollAnchorRaf = 0
+      if (followEnabled || smoothScrollActive || pinPending || pinScrollActive || lockScroll.value) return
+      captureScrollAnchor()
+    })
+  }
+
+  function compensateScrollAnchor(el: HTMLElement): boolean {
+    if (supportsOverflowAnchor()) return false
+    if (followEnabled || pinPending || pinScrollActive || smoothScrollActive || lockScroll.value) return false
+    if (!scrollAnchor) {
+      captureScrollAnchor(el)
+      return false
+    }
+    const anchorEl = findMessageElement(scrollAnchor.id)
+    if (!anchorEl) {
+      captureScrollAnchor(el)
+      return false
+    }
+    const nextAbsTop = getElementAbsoluteTop(anchorEl, el)
+    const delta = nextAbsTop - scrollAnchor.absTop
+    if (Math.abs(delta) < 1) return false
+    const maxScrollTop = Math.max(0, bottomTarget(el))
+    const target = Math.min(Math.max(0, el.scrollTop + delta), maxScrollTop)
+    if (Math.abs(target - el.scrollTop) < 1) {
+      scrollAnchor.absTop = nextAbsTop
+      return false
+    }
+    if (stickRaf) cancelAnimationFrame(stickRaf)
+    isProgrammaticScroll = true
+    programmaticTarget = target
+    el.scrollTop = target
+    lastScrollTop = el.scrollTop
+    programmaticTarget = el.scrollTop
+    scrollAnchor.absTop = getElementAbsoluteTop(anchorEl, el)
+    stickRaf = requestAnimationFrame(() => {
+      stickRaf = 0
+      if (smoothScrollActive) return
+      isProgrammaticScroll = false
+      programmaticTarget = null
+      const cur = scrollEl.value
+      if (cur) isAtBottom.value = isJumpAtBottom(cur)
+    })
+    return true
+  }
+
   function clearPendingStick() {
     if (stickRaf) {
       cancelAnimationFrame(stickRaf)
@@ -257,6 +380,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
   // Re-arm following. The content heartbeat picks it back up on the next
   // growth; used by the jump-to-bottom button and session switches.
   function followBottom() {
+    clearScrollAnchor()
     followEnabled = true
   }
 
@@ -317,6 +441,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
           return
         }
         clearPendingStick()
+        clearScrollAnchor()
         isProgrammaticScroll = true
         const max = Math.max(el.scrollHeight - el.clientHeight, 0)
         const target = Math.min(Math.max(previousScrollTop, 0), max)
@@ -423,6 +548,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
   function startSmoothScroll(root: HTMLElement, getTarget: () => number, onRelease?: () => void) {
     cancelSmoothScroll?.()
     clearPendingStick()
+    clearScrollAnchor()
     let cancelled = false
     smoothScrollActive = true
     isProgrammaticScroll = true
@@ -511,6 +637,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
 
     // Clear the previous reserve before measuring the new one; never animate
     // through two turns' unused reply room or clear spacing at animation end.
+    clearScrollAnchor()
     isProgrammaticScroll = true
     if (pinnedTurnId && pinnedTurnId !== prompt.id) {
       collapseReserveKeepingView(el, pinnedTurnId)
@@ -629,12 +756,13 @@ export function useChatScroll(options: UseChatScrollOptions) {
   function stickToBottomNow() {
     const el = scrollEl.value
     // A content update must not replace an in-flight native smooth scroll
-    // or fight an active touch gesture.
+    // or fight an active touch gesture / compositor handoff.
     if (!el || smoothScrollActive) return
-    if (touchActive) {
+    if (touchActive || touchCancelDeferring) {
       stickDeferred = true
       return
     }
+    clearScrollAnchor()
     stickDeferred = false
     const target = Math.max(0, bottomTarget(el))
     // Already at the bottom: skip issuing a no-op scrollTo and re-arming the
@@ -738,6 +866,8 @@ export function useChatScroll(options: UseChatScrollOptions) {
     const isSession = !!next && !next.startsWith('draft:')
     if (wasDraft && isSession && (pinPending || pinnedTurnId)) return
     cancelSmoothScroll?.()
+    clearTouchCancelDefer()
+    clearScrollAnchor()
     elId.clear()
     followBottom()
     // A send pin armed in the previous session must not fire against the new
@@ -831,6 +961,8 @@ export function useChatScroll(options: UseChatScrollOptions) {
 
   function onDeactivatedResetScroll() {
     cancelSmoothScroll?.()
+    clearTouchCancelDefer()
+    clearScrollAnchor()
     lockScroll.value = true
     followBottom()
     // The pin reserve (last-turn min-height) intentionally SURVIVES tab
@@ -846,6 +978,10 @@ export function useChatScroll(options: UseChatScrollOptions) {
   // `wheel` is a user-only signal — a programmatic scroll never fires it — so
   // it is the trustworthy source for "the user is moving the view".
   const PHYSICAL_SCROLL_GRACE_MS = 250
+  // Mobile momentum deceleration (especially iOS WebKit) can space late scroll
+  // frames wider than 250ms under main-thread load; keep the touch grace window
+  // wide enough that momentum tail frames are not misread as layout shifts.
+  const TOUCH_MOMENTUM_GRACE_MS = 500
   const KEY_NAV_GRACE_MS = 500
   // Exceeds typical 1-3px finger-tap wobble while latching short upward flicks
   // before the browser flushes the first touch scroll event.
@@ -857,9 +993,20 @@ export function useChatScroll(options: UseChatScrollOptions) {
   let touchStartY: number | null = null
   let touchMinY: number | null = null
   let touchMovedVertically = false
+  let touchCancelDeferring = false
+  let touchCancelDeferTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearTouchCancelDefer() {
+    touchCancelDeferring = false
+    if (touchCancelDeferTimer) {
+      clearTimeout(touchCancelDeferTimer)
+      touchCancelDeferTimer = null
+    }
+  }
 
   function onWheel(ev: WheelEvent) {
     clearPendingStick()
+    clearTouchCancelDefer()
     lastWheelAt = performance.now()
     // Upward intent must park immediately, before the browser applies the
     // wheel delta. A downward wheel already at the bottom can re-lock here
@@ -871,6 +1018,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
 
   function onTouchStart(ev: TouchEvent) {
     clearPendingStick()
+    clearTouchCancelDefer()
     touchActive = true
     stickDeferred = false
     touchMovedVertically = false
@@ -908,6 +1056,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
       // between touchmove and momentum scroll cannot yank the view back.
       if (y - touchMinY >= TOUCH_ESCAPE_SLOP_PX) {
         clearPendingStick()
+        clearTouchCancelDefer()
         handleUserScroll(true)
       }
     }
@@ -922,6 +1071,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
   }
 
   function onTouchEnd() {
+    clearTouchCancelDefer()
     const shouldCatchUp = stickDeferred && !touchMovedVertically
     stickDeferred = false
     touchMovedVertically = false
@@ -934,10 +1084,35 @@ export function useChatScroll(options: UseChatScrollOptions) {
 
   function onTouchCancel() {
     // touchcancel often hands an active touch drag off to compositor-owned
-    // scrolling; never snap back to the bottom on this path.
+    // scrolling (including on iOS WebKit before TOUCH_ESCAPE_SLOP_PX is hit);
+    // hold off stickToBottomNow briefly so ResizeObserver (address bar resize)
+    // or streaming mutations cannot kill the incoming fling.
     stickDeferred = false
     touchMovedVertically = false
     resetTouchGesture()
+    clearTouchCancelDefer()
+    touchCancelDeferring = true
+    touchCancelDeferTimer = setTimeout(() => {
+      touchCancelDeferTimer = null
+      touchCancelDeferring = false
+      const el = scrollEl.value
+      if (stickDeferred && el && followEnabled && isActive.value && !lockScroll.value && !isNearBottom(el)) {
+        stickToBottomNow()
+      } else {
+        stickDeferred = false
+      }
+    }, PHYSICAL_SCROLL_GRACE_MS)
+  }
+
+  function onScrollEnd() {
+    if (!touchCancelDeferring) return
+    clearTouchCancelDefer()
+    const el = scrollEl.value
+    if (stickDeferred && el && followEnabled && isActive.value && !lockScroll.value && !isNearBottom(el)) {
+      stickToBottomNow()
+    } else {
+      stickDeferred = false
+    }
   }
 
   // --- Physical-gesture latches for the scroll paths that bypass `wheel` ---
@@ -966,7 +1141,13 @@ export function useChatScroll(options: UseChatScrollOptions) {
     const el = scrollEl.value
     if (!el) return
     const top = el.scrollTop
-    const isScrollingUp = top < lastScrollTop
+    // Clamp against [0, maxScrollTop] when deciding direction so iOS WebKit
+    // rubber-band overscroll bounce-back at the bottom (scrollTop > max -> max)
+    // is never misread as the user scrolling upward into history.
+    const maxScrollTop = Math.max(0, bottomTarget(el))
+    const clampedTop = Math.min(Math.max(top, 0), maxScrollTop)
+    const prevClampedTop = Math.min(Math.max(lastScrollTop, 0), maxScrollTop)
+    const isScrollingUp = clampedTop < prevClampedTop
     lastScrollTop = top
     // Frozen while the pin's entrance tween animates, or the jump button would
     // flash for its whole flight; the settle timer refreshes it on landing.
@@ -984,7 +1165,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
     // short-lived gesture latches must survive the browser's post-input event
     // ordering. Pointer drag and keyboard paging are latched alongside them.
     const now = performance.now()
-    const touchPhysical = touchActive || now - lastTouchScrollAt < PHYSICAL_SCROLL_GRACE_MS
+    const touchPhysical = touchActive || now - lastTouchScrollAt < TOUCH_MOMENTUM_GRACE_MS
     const physical = pointerActive
       || touchPhysical
       || now - lastWheelAt < PHYSICAL_SCROLL_GRACE_MS
@@ -997,7 +1178,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
     if (isProgrammaticScroll) {
       const isProgrammaticLanding
         = programmaticTarget !== null && Math.abs(top - programmaticTarget) <= 1
-      if (smoothScrollActive || !physical || !isScrollingUp || isProgrammaticLanding) {
+      if (smoothScrollActive || !physical || isProgrammaticLanding || (followEnabled && !isScrollingUp)) {
         return
       }
       clearPendingStick()
@@ -1007,7 +1188,12 @@ export function useChatScroll(options: UseChatScrollOptions) {
     // and touchend cannot turn momentum into a fake layout scroll.
     if (touchPhysical) lastTouchScrollAt = now
     if (physical) {
+      if (isScrollingUp) {
+        clearTouchCancelDefer()
+        stickDeferred = false
+      }
       handleUserScroll(isScrollingUp)
+      if (!followEnabled) scheduleScrollAnchorCapture()
       return
     }
     // Layout displacement while following: heal it. Completion re-renders can
@@ -1015,6 +1201,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
     // back — the follow heartbeat may see neither a mutation nor a resize, so
     // this scroll event is the only wake-up we get.
     if (followEnabled && !isNearBottom(el)) stickToBottomNow()
+    else if (!followEnabled) scheduleScrollAnchorCapture()
   }
 
   function handleUserScroll(isScrollingUp: boolean) {
@@ -1033,9 +1220,20 @@ export function useChatScroll(options: UseChatScrollOptions) {
       // "relock shortly after a downward pause" timer: it would re-arm follow
       // on any small downward nudge while a turn is parked, and the next
       // streamed token would yank the parked view to the bottom.
+      clearScrollAnchor()
       followEnabled = true
     }
   }
+
+  // On engines without native `overflow-anchor` (iOS WebKit), capture the
+  // currently visible anchor message right before Vue prepends older messages
+  // at the head of the list so `onContentChanged` can hold the exact viewport
+  // position on the same frame before paint.
+  watch(() => messages.value[0]?.id, (nextHead, prevHead) => {
+    if (!nextHead || !prevHead || nextHead === prevHead) return
+    if (supportsOverflowAnchor() || followEnabled || pinPending || pinScrollActive || smoothScrollActive || lockScroll.value) return
+    captureScrollAnchor()
+  }, { flush: 'pre' })
 
   // ── Pinned-turn identity migration ─────────────────────────────────────
   // Stream completion swaps the opening user message's render id (temp →
@@ -1082,6 +1280,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
     if (pinPending && tryApplyPin(el)) return
     if (followEnabled) stickToBottomNow()
     else if (!pinScrollActive) {
+      compensateScrollAnchor(el)
       isAtBottom.value = isJumpAtBottom(el)
       scheduleAtBottomRefresh()
     }
@@ -1091,6 +1290,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
     lastScrollTop = el.scrollTop
     el.addEventListener('wheel', onWheel, { passive: true })
     el.addEventListener('scroll', onScrollEvent, { passive: true })
+    el.addEventListener('scrollend', onScrollEnd, { passive: true })
     // Physical-gesture latches: pointerdown on the element covers scrollbar
     // drags and selection auto-scroll; pointerup goes on window because a
     // drag often releases outside the element. Keydown on window because the
@@ -1113,6 +1313,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
     if (el) {
       el.removeEventListener('wheel', onWheel)
       el.removeEventListener('scroll', onScrollEvent)
+      el.removeEventListener('scrollend', onScrollEnd)
       el.removeEventListener('pointerdown', onPointerDown)
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchmove', onTouchMove)
@@ -1123,6 +1324,8 @@ export function useChatScroll(options: UseChatScrollOptions) {
     window.removeEventListener('touchcancel', onTouchCancel)
     window.removeEventListener('keydown', onKeyNav)
     clearPendingStick()
+    clearTouchCancelDefer()
+    clearScrollAnchor()
     stickDeferred = false
     pointerActive = false
     touchActive = false
@@ -1158,15 +1361,16 @@ export function useChatScroll(options: UseChatScrollOptions) {
   }, { immediate: true })
 
   // Prepend of older history is a deliberate move away from the bottom, so it
-  // escapes: the browser's native `overflow-anchor` keeps the visible content
-  // stationary across the insert — continuously, including through the async
-  // layout settles that follow it. No manual scrollTop compensation: a one-shot
-  // adjustment cannot track the async reflow (Shiki, KaTeX, images, fonts) that
-  // keeps resizing rows after the DOM lands — it was tried, and each prepend
-  // batch twitched while the pin drifted off its offset. Never set
-  // `overflow-anchor: none` on the viewport either.
+  // escapes: on browsers with native `overflow-anchor` (Chromium, Firefox),
+  // CSS scroll anchoring keeps the visible content stationary across both the
+  // insert and later async layout settles (never set `overflow-anchor: none`
+  // on the viewport). On engines without `overflow-anchor` (iOS WebKit /
+  // Safari / iOS Chrome), capture the visible message anchor here so
+  // `compensateScrollAnchor` preserves the viewport across the prepend and
+  // subsequent offscreen reflow.
   function suppressAutoScrollForPrepend() {
     markEscaped()
+    captureScrollAnchor()
   }
 
   onBeforeUnmount(() => {
