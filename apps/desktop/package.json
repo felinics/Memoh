@@ -63,7 +63,7 @@
     "png-to-ico": "^3.0.1",
     "sharp": "^0.35.5",
     "shiki": "^3.23.0",
-    "stream-diffs": "0.0.5",
+    "stream-diffs": "0.0.7",
     "typescript": "~6.0.3",
     "vee-validate": "^4.15.1",
     "vite": "~8.1.6",
