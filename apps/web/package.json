@@ -1,6 +1,6 @@
 {
   "name": "@memohai/web",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/felinics/Memoh.git",
@@ -33,6 +33,9 @@
     "@fontsource-variable/instrument-sans": "^5.2.8",
     "@fontsource-variable/inter": "^5.2.8",
     "@internationalized/date": "^3.12.2",
+    "@json-render/core": "0.23.1",
+    "@json-render/directives": "0.23.1",
+    "@json-render/vue": "0.23.1",
     "@memohai/icon": "workspace:*",
     "@memohai/sdk": "workspace:*",
     "@pinia/colada": "^0.21.2",

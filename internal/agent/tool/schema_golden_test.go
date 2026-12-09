@@ -63,6 +63,16 @@ var schemaGoldenTools = map[string]func(t *testing.T) []toolexec.Tool{
 		}
 		return tools
 	},
+	"generative_ui": func(t *testing.T) []toolexec.Tool {
+		session := goldenSession
+		session.CurrentPlatform = "web"
+		session.SessionType = sessionmode.Chat
+		tools, err := NewGenerativeUIProvider(nil).Tools(context.Background(), session)
+		if err != nil {
+			t.Fatalf("tools: %v", err)
+		}
+		return tools
+	},
 }
 
 func providerTools(provider ToolProvider) func(t *testing.T) []toolexec.Tool {

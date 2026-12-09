@@ -2,6 +2,7 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import type { EChartsCoreOption } from 'echarts/core'
 
 export type ChartType = 'bar' | 'line' | 'area' | 'pie'
+export type ChartOrientation = 'vertical' | 'horizontal'
 export type ChartLegendPosition = 'auto' | 'top' | 'bottom' | 'right' | 'none'
 
 export interface ChartSeries {
@@ -27,6 +28,7 @@ export interface MemohChartTheme {
 
 export interface DataChartOptionInput {
   type: ChartType
+  orientation?: ChartOrientation
   categories?: string[]
   series?: ChartSeries[]
   pieItems?: ChartPieItem[]
@@ -34,6 +36,7 @@ export interface DataChartOptionInput {
   smooth?: boolean
   showSymbol?: boolean
   legend?: ChartLegendPosition
+  yAxisMin?: number
   yAxisMax?: number
   xAxisLabelRotate?: number
   xAxisLabelFormatter?: (label: string) => string
@@ -340,13 +343,32 @@ export function buildChartOption(
   }
 
   const isBar = input.type === 'bar'
+  const isHorizontalBar = isBar && input.orientation === 'horizontal'
   const isArea = input.type === 'area'
   const stacked = Boolean(input.stacked)
   const categories = input.categories ?? []
   const legend = buildLegendConfig(legendPos, seriesList.map(s => s.name), theme)
 
+  let autoScaleLine = false
+  if (input.type === 'line' && input.yAxisMin === undefined) {
+    let minVal = Infinity
+    let maxVal = -Infinity
+    let finiteCount = 0
+    for (const s of seriesList) {
+      for (const v of s.data) {
+        if (!Number.isFinite(v)) continue
+        finiteCount += 1
+        if (v < minVal) minVal = v
+        if (v > maxVal) maxVal = v
+      }
+    }
+    if (finiteCount >= 2 && minVal > 0 && maxVal > minVal && (maxVal - minVal) / maxVal < 0.4) {
+      autoScaleLine = true
+    }
+  }
+
   const gridTop = legendPos === 'top' ? 36 : 14
-  const gridBottom = input.xAxisLabelRotate
+  const gridBottom = !isHorizontalBar && input.xAxisLabelRotate
     ? 64
     : legendPos === 'bottom'
       ? 40
@@ -356,13 +378,16 @@ export function buildChartOption(
     const color = theme.series[idx % theme.series.length] ?? theme.bar
     if (isBar) {
       const isTopCap = !stacked || idx === seriesList.length - 1
+      const capRadius: [number, number, number, number] = isHorizontalBar ? [0, 3, 3, 0] : [3, 3, 0, 0]
       return {
         name: s.name,
         type: 'bar' as const,
-        ...(stacked ? { stack: 'total' } : { barMaxWidth: 32 }),
+        ...(stacked
+          ? { stack: 'total', ...(isHorizontalBar ? { barMaxWidth: 24 } : {}) }
+          : { barMaxWidth: isHorizontalBar ? 24 : 32 }),
         itemStyle: {
           color,
-          ...(isTopCap ? { borderRadius: [3, 3, 0, 0] as [number, number, number, number] } : {}),
+          ...(isTopCap ? { borderRadius: capRadius } : {}),
         },
         data: s.data,
       }
@@ -397,6 +422,36 @@ export function buildChartOption(
     }
   })
 
+  const categoryAxis = {
+    type: 'category' as const,
+    ...(isHorizontalBar ? { inverse: true } : {}),
+    data: categories,
+    axisTick: { show: false },
+    axisLine: { lineStyle: { color: theme.line } },
+    axisLabel: {
+      color: theme.text,
+      fontFamily: theme.fontFamily,
+      fontSize: isHorizontalBar ? 11 : 10,
+      ...(!isHorizontalBar && input.xAxisLabelRotate ? { rotate: input.xAxisLabelRotate } : {}),
+      ...(input.xAxisLabelFormatter ? { formatter: input.xAxisLabelFormatter } : {}),
+    },
+  }
+
+  const valueAxis = {
+    type: 'value' as const,
+    ...(input.yAxisMin !== undefined ? { min: input.yAxisMin } : {}),
+    ...(input.yAxisMax !== undefined ? { max: input.yAxisMax } : {}),
+    ...(autoScaleLine ? { scale: true } : {}),
+    axisLine: { show: false },
+    splitLine: { lineStyle: { color: theme.line } },
+    axisLabel: {
+      color: theme.text,
+      fontFamily: theme.fontFamily,
+      fontSize: 10,
+      formatter: input.yAxisLabelFormatter ?? formatValue,
+    },
+  }
+
   return {
     textStyle: { fontFamily: theme.fontFamily },
     tooltip: {
@@ -416,36 +471,13 @@ export function buildChartOption(
     ...(legend ? { legend } : {}),
     grid: {
       left: 8,
-      right: 8,
+      right: isHorizontalBar ? 16 : 8,
       top: gridTop,
       bottom: gridBottom,
       containLabel: true,
     },
-    xAxis: {
-      type: 'category',
-      data: categories,
-      axisTick: { show: false },
-      axisLine: { lineStyle: { color: theme.line } },
-      axisLabel: {
-        color: theme.text,
-        fontFamily: theme.fontFamily,
-        fontSize: 10,
-        ...(input.xAxisLabelRotate ? { rotate: input.xAxisLabelRotate } : {}),
-        ...(input.xAxisLabelFormatter ? { formatter: input.xAxisLabelFormatter } : {}),
-      },
-    },
-    yAxis: {
-      type: 'value',
-      ...(input.yAxisMax !== undefined ? { max: input.yAxisMax } : {}),
-      axisLine: { show: false },
-      splitLine: { lineStyle: { color: theme.line } },
-      axisLabel: {
-        color: theme.text,
-        fontFamily: theme.fontFamily,
-        fontSize: 10,
-        formatter: input.yAxisLabelFormatter ?? formatValue,
-      },
-    },
+    xAxis: isHorizontalBar ? valueAxis : categoryAxis,
+    yAxis: isHorizontalBar ? categoryAxis : valueAxis,
     series,
   }
 }

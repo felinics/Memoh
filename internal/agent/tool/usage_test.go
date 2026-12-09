@@ -201,7 +201,8 @@ func TestBuiltInToolsHaveUsageGuidanceOrExplicitExemption(t *testing.T) {
 		ToolComputerAction():       "browser",
 		ToolBrowserRemoteSession(): "browser",
 
-		ToolAskUser(): "user-input",
+		ToolAskUser():              "user-input",
+		ToolGetGenerativeUIGuide(): "generative-ui",
 
 		ToolGenerateImage(): "image-gen",
 	}
@@ -240,8 +241,12 @@ func TestMessageProviderUsageGatesRegisteredTools(t *testing.T) {
 
 	got := provider.Usage(context.Background(), session, availableToolsForTest(ToolSend()))
 	assertUsageItemsAreBulleted(t, got)
+	assertNoMultipleToolSentencesOnOneLine(t, got)
 	if !strings.Contains(got, "`send`") {
 		t.Fatalf("Usage with send should mention send, got:\n%s", got)
+	}
+	if strings.Contains(got, "`spec`") || strings.Contains(got, "Generative UI") {
+		t.Fatalf("MessageProvider.Usage must not leak Generative UI terminology, got:\n%s", got)
 	}
 	if strings.Contains(got, "`react`") {
 		t.Fatalf("Usage with only send should not mention react, got:\n%s", got)

@@ -102,7 +102,7 @@ var screenshotJPEGCandidates = []screenshotJPEGCandidate{
 }
 
 type Workspace interface {
-	BotDisplayEnabled(ctx context.Context, botID string) bool
+	BotDisplayEnabled(ctx context.Context, botID string) (bool, error)
 	DisplaySocketPath(botID string) string
 }
 
@@ -261,8 +261,24 @@ func dialRFBSocket(ctx context.Context, socketPath string) (net.Conn, error) {
 	return dialer.DialContext(ctx, "unix", filepath.Clean(socketPath))
 }
 
-func (s *Service) Status(ctx context.Context, botID string) Status {
+func (s *Service) Status(ctx context.Context, botID string) (Status, error) {
+	if s == nil || s.workspace == nil {
+		return Status{
+			Transport:         TransportWebRTC,
+			Encoder:           EncoderGStreamer,
+			UnavailableReason: "manager not configured",
+		}, nil
+	}
+	enabled, err := s.workspace.BotDisplayEnabled(ctx, botID)
+	if err != nil {
+		return Status{}, err
+	}
+	return s.StatusWithEnabled(ctx, botID, enabled), nil
+}
+
+func (s *Service) StatusWithEnabled(ctx context.Context, botID string, enabled bool) Status {
 	status := Status{
+		Enabled:   enabled,
 		Transport: TransportWebRTC,
 		Encoder:   EncoderGStreamer,
 	}
@@ -271,7 +287,6 @@ func (s *Service) Status(ctx context.Context, botID string) Status {
 		return status
 	}
 
-	status.Enabled = s.workspace.BotDisplayEnabled(ctx, botID)
 	gstLaunch, gstErr := resolveGSTLaunch()
 	status.EncoderAvailable = gstErr == nil && strings.TrimSpace(gstLaunch) != ""
 
@@ -293,7 +308,11 @@ func (s *Service) Answer(ctx context.Context, botID string, req OfferRequest) (O
 	if s == nil || s.workspace == nil {
 		return OfferResponse{}, ErrManagerUnavailable
 	}
-	if !s.workspace.BotDisplayEnabled(ctx, botID) {
+	enabled, err := s.workspace.BotDisplayEnabled(ctx, botID)
+	if err != nil {
+		return OfferResponse{}, err
+	}
+	if !enabled {
 		return OfferResponse{}, ErrDisplayDisabled
 	}
 	if strings.TrimSpace(req.SDP) == "" {
@@ -354,7 +373,11 @@ func (s *Service) Screenshot(ctx context.Context, botID string) ([]byte, string,
 	if s == nil || s.workspace == nil {
 		return nil, "", ErrManagerUnavailable
 	}
-	if !s.workspace.BotDisplayEnabled(ctx, botID) {
+	enabled, err := s.workspace.BotDisplayEnabled(ctx, botID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !enabled {
 		return nil, "", ErrDisplayDisabled
 	}
 	if !s.displayReachable(ctx, botID) {
@@ -417,7 +440,11 @@ func (s *Service) ControlInputs(ctx context.Context, botID string, events []Cont
 	if s == nil || s.workspace == nil {
 		return ErrManagerUnavailable
 	}
-	if !s.workspace.BotDisplayEnabled(ctx, botID) {
+	enabled, err := s.workspace.BotDisplayEnabled(ctx, botID)
+	if err != nil {
+		return err
+	}
+	if !enabled {
 		return ErrDisplayDisabled
 	}
 	if !s.displayReachable(ctx, botID) {

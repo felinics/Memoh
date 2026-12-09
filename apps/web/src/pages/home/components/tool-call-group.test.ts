@@ -261,6 +261,18 @@ describe('ToolCallGroup adaptive header layers', () => {
     expect(header).not.toContain('step')
   })
 
+  it('treats get_generative_ui_guide as a loading step alongside real work', () => {
+    const root = mountGroup([
+      toolBlock('web_search', { query: 'cloud pricing' }),
+      toolBlock('get_generative_ui_guide', {}),
+    ], false)
+
+    const header = headerText(root)
+    expect(header).toContain('Explored')
+    expect(header).toContain('1 search')
+    expect(header).not.toContain('step')
+  })
+
   it('keeps a lone live tool on its own specific label, no phase verb', () => {
     const root = mountGroup([
       toolBlock('read', { path: 'src/main.ts' }),

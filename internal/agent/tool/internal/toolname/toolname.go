@@ -75,12 +75,13 @@ func ToolComputerObserve() Name      { return newName("computer_observe") }
 func ToolComputerAction() Name       { return newName("computer_action") }
 func ToolBrowserRemoteSession() Name { return newName("browser_remote_session") }
 
-func ToolWebSearch() Name       { return newName("web_search") }
-func ToolWebFetch() Name        { return newName("web_fetch") }
-func ToolGenerateImage() Name   { return newName("generate_image") }
-func ToolGenerateVideo() Name   { return newName("generate_video") }
-func ToolTranscribeAudio() Name { return newName("transcribe_audio") }
-func ToolAskUser() Name         { return newName(userinput.ToolNameAskUser) }
+func ToolWebSearch() Name            { return newName("web_search") }
+func ToolWebFetch() Name             { return newName("web_fetch") }
+func ToolGenerateImage() Name        { return newName("generate_image") }
+func ToolGenerateVideo() Name        { return newName("generate_video") }
+func ToolTranscribeAudio() Name      { return newName("transcribe_audio") }
+func ToolAskUser() Name              { return newName(userinput.ToolNameAskUser) }
+func ToolGetGenerativeUIGuide() Name { return newName("get_generative_ui_guide") }
 
 func ToolDescribe() Name { return newName(toolbridge.DescribeToolName) }
 func ToolCall() Name     { return newName(toolbridge.CallToolName) }
@@ -98,7 +99,7 @@ var all = []Name{
 	ToolListWorkdirs(), ToolListACPAgents(),
 	ToolListSchedule(), ToolGetSchedule(), ToolCreateSchedule(), ToolUpdateSchedule(), ToolDeleteSchedule(), ToolNotifyUser(),
 	ToolBrowserAction(), ToolBrowserObserve(), ToolComputerObserve(), ToolComputerAction(), ToolBrowserRemoteSession(),
-	ToolWebSearch(), ToolWebFetch(), ToolGenerateImage(), ToolGenerateVideo(), ToolTranscribeAudio(), ToolAskUser(),
+	ToolWebSearch(), ToolWebFetch(), ToolGenerateImage(), ToolGenerateVideo(), ToolTranscribeAudio(), ToolAskUser(), ToolGetGenerativeUIGuide(),
 }
 
 // All returns the complete built-in Memoh tool catalog.

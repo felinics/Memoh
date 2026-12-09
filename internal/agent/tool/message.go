@@ -225,6 +225,17 @@ func PlatformRendersMarkdownMath(platform string) bool {
 	return false
 }
 
+// PlatformRendersGenerativeUI reports whether a platform's chat client renders
+// inline ```spec Generative UI blocks (Memoh Web and Desktop local channels).
+// External IM channels do not render inline Generative UI blocks.
+func PlatformRendersGenerativeUI(platform string) bool {
+	switch strings.ToLower(strings.TrimSpace(platform)) {
+	case "web", "local":
+		return true
+	}
+	return false
+}
+
 func sendToolPromptMetadata(session SessionContext) (description string, platformDescription string, targetDescription string, required []string) {
 	if session.SessionType == sessionmode.Discuss {
 		if session.CanOmitMessagingTarget() {

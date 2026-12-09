@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,6 +14,8 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/felinics/memoh/internal/bots"
+	"github.com/felinics/memoh/internal/errs"
+	"github.com/felinics/memoh/internal/workspace/bridge"
 	pb "github.com/felinics/memoh/internal/workspace/bridgepb"
 	"github.com/felinics/memoh/internal/workspace/shellenv"
 )
@@ -71,6 +74,7 @@ func (h *ContainerdHandler) GetTerminalInfo(c echo.Context) error {
 // @Success 101 "WebSocket upgrade"
 // @Failure 400 {object} server.Problem
 // @Failure 500 {object} server.Problem
+// @Failure 503 {object} server.Problem
 // @Router /bots/{bot_id}/container/terminal/ws [get].
 func (h *ContainerdHandler) HandleTerminalWS(c echo.Context) error {
 	botID, err := h.requireBotAccessWithPermission(c, bots.PermissionWorkspaceExec)
@@ -85,7 +89,7 @@ func (h *ContainerdHandler) HandleTerminalWS(c echo.Context) error {
 
 	client, err := h.manager.NativeMCPClient(ctx, botID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError).WithInternal(err)
+		return terminalWorkspaceClientError(err)
 	}
 
 	cols := parseUint32Query(c, "cols", 80)
@@ -207,6 +211,13 @@ func (h *ContainerdHandler) serveTerminal(ctx context.Context, conn *websocket.C
 	}()
 
 	<-done
+}
+
+func terminalWorkspaceClientError(err error) error {
+	if errors.Is(err, bridge.ErrUnavailable) {
+		return workspaceUnavailableError(err)
+	}
+	return errs.Wrap(err, "connect workspace terminal")
 }
 
 func parseUint32Query(c echo.Context, name string, fallback uint32) uint32 {

@@ -47,10 +47,16 @@ func (s *Service) prepareExternalFork(ctx context.Context, botID, sessionID, tur
 	}
 	sess, err := s.sessionService.Get(ctx, sessionID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, db.ErrNotFound) {
+			return nil, fmt.Errorf("%w: %w", session.ErrForkSourceNotFound, err)
+		}
 		return nil, err
 	}
 	if err := validateSessionBot(botID, sessionID, sess.BotID); err != nil {
 		return nil, err
+	}
+	if sess.Type != session.TypeChat {
+		return nil, session.ErrForkSourceNotChat
 	}
 	forker, ok := external.As[external.ThreadForker](s.runtimes, session.RuntimeTypeOf(sess))
 	if !ok {
@@ -93,6 +99,19 @@ func (s *Service) runtimeTurnIDForTurn(ctx context.Context, botID, sessionID, tu
 	pgTurnID, err := db.ParseUUID(turnID)
 	if err != nil {
 		return "", fmt.Errorf("invalid turn id: %w", err)
+	}
+	historyTurn, err := s.queries.GetHistoryTurnByID(ctx, sqlc.GetHistoryTurnByIDParams{
+		OldTurnID: pgTurnID,
+		SessionID: pgSessionID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, db.ErrNotFound) {
+			return "", fmt.Errorf("%w: %w", session.ErrForkSourceNotReply, err)
+		}
+		return "", fmt.Errorf("load fork source turn: %w", err)
+	}
+	if !historyTurn.AssistantMessageID.Valid {
+		return "", session.ErrForkSourceNotReply
 	}
 	runtimeTurnID, err := s.queries.GetTurnAgentTurnID(ctx, sqlc.GetTurnAgentTurnIDParams{
 		BotID:     pgBotID,

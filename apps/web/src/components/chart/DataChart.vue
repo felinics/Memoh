@@ -20,6 +20,7 @@ import {
   buildChartOption,
   useChartTheme,
   type ChartLegendPosition,
+  type ChartOrientation,
   type ChartPieItem,
   type ChartSeries,
   type ChartType,
@@ -39,6 +40,7 @@ const UPDATE_OPTIONS = { notMerge: true } as const
 
 const props = withDefaults(defineProps<{
   type: ChartType
+  orientation?: ChartOrientation
   categories?: string[]
   series?: ChartSeries[]
   pieItems?: ChartPieItem[]
@@ -47,6 +49,7 @@ const props = withDefaults(defineProps<{
   showSymbol?: boolean
   legend?: ChartLegendPosition
   height?: string | number
+  yAxisMin?: number
   yAxisMax?: number
   xAxisLabelRotate?: number
   xAxisLabelFormatter?: (label: string) => string
@@ -54,6 +57,7 @@ const props = withDefaults(defineProps<{
   valueFormatter?: (value: number) => string
   tooltipValueLabel?: string
 }>(), {
+  orientation: 'vertical',
   categories: () => [],
   series: () => [],
   pieItems: undefined,
@@ -80,6 +84,7 @@ const option = computed(() =>
   buildChartOption(
     {
       type: props.type,
+      orientation: props.orientation,
       categories: props.categories,
       series: props.series,
       pieItems: props.pieItems,
@@ -87,6 +92,7 @@ const option = computed(() =>
       smooth: props.smooth,
       showSymbol: props.showSymbol,
       legend: props.legend,
+      yAxisMin: props.yAxisMin,
       yAxisMax: props.yAxisMax,
       xAxisLabelRotate: props.xAxisLabelRotate,
       xAxisLabelFormatter: props.xAxisLabelFormatter,

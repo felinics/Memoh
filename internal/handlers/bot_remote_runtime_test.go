@@ -2,55 +2,14 @@ package handlers
 
 import (
 	"context"
-	"errors"
-	"net/http"
 	"testing"
 
-	"github.com/labstack/echo/v4"
-
-	"github.com/felinics/memoh/internal/apperror"
-	"github.com/felinics/memoh/internal/errs"
 	"github.com/felinics/memoh/internal/settings"
 	"github.com/felinics/memoh/internal/workspace"
 )
 
-func TestWorkspaceTargetHTTPError(t *testing.T) {
-	for name, tc := range map[string]struct {
-		err  error
-		code int
-	}{
-		"owner mismatch":        {workspace.ErrRemoteRuntimeOwnerMismatch, http.StatusConflict},
-		"client too old":        {workspace.ErrRemoteRuntimeClientUpdateNeeded, http.StatusConflict},
-		"workspace unreachable": {bridgeUnavailable(), http.StatusServiceUnavailable},
-		"unexpected failure":    {errors.New("boom"), 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := workspaceTargetHTTPError(tc.err)
-			var httpErr *echo.HTTPError
-			if tc.code == http.StatusServiceUnavailable {
-				if got := apperror.CodeOf(err); got != apperror.CodeWorkspaceUnreachable {
-					t.Fatalf("code = %q, want %q", got, apperror.CodeWorkspaceUnreachable)
-				}
-				if got := errs.FaultOf(err); got != apperror.FaultDependency {
-					t.Fatalf("fault = %q, want dependency", got)
-				}
-				return
-			}
-			if tc.code == 0 {
-				// An unexpected failure is returned with its cause for the
-				// boundary to answer as internal and record.
-				if errors.As(err, &httpErr) || !errors.Is(err, tc.err) {
-					t.Fatalf("error = %v, want the cause without an HTTP status", err)
-				}
-				return
-			}
-			if !errors.As(err, &httpErr) || httpErr.Code != tc.code {
-				t.Fatalf("error = %v, want HTTP %d", err, tc.code)
-			}
-		})
-	}
-}
-
+// workspaceTargetHTTPError sentinel and fallback contracts are covered by
+// TestErrorMapperContracts in error_mapper_contract_test.go.
 type fakeWorkspaceTargetService struct {
 	target workspace.WorkspaceTarget
 }

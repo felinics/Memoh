@@ -87,14 +87,18 @@ func (h *ContainerdHandler) GetDisplayInfo(c echo.Context) error {
 		return c.JSON(http.StatusOK, resp)
 	}
 
-	resp.Enabled = h.manager.BotDisplayEnabled(ctx, botID)
+	enabled, err := h.manager.BotDisplayEnabled(ctx, botID)
+	if err != nil {
+		return errs.Wrap(err, "check bot display enabled")
+	}
+	resp.Enabled = enabled
 	if _, err := h.manager.NativeMCPClient(ctx, botID); err != nil {
 		// unavailable_reason is a wire-level enum consumed by older Desktop clients.
 		resp.UnavailableReason = "container not reachable"
 		return c.JSON(http.StatusOK, resp)
 	}
 
-	status := h.displayService.Status(ctx, botID)
+	status := h.displayService.StatusWithEnabled(ctx, botID, enabled)
 	resp.Available = status.Available
 	resp.Running = status.Running
 	resp.Transport = status.Transport
@@ -290,7 +294,11 @@ func (h *ContainerdHandler) PrepareDisplay(c echo.Context) error {
 	if h.manager == nil {
 		return fail("checking", apperror.New(apperror.CodeWorkspaceManagerUnavailable, nil))
 	}
-	if !h.manager.BotDisplayEnabled(ctx, botID) {
+	enabled, err := h.manager.BotDisplayEnabled(ctx, botID)
+	if err != nil {
+		return fail("checking", errs.Wrap(err, "check bot display enabled"))
+	}
+	if !enabled {
 		return fail("checking", apperror.New(apperror.CodeWorkspaceDisplayDisabled, nil))
 	}
 

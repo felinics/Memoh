@@ -424,3 +424,24 @@ func TestGenerateSystemSectionsOutputFormattingFollowsPlatform(t *testing.T) {
 		}
 	})
 }
+
+func TestGenerateSystemSectionsOmitsStaticGenerativeUICatalog(t *testing.T) {
+	t.Parallel()
+
+	// The full Generative UI guide is served on demand through the
+	// get_generative_ui_guide tool instead of inflating every turn's static
+	// system prompt.
+	for _, platform := range []string{"web", "local", "telegram", ""} {
+		t.Run("platform/"+platform, func(t *testing.T) {
+			t.Parallel()
+			rendered := GenerateSystemPrompt(SystemPromptParams{
+				SessionType: sessionmode.Chat,
+				Timezone:    "UTC",
+				Platform:    platform,
+			})
+			if strings.Contains(rendered, "```spec") || strings.Contains(rendered, "Inline Generative UI") {
+				t.Fatalf("static system prompt for platform %q should not embed Generative UI catalog", platform)
+			}
+		})
+	}
+}

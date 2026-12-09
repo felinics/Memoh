@@ -64,12 +64,13 @@ func ToolComputerObserve() ToolName      { return toolname.ToolComputerObserve()
 func ToolComputerAction() ToolName       { return toolname.ToolComputerAction() }
 func ToolBrowserRemoteSession() ToolName { return toolname.ToolBrowserRemoteSession() }
 
-func ToolWebSearch() ToolName       { return toolname.ToolWebSearch() }
-func ToolWebFetch() ToolName        { return toolname.ToolWebFetch() }
-func ToolGenerateImage() ToolName   { return toolname.ToolGenerateImage() }
-func ToolGenerateVideo() ToolName   { return toolname.ToolGenerateVideo() }
-func ToolTranscribeAudio() ToolName { return toolname.ToolTranscribeAudio() }
-func ToolAskUser() ToolName         { return toolname.ToolAskUser() }
+func ToolWebSearch() ToolName            { return toolname.ToolWebSearch() }
+func ToolWebFetch() ToolName             { return toolname.ToolWebFetch() }
+func ToolGenerateImage() ToolName        { return toolname.ToolGenerateImage() }
+func ToolGenerateVideo() ToolName        { return toolname.ToolGenerateVideo() }
+func ToolTranscribeAudio() ToolName      { return toolname.ToolTranscribeAudio() }
+func ToolAskUser() ToolName              { return toolname.ToolAskUser() }
+func ToolGetGenerativeUIGuide() ToolName { return toolname.ToolGetGenerativeUIGuide() }
 
 func toolRef(name ToolName) string {
 	return "`" + name.String() + "`"

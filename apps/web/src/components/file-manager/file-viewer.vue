@@ -31,10 +31,11 @@ import {
   getBotsByBotIdContainerFsDownload,
 } from '@memohai/sdk'
 import type { HandlersFsFileInfo } from '@memohai/sdk'
-import { apiErrorStatus, resolveApiErrorMessage } from '@/utils/api-error'
+import { apiErrorStatus, parseMemohError, resolveApiErrorMessage } from '@/utils/api-error'
 import CodeEditor from '@/components/code-surface/CodeEditor.vue'
 import CodeDiff from '@/components/code-surface/CodeDiff.vue'
 import { useCodeSurfaceAppearance } from '@/components/code-surface/theme'
+
 import { sdkApiUrl, sdkAuthQuery } from '@/lib/api-client'
 import { fetchBoundedBlob } from '@/lib/bounded-fetch'
 import { formatRelativeTime } from '@/utils/date-time'
@@ -615,7 +616,10 @@ async function handleSave(force = false): Promise<boolean> {
     return !isDirty.value
   } catch (error) {
     if (snapshot.generation !== fileGeneration) return false
-    if (apiErrorStatus(error) === 409) {
+    const errorCode = parseMemohError(error)?.code
+    const isRevisionConflict = errorCode === 'workspace_file.revision_conflict'
+      || ((!errorCode || errorCode === 'http.conflict') && apiErrorStatus(error) === 409)
+    if (isRevisionConflict) {
       // A 409 means our baseline is stale; bumping the disk state surfaces
       // "Try again" (Reload) as the chip's primary affordance and prevents a
       // Cmd+S loop from re-POSTing with the same stale expectedRevision.

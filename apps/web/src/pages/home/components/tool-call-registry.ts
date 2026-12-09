@@ -154,10 +154,11 @@ export function isReadOnlyTool(toolName: string): boolean {
   return READONLY_TOOLS.has(toolName)
 }
 
-// tool_describe only loads on-demand tool definitions before they run; the
-// group header counts the tools that ran, not the loading step.
+// tool_describe and get_generative_ui_guide only load on-demand definitions or
+// UI specs before the real work runs; the group header counts the work, not
+// the loading step.
 export function isToolLoadingStep(toolName: string): boolean {
-  return toolName === 'tool_describe'
+  return toolName === 'tool_describe' || toolName === 'get_generative_ui_guide'
 }
 
 // Buckets used to summarize a finished multi-tool run in the collapsed group
@@ -1157,6 +1158,13 @@ export function getToolDisplay(block: ToolCallBlock): ToolDisplay {
         expandable: true,
       }
     }
+    case 'get_generative_ui_guide':
+      return {
+        icon: AppWindow,
+        actionKey: 'get_generative_ui_guide',
+        target: '',
+        expandable: true,
+      }
     case 'browser_action': {
       const resolved = resolveGuiAction(BROWSER_ACTION_ICONS, 'browserAction', MousePointerClick, 'browser_action', pickString(input, 'action'), input)
       const target = guiKeyTarget(resolved.action, input) || pickString(input, 'url', 'ref', 'selector')
