@@ -8,7 +8,7 @@ tokens from `@memohai/web`, but owns the native Electron shell: windows, tray,
 menus, keyboard integration, cache invalidation, preload IPC, and the renderer
 bootstrap.
 
-Desktop does not start a local server, package database files, embed Qdrant, or
+Desktop does not start a local server, package database files, embed a vector store, or
 install a companion CLI. It may embed the `@memohai/runtime` SDK so the Electron
 main process can connect this computer to the hosted server as a trusted Remote
 Runtime. Use `MEMOH_DESKTOP_BASE_URL` to point the app at the target server. The

@@ -26,7 +26,7 @@ The native desktop client is a separate distribution boundary for Memoh Cloud or
 
 Infrastructure dependencies:
 - **PostgreSQL** — Relational data storage
-- **Qdrant** — Vector database for memory semantic search
+- **pgvector** — Separate PostgreSQL instance (`pgvector` service) for memory vector search
 - **Workspace runtime** — Isolated containers per bot via Docker, containerd v2, or Apple Virtualization
 
 ## Tech Stack
@@ -200,7 +200,7 @@ The `Human QA` section contains only one status checkbox, `- [ ] Human QA passed
 
 ### Desktop App
 
-- `apps/desktop/` is an [electron-vite](https://electron-vite.github.io/) Electron shell (`@memohai/desktop`) that reuses `@memohai/web` modules for Memoh Cloud or a hosted server. It must not start a server, package database files, embed Qdrant, or install a companion CLI.
+- `apps/desktop/` is an [electron-vite](https://electron-vite.github.io/) Electron shell (`@memohai/desktop`) that reuses `@memohai/web` modules for Memoh Cloud or a hosted server. It must not start a server, package database files, embed a vector store, or install a companion CLI.
 - When desktop needs to diverge from web, extend the desktop bootstrap or add explicit `@memohai/web` subpath exports. Do **not** fork `apps/web`.
 - Bootstrap details (memory-history router, tray, packaging): `apps/desktop/AGENTS.md` and `docs/codebase-map.md`.
 
