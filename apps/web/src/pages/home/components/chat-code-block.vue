@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { CodeBlockNodeProps } from 'markstream-vue'
-import { CodeBlockNode } from 'markstream-vue'
+import { CodeBlockNode, PreCodeNode } from 'markstream-vue'
 import { CodePanel } from '@felinic/ui'
-import { computed, useAttrs } from 'vue'
+import { computed, ref, useAttrs } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSettingsStore } from '@/store/settings'
 import { useCodeSurfaceAppearance } from '@/components/code-surface/theme'
@@ -61,6 +61,13 @@ const isDiff = computed(() => props.node.diff === true
   || firstToken(props.node.language) === 'diff'
   || firstToken(fenceInfo(props.node.raw)) === 'diff')
 
+// The stream-diffs surface mounts a frame late (it imports its highlighter on
+// demand), so the plain-text block below covers that gap. Without it a code
+// block that is already complete would paint an empty card first — and an
+// error boundary that falls back to this component would show nothing at all
+// for that frame.
+const surfaceReady = ref(false)
+
 const codeBlockOptions = computed(() => ({
   fontSize: fontSize.value,
   lineHeight: lineHeight.value,
@@ -70,6 +77,9 @@ const codeBlockOptions = computed(() => ({
   // stream-diffs declares `--diffs-bg` on its own shadow host, so the card fill
   // has to be injected there; an ancestor value would never win.
   unsafeCSS: ':host{--diffs-bg:var(--card)}',
+  onPostRender: () => {
+    surfaceReady.value = true
+  },
 }))
 </script>
 
@@ -82,7 +92,15 @@ const codeBlockOptions = computed(() => ({
     :copy-failed-message="t('common.copyFailed')"
     class="chat-code-block my-2"
   >
+    <PreCodeNode
+      v-if="!surfaceReady"
+      :node="blockNode"
+      :loading="props.loading ?? props.node.loading"
+      :show-line-numbers="isDiff"
+      class="chat-code-block-plain"
+    />
     <CodeBlockNode
+      v-show="surfaceReady"
       v-bind="forwardedBindings"
       :node="blockNode"
       :loading="props.loading ?? props.node.loading"
