@@ -1721,6 +1721,7 @@
       "keepOpen": "保持打开",
       "pin": "固定标签页",
       "unpin": "取消固定标签页",
+      "copyFilePath": "复制文件路径",
       "close": "关闭",
       "closeOthers": "关闭其他",
       "closeToRight": "关闭右侧标签页",

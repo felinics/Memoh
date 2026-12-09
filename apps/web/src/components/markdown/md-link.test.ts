@@ -6,13 +6,31 @@ import MarkdownRender from 'markstream-vue'
 import { registerSharedMarkdownComponents } from './index'
 import { clearSiteIconLookups } from '@/utils/site-icon'
 
-const mocks = vi.hoisted(() => ({ siteIcon: vi.fn(async () => ({ data: { light: 'https://site.example/favicon.svg', dark: 'https://site.example/favicon-dark.svg' } })), openFile: vi.fn(() => true), openBrowserAt: vi.fn(() => true), error: vi.fn() }))
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}
+
+const mocks = vi.hoisted(() => ({
+  siteIcon: vi.fn(async () => ({ data: { light: 'https://site.example/favicon.svg', dark: 'https://site.example/favicon-dark.svg' } })),
+  openFile: vi.fn(() => true),
+  downloadFile: vi.fn(() => true),
+  openBrowserAt: vi.fn(() => true),
+  copyText: vi.fn(async () => true),
+  success: vi.fn(),
+  error: vi.fn(),
+}))
 vi.mock('@memohai/sdk', () => ({ getSiteIcon: mocks.siteIcon }))
 const settings = reactive({ resolvedColorMode: 'dark' })
 vi.mock('@/store/settings', () => ({ useSettingsStore: () => settings }))
 vi.mock('@/store/workspace-tabs', () => ({ useWorkspaceTabsStore: () => mocks }))
 vi.mock('@felinic/ui', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@felinic/ui')>(), toast: { error: mocks.error },
+  ...await importOriginal<typeof import('@felinic/ui')>(),
+  toast: { success: mocks.success, error: mocks.error },
+  useClipboard: () => ({ copyText: mocks.copyText }),
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
@@ -123,5 +141,55 @@ describe('chat Markdown delivery links', () => {
     host.querySelector('a')!.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
     expect(mocks.error).toHaveBeenCalledWith('chat.workspaceLinkUnavailable')
+  })
+  it('opens a context menu on workspace file links with Open, Download, and Copy file path actions', async () => {
+    const host = await render('[查看源文件](/data/counter/index.html)')
+    const anchor = host.querySelector('a')!
+
+    const openContextMenu = async () => {
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
+      anchor.dispatchEvent(event)
+      await nextTick()
+      expect(event.defaultPrevented).toBe(true)
+      await vi.waitFor(() => expect(document.body.querySelectorAll('[role="menuitem"]').length).toBe(3))
+      return Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    }
+
+    // Download action
+    let items = await openContextMenu()
+    const downloadItem = items.find(el => el.textContent?.includes('bots.files.download'))!
+    downloadItem.click()
+    await nextTick()
+    expect(mocks.downloadFile).toHaveBeenCalledWith('/data/counter/index.html')
+
+    // Copy file path action
+    items = await openContextMenu()
+    const copyItem = items.find(el => el.textContent?.includes('chat.tabMenu.copyFilePath'))!
+    copyItem.click()
+    await vi.waitFor(() => expect(mocks.copyText).toHaveBeenCalledWith('/data/counter/index.html'))
+    expect(mocks.success).toHaveBeenCalledWith('common.copied')
+
+    // Open action
+    items = await openContextMenu()
+    const openItem = items.find(el => el.textContent?.includes('common.open'))!
+    openItem.click()
+    await nextTick()
+    expect(mocks.openFile).toHaveBeenCalledWith('/data/counter/index.html')
+
+    // Unavailable workspace reports error on Download
+    mocks.downloadFile.mockReturnValueOnce(false)
+    items = await openContextMenu()
+    items.find(el => el.textContent?.includes('bots.files.download'))!.click()
+    await nextTick()
+    expect(mocks.error).toHaveBeenCalledWith('chat.workspaceLinkUnavailable')
+  })
+  it('does not intercept right-click on external links', async () => {
+    const host = await render('[官网](https://example.com)')
+    const anchor = host.querySelector('a')!
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })
+    anchor.dispatchEvent(event)
+    await nextTick()
+    expect(event.defaultPrevented).toBe(false)
+    expect(document.body.querySelector('[role="menuitem"]')).toBeNull()
   })
 })

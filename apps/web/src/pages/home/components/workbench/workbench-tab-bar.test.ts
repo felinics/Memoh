@@ -35,6 +35,12 @@ vi.mock('./workbench-prefix-nav.vue', () => ({
   }),
 }))
 
+const uiMocks = vi.hoisted(() => ({
+  copyText: vi.fn(async () => true),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+}))
+
 const passThrough = defineComponent({
   inheritAttrs: false,
   setup: (_, { slots }) => () => slots.default?.(),
@@ -46,14 +52,28 @@ vi.mock('@felinic/ui', () => ({
   }),
   ContextMenu: passThrough,
   ContextMenuTrigger: passThrough,
-  ContextMenuContent: defineComponent({ setup: () => () => null }),
-  ContextMenuItem: defineComponent({ setup: () => () => null }),
-  ContextMenuSeparator: defineComponent({ setup: () => () => null }),
+  ContextMenuContent: defineComponent({
+    setup: (_, { attrs, slots }) => () => h('div', { 'data-context-menu-content': '', ...attrs }, slots.default?.()),
+  }),
+  ContextMenuItem: defineComponent({
+    props: { disabled: Boolean },
+    emits: ['select'],
+    setup: (props, { attrs, emit, slots }) => () => h('button', {
+      type: 'button',
+      'data-context-menu-item': '',
+      disabled: props.disabled,
+      ...attrs,
+      onClick: () => { if (!props.disabled) emit('select') },
+    }, slots.default?.()),
+  }),
+  ContextMenuSeparator: defineComponent({ setup: () => () => h('hr') }),
   DropdownMenu: passThrough,
   DropdownMenuTrigger: passThrough,
   DropdownMenuContent: defineComponent({ setup: () => () => null }),
   DropdownMenuItem: defineComponent({ setup: () => () => null }),
   DropdownMenuSeparator: defineComponent({ setup: () => () => null }),
+  toast: { success: uiMocks.toastSuccess, error: uiMocks.toastError },
+  useClipboard: () => ({ copyText: uiMocks.copyText }),
 }))
 
 const useMockChatStore = defineStore('tab-bar-test-chat', () => ({
@@ -180,5 +200,83 @@ describe('WorkbenchTabBar keyboard, ARIA, drag-region, and scroll behavior', () 
     await nextTick()
     expect(store.workbench.tabs['file:/data/b.ts']).toBeUndefined()
     expect(scroller.dataset.widthLocked).toBeUndefined()
+  })
+
+  it('exposes Download and Copy file path context menu actions on open file and preview tabs only', async () => {
+    const WorkbenchTabBar = (await import('./workbench-tab-bar.vue')).default
+    const store = useWorkspaceTabsStore()
+    store.mountWorkspace()
+    store.openFilePinned('/data/src/app.ts')
+    store.openPreview('/data/README.md')
+
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    app = createApp({
+      setup: () => () => {
+        const currentGroups = listGroups(store.workbench.root)
+        return h('div', currentGroups.map(g => h(WorkbenchTabBar, { key: g.id, group: g })))
+      },
+    })
+    app.use(pinia).use(i18n)
+    app.mount(host)
+    await nextTick()
+
+    const menuItemsOf = (tabId: string) => {
+      const tabEl = host!.querySelector<HTMLElement>(`[data-workbench-tab-id="${tabId}"]`)!
+      return Array.from(tabEl.querySelectorAll<HTMLButtonElement>('[data-context-menu-item]'))
+    }
+
+    const downloadLabel = i18n.global.t('bots.files.download')
+    const copyPathLabel = i18n.global.t('chat.tabMenu.copyFilePath')
+
+    // Chat tab does not show file-specific actions.
+    const chatItems = menuItemsOf('chat:1').map(el => el.textContent?.trim())
+    expect(chatItems).not.toContain(downloadLabel)
+    expect(chatItems).not.toContain(copyPathLabel)
+
+    // File tab shows both Download and Copy file path.
+    const fileItems = menuItemsOf('file:/data/src/app.ts')
+    const fileDownloadBtn = fileItems.find(el => el.textContent?.trim() === downloadLabel)!
+    const fileCopyPathBtn = fileItems.find(el => el.textContent?.trim() === copyPathLabel)!
+    expect(fileDownloadBtn).toBeDefined()
+    expect(fileCopyPathBtn).toBeDefined()
+
+    // Clicking Download invokes workspace download URL with filename.
+    const createdAnchors: HTMLAnchorElement[] = []
+    const origCreateElement = document.createElement.bind(document)
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+      const el = origCreateElement(tagName)
+      if (tagName.toLowerCase() === 'a') {
+        vi.spyOn(el as HTMLAnchorElement, 'click').mockImplementation(() => {})
+        createdAnchors.push(el as HTMLAnchorElement)
+      }
+      return el
+    }) as typeof document.createElement)
+    try {
+      fileDownloadBtn.click()
+      expect(createdAnchors).toHaveLength(1)
+      expect(createdAnchors[0]!.href).toContain('/bots/bot-1/container/fs/download')
+      expect(createdAnchors[0]!.href).toContain('path=%2Fdata%2Fsrc%2Fapp.ts')
+      expect(createdAnchors[0]!.download).toBe('app.ts')
+    } finally {
+      createSpy.mockRestore()
+    }
+
+    // Clicking Copy file path copies the workspace file path and shows toast.
+    fileCopyPathBtn.click()
+    await vi.waitFor(() => expect(uiMocks.copyText).toHaveBeenCalledWith('/data/src/app.ts'))
+    expect(uiMocks.toastSuccess).toHaveBeenCalledWith(i18n.global.t('common.copied'))
+
+    // Clipboard failure shows copyFailed error toast.
+    uiMocks.copyText.mockResolvedValueOnce(false)
+    fileCopyPathBtn.click()
+    await vi.waitFor(() => expect(uiMocks.toastError).toHaveBeenCalledWith(i18n.global.t('common.copyFailed')))
+
+    // Preview tab also exposes Download and Copy file path for its underlying file.
+    const previewItems = menuItemsOf('preview:/data/README.md')
+    const previewCopyPathBtn = previewItems.find(el => el.textContent?.trim() === copyPathLabel)!
+    expect(previewItems.find(el => el.textContent?.trim() === downloadLabel)).toBeDefined()
+    previewCopyPathBtn.click()
+    await vi.waitFor(() => expect(uiMocks.copyText).toHaveBeenCalledWith('/data/README.md'))
   })
 })
