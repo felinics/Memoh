@@ -2,10 +2,20 @@
   "name": "memoh-web",
   "version": "0.1.0",
   "private": true,
-  "description": "Pure Open-Source Memoh 2.0 web workspace",
+  "description": "Pure Open-Source Memoh 2.0 web workspace (@memoh/api-sdk, @memoh/portal, and @memoh/web)",
   "scripts": {
     "generate": "pnpm --filter './packages/*' --if-present run generate",
-    "typecheck": "pnpm --filter './packages/*' --if-present run typecheck",
-    "test": "pnpm --filter './packages/*' --if-present run test"
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "build": "pnpm -r --if-present run build",
+    "test": "pnpm -r --if-present run test",
+    "lint": "oxlint -c .oxlintrc.json packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
+    "lint:type": "oxlint -c .oxlintrc.json --type-aware packages/portal/src apps/web/src",
+    "format": "oxfmt -c .oxfmtrc.json --write packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
+    "format:check": "oxfmt -c .oxfmtrc.json --check packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009"
   }
 }

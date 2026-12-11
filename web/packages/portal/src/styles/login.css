@@ -1,0 +1,252 @@
+/* Scoped cardless login control language, mapped onto semantic design tokens. */
+
+.login-scope {
+  --login-control: var(--raised);
+  --login-edge-field: inset 0 0 0 1px var(--control-border);
+  --login-edge-btn: inset 0 0 0 1px var(--card-border);
+  --login-primary-hover: color-mix(in srgb, var(--send-neutral) 82%, var(--send-neutral-ink));
+  --login-primary-active: color-mix(in srgb, var(--send-neutral) 72%, var(--send-neutral-ink));
+  --login-primary-disabled: color-mix(in srgb, var(--send-neutral) 58%, var(--page));
+  --login-outline-hover-opacity: 0.68;
+}
+
+.dark .login-scope {
+  --login-control: var(--surface);
+  --login-edge-field: none;
+  --login-edge-btn: none;
+  --login-primary-hover: color-mix(in srgb, var(--send-neutral) 88%, var(--page));
+  --login-primary-active: color-mix(in srgb, var(--send-neutral) 80%, var(--page));
+  --login-primary-disabled: color-mix(in srgb, var(--send-neutral) 72%, var(--page));
+  --login-outline-hover-opacity: 0.72;
+}
+
+.login-scope .login-headline {
+  font-size: 24px;
+  line-height: 29.6px;
+  letter-spacing: -0.4px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.login-scope .login-divider {
+  background-color: var(--line-strong);
+  opacity: 0.65;
+}
+
+.login-scope .login-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 300ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.login-scope .login-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+}
+
+.login-scope .login-collapse > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Flat solid inputs floating over the dot-matrix backdrop */
+.login-scope .login-input,
+.login-scope .login-secret-input {
+  height: 2.25rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--login-control);
+  box-shadow: var(--login-edge-field);
+  transition:
+    background-color 200ms ease-out,
+    box-shadow 60ms ease-out;
+}
+
+.login-scope .login-input:hover,
+.login-scope .login-input:focus,
+.login-scope .login-secret-input:hover,
+.login-scope .login-secret-input:focus-within {
+  border-color: transparent;
+  box-shadow: var(--login-edge-field);
+}
+
+.login-scope .login-input:disabled,
+.login-scope .login-secret-input:has(input:disabled) {
+  background-color: color-mix(in srgb, var(--page) 55%, var(--login-control));
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.login-scope .login-input::placeholder,
+.login-scope .login-secret-input input::placeholder {
+  font-weight: 450;
+}
+
+/* Override native Chrome/Safari autofill blue/yellow paint so dots & dark controls stay cohesive */
+.login-scope .login-input:-webkit-autofill,
+.login-scope .login-input:-webkit-autofill:hover,
+.login-scope .login-input:-webkit-autofill:focus,
+.login-scope .login-input:-webkit-autofill:active {
+  box-shadow:
+    var(--login-edge-field),
+    0 0 0px 1000px var(--login-control) inset;
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+.login-scope .login-secret-input input:-webkit-autofill,
+.login-scope .login-secret-input input:-webkit-autofill:hover,
+.login-scope .login-secret-input input:-webkit-autofill:focus,
+.login-scope .login-secret-input input:-webkit-autofill:active {
+  box-shadow: 0 0 0px 1000px var(--login-control) inset;
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+/* OAuth buttons: 38px tall, 8px radius, crisp hover opacity revealing dot matrix underneath */
+.login-scope .login-oauth-btn {
+  position: relative;
+  height: 2.375rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--login-control);
+  box-shadow: var(--login-edge-btn);
+  color: var(--ink);
+  transition: opacity 10ms ease-out;
+}
+
+.login-scope .login-oauth-btn:not(:disabled):hover,
+.login-scope .login-oauth-btn:not(:disabled):active {
+  background-color: var(--login-control);
+  opacity: var(--login-outline-hover-opacity);
+}
+
+.login-scope .login-oauth-btn::after,
+.login-scope .login-primary-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background-color: var(--page);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease-out;
+}
+
+.login-scope .login-oauth-btn:disabled:not(.login-oauth-btn--active)::after,
+.login-scope .login-primary-btn:disabled:not([data-loading='true'])::after {
+  opacity: 0.32;
+}
+
+.login-scope .login-oauth-btn:disabled,
+.login-scope .login-primary-btn:disabled {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: not-allowed;
+}
+
+.login-scope .login-oauth-btn--active {
+  opacity: 1;
+}
+
+/* Primary Continue / Verify button: 36px tall, 8px radius, subtle neutral shift on hover/active */
+.login-scope .login-primary-btn {
+  position: relative;
+  height: 2.25rem;
+  border-radius: var(--radius-md);
+  background-color: var(--send-neutral);
+  color: var(--send-neutral-ink);
+  transition: background-color 10ms ease-out;
+}
+
+.login-scope .login-primary-btn:not(:disabled):hover {
+  background-color: var(--login-primary-hover);
+  filter: none;
+}
+
+.login-scope .login-primary-btn:not(:disabled):active {
+  background-color: var(--login-primary-active);
+  filter: none;
+}
+
+.login-scope .login-primary-btn:disabled:not([data-loading='true']) {
+  background-color: var(--login-primary-disabled);
+}
+
+/* Quiet text actions (Edit, Back, Resend, Change email) */
+.login-scope .login-quiet-btn {
+  color: var(--ink-3);
+  transition: color 100ms ease-out;
+}
+
+.login-scope .login-quiet-btn:not(:disabled):hover,
+.login-scope .login-quiet-btn:not(:disabled):focus-visible {
+  color: var(--ink);
+}
+
+.login-scope .login-quiet-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.login-scope .login-field-edit {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0.75rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  margin-block: auto;
+  padding: 0;
+  font-size: 0.875rem;
+  line-height: 1.25;
+}
+
+/* OTP slots match flat login controls on dot-matrix canvas */
+.login-scope [data-slot='input-otp-slot'] {
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--login-control);
+  box-shadow: var(--login-edge-field);
+}
+
+.login-scope .login-notice-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.login-scope .login-notice-link:hover {
+  opacity: 0.75;
+}
+
+/* Delayed 2px top OAuth navigation progress bar (mounted outside .login-scope) */
+.login-oauth-topbar {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 50;
+  height: 2px;
+  overflow: hidden;
+  background-color: transparent;
+}
+
+.login-oauth-topbar-fill {
+  inline-size: 0%;
+  height: 100%;
+  background-color: var(--accent);
+  transition: inline-size 900ms cubic-bezier(0.15, 0.6, 0.3, 1);
+}
+
+.login-oauth-topbar-fill--grown {
+  inline-size: 90%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-scope .login-collapse,
+  .login-oauth-topbar-fill {
+    transition: none;
+  }
+}

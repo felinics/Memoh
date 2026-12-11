@@ -1,0 +1,87 @@
+import { TenancyMode, type SiteCapabilities } from '@memoh/api-sdk';
+
+export const AUTH_METHOD_PASSWORD = 'password';
+export const AUTH_METHOD_EMAIL_OTP = 'email_otp';
+export const AUTH_METHOD_PASSKEY = 'passkey';
+export const AUTH_METHOD_OAUTH_PREFIX = 'oauth_';
+
+export const FEATURE_IAM_EMAIL_CHANGE = 'iam.email_change';
+export const FEATURE_IAM_INVITE_EMAIL = 'iam.invite_email';
+export const FEATURE_IAM_INVITE_LINK = 'iam.invite_link';
+export const FEATURE_IAM_MULTI_TEAM = 'iam.multi_team';
+export const FEATURE_IAM_PASSKEY = 'iam.passkey';
+export const FEATURE_IAM_TOTP = 'iam.totp';
+export const FEATURE_NOTIFICATIONS_IN_APP = 'notifications.in_app';
+
+export interface ParsedAuthCapabilities {
+  readonly supportsPassword: boolean;
+  readonly supportsEmailOtp: boolean;
+  readonly supportsPasskey: boolean;
+  readonly oauthProviders: readonly string[];
+  readonly hasAnyMethod: boolean;
+  readonly needsInitialSetup: boolean;
+  readonly openSignup: boolean;
+  readonly waitlistEnabled: boolean;
+  readonly allowTeamInviteSignup: boolean;
+}
+
+/**
+ * Strictly parses server-advertised SiteCapabilities without fabricating fallback auth methods.
+ */
+export function parseAuthCapabilities(
+  capabilities: SiteCapabilities | undefined,
+  browserSupportsWebAuthn: boolean,
+): ParsedAuthCapabilities {
+  const methods = capabilities?.authMethods ?? [];
+  const supportsPassword = methods.includes(AUTH_METHOD_PASSWORD);
+  const supportsEmailOtp = methods.includes(AUTH_METHOD_EMAIL_OTP);
+  const supportsPasskey = browserSupportsWebAuthn && methods.includes(AUTH_METHOD_PASSKEY);
+  const oauthProviders = methods
+    .filter((method) => method.startsWith(AUTH_METHOD_OAUTH_PREFIX))
+    .map((method) => method.slice(AUTH_METHOD_OAUTH_PREFIX.length).trim().toLowerCase())
+    .filter((name) => name.length > 0);
+
+  return {
+    supportsPassword,
+    supportsEmailOtp,
+    supportsPasskey,
+    oauthProviders,
+    hasAnyMethod: supportsPassword || supportsEmailOtp || supportsPasskey || oauthProviders.length > 0,
+    needsInitialSetup: Boolean(capabilities?.needsInitialSetup),
+    openSignup: Boolean(capabilities?.openSignup),
+    waitlistEnabled: Boolean(capabilities?.waitlistEnabled),
+    allowTeamInviteSignup: Boolean(capabilities?.allowTeamInviteSignup),
+  };
+}
+
+export function hasSiteFeature(capabilities: SiteCapabilities | undefined, feature: string): boolean {
+  return Boolean(capabilities?.features.includes(feature));
+}
+
+export function hasAllSiteFeatures(
+  capabilities: SiteCapabilities | undefined,
+  requiredFeatures: readonly string[] | undefined,
+): boolean {
+  if (!requiredFeatures || requiredFeatures.length === 0) return true;
+  if (!capabilities) return false;
+  return requiredFeatures.every((feat) => capabilities.features.includes(feat));
+}
+
+export function isSingleTenantDeployment(capabilities: SiteCapabilities | undefined): boolean {
+  return capabilities?.tenancyMode === TenancyMode.SINGLE;
+}
+
+export function isMultiTenantDeployment(capabilities: SiteCapabilities | undefined): boolean {
+  if (!capabilities) return false;
+  return capabilities.tenancyMode === TenancyMode.MULTI || hasSiteFeature(capabilities, FEATURE_IAM_MULTI_TEAM);
+}
+
+export function matchesRequiredRole(
+  currentRole: string | undefined,
+  requiredRoles: readonly string[] | undefined,
+): boolean {
+  if (!requiredRoles || requiredRoles.length === 0) return true;
+  if (!currentRole) return false;
+  const normalized = currentRole.trim().toUpperCase();
+  return requiredRoles.some((role) => role.trim().toUpperCase() === normalized);
+}

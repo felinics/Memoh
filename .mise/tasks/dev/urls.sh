@@ -5,6 +5,7 @@ set -euo pipefail
 cat <<EOF
 === Memoh Local Endpoints (${COMPOSE_PROJECT_NAME:-memoh-dev}) ===
   Public API   : http://127.0.0.1:${DEV_PUBLIC_PORT:-18080}  (/healthz, /readyz)
+  Web Portal   : http://localhost:${DEV_WEB_PORT:-3000}  (start: mise run web)
   Internal RPC : http://127.0.0.1:${DEV_INTERNAL_PORT:-19090}
   pprof        : http://127.0.0.1:${DEV_PPROF_PORT:-6060}/debug/pprof/
   PostgreSQL   : postgres://role_app_tenant:app_tenant_dev@127.0.0.1:${DEV_PG_PORT:-15432}/memoh?sslmode=disable

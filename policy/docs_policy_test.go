@@ -182,6 +182,26 @@ func TestDocsPolicyFixtures(t *testing.T) {
 			t.Fatalf("expected 3 internal-ref violations, got %d: %+v", len(got), got)
 		}
 	})
+
+	t.Run("source_no_cjk_skips_dist_build_artifacts", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeFixtureFile(t, dir, "web/apps/web/dist/assets/locale-bundle.js", "export const label = \"\u4e2d\u6587\";\n")
+		writeFixtureFile(t, dir, "web/apps/web/src/clean.ts", "export const ok = \"English only\";\n")
+		writeFixtureFile(t, dir, "web/apps/web/src/bad.ts", "// \u4e2d\u6587 comment\nexport const bad = true;\n")
+
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatalf("open temp root: %v", err)
+		}
+		t.Cleanup(func() { _ = root.Close() })
+
+		got := checkOSSSourceNoCJK(t, root)
+		if len(got) != 1 || got[0].file != "web/apps/web/src/bad.ts" || got[0].line != 1 {
+			t.Fatalf("expected exactly 1 CJK violation on src/bad.ts:1 (skipping dist/), got %+v", got)
+		}
+	})
 }
 
 func checkOSSSourceNoCJK(t *testing.T, root *os.Root) []docsViolation {
@@ -327,7 +347,7 @@ func walkOSSFiles(root *os.Root, visit func(rel string) error) error {
 		}
 		if entry.IsDir() {
 			base := entry.Name()
-			if (strings.HasPrefix(base, ".") && base != ".mise") || base == "node_modules" || base == "vendor" {
+			if (strings.HasPrefix(base, ".") && base != ".mise") || base == "node_modules" || base == "vendor" || base == "dist" {
 				return fs.SkipDir
 			}
 			return nil

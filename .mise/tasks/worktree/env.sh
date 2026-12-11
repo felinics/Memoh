@@ -31,6 +31,7 @@ grafana_port="$(( 13000 + offset ))"
 otlp_grpc_port="$(( 14317 + offset ))"
 otlp_http_port="$(( 14318 + offset ))"
 pprof_port="$(( 6060 + offset ))"
+web_port="$(( 3000 + slot ))"
 project_name="memoh-wt-${wt_slug}-s${slot}"
 
 cat > .worktree.env <<EOF
@@ -43,8 +44,10 @@ DEV_MAILPIT_SMTP_PORT=${mailpit_smtp_port}
 DEV_MAILPIT_HTTP_PORT=${mailpit_http_port}
 DEV_S3_PORT=${s3_port}
 DEV_S3_CONSOLE_PORT=${s3_console_port}
+DEV_S3_CORS_ORIGINS=http://localhost:${web_port},http://127.0.0.1:${web_port}
 DEV_MOCK_OIDC_PORT=${mock_oidc_port}
 DEV_PUBLIC_PORT=${public_port}
+DEV_WEB_PORT=${web_port}
 DEV_INTERNAL_PORT=${internal_port}
 DEV_GRAFANA_PORT=${grafana_port}
 DEV_OTLP_GRPC_PORT=${otlp_grpc_port}
@@ -53,11 +56,13 @@ DEV_PPROF_PORT=${pprof_port}
 MEMOH_PUBLIC_HTTP__ADDR=:${public_port}
 MEMOH_INTERNAL_RPC__HTTP__ADDR=:${internal_port}
 MEMOH_DIAGNOSTICS__PPROF_ADDR=127.0.0.1:${pprof_port}
+MEMOH_EDGE__TRUSTED_ORIGINS=http://localhost:${web_port},http://127.0.0.1:${web_port}
 MEMOH_DB__DSN=postgres://role_app_tenant:app_tenant_dev@127.0.0.1:${pg_port}/memoh?sslmode=disable
 MEMOH_WORKER_DB__DSN=postgres://role_worker:worker_dev@127.0.0.1:${pg_port}/memoh?sslmode=disable
 MEMOH_MIGRATOR__DSN=postgres://role_migrator:migrator_dev@127.0.0.1:${pg_port}/memoh?sslmode=disable
 MEMOH_REDIS__ADDRS=127.0.0.1:${redis_port}
 MEMOH_IAM__PUBLIC_BASE_URL=http://localhost:${public_port}
+MEMOH_IAM__FRONTEND_BASE_URL=http://localhost:${web_port}
 EOF
 
-echo "Wrote .worktree.env (project=${project_name}, slot=${slot}, public=:${public_port}, pg=:${pg_port}, mailpit=:${mailpit_http_port})"
+echo "Wrote .worktree.env (project=${project_name}, slot=${slot}, public=:${public_port}, web=:${web_port}, pg=:${pg_port}, mailpit=:${mailpit_http_port})"
