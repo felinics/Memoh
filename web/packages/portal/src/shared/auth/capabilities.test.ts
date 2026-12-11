@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import { SiteCapabilitiesSchema, TenancyMode } from '@memoh/api-sdk';
+import { SiteCapabilitiesSchema, SiteLegalDocumentSchema, TenancyMode } from '@memoh/api-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   FEATURE_IAM_EMAIL_CHANGE,
@@ -21,21 +21,32 @@ describe('site capabilities helpers', () => {
     expect(fromUndefined.supportsEmailOtp).toBe(false);
     expect(fromUndefined.supportsPasskey).toBe(false);
     expect(fromUndefined.oauthProviders).toEqual([]);
+    expect(fromUndefined.requireSignupConfirmation).toBe(false);
+    expect(fromUndefined.requiredLegalDocuments).toEqual([]);
 
     const emptyCaps = create(SiteCapabilitiesSchema, { authMethods: [] });
     const parsedEmpty = parseAuthCapabilities(emptyCaps, true);
     expect(parsedEmpty.hasAnyMethod).toBe(false);
     expect(parsedEmpty.supportsPassword).toBe(false);
     expect(parsedEmpty.supportsEmailOtp).toBe(false);
+    expect(parsedEmpty.requireSignupConfirmation).toBe(false);
+    expect(parsedEmpty.requiredLegalDocuments).toEqual([]);
   });
 
-  it('parses password, email OTP, passkey, and normalized OAuth/OIDC providers accurately', () => {
+  it('parses password, email OTP, passkey, legal consent requirements, and normalized OAuth/OIDC providers accurately', () => {
+    const termsDoc = create(SiteLegalDocumentSchema, {
+      type: 'terms_of_service',
+      version: '2026-12-01',
+      url: 'https://example.com/legal/terms',
+    });
     const caps = create(SiteCapabilitiesSchema, {
       authMethods: ['password', 'email_otp', 'passkey', 'oauth_Google', 'oauth_oidc', 'oauth_'],
       needsInitialSetup: true,
       openSignup: false,
       waitlistEnabled: true,
       allowTeamInviteSignup: true,
+      requireSignupConfirmation: true,
+      requiredLegalDocuments: [termsDoc],
     });
 
     const withWebAuthn = parseAuthCapabilities(caps, true);
@@ -48,6 +59,9 @@ describe('site capabilities helpers', () => {
     expect(withWebAuthn.openSignup).toBe(false);
     expect(withWebAuthn.waitlistEnabled).toBe(true);
     expect(withWebAuthn.allowTeamInviteSignup).toBe(true);
+    expect(withWebAuthn.requireSignupConfirmation).toBe(true);
+    expect(withWebAuthn.requiredLegalDocuments).toHaveLength(1);
+    expect(withWebAuthn.requiredLegalDocuments[0]?.type).toBe('terms_of_service');
 
     const withoutWebAuthn = parseAuthCapabilities(caps, false);
     expect(withoutWebAuthn.supportsPasskey).toBe(false);

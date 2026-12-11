@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/v1/types.proto.
  */
 export const file_memoh_iam_v1_types: GenFile = /*@__PURE__*/
-  fileDesc("ChhtZW1vaC9pYW0vdjEvdHlwZXMucHJvdG8SDG1lbW9oLmlhbS52MSKHAQoEVXNlchIKCgJpZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGbG9jYWxlGAUgASgJEg4KBnN0YXR1cxgGIAEoCSKBAgoEVGVhbRIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEhQKDGRpc3BsYXlfbmFtZRgDIAEoCRISCgpjcmVhdGVkX2J5GAQgASgJEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnN0YXR1cxgGIAEoCRIwCgxkZWxldGVfYWZ0ZXIYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXN1c3BlbmRlZBgIIAEoCBIwCgxzdXNwZW5kZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqUBCgpUZWFtTWVtYmVyEg8KB3RlYW1faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRyb2xlGAMgASgJEi0KCWpvaW5lZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZW1haWwYBSABKAkSFAoMZGlzcGxheV9uYW1lGAYgASgJEhMKC3VzZXJfc3RhdHVzGAcgASgJIlwKDlRlYW1NZW1iZXJzaGlwEiAKBHRlYW0YASABKAsyEi5tZW1vaC5pYW0udjEuVGVhbRIoCgZtZW1iZXIYAiABKAsyGC5tZW1vaC5pYW0udjEuVGVhbU1lbWJlciLqAQoHU2Vzc2lvbhIKCgJpZBgBIAEoCRIaChJ1c2VyX2FnZW50X3N1bW1hcnkYAiABKAkSEQoJaXBfbWFza2VkGAMgASgJEi4KCmNyZWF0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3Rfc2Vlbl9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKaXNfY3VycmVudBgHIAEoCCK4AQoHUGFzc2tleRIKCgJpZBgBIAEoCRIQCghuaWNrbmFtZRgCIAEoCRIuCgpjcmVhdGVkX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxsYXN0X3VzZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2JhY2t1cF9lbGlnaWJsZRgFIAEoCBIUCgxiYWNrdXBfc3RhdGUYBiABKAgi1AIKDlRlYW1JbnZpdGF0aW9uEgoKAmlkGAEgASgJEg8KB3RlYW1faWQYAiABKAkSDQoFZW1haWwYAyABKAkSDAoEcm9sZRgEIAEoCRIaChJpbnZpdGVkX2J5X3VzZXJfaWQYBSABKAkSDgoGc3RhdHVzGAYgASgJEi4KCmV4cGlyZXNfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhsKE2FjY2VwdGVkX2J5X3VzZXJfaWQYCCABKAkSLwoLYWNjZXB0ZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYCyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpoDCgpUZWFtQVBJS2V5EgoKAmlkGAEgASgJEg8KB3RlYW1faWQYAiABKAkSDAoEbmFtZRgDIAEoCRISCgprZXlfcHJlZml4GAQgASgJEg4KBnNjb3BlcxgFIAMoCRITCgtlbnZpcm9ubWVudBgGIAEoCRIaChJjcmVhdGVkX2J5X3VzZXJfaWQYByABKAkSLgoKZXhwaXJlc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZ3JhY2VfZW5kc19hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPcm90YXRlZF9mcm9tX2lkGAogASgJEjAKDGxhc3RfdXNlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAioQMKE1BlcnNvbmFsQWNjZXNzVG9rZW4SCgoCaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEhQKDHRva2VuX3ByZWZpeBgEIAEoCRIOCgZzY29wZXMYBSADKAkSFgoOc2NvcGVkX3RlYW1faWQYBiABKAkSEwoLZW52aXJvbm1lbnQYByABKAkSLgoKZXhwaXJlc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZ3JhY2VfZW5kc19hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPcm90YXRlZF9mcm9tX2lkGAogASgJEjAKDGxhc3RfdXNlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAipwEKDU9BdXRoSWRlbnRpdHkSCgoCaWQYASABKAkSEAoIcHJvdmlkZXIYAiABKAkSFgoOcHJvdmlkZXJfZW1haWwYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF91c2VkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCK3AgoSUGVuZGluZ0VtYWlsQ2hhbmdlEhIKCnJlcXVlc3RfaWQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEiIKGnJlcXVpcmVzX29sZF9lbWFpbF9jb25maXJtGAMgASgIEjoKFm9sZF9lbWFpbF9jb25maXJtZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjoKFm5ld19lbWFpbF9jb25maXJtZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmV4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKrABCgtBdXRoT3V0Y29tZRIcChhBVVRIX09VVENPTUVfVU5TUEVDSUZJRUQQABIeChpBVVRIX09VVENPTUVfQVVUSEVOVElDQVRFRBABEiIKHkFVVEhfT1VUQ09NRV9XQUlUTElTVF9SRVFVSVJFRBACEiAKHEFVVEhfT1VUQ09NRV9JTlZJVEVfUkVRVUlSRUQQAxIdChlBVVRIX09VVENPTUVfTUZBX1JFUVVJUkVEEAQqkAEKFkludml0YXRpb25EZWxpdmVyeU1vZGUSKAokSU5WSVRBVElPTl9ERUxJVkVSWV9NT0RFX1VOU1BFQ0lGSUVEEAASIgoeSU5WSVRBVElPTl9ERUxJVkVSWV9NT0RFX0VNQUlMEAESKAokSU5WSVRBVElPTl9ERUxJVkVSWV9NT0RFX01BTlVBTF9MSU5LEAJCPFo6Z2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2lhbS92MTtpYW12MWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("ChhtZW1vaC9pYW0vdjEvdHlwZXMucHJvdG8SDG1lbW9oLmlhbS52MSKHAQoEVXNlchIKCgJpZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGbG9jYWxlGAUgASgJEg4KBnN0YXR1cxgGIAEoCSKBAgoEVGVhbRIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEhQKDGRpc3BsYXlfbmFtZRgDIAEoCRISCgpjcmVhdGVkX2J5GAQgASgJEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnN0YXR1cxgGIAEoCRIwCgxkZWxldGVfYWZ0ZXIYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXN1c3BlbmRlZBgIIAEoCBIwCgxzdXNwZW5kZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqUBCgpUZWFtTWVtYmVyEg8KB3RlYW1faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRyb2xlGAMgASgJEi0KCWpvaW5lZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZW1haWwYBSABKAkSFAoMZGlzcGxheV9uYW1lGAYgASgJEhMKC3VzZXJfc3RhdHVzGAcgASgJIlwKDlRlYW1NZW1iZXJzaGlwEiAKBHRlYW0YASABKAsyEi5tZW1vaC5pYW0udjEuVGVhbRIoCgZtZW1iZXIYAiABKAsyGC5tZW1vaC5pYW0udjEuVGVhbU1lbWJlciLqAQoHU2Vzc2lvbhIKCgJpZBgBIAEoCRIaChJ1c2VyX2FnZW50X3N1bW1hcnkYAiABKAkSEQoJaXBfbWFza2VkGAMgASgJEi4KCmNyZWF0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3Rfc2Vlbl9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKaXNfY3VycmVudBgHIAEoCCK4AQoHUGFzc2tleRIKCgJpZBgBIAEoCRIQCghuaWNrbmFtZRgCIAEoCRIuCgpjcmVhdGVkX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxsYXN0X3VzZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2JhY2t1cF9lbGlnaWJsZRgFIAEoCBIUCgxiYWNrdXBfc3RhdGUYBiABKAgi1AIKDlRlYW1JbnZpdGF0aW9uEgoKAmlkGAEgASgJEg8KB3RlYW1faWQYAiABKAkSDQoFZW1haWwYAyABKAkSDAoEcm9sZRgEIAEoCRIaChJpbnZpdGVkX2J5X3VzZXJfaWQYBSABKAkSDgoGc3RhdHVzGAYgASgJEi4KCmV4cGlyZXNfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhsKE2FjY2VwdGVkX2J5X3VzZXJfaWQYCCABKAkSLwoLYWNjZXB0ZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYCyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpoDCgpUZWFtQVBJS2V5EgoKAmlkGAEgASgJEg8KB3RlYW1faWQYAiABKAkSDAoEbmFtZRgDIAEoCRISCgprZXlfcHJlZml4GAQgASgJEg4KBnNjb3BlcxgFIAMoCRITCgtlbnZpcm9ubWVudBgGIAEoCRIaChJjcmVhdGVkX2J5X3VzZXJfaWQYByABKAkSLgoKZXhwaXJlc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZ3JhY2VfZW5kc19hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPcm90YXRlZF9mcm9tX2lkGAogASgJEjAKDGxhc3RfdXNlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAioQMKE1BlcnNvbmFsQWNjZXNzVG9rZW4SCgoCaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEhQKDHRva2VuX3ByZWZpeBgEIAEoCRIOCgZzY29wZXMYBSADKAkSFgoOc2NvcGVkX3RlYW1faWQYBiABKAkSEwoLZW52aXJvbm1lbnQYByABKAkSLgoKZXhwaXJlc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZ3JhY2VfZW5kc19hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPcm90YXRlZF9mcm9tX2lkGAogASgJEjAKDGxhc3RfdXNlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAipwEKDU9BdXRoSWRlbnRpdHkSCgoCaWQYASABKAkSEAoIcHJvdmlkZXIYAiABKAkSFgoOcHJvdmlkZXJfZW1haWwYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF91c2VkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCK3AgoSUGVuZGluZ0VtYWlsQ2hhbmdlEhIKCnJlcXVlc3RfaWQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEiIKGnJlcXVpcmVzX29sZF9lbWFpbF9jb25maXJtGAMgASgIEjoKFm9sZF9lbWFpbF9jb25maXJtZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjoKFm5ld19lbWFpbF9jb25maXJtZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmV4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjsKDUxlZ2FsRG9jdW1lbnQSDAoEdHlwZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEgsKA3VybBgDIAEoCSI2ChVBY2NlcHRlZExlZ2FsRG9jdW1lbnQSDAoEdHlwZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJIoYDCg1QZW5kaW5nU2lnbnVwEg0KBWVtYWlsGAEgASgJEhMKC2F1dGhfbWV0aG9kGAIgASgJEhYKDm9hdXRoX3Byb3ZpZGVyGAMgASgJEh4KFnN1Z2dlc3RlZF9kaXNwbGF5X25hbWUYBCABKAkSGwoTc3VnZ2VzdGVkX3RlYW1fbmFtZRgFIAEoCRI5Cg53b3Jrc3BhY2VfbW9kZRgGIAEoDjIhLm1lbW9oLmlhbS52MS5TaWdudXBXb3Jrc3BhY2VNb2RlEhkKEWludml0ZWRfdGVhbV9uYW1lGAcgASgJEhQKDGludml0ZWRfcm9sZRgIIAEoCRIOCgZsb2NhbGUYCSABKAkSEQoJcmV0dXJuX3RvGAogASgJEj0KGHJlcXVpcmVkX2xlZ2FsX2RvY3VtZW50cxgLIAMoCzIbLm1lbW9oLmlhbS52MS5MZWdhbERvY3VtZW50Ei4KCmV4cGlyZXNfYXQYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKtIBCgtBdXRoT3V0Y29tZRIcChhBVVRIX09VVENPTUVfVU5TUEVDSUZJRUQQABIeChpBVVRIX09VVENPTUVfQVVUSEVOVElDQVRFRBABEiIKHkFVVEhfT1VUQ09NRV9XQUlUTElTVF9SRVFVSVJFRBACEiAKHEFVVEhfT1VUQ09NRV9JTlZJVEVfUkVRVUlSRUQQAxIdChlBVVRIX09VVENPTUVfTUZBX1JFUVVJUkVEEAQSIAocQVVUSF9PVVRDT01FX1NJR05VUF9SRVFVSVJFRBAFKpABChZJbnZpdGF0aW9uRGVsaXZlcnlNb2RlEigKJElOVklUQVRJT05fREVMSVZFUllfTU9ERV9VTlNQRUNJRklFRBAAEiIKHklOVklUQVRJT05fREVMSVZFUllfTU9ERV9FTUFJTBABEigKJElOVklUQVRJT05fREVMSVZFUllfTU9ERV9NQU5VQUxfTElOSxACKu8BChNTaWdudXBXb3Jrc3BhY2VNb2RlEiUKIVNJR05VUF9XT1JLU1BBQ0VfTU9ERV9VTlNQRUNJRklFRBAAEikKJVNJR05VUF9XT1JLU1BBQ0VfTU9ERV9DUkVBVEVfUEVSU09OQUwQARIrCidTSUdOVVBfV09SS1NQQUNFX01PREVfSk9JTl9JTlZJVEVEX1RFQU0QAhIsCihTSUdOVVBfV09SS1NQQUNFX01PREVfQk9PVFNUUkFQX0lOU1RBTkNFEAMSKwonU0lHTlVQX1dPUktTUEFDRV9NT0RFX0pPSU5fREVGQVVMVF9URUFNEARCPFo6Z2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2lhbS92MTtpYW12MWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * User represents a global customer identity.
@@ -599,6 +599,133 @@ export const PendingEmailChangeSchema: GenMessage<PendingEmailChange> = /*@__PUR
   messageDesc(file_memoh_iam_v1_types, 10);
 
 /**
+ * LegalDocument describes a server-required legal agreement shown during pre-signup consent.
+ *
+ * @generated from message memoh.iam.v1.LegalDocument
+ */
+export type LegalDocument = Message<"memoh.iam.v1.LegalDocument"> & {
+  /**
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * @generated from field: string url = 3;
+   */
+  url: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.LegalDocument.
+ * Use `create(LegalDocumentSchema)` to create a new message.
+ */
+export const LegalDocumentSchema: GenMessage<LegalDocument> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_types, 11);
+
+/**
+ * AcceptedLegalDocument records one explicit legal agreement accepted by a prospective user.
+ *
+ * @generated from message memoh.iam.v1.AcceptedLegalDocument
+ */
+export type AcceptedLegalDocument = Message<"memoh.iam.v1.AcceptedLegalDocument"> & {
+  /**
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string version = 2;
+   */
+  version: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.AcceptedLegalDocument.
+ * Use `create(AcceptedLegalDocumentSchema)` to create a new message.
+ */
+export const AcceptedLegalDocumentSchema: GenMessage<AcceptedLegalDocument> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_types, 12);
+
+/**
+ * PendingSignup describes the verified identity and current consent requirements bound to a short-lived signup ticket.
+ *
+ * @generated from message memoh.iam.v1.PendingSignup
+ */
+export type PendingSignup = Message<"memoh.iam.v1.PendingSignup"> & {
+  /**
+   * @generated from field: string email = 1;
+   */
+  email: string;
+
+  /**
+   * @generated from field: string auth_method = 2;
+   */
+  authMethod: string;
+
+  /**
+   * @generated from field: string oauth_provider = 3;
+   */
+  oauthProvider: string;
+
+  /**
+   * @generated from field: string suggested_display_name = 4;
+   */
+  suggestedDisplayName: string;
+
+  /**
+   * @generated from field: string suggested_team_name = 5;
+   */
+  suggestedTeamName: string;
+
+  /**
+   * @generated from field: memoh.iam.v1.SignupWorkspaceMode workspace_mode = 6;
+   */
+  workspaceMode: SignupWorkspaceMode;
+
+  /**
+   * @generated from field: string invited_team_name = 7;
+   */
+  invitedTeamName: string;
+
+  /**
+   * @generated from field: string invited_role = 8;
+   */
+  invitedRole: string;
+
+  /**
+   * @generated from field: string locale = 9;
+   */
+  locale: string;
+
+  /**
+   * @generated from field: string return_to = 10;
+   */
+  returnTo: string;
+
+  /**
+   * @generated from field: repeated memoh.iam.v1.LegalDocument required_legal_documents = 11;
+   */
+  requiredLegalDocuments: LegalDocument[];
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 12;
+   */
+  expiresAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.v1.PendingSignup.
+ * Use `create(PendingSignupSchema)` to create a new message.
+ */
+export const PendingSignupSchema: GenMessage<PendingSignup> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_types, 13);
+
+/**
  * AuthOutcome is the authentication or signup admission decision returned by customer auth RPCs.
  *
  * @generated from enum memoh.iam.v1.AuthOutcome
@@ -628,6 +755,11 @@ export enum AuthOutcome {
    * @generated from enum value: AUTH_OUTCOME_MFA_REQUIRED = 4;
    */
   MFA_REQUIRED = 4,
+
+  /**
+   * @generated from enum value: AUTH_OUTCOME_SIGNUP_REQUIRED = 5;
+   */
+  SIGNUP_REQUIRED = 5,
 }
 
 /**
@@ -663,4 +795,42 @@ export enum InvitationDeliveryMode {
  */
 export const InvitationDeliveryModeSchema: GenEnum<InvitationDeliveryMode> = /*@__PURE__*/
   enumDesc(file_memoh_iam_v1_types, 1);
+
+/**
+ * SignupWorkspaceMode describes how the user's initial workspace will be provisioned upon signup completion.
+ *
+ * @generated from enum memoh.iam.v1.SignupWorkspaceMode
+ */
+export enum SignupWorkspaceMode {
+  /**
+   * @generated from enum value: SIGNUP_WORKSPACE_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL = 1;
+   */
+  CREATE_PERSONAL = 1,
+
+  /**
+   * @generated from enum value: SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM = 2;
+   */
+  JOIN_INVITED_TEAM = 2,
+
+  /**
+   * @generated from enum value: SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE = 3;
+   */
+  BOOTSTRAP_INSTANCE = 3,
+
+  /**
+   * @generated from enum value: SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM = 4;
+   */
+  JOIN_DEFAULT_TEAM = 4,
+}
+
+/**
+ * Describes the enum memoh.iam.v1.SignupWorkspaceMode.
+ */
+export const SignupWorkspaceModeSchema: GenEnum<SignupWorkspaceMode> = /*@__PURE__*/
+  enumDesc(file_memoh_iam_v1_types, 2);
 

@@ -21,6 +21,15 @@ const (
 	LocalMFATicketCookieName = "memoh_mfa_ticket"
 	// HostMFATicketCookieName is the __Host-prefixed HttpOnly cookie carrying a pending OAuth MFA ticket over TLS.
 	HostMFATicketCookieName = "__Host-memoh_mfa_ticket"
+	// LocalSignupTicketCookieName is the fallback signup ticket cookie name used on local plain HTTP origins.
+	LocalSignupTicketCookieName = "memoh_signup_ticket"
+	// HostSignupTicketCookieName is the __Host-prefixed HttpOnly cookie carrying a pending pre-signup confirmation ticket over TLS.
+	HostSignupTicketCookieName = "__Host-memoh_signup_ticket"
+	// SignupTicketTokenPrefix is the structured token prefix for short-lived pre-signup completion tickets.
+	SignupTicketTokenPrefix = "mc_sgt"
+
+	signupTicketRandomLen = 32
+	signupTicketCRCLen    = 6
 
 	// EnvLive is the default production environment identifier for machine credentials.
 	EnvLive = "live"
@@ -146,4 +155,21 @@ func MFATicketCookieName(localPlainHTTP bool) string {
 		return LocalMFATicketCookieName
 	}
 	return HostMFATicketCookieName
+}
+
+// SignupTicketCookieName selects the HttpOnly signup ticket cookie name for TLS or local plain HTTP origins.
+func SignupTicketCookieName(localPlainHTTP bool) string {
+	if localPlainHTTP {
+		return LocalSignupTicketCookieName
+	}
+	return HostSignupTicketCookieName
+}
+
+// IsSignupTicketShape validates the checksummed structure of a pre-signup completion ticket token.
+func IsSignupTicketShape(token string) bool {
+	if len(token) != len(SignupTicketTokenPrefix)+1+signupTicketRandomLen+signupTicketCRCLen {
+		return false
+	}
+	prefix, ok := crypto.VerifyStructuredTokenCRC32(token)
+	return ok && prefix == SignupTicketTokenPrefix
 }

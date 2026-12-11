@@ -43,6 +43,8 @@ type RestrictedSignupDecision struct {
 	Outcome iampub.AuthOutcome
 	// GrantID carries an optional admission grant UUID (such as a signup invitation UUID) verified during provisioning.
 	GrantID uuid.UUID
+	// FallbackDisplayName carries an optional display name loaded from a prior approved admission application.
+	FallbackDisplayName string
 }
 
 // TeamSignupPrepareInput carries same-transaction inputs for verifying and consuming a signup admission grant

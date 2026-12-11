@@ -14,6 +14,9 @@ import { AuthGuard } from './AuthGuard';
 
 const LazyLoginPage = lazy(() => import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })));
 const LazyMfaPage = lazy(() => import('#features/auth/MfaPage').then((mod) => ({ default: mod.MfaPage })));
+const LazySignupCompletePage = lazy(() =>
+  import('#features/auth/SignupCompletePage').then((mod) => ({ default: mod.SignupCompletePage })),
+);
 const LazyInvitePage = lazy(() => import('#features/auth/InvitePage').then((mod) => ({ default: mod.InvitePage })));
 const LazyEmailChangeCancelPage = lazy(() =>
   import('#features/auth/EmailChangeCancelPage').then((mod) => ({ default: mod.EmailChangeCancelPage })),
@@ -77,6 +80,10 @@ export function createPortalRouter(extensions: ResolvedPortalExtensions = resolv
     {
       path: '/login/mfa',
       element: <LazyRoute Component={LazyMfaPage} />,
+    },
+    {
+      path: '/signup/complete',
+      element: <LazyRoute Component={LazySignupCompletePage} />,
     },
     {
       path: '/teams/invites/:token',

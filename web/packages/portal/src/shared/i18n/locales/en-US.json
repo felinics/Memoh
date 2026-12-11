@@ -120,7 +120,32 @@
     "emailChangeCancelDesc": "Confirming will cancel the pending email change request and revoke all active sessions for your account.",
     "emailChangeCancelConfirm": "Confirm cancellation",
     "emailChangeCanceled": "Email change canceled and all active sessions revoked. Please sign in again.",
-    "emailChangeInvalid": "This cancellation link is missing a valid token or has expired."
+    "emailChangeInvalid": "This cancellation link is missing a valid token or has expired.",
+    "signupCompleteTitle": "Finish creating your account",
+    "signupCompleteSubtitle": "Review your details and accept the required terms to continue.",
+    "signupCompleteConfirmSubtitle": "Review your details before creating your account.",
+    "signupCompleteJoinTeamSubtitle": "Review your details to create your account and join {team}.",
+    "signupVerifiedEmailBadge": "Verified",
+    "signupJoiningTeamLabel": "Joining workspace",
+    "signupConsentTemplate": "I have read and agree to the {documents}.",
+    "signupConsentListSeparator": ", ",
+    "signupConsentListPairConjunction": " and ",
+    "signupConsentListLastConjunction": ", and ",
+    "signupCompleteSubmit": "Create account",
+    "signupCancel": "Cancel and return to sign in",
+    "signupExpiredNotice": "Your signup session has expired or is no longer valid. Please sign in again to continue.",
+    "signupLoadError": "Unable to load signup details. Check your connection and try again.",
+    "signupAgreementsUpdatedNotice": "The required documents have been updated. Please review the latest version and confirm again.",
+    "signupEmailExistsNotice": "An account with this email already exists. Return to sign in to access your account.",
+    "signupAdmissionFailedNotice": "This signup can no longer be completed under the current site policy. Return to sign in to try again.",
+    "backToLogin": "Back to sign in",
+    "legalDocTypes": {
+      "terms_of_service": "Terms of Service",
+      "acceptable_use_policy": "Acceptable Use Policy",
+      "privacy_policy": "Privacy Policy",
+      "data_processing_addendum": "Data Processing Addendum",
+      "cookie_policy": "Cookie Policy"
+    }
   },
   "stepUp": {
     "title": "Confirm your identity",

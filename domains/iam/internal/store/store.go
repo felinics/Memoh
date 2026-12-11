@@ -23,24 +23,25 @@ import (
 const gucCleanupTimeout = 5 * time.Second
 
 var (
-	_ ports.UserCoreRepository      = (*Store)(nil)
-	_ ports.SecurityEventRepository = (*Store)(nil)
-	_ ports.PasskeyRepository       = (*Store)(nil)
-	_ ports.MFARepository           = (*Store)(nil)
-	_ ports.PasswordRepository      = (*Store)(nil)
-	_ ports.InstanceStateRepository = (*Store)(nil)
-	_ ports.TeamCoreRepository      = (*Store)(nil)
-	_ ports.TeamMemberRepository    = (*Store)(nil)
-	_ ports.TeamPurgeRepository     = (*Store)(nil)
-	_ ports.InvitationRepository    = (*Store)(nil)
-	_ ports.SessionRepository       = (*Store)(nil)
-	_ ports.TeamAPIKeyRepository    = (*Store)(nil)
-	_ ports.PATRepository           = (*Store)(nil)
-	_ ports.OTPRepository           = (*Store)(nil)
-	_ ports.EmailChangeRepository   = (*Store)(nil)
-	_ ports.OAuthRepository         = (*Store)(nil)
-	_ ports.DeviceAuthRepository    = (*Store)(nil)
-	_ ports.MaintenanceRepository   = (*Store)(nil)
+	_ ports.UserCoreRepository        = (*Store)(nil)
+	_ ports.SecurityEventRepository   = (*Store)(nil)
+	_ ports.LegalAcceptanceRepository = (*Store)(nil)
+	_ ports.PasskeyRepository         = (*Store)(nil)
+	_ ports.MFARepository             = (*Store)(nil)
+	_ ports.PasswordRepository        = (*Store)(nil)
+	_ ports.InstanceStateRepository   = (*Store)(nil)
+	_ ports.TeamCoreRepository        = (*Store)(nil)
+	_ ports.TeamMemberRepository      = (*Store)(nil)
+	_ ports.TeamPurgeRepository       = (*Store)(nil)
+	_ ports.InvitationRepository      = (*Store)(nil)
+	_ ports.SessionRepository         = (*Store)(nil)
+	_ ports.TeamAPIKeyRepository      = (*Store)(nil)
+	_ ports.PATRepository             = (*Store)(nil)
+	_ ports.OTPRepository             = (*Store)(nil)
+	_ ports.EmailChangeRepository     = (*Store)(nil)
+	_ ports.OAuthRepository           = (*Store)(nil)
+	_ ports.DeviceAuthRepository      = (*Store)(nil)
+	_ ports.MaintenanceRepository     = (*Store)(nil)
 )
 
 // Store adapts sqlcgen.Queries to pure IAM domain models and safe apperr values.
@@ -56,24 +57,25 @@ func New() *Store {
 // Repositories returns the narrow persistence ports backed by this Store.
 func (s *Store) Repositories() ports.Repositories {
 	return ports.Repositories{
-		Users:          s,
-		SecurityEvents: s,
-		Passkeys:       s,
-		MFA:            s,
-		Passwords:      s,
-		InstanceState:  s,
-		Teams:          s,
-		TeamMembers:    s,
-		TeamPurge:      s,
-		Invitations:    s,
-		Sessions:       s,
-		TeamAPIKeys:    s,
-		PATs:           s,
-		OTP:            s,
-		EmailChanges:   s,
-		OAuth:          s,
-		DeviceAuth:     s,
-		Maintenance:    s,
+		Users:            s,
+		SecurityEvents:   s,
+		LegalAcceptances: s,
+		Passkeys:         s,
+		MFA:              s,
+		Passwords:        s,
+		InstanceState:    s,
+		Teams:            s,
+		TeamMembers:      s,
+		TeamPurge:        s,
+		Invitations:      s,
+		Sessions:         s,
+		TeamAPIKeys:      s,
+		PATs:             s,
+		OTP:              s,
+		EmailChanges:     s,
+		OAuth:            s,
+		DeviceAuth:       s,
+		Maintenance:      s,
 	}
 }
 

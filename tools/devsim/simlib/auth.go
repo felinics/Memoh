@@ -2,6 +2,7 @@ package simlib
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -217,11 +218,20 @@ func StepExtractOTPFromMailpit(
 	}, nil
 }
 
-// StepVerifyEmailOTP completes email OTP authentication and returns the authenticated user ID and active team ID.
+// StepVerifyEmailOTP completes email OTP authentication, including any pre-signup confirmation ceremony,
+// and returns the authenticated user ID and active team ID.
 func StepVerifyEmailOTP(
 	ctx context.Context,
 	authClient iamv1connect.AuthServiceClient,
 	email, challengeID, code string,
+) (string, string, StepTrace, error) {
+	return verifyEmailOTP(ctx, authClient, email, challengeID, code, "")
+}
+
+func verifyEmailOTP(
+	ctx context.Context,
+	authClient iamv1connect.AuthServiceClient,
+	email, challengeID, code, teamDisplayName string,
 ) (string, string, StepTrace, error) {
 	start := time.Now()
 	callCtx, info := connect.NewClientContext(ctx)
@@ -231,9 +241,22 @@ func StepVerifyEmailOTP(
 		ChallengeId:     challengeID,
 		Code:            code,
 		UserDisplayName: UserDisplayName,
+		TeamDisplayName: teamDisplayName,
 	})
 	if err != nil {
 		return "", "", StepTrace{}, fmt.Errorf("VerifyEmailOTP: %w", err)
+	}
+	if resp.GetOutcome() == iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED {
+		userID, teamID, completeStep, completeErr := StepCompletePendingSignup(ctx, authClient, UserDisplayName, teamDisplayName)
+		if completeErr != nil {
+			return "", "", StepTrace{}, completeErr
+		}
+		return userID, teamID, StepTrace{
+			Name:       "VerifyEmailOTP+CompleteSignup",
+			DurationMS: time.Since(start).Milliseconds(),
+			TraceID:    completeStep.TraceID,
+			Note:       completeStep.Note,
+		}, nil
 	}
 	if resp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
 		return "", "", StepTrace{}, fmt.Errorf("VerifyEmailOTP unexpected outcome: %v", resp.GetOutcome())
@@ -243,6 +266,82 @@ func StepVerifyEmailOTP(
 		DurationMS: time.Since(start).Milliseconds(),
 		TraceID:    info.ResponseHeader().Get(httpkit.HeaderTraceID),
 	}, nil
+}
+
+// StepCompletePendingSignup inspects the pending signup ticket cookie via GetPendingSignup, accepts all
+// returned required legal documents, and finishes provisioning through CompleteSignup.
+func StepCompletePendingSignup(
+	ctx context.Context,
+	authClient iamv1connect.AuthServiceClient,
+	displayName, teamDisplayName string,
+) (string, string, StepTrace, error) {
+	start := time.Now()
+	pendingCtx, pendingInfo := connect.NewClientContext(ctx)
+	pendingInfo.RequestHeader().Set(httpkit.HeaderOrigin, DefaultOrigin)
+	pendingResp, err := authClient.GetPendingSignup(pendingCtx, &iamv1.GetPendingSignupRequest{})
+	if err != nil {
+		return "", "", StepTrace{}, fmt.Errorf("GetPendingSignup: %w", err)
+	}
+	pending := pendingResp.GetPendingSignup()
+	if pending == nil {
+		return "", "", StepTrace{}, errors.New("GetPendingSignup returned empty pending_signup")
+	}
+
+	reqDocs := pending.GetRequiredLegalDocuments()
+	accepted := make([]*iamv1.AcceptedLegalDocument, 0, len(reqDocs))
+	for _, doc := range reqDocs {
+		accepted = append(accepted, &iamv1.AcceptedLegalDocument{
+			Type:    doc.GetType(),
+			Version: doc.GetVersion(),
+		})
+	}
+
+	resolvedDisplayName := strings.TrimSpace(displayName)
+	if resolvedDisplayName == "" {
+		resolvedDisplayName = strings.TrimSpace(pending.GetSuggestedDisplayName())
+	}
+	if resolvedDisplayName == "" {
+		resolvedDisplayName = UserDisplayName
+	}
+	resolvedTeamName := resolvePendingSignupTeamName(pending, teamDisplayName)
+	resolvedLocale := strings.TrimSpace(pending.GetLocale())
+	if resolvedLocale == "" {
+		resolvedLocale = DefaultLocale
+	}
+
+	completeCtx, completeInfo := connect.NewClientContext(ctx)
+	completeInfo.RequestHeader().Set(httpkit.HeaderOrigin, DefaultOrigin)
+	completeResp, err := authClient.CompleteSignup(completeCtx, &iamv1.CompleteSignupRequest{
+		DisplayName:        resolvedDisplayName,
+		TeamDisplayName:    resolvedTeamName,
+		Locale:             resolvedLocale,
+		AcceptedAgreements: accepted,
+	})
+	if err != nil {
+		return "", "", StepTrace{}, fmt.Errorf("CompleteSignup: %w", err)
+	}
+	if completeResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
+		return "", "", StepTrace{}, fmt.Errorf("CompleteSignup unexpected outcome: %v", completeResp.GetOutcome())
+	}
+	return completeResp.GetUser().GetId(), completeResp.GetActiveTeamId(), StepTrace{
+		Name:       "CompleteSignup",
+		DurationMS: time.Since(start).Milliseconds(),
+		TraceID:    completeInfo.ResponseHeader().Get(httpkit.HeaderTraceID),
+		Note:       fmt.Sprintf("accepted_agreements=%d", len(accepted)),
+	}, nil
+}
+
+func resolvePendingSignupTeamName(pending *iamv1.PendingSignup, requested string) string {
+	switch pending.GetWorkspaceMode() {
+	case iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL,
+		iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE:
+		if trimmed := strings.TrimSpace(requested); trimmed != "" {
+			return trimmed
+		}
+		return strings.TrimSpace(pending.GetSuggestedTeamName())
+	default:
+		return ""
+	}
 }
 
 // StepCreateTeam creates a new team or falls back to fallbackTeamID when a configured team-creation quota is reached.

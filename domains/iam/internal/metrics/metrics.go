@@ -19,28 +19,30 @@ import (
 
 // Exported metric labels and outcome vocabulary shared by IAM services.
 const (
-	LabelUnknown        = "unknown"
-	OutcomeSuccess      = "success"
-	OutcomeFailure      = "failure"
-	OutcomeDenied       = "denied"
-	OutcomeError        = "error"
-	OutcomeOther        = "other"
-	OutcomeMFARequired  = "mfa_required"
-	OutcomeLinkRequired = "link_required"
-	OutcomeRateLimited  = "rate_limited"
-	OutcomePending      = "pending"
-	OutcomeSlowDown     = "slow_down"
-	OutcomeExpired      = "expired"
-	OutcomeOK           = "ok"
+	LabelUnknown          = "unknown"
+	OutcomeSuccess        = "success"
+	OutcomeFailure        = "failure"
+	OutcomeDenied         = "denied"
+	OutcomeError          = "error"
+	OutcomeOther          = "other"
+	OutcomeMFARequired    = "mfa_required"
+	OutcomeSignupRequired = "signup_required"
+	OutcomeLinkRequired   = "link_required"
+	OutcomeRateLimited    = "rate_limited"
+	OutcomePending        = "pending"
+	OutcomeSlowDown       = "slow_down"
+	OutcomeExpired        = "expired"
+	OutcomeOK             = "ok"
 
-	AuthnMethodEmailOTP     = "email_otp"
-	AuthnMethodPassword     = "password"
-	AuthnMethodPasskey      = "passkey"
-	AuthnMethodTOTPMFA      = "totp_mfa"
-	AuthnMethodRecoveryCode = "recovery_code"
-	AuthnMethodDeviceFlow   = "device_flow"
-	AuthnMethodStepUp       = "step_up"
-	AuthnMethodOAuthPrefix  = "oauth_"
+	AuthnMethodEmailOTP       = "email_otp"
+	AuthnMethodPassword       = "password"
+	AuthnMethodPasskey        = "passkey"
+	AuthnMethodTOTPMFA        = "totp_mfa"
+	AuthnMethodRecoveryCode   = "recovery_code"
+	AuthnMethodDeviceFlow     = "device_flow"
+	AuthnMethodStepUp         = "step_up"
+	AuthnMethodSignupComplete = "signup_complete"
+	AuthnMethodOAuthPrefix    = "oauth_"
 
 	AccessOutcomeAllowed       = "allowed"
 	AccessOutcomeInvalidToken  = "invalid_token"
@@ -155,6 +157,8 @@ func (r *Recorder) RecordAuthnResult(ctx context.Context, method string, authOut
 		}
 	case authOutcome == public.AuthOutcomeMFARequired:
 		outcome = OutcomeMFARequired
+	case authOutcome == public.AuthOutcomeSignupRequired:
+		outcome = OutcomeSignupRequired
 	case authOutcome == public.AuthOutcomeWaitlistRequired, authOutcome == public.AuthOutcomeInviteRequired:
 		outcome = OutcomeDenied
 	default:

@@ -120,7 +120,32 @@
     "emailChangeCancelDesc": "确认后将立即取消待处理的主邮箱换绑请求，并吊销当前账号的全部活跃会话。",
     "emailChangeCancelConfirm": "确认取消并下线全部会话",
     "emailChangeCanceled": "已取消主邮箱换绑并吊销全部会话，请重新登录。",
-    "emailChangeInvalid": "取消链接缺少有效凭证或已过期。"
+    "emailChangeInvalid": "取消链接缺少有效凭证或已过期。",
+    "signupCompleteTitle": "完成账号注册",
+    "signupCompleteSubtitle": "确认以下信息并同意相关条款后即可完成注册。",
+    "signupCompleteConfirmSubtitle": "创建账号前，请确认以下基本信息。",
+    "signupCompleteJoinTeamSubtitle": "确认以下信息以创建账号并加入「{team}」。",
+    "signupVerifiedEmailBadge": "已验证",
+    "signupJoiningTeamLabel": "将加入团队",
+    "signupConsentTemplate": "我已阅读并同意{documents}",
+    "signupConsentListSeparator": "、",
+    "signupConsentListPairConjunction": "和",
+    "signupConsentListLastConjunction": "和",
+    "signupCompleteSubmit": "创建账号并继续",
+    "signupCancel": "取消并返回登录",
+    "signupExpiredNotice": "本次注册确认已过期或失效，请重新发起登录。",
+    "signupLoadError": "无法加载注册确认信息，请检查网络连接后重试。",
+    "signupAgreementsUpdatedNotice": "相关条款版本已更新，请重新查阅最新文档并勾选同意。",
+    "signupEmailExistsNotice": "该邮箱已完成注册，请返回登录页面直接登录。",
+    "signupAdmissionFailedNotice": "当前站点准入策略已变更，无法完成本次注册，请返回登录页重试。",
+    "backToLogin": "返回登录",
+    "legalDocTypes": {
+      "terms_of_service": "服务条款",
+      "acceptable_use_policy": "可接受使用政策",
+      "privacy_policy": "隐私政策",
+      "data_processing_addendum": "数据处理协议",
+      "cookie_policy": "Cookie 政策"
+    }
   },
   "stepUp": {
     "title": "验证你的身份",

@@ -193,3 +193,87 @@ func TestCeremonyStore_WebAuthnChallengeBindingProtection(t *testing.T) {
 	_, err = cs.ConsumeWebAuthnChallenge(ctx, regID, "REGISTER", &uid, &sid, nil)
 	_ = apperrtest.RequireCode(t, err, public.CodePasskeyInvalid)
 }
+
+func TestCeremonyStore_SignupTicketPeekAtomicConsumeAndDelete(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	eph := kredis.NewEphemeralStore(nil, kredis.WithEphemeralClock(func() time.Time { return now }))
+	cs := store.NewCeremonyStore(eph, func() time.Time { return now })
+	ctx := t.Context()
+
+	digest := crypto.SHA256Sum("signup-ticket-1")
+	rec := domain.SignupTicketRecord{
+		TicketID:             uuid.NewV7(),
+		EmailNormalized:      "newuser@example.com",
+		AuthMethod:           "OAUTH",
+		SuggestedDisplayName: "New User",
+		TeamInvitationToken:  "mc_tinv_secret",
+		SignupInviteCode:     "mc_sinv_secret",
+		Locale:               "en-US",
+		ReturnTo:             "/settings",
+		IssuedAt:             now,
+		ExpiresAt:            now.Add(15 * time.Minute),
+		PendingOAuth: &domain.PendingOAuthSignupRecord{
+			Provider:      "google",
+			Subject:       "sub-signup-1",
+			ProviderEmail: "newuser@example.com",
+			EmailVerified: true,
+		},
+	}
+	if err := cs.SaveSignupTicket(ctx, digest[:], rec, 15*time.Minute); err != nil {
+		t.Fatalf("SaveSignupTicket: %v", err)
+	}
+
+	// Non-destructive peek may be called repeatedly without consuming the ticket.
+	for range 2 {
+		got, err := cs.GetSignupTicket(ctx, digest[:])
+		if err != nil {
+			t.Fatalf("GetSignupTicket: %v", err)
+		}
+		if got.EmailNormalized != rec.EmailNormalized || got.PendingOAuth == nil || got.PendingOAuth.Subject != "sub-signup-1" {
+			t.Fatalf("unexpected peeked signup ticket: %+v", got)
+		}
+	}
+
+	// Delete removes the ticket idempotently.
+	if err := cs.DeleteSignupTicket(ctx, digest[:]); err != nil {
+		t.Fatalf("DeleteSignupTicket: %v", err)
+	}
+	if err := cs.DeleteSignupTicket(ctx, digest[:]); err != nil {
+		t.Fatalf("idempotent DeleteSignupTicket: %v", err)
+	}
+	_, err := cs.GetSignupTicket(ctx, digest[:])
+	_ = apperrtest.RequireCode(t, err, public.CodeSignupTicketInvalid)
+
+	// Expired ticket is rejected on peek and consume.
+	expiredDigest := crypto.SHA256Sum("signup-ticket-expired")
+	expiredRec := rec
+	expiredRec.ExpiresAt = now.Add(-time.Second)
+	if saveErr := cs.SaveSignupTicket(ctx, expiredDigest[:], expiredRec, time.Minute); saveErr != nil {
+		t.Fatalf("SaveSignupTicket expired: %v", saveErr)
+	}
+	_, err = cs.GetSignupTicket(ctx, expiredDigest[:])
+	_ = apperrtest.RequireCode(t, err, public.CodeSignupTicketInvalid)
+	_, err = cs.ConsumeSignupTicket(ctx, expiredDigest[:])
+	_ = apperrtest.RequireCode(t, err, public.CodeSignupTicketInvalid)
+
+	// Concurrent ConsumeSignupTicket (GetDel) allows strictly 1 winner.
+	concurrentDigest := crypto.SHA256Sum("signup-ticket-concurrent")
+	if saveErr := cs.SaveSignupTicket(ctx, concurrentDigest[:], rec, 15*time.Minute); saveErr != nil {
+		t.Fatalf("SaveSignupTicket concurrent: %v", saveErr)
+	}
+	var winners atomic.Int32
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			got, cErr := cs.ConsumeSignupTicket(ctx, concurrentDigest[:])
+			if cErr == nil && got.TicketID == rec.TicketID {
+				winners.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if winners.Load() != 1 {
+		t.Fatalf("concurrent ConsumeSignupTicket winners = %d, want 1", winners.Load())
+	}
+}

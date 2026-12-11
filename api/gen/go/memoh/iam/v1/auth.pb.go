@@ -320,14 +320,15 @@ func (x *VerifyEmailOTPResponse) GetMfaMethods() []string {
 }
 
 type RegisterWithPasswordRequest struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	Email               string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
-	Password            string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
-	DisplayName         string                 `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	TeamInvitationToken string                 `protobuf:"bytes,4,opt,name=team_invitation_token,json=teamInvitationToken,proto3" json:"team_invitation_token,omitempty"`
-	Locale              string                 `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`
-	TeamDisplayName     string                 `protobuf:"bytes,6,opt,name=team_display_name,json=teamDisplayName,proto3" json:"team_display_name,omitempty"`
-	SignupInviteCode    string                 `protobuf:"bytes,7,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
+	state               protoimpl.MessageState   `protogen:"open.v1"`
+	Email               string                   `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	Password            string                   `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	DisplayName         string                   `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	TeamInvitationToken string                   `protobuf:"bytes,4,opt,name=team_invitation_token,json=teamInvitationToken,proto3" json:"team_invitation_token,omitempty"`
+	Locale              string                   `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`
+	TeamDisplayName     string                   `protobuf:"bytes,6,opt,name=team_display_name,json=teamDisplayName,proto3" json:"team_display_name,omitempty"`
+	SignupInviteCode    string                   `protobuf:"bytes,7,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
+	AcceptedAgreements  []*AcceptedLegalDocument `protobuf:"bytes,8,rep,name=accepted_agreements,json=acceptedAgreements,proto3" json:"accepted_agreements,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -409,6 +410,13 @@ func (x *RegisterWithPasswordRequest) GetSignupInviteCode() string {
 		return x.SignupInviteCode
 	}
 	return ""
+}
+
+func (x *RegisterWithPasswordRequest) GetAcceptedAgreements() []*AcceptedLegalDocument {
+	if x != nil {
+		return x.AcceptedAgreements
+	}
+	return nil
 }
 
 type RegisterWithPasswordResponse struct {
@@ -1783,6 +1791,302 @@ func (x *PollDeviceTokenResponse) GetPat() *PersonalAccessToken {
 	return nil
 }
 
+type GetPendingSignupRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPendingSignupRequest) Reset() {
+	*x = GetPendingSignupRequest{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPendingSignupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPendingSignupRequest) ProtoMessage() {}
+
+func (x *GetPendingSignupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPendingSignupRequest.ProtoReflect.Descriptor instead.
+func (*GetPendingSignupRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{30}
+}
+
+type GetPendingSignupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PendingSignup *PendingSignup         `protobuf:"bytes,1,opt,name=pending_signup,json=pendingSignup,proto3" json:"pending_signup,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPendingSignupResponse) Reset() {
+	*x = GetPendingSignupResponse{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPendingSignupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPendingSignupResponse) ProtoMessage() {}
+
+func (x *GetPendingSignupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPendingSignupResponse.ProtoReflect.Descriptor instead.
+func (*GetPendingSignupResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *GetPendingSignupResponse) GetPendingSignup() *PendingSignup {
+	if x != nil {
+		return x.PendingSignup
+	}
+	return nil
+}
+
+type CompleteSignupRequest struct {
+	state              protoimpl.MessageState   `protogen:"open.v1"`
+	DisplayName        string                   `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	TeamDisplayName    string                   `protobuf:"bytes,2,opt,name=team_display_name,json=teamDisplayName,proto3" json:"team_display_name,omitempty"`
+	Locale             string                   `protobuf:"bytes,3,opt,name=locale,proto3" json:"locale,omitempty"`
+	AcceptedAgreements []*AcceptedLegalDocument `protobuf:"bytes,4,rep,name=accepted_agreements,json=acceptedAgreements,proto3" json:"accepted_agreements,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *CompleteSignupRequest) Reset() {
+	*x = CompleteSignupRequest{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignupRequest) ProtoMessage() {}
+
+func (x *CompleteSignupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignupRequest.ProtoReflect.Descriptor instead.
+func (*CompleteSignupRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *CompleteSignupRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CompleteSignupRequest) GetTeamDisplayName() string {
+	if x != nil {
+		return x.TeamDisplayName
+	}
+	return ""
+}
+
+func (x *CompleteSignupRequest) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
+}
+
+func (x *CompleteSignupRequest) GetAcceptedAgreements() []*AcceptedLegalDocument {
+	if x != nil {
+		return x.AcceptedAgreements
+	}
+	return nil
+}
+
+type CompleteSignupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
+	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
+	ReturnTo      string                 `protobuf:"bytes,5,opt,name=return_to,json=returnTo,proto3" json:"return_to,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSignupResponse) Reset() {
+	*x = CompleteSignupResponse{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignupResponse) ProtoMessage() {}
+
+func (x *CompleteSignupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignupResponse.ProtoReflect.Descriptor instead.
+func (*CompleteSignupResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *CompleteSignupResponse) GetOutcome() AuthOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return AuthOutcome_AUTH_OUTCOME_UNSPECIFIED
+}
+
+func (x *CompleteSignupResponse) GetUser() *User {
+	if x != nil {
+		return x.User
+	}
+	return nil
+}
+
+func (x *CompleteSignupResponse) GetTeams() []*TeamMembership {
+	if x != nil {
+		return x.Teams
+	}
+	return nil
+}
+
+func (x *CompleteSignupResponse) GetActiveTeamId() string {
+	if x != nil {
+		return x.ActiveTeamId
+	}
+	return ""
+}
+
+func (x *CompleteSignupResponse) GetReturnTo() string {
+	if x != nil {
+		return x.ReturnTo
+	}
+	return ""
+}
+
+type CancelPendingSignupRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelPendingSignupRequest) Reset() {
+	*x = CancelPendingSignupRequest{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPendingSignupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPendingSignupRequest) ProtoMessage() {}
+
+func (x *CancelPendingSignupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPendingSignupRequest.ProtoReflect.Descriptor instead.
+func (*CancelPendingSignupRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{34}
+}
+
+type CancelPendingSignupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelPendingSignupResponse) Reset() {
+	*x = CancelPendingSignupResponse{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPendingSignupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPendingSignupResponse) ProtoMessage() {}
+
+func (x *CancelPendingSignupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPendingSignupResponse.ProtoReflect.Descriptor instead.
+func (*CancelPendingSignupResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{35}
+}
+
 var File_memoh_iam_v1_auth_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_auth_proto_rawDesc = "" +
@@ -1813,7 +2117,7 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\n" +
 	"mfa_ticket\x18\x05 \x01(\tR\tmfaTicket\x12\x1f\n" +
 	"\vmfa_methods\x18\x06 \x03(\tR\n" +
-	"mfaMethods\"\x98\x02\n" +
+	"mfaMethods\"\xee\x02\n" +
 	"\x1bRegisterWithPasswordRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x12!\n" +
@@ -1821,7 +2125,8 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\x15team_invitation_token\x18\x04 \x01(\tR\x13teamInvitationToken\x12\x16\n" +
 	"\x06locale\x18\x05 \x01(\tR\x06locale\x12*\n" +
 	"\x11team_display_name\x18\x06 \x01(\tR\x0fteamDisplayName\x12,\n" +
-	"\x12signup_invite_code\x18\a \x01(\tR\x10signupInviteCode\"\xd5\x01\n" +
+	"\x12signup_invite_code\x18\a \x01(\tR\x10signupInviteCode\x12T\n" +
+	"\x13accepted_agreements\x18\b \x03(\v2#.memoh.iam.v1.AcceptedLegalDocumentR\x12acceptedAgreements\"\xd5\x01\n" +
 	"\x1cRegisterWithPasswordResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
 	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
@@ -1918,7 +2223,23 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"token_type\x18\x02 \x01(\tR\ttokenType\x129\n" +
 	"\n" +
 	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x123\n" +
-	"\x03pat\x18\x04 \x01(\v2!.memoh.iam.v1.PersonalAccessTokenR\x03pat2\xf2\r\n" +
+	"\x03pat\x18\x04 \x01(\v2!.memoh.iam.v1.PersonalAccessTokenR\x03pat\"\x19\n" +
+	"\x17GetPendingSignupRequest\"^\n" +
+	"\x18GetPendingSignupResponse\x12B\n" +
+	"\x0epending_signup\x18\x01 \x01(\v2\x1b.memoh.iam.v1.PendingSignupR\rpendingSignup\"\xd4\x01\n" +
+	"\x15CompleteSignupRequest\x12!\n" +
+	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12*\n" +
+	"\x11team_display_name\x18\x02 \x01(\tR\x0fteamDisplayName\x12\x16\n" +
+	"\x06locale\x18\x03 \x01(\tR\x06locale\x12T\n" +
+	"\x13accepted_agreements\x18\x04 \x03(\v2#.memoh.iam.v1.AcceptedLegalDocumentR\x12acceptedAgreements\"\xec\x01\n" +
+	"\x16CompleteSignupResponse\x123\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
+	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
+	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\x12\x1b\n" +
+	"\treturn_to\x18\x05 \x01(\tR\breturnTo\"\x1c\n" +
+	"\x1aCancelPendingSignupRequest\"\x1d\n" +
+	"\x1bCancelPendingSignupResponse2\xb6\x10\n" +
 	"\vAuthService\x12]\n" +
 	"\fSendEmailOTP\x12!.memoh.iam.v1.SendEmailOTPRequest\x1a\".memoh.iam.v1.SendEmailOTPResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12c\n" +
 	"\x0eVerifyEmailOTP\x12#.memoh.iam.v1.VerifyEmailOTPRequest\x1a$.memoh.iam.v1.VerifyEmailOTPResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12u\n" +
@@ -1934,7 +2255,10 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\x1aInspectDeviceAuthorization\x12/.memoh.iam.v1.InspectDeviceAuthorizationRequest\x1a0.memoh.iam.v1.InspectDeviceAuthorizationResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12\x89\x01\n" +
 	"\x1aApproveDeviceAuthorization\x12/.memoh.iam.v1.ApproveDeviceAuthorizationRequest\x1a0.memoh.iam.v1.ApproveDeviceAuthorizationResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x80\x01\n" +
 	"\x17DenyDeviceAuthorization\x12,.memoh.iam.v1.DenyDeviceAuthorizationRequest\x1a-.memoh.iam.v1.DenyDeviceAuthorizationResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12f\n" +
-	"\x0fPollDeviceToken\x12$.memoh.iam.v1.PollDeviceTokenRequest\x1a%.memoh.iam.v1.PollDeviceTokenResponse\"\x06\x8a\xb5\x18\x02\b\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
+	"\x0fPollDeviceToken\x12$.memoh.iam.v1.PollDeviceTokenRequest\x1a%.memoh.iam.v1.PollDeviceTokenResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12i\n" +
+	"\x10GetPendingSignup\x12%.memoh.iam.v1.GetPendingSignupRequest\x1a&.memoh.iam.v1.GetPendingSignupResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12c\n" +
+	"\x0eCompleteSignup\x12#.memoh.iam.v1.CompleteSignupRequest\x1a$.memoh.iam.v1.CompleteSignupResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12r\n" +
+	"\x13CancelPendingSignup\x12(.memoh.iam.v1.CancelPendingSignupRequest\x1a).memoh.iam.v1.CancelPendingSignupResponse\"\x06\x8a\xb5\x18\x02\b\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
 
 var (
 	file_memoh_iam_v1_auth_proto_rawDescOnce sync.Once
@@ -1948,7 +2272,7 @@ func file_memoh_iam_v1_auth_proto_rawDescGZIP() []byte {
 	return file_memoh_iam_v1_auth_proto_rawDescData
 }
 
-var file_memoh_iam_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_memoh_iam_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_memoh_iam_v1_auth_proto_goTypes = []any{
 	(*SendEmailOTPRequest)(nil),                // 0: memoh.iam.v1.SendEmailOTPRequest
 	(*SendEmailOTPResponse)(nil),               // 1: memoh.iam.v1.SendEmailOTPResponse
@@ -1980,70 +2304,90 @@ var file_memoh_iam_v1_auth_proto_goTypes = []any{
 	(*DenyDeviceAuthorizationResponse)(nil),    // 27: memoh.iam.v1.DenyDeviceAuthorizationResponse
 	(*PollDeviceTokenRequest)(nil),             // 28: memoh.iam.v1.PollDeviceTokenRequest
 	(*PollDeviceTokenResponse)(nil),            // 29: memoh.iam.v1.PollDeviceTokenResponse
-	(*timestamppb.Timestamp)(nil),              // 30: google.protobuf.Timestamp
-	(AuthOutcome)(0),                           // 31: memoh.iam.v1.AuthOutcome
-	(*User)(nil),                               // 32: memoh.iam.v1.User
-	(*TeamMembership)(nil),                     // 33: memoh.iam.v1.TeamMembership
-	(*PersonalAccessToken)(nil),                // 34: memoh.iam.v1.PersonalAccessToken
+	(*GetPendingSignupRequest)(nil),            // 30: memoh.iam.v1.GetPendingSignupRequest
+	(*GetPendingSignupResponse)(nil),           // 31: memoh.iam.v1.GetPendingSignupResponse
+	(*CompleteSignupRequest)(nil),              // 32: memoh.iam.v1.CompleteSignupRequest
+	(*CompleteSignupResponse)(nil),             // 33: memoh.iam.v1.CompleteSignupResponse
+	(*CancelPendingSignupRequest)(nil),         // 34: memoh.iam.v1.CancelPendingSignupRequest
+	(*CancelPendingSignupResponse)(nil),        // 35: memoh.iam.v1.CancelPendingSignupResponse
+	(*timestamppb.Timestamp)(nil),              // 36: google.protobuf.Timestamp
+	(AuthOutcome)(0),                           // 37: memoh.iam.v1.AuthOutcome
+	(*User)(nil),                               // 38: memoh.iam.v1.User
+	(*TeamMembership)(nil),                     // 39: memoh.iam.v1.TeamMembership
+	(*AcceptedLegalDocument)(nil),              // 40: memoh.iam.v1.AcceptedLegalDocument
+	(*PersonalAccessToken)(nil),                // 41: memoh.iam.v1.PersonalAccessToken
+	(*PendingSignup)(nil),                      // 42: memoh.iam.v1.PendingSignup
 }
 var file_memoh_iam_v1_auth_proto_depIdxs = []int32{
-	30, // 0: memoh.iam.v1.SendEmailOTPResponse.expires_at:type_name -> google.protobuf.Timestamp
-	31, // 1: memoh.iam.v1.VerifyEmailOTPResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	32, // 2: memoh.iam.v1.VerifyEmailOTPResponse.user:type_name -> memoh.iam.v1.User
-	33, // 3: memoh.iam.v1.VerifyEmailOTPResponse.teams:type_name -> memoh.iam.v1.TeamMembership
-	31, // 4: memoh.iam.v1.RegisterWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	32, // 5: memoh.iam.v1.RegisterWithPasswordResponse.user:type_name -> memoh.iam.v1.User
-	33, // 6: memoh.iam.v1.RegisterWithPasswordResponse.teams:type_name -> memoh.iam.v1.TeamMembership
-	31, // 7: memoh.iam.v1.LoginWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	32, // 8: memoh.iam.v1.LoginWithPasswordResponse.user:type_name -> memoh.iam.v1.User
-	33, // 9: memoh.iam.v1.LoginWithPasswordResponse.teams:type_name -> memoh.iam.v1.TeamMembership
-	31, // 10: memoh.iam.v1.FinishPasskeyLoginResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	32, // 11: memoh.iam.v1.FinishPasskeyLoginResponse.user:type_name -> memoh.iam.v1.User
-	33, // 12: memoh.iam.v1.FinishPasskeyLoginResponse.teams:type_name -> memoh.iam.v1.TeamMembership
-	31, // 13: memoh.iam.v1.VerifyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	32, // 14: memoh.iam.v1.VerifyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
-	33, // 15: memoh.iam.v1.VerifyMFAChallengeResponse.teams:type_name -> memoh.iam.v1.TeamMembership
-	31, // 16: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	32, // 17: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
-	33, // 18: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.teams:type_name -> memoh.iam.v1.TeamMembership
-	30, // 19: memoh.iam.v1.InspectDeviceAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
-	30, // 20: memoh.iam.v1.PollDeviceTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	34, // 21: memoh.iam.v1.PollDeviceTokenResponse.pat:type_name -> memoh.iam.v1.PersonalAccessToken
-	0,  // 22: memoh.iam.v1.AuthService.SendEmailOTP:input_type -> memoh.iam.v1.SendEmailOTPRequest
-	2,  // 23: memoh.iam.v1.AuthService.VerifyEmailOTP:input_type -> memoh.iam.v1.VerifyEmailOTPRequest
-	4,  // 24: memoh.iam.v1.AuthService.RegisterWithPassword:input_type -> memoh.iam.v1.RegisterWithPasswordRequest
-	6,  // 25: memoh.iam.v1.AuthService.LoginWithPassword:input_type -> memoh.iam.v1.LoginWithPasswordRequest
-	8,  // 26: memoh.iam.v1.AuthService.BeginPasskeyLogin:input_type -> memoh.iam.v1.BeginPasskeyLoginRequest
-	10, // 27: memoh.iam.v1.AuthService.FinishPasskeyLogin:input_type -> memoh.iam.v1.FinishPasskeyLoginRequest
-	12, // 28: memoh.iam.v1.AuthService.VerifyMFAChallenge:input_type -> memoh.iam.v1.VerifyMFAChallengeRequest
-	14, // 29: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:input_type -> memoh.iam.v1.BeginPasskeyMFAChallengeRequest
-	16, // 30: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:input_type -> memoh.iam.v1.FinishPasskeyMFAChallengeRequest
-	18, // 31: memoh.iam.v1.AuthService.Logout:input_type -> memoh.iam.v1.LogoutRequest
-	20, // 32: memoh.iam.v1.AuthService.StartDeviceAuthorization:input_type -> memoh.iam.v1.StartDeviceAuthorizationRequest
-	22, // 33: memoh.iam.v1.AuthService.InspectDeviceAuthorization:input_type -> memoh.iam.v1.InspectDeviceAuthorizationRequest
-	24, // 34: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:input_type -> memoh.iam.v1.ApproveDeviceAuthorizationRequest
-	26, // 35: memoh.iam.v1.AuthService.DenyDeviceAuthorization:input_type -> memoh.iam.v1.DenyDeviceAuthorizationRequest
-	28, // 36: memoh.iam.v1.AuthService.PollDeviceToken:input_type -> memoh.iam.v1.PollDeviceTokenRequest
-	1,  // 37: memoh.iam.v1.AuthService.SendEmailOTP:output_type -> memoh.iam.v1.SendEmailOTPResponse
-	3,  // 38: memoh.iam.v1.AuthService.VerifyEmailOTP:output_type -> memoh.iam.v1.VerifyEmailOTPResponse
-	5,  // 39: memoh.iam.v1.AuthService.RegisterWithPassword:output_type -> memoh.iam.v1.RegisterWithPasswordResponse
-	7,  // 40: memoh.iam.v1.AuthService.LoginWithPassword:output_type -> memoh.iam.v1.LoginWithPasswordResponse
-	9,  // 41: memoh.iam.v1.AuthService.BeginPasskeyLogin:output_type -> memoh.iam.v1.BeginPasskeyLoginResponse
-	11, // 42: memoh.iam.v1.AuthService.FinishPasskeyLogin:output_type -> memoh.iam.v1.FinishPasskeyLoginResponse
-	13, // 43: memoh.iam.v1.AuthService.VerifyMFAChallenge:output_type -> memoh.iam.v1.VerifyMFAChallengeResponse
-	15, // 44: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:output_type -> memoh.iam.v1.BeginPasskeyMFAChallengeResponse
-	17, // 45: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:output_type -> memoh.iam.v1.FinishPasskeyMFAChallengeResponse
-	19, // 46: memoh.iam.v1.AuthService.Logout:output_type -> memoh.iam.v1.LogoutResponse
-	21, // 47: memoh.iam.v1.AuthService.StartDeviceAuthorization:output_type -> memoh.iam.v1.StartDeviceAuthorizationResponse
-	23, // 48: memoh.iam.v1.AuthService.InspectDeviceAuthorization:output_type -> memoh.iam.v1.InspectDeviceAuthorizationResponse
-	25, // 49: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:output_type -> memoh.iam.v1.ApproveDeviceAuthorizationResponse
-	27, // 50: memoh.iam.v1.AuthService.DenyDeviceAuthorization:output_type -> memoh.iam.v1.DenyDeviceAuthorizationResponse
-	29, // 51: memoh.iam.v1.AuthService.PollDeviceToken:output_type -> memoh.iam.v1.PollDeviceTokenResponse
-	37, // [37:52] is the sub-list for method output_type
-	22, // [22:37] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	36, // 0: memoh.iam.v1.SendEmailOTPResponse.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 1: memoh.iam.v1.VerifyEmailOTPResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	38, // 2: memoh.iam.v1.VerifyEmailOTPResponse.user:type_name -> memoh.iam.v1.User
+	39, // 3: memoh.iam.v1.VerifyEmailOTPResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	40, // 4: memoh.iam.v1.RegisterWithPasswordRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
+	37, // 5: memoh.iam.v1.RegisterWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	38, // 6: memoh.iam.v1.RegisterWithPasswordResponse.user:type_name -> memoh.iam.v1.User
+	39, // 7: memoh.iam.v1.RegisterWithPasswordResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	37, // 8: memoh.iam.v1.LoginWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	38, // 9: memoh.iam.v1.LoginWithPasswordResponse.user:type_name -> memoh.iam.v1.User
+	39, // 10: memoh.iam.v1.LoginWithPasswordResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	37, // 11: memoh.iam.v1.FinishPasskeyLoginResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	38, // 12: memoh.iam.v1.FinishPasskeyLoginResponse.user:type_name -> memoh.iam.v1.User
+	39, // 13: memoh.iam.v1.FinishPasskeyLoginResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	37, // 14: memoh.iam.v1.VerifyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	38, // 15: memoh.iam.v1.VerifyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
+	39, // 16: memoh.iam.v1.VerifyMFAChallengeResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	37, // 17: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	38, // 18: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
+	39, // 19: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	36, // 20: memoh.iam.v1.InspectDeviceAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 21: memoh.iam.v1.PollDeviceTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	41, // 22: memoh.iam.v1.PollDeviceTokenResponse.pat:type_name -> memoh.iam.v1.PersonalAccessToken
+	42, // 23: memoh.iam.v1.GetPendingSignupResponse.pending_signup:type_name -> memoh.iam.v1.PendingSignup
+	40, // 24: memoh.iam.v1.CompleteSignupRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
+	37, // 25: memoh.iam.v1.CompleteSignupResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	38, // 26: memoh.iam.v1.CompleteSignupResponse.user:type_name -> memoh.iam.v1.User
+	39, // 27: memoh.iam.v1.CompleteSignupResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	0,  // 28: memoh.iam.v1.AuthService.SendEmailOTP:input_type -> memoh.iam.v1.SendEmailOTPRequest
+	2,  // 29: memoh.iam.v1.AuthService.VerifyEmailOTP:input_type -> memoh.iam.v1.VerifyEmailOTPRequest
+	4,  // 30: memoh.iam.v1.AuthService.RegisterWithPassword:input_type -> memoh.iam.v1.RegisterWithPasswordRequest
+	6,  // 31: memoh.iam.v1.AuthService.LoginWithPassword:input_type -> memoh.iam.v1.LoginWithPasswordRequest
+	8,  // 32: memoh.iam.v1.AuthService.BeginPasskeyLogin:input_type -> memoh.iam.v1.BeginPasskeyLoginRequest
+	10, // 33: memoh.iam.v1.AuthService.FinishPasskeyLogin:input_type -> memoh.iam.v1.FinishPasskeyLoginRequest
+	12, // 34: memoh.iam.v1.AuthService.VerifyMFAChallenge:input_type -> memoh.iam.v1.VerifyMFAChallengeRequest
+	14, // 35: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:input_type -> memoh.iam.v1.BeginPasskeyMFAChallengeRequest
+	16, // 36: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:input_type -> memoh.iam.v1.FinishPasskeyMFAChallengeRequest
+	18, // 37: memoh.iam.v1.AuthService.Logout:input_type -> memoh.iam.v1.LogoutRequest
+	20, // 38: memoh.iam.v1.AuthService.StartDeviceAuthorization:input_type -> memoh.iam.v1.StartDeviceAuthorizationRequest
+	22, // 39: memoh.iam.v1.AuthService.InspectDeviceAuthorization:input_type -> memoh.iam.v1.InspectDeviceAuthorizationRequest
+	24, // 40: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:input_type -> memoh.iam.v1.ApproveDeviceAuthorizationRequest
+	26, // 41: memoh.iam.v1.AuthService.DenyDeviceAuthorization:input_type -> memoh.iam.v1.DenyDeviceAuthorizationRequest
+	28, // 42: memoh.iam.v1.AuthService.PollDeviceToken:input_type -> memoh.iam.v1.PollDeviceTokenRequest
+	30, // 43: memoh.iam.v1.AuthService.GetPendingSignup:input_type -> memoh.iam.v1.GetPendingSignupRequest
+	32, // 44: memoh.iam.v1.AuthService.CompleteSignup:input_type -> memoh.iam.v1.CompleteSignupRequest
+	34, // 45: memoh.iam.v1.AuthService.CancelPendingSignup:input_type -> memoh.iam.v1.CancelPendingSignupRequest
+	1,  // 46: memoh.iam.v1.AuthService.SendEmailOTP:output_type -> memoh.iam.v1.SendEmailOTPResponse
+	3,  // 47: memoh.iam.v1.AuthService.VerifyEmailOTP:output_type -> memoh.iam.v1.VerifyEmailOTPResponse
+	5,  // 48: memoh.iam.v1.AuthService.RegisterWithPassword:output_type -> memoh.iam.v1.RegisterWithPasswordResponse
+	7,  // 49: memoh.iam.v1.AuthService.LoginWithPassword:output_type -> memoh.iam.v1.LoginWithPasswordResponse
+	9,  // 50: memoh.iam.v1.AuthService.BeginPasskeyLogin:output_type -> memoh.iam.v1.BeginPasskeyLoginResponse
+	11, // 51: memoh.iam.v1.AuthService.FinishPasskeyLogin:output_type -> memoh.iam.v1.FinishPasskeyLoginResponse
+	13, // 52: memoh.iam.v1.AuthService.VerifyMFAChallenge:output_type -> memoh.iam.v1.VerifyMFAChallengeResponse
+	15, // 53: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:output_type -> memoh.iam.v1.BeginPasskeyMFAChallengeResponse
+	17, // 54: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:output_type -> memoh.iam.v1.FinishPasskeyMFAChallengeResponse
+	19, // 55: memoh.iam.v1.AuthService.Logout:output_type -> memoh.iam.v1.LogoutResponse
+	21, // 56: memoh.iam.v1.AuthService.StartDeviceAuthorization:output_type -> memoh.iam.v1.StartDeviceAuthorizationResponse
+	23, // 57: memoh.iam.v1.AuthService.InspectDeviceAuthorization:output_type -> memoh.iam.v1.InspectDeviceAuthorizationResponse
+	25, // 58: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:output_type -> memoh.iam.v1.ApproveDeviceAuthorizationResponse
+	27, // 59: memoh.iam.v1.AuthService.DenyDeviceAuthorization:output_type -> memoh.iam.v1.DenyDeviceAuthorizationResponse
+	29, // 60: memoh.iam.v1.AuthService.PollDeviceToken:output_type -> memoh.iam.v1.PollDeviceTokenResponse
+	31, // 61: memoh.iam.v1.AuthService.GetPendingSignup:output_type -> memoh.iam.v1.GetPendingSignupResponse
+	33, // 62: memoh.iam.v1.AuthService.CompleteSignup:output_type -> memoh.iam.v1.CompleteSignupResponse
+	35, // 63: memoh.iam.v1.AuthService.CancelPendingSignup:output_type -> memoh.iam.v1.CancelPendingSignupResponse
+	46, // [46:64] is the sub-list for method output_type
+	28, // [28:46] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_auth_proto_init() }
@@ -2058,7 +2402,7 @@ func file_memoh_iam_v1_auth_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_v1_auth_proto_rawDesc), len(file_memoh_iam_v1_auth_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   30,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

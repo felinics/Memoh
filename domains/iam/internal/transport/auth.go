@@ -81,6 +81,12 @@ func (h *AuthHandler) VerifyEmailOTP(ctx context.Context, req *iamv1.VerifyEmail
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED
 		resp.MfaTicket = out.MFATicket
 		resp.MfaMethods = out.MFAMethods
+	case public.AuthOutcomeSignupRequired:
+		if !public.IsSignupTicketShape(out.SignupTicket) {
+			return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid signup confirmation ticket")
+		}
+		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED
+		setSignupTicketCookie(ctx, h.options, out.SignupTicket)
 	case public.AuthOutcomeWaitlistRequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
 	case public.AuthOutcomeInviteRequired:
@@ -104,6 +110,7 @@ func (h *AuthHandler) RegisterWithPassword(
 		TeamInvitationToken: req.GetTeamInvitationToken(),
 		SignupInviteCode:    req.GetSignupInviteCode(),
 		Locale:              req.GetLocale(),
+		AcceptedAgreements:  fromProtoAcceptedLegalDocuments(req.GetAcceptedAgreements()),
 		Client:              loginClient(ctx),
 	})
 	if err != nil {
@@ -361,6 +368,77 @@ func (h *AuthHandler) PollDeviceToken(ctx context.Context, req *iamv1.PollDevice
 	}), nil
 }
 
+// GetPendingSignup returns verified identity and live legal consent requirements for a pending signup ceremony.
+func (h *AuthHandler) GetPendingSignup(ctx context.Context, _ *iamv1.GetPendingSignupRequest) (*iamv1.GetPendingSignupResponse, error) {
+	setNoStoreHeader(ctx)
+	ticket := resolveSignupTicketCookie(ctx)
+	out, err := h.identity.GetPendingSignup(ctx, ticket, loginClient(ctx).ClientIP)
+	if err != nil {
+		if hasAppErrCode(err, public.CodeSignupTicketInvalid) {
+			clearSignupTicketCookie(ctx, h.options)
+		}
+		return nil, err
+	}
+	return &iamv1.GetPendingSignupResponse{
+		PendingSignup: toProtoPendingSignup(out),
+	}, nil
+}
+
+// CompleteSignup validates explicit legal consent, consumes the signup ticket, provisions the account, and issues a browser session.
+func (h *AuthHandler) CompleteSignup(ctx context.Context, req *iamv1.CompleteSignupRequest) (*iamv1.CompleteSignupResponse, error) {
+	setNoStoreHeader(ctx)
+	ticket := resolveSignupTicketCookie(ctx)
+	out, consumed, err := h.identity.CompleteSignup(ctx, public.CompleteSignupInput{
+		SignupTicket:       ticket,
+		DisplayName:        req.GetDisplayName(),
+		TeamDisplayName:    req.GetTeamDisplayName(),
+		Locale:             req.GetLocale(),
+		AcceptedAgreements: fromProtoAcceptedLegalDocuments(req.GetAcceptedAgreements()),
+		Client:             loginClient(ctx),
+	})
+	if err != nil {
+		if consumed || hasAppErrCode(err, public.CodeSignupTicketInvalid) {
+			clearSignupTicketCookie(ctx, h.options)
+		}
+		return nil, err
+	}
+	resp := &iamv1.CompleteSignupResponse{ReturnTo: out.ReturnTo}
+	switch out.Outcome {
+	case public.AuthOutcomeAuthenticated:
+		login, loginErr := h.authenticatedLogin(ctx, out.LoginResult)
+		if loginErr != nil {
+			clearSignupTicketCookie(ctx, h.options)
+			return nil, loginErr
+		}
+		clearSignupTicketCookie(ctx, h.options)
+		resp.Outcome = login.GetOutcome()
+		resp.User = login.GetUser()
+		resp.Teams = login.GetTeams()
+		resp.ActiveTeamId = login.GetActiveTeamId()
+	case public.AuthOutcomeWaitlistRequired:
+		clearSignupTicketCookie(ctx, h.options)
+		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
+	case public.AuthOutcomeInviteRequired:
+		clearSignupTicketCookie(ctx, h.options)
+		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED
+	default:
+		clearSignupTicketCookie(ctx, h.options)
+		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid signup completion outcome")
+	}
+	return resp, nil
+}
+
+// CancelPendingSignup destroys any pending signup completion ticket and clears its HttpOnly ceremony cookie.
+func (h *AuthHandler) CancelPendingSignup(ctx context.Context, _ *iamv1.CancelPendingSignupRequest) (*iamv1.CancelPendingSignupResponse, error) {
+	setNoStoreHeader(ctx)
+	ticket := resolveSignupTicketCookie(ctx)
+	if err := h.identity.CancelPendingSignup(ctx, ticket, loginClient(ctx).ClientIP); err != nil {
+		return nil, err
+	}
+	clearSignupTicketCookie(ctx, h.options)
+	return &iamv1.CancelPendingSignupResponse{}, nil
+}
+
 func (h *AuthHandler) authenticatedLogin(ctx context.Context, out public.LoginResult) (*iamv1.VerifyEmailOTPResponse, error) {
 	if out.Outcome != public.AuthOutcomeAuthenticated || out.User.ID.IsZero() || !public.IsSessionTokenShape(out.SessionToken) {
 		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid authenticated login result")
@@ -405,4 +483,30 @@ func resolveMFATicket(ctx context.Context, explicit string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func resolveSignupTicketCookie(ctx context.Context) string {
+	local := httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP
+	names := []string{public.HostSignupTicketCookieName}
+	if local {
+		names = []string{public.LocalSignupTicketCookieName, public.HostSignupTicketCookieName}
+	}
+	for _, name := range names {
+		if value, ok := httpkit.CeremonyCookie(ctx, name); ok {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	if info, ok := connect.CallInfoForServerContext(ctx); ok && len(info.RequestHeader().Values(httpkit.HeaderCookie)) > 0 {
+		req := &http.Request{Header: http.Header{httpkit.HeaderCookie: info.RequestHeader().Values(httpkit.HeaderCookie)}}
+		for _, name := range names {
+			if cookies := req.CookiesNamed(name); len(cookies) == 1 {
+				if trimmed := strings.TrimSpace(cookies[0].Value); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
 }

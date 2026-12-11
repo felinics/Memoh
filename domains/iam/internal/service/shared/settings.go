@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ const (
 	DefaultEmailChangeTTLMinutes     = 20
 	DefaultFactorChallengeTTLMinutes = 5
 	DefaultFirstFactorWindowMinutes  = 15
+	DefaultSignupTicketTTLMinutes    = 15
 	DefaultFactorAlertTTLHours       = HoursPerDay
 	DefaultDeviceCodeTTLMinutes      = 10
 	DefaultDevicePollIntervalSeconds = 5
@@ -34,6 +36,7 @@ const (
 
 	DefaultLoginPath             = "/login"
 	DefaultMFAPath               = "/login/mfa"
+	DefaultSignupCompletePath    = "/signup/complete"
 	DefaultDeviceVerifyPath      = "/device"
 	DefaultTeamInvitePathPrefix  = "/teams/invites/"
 	DefaultEmailChangeResultPath = "/settings/email-change"
@@ -42,6 +45,7 @@ const (
 	defaultEmailChangeTTL      = DefaultEmailChangeTTLMinutes * time.Minute
 	defaultFactorChallengeTTL  = DefaultFactorChallengeTTLMinutes * time.Minute
 	defaultFirstFactorWindow   = DefaultFirstFactorWindowMinutes * time.Minute
+	defaultSignupTicketTTL     = DefaultSignupTicketTTLMinutes * time.Minute
 	defaultFactorAlertTTL      = DefaultFactorAlertTTLHours * time.Hour
 	defaultOAuthStateTTL       = DefaultOAuthStateTTLMinutes * time.Minute
 	defaultDeviceLifetime      = DefaultDeviceCodeTTLMinutes * time.Minute
@@ -60,40 +64,44 @@ type RateLimitSettings struct {
 // CustomerSettings holds immutable customer authentication and lifecycle parameters
 // mapped from the domain root Config.
 type CustomerSettings struct {
-	PublicBaseURL           string
-	TenancyMode             public.TenancyMode
-	SingleTenantTeamName    string
-	SingleTenantTeamSlug    string
-	LocalPasswordEnabled    bool
-	PasswordMinLength       int
-	PasswordMaxLength       int
-	Admission               public.AdmissionPolicy
-	OTPPepper               config.Secret
-	OTPTTL                  time.Duration
-	OTPMaxAttempts          int32
-	SessionTTL              time.Duration
-	TeamDeletionGrace       time.Duration
-	PATDefaultTTL           time.Duration
-	PATMaxTTL               time.Duration
-	PATRotationGrace        time.Duration
-	PATRotationGraceSet     bool
-	PATMaxRotationGrace     time.Duration
-	TOTPIssuer              string
-	TOTPEncryptionKey       config.Secret
-	TOTPKeyring             *kcrypto.Keyring
-	LegacyTOTPKeys          []config.Secret
-	StepUpWindow            time.Duration
-	DefaultPersonalTeamName string
-	DefaultPasskeyNickname  string
-	InvitationTTL           time.Duration
-	EmailChangeTTL          time.Duration
-	FactorChallengeTTL      time.Duration
-	FirstFactorWindow       time.Duration
-	FactorAlertTTL          time.Duration
-	LoginPath               string
-	TeamInvitePathPrefix    string
-	EmailChangeCancelPath   string
-	MaxTeamsPerUser         int
+	PublicBaseURL             string
+	TenancyMode               public.TenancyMode
+	SingleTenantTeamName      string
+	SingleTenantTeamSlug      string
+	LocalPasswordEnabled      bool
+	PasswordMinLength         int
+	PasswordMaxLength         int
+	Admission                 public.AdmissionPolicy
+	RequireSignupConfirmation bool
+	RequiredLegalDocuments    []public.LegalDocument
+	SignupTicketTTL           time.Duration
+	SignupCompletePath        string
+	OTPPepper                 config.Secret
+	OTPTTL                    time.Duration
+	OTPMaxAttempts            int32
+	SessionTTL                time.Duration
+	TeamDeletionGrace         time.Duration
+	PATDefaultTTL             time.Duration
+	PATMaxTTL                 time.Duration
+	PATRotationGrace          time.Duration
+	PATRotationGraceSet       bool
+	PATMaxRotationGrace       time.Duration
+	TOTPIssuer                string
+	TOTPEncryptionKey         config.Secret
+	TOTPKeyring               *kcrypto.Keyring
+	LegacyTOTPKeys            []config.Secret
+	StepUpWindow              time.Duration
+	DefaultPersonalTeamName   string
+	DefaultPasskeyNickname    string
+	InvitationTTL             time.Duration
+	EmailChangeTTL            time.Duration
+	FactorChallengeTTL        time.Duration
+	FirstFactorWindow         time.Duration
+	FactorAlertTTL            time.Duration
+	LoginPath                 string
+	TeamInvitePathPrefix      string
+	EmailChangeCancelPath     string
+	MaxTeamsPerUser           int
 }
 
 // FederationSettings holds immutable OAuth/OIDC and RFC 8628 CLI device-flow parameters.
@@ -193,6 +201,27 @@ func (s CustomerSettings) FirstFactorWindowOrDefault() time.Duration {
 		return s.FirstFactorWindow
 	}
 	return defaultFirstFactorWindow
+}
+
+// SignupTicketTTLOrDefault returns the configured pre-signup confirmation ticket TTL or the 15-minute default.
+func (s CustomerSettings) SignupTicketTTLOrDefault() time.Duration {
+	if s.SignupTicketTTL > 0 {
+		return s.SignupTicketTTL
+	}
+	return defaultSignupTicketTTL
+}
+
+// SignupCompletePathOrDefault returns the configured frontend signup completion path or "/signup/complete".
+func (s CustomerSettings) SignupCompletePathOrDefault() string {
+	if v := strings.TrimSpace(s.SignupCompletePath); v != "" {
+		return v
+	}
+	return DefaultSignupCompletePath
+}
+
+// RequiredLegalDocs returns a defensive copy of the server-required legal agreements.
+func (s CustomerSettings) RequiredLegalDocs() []public.LegalDocument {
+	return slices.Clone(s.RequiredLegalDocuments)
 }
 
 func (s CustomerSettings) FactorAlertTTLOrDefault() time.Duration {

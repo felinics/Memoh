@@ -56,7 +56,7 @@ func NewHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger) HTTPServe
 
 	pprofManaged, pprofHTTP := optionalPprofServer(cfg.Diagnostics)
 	return HTTPServers{
-		Public:      httpkit.NewHTTPServer(cfg.PublicHTTP, WithExplicitBearer(withMFATicketCookies(publicHandler)), false),
+		Public:      httpkit.NewHTTPServer(cfg.PublicHTTP, WithExplicitBearer(withAuthCeremonyCookies(publicHandler)), false),
 		InternalRPC: internalSrv,
 		Pprof:       pprofHTTP,
 		asm:         asm,

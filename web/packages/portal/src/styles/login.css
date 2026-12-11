@@ -222,6 +222,25 @@
   opacity: 0.75;
 }
 
+/* Flat clickwrap checkbox aligned with login controls when unchecked */
+.login-scope .login-checkbox[data-unchecked] {
+  border-color: transparent;
+  background-color: var(--login-control);
+  box-shadow: var(--login-edge-field);
+}
+
+.login-scope .login-checkbox[data-unchecked]:not([data-disabled]):hover {
+  box-shadow: inset 0 0 0 1px var(--control-border-hover);
+}
+
+/* Verified read-only identity row floating over dot-matrix backdrop */
+.login-scope .login-readonly-row {
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--login-control);
+  box-shadow: var(--login-edge-field);
+}
+
 /* Delayed 2px top OAuth navigation progress bar (mounted outside .login-scope) */
 .login-oauth-topbar {
   position: fixed;

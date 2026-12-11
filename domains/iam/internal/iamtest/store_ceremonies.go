@@ -33,14 +33,16 @@ type OTPRepo struct {
 
 // CeremonyRepo is a thread-safe in-memory ports.CeremonyStore for unit tests.
 type CeremonyRepo struct {
-	mu               sync.Mutex
-	nowFn            func() time.Time
-	webAuthn         map[uuid.UUID]ports.WebAuthnChallenge
-	webAuthnFallback *ports.WebAuthnChallenge
-	oauthStates      map[string]ports.OAuthState
-	mfaByDigest      map[[32]byte]domain.MFAChallengeRecord
-	mfaTries         map[[32]byte]int64
-	mfaCreateCount   int
+	mu                sync.Mutex
+	nowFn             func() time.Time
+	webAuthn          map[uuid.UUID]ports.WebAuthnChallenge
+	webAuthnFallback  *ports.WebAuthnChallenge
+	oauthStates       map[string]ports.OAuthState
+	mfaByDigest       map[[32]byte]domain.MFAChallengeRecord
+	mfaTries          map[[32]byte]int64
+	mfaCreateCount    int
+	signupByDigest    map[[32]byte]domain.SignupTicketRecord
+	signupCreateCount int
 }
 
 // EmailChangeRepo is a thread-safe in-memory EmailChangeRepository.
@@ -72,11 +74,12 @@ func NewOTPRepo() *OTPRepo {
 // NewCeremonyRepo constructs an initialized CeremonyRepo with an optional clock function.
 func NewCeremonyRepo(now func() time.Time) *CeremonyRepo {
 	return &CeremonyRepo{
-		nowFn:       now,
-		webAuthn:    make(map[uuid.UUID]ports.WebAuthnChallenge),
-		oauthStates: make(map[string]ports.OAuthState),
-		mfaByDigest: make(map[[32]byte]domain.MFAChallengeRecord),
-		mfaTries:    make(map[[32]byte]int64),
+		nowFn:          now,
+		webAuthn:       make(map[uuid.UUID]ports.WebAuthnChallenge),
+		oauthStates:    make(map[string]ports.OAuthState),
+		mfaByDigest:    make(map[[32]byte]domain.MFAChallengeRecord),
+		mfaTries:       make(map[[32]byte]int64),
+		signupByDigest: make(map[[32]byte]domain.SignupTicketRecord),
 	}
 }
 
@@ -299,6 +302,65 @@ func (r *CeremonyRepo) DeleteMFAChallenge(_ context.Context, ticketDigest []byte
 	defer r.mu.Unlock()
 	delete(r.mfaByDigest, [32]byte(ticketDigest))
 	return nil
+}
+
+func (r *CeremonyRepo) SaveSignupTicket(_ context.Context, ticketDigest []byte, ticket domain.SignupTicketRecord, ttl time.Duration) error {
+	if len(ticketDigest) != 32 || ttl <= 0 {
+		return domain.FieldError("signup_ticket", apperr.ViolationInvalidFormat, "valid signup ticket digest and ttl are required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.signupCreateCount++
+	r.signupByDigest[[32]byte(ticketDigest)] = ticket
+	return nil
+}
+
+func (r *CeremonyRepo) GetSignupTicket(_ context.Context, ticketDigest []byte) (domain.SignupTicketRecord, error) {
+	if len(ticketDigest) != 32 {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.signupByDigest[[32]byte(ticketDigest)]
+	if !ok || (r.nowFn != nil && !t.ExpiresAt.After(r.nowFn().UTC())) {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	return t, nil
+}
+
+func (r *CeremonyRepo) ConsumeSignupTicket(_ context.Context, ticketDigest []byte) (domain.SignupTicketRecord, error) {
+	if len(ticketDigest) != 32 {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := [32]byte(ticketDigest)
+	t, ok := r.signupByDigest[key]
+	if !ok {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	delete(r.signupByDigest, key)
+	if r.nowFn != nil && !t.ExpiresAt.After(r.nowFn().UTC()) {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	return t, nil
+}
+
+func (r *CeremonyRepo) DeleteSignupTicket(_ context.Context, ticketDigest []byte) error {
+	if len(ticketDigest) != 32 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.signupByDigest, [32]byte(ticketDigest))
+	return nil
+}
+
+// SignupTicketCount returns the number of currently stored pending signup tickets.
+func (r *CeremonyRepo) SignupTicketCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.signupByDigest)
 }
 
 func (r *CeremonyRepo) fallbackWebAuthnChallenge(id uuid.UUID, purpose string) (ports.WebAuthnChallenge, error) {

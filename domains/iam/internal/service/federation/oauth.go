@@ -323,6 +323,32 @@ func (s *Service) completeCustomerOAuthLogin(
 		if decision.Email == "" {
 			return out, nil
 		}
+		if s.identitySvc.RequiresSignupConfirmation() {
+			suggestedName := strings.TrimSpace(ext.DisplayName)
+			if suggestedName == "" {
+				suggestedName = strings.TrimSpace(decision.FallbackDisplayName)
+			}
+			signupRes, signupErr := s.identitySvc.IssueSignupTicket(ctx, identity.IssueSignupTicketInput{
+				Email:                decision.Email,
+				AuthMethod:           primaryMethodOAuth,
+				SuggestedDisplayName: suggestedName,
+				TeamInvitationToken:  stateRow.InviteToken,
+				SignupInviteCode:     stateRow.SignupInviteCode,
+				Locale:               decision.Locale,
+				ReturnTo:             stateRow.ReturnTo,
+				Client:               client,
+				PendingOAuth: &domain.PendingOAuthSignupRecord{
+					Provider:      provider.Name(),
+					Subject:       ext.Subject,
+					ProviderEmail: ext.Email,
+					EmailVerified: ext.EmailVerified,
+				},
+			})
+			if signupErr != nil {
+				return public.OAuthLogin{}, signupErr
+			}
+			return public.OAuthLogin{LoginResult: signupRes}, nil
+		}
 		loginRes, provErr := s.identitySvc.ProvisionVerifiedUser(ctx, s.oauthSignup(provider.Name(), stateRow, ext, client), decision)
 		if !errors.Is(provErr, identity.ErrConcurrentSignup) && !errors.Is(provErr, identity.ErrAdmissionChanged) {
 			return public.OAuthLogin{LoginResult: loginRes}, provErr

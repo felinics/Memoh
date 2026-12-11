@@ -263,16 +263,18 @@ func BuildSiteConfig(cfg APIConfig) site.Config {
 		methods = append(methods, "oauth_oidc")
 	}
 	return site.Config{
-		Edition:               site.DefaultEdition,
-		CellID:                cfg.CellID,
-		DefaultLocale:         matcher.DefaultLocale(),
-		SupportedLocales:      matcher.SupportedLocales(),
-		OpenSignup:            cfg.IAM.Admission.OpenSignup,
-		WaitlistEnabled:       false,
-		AllowTeamInviteSignup: cfg.IAM.Admission.AllowTeamInviteSignup,
-		AuthMethods:           methods,
-		TenancyMode:           toSiteTenancyMode(cfg.IAM.Tenancy.Mode),
-		ErrorTracking:         resolveSiteErrorTracking(cfg),
+		Edition:                   site.DefaultEdition,
+		CellID:                    cfg.CellID,
+		DefaultLocale:             matcher.DefaultLocale(),
+		SupportedLocales:          matcher.SupportedLocales(),
+		OpenSignup:                cfg.IAM.Admission.OpenSignup,
+		WaitlistEnabled:           false,
+		AllowTeamInviteSignup:     cfg.IAM.Admission.AllowTeamInviteSignup,
+		AuthMethods:               methods,
+		TenancyMode:               toSiteTenancyMode(cfg.IAM.Tenancy.Mode),
+		RequireSignupConfirmation: cfg.IAM.Signup.RequireSignupConfirmation,
+		RequiredLegalDocuments:    toSiteLegalDocuments(cfg.IAM.Signup.LegalDocuments()),
+		ErrorTracking:             resolveSiteErrorTracking(cfg),
 	}
 }
 

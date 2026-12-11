@@ -4,9 +4,12 @@ package iam
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/domains/iam/internal/service/shared"
@@ -14,6 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/domains/iam/public"
 	"github.com/felinics/memoh/v2/kernel/config"
 	"github.com/felinics/memoh/v2/kernel/httpclient"
+	"github.com/felinics/memoh/v2/kernel/httpkit"
 )
 
 const (
@@ -29,16 +33,24 @@ const (
 	defaultStepUpWindowMinutes = 5
 	defaultCleanupTimeout      = 30 * time.Second
 
-	minOTPPepperLen         = 16
-	minTOTPEncryptionKeyLen = 32
-	defaultTOTPKeyID        = "v1"
-	maxTeamDisplayNameLen   = 255
+	minOTPPepperLen               = 16
+	minTOTPEncryptionKeyLen       = 32
+	defaultTOTPKeyID              = "v1"
+	maxTeamDisplayNameLen         = 255
+	defaultSignupTicketTTLMinutes = 15
+	maxSignupTicketTTLMinutes     = 60
+	defaultSignupCompletePath     = "/signup/complete"
+	maxLegalDocVersionLen         = 64
+	maxLegalDocURLLen             = 512
 )
+
+var legalDocTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
 // RoutesConfig defines external client redirect paths and backend callback routes rendered into links.
 type RoutesConfig struct {
 	LoginPath             string `json:"login_path" doc:"Frontend relative path for customer sign-in redirects"`
 	MFAPath               string `json:"mfa_path" doc:"Frontend relative path for second-factor MFA challenge redirects"`
+	SignupCompletePath    string `json:"signup_complete_path,omitzero" doc:"Frontend relative path for pre-signup consent and account confirmation redirects"`
 	DeviceVerifyPath      string `json:"device_verify_path" doc:"Frontend relative path for RFC 8628 CLI device authorization verification"`
 	TeamInvitePathPrefix  string `json:"team_invite_path_prefix" doc:"Frontend relative path prefix prepended to team invitation tokens in email links"`
 	EmailChangeCancelPath string `json:"email_change_cancel_path" doc:"Public backend relative path handling emergency email change cancellation links"`
@@ -69,6 +81,19 @@ type TenancyConfig struct {
 type AdmissionConfig struct {
 	OpenSignup            bool `json:"open_signup" doc:"Whether anyone with a verified identity may sign up without an invitation"`
 	AllowTeamInviteSignup bool `json:"allow_team_invite_signup" doc:"Whether a valid pending team invitation permits creating a new customer identity when open_signup is false"`
+}
+
+// LegalDocumentConfig defines one server-required legal agreement shown during pre-signup consent.
+type LegalDocumentConfig struct {
+	Type    string `json:"type" doc:"Canonical snake_case legal document identifier (for example terms_of_service, acceptable_use_policy, privacy_policy)"`
+	Version string `json:"version" doc:"Exact document version string recorded upon user acceptance (1 to 64 printable characters)"`
+	URL     string `json:"url" doc:"Validated relative path or HTTPS URL where prospective users can read the agreement"`
+}
+
+// SignupConfig configures optional pre-signup confirmation and Clickwrap legal consent requirements.
+type SignupConfig struct {
+	RequireSignupConfirmation bool                  `json:"require_signup_confirmation,omitzero" doc:"Whether new OAuth and email OTP signups pause for explicit confirmation before provisioning a user and workspace"`
+	RequiredLegalDocuments    []LegalDocumentConfig `json:"required_legal_documents,omitzero" doc:"Server-required legal documents that prospective users must explicitly accept before account creation"`
 }
 
 // LocalPasswordConfig configures optional customer email+password authentication backed by Argon2id.
@@ -105,6 +130,7 @@ type Config struct {
 	MaxTeamsPerUser           int                      `json:"max_teams_per_user,omitzero" doc:"Optional maximum owned active teams per user (0 means unlimited)"`
 	CredentialEnvironment     string                   `json:"credential_environment,omitzero" doc:"Active credential environment enforced for PAT and Team API key issuance/resolution (defaults to live)"`
 	Admission                 AdmissionConfig          `json:"admission,omitzero" doc:"Customer signup admission switches (open_signup, allow_team_invite_signup)"`
+	Signup                    SignupConfig             `json:"signup,omitzero" doc:"Optional pre-signup confirmation ceremony and required legal agreement configuration"`
 	OTPPepper                 config.Secret            `json:"otp_pepper" doc:"Required to enable email OTP; provision a secret shared by API replicas"`
 	OTPTTLMinutes             int                      `json:"otp_ttl_minutes"`
 	OTPMaxAttempts            int32                    `json:"otp_max_attempts"`
@@ -125,6 +151,7 @@ type Config struct {
 	EmailChangeTTLMinutes     int                      `json:"email_change_ttl_minutes"`
 	FactorChallengeTTLMinutes int                      `json:"factor_challenge_ttl_minutes"`
 	FirstFactorWindowMinutes  int                      `json:"first_factor_window_minutes"`
+	SignupTicketTTLMinutes    int                      `json:"signup_ticket_ttl_minutes,omitzero" doc:"Lifetime in minutes of short-lived pre-signup confirmation tickets (1 to 60; defaults to 15)"`
 	FactorAlertTTLHours       int                      `json:"factor_alert_ttl_hours"`
 	DeviceCodeTTLMinutes      int                      `json:"device_code_ttl_minutes"`
 	DevicePollIntervalSeconds int32                    `json:"device_poll_interval_seconds"`
@@ -146,6 +173,22 @@ func (a AdmissionConfig) Policy() public.AdmissionPolicy {
 		OpenSignup:            a.OpenSignup,
 		AllowTeamInviteSignup: a.AllowTeamInviteSignup,
 	}
+}
+
+// LegalDocuments converts static RequiredLegalDocuments config into normalized public.LegalDocument entries.
+func (s SignupConfig) LegalDocuments() []public.LegalDocument {
+	if len(s.RequiredLegalDocuments) == 0 {
+		return nil
+	}
+	out := make([]public.LegalDocument, 0, len(s.RequiredLegalDocuments))
+	for _, doc := range s.RequiredLegalDocuments {
+		out = append(out, public.LegalDocument{
+			Type:    strings.TrimSpace(doc.Type),
+			Version: strings.TrimSpace(doc.Version),
+			URL:     strings.TrimSpace(doc.URL),
+		})
+	}
+	return out
 }
 
 // Enabled reports whether a WebAuthn relying party is configured.
@@ -175,6 +218,7 @@ func defaultRoutesConfig() RoutesConfig {
 	return RoutesConfig{
 		LoginPath:             shared.DefaultLoginPath,
 		MFAPath:               shared.DefaultMFAPath,
+		SignupCompletePath:    defaultSignupCompletePath,
 		DeviceVerifyPath:      shared.DefaultDeviceVerifyPath,
 		TeamInvitePathPrefix:  shared.DefaultTeamInvitePathPrefix,
 		EmailChangeCancelPath: public.EmailChangeCancelPath,
@@ -199,6 +243,7 @@ func (r RoutesConfig) withDefaults() RoutesConfig {
 	d := defaultRoutesConfig()
 	defaultString(&r.LoginPath, d.LoginPath)
 	defaultString(&r.MFAPath, d.MFAPath)
+	defaultString(&r.SignupCompletePath, d.SignupCompletePath)
 	defaultString(&r.DeviceVerifyPath, d.DeviceVerifyPath)
 	defaultString(&r.TeamInvitePathPrefix, d.TeamInvitePathPrefix)
 	defaultString(&r.EmailChangeCancelPath, d.EmailChangeCancelPath)
@@ -258,6 +303,7 @@ func DefaultConfig() Config {
 		EmailChangeTTLMinutes:     shared.DefaultEmailChangeTTLMinutes,
 		FactorChallengeTTLMinutes: shared.DefaultFactorChallengeTTLMinutes,
 		FirstFactorWindowMinutes:  shared.DefaultFirstFactorWindowMinutes,
+		SignupTicketTTLMinutes:    defaultSignupTicketTTLMinutes,
 		FactorAlertTTLHours:       shared.DefaultFactorAlertTTLHours,
 		DeviceCodeTTLMinutes:      shared.DefaultDeviceCodeTTLMinutes,
 		DevicePollIntervalSeconds: shared.DefaultDevicePollIntervalSeconds,
@@ -301,6 +347,9 @@ func (c Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.validateRoutesAndSecurity(); err != nil {
+		return err
+	}
+	if err := c.validateSignupConfig(opts); err != nil {
 		return err
 	}
 	if err := c.withFederationDefaults().validateFederation(opts); err != nil {
@@ -377,6 +426,7 @@ func (c Config) applyOperationalTimingDefaults(d Config) Config {
 	defaultZero(&c.EmailChangeTTLMinutes, d.EmailChangeTTLMinutes)
 	defaultZero(&c.FactorChallengeTTLMinutes, d.FactorChallengeTTLMinutes)
 	defaultZero(&c.FirstFactorWindowMinutes, d.FirstFactorWindowMinutes)
+	defaultZero(&c.SignupTicketTTLMinutes, d.SignupTicketTTLMinutes)
 	defaultZero(&c.FactorAlertTTLHours, d.FactorAlertTTLHours)
 	defaultZero(&c.DeviceCodeTTLMinutes, d.DeviceCodeTTLMinutes)
 	defaultZero(&c.DevicePollIntervalSeconds, d.DevicePollIntervalSeconds)
@@ -462,11 +512,14 @@ func (c Config) validateOperationalSettings() error {
 	for _, ttl := range []int{
 		c.InvitationTTLHours, c.OAuthStateTTLMinutes,
 		c.EmailChangeTTLMinutes, c.FactorChallengeTTLMinutes, c.FirstFactorWindowMinutes,
-		c.FactorAlertTTLHours, c.DeviceCodeTTLMinutes, c.PATMaxRotationGraceHours,
+		c.SignupTicketTTLMinutes, c.FactorAlertTTLHours, c.DeviceCodeTTLMinutes, c.PATMaxRotationGraceHours,
 	} {
 		if ttl <= 0 {
 			return errors.New("iam: operational TTLs and intervals must be positive")
 		}
+	}
+	if c.SignupTicketTTLMinutes > maxSignupTicketTTLMinutes {
+		return fmt.Errorf("iam: signup_ticket_ttl_minutes must not exceed %d", maxSignupTicketTTLMinutes)
 	}
 	graceMinutes := c.patRotationGraceMinutes()
 	if c.DevicePollIntervalSeconds <= 0 || graceMinutes < 0 {
@@ -488,6 +541,7 @@ func (c Config) validateRoutesAndSecurity() error {
 	for _, route := range []struct{ name, path string }{
 		{"login_path", c.Routes.LoginPath},
 		{"mfa_path", c.Routes.MFAPath},
+		{"signup_complete_path", c.Routes.SignupCompletePath},
 		{"device_verify_path", c.Routes.DeviceVerifyPath},
 		{"team_invite_path_prefix", c.Routes.TeamInvitePathPrefix},
 		{"email_change_cancel_path", c.Routes.EmailChangeCancelPath},
@@ -549,4 +603,62 @@ func (c Config) validateTOTPKeys() error {
 		}
 	}
 	return nil
+}
+
+func (c Config) validateSignupConfig(opts ValidateOptions) error {
+	docs := c.Signup.RequiredLegalDocuments
+	if len(docs) == 0 {
+		return nil
+	}
+	if !c.Signup.RequireSignupConfirmation {
+		return errors.New("iam: signup.require_signup_confirmation must be true when signup.required_legal_documents is configured")
+	}
+	seen := make(map[string]struct{}, len(docs))
+	for i, doc := range docs {
+		if err := validateLegalDocumentConfig(i, doc, seen, opts.AllowPrivateHTTP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateLegalDocumentConfig(index int, doc LegalDocumentConfig, seen map[string]struct{}, allowPrivateHTTP bool) error {
+	docType := strings.TrimSpace(doc.Type)
+	if !legalDocTypePattern.MatchString(docType) {
+		return fmt.Errorf("iam: signup.required_legal_documents[%d].type must match ^[a-z][a-z0-9_]{1,63}$", index)
+	}
+	if _, dup := seen[docType]; dup {
+		return fmt.Errorf("iam: signup.required_legal_documents contains duplicate type %q", docType)
+	}
+	seen[docType] = struct{}{}
+
+	version := strings.TrimSpace(doc.Version)
+	if version == "" || utf8.RuneCountInString(version) > maxLegalDocVersionLen || strings.ContainsFunc(version, unicode.IsControl) {
+		return fmt.Errorf("iam: signup.required_legal_documents[%d].version must be 1 to %d printable characters", index, maxLegalDocVersionLen)
+	}
+	return validateLegalDocumentURL(index, doc.URL, allowPrivateHTTP)
+}
+
+func validateLegalDocumentURL(index int, raw string, allowPrivateHTTP bool) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > maxLegalDocURLLen || strings.ContainsFunc(trimmed, unicode.IsControl) {
+		return fmt.Errorf("iam: signup.required_legal_documents[%d].url must be 1 to %d printable characters", index, maxLegalDocURLLen)
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		if strings.HasPrefix(trimmed, "//") || strings.Contains(trimmed, "://") || strings.Contains(trimmed, "\\") {
+			return fmt.Errorf("iam: signup.required_legal_documents[%d].url relative path must not be protocol-relative or contain scheme separators", index)
+		}
+		return nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return fmt.Errorf("iam: signup.required_legal_documents[%d].url must be a valid relative path or absolute HTTPS URL", index)
+	}
+	if parsed.Scheme == httpkit.SchemeHTTPS {
+		return nil
+	}
+	if parsed.Scheme == httpkit.SchemeHTTP && (allowPrivateHTTP || httpclient.IsLoopbackHost(parsed.Hostname())) {
+		return nil
+	}
+	return fmt.Errorf("iam: signup.required_legal_documents[%d].url requires HTTPS outside loopback", index)
 }

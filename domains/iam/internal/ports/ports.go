@@ -32,6 +32,12 @@ type SecurityEventRepository interface {
 	InsertAuthSecurityEvent(ctx context.Context, exec db.GlobalExec, event AuthSecurityEvent) error
 }
 
+// LegalAcceptanceRepository persists and queries immutable user legal agreement acceptances.
+type LegalAcceptanceRepository interface {
+	InsertLegalAcceptance(ctx context.Context, exec db.GlobalExec, acceptance public.LegalAcceptance) (public.LegalAcceptance, error)
+	ListUserLegalAcceptances(ctx context.Context, r db.GlobalReader, userID public.UserID, limit int32) ([]public.LegalAcceptance, error)
+}
+
 // PasskeyRepository persists WebAuthn passkey credentials for customers.
 type PasskeyRepository interface {
 	ListPasskeys(ctx context.Context, tx db.GlobalTx, userID public.UserID) ([]Passkey, error)
@@ -220,6 +226,10 @@ type CeremonyStore interface {
 	RecordMFAAttempt(ctx context.Context, ticketDigest []byte, maxAttempts int32, ttl time.Duration) (int64, error)
 	ConsumeMFAChallenge(ctx context.Context, ticketDigest []byte) (domain.MFAChallengeRecord, error)
 	DeleteMFAChallenge(ctx context.Context, ticketDigest []byte) error
+	SaveSignupTicket(ctx context.Context, ticketDigest []byte, ticket domain.SignupTicketRecord, ttl time.Duration) error
+	GetSignupTicket(ctx context.Context, ticketDigest []byte) (domain.SignupTicketRecord, error)
+	ConsumeSignupTicket(ctx context.Context, ticketDigest []byte) (domain.SignupTicketRecord, error)
+	DeleteSignupTicket(ctx context.Context, ticketDigest []byte) error
 }
 
 // WebAuthnRegistrationResult carries verified attestation output from a passkey registration ceremony.
@@ -256,22 +266,23 @@ type WebAuthnProvider interface {
 
 // Repositories bundles the narrow persistence ports implemented by internal/store.
 type Repositories struct {
-	Users          UserCoreRepository
-	SecurityEvents SecurityEventRepository
-	Passkeys       PasskeyRepository
-	MFA            MFARepository
-	Passwords      PasswordRepository
-	InstanceState  InstanceStateRepository
-	Teams          TeamCoreRepository
-	TeamMembers    TeamMemberRepository
-	TeamPurge      TeamPurgeRepository
-	Invitations    InvitationRepository
-	Sessions       SessionRepository
-	TeamAPIKeys    TeamAPIKeyRepository
-	PATs           PATRepository
-	OTP            OTPRepository
-	EmailChanges   EmailChangeRepository
-	OAuth          OAuthRepository
-	DeviceAuth     DeviceAuthRepository
-	Maintenance    MaintenanceRepository
+	Users            UserCoreRepository
+	SecurityEvents   SecurityEventRepository
+	LegalAcceptances LegalAcceptanceRepository
+	Passkeys         PasskeyRepository
+	MFA              MFARepository
+	Passwords        PasswordRepository
+	InstanceState    InstanceStateRepository
+	Teams            TeamCoreRepository
+	TeamMembers      TeamMemberRepository
+	TeamPurge        TeamPurgeRepository
+	Invitations      InvitationRepository
+	Sessions         SessionRepository
+	TeamAPIKeys      TeamAPIKeyRepository
+	PATs             PATRepository
+	OTP              OTPRepository
+	EmailChanges     EmailChangeRepository
+	OAuth            OAuthRepository
+	DeviceAuth       DeviceAuthRepository
+	Maintenance      MaintenanceRepository
 }

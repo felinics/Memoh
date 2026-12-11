@@ -33,6 +33,17 @@ const (
 	AuthOutcomeInviteRequired AuthOutcome = "INVITE_REQUIRED"
 	// AuthOutcomeMFARequired indicates primary authentication succeeded and second-factor step-up is required.
 	AuthOutcomeMFARequired AuthOutcome = "MFA_REQUIRED"
+	// AuthOutcomeSignupRequired indicates verified email ownership requires explicit pre-signup consent and completion.
+	AuthOutcomeSignupRequired AuthOutcome = "SIGNUP_REQUIRED"
+
+	// SignupWorkspaceModeCreatePersonal provisions a new personal team in multi-tenant mode.
+	SignupWorkspaceModeCreatePersonal SignupWorkspaceMode = "CREATE_PERSONAL"
+	// SignupWorkspaceModeJoinInvitedTeam joins an existing team via a pending team invitation.
+	SignupWorkspaceModeJoinInvitedTeam SignupWorkspaceMode = "JOIN_INVITED_TEAM"
+	// SignupWorkspaceModeBootstrapInstance bootstraps the unique default workspace in single-tenant mode.
+	SignupWorkspaceModeBootstrapInstance SignupWorkspaceMode = "BOOTSTRAP_INSTANCE"
+	// SignupWorkspaceModeJoinDefaultTeam joins an already-initialized single-tenant default workspace.
+	SignupWorkspaceModeJoinDefaultTeam SignupWorkspaceMode = "JOIN_DEFAULT_TEAM"
 )
 
 // AdmissionPolicy holds the effective customer signup admission switches advertised to clients.
@@ -98,6 +109,101 @@ type VerifyEmailOTPInput struct {
 // AuthOutcome is the typed authentication or signup admission decision returned by customer auth flows.
 type AuthOutcome string
 
+// SignupWorkspaceMode describes how a prospective user's initial workspace will be provisioned upon signup completion.
+type SignupWorkspaceMode string
+
+// LegalDocument describes a server-required legal agreement shown during pre-signup consent.
+type LegalDocument struct {
+	// Type is the canonical snake_case legal document identifier (for example terms_of_service).
+	Type string
+	// Version is the immutable document version string required by the deployment.
+	Version string
+	// URL is the validated relative or HTTPS URL where the user can read the document.
+	URL string
+}
+
+// AcceptedLegalDocument records one explicit legal agreement submitted by a prospective user.
+type AcceptedLegalDocument struct {
+	// Type is the canonical snake_case legal document identifier accepted by the user.
+	Type string
+	// Version is the exact document version string accepted by the user.
+	Version string
+}
+
+// LegalAcceptance is an immutable persisted legal agreement acceptance record for a user.
+type LegalAcceptance struct {
+	// ID uniquely identifies the acceptance record.
+	ID uuid.UUID
+	// UserID identifies the user who accepted the legal document.
+	UserID UserID
+	// DocumentType is the canonical snake_case legal document identifier.
+	DocumentType string
+	// DocumentVersion is the exact document version string accepted by the user.
+	DocumentVersion string
+	// DocumentURL is the server-configured document URL snapshot at acceptance time.
+	DocumentURL string
+	// AcceptedAt records when the user accepted the document in UTC.
+	AcceptedAt time.Time
+	// IPMasked holds the privacy-masked client IP address recorded at acceptance time.
+	IPMasked string
+	// UserAgentSummary holds the truncated client User-Agent summary recorded at acceptance time.
+	UserAgentSummary string
+	// SignupMethod identifies the primary signup flow (EMAIL_OTP, OAUTH, or PASSWORD).
+	SignupMethod string
+}
+
+// PendingSignup describes the verified identity and live consent requirements bound to a short-lived signup ticket.
+type PendingSignup struct {
+	// Email is the verified normalized email address for the pending signup.
+	Email string
+	// AuthMethod identifies the primary authentication flow that verified the email (EMAIL_OTP or OAUTH).
+	AuthMethod string
+	// OAuthProvider holds the lowercase OAuth provider name when AuthMethod is OAUTH.
+	OAuthProvider string
+	// SuggestedDisplayName holds the optional initial display name suggested from OAuth, OTP input, or admission records.
+	SuggestedDisplayName string
+	// SuggestedTeamName holds the optional initial workspace display name when creating a new team.
+	SuggestedTeamName string
+	// WorkspaceMode describes how the user's initial workspace will be provisioned.
+	WorkspaceMode SignupWorkspaceMode
+	// InvitedTeamName holds the inviting team's display name when WorkspaceMode is SignupWorkspaceModeJoinInvitedTeam.
+	InvitedTeamName string
+	// InvitedRole holds the inviting role when WorkspaceMode is SignupWorkspaceModeJoinInvitedTeam.
+	InvitedRole Role
+	// Locale holds the resolved BCP-47 locale tag for the pending signup.
+	Locale string
+	// ReturnTo holds the validated safe relative post-signup redirect path.
+	ReturnTo string
+	// RequiredLegalDocuments lists the live server-required legal agreements that must be accepted before completion.
+	RequiredLegalDocuments []LegalDocument
+	// ExpiresAt records when the underlying signup completion ticket expires in UTC.
+	ExpiresAt time.Time
+}
+
+// CompleteSignupInput carries the caller's confirmed profile fields and explicit legal acceptances for a signup ticket.
+type CompleteSignupInput struct {
+	// SignupTicket is the raw one-time pre-signup completion ticket resolved from the HttpOnly ceremony cookie.
+	SignupTicket string `json:"-"`
+	// DisplayName optionally overrides the user's initial display name.
+	DisplayName string
+	// TeamDisplayName optionally overrides the initial workspace display name when creating a new workspace.
+	TeamDisplayName string
+	// Locale optionally overrides the user's preferred BCP-47 locale tag.
+	Locale string
+	// AcceptedAgreements lists the explicit legal document types and versions accepted by the caller.
+	AcceptedAgreements []AcceptedLegalDocument
+	// Client holds sanitized client IP and User-Agent metadata for rate limiting, legal evidence, and session issuance.
+	Client LoginClient
+}
+
+// CompleteSignupResult pairs the login outcome of CompleteSignup with the safe relative post-signup return path.
+type CompleteSignupResult struct {
+	// LoginResult holds the authentication outcome, provisioned user, memberships, and issued browser session.
+	LoginResult
+	// ReturnTo holds the validated safe relative post-signup redirect path from the ceremony ticket.
+	ReturnTo string
+}
+
 // LoginResult carries the session bearer token once, for the caller's cookie issuance only.
 type LoginResult struct {
 	// Outcome classifies the authentication result.
@@ -116,6 +222,8 @@ type LoginResult struct {
 	MFATicket string `json:"-"`
 	// MFAMethods lists available second-factor methods when Outcome is AuthOutcomeMFARequired.
 	MFAMethods []string
+	// SignupTicket is the short-lived pre-signup ticket issued once for HttpOnly cookie transport when Outcome is AuthOutcomeSignupRequired.
+	SignupTicket string `json:"-"`
 }
 
 // UpdateMyProfileInput updates the authenticated user's mutable profile fields.
@@ -404,6 +512,8 @@ type RegisterWithPasswordInput struct {
 	SignupInviteCode string `json:"-"`
 	// Locale is the caller preferred BCP-47 locale tag.
 	Locale string
+	// AcceptedAgreements lists the explicit legal document types and versions accepted by the caller.
+	AcceptedAgreements []AcceptedLegalDocument
 	// Client holds sanitized client IP and User-Agent metadata for rate limiting and session issuance.
 	Client LoginClient
 }
@@ -457,4 +567,12 @@ func (m TenancyMode) Valid() bool {
 // Valid reports whether m is a supported invitation delivery mode.
 func (m InvitationDeliveryMode) Valid() bool {
 	return m == InvitationDeliveryModeEmail || m == InvitationDeliveryModeManualLink
+}
+
+// Valid reports whether m is a supported signup workspace provisioning mode.
+func (m SignupWorkspaceMode) Valid() bool {
+	return m == SignupWorkspaceModeCreatePersonal ||
+		m == SignupWorkspaceModeJoinInvitedTeam ||
+		m == SignupWorkspaceModeBootstrapInstance ||
+		m == SignupWorkspaceModeJoinDefaultTeam
 }

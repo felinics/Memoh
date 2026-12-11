@@ -3,9 +3,10 @@ import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
+import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
 
-const PUBLIC_AUTH_PREFIXES = ['/login', '/teams/invites/', '/settings/email-change'] as const;
+const PUBLIC_AUTH_PREFIXES = ['/login', '/signup', '/teams/invites/', '/settings/email-change'] as const;
 
 function isPublicAuthPath(pathname: string): boolean {
   return PUBLIC_AUTH_PREFIXES.some((prefix) => {
@@ -35,6 +36,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     redirecting = true;
     setActiveTeamId(null);
     clearPendingMfaChallenge();
+    clearPendingSignupReturnTo();
     setErrorTrackingPrincipal(null);
     client.clear();
 

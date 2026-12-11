@@ -10,7 +10,9 @@ import (
 	"github.com/felinics/memoh/v2/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/domains/iam/internal/service/federation"
+	"github.com/felinics/memoh/v2/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/domains/iam/internal/service/team"
 	"github.com/felinics/memoh/v2/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/domains/iam/spi"
 	"github.com/felinics/memoh/v2/kernel/app"
@@ -19,6 +21,9 @@ import (
 	"github.com/felinics/memoh/v2/kernel/authctx"
 	"github.com/felinics/memoh/v2/kernel/crypto"
 	"github.com/felinics/memoh/v2/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/kernel/events/eventstest"
+	"github.com/felinics/memoh/v2/kernel/flags"
+	"github.com/felinics/memoh/v2/kernel/jobs/jobstest"
 	"github.com/felinics/memoh/v2/kernel/redis/redistest"
 )
 
@@ -227,5 +232,127 @@ func TestTeamScopedDeviceAuthRejectsNonSelfAccountPermissions(t *testing.T) {
 	// 3. Approving the same unscoped device request without team pinning succeeds.
 	if err = svc.ApproveDeviceAuthorization(t.Context(), actor, unscopedStart.UserCode, nil, "198.51.100.11"); err != nil {
 		t.Fatalf("ApproveDeviceAuthorization(unscoped) failed: %v", err)
+	}
+}
+
+func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	st := iamtest.NewMemStore()
+	st.Ceremonies = iamtest.NewCeremonyRepo(func() time.Time { return now })
+	tx := &dbtest.FakeTeamTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	enq := &jobstest.FakeEnqueuer{}
+	limiter := redistest.NewFakeRateLimiter(true)
+	clock := shared.NewClock(func() time.Time { return now })
+
+	provider := &iamtest.StubIdentityProvider{
+		ProviderName:  "google",
+		IdentityPlane: iamspi.IdentityPlaneCustomer,
+		AuthEmail:     true,
+		AutoLink:      true,
+		ExchangeIdentity: iamspi.ExternalAuthIdentity{
+			Issuer:             "https://accounts.google.com",
+			Subject:            "google-new-sub-1",
+			Email:              "oauth-new@example.com",
+			DisplayName:        "OAuth Newcomer",
+			EmailVerified:      true,
+			AuthoritativeEmail: true,
+		},
+	}
+	reg, err := iamspi.NewIdentityProviderRegistry(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	docs := []public.LegalDocument{
+		{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
+	}
+	policy := shared.NewPolicy(nil, public.EnvLive)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 20})
+	custSettings := shared.CustomerSettings{
+		TenancyMode:               public.TenancyModeMulti,
+		Admission:                 public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true},
+		RequireSignupConfirmation: true,
+		RequiredLegalDocuments:    docs,
+		SignupTicketTTL:           15 * time.Minute,
+		FactorChallengeTTL:        5 * time.Minute,
+		SessionTTL:                time.Hour,
+	}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, custSettings)
+	teamSvc := team.New(team.Deps{
+		Tx: tx, Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, TeamPurge: st.Teams, Invitations: st.Invitations,
+		Events: pub, Jobs: enq, Flags: flags.NewStore(nil, nil),
+		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, Settings: custSettings,
+	})
+	factorSvc := factor.New(factor.Deps{
+		Passkeys: st.Passkeys, MFA: st.MFA, Ceremonies: st.Ceremonies, OAuth: st.OAuth,
+		Sessions: sessions, Security: security, Rates: rates, Clock: clock, Settings: custSettings,
+	})
+	identitySvc := identity.New(identity.Deps{
+		Tx: tx, Users: st.Users, LegalAcceptances: st.LegalAcceptances, Teams: st.Teams, TeamMembers: st.Teams,
+		SessionRepo: st.Sessions, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
+		Events: pub, GlobalEvents: pub, TeamSvc: teamSvc, FactorSvc: factorSvc,
+		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, Settings: custSettings,
+	})
+	fedSvc := federation.New(federation.Deps{
+		Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
+		Providers: reg, FactorSvc: factorSvc, IdentitySvc: identitySvc,
+		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, CustomerSettings: custSettings,
+	})
+
+	start, err := fedSvc.StartOAuth(t.Context(), "google", "/workspace", "", "", "en-US", "203.0.113.50", "en-US")
+	if err != nil {
+		t.Fatalf("StartOAuth: %v", err)
+	}
+	_, stateTok, _ := strings.Cut(start.AuthorizeURL, "state=")
+	stateTok, _, _ = strings.Cut(stateTok, "&")
+
+	out, consumed, err := fedSvc.FinishOAuth(t.Context(), public.OAuthCallbackInput{
+		Provider:       "google",
+		State:          stateTok,
+		Code:           "auth-code",
+		BrowserBinding: start.BrowserBinding,
+		ClientIP:       "203.0.113.50",
+		UserAgent:      "OAuthBrowser/1.0",
+	})
+	if err != nil || !consumed {
+		t.Fatalf("FinishOAuth = (%+v, consumed=%v, err=%v)", out, consumed, err)
+	}
+	if out.Outcome != public.AuthOutcomeSignupRequired || !public.IsSignupTicketShape(out.SignupTicket) {
+		t.Fatalf("expected AuthOutcomeSignupRequired with structured ticket, got %+v", out)
+	}
+	if _, findErr := st.OAuth.FindOAuthIdentity(t.Context(), nil, "google", "google-new-sub-1"); findErr == nil {
+		t.Fatal("OAuth identity must not be persisted before CompleteSignup")
+	}
+
+	pending, err := identitySvc.GetPendingSignup(t.Context(), out.SignupTicket, "203.0.113.50")
+	if err != nil {
+		t.Fatalf("GetPendingSignup: %v", err)
+	}
+	if pending.Email != "oauth-new@example.com" || pending.OAuthProvider != "google" || pending.ReturnTo != "/workspace" || pending.SuggestedDisplayName != "OAuth Newcomer" {
+		t.Fatalf("unexpected OAuth PendingSignup: %+v", pending)
+	}
+
+	completed, signupConsumed, err := identitySvc.CompleteSignup(t.Context(), public.CompleteSignupInput{
+		SignupTicket: out.SignupTicket,
+		AcceptedAgreements: []public.AcceptedLegalDocument{
+			{Type: "terms_of_service", Version: "2026-12-01"},
+		},
+		Client: public.LoginClient{ClientIP: "203.0.113.50", UserAgent: "OAuthBrowser/1.0"},
+	})
+	if err != nil || !signupConsumed || completed.Outcome != public.AuthOutcomeAuthenticated || completed.ReturnTo != "/workspace" {
+		t.Fatalf("OAuth CompleteSignup = (%+v, consumed=%v, err=%v)", completed, signupConsumed, err)
+	}
+	linked, err := st.OAuth.FindOAuthIdentity(t.Context(), nil, "google", "google-new-sub-1")
+	if err != nil || linked.UserID != completed.User.ID {
+		t.Fatalf("expected OAuth identity bound to %s, got (%+v, %v)", completed.User.ID, linked, err)
+	}
+	acceptances := st.LegalAcceptances.All()
+	if len(acceptances) != 1 || acceptances[0].SignupMethod != "OAUTH" {
+		t.Fatalf("expected OAUTH legal acceptance, got %+v", acceptances)
 	}
 }

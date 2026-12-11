@@ -2,6 +2,7 @@ export { AlertDialog, type AlertDialogProps } from './AlertDialog';
 export { Badge, type BadgeProps } from './Badge';
 export { Button, type ButtonProps } from './Button';
 export { CalloutBanner, type CalloutBannerProps } from './CalloutBanner';
+export { Checkbox, type CheckboxProps } from './Checkbox';
 export { CopyButton, type CopyButtonProps } from './CopyButton';
 export { CursorPagination, type CursorPaginationProps } from './CursorPagination';
 export { Dialog, type DialogProps } from './Dialog';

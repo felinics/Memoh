@@ -1,5 +1,6 @@
 export const portalQueryKeys = {
   siteMeta: ['site', 'meta'] as const,
+  pendingSignup: ['auth', 'pendingSignup'] as const,
   me: ['account', 'me'] as const,
   mfaStatus: ['account', 'mfa'] as const,
   pendingEmailChange: ['account', 'emailChange'] as const,

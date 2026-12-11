@@ -137,22 +137,24 @@ type Dependencies struct {
 
 // Module wires IAM persistence, orthogonal domain services, metrics, workers, and ConnectRPC transport.
 type Module struct {
-	tenancyMode          public.TenancyMode
-	admissionPolicy      public.AdmissionPolicy
-	signupAdmission      iamspi.SignupAdmissionHook
-	emailOTPEnabled      bool
-	localPasswordEnabled bool
-	webAuthnEnabled      bool
-	clock                shared.Clock
-	policy               *shared.Policy
-	providers            *iamspi.IdentityProviderRegistry
-	teamSvc              *team.Service
-	credSvc              *credential.Service
-	identitySvc          *identity.Service
-	federationSvc        *federation.Service
-	directorySvc         *directory.Service
-	handlers             *transport.Handlers
-	jobOpts              iamjobs.Options
+	tenancyMode               public.TenancyMode
+	admissionPolicy           public.AdmissionPolicy
+	requireSignupConfirmation bool
+	requiredLegalDocuments    []public.LegalDocument
+	signupAdmission           iamspi.SignupAdmissionHook
+	emailOTPEnabled           bool
+	localPasswordEnabled      bool
+	webAuthnEnabled           bool
+	clock                     shared.Clock
+	policy                    *shared.Policy
+	providers                 *iamspi.IdentityProviderRegistry
+	teamSvc                   *team.Service
+	credSvc                   *credential.Service
+	identitySvc               *identity.Service
+	federationSvc             *federation.Service
+	directorySvc              *directory.Service
+	handlers                  *transport.Handlers
+	jobOpts                   iamjobs.Options
 }
 
 // New constructs IAM with explicit dependencies and an orthogonal, acyclic service graph (Rules A–G).
@@ -191,21 +193,23 @@ func New(cfg Config, deps Dependencies) *Module {
 	}, transportOpts)
 
 	return &Module{
-		tenancyMode:          cfg.Tenancy.Mode,
-		admissionPolicy:      cfg.Admission.Policy(),
-		signupAdmission:      deps.Extension.SignupAdmission,
-		emailOTPEnabled:      emailOTPEnabled,
-		localPasswordEnabled: cfg.LocalPassword.Enabled,
-		webAuthnEnabled:      cfg.WebAuthn.Enabled(),
-		clock:                clock,
-		policy:               policy,
-		providers:            providers,
-		teamSvc:              svcs.team,
-		credSvc:              svcs.credential,
-		identitySvc:          svcs.identity,
-		federationSvc:        svcs.federation,
-		directorySvc:         svcs.directory,
-		handlers:             handlers,
+		tenancyMode:               cfg.Tenancy.Mode,
+		admissionPolicy:           cfg.Admission.Policy(),
+		requireSignupConfirmation: cfg.Signup.RequireSignupConfirmation,
+		requiredLegalDocuments:    cfg.Signup.LegalDocuments(),
+		signupAdmission:           deps.Extension.SignupAdmission,
+		emailOTPEnabled:           emailOTPEnabled,
+		localPasswordEnabled:      cfg.LocalPassword.Enabled,
+		webAuthnEnabled:           cfg.WebAuthn.Enabled(),
+		clock:                     clock,
+		policy:                    policy,
+		providers:                 providers,
+		teamSvc:                   svcs.team,
+		credSvc:                   svcs.credential,
+		identitySvc:               svcs.identity,
+		federationSvc:             svcs.federation,
+		directorySvc:              svcs.directory,
+		handlers:                  handlers,
 		jobOpts: iamjobs.Options{
 			Enqueuer:        deps.Jobs,
 			CleanupInterval: cfg.CleanupInterval,
@@ -268,9 +272,10 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	})
 	identitySvc := identity.New(identity.Deps{
 		Tx: w.infra.teamTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
-		Users: w.repos.Users, Passwords: w.repos.Passwords, InstanceState: w.repos.InstanceState,
+		Users: w.repos.Users, LegalAcceptances: w.repos.LegalAcceptances, Passwords: w.repos.Passwords, InstanceState: w.repos.InstanceState,
 		Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
-		SessionRepo: w.repos.Sessions, OTP: w.repos.OTP, EmailChanges: w.repos.EmailChanges, Maintenance: w.repos.Maintenance,
+		SessionRepo: w.repos.Sessions, OTP: w.repos.OTP, OAuth: w.repos.OAuth, Ceremonies: ceremonies,
+		EmailChanges: w.repos.EmailChanges, Maintenance: w.repos.Maintenance,
 		Events: w.deps.Events, GlobalEvents: w.infra.globalEvents, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TeamMiddlewares,
 		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
@@ -316,40 +321,44 @@ func initWebAuthn(cfg WebAuthnConfig, challengeTTLMinutes int) ports.WebAuthnPro
 func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSettings) {
 	totpKeyring, legacyTOTPKeys := buildTOTPKeyring(cfg)
 	cust := shared.CustomerSettings{
-		PublicBaseURL:           cfg.PublicBaseURL,
-		TenancyMode:             cfg.Tenancy.Mode,
-		SingleTenantTeamName:    cfg.Tenancy.SingleTenant.DefaultTeamName,
-		SingleTenantTeamSlug:    cfg.Tenancy.SingleTenant.DefaultTeamSlug,
-		Admission:               cfg.Admission.Policy(),
-		LocalPasswordEnabled:    cfg.LocalPassword.Enabled,
-		PasswordMinLength:       cfg.LocalPassword.MinLength,
-		PasswordMaxLength:       cfg.LocalPassword.MaxLength,
-		OTPPepper:               cfg.OTPPepper,
-		OTPTTL:                  time.Duration(cfg.OTPTTLMinutes) * time.Minute,
-		OTPMaxAttempts:          cfg.OTPMaxAttempts,
-		SessionTTL:              time.Duration(cfg.SessionTTLHours) * time.Hour,
-		TeamDeletionGrace:       time.Duration(cfg.TeamDeleteGraceDays) * shared.HoursPerDay * time.Hour,
-		PATDefaultTTL:           time.Duration(cfg.DefaultPATExpiryDays) * shared.HoursPerDay * time.Hour,
-		PATMaxTTL:               time.Duration(cfg.MaxPATExpiryDays) * shared.HoursPerDay * time.Hour,
-		PATRotationGrace:        time.Duration(cfg.patRotationGraceMinutes()) * time.Minute,
-		PATRotationGraceSet:     cfg.PATRotationGraceMinutes != nil,
-		PATMaxRotationGrace:     time.Duration(cfg.PATMaxRotationGraceHours) * time.Hour,
-		TOTPIssuer:              cfg.TOTPIssuer,
-		TOTPEncryptionKey:       cfg.TOTPEncryptionKey,
-		TOTPKeyring:             totpKeyring,
-		LegacyTOTPKeys:          legacyTOTPKeys,
-		StepUpWindow:            time.Duration(cfg.StepUpWindowMinutes) * time.Minute,
-		DefaultPersonalTeamName: cfg.DefaultPersonalTeamName,
-		DefaultPasskeyNickname:  cfg.DefaultPasskeyNickname,
-		InvitationTTL:           time.Duration(cfg.InvitationTTLHours) * time.Hour,
-		EmailChangeTTL:          time.Duration(cfg.EmailChangeTTLMinutes) * time.Minute,
-		FactorChallengeTTL:      time.Duration(cfg.FactorChallengeTTLMinutes) * time.Minute,
-		FirstFactorWindow:       time.Duration(cfg.FirstFactorWindowMinutes) * time.Minute,
-		FactorAlertTTL:          time.Duration(cfg.FactorAlertTTLHours) * time.Hour,
-		LoginPath:               cfg.Routes.LoginPath,
-		TeamInvitePathPrefix:    cfg.Routes.TeamInvitePathPrefix,
-		EmailChangeCancelPath:   cfg.Routes.EmailChangeCancelPath,
-		MaxTeamsPerUser:         cfg.MaxTeamsPerUser,
+		PublicBaseURL:             cfg.PublicBaseURL,
+		TenancyMode:               cfg.Tenancy.Mode,
+		SingleTenantTeamName:      cfg.Tenancy.SingleTenant.DefaultTeamName,
+		SingleTenantTeamSlug:      cfg.Tenancy.SingleTenant.DefaultTeamSlug,
+		Admission:                 cfg.Admission.Policy(),
+		RequireSignupConfirmation: cfg.Signup.RequireSignupConfirmation,
+		RequiredLegalDocuments:    cfg.Signup.LegalDocuments(),
+		SignupTicketTTL:           time.Duration(cfg.SignupTicketTTLMinutes) * time.Minute,
+		SignupCompletePath:        cfg.Routes.SignupCompletePath,
+		LocalPasswordEnabled:      cfg.LocalPassword.Enabled,
+		PasswordMinLength:         cfg.LocalPassword.MinLength,
+		PasswordMaxLength:         cfg.LocalPassword.MaxLength,
+		OTPPepper:                 cfg.OTPPepper,
+		OTPTTL:                    time.Duration(cfg.OTPTTLMinutes) * time.Minute,
+		OTPMaxAttempts:            cfg.OTPMaxAttempts,
+		SessionTTL:                time.Duration(cfg.SessionTTLHours) * time.Hour,
+		TeamDeletionGrace:         time.Duration(cfg.TeamDeleteGraceDays) * shared.HoursPerDay * time.Hour,
+		PATDefaultTTL:             time.Duration(cfg.DefaultPATExpiryDays) * shared.HoursPerDay * time.Hour,
+		PATMaxTTL:                 time.Duration(cfg.MaxPATExpiryDays) * shared.HoursPerDay * time.Hour,
+		PATRotationGrace:          time.Duration(cfg.patRotationGraceMinutes()) * time.Minute,
+		PATRotationGraceSet:       cfg.PATRotationGraceMinutes != nil,
+		PATMaxRotationGrace:       time.Duration(cfg.PATMaxRotationGraceHours) * time.Hour,
+		TOTPIssuer:                cfg.TOTPIssuer,
+		TOTPEncryptionKey:         cfg.TOTPEncryptionKey,
+		TOTPKeyring:               totpKeyring,
+		LegacyTOTPKeys:            legacyTOTPKeys,
+		StepUpWindow:              time.Duration(cfg.StepUpWindowMinutes) * time.Minute,
+		DefaultPersonalTeamName:   cfg.DefaultPersonalTeamName,
+		DefaultPasskeyNickname:    cfg.DefaultPasskeyNickname,
+		InvitationTTL:             time.Duration(cfg.InvitationTTLHours) * time.Hour,
+		EmailChangeTTL:            time.Duration(cfg.EmailChangeTTLMinutes) * time.Minute,
+		FactorChallengeTTL:        time.Duration(cfg.FactorChallengeTTLMinutes) * time.Minute,
+		FirstFactorWindow:         time.Duration(cfg.FirstFactorWindowMinutes) * time.Minute,
+		FactorAlertTTL:            time.Duration(cfg.FactorAlertTTLHours) * time.Hour,
+		LoginPath:                 cfg.Routes.LoginPath,
+		TeamInvitePathPrefix:      cfg.Routes.TeamInvitePathPrefix,
+		EmailChangeCancelPath:     cfg.Routes.EmailChangeCancelPath,
+		MaxTeamsPerUser:           cfg.MaxTeamsPerUser,
 	}
 	rates := shared.RateLimitSettings{
 		PublicPerIP:    cfg.PublicRateLimitPerIP,
@@ -507,6 +516,22 @@ func (m *Module) AdmissionPolicy() public.AdmissionPolicy {
 		return public.AdmissionPolicy{}
 	}
 	return m.admissionPolicy
+}
+
+// RequireSignupConfirmation reports whether new OAuth and email OTP signups require explicit pre-signup confirmation.
+func (m *Module) RequireSignupConfirmation() bool {
+	if m == nil {
+		return false
+	}
+	return m.requireSignupConfirmation
+}
+
+// RequiredLegalDocuments returns a defensive copy of the server-required legal agreements advertised during signup.
+func (m *Module) RequiredLegalDocuments() []public.LegalDocument {
+	if m == nil {
+		return nil
+	}
+	return slices.Clone(m.requiredLegalDocuments)
 }
 
 // ResolveAdmissionPolicy returns the effective runtime IAM customer signup admission policy,

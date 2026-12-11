@@ -66,6 +66,14 @@ const (
 	// AuthServicePollDeviceTokenProcedure is the procedure name of the AuthService's PollDeviceToken
 	// RPC.
 	AuthServicePollDeviceTokenProcedure = "/memoh.iam.v1.AuthService/PollDeviceToken"
+	// AuthServiceGetPendingSignupProcedure is the procedure name of the AuthService's GetPendingSignup
+	// RPC.
+	AuthServiceGetPendingSignupProcedure = "/memoh.iam.v1.AuthService/GetPendingSignup"
+	// AuthServiceCompleteSignupProcedure is the procedure name of the AuthService's CompleteSignup RPC.
+	AuthServiceCompleteSignupProcedure = "/memoh.iam.v1.AuthService/CompleteSignup"
+	// AuthServiceCancelPendingSignupProcedure is the procedure name of the AuthService's
+	// CancelPendingSignup RPC.
+	AuthServiceCancelPendingSignupProcedure = "/memoh.iam.v1.AuthService/CancelPendingSignup"
 )
 
 var (
@@ -175,6 +183,27 @@ var (
 			Procedure:  AuthServicePollDeviceTokenProcedure,
 		}
 	})
+	authServiceGetPendingSignupSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_auth_proto.Services().ByName("AuthService").Methods().ByName("GetPendingSignup"),
+			Procedure:  AuthServiceGetPendingSignupProcedure,
+		}
+	})
+	authServiceCompleteSignupSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_auth_proto.Services().ByName("AuthService").Methods().ByName("CompleteSignup"),
+			Procedure:  AuthServiceCompleteSignupProcedure,
+		}
+	})
+	authServiceCancelPendingSignupSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_auth_proto.Services().ByName("AuthService").Methods().ByName("CancelPendingSignup"),
+			Procedure:  AuthServiceCancelPendingSignupProcedure,
+		}
+	})
 )
 
 // AuthServiceClient is a client for the memoh.iam.v1.AuthService service.
@@ -194,6 +223,9 @@ type AuthServiceClient interface {
 	ApproveDeviceAuthorization(context.Context, *v1.ApproveDeviceAuthorizationRequest) (*v1.ApproveDeviceAuthorizationResponse, error)
 	DenyDeviceAuthorization(context.Context, *v1.DenyDeviceAuthorizationRequest) (*v1.DenyDeviceAuthorizationResponse, error)
 	PollDeviceToken(context.Context, *v1.PollDeviceTokenRequest) (*v1.PollDeviceTokenResponse, error)
+	GetPendingSignup(context.Context, *v1.GetPendingSignupRequest) (*v1.GetPendingSignupResponse, error)
+	CompleteSignup(context.Context, *v1.CompleteSignupRequest) (*v1.CompleteSignupResponse, error)
+	CancelPendingSignup(context.Context, *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error)
 }
 
 // NewAuthServiceClient constructs a client for the memoh.iam.v1.AuthService service. Multiple
@@ -219,6 +251,9 @@ type AuthServiceHandler interface {
 	ApproveDeviceAuthorization(context.Context, *v1.ApproveDeviceAuthorizationRequest) (*v1.ApproveDeviceAuthorizationResponse, error)
 	DenyDeviceAuthorization(context.Context, *v1.DenyDeviceAuthorizationRequest) (*v1.DenyDeviceAuthorizationResponse, error)
 	PollDeviceToken(context.Context, *v1.PollDeviceTokenRequest) (*v1.PollDeviceTokenResponse, error)
+	GetPendingSignup(context.Context, *v1.GetPendingSignupRequest) (*v1.GetPendingSignupResponse, error)
+	CompleteSignup(context.Context, *v1.CompleteSignupRequest) (*v1.CompleteSignupResponse, error)
+	CancelPendingSignup(context.Context, *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error)
 }
 
 // RegisterAuthServiceHandler registers svc as the memoh.iam.v1.AuthService implementation on
@@ -241,6 +276,9 @@ func RegisterAuthServiceHandler(server *connect.Server, svc AuthServiceHandler) 
 		connect.Method{Spec: authServiceApproveDeviceAuthorizationSpec(), Handler: adapter.approveDeviceAuthorization},
 		connect.Method{Spec: authServiceDenyDeviceAuthorizationSpec(), Handler: adapter.denyDeviceAuthorization},
 		connect.Method{Spec: authServicePollDeviceTokenSpec(), Handler: adapter.pollDeviceToken},
+		connect.Method{Spec: authServiceGetPendingSignupSpec(), Handler: adapter.getPendingSignup},
+		connect.Method{Spec: authServiceCompleteSignupSpec(), Handler: adapter.completeSignup},
+		connect.Method{Spec: authServiceCancelPendingSignupSpec(), Handler: adapter.cancelPendingSignup},
 	)
 }
 
@@ -305,6 +343,18 @@ func (UnimplementedAuthServiceHandler) DenyDeviceAuthorization(context.Context, 
 
 func (UnimplementedAuthServiceHandler) PollDeviceToken(context.Context, *v1.PollDeviceTokenRequest) (*v1.PollDeviceTokenResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.PollDeviceToken is not implemented")
+}
+
+func (UnimplementedAuthServiceHandler) GetPendingSignup(context.Context, *v1.GetPendingSignupRequest) (*v1.GetPendingSignupResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.GetPendingSignup is not implemented")
+}
+
+func (UnimplementedAuthServiceHandler) CompleteSignup(context.Context, *v1.CompleteSignupRequest) (*v1.CompleteSignupResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.CompleteSignup is not implemented")
+}
+
+func (UnimplementedAuthServiceHandler) CancelPendingSignup(context.Context, *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.CancelPendingSignup is not implemented")
 }
 
 type authServiceClient struct {
@@ -426,6 +476,30 @@ func (c *authServiceClient) DenyDeviceAuthorization(ctx context.Context, req *v1
 func (c *authServiceClient) PollDeviceToken(ctx context.Context, req *v1.PollDeviceTokenRequest) (*v1.PollDeviceTokenResponse, error) {
 	var res v1.PollDeviceTokenResponse
 	if err := c.client.CallUnary(ctx, authServicePollDeviceTokenSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *authServiceClient) GetPendingSignup(ctx context.Context, req *v1.GetPendingSignupRequest) (*v1.GetPendingSignupResponse, error) {
+	var res v1.GetPendingSignupResponse
+	if err := c.client.CallUnary(ctx, authServiceGetPendingSignupSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *authServiceClient) CompleteSignup(ctx context.Context, req *v1.CompleteSignupRequest) (*v1.CompleteSignupResponse, error) {
+	var res v1.CompleteSignupResponse
+	if err := c.client.CallUnary(ctx, authServiceCompleteSignupSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *authServiceClient) CancelPendingSignup(ctx context.Context, req *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error) {
+	var res v1.CancelPendingSignupResponse
+	if err := c.client.CallUnary(ctx, authServiceCancelPendingSignupSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -607,6 +681,42 @@ func (h authServiceHandler) pollDeviceToken(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.PollDeviceToken(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authServiceHandler) getPendingSignup(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPendingSignupRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPendingSignup(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authServiceHandler) completeSignup(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompleteSignupRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompleteSignup(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authServiceHandler) cancelPendingSignup(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelPendingSignupRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelPendingSignup(ctx, &req)
 	if err != nil {
 		return err
 	}

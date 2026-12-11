@@ -61,6 +61,7 @@ const (
 	AuditSessionRevokeOthers          = "iam.session.revoke_others"
 	AuditSessionLogout                = "iam.session.logout"
 	AuditSessionAuthenticated         = "iam.session.authenticated"
+	AuditSignupCompleted              = "iam.signup.completed"
 
 	SecurityActorCustomer    = "customer"
 	SecurityActorAnonymous   = "anonymous"

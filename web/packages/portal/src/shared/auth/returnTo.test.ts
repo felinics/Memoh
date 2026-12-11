@@ -23,10 +23,13 @@ describe('sanitizeReturnTo', () => {
     expect(sanitizeReturnTo(`/${'a'.repeat(3000)}`)).toBe('/');
   });
 
-  it('blocks login, backend auth callbacks, and ConnectRPC service prefixes', () => {
+  it('blocks login, signup, backend auth callbacks, and ConnectRPC service prefixes', () => {
     expect(sanitizeReturnTo('/login')).toBe('/');
     expect(sanitizeReturnTo('/login?next=/')).toBe('/');
     expect(sanitizeReturnTo('/login/mfa')).toBe('/');
+    expect(sanitizeReturnTo('/signup')).toBe('/');
+    expect(sanitizeReturnTo('/signup/complete')).toBe('/');
+    expect(sanitizeReturnTo('/signup/complete?return_to=/notifications')).toBe('/');
     expect(sanitizeReturnTo('/auth/v1/oauth/oidc/callback')).toBe('/');
     expect(sanitizeReturnTo('/memoh.iam.v1.AuthService/Logout')).toBe('/');
   });

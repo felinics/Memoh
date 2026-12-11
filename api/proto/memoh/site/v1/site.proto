@@ -13,6 +13,13 @@ enum TenancyMode {
   TENANCY_MODE_MULTI = 2;
 }
 
+// LegalDocument advertises a public legal agreement required during account signup.
+message LegalDocument {
+  string type = 1;
+  string version = 2;
+  string url = 3;
+}
+
 // SiteCapabilities describes edition-level and cell-enabled runtime capabilities for client discovery.
 message SiteCapabilities {
   bool open_signup = 1;
@@ -22,6 +29,8 @@ message SiteCapabilities {
   repeated string features = 5;
   TenancyMode tenancy_mode = 6;
   bool needs_initial_setup = 7;
+  bool require_signup_confirmation = 8;
+  repeated LegalDocument required_legal_documents = 9;
 }
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.

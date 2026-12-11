@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { authClient } from '#shared/api/clients';
-import { OAUTH_LINK_REQUIRED_CODE, formatErrorMessage } from '#shared/api/errors';
+import { OAUTH_LINK_REQUIRED_CODE, formatErrorMessage, isLegalAcceptanceRequiredError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
@@ -14,10 +14,13 @@ import { usePortalExtensions } from '#shared/extensions/types';
 import { useI18n } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
+import { setPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
 import { Button, CalloutBanner, Input, SegmentedTabs, Spinner } from '#shared/ui';
 import { AuthShell } from './AuthShell';
+import { LegalConsentField } from './LegalConsentField';
 import { OAuthProviderButtons } from './OAuthProviderButtons';
+import { toAcceptedAgreements } from './legalDocuments';
 
 type CoreViewMode = 'login' | 'register';
 type LoginTab = 'password' | 'otp';
@@ -60,6 +63,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
   const [otpCooldown, setOtpCooldown] = useState(0);
 
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null);
+  const [legalAccepted, setLegalAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -140,6 +144,12 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
         }
         const suffix = params.toString();
         await navigate(suffix ? `/login/mfa?${suffix}` : '/login/mfa', { replace: true });
+        return;
+      }
+      case AuthOutcome.SIGNUP_REQUIRED: {
+        setPendingSignupReturnTo(returnTo);
+        const suffix = returnTo && returnTo !== '/' ? `?return_to=${encodeURIComponent(returnTo)}` : '';
+        await navigate(`/signup/complete${suffix}`, { replace: true });
         return;
       }
       case AuthOutcome.INVITE_REQUIRED:
@@ -230,7 +240,8 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
 
   async function handleRegister(event: FormEvent) {
     event.preventDefault();
-    if (!email.trim() || !password || submitting) return;
+    const requiresLegalConsent = authCaps.requiredLegalDocuments.length > 0;
+    if (!email.trim() || !password || submitting || (requiresLegalConsent && !legalAccepted)) return;
     setSubmitting(true);
     setRuntimeNotice(null);
     try {
@@ -242,13 +253,20 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
         teamInvitationToken: inviteTokenFromQuery,
         signupInviteCode: inviteCode.trim(),
         locale,
+        acceptedAgreements: [...toAcceptedAgreements(authCaps.requiredLegalDocuments)],
       });
       if (isInitialSetup) {
         await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
       }
       await handleOutcome(resp);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      if (isLegalAcceptanceRequiredError(error)) {
+        setLegalAccepted(false);
+        setRuntimeNotice(m.auth.signupAgreementsUpdatedNotice);
+        void siteMetaQuery.refetch();
+      } else {
+        toast.error(formatErrorMessage(error, m.common.unknownError));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -377,12 +395,18 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
                 disabled={submitting}
                 className="login-input"
               />
+              <LegalConsentField
+                documents={authCaps.requiredLegalDocuments}
+                checked={legalAccepted}
+                onCheckedChange={setLegalAccepted}
+                disabled={submitting}
+              />
               <Button
                 type="submit"
                 variant="primary"
                 size="md"
                 loading={submitting}
-                disabled={!email.trim() || !password}
+                disabled={!email.trim() || !password || (authCaps.requiredLegalDocuments.length > 0 && !legalAccepted)}
                 className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
               >
                 {m.auth.initialSetupSubmit}
@@ -459,12 +483,18 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
             disabled={submitting}
             className="login-input"
           />
+          <LegalConsentField
+            documents={authCaps.requiredLegalDocuments}
+            checked={legalAccepted}
+            onCheckedChange={setLegalAccepted}
+            disabled={submitting}
+          />
           <Button
             type="submit"
             variant="primary"
             size="md"
             loading={submitting}
-            disabled={!email.trim() || !password}
+            disabled={!email.trim() || !password || (authCaps.requiredLegalDocuments.length > 0 && !legalAccepted)}
             className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
           >
             {m.auth.signUp}
@@ -474,6 +504,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
             className="mt-1 cursor-pointer text-[13px] text-ink-3 hover:text-ink"
             onClick={() => {
               setRuntimeNotice(null);
+              setLegalAccepted(false);
               setViewMode('login');
             }}
           >
@@ -648,6 +679,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
                   className="cursor-pointer hover:text-ink"
                   onClick={() => {
                     setRuntimeNotice(null);
+                    setLegalAccepted(false);
                     setViewMode('register');
                   }}
                 >

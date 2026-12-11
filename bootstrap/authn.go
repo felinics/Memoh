@@ -235,18 +235,45 @@ func isPublicMFAChallengeProcedure(path string) bool {
 	}
 }
 
-// withMFATicketCookies captures the short-lived HttpOnly OAuth MFA ticket cookie before EdgeMiddleware
-// scrubs raw Cookie headers on public MFA challenge ConnectRPC procedures.
-func withMFATicketCookies(next http.Handler) http.Handler {
+func isPublicSignupCeremonyProcedure(path string) bool {
+	switch path {
+	case iamv1connect.AuthServiceGetPendingSignupProcedure,
+		iamv1connect.AuthServiceCompleteSignupProcedure,
+		iamv1connect.AuthServiceCancelPendingSignupProcedure:
+		return true
+	default:
+		return false
+	}
+}
+
+func ceremonyCookieNamesForPath(path string) []string {
+	switch {
+	case isPublicMFAChallengeProcedure(path):
+		return []string{iampub.HostMFATicketCookieName, iampub.LocalMFATicketCookieName}
+	case isPublicSignupCeremonyProcedure(path):
+		return []string{iampub.HostSignupTicketCookieName, iampub.LocalSignupTicketCookieName}
+	default:
+		return nil
+	}
+}
+
+func extractCeremonyCookies(r *http.Request, names []string) map[string]string {
+	values := make(map[string]string, len(names))
+	for _, name := range names {
+		if cookies := r.CookiesNamed(name); len(cookies) == 1 {
+			values[name] = cookies[0].Value
+		}
+	}
+	return values
+}
+
+// withAuthCeremonyCookies captures short-lived HttpOnly MFA and pre-signup confirmation ticket cookies
+// before EdgeMiddleware scrubs raw Cookie headers on public ceremony ConnectRPC procedures.
+func withAuthCeremonyCookies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && isPublicMFAChallengeProcedure(r.URL.Path) && r.Header.Get(httpkit.HeaderCookie) != "" {
-			values := make(map[string]string, 2)
-			for _, name := range []string{iampub.HostMFATicketCookieName, iampub.LocalMFATicketCookieName} {
-				if cookies := r.CookiesNamed(name); len(cookies) == 1 {
-					values[name] = cookies[0].Value
-				}
-			}
-			if len(values) > 0 {
+		names := ceremonyCookieNamesForPath(r.URL.Path)
+		if r.Method == http.MethodPost && len(names) > 0 && r.Header.Get(httpkit.HeaderCookie) != "" {
+			if values := extractCeremonyCookies(r, names); len(values) > 0 {
 				r = r.WithContext(httpkit.WithCeremonyCookies(r.Context(), values))
 			}
 		}

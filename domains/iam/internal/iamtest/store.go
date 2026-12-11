@@ -13,23 +13,24 @@ const (
 
 // MemStore aggregates thread-safe in-memory implementations of every narrow IAM repository port.
 type MemStore struct {
-	Users          *UserRepo
-	SecurityEvents *SecurityEventRepo
-	Passkeys       *PasskeyRepo
-	MFA            *MFARepo
-	Passwords      *PasswordRepo
-	InstanceState  *InstanceStateRepo
-	Teams          *TeamRepo
-	Invitations    *InvitationRepo
-	Sessions       *SessionRepo
-	TeamAPIKeys    *TeamAPIKeyRepo
-	PATs           *PATRepo
-	OTP            *OTPRepo
-	Ceremonies     *CeremonyRepo
-	EmailChanges   *EmailChangeRepo
-	OAuth          *OAuthRepo
-	DeviceAuth     *DeviceAuthRepo
-	Maintenance    *MaintenanceRepo
+	Users            *UserRepo
+	SecurityEvents   *SecurityEventRepo
+	LegalAcceptances *LegalAcceptanceRepo
+	Passkeys         *PasskeyRepo
+	MFA              *MFARepo
+	Passwords        *PasswordRepo
+	InstanceState    *InstanceStateRepo
+	Teams            *TeamRepo
+	Invitations      *InvitationRepo
+	Sessions         *SessionRepo
+	TeamAPIKeys      *TeamAPIKeyRepo
+	PATs             *PATRepo
+	OTP              *OTPRepo
+	Ceremonies       *CeremonyRepo
+	EmailChanges     *EmailChangeRepo
+	OAuth            *OAuthRepo
+	DeviceAuth       *DeviceAuthRepo
+	Maintenance      *MaintenanceRepo
 }
 
 // NewMemStore initializes a complete MemStore with zero nil-interface fields.
@@ -39,47 +40,49 @@ func NewMemStore() *MemStore {
 	mfa := NewMFARepo(passkeys)
 	mfa.SetPasswordRepo(passwords)
 	return &MemStore{
-		Users:          NewUserRepo(),
-		SecurityEvents: NewSecurityEventRepo(),
-		Passkeys:       passkeys,
-		MFA:            mfa,
-		Passwords:      passwords,
-		InstanceState:  NewInstanceStateRepo(),
-		Teams:          NewTeamRepo(),
-		Invitations:    NewInvitationRepo(),
-		Sessions:       NewSessionRepo(),
-		TeamAPIKeys:    NewTeamAPIKeyRepo(),
-		PATs:           NewPATRepo(),
-		OTP:            NewOTPRepo(),
-		Ceremonies:     NewCeremonyRepo(nil),
-		EmailChanges:   NewEmailChangeRepo(),
-		OAuth:          NewOAuthRepo(),
-		DeviceAuth:     NewDeviceAuthRepo(),
-		Maintenance:    NewMaintenanceRepo(),
+		Users:            NewUserRepo(),
+		SecurityEvents:   NewSecurityEventRepo(),
+		LegalAcceptances: NewLegalAcceptanceRepo(),
+		Passkeys:         passkeys,
+		MFA:              mfa,
+		Passwords:        passwords,
+		InstanceState:    NewInstanceStateRepo(),
+		Teams:            NewTeamRepo(),
+		Invitations:      NewInvitationRepo(),
+		Sessions:         NewSessionRepo(),
+		TeamAPIKeys:      NewTeamAPIKeyRepo(),
+		PATs:             NewPATRepo(),
+		OTP:              NewOTPRepo(),
+		Ceremonies:       NewCeremonyRepo(nil),
+		EmailChanges:     NewEmailChangeRepo(),
+		OAuth:            NewOAuthRepo(),
+		DeviceAuth:       NewDeviceAuthRepo(),
+		Maintenance:      NewMaintenanceRepo(),
 	}
 }
 
 // Repositories returns a ports.Repositories bundle backed by this MemStore.
 func (s *MemStore) Repositories() ports.Repositories {
 	return ports.Repositories{
-		Users:          s.Users,
-		SecurityEvents: s.SecurityEvents,
-		Passkeys:       s.Passkeys,
-		MFA:            s.MFA,
-		Passwords:      s.Passwords,
-		InstanceState:  s.InstanceState,
-		Teams:          s.Teams,
-		TeamMembers:    s.Teams,
-		TeamPurge:      s.Teams,
-		Invitations:    s.Invitations,
-		Sessions:       s.Sessions,
-		TeamAPIKeys:    s.TeamAPIKeys,
-		PATs:           s.PATs,
-		OTP:            s.OTP,
-		EmailChanges:   s.EmailChanges,
-		OAuth:          s.OAuth,
-		DeviceAuth:     s.DeviceAuth,
-		Maintenance:    s.Maintenance,
+		Users:            s.Users,
+		SecurityEvents:   s.SecurityEvents,
+		LegalAcceptances: s.LegalAcceptances,
+		Passkeys:         s.Passkeys,
+		MFA:              s.MFA,
+		Passwords:        s.Passwords,
+		InstanceState:    s.InstanceState,
+		Teams:            s.Teams,
+		TeamMembers:      s.Teams,
+		TeamPurge:        s.Teams,
+		Invitations:      s.Invitations,
+		Sessions:         s.Sessions,
+		TeamAPIKeys:      s.TeamAPIKeys,
+		PATs:             s.PATs,
+		OTP:              s.OTP,
+		EmailChanges:     s.EmailChanges,
+		OAuth:            s.OAuth,
+		DeviceAuth:       s.DeviceAuth,
+		Maintenance:      s.Maintenance,
 	}
 }
 

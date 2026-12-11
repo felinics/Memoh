@@ -145,6 +145,9 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 		}
 		response.Location = loc
 		response.Cookies = append(response.Cookies, mfaTicketCookies(ctx, o.options, out.MFATicket)...)
+	case out.Outcome == public.AuthOutcomeSignupRequired && public.IsSignupTicketShape(out.SignupTicket):
+		response.Location = base + o.options.signupCompletePath()
+		response.Cookies = append(response.Cookies, signupTicketCookies(ctx, o.options, out.SignupTicket)...)
 	case out.Outcome == public.AuthOutcomeWaitlistRequired || out.Outcome == public.AuthOutcomeInviteRequired:
 		response.Location = base + o.options.restrictedSignupPath() + oauthQueryOutcomePrefix + url.QueryEscape(string(out.Outcome))
 	case out.Outcome == public.AuthOutcomeAuthenticated && public.IsSessionTokenShape(out.SessionToken):

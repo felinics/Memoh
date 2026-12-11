@@ -104,7 +104,7 @@ func (s *Service) ResetPasswordByEmail(ctx context.Context, email, newPassword s
 }
 
 func (s *Service) registerWithPassword(ctx context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error) {
-	email, err := s.validateRegisterPasswordInput(ctx, in)
+	email, acceptedDocs, err := s.validateRegisterPasswordInput(ctx, in)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -114,7 +114,7 @@ func (s *Service) registerWithPassword(ctx context.Context, in public.RegisterWi
 		return public.LoginResult{}, err
 	}
 	locale := s.locale.ResolveForAnonymousRequest(ctx, in.Locale, "")
-	signup := s.buildPasswordSignup(in, passwordHash)
+	signup := s.buildPasswordSignup(in, passwordHash, acceptedDocs)
 
 	for range 2 {
 		decision, decErr := s.evaluatePasswordRegistration(ctx, email, signup.TeamInvitationToken, signup.SignupInviteCode, in.DisplayName, locale)
@@ -146,41 +146,53 @@ func (s *Service) registerWithPassword(ctx context.Context, in public.RegisterWi
 	return public.LoginResult{}, apperr.New(apperr.KindDependency, public.CodeAdmissionDenied, "admission changed; retry registration")
 }
 
-func (s *Service) validateRegisterPasswordInput(ctx context.Context, in public.RegisterWithPasswordInput) (string, error) {
+func (s *Service) validateRegisterPasswordInput(ctx context.Context, in public.RegisterWithPasswordInput) (string, []public.LegalDocument, error) {
 	if !s.settings.LocalPasswordEnabled {
 		s.logger.WarnContext(ctx, "iam local password operation rejected because local password is disabled",
 			slog.String("operation", "register_with_password"),
 		)
-		return "", domain.AuthMethodDisabled("local password authentication is disabled")
+		return "", nil, domain.AuthMethodDisabled("local password authentication is disabled")
 	}
 	email, err := domain.NormalizeIdentityEmail(in.Email)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if valErr := domain.ValidatePassword(in.Password, s.settings.PasswordMinLength, s.settings.PasswordMaxLength); valErr != nil {
-		return "", valErr
+		return "", nil, valErr
+	}
+	acceptedDocs, err := domain.ValidateAcceptedLegalDocuments(s.settings.RequiredLegalDocs(), in.AcceptedAgreements)
+	if err != nil {
+		return "", nil, err
 	}
 	if limitErr := s.rates.LimitPublicRequest(ctx, rateLimitPasswordRegister, in.Client.ClientIP, email); limitErr != nil {
-		return "", limitErr
+		return "", nil, limitErr
 	}
 	if s.users == nil || s.passwords == nil || s.events == nil || s.teamSvc == nil {
-		return "", shared.NotConfigured("password registration ports")
+		return "", nil, shared.NotConfigured("password registration ports")
+	}
+	if len(acceptedDocs) > 0 && s.legalAcceptances == nil {
+		return "", nil, shared.NotConfigured("legal acceptance repository")
 	}
 	if s.settings.IsSingleTenant() && s.instanceState == nil {
-		return "", shared.NotConfigured("instance state repository")
+		return "", nil, shared.NotConfigured("instance state repository")
 	}
-	return email, nil
+	return email, acceptedDocs, nil
 }
 
-func (s *Service) buildPasswordSignup(in public.RegisterWithPasswordInput, passwordHash string) VerifiedSignup {
+func (s *Service) buildPasswordSignup(
+	in public.RegisterWithPasswordInput,
+	passwordHash string,
+	acceptedDocs []public.LegalDocument,
+) VerifiedSignup {
 	return VerifiedSignup{
-		Client:              in.Client,
-		TeamInvitationToken: strings.TrimSpace(in.TeamInvitationToken),
-		SignupInviteCode:    strings.TrimSpace(in.SignupInviteCode),
-		UserDisplayName:     in.DisplayName,
-		TeamDisplayName:     in.TeamDisplayName,
-		AuthMethod:          primaryMethodPassword,
-		Validate:            func(context.Context, db.Tx, string) error { return nil },
+		Client:                 in.Client,
+		TeamInvitationToken:    strings.TrimSpace(in.TeamInvitationToken),
+		SignupInviteCode:       strings.TrimSpace(in.SignupInviteCode),
+		UserDisplayName:        in.DisplayName,
+		TeamDisplayName:        in.TeamDisplayName,
+		AuthMethod:             primaryMethodPassword,
+		AcceptedLegalDocuments: acceptedDocs,
+		Validate:               func(context.Context, db.Tx, string) error { return nil },
 		Bind: func(txCtx context.Context, tx db.Tx, user public.User) error {
 			now := s.clock.Now()
 			if upErr := s.passwords.UpsertUserPassword(txCtx, tx, user.ID, passwordHash, now); upErr != nil {

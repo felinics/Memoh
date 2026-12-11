@@ -31,6 +31,7 @@ const (
 	AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED AuthOutcome = 2
 	AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED   AuthOutcome = 3
 	AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED      AuthOutcome = 4
+	AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED   AuthOutcome = 5
 )
 
 // Enum value maps for AuthOutcome.
@@ -41,6 +42,7 @@ var (
 		2: "AUTH_OUTCOME_WAITLIST_REQUIRED",
 		3: "AUTH_OUTCOME_INVITE_REQUIRED",
 		4: "AUTH_OUTCOME_MFA_REQUIRED",
+		5: "AUTH_OUTCOME_SIGNUP_REQUIRED",
 	}
 	AuthOutcome_value = map[string]int32{
 		"AUTH_OUTCOME_UNSPECIFIED":       0,
@@ -48,6 +50,7 @@ var (
 		"AUTH_OUTCOME_WAITLIST_REQUIRED": 2,
 		"AUTH_OUTCOME_INVITE_REQUIRED":   3,
 		"AUTH_OUTCOME_MFA_REQUIRED":      4,
+		"AUTH_OUTCOME_SIGNUP_REQUIRED":   5,
 	}
 )
 
@@ -126,6 +129,62 @@ func (x InvitationDeliveryMode) Number() protoreflect.EnumNumber {
 // Deprecated: Use InvitationDeliveryMode.Descriptor instead.
 func (InvitationDeliveryMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{1}
+}
+
+// SignupWorkspaceMode describes how the user's initial workspace will be provisioned upon signup completion.
+type SignupWorkspaceMode int32
+
+const (
+	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_UNSPECIFIED        SignupWorkspaceMode = 0
+	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL    SignupWorkspaceMode = 1
+	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM  SignupWorkspaceMode = 2
+	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE SignupWorkspaceMode = 3
+	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM  SignupWorkspaceMode = 4
+)
+
+// Enum value maps for SignupWorkspaceMode.
+var (
+	SignupWorkspaceMode_name = map[int32]string{
+		0: "SIGNUP_WORKSPACE_MODE_UNSPECIFIED",
+		1: "SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL",
+		2: "SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM",
+		3: "SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE",
+		4: "SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM",
+	}
+	SignupWorkspaceMode_value = map[string]int32{
+		"SIGNUP_WORKSPACE_MODE_UNSPECIFIED":        0,
+		"SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL":    1,
+		"SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM":  2,
+		"SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE": 3,
+		"SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM":  4,
+	}
+)
+
+func (x SignupWorkspaceMode) Enum() *SignupWorkspaceMode {
+	p := new(SignupWorkspaceMode)
+	*p = x
+	return p
+}
+
+func (x SignupWorkspaceMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SignupWorkspaceMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_iam_v1_types_proto_enumTypes[2].Descriptor()
+}
+
+func (SignupWorkspaceMode) Type() protoreflect.EnumType {
+	return &file_memoh_iam_v1_types_proto_enumTypes[2]
+}
+
+func (x SignupWorkspaceMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SignupWorkspaceMode.Descriptor instead.
+func (SignupWorkspaceMode) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{2}
 }
 
 // User represents a global customer identity.
@@ -1223,6 +1282,253 @@ func (x *PendingEmailChange) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// LegalDocument describes a server-required legal agreement shown during pre-signup consent.
+type LegalDocument struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Type          string                 `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
+	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Url           string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LegalDocument) Reset() {
+	*x = LegalDocument{}
+	mi := &file_memoh_iam_v1_types_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LegalDocument) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LegalDocument) ProtoMessage() {}
+
+func (x *LegalDocument) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_types_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LegalDocument.ProtoReflect.Descriptor instead.
+func (*LegalDocument) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *LegalDocument) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *LegalDocument) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *LegalDocument) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+// AcceptedLegalDocument records one explicit legal agreement accepted by a prospective user.
+type AcceptedLegalDocument struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Type          string                 `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
+	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcceptedLegalDocument) Reset() {
+	*x = AcceptedLegalDocument{}
+	mi := &file_memoh_iam_v1_types_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcceptedLegalDocument) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcceptedLegalDocument) ProtoMessage() {}
+
+func (x *AcceptedLegalDocument) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_types_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcceptedLegalDocument.ProtoReflect.Descriptor instead.
+func (*AcceptedLegalDocument) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *AcceptedLegalDocument) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *AcceptedLegalDocument) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+// PendingSignup describes the verified identity and current consent requirements bound to a short-lived signup ticket.
+type PendingSignup struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Email                  string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	AuthMethod             string                 `protobuf:"bytes,2,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
+	OauthProvider          string                 `protobuf:"bytes,3,opt,name=oauth_provider,json=oauthProvider,proto3" json:"oauth_provider,omitempty"`
+	SuggestedDisplayName   string                 `protobuf:"bytes,4,opt,name=suggested_display_name,json=suggestedDisplayName,proto3" json:"suggested_display_name,omitempty"`
+	SuggestedTeamName      string                 `protobuf:"bytes,5,opt,name=suggested_team_name,json=suggestedTeamName,proto3" json:"suggested_team_name,omitempty"`
+	WorkspaceMode          SignupWorkspaceMode    `protobuf:"varint,6,opt,name=workspace_mode,json=workspaceMode,proto3,enum=memoh.iam.v1.SignupWorkspaceMode" json:"workspace_mode,omitempty"`
+	InvitedTeamName        string                 `protobuf:"bytes,7,opt,name=invited_team_name,json=invitedTeamName,proto3" json:"invited_team_name,omitempty"`
+	InvitedRole            string                 `protobuf:"bytes,8,opt,name=invited_role,json=invitedRole,proto3" json:"invited_role,omitempty"`
+	Locale                 string                 `protobuf:"bytes,9,opt,name=locale,proto3" json:"locale,omitempty"`
+	ReturnTo               string                 `protobuf:"bytes,10,opt,name=return_to,json=returnTo,proto3" json:"return_to,omitempty"`
+	RequiredLegalDocuments []*LegalDocument       `protobuf:"bytes,11,rep,name=required_legal_documents,json=requiredLegalDocuments,proto3" json:"required_legal_documents,omitempty"`
+	ExpiresAt              *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *PendingSignup) Reset() {
+	*x = PendingSignup{}
+	mi := &file_memoh_iam_v1_types_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PendingSignup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PendingSignup) ProtoMessage() {}
+
+func (x *PendingSignup) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_types_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PendingSignup.ProtoReflect.Descriptor instead.
+func (*PendingSignup) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PendingSignup) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetAuthMethod() string {
+	if x != nil {
+		return x.AuthMethod
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetOauthProvider() string {
+	if x != nil {
+		return x.OauthProvider
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetSuggestedDisplayName() string {
+	if x != nil {
+		return x.SuggestedDisplayName
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetSuggestedTeamName() string {
+	if x != nil {
+		return x.SuggestedTeamName
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetWorkspaceMode() SignupWorkspaceMode {
+	if x != nil {
+		return x.WorkspaceMode
+	}
+	return SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_UNSPECIFIED
+}
+
+func (x *PendingSignup) GetInvitedTeamName() string {
+	if x != nil {
+		return x.InvitedTeamName
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetInvitedRole() string {
+	if x != nil {
+		return x.InvitedRole
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetReturnTo() string {
+	if x != nil {
+		return x.ReturnTo
+	}
+	return ""
+}
+
+func (x *PendingSignup) GetRequiredLegalDocuments() []*LegalDocument {
+	if x != nil {
+		return x.RequiredLegalDocuments
+	}
+	return nil
+}
+
+func (x *PendingSignup) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
 var File_memoh_iam_v1_types_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_types_proto_rawDesc = "" +
@@ -1357,17 +1663,47 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x129\n" +
 	"\n" +
-	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt*\xb0\x01\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"O\n" +
+	"\rLegalDocument\x12\x12\n" +
+	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"E\n" +
+	"\x15AcceptedLegalDocument\x12\x12\n" +
+	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\"\xb3\x04\n" +
+	"\rPendingSignup\x12\x14\n" +
+	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1f\n" +
+	"\vauth_method\x18\x02 \x01(\tR\n" +
+	"authMethod\x12%\n" +
+	"\x0eoauth_provider\x18\x03 \x01(\tR\roauthProvider\x124\n" +
+	"\x16suggested_display_name\x18\x04 \x01(\tR\x14suggestedDisplayName\x12.\n" +
+	"\x13suggested_team_name\x18\x05 \x01(\tR\x11suggestedTeamName\x12H\n" +
+	"\x0eworkspace_mode\x18\x06 \x01(\x0e2!.memoh.iam.v1.SignupWorkspaceModeR\rworkspaceMode\x12*\n" +
+	"\x11invited_team_name\x18\a \x01(\tR\x0finvitedTeamName\x12!\n" +
+	"\finvited_role\x18\b \x01(\tR\vinvitedRole\x12\x16\n" +
+	"\x06locale\x18\t \x01(\tR\x06locale\x12\x1b\n" +
+	"\treturn_to\x18\n" +
+	" \x01(\tR\breturnTo\x12U\n" +
+	"\x18required_legal_documents\x18\v \x03(\v2\x1b.memoh.iam.v1.LegalDocumentR\x16requiredLegalDocuments\x129\n" +
+	"\n" +
+	"expires_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt*\xd2\x01\n" +
 	"\vAuthOutcome\x12\x1c\n" +
 	"\x18AUTH_OUTCOME_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aAUTH_OUTCOME_AUTHENTICATED\x10\x01\x12\"\n" +
 	"\x1eAUTH_OUTCOME_WAITLIST_REQUIRED\x10\x02\x12 \n" +
 	"\x1cAUTH_OUTCOME_INVITE_REQUIRED\x10\x03\x12\x1d\n" +
-	"\x19AUTH_OUTCOME_MFA_REQUIRED\x10\x04*\x90\x01\n" +
+	"\x19AUTH_OUTCOME_MFA_REQUIRED\x10\x04\x12 \n" +
+	"\x1cAUTH_OUTCOME_SIGNUP_REQUIRED\x10\x05*\x90\x01\n" +
 	"\x16InvitationDeliveryMode\x12(\n" +
 	"$INVITATION_DELIVERY_MODE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eINVITATION_DELIVERY_MODE_EMAIL\x10\x01\x12(\n" +
-	"$INVITATION_DELIVERY_MODE_MANUAL_LINK\x10\x02B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
+	"$INVITATION_DELIVERY_MODE_MANUAL_LINK\x10\x02*\xef\x01\n" +
+	"\x13SignupWorkspaceMode\x12%\n" +
+	"!SIGNUP_WORKSPACE_MODE_UNSPECIFIED\x10\x00\x12)\n" +
+	"%SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL\x10\x01\x12+\n" +
+	"'SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM\x10\x02\x12,\n" +
+	"(SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE\x10\x03\x12+\n" +
+	"'SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM\x10\x04B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
 
 var (
 	file_memoh_iam_v1_types_proto_rawDescOnce sync.Once
@@ -1381,62 +1717,69 @@ func file_memoh_iam_v1_types_proto_rawDescGZIP() []byte {
 	return file_memoh_iam_v1_types_proto_rawDescData
 }
 
-var file_memoh_iam_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_memoh_iam_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_memoh_iam_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_memoh_iam_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_memoh_iam_v1_types_proto_goTypes = []any{
 	(AuthOutcome)(0),              // 0: memoh.iam.v1.AuthOutcome
 	(InvitationDeliveryMode)(0),   // 1: memoh.iam.v1.InvitationDeliveryMode
-	(*User)(nil),                  // 2: memoh.iam.v1.User
-	(*Team)(nil),                  // 3: memoh.iam.v1.Team
-	(*TeamMember)(nil),            // 4: memoh.iam.v1.TeamMember
-	(*TeamMembership)(nil),        // 5: memoh.iam.v1.TeamMembership
-	(*Session)(nil),               // 6: memoh.iam.v1.Session
-	(*Passkey)(nil),               // 7: memoh.iam.v1.Passkey
-	(*TeamInvitation)(nil),        // 8: memoh.iam.v1.TeamInvitation
-	(*TeamAPIKey)(nil),            // 9: memoh.iam.v1.TeamAPIKey
-	(*PersonalAccessToken)(nil),   // 10: memoh.iam.v1.PersonalAccessToken
-	(*OAuthIdentity)(nil),         // 11: memoh.iam.v1.OAuthIdentity
-	(*PendingEmailChange)(nil),    // 12: memoh.iam.v1.PendingEmailChange
-	(*timestamppb.Timestamp)(nil), // 13: google.protobuf.Timestamp
+	(SignupWorkspaceMode)(0),      // 2: memoh.iam.v1.SignupWorkspaceMode
+	(*User)(nil),                  // 3: memoh.iam.v1.User
+	(*Team)(nil),                  // 4: memoh.iam.v1.Team
+	(*TeamMember)(nil),            // 5: memoh.iam.v1.TeamMember
+	(*TeamMembership)(nil),        // 6: memoh.iam.v1.TeamMembership
+	(*Session)(nil),               // 7: memoh.iam.v1.Session
+	(*Passkey)(nil),               // 8: memoh.iam.v1.Passkey
+	(*TeamInvitation)(nil),        // 9: memoh.iam.v1.TeamInvitation
+	(*TeamAPIKey)(nil),            // 10: memoh.iam.v1.TeamAPIKey
+	(*PersonalAccessToken)(nil),   // 11: memoh.iam.v1.PersonalAccessToken
+	(*OAuthIdentity)(nil),         // 12: memoh.iam.v1.OAuthIdentity
+	(*PendingEmailChange)(nil),    // 13: memoh.iam.v1.PendingEmailChange
+	(*LegalDocument)(nil),         // 14: memoh.iam.v1.LegalDocument
+	(*AcceptedLegalDocument)(nil), // 15: memoh.iam.v1.AcceptedLegalDocument
+	(*PendingSignup)(nil),         // 16: memoh.iam.v1.PendingSignup
+	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
 }
 var file_memoh_iam_v1_types_proto_depIdxs = []int32{
-	13, // 0: memoh.iam.v1.User.created_at:type_name -> google.protobuf.Timestamp
-	13, // 1: memoh.iam.v1.Team.created_at:type_name -> google.protobuf.Timestamp
-	13, // 2: memoh.iam.v1.Team.delete_after:type_name -> google.protobuf.Timestamp
-	13, // 3: memoh.iam.v1.Team.suspended_at:type_name -> google.protobuf.Timestamp
-	13, // 4: memoh.iam.v1.TeamMember.joined_at:type_name -> google.protobuf.Timestamp
-	3,  // 5: memoh.iam.v1.TeamMembership.team:type_name -> memoh.iam.v1.Team
-	4,  // 6: memoh.iam.v1.TeamMembership.member:type_name -> memoh.iam.v1.TeamMember
-	13, // 7: memoh.iam.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	13, // 8: memoh.iam.v1.Session.last_seen_at:type_name -> google.protobuf.Timestamp
-	13, // 9: memoh.iam.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
-	13, // 10: memoh.iam.v1.Passkey.created_at:type_name -> google.protobuf.Timestamp
-	13, // 11: memoh.iam.v1.Passkey.last_used_at:type_name -> google.protobuf.Timestamp
-	13, // 12: memoh.iam.v1.TeamInvitation.expires_at:type_name -> google.protobuf.Timestamp
-	13, // 13: memoh.iam.v1.TeamInvitation.accepted_at:type_name -> google.protobuf.Timestamp
-	13, // 14: memoh.iam.v1.TeamInvitation.created_at:type_name -> google.protobuf.Timestamp
-	13, // 15: memoh.iam.v1.TeamInvitation.updated_at:type_name -> google.protobuf.Timestamp
-	13, // 16: memoh.iam.v1.TeamAPIKey.expires_at:type_name -> google.protobuf.Timestamp
-	13, // 17: memoh.iam.v1.TeamAPIKey.grace_ends_at:type_name -> google.protobuf.Timestamp
-	13, // 18: memoh.iam.v1.TeamAPIKey.last_used_at:type_name -> google.protobuf.Timestamp
-	13, // 19: memoh.iam.v1.TeamAPIKey.revoked_at:type_name -> google.protobuf.Timestamp
-	13, // 20: memoh.iam.v1.TeamAPIKey.created_at:type_name -> google.protobuf.Timestamp
-	13, // 21: memoh.iam.v1.PersonalAccessToken.expires_at:type_name -> google.protobuf.Timestamp
-	13, // 22: memoh.iam.v1.PersonalAccessToken.grace_ends_at:type_name -> google.protobuf.Timestamp
-	13, // 23: memoh.iam.v1.PersonalAccessToken.last_used_at:type_name -> google.protobuf.Timestamp
-	13, // 24: memoh.iam.v1.PersonalAccessToken.revoked_at:type_name -> google.protobuf.Timestamp
-	13, // 25: memoh.iam.v1.PersonalAccessToken.created_at:type_name -> google.protobuf.Timestamp
-	13, // 26: memoh.iam.v1.OAuthIdentity.created_at:type_name -> google.protobuf.Timestamp
-	13, // 27: memoh.iam.v1.OAuthIdentity.last_used_at:type_name -> google.protobuf.Timestamp
-	13, // 28: memoh.iam.v1.PendingEmailChange.old_email_confirmed_at:type_name -> google.protobuf.Timestamp
-	13, // 29: memoh.iam.v1.PendingEmailChange.new_email_confirmed_at:type_name -> google.protobuf.Timestamp
-	13, // 30: memoh.iam.v1.PendingEmailChange.expires_at:type_name -> google.protobuf.Timestamp
-	13, // 31: memoh.iam.v1.PendingEmailChange.created_at:type_name -> google.protobuf.Timestamp
-	32, // [32:32] is the sub-list for method output_type
-	32, // [32:32] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	17, // 0: memoh.iam.v1.User.created_at:type_name -> google.protobuf.Timestamp
+	17, // 1: memoh.iam.v1.Team.created_at:type_name -> google.protobuf.Timestamp
+	17, // 2: memoh.iam.v1.Team.delete_after:type_name -> google.protobuf.Timestamp
+	17, // 3: memoh.iam.v1.Team.suspended_at:type_name -> google.protobuf.Timestamp
+	17, // 4: memoh.iam.v1.TeamMember.joined_at:type_name -> google.protobuf.Timestamp
+	4,  // 5: memoh.iam.v1.TeamMembership.team:type_name -> memoh.iam.v1.Team
+	5,  // 6: memoh.iam.v1.TeamMembership.member:type_name -> memoh.iam.v1.TeamMember
+	17, // 7: memoh.iam.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	17, // 8: memoh.iam.v1.Session.last_seen_at:type_name -> google.protobuf.Timestamp
+	17, // 9: memoh.iam.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 10: memoh.iam.v1.Passkey.created_at:type_name -> google.protobuf.Timestamp
+	17, // 11: memoh.iam.v1.Passkey.last_used_at:type_name -> google.protobuf.Timestamp
+	17, // 12: memoh.iam.v1.TeamInvitation.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 13: memoh.iam.v1.TeamInvitation.accepted_at:type_name -> google.protobuf.Timestamp
+	17, // 14: memoh.iam.v1.TeamInvitation.created_at:type_name -> google.protobuf.Timestamp
+	17, // 15: memoh.iam.v1.TeamInvitation.updated_at:type_name -> google.protobuf.Timestamp
+	17, // 16: memoh.iam.v1.TeamAPIKey.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 17: memoh.iam.v1.TeamAPIKey.grace_ends_at:type_name -> google.protobuf.Timestamp
+	17, // 18: memoh.iam.v1.TeamAPIKey.last_used_at:type_name -> google.protobuf.Timestamp
+	17, // 19: memoh.iam.v1.TeamAPIKey.revoked_at:type_name -> google.protobuf.Timestamp
+	17, // 20: memoh.iam.v1.TeamAPIKey.created_at:type_name -> google.protobuf.Timestamp
+	17, // 21: memoh.iam.v1.PersonalAccessToken.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 22: memoh.iam.v1.PersonalAccessToken.grace_ends_at:type_name -> google.protobuf.Timestamp
+	17, // 23: memoh.iam.v1.PersonalAccessToken.last_used_at:type_name -> google.protobuf.Timestamp
+	17, // 24: memoh.iam.v1.PersonalAccessToken.revoked_at:type_name -> google.protobuf.Timestamp
+	17, // 25: memoh.iam.v1.PersonalAccessToken.created_at:type_name -> google.protobuf.Timestamp
+	17, // 26: memoh.iam.v1.OAuthIdentity.created_at:type_name -> google.protobuf.Timestamp
+	17, // 27: memoh.iam.v1.OAuthIdentity.last_used_at:type_name -> google.protobuf.Timestamp
+	17, // 28: memoh.iam.v1.PendingEmailChange.old_email_confirmed_at:type_name -> google.protobuf.Timestamp
+	17, // 29: memoh.iam.v1.PendingEmailChange.new_email_confirmed_at:type_name -> google.protobuf.Timestamp
+	17, // 30: memoh.iam.v1.PendingEmailChange.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 31: memoh.iam.v1.PendingEmailChange.created_at:type_name -> google.protobuf.Timestamp
+	2,  // 32: memoh.iam.v1.PendingSignup.workspace_mode:type_name -> memoh.iam.v1.SignupWorkspaceMode
+	14, // 33: memoh.iam.v1.PendingSignup.required_legal_documents:type_name -> memoh.iam.v1.LegalDocument
+	17, // 34: memoh.iam.v1.PendingSignup.expires_at:type_name -> google.protobuf.Timestamp
+	35, // [35:35] is the sub-list for method output_type
+	35, // [35:35] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_types_proto_init() }
@@ -1449,8 +1792,8 @@ func file_memoh_iam_v1_types_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_v1_types_proto_rawDesc), len(file_memoh_iam_v1_types_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   11,
+			NumEnums:      3,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

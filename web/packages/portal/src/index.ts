@@ -17,10 +17,22 @@ export {
   teardownErrorTracking,
 } from './shared/api/errorTracking';
 export {
+  ADMISSION_DENIED_CODE,
+  EMAIL_TAKEN_CODE,
+  LEGAL_ACCEPTANCE_REQUIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
+  SIGNUP_INVITATION_INVALID_CODE,
+  SIGNUP_TICKET_INVALID_CODE,
   STEP_UP_REQUIRED_CODE,
+  TEAM_INVITATION_NOT_FOUND_CODE,
+  TEAM_INVITE_SIGNUP_DISABLED_CODE,
   formatErrorMessage,
+  isEmailTakenError,
+  isLegalAcceptanceRequiredError,
+  isSignupAdmissionError,
+  isSignupTicketInvalidError,
   isStepUpRequiredError,
+  isTransientLoadError,
   isUnauthenticatedError,
 } from './shared/api/errors';
 export { portalQueryKeys } from './shared/api/queryKeys';

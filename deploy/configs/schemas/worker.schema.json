@@ -422,6 +422,14 @@
         "session_ttl_hours": {
           "type": "integer"
         },
+        "signup": {
+          "description": "Optional pre-signup confirmation ceremony and required legal agreement configuration",
+          "$ref": "#/$defs/IamSignupConfig"
+        },
+        "signup_ticket_ttl_minutes": {
+          "description": "Lifetime in minutes of short-lived pre-signup confirmation tickets (1 to 60; defaults to 15)",
+          "type": "integer"
+        },
         "step_up_window_minutes": {
           "type": "integer"
         },
@@ -543,6 +551,24 @@
         }
       }
     },
+    "IamLegalDocumentConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "Canonical snake_case legal document identifier (for example terms_of_service, acceptable_use_policy, privacy_policy)",
+          "type": "string"
+        },
+        "url": {
+          "description": "Validated relative path or HTTPS URL where prospective users can read the agreement",
+          "type": "string"
+        },
+        "version": {
+          "description": "Exact document version string recorded upon user acceptance (1 to 64 printable characters)",
+          "type": "string"
+        }
+      }
+    },
     "IamLocalPasswordConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -620,9 +646,30 @@
           "description": "Frontend relative path for second-factor MFA challenge redirects",
           "type": "string"
         },
+        "signup_complete_path": {
+          "description": "Frontend relative path for pre-signup consent and account confirmation redirects",
+          "type": "string"
+        },
         "team_invite_path_prefix": {
           "description": "Frontend relative path prefix prepended to team invitation tokens in email links",
           "type": "string"
+        }
+      }
+    },
+    "IamSignupConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_signup_confirmation": {
+          "description": "Whether new OAuth and email OTP signups pause for explicit confirmation before provisioning a user and workspace",
+          "type": "boolean"
+        },
+        "required_legal_documents": {
+          "description": "Server-required legal documents that prospective users must explicitly accept before account creation",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IamLegalDocumentConfig"
+          }
         }
       }
     },

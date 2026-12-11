@@ -23,35 +23,38 @@ import (
 
 // Deps bundles the narrow dependencies required by the identity service.
 type Deps struct {
-	Tx              db.TeamTransactor
-	GlobalRead      db.GlobalReader
-	GlobalExec      db.GlobalExec
-	Users           ports.UserCoreRepository
-	Passwords       ports.PasswordRepository
-	InstanceState   ports.InstanceStateRepository
-	Teams           ports.TeamCoreRepository
-	TeamMembers     ports.TeamMemberRepository
-	SessionRepo     ports.SessionRepository
-	OTP             ports.OTPRepository
-	EmailChanges    ports.EmailChangeRepository
-	Maintenance     ports.MaintenanceRepository
-	Events          events.Publisher
-	GlobalEvents    events.GlobalPublisher
-	SignupAdmission iamspi.SignupAdmissionHook
-	Middlewares     iamspi.TeamAdmissionMiddlewares
-	TeamSvc         *team.Service
-	FactorSvc       *factor.Service
-	Sessions        *shared.SessionHelper
-	Security        *shared.SecurityRecorder
-	Mailer          *shared.OutboundMailer
-	Rates           *shared.RateGuard
-	Policy          *shared.Policy
-	Metrics         *metrics.Recorder
-	Locale          *i18n.Matcher
-	CursorSealer    *pagination.Sealer
-	Logger          *slog.Logger
-	Clock           shared.Clock
-	Settings        shared.CustomerSettings
+	Tx               db.TeamTransactor
+	GlobalRead       db.GlobalReader
+	GlobalExec       db.GlobalExec
+	Users            ports.UserCoreRepository
+	LegalAcceptances ports.LegalAcceptanceRepository
+	Passwords        ports.PasswordRepository
+	InstanceState    ports.InstanceStateRepository
+	Teams            ports.TeamCoreRepository
+	TeamMembers      ports.TeamMemberRepository
+	SessionRepo      ports.SessionRepository
+	OTP              ports.OTPRepository
+	OAuth            ports.OAuthRepository
+	Ceremonies       ports.CeremonyStore
+	EmailChanges     ports.EmailChangeRepository
+	Maintenance      ports.MaintenanceRepository
+	Events           events.Publisher
+	GlobalEvents     events.GlobalPublisher
+	SignupAdmission  iamspi.SignupAdmissionHook
+	Middlewares      iamspi.TeamAdmissionMiddlewares
+	TeamSvc          *team.Service
+	FactorSvc        *factor.Service
+	Sessions         *shared.SessionHelper
+	Security         *shared.SecurityRecorder
+	Mailer           *shared.OutboundMailer
+	Rates            *shared.RateGuard
+	Policy           *shared.Policy
+	Metrics          *metrics.Recorder
+	Locale           *i18n.Matcher
+	CursorSealer     *pagination.Sealer
+	Logger           *slog.Logger
+	Clock            shared.Clock
+	Settings         shared.CustomerSettings
 }
 
 // Service orchestrates customer OTP, local passwords, single-tenant bootstrap, profile, email change, sessions, erasure, and cleanup.
@@ -60,12 +63,15 @@ type Service struct {
 	globalRead          db.GlobalReader
 	globalExec          db.GlobalExec
 	users               ports.UserCoreRepository
+	legalAcceptances    ports.LegalAcceptanceRepository
 	passwords           ports.PasswordRepository
 	instanceState       ports.InstanceStateRepository
 	teams               ports.TeamCoreRepository
 	teamMembers         ports.TeamMemberRepository
 	sessionRepo         ports.SessionRepository
 	otp                 ports.OTPRepository
+	oauth               ports.OAuthRepository
+	ceremonies          ports.CeremonyStore
 	emailChanges        ports.EmailChangeRepository
 	maintenance         ports.MaintenanceRepository
 	events              events.Publisher
@@ -100,35 +106,38 @@ func New(d Deps) *Service {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Service{
-		tx:              d.Tx,
-		globalRead:      d.GlobalRead,
-		globalExec:      d.GlobalExec,
-		users:           d.Users,
-		passwords:       d.Passwords,
-		instanceState:   d.InstanceState,
-		teams:           d.Teams,
-		teamMembers:     d.TeamMembers,
-		sessionRepo:     d.SessionRepo,
-		otp:             d.OTP,
-		emailChanges:    d.EmailChanges,
-		maintenance:     d.Maintenance,
-		events:          d.Events,
-		globalEvents:    d.GlobalEvents,
-		signupAdmission: d.SignupAdmission,
-		middlewares:     d.Middlewares,
-		teamSvc:         d.TeamSvc,
-		factorSvc:       d.FactorSvc,
-		sessions:        d.Sessions,
-		security:        d.Security,
-		mailer:          d.Mailer,
-		rates:           d.Rates,
-		policy:          d.Policy,
-		metrics:         d.Metrics,
-		locale:          loc,
-		cursorSealer:    d.CursorSealer,
-		logger:          logger,
-		clock:           d.Clock,
-		settings:        d.Settings,
+		tx:               d.Tx,
+		globalRead:       d.GlobalRead,
+		globalExec:       d.GlobalExec,
+		users:            d.Users,
+		legalAcceptances: d.LegalAcceptances,
+		passwords:        d.Passwords,
+		instanceState:    d.InstanceState,
+		teams:            d.Teams,
+		teamMembers:      d.TeamMembers,
+		sessionRepo:      d.SessionRepo,
+		otp:              d.OTP,
+		oauth:            d.OAuth,
+		ceremonies:       d.Ceremonies,
+		emailChanges:     d.EmailChanges,
+		maintenance:      d.Maintenance,
+		events:           d.Events,
+		globalEvents:     d.GlobalEvents,
+		signupAdmission:  d.SignupAdmission,
+		middlewares:      d.Middlewares,
+		teamSvc:          d.TeamSvc,
+		factorSvc:        d.FactorSvc,
+		sessions:         d.Sessions,
+		security:         d.Security,
+		mailer:           d.Mailer,
+		rates:            d.Rates,
+		policy:           d.Policy,
+		metrics:          d.Metrics,
+		locale:           loc,
+		cursorSealer:     d.CursorSealer,
+		logger:           logger,
+		clock:            d.Clock,
+		settings:         d.Settings,
 	}
 }
 

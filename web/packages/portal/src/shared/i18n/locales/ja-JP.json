@@ -120,7 +120,32 @@
     "emailChangeCancelDesc": "確定すると保留中のメールアドレス変更をキャンセルし、全セッションを失効させます。",
     "emailChangeCancelConfirm": "キャンセルして全セッションを終了",
     "emailChangeCanceled": "メールアドレス変更をキャンセルし、全セッションを終了しました。再度サインインしてください。",
-    "emailChangeInvalid": "キャンセルリンクのトークンが無効または期限切れです。"
+    "emailChangeInvalid": "キャンセルリンクのトークンが無効または期限切れです。",
+    "signupCompleteTitle": "アカウント作成を完了",
+    "signupCompleteSubtitle": "アカウント情報を確認し、規約に同意して登録を完了してください。",
+    "signupCompleteConfirmSubtitle": "アカウントを作成する前に基本情報をご確認ください。",
+    "signupCompleteJoinTeamSubtitle": "情報を確認し、アカウントを作成して「{team}」に参加します。",
+    "signupVerifiedEmailBadge": "確認済み",
+    "signupJoiningTeamLabel": "参加するワークスペース",
+    "signupConsentTemplate": "{documents}に同意します",
+    "signupConsentListSeparator": "、",
+    "signupConsentListPairConjunction": "および",
+    "signupConsentListLastConjunction": "、および",
+    "signupCompleteSubmit": "アカウントを作成",
+    "signupCancel": "キャンセルしてサインインに戻る",
+    "signupExpiredNotice": "登録セッションの有効期限が切れたか無効です。もう一度サインインからやり直してください。",
+    "signupLoadError": "登録情報の読み込みに失敗しました。ネットワークを確認して再試行してください。",
+    "signupAgreementsUpdatedNotice": "規約が更新されました。最新の内容をご確認のうえ、再度同意してください。",
+    "signupEmailExistsNotice": "このメールアドレスのアカウントは既に存在します。サインイン画面へ戻ってください。",
+    "signupAdmissionFailedNotice": "現在のサイトポリシーにより登録を完了できません。サインイン画面へ戻って再試行してください。",
+    "backToLogin": "サインインに戻る",
+    "legalDocTypes": {
+      "terms_of_service": "利用規約",
+      "acceptable_use_policy": "利用規定",
+      "privacy_policy": "プライバシーポリシー",
+      "data_processing_addendum": "データ処理補遺",
+      "cookie_policy": "Cookie ポリシー"
+    }
   },
   "stepUp": {
     "title": "本人確認",

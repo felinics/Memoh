@@ -1,4 +1,4 @@
-import { TenancyMode, type SiteCapabilities } from '@memoh/api-sdk';
+import { TenancyMode, type SiteCapabilities, type SiteLegalDocument } from '@memoh/api-sdk';
 
 export const AUTH_METHOD_PASSWORD = 'password';
 export const AUTH_METHOD_EMAIL_OTP = 'email_otp';
@@ -23,6 +23,8 @@ export interface ParsedAuthCapabilities {
   readonly openSignup: boolean;
   readonly waitlistEnabled: boolean;
   readonly allowTeamInviteSignup: boolean;
+  readonly requireSignupConfirmation: boolean;
+  readonly requiredLegalDocuments: readonly SiteLegalDocument[];
 }
 
 /**
@@ -51,6 +53,8 @@ export function parseAuthCapabilities(
     openSignup: Boolean(capabilities?.openSignup),
     waitlistEnabled: Boolean(capabilities?.waitlistEnabled),
     allowTeamInviteSignup: Boolean(capabilities?.allowTeamInviteSignup),
+    requireSignupConfirmation: Boolean(capabilities?.requireSignupConfirmation),
+    requiredLegalDocuments: capabilities?.requiredLegalDocuments ?? [],
   };
 }
 

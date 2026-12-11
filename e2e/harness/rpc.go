@@ -158,24 +158,111 @@ func LoginWithMailer(t *testing.T, b Browser, mailer *MemoryMailer, email, invit
 	return Complete(t, b, ChallengeWithMailer(t, b, mailer, email, invite))
 }
 
-// Complete verifies a challenge and checks the secure cookie was accepted by the browser.
+// Complete verifies a challenge (automatically completing pre-signup consent when AUTH_OUTCOME_SIGNUP_REQUIRED is returned)
+// and checks the secure session cookie was accepted by the browser.
 func Complete(t *testing.T, b Browser, challenge *iamv1.VerifyEmailOTPRequest) *iamv1.VerifyEmailOTPResponse {
 	t.Helper()
 	ctx, info := connect.NewClientContext(t.Context())
 	resp, err := b.VerifyEmailOTP(BrowserContext(ctx, b), challenge)
 	login := Must(t, resp, err)
+	if login.GetOutcome() == iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED {
+		verifySignupTicketCookie(t, b, ResponseCookies(info))
+		completed := CompletePendingSignup(t, b, challenge.GetUserDisplayName(), challenge.GetTeamDisplayName())
+		return &iamv1.VerifyEmailOTPResponse{
+			Outcome:      completed.GetOutcome(),
+			User:         completed.GetUser(),
+			Teams:        completed.GetTeams(),
+			ActiveTeamId: completed.GetActiveTeamId(),
+		}
+	}
 	if login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || login.GetUser().GetId() == "" || login.GetActiveTeamId() == "" {
 		t.Fatalf("unexpected authenticated OTP result: %v", login.GetOutcome())
 	}
-	cookies := ResponseCookies(info)
+	verifySessionCookie(t, b, ResponseCookies(info))
+	return login
+}
+
+// CompletePendingSignup inspects the pending signup ceremony bound to b's HttpOnly cookie, accepts all server-required
+// legal documents, submits CompleteSignup, and verifies the resulting TLS session cookie and cleared signup ticket cookie.
+func CompletePendingSignup(t *testing.T, b Browser, displayName, teamDisplayName string) *iamv1.CompleteSignupResponse {
+	t.Helper()
+	pendingResp, err := b.GetPendingSignup(BrowserContext(t.Context(), b), &iamv1.GetPendingSignupRequest{})
+	pending := Must(t, pendingResp, err).GetPendingSignup()
+	if pending == nil || pending.GetEmail() == "" {
+		t.Fatal("GetPendingSignup did not return a valid pending signup payload")
+	}
+	ctx, info := connect.NewClientContext(t.Context())
+	resp, err := b.CompleteSignup(BrowserContext(ctx, b), &iamv1.CompleteSignupRequest{
+		DisplayName:        displayName,
+		TeamDisplayName:    teamDisplayName,
+		AcceptedAgreements: AcceptRequiredAgreements(pending.GetRequiredLegalDocuments()),
+	})
+	completed := Must(t, resp, err)
+	if completed.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || completed.GetUser().GetId() == "" || completed.GetActiveTeamId() == "" {
+		t.Fatalf("unexpected CompleteSignup outcome: %v", completed.GetOutcome())
+	}
+	verifyCompletedSignupCookies(t, b, ResponseCookies(info))
+	return completed
+}
+
+// AcceptRequiredAgreements converts server-advertised LegalDocuments into AcceptedLegalDocument payloads.
+func AcceptRequiredAgreements(docs []*iamv1.LegalDocument) []*iamv1.AcceptedLegalDocument {
+	if len(docs) == 0 {
+		return nil
+	}
+	out := make([]*iamv1.AcceptedLegalDocument, 0, len(docs))
+	for _, doc := range docs {
+		out = append(out, &iamv1.AcceptedLegalDocument{
+			Type:    doc.GetType(),
+			Version: doc.GetVersion(),
+		})
+	}
+	return out
+}
+
+func verifySessionCookieFlags(t *testing.T, c *http.Cookie) {
+	t.Helper()
+	if c == nil || !strings.HasPrefix(c.Name, "__Host-") || !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode || c.Value == "" {
+		t.Fatalf("session cookie has incorrect flags or no value: %+v", c)
+	}
+}
+
+func verifySessionCookie(t *testing.T, b Browser, cookies []*http.Cookie) {
+	t.Helper()
 	if len(cookies) != 1 || len(b.Cookies.Cookies(b.Origin)) != 1 {
 		t.Fatal("expected one TLS session cookie stored by the browser")
 	}
-	c := cookies[0]
-	if !strings.HasPrefix(c.Name, "__Host-") || !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode || c.Value == "" {
-		t.Fatal("session cookie has incorrect flags or no value")
+	verifySessionCookieFlags(t, cookies[0])
+}
+
+func verifySignupTicketCookie(t *testing.T, b Browser, cookies []*http.Cookie) {
+	t.Helper()
+	if len(cookies) != 1 || len(b.Cookies.Cookies(b.Origin)) != 1 {
+		t.Fatalf("expected one TLS signup ticket cookie stored by the browser, got response=%d jar=%d", len(cookies), len(b.Cookies.Cookies(b.Origin)))
 	}
-	return login
+	c := cookies[0]
+	if c.Name != iampub.HostSignupTicketCookieName || !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode || !iampub.IsSignupTicketShape(c.Value) {
+		t.Fatalf("signup ticket cookie has incorrect flags or value: %+v", c)
+	}
+}
+
+func verifyCompletedSignupCookies(t *testing.T, b Browser, cookies []*http.Cookie) {
+	t.Helper()
+	var sessionCookie, clearedTicket *http.Cookie
+	for _, c := range cookies {
+		if c.Name == iampub.HostSignupTicketCookieName {
+			clearedTicket = c
+		} else if strings.HasPrefix(c.Name, "__Host-") && c.Value != "" {
+			sessionCookie = c
+		}
+	}
+	verifySessionCookieFlags(t, sessionCookie)
+	if clearedTicket == nil || clearedTicket.MaxAge >= 0 || clearedTicket.Value != "" {
+		t.Fatalf("expected cleared signup ticket cookie after CompleteSignup, got cookies=%+v", cookies)
+	}
+	if jarCookies := b.Cookies.Cookies(b.Origin); len(jarCookies) != 1 || jarCookies[0].Name != sessionCookie.Name {
+		t.Fatalf("expected only TLS session cookie remaining in browser jar, got %+v", jarCookies)
+	}
 }
 
 // WaitMail waits for a text/plain message to the given recipient and extracts a single capture.

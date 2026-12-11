@@ -52,6 +52,18 @@ type IamInstanceState struct {
 	InitializedAt time.Time
 }
 
+type IamLegalAcceptance struct {
+	ID               uuid.UUID
+	UserID           uuid.UUID
+	DocumentType     string
+	DocumentVersion  string
+	DocumentUrl      string
+	AcceptedAt       time.Time
+	IpMasked         string
+	UserAgentSummary string
+	SignupMethod     string
+}
+
 type IamOauthIdentity struct {
 	ID              uuid.UUID
 	UserID          uuid.UUID

@@ -11,7 +11,36 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/site/v1/site.proto.
  */
 export const file_memoh_site_v1_site: GenFile = /*@__PURE__*/
-  fileDesc("ChhtZW1vaC9zaXRlL3YxL3NpdGUucHJvdG8SDW1lbW9oLnNpdGUudjEi2gEKEFNpdGVDYXBhYmlsaXRpZXMSEwoLb3Blbl9zaWdudXAYASABKAgSGAoQd2FpdGxpc3RfZW5hYmxlZBgCIAEoCBIgChhhbGxvd190ZWFtX2ludml0ZV9zaWdudXAYAyABKAgSFAoMYXV0aF9tZXRob2RzGAQgAygJEhAKCGZlYXR1cmVzGAUgAygJEjAKDHRlbmFuY3lfbW9kZRgGIAEoDjIaLm1lbW9oLnNpdGUudjEuVGVuYW5jeU1vZGUSGwoTbmVlZHNfaW5pdGlhbF9zZXR1cBgHIAEoCCJdChNFcnJvclRyYWNraW5nQ29uZmlnEgsKA2RzbhgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRIPCgdyZWxlYXNlGAMgASgJEhMKC3NhbXBsZV9yYXRlGAQgASgBIhQKEkdldFNpdGVNZXRhUmVxdWVzdCLdAQoTR2V0U2l0ZU1ldGFSZXNwb25zZRIPCgdlZGl0aW9uGAEgASgJEg8KB2NlbGxfaWQYAiABKAkSNQoMY2FwYWJpbGl0aWVzGAMgASgLMh8ubWVtb2guc2l0ZS52MS5TaXRlQ2FwYWJpbGl0aWVzEhYKDmRlZmF1bHRfbG9jYWxlGAQgASgJEhkKEXN1cHBvcnRlZF9sb2NhbGVzGAUgAygJEjoKDmVycm9yX3RyYWNraW5nGAYgASgLMiIubWVtb2guc2l0ZS52MS5FcnJvclRyYWNraW5nQ29uZmlnKlwKC1RlbmFuY3lNb2RlEhwKGFRFTkFOQ1lfTU9ERV9VTlNQRUNJRklFRBAAEhcKE1RFTkFOQ1lfTU9ERV9TSU5HTEUQARIWChJURU5BTkNZX01PREVfTVVMVEkQAjJ2CgtTaXRlU2VydmljZRJfCgtHZXRTaXRlTWV0YRIhLm1lbW9oLnNpdGUudjEuR2V0U2l0ZU1ldGFSZXF1ZXN0GiIubWVtb2guc2l0ZS52MS5HZXRTaXRlTWV0YVJlc3BvbnNlIgmQAgGKtRgCCAEaBoq1GAIIAUI+WjxnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvc2l0ZS92MTtzaXRldjFiBnByb3RvMw", [file_memoh_common_v1_options]);
+  fileDesc("ChhtZW1vaC9zaXRlL3YxL3NpdGUucHJvdG8SDW1lbW9oLnNpdGUudjEiOwoNTGVnYWxEb2N1bWVudBIMCgR0eXBlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSCwoDdXJsGAMgASgJIr8CChBTaXRlQ2FwYWJpbGl0aWVzEhMKC29wZW5fc2lnbnVwGAEgASgIEhgKEHdhaXRsaXN0X2VuYWJsZWQYAiABKAgSIAoYYWxsb3dfdGVhbV9pbnZpdGVfc2lnbnVwGAMgASgIEhQKDGF1dGhfbWV0aG9kcxgEIAMoCRIQCghmZWF0dXJlcxgFIAMoCRIwCgx0ZW5hbmN5X21vZGUYBiABKA4yGi5tZW1vaC5zaXRlLnYxLlRlbmFuY3lNb2RlEhsKE25lZWRzX2luaXRpYWxfc2V0dXAYByABKAgSIwobcmVxdWlyZV9zaWdudXBfY29uZmlybWF0aW9uGAggASgIEj4KGHJlcXVpcmVkX2xlZ2FsX2RvY3VtZW50cxgJIAMoCzIcLm1lbW9oLnNpdGUudjEuTGVnYWxEb2N1bWVudCJdChNFcnJvclRyYWNraW5nQ29uZmlnEgsKA2RzbhgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRIPCgdyZWxlYXNlGAMgASgJEhMKC3NhbXBsZV9yYXRlGAQgASgBIhQKEkdldFNpdGVNZXRhUmVxdWVzdCLdAQoTR2V0U2l0ZU1ldGFSZXNwb25zZRIPCgdlZGl0aW9uGAEgASgJEg8KB2NlbGxfaWQYAiABKAkSNQoMY2FwYWJpbGl0aWVzGAMgASgLMh8ubWVtb2guc2l0ZS52MS5TaXRlQ2FwYWJpbGl0aWVzEhYKDmRlZmF1bHRfbG9jYWxlGAQgASgJEhkKEXN1cHBvcnRlZF9sb2NhbGVzGAUgAygJEjoKDmVycm9yX3RyYWNraW5nGAYgASgLMiIubWVtb2guc2l0ZS52MS5FcnJvclRyYWNraW5nQ29uZmlnKlwKC1RlbmFuY3lNb2RlEhwKGFRFTkFOQ1lfTU9ERV9VTlNQRUNJRklFRBAAEhcKE1RFTkFOQ1lfTU9ERV9TSU5HTEUQARIWChJURU5BTkNZX01PREVfTVVMVEkQAjJ2CgtTaXRlU2VydmljZRJfCgtHZXRTaXRlTWV0YRIhLm1lbW9oLnNpdGUudjEuR2V0U2l0ZU1ldGFSZXF1ZXN0GiIubWVtb2guc2l0ZS52MS5HZXRTaXRlTWV0YVJlc3BvbnNlIgmQAgGKtRgCCAEaBoq1GAIIAUI+WjxnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvc2l0ZS92MTtzaXRldjFiBnByb3RvMw", [file_memoh_common_v1_options]);
+
+/**
+ * LegalDocument advertises a public legal agreement required during account signup.
+ *
+ * @generated from message memoh.site.v1.LegalDocument
+ */
+export type LegalDocument = Message<"memoh.site.v1.LegalDocument"> & {
+  /**
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * @generated from field: string url = 3;
+   */
+  url: string;
+};
+
+/**
+ * Describes the message memoh.site.v1.LegalDocument.
+ * Use `create(LegalDocumentSchema)` to create a new message.
+ */
+export const LegalDocumentSchema: GenMessage<LegalDocument> = /*@__PURE__*/
+  messageDesc(file_memoh_site_v1_site, 0);
 
 /**
  * SiteCapabilities describes edition-level and cell-enabled runtime capabilities for client discovery.
@@ -53,6 +82,16 @@ export type SiteCapabilities = Message<"memoh.site.v1.SiteCapabilities"> & {
    * @generated from field: bool needs_initial_setup = 7;
    */
   needsInitialSetup: boolean;
+
+  /**
+   * @generated from field: bool require_signup_confirmation = 8;
+   */
+  requireSignupConfirmation: boolean;
+
+  /**
+   * @generated from field: repeated memoh.site.v1.LegalDocument required_legal_documents = 9;
+   */
+  requiredLegalDocuments: LegalDocument[];
 };
 
 /**
@@ -60,7 +99,7 @@ export type SiteCapabilities = Message<"memoh.site.v1.SiteCapabilities"> & {
  * Use `create(SiteCapabilitiesSchema)` to create a new message.
  */
 export const SiteCapabilitiesSchema: GenMessage<SiteCapabilities> = /*@__PURE__*/
-  messageDesc(file_memoh_site_v1_site, 0);
+  messageDesc(file_memoh_site_v1_site, 1);
 
 /**
  * ErrorTrackingConfig advertises optional public client-side error tracking settings.
@@ -94,7 +133,7 @@ export type ErrorTrackingConfig = Message<"memoh.site.v1.ErrorTrackingConfig"> &
  * Use `create(ErrorTrackingConfigSchema)` to create a new message.
  */
 export const ErrorTrackingConfigSchema: GenMessage<ErrorTrackingConfig> = /*@__PURE__*/
-  messageDesc(file_memoh_site_v1_site, 1);
+  messageDesc(file_memoh_site_v1_site, 2);
 
 /**
  * GetSiteMetaRequest queries public deployment edition and capability metadata.
@@ -109,7 +148,7 @@ export type GetSiteMetaRequest = Message<"memoh.site.v1.GetSiteMetaRequest"> & {
  * Use `create(GetSiteMetaRequestSchema)` to create a new message.
  */
 export const GetSiteMetaRequestSchema: GenMessage<GetSiteMetaRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_site_v1_site, 2);
+  messageDesc(file_memoh_site_v1_site, 3);
 
 /**
  * GetSiteMetaResponse returns the deployment edition, cell identifier, and enabled capabilities.
@@ -153,7 +192,7 @@ export type GetSiteMetaResponse = Message<"memoh.site.v1.GetSiteMetaResponse"> &
  * Use `create(GetSiteMetaResponseSchema)` to create a new message.
  */
 export const GetSiteMetaResponseSchema: GenMessage<GetSiteMetaResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_site_v1_site, 3);
+  messageDesc(file_memoh_site_v1_site, 4);
 
 /**
  * TenancyMode describes whether the deployment operates as a single shared workspace or multi-tenant teams.

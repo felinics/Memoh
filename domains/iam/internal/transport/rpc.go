@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	defaultMFATicketTTL = time.Duration(shared.DefaultFactorChallengeTTLMinutes) * time.Minute
+	defaultMFATicketTTL    = time.Duration(shared.DefaultFactorChallengeTTLMinutes) * time.Minute
+	defaultSignupTicketTTL = time.Duration(shared.DefaultSignupTicketTTLMinutes) * time.Minute
 
 	serviceNameAuth       = "AuthService"
 	serviceNameAccount    = "AccountService"
@@ -38,6 +39,9 @@ type AuthIdentityService interface {
 	VerifyEmailOTP(ctx context.Context, in public.VerifyEmailOTPInput) (public.LoginResult, error)
 	RegisterWithPassword(ctx context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error)
 	LoginWithPassword(ctx context.Context, in public.LoginWithPasswordInput) (public.LoginResult, error)
+	GetPendingSignup(ctx context.Context, rawTicket, clientIP string) (public.PendingSignup, error)
+	CompleteSignup(ctx context.Context, in public.CompleteSignupInput) (result public.CompleteSignupResult, consumed bool, err error)
+	CancelPendingSignup(ctx context.Context, rawTicket, clientIP string) error
 	Logout(ctx context.Context, userID public.UserID, currentID uuid.UUID) error
 }
 
@@ -159,10 +163,12 @@ type Services struct {
 type Options struct {
 	SessionCookieName        string
 	MFATicketTTL             time.Duration
+	SignupTicketTTL          time.Duration
 	FrontendBaseURL          string
 	CustomerAuthorizeOrigins []string
 	LoginPath                string
 	MFAPath                  string
+	SignupCompletePath       string
 	RestrictedSignupPath     string
 	DeviceVerifyPath         string
 	EmailChangeCancelPath    string
@@ -239,6 +245,13 @@ func (o Options) mfaTicketTTL() time.Duration {
 	return defaultMFATicketTTL
 }
 
+func (o Options) signupTicketTTL() time.Duration {
+	if o.SignupTicketTTL > 0 {
+		return o.SignupTicketTTL
+	}
+	return defaultSignupTicketTTL
+}
+
 func (o Options) loginPath() string {
 	if v := strings.TrimSpace(o.LoginPath); v != "" {
 		return v
@@ -251,6 +264,13 @@ func (o Options) mfaPath() string {
 		return v
 	}
 	return shared.DefaultMFAPath
+}
+
+func (o Options) signupCompletePath() string {
+	if v := strings.TrimSpace(o.SignupCompletePath); v != "" {
+		return v
+	}
+	return shared.DefaultSignupCompletePath
 }
 
 func (o Options) restrictedSignupPath() string {

@@ -3,15 +3,20 @@ package simlib
 import (
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/protobuf/proto"
 
+	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	iampub "github.com/felinics/memoh/v2/domains/iam/public"
 	"github.com/felinics/memoh/v2/kernel/apperr"
 	"github.com/felinics/memoh/v2/kernel/httpkit"
@@ -262,5 +267,103 @@ func TestProtocolCorrelationAndProblemDetailHelpers(t *testing.T) {
 		ViolationCode: apperr.ViolationMinValue,
 	}); err == nil {
 		t.Fatal("expected RequireConnectViolation to fail on mismatched field")
+	}
+}
+
+func TestStepVerifyEmailOTPHandlesSignupRequired(t *testing.T) {
+	t.Parallel()
+
+	writeProto := func(w http.ResponseWriter, msg proto.Message) {
+		raw, err := proto.Marshal(msg)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/proto")
+		_, _ = w.Write(raw)
+	}
+
+	var gotPendingCookie, gotCompleteCookie string
+	var gotAccepted []*iamv1.AcceptedLegalDocument
+	var gotTeamDisplayName string
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /memoh.iam.v1.AuthService/VerifyEmailOTP", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{
+			Name:     iampub.HostSignupTicketCookieName,
+			Value:    "mc_sgt_mockticket",
+			Path:     "/",
+			Secure:   true,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		})
+		writeProto(w, &iamv1.VerifyEmailOTPResponse{
+			Outcome: iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED,
+		})
+	})
+	mux.HandleFunc("POST /memoh.iam.v1.AuthService/GetPendingSignup", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(iampub.HostSignupTicketCookieName); err == nil {
+			gotPendingCookie = c.Value
+		}
+		writeProto(w, &iamv1.GetPendingSignupResponse{
+			PendingSignup: &iamv1.PendingSignup{
+				Email:                "new@dev.memoh.local",
+				AuthMethod:           "EMAIL_OTP",
+				SuggestedDisplayName: "New User",
+				SuggestedTeamName:    "Personal Workspace",
+				WorkspaceMode:        iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL,
+				Locale:               DefaultLocale,
+				RequiredLegalDocuments: []*iamv1.LegalDocument{
+					{Type: "terms_of_service", Version: "2026-12-01", Url: "/legal/terms"},
+					{Type: "privacy_policy", Version: "2026-12-01", Url: "/legal/privacy"},
+				},
+			},
+		})
+	})
+	mux.HandleFunc("POST /memoh.iam.v1.AuthService/CompleteSignup", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(iampub.HostSignupTicketCookieName); err == nil {
+			gotCompleteCookie = c.Value
+		}
+		body, _ := io.ReadAll(r.Body)
+		var req iamv1.CompleteSignupRequest
+		if err := proto.Unmarshal(body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		gotAccepted = req.GetAcceptedAgreements()
+		gotTeamDisplayName = req.GetTeamDisplayName()
+		writeProto(w, &iamv1.CompleteSignupResponse{
+			Outcome:      iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED,
+			User:         &iamv1.User{Id: "usr_signup_1"},
+			ActiveTeamId: "tm_signup_1",
+		})
+	})
+
+	srv := httptest.NewTestServer(t, mux)
+	srv.StartTLS()
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpClient := *srv.Client()
+	httpClient.Jar = jar
+	authClient := iamv1connect.NewAuthServiceClient(rpckit.NewClient(&httpClient, srv.URL))
+
+	userID, teamID, step, err := verifyEmailOTP(t.Context(), authClient, "new@dev.memoh.local", "chg_1", "123456", SimLoadTeamName)
+	if err != nil {
+		t.Fatalf("verifyEmailOTP failed: %v", err)
+	}
+	if userID != "usr_signup_1" || teamID != "tm_signup_1" || step.Name != "VerifyEmailOTP+CompleteSignup" {
+		t.Fatalf("unexpected signup completion result: user=%q team=%q step=%+v", userID, teamID, step)
+	}
+	if gotPendingCookie != "mc_sgt_mockticket" || gotCompleteCookie != "mc_sgt_mockticket" {
+		t.Fatalf("signup ticket cookie not forwarded: pending=%q complete=%q", gotPendingCookie, gotCompleteCookie)
+	}
+	if gotTeamDisplayName != SimLoadTeamName {
+		t.Fatalf("CompleteSignup team_display_name = %q, want %q", gotTeamDisplayName, SimLoadTeamName)
+	}
+	if len(gotAccepted) != 2 || gotAccepted[0].GetType() != "terms_of_service" || gotAccepted[1].GetType() != "privacy_policy" {
+		t.Fatalf("unexpected accepted agreements: %+v", gotAccepted)
 	}
 }

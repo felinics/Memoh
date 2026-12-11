@@ -94,7 +94,8 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"Logout":                   reqRule(""),
 		"StartDeviceAuthorization": pubRule, "InspectDeviceAuthorization": reqRule(""),
 		"ApproveDeviceAuthorization": reqRule(""), "DenyDeviceAuthorization": reqRule(""),
-		"PollDeviceToken": pubRule,
+		"PollDeviceToken":  pubRule,
+		"GetPendingSignup": pubRule, "CompleteSignup": pubRule, "CancelPendingSignup": pubRule,
 	}
 	accountRules := map[string]expectedRule{
 		"GetMe": reqRule(authctx.SelfRead), "UpdateMyProfile": reqRule(""), "DeleteMyAccount": reqRule(""),

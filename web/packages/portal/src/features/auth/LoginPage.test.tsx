@@ -1,8 +1,9 @@
-import { AuthOutcome, TenancyMode } from '@memoh/api-sdk';
+import { AuthOutcome, MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
 import {
   PortalExtensionsProvider,
   resolvePortalExtensions,
@@ -63,6 +64,11 @@ const mockWaitlistPlugin: PortalPlugin = {
   ],
 };
 
+function SignupCompleteEcho() {
+  const location = useLocation();
+  return <div data-testid="signup-complete-route">{`${location.pathname}${location.search}`}</div>;
+}
+
 function renderLoginPage(options?: {
   readonly initialEntry?: string;
   readonly plugins?: readonly PortalPlugin[];
@@ -80,6 +86,7 @@ function renderLoginPage(options?: {
           <MemoryRouter initialEntries={[options?.initialEntry ?? '/login']}>
             <Routes>
               <Route path="/login" element={<LoginPage onOAuthNavigate={options?.onOAuthNavigate} />} />
+              <Route path="/signup/complete" element={<SignupCompleteEcho />} />
               <Route path="/" element={<div data-testid="home-route">Home</div>} />
               <Route path="/notifications" element={<div data-testid="notifications-route">Notifications</div>} />
             </Routes>
@@ -362,5 +369,144 @@ describe('LoginPage', () => {
     expect(await screen.findByText('No customer sign-in methods are enabled on this server.')).toBeTruthy();
     expect(screen.queryByLabelText('Email address')).toBeNull();
     expect(screen.queryByLabelText('Password')).toBeNull();
+  });
+
+  it('routes OTP AUTH_OUTCOME_SIGNUP_REQUIRED to /signup/complete preserving safe return_to', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'us-east-1',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: true,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: true,
+        authMethods: ['email_otp'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+        requireSignupConfirmation: true,
+        requiredLegalDocuments: [],
+      },
+    });
+    mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_signup_1' });
+    mocks.verifyEmailOTP.mockResolvedValue({ outcome: AuthOutcome.SIGNUP_REQUIRED });
+
+    renderLoginPage({ initialEntry: '/login?return_to=%2Fnotifications' });
+
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'newuser@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    fireEvent.change(await screen.findByLabelText('Verification code'), { target: { value: '654321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify & sign in' }));
+
+    const routeEcho = await screen.findByTestId('signup-complete-route');
+    expect(routeEcho.textContent).toBe('/signup/complete?return_to=%2Fnotifications');
+  });
+
+  it('enforces explicit Clickwrap consent in password registration mode and handles stale agreement recovery', async () => {
+    mocks.getSiteMeta
+      .mockResolvedValueOnce({
+        edition: 'oss',
+        cellId: 'self-hosted',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          openSignup: true,
+          waitlistEnabled: false,
+          allowTeamInviteSignup: true,
+          authMethods: ['password'],
+          features: [],
+          tenancyMode: TenancyMode.MULTI,
+          needsInitialSetup: false,
+          requireSignupConfirmation: true,
+          requiredLegalDocuments: [
+            { type: 'terms_of_service', version: '2026-12-01', url: 'https://example.com/legal/terms' },
+            { type: 'privacy_policy', version: '2026-12-01', url: 'https://example.com/legal/privacy' },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        edition: 'oss',
+        cellId: 'self-hosted',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          openSignup: true,
+          waitlistEnabled: false,
+          allowTeamInviteSignup: true,
+          authMethods: ['password'],
+          features: [],
+          tenancyMode: TenancyMode.MULTI,
+          needsInitialSetup: false,
+          requireSignupConfirmation: true,
+          requiredLegalDocuments: [
+            { type: 'terms_of_service', version: '2026-12-15', url: 'https://example.com/legal/terms-v2' },
+            { type: 'privacy_policy', version: '2026-12-15', url: 'https://example.com/legal/privacy-v2' },
+          ],
+        },
+      });
+
+    mocks.registerWithPassword
+      .mockRejectedValueOnce(
+        new MemohApiError({
+          code: LEGAL_ACCEPTANCE_REQUIRED_CODE,
+          kind: 'invalid_input',
+          status: 400,
+          message: 'updated terms required',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      )
+      .mockResolvedValueOnce({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTeamId: 'team_pw_1',
+      });
+
+    renderLoginPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: "Don't have an account? Sign up" }));
+
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'pw@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123!' } });
+
+    const submitButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' });
+    const checkbox = screen.getByRole('checkbox', { name: /Terms of Service/i });
+    expect(submitButton.disabled).toBe(true);
+    expect(checkbox.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(checkbox);
+    expect(submitButton.disabled).toBe(false);
+    fireEvent.click(submitButton);
+
+    expect(await screen.findByText(/The required documents have been updated/)).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
+        'https://example.com/legal/terms-v2',
+      );
+    });
+    expect(screen.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' }).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    await waitFor(() => {
+      expect(mocks.registerWithPassword).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          email: 'pw@example.com',
+          acceptedAgreements: [
+            { type: 'terms_of_service', version: '2026-12-15' },
+            { type: 'privacy_policy', version: '2026-12-15' },
+          ],
+        }),
+      );
+    });
+    expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 });

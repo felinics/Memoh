@@ -288,7 +288,7 @@ func bootstrapSimLoadTenant(
 	if err != nil {
 		return "", err
 	}
-	_, activeTeamID, _, err := StepVerifyEmailOTP(ctx, clients.Auth, SimLoadEmail, challengeID, code)
+	_, activeTeamID, _, err := verifyEmailOTP(ctx, clients.Auth, SimLoadEmail, challengeID, code, SimLoadTeamName)
 	if err != nil {
 		return "", err
 	}

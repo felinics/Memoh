@@ -50,10 +50,12 @@ func buildFederationWiring(
 	transportOpts := transport.Options{
 		SessionCookieName:        cfg.SessionCookieName,
 		MFATicketTTL:             time.Duration(cfg.FactorChallengeTTLMinutes) * time.Minute,
+		SignupTicketTTL:          time.Duration(cfg.SignupTicketTTLMinutes) * time.Minute,
 		FrontendBaseURL:          cfg.FrontendBaseURL,
 		CustomerAuthorizeOrigins: reg.AllowedAuthorizeOrigins(iamspi.IdentityPlaneCustomer),
 		LoginPath:                cfg.Routes.LoginPath,
 		MFAPath:                  cfg.Routes.MFAPath,
+		SignupCompletePath:       cfg.Routes.SignupCompletePath,
 		DeviceVerifyPath:         cfg.Routes.DeviceVerifyPath,
 		EmailChangeCancelPath:    cfg.Routes.EmailChangeCancelPath,
 		EmailChangeResultPath:    cfg.Routes.EmailChangeResultPath,

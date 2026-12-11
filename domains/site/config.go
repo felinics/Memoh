@@ -37,6 +37,10 @@ type Config struct {
 	Features []string `json:"features,omitzero"`
 	// TenancyMode advertises whether the deployment runs in single-tenant or multi-tenant topology.
 	TenancyMode sitepub.TenancyMode `json:"tenancy_mode,omitzero"`
+	// RequireSignupConfirmation advertises whether new OAuth and email OTP signups pause for pre-signup confirmation.
+	RequireSignupConfirmation bool `json:"require_signup_confirmation,omitzero"`
+	// RequiredLegalDocuments lists server-required legal agreements advertised during signup.
+	RequiredLegalDocuments []sitepub.LegalDocument `json:"required_legal_documents,omitzero"`
 	// ErrorTracking configures optional public client-side error tracking settings.
 	ErrorTracking *sitepub.ErrorTrackingConfig `json:"error_tracking,omitempty"`
 }

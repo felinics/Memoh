@@ -21,6 +21,7 @@ const (
 	oauthStateKeyPrefix        = "iam:oauth_state:v1:"
 	mfaTicketKeyPrefix         = "iam:mfa:ticket:v1:"
 	mfaTriesKeyPrefix          = "iam:mfa:tries:"
+	signupTicketKeyPrefix      = "iam:signup:ticket:v1:"
 
 	defaultMFATriesTTL = 5 * time.Minute
 )
@@ -256,6 +257,74 @@ func (s *CeremonyStore) DeleteMFAChallenge(ctx context.Context, ticketDigest []b
 	return storeError(s.ephemeral.Delete(ctx, mfaTicketKey(ticketDigest)), "failed to delete MFA challenge")
 }
 
+// SaveSignupTicket persists a short-lived pre-signup confirmation ticket with ttl.
+func (s *CeremonyStore) SaveSignupTicket(ctx context.Context, ticketDigest []byte, ticket domain.SignupTicketRecord, ttl time.Duration) error {
+	if err := s.requireConfigured(); err != nil {
+		return err
+	}
+	if len(ticketDigest) == 0 || ttl <= 0 {
+		return domain.FieldError("signup_ticket", apperr.ViolationInvalidFormat, "valid signup ticket digest and ttl are required")
+	}
+	raw, err := json.Marshal(ticket)
+	if err != nil {
+		return storeError(err, "failed to encode signup ticket")
+	}
+	return storeError(s.ephemeral.Set(ctx, signupTicketKey(ticketDigest), raw, ttl), "failed to save signup ticket")
+}
+
+// GetSignupTicket reads an active pre-signup confirmation ticket without consuming it.
+func (s *CeremonyStore) GetSignupTicket(ctx context.Context, ticketDigest []byte) (domain.SignupTicketRecord, error) {
+	return s.loadSignupTicket(ctx, ticketDigest, false)
+}
+
+// ConsumeSignupTicket atomically claims and deletes a pre-signup confirmation ticket via GetDel
+// so concurrent submissions can never provision duplicate accounts.
+func (s *CeremonyStore) ConsumeSignupTicket(ctx context.Context, ticketDigest []byte) (domain.SignupTicketRecord, error) {
+	return s.loadSignupTicket(ctx, ticketDigest, true)
+}
+
+// DeleteSignupTicket idempotently removes a pending pre-signup confirmation ticket.
+func (s *CeremonyStore) DeleteSignupTicket(ctx context.Context, ticketDigest []byte) error {
+	if err := s.requireConfigured(); err != nil {
+		return err
+	}
+	if len(ticketDigest) == 0 {
+		return nil
+	}
+	return storeError(s.ephemeral.Delete(ctx, signupTicketKey(ticketDigest)), "failed to delete signup ticket")
+}
+
+func (s *CeremonyStore) loadSignupTicket(ctx context.Context, ticketDigest []byte, consume bool) (domain.SignupTicketRecord, error) {
+	if err := s.requireConfigured(); err != nil {
+		return domain.SignupTicketRecord{}, err
+	}
+	if len(ticketDigest) == 0 {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	key := signupTicketKey(ticketDigest)
+	var (
+		raw   []byte
+		found bool
+		err   error
+	)
+	if consume {
+		raw, found, err = s.ephemeral.GetDel(ctx, key)
+	} else {
+		raw, found, err = s.ephemeral.Get(ctx, key)
+	}
+	if err != nil {
+		return domain.SignupTicketRecord{}, storeError(err, "failed to load signup ticket")
+	}
+	if !found {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	var ticket domain.SignupTicketRecord
+	if unmarshalErr := json.Unmarshal(raw, &ticket); unmarshalErr != nil || !ticket.ExpiresAt.After(s.now()) {
+		return domain.SignupTicketRecord{}, domain.SignupTicketInvalid()
+	}
+	return ticket, nil
+}
+
 func (s *CeremonyStore) requireConfigured() error {
 	if s == nil || s.ephemeral == nil {
 		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "ceremony store is not configured")
@@ -285,6 +354,10 @@ func mfaTicketKey(ticketDigest []byte) string {
 
 func mfaTriesKey(ticketDigest []byte) string {
 	return mfaTriesKeyPrefix + hex.EncodeToString(ticketDigest)
+}
+
+func signupTicketKey(ticketDigest []byte) string {
+	return signupTicketKeyPrefix + hex.EncodeToString(ticketDigest)
 }
 
 func oauthStateInvalid() error {

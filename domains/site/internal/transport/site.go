@@ -53,13 +53,15 @@ func (h *Handler) GetSiteMeta(
 		Edition: meta.Edition,
 		CellId:  meta.CellID,
 		Capabilities: &sitev1.SiteCapabilities{
-			OpenSignup:            meta.Capabilities.OpenSignup,
-			WaitlistEnabled:       meta.Capabilities.WaitlistEnabled,
-			AllowTeamInviteSignup: meta.Capabilities.AllowTeamInviteSignup,
-			AuthMethods:           slices.Clone(meta.Capabilities.AuthMethods),
-			Features:              slices.Clone(meta.Capabilities.Features),
-			TenancyMode:           toProtoTenancyMode(meta.Capabilities.TenancyMode),
-			NeedsInitialSetup:     meta.Capabilities.NeedsInitialSetup,
+			OpenSignup:                meta.Capabilities.OpenSignup,
+			WaitlistEnabled:           meta.Capabilities.WaitlistEnabled,
+			AllowTeamInviteSignup:     meta.Capabilities.AllowTeamInviteSignup,
+			AuthMethods:               slices.Clone(meta.Capabilities.AuthMethods),
+			Features:                  slices.Clone(meta.Capabilities.Features),
+			TenancyMode:               toProtoTenancyMode(meta.Capabilities.TenancyMode),
+			NeedsInitialSetup:         meta.Capabilities.NeedsInitialSetup,
+			RequireSignupConfirmation: meta.Capabilities.RequireSignupConfirmation,
+			RequiredLegalDocuments:    toProtoLegalDocuments(meta.Capabilities.RequiredLegalDocuments),
 		},
 		DefaultLocale:    meta.DefaultLocale,
 		SupportedLocales: slices.Clone(meta.SupportedLocales),
@@ -84,4 +86,19 @@ func toProtoTenancyMode(mode sitepub.TenancyMode) sitev1.TenancyMode {
 	default:
 		return sitev1.TenancyMode_TENANCY_MODE_UNSPECIFIED
 	}
+}
+
+func toProtoLegalDocuments(docs []sitepub.LegalDocument) []*sitev1.LegalDocument {
+	if len(docs) == 0 {
+		return nil
+	}
+	out := make([]*sitev1.LegalDocument, 0, len(docs))
+	for _, doc := range docs {
+		out = append(out, &sitev1.LegalDocument{
+			Type:    doc.Type,
+			Version: doc.Version,
+			Url:     doc.URL,
+		})
+	}
+	return out
 }

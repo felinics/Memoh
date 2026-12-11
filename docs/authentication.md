@@ -18,6 +18,8 @@ Clients query `memoh.site.v1.SiteService/GetSiteMeta` to inspect active sign-in 
 | `needs_initial_setup` | `bool` | Returns `true` on an uninitialized single-tenant instance waiting for its first owner. Turns `false` permanently after setup, and is always `false` in `multi_tenant` mode. |
 | `auth_methods` | `repeated string` | Active customer sign-in methods: `"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, and `"oauth_oidc"`. Omits `"email_otp"` when no outbound mailer is configured. |
 | `features` | `repeated string` | Sorted runtime feature tags contributed via `kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_team`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
+| `require_signup_confirmation` | `bool` | Mirrors `iam.signup.require_signup_confirmation`. When `true`, new OAuth, OIDC, and Email OTP signups pause for explicit confirmation before account creation. |
+| `required_legal_documents` | `repeated LegalDocument` | Lists active legal documents (`type`, `version`, and `url`) that new accounts must accept during signup. |
 
 ## Base URLs and origin trust boundaries
 
@@ -69,6 +71,7 @@ Local password RPCs enforce standard session and MFA rules:
 - `AccountService/ChangePassword` requires either the current password (when set) or an active step-up window. Pass `revoke_other_sessions: true` to log out other devices.
 - `AccountService/GetMFAStatus` reports `has_password` alongside TOTP and passkey enrollment status.
 - Password accounts without a passkey or TOTP can satisfy `AccountService/VerifyStepUp` with their local password, so security actions work without an outbound mailer.
+- When `iam.signup.required_legal_documents` is configured, `AuthService/RegisterWithPassword` requires matching `accepted_agreements` in the same request before hashing the password.
 
 To disable local passwords, set `iam.local_password.enabled: false` alongside OIDC, social OAuth, or a host-injected `OutboundMailer`. When disabled, `RegisterWithPassword`, `LoginWithPassword`, and `ChangePassword` return `iam.auth_method_disabled`.
 
@@ -84,6 +87,45 @@ Two static config switches under `iam.admission` decide who can create an accoun
 | `iam.admission.allow_team_invite_signup` | `MEMOH_IAM__ADMISSION__ALLOW_TEAM_INVITE_SIGNUP` | `true` | While `open_signup` is `false`, a valid pending team invitation lets the invitee create a new account. |
 
 With both defaults, your instance is invite-only. A signup attempt without a matching invitation returns the `AUTH_OUTCOME_INVITE_REQUIRED` outcome. If you set both switches to `false`, only existing users can sign in, and new accounts can come only from `memoh-oss` first-run setup.
+
+## Pre-signup confirmation and legal agreements
+
+By default, `memoh-oss` creates a new account immediately after verifying an identity (`iam.signup.require_signup_confirmation: false`). Enable pre-signup confirmation when you want new users to review their details or accept legal documents before the server writes a user row.
+
+Add an optional `signup` block under `iam:` to enable confirmation and list required legal documents:
+
+```yaml
+iam:
+  signup:
+    require_signup_confirmation: true
+    required_legal_documents:
+      - type: "terms_of_service"
+        version: "2026-12-01"
+        url: "https://example.com/legal/terms"
+      - type: "privacy_policy"
+        version: "2026-12-01"
+        url: "https://example.com/legal/privacy"
+  signup_ticket_ttl_minutes: 15
+  routes:
+    signup_complete_path: "/signup/complete"
+```
+
+Configure pre-signup confirmation with four settings:
+
+| Config key | Environment variable | Default | Effect |
+| --- | --- | --- | --- |
+| `iam.signup.require_signup_confirmation` | `MEMOH_IAM__SIGNUP__REQUIRE_SIGNUP_CONFIRMATION` | `false` | Pauses new OAuth, OIDC, and Email OTP signups for explicit confirmation before creating an account. |
+| `iam.signup.required_legal_documents` | YAML list | `[]` | Legal documents (`type`, `version`, and `url`) that every new account must accept. Startup fails if this list is non-empty while `require_signup_confirmation` is `false`. |
+| `iam.signup_ticket_ttl_minutes` | `MEMOH_IAM__SIGNUP_TICKET_TTL_MINUTES` | `15` | Pending signup ticket lifetime in minutes (`1` to `60`). |
+| `iam.routes.signup_complete_path` | `MEMOH_IAM__ROUTES__SIGNUP_COMPLETE_PATH` | `"/signup/complete"` | Relative frontend route used for post-OAuth `303 See Other` redirects during pre-signup confirmation. |
+
+Pre-signup confirmation enforces five runtime rules:
+
+- Each document `type` must be unique and match `^[a-z][a-z0-9_]{1,63}$`. Each `version` must be non-empty and at most 64 characters. Each `url` must use a relative `/` path (not `//`) or `https://`. Plain `http://` URLs are allowed only outside strict TLS.
+- You can set `require_signup_confirmation: true` with an empty `required_legal_documents` list. New users still confirm their profile and workspace name without a legal consent checkbox.
+- When confirmation is enabled, `AuthService/VerifyEmailOTP` returns `AUTH_OUTCOME_SIGNUP_REQUIRED` and OAuth callbacks redirect to `iam.routes.signup_complete_path`. Both set an `HttpOnly`, `SameSite=Lax` cookie (`__Host-memoh_signup_ticket` over HTTPS, or `memoh_signup_ticket` on local plain HTTP). The server never returns the ticket in JSON bodies or URL parameters.
+- Clients complete or cancel the ceremony over `POST` with `AuthService/GetPendingSignup`, `AuthService/CompleteSignup`, and `AuthService/CancelPendingSignup`. `CompleteSignup` validates inputs and checks `accepted_agreements` against the live server document list before consuming the ticket. If document versions change mid-signup, `CompleteSignup` returns `iam.legal_acceptance_required` without consuming the ticket. Refetch `GetPendingSignup` and resubmit.
+- Completed signups write each accepted document to `public.iam_legal_acceptances` inside the account creation transaction. Database triggers block updates and deletes on this table, and account deletion tombstones `public.iam_users` while retaining pseudonymized acceptance records.
 
 ## Team invitations
 

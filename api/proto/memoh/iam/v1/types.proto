@@ -53,6 +53,7 @@ enum AuthOutcome {
   AUTH_OUTCOME_WAITLIST_REQUIRED = 2;
   AUTH_OUTCOME_INVITE_REQUIRED = 3;
   AUTH_OUTCOME_MFA_REQUIRED = 4;
+  AUTH_OUTCOME_SIGNUP_REQUIRED = 5;
 }
 
 // Session represents an active customer browser session.
@@ -150,4 +151,42 @@ message PendingEmailChange {
   google.protobuf.Timestamp new_email_confirmed_at = 5;
   google.protobuf.Timestamp expires_at = 6;
   google.protobuf.Timestamp created_at = 7;
+}
+
+// LegalDocument describes a server-required legal agreement shown during pre-signup consent.
+message LegalDocument {
+  string type = 1;
+  string version = 2;
+  string url = 3;
+}
+
+// AcceptedLegalDocument records one explicit legal agreement accepted by a prospective user.
+message AcceptedLegalDocument {
+  string type = 1;
+  string version = 2;
+}
+
+// SignupWorkspaceMode describes how the user's initial workspace will be provisioned upon signup completion.
+enum SignupWorkspaceMode {
+  SIGNUP_WORKSPACE_MODE_UNSPECIFIED = 0;
+  SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL = 1;
+  SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM = 2;
+  SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE = 3;
+  SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM = 4;
+}
+
+// PendingSignup describes the verified identity and current consent requirements bound to a short-lived signup ticket.
+message PendingSignup {
+  string email = 1;
+  string auth_method = 2;
+  string oauth_provider = 3;
+  string suggested_display_name = 4;
+  string suggested_team_name = 5;
+  SignupWorkspaceMode workspace_mode = 6;
+  string invited_team_name = 7;
+  string invited_role = 8;
+  string locale = 9;
+  string return_to = 10;
+  repeated LegalDocument required_legal_documents = 11;
+  google.protobuf.Timestamp expires_at = 12;
 }

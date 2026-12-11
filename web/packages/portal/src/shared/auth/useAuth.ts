@@ -5,6 +5,7 @@ import { accountClient, authClient, notificationClient, siteClient, teamClient }
 import { initErrorTracking, setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
+import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
 
 export { portalQueryKeys as authQueryKeys };
@@ -106,6 +107,7 @@ export function useLogoutMutation() {
     async onSettled() {
       setActiveTeamId(null);
       clearPendingMfaChallenge();
+      clearPendingSignupReturnTo();
       setErrorTrackingPrincipal(null);
       qc.clear();
       await navigate('/login', { replace: true });

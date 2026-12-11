@@ -26,35 +26,45 @@ type stubTransportService struct {
 	transport.CredentialService
 	transport.AuthzService
 
-	users              []public.User
-	teams              map[public.TeamID]public.Team
-	stepUpExpiresAt    *time.Time
-	pendingChange      *public.PendingEmailChange
-	abortedChange      bool
-	resentInviteID     public.TeamInvitationID
-	inviteDeliveryMode public.InvitationDeliveryMode
-	manualInvitePath   string
-	lastRegisterPWIn   public.RegisterWithPasswordInput
-	lastLoginPWIn      public.LoginWithPasswordInput
-	lastChangePWIn     public.ChangePasswordInput
-	lastStepUpProof    public.StepUpProof
-	mfaStatus          public.MFAStatus
-	declinedToken      string
-	lastMyTeamsIn      public.ListMyTeamsInput
-	lastSessionsIn     public.ListSessionsInput
-	lastMembersIn      public.ListTeamMembersInput
-	lastInvitesIn      public.ListTeamInvitationsInput
-	lastTeamKeysIn     public.ListTeamAPIKeysInput
-	lastPATsIn         public.ListPersonalAccessTokensInput
-	transferCalls      int
-	cancelCalls        int
-	lastCancelToken    string
-	cancelErr          error
-	lastOAuthIn        public.OAuthCallbackInput
-	oauthResult        public.OAuthLogin
-	lastMFATicket      string
-	lastPasskeyMFATk   string
-	loginResult        public.LoginResult
+	users                  []public.User
+	teams                  map[public.TeamID]public.Team
+	stepUpExpiresAt        *time.Time
+	pendingChange          *public.PendingEmailChange
+	abortedChange          bool
+	resentInviteID         public.TeamInvitationID
+	inviteDeliveryMode     public.InvitationDeliveryMode
+	manualInvitePath       string
+	lastRegisterPWIn       public.RegisterWithPasswordInput
+	lastLoginPWIn          public.LoginWithPasswordInput
+	lastChangePWIn         public.ChangePasswordInput
+	lastStepUpProof        public.StepUpProof
+	mfaStatus              public.MFAStatus
+	declinedToken          string
+	lastMyTeamsIn          public.ListMyTeamsInput
+	lastSessionsIn         public.ListSessionsInput
+	lastMembersIn          public.ListTeamMembersInput
+	lastInvitesIn          public.ListTeamInvitationsInput
+	lastTeamKeysIn         public.ListTeamAPIKeysInput
+	lastPATsIn             public.ListPersonalAccessTokensInput
+	transferCalls          int
+	cancelCalls            int
+	lastCancelToken        string
+	cancelErr              error
+	lastOAuthIn            public.OAuthCallbackInput
+	oauthResult            public.OAuthLogin
+	lastMFATicket          string
+	lastPasskeyMFATk       string
+	loginResult            public.LoginResult
+	pendingSignup          public.PendingSignup
+	pendingSignupErr       error
+	lastSignupTicket       string
+	lastCompleteSignup     public.CompleteSignupInput
+	completeSignupRes      public.CompleteSignupResult
+	completeSignupConsumed bool
+	completeSignupErr      error
+	cancelSignupTicket     string
+	cancelSignupErr        error
+	cancelSignupCalls      int
 }
 
 func (s *stubTransportService) VerifyEmailOTP(_ context.Context, _ public.VerifyEmailOTPInput) (public.LoginResult, error) {
@@ -69,6 +79,28 @@ func (s *stubTransportService) RegisterWithPassword(_ context.Context, in public
 func (s *stubTransportService) LoginWithPassword(_ context.Context, in public.LoginWithPasswordInput) (public.LoginResult, error) {
 	s.lastLoginPWIn = in
 	return s.loginResult, nil
+}
+
+func (s *stubTransportService) GetPendingSignup(_ context.Context, rawTicket, _ string) (public.PendingSignup, error) {
+	s.lastSignupTicket = rawTicket
+	if s.pendingSignupErr != nil {
+		return public.PendingSignup{}, s.pendingSignupErr
+	}
+	return s.pendingSignup, nil
+}
+
+func (s *stubTransportService) CompleteSignup(_ context.Context, in public.CompleteSignupInput) (public.CompleteSignupResult, bool, error) {
+	s.lastCompleteSignup = in
+	if s.completeSignupErr != nil {
+		return public.CompleteSignupResult{}, s.completeSignupConsumed, s.completeSignupErr
+	}
+	return s.completeSignupRes, true, nil
+}
+
+func (s *stubTransportService) CancelPendingSignup(_ context.Context, rawTicket, _ string) error {
+	s.cancelSignupCalls++
+	s.cancelSignupTicket = rawTicket
+	return s.cancelSignupErr
 }
 
 func (s *stubTransportService) ChangePassword(_ context.Context, in public.ChangePasswordInput) error {

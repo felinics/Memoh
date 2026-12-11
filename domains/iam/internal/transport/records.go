@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -153,6 +154,63 @@ func toProtoPendingEmailChange(p public.PendingEmailChange) *iamv1.PendingEmailC
 	}
 }
 
+func toProtoLegalDocument(doc public.LegalDocument) *iamv1.LegalDocument {
+	return &iamv1.LegalDocument{
+		Type:    doc.Type,
+		Version: doc.Version,
+		Url:     doc.URL,
+	}
+}
+
+func fromProtoAcceptedLegalDocuments(items []*iamv1.AcceptedLegalDocument) []public.AcceptedLegalDocument {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]public.AcceptedLegalDocument, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		out = append(out, public.AcceptedLegalDocument{
+			Type:    item.GetType(),
+			Version: item.GetVersion(),
+		})
+	}
+	return out
+}
+
+func toProtoSignupWorkspaceMode(mode public.SignupWorkspaceMode) iamv1.SignupWorkspaceMode {
+	switch mode {
+	case public.SignupWorkspaceModeCreatePersonal:
+		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL
+	case public.SignupWorkspaceModeJoinInvitedTeam:
+		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM
+	case public.SignupWorkspaceModeBootstrapInstance:
+		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE
+	case public.SignupWorkspaceModeJoinDefaultTeam:
+		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM
+	default:
+		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_UNSPECIFIED
+	}
+}
+
+func toProtoPendingSignup(p public.PendingSignup) *iamv1.PendingSignup {
+	return &iamv1.PendingSignup{
+		Email:                  p.Email,
+		AuthMethod:             p.AuthMethod,
+		OauthProvider:          p.OAuthProvider,
+		SuggestedDisplayName:   p.SuggestedDisplayName,
+		SuggestedTeamName:      p.SuggestedTeamName,
+		WorkspaceMode:          toProtoSignupWorkspaceMode(p.WorkspaceMode),
+		InvitedTeamName:        p.InvitedTeamName,
+		InvitedRole:            string(p.InvitedRole),
+		Locale:                 p.Locale,
+		ReturnTo:               p.ReturnTo,
+		RequiredLegalDocuments: mapItems(p.RequiredLegalDocuments, toProtoLegalDocument),
+		ExpiresAt:              timestamppb.New(p.ExpiresAt),
+	}
+}
+
 func setNoStoreHeader(ctx context.Context) {
 	if info, ok := connect.CallInfoForServerContext(ctx); ok {
 		info.ResponseHeader().Set(httpkit.HeaderCacheControl, httpkit.CacheControlNoStore)
@@ -248,6 +306,42 @@ func clearMFATicketCookie(ctx context.Context, opts Options) {
 	for _, cookie := range mfaTicketCookies(ctx, opts, "") {
 		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
 	}
+}
+
+func signupTicketCookies(ctx context.Context, opts Options, ticket string) []*http.Cookie {
+	local := httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP
+	ttl := opts.signupTicketTTL()
+	activeName := public.SignupTicketCookieName(local)
+	cookies := []*http.Cookie{newMFATicketCookie(activeName, local, ticket, ttl)}
+	if local && activeName != public.HostSignupTicketCookieName {
+		cookies = append(cookies, newMFATicketCookie(public.HostSignupTicketCookieName, false, "", ttl))
+	}
+	return cookies
+}
+
+func setSignupTicketCookie(ctx context.Context, opts Options, ticket string) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return
+	}
+	for _, cookie := range signupTicketCookies(ctx, opts, ticket) {
+		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
+	}
+}
+
+func clearSignupTicketCookie(ctx context.Context, opts Options) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return
+	}
+	for _, cookie := range signupTicketCookies(ctx, opts, "") {
+		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
+	}
+}
+
+func hasAppErrCode(err error, codes ...string) bool {
+	ae, ok := errors.AsType[*apperr.Error](err)
+	return ok && slices.Contains(codes, ae.Code)
 }
 
 func newMFATicketCookie(name string, local bool, ticket string, ttl time.Duration) *http.Cookie {

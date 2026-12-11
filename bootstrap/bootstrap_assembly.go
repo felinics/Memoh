@@ -623,6 +623,8 @@ func buildSiteModule(
 		if mode := toSiteTenancyMode(iamMod.TenancyMode()); mode.Valid() {
 			siteCfg.TenancyMode = mode
 		}
+		siteCfg.RequireSignupConfirmation = iamMod.RequireSignupConfirmation()
+		siteCfg.RequiredLegalDocuments = toSiteLegalDocuments(iamMod.RequiredLegalDocuments())
 		if hasDB {
 			needsInitialSetup = iamMod.NeedsInitialSetup
 		}
@@ -671,6 +673,21 @@ func toSiteTenancyMode(mode iampub.TenancyMode) sitepub.TenancyMode {
 	default:
 		return ""
 	}
+}
+
+func toSiteLegalDocuments(docs []iampub.LegalDocument) []sitepub.LegalDocument {
+	if len(docs) == 0 {
+		return nil
+	}
+	out := make([]sitepub.LegalDocument, 0, len(docs))
+	for _, doc := range docs {
+		out = append(out, sitepub.LegalDocument{
+			Type:    doc.Type,
+			Version: doc.Version,
+			URL:     doc.URL,
+		})
+	}
+	return out
 }
 
 func resolveSiteErrorTracking(cfg APIConfig) *sitepub.ErrorTrackingConfig {

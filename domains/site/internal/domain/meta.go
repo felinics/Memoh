@@ -16,13 +16,15 @@ func NormalizeMeta(in sitepub.Meta) sitepub.Meta {
 		DefaultLocale:    strings.TrimSpace(in.DefaultLocale),
 		SupportedLocales: dedupOrderedStrings(in.SupportedLocales),
 		Capabilities: sitepub.Capabilities{
-			OpenSignup:            in.Capabilities.OpenSignup,
-			WaitlistEnabled:       in.Capabilities.WaitlistEnabled,
-			AllowTeamInviteSignup: in.Capabilities.AllowTeamInviteSignup,
-			AuthMethods:           dedupOrderedStrings(in.Capabilities.AuthMethods),
-			Features:              dedupSortedStrings(in.Capabilities.Features),
-			TenancyMode:           sitepub.TenancyMode(strings.TrimSpace(string(in.Capabilities.TenancyMode))),
-			NeedsInitialSetup:     in.Capabilities.NeedsInitialSetup,
+			OpenSignup:                in.Capabilities.OpenSignup,
+			WaitlistEnabled:           in.Capabilities.WaitlistEnabled,
+			AllowTeamInviteSignup:     in.Capabilities.AllowTeamInviteSignup,
+			AuthMethods:               dedupOrderedStrings(in.Capabilities.AuthMethods),
+			Features:                  dedupSortedStrings(in.Capabilities.Features),
+			TenancyMode:               sitepub.TenancyMode(strings.TrimSpace(string(in.Capabilities.TenancyMode))),
+			NeedsInitialSetup:         in.Capabilities.NeedsInitialSetup,
+			RequireSignupConfirmation: in.Capabilities.RequireSignupConfirmation,
+			RequiredLegalDocuments:    normalizeLegalDocuments(in.Capabilities.RequiredLegalDocuments),
 		},
 	}
 	if in.ErrorTracking != nil {
@@ -55,13 +57,15 @@ func CloneMeta(m sitepub.Meta) sitepub.Meta {
 		DefaultLocale:    m.DefaultLocale,
 		SupportedLocales: slices.Clone(m.SupportedLocales),
 		Capabilities: sitepub.Capabilities{
-			OpenSignup:            m.Capabilities.OpenSignup,
-			WaitlistEnabled:       m.Capabilities.WaitlistEnabled,
-			AllowTeamInviteSignup: m.Capabilities.AllowTeamInviteSignup,
-			AuthMethods:           slices.Clone(m.Capabilities.AuthMethods),
-			Features:              slices.Clone(m.Capabilities.Features),
-			TenancyMode:           m.Capabilities.TenancyMode,
-			NeedsInitialSetup:     m.Capabilities.NeedsInitialSetup,
+			OpenSignup:                m.Capabilities.OpenSignup,
+			WaitlistEnabled:           m.Capabilities.WaitlistEnabled,
+			AllowTeamInviteSignup:     m.Capabilities.AllowTeamInviteSignup,
+			AuthMethods:               slices.Clone(m.Capabilities.AuthMethods),
+			Features:                  slices.Clone(m.Capabilities.Features),
+			TenancyMode:               m.Capabilities.TenancyMode,
+			NeedsInitialSetup:         m.Capabilities.NeedsInitialSetup,
+			RequireSignupConfirmation: m.Capabilities.RequireSignupConfirmation,
+			RequiredLegalDocuments:    slices.Clone(m.Capabilities.RequiredLegalDocuments),
 		},
 	}
 	if m.ErrorTracking != nil {
@@ -94,5 +98,31 @@ func dedupOrderedStrings(vals []string) []string {
 func dedupSortedStrings(vals []string) []string {
 	out := dedupOrderedStrings(vals)
 	slices.Sort(out)
+	return out
+}
+
+func normalizeLegalDocuments(docs []sitepub.LegalDocument) []sitepub.LegalDocument {
+	if len(docs) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(docs))
+	out := make([]sitepub.LegalDocument, 0, len(docs))
+	for _, doc := range docs {
+		docType := strings.TrimSpace(doc.Type)
+		version := strings.TrimSpace(doc.Version)
+		docURL := strings.TrimSpace(doc.URL)
+		if docType == "" || version == "" || docURL == "" {
+			continue
+		}
+		if _, dup := seen[docType]; dup {
+			continue
+		}
+		seen[docType] = struct{}{}
+		out = append(out, sitepub.LegalDocument{
+			Type:    docType,
+			Version: version,
+			URL:     docURL,
+		})
+	}
 	return out
 }

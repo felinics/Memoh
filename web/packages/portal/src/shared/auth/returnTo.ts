@@ -1,5 +1,5 @@
 const MAX_RETURN_TO_LEN = 2048;
-const BLOCKED_PREFIXES = ['/login', '/auth/', '/memoh.'];
+const BLOCKED_PREFIXES = ['/login', '/signup', '/auth/', '/memoh.'];
 
 function hasControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {

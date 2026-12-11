@@ -418,3 +418,165 @@ func TestConfigValidateWithOptionsOrthogonalFlags(t *testing.T) {
 		t.Fatal("expected customer OIDC scope with whitespace to fail validation")
 	}
 }
+
+func TestSignupConfigValidation(t *testing.T) {
+	t.Parallel()
+
+	base := iam.DefaultConfig()
+	if base.Signup.RequireSignupConfirmation {
+		t.Fatal("expected OSS default require_signup_confirmation=false")
+	}
+	if base.SignupTicketTTLMinutes != 15 || base.Routes.SignupCompletePath != "/signup/complete" {
+		t.Fatalf("unexpected signup defaults: ttl=%d path=%q", base.SignupTicketTTLMinutes, base.Routes.SignupCompletePath)
+	}
+
+	// 1. Confirmation enabled with zero required legal documents is valid.
+	confirmOnly := base
+	confirmOnly.Signup.RequireSignupConfirmation = true
+	if err := confirmOnly.Validate(); err != nil {
+		t.Fatalf("confirm-only signup config should be valid: %v", err)
+	}
+
+	// 2. Legal documents configured while require_signup_confirmation=false fails closed.
+	docsWithoutConfirm := base
+	docsWithoutConfirm.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+		{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
+	}
+	if err := docsWithoutConfirm.Validate(); err == nil {
+		t.Fatal("expected required_legal_documents with require_signup_confirmation=false to fail")
+	}
+
+	// 3. Valid HTTPS and relative legal document URLs succeed.
+	validDocs := base
+	validDocs.Signup.RequireSignupConfirmation = true
+	validDocs.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+		{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
+		{Type: "privacy_policy", Version: "2026-12-01", URL: "/legal/privacy"},
+	}
+	if err := validDocs.Validate(); err != nil {
+		t.Fatalf("valid signup legal docs failed validation: %v", err)
+	}
+	if got := validDocs.Signup.LegalDocuments(); len(got) != 2 || got[0].Type != "terms_of_service" || got[1].URL != "/legal/privacy" {
+		t.Fatalf("unexpected LegalDocuments() projection: %+v", got)
+	}
+
+	// 4. Reject duplicate types, bad type syntax, blank/control versions, unsafe URLs, and out-of-range TTL.
+	invalidCases := []struct {
+		name   string
+		mutate func(*iam.Config)
+		opts   iam.ValidateOptions
+	}{
+		{
+			name: "duplicate_type",
+			mutate: func(c *iam.Config) {
+				c.Signup.RequireSignupConfirmation = true
+				c.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+					{Type: "terms_of_service", Version: "v1", URL: "https://example.com/tos-1"},
+					{Type: "terms_of_service", Version: "v2", URL: "https://example.com/tos-2"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "invalid_type_regex",
+			mutate: func(c *iam.Config) {
+				c.Signup.RequireSignupConfirmation = true
+				c.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+					{Type: "Terms-Of-Service", Version: "v1", URL: "https://example.com/tos"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "empty_version",
+			mutate: func(c *iam.Config) {
+				c.Signup.RequireSignupConfirmation = true
+				c.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+					{Type: "terms_of_service", Version: "   ", URL: "https://example.com/tos"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "javascript_url",
+			mutate: func(c *iam.Config) {
+				c.Signup.RequireSignupConfirmation = true
+				c.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+					{Type: "terms_of_service", Version: "v1", URL: "javascript:alert(1)"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "protocol_relative_url",
+			mutate: func(c *iam.Config) {
+				c.Signup.RequireSignupConfirmation = true
+				c.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+					{Type: "terms_of_service", Version: "v1", URL: "//evil.example/tos"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "public_http_url",
+			mutate: func(c *iam.Config) {
+				c.Signup.RequireSignupConfirmation = true
+				c.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+					{Type: "terms_of_service", Version: "v1", URL: "http://example.com/tos"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "ttl_exceeds_max",
+			mutate: func(c *iam.Config) {
+				c.SignupTicketTTLMinutes = 61
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "ttl_negative",
+			mutate: func(c *iam.Config) {
+				c.SignupTicketTTLMinutes = -5
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "invalid_signup_complete_path",
+			mutate: func(c *iam.Config) {
+				c.Routes.SignupCompletePath = "https://evil.example/signup/complete"
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := iam.DefaultConfig()
+			tc.mutate(&cfg)
+			if err := cfg.ValidateWithOptions(tc.opts); err == nil {
+				t.Fatalf("expected validation error for case %s", tc.name)
+			}
+		})
+	}
+
+	// 5. Loopback HTTP and AllowPrivateHTTP private LAN URLs are permitted when configured.
+	loopbackDoc := base
+	loopbackDoc.Signup.RequireSignupConfirmation = true
+	loopbackDoc.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+		{Type: "terms_of_service", Version: "v1", URL: "http://127.0.0.1:3000/terms"},
+	}
+	if err := loopbackDoc.Validate(); err != nil {
+		t.Fatalf("loopback HTTP legal doc URL should pass: %v", err)
+	}
+	lanDoc := base
+	lanDoc.Signup.RequireSignupConfirmation = true
+	lanDoc.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+		{Type: "terms_of_service", Version: "v1", URL: "http://192.168.1.50:3000/terms"},
+	}
+	if err := lanDoc.ValidateWithOptions(iam.ValidateOptions{IsDev: true, AllowPrivateHTTP: false}); err == nil {
+		t.Fatal("expected private LAN HTTP legal doc URL to fail when AllowPrivateHTTP=false")
+	}
+	if err := lanDoc.ValidateWithOptions(iam.ValidateOptions{IsDev: true, AllowPrivateHTTP: true}); err != nil {
+		t.Fatalf("expected private LAN HTTP legal doc URL to pass when AllowPrivateHTTP=true: %v", err)
+	}
+}

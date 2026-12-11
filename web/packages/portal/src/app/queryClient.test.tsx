@@ -50,7 +50,7 @@ describe('createPortalQueryClient', () => {
     expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount%3Ftab%3Dsessions');
   });
 
-  it.each(['/login', '/login/mfa', '/teams/invites/tok_1', '/settings/email-change'])(
+  it.each(['/login', '/login/mfa', '/signup/complete', '/teams/invites/tok_1', '/settings/email-change'])(
     'does not clear or redirect when already on public auth path %s',
     async (publicPath) => {
       const onNavigate = vi.fn<(url: string) => void>();

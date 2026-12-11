@@ -14,6 +14,16 @@ const (
 // TenancyMode describes whether the deployment operates as a single shared workspace or multi-tenant teams.
 type TenancyMode string
 
+// LegalDocument advertises a public legal agreement required during account signup.
+type LegalDocument struct {
+	// Type is the canonical snake_case legal document identifier (for example terms_of_service).
+	Type string
+	// Version is the immutable document version string required by the deployment.
+	Version string
+	// URL is the validated relative or HTTPS URL where the user can inspect the document.
+	URL string
+}
+
 // Capabilities describes edition-level and runtime capabilities advertised to clients for discovery.
 type Capabilities struct {
 	// OpenSignup reports whether new customer identities may sign up without an invitation or waitlist approval.
@@ -30,6 +40,10 @@ type Capabilities struct {
 	TenancyMode TenancyMode
 	// NeedsInitialSetup reports whether a single-tenant deployment is awaiting initial owner setup.
 	NeedsInitialSetup bool
+	// RequireSignupConfirmation reports whether new OAuth and email OTP signups pause for explicit confirmation before account creation.
+	RequireSignupConfirmation bool
+	// RequiredLegalDocuments lists server-required legal agreements that prospective users must explicitly accept during signup.
+	RequiredLegalDocuments []LegalDocument
 }
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.

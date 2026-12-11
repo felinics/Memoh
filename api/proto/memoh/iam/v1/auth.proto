@@ -47,6 +47,7 @@ message RegisterWithPasswordRequest {
   string locale = 5;
   string team_display_name = 6;
   string signup_invite_code = 7;
+  repeated AcceptedLegalDocument accepted_agreements = 8;
 }
 
 message RegisterWithPasswordResponse {
@@ -178,6 +179,31 @@ message PollDeviceTokenResponse {
   PersonalAccessToken pat = 4;
 }
 
+message GetPendingSignupRequest {}
+
+message GetPendingSignupResponse {
+  PendingSignup pending_signup = 1;
+}
+
+message CompleteSignupRequest {
+  string display_name = 1;
+  string team_display_name = 2;
+  string locale = 3;
+  repeated AcceptedLegalDocument accepted_agreements = 4;
+}
+
+message CompleteSignupResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TeamMembership teams = 3;
+  string active_team_id = 4;
+  string return_to = 5;
+}
+
+message CancelPendingSignupRequest {}
+
+message CancelPendingSignupResponse {}
+
 // AuthService exposes customer authentication, MFA login challenge, device authorization, and logout RPCs.
 service AuthService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
@@ -252,6 +278,18 @@ service AuthService {
   }
 
   rpc PollDeviceToken(PollDeviceTokenRequest) returns (PollDeviceTokenResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc GetPendingSignup(GetPendingSignupRequest) returns (GetPendingSignupResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc CompleteSignup(CompleteSignupRequest) returns (CompleteSignupResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc CancelPendingSignup(CancelPendingSignupRequest) returns (CancelPendingSignupResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
   }
 }

@@ -38,26 +38,29 @@ var (
 
 // LoginDecision holds the outcome of verifying a primary login proof prior to provisioning.
 type LoginDecision struct {
-	Email                  string
-	Locale                 string
-	Invite                 public.TeamInvitation
-	AdmissionGrantID       uuid.UUID
-	MFAGate                factor.MFAGate
-	Result                 public.LoginResult
-	SingleTenantBootstrap  bool
-	SingleTenantJoinTeamID public.TeamID
+	Email                     string
+	Locale                    string
+	FallbackDisplayName       string
+	Invite                    public.TeamInvitation
+	AdmissionGrantID          uuid.UUID
+	MFAGate                   factor.MFAGate
+	Result                    public.LoginResult
+	SingleTenantBootstrap     bool
+	SingleTenantJoinTeamID    public.TeamID
+	RequireSignupConfirmation bool
 }
 
 // VerifiedSignup describes callbacks for atomically provisioning a newly verified customer identity.
 type VerifiedSignup struct {
-	Client              public.LoginClient
-	TeamInvitationToken string
-	SignupInviteCode    string
-	UserDisplayName     string
-	TeamDisplayName     string
-	AuthMethod          string
-	Validate            func(context.Context, db.Tx, string) error
-	Bind                func(context.Context, db.Tx, public.User) error
+	Client                 public.LoginClient
+	TeamInvitationToken    string
+	SignupInviteCode       string
+	UserDisplayName        string
+	TeamDisplayName        string
+	AuthMethod             string
+	AcceptedLegalDocuments []public.LegalDocument
+	Validate               func(context.Context, db.Tx, string) error
+	Bind                   func(context.Context, db.Tx, public.User) error
 }
 
 // SendEmailOTP creates a challenge and enqueues critical mail in a single global transaction.
@@ -268,6 +271,10 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 	if denial != nil {
 		return LoginDecision{}, denial
 	}
+	return s.finalizeVerifiedOTPDecision(ctx, out, in)
+}
+
+func (s *Service) finalizeVerifiedOTPDecision(ctx context.Context, out LoginDecision, in public.VerifyEmailOTPInput) (LoginDecision, error) {
 	if out.MFAGate.Required() {
 		client := public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent}
 		mfaRes, mfaErr := s.factorSvc.IssueMFAChallenge(ctx, out.MFAGate, primaryMethodEmailOTP, client, nil)
@@ -275,6 +282,24 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 			return LoginDecision{}, mfaErr
 		}
 		return LoginDecision{Result: mfaRes}, nil
+	}
+	if out.RequireSignupConfirmation {
+		client := public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent}
+		signupRes, signupErr := s.IssueSignupTicket(ctx, IssueSignupTicketInput{
+			Email:                out.Email,
+			AuthMethod:           primaryMethodEmailOTP,
+			SuggestedDisplayName: firstNonEmpty(in.UserDisplayName, out.FallbackDisplayName),
+			SuggestedTeamName:    in.TeamDisplayName,
+			TeamInvitationToken:  in.TeamInvitationToken,
+			SignupInviteCode:     in.SignupInviteCode,
+			Locale:               out.Locale,
+			ReturnTo:             "/",
+			Client:               client,
+		})
+		if signupErr != nil {
+			return LoginDecision{}, signupErr
+		}
+		return LoginDecision{Result: signupRes}, nil
 	}
 	return out, nil
 }
@@ -293,10 +318,20 @@ func (s *Service) decideVerifiedLogin(ctx context.Context, tx db.GlobalTx, email
 		return s.completeKnownOTPLogin(ctx, tx, user, email, in)
 	}
 	decision, err := s.DecideVerifiedSignup(ctx, tx, email, in.TeamInvitationToken, in.SignupInviteCode, in.UserDisplayName, challengeLocale)
-	if err == nil && decision.Email == "" {
-		err = s.consumeChallenge(ctx, tx, in.ChallengeID)
+	if err != nil {
+		return LoginDecision{}, err
 	}
-	return decision, err
+	if decision.Email == "" {
+		return decision, s.consumeChallenge(ctx, tx, in.ChallengeID)
+	}
+	if s.settings.RequireSignupConfirmation {
+		// Consume the OTP challenge atomically before issuing a longer-lived signup confirmation ticket.
+		if consumeErr := s.consumeChallenge(ctx, tx, in.ChallengeID); consumeErr != nil {
+			return LoginDecision{}, consumeErr
+		}
+		decision.RequireSignupConfirmation = true
+	}
+	return decision, nil
 }
 
 func (s *Service) completeKnownOTPLogin(ctx context.Context, tx db.GlobalTx, user public.User, email string, in public.VerifyEmailOTPInput) (LoginDecision, error) {
@@ -443,10 +478,11 @@ func (s *Service) decideRestrictedSignup(
 			return LoginDecision{}, domain.InvitationUnavailable()
 		}
 		out := LoginDecision{
-			Email:            email,
-			Locale:           locale,
-			Invite:           invite,
-			AdmissionGrantID: dec.GrantID,
+			Email:               email,
+			Locale:              locale,
+			FallbackDisplayName: dec.FallbackDisplayName,
+			Invite:              invite,
+			AdmissionGrantID:    dec.GrantID,
 		}
 		if invite.ID.IsZero() && !singleTenantDefaultTeam.IsZero() {
 			out.SingleTenantJoinTeamID = singleTenantDefaultTeam
@@ -654,6 +690,9 @@ func (s *Service) provisionInTeam(ctx context.Context, tx db.Tx, in VerifiedSign
 	}
 	if bindErr := in.Bind(ctx, tx, user); bindErr != nil {
 		return public.LoginResult{}, bindErr
+	}
+	if legalErr := s.recordLegalAcceptancesTx(ctx, tx, user.ID, in.AcceptedLegalDocuments, in.Client, in.AuthMethod, now); legalErr != nil {
+		return public.LoginResult{}, legalErr
 	}
 	membership, err := s.joinInitialTeam(ctx, tx, user, teamID, teamRec, invite, decision, in.TeamDisplayName, now)
 	if err != nil {

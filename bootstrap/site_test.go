@@ -285,3 +285,38 @@ func TestSiteMetaReflectsCustomSPIIdentityProvidersFromIAMRegistry(t *testing.T)
 		t.Fatal("GetSiteMeta must never fabricate email_otp when no mailer is configured")
 	}
 }
+
+func TestSiteMetaSignupLegalDocumentsAndCeremonyCookieCapture(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.IAM.Signup.RequireSignupConfirmation = true
+	cfg.IAM.Signup.RequiredLegalDocuments = []iam.LegalDocumentConfig{
+		{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
+		{Type: "privacy_policy", Version: "2026-12-01", URL: "/legal/privacy"},
+	}
+
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(cfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	srvs := bootstrap.NewHTTPServers(cfg, asm, nil)
+	pubSrv := httptest.NewTestServer(t, srvs.Public.Handler)
+	pubSrv.Start()
+
+	siteClient := sitev1connect.NewSiteServiceClient(rpckit.NewClient(pubSrv.Client(), pubSrv.URL))
+	resp, err := siteClient.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	if err != nil {
+		t.Fatalf("GetSiteMeta: %v", err)
+	}
+	caps := resp.GetCapabilities()
+	if !caps.GetRequireSignupConfirmation() {
+		t.Fatal("expected GetSiteMeta require_signup_confirmation=true")
+	}
+	docs := caps.GetRequiredLegalDocuments()
+	if len(docs) != 2 || docs[0].GetType() != "terms_of_service" || docs[0].GetVersion() != "2026-12-01" || docs[1].GetUrl() != "/legal/privacy" {
+		t.Fatalf("unexpected GetSiteMeta required_legal_documents: %+v", docs)
+	}
+}

@@ -72,23 +72,86 @@ func (TenancyMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{0}
 }
 
+// LegalDocument advertises a public legal agreement required during account signup.
+type LegalDocument struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Type          string                 `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
+	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Url           string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LegalDocument) Reset() {
+	*x = LegalDocument{}
+	mi := &file_memoh_site_v1_site_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LegalDocument) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LegalDocument) ProtoMessage() {}
+
+func (x *LegalDocument) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_site_v1_site_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LegalDocument.ProtoReflect.Descriptor instead.
+func (*LegalDocument) Descriptor() ([]byte, []int) {
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *LegalDocument) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *LegalDocument) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *LegalDocument) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
 // SiteCapabilities describes edition-level and cell-enabled runtime capabilities for client discovery.
 type SiteCapabilities struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	OpenSignup            bool                   `protobuf:"varint,1,opt,name=open_signup,json=openSignup,proto3" json:"open_signup,omitempty"`
-	WaitlistEnabled       bool                   `protobuf:"varint,2,opt,name=waitlist_enabled,json=waitlistEnabled,proto3" json:"waitlist_enabled,omitempty"`
-	AllowTeamInviteSignup bool                   `protobuf:"varint,3,opt,name=allow_team_invite_signup,json=allowTeamInviteSignup,proto3" json:"allow_team_invite_signup,omitempty"`
-	AuthMethods           []string               `protobuf:"bytes,4,rep,name=auth_methods,json=authMethods,proto3" json:"auth_methods,omitempty"`
-	Features              []string               `protobuf:"bytes,5,rep,name=features,proto3" json:"features,omitempty"`
-	TenancyMode           TenancyMode            `protobuf:"varint,6,opt,name=tenancy_mode,json=tenancyMode,proto3,enum=memoh.site.v1.TenancyMode" json:"tenancy_mode,omitempty"`
-	NeedsInitialSetup     bool                   `protobuf:"varint,7,opt,name=needs_initial_setup,json=needsInitialSetup,proto3" json:"needs_initial_setup,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                     protoimpl.MessageState `protogen:"open.v1"`
+	OpenSignup                bool                   `protobuf:"varint,1,opt,name=open_signup,json=openSignup,proto3" json:"open_signup,omitempty"`
+	WaitlistEnabled           bool                   `protobuf:"varint,2,opt,name=waitlist_enabled,json=waitlistEnabled,proto3" json:"waitlist_enabled,omitempty"`
+	AllowTeamInviteSignup     bool                   `protobuf:"varint,3,opt,name=allow_team_invite_signup,json=allowTeamInviteSignup,proto3" json:"allow_team_invite_signup,omitempty"`
+	AuthMethods               []string               `protobuf:"bytes,4,rep,name=auth_methods,json=authMethods,proto3" json:"auth_methods,omitempty"`
+	Features                  []string               `protobuf:"bytes,5,rep,name=features,proto3" json:"features,omitempty"`
+	TenancyMode               TenancyMode            `protobuf:"varint,6,opt,name=tenancy_mode,json=tenancyMode,proto3,enum=memoh.site.v1.TenancyMode" json:"tenancy_mode,omitempty"`
+	NeedsInitialSetup         bool                   `protobuf:"varint,7,opt,name=needs_initial_setup,json=needsInitialSetup,proto3" json:"needs_initial_setup,omitempty"`
+	RequireSignupConfirmation bool                   `protobuf:"varint,8,opt,name=require_signup_confirmation,json=requireSignupConfirmation,proto3" json:"require_signup_confirmation,omitempty"`
+	RequiredLegalDocuments    []*LegalDocument       `protobuf:"bytes,9,rep,name=required_legal_documents,json=requiredLegalDocuments,proto3" json:"required_legal_documents,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *SiteCapabilities) Reset() {
 	*x = SiteCapabilities{}
-	mi := &file_memoh_site_v1_site_proto_msgTypes[0]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -100,7 +163,7 @@ func (x *SiteCapabilities) String() string {
 func (*SiteCapabilities) ProtoMessage() {}
 
 func (x *SiteCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_site_v1_site_proto_msgTypes[0]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -113,7 +176,7 @@ func (x *SiteCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteCapabilities.ProtoReflect.Descriptor instead.
 func (*SiteCapabilities) Descriptor() ([]byte, []int) {
-	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{0}
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *SiteCapabilities) GetOpenSignup() bool {
@@ -165,6 +228,20 @@ func (x *SiteCapabilities) GetNeedsInitialSetup() bool {
 	return false
 }
 
+func (x *SiteCapabilities) GetRequireSignupConfirmation() bool {
+	if x != nil {
+		return x.RequireSignupConfirmation
+	}
+	return false
+}
+
+func (x *SiteCapabilities) GetRequiredLegalDocuments() []*LegalDocument {
+	if x != nil {
+		return x.RequiredLegalDocuments
+	}
+	return nil
+}
+
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.
 type ErrorTrackingConfig struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -178,7 +255,7 @@ type ErrorTrackingConfig struct {
 
 func (x *ErrorTrackingConfig) Reset() {
 	*x = ErrorTrackingConfig{}
-	mi := &file_memoh_site_v1_site_proto_msgTypes[1]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -190,7 +267,7 @@ func (x *ErrorTrackingConfig) String() string {
 func (*ErrorTrackingConfig) ProtoMessage() {}
 
 func (x *ErrorTrackingConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_site_v1_site_proto_msgTypes[1]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -203,7 +280,7 @@ func (x *ErrorTrackingConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorTrackingConfig.ProtoReflect.Descriptor instead.
 func (*ErrorTrackingConfig) Descriptor() ([]byte, []int) {
-	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{1}
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ErrorTrackingConfig) GetDsn() string {
@@ -243,7 +320,7 @@ type GetSiteMetaRequest struct {
 
 func (x *GetSiteMetaRequest) Reset() {
 	*x = GetSiteMetaRequest{}
-	mi := &file_memoh_site_v1_site_proto_msgTypes[2]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -255,7 +332,7 @@ func (x *GetSiteMetaRequest) String() string {
 func (*GetSiteMetaRequest) ProtoMessage() {}
 
 func (x *GetSiteMetaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_site_v1_site_proto_msgTypes[2]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -268,7 +345,7 @@ func (x *GetSiteMetaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSiteMetaRequest.ProtoReflect.Descriptor instead.
 func (*GetSiteMetaRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{2}
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{3}
 }
 
 // GetSiteMetaResponse returns the deployment edition, cell identifier, and enabled capabilities.
@@ -286,7 +363,7 @@ type GetSiteMetaResponse struct {
 
 func (x *GetSiteMetaResponse) Reset() {
 	*x = GetSiteMetaResponse{}
-	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -298,7 +375,7 @@ func (x *GetSiteMetaResponse) String() string {
 func (*GetSiteMetaResponse) ProtoMessage() {}
 
 func (x *GetSiteMetaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -311,7 +388,7 @@ func (x *GetSiteMetaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSiteMetaResponse.ProtoReflect.Descriptor instead.
 func (*GetSiteMetaResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{3}
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetSiteMetaResponse) GetEdition() string {
@@ -360,7 +437,11 @@ var File_memoh_site_v1_site_proto protoreflect.FileDescriptor
 
 const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\n" +
-	"\x18memoh/site/v1/site.proto\x12\rmemoh.site.v1\x1a\x1dmemoh/common/v1/options.proto\"\xc5\x02\n" +
+	"\x18memoh/site/v1/site.proto\x12\rmemoh.site.v1\x1a\x1dmemoh/common/v1/options.proto\"O\n" +
+	"\rLegalDocument\x12\x12\n" +
+	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\xdd\x03\n" +
 	"\x10SiteCapabilities\x12\x1f\n" +
 	"\vopen_signup\x18\x01 \x01(\bR\n" +
 	"openSignup\x12)\n" +
@@ -369,7 +450,9 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\fauth_methods\x18\x04 \x03(\tR\vauthMethods\x12\x1a\n" +
 	"\bfeatures\x18\x05 \x03(\tR\bfeatures\x12=\n" +
 	"\ftenancy_mode\x18\x06 \x01(\x0e2\x1a.memoh.site.v1.TenancyModeR\vtenancyMode\x12.\n" +
-	"\x13needs_initial_setup\x18\a \x01(\bR\x11needsInitialSetup\"\x84\x01\n" +
+	"\x13needs_initial_setup\x18\a \x01(\bR\x11needsInitialSetup\x12>\n" +
+	"\x1brequire_signup_confirmation\x18\b \x01(\bR\x19requireSignupConfirmation\x12V\n" +
+	"\x18required_legal_documents\x18\t \x03(\v2\x1c.memoh.site.v1.LegalDocumentR\x16requiredLegalDocuments\"\x84\x01\n" +
 	"\x13ErrorTrackingConfig\x12\x10\n" +
 	"\x03dsn\x18\x01 \x01(\tR\x03dsn\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x18\n" +
@@ -404,25 +487,27 @@ func file_memoh_site_v1_site_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_site_v1_site_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_memoh_site_v1_site_proto_goTypes = []any{
 	(TenancyMode)(0),            // 0: memoh.site.v1.TenancyMode
-	(*SiteCapabilities)(nil),    // 1: memoh.site.v1.SiteCapabilities
-	(*ErrorTrackingConfig)(nil), // 2: memoh.site.v1.ErrorTrackingConfig
-	(*GetSiteMetaRequest)(nil),  // 3: memoh.site.v1.GetSiteMetaRequest
-	(*GetSiteMetaResponse)(nil), // 4: memoh.site.v1.GetSiteMetaResponse
+	(*LegalDocument)(nil),       // 1: memoh.site.v1.LegalDocument
+	(*SiteCapabilities)(nil),    // 2: memoh.site.v1.SiteCapabilities
+	(*ErrorTrackingConfig)(nil), // 3: memoh.site.v1.ErrorTrackingConfig
+	(*GetSiteMetaRequest)(nil),  // 4: memoh.site.v1.GetSiteMetaRequest
+	(*GetSiteMetaResponse)(nil), // 5: memoh.site.v1.GetSiteMetaResponse
 }
 var file_memoh_site_v1_site_proto_depIdxs = []int32{
 	0, // 0: memoh.site.v1.SiteCapabilities.tenancy_mode:type_name -> memoh.site.v1.TenancyMode
-	1, // 1: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
-	2, // 2: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
-	3, // 3: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
-	4, // 4: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
-	4, // [4:5] is the sub-list for method output_type
-	3, // [3:4] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	1, // 1: memoh.site.v1.SiteCapabilities.required_legal_documents:type_name -> memoh.site.v1.LegalDocument
+	2, // 2: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
+	3, // 3: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
+	4, // 4: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
+	5, // 5: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
+	5, // [5:6] is the sub-list for method output_type
+	4, // [4:5] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_memoh_site_v1_site_proto_init() }
@@ -436,7 +521,7 @@ func file_memoh_site_v1_site_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_site_v1_site_proto_rawDesc), len(file_memoh_site_v1_site_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -43,3 +43,18 @@ iam:
 # Optional internal RPC (disabled by default in OSS):
 # internal_rpc:
 #   enabled: false
+
+# Optional pre-signup confirmation and legal agreements (disabled by default):
+# iam:
+#   signup_ticket_ttl_minutes: 15
+#   routes:
+#     signup_complete_path: "/signup/complete"
+#   signup:
+#     require_signup_confirmation: true
+#     required_legal_documents:
+#       - type: "terms_of_service"
+#         version: "2026-12-01"
+#         url: "https://example.com/terms"
+#       - type: "privacy_policy"
+#         version: "2026-12-01"
+#         url: "https://example.com/privacy"
