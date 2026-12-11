@@ -1,0 +1,150 @@
+// Package factor implements passkey ceremonies, TOTP/recovery MFA, and step-up assurance.
+package factor
+
+import (
+	"context"
+	"log/slog"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/domains/iam/internal/metrics"
+	"github.com/felinics/memoh/v2/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/domains/iam/public"
+	"github.com/felinics/memoh/v2/kernel/apperr"
+	"github.com/felinics/memoh/v2/kernel/db"
+	"github.com/felinics/memoh/v2/kernel/i18n"
+)
+
+// Deps bundles the narrow dependencies required by the factor service.
+type Deps struct {
+	Passkeys    ports.PasskeyRepository
+	MFA         ports.MFARepository
+	Passwords   ports.PasswordRepository
+	SessionRepo ports.SessionRepository
+	OTP         ports.OTPRepository
+	Ceremonies  ports.CeremonyStore
+	OAuth       ports.OAuthRepository
+	WebAuthn    ports.WebAuthnProvider
+	Sessions    *shared.SessionHelper
+	Security    *shared.SecurityRecorder
+	Mailer      *shared.OutboundMailer
+	Rates       *shared.RateGuard
+	Metrics     *metrics.Recorder
+	Locale      *i18n.Matcher
+	Logger      *slog.Logger
+	Clock       shared.Clock
+	Settings    shared.CustomerSettings
+}
+
+// Service orchestrates passkey ceremonies, TOTP/recovery MFA, step-up assurance, and deferred OAuth MFA links.
+type Service struct {
+	passkeys    ports.PasskeyRepository
+	mfa         ports.MFARepository
+	passwords   ports.PasswordRepository
+	sessionRepo ports.SessionRepository
+	otp         ports.OTPRepository
+	ceremonies  ports.CeremonyStore
+	oauth       ports.OAuthRepository
+	wa          ports.WebAuthnProvider
+	sessions    *shared.SessionHelper
+	security    *shared.SecurityRecorder
+	mailer      *shared.OutboundMailer
+	rates       *shared.RateGuard
+	metrics     *metrics.Recorder
+	locale      *i18n.Matcher
+	logger      *slog.Logger
+	clock       shared.Clock
+	settings    shared.CustomerSettings
+}
+
+// New constructs a factor Service.
+func New(d Deps) *Service {
+	loc := d.Locale
+	if loc == nil {
+		loc = i18n.DefaultMatcher()
+	}
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Service{
+		passkeys:    d.Passkeys,
+		mfa:         d.MFA,
+		passwords:   d.Passwords,
+		sessionRepo: d.SessionRepo,
+		otp:         d.OTP,
+		ceremonies:  d.Ceremonies,
+		oauth:       d.OAuth,
+		wa:          d.WebAuthn,
+		sessions:    d.Sessions,
+		security:    d.Security,
+		mailer:      d.Mailer,
+		rates:       d.Rates,
+		metrics:     d.Metrics,
+		locale:      loc,
+		logger:      logger,
+		clock:       d.Clock,
+		settings:    d.Settings,
+	}
+}
+
+func (s *Service) customerFactors(ctx context.Context, tx db.GlobalTx, id public.UserID) ([]ports.Passkey, ports.TOTPFactor, error) {
+	if s.passkeys == nil || s.mfa == nil {
+		return nil, ports.TOTPFactor{}, shared.NotConfigured("factor database ports")
+	}
+	keys, err := s.passkeys.ListPasskeys(ctx, tx, id)
+	if err != nil {
+		return nil, ports.TOTPFactor{}, err
+	}
+	factor, err := s.mfa.GetTOTPFactor(ctx, tx, id)
+	return keys, factor, err
+}
+
+// completePendingOAuthLinkTx inserts an OAuth auto-link deferred until after MFA passes
+// and emits SecurityAlertOAuthLinked in the same transaction.
+func (s *Service) completePendingOAuthLinkTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.User,
+	pending *ports.PendingOAuthLink,
+	now time.Time,
+) error {
+	if pending == nil || pending.UserID != user.ID || pending.Provider == "" || pending.Subject == "" {
+		return nil
+	}
+	if s.oauth == nil {
+		return shared.NotConfigured("oauth repository")
+	}
+	if err := s.oauth.LockOAuthSubject(ctx, tx, pending.Provider, pending.Subject); err != nil {
+		return err
+	}
+	existing, err := s.oauth.FindOAuthIdentity(ctx, tx, pending.Provider, pending.Subject)
+	if err == nil {
+		if existing.UserID != user.ID {
+			return apperr.New(apperr.KindConflict, public.CodeOAuthAlreadyLinked, "identity is already linked")
+		}
+		return s.oauth.RecordOAuthUse(ctx, tx, existing.ID, user.ID, now)
+	}
+	if !shared.HasCode(err, public.CodeOAuthIdentityNotFound) {
+		return err
+	}
+	link := ports.OAuthIdentity{
+		ID:            uuid.NewV7(),
+		Provider:      pending.Provider,
+		ProviderEmail: pending.ProviderEmail,
+		UserID:        user.ID,
+		Subject:       pending.Subject,
+		EmailVerified: pending.EmailVerified && pending.ProviderEmail != "",
+	}
+	if err := s.oauth.CreateOAuthIdentity(ctx, tx, link); err != nil {
+		return err
+	}
+	if err := s.oauth.RecordOAuthUse(ctx, tx, link.ID, user.ID, now); err != nil {
+		return err
+	}
+	return s.security.EmitFactorAlert(
+		ctx, tx, user, shared.AuditOAuthLink, shared.AuditTargetOAuthIdentity,
+		link.ID, public.SecurityAlertOAuthLinked, pending.Provider, "", now,
+	)
+}

@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=./schemas/allinone.schema.json
+# Local development default configuration for Memoh OSS.
+# Runs under real PG18 FORCE RLS (NOSUPERUSER NOBYPASSRLS roles) with novice OSS defaults:
+# single_tenant, invite-only signup (open_signup=false, allow_team_invite_signup=true),
+# local_password enabled, zero Redis, and internal_rpc disabled.
+env: local
+
+telemetry:
+  service_name: memoh-oss
+  log_level: info
+  log_format: text
+
+security:
+  secret_key: "dev-only-memoh-master-secret-key-32bytes!"
+  transport_mode: private_network
+
+edge:
+  trusted_origins:
+    - "http://localhost:3000"
+    - "http://127.0.0.1:3000"
+  allow_local_plain_http: true
+
+db:
+  dsn: "postgres://role_app_tenant:app_tenant_dev@127.0.0.1:15432/memoh?sslmode=disable"
+
+worker_db:
+  dsn: "postgres://role_worker:worker_dev@127.0.0.1:15432/memoh?sslmode=disable"
+
+migrator:
+  dsn: "postgres://role_migrator:migrator_dev@127.0.0.1:15432/memoh?sslmode=disable"
+
+iam:
+  public_base_url: "http://localhost:18080"
+  frontend_base_url: "http://localhost:3000"
+# Optional knobs (uncomment to override OSS defaults):
+#   tenancy:
+#     mode: multi_tenant
+#   admission:
+#     open_signup: true
+#     allow_team_invite_signup: true
+#   local_password:
+#     enabled: false
+#   oauth:
+#     oidc:
+#       enabled: true
+#       issuer_url: "http://127.0.0.1:18095/default"
+#       client_id: "memoh-customer-dev"
+#       client_secret: "dev-only-oidc-client-secret"
+# redis:
+#   addrs:
+#     - "127.0.0.1:16379"
+# internal_rpc:
+#   enabled: true
+#   shared_secret: "dev-internal-rpc-shared-secret-change-me"

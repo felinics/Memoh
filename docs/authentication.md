@@ -1,0 +1,285 @@
+# Authentication and access control
+
+Standalone `memoh-oss` targets individuals and small self-hosted teams. It works without an SMTP server or external identity provider because Argon2id local passwords and first-run web setup are on by default. It also supports WebAuthn passkeys, TOTP MFA, Google, GitHub, and Apple OAuth, and generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel). RFC 8628 device authorization powers the `memoh` CLI, and a host composition can inject Email OTP through `domains/iam/spi.OutboundMailer`.
+
+For passwordless or SSO-only deployments, set `iam.local_password.enabled: false` and enable generic customer OIDC (`iam.oauth.oidc`), social OAuth, or a host-injected `OutboundMailer`. Startup validation requires at least one primary sign-in method (`local_password`, `email_otp`, or a customer OAuth or OIDC provider). Passkey-only configurations fail startup because a new deployment cannot register its first user with passkeys alone.
+
+All customer and machine authentication runs on the public `:18080` listener. The optional `:19090` internal listener serves only `memoh.iam.authz.v1.AuthzService` for trusted workloads. See the [Self-hosting guide](self-hosting.md) for listener details.
+
+## Capability discovery with SiteService/GetSiteMeta
+
+Clients query `memoh.site.v1.SiteService/GetSiteMeta` to inspect active sign-in methods, tenancy mode, admission switches, and enabled features. The `capabilities` field (`SiteCapabilities`) reflects the live server configuration:
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `tenancy_mode` | `TENANCY_MODE_SINGLE` \| `TENANCY_MODE_MULTI` | Single shared default workspace (OSS default) or multi-tenant teams. |
+| `open_signup` | `bool` | Mirrors `iam.admission.open_signup`. When `true`, anyone with a verified identity can sign up without an invitation. |
+| `allow_team_invite_signup` | `bool` | Mirrors `iam.admission.allow_team_invite_signup`. When `true`, a valid pending team invitation lets a new user sign up while `open_signup` is `false`. |
+| `needs_initial_setup` | `bool` | Returns `true` on an uninitialized single-tenant instance waiting for its first owner. Turns `false` permanently after setup, and is always `false` in `multi_tenant` mode. |
+| `auth_methods` | `repeated string` | Active customer sign-in methods: `"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, and `"oauth_oidc"`. Omits `"email_otp"` when no outbound mailer is configured. |
+| `features` | `repeated string` | Sorted runtime feature tags contributed via `kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_team`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
+
+## Base URLs and origin trust boundaries
+
+Configure your canonical API and frontend origins before you enable external identity providers, passkeys, or CLI device login:
+
+| Config key | Production HTTPS example | Purpose |
+| --- | --- | --- |
+| `iam.public_base_url` | `https://api.example.com` | Public API origin for customer OAuth and OIDC callbacks, plus email-change cancellation links when a mailer is wired. |
+| `iam.frontend_base_url` | `https://app.example.com` | Allowlisted frontend origin for post-login `303 See Other` redirects and the CLI device verification page (`{frontend_base_url}/device`). |
+| `edge.trusted_origins` | `["https://app.example.com"]` | Trusted browser origins for credentialed CORS and cross-origin CSRF protection on `:18080`. |
+
+## Local passwords and first-run web setup
+
+Standalone `memoh-oss` enables local password authentication by default. Private-network and zero-SMTP deployments can create their first owner right away:
+
+```yaml
+iam:
+  tenancy:
+    mode: single_tenant
+    single_tenant:
+      default_team_name: "Workspace"
+      default_team_slug: "workspace"
+  admission:
+    open_signup: false
+    allow_team_invite_signup: true
+  local_password:
+    enabled: true
+    min_length: 12 # minimum allowed: 8
+    max_length: 128 # maximum allowed: 1024
+```
+
+### First-run web setup
+
+While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default workspace. Registration can use `AuthService/RegisterWithPassword` or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one workspace.
+
+First-run setup ignores the admission switches. After setup completes, `iam.admission.*` controls every later signup.
+
+### Argon2id hashing and secret isolation
+
+Memoh hashes passwords with Argon2id using OWASP parameters (`m=64 MiB`, `t=3`, `p=1`, 16-byte salt, PHC format). It stores them in `public.iam_user_passwords` under `FORCE ROW LEVEL SECURITY`.
+
+Read-only and worker roles (such as `role_worker` and `role_system_ro`) get `SELECT (user_id, updated_at)` grants that exclude `password_hash`. Login verification uses constant-time comparison and a dummy hash to prevent timing enumeration.
+
+### Password lifecycle and MFA integration
+
+Local password RPCs enforce standard session and MFA rules:
+
+- `AuthService/LoginWithPassword` applies rate limits and issues `__Host-memoh_sid` opaque session cookies (or plain-HTTP cookies on private local networks). If the account has TOTP or a passkey enrolled, it requires an MFA challenge first.
+- `AccountService/ChangePassword` requires either the current password (when set) or an active step-up window. Pass `revoke_other_sessions: true` to log out other devices.
+- `AccountService/GetMFAStatus` reports `has_password` alongside TOTP and passkey enrollment status.
+- Password accounts without a passkey or TOTP can satisfy `AccountService/VerifyStepUp` with their local password, so security actions work without an outbound mailer.
+
+To disable local passwords, set `iam.local_password.enabled: false` alongside OIDC, social OAuth, or a host-injected `OutboundMailer`. When disabled, `RegisterWithPassword`, `LoginWithPassword`, and `ChangePassword` return `iam.auth_method_disabled`.
+
+If a local owner loses their password, reset it and revoke all active sessions with `memoh-oss reset-password`. See the [Self-hosting guide](self-hosting.md) for commands.
+
+## Signup admission
+
+Two static config switches under `iam.admission` decide who can create an account after first-run setup. There is no runtime override API. Change the YAML file or environment variables and restart `memoh-oss`.
+
+| Config key | Environment variable | Default | Effect |
+| --- | --- | --- | --- |
+| `iam.admission.open_signup` | `MEMOH_IAM__ADMISSION__OPEN_SIGNUP` | `false` | Anyone with a verified identity can sign up. In `single_tenant` mode, new users join the default workspace as `MEMBER`. |
+| `iam.admission.allow_team_invite_signup` | `MEMOH_IAM__ADMISSION__ALLOW_TEAM_INVITE_SIGNUP` | `true` | While `open_signup` is `false`, a valid pending team invitation lets the invitee create a new account. |
+
+With both defaults, your instance is invite-only. A signup attempt without a matching invitation returns the `AUTH_OUTCOME_INVITE_REQUIRED` outcome. If you set both switches to `false`, only existing users can sign in, and new accounts can come only from `memoh-oss` first-run setup.
+
+## Team invitations
+
+Invitation delivery depends on whether a host outbound mailer is configured:
+
+| Delivery mode | When active | Behavior | `SiteCapabilities.features` tag |
+| --- | --- | --- | --- |
+| `INVITATION_DELIVERY_MODE_MANUAL_LINK` | No `OutboundMailer` wired (standalone `memoh-oss`) | `TeamService/CreateTeamInvitation` and `TeamService/ResendTeamInvitation` store only the SHA-256 hash of the token in PostgreSQL, skip email enqueueing, and return a one-time relative `manual_invite_path`. Copy it and share it out of band. | `"iam.invite_link"` |
+| `INVITATION_DELIVERY_MODE_EMAIL` | Host-injected `OutboundMailer` configured | Enqueues transactional email atomically inside the database transaction and returns an empty `manual_invite_path`. | `"iam.invite_email"` |
+
+Invitees can redeem the token during `AuthService/RegisterWithPassword`, customer OAuth or OIDC signup, or Email OTP signup. Signed-in users redeem it with `TeamService/AcceptTeamInvitation` or `memoh team invite accept`.
+
+## Email OTP with a host OutboundMailer
+
+Email OTP turns on automatically when a host composition injects a `domains/iam/spi.OutboundMailer` implementation and sets `iam.otp_pepper` (or derives it from `security.secret_key`). Without an outbound mailer, `SiteService/GetSiteMeta` omits `"email_otp"` from `auth_methods`, `/auth/email-change/cancel` is not mounted, and email-dependent flows return `iam.email_delivery_unavailable`.
+
+Configure OTP lifetime and rate limits under `iam:`:
+
+```yaml
+iam:
+  otp_ttl_minutes: 10
+  otp_max_attempts: 5
+  public_rate_limit_per_ip: 30
+  public_rate_limit_per_email: 5
+```
+
+Memoh protects OTP codes and keeps domain boundaries separate:
+
+- OTP codes are HMAC-hashed with `iam.otp_pepper` and are never stored in plaintext or logged.
+- `OutboundMailer.PrepareAuthOTP` returns a `kernel/jobs.BatchItem` that IAM enqueues inside its database transaction without importing `domains/notifications`.
+
+## Passkeys and TOTP MFA
+
+Memoh enforces unified strong-factor MFA. After an account enrolls a passkey or TOTP app, password, Email OTP, and OAuth or OIDC logins require an MFA challenge before issuing a session.
+
+WebAuthn passkeys stay disabled in `memoh-oss` until you configure `rp_id`, `rp_display_name`, and `rp_origins`, because WebAuthn requires HTTPS or `localhost`. TOTP MFA is always available (`iam.totp` in `SiteCapabilities.features`).
+
+Configure WebAuthn and TOTP settings under `iam:`:
+
+```yaml
+iam:
+  webauthn:
+    rp_id: "example.com"
+    rp_display_name: "Memoh"
+    rp_origins:
+      - "https://app.example.com"
+  totp_issuer: "Memoh"
+  # Provision iam.totp_encryption_key (32+ bytes) via MEMOH_IAM__TOTP_ENCRYPTION_KEY_FILE,
+  # or omit it to derive a domain-separated key from security.secret_key via HKDF.
+  step_up_window_minutes: 5
+```
+
+MFA and step-up verification follow four rules:
+
+- Accounts with an enrolled passkey or verified TOTP must use a strong factor for step-up verification. They cannot downgrade to a password or Email OTP. Accounts without strong factors may use their local password or Email OTP (when configured).
+- TOTP secrets are encrypted at rest with AES-256-GCM using `iam.totp_encryption_key` (or a key derived from `security.secret_key` via HKDF). Rotate keys without downtime using `iam.totp_key_id` and `iam.previous_totp_keys`.
+- Users can generate and regenerate one-time hashed recovery codes after completing step-up verification.
+- Users cannot remove their final primary login factor (`iam.anti_lockout`). TOTP alone does not count as a primary login factor.
+
+## Customer OAuth and generic OIDC
+
+Standalone `memoh-oss` supports Google, GitHub, and Apple OAuth alongside a generic customer OIDC slot (`iam.oauth.oidc`). The generic OIDC slot works with Keycloak, Authelia, Pocket ID, Zitadel, and any provider exposing standard OpenID Connect discovery (`/.well-known/openid-configuration`).
+
+Register the exact callback URI and HTTP method in each provider console:
+
+| Provider | Config block | `auth_methods` entry | Callback URI | Notes |
+| --- | --- | --- | --- | --- |
+| Generic OIDC | `iam.oauth.oidc` | `"oauth_oidc"` | `GET {public_base_url}/auth/v1/oauth/oidc/callback` | Uses standard OIDC discovery and defaults to `openid`, `email`, and `profile` scopes. |
+| Google | `iam.oauth.google` | `"oauth_google"` | `GET {public_base_url}/auth/v1/oauth/google/callback` | Standard OIDC (`openid`, `email`, and `profile`). |
+| GitHub | `iam.oauth.github` | `"oauth_github"` | `GET {public_base_url}/auth/v1/oauth/github/callback` | Requests `read:user` and `user:email` scopes. |
+| Apple | `iam.oauth.apple` | `"oauth_apple"` | `POST {public_base_url}/auth/v1/oauth/apple/callback` | Requires HTTPS (`response_mode=form_post`) and a PKCS#8 P-256 private key. |
+
+Enable one or more providers under `iam.oauth:`:
+
+```yaml
+iam:
+  oauth:
+    oidc:
+      enabled: true
+      issuer_url: "https://idp.example.com/realms/main"
+      client_id: "memoh-web"
+      # Inject client_secret via MEMOH_IAM__OAUTH__OIDC__CLIENT_SECRET_FILE
+      scopes: ["openid", "email", "profile"]
+    google:
+      enabled: true
+      issuer_url: "https://accounts.google.com"
+      client_id: "your_google_client_id"
+      # Inject client_secret via MEMOH_IAM__OAUTH__GOOGLE__CLIENT_SECRET_FILE
+    github:
+      enabled: true
+      client_id: "your_github_client_id"
+      # Inject client_secret via MEMOH_IAM__OAUTH__GITHUB__CLIENT_SECRET_FILE
+    apple:
+      enabled: true
+      client_id: "com.example.memoh.web"
+      team_id: "your_apple_team_id"
+      key_id: "your_apple_key_id"
+      # Inject private_key_pem via MEMOH_IAM__OAUTH__APPLE__PRIVATE_KEY_PEM_FILE
+```
+
+Keep two OAuth security behaviors in mind:
+
+- If an OAuth or OIDC login matches an existing MFA-protected account, Memoh defers linking the external identity until the user completes the MFA challenge. Deferring the link prevents pre-MFA account takeover.
+- Apple posts callbacks cross-site using a `SameSite=None; Secure` ceremony cookie (`__Secure-memoh_oauth_ctx`), so Apple sign-in requires HTTPS. Issued customer sessions always use `SameSite=Lax` (`__Host-memoh_sid`).
+
+For local development, `mise run dev` starts a local Dex mock OIDC server at `http://127.0.0.1:18095/default` with a pre-configured customer development client (`memoh-customer-dev`) defined in [`deploy/dev/mock-oidc/config.template.yaml`](../deploy/dev/mock-oidc/config.template.yaml).
+
+## Machine credentials
+
+Memoh supports static machine tokens for scripts, CI jobs, and the `memoh` CLI.
+
+### Personal access tokens and team API keys
+
+Choose the credential type that fits your workload:
+
+| Credential type | Prefix | Scope and lifetime |
+| --- | --- | --- |
+| Personal access token | `mc_pat_live_*` | User-scoped. Effective permissions on a team equal the intersection of the user's team role permissions and the token's scopes. Default TTL is `iam.pat_default_ttl_days` (90 days). Maximum is `iam.pat_max_ttl_days` (365 days). |
+| Team API key | `mc_tk_live_*` | Team-scoped non-human credential bound to one team and an explicit permission allowlist. |
+
+Set `iam.pat_rotation_grace_minutes` (default `5`) to keep the previous secret valid briefly during key rotation. Set `0` for immediate cutover.
+
+Send credentials in HTTP request headers:
+
+```http
+Authorization: Bearer your_access_token
+X-Memoh-Team-ID: tm_your_team_id
+```
+
+In `single_tenant` mode, `X-Memoh-Team-ID` is optional. Omitting it resolves to the default workspace under `FORCE ROW LEVEL SECURITY` and membership checks.
+
+### RFC 8628 device authorization flow
+
+Custom clients without a local browser callback can use the same flow as `memoh auth login`:
+
+1. Call `memoh.iam.v1.AuthService/StartDeviceAuthorization` and display the returned `user_code` and verification URL (`{frontend_base_url}/device`).
+2. Poll `memoh.iam.v1.AuthService/PollDeviceToken` at the returned `interval` (default `5s`).
+3. Keep polling on `iam.device_authorization_pending`. Add `5s` to the interval on `429 iam.device_slow_down`. Stop immediately on `iam.device_access_denied` or `iam.device_expired_token`.
+4. After the user approves the request on the device page, `PollDeviceToken` returns the plaintext `mc_pat_live_*` token once. Store it in the OS keychain or a `0600` file.
+
+## CLI sign-in with memoh
+
+The `memoh` CLI talks to the public `:18080` API using the same ConnectRPC contracts as the web app. It stores profiles and credentials in `$XDG_CONFIG_HOME/memoh/config.json` (falling back to `~/.config/memoh/config.json`), written atomically with `0600` permissions. The default profile name is `default`.
+
+### Global flags and environment variables
+
+Override profile settings for one command with flags or environment variables:
+
+| Flag | Environment variable | Default | Purpose |
+| --- | --- | --- | --- |
+| `--server` | `MEMOH_SERVER` | `http://127.0.0.1:18080` | Target Memoh API origin. |
+| `--token` | `MEMOH_TOKEN` | From active profile | Bearer credential (`mc_pat_*` or `mc_tk_*`). |
+| `--team` | `MEMOH_TEAM` | From active profile | Team ID sent in `X-Memoh-Team-ID`. Optional in `single_tenant` mode. |
+| `--profile` | `MEMOH_PROFILE` | `default` | Named profile in `config.json`. |
+| `--output` | None | `table` | Output format: `table` or `json` (shorthand `--json`). |
+
+### Sign-in methods
+
+Sign in with one of five modes:
+
+| Command | Method | Use when |
+| --- | --- | --- |
+| `memoh auth login` | RFC 8628 device flow. Opens `{frontend_base_url}/device?code=...` in your browser. Approve the request there to mint and save a personal access token. | You have a browser on this machine or another device. |
+| `memoh auth login --no-browser` | Device flow without opening a browser. Prints the verification URL and user code so you can open them elsewhere. | You work over SSH or on a headless host. |
+| `memoh auth login --prompt` | Interactive password sign-in in the terminal (pass `--email your_email` to skip the email prompt). Mints and saves a personal access token. | You sign in with a local password without a browser. |
+| `memoh auth login --prompt --otp` | Interactive Email OTP sign-in in the terminal (requires a host `OutboundMailer`; pass `--email your_email` to skip the email prompt). Mints and saves a personal access token. | You sign in with Email OTP without a browser. |
+| `memoh auth set-token --stdin` | Verifies and saves an existing `mc_pat_*` token into the active profile. Accepts `--stdin`, a positional argument, an interactive prompt, or `memoh auth login --token your_pat_token`. | You run the CLI in CI or another automated job. |
+
+Pass `--name token_label`, `--scopes scope_list`, or `--team-id your_team_id` to label or scope tokens minted during `memoh auth login`. Check or end your session with `memoh auth whoami`, `memoh auth status`, and `memoh auth logout`.
+
+### Everyday commands and output
+
+The CLI covers account, team, credential, and inbox tasks:
+
+| Command group | Subcommands |
+| --- | --- |
+| `memoh team` | `list`, `get` (alias `current`), `switch`, `create`, `members`, and `invite create`, `invite list`, `invite resend`, `invite revoke`, `invite accept` |
+| `memoh token` | `list`, `create`, `rotate`, `revoke` for personal access tokens (`mc_pat_*`) |
+| `memoh team-key` | `list`, `create`, `rotate`, `revoke` for team API keys (`mc_tk_*`) |
+| `memoh inbox` | `list`, `unread`, `read`, `read-all`, `delete`, `prefs` |
+| `memoh site` | `meta` prints `SiteService/GetSiteMeta` capabilities |
+| `memoh version` | Prints the CLI build version |
+
+Table output adapts to your terminal and honors `NO_COLOR`. List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
+
+### Exit codes
+
+`memoh` exits with BSD sysexits-style codes so scripts can branch on the outcome:
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success. |
+| `1` | General or canceled failure. |
+| `64` | Usage error, such as an unknown flag or missing argument. |
+| `65` | Invalid data, not found, or rejected precondition (`InvalidArgument`, `FailedPrecondition`, `AlreadyExists`, `OutOfRange`, `NotFound`). |
+| `69` | Server unavailable or internal server error (`Unavailable`, `Internal`, `Unimplemented`, `DataLoss`). |
+| `75` | Temporary failure (`ResourceExhausted`, `Aborted`, `DeadlineExceeded`). Retry later. |
+| `77` | Authentication or permission error (`Unauthenticated`, `PermissionDenied`). |
+| `78` | Local configuration error, or you are not signed in. |

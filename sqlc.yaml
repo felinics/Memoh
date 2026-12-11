@@ -1,0 +1,54 @@
+version: "2"
+
+overrides:
+  go:
+    overrides:
+      - db_type: "uuid"
+        nullable: false
+        go_type:
+          import: "uuid"
+          type: "UUID"
+      - db_type: "uuid"
+        nullable: true
+        go_type:
+          import: "uuid"
+          type: "UUID"
+          pointer: true
+      - db_type: "timestamptz"
+        nullable: false
+        go_type:
+          import: "time"
+          type: "Time"
+      - db_type: "timestamptz"
+        nullable: true
+        go_type:
+          import: "time"
+          type: "Time"
+          pointer: true
+
+sql:
+  - engine: "postgresql"
+    schema: "db/migrations"
+    queries: "domains/iam/internal/store/queries"
+    gen:
+      go:
+        package: "sqlcgen"
+        out: "domains/iam/internal/store/sqlcgen"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true
+
+  - engine: "postgresql"
+    schema: "db/migrations"
+    queries: "domains/notifications/internal/store/queries"
+    gen:
+      go:
+        package: "sqlcgen"
+        out: "domains/notifications/internal/store/sqlcgen"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true

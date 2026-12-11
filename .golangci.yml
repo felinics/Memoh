@@ -1,0 +1,154 @@
+version: "2"
+
+run:
+  timeout: 10m
+  go: "1.27"
+  tests: true
+
+formatters:
+  enable:
+    - gofumpt
+    - gci
+  exclusions:
+    generated: strict
+    paths:
+      - ^api/gen/
+      - sqlcgen/
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+        clothe-returns: true
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/felinics/memoh/v2)
+
+linters:
+  default: all
+  disable:
+    - depguard
+    - exhaustruct
+    - exhaustruct_v5
+    - varnamelen
+    - wrapcheck
+    - wsl
+    - wsl_v5
+    - tagliatelle
+    - testpackage
+    - ireturn
+    - containedctx
+    - gochecknoglobals
+    - paralleltest
+    - tparallel
+    - mnd
+    - gomodguard
+    - embeddedstructfieldcheck
+    # Evaluated v2.15 style linters that conflict with idiomatic Go / ConnectRPC / sqlc / bilingual repo:
+    - nlreturn
+    - lll
+    - noinlineerr
+    - err113
+    - gosmopolitan
+    - interfacebloat
+    - gomoddirectives
+    - tagalign
+    - inamedparam
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: true
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: exported
+          arguments:
+            - disableStutteringCheck
+    decorder:
+      dec-order:
+        - const
+        - var
+        - type
+        - func
+      disable-dec-order-check: false
+      disable-init-func-first-check: false
+      disable-dec-num-check: true
+    funcorder:
+      constructor: true
+      struct-method: true
+    cyclop:
+      max-complexity: 15
+    gocyclo:
+      min-complexity: 15
+    funlen:
+      lines: 60
+      statements: 30
+    forbidigo:
+      forbid:
+        - pattern: '^uuid\.New$'
+          msg: "Use explicit uuid.NewV7() or uuid.NewV4() instead of uuid.New()"
+        - pattern: '^fmt\.Print(f|ln)?$'
+          msg: "Use structured slog logger instead of fmt.Print*"
+        - pattern: '^errors\.As$'
+          pkg: '^errors$'
+          msg: "Use Go 1.26 errors.AsType[T](err) instead of errors.As"
+        - pattern: '^json\.'
+          pkg: '^encoding/json$'
+          msg: "Use Go 1.27 encoding/json/v2 and encoding/json/jsontext instead of v1 encoding/json"
+      analyze-types: true
+    sloglint:
+      no-mixed-args: true
+      attr-only: true
+      context: scope
+      static-msg: true
+      no-global: all
+      key-naming-case: snake
+      forbidden-keys:
+        - time
+        - level
+        - msg
+        - source
+    usetesting:
+      context-background: true
+      context-todo: true
+  exclusions:
+    generated: strict
+    paths:
+      - ^api/gen/
+      - sqlcgen/
+    rules:
+      # Internal package helpers are implementation details of this module.
+      - path: (^|/)internal/
+        linters:
+          - revive
+        text: exported|package-comments
+      - path: (^|/)cmd/
+        linters:
+          - forbidigo
+        text: 'fmt\.Print'
+      - path: (^|/)tools/
+        linters:
+          - forbidigo
+        text: 'fmt\.Print'
+      # Test fixtures use fake values, casts, temp directories, and table-driven cases.
+      - path: .*_test\.go
+        linters:
+          - gosec
+        text: G101|G115|G304|G404
+      - path: .*_test\.go
+        linters:
+          - forbidigo
+        text: 'fmt\.Print'
+      - path: .*_test\.go
+        linters:
+          - funlen
+          - cyclop
+          - gocyclo
+          - gocognit
+          - maintidx
+          - nestif
+          - goconst

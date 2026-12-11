@@ -1,0 +1,153 @@
+syntax = "proto3";
+
+package memoh.iam.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1";
+
+// User represents a global customer identity.
+message User {
+  string id = 1;
+  string email = 2;
+  string display_name = 3;
+  google.protobuf.Timestamp created_at = 4;
+  string locale = 5;
+  string status = 6;
+}
+
+// Team represents a root tenant boundary.
+message Team {
+  string id = 1;
+  string slug = 2;
+  string display_name = 3;
+  string created_by = 4;
+  google.protobuf.Timestamp created_at = 5;
+  string status = 6;
+  google.protobuf.Timestamp delete_after = 7;
+  bool suspended = 8;
+  google.protobuf.Timestamp suspended_at = 9;
+}
+
+// TeamMember binds a User to a Team with an explicit role and hydrated user summary.
+message TeamMember {
+  string team_id = 1;
+  string user_id = 2;
+  string role = 3;
+  google.protobuf.Timestamp joined_at = 4;
+  string email = 5;
+  string display_name = 6;
+  string user_status = 7;
+}
+
+// TeamMembership pairs a Team with the caller's membership record.
+message TeamMembership {
+  Team team = 1;
+  TeamMember member = 2;
+}
+
+// AuthOutcome is the authentication or signup admission decision returned by customer auth RPCs.
+enum AuthOutcome {
+  AUTH_OUTCOME_UNSPECIFIED = 0;
+  AUTH_OUTCOME_AUTHENTICATED = 1;
+  AUTH_OUTCOME_WAITLIST_REQUIRED = 2;
+  AUTH_OUTCOME_INVITE_REQUIRED = 3;
+  AUTH_OUTCOME_MFA_REQUIRED = 4;
+}
+
+// Session represents an active customer browser session.
+message Session {
+  string id = 1;
+  string user_agent_summary = 2;
+  string ip_masked = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp last_seen_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  bool is_current = 7;
+}
+
+// Passkey represents a registered customer WebAuthn credential.
+message Passkey {
+  string id = 1;
+  string nickname = 2;
+  google.protobuf.Timestamp created_at = 3;
+  google.protobuf.Timestamp last_used_at = 4;
+  bool backup_eligible = 5;
+  bool backup_state = 6;
+}
+
+// InvitationDeliveryMode reports how an invitation link was delivered to the invitee.
+enum InvitationDeliveryMode {
+  INVITATION_DELIVERY_MODE_UNSPECIFIED = 0;
+  INVITATION_DELIVERY_MODE_EMAIL = 1;
+  INVITATION_DELIVERY_MODE_MANUAL_LINK = 2;
+}
+
+// TeamInvitation represents a pending or resolved invitation to join a team.
+message TeamInvitation {
+  string id = 1;
+  string team_id = 2;
+  string email = 3;
+  string role = 4;
+  string invited_by_user_id = 5;
+  string status = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  string accepted_by_user_id = 8;
+  google.protobuf.Timestamp accepted_at = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+// TeamAPIKey represents a team-scoped machine API credential.
+message TeamAPIKey {
+  string id = 1;
+  string team_id = 2;
+  string name = 3;
+  string key_prefix = 4;
+  repeated string scopes = 5;
+  string environment = 6;
+  string created_by_user_id = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  google.protobuf.Timestamp grace_ends_at = 9;
+  string rotated_from_id = 10;
+  google.protobuf.Timestamp last_used_at = 11;
+  google.protobuf.Timestamp revoked_at = 12;
+  google.protobuf.Timestamp created_at = 13;
+}
+
+// PersonalAccessToken represents a user-owned personal access token.
+message PersonalAccessToken {
+  string id = 1;
+  string user_id = 2;
+  string name = 3;
+  string token_prefix = 4;
+  repeated string scopes = 5;
+  string scoped_team_id = 6;
+  string environment = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  google.protobuf.Timestamp grace_ends_at = 9;
+  string rotated_from_id = 10;
+  google.protobuf.Timestamp last_used_at = 11;
+  google.protobuf.Timestamp revoked_at = 12;
+  google.protobuf.Timestamp created_at = 13;
+}
+
+// OAuthIdentity represents an external OAuth provider linked to a customer account.
+message OAuthIdentity {
+  string id = 1;
+  string provider = 2;
+  string provider_email = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp last_used_at = 5;
+}
+
+// PendingEmailChange describes an in-flight customer email address change request.
+message PendingEmailChange {
+  string request_id = 1;
+  string new_email = 2;
+  bool requires_old_email_confirm = 3;
+  google.protobuf.Timestamp old_email_confirmed_at = 4;
+  google.protobuf.Timestamp new_email_confirmed_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  google.protobuf.Timestamp created_at = 7;
+}

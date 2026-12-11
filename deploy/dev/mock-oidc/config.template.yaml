@@ -1,0 +1,63 @@
+# Local development customer OIDC provider configuration (Dex) for Memoh OSS.
+# Generated deterministically by cmd/seed; placeholders (__MOCK_OIDC_PORT__, __PUBLIC_PORT__)
+# are substituted at container start by the mock-oidc entrypoint.
+# Development use only -- default password for all accounts below is: password
+
+issuer: http://127.0.0.1:__MOCK_OIDC_PORT__/default
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:8080
+oauth2:
+  skipApprovalScreen: true
+enablePasswordDB: true
+staticPasswords:
+  - email: founder@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: founder
+    userID: 01900000-0000-7000-8000-000000000001
+    name: Founder Dev
+    emailVerified: true
+  - email: founder-2@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: founder-2
+    userID: 0190e7eb-d785-7f84-b22b-8da5a359810e
+    name: Founder Dev 2
+    emailVerified: true
+  - email: admin@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: admin
+    userID: 01900000-0000-7000-8000-000000000002
+    name: Team Admin
+    emailVerified: true
+  - email: admin-2@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: admin-2
+    userID: 0194b2fa-1e78-7f4d-9dc7-3d86b3aa7572
+    name: Team Admin 2
+    emailVerified: true
+  - email: member@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: member
+    userID: 01900000-0000-7000-8000-000000000003
+    name: Team Member
+    emailVerified: true
+  - email: member-2@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: member-2
+    userID: 019d7283-aa04-7155-b8a4-0726873559ea
+    name: Team Member 2
+    emailVerified: true
+  - email: jit-customer@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: jit-customer
+    userID: 01900000-0000-7000-8000-0000000000fe
+    name: JIT Customer
+    emailVerified: true
+staticClients:
+  - id: memoh-customer-dev
+    name: Memoh Dev Customer OIDC
+    secret: dev-only-oidc-client-secret
+    redirectURIs:
+      - http://localhost:__PUBLIC_PORT__/auth/v1/oauth/oidc/callback
+      - http://127.0.0.1:__PUBLIC_PORT__/auth/v1/oauth/oidc/callback

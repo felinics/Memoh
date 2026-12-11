@@ -1,0 +1,54 @@
+package jobs_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+	"uuid"
+
+	domainjobs "github.com/felinics/memoh/v2/domains/_template/internal/jobs"
+	"github.com/felinics/memoh/v2/domains/_template/internal/ports"
+	kerneljobs "github.com/felinics/memoh/v2/kernel/jobs"
+)
+
+type fakeSyncHandler struct {
+	gotTeamID uuid.UUID
+	gotItemID uuid.UUID
+}
+
+func (f *fakeSyncHandler) SyncItem(_ context.Context, teamID, itemID uuid.UUID) error {
+	f.gotTeamID = teamID
+	f.gotItemID = itemID
+	return nil
+}
+
+func TestRegisterMountsQueueTaskAndExecutesViaFacade(t *testing.T) {
+	t.Parallel()
+
+	reg := kerneljobs.NewRegistry()
+	handler := &fakeSyncHandler{}
+	domainjobs.Register(reg, handler)
+
+	if err := reg.Validate(10 * time.Minute); err != nil {
+		t.Fatalf("reg.Validate failed: %v", err)
+	}
+	if got := reg.Queues()[ports.QueueName]; got <= 0 {
+		t.Fatalf("expected registered queue %q with workers > 0, got %d", ports.QueueName, got)
+	}
+	if !slices.Contains(reg.Kinds(), ports.SyncItemJobKind) {
+		t.Fatalf("expected kind %q in %v", ports.SyncItemJobKind, reg.Kinds())
+	}
+
+	teamID := uuid.NewV7()
+	itemID := uuid.NewV7()
+	if err := reg.Execute(t.Context(), ports.SyncItemJobArgs{
+		TeamID: teamID,
+		ItemID: itemID,
+	}, kerneljobs.ExecMeta{}); err != nil {
+		t.Fatalf("reg.Execute failed: %v", err)
+	}
+	if handler.gotTeamID != teamID || handler.gotItemID != itemID {
+		t.Fatalf("unexpected SyncItem args: team=%s item=%s", handler.gotTeamID, handler.gotItemID)
+	}
+}

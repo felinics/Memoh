@@ -1,0 +1,11 @@
+{
+  "name": "memoh-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pure Open-Source Memoh 2.0 web workspace",
+  "scripts": {
+    "generate": "pnpm --filter './packages/*' --if-present run generate",
+    "typecheck": "pnpm --filter './packages/*' --if-present run typecheck",
+    "test": "pnpm --filter './packages/*' --if-present run test"
+  }
+}

@@ -1,0 +1,44 @@
+# Exclude VCS, editor, local config, frontend, docs, tests, and dev tooling from Docker build context.
+# Note: /dist/ is anchored to the module root so embedded template outputs under
+# domains/notifications/internal/templates/dist/ remain included in the build context.
+.git
+.github
+.air
+.air.toml
+.editorconfig
+.gitattributes
+.gitignore
+.gitleaks.toml
+.golangci.yml
+.vscode
+.zed
+.idea
+.DS_Store
+.env
+.env.*
+.worktree.env
+*.local.yaml
+mise.toml
+mise.local.toml
+.mise/
+tmp/
+bin/
+/dist/
+node_modules/
+web/
+docs/
+deploy/
+policy/
+tools/
+cmd/seed/
+domains/_template/
+*_test.go
+*.out
+*.test
+*.binpb
+*.pem
+*.key
+coverage.out
+README*.md
+CONTRIBUTING.md
+SECURITY.md

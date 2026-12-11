@@ -1,0 +1,358 @@
+package transport_test
+
+import (
+	"context"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/domains/iam/internal/transport"
+	"github.com/felinics/memoh/v2/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/domains/iam/spi"
+	"github.com/felinics/memoh/v2/kernel/apperr"
+	"github.com/felinics/memoh/v2/kernel/authctx"
+)
+
+// stubTransportService consolidates all transport-layer service stubs used across
+// customer, staff, internal, cookie, OAuth, and hardening transport tests.
+type stubTransportService struct {
+	transport.AuthIdentityService
+	transport.AuthFactorService
+	transport.AuthFederationService
+	transport.AccountIdentityService
+	transport.AccountFactorService
+	transport.AccountFederationService
+	transport.TeamService
+	transport.CredentialService
+	transport.AuthzService
+
+	users              []public.User
+	teams              map[public.TeamID]public.Team
+	stepUpExpiresAt    *time.Time
+	pendingChange      *public.PendingEmailChange
+	abortedChange      bool
+	resentInviteID     public.TeamInvitationID
+	inviteDeliveryMode public.InvitationDeliveryMode
+	manualInvitePath   string
+	lastRegisterPWIn   public.RegisterWithPasswordInput
+	lastLoginPWIn      public.LoginWithPasswordInput
+	lastChangePWIn     public.ChangePasswordInput
+	lastStepUpProof    public.StepUpProof
+	mfaStatus          public.MFAStatus
+	declinedToken      string
+	lastMyTeamsIn      public.ListMyTeamsInput
+	lastSessionsIn     public.ListSessionsInput
+	lastMembersIn      public.ListTeamMembersInput
+	lastInvitesIn      public.ListTeamInvitationsInput
+	lastTeamKeysIn     public.ListTeamAPIKeysInput
+	lastPATsIn         public.ListPersonalAccessTokensInput
+	transferCalls      int
+	cancelCalls        int
+	lastCancelToken    string
+	cancelErr          error
+	lastOAuthIn        public.OAuthCallbackInput
+	oauthResult        public.OAuthLogin
+	lastMFATicket      string
+	lastPasskeyMFATk   string
+	loginResult        public.LoginResult
+}
+
+func (s *stubTransportService) VerifyEmailOTP(_ context.Context, _ public.VerifyEmailOTPInput) (public.LoginResult, error) {
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) RegisterWithPassword(_ context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error) {
+	s.lastRegisterPWIn = in
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) LoginWithPassword(_ context.Context, in public.LoginWithPasswordInput) (public.LoginResult, error) {
+	s.lastLoginPWIn = in
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) ChangePassword(_ context.Context, in public.ChangePasswordInput) error {
+	s.lastChangePWIn = in
+	return nil
+}
+
+func (s *stubTransportService) GetMFAStatus(_ context.Context, _ public.SessionActor) (public.MFAStatus, error) {
+	return s.mfaStatus, nil
+}
+
+func (s *stubTransportService) VerifyStepUp(_ context.Context, _ public.SessionActor, proof public.StepUpProof) error {
+	s.lastStepUpProof = proof
+	return nil
+}
+
+func (s *stubTransportService) Logout(_ context.Context, user public.UserID, sessionID uuid.UUID) error {
+	if user != s.loginResult.User.ID || sessionID != s.loginResult.Session.ID {
+		return apperr.FieldError(public.CodeInvalidInput, "incorrect logout principal", "session_id", apperr.ViolationInvalidReference, "incorrect logout principal")
+	}
+	return nil
+}
+
+func (s *stubTransportService) VerifyMFAChallenge(_ context.Context, proof public.MFAProof, _ public.LoginClient) (public.LoginResult, error) {
+	s.lastMFATicket = proof.Ticket
+	if proof.Ticket == "" {
+		return public.LoginResult{}, apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid MFA challenge")
+	}
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) BeginPasskeyMFAChallenge(_ context.Context, ticket, _ string) (public.WebAuthnOptions, error) {
+	s.lastPasskeyMFATk = ticket
+	if ticket == "" {
+		return public.WebAuthnOptions{}, apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid MFA challenge")
+	}
+	return public.WebAuthnOptions{ChallengeID: uuid.NewV4(), OptionsJSON: `{}`}, nil
+}
+
+func (s *stubTransportService) FinishPasskeyMFAChallenge(_ context.Context, ticket string, _ uuid.UUID, _ string, _ public.LoginClient) (public.LoginResult, error) {
+	s.lastPasskeyMFATk = ticket
+	if ticket == "" {
+		return public.LoginResult{}, apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid MFA challenge")
+	}
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) FinishOAuth(_ context.Context, in public.OAuthCallbackInput) (public.OAuthLogin, bool, error) {
+	s.lastOAuthIn = in
+	return s.oauthResult, true, nil
+}
+
+func (s *stubTransportService) GetMe(_ context.Context, _ public.UserID, _ uuid.UUID) (public.User, *time.Time, error) {
+	return s.users[0], s.stepUpExpiresAt, nil
+}
+
+func (s *stubTransportService) AbortPendingEmailChange(_ context.Context, _ public.SessionActor) error {
+	s.abortedChange = true
+	return nil
+}
+
+func (s *stubTransportService) GetPendingEmailChange(_ context.Context, _ public.UserID) (public.PendingEmailChange, bool, error) {
+	if s.pendingChange == nil {
+		return public.PendingEmailChange{}, false, nil
+	}
+	return *s.pendingChange, true, nil
+}
+
+func (s *stubTransportService) CancelEmailChange(_ context.Context, token, _ string) error {
+	s.cancelCalls++
+	s.lastCancelToken = token
+	return s.cancelErr
+}
+
+func (s *stubTransportService) CreateTeam(_ context.Context, in public.CreateTeamInput) (public.Membership, error) {
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	tm := public.Team{
+		ID:          public.NewTeamID(),
+		Slug:        in.Slug,
+		DisplayName: in.DisplayName,
+		CreatedBy:   in.OwnerID,
+		Status:      public.TeamActive,
+		CreatedAt:   now,
+	}
+	if s.teams == nil {
+		s.teams = make(map[public.TeamID]public.Team)
+	}
+	s.teams[tm.ID] = tm
+	return public.Membership{
+		Team: tm,
+		Member: public.TeamMember{
+			TeamID:   tm.ID,
+			UserID:   in.OwnerID,
+			Role:     public.RoleOwner,
+			JoinedAt: now,
+		},
+	}, nil
+}
+
+func (s *stubTransportService) GetCurrentTeam(_ context.Context, teamID public.TeamID) (public.Team, public.Role, error) {
+	tm, ok := s.teams[teamID]
+	if !ok {
+		return public.Team{}, "", apperr.New(apperr.KindNotFound, public.CodeTeamNotFound, "team not found")
+	}
+	return tm, public.RoleOwner, nil
+}
+
+func (s *stubTransportService) ListSessions(_ context.Context, in public.ListSessionsInput) (public.ListSessionsResult, error) {
+	s.lastSessionsIn = in
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	return public.ListSessionsResult{
+		Items: []public.SessionView{{
+			ID:        in.CurrentSessionID,
+			UserID:    in.UserID,
+			CreatedAt: now,
+			ExpiresAt: now.Add(24 * time.Hour),
+			Current:   true,
+		}},
+		NextPageToken: "next-sessions",
+		PrevPageToken: "prev-sessions",
+	}, nil
+}
+
+func (s *stubTransportService) ListMyTeams(_ context.Context, in public.ListMyTeamsInput) (public.ListMyTeamsResult, error) {
+	s.lastMyTeamsIn = in
+	out := make([]public.Membership, 0, len(s.teams))
+	for _, tm := range s.teams {
+		out = append(out, public.Membership{
+			Team:   tm,
+			Member: public.TeamMember{TeamID: tm.ID, UserID: in.ActorID, Role: public.RoleOwner, JoinedAt: tm.CreatedAt},
+		})
+	}
+	return public.ListMyTeamsResult{
+		Items:         out,
+		NextPageToken: "next-teams",
+		PrevPageToken: "prev-teams",
+	}, nil
+}
+
+func (s *stubTransportService) UpdateTeam(_ context.Context, in public.UpdateTeamInput) (public.Team, error) {
+	tm, ok := s.teams[in.TeamID]
+	if !ok {
+		return public.Team{}, apperr.New(apperr.KindNotFound, public.CodeTeamNotFound, "team not found")
+	}
+	if in.DisplayName != nil {
+		tm.DisplayName = *in.DisplayName
+	}
+	if in.Slug != nil {
+		tm.Slug = *in.Slug
+	}
+	s.teams[in.TeamID] = tm
+	return tm, nil
+}
+
+func (s *stubTransportService) TransferOwnership(_ context.Context, in public.TeamMemberInput) (public.TeamMember, error) {
+	s.transferCalls++
+	return public.TeamMember{TeamID: in.TeamID, UserID: in.UserID, Role: public.RoleOwner, JoinedAt: time.Now().UTC()}, nil
+}
+
+func (s *stubTransportService) ListTeamMembers(_ context.Context, in public.ListTeamMembersInput) (public.ListTeamMembersResult, error) {
+	s.lastMembersIn = in
+	return public.ListTeamMembersResult{
+		Items: []public.TeamMember{{
+			TeamID: in.TeamID, UserID: in.ActorID, Role: public.RoleOwner,
+			JoinedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			Email:    "ada@memoh.ai", DisplayName: "Ada Lovelace", UserStatus: public.UserActive,
+		}},
+		NextPageToken: "next-members",
+		PrevPageToken: "prev-members",
+	}, nil
+}
+
+func (s *stubTransportService) CreateInvitation(_ context.Context, in public.CreateTeamInvitationInput) (public.IssuedTeamInvitation, error) {
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	mode := s.inviteDeliveryMode
+	if mode == "" {
+		mode = public.InvitationDeliveryModeEmail
+	}
+	return public.IssuedTeamInvitation{
+		Invitation: public.TeamInvitation{
+			ID: public.NewTeamInvitationID(), TeamID: in.TeamID, EmailNormalized: in.Email, Role: in.Role,
+			InvitedByUserID: in.ActorID, Status: public.TeamInvitationPending,
+			ExpiresAt: now.Add(7 * 24 * time.Hour), CreatedAt: now,
+		},
+		DeliveryMode:     mode,
+		ManualInvitePath: s.manualInvitePath,
+	}, nil
+}
+
+func (s *stubTransportService) ResendInvitation(_ context.Context, in public.ResendTeamInvitationInput) (public.IssuedTeamInvitation, error) {
+	s.resentInviteID = in.InvitationID
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	mode := s.inviteDeliveryMode
+	if mode == "" {
+		mode = public.InvitationDeliveryModeEmail
+	}
+	return public.IssuedTeamInvitation{
+		Invitation: public.TeamInvitation{
+			ID: in.InvitationID, TeamID: in.TeamID, EmailNormalized: "guest@example.com", Role: public.RoleMember,
+			InvitedByUserID: in.ActorID, Status: public.TeamInvitationPending,
+			ExpiresAt: now.Add(7 * 24 * time.Hour), CreatedAt: now,
+		},
+		DeliveryMode:     mode,
+		ManualInvitePath: s.manualInvitePath,
+	}, nil
+}
+
+func (s *stubTransportService) ListInvitations(_ context.Context, in public.ListTeamInvitationsInput) (public.ListTeamInvitationsResult, error) {
+	s.lastInvitesIn = in
+	return public.ListTeamInvitationsResult{
+		Items: []public.TeamInvitation{{
+			ID: public.NewTeamInvitationID(), TeamID: in.TeamID, EmailNormalized: "guest@example.com", Role: public.RoleMember,
+			InvitedByUserID: in.ActorID, Status: public.TeamInvitationPending,
+			ExpiresAt: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		}},
+		NextPageToken: "next-invites",
+		PrevPageToken: "prev-invites",
+	}, nil
+}
+
+func (s *stubTransportService) InspectTeamInvitation(_ context.Context, in public.InspectTeamInvitationInput) (public.TeamInvitationPreview, error) {
+	if in.Token == "bad" {
+		return public.TeamInvitationPreview{}, apperr.New(apperr.KindNotFound, public.CodeTeamInvitationNotFound, "invitation not found")
+	}
+	return public.TeamInvitationPreview{
+		TeamName:    "Ada Labs",
+		TeamSlug:    "ada-labs",
+		Role:        public.RoleMember,
+		MaskedEmail: "b***@example.com",
+		Status:      public.TeamInvitationPending,
+		ExpiresAt:   time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+	}, nil
+}
+
+func (s *stubTransportService) DeclineTeamInvitation(_ context.Context, in public.RespondTeamInvitationInput) error {
+	s.declinedToken = in.Token
+	return nil
+}
+
+func (s *stubTransportService) ListTeamAPIKeys(_ context.Context, in public.ListTeamAPIKeysInput) (public.ListTeamAPIKeysResult, error) {
+	s.lastTeamKeysIn = in
+	return public.ListTeamAPIKeysResult{
+		Items: []public.TeamAPIKey{{
+			ID: uuid.NewV7(), TeamID: in.TeamID, Name: "CI", KeyPrefix: "mc_tk_live_123", Environment: public.EnvLive,
+			CreatedByUserID: in.ActorID, CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		}},
+		NextPageToken: "next-keys",
+		PrevPageToken: "prev-keys",
+	}, nil
+}
+
+func (s *stubTransportService) ListPersonalAccessTokens(_ context.Context, in public.ListPersonalAccessTokensInput) (public.ListPersonalAccessTokensResult, error) {
+	s.lastPATsIn = in
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	return public.ListPersonalAccessTokensResult{
+		Items: []public.PersonalAccessToken{{
+			ID: uuid.NewV7(), UserID: in.UserID, Name: "CLI", TokenPrefix: "mc_pat_live_123", Environment: public.EnvLive,
+			ExpiresAt: now.Add(24 * time.Hour), CreatedAt: now,
+		}},
+		NextPageToken: "next-pats",
+		PrevPageToken: "prev-pats",
+	}, nil
+}
+
+func (s *stubTransportService) ResolveAccess(_ context.Context, in ports.ResolveAccessInput) (ports.ResolveAccessResult, error) {
+	return ports.ResolveAccessResult{
+		Valid: true, Allowed: in.BearerToken == "good", Plane: authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialTeamAPIKey, CredentialID: uuid.NewV7().String(),
+		TeamID: in.TeamID.String(), TeamStatus: string(public.TeamActive), Permissions: []string{string(public.PermTeamRead)},
+		CacheTTLSeconds: 15,
+	}, nil
+}
+
+func (s *stubTransportService) services(providers *iamspi.IdentityProviderRegistry) transport.Services {
+	return transport.Services{
+		AuthIdentity:      s,
+		AuthFactor:        s,
+		AuthFederation:    s,
+		AccountIdentity:   s,
+		AccountFactor:     s,
+		AccountFederation: s,
+		Team:              s,
+		Credential:        s,
+		Authz:             s,
+		Providers:         providers,
+	}
+}

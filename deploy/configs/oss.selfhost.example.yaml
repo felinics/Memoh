@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=./schemas/allinone.schema.json
+# Production self-hosting configuration template for Memoh OSS.
+# Copy to oss.local.yaml (or pass via -config) and inject secrets via environment variables
+# (MEMOH_SECURITY__SECRET_KEY and MEMOH_DB__DSN, or their *_FILE counterparts).
+env: production
+
+security:
+  # Required (>= 32 bytes). Set via MEMOH_SECURITY__SECRET_KEY or MEMOH_SECURITY__SECRET_KEY_FILE.
+  # secret_key: ""
+  # Use "private_network" for LAN/NAS HTTP and private Postgres, or "strict_tls" for public HTTPS + TLS Postgres.
+  transport_mode: private_network
+
+db:
+  # Required. Set via MEMOH_DB__DSN or MEMOH_DB__DSN_FILE.
+  # When migrator.dsn is omitted, Memoh runs database migrations using db.dsn automatically.
+  # dsn: "postgres://memoh:<strong-password>@postgres:5432/memoh?sslmode=disable"
+  max_conns: 28
+
+iam:
+  public_base_url: "http://localhost:18080"
+  frontend_base_url: "http://localhost:3000"
+  tenancy:
+    mode: single_tenant
+  admission:
+    open_signup: false
+    allow_team_invite_signup: true
+  local_password:
+    enabled: true
+  # Optional generic OIDC SSO (Keycloak, Authelia, Pocket ID, Zitadel, etc.):
+  # oauth:
+  #   oidc:
+  #     enabled: true
+  #     issuer_url: "https://idp.example.com/realms/main"
+  #     client_id: "memoh"
+  #     # Provide client_secret via MEMOH_IAM__OAUTH__OIDC__CLIENT_SECRET
+
+# Optional Redis (omit for single-node in-memory rate limiting and OAuth state):
+# redis:
+#   addrs:
+#     - "redis:6379"
+#   tls_enabled: false
+
+# Optional internal RPC (disabled by default in OSS):
+# internal_rpc:
+#   enabled: false

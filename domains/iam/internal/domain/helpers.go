@@ -1,0 +1,281 @@
+// Package domain contains pure IAM aggregate roots, value objects, and domain invariants
+// with zero SQL, HTTP, or Protobuf dependencies.
+package domain
+
+import (
+	"net/mail"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/felinics/memoh/v2/domains/iam/public"
+	"github.com/felinics/memoh/v2/kernel/apperr"
+)
+
+const (
+	maxEmailLen            = 254
+	minSlugLen             = 2
+	maxSlugLen             = 63
+	ipv6MaskPrefixBits     = 48
+	ipv4MaskPrefixBits     = 24
+	maxUserAgentSummaryLen = 120
+	maxReturnPathLen       = 2048
+	maskedLiteral          = "***"
+	rateLimitUnknownIP     = "unknown"
+	paramMin               = "min"
+	paramMax               = "max"
+)
+
+// NormalizeEmail trims and lowercases an email address and checks basic RFC syntax.
+func NormalizeEmail(rawEmail string) (string, error) {
+	return NormalizeEmailField(rawEmail, "email")
+}
+
+// NormalizeEmailField trims, lowercases, and validates basic email syntax for the specified field name.
+func NormalizeEmailField(rawEmail, field string) (string, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(rawEmail))
+	if cleaned == "" {
+		return "", FieldError(field, apperr.ViolationRequired, "email address is required")
+	}
+	at := strings.IndexByte(cleaned, '@')
+	if at <= 0 || at == len(cleaned)-1 || strings.ContainsAny(cleaned, " \t\r\n") {
+		return "", FieldError(field, apperr.ViolationInvalidFormat, "valid email address is required")
+	}
+	return cleaned, nil
+}
+
+// NormalizeIdentityEmail enforces strict RFC 5322 address matching and length limits for customer identities.
+func NormalizeIdentityEmail(raw string) (string, error) {
+	return NormalizeIdentityEmailField(raw, "email")
+}
+
+// NormalizeIdentityEmailField enforces strict RFC 5322 address matching and length limits for a named email field.
+func NormalizeIdentityEmailField(raw, field string) (string, error) {
+	email, err := NormalizeEmailField(raw, field)
+	if err != nil {
+		return "", err
+	}
+	if len(email) > maxEmailLen {
+		return "", FieldErrorWithParams(field, apperr.ViolationMaxLength, "email address exceeds maximum length", map[string]string{
+			paramMax: strconv.Itoa(maxEmailLen),
+		})
+	}
+	address, err := mail.ParseAddress(email)
+	if err != nil || address.Address != email {
+		return "", FieldError(field, apperr.ViolationInvalidFormat, "valid email address is required")
+	}
+	return email, nil
+}
+
+// NormalizeSlug validates and canonicalizes a team slug.
+func NormalizeSlug(rawSlug string) (string, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(rawSlug))
+	if cleaned == "" {
+		return "", FieldError("slug", apperr.ViolationRequired, "slug is required")
+	}
+	if len(cleaned) < minSlugLen {
+		return "", FieldErrorWithParams("slug", apperr.ViolationMinLength, "slug must be 2 to 63 characters", map[string]string{
+			paramMin: strconv.Itoa(minSlugLen),
+			paramMax: strconv.Itoa(maxSlugLen),
+		})
+	}
+	if len(cleaned) > maxSlugLen {
+		return "", FieldErrorWithParams("slug", apperr.ViolationMaxLength, "slug must be 2 to 63 characters", map[string]string{
+			paramMin: strconv.Itoa(minSlugLen),
+			paramMax: strconv.Itoa(maxSlugLen),
+		})
+	}
+	for i := range len(cleaned) {
+		ch := cleaned[i]
+		isLower := ch >= 'a' && ch <= 'z'
+		isDigit := ch >= '0' && ch <= '9'
+		isHyphen := ch == '-' && i > 0 && i < len(cleaned)-1
+		if !isLower && !isDigit && !isHyphen {
+			return "", FieldError("slug", apperr.ViolationInvalidFormat, "slug may contain only lowercase letters, digits, and interior hyphens")
+		}
+	}
+	return cleaned, nil
+}
+
+// OrdinaryRole reports whether role is assignable via normal membership or invitation flows
+// (any valid non-OWNER team role, including extension-registered roles).
+func OrdinaryRole(role public.Role) bool {
+	return role.Valid() && role != public.RoleOwner
+}
+
+// MaskEmail masks the local part of an email address for non-PII security notifications.
+func MaskEmail(email string) string {
+	local, domain, ok := strings.Cut(email, "@")
+	if !ok || local == "" {
+		return maskedLiteral
+	}
+	for _, first := range local {
+		return string(first) + maskedLiteral + "@" + domain
+	}
+	return maskedLiteral
+}
+
+// RateIPKey normalizes a client IP for rate-limit bucketing.
+func RateIPKey(ip string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return rateLimitUnknownIP
+	}
+	return addr.Unmap().WithZone("").String()
+}
+
+// MaskIP masks an IP address to /24 (IPv4) or /48 (IPv6) for audit trails.
+func MaskIP(ip string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap().WithZone("")
+	bits := ipv6MaskPrefixBits
+	if addr.Is4() {
+		bits = ipv4MaskPrefixBits
+	}
+	return netip.PrefixFrom(addr, bits).Masked().String()
+}
+
+// SummarizeUserAgent strips control characters and bounds length to 120 bytes.
+func SummarizeUserAgent(raw string) string {
+	var out strings.Builder
+	for _, r := range raw {
+		if out.Len() >= maxUserAgentSummaryLen {
+			break
+		}
+		if !unicode.IsControl(r) {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
+// SafeReturnPath ensures an OAuth return_to target is a safe local relative path.
+func SafeReturnPath(raw string) string {
+	if len(raw) > maxReturnPathLen || !strings.HasPrefix(raw, "/") || strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return "/"
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host != "" || parsed.IsAbs() || parsed.User != nil || strings.HasPrefix(parsed.Path, "//") || strings.ContainsRune(parsed.Path, '\\') || strings.ContainsFunc(parsed.Path, unicode.IsControl) {
+		return "/"
+	}
+	if strings.HasPrefix(raw, "//") {
+		return "/"
+	}
+	safe := parsed.String()
+	if len(safe) > maxReturnPathLen {
+		return "/"
+	}
+	return safe
+}
+
+// FieldError constructs a KindInvalidInput domain error carrying a single structured FieldViolation.
+func FieldError(field, violationCode, description string) error {
+	return apperr.FieldError(public.CodeInvalidInput, description, field, violationCode, description)
+}
+
+// FieldErrorWithParams constructs a KindInvalidInput domain error carrying a FieldViolation and constraint parameters.
+func FieldErrorWithParams(field, violationCode, description string, params map[string]string) error {
+	return apperr.FieldErrorWithParams(public.CodeInvalidInput, description, field, violationCode, description, params)
+}
+
+// TeamNotFound constructs a KindNotFound team error.
+func TeamNotFound() error {
+	return apperr.New(apperr.KindNotFound, public.CodeTeamNotFound, "team not found")
+}
+
+// TeamForbidden constructs a KindPermissionDenied team error.
+func TeamForbidden() error {
+	return apperr.New(apperr.KindPermissionDenied, public.CodeTeamForbidden, "insufficient team permissions")
+}
+
+// OwnerChangeRequired constructs a KindPrecondition error when an operation would violate the sole-owner invariant.
+func OwnerChangeRequired() error {
+	return apperr.New(apperr.KindPrecondition, public.CodeLastOwner, "transfer team ownership or delete the team before removing an owner")
+}
+
+// AntiLockout constructs a KindPrecondition error when removing a factor would leave no usable login method.
+func AntiLockout() error {
+	return apperr.New(apperr.KindPrecondition, public.CodeAntiLockout, "account must retain a usable login method")
+}
+
+// OTPInvalid constructs an unauthenticated generic OTP error.
+func OTPInvalid() error {
+	return apperr.New(apperr.KindUnauthenticated, public.CodeOTPInvalid, "invalid or expired verification challenge")
+}
+
+// MFAInvalid constructs an unauthenticated generic MFA error.
+func MFAInvalid() error {
+	return apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid or expired MFA proof")
+}
+
+// AdmissionDenied constructs a permission-denied admission error.
+func AdmissionDenied() error {
+	return apperr.New(apperr.KindPermissionDenied, public.CodeAdmissionDenied, "admission is not available for this email")
+}
+
+// InvitationUnavailable constructs a not-found invitation error.
+func InvitationUnavailable() error {
+	return apperr.New(apperr.KindNotFound, public.CodeTeamInvitationNotFound, "team invitation not found or no longer eligible")
+}
+
+// EmailChangeInvalid constructs an unauthenticated email change error.
+func EmailChangeInvalid() error {
+	return apperr.New(apperr.KindUnauthenticated, public.CodeEmailChangeInvalid, "invalid or expired email change challenge")
+}
+
+// PasskeyInvalid constructs an unauthenticated passkey error.
+func PasskeyInvalid() error {
+	return apperr.New(apperr.KindUnauthenticated, public.CodePasskeyInvalid, "invalid or expired passkey proof")
+}
+
+// PasskeyNotFound constructs a not-found passkey error.
+func PasskeyNotFound() error {
+	return apperr.New(apperr.KindNotFound, public.CodePasskeyNotFound, "passkey not found")
+}
+
+// PasskeyLimitExceeded constructs a resource-exhausted error when an account reaches the maximum passkey count.
+func PasskeyLimitExceeded() error {
+	return apperr.New(apperr.KindResourceExhausted, public.CodePasskeyLimitExceeded, "maximum number of passkeys reached")
+}
+
+// DeviceExpired constructs an invalid/expired device authorization error attributed to field.
+func DeviceExpired(field string) error {
+	return apperr.FieldError(public.CodeDeviceExpiredToken, "invalid or expired device code", field, apperr.ViolationInvalidReference, "invalid or expired device code")
+}
+
+// InvalidCredentials constructs an unauthenticated error for failed local email/password checks.
+func InvalidCredentials() error {
+	return apperr.New(apperr.KindUnauthenticated, public.CodeInvalidCredentials, "invalid email or password")
+}
+
+// AuthMethodDisabled constructs a precondition error when a disabled authentication method is invoked.
+func AuthMethodDisabled(message string) error {
+	return apperr.New(apperr.KindPrecondition, public.CodeAuthMethodDisabled, message)
+}
+
+// SingleTenantMode constructs a precondition error when a multi-tenant team operation is called in single_tenant mode.
+func SingleTenantMode(message string) error {
+	return apperr.New(apperr.KindPrecondition, public.CodeSingleTenantMode, message)
+}
+
+// SignupInvitationInvalid constructs a structured invalid-input error when a signup invite code
+// cannot be redeemed (unknown, expired, exhausted, revoked, or email-mismatched).
+func SignupInvitationInvalid() error {
+	return apperr.FieldError(
+		public.CodeSignupInvitationInvalid,
+		"signup invite code is invalid or no longer eligible",
+		"signup_invite_code",
+		apperr.ViolationInvalidReference,
+		"signup invite code is invalid, expired, exhausted, or not eligible for this email",
+	)
+}
+
+// TeamInviteSignupDisabled constructs a precondition error when new-user signup via team invitations is disabled.
+func TeamInviteSignupDisabled() error {
+	return apperr.New(apperr.KindPrecondition, public.CodeTeamInviteSignupDisabled, "team invitation signup for unregistered users is disabled")
+}

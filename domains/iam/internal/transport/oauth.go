@@ -1,0 +1,254 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/domains/iam/spi"
+	"github.com/felinics/memoh/v2/kernel/apperr"
+	"github.com/felinics/memoh/v2/kernel/authctx"
+	"github.com/felinics/memoh/v2/kernel/httpkit"
+)
+
+const (
+	// CustomerOAuthPath is the mount and cookie path for customer federation.
+	CustomerOAuthPath = "/auth/v1/oauth"
+
+	ceremonyCookieMaxAgeSeconds = 600
+	maxFormPostBodyBytes        = 32 << 10
+	oauthStartPathSuffix        = "/{provider}/start"
+	oauthCallbackPathSuffix     = "/callback"
+	oauthPathParamProvider      = "provider"
+	oauthQueryReturnTo          = "return_to"
+	oauthQueryInviteToken       = "invite_token"
+	oauthQuerySignupInviteCode  = "signup_invite_code"
+	oauthQueryLocale            = "locale"
+	oauthParamState             = "state"
+	oauthParamCode              = "code"
+	oauthQueryErrorPrefix       = "?error="
+	oauthQueryOutcomePrefix     = "?outcome="
+	oauthQueryMFAMethodsPrefix  = "?methods="
+)
+
+var customerCeremony = ceremonyCookieSpec{httpkit.SecureCookiePrefix + "memoh_oauth_ctx", "memoh_oauth_ctx", CustomerOAuthPath}
+
+type ceremonyCookieSpec struct {
+	secureName, localName, path string
+}
+
+type customerOAuthRoutes struct {
+	federation AuthFederationService
+	providers  *iamspi.IdentityProviderRegistry
+	options    Options
+}
+
+func (s ceremonyCookieSpec) cookie(ctx context.Context, binding string) *http.Cookie {
+	name, sameSite, secure := s.secureName, http.SameSiteNoneMode, true
+	if httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP {
+		name, sameSite, secure = s.localName, http.SameSiteLaxMode, false
+	}
+	cookie := &http.Cookie{Name: name, Value: binding, Path: s.path, MaxAge: ceremonyCookieMaxAgeSeconds, HttpOnly: true, Secure: secure, SameSite: sameSite} // #nosec G124 -- Secure is disabled only on separately named loopback HTTP cookies.
+	if binding == "" {
+		cookie.MaxAge = -1
+		cookie.Expires = time.Unix(0, 0).UTC()
+	}
+	return cookie
+}
+
+func (o *customerOAuthRoutes) register(router *httpkit.Router) {
+	if router == nil || o.federation == nil {
+		return
+	}
+	authorizeOrigins := mergeOrigins(
+		o.options.CustomerAuthorizeOrigins,
+		o.providers.AllowedAuthorizeOrigins(iamspi.IdentityPlaneCustomer),
+	)
+	router.RegisterRedirect(httpkit.RedirectSpec{
+		OperationID:            "iam-oauth-start",
+		Path:                   CustomerOAuthPath + oauthStartPathSuffix,
+		AllowedRedirectOrigins: authorizeOrigins,
+	}, authctx.Public, func(ctx context.Context, r *http.Request) (httpkit.RedirectResult, error) {
+		query := r.URL.Query()
+		meta := httpkit.RequestMetaFromContext(ctx)
+		out, err := o.federation.StartOAuth(
+			ctx,
+			r.PathValue(oauthPathParamProvider),
+			query.Get(oauthQueryReturnTo),
+			query.Get(oauthQueryInviteToken),
+			query.Get(oauthQuerySignupInviteCode),
+			query.Get(oauthQueryLocale),
+			meta.ClientIP,
+			meta.AcceptLanguage,
+		)
+		if err != nil {
+			return httpkit.RedirectResult{}, err
+		}
+		return httpkit.RedirectResult{
+			Location: out.AuthorizeURL,
+			Status:   http.StatusFound,
+			Cookies:  []*http.Cookie{customerCeremony.cookie(ctx, out.BrowserBinding)},
+		}, nil
+	})
+
+	for _, provider := range o.providers.List(iamspi.IdentityPlaneCustomer) {
+		p := provider
+		name := strings.ToLower(strings.TrimSpace(p.Name()))
+		router.RegisterRedirect(httpkit.RedirectSpec{
+			OperationID:            "iam-oauth-" + sanitizeOperationSegment(name) + "-callback",
+			Method:                 p.CallbackMethod(),
+			Path:                   CustomerOAuthPath + "/" + name + oauthCallbackPathSuffix,
+			AllowCrossSitePost:     p.AllowsCrossSitePost(),
+			MaxBodyBytes:           maxFormPostBodyBytes,
+			CeremonyCookies:        []string{customerCeremony.secureName, customerCeremony.localName},
+			AllowedRedirectOrigins: redirectOrigins(o.options.FrontendBaseURL),
+		}, authctx.Public, func(ctx context.Context, r *http.Request) (httpkit.RedirectResult, error) {
+			return o.callback(ctx, r, p)
+		})
+	}
+}
+
+func (o *customerOAuthRoutes) callback(ctx context.Context, r *http.Request, provider iamspi.IdentityProvider) (httpkit.RedirectResult, error) {
+	response := httpkit.RedirectResult{Status: http.StatusSeeOther}
+	in, err := oauthCallbackInput(ctx, r, customerCeremony, provider)
+	if err != nil {
+		return response, err
+	}
+	in.Provider = strings.ToLower(strings.TrimSpace(provider.Name()))
+	out, consumed, err := o.federation.FinishOAuth(ctx, in)
+	if consumed {
+		response.Cookies = []*http.Cookie{customerCeremony.cookie(ctx, "")}
+	}
+	if err != nil {
+		return response, err
+	}
+	return o.applyOAuthOutcome(ctx, response, out)
+}
+
+func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response httpkit.RedirectResult, out public.OAuthLogin) (httpkit.RedirectResult, error) {
+	base := o.options.FrontendBaseURL
+	switch {
+	case out.Linked:
+		response.Location = base + out.ReturnTo
+	case out.LinkRequired:
+		response.Location = base + o.options.loginPath() + oauthQueryErrorPrefix + public.CodeOAuthLinkRequired
+	case out.Outcome == public.AuthOutcomeMFARequired:
+		loc := base + o.options.mfaPath()
+		if len(out.MFAMethods) > 0 {
+			loc += oauthQueryMFAMethodsPrefix + url.QueryEscape(strings.Join(out.MFAMethods, ","))
+		}
+		response.Location = loc
+		response.Cookies = append(response.Cookies, mfaTicketCookies(ctx, o.options, out.MFATicket)...)
+	case out.Outcome == public.AuthOutcomeWaitlistRequired || out.Outcome == public.AuthOutcomeInviteRequired:
+		response.Location = base + o.options.restrictedSignupPath() + oauthQueryOutcomePrefix + url.QueryEscape(string(out.Outcome))
+	case out.Outcome == public.AuthOutcomeAuthenticated && public.IsSessionTokenShape(out.SessionToken):
+		backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTeamUUIDFromLogin(out.LoginResult))
+		response.Location = base + out.ReturnTo
+		response.Cookies = append(response.Cookies, customerSessionCookies(ctx, o.options, out.SessionToken, out.Session.ExpiresAt)...)
+	default:
+		return response, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid authorization outcome")
+	}
+	return response, nil
+}
+
+func redirectOrigins(base string) []string {
+	if base == "" {
+		return nil
+	}
+	return []string{base}
+}
+
+func oauthCallbackInput(ctx context.Context, r *http.Request, spec ceremonyCookieSpec, provider iamspi.IdentityProvider) (public.OAuthCallbackInput, error) {
+	meta := httpkit.RequestMetaFromContext(ctx)
+	name := spec.secureName
+	if meta.LocalPlainHTTP {
+		name = spec.localName
+	}
+	binding, _ := httpkit.CeremonyCookie(ctx, name)
+	in := public.OAuthCallbackInput{BrowserBinding: binding, ClientIP: meta.ClientIP, UserAgent: meta.UserAgent}
+	values, err := parseOAuthCallbackValues(r)
+	if err != nil {
+		return in, err
+	}
+	if len(values[oauthParamState]) != 1 || len(values[oauthParamCode]) > 1 {
+		return in, invalidCallbackInput()
+	}
+	in.State, in.Code = values.Get(oauthParamState), values.Get(oauthParamCode)
+	in.DisplayName = extractProviderDisplayNameHint(provider, values)
+	return in, nil
+}
+
+func parseOAuthCallbackValues(r *http.Request) (url.Values, error) {
+	switch r.Method {
+	case http.MethodGet:
+		values, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return nil, invalidCallbackInput()
+		}
+		return values, nil
+	case http.MethodPost:
+		media, _, mediaErr := mime.ParseMediaType(r.Header.Get(httpkit.HeaderContentType))
+		if mediaErr != nil || media != httpkit.MediaTypeFormURLEncoded {
+			return nil, invalidCallbackInput()
+		}
+		if err := r.ParseForm(); err != nil {
+			if _, isMax := errors.AsType[*http.MaxBytesError](err); isMax {
+				return nil, err
+			}
+			return nil, invalidCallbackInput()
+		}
+		return r.PostForm, nil // Never let query parameters override form_post fields.
+	default:
+		return nil, invalidCallbackInput()
+	}
+}
+
+func extractProviderDisplayNameHint(provider iamspi.IdentityProvider, values url.Values) string {
+	if provider == nil {
+		return ""
+	}
+	params := make(map[string]string, len(values))
+	for k, vals := range values {
+		if len(vals) > 0 {
+			params[k] = vals[0]
+		}
+	}
+	if hints := provider.ExtractCallbackHints(params); len(hints) > 0 {
+		return strings.TrimSpace(hints[iamspi.CallbackHintDisplayName])
+	}
+	return ""
+}
+
+func invalidCallbackInput() error {
+	return apperr.New(apperr.KindPermissionDenied, public.CodeOAuthInvalidState, "invalid authorization response")
+}
+
+func sanitizeOperationSegment(name string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "_", "-")
+}
+
+func activeTeamIDFromLogin(out public.LoginResult) string {
+	if out.Membership != nil {
+		return out.Membership.Team.ID.String()
+	}
+	if len(out.Teams) > 0 {
+		return out.Teams[0].Team.ID.String()
+	}
+	return ""
+}
+
+func activeTeamUUIDFromLogin(out public.LoginResult) uuid.UUID {
+	if out.Membership != nil {
+		return out.Membership.Team.ID.UUID()
+	}
+	if len(out.Teams) > 0 {
+		return out.Teams[0].Team.ID.UUID()
+	}
+	return uuid.Nil()
+}

@@ -1,0 +1,95 @@
+// Package store implements PostgreSQL persistence for OSS notif_inbox_items and 4NF notif_preferences tables
+// using sqlc and kernel/db/raw.
+package store
+
+import (
+	"context"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/domains/notifications/internal/ports"
+	"github.com/felinics/memoh/v2/domains/notifications/internal/store/sqlcgen"
+	"github.com/felinics/memoh/v2/domains/notifications/public"
+	"github.com/felinics/memoh/v2/kernel/apperr"
+	"github.com/felinics/memoh/v2/kernel/db"
+	"github.com/felinics/memoh/v2/kernel/db/raw"
+)
+
+var (
+	_ ports.InboxStore  = (*Store)(nil)
+	_ ports.EventsStore = (*Store)(nil)
+)
+
+// Store adapts sqlcgen.Queries to pure notifications domain models and safe apperr values.
+type Store struct {
+	q *sqlcgen.Queries
+}
+
+// New constructs a notifications Store.
+func New() *Store {
+	return &Store{q: sqlcgen.New()}
+}
+
+// EraseUserNotifications hard-deletes the customer's personal inbox items and 4NF notification preferences.
+func (s *Store) EraseUserNotifications(ctx context.Context, tx db.GlobalTx, userID uuid.UUID) error {
+	conn := raw.UnwrapGlobalTx(tx)
+	if err := s.q.EraseUserInbox(ctx, conn, userID); err != nil {
+		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to erase personal inbox")
+	}
+	if err := s.q.EraseUserPreferences(ctx, conn, userID); err != nil {
+		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to erase notification preferences")
+	}
+	return nil
+}
+
+// PurgeAgedInboxItems deletes up to batchLimit personal inbox items strictly older than before.
+func (s *Store) PurgeAgedInboxItems(ctx context.Context, tx db.GlobalTx, before time.Time, batchLimit int32) (int64, error) {
+	if batchLimit <= 0 {
+		return 0, nil
+	}
+	n, err := s.q.PurgeAgedInboxItems(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.PurgeAgedInboxItemsParams{
+		Before:     before.UTC(),
+		BatchLimit: batchLimit,
+	})
+	if err != nil {
+		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to purge aged inbox items")
+	}
+	return n, nil
+}
+
+// DeleteTeamInboxItems deletes up to batchLimit personal inbox items scoped to teamID.
+func (s *Store) DeleteTeamInboxItems(ctx context.Context, tx db.GlobalTx, teamID uuid.UUID, batchLimit int32) (int64, error) {
+	if batchLimit <= 0 {
+		return 0, nil
+	}
+	n, err := s.q.DeleteTeamInboxItems(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.DeleteTeamInboxItemsParams{
+		ScopeTeamID: teamID,
+		BatchLimit:  batchLimit,
+	})
+	if err != nil {
+		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to delete team inbox items")
+	}
+	return n, nil
+}
+
+// DeleteTeamPreferences deletes up to batchLimit 4NF preference rows scoped to teamID.
+func (s *Store) DeleteTeamPreferences(ctx context.Context, tx db.GlobalTx, teamID uuid.UUID, batchLimit int32) (int64, error) {
+	if batchLimit <= 0 {
+		return 0, nil
+	}
+	n, err := s.q.DeleteTeamPreferences(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.DeleteTeamPreferencesParams{
+		ScopeTeamID: teamID,
+		BatchLimit:  batchLimit,
+	})
+	if err != nil {
+		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to delete team preferences")
+	}
+	return n, nil
+}
+
+func nonNilStrings(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	return in
+}

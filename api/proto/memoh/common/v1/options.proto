@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package memoh.common.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1;commonv1";
+
+// Plane classifies the physical listener and trust boundary a service is mounted on.
+enum Plane {
+  PLANE_UNSPECIFIED = 0;
+  PLANE_CUSTOMER = 1;
+  PLANE_STAFF = 2;
+  PLANE_INTERNAL = 3;
+}
+
+// AuthRequirement declares whether an RPC is unauthenticated (public) or requires authentication.
+enum AuthRequirement {
+  AUTH_REQUIREMENT_UNSPECIFIED = 0;
+  AUTH_REQUIREMENT_PUBLIC = 1;
+  AUTH_REQUIREMENT_REQUIRED = 2;
+}
+
+// AuthScope declares the authorization scope for an authenticated customer-plane RPC.
+enum AuthScope {
+  AUTH_SCOPE_UNSPECIFIED = 0;
+  AUTH_SCOPE_ACCOUNT = 1;
+  AUTH_SCOPE_TEAM = 2;
+}
+
+// ServiceAuthRule declares the mandatory physical plane for every ConnectRPC service.
+message ServiceAuthRule {
+  Plane plane = 1;
+}
+
+// MethodAuthRule declares the mandatory complete-mediation authorization policy for an RPC method.
+message MethodAuthRule {
+  AuthRequirement auth = 1;
+  AuthScope scope = 2;
+  bool allow_machine = 3;
+  string permission = 4;
+}
+
+extend google.protobuf.ServiceOptions {
+  ServiceAuthRule service_auth = 50001;
+}
+
+extend google.protobuf.MethodOptions {
+  MethodAuthRule method_auth = 50001;
+}

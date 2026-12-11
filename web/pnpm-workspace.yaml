@@ -1,0 +1,7 @@
+packages:
+  - "packages/*"
+
+allowBuilds:
+  "@bufbuild/buf": true
+
+minimumReleaseAge: 1440

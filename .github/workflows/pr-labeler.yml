@@ -1,0 +1,34 @@
+name: PR Auto-Labeler
+
+on:
+  # Safe zero-PR-checkout pull_request_target: checks out only the trusted default branch
+  # and inspects PR metadata/files strictly via the GitHub REST API (never PR head code).
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Sync Size, Type & Risk Labels
+    permissions:
+      contents: read # read trusted default-branch config and labeler script
+      pull-requests: write # sync managed size, type, and risk labels on fork and branch PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted default branch config and script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute and sync managed PR labels via GitHub REST API
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/pr-labeler.mjs

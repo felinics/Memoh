@@ -1,0 +1,363 @@
+# Self-hosting guide
+
+This guide shows you how to deploy standalone `memoh-oss` for yourself or a small team. It covers a 2-container Docker Compose setup and a hardened production deployment with separate PostgreSQL 18 roles, Redis 8, and strict TLS.
+
+## Minimal 2-container Docker Compose deployment
+
+By default, `memoh-oss` runs in single-tenant mode and exposes only port `:18080`. It includes Argon2id local password login, a first-run web setup flow, and an in-memory rate limiter. You do not need Redis, an SMTP server, or an external identity provider to start.
+
+The 2-container Compose stack in [`deploy/compose.yaml`](../deploy/compose.yaml) runs only `memoh-oss` and `postgres:18-alpine`. It boots from environment variables and needs no YAML config file.
+
+Follow these steps to start a 2-container instance:
+
+1. Generate random credentials for PostgreSQL (`POSTGRES_PASSWORD`) and the master secret (`MEMOH_SECRET_KEY`):
+
+   ```sh
+   export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+   export MEMOH_SECRET_KEY="$(openssl rand -hex 32)"
+   ```
+
+   Docker Compose wires `POSTGRES_PASSWORD` into `MEMOH_DB__DSN` and `MEMOH_SECRET_KEY` into `MEMOH_SECURITY__SECRET_KEY`.
+
+2. Start PostgreSQL 18 and `memoh-oss`:
+
+   ```sh
+   docker compose -f deploy/compose.yaml up -d
+   ```
+
+3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default workspace (`Workspace`).
+
+4. Optionally, sign in from a terminal with the `memoh` CLI. See [CLI sign-in with memoh](authentication.md#cli-sign-in-with-memoh).
+
+### Required environment settings
+
+When you start `memoh-oss` without a YAML file, it overlays `MEMOH_*` environment variables onto its built-in defaults. Only two runtime settings are required:
+
+| Setting | Environment variable | Purpose |
+| --- | --- | --- |
+| PostgreSQL DSN | `MEMOH_DB__DSN` | Connection string for PostgreSQL 18. When you omit `migrator.dsn` or `worker_db.dsn`, `memoh-oss` falls back to `db.dsn` automatically. |
+| Master secret key | `MEMOH_SECURITY__SECRET_KEY` | High-entropy secret of at least 32 bytes. `memoh-oss` derives omitted internal sub-keys (such as `iam.totp_encryption_key`) with Go 1.27 `crypto/hkdf` and SHA-256. |
+
+For Docker, home-lab, or LAN deployments, [`deploy/compose.yaml`](../deploy/compose.yaml) sets `MEMOH_ENV=production` and `MEMOH_SECURITY__TRANSPORT_MODE=private_network`. For YAML-based setups, see the commented production template at [`deploy/configs/oss.selfhost.example.yaml`](../deploy/configs/oss.selfhost.example.yaml) and the local 6-role development config at [`deploy/configs/oss.yaml`](../deploy/configs/oss.yaml).
+
+## Built-in container healthcheck probe
+
+The official `memoh-oss` image uses `gcr.io/distroless/static-debian13:nonroot` (UID `65532`) and contains no shell, `curl`, or `wget`. Use the built-in `-healthcheck` flag so container orchestrators can probe readiness directly.
+
+When you run `memoh-oss -healthcheck`, the binary sends an HTTP `GET` request to `/readyz` with a 2-second timeout. It does not follow redirects, open database pools, or run full configuration validation. The command exits `0` only on HTTP `200 OK`, and exits `1` with an error on stderr for any other status or connection failure.
+
+The `/readyz` endpoint checks active pools (`db`, plus `redis` and `worker_db` when configured) under a 2-second deadline. It returns `503 Service Unavailable` immediately when shutdown draining begins. Use `/healthz` or `/livez` for liveness probes.
+
+`memoh-oss -healthcheck` resolves the probe target URL in this order:
+
+1. The explicit `-healthcheck-url` flag value (`http://` or `https://`).
+2. The `MEMOH_PUBLIC_HTTP__ADDR` environment variable, converted to `http://host:port/readyz`.
+3. The `public_http.addr` value inside the YAML file passed to `-config`.
+4. The default listener address `:18080` (`http://127.0.0.1:18080/readyz`).
+
+Empty, wildcard (`*`, `0.0.0.0`, `[::]`), and `localhost` bind hosts normalize to `127.0.0.1`.
+
+The container image defines a default Docker `HEALTHCHECK` in `Dockerfile`:
+
+```dockerfile
+HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
+  CMD ["/usr/local/bin/memoh-oss", "-healthcheck"]
+```
+
+To configure the same probe in Docker Compose, add a `healthcheck` block to the `memoh-oss` service:
+
+```yaml
+healthcheck:
+  test: ["CMD", "/usr/local/bin/memoh-oss", "-healthcheck"]
+  interval: 30s
+  timeout: 3s
+  start_period: 15s
+  retries: 3
+```
+
+If you change `public_http.addr` only inside a YAML file (without setting `MEMOH_PUBLIC_HTTP__ADDR`), pass `-config` or `-healthcheck-url` to the probe command:
+
+```sh
+/usr/local/bin/memoh-oss -healthcheck -config /etc/memoh/oss.yaml
+/usr/local/bin/memoh-oss -healthcheck -healthcheck-url http://127.0.0.1:28080/readyz
+```
+
+In Kubernetes, prefer native `httpGet` probes against `/readyz` (readiness) and `/healthz` (liveness) on port `18080`. Use an `exec` probe with `["/usr/local/bin/memoh-oss", "-healthcheck"]` only when HTTP probes cannot reach the pod directly.
+
+## Listeners and deployment architecture
+
+`memoh-oss` runs HTTP ConnectRPC servers and River background workers inside one binary. It has one public listener and one optional internal listener:
+
+| Default port | Config switch | Default in `memoh-oss` | Exposure and purpose |
+| --- | --- | --- | --- |
+| `:18080` | `public_http` | Enabled | Browser, CLI, and machine-credential ConnectRPC APIs (`memoh.{iam,notifications,site}.v1.*`), server-sent events, OAuth and OIDC callbacks, and `/healthz`, `/livez`, and `/readyz` probes. |
+| `:19090` | `internal_rpc.enabled` | Disabled (`false`) | Opt-in cluster-internal H2C service-to-service RPC (`memoh.iam.authz.v1.AuthzService/ResolveAccess`) authenticated with `X-Memoh-Internal-Token`. |
+
+**Warning:** Never expose `:19090` to the public internet. Keep it on a private network that only trusted workloads can reach.
+
+When `internal_rpc.enabled` is `false`, `memoh-oss` does not bind `:19090` and does not require `internal_rpc.shared_secret`. When you enable it, set `internal_rpc.shared_secret` (or `MEMOH_INTERNAL_RPC__SHARED_SECRET_FILE`). Startup rejects a missing or weak secret outside development.
+
+## Tenancy mode, transport security, and optional Redis
+
+You can start with single-tenant private-network defaults and opt into multi-tenant mode, strict TLS, and Redis later without migrating your database.
+
+### Single-tenant default and multi-tenant opt-in
+
+Review how tenancy and signup admission settings interact:
+
+- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared workspace in `public.iam_instance_state`, named `Workspace` (`iam.tenancy.single_tenant.default_team_name`) with slug `workspace` (`default_team_slug`).
+- Authenticated requests in single-tenant mode may omit `X-Memoh-Team-ID`. The server resolves requests to `default_team_id` under full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and membership checks, and rejects any foreign `team_id` with `PermissionDenied`.
+- Multi-team mutation RPCs (`CreateTeam`, `ScheduleTeamDeletion`, `RestoreTeam`, and `LeaveTeam`) return `iam.single_tenant_mode` while single-tenant mode is active.
+- After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_team_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default workspace as `MEMBER`.
+- Admission switches are static configuration. To change them, edit the YAML file or `MEMOH_IAM__ADMISSION__*` environment variables and restart `memoh-oss`. See [Signup admission](authentication.md#signup-admission).
+- Switch to `iam.tenancy.mode: multi_tenant` (or `MEMOH_IAM__TENANCY__MODE=multi_tenant`) at any time with zero data migration, because `default_team_id` is already a standard `public.iam_teams` row. Setting `max_teams_per_user > 0` is valid only in `multi_tenant` mode.
+
+### Transport security modes
+
+`security.transport_mode` separates transport TLS enforcement from the `env` label:
+
+| Mode | Intended topology | Behavior outside dev (`env: production`) |
+| --- | --- | --- |
+| `private_network` | Docker Compose, LAN, NAS, home-lab, or private VPC HTTP | Allows `http://` base URLs, non-TLS internal PostgreSQL and Redis links, and plain-HTTP cookies on loopback, private, and local hosts. Public FQDNs behind a reverse proxy keep `Secure` and `__Host-` cookies. Weak `dev-*` secrets are still rejected and public gRPC reflection stays disabled. |
+| `strict_tls` | Internet-facing production behind HTTPS | Requires `https://` base URLs, non-loopback hosts, PostgreSQL TLS (`sslmode=require`, `verify-ca`, or `verify-full`), Redis TLS, and `Secure` `__Host-memoh_sid` cookies. |
+
+### Optional Redis fallback
+
+Redis is optional for single-node self-hosted deployments. Leave `redis.addrs` empty to run without Redis. `memoh-oss` wires `MemoryRateLimiter` and an in-memory OAuth link store automatically, and logs `redis_mode=in_memory_fallback` at startup.
+
+Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared rate-limit counters and negative credential caches.
+
+## Configuration loading and YAML reference
+
+`memoh-oss` loads configuration in four layers, where later layers override earlier ones:
+
+1. Built-in defaults (`env: production`, `security.transport_mode: private_network`, `iam.tenancy.mode: single_tenant`, `iam.admission.open_signup: false`, `iam.admission.allow_team_invite_signup: true`, `iam.local_password.enabled: true`, `internal_rpc.enabled: false`, empty `redis.addrs`).
+2. Optional YAML file passed with `-config`.
+3. `MEMOH_*` environment variables, using double underscores (`__`) to separate nested keys.
+4. `MEMOH_*_FILE` environment variables pointing to mounted secret files.
+
+`-config` defaults to an empty string for zero-file environment boot. If you pass an explicit `-config` path that does not exist, `memoh-oss` fails immediately instead of ignoring the missing file.
+
+The following example from [`deploy/configs/oss.selfhost.example.yaml`](../deploy/configs/oss.selfhost.example.yaml) shows a minimal production YAML file:
+
+```yaml
+env: production
+
+security:
+  # Inject secret_key (>= 32 bytes) via MEMOH_SECURITY__SECRET_KEY or MEMOH_SECURITY__SECRET_KEY_FILE.
+  transport_mode: private_network # private_network | strict_tls
+
+db:
+  # Inject credentials via MEMOH_DB__DSN or MEMOH_DB__DSN_FILE.
+  dsn: "postgres://memoh:your_strong_password@postgres:5432/memoh?sslmode=disable"
+  max_conns: 28
+
+iam:
+  public_base_url: "http://localhost:18080"
+  frontend_base_url: "http://localhost:3000"
+  tenancy:
+    mode: single_tenant # single_tenant | multi_tenant
+  admission:
+    open_signup: false
+    allow_team_invite_signup: true
+  local_password:
+    enabled: true
+```
+
+`memoh-oss` runs 24 default River worker slots across four standard queues (`default`: 8, `domain_events`: 12, `scheduler`: 2, `maintenance`: 2). Startup checks database pool headroom against your effective worker concurrency (including `worker.default_queue_workers` and `worker.queue_workers` overrides):
+
+- Single-DSN deployments outside dev share `db` between HTTP requests and River workers. Startup requires `db.max_conns >= ceil(total_workers * 0.6) + 8` (`23` for 24 default slots; the built-in default is `40` and the template sets `28`).
+- Deployments with a separate `worker_db` pool require `worker_db.max_conns >= ceil(total_workers * 0.6)` (`15` for 24 default slots).
+
+## Emergency password recovery
+
+**Warning:** Never pass a password as a command-line argument. Arguments appear in `ps aux` output and shell history. Always pipe the password through `-password-stdin`.
+
+An operator with host or container access can reset any local user password with `memoh-oss reset-password`. The command uses the same `-config` and `MEMOH_*` settings as the server and revokes all active sessions for that user atomically.
+
+To reset a password on a host binary, prompt silently and pipe the password to stdin:
+
+```sh
+read -r -s -p "New password: " NEW_PW && printf '\n'
+printf '%s\n' "$NEW_PW" | memoh-oss reset-password -email admin@example.com -password-stdin
+unset NEW_PW
+```
+
+To reset a password inside the 2-container Docker Compose stack, run the subcommand with `exec -T`:
+
+```sh
+read -r -s -p "New password: " NEW_PW && printf '\n'
+printf '%s\n' "$NEW_PW" | docker compose -f deploy/compose.yaml exec -T memoh-oss \
+  memoh-oss reset-password -email admin@example.com -password-stdin
+unset NEW_PW
+```
+
+## Local development Docker Compose stack
+
+For local development, [`deploy/dev/compose.yaml`](../deploy/dev/compose.yaml) provides PostgreSQL 18 with pre-initialized least-privilege roles, Redis 8, Mailpit, RustFS S3, Mock OIDC (Dex), and an optional Grafana OTEL-LGTM profile.
+
+Install the pinned toolchain and start the local stack with hot reload:
+
+```sh
+mise install
+mise run up
+```
+
+To start only container dependencies, run `mise run dev` (or `mise run dev:obs` to include Grafana OTEL-LGTM). Run `mise run dev:urls` to print active endpoints.
+
+The local development stack exposes these default endpoints:
+
+| Service | Default endpoint | Notes |
+| --- | --- | --- |
+| PostgreSQL 18 | `127.0.0.1:15432` | Least-privilege roles pre-initialized via `deploy/dev/postgres/init-roles.sql`. |
+| Redis 8 | `127.0.0.1:16379` | Used for rate limiting and negative credential cache testing. |
+| Mailpit | SMTP `127.0.0.1:11025`, UI `http://127.0.0.1:18025` | Local mail catcher for extension testing. |
+| RustFS S3 | API `http://127.0.0.1:19000`, Console `http://127.0.0.1:19001` | Auto-creates the `memoh-dev` bucket at startup. |
+| Mock OIDC (Dex) | `http://127.0.0.1:18095/default` | Includes the pre-configured `memoh-customer-dev` customer OIDC client. |
+| Grafana OTEL-LGTM | UI `http://127.0.0.1:13000`, OTLP gRPC `:14317`, HTTP `:14318` | Enabled by the `obs` profile (`mise run dev:obs` or `OBS=1 mise run up`). |
+
+When working across parallel Git worktrees, run `mise run worktree:env` to generate deterministic, non-overlapping port overrides in `.worktree.env`.
+
+## Production hardening with separate PostgreSQL 18 roles
+
+For multi-tenant or high-assurance production deployments, split database access into dedicated PostgreSQL 18 roles as shown in [`deploy/dev/postgres/init-roles.sql`](../deploy/dev/postgres/init-roles.sql). Every runtime role is `NOSUPERUSER NOBYPASSRLS`, and tenant tables enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`. `memoh-oss` uses three login pools and one scoped read-only role:
+
+| Role | Config block | Purpose |
+| --- | --- | --- |
+| `role_migrator` | `migrator.dsn` | Schema DDL owner that runs Goose and River migrations on startup or in a dedicated init job. |
+| `role_app_tenant` | `db.dsn` | Public API connection pool constrained by transaction-local `app.team_id` and `app.actor_id` RLS policies. |
+| `role_worker` | `worker_db.dsn` | Background River workers (`domain_events`, `default`, `scheduler`, `maintenance`). |
+| `role_system_ro` | Granted `INHERIT FALSE` to `role_worker` (`NOLOGIN`) | Scoped `SET LOCAL ROLE role_system_ro` inside `READ ONLY` transactions for cross-tenant background scans and event consumers. Excludes `password_hash`. |
+
+Assign a unique random password to each login role and enforce `sslmode=verify-full` (or your managed PostgreSQL CA policy).
+
+### Multi-tenant production YAML reference
+
+This example configures multi-tenant mode, `strict_tls`, Redis 8, separate PostgreSQL roles, and the optional internal listener:
+
+```yaml
+env: production
+cell_id: "" # optional in standalone self-hosted deployments
+
+security:
+  transport_mode: strict_tls
+
+telemetry:
+  service_name: memoh-oss
+  log_level: info
+  log_format: json
+
+public_http:
+  addr: ":18080"
+internal_rpc:
+  enabled: true
+  http:
+    addr: ":19090"
+  shared_secret: "" # inject via MEMOH_INTERNAL_RPC__SHARED_SECRET_FILE
+
+edge:
+  trusted_origins:
+    - "https://app.example.com"
+  trusted_proxy_cidrs:
+    - "10.0.0.0/8"
+
+db:
+  dsn: "postgres://role_app_tenant@db.internal:5432/memoh?sslmode=verify-full"
+  max_conns: 40
+worker_db:
+  dsn: "postgres://role_worker@db.internal:5432/memoh?sslmode=verify-full"
+  max_conns: 16
+migrator:
+  dsn: "postgres://role_migrator@db.internal:5432/memoh?sslmode=verify-full"
+
+redis:
+  addrs:
+    - "redis.internal:6379"
+  tls_enabled: true
+  key_prefix: "memoh:"
+
+i18n:
+  default_locale: "en-US"
+  supported_locales: ["en-US", "zh-CN"]
+
+iam:
+  public_base_url: "https://api.example.com"
+  frontend_base_url: "https://app.example.com"
+  tenancy:
+    mode: multi_tenant
+  admission:
+    open_signup: true
+    allow_team_invite_signup: true
+  local_password:
+    enabled: false # set false when using OIDC, social OAuth, or host-injected OutboundMailer
+  session_cookie_name: "__Host-memoh_sid"
+  webauthn:
+    rp_id: "example.com"
+    rp_display_name: "Memoh"
+    rp_origins: ["https://app.example.com"]
+  # Provision individual keys via *_FILE for independent rotation,
+  # or set MEMOH_SECURITY__SECRET_KEY_FILE for HKDF derivation.
+
+notifications:
+  default_page_size: 50 # default: 50
+  max_page_size: 200 # default: 200
+  app_name: "Memoh"
+  # Optional runtime overrides for plain-text inbox templates and i18n JSON bundles:
+  # templates_override_dir: "/etc/memoh/inbox-overrides"
+  # locale_override_dir: "/etc/memoh/locales"
+```
+
+### Secret injection with mounted files
+
+Inject secrets with `MEMOH_*_FILE` environment variables pointing to mounted secret files (such as Kubernetes Secrets or Docker Secrets) instead of storing plaintext credentials in YAML:
+
+| Environment variable | Purpose |
+| --- | --- |
+| `MEMOH_SECURITY__SECRET_KEY_FILE` | Master secret of at least 32 bytes for HKDF sub-key derivation. |
+| `MEMOH_DB__DSN_FILE` | Primary PostgreSQL DSN. Set `MEMOH_WORKER_DB__DSN_FILE` and `MEMOH_MIGRATOR__DSN_FILE` when separating roles. |
+| `MEMOH_IAM__TOTP_ENCRYPTION_KEY_FILE` | Optional 32+ byte override when rotating TOTP encryption keys independently of `security.secret_key`. |
+| `MEMOH_IAM__OTP_PEPPER_FILE` | Optional override when a host `OutboundMailer` enables Email OTP and you rotate the pepper independently. |
+| `MEMOH_INTERNAL_RPC__SHARED_SECRET_FILE` | Shared secret required when `internal_rpc.enabled` is `true`. |
+
+## TLS, post-quantum key exchange, and shutdown behavior
+
+`memoh-oss` enforces fail-closed security defaults outside development (`dev`, `development`, `local`, and `test`):
+
+- Startup fails if any `dev-*` placeholder secret remains configured, even in `private_network` mode. In `strict_tls` mode, startup also rejects `http://` URLs and non-TLS database or Redis links.
+- Both `diagnostics.pprof_enabled` (bound to loopback `diagnostics.pprof_addr`, default `127.0.0.1:6060`) and per-listener `grpc_reflection_enabled` stay disabled by default. Public gRPC reflection is rejected outside dev.
+- Built with Go 1.27, TLS 1.3 connections prioritize `X25519MLKEM768` hybrid post-quantum key exchange with compatible peers. They also negotiate `X25519`, `CurveP256`, and `CurveP384` with standard reverse proxies (Envoy, Nginx, Caddy).
+- On `SIGTERM` or `SIGINT`, `/readyz` returns `503` immediately and starts River worker draining (`worker.drain_timeout`, default `15s`) in parallel with HTTP draining. HTTP listeners wait `drain_delay` (default `3s`) for load balancers to stop routing, then shut down within `shutdown_timeout` (default `20s`). Background collectors stop next, and Redis and PostgreSQL pools close last.
+
+## Backup, point-in-time recovery, and failed migrations
+
+PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `sys_*`, `river_*`, and `goose_db_version`). If object storage is enabled, back up your S3 bucket as well. Redis stores only ephemeral rate limits and ceremony state.
+
+**Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Flush Redis instead so caches and pending ceremonies cannot diverge from restored database state.
+
+### Recommended backup baseline
+
+For production instances, enable continuous WAL archiving alongside encrypted daily physical snapshots (`pg_basebackup` or managed database snapshots) for point-in-time recovery (PITR). For small single-node deployments, pair scheduled `pg_dump --format=custom` backups with `pg_dumpall --globals-only` to capture role definitions. Test restores regularly in an isolated environment.
+
+### Point-in-time restore checklist
+
+**Warning:** Always restore into a fresh PostgreSQL 18 instance. Never overwrite a live primary database in place.
+
+1. Restore your snapshot and WAL archive into a new PostgreSQL 18 instance.
+2. In multi-role deployments, verify that every runtime role is `NOSUPERUSER NOBYPASSRLS` and that `role_system_ro` is granted to `role_worker` with `INHERIT FALSE`. Confirm tenant tables retain `ENABLE` and `FORCE ROW LEVEL SECURITY` and exclude `password_hash` from read-only roles on `public.iam_user_passwords`.
+3. Before starting `memoh-oss`, inspect `public.river_job` for rows where `state IN ('available', 'running', 'retryable')` so you do not replay stale background jobs.
+4. If Redis is enabled, run `FLUSHALL` before routing traffic to `memoh-oss`.
+
+### Handling failed migrations
+
+**Warning:** Production schema upgrades are forward-only. Never run `goose down`.
+
+Standard transactional migrations roll back automatically without leaving a dirty version row. If a `-- +goose NO TRANSACTION` migration (such as `CREATE INDEX CONCURRENTLY`) fails mid-way, follow these steps:
+
+1. Query `pg_index WHERE NOT indisvalid` to find any invalid index.
+2. Drop each invalid index as `role_migrator` with `DROP INDEX CONCURRENTLY IF EXISTS index_name`.
+3. Re-run migrations.
+
+## Next steps
+
+- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, team invitations, and the `memoh` CLI in [Authentication and access control](authentication.md).
+- Configure personal inbox preferences, plain-text templates, and locales in [Personal inbox, preferences, and localization](notifications-and-inbox.md).

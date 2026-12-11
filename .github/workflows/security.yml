@@ -1,0 +1,241 @@
+name: Security
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+
+jobs:
+  secrets:
+    name: Secret Scan (gitleaks)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: aqua:gitleaks/gitleaks
+
+      - name: Scan PR commit range for leaked secrets
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          GITLEAKS_LOG_OPTS="${BASE_SHA}..HEAD" mise run sec:secrets
+
+      - name: Scan full repository history for leaked secrets
+        if: github.event_name != 'pull_request'
+        run: mise run sec:secrets
+
+  dependency-review:
+    name: Dependency Review (Public OSS)
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check Dependency Review API availability
+        id: probe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          headers_file=$(mktemp)
+          headers_clean=$(mktemp)
+          body_file=$(mktemp)
+          trap 'rm -f "${headers_file}" "${headers_clean}" "${body_file}"' EXIT
+
+          compare_url="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/dependency-graph/compare/${BASE_SHA}...${HEAD_SHA}?per_page=1"
+          compare_status=$(curl -sS --connect-timeout 10 --max-time 30 \
+            -D "${headers_file}" \
+            -o "${body_file}" \
+            -w '%{http_code}' \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${compare_url}" || true)
+          compare_status="${compare_status:-000}"
+
+          if [ "${compare_status}" = "200" ]; then
+            echo "Dependency Review API is available on ${GITHUB_REPOSITORY} (HTTP 200); running dependency-review-action."
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          tr -d '\r' < "${headers_file}" > "${headers_clean}"
+          is_rate_limit=false
+          if grep -qiE '^x-ratelimit-remaining:[[:space:]]*0[[:space:]]*$' "${headers_clean}" \
+            || grep -qiE '^retry-after:' "${headers_clean}" \
+            || grep -qi 'rate limit' "${body_file}"; then
+            is_rate_limit=true
+          fi
+
+          if [ "${compare_status}" = "403" ] && [ "${is_rate_limit}" = "false" ]; then
+            api_msg=$(jq -r '.message // empty' "${body_file}" 2>/dev/null | tr '\r\n' '  ' | sed 's/[[:space:]]*$//' || true)
+            sbom_status=$(curl -sS --connect-timeout 10 --max-time 30 \
+              -o /dev/null \
+              -w '%{http_code}' \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" || true)
+            sbom_status="${sbom_status:-000}"
+
+            if [ "${sbom_status}" = "404" ]; then
+              reason="GitHub Dependency graph is disabled on ${GITHUB_REPOSITORY} (dependency-graph/compare returned HTTP 403${api_msg:+: ${api_msg}}; dependency-graph/sbom returned HTTP 404)."
+              fix="Enable Dependency graph in repository Settings -> Code security -> Dependency graph (free for public repositories)."
+            else
+              reason="GitHub Dependency Review API is unavailable on ${GITHUB_REPOSITORY} (dependency-graph/compare returned HTTP 403${api_msg:+: ${api_msg}}; dependency-graph/sbom returned HTTP ${sbom_status}, e.g. private repository without GitHub Advanced Security)."
+              fix="Ensure the repository is public with Dependency graph enabled, or enable GitHub Advanced Security for private repositories."
+            fi
+
+            echo "Skipping Dependency Review: ${reason}"
+            echo "How to enable: ${fix}"
+            echo "Remaining coverage: The 'Vulnerability & OSV Scan (SARIF)' job in this workflow still runs govulncheck, pnpm audit --audit-level=high, and OSV-Scanner."
+            echo "::notice title=Dependency Review skipped::${reason} ${fix} Fallback scans (govulncheck, pnpm audit, OSV-Scanner) still run in Vulnerability & OSV Scan."
+
+            {
+              echo "### Dependency Review skipped"
+              echo ""
+              echo "- **Reason**: ${reason}"
+              echo "- **How to enable**: ${fix}"
+              echo "- **Remaining coverage in this run**: \`Vulnerability & OSV Scan (SARIF)\` still runs \`govulncheck\`, \`pnpm audit --audit-level=high\`, and \`OSV-Scanner\`."
+            } >> "${GITHUB_STEP_SUMMARY}"
+
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          echo "Dependency Review API pre-check returned HTTP ${compare_status} (rate_limit=${is_rate_limit}); continuing to dependency-review-action for retries and full diagnostics."
+          echo "enabled=true" >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.probe.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes for High+ vulnerabilities
+        if: steps.probe.outputs.enabled == 'true'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  vuln-and-osv:
+    name: Vulnerability & OSV Scan (SARIF)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      security-events: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go node pnpm aqua:google/osv-scanner
+
+      - name: Restore Go and pnpm caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.local/share/pnpm/store
+          key: oss-sec-${{ runner.os }}-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml', 'mise.toml') }}
+          restore-keys: |
+            oss-sec-${{ runner.os }}-
+
+      - name: Run govulncheck reachability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: Run pnpm high-severity dependency audit
+        run: pnpm --dir web audit --audit-level=high
+
+      - name: Run OSV-Scanner and emit SARIF
+        id: osv
+        run: |
+          set -euo pipefail
+          set +e
+          osv-scanner scan source --config .osv-scanner.toml --format=sarif --output=osv.sarif -r .
+          status=$?
+          set -e
+          echo "exit_code=${status}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload OSV-Scanner SARIF to GitHub Code Scanning
+        if: always() && hashFiles('osv.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: osv.sarif
+          category: osv-scanner
+
+      - name: Enforce OSV-Scanner exit status
+        if: steps.osv.outputs.exit_code != '0'
+        env:
+          OSV_EXIT: ${{ steps.osv.outputs.exit_code }}
+        run: |
+          set -euo pipefail
+          osv-scanner scan source --config .osv-scanner.toml --format=gh-annotations -r . || true
+          exit "${OSV_EXIT}"
+
+  codeql:
+    name: CodeQL SAST (${{ matrix.language }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [go, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go node pnpm
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: "/language:${{ matrix.language }}"

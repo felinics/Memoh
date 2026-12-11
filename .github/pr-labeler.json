@@ -1,0 +1,42 @@
+{
+  "exclude_from_size": [
+    "api/gen/**",
+    "**/sqlcgen/**",
+    "**/*.gen.md",
+    "deploy/configs/**/*.schema.json",
+    "**/dist/**",
+    "web/packages/*/src/gen/**",
+    "web/pnpm-lock.yaml",
+    "go.sum"
+  ],
+  "size_thresholds": [
+    { "label": "size:XS", "max_lines": 50 },
+    { "label": "size:S", "max_lines": 200 },
+    { "label": "size:M", "max_lines": 500 },
+    { "label": "size:L", "max_lines": 1000 },
+    { "label": "size:XL", "max_lines": null }
+  ],
+  "title_type_labels": {
+    "feat": "feat",
+    "fix": "fix",
+    "perf": "perf",
+    "refactor": "refactor",
+    "docs": "docs",
+    "test": "test",
+    "ci": "ci",
+    "chore": "chore"
+  },
+  "risk_rules": {
+    "risk:migrations": ["db/migrations/**"],
+    "risk:auth": ["domains/iam/**", "kernel/authctx/**", "kernel/crypto/**"],
+    "risk:kernel": [
+      "kernel/db/**",
+      "kernel/httpkit/**",
+      "kernel/rpckit/**",
+      "kernel/jobs/**",
+      "kernel/events/**"
+    ],
+    "risk:policy": ["policy/**", ".golangci.yml", "tools/migrationlint/**"],
+    "risk:ci": [".github/**", ".githooks/**", "Dockerfile", "mise.toml", ".mise/**"]
+  }
+}

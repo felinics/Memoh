@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+msg_file="${1:?commit message file path required}"
+first_line="$(head -n 1 "${msg_file}" | tr -d '\r')"
+
+# Allow Git-generated merge, revert, fixup, and squash subjects.
+if grep -Eq '^(Merge |Revert "|(fixup|squash)! )' <<<"${first_line}"; then
+  exit 0
+fi
+
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|wip)(\([a-z0-9._/-]+\))?!?: .+'
+if ! grep -Eq "${pattern}" <<<"${first_line}"; then
+  cat >&2 <<EOF
+commit-msg: invalid commit subject:
+  ${first_line}
+
+Expected Conventional Commits format:
+  <type>[(<scope>)][!]: <summary>
+
+Allowed types:
+  feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert, wip
+
+Examples:
+  feat(iam): add staff OIDC session revocation
+  fix(notifications): preserve template dist directory in gitignore
+  chore(dev): parameterize compose ports for parallel worktrees
+EOF
+  exit 1
+fi

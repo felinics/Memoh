@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package memoh.notifications.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1;notificationsv1";
+
+// Severity classifies display urgency for personal in-app inbox items.
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARNING = 2;
+  SEVERITY_CRITICAL = 3;
+}
+
+// ReadStateFilter filters personal inbox items by read state.
+enum ReadStateFilter {
+  READ_STATE_FILTER_UNSPECIFIED = 0;
+  READ_STATE_FILTER_UNREAD = 1;
+  READ_STATE_FILTER_READ = 2;
+}
+
+// OptOutPolicy declares whether recipients may disable delivery for a notification category.
+enum OptOutPolicy {
+  OPT_OUT_POLICY_UNSPECIFIED = 0;
+  OPT_OUT_POLICY_REQUIRED = 1;
+  OPT_OUT_POLICY_CONFIGURABLE = 2;
+}
+
+// InboxItem represents a personal in-app notification item.
+message InboxItem {
+  string id = 1;
+  string recipient_user_id = 2;
+  optional string scope_team_id = 3;
+  string category = 4;
+  Severity severity = 5;
+  string title = 6;
+  string body = 7;
+  optional string action_path = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp read_at = 10;
+  string locale = 11;
+}
+
+// ChannelPreference represents the effective preference, default, and inheritance status
+// for one delivery channel within a notification category.
+message ChannelPreference {
+  string channel = 1;
+  bool enabled = 2;
+  bool default_enabled = 3;
+  bool inherited = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+// CategoryPreference pairs a registered notification category's opt-out policy
+// with per-channel effective preferences at the requested scope.
+message CategoryPreference {
+  string category = 1;
+  OptOutPolicy opt_out_policy = 2;
+  optional string scope_team_id = 3;
+  repeated ChannelPreference channels = 4;
+}
+
+// ChannelPreferencePatch sets an explicit toggle or resets an override for one (category, channel) pair.
+message ChannelPreferencePatch {
+  string category = 1;
+  string channel = 2;
+  oneof action {
+    bool enabled = 3;
+    bool reset_to_default = 4;
+  }
+}

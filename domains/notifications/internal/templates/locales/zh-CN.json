@@ -1,0 +1,24 @@
+{
+  "_meta": {
+    "dir": "ltr"
+  },
+  "inbox": {
+    "security_alert": {
+      "title": "您的 {app_name} 账号发生安全变更",
+      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，请立即清理活跃登录会话。"
+    }
+  },
+  "security_alert": {
+    "summary": {
+      "email_change_collision": "收到一次账号邮箱换绑尝试，但目标邮箱已被其他账号占用，申请已自动拒绝。",
+      "email_change_requested": "有人请求将您的登录邮箱更改为 {new_email}。",
+      "email_changed": "您的主登录邮箱已成功变更为 {new_email}。",
+      "oauth_linked": "已关联第三方登录方式：{provider}。",
+      "oauth_unlinked": "已解除第三方登录方式：{provider}。",
+      "passkey_added": "您的账号已新增一把通行密钥（Passkey）。",
+      "passkey_removed": "您账号上的一把通行密钥（Passkey）已被移除。",
+      "totp_enabled": "已启用双因素身份验证器（TOTP）。",
+      "totp_disabled": "已停用双因素身份验证器（TOTP）。"
+    }
+  }
+}

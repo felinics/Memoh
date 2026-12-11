@@ -1,0 +1,10 @@
+# OSV-Scanner vulnerability exception policy for Memoh OSS.
+# Keep this file empty whenever possible. Any temporary waiver for an
+# unreachable transitive advisory (verified via `govulncheck`) MUST include
+# a short `ignoreUntil` expiration date (<= 30 days) and a clear `reason`.
+#
+# Example:
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2026-12-31
+# reason = "Unreachable per govulncheck; waiting on upstream patch release."

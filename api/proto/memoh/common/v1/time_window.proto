@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package memoh.common.v1;
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1;commonv1";
+
+// TimeWindow selects a fixed bounded aggregation window for time-series queries.
+enum TimeWindow {
+  TIME_WINDOW_UNSPECIFIED = 0;
+  // Rolling 24-hour window aggregated into hourly buckets.
+  TIME_WINDOW_LAST_24H = 1;
+  // Rolling 7-day window aggregated into timezone-aligned calendar-day buckets.
+  TIME_WINDOW_LAST_7D = 2;
+  // Rolling 30-day window aggregated into timezone-aligned calendar-day buckets.
+  TIME_WINDOW_LAST_30D = 3;
+  // Rolling 1-hour window aggregated into 1-minute buckets.
+  TIME_WINDOW_LAST_1H = 4;
+}

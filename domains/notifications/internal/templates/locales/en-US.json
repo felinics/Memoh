@@ -1,0 +1,24 @@
+{
+  "_meta": {
+    "dir": "ltr"
+  },
+  "inbox": {
+    "security_alert": {
+      "title": "Security alert on your {app_name} account",
+      "body": "{summary} (UTC: {occurred_at}). If this was not you, revoke active sessions immediately."
+    }
+  },
+  "security_alert": {
+    "summary": {
+      "email_change_collision": "An email change attempt targeted an email already associated with another account and was rejected.",
+      "email_change_requested": "An email change to {new_email} was requested on your account.",
+      "email_changed": "Your primary email address was changed to {new_email}.",
+      "oauth_linked": "Linked external OAuth provider ({provider}).",
+      "oauth_unlinked": "Unlinked external OAuth provider ({provider}).",
+      "passkey_added": "A new passkey was registered on your account.",
+      "passkey_removed": "A passkey was removed from your account.",
+      "totp_enabled": "Two-factor authenticator app (TOTP) was enabled.",
+      "totp_disabled": "Two-factor authenticator app (TOTP) was disabled."
+    }
+  }
+}

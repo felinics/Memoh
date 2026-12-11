@@ -1,0 +1,67 @@
+name: Bug Report
+description: Report a reproducible defect in Memoh.
+title: "[Bug]: "
+labels:
+  - bug
+  - triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check existing issues before filing a new report.
+        Do **not** report security vulnerabilities here — use GitHub Security Advisories instead.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Select the primary area affected by this bug.
+      options:
+        - IAM
+        - Notifications
+        - Site
+        - Kernel / Runtime
+        - Database / Migrations
+        - Web SDK
+        - Local Dev / Docker
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A concise description of the unexpected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands, RPC calls, or configuration required to reproduce.
+      placeholder: |
+        1. Start local stack with ...
+        2. Send request to ...
+        3. Observe error ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / Commit SHA
+      description: Output of `git rev-parse --short HEAD` or container image tag.
+      placeholder: "e.g. v2.0.0 or abc1234"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or stack trace
+      description: Paste redacted logs (remove secrets, tokens, and personal data).
+      render: text

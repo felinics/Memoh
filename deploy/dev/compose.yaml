@@ -1,0 +1,183 @@
+name: ${COMPOSE_PROJECT_NAME:-memoh-dev}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev
+      POSTGRES_DB: postgres
+    ports:
+      - "${DEV_PG_PORT:-15432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d memoh"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    ports:
+      - "${DEV_REDIS_PORT:-16379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    ports:
+      - "${DEV_MAILPIT_SMTP_PORT:-11025}:1025"
+      - "${DEV_MAILPIT_HTTP_PORT:-18025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  s3:
+    image: rustfs/rustfs:1.0.7
+    restart: unless-stopped
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${DEV_S3_ACCESS_KEY:-memoh_dev}
+      RUSTFS_SECRET_KEY: ${DEV_S3_SECRET_KEY:-memoh_dev_secret}
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${DEV_S3_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      RUSTFS_OBS_LOGGER_LEVEL: warn
+      DEV_S3_BUCKET: ${DEV_S3_BUCKET:-memoh-dev}
+    ports:
+      - "${DEV_S3_PORT:-19000}:9000"
+      - "${DEV_S3_CONSOLE_PORT:-19001}:9001"
+    volumes:
+      - s3data:/data
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        rm -f /tmp/.s3-bucket-ready
+        /entrypoint.sh rustfs &
+        server_pid=$$!
+        trap 'kill -TERM "$$server_pid" 2>/dev/null || true; wait "$$server_pid" 2>/dev/null || true; exit 0' TERM INT
+        attempt=0
+        until curl -fsS http://127.0.0.1:9000/health >/dev/null 2>&1; do
+          kill -0 "$$server_pid" 2>/dev/null || wait "$$server_pid"
+          attempt=$$((attempt + 1))
+          if [ "$$attempt" -ge 60 ]; then
+            echo "s3 did not become healthy in time" >&2
+            kill -TERM "$$server_pid" 2>/dev/null || true
+            exit 1
+          fi
+          sleep 0.5
+        done
+        code=$$(curl -sS -o /dev/null -w '%{http_code}' \
+          --aws-sigv4 "aws:amz:us-east-1:s3" \
+          --user "$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}" \
+          -I "http://127.0.0.1:9000/$${DEV_S3_BUCKET}")
+        if [ "$$code" != "200" ]; then
+          code=$$(curl -sS -o /dev/null -w '%{http_code}' \
+            --aws-sigv4 "aws:amz:us-east-1:s3" \
+            --user "$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}" \
+            -X PUT "http://127.0.0.1:9000/$${DEV_S3_BUCKET}")
+          if [ "$$code" != "200" ] && [ "$$code" != "409" ]; then
+            echo "failed to initialize s3 bucket $${DEV_S3_BUCKET} (http $${code})" >&2
+            kill -TERM "$$server_pid" 2>/dev/null || true
+            exit 1
+          fi
+        fi
+        touch /tmp/.s3-bucket-ready
+        wait "$$server_pid"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/.s3-bucket-ready && curl -fsS http://127.0.0.1:9000/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  mock-oidc:
+    image: ghcr.io/dexidp/dex:v2.46.0-alpine
+    restart: unless-stopped
+    environment:
+      DEV_MOCK_OIDC_PORT: ${DEV_MOCK_OIDC_PORT:-18095}
+      DEV_PUBLIC_PORT: ${DEV_PUBLIC_PORT:-18080}
+    ports:
+      - "${DEV_MOCK_OIDC_PORT:-18095}:8080"
+    volumes:
+      - ./mock-oidc:/etc/dex/conf:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        src=/etc/dex/conf/config.template.yaml
+        if [ -f /etc/dex/conf/config.local.yaml ]; then
+          src=/etc/dex/conf/config.local.yaml
+        fi
+        sed \
+          -e "s|__MOCK_OIDC_PORT__|$${DEV_MOCK_OIDC_PORT}|g" \
+          -e "s|__PUBLIC_PORT__|$${DEV_PUBLIC_PORT}|g" \
+          "$${src}" > /tmp/dex-config.yaml
+        exec dex serve /tmp/dex-config.yaml
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/default/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.42.0
+    profiles: ["obs"]
+    restart: unless-stopped
+    ports:
+      - "${DEV_GRAFANA_PORT:-13000}:3000"
+      - "${DEV_OTLP_GRPC_PORT:-14317}:4317"
+      - "${DEV_OTLP_HTTP_PORT:-14318}:4318"
+    healthcheck:
+      test: ["CMD", "/otel-lgtm/docker/healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  memoh-oss:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    ports:
+      - "${DEV_PUBLIC_PORT:-18080}:18080"
+      - "${DEV_INTERNAL_PORT:-19090}:19090"
+    volumes:
+      - ../configs/oss.yaml:/etc/memoh/oss.yaml:ro
+    command: ["-config", "/etc/memoh/oss.yaml"]
+    environment:
+      MEMOH_INTERNAL_RPC__ENABLED: "${DEV_INTERNAL_RPC_ENABLED:-true}"
+      MEMOH_INTERNAL_RPC__SHARED_SECRET: "dev-internal-rpc-shared-secret-change-me"
+      MEMOH_DB__DSN: "postgres://role_app_tenant:app_tenant_dev@postgres:5432/memoh?sslmode=disable"
+      MEMOH_WORKER_DB__DSN: "postgres://role_worker:worker_dev@postgres:5432/memoh?sslmode=disable"
+      MEMOH_MIGRATOR__DSN: "postgres://role_migrator:migrator_dev@postgres:5432/memoh?sslmode=disable"
+      MEMOH_REDIS__ADDRS: "redis:6379"
+      MEMOH_STORAGE__ENDPOINT: "http://s3:9000"
+      MEMOH_STORAGE__PUBLIC_ENDPOINT: "http://127.0.0.1:${DEV_S3_PORT:-19000}"
+      MEMOH_STORAGE__REGION: "us-east-1"
+      MEMOH_STORAGE__BUCKET: "${DEV_S3_BUCKET:-memoh-dev}"
+      MEMOH_STORAGE__ACCESS_KEY_ID: "${DEV_S3_ACCESS_KEY:-memoh_dev}"
+      MEMOH_STORAGE__SECRET_ACCESS_KEY: "${DEV_S3_SECRET_KEY:-memoh_dev_secret}"
+      MEMOH_STORAGE__USE_PATH_STYLE: "true"
+
+volumes:
+  pgdata:
+  s3data:

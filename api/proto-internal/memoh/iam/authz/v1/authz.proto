@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package memoh.iam.authz.v1;
+
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1;iamauthzv1";
+
+message ResolveAccessRequest {
+  string bearer_token = 1;
+  string credential_kind = 2;
+  string team_id = 3;
+  repeated string required_permissions = 4;
+}
+
+message ResolveAccessResponse {
+  bool valid = 1;
+  bool allowed = 2;
+  string plane = 3;
+  string credential_kind = 4;
+  string credential_id = 5;
+  string actor_id = 6;
+  string team_id = 7;
+  string user_status = 8;
+  string team_status = 9;
+  repeated string permissions = 10;
+  int32 cache_ttl_seconds = 11;
+}
+
+// AuthzService exposes :19090 H2C bearer verification and team-scope resolution for trusted data-plane gateways.
+service AuthzService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
+
+  // ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
+  rpc ResolveAccess(ResolveAccessRequest) returns (ResolveAccessResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+}

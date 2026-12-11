@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package memoh.template.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1;templatev1";
+
+// Item represents a team-scoped resource in the golden-path template domain.
+message Item {
+  string id = 1;
+  string team_id = 2;
+  string name = 3;
+  string created_by = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+// GetStatusRequest queries the status of the template domain for the active team.
+message GetStatusRequest {}
+
+// GetStatusResponse returns the status and optional sample items for the active team.
+message GetStatusResponse {
+  string status = 1;
+  string team_id = 2;
+  repeated Item items = 3;
+}
+
+// TemplateService exposes reference ConnectRPC procedures for domains/_template.
+service TemplateService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // GetStatus verifies complete-mediation authorization and RLS team scope for the template domain.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "template:read"
+    };
+  }
+}

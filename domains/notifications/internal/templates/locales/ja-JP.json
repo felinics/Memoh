@@ -1,0 +1,24 @@
+{
+  "_meta": {
+    "dir": "ltr"
+  },
+  "inbox": {
+    "security_alert": {
+      "title": "{app_name} アカウントのセキュリティ通知",
+      "body": "{summary}（UTC：{occurred_at}）。お心当たりがない場合は、直ちにアクティブなセッションを無効化してください。"
+    }
+  },
+  "security_alert": {
+    "summary": {
+      "email_change_collision": "他のアカウントに紐づけられているメールアドレスへの変更が試行されたため、自動的に拒否されました。",
+      "email_change_requested": "アカウントのメールアドレスを {new_email} に変更するリクエストがありました。",
+      "email_changed": "メインのメールアドレスが {new_email} に変更されました。",
+      "oauth_linked": "外部 OAuth プロバイダー（{provider}）が連携されました。",
+      "oauth_unlinked": "外部 OAuth プロバイダー（{provider}）の連携が解除されました。",
+      "passkey_added": "アカウントに新しいパスキーが登録されました。",
+      "passkey_removed": "アカウントからパスキーが削除されました。",
+      "totp_enabled": "二要素認証アプリ（TOTP）が有効化されました。",
+      "totp_disabled": "二要素認証アプリ（TOTP）が無効化されました。"
+    }
+  }
+}

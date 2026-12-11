@@ -1,0 +1,29 @@
+# Enforce consistent LF line endings across all text files.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.sql text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.tmpl text eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.pdf binary
+
+# Mark generated artifacts so GitHub diffs collapse them by default.
+api/gen/** linguist-generated=true
+**/sqlcgen/** linguist-generated=true
+**/*.gen.md linguist-generated=true
+deploy/configs/*.schema.json linguist-generated=true
+deploy/configs/schemas/*.schema.json linguist-generated=true
+**/templates/dist/** linguist-generated=true
+**/notifications/dist/** linguist-generated=true
+**/web/packages/*/src/gen/** linguist-generated=true
+**/pnpm-lock.yaml linguist-generated=true

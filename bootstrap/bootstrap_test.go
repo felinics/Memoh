@@ -1,0 +1,1595 @@
+package bootstrap_test
+
+import (
+	"context"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"uuid"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/grpcreflect/v2"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1/iamauthzv1connect"
+	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1/notificationsv1connect"
+	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
+	"github.com/felinics/memoh/v2/bootstrap"
+	"github.com/felinics/memoh/v2/domains/iam"
+	iampub "github.com/felinics/memoh/v2/domains/iam/public"
+	notifpub "github.com/felinics/memoh/v2/domains/notifications/public"
+	notifspi "github.com/felinics/memoh/v2/domains/notifications/spi"
+	"github.com/felinics/memoh/v2/kernel/apperr"
+	"github.com/felinics/memoh/v2/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/kernel/authctx"
+	"github.com/felinics/memoh/v2/kernel/circuitbreaker"
+	"github.com/felinics/memoh/v2/kernel/config"
+	"github.com/felinics/memoh/v2/kernel/crypto"
+	"github.com/felinics/memoh/v2/kernel/db"
+	"github.com/felinics/memoh/v2/kernel/events"
+	"github.com/felinics/memoh/v2/kernel/flags"
+	"github.com/felinics/memoh/v2/kernel/httpkit"
+	"github.com/felinics/memoh/v2/kernel/jobs"
+	"github.com/felinics/memoh/v2/kernel/rpckit"
+	"github.com/felinics/memoh/v2/kernel/rpckit/rpckittest"
+	"github.com/felinics/memoh/v2/kernel/storage"
+	"github.com/felinics/memoh/v2/kernel/telemetry/telemetrytest"
+)
+
+// reValidOperationID matches stable lowerCamelCase ("streamLLMRelay") or kebab-case ("webhook-provider") IDs.
+var reValidOperationID = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*(-[a-z0-9]+)*$`)
+
+type credentialResolverFunc func(context.Context, iampub.CredentialRequest) (authctx.AuthContext, error)
+
+type stubWorkerCloser struct {
+	closed atomic.Int32
+}
+
+func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
+	t.Parallel()
+
+	// 1. Default OSS APIConfig keeps internal_rpc disabled (nil router/registrar/server).
+	defaultCfg := bootstrap.DefaultAPIConfig()
+	defaultAsm, err := bootstrap.BuildOfflineRoutersAndWorkers(defaultCfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers(default): %v", err)
+	}
+	t.Cleanup(func() { _ = defaultAsm.Close() })
+	if defaultAsm.InternalRouter != nil || defaultAsm.InternalRegistrar != nil {
+		t.Fatal("expected nil InternalRouter and InternalRegistrar when internal_rpc.enabled=false")
+	}
+	defaultServers := bootstrap.NewHTTPServers(defaultCfg, defaultAsm, nil)
+	if defaultServers.Public == nil || defaultServers.InternalRPC != nil {
+		t.Fatalf("unexpected default HTTPServers: public=%v internal=%v",
+			defaultServers.Public != nil, defaultServers.InternalRPC != nil)
+	}
+
+	// 2. Opt-in internal_rpc APIConfig mounts public and internal planes cleanly.
+	allPlanesCfg := bootstrap.DefaultAPIConfig()
+	allPlanesCfg.InternalRPC.Enabled = true
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(allPlanesCfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers(allPlanes): %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	if valErr := asm.PublicRegistrar.ValidateAllAnnotated(); valErr != nil {
+		t.Fatalf("PublicRegistrar.ValidateAllAnnotated() failed: %v", valErr)
+	}
+	if valErr := asm.InternalRegistrar.ValidateAllAnnotated(); valErr != nil {
+		t.Fatalf("InternalRegistrar.ValidateAllAnnotated() failed: %v", valErr)
+	}
+
+	pubProcs := asm.PublicRegistrar.Procedures()
+	if len(pubProcs) == 0 {
+		t.Fatal("expected non-empty PublicRegistrar procedures")
+	}
+	validateRegistrarProcedures(t, "public", pubProcs)
+
+	validateUniqueStrings(t, "public_connect_prefixes", asm.PublicRouter.ConnectPrefixes())
+	if len(asm.PublicRouter.ConnectPrefixes()) == 0 {
+		t.Fatal("expected mounted ConnectRPC service prefixes on PublicRouter")
+	}
+
+	seenOps := make(map[string]string)
+	validateRouterRoutes(t, "public", asm.PublicRouter.Routes(), seenOps)
+
+	// Verify /healthz and /readyz probes respond cleanly on public and internal routers offline.
+	for name, rt := range map[string]*httpkit.Router{
+		"public":   asm.PublicRouter,
+		"internal": asm.InternalRouter,
+	} {
+		for _, probePath := range []string{"/healthz", "/readyz"} {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, probePath, nil)
+			rec := httptest.NewRecorder()
+			rt.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s %s returned %d, want 200", name, probePath, rec.Code)
+			}
+		}
+	}
+
+	// Verify River queue and consumer registration (zero orphan queues).
+	queues := asm.Workers.Queues()
+	if maxW, ok := queues[bootstrap.DomainEventsQueue]; !ok || maxW <= 0 {
+		t.Fatalf("expected queue %q registered on Workers, got %v", bootstrap.DomainEventsQueue, queues)
+	}
+	if !slices.Contains(asm.Workers.Kinds(), (events.DeliverEventJobArgs{}).Kind()) {
+		t.Fatalf("expected worker kind %q registered on Workers, got %v", (events.DeliverEventJobArgs{}).Kind(), asm.Workers.Kinds())
+	}
+	if slices.Contains(asm.Workers.Kinds(), "kernel.domain_event_fanout") {
+		t.Fatalf("did not expect obsolete kernel.domain_event_fanout worker on Workers, got %v", asm.Workers.Kinds())
+	}
+	if asm.Notifications == nil || asm.Notifications.InAppWriter() == nil || asm.Notifications.PreferenceReader() == nil {
+		t.Fatal("expected non-nil Notifications module, InAppWriter, and PreferenceReader on Assembly")
+	}
+
+	// Verify custom subscriber queues declared via Extension.RegisterEventSubscribers are auto-registered on Workers.
+	customAsm, err := bootstrap.AssembleWithExtension(
+		bootstrap.DefaultAPIConfig(),
+		bootstrap.InfraDeps{},
+		bootstrap.Extension{
+			RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
+				reg.Register(events.Subscriber{
+					Name:         "ext.webhook_notifier",
+					EventTypes:   []string{iampub.EventTeamCreatedV1},
+					Queue:        "webhook_events",
+					HandleEffect: func(_ context.Context, _ events.StoredEvent) error { return nil },
+				})
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("AssembleWithExtension(custom subscriber): %v", err)
+	}
+	if maxW, ok := customAsm.Workers.Queues()["webhook_events"]; !ok || maxW <= 0 {
+		t.Fatalf("expected custom subscriber queue webhook_events registered on Workers, got %v", customAsm.Workers.Queues())
+	}
+
+	if asm.IAM == nil || asm.EventSubscribers == nil || asm.Container == nil {
+		t.Fatal("expected non-nil IAM, EventSubscribers, and Container on OSS Assembly")
+	}
+
+	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
+		defaultAsm.PublicRouter,
+		defaultCfg.Edge,
+		bootstrap.NewPublicAuthenticator(defaultCfg, nil),
+		nil,
+	))
+	pubSrv.Start()
+
+	siteClient := sitev1connect.NewSiteServiceClient(rpckit.NewClient(pubSrv.Client(), pubSrv.URL))
+	metaResp, err := siteClient.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	if err != nil {
+		t.Fatalf("SiteService.GetSiteMeta failed on OSS public router: %v", err)
+	}
+	caps := metaResp.GetCapabilities()
+	if metaResp.GetEdition() != "oss" ||
+		caps.GetOpenSignup() ||
+		caps.GetWaitlistEnabled() ||
+		!caps.GetAllowTeamInviteSignup() ||
+		caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_SINGLE ||
+		!slices.Equal(caps.GetAuthMethods(), []string{"password"}) ||
+		!slices.Equal(caps.GetFeatures(), []string{"iam.invite_link", "iam.totp", "notifications.in_app"}) ||
+		metaResp.GetDefaultLocale() != "en-US" ||
+		!slices.Equal(metaResp.GetSupportedLocales(), []string{"en-US", "zh-CN", "zh-HK", "ja-JP"}) {
+		t.Fatalf("unexpected OSS SiteMeta: %+v", metaResp)
+	}
+}
+
+func validateRegistrarProcedures(
+	t *testing.T,
+	regName string,
+	procs []rpckit.ProcedureMeta,
+) {
+	t.Helper()
+
+	seenProc := make(map[string]bool, len(procs))
+	for _, p := range procs {
+		if !p.Annotated {
+			t.Errorf("[%s] procedure %s is missing valid (memoh.common.v1.method_auth) annotation", regName, p.Procedure)
+		}
+		if seenProc[p.Procedure] {
+			t.Errorf("[%s] duplicate procedure %q", regName, p.Procedure)
+		}
+		seenProc[p.Procedure] = true
+
+		if p.Plane != commonv1.Plane_PLANE_CUSTOMER {
+			t.Errorf("[%s] public registrar procedure %s must declare PLANE_CUSTOMER, got %v", regName, p.Procedure, p.Plane)
+		}
+		if p.Auth == commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED && p.Scope == commonv1.AuthScope_AUTH_SCOPE_TEAM && strings.TrimSpace(string(p.Permission)) == "" {
+			t.Errorf("[%s] team-scoped procedure %s must declare an explicit permission", regName, p.Procedure)
+		}
+	}
+}
+
+func validateUniqueStrings(t *testing.T, label string, items []string) {
+	t.Helper()
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		if seen[item] {
+			t.Errorf("[%s] duplicate entry %q", label, item)
+		}
+		seen[item] = true
+	}
+}
+
+func validateRouterRoutes(
+	t *testing.T,
+	routerName string,
+	routes []httpkit.RouteMeta,
+	seenOps map[string]string,
+) {
+	t.Helper()
+
+	seenMethodPath := make(map[string]string, len(routes))
+	for _, rt := range routes {
+		if rt.Method == "" || rt.Path == "" {
+			t.Errorf("[%s] route has empty method or path: %+v", routerName, rt)
+		}
+		key := rt.Method + " " + rt.Path
+		if prevOp, dup := seenMethodPath[key]; dup {
+			t.Errorf("[%s] duplicate (Method, Path) %q between %q and %q", routerName, key, prevOp, rt.OperationID)
+		}
+		seenMethodPath[key] = rt.OperationID
+
+		if !reValidOperationID.MatchString(rt.OperationID) {
+			t.Errorf("[%s] invalid OperationID %q on %s", routerName, rt.OperationID, key)
+		}
+		if prevRoute, dup := seenOps[rt.OperationID]; dup {
+			t.Errorf("[%s] duplicate OperationID %q across %s and %s", routerName, rt.OperationID, prevRoute, key)
+		}
+		seenOps[rt.OperationID] = routerName + ":" + key
+
+		if strings.TrimSpace(string(rt.Permission)) == "" {
+			t.Errorf("[%s] route %s (%s) has empty Permission", routerName, key, rt.OperationID)
+		}
+	}
+}
+
+func TestGlobalDomainErrorCodeUniqueness(t *testing.T) {
+	t.Parallel()
+
+	explicitCodes := []string{
+		iampub.CodeInvalidInput,
+		iampub.CodeEmailTaken,
+		iampub.CodeTeamSlugTaken,
+		iampub.CodeTeamNotFound,
+		iampub.CodeUserNotFound,
+		iampub.CodeMemberAlreadyExists,
+		iampub.CodeTeamForbidden,
+		iampub.CodeRegistrationDisabled,
+		iampub.CodeEmailDeliveryUnavailable,
+		iampub.CodeStoreFailed,
+		notifpub.CodeInvalidInput,
+		notifpub.CodeInboxItemNotFound,
+		notifpub.CodeMandatoryCategory,
+		notifpub.CodePreconditionFailed,
+		notifpub.CodeStoreFailed,
+	}
+	seenExplicit := make(map[string]bool, len(explicitCodes))
+	for _, code := range explicitCodes {
+		if strings.TrimSpace(code) == "" {
+			t.Fatal("domain error code must not be empty")
+		}
+		if seenExplicit[code] {
+			t.Fatalf("duplicate domain error code %q", code)
+		}
+		seenExplicit[code] = true
+	}
+
+	domainsDir := filepath.Join("..", "domains")
+	entries, err := os.ReadDir(domainsDir)
+	if err != nil {
+		t.Fatalf("read domains dir: %v", err)
+	}
+
+	seenAST := make(map[string]string)
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == "_template" || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		publicDir := filepath.Join(domainsDir, entry.Name(), "public")
+		pubFiles, globErr := filepath.Glob(filepath.Join(publicDir, "*.go"))
+		if globErr != nil {
+			t.Fatalf("glob %s: %v", publicDir, globErr)
+		}
+		for _, pubFile := range pubFiles {
+			if strings.HasSuffix(pubFile, "_test.go") {
+				continue
+			}
+			fset := token.NewFileSet()
+			parsed, parseErr := parser.ParseFile(fset, pubFile, nil, 0)
+			if parseErr != nil {
+				t.Fatalf("parse %s: %v", pubFile, parseErr)
+			}
+			for _, decl := range parsed.Decls {
+				gd, ok := decl.(*ast.GenDecl)
+				if !ok || gd.Tok != token.CONST {
+					continue
+				}
+				for _, spec := range gd.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, name := range vs.Names {
+						if !strings.HasPrefix(name.Name, "Code") || i >= len(vs.Values) {
+							continue
+						}
+						lit, ok := vs.Values[i].(*ast.BasicLit)
+						if !ok || lit.Kind != token.STRING {
+							continue
+						}
+						val, unqErr := strconv.Unquote(lit.Value)
+						if unqErr != nil {
+							t.Fatalf("unquote %s in %s: %v", name.Name, pubFile, unqErr)
+						}
+						if prevDomain, dup := seenAST[val]; dup {
+							t.Errorf("duplicate error code %q declared in both %s and %s", val, prevDomain, entry.Name())
+						}
+						seenAST[val] = entry.Name()
+					}
+				}
+			}
+		}
+	}
+	if len(seenAST) < len(explicitCodes) {
+		t.Fatalf("AST scan found %d error codes, expected at least %d", len(seenAST), len(explicitCodes))
+	}
+}
+
+func TestAllDevConfigsLoadAndValidateCleanly(t *testing.T) {
+	t.Parallel()
+
+	configsDir := filepath.Join("..", "deploy", "configs")
+	entries, err := os.ReadDir(configsDir)
+	if err != nil {
+		t.Fatalf("read %s: %v", configsDir, err)
+	}
+
+	loaders := map[string]func(path string) error{
+		"oss.yaml": func(p string) error {
+			cfg, loadErr := config.Load(bootstrap.DefaultAllInOneConfig(), []string{p}, "")
+			if loadErr != nil {
+				return loadErr
+			}
+			if cfg.DB.DSN.IsEmpty() || cfg.Migrator.DSN.IsEmpty() {
+				t.Fatal("expected non-empty db.dsn and migrator.dsn in oss.yaml")
+			}
+			if cfg.InternalRPC.Enabled {
+				t.Fatal("expected internal_rpc disabled by default in oss.yaml")
+			}
+			if cfg.Redis.Enabled() {
+				t.Fatalf("expected zero-Redis default in oss.yaml, got addrs=%v", cfg.Redis.Addrs)
+			}
+			if !cfg.Security.IsPrivateNetwork() {
+				t.Fatalf("expected security.transport_mode=private_network in oss.yaml, got %q", cfg.Security.TransportMode)
+			}
+			if cfg.PublicHTTP.Addr != ":18080" || cfg.InternalRPC.HTTP.Addr != ":19090" {
+				t.Fatalf("unexpected listener addrs in oss.yaml: %+v", cfg)
+			}
+			return nil
+		},
+		"oss.selfhost.example.yaml": func(p string) error {
+			_, loadErr := config.Load(bootstrap.DefaultAllInOneConfig(), []string{p}, "")
+			if loadErr == nil {
+				t.Fatal("expected oss.selfhost.example.yaml without env secrets to fail Validate()")
+			}
+			if strings.Contains(loadErr.Error(), "config: decode:") {
+				return loadErr
+			}
+			return nil
+		},
+	}
+
+	seenYAML := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		seenYAML[entry.Name()] = true
+		loader, ok := loaders[entry.Name()]
+		if !ok {
+			t.Fatalf("untested YAML config file %q in %s: register a contract loader in TestAllDevConfigsLoadAndValidateCleanly", entry.Name(), configsDir)
+		}
+		fullPath := filepath.Join(configsDir, entry.Name())
+		if loadErr := loader(fullPath); loadErr != nil {
+			t.Fatalf("config %s failed to load or validate: %v", fullPath, loadErr)
+		}
+	}
+
+	for wantFile := range loaders {
+		if !seenYAML[wantFile] {
+			t.Fatalf("expected %s to exist in %s", wantFile, configsDir)
+		}
+	}
+
+	ossPath := filepath.Join(configsDir, "oss.yaml")
+	if _, err := config.Load(bootstrap.DefaultAPIConfig(), []string{ossPath}, ""); err == nil {
+		t.Fatal("expected APIConfig to reject migrator/worker keys in oss.yaml via ErrorUnused")
+	}
+	if _, err := config.Load(bootstrap.DefaultWorkerProcessConfig(), []string{ossPath}, ""); err == nil {
+		t.Fatal("expected WorkerProcessConfig to reject API/migrator keys in oss.yaml via ErrorUnused")
+	}
+}
+
+func TestSelfHostExampleConfigValidatesWithTwoEnvVars(t *testing.T) {
+	t.Setenv("SELFHOST_TEST_SECURITY__SECRET_KEY", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
+	t.Setenv("SELFHOST_TEST_DB__DSN", "postgres://memoh:StrongSelfHostPass#2026@postgres:5432/memoh?sslmode=disable")
+
+	examplePath := filepath.Join("..", "deploy", "configs", "oss.selfhost.example.yaml")
+	cfg, err := config.Load(bootstrap.DefaultAllInOneConfig(), []string{examplePath}, "SELFHOST_TEST_")
+	if err != nil {
+		t.Fatalf("load oss.selfhost.example.yaml with 2 env vars failed: %v", err)
+	}
+	if cfg.Env != "production" || !cfg.Security.IsPrivateNetwork() || cfg.InternalRPC.Enabled || cfg.Redis.Enabled() {
+		t.Fatalf("unexpected selfhost example config: env=%q transport=%q internal=%v redis=%v",
+			cfg.Env, cfg.Security.TransportMode, cfg.InternalRPC.Enabled, cfg.Redis.Enabled())
+	}
+	if !cfg.Migrator.DSN.IsEmpty() || cfg.EffectiveMigratorConfig().DSN.ExposeSecret() != cfg.DB.DSN.ExposeSecret() {
+		t.Fatal("expected oss.selfhost.example.yaml to rely on single-DSN migrator fallback")
+	}
+}
+
+func TestPublicAuthenticatorRejectsSyntheticDevTokensEvenInLocalEnv(t *testing.T) {
+	t.Parallel()
+
+	devCfg := bootstrap.DefaultAPIConfig()
+	devCfg.Env = "local"
+	pubAuth := bootstrap.NewPublicAuthenticator(devCfg, nil)
+
+	const (
+		actorUUID = "01950000-0000-7000-8000-000000000001"
+		teamUUID  = "01950000-0000-7000-8000-000000000010"
+	)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	req.Header.Set("Authorization", "Bearer dev:"+actorUUID+":"+teamUUID+":OWNER")
+	if _, err := pubAuth.Authenticate(req); err == nil {
+		t.Fatal("expected synthetic Bearer dev:... customer token to be rejected even in env=local")
+	}
+
+	staffReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	staffReq.Header.Set("Authorization", "Bearer dev-staff:"+actorUUID+":SUPERADMIN")
+	if _, err := pubAuth.Authenticate(staffReq); err == nil {
+		t.Fatal("expected synthetic Bearer dev-staff:... token to be rejected on public plane")
+	}
+}
+
+func TestPublicAuthenticatorHonorsConfiguredTeamHeader(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "prod"
+	cfg.Edge.TeamHeader = "X-Custom-Tenant-Id"
+
+	pat, _, _, err := crypto.GenerateStructuredToken("mc_pat_live", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamID := uuid.NewV7()
+	actorID := uuid.NewV7()
+
+	authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
+		if !in.TeamSupplied || in.TeamID != teamID {
+			t.Errorf("expected custom team header %s to resolve team %s, got supplied=%v id=%s", cfg.Edge.TeamHeader, teamID, in.TeamSupplied, in.TeamID)
+		}
+		return authctx.AuthContext{
+			Plane:          authctx.PlaneMachine,
+			ActorID:        actorID,
+			TeamID:         teamID,
+			CredentialKind: authctx.CredentialPAT,
+			Permissions:    []authctx.Permission{iampub.PermTeamRead},
+		}, nil
+	}))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	req.Header.Set("Authorization", "Bearer "+pat)
+	req.Header.Set("X-Custom-Tenant-Id", iampub.TeamIDFromUUID(teamID).String())
+	ac, err := authn.Authenticate(req)
+	if err != nil {
+		t.Fatalf("Authenticate with custom TeamHeader failed: %v", err)
+	}
+	if ac.TeamID != teamID {
+		t.Fatalf("resolved TeamID = %s, want %s", ac.TeamID, teamID)
+	}
+}
+
+func (f credentialResolverFunc) ResolveCredential(ctx context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
+	return f(ctx, in)
+}
+
+func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
+	t.Parallel()
+	key, _, _, err := crypto.GenerateStructuredToken("mc_tk_live", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pat, _, _, err := crypto.GenerateStructuredToken("mc_pat_test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite, _, _, err := crypto.GenerateStructuredToken(iampub.TeamInvitationTokenPrefix, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := "xc" + key[2:]
+	const secure = "__Host-memoh_sid"
+	const local = "memoh_sid"
+	session := strings.Repeat("A", iampub.SessionTokenLength)
+	localSession := strings.Repeat("b", iampub.SessionTokenLength)
+	team := uuid.NewV4()
+	mismatch := uuid.NewV4()
+	actor := uuid.NewV4()
+
+	for _, tc := range []struct {
+		name, auth, cookie, header   string
+		local, supplied, reject      bool
+		kind                         authctx.CredentialKind
+		token                        string
+		requestedTeam, effectiveTeam uuid.UUID
+	}{
+		{name: "none"},
+		{name: "secure cookie", cookie: secure + "=" + session, kind: authctx.CredentialSession, token: session},
+		{name: "local cookie", cookie: local + "=" + localSession, local: true, kind: authctx.CredentialSession, token: localSession},
+		{name: "prefer secure cookie locally", cookie: local + "=" + localSession + "; " + secure + "=" + session, local: true, kind: authctx.CredentialSession, token: session},
+		{name: "ignore local cookie on HTTPS", cookie: local + "=" + localSession},
+		{name: "opaque bearer", auth: "Bearer " + session, cookie: secure + "=" + session, reject: true},
+		{name: "machine cookie", cookie: secure + "=" + key, reject: true},
+		{name: "explicit empty bearer", auth: "Bearer", cookie: secure + "=" + session, reject: true},
+		{name: "malformed bearer", auth: "Bearer " + tampered, cookie: secure + "=" + session, reject: true},
+		{name: "invalid team key CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(key), reject: true},
+		{name: "invalid PAT CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(pat), reject: true},
+		{name: "unrecognized structured token", auth: "Bearer " + invite, reject: true},
+		{name: "key bearer overrides cookie", auth: "bEaReR " + key, cookie: secure + "=" + session, kind: authctx.CredentialTeamAPIKey, token: key, effectiveTeam: team},
+		{name: "key mismatched team", auth: "Bearer " + key, header: mismatch.String(), supplied: true, requestedTeam: mismatch, kind: authctx.CredentialTeamAPIKey, token: key},
+		{name: "key malformed team rejected", auth: "Bearer " + key, header: "bad", supplied: true, reject: true},
+		{name: "key explicit empty team rejected", auth: "Bearer " + key, header: " ", supplied: true, reject: true},
+		{name: "PAT matching team", auth: "Bearer " + pat, header: team.String(), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialPAT, token: pat},
+		{name: "PAT no implicit team", auth: "Bearer " + pat, kind: authctx.CredentialPAT, token: pat},
+		{name: "team ID returned by RPC", auth: "Bearer " + pat, header: iampub.TeamIDFromUUID(team).String(), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialPAT, token: pat},
+		{name: "session explicit team", cookie: secure + "=" + session, header: team.String(), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialSession, token: session},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls int
+			cfg := bootstrap.DefaultAPIConfig()
+			cfg.Env = "prod"
+			authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
+				calls++
+				if in.Kind != tc.kind || in.Token != tc.token || in.TeamSupplied != tc.supplied || in.TeamID != tc.requestedTeam {
+					t.Error("resolver received incorrect credential source, kind, or requested team")
+				}
+				plane := authctx.PlaneMachine
+				if in.Kind == authctx.CredentialSession {
+					plane = authctx.PlaneCustomer
+				}
+				return authctx.AuthContext{Plane: plane, ActorID: actor, TeamID: team, CredentialKind: in.Kind, Permissions: []authctx.Permission{iampub.PermTeamRead}}, nil
+			}))
+			ctx := httpkit.WithRequestMeta(t.Context(), httpkit.RequestMeta{LocalPlainHTTP: tc.local})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+			if tc.cookie != "" {
+				req.Header.Set("Cookie", tc.cookie)
+			}
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			if tc.supplied {
+				req.Header.Set("X-Memoh-Team-Id", tc.header)
+			}
+			ac, err := authn.Authenticate(req)
+			if tc.reject {
+				if err == nil || calls != 0 {
+					t.Fatalf("precheck error = %v, resolver calls = %d", err, calls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.kind == "" {
+				if ac.Plane != authctx.PlaneAnonymous || calls != 0 {
+					t.Fatal("no credential should resolve anonymously without I/O")
+				}
+				return
+			}
+			if calls != 1 || ac.CredentialKind != tc.kind || ac.TeamID != tc.effectiveTeam || (ac.TeamID == uuid.Nil() && len(ac.Permissions) != 0) {
+				t.Fatalf("unexpected resolved context: %+v, calls=%d", ac, calls)
+			}
+		})
+	}
+}
+
+func corruptCredentialCRC(token string) string {
+	last := "0"
+	if token[len(token)-1] == '0' {
+		last = "1"
+	}
+	return token[:len(token)-1] + last
+}
+
+func TestPublicAuthProtectedConnectPrecheck(t *testing.T) {
+	t.Parallel()
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.InternalRPC.Enabled = true
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(cfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers: %v", err)
+	}
+	var calls atomic.Int32
+	authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(context.Context, iampub.CredentialRequest) (authctx.AuthContext, error) {
+		calls.Add(1)
+		return authctx.AuthContext{}, nil
+	}))
+	srv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(asm.PublicRouter, cfg.Edge, authn, nil))
+	srv.Start()
+	client := iamv1connect.NewTeamServiceClient(rpckit.NewClient(srv.Client(), srv.URL))
+	ctx, info := connect.NewClientContext(t.Context())
+	info.RequestHeader().Set("Authorization", "Bearer mc_tk_live_bad_checksum")
+	if _, err := client.GetCurrentTeam(ctx, &iamv1.GetCurrentTeamRequest{}); connect.CodeOf(err) != connect.CodeUnauthenticated || calls.Load() != 0 {
+		t.Fatalf("invalid key: calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "local"
+	cfg.Edge.TrustedProxyCIDRs = []string{"127.0.0.1/32"}
+	cfg.Edge.AllowLocalPlainHTTP = true
+
+	extFlagReg := flags.NewRegistry()
+	extFlagStore := flags.NewStoreWithRegistry(extFlagReg, nil, nil, nil)
+
+	var hookOrder []string
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
+		Flags:        extFlagStore,
+		FlagRegistry: extFlagReg,
+	}, bootstrap.Extension{
+		RegisterFlags: func(*flags.Registry) error {
+			hookOrder = append(hookOrder, "base.flags")
+			return nil
+		},
+		RegisterEventSubscribers: func(*events.SubscriberRegistry) {
+			hookOrder = append(hookOrder, "base.events")
+		},
+		ExtraWorkers: func(*jobs.Registry) {
+			hookOrder = append(hookOrder, "base.workers")
+		},
+		ExtraPublicMount: func(*rpckit.ServiceRegistrar, *httpkit.Router) {
+			hookOrder = append(hookOrder, "base.public")
+		},
+		Notifications: notifspi.Extension{
+			ExtraCategories: []notifspi.CategorySpec{
+				{
+					Category:        "TEST_BASE",
+					OptOutPolicy:    notifpub.OptOutConfigurable,
+					DefaultChannels: map[notifpub.Channel]bool{notifpub.ChannelInApp: true},
+				},
+			},
+		},
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+			if rt.FlagRegistry != extFlagReg || rt.FlagStore != extFlagStore {
+				t.Error("expected CoreRuntime to expose caller-provided FlagRegistry and FlagStore")
+			}
+			return bootstrap.Extension{
+				RegisterFlags: func(*flags.Registry) error {
+					hookOrder = append(hookOrder, "overlay.flags")
+					return nil
+				},
+				RegisterEventSubscribers: func(*events.SubscriberRegistry) {
+					hookOrder = append(hookOrder, "overlay.events")
+				},
+				ExtraWorkers: func(*jobs.Registry) {
+					hookOrder = append(hookOrder, "overlay.workers")
+				},
+				ExtraPublicMount: func(_ *rpckit.ServiceRegistrar, router *httpkit.Router) {
+					hookOrder = append(hookOrder, "overlay.public")
+					router.RegisterRawHTTP(httpkit.RawRouteSpec{
+						Method:      http.MethodGet,
+						Path:        "/v1/echo-ip",
+						OperationID: "testEchoPublicClientIP",
+					}, authctx.Public, func(w http.ResponseWriter, r *http.Request) {
+						meta := httpkit.RequestMetaFromContext(r.Context())
+						w.Header().Set("X-Observed-Client-Ip", meta.ClientIP)
+						w.Header().Set("X-Observed-Local-Http", strconv.FormatBool(meta.LocalPlainHTTP))
+						w.WriteHeader(http.StatusOK)
+					})
+				},
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+
+	if _, ok := extFlagReg.LookupKillSwitch(iampub.FlagTeamCreationPaused); !ok {
+		t.Fatal("expected external FlagRegistry to receive FlagTeamCreationPaused")
+	}
+	if _, ok := extFlagReg.LookupKillSwitch("iam.registration.mode"); ok {
+		t.Fatal("iam.registration.mode must not be registered in global FlagRegistry")
+	}
+	if got := asm.IAM.ResolveAdmissionPolicy(t.Context()); got.OpenSignup || got.WaitlistEnabled || !got.AllowTeamInviteSignup {
+		t.Fatalf("asm.IAM.ResolveAdmissionPolicy() = %+v, want {OpenSignup:false WaitlistEnabled:false AllowTeamInviteSignup:true}", got)
+	}
+
+	for _, want := range []string{
+		"base.flags", "overlay.flags",
+		"base.events", "overlay.events",
+		"base.workers", "overlay.workers",
+		"base.public", "overlay.public",
+	} {
+		if !slices.Contains(hookOrder, want) {
+			t.Errorf("expected merged extension hook %q to run, got %v", want, hookOrder)
+		}
+	}
+
+	servers := bootstrap.NewHTTPServers(cfg, asm, nil)
+	pubSrv := httptest.NewTestServer(t, servers.Public.Handler)
+	pubSrv.Start()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, pubSrv.URL+"/v1/echo-ip", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Forwarded-For", "198.51.100.42")
+	resp, err := pubSrv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if gotIP := resp.Header.Get("X-Observed-Client-Ip"); gotIP != "198.51.100.42" {
+		t.Fatalf("publicEdge did not honor TrustedProxyCIDRs: got client IP %q, want 198.51.100.42", gotIP)
+	}
+	if gotLocal := resp.Header.Get("X-Observed-Local-Http"); gotLocal != "false" {
+		t.Fatalf("forwarded external client through loopback proxy must not set LocalPlainHTTP=true, got %q", gotLocal)
+	}
+}
+
+func TestPublicAuthExplicitInvalidBearerDoesNotInvokePublicRPC(t *testing.T) {
+	t.Parallel()
+
+	var streamHandlerCalls atomic.Int32
+	const streamPrefix = "/testpublic.v1.StreamService/"
+	const streamProc = streamPrefix + "WatchPublicFeed"
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "prod"
+	cfg.InternalRPC.SharedSecret = config.NewSecret("prod-internal-rpc-secret-32-chars-minimum")
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
+		ExtraPublicMount: func(reg *rpckit.ServiceRegistrar, rt *httpkit.Router) {
+			sd := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+				Package: "testpublic.v1",
+				Name:    "StreamService",
+				Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+				Methods: []rpckittest.MethodSpec{
+					{
+						Name:            "WatchPublicFeed",
+						Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+						ServerStreaming: true,
+					},
+				},
+			})
+			reg.MountRouter(rt, sd, func(srv *connect.Server) {
+				srv.Register(connect.Method{
+					Spec: connect.Spec{
+						StreamType: connect.StreamTypeServer,
+						Procedure:  streamProc,
+					},
+					Handler: func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
+						var req wrapperspb.StringValue
+						if err := stream.Receive(&req); err != nil {
+							return err
+						}
+						streamHandlerCalls.Add(1)
+						return stream.Send(wrapperspb.String("feed:" + req.GetValue()))
+					},
+				})
+			})
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+	servers := bootstrap.NewHTTPServers(cfg, asm, nil)
+	srv := httptest.NewTestServer(t, servers.Public.Handler)
+	srv.Start()
+
+	cli := rpckit.NewClient(srv.Client(), srv.URL)
+
+	client := sitev1connect.NewSiteServiceClient(cli)
+	badCtx, badInfo := connect.NewClientContext(t.Context())
+	badInfo.RequestHeader().Set("Authorization", "Bearer mc_tk_live_bogus")
+	if _, callErr := client.GetSiteMeta(badCtx, &sitev1.GetSiteMetaRequest{}); connect.CodeOf(callErr) != connect.CodeUnauthenticated {
+		t.Fatalf("invalid bearer reached an anonymous unary RPC: %v", callErr)
+	}
+	staleCtx, staleInfo := connect.NewClientContext(t.Context())
+	staleInfo.RequestHeader().Set("Cookie", "__Host-memoh_sid=stale")
+	if _, callErr := client.GetSiteMeta(staleCtx, &sitev1.GetSiteMetaRequest{}); callErr != nil {
+		t.Fatalf("stale browser cookie blocked anonymous unary RPC: %v", callErr)
+	}
+
+	streamSpec := connect.Spec{StreamType: connect.StreamTypeServer, Procedure: streamProc}
+	badStreamCtx, badStreamInfo := connect.NewClientContext(t.Context())
+	badStreamInfo.RequestHeader().Set("Authorization", "Bearer mc_tk_live_bogus")
+	badStream, err := cli.CallServerStream(badStreamCtx, streamSpec, wrapperspb.String("hello"))
+	if err == nil {
+		var msg wrapperspb.StringValue
+		err = badStream.Receive(&msg)
+		_ = badStream.Close()
+	}
+	if connect.CodeOf(err) != connect.CodeUnauthenticated || streamHandlerCalls.Load() != 0 {
+		t.Fatalf("invalid bearer reached a public streaming RPC: calls=%d err=%v", streamHandlerCalls.Load(), err)
+	}
+
+	cookieStreamCtx, cookieStreamInfo := connect.NewClientContext(t.Context())
+	cookieStreamInfo.RequestHeader().Set("Cookie", "__Host-memoh_sid=stale")
+	okStream, err := cli.CallServerStream(cookieStreamCtx, streamSpec, wrapperspb.String("hello"))
+	if err != nil {
+		t.Fatalf("stale cookie blocked public streaming RPC open: %v", err)
+	}
+	defer func() { _ = okStream.Close() }()
+	var got wrapperspb.StringValue
+	if recvErr := okStream.Receive(&got); recvErr != nil || got.GetValue() != "feed:hello" {
+		t.Fatalf("unexpected public stream message: msg=%v err=%v", got.GetValue(), recvErr)
+	}
+	var eofMsg wrapperspb.StringValue
+	if eofErr := okStream.Receive(&eofMsg); !errors.Is(eofErr, io.EOF) {
+		t.Fatalf("expected clean stream EOF, got err=%v", eofErr)
+	}
+}
+
+func TestOfflineHTTPServersWithMissingAssembly(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.InternalRPC.Enabled = true
+	servers := bootstrap.NewHTTPServers(cfg, nil, nil)
+	for _, srv := range []*http.Server{servers.Public, servers.InternalRPC} {
+		for _, path := range []string{"/healthz", "/readyz"} {
+			recorder := httptest.NewRecorder()
+			srv.Handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+			if recorder.Code != http.StatusOK {
+				t.Errorf("%s%s without assembly: status = %d", srv.Addr, path, recorder.Code)
+			}
+		}
+	}
+}
+
+func TestNonDevConfigValidationFailClosed(t *testing.T) {
+	t.Parallel()
+
+	prodBase := func() bootstrap.APIConfig {
+		cfg := bootstrap.DefaultAPIConfig()
+		cfg.Env = "production"
+		cfg.InternalRPC.Enabled = true
+		cfg.DB.DSN = config.NewSecret("postgres://role_app_tenant:prod-tenant-secret@db.memoh.example:5432/memoh?sslmode=require")
+		cfg.Redis.Addrs = []string{"redis.memoh.example:6379"}
+		cfg.Redis.TLSEnabled = true
+		cfg.InternalRPC.SharedSecret = config.NewSecret("prod-internal-rpc-secret-minimum-length")
+		cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
+		cfg.IAM.Admission = iam.AdmissionConfig{OpenSignup: true, AllowTeamInviteSignup: true}
+		cfg.IAM.PublicBaseURL = "https://api.memoh.example"
+		cfg.IAM.FrontendBaseURL = "https://app.memoh.example"
+		cfg.IAM.WebAuthn.RPID = "app.memoh.example"
+		cfg.IAM.WebAuthn.RPDisplayName = "Memoh"
+		cfg.IAM.WebAuthn.RPOrigins = []string{"https://app.memoh.example"}
+		cfg.IAM.OTPPepper = config.NewSecret("prod-otp-pepper-minimum-16-chars")
+		cfg.IAM.TOTPEncryptionKey = config.NewSecret("prod-totp-encryption-key-32-chars")
+		cfg.Security.PaginationCursor.EncryptionKey = config.NewSecret("prod-pagination-cursor-key-32-chars")
+		return cfg
+	}
+
+	if err := prodBase().ValidateWithOptions(bootstrap.ValidateOptions{EmailOTPEnabled: true}); err != nil {
+		t.Fatalf("expected valid prod APIConfig to pass, got: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*bootstrap.APIConfig){
+		"empty_env":        func(c *bootstrap.APIConfig) { c.Env = "" },
+		"invalid_env_caps": func(c *bootstrap.APIConfig) { c.Env = "PRODUCTION" },
+		"dev_otp_pepper":   func(c *bootstrap.APIConfig) { c.IAM.OTPPepper = config.NewSecret("dev-otp-pepper-minimum-16-chars") },
+		"empty_otp_pepper": func(c *bootstrap.APIConfig) { c.IAM.OTPPepper = config.Secret{} },
+		"dev_totp_key": func(c *bootstrap.APIConfig) {
+			c.IAM.TOTPEncryptionKey = config.NewSecret("dev-totp-encryption-key-32-chars")
+		},
+		"empty_totp_key": func(c *bootstrap.APIConfig) { c.IAM.TOTPEncryptionKey = config.Secret{} },
+		"dev_pagination_cursor_key": func(c *bootstrap.APIConfig) {
+			c.Security.PaginationCursor.EncryptionKey = config.NewSecret("dev-pagination-cursor-key-32-chars")
+		},
+		"empty_pagination_cursor_key": func(c *bootstrap.APIConfig) { c.Security.PaginationCursor.EncryptionKey = config.Secret{} },
+		"localhost_rpid":              func(c *bootstrap.APIConfig) { c.IAM.WebAuthn.RPID = "localhost" },
+		"localhost_rp_origin":         func(c *bootstrap.APIConfig) { c.IAM.WebAuthn.RPOrigins = []string{"https://localhost:3000"} },
+		"http_rp_origin":              func(c *bootstrap.APIConfig) { c.IAM.WebAuthn.RPOrigins = []string{"http://app.memoh.example"} },
+		"localhost_frontend_url":      func(c *bootstrap.APIConfig) { c.IAM.FrontendBaseURL = "http://localhost:3000" },
+		"http_public_base_url":        func(c *bootstrap.APIConfig) { c.IAM.PublicBaseURL = "http://api.memoh.example" },
+		"http_frontend_url":           func(c *bootstrap.APIConfig) { c.IAM.FrontendBaseURL = "http://app.memoh.example" },
+		"edge_allow_local_http":       func(c *bootstrap.APIConfig) { c.Edge.AllowLocalPlainHTTP = true },
+		"redis_tls_disabled":          func(c *bootstrap.APIConfig) { c.Redis.TLSEnabled = false },
+		"redis_loopback_addr":         func(c *bootstrap.APIConfig) { c.Redis.Addrs = []string{"127.0.0.1:6379"} },
+		"storage_http_endpoint": func(c *bootstrap.APIConfig) {
+			c.Storage = storage.Config{
+				Endpoint:        "http://minio.memoh.example:9000",
+				Bucket:          "prod-assets",
+				Region:          "auto",
+				AccessKeyID:     "AKIAPRODKEY123456789",
+				SecretAccessKey: config.NewSecret("prod-real-secret-value-xyz987"),
+			}
+		},
+		"db_dsn_sslmode_disable": func(c *bootstrap.APIConfig) {
+			c.DB.DSN = config.NewSecret("postgres://role_app_tenant:prod-secret@db.memoh.example:5432/memoh?sslmode=disable")
+		},
+		"db_dsn_sslmode_prefer": func(c *bootstrap.APIConfig) {
+			c.DB.DSN = config.NewSecret("postgres://role_app_tenant:prod-secret@db.memoh.example:5432/memoh?sslmode=prefer")
+		},
+		"db_dsn_sslmode_omitted": func(c *bootstrap.APIConfig) {
+			c.DB.DSN = config.NewSecret("postgres://role_app_tenant:prod-secret@db.memoh.example:5432/memoh")
+		},
+		"db_dsn_dev_password": func(c *bootstrap.APIConfig) {
+			c.DB.DSN = config.NewSecret("postgres://role_app_tenant:app_tenant_dev@db.memoh.example:5432/memoh?sslmode=require")
+		},
+		"db_dsn_kv_sslmode_disable": func(c *bootstrap.APIConfig) {
+			c.DB.DSN = config.NewSecret("host=db.memoh.example user=role_app_tenant password=prod-secret dbname=memoh sslmode=disable")
+		},
+		"db_dsn_kv_dev_password": func(c *bootstrap.APIConfig) {
+			c.DB.DSN = config.NewSecret("host=db.memoh.example user=role_app_tenant password=app_tenant_dev dbname=memoh sslmode=require")
+		},
+		"bad_notif_app_name":  func(c *bootstrap.APIConfig) { c.Notifications.AppName = "Bad\r\nName" },
+		"bad_notif_page_size": func(c *bootstrap.APIConfig) { c.Notifications.DefaultPageSize = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := prodBase()
+			mutate(&cfg)
+			if err := cfg.ValidateWithOptions(bootstrap.ValidateOptions{EmailOTPEnabled: true}); err == nil {
+				t.Fatalf("expected prod validation error for %s", name)
+			}
+		})
+	}
+
+	w := bootstrap.DefaultWorkerProcessConfig()
+	w.Env = "prod"
+	if err := w.Validate(); err == nil {
+		t.Fatal("expected prod WorkerProcessConfig with dev defaults to fail validation")
+	}
+	w.DB.DSN = config.NewSecret("postgres://role_worker:worker_dev@db.memoh.example:5432/memoh?sslmode=require")
+	w.Redis = prodBase().Redis
+	w.IAM = prodBase().IAM
+	w.Notifications = prodBase().Notifications
+	if err := w.Validate(); err == nil {
+		t.Fatal("expected prod WorkerProcessConfig with worker_dev password to fail validation")
+	}
+	w.DB.DSN = config.NewSecret("postgres://role_worker:prod-worker-secret@db.memoh.example:5432/memoh?sslmode=require")
+	if err := w.Validate(); err != nil {
+		t.Fatalf("expected valid prod WorkerProcessConfig to pass, got: %v", err)
+	}
+
+	allCfg := bootstrap.DefaultAllInOneConfig()
+	base := prodBase()
+	allCfg.Env = base.Env
+	allCfg.Security = base.Security
+	allCfg.InternalRPC = base.InternalRPC
+	allCfg.DB = base.DB
+	allCfg.WorkerDB.DSN = config.NewSecret("postgres://role_worker:worker_dev@db.memoh.example:5432/memoh?sslmode=require")
+	allCfg.Redis = base.Redis
+	allCfg.IAM = base.IAM
+	allCfg.Notifications = base.Notifications
+	allCfg.Migrator.DSN = config.NewSecret("postgres://role_migrator:prod-migrator-secret@db.memoh.example:5432/memoh?sslmode=require")
+	if err := allCfg.Validate(); err == nil {
+		t.Fatal("expected prod AllInOneConfig with worker_dev password to fail validation")
+	}
+	allCfg.WorkerDB.DSN = config.NewSecret("postgres://role_worker:prod-worker-secret@db.memoh.example:5432/memoh?sslmode=require")
+	allCfg.Migrator.DSN = config.NewSecret("postgres://role_migrator:migrator_dev@db.memoh.example:5432/memoh?sslmode=require")
+	if err := allCfg.Validate(); err == nil {
+		t.Fatal("expected prod AllInOneConfig with migrator_dev password to fail validation")
+	}
+	allCfg.Migrator.DSN = config.NewSecret("postgres://role_migrator:prod-migrator-secret@db.memoh.example:5432/memoh?sslmode=disable")
+	if err := allCfg.Validate(); err == nil {
+		t.Fatal("expected prod AllInOneConfig with migrator sslmode=disable to fail validation")
+	}
+	allCfg.Migrator.DSN = config.NewSecret("postgres://role_migrator:prod-migrator-secret@db.memoh.example:5432/memoh?sslmode=require")
+	if err := allCfg.Validate(); err != nil {
+		t.Fatalf("expected valid prod AllInOneConfig to pass, got: %v", err)
+	}
+}
+
+func TestDuplicateAndMalformedTeamHeaderReturns400(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "local"
+	authn := bootstrap.NewPublicAuthenticator(cfg, nil)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	req.Header.Add("X-Memoh-Team-Id", uuid.NewV4().String())
+	req.Header.Add("X-Memoh-Team-Id", uuid.NewV4().String())
+	_, err := authn.Authenticate(req)
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
+	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationDuplicate)
+
+	emptyReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	emptyReq.Header.Set("X-Memoh-Team-Id", "   ")
+	_, err = authn.Authenticate(emptyReq)
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
+	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationRequired)
+
+	badReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	badReq.Header.Set("X-Memoh-Team-Id", "not-a-team-id")
+	_, err = authn.Authenticate(badReq)
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
+	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationInvalidFormat)
+}
+
+func TestBootstrapInternalSiteAndNotificationRoutes(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.InternalRPC.Enabled = true
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(cfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers: %v", err)
+	}
+
+	rule, ok := asm.PublicRegistrar.RuleForProcedure(sitev1connect.SiteServiceGetSiteMetaProcedure)
+	if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC || rule.Permission != "" {
+		t.Errorf("public rule GetSiteMeta = (%+v, ok=%v), want PLANE_CUSTOMER AUTH_REQUIREMENT_PUBLIC", rule, ok)
+	}
+
+	intRule, ok := asm.InternalRegistrar.RuleForProcedure(iamauthzv1connect.AuthzServiceResolveAccessProcedure)
+	if !ok || intRule.Plane != commonv1.Plane_PLANE_INTERNAL || intRule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
+		t.Errorf("internal rule ResolveAccess = (%+v, ok=%v), want PLANE_INTERNAL AUTH_REQUIREMENT_REQUIRED", intRule, ok)
+	}
+
+	notifRule, ok := asm.PublicRegistrar.RuleForProcedure(notificationsv1connect.NotificationServiceGetPreferencesProcedure)
+	if !ok || notifRule.Plane != commonv1.Plane_PLANE_CUSTOMER || notifRule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
+		t.Errorf("public rule GetPreferences = (%+v, ok=%v), want PLANE_CUSTOMER AUTH_REQUIREMENT_REQUIRED", notifRule, ok)
+	}
+}
+
+func TestNewHTTPServersReflectionAndPprofConfigDriven(t *testing.T) {
+	t.Parallel()
+
+	offCfg := bootstrap.DefaultAPIConfig()
+	offCfg.Env = "local"
+	offCfg.InternalRPC.Enabled = true
+	offAsm, err := bootstrap.BuildOfflineRoutersAndWorkers(offCfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers(off): %v", err)
+	}
+	t.Cleanup(func() { _ = offAsm.Close() })
+	offServers := bootstrap.NewHTTPServers(offCfg, offAsm, nil)
+	if offServers.Pprof != nil {
+		t.Fatal("expected Pprof server to be nil when Diagnostics.PprofEnabled=false")
+	}
+	for name, rt := range map[string]*httpkit.Router{
+		"public":   offAsm.PublicRouter,
+		"internal": offAsm.InternalRouter,
+	} {
+		srv := httptest.NewTestServer(t, rt)
+		srv.EnableHTTP2 = true
+		req, reqErr := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"https://example.com/"+grpcreflect.ReflectV1ServiceName+"/ServerReflectionInfo",
+			nil,
+		)
+		if reqErr != nil {
+			t.Fatalf("%s reflection request: %v", name, reqErr)
+		}
+		req.Header.Set(httpkit.HeaderContentType, "application/grpc")
+		resp, doErr := srv.Client().Do(req)
+		if doErr != nil {
+			t.Fatalf("%s reflection POST: %v", name, doErr)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s reflection disabled status = %d, want 404", name, resp.StatusCode)
+		}
+	}
+
+	onCfg := bootstrap.DefaultAPIConfig()
+	onCfg.Env = "local"
+	onCfg.InternalRPC.Enabled = true
+	onCfg.PublicHTTP.GRPCReflectionEnabled = true
+	onCfg.InternalRPC.HTTP.GRPCReflectionEnabled = true
+	onCfg.Diagnostics.PprofEnabled = true
+	onCfg.Diagnostics.PprofAddr = "127.0.0.1:6060"
+	onAsm, err := bootstrap.BuildOfflineRoutersAndWorkers(onCfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers(on): %v", err)
+	}
+	t.Cleanup(func() { _ = onAsm.Close() })
+
+	onServers := bootstrap.NewHTTPServers(onCfg, onAsm, nil)
+	if onServers.Pprof == nil {
+		t.Fatal("expected Pprof server to be constructed when Diagnostics.PprofEnabled=true")
+	}
+	pprofSrv := httptest.NewTestServer(t, onServers.Pprof.Handler)
+	pprofSrv.Start()
+	pprofReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, pprofSrv.URL+"/debug/pprof/", nil)
+	if err != nil {
+		t.Fatalf("pprof request: %v", err)
+	}
+	pprofResp, err := pprofSrv.Client().Do(pprofReq)
+	if err != nil {
+		t.Fatalf("pprof GET: %v", err)
+	}
+	_ = pprofResp.Body.Close()
+	if pprofResp.StatusCode != http.StatusOK {
+		t.Fatalf("pprof GET status = %d, want 200", pprofResp.StatusCode)
+	}
+
+	checks := []struct {
+		name        string
+		router      *httpkit.Router
+		wantService protoreflect.FullName
+	}{
+		{name: "public", router: onAsm.PublicRouter, wantService: "memoh.site.v1.SiteService"},
+		{name: "internal", router: onAsm.InternalRouter, wantService: "memoh.iam.authz.v1.AuthzService"},
+	}
+	for _, tc := range checks {
+		srv := httptest.NewTestServer(t, tc.router)
+		srv.EnableHTTP2 = true
+		client := grpcreflect.NewClient(rpckit.NewClient(srv.Client(), "https://example.com", connecthttp.WithGRPC()))
+		stream := client.NewStream(t.Context())
+		names, listErr := stream.ListServices()
+		if listErr != nil {
+			t.Fatalf("%s reflection ListServices failed: %v", tc.name, listErr)
+		}
+		if closeErr := stream.Close(); closeErr != nil {
+			t.Fatalf("%s reflection stream.Close failed: %v", tc.name, closeErr)
+		}
+		if !slices.Contains(names, tc.wantService) {
+			t.Fatalf("%s reflection ListServices = %v, want to contain %s", tc.name, names, tc.wantService)
+		}
+	}
+}
+
+func (s *stubWorkerCloser) Close() error {
+	s.closed.Add(1)
+	return nil
+}
+
+func TestAssembleWorkersReturnsClosableAssemblyAndReusesSharedBreakerRegistry(t *testing.T) {
+	t.Parallel()
+
+	var nilWA *bootstrap.WorkerAssembly
+	if err := nilWA.Close(); err != nil {
+		t.Fatalf("nil WorkerAssembly.Close failed: %v", err)
+	}
+
+	prov := telemetrytest.NewProviders(t)
+	sharedDef := circuitbreaker.Definition{
+		Key:           "dep.shared.upstream",
+		DefaultPolicy: circuitbreaker.DefaultPolicy(),
+	}
+	workerOnlyDef := circuitbreaker.Definition{
+		Key:           "dep.worker.only",
+		DefaultPolicy: circuitbreaker.DefaultPolicy(),
+	}
+
+	asm, err := bootstrap.AssembleWithExtension(
+		bootstrap.DefaultAPIConfig(),
+		bootstrap.InfraDeps{MeterProvider: prov.MeterProvider},
+		bootstrap.Extension{
+			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+				return reg.Register(sharedDef)
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+
+	closer := &stubWorkerCloser{}
+	wa, err := bootstrap.AssembleWorkersWithExtension(
+		bootstrap.InfraDeps{
+			MeterProvider:   prov.MeterProvider,
+			BreakerRegistry: asm.BreakerRegistry,
+		},
+		bootstrap.Extension{
+			Modules: []any{closer},
+			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+				return reg.Register(sharedDef, workerOnlyDef)
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("AssembleWorkersWithExtension with shared BreakerRegistry: %v", err)
+	}
+	if wa == nil || wa.Registry == nil {
+		t.Fatal("expected non-nil WorkerAssembly and Registry")
+	}
+	if wa.Registry.Queues()[bootstrap.DomainEventsQueue] <= 0 {
+		t.Fatalf("expected queue %q registered on WorkerAssembly.Registry, got %v", bootstrap.DomainEventsQueue, wa.Registry.Queues())
+	}
+	if _, ok := asm.BreakerRegistry.Lookup(workerOnlyDef.Key); !ok {
+		t.Fatalf("expected worker-only breaker %q merged into shared BreakerRegistry", workerOnlyDef.Key)
+	}
+	if !prov.HasMetric(t, circuitbreaker.MetricState) {
+		t.Fatalf("expected %s gauge active while API assembly owns shared BreakerRegistry", circuitbreaker.MetricState)
+	}
+
+	// Closing the API assembly while WorkerAssembly is still open must unregister the sole circuit_breaker.state
+	// callback (proving WorkerAssembly reused asm.BreakerRegistry without creating a second gauge callback)
+	// and must leave zero legacy DB-polled IAM state gauges.
+	if err := asm.Close(); err != nil {
+		t.Fatalf("asm.Close: %v", err)
+	}
+	for _, gaugeName := range []string{
+		circuitbreaker.MetricState,
+		"iam.teams.count",
+	} {
+		if prov.HasMetric(t, gaugeName) {
+			t.Fatalf("unexpected state gauge %s remaining after closing API assembly", gaugeName)
+		}
+	}
+
+	if err := wa.Close(); err != nil {
+		t.Fatalf("wa.Close: %v", err)
+	}
+	if got := closer.closed.Load(); got != 1 {
+		t.Fatalf("extension module Close calls = %d, want 1", got)
+	}
+}
+
+func TestBuildOverlayCanInspectNotificationsChannelsAndGlobalReader(t *testing.T) {
+	t.Parallel()
+
+	const customChannel notifpub.Channel = "push"
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "local"
+	cfg.Edge.AllowLocalPlainHTTP = true
+
+	globalReader := &db.Pool{}
+	var channelVisibleInOverlay bool
+	var observedGlobalReader db.GlobalReader
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{GlobalReader: globalReader}, bootstrap.Extension{
+		Notifications: notifspi.Extension{
+			ExtraChannels: []notifspi.PreferenceChannel{{
+				Channel:        customChannel,
+				DefaultEnabled: true,
+			}},
+		},
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+			if rt.Notifications == nil {
+				t.Error("expected CoreRuntime.Notifications to be non-nil")
+				return bootstrap.Extension{}
+			}
+			observedGlobalReader = rt.GlobalReader
+			_, channelVisibleInOverlay = rt.Notifications.ChannelRegistry().Lookup(customChannel)
+			return bootstrap.Extension{}
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	if !channelVisibleInOverlay {
+		t.Fatalf("expected custom channel %q visible on CoreRuntime.Notifications during BuildOverlay", customChannel)
+	}
+	if observedGlobalReader != globalReader {
+		t.Fatalf("CoreRuntime.GlobalReader = %v, want %p", observedGlobalReader, globalReader)
+	}
+	if _, ok := asm.Notifications.ChannelRegistry().Lookup(customChannel); !ok {
+		t.Fatalf("expected custom channel %q registered on assembly Notifications module", customChannel)
+	}
+}
+
+func TestNewHTTPServersPropagatesAssemblyTelemetryProviders(t *testing.T) {
+	t.Parallel()
+
+	prov := telemetrytest.NewProviders(t)
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "test"
+	cfg.Edge.AllowLocalPlainHTTP = true
+
+	asm, err := bootstrap.Assemble(cfg, bootstrap.InfraDeps{
+		MeterProvider:  prov.MeterProvider,
+		TracerProvider: prov.TracerProvider,
+	})
+	if err != nil {
+		t.Fatalf("Assemble failed: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	servers := bootstrap.NewHTTPServers(cfg, asm, nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/memoh.site.v1.SiteService/GetSiteMeta", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	servers.Public.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetSiteMeta status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if len(prov.Spans()) == 0 {
+		t.Fatal("expected NewHTTPServers Public EdgeMiddleware to emit server span to Assembly TracerProvider")
+	}
+	if !prov.HasMetric(t, "http.server.request.duration") {
+		t.Fatal("expected NewHTTPServers Public EdgeMiddleware to emit http.server.request.duration to Assembly MeterProvider")
+	}
+}
+
+func TestPublicAuthenticatorSingleTenantImplicitAndForeignTeamGuard(t *testing.T) {
+	t.Parallel()
+
+	defaultTeam := uuid.NewV7()
+	foreignTeam := uuid.NewV7()
+	actorID := uuid.NewV7()
+	validSession := strings.Repeat("S", iampub.SessionTokenLength)
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "production"
+	cfg.IAM.Tenancy.Mode = iampub.TenancyModeSingle
+
+	initialized := true
+	var observedReq iampub.CredentialRequest
+	resolver := credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
+		observedReq = in
+		if in.Token != validSession {
+			return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
+		}
+		ac := authctx.AuthContext{
+			Plane:          authctx.PlaneCustomer,
+			ActorID:        actorID,
+			CredentialKind: authctx.CredentialSession,
+			Permissions:    []authctx.Permission{authctx.SelfRead},
+		}
+		if in.TeamSupplied && in.TeamID == defaultTeam {
+			ac.TeamID = defaultTeam
+			ac.Permissions = append(ac.Permissions, iampub.PermTeamRead)
+		}
+		return ac, nil
+	})
+	authn := bootstrap.NewPublicAuthenticator(cfg, resolver, bootstrap.WithDefaultTeamResolver(func(context.Context) (uuid.UUID, bool, error) {
+		return defaultTeam, initialized, nil
+	}))
+
+	reqOmitted := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqOmitted.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
+	ac, err := authn.Authenticate(reqOmitted)
+	if err != nil {
+		t.Fatalf("Authenticate(omitted team header) failed: %v", err)
+	}
+	if !observedReq.TeamSupplied || observedReq.TeamID != defaultTeam || ac.TeamID != defaultTeam {
+		t.Fatalf("expected implicit defaultTeam=%s, observed=%+v ac=%+v", defaultTeam, observedReq, ac)
+	}
+
+	reqMatching := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqMatching.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
+	reqMatching.Header.Set(httpkit.DefaultTeamHeader, iampub.TeamIDFromUUID(defaultTeam).String())
+	acMatch, err := authn.Authenticate(reqMatching)
+	if err != nil || acMatch.TeamID != defaultTeam {
+		t.Fatalf("Authenticate(matching team header) = (%+v, %v), want TeamID=%s", acMatch, err, defaultTeam)
+	}
+
+	reqForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqForeign.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
+	reqForeign.Header.Set(httpkit.DefaultTeamHeader, iampub.TeamIDFromUUID(foreignTeam).String())
+	_, err = authn.Authenticate(reqForeign)
+	ae, ok := errors.AsType[*apperr.Error](err)
+	if !ok || ae.Kind != apperr.KindPermissionDenied {
+		t.Fatalf("expected PermissionDenied for foreign team header in single_tenant, got %v", err)
+	}
+
+	reqStaleForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqStaleForeign.Header.Set("Cookie", "__Host-memoh_sid="+strings.Repeat("Z", iampub.SessionTokenLength))
+	reqStaleForeign.Header.Set(httpkit.DefaultTeamHeader, iampub.TeamIDFromUUID(foreignTeam).String())
+	_, err = authn.Authenticate(reqStaleForeign)
+	aeStale, ok := errors.AsType[*apperr.Error](err)
+	if !ok || aeStale.Kind != apperr.KindUnauthenticated {
+		t.Fatalf("expected Unauthenticated for invalid cookie + foreign team header, got %v", err)
+	}
+
+	initialized = false
+	acPreInit, err := authn.Authenticate(reqOmitted)
+	if err != nil || acPreInit.TeamID != uuid.Nil() {
+		t.Fatalf("pre-init omitted header = (%+v, %v), want nil TeamID", acPreInit, err)
+	}
+	_, err = authn.Authenticate(reqMatching)
+	aePreInit, ok := errors.AsType[*apperr.Error](err)
+	if !ok || aePreInit.Kind != apperr.KindPermissionDenied {
+		t.Fatalf("expected PermissionDenied for explicit team header before single-tenant init, got %v", err)
+	}
+}
+
+func TestAssembleFailsFastWhenZeroPrimaryAuthMethodsEnabled(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.IAM.LocalPassword.Enabled = false
+	cfg.IAM.WebAuthn = iam.WebAuthnConfig{
+		RPID:          "localhost",
+		RPDisplayName: "Memoh",
+		RPOrigins:     []string{"http://localhost:3000"},
+	}
+	if _, err := bootstrap.Assemble(cfg, bootstrap.InfraDeps{}); err == nil {
+		t.Fatal("expected Assemble to fail fast when zero primary auth methods are enabled")
+	}
+}
+
+func TestAssembleValidatesBidirectionalResilienceLinks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("kill_switch_links_missing_breaker", func(t *testing.T) {
+		t.Parallel()
+		_, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
+			RegisterFlags: func(reg *flags.Registry) error {
+				return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
+					Key:              "dep.alpha.disabled",
+					LinkedBreakerKey: "dep.alpha.missing",
+				})
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "unregistered circuit breaker") {
+			t.Fatalf("expected unregistered circuit breaker error, got %v", err)
+		}
+	})
+
+	t.Run("breaker_links_missing_kill_switch", func(t *testing.T) {
+		t.Parallel()
+		_, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
+			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+				return reg.Register(circuitbreaker.Definition{
+					Key:                 "dep.beta.breaker",
+					DefaultPolicy:       circuitbreaker.DefaultPolicy(),
+					LinkedKillSwitchKey: "dep.beta.missing",
+				})
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "unregistered kill switch") {
+			t.Fatalf("expected unregistered kill switch error, got %v", err)
+		}
+	})
+
+	t.Run("asymmetric_link_fails_fast", func(t *testing.T) {
+		t.Parallel()
+		_, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
+			RegisterFlags: func(reg *flags.Registry) error {
+				return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
+					Key:              "dep.gamma.disabled",
+					LinkedBreakerKey: "dep.gamma.breaker",
+				})
+			},
+			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+				return reg.Register(circuitbreaker.Definition{
+					Key:           "dep.gamma.breaker",
+					DefaultPolicy: circuitbreaker.DefaultPolicy(),
+				})
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "but breaker links") {
+			t.Fatalf("expected asymmetric link error, got %v", err)
+		}
+	})
+
+	t.Run("symmetric_link_succeeds", func(t *testing.T) {
+		t.Parallel()
+		asm, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
+			RegisterFlags: func(reg *flags.Registry) error {
+				return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
+					Key:              "dep.delta.disabled",
+					LinkedBreakerKey: "dep.delta.breaker",
+				})
+			},
+			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+				return reg.Register(circuitbreaker.Definition{
+					Key:                 "dep.delta.breaker",
+					DefaultPolicy:       circuitbreaker.DefaultPolicy(),
+					LinkedKillSwitchKey: "dep.delta.disabled",
+				})
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected symmetric link assembly to succeed, got %v", err)
+		}
+		t.Cleanup(func() { _ = asm.Close() })
+	})
+}
+
+func TestAssembleWorkersMergesSharedFlagRegistryAndConfigLocks(t *testing.T) {
+	t.Parallel()
+
+	sharedKS := flags.KillSwitchDefinition{
+		Key:              "dep.shared.disabled",
+		LinkedBreakerKey: "dep.shared.breaker",
+	}
+	sharedCB := circuitbreaker.Definition{
+		Key:                 "dep.shared.breaker",
+		DefaultPolicy:       circuitbreaker.DefaultPolicy(),
+		LinkedKillSwitchKey: "dep.shared.disabled",
+	}
+	workerOnlyKS := flags.KillSwitchDefinition{
+		Key:              "dep.worker_only.disabled",
+		LinkedBreakerKey: "dep.worker_only.breaker",
+	}
+	workerOnlyCB := circuitbreaker.Definition{
+		Key:                 "dep.worker_only.breaker",
+		DefaultPolicy:       circuitbreaker.DefaultPolicy(),
+		LinkedKillSwitchKey: "dep.worker_only.disabled",
+	}
+	workerOnlyRel := flags.ReleaseDefinition{
+		Key:                 "dep.worker_only.beta",
+		Scope:               flags.ScopeTeam,
+		DefaultExpiresAfter: 24 * time.Hour,
+	}
+
+	asm, err := bootstrap.AssembleWithExtension(
+		bootstrap.DefaultAPIConfig(),
+		bootstrap.InfraDeps{},
+		bootstrap.Extension{
+			RegisterFlags: func(reg *flags.Registry) error {
+				return reg.RegisterKillSwitches(sharedKS)
+			},
+			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+				return reg.Register(sharedCB)
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	wa, err := bootstrap.AssembleWorkersWithExtension(
+		bootstrap.InfraDeps{
+			Flags:           asm.FlagStore,
+			BreakerRegistry: asm.BreakerRegistry,
+		},
+		bootstrap.Extension{
+			RegisterFlags: func(reg *flags.Registry) error {
+				if regErr := reg.RegisterKillSwitches(sharedKS, workerOnlyKS); regErr != nil {
+					return regErr
+				}
+				if lockErr := reg.SetKillSwitchForcedByConfig(workerOnlyKS.Key, true); lockErr != nil {
+					return lockErr
+				}
+				return reg.RegisterReleases(workerOnlyRel)
+			},
+			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+				return reg.Register(sharedCB, workerOnlyCB)
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("AssembleWorkersWithExtension with shared FlagStore: %v", err)
+	}
+	t.Cleanup(func() { _ = wa.Close() })
+
+	if _, ok := asm.FlagRegistry.LookupKillSwitch(workerOnlyKS.Key); !ok {
+		t.Fatalf("expected worker-only kill switch %q merged into shared FlagRegistry", workerOnlyKS.Key)
+	}
+	if !asm.FlagRegistry.IsKillSwitchForcedByConfig(workerOnlyKS.Key) {
+		t.Fatalf("expected static config lock on %q merged into shared FlagRegistry", workerOnlyKS.Key)
+	}
+	if !asm.FlagStore.IsKillSwitchActive(t.Context(), workerOnlyKS.Key, uuid.Nil()) {
+		t.Fatalf("expected shared FlagStore to evaluate merged config-locked kill switch %q as active", workerOnlyKS.Key)
+	}
+	if _, ok := asm.FlagRegistry.LookupRelease(workerOnlyRel.Key); !ok {
+		t.Fatalf("expected worker-only release flag %q merged into shared FlagRegistry", workerOnlyRel.Key)
+	}
+	if _, ok := asm.BreakerRegistry.Lookup(workerOnlyCB.Key); !ok {
+		t.Fatalf("expected worker-only circuit breaker %q merged into shared BreakerRegistry", workerOnlyCB.Key)
+	}
+}

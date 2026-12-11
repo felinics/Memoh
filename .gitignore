@@ -1,0 +1,34 @@
+# Binaries & build artifacts
+bin/
+/dist/
+/tmp/
+.air/
+/memoh-oss
+/seed
+*.exe
+*.out
+*.test
+*.binpb
+coverage.out
+
+# Local environment, overrides & secrets
+.env
+.env.*
+.env.local
+!.env.example
+.worktree.env
+*.local.yaml
+mise.local.toml
+*.pem
+*.key
+
+# OS & Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Frontend workspace
+node_modules/
+.pnpm-store/
+web/**/dist/

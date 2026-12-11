@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package memoh.site.v1;
+
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1;sitev1";
+
+// TenancyMode describes whether the deployment operates as a single shared workspace or multi-tenant teams.
+enum TenancyMode {
+  TENANCY_MODE_UNSPECIFIED = 0;
+  TENANCY_MODE_SINGLE = 1;
+  TENANCY_MODE_MULTI = 2;
+}
+
+// SiteCapabilities describes edition-level and cell-enabled runtime capabilities for client discovery.
+message SiteCapabilities {
+  bool open_signup = 1;
+  bool waitlist_enabled = 2;
+  bool allow_team_invite_signup = 3;
+  repeated string auth_methods = 4;
+  repeated string features = 5;
+  TenancyMode tenancy_mode = 6;
+  bool needs_initial_setup = 7;
+}
+
+// ErrorTrackingConfig advertises optional public client-side error tracking settings.
+message ErrorTrackingConfig {
+  string dsn = 1;
+  string environment = 2;
+  string release = 3;
+  double sample_rate = 4;
+}
+
+// GetSiteMetaRequest queries public deployment edition and capability metadata.
+message GetSiteMetaRequest {}
+
+// GetSiteMetaResponse returns the deployment edition, cell identifier, and enabled capabilities.
+message GetSiteMetaResponse {
+  string edition = 1;
+  string cell_id = 2;
+  SiteCapabilities capabilities = 3;
+  string default_locale = 4;
+  repeated string supported_locales = 5;
+  ErrorTrackingConfig error_tracking = 6;
+}
+
+// SiteService exposes public capability discovery metadata for clients.
+service SiteService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // GetSiteMeta returns the public deployment edition, cell ID, and enabled capabilities.
+  rpc GetSiteMeta(GetSiteMetaRequest) returns (GetSiteMetaResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+}

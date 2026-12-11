@@ -1,0 +1,16 @@
+# Buf workspace for Memoh OSS Protobuf schemas.
+# - api/proto/: public customer-facing published API schemas.
+# - api/proto-internal/: cluster-internal service-to-service (S2S) schemas, split
+#   into a dedicated module with capability-named packages (e.g., memoh.iam.authz.v1)
+#   to avoid cross-language reserved keywords (internal/private/public).
+version: v2
+modules:
+  - path: api/proto
+  - path: api/proto-internal
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE
+  ignore_unstable_packages: true

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Ensure mise-managed tools (gitleaks, gofmt, golangci-lint) are reachable from GUI/IDE Git clients.
+for dir in "${MISE_DATA_DIR:-${HOME}/.local/share/mise}/shims" "${HOME}/.local/bin" "/opt/homebrew/bin"; do
+  if [ -d "${dir}" ]; then
+    case ":${PATH}:" in
+      *":${dir}:"*) ;;
+      *) PATH="${dir}:${PATH}" ;;
+    esac
+  fi
+done
+export PATH
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "${repo_root}"
+
+# 1. Block accidentally force-added local override or private key files.
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -n "${staged_files}" ]; then
+  forbidden="$(printf '%s\n' "${staged_files}" | grep -E '(^|/)(mise\.local\.toml|\.env\.local|\.worktree\.env)$|\.local\.yaml$|\.(pem|key)$' || true)"
+  if [ -n "${forbidden}" ]; then
+    echo "pre-commit: refusing to commit local override or secret file(s):" >&2
+    printf '%s\n' "${forbidden}" | sed 's/^/  /' >&2
+    echo "Unstage them with: git reset HEAD <file>" >&2
+    exit 1
+  fi
+fi
+
+# 2. Scan staged diff for leaked secrets when gitleaks is installed.
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks_args=(protect --staged --no-banner)
+  if [ -f ".gitleaks.toml" ]; then
+    gitleaks_args+=(--config .gitleaks.toml)
+  fi
+  gitleaks "${gitleaks_args[@]}"
+fi
+
+# 3. Fast formatting & incremental diff linter ONLY when Go files changed (added, modified, or deleted).
+has_go_change=0
+staged_go=()
+while IFS= read -r -d '' file; do
+  has_go_change=1
+  if [ -f "${file}" ]; then
+    staged_go+=("${file}")
+  fi
+done < <(git diff --cached --name-only -z -- '*.go')
+
+if [ "${#staged_go[@]}" -gt 0 ]; then
+  unformatted="$(gofmt -l "${staged_go[@]}")"
+  if [ -n "${unformatted}" ]; then
+    echo "pre-commit: unformatted Go file(s) detected:" >&2
+    printf '%s\n' "${unformatted}" | sed 's/^/  /' >&2
+    echo "Format them with: gofmt -w <file>" >&2
+    exit 1
+  fi
+fi
+
+if [ "${has_go_change}" -eq 1 ]; then
+  if command -v mise >/dev/null 2>&1 && mise task info lint:diff >/dev/null 2>&1; then
+    GOWORK=off BASE_REV=HEAD mise run lint:diff
+  fi
+fi

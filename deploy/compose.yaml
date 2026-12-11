@@ -1,0 +1,53 @@
+# Minimal 2-container self-hosting stack for Memoh OSS (PostgreSQL 18 + memoh-oss).
+# Zero Redis, zero SMTP, zero YAML config file required.
+#
+# Quick start:
+#   export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+#   export MEMOH_SECRET_KEY="$(openssl rand -hex 32)"
+#   docker compose -f deploy/compose.yaml up -d
+name: ${COMPOSE_PROJECT_NAME:-memoh}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-memoh}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}"
+      POSTGRES_DB: "${POSTGRES_DB:-memoh}"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  memoh-oss:
+    image: "${MEMOH_IMAGE:-ghcr.io/felinics/memoh:latest}"
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${MEMOH_PORT:-18080}:18080"
+    environment:
+      MEMOH_ENV: "production"
+      MEMOH_SECURITY__SECRET_KEY: "${MEMOH_SECRET_KEY:?Set MEMOH_SECRET_KEY to a random 32+ character string}"
+      MEMOH_SECURITY__TRANSPORT_MODE: "${MEMOH_TRANSPORT_MODE:-private_network}"
+      MEMOH_DB__DSN: "postgres://${POSTGRES_USER:-memoh}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}@postgres:5432/${POSTGRES_DB:-memoh}?sslmode=disable"
+      MEMOH_IAM__PUBLIC_BASE_URL: "${MEMOH_PUBLIC_BASE_URL:-http://localhost:18080}"
+      MEMOH_IAM__FRONTEND_BASE_URL: "${MEMOH_FRONTEND_BASE_URL:-http://localhost:3000}"
+      MEMOH_EDGE__TRUSTED_ORIGINS: "${MEMOH_TRUSTED_ORIGINS:-http://localhost:3000}"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/memoh-oss", "-healthcheck"]
+      interval: 30s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  pgdata:

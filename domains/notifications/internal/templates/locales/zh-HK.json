@@ -1,0 +1,24 @@
+{
+  "_meta": {
+    "dir": "ltr"
+  },
+  "inbox": {
+    "security_alert": {
+      "title": "您的 {app_name} 帳號發生安全變更",
+      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，請立即登出活躍工作階段。"
+    }
+  },
+  "security_alert": {
+    "summary": {
+      "email_change_collision": "收到一次帳號電郵變更嘗試，但目標電郵已被其他帳號使用，申請已自動拒絕。",
+      "email_change_requested": "有人請求將您的登入電郵更改為 {new_email}。",
+      "email_changed": "您的主要登入電郵已成功變更為 {new_email}。",
+      "oauth_linked": "已連結第三方登入方式：{provider}。",
+      "oauth_unlinked": "已解除第三方登入方式：{provider}。",
+      "passkey_added": "您的帳號已新增一把通行密鑰（Passkey）。",
+      "passkey_removed": "您帳號上的一把通行密鑰（Passkey）已被移除。",
+      "totp_enabled": "已啟用雙重身分驗證器（TOTP）。",
+      "totp_disabled": "已停用雙重身分驗證器（TOTP）。"
+    }
+  }
+}

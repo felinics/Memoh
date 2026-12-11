@@ -1,0 +1,149 @@
+package public
+
+import (
+	"regexp"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/kernel/authctx"
+	"github.com/felinics/memoh/v2/kernel/crypto"
+)
+
+const (
+	// SessionTokenLength is the length of 48 independently generated Base62 characters.
+	SessionTokenLength = 48
+	// LocalSessionCookieName is the fallback session cookie name used on local plain HTTP origins.
+	LocalSessionCookieName = "memoh_sid"
+	// HostSessionCookieName is the default __Host-prefixed session cookie name used over TLS.
+	HostSessionCookieName = "__Host-memoh_sid"
+	// LocalMFATicketCookieName is the fallback MFA ticket cookie name used on local plain HTTP origins.
+	LocalMFATicketCookieName = "memoh_mfa_ticket"
+	// HostMFATicketCookieName is the __Host-prefixed HttpOnly cookie carrying a pending OAuth MFA ticket over TLS.
+	HostMFATicketCookieName = "__Host-memoh_mfa_ticket"
+
+	// EnvLive is the default production environment identifier for machine credentials.
+	EnvLive = "live"
+	// EnvTest is the standard non-production test environment identifier for machine credentials.
+	EnvTest = "test"
+
+	teamKeyTokenPrefix = "mc_tk_"
+	patTokenPrefix     = "mc_pat_"
+
+	maxMachineTokenLength = 256
+)
+
+var environmentPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+
+// CreateCredentialInput contains the caller-selected metadata of a new machine credential.
+type CreateCredentialInput struct {
+	// Name is the human-readable label for the credential.
+	Name string
+	// Scopes lists the authorized permission strings bound to the credential.
+	Scopes []string
+	// Environment identifies the target key environment (such as live or test).
+	Environment string
+	// ExpiresAt optionally bounds the credential lifetime in UTC.
+	ExpiresAt *time.Time
+}
+
+// CreateTeamAPIKeyInput creates a credential owned by the selected team.
+type CreateTeamAPIKeyInput struct {
+	// TeamActor identifies the owning team and acting user.
+	TeamActor
+	// CreateCredentialInput carries the requested key metadata.
+	CreateCredentialInput
+}
+
+// CreatePersonalAccessTokenInput creates a credential owned by the authenticated user.
+type CreatePersonalAccessTokenInput struct {
+	// UserID identifies the owning user.
+	UserID UserID
+	// CreateCredentialInput carries the requested token metadata.
+	CreateCredentialInput
+	// ScopedTeamID optionally restricts the PAT to a single team.
+	ScopedTeamID *TeamID
+}
+
+// RotateCredentialInput identifies a predecessor and its desired overlap window.
+// Nil grace uses the default; zero ends the predecessor's validity immediately.
+type RotateCredentialInput struct {
+	// ID identifies the existing credential being rotated.
+	ID uuid.UUID
+	// Grace optionally configures the overlap window during which the predecessor stays valid.
+	Grace *time.Duration
+}
+
+// IssuedTeamAPIKey returns the plaintext once, at creation or rotation.
+type IssuedTeamAPIKey struct {
+	// Key holds the persisted TeamAPIKey metadata.
+	Key TeamAPIKey
+	// Token is the raw plaintext secret returned only once upon issuance.
+	Token string `json:"-"`
+}
+
+// IssuedPersonalAccessToken returns the plaintext once, at creation or rotation.
+type IssuedPersonalAccessToken struct {
+	// PAT holds the persisted PersonalAccessToken metadata.
+	PAT PersonalAccessToken
+	// Token is the raw plaintext secret returned only once upon issuance.
+	Token string `json:"-"`
+}
+
+// ValidEnvironment reports whether env matches the open-set lowercase machine credential environment format.
+func ValidEnvironment(env string) bool {
+	return environmentPattern.MatchString(env)
+}
+
+// MachineCredentialKind recognizes supported checksummed machine credentials across valid environments.
+func MachineCredentialKind(token string) authctx.CredentialKind {
+	if len(token) > maxMachineTokenLength {
+		return ""
+	}
+	prefix, ok := crypto.VerifyStructuredTokenCRC32(token)
+	if !ok {
+		return ""
+	}
+	if env, cut := strings.CutPrefix(prefix, teamKeyTokenPrefix); cut && ValidEnvironment(env) {
+		return authctx.CredentialTeamAPIKey
+	}
+	if env, cut := strings.CutPrefix(prefix, patTokenPrefix); cut && ValidEnvironment(env) {
+		return authctx.CredentialPAT
+	}
+	return ""
+}
+
+// IsSessionTokenShape recognizes only opaque browser session tokens.
+func IsSessionTokenShape(token string) bool {
+	if len(token) != SessionTokenLength {
+		return false
+	}
+	for i := range len(token) {
+		c := token[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// SessionCookieName selects a distinct non-__Host cookie only on local plain HTTP.
+func SessionCookieName(configured string, localPlainHTTP bool) string {
+	if localPlainHTTP {
+		return LocalSessionCookieName
+	}
+	if configured = strings.TrimSpace(configured); configured != "" {
+		return configured
+	}
+	return HostSessionCookieName
+}
+
+// MFATicketCookieName selects the HttpOnly MFA ticket cookie name for TLS or local plain HTTP origins.
+func MFATicketCookieName(localPlainHTTP bool) string {
+	if localPlainHTTP {
+		return LocalMFATicketCookieName
+	}
+	return HostMFATicketCookieName
+}

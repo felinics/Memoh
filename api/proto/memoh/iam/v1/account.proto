@@ -1,0 +1,429 @@
+syntax = "proto3";
+
+package memoh.iam.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+import "memoh/iam/v1/types.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1";
+
+message GetMeRequest {}
+
+message GetMeResponse {
+  User user = 1;
+  google.protobuf.Timestamp step_up_expires_at = 2;
+}
+
+message UpdateMyProfileRequest {
+  optional string display_name = 1;
+  optional string locale = 2;
+}
+
+message UpdateMyProfileResponse {
+  User user = 1;
+}
+
+message DeleteMyAccountRequest {}
+
+message DeleteMyAccountResponse {}
+
+message ListSessionsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListSessionsResponse {
+  repeated Session items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message RevokeSessionRequest {
+  string session_id = 1;
+}
+
+message RevokeSessionResponse {}
+
+message RevokeOtherSessionsRequest {}
+
+message RevokeOtherSessionsResponse {}
+
+message BeginPasskeyRegistrationRequest {}
+
+message BeginPasskeyRegistrationResponse {
+  string challenge_id = 1;
+  string options_json = 2;
+}
+
+message FinishPasskeyRegistrationRequest {
+  string challenge_id = 1;
+  string nickname = 2;
+  string credential_creation_response_json = 3;
+}
+
+message FinishPasskeyRegistrationResponse {
+  Passkey passkey = 1;
+}
+
+message ListPasskeysRequest {}
+
+message ListPasskeysResponse {
+  repeated Passkey items = 1;
+}
+
+message RenamePasskeyRequest {
+  string passkey_id = 1;
+  string nickname = 2;
+}
+
+message RenamePasskeyResponse {
+  Passkey passkey = 1;
+}
+
+message DeletePasskeyRequest {
+  string passkey_id = 1;
+}
+
+message DeletePasskeyResponse {}
+
+message GetMFAStatusRequest {}
+
+message GetMFAStatusResponse {
+  bool totp_enabled = 1;
+  int32 passkey_count = 2;
+  int32 recovery_codes_remaining = 3;
+  bool has_password = 4;
+}
+
+message BeginTOTPEnrollmentRequest {}
+
+message BeginTOTPEnrollmentResponse {
+  string secret_base32 = 1;
+  string otpauth_uri = 2;
+}
+
+message ConfirmTOTPEnrollmentRequest {
+  string code = 1;
+}
+
+message ConfirmTOTPEnrollmentResponse {
+  repeated string recovery_codes = 1;
+}
+
+message DisableTOTPRequest {}
+
+message DisableTOTPResponse {}
+
+message RegenerateRecoveryCodesRequest {}
+
+message RegenerateRecoveryCodesResponse {
+  repeated string recovery_codes = 1;
+}
+
+message BeginStepUpRequest {}
+
+message BeginStepUpResponse {
+  repeated string methods = 1;
+  string challenge_id = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+message VerifyStepUpRequest {
+  string challenge_id = 1;
+  string otp_code = 2;
+  string totp_code = 3;
+  string password = 4;
+}
+
+message VerifyStepUpResponse {}
+
+message ChangePasswordRequest {
+  optional string current_password = 1;
+  string new_password = 2;
+  bool revoke_other_sessions = 3;
+}
+
+message ChangePasswordResponse {}
+
+message BeginPasskeyStepUpRequest {}
+
+message BeginPasskeyStepUpResponse {
+  string challenge_id = 1;
+  string options_json = 2;
+}
+
+message FinishPasskeyStepUpRequest {
+  string challenge_id = 1;
+  string assertion_json = 2;
+}
+
+message FinishPasskeyStepUpResponse {}
+
+message BeginOAuthLinkRequest {
+  string provider = 1;
+  string return_to = 2;
+}
+
+message BeginOAuthLinkResponse {
+  string authorize_url = 1;
+}
+
+message ListOAuthIdentitiesRequest {}
+
+message ListOAuthIdentitiesResponse {
+  repeated OAuthIdentity items = 1;
+}
+
+message UnlinkOAuthIdentityRequest {
+  string provider = 1;
+}
+
+message UnlinkOAuthIdentityResponse {}
+
+message BeginEmailChangeRequest {
+  string new_email = 1;
+}
+
+message BeginEmailChangeResponse {
+  string request_id = 1;
+  bool requires_old_email_confirmation = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+message GetPendingEmailChangeRequest {}
+
+message GetPendingEmailChangeResponse {
+  PendingEmailChange pending = 1;
+}
+
+message ConfirmEmailChangeRequest {
+  string request_id = 1;
+  string new_email_code = 2;
+  optional string old_email_code = 3;
+}
+
+message ConfirmEmailChangeResponse {}
+
+message CancelEmailChangeRequest {
+  string cancel_token = 1;
+}
+
+message CancelEmailChangeResponse {}
+
+message AbortPendingEmailChangeRequest {}
+
+message AbortPendingEmailChangeResponse {}
+
+// AccountService exposes customer self-profile, session, MFA/passkey, step-up, OAuth identity, email-change, and erasure RPCs.
+service AccountService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc GetMe(GetMeRequest) returns (GetMeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:self:read"
+    };
+  }
+
+  rpc UpdateMyProfile(UpdateMyProfileRequest) returns (UpdateMyProfileResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc DeleteMyAccount(DeleteMyAccountRequest) returns (DeleteMyAccountResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc RevokeSession(RevokeSessionRequest) returns (RevokeSessionResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc RevokeOtherSessions(RevokeOtherSessionsRequest) returns (RevokeOtherSessionsResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc BeginPasskeyRegistration(BeginPasskeyRegistrationRequest) returns (BeginPasskeyRegistrationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc FinishPasskeyRegistration(FinishPasskeyRegistrationRequest) returns (FinishPasskeyRegistrationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc ListPasskeys(ListPasskeysRequest) returns (ListPasskeysResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc RenamePasskey(RenamePasskeyRequest) returns (RenamePasskeyResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc DeletePasskey(DeletePasskeyRequest) returns (DeletePasskeyResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc GetMFAStatus(GetMFAStatusRequest) returns (GetMFAStatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc BeginTOTPEnrollment(BeginTOTPEnrollmentRequest) returns (BeginTOTPEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc ConfirmTOTPEnrollment(ConfirmTOTPEnrollmentRequest) returns (ConfirmTOTPEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc DisableTOTP(DisableTOTPRequest) returns (DisableTOTPResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc RegenerateRecoveryCodes(RegenerateRecoveryCodesRequest) returns (RegenerateRecoveryCodesResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc BeginStepUp(BeginStepUpRequest) returns (BeginStepUpResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc VerifyStepUp(VerifyStepUpRequest) returns (VerifyStepUpResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc BeginPasskeyStepUp(BeginPasskeyStepUpRequest) returns (BeginPasskeyStepUpResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc FinishPasskeyStepUp(FinishPasskeyStepUpRequest) returns (FinishPasskeyStepUpResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc BeginOAuthLink(BeginOAuthLinkRequest) returns (BeginOAuthLinkResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc ListOAuthIdentities(ListOAuthIdentitiesRequest) returns (ListOAuthIdentitiesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc UnlinkOAuthIdentity(UnlinkOAuthIdentityRequest) returns (UnlinkOAuthIdentityResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc BeginEmailChange(BeginEmailChangeRequest) returns (BeginEmailChangeResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc GetPendingEmailChange(GetPendingEmailChangeRequest) returns (GetPendingEmailChangeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc ConfirmEmailChange(ConfirmEmailChangeRequest) returns (ConfirmEmailChangeResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc CancelEmailChange(CancelEmailChangeRequest) returns (CancelEmailChangeResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc AbortPendingEmailChange(AbortPendingEmailChangeRequest) returns (AbortPendingEmailChangeResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+}

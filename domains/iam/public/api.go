@@ -1,0 +1,125 @@
+package public
+
+import (
+	"context"
+	"time"
+)
+
+// TeamSummary returns both the Team record and its primary OWNER in a single read transaction.
+type TeamSummary struct {
+	// Team holds the resolved team record.
+	Team Team
+	// PrimaryOwner identifies the oldest active OWNER user for Team.
+	PrimaryOwner UserID
+}
+
+// TeamReader exposes ordinary cross-context read queries without leaking db.Tx.
+type TeamReader interface {
+	// GetTeamSummary fetches the team record and its primary owner within a single read transaction.
+	GetTeamSummary(ctx context.Context, teamID TeamID) (TeamSummary, error)
+	// GetTeamByIDGlobal fetches a team record by ID outside tenant RLS scoping.
+	GetTeamByIDGlobal(ctx context.Context, teamID TeamID) (Team, error)
+	// ListTeamsByIDsGlobal batch-fetches team records keyed by TeamID outside tenant RLS scoping.
+	ListTeamsByIDsGlobal(ctx context.Context, teamIDs []TeamID) (map[TeamID]Team, error)
+	// GetTeamPrimaryOwner returns the primary OWNER user ID of teamID.
+	GetTeamPrimaryOwner(ctx context.Context, teamID TeamID) (UserID, error)
+	// IsTeamMember reports whether userID is an active member of an ACTIVE teamID.
+	IsTeamMember(ctx context.Context, teamID TeamID, userID UserID) (bool, error)
+	// ListOwnedActiveTeams returns active teams where ownerUserID holds the OWNER role.
+	ListOwnedActiveTeams(ctx context.Context, ownerUserID UserID) ([]Team, error)
+}
+
+// DirectoryReader exposes read-only customer and team profile lookups for peer platform domains.
+type DirectoryReader interface {
+	// GetUserByIDGlobal fetches a customer user record by ID.
+	GetUserByIDGlobal(ctx context.Context, userID UserID) (User, error)
+	// ListUsersByIDsGlobal batch-fetches customer user records keyed by UserID.
+	ListUsersByIDsGlobal(ctx context.Context, userIDs []UserID) (map[UserID]User, error)
+	// SearchTeamsAdmin searches teams by slug or display name substring bounded by limit.
+	SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]Team, error)
+}
+
+// EmailDirectoryReader exposes read-only customer profile lookups by normalized email address.
+type EmailDirectoryReader interface {
+	// GetUserByEmailGlobal fetches a customer user record by email address (normalized internally).
+	GetUserByEmailGlobal(ctx context.Context, email string) (User, error)
+	// ListUsersByEmailsGlobal batch-fetches customer user records keyed by normalized email address.
+	ListUsersByEmailsGlobal(ctx context.Context, emails []string) (map[string]User, error)
+}
+
+// NegativeCache is a minimal short-lived negative-lookup cache for shedding invalid-credential DB traffic.
+type NegativeCache interface {
+	// IsMissing reports whether key was recently cached as missing.
+	IsMissing(ctx context.Context, key string) bool
+	// MarkMissing records a short-lived missing-token sentinel for key until ttl expires.
+	MarkMissing(ctx context.Context, key string, ttl time.Duration)
+}
+
+// User represents a global customer principal stored in iam_users.
+type User struct {
+	// ID is the typed identifier of the customer user.
+	ID UserID
+	// Email is the display email stored for the user.
+	Email string
+	// EmailNormalized is the canonical lowercased/normalized email for uniqueness checks.
+	EmailNormalized string
+	// DisplayName is the user human-readable name.
+	DisplayName string
+	// Status tracks whether the user account is active, suspended, or deleted.
+	Status UserStatus
+	// ExternalID stores the linked external OIDC/OAuth subject when provisioned via SSO.
+	ExternalID *string
+	// Locale is the user preferred BCP-47 locale tag.
+	Locale string
+	// CredentialsRevokedAt records the latest credential/session revocation watermark used to invalidate in-flight MFA challenges.
+	CredentialsRevokedAt *time.Time
+	// CreatedAt records when the user was created in UTC.
+	CreatedAt time.Time
+	// UpdatedAt records when the user was last modified in UTC.
+	UpdatedAt time.Time
+}
+
+// Team represents the root tenant boundary stored in iam_teams.
+type Team struct {
+	// ID is the typed identifier of the team.
+	ID TeamID
+	// Slug is the unique URL-safe identifier of the team.
+	Slug string
+	// DisplayName is the human-readable name of the team.
+	DisplayName string
+	// CreatedBy identifies the user that originally created the team.
+	CreatedBy UserID
+	// Status tracks active, scheduled-deletion, or purged lifecycle state.
+	Status TeamStatus
+	// SuspendedAt records when a team is under administrative suspension, orthogonal to Status.
+	SuspendedAt *time.Time
+	// DeleteAfter records the hard-deletion timestamp when a team is in deletion grace.
+	DeleteAfter *time.Time
+	// CreatedAt records when the team was created in UTC.
+	CreatedAt time.Time
+	// UpdatedAt records when the team was last modified in UTC.
+	UpdatedAt time.Time
+}
+
+// TeamMember binds a User to a Team with an explicit Role in iam_team_members.
+type TeamMember struct {
+	// TeamID identifies the team.
+	TeamID TeamID
+	// UserID identifies the member user.
+	UserID UserID
+	// Role is the member assigned RBAC role in the team.
+	Role Role
+	// JoinedAt records when the membership took effect in UTC.
+	JoinedAt time.Time
+	// Email is the hydrated member email address when joined with iam_users.
+	Email string
+	// DisplayName is the hydrated member display name when joined with iam_users.
+	DisplayName string
+	// UserStatus is the hydrated member account lifecycle status when joined with iam_users.
+	UserStatus UserStatus
+}
+
+// IsSuspended reports whether the team is currently under administrative suspension.
+func (t Team) IsSuspended() bool {
+	return t.SuspendedAt != nil
+}

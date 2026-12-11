@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package memoh.common.v1;
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1;commonv1";
+
+// SortDirection specifies the ordering direction applied to a list endpoint's sort field.
+enum SortDirection {
+  // Default direction defined by the RPC's selected sort field.
+  SORT_DIRECTION_UNSPECIFIED = 0;
+  // Ascending order with ascending tiebreaker ordering.
+  SORT_DIRECTION_ASC = 1;
+  // Descending order with descending tiebreaker ordering.
+  SORT_DIRECTION_DESC = 2;
+}

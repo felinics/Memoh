@@ -1,0 +1,229 @@
+# Standalone task runner and toolchain manifest for Memoh (github.com/felinics/memoh/v2).
+# Works identically inside the monorepo and when exported standalone via `git archive`.
+# Multi-line shell tasks live in `.mise/tasks/` (shared helpers in `.mise/lib/common.sh`);
+# this file keeps the pinned toolchain, environment, cached codegen tasks, and top-level gates.
+
+[tools]
+go = "1.27.5"
+node = "26"
+pnpm = "12.26.0"
+buf = "1.76.0"
+sqlc = "1.31.1"
+golangci-lint = "2.15.0"
+"go:github.com/air-verse/air" = "1.67.5"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+"aqua:gitleaks/gitleaks" = "8.30.1"
+"aqua:google/osv-scanner" = "2.7.1"
+"aqua:rhysd/actionlint" = "1.7.12"
+"aqua:hadolint/hadolint" = "2.15.1"
+"aqua:zizmorcore/zizmor" = "1.33.1"
+
+[env]
+GOWORK = "off"
+PAGER = "cat"
+_.file = [".worktree.env", ".env.local"]
+
+# ---------------------------------------------------------------------------
+# Onboarding & Local Infrastructure
+# ---------------------------------------------------------------------------
+
+[tasks.setup]
+description = "Install web dependencies, configure local Git hooks, and verify toolchain health"
+run = [
+  "pnpm --dir web install --frozen-lockfile",
+  { task = "hooks:install" },
+  { task = "doctor" },
+]
+
+[tasks.dev]
+description = "Start local PG18 (6 roles), Redis 8, Mailpit, RustFS S3, and Mock OIDC"
+run = "docker compose -f deploy/dev/compose.yaml up -d --wait"
+
+[tasks."dev:obs"]
+description = "Start local dev stack plus Grafana OTEL-LGTM observability profile"
+run = "docker compose -f deploy/dev/compose.yaml --profile obs up -d --wait"
+
+[tasks."dev:docker"]
+description = "Build and start the containerized memoh-oss app profile alongside local dependencies"
+run = "docker compose -f deploy/dev/compose.yaml --profile app up -d --build"
+
+[tasks."dev:down"]
+description = "Stop local dev, observability, and containerized app services"
+run = "docker compose -f deploy/dev/compose.yaml --profile obs --profile app down"
+
+[tasks."redis:cli"]
+description = "Open interactive redis-cli against local Redis 8"
+run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"
+
+[tasks."bench:smoke"]
+description = "Run self-contained embedded OSS open-loop smoke benchmark (S1/S4/S5 on real Docker PG18 fsync=on)"
+run = "go run ./tools/bench -embedded=true -scenario=all -tenants=100 -rate=40 -warmup=2s -duration=5s -cooldown=2s -enforce-p1=true"
+
+# ---------------------------------------------------------------------------
+# Code Generation & Contracts
+# ---------------------------------------------------------------------------
+
+[tasks.gen]
+description = "Regenerate Protobuf, Web SDK, sqlc, and config JSON schemas"
+run = [
+  { task = "proto:gen" },
+  { task = "sqlc:gen" },
+  { task = "config-schema:gen" },
+]
+
+[tasks."proto:gen"]
+description = "Generate Go and TypeScript Protobuf/ConnectRPC stubs"
+run = [
+  { task = "proto:gen:go" },
+  { task = "proto:gen:web" },
+]
+
+[tasks."proto:gen:go"]
+description = "Generate Go Protobuf/ConnectRPC stubs"
+sources = [
+  "buf.yaml",
+  "buf.gen.yaml",
+  "api/proto/**/*.proto",
+  "api/proto-internal/**/*.proto",
+]
+outputs = [
+  "api/gen/go/**/*",
+]
+run = "buf generate"
+
+[tasks."proto:gen:web"]
+description = "Generate TypeScript Protobuf/ConnectRPC SDK stubs"
+sources = [
+  "buf.yaml",
+  "web/packages/api-sdk/buf.gen.web.yaml",
+  "api/proto/**/*.proto",
+  "api/proto-internal/**/*.proto",
+]
+outputs = [
+  "web/packages/api-sdk/src/gen/**/*",
+]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ ! -d web/node_modules ]; then
+  pnpm --dir web install --frozen-lockfile
+fi
+pnpm --dir web run generate
+'''
+
+[tasks."proto:descriptor"]
+description = "Build binary Protobuf FileDescriptorSet into tmp/oss-descriptor.binpb"
+run = [
+  "mkdir -p tmp",
+  "buf build -o tmp/oss-descriptor.binpb",
+]
+
+[tasks."sqlc:gen"]
+description = "Generate type-safe pgx/v5 store code via sqlc"
+sources = [
+  "sqlc.yaml",
+  "db/migrations/**/*.sql",
+  "domains/**/queries/**/*.sql",
+]
+outputs = ["domains/**/sqlcgen/**/*.go"]
+run = "sqlc generate"
+
+[tasks."sqlc:check"]
+description = "Verify generated sqlc query code has zero drift"
+run = "sqlc diff"
+
+[tasks."config-schema:gen"]
+description = "Export config JSON schemas into deploy/configs/schemas"
+sources = [
+  "bootstrap/**/*.go",
+  "kernel/**/*.go",
+  "domains/*/*config*.go",
+  "tools/configschema/**/*.go",
+]
+outputs = ["deploy/configs/schemas/**/*.json"]
+run = "go run ./tools/configschema -out deploy/configs"
+
+[tasks."migration:lint"]
+description = "Verify SQL migration lock safety, FORCE RLS, and query domain boundaries"
+run = "go run ./tools/migrationlint -migrations db/migrations -domains domains"
+
+[tasks."mod-tidy:check"]
+description = "Verify go.mod and go.sum tidiness"
+run = "go mod tidy -diff"
+
+[tasks.tidy]
+description = "Run go mod tidy"
+run = "go mod tidy"
+
+# ---------------------------------------------------------------------------
+# Format, Lint, Security, Test & Web
+# ---------------------------------------------------------------------------
+
+[tasks.fmt]
+description = "Format Go sources (gofumpt/gci via golangci-lint fmt) and Protobuf schemas"
+run = [
+  "golangci-lint fmt ./...",
+  "buf format -w",
+]
+
+[tasks.lint]
+description = "Run SQL migration lint and golangci-lint v2 (including domains/_template)"
+run = [
+  { task = "migration:lint" },
+  "golangci-lint run ./... ./domains/_template/...",
+]
+
+[tasks."test:fast"]
+description = "Run fast -short -race unit, policy, and offline bootstrap tests (no Docker)"
+run = "go test -short -race ./... ./domains/_template ./domains/_template/public ./domains/_template/internal/..."
+
+[tasks.test]
+description = "Build binaries and run full -race test suite (including domains/_template and integration tests)"
+run = [
+  "go build ./cmd/...",
+  "go test -race -count=1 ./... ./domains/_template ./domains/_template/public ./domains/_template/internal/...",
+]
+
+[tasks."web:check"]
+description = "Verify frontend frozen lockfile, TypeScript typecheck, and unit tests"
+run = [
+  "pnpm --dir web install --frozen-lockfile",
+  "pnpm --dir web run typecheck",
+  "pnpm --dir web test",
+]
+
+[tasks."sec:osv"]
+description = "Scan Go modules and pnpm lockfiles against the OSV vulnerability database"
+run = "osv-scanner scan source --config .osv-scanner.toml -r ."
+
+[tasks."sec:check"]
+description = "Run Go reachability scan (govulncheck), high-severity pnpm audit, and OSV-Scanner"
+run = [
+  "go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...",
+  "pnpm --dir web audit --audit-level=high",
+  { task = "sec:osv" },
+]
+
+# ---------------------------------------------------------------------------
+# Full Verification Gate
+# ---------------------------------------------------------------------------
+
+[tasks."check:static"]
+description = "Run all fast static, format, lint, contract, schema, web, and CI hygiene gates (no Docker)"
+run = [
+  { task = "mod-tidy:check" },
+  { task = "fmt:check" },
+  { task = "lint" },
+  { task = "proto:check" },
+  { task = "sqlc:check" },
+  { task = "config-schema:check" },
+  { task = "web:check" },
+  { task = "ci:lint" },
+]
+
+[tasks.check]
+description = "Run full verification gate (static contracts, format, lint, web, build & race tests)"
+run = [
+  { task = "check:static" },
+  { task = "test" },
+]

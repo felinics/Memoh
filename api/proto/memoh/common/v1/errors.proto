@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package memoh.common.v1;
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1;commonv1";
+
+// FieldViolation describes a single invalid input field on a rejected request.
+message FieldViolation {
+  // Dot-separated snake_case request field path (for example "email" or "prices[0].unit_amount_minor").
+  string field = 1;
+  // Stable machine-readable validation failure token (for example "required" or "min_length").
+  string code = 2;
+  // Safe human-readable English validation summary for diagnostics and developer APIs.
+  string description = 3;
+  // Optional safe, low-sensitivity constraint parameters (for example min, max, or target)
+  // for localized client rendering; must never contain raw user input or PII.
+  map<string, string> params = 4;
+}
+
+// ErrorDetail carries machine-readable domain error metadata inside connect.Error details.
+message ErrorDetail {
+  string code = 1;
+  string kind = 2;
+  int32 http_status = 3;
+  bool retryable = 4;
+  int64 retry_after_ms = 5;
+  string request_id = 6;
+  string trace_id = 7;
+  repeated FieldViolation field_violations = 8;
+  map<string, string> metadata = 9;
+}

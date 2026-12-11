@@ -1,0 +1,111 @@
+package public
+
+// Stable machine-readable error codes owned by the IAM domain.
+const (
+	// CodeInvalidInput indicates invalid caller parameters in IAM.
+	CodeInvalidInput = "iam.invalid_input"
+	// CodeEmailTaken indicates the normalized email address is already registered.
+	CodeEmailTaken = "iam.email_taken"
+	// CodeTeamSlugTaken indicates the requested team slug is already in use.
+	CodeTeamSlugTaken = "iam.team_slug_taken"
+	// CodeTeamNotFound indicates the target team does not exist.
+	CodeTeamNotFound = "iam.team_not_found"
+	// CodeUserNotFound indicates the target user does not exist.
+	CodeUserNotFound = "iam.user_not_found"
+	// CodeMemberAlreadyExists indicates the user already belongs to the team.
+	CodeMemberAlreadyExists = "iam.member_already_exists"
+	// CodeTeamLimitExceeded indicates the user has reached the maximum owned team quota.
+	CodeTeamLimitExceeded = "iam.team_limit_exceeded"
+	// CodeRegistrationDisabled indicates self-service signup is currently disabled.
+	CodeRegistrationDisabled = "iam.registration_disabled"
+	// CodeStoreFailed indicates an unexpected persistence failure in IAM.
+	CodeStoreFailed = "iam.store_failed"
+	// CodeMemberNotFound indicates the target team membership does not exist.
+	CodeMemberNotFound = "iam.member_not_found"
+	// CodeOTPChallengeNotFound indicates the email OTP challenge does not exist or expired.
+	CodeOTPChallengeNotFound = "iam.otp_challenge_not_found"
+	// CodeSessionNotFound indicates the requested session does not exist or is revoked.
+	CodeSessionNotFound = "iam.session_not_found"
+	// CodeTeamInvitationNotFound indicates the team invitation does not exist or is no longer actionable.
+	CodeTeamInvitationNotFound = "iam.team_invitation_not_found"
+	// CodeTeamInvitationAlreadyPending indicates an unexpired pending team invitation already exists for the email in the team.
+	CodeTeamInvitationAlreadyPending = "iam.team_invitation_already_pending"
+	// CodeTeamInvitationNotPending indicates the team invitation is not in PENDING state and cannot be resent.
+	CodeTeamInvitationNotPending = "iam.team_invitation_not_pending"
+	// CodeKeyNotFound indicates the requested machine credential does not exist.
+	CodeKeyNotFound = "iam.key_not_found"
+	// CodeKeyNotRotatable indicates the credential state does not permit rotation.
+	CodeKeyNotRotatable = "iam.key_not_rotatable"
+)
+
+// Customer admission and lifecycle errors.
+const (
+	// CodeOTPInvalid indicates the submitted one-time code did not match.
+	CodeOTPInvalid = "iam.otp_invalid"
+	// CodeAdmissionDenied indicates signup admission policy rejected the caller.
+	CodeAdmissionDenied = "iam.admission_denied"
+	// CodeRateLimited indicates the operation exceeded its authentication rate limit.
+	CodeRateLimited = "iam.rate_limited"
+	// CodeRateLimiterUnavailable indicates the backing rate limiter could not be reached.
+	CodeRateLimiterUnavailable = "iam.rate_limiter_unavailable"
+	// CodeTeamForbidden indicates the caller lacks permission to act on the team.
+	CodeTeamForbidden = "iam.team_forbidden"
+	// CodeLastOwner indicates an action would leave the team without an active OWNER.
+	CodeLastOwner = "iam.last_owner"
+	// CodeUserInactive indicates the target user account is suspended or deleted.
+	CodeUserInactive = "iam.user_inactive"
+	// CodeSingleTenantMode indicates the operation is unavailable while the deployment runs in single-tenant mode.
+	CodeSingleTenantMode = "iam.single_tenant_mode"
+	// CodeAuthMethodDisabled indicates the requested authentication method is disabled by deployment configuration.
+	CodeAuthMethodDisabled = "iam.auth_method_disabled"
+	// CodeSignupInvitationInvalid indicates a presented signup invitation code is invalid, expired, exhausted, or unsupported.
+	CodeSignupInvitationInvalid = "iam.signup_invitation_invalid"
+	// CodeTeamInviteSignupDisabled indicates new-user registration via team invitations is currently disabled by admission policy.
+	CodeTeamInviteSignupDisabled = "iam.team_invite_signup_disabled"
+	// CodeWeakPassword indicates the submitted password does not meet minimum strength requirements.
+	CodeWeakPassword = "iam.weak_password"
+	// CodeInvalidCredentials indicates the submitted email or password failed authentication.
+	CodeInvalidCredentials = "iam.invalid_credentials"
+	// CodeInitialSetupAlreadyDone indicates initial single-tenant instance setup has already been completed.
+	CodeInitialSetupAlreadyDone = "iam.initial_setup_already_done"
+)
+
+// Identity lifecycle, factor and assurance errors.
+const (
+	// CodeStepUpRequired indicates a recent multi-factor verification is required to proceed.
+	CodeStepUpRequired = "iam.step_up_required"
+	// CodeEmailChangeInvalid indicates the email change token or verification code is invalid.
+	CodeEmailChangeInvalid = "iam.email_change_invalid"
+	// CodeEmailUnavailable indicates the requested email address cannot be claimed.
+	CodeEmailUnavailable = "iam.email_unavailable"
+	// CodeEmailDeliveryUnavailable indicates an email-dependent flow cannot run because no outbound mailer is configured.
+	CodeEmailDeliveryUnavailable = "iam.email_delivery_unavailable"
+	// CodeTeamRestoreUnavailable indicates the team is outside its restoration grace window.
+	CodeTeamRestoreUnavailable = "iam.team_restore_unavailable"
+	// CodeTeamInvalidState indicates the team lifecycle state prohibits the operation.
+	CodeTeamInvalidState = "iam.team_invalid_state"
+	// CodeTeamNoActiveOwner indicates the team has no active OWNER member and cannot be unsuspended.
+	CodeTeamNoActiveOwner = "iam.team_no_active_owner"
+	// CodeUserInvalidState indicates the user lifecycle state prohibits the operation.
+	CodeUserInvalidState = "iam.user_invalid_state"
+	// CodeSoleOwnerMustTransferOrDeleteTeam indicates the user must transfer or delete owned teams first.
+	CodeSoleOwnerMustTransferOrDeleteTeam = "iam.sole_owner_must_transfer_or_delete_team"
+	// CodePasskeyCloned indicates WebAuthn sign-count verification detected a cloned authenticator.
+	CodePasskeyCloned = "iam.passkey_cloned" //nolint:gosec // Error code identifier, not a credential.
+	// CodePasskeyInvalid indicates a WebAuthn assertion or registration payload failed verification.
+	CodePasskeyInvalid = "iam.passkey_invalid"
+	// CodePasskeyNotFound indicates the passkey credential does not exist.
+	CodePasskeyNotFound = "iam.passkey_not_found"
+	// CodePasskeyAlreadyRegistered indicates the WebAuthn credential ID is already bound.
+	CodePasskeyAlreadyRegistered = "iam.passkey_already_registered" //nolint:gosec // Error code identifier, not a credential.
+	// CodePasskeyLimitExceeded indicates the account has reached the maximum number of registered passkeys.
+	CodePasskeyLimitExceeded = "iam.passkey_limit_exceeded"
+	// CodeTOTPAlreadyEnabled indicates TOTP is already enrolled on the account.
+	CodeTOTPAlreadyEnabled = "iam.totp_already_enabled"
+	// CodeTOTPNotEnabled indicates the account has no active TOTP enrollment.
+	CodeTOTPNotEnabled = "iam.totp_not_enabled"
+	// CodeMFAInvalid indicates the submitted MFA verification response failed validation.
+	CodeMFAInvalid = "iam.mfa_invalid"
+	// CodeAntiLockout indicates the operation would remove the caller's last login method.
+	CodeAntiLockout = "iam.anti_lockout"
+)

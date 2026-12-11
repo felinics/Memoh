@@ -1,0 +1,257 @@
+syntax = "proto3";
+
+package memoh.iam.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+import "memoh/iam/v1/types.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1";
+
+message SendEmailOTPRequest {
+  string email = 1;
+  string team_invitation_token = 2;
+  string locale = 3;
+  string signup_invite_code = 4;
+}
+
+message SendEmailOTPResponse {
+  string challenge_id = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message VerifyEmailOTPRequest {
+  string email = 1;
+  string challenge_id = 2;
+  string code = 3;
+  string team_invitation_token = 4;
+  string user_display_name = 5;
+  string team_display_name = 6;
+  string signup_invite_code = 7;
+}
+
+message VerifyEmailOTPResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TeamMembership teams = 3;
+  string active_team_id = 4;
+  string mfa_ticket = 5;
+  repeated string mfa_methods = 6;
+}
+
+message RegisterWithPasswordRequest {
+  string email = 1;
+  string password = 2;
+  string display_name = 3;
+  string team_invitation_token = 4;
+  string locale = 5;
+  string team_display_name = 6;
+  string signup_invite_code = 7;
+}
+
+message RegisterWithPasswordResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TeamMembership teams = 3;
+  string active_team_id = 4;
+}
+
+message LoginWithPasswordRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message LoginWithPasswordResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TeamMembership teams = 3;
+  string active_team_id = 4;
+  string mfa_ticket = 5;
+  repeated string mfa_methods = 6;
+}
+
+message BeginPasskeyLoginRequest {}
+
+message BeginPasskeyLoginResponse {
+  string challenge_id = 1;
+  string options_json = 2;
+}
+
+message FinishPasskeyLoginRequest {
+  string challenge_id = 1;
+  string credential_assertion_response_json = 2;
+}
+
+message FinishPasskeyLoginResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TeamMembership teams = 3;
+  string active_team_id = 4;
+}
+
+message VerifyMFAChallengeRequest {
+  string mfa_ticket = 1;
+  string totp_code = 2;
+  string recovery_code = 3;
+}
+
+message VerifyMFAChallengeResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TeamMembership teams = 3;
+  string active_team_id = 4;
+}
+
+message BeginPasskeyMFAChallengeRequest {
+  string mfa_ticket = 1;
+}
+
+message BeginPasskeyMFAChallengeResponse {
+  string challenge_id = 1;
+  string options_json = 2;
+}
+
+message FinishPasskeyMFAChallengeRequest {
+  string mfa_ticket = 1;
+  string challenge_id = 2;
+  string assertion_json = 3;
+}
+
+message FinishPasskeyMFAChallengeResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TeamMembership teams = 3;
+  string active_team_id = 4;
+}
+
+message LogoutRequest {}
+
+message LogoutResponse {}
+
+message StartDeviceAuthorizationRequest {
+  string client_name = 1;
+  repeated string scopes = 2;
+  string scoped_team_id = 3;
+}
+
+message StartDeviceAuthorizationResponse {
+  string device_code = 1;
+  string user_code = 2;
+  string verification_uri = 3;
+  string verification_uri_complete = 4;
+  int32 expires_in = 5;
+  int32 interval = 6;
+}
+
+message InspectDeviceAuthorizationRequest {
+  string user_code = 1;
+}
+
+message InspectDeviceAuthorizationResponse {
+  string client_name = 1;
+  repeated string requested_scopes = 2;
+  string scoped_team_id = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message ApproveDeviceAuthorizationRequest {
+  string user_code = 1;
+  string scoped_team_id = 2;
+}
+
+message ApproveDeviceAuthorizationResponse {}
+
+message DenyDeviceAuthorizationRequest {
+  string user_code = 1;
+}
+
+message DenyDeviceAuthorizationResponse {}
+
+message PollDeviceTokenRequest {
+  string device_code = 1;
+}
+
+message PollDeviceTokenResponse {
+  string access_token = 1;
+  string token_type = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  PersonalAccessToken pat = 4;
+}
+
+// AuthService exposes customer authentication, MFA login challenge, device authorization, and logout RPCs.
+service AuthService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc SendEmailOTP(SendEmailOTPRequest) returns (SendEmailOTPResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc VerifyEmailOTP(VerifyEmailOTPRequest) returns (VerifyEmailOTPResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc RegisterWithPassword(RegisterWithPasswordRequest) returns (RegisterWithPasswordResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc LoginWithPassword(LoginWithPasswordRequest) returns (LoginWithPasswordResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc BeginPasskeyLogin(BeginPasskeyLoginRequest) returns (BeginPasskeyLoginResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc FinishPasskeyLogin(FinishPasskeyLoginRequest) returns (FinishPasskeyLoginResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc VerifyMFAChallenge(VerifyMFAChallengeRequest) returns (VerifyMFAChallengeResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc BeginPasskeyMFAChallenge(BeginPasskeyMFAChallengeRequest) returns (BeginPasskeyMFAChallengeResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc FinishPasskeyMFAChallenge(FinishPasskeyMFAChallengeRequest) returns (FinishPasskeyMFAChallengeResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc Logout(LogoutRequest) returns (LogoutResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc StartDeviceAuthorization(StartDeviceAuthorizationRequest) returns (StartDeviceAuthorizationResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc InspectDeviceAuthorization(InspectDeviceAuthorizationRequest) returns (InspectDeviceAuthorizationResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc ApproveDeviceAuthorization(ApproveDeviceAuthorizationRequest) returns (ApproveDeviceAuthorizationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc DenyDeviceAuthorization(DenyDeviceAuthorizationRequest) returns (DenyDeviceAuthorizationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc PollDeviceToken(PollDeviceTokenRequest) returns (PollDeviceTokenResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+}

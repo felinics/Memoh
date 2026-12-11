@@ -1,0 +1,74 @@
+{
+  "size:XS": {
+    "color": "0e8a16",
+    "description": "Small PR (<= 50 non-generated lines)"
+  },
+  "size:S": {
+    "color": "5cb85c",
+    "description": "Small-medium PR (51-200 non-generated lines)"
+  },
+  "size:M": {
+    "color": "fbca04",
+    "description": "Medium PR (201-500 non-generated lines)"
+  },
+  "size:L": {
+    "color": "d93f0b",
+    "description": "Large PR (501-1000 non-generated lines; consider splitting)"
+  },
+  "size:XL": {
+    "color": "b60205",
+    "description": "Extra-large PR (> 1000 non-generated lines; split recommended)"
+  },
+  "feat": {
+    "color": "1d76db",
+    "description": "New feature or user-facing capability"
+  },
+  "fix": {
+    "color": "d73a4a",
+    "description": "Bug fix"
+  },
+  "perf": {
+    "color": "0075ca",
+    "description": "Performance optimization"
+  },
+  "refactor": {
+    "color": "5319e7",
+    "description": "Code refactoring without behavior change"
+  },
+  "docs": {
+    "color": "0075ca",
+    "description": "Documentation updates"
+  },
+  "test": {
+    "color": "bfdadc",
+    "description": "Test additions or updates"
+  },
+  "ci": {
+    "color": "c2e0c6",
+    "description": "CI workflow or build pipeline changes"
+  },
+  "chore": {
+    "color": "e4e669",
+    "description": "Maintenance, tooling, or dependency chores"
+  },
+  "risk:migrations": {
+    "color": "b60205",
+    "description": "Database migrations or schema DDL changes"
+  },
+  "risk:auth": {
+    "color": "b60205",
+    "description": "Authentication, IAM, auth context, or crypto changes"
+  },
+  "risk:kernel": {
+    "color": "d93f0b",
+    "description": "Core kernel infrastructure changes (db/http/rpc/jobs/events)"
+  },
+  "risk:policy": {
+    "color": "d93f0b",
+    "description": "Architecture policy, linter, or migrationlint rule changes"
+  },
+  "risk:ci": {
+    "color": "fbca04",
+    "description": "CI workflows, Git hooks, container build, or toolchain changes"
+  }
+}

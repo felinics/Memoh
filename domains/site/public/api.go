@@ -1,0 +1,73 @@
+// Package public defines the public contracts and capability metadata types exposed by the site domain.
+package public
+
+import "context"
+
+// Supported deployment tenancy topology modes advertised by SiteService.
+const (
+	// TenancyModeSingle operates the deployment as a single shared default workspace.
+	TenancyModeSingle TenancyMode = "single_tenant"
+	// TenancyModeMulti allows users to create and belong to multiple isolated tenant teams.
+	TenancyModeMulti TenancyMode = "multi_tenant"
+)
+
+// TenancyMode describes whether the deployment operates as a single shared workspace or multi-tenant teams.
+type TenancyMode string
+
+// Capabilities describes edition-level and runtime capabilities advertised to clients for discovery.
+type Capabilities struct {
+	// OpenSignup reports whether new customer identities may sign up without an invitation or waitlist approval.
+	OpenSignup bool
+	// WaitlistEnabled reports whether prospective customers may submit waitlist applications.
+	WaitlistEnabled bool
+	// AllowTeamInviteSignup reports whether a valid pending team invitation permits creating a new customer identity.
+	AllowTeamInviteSignup bool
+	// AuthMethods lists enabled authentication methods advertised to clients (e.g. local_password, email_otp, passkey, oauth_google).
+	AuthMethods []string
+	// Features lists deduplicated, sorted runtime capability feature identifiers contributed by active modules.
+	Features []string
+	// TenancyMode reports whether the deployment runs in single-tenant or multi-tenant topology.
+	TenancyMode TenancyMode
+	// NeedsInitialSetup reports whether a single-tenant deployment is awaiting initial owner setup.
+	NeedsInitialSetup bool
+}
+
+// ErrorTrackingConfig advertises optional public client-side error tracking settings.
+type ErrorTrackingConfig struct {
+	// DSN is the public client-side error tracking ingestion DSN.
+	DSN string `json:"dsn,omitzero"`
+	// Environment is the deployment environment label reported by clients.
+	Environment string `json:"environment,omitzero"`
+	// Release is the optional client release identifier.
+	Release string `json:"release,omitzero"`
+	// SampleRate is the client error sample rate in [0, 1].
+	SampleRate float64 `json:"sample_rate,omitzero"`
+}
+
+// Meta holds deployment edition, optional cell identifier, capability flags, locale configuration,
+// and optional public client-side error tracking settings served by SiteService.GetSiteMeta.
+type Meta struct {
+	// Edition identifies the active distribution edition (e.g. "oss" or "cloud").
+	Edition string
+	// CellID optionally identifies the regional deployment cell (empty in standalone OSS mode).
+	CellID string
+	// Capabilities holds registration, authentication, and module feature discovery flags.
+	Capabilities Capabilities
+	// DefaultLocale is the canonical default BCP-47 locale tag.
+	DefaultLocale string
+	// SupportedLocales lists all supported BCP-47 locale tags.
+	SupportedLocales []string
+	// ErrorTracking holds optional public client-side error tracking configuration.
+	ErrorTracking *ErrorTrackingConfig
+}
+
+// MetaProvider resolves the current public deployment capability metadata.
+type MetaProvider interface {
+	// GetSiteMeta returns the current public deployment capability metadata snapshot.
+	GetSiteMeta(ctx context.Context) (Meta, error)
+}
+
+// Valid reports whether m is a supported site tenancy mode.
+func (m TenancyMode) Valid() bool {
+	return m == TenancyModeSingle || m == TenancyModeMulti
+}

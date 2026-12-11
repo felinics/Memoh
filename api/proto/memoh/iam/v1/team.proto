@@ -1,0 +1,330 @@
+syntax = "proto3";
+
+package memoh.iam.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+import "memoh/iam/v1/types.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1";
+
+// GetCurrentTeamRequest queries the caller's active team.
+message GetCurrentTeamRequest {}
+
+// GetCurrentTeamResponse wraps the active team record alongside the caller's role and effective permissions.
+message GetCurrentTeamResponse {
+  Team team = 1;
+  string my_role = 2;
+  repeated string permissions = 3;
+}
+
+message ListMyTeamsRequest {
+  repeated string statuses = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListMyTeamsResponse {
+  repeated TeamMembership items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message CreateTeamRequest {
+  string slug = 1;
+  string display_name = 2;
+}
+
+message CreateTeamResponse {
+  TeamMembership membership = 1;
+}
+
+message UpdateTeamRequest {
+  optional string display_name = 1;
+  optional string slug = 2;
+}
+
+message UpdateTeamResponse {
+  Team team = 1;
+}
+
+message ScheduleTeamDeletionRequest {}
+
+message ScheduleTeamDeletionResponse {
+  Team team = 1;
+}
+
+message RestoreTeamRequest {}
+
+message RestoreTeamResponse {
+  Team team = 1;
+}
+
+message LeaveTeamRequest {}
+
+message LeaveTeamResponse {}
+
+message TransferTeamOwnershipRequest {
+  string user_id = 1;
+}
+
+message TransferTeamOwnershipResponse {
+  TeamMember member = 1;
+}
+
+message ListTeamMembersRequest {
+  repeated string roles = 1;
+  string query = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListTeamMembersResponse {
+  repeated TeamMember items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message UpdateTeamMemberRoleRequest {
+  string user_id = 1;
+  string role = 2;
+}
+
+message UpdateTeamMemberRoleResponse {
+  TeamMember member = 1;
+}
+
+message RemoveTeamMemberRequest {
+  string user_id = 1;
+}
+
+message RemoveTeamMemberResponse {}
+
+message CreateTeamInvitationRequest {
+  string email = 1;
+  string role = 2;
+  string locale = 3;
+}
+
+message CreateTeamInvitationResponse {
+  TeamInvitation invitation = 1;
+  InvitationDeliveryMode delivery_mode = 2;
+  string manual_invite_path = 3;
+}
+
+message ListTeamInvitationsRequest {
+  repeated string statuses = 1;
+  string query = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListTeamInvitationsResponse {
+  repeated TeamInvitation items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message RevokeTeamInvitationRequest {
+  string invitation_id = 1;
+}
+
+message RevokeTeamInvitationResponse {
+  TeamInvitation invitation = 1;
+}
+
+message ResendTeamInvitationRequest {
+  string invitation_id = 1;
+  string locale = 2;
+}
+
+message ResendTeamInvitationResponse {
+  TeamInvitation invitation = 1;
+  InvitationDeliveryMode delivery_mode = 2;
+  string manual_invite_path = 3;
+}
+
+message InspectTeamInvitationRequest {
+  string token = 1;
+}
+
+message InspectTeamInvitationResponse {
+  string team_name = 1;
+  string team_slug = 2;
+  string role = 3;
+  string masked_email = 4;
+  string status = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message AcceptTeamInvitationRequest {
+  string token = 1;
+}
+
+message AcceptTeamInvitationResponse {
+  TeamMembership membership = 1;
+}
+
+message DeclineTeamInvitationRequest {
+  string token = 1;
+}
+
+message DeclineTeamInvitationResponse {}
+
+// TeamService exposes customer-plane team lifecycle, membership, and invitation RPCs.
+service TeamService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // GetCurrentTeam returns the authenticated principal's active team.
+  rpc GetCurrentTeam(GetCurrentTeamRequest) returns (GetCurrentTeamResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:team:read"
+    };
+  }
+
+  rpc ListMyTeams(ListMyTeamsRequest) returns (ListMyTeamsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:self:read"
+    };
+  }
+
+  rpc CreateTeam(CreateTeamRequest) returns (CreateTeamResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc UpdateTeam(UpdateTeamRequest) returns (UpdateTeamResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:team:write"
+    };
+  }
+
+  rpc ScheduleTeamDeletion(ScheduleTeamDeletionRequest) returns (ScheduleTeamDeletionResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      permission: "iam:team:delete"
+    };
+  }
+
+  rpc RestoreTeam(RestoreTeamRequest) returns (RestoreTeamResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      permission: "iam:team:delete"
+    };
+  }
+
+  rpc LeaveTeam(LeaveTeamRequest) returns (LeaveTeamResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      permission: "iam:team:read"
+    };
+  }
+
+  rpc TransferTeamOwnership(TransferTeamOwnershipRequest) returns (TransferTeamOwnershipResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      permission: "iam:team:transfer"
+    };
+  }
+
+  rpc ListTeamMembers(ListTeamMembersRequest) returns (ListTeamMembersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:member:read"
+    };
+  }
+
+  rpc UpdateTeamMemberRole(UpdateTeamMemberRoleRequest) returns (UpdateTeamMemberRoleResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:member:manage"
+    };
+  }
+
+  rpc RemoveTeamMember(RemoveTeamMemberRequest) returns (RemoveTeamMemberResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:member:manage"
+    };
+  }
+
+  rpc CreateTeamInvitation(CreateTeamInvitationRequest) returns (CreateTeamInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:invitation:manage"
+    };
+  }
+
+  rpc ListTeamInvitations(ListTeamInvitationsRequest) returns (ListTeamInvitationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:member:read"
+    };
+  }
+
+  rpc RevokeTeamInvitation(RevokeTeamInvitationRequest) returns (RevokeTeamInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:invitation:manage"
+    };
+  }
+
+  rpc ResendTeamInvitation(ResendTeamInvitationRequest) returns (ResendTeamInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TEAM
+      allow_machine: true
+      permission: "iam:invitation:manage"
+    };
+  }
+
+  rpc InspectTeamInvitation(InspectTeamInvitationRequest) returns (InspectTeamInvitationResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc AcceptTeamInvitation(AcceptTeamInvitationRequest) returns (AcceptTeamInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc DeclineTeamInvitation(DeclineTeamInvitationRequest) returns (DeclineTeamInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+}

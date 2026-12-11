@@ -1,0 +1,183 @@
+syntax = "proto3";
+
+package memoh.notifications.v1;
+
+import "memoh/common/v1/options.proto";
+import "memoh/notifications/v1/types.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1;notificationsv1";
+
+// GetUnreadCountRequest queries the unread personal inbox badge count for the authenticated user.
+message GetUnreadCountRequest {
+  optional string scope_team_id = 1;
+}
+
+// GetUnreadCountResponse returns the unread personal inbox badge count.
+message GetUnreadCountResponse {
+  int64 unread_count = 1;
+}
+
+// ListInboxItemsRequest filters personal inbox items for the authenticated user.
+message ListInboxItemsRequest {
+  ReadStateFilter read_state = 1;
+  optional string scope_team_id = 2;
+  repeated string categories = 3;
+  repeated Severity severities = 4;
+  int32 page_size = 5;
+  string page_token = 6;
+}
+
+// ListInboxItemsResponse returns matching personal inbox items.
+message ListInboxItemsResponse {
+  repeated InboxItem items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+// MarkInboxItemReadRequest marks a single personal inbox item as read.
+message MarkInboxItemReadRequest {
+  string item_id = 1;
+}
+
+// MarkInboxItemReadResponse returns the updated personal inbox item.
+message MarkInboxItemReadResponse {
+  InboxItem item = 1;
+}
+
+// MarkAllInboxReadRequest marks all unread personal inbox items as read.
+message MarkAllInboxReadRequest {
+  optional string scope_team_id = 1;
+}
+
+// MarkAllInboxReadResponse reports how many items were transitioned to read.
+message MarkAllInboxReadResponse {
+  int64 marked_count = 1;
+}
+
+// DeleteInboxItemRequest deletes a single personal inbox item owned by the authenticated user.
+message DeleteInboxItemRequest {
+  string item_id = 1;
+}
+
+// DeleteInboxItemResponse confirms deletion of the personal inbox item.
+message DeleteInboxItemResponse {}
+
+// GetPreferencesRequest queries effective notification preferences for the authenticated user.
+message GetPreferencesRequest {
+  optional string scope_team_id = 1;
+}
+
+// GetPreferencesResponse returns effective preferences and opt-out policies across all registered categories.
+message GetPreferencesResponse {
+  repeated CategoryPreference preferences = 1;
+}
+
+// UpdatePreferencesRequest applies atomic per-channel preference patches for the authenticated user.
+message UpdatePreferencesRequest {
+  optional string scope_team_id = 1;
+  repeated ChannelPreferencePatch patches = 2;
+}
+
+// UpdatePreferencesResponse returns updated effective preferences across all registered categories.
+message UpdatePreferencesResponse {
+  repeated CategoryPreference preferences = 1;
+}
+
+// ResetPreferencesRequest removes persisted preference overrides at the requested scope (all categories or one category).
+message ResetPreferencesRequest {
+  optional string scope_team_id = 1;
+  optional string category = 2;
+}
+
+// ResetPreferencesResponse returns effective preferences after resetting overrides.
+message ResetPreferencesResponse {
+  repeated CategoryPreference preferences = 1;
+}
+
+// NotificationService exposes personal inbox and 4NF notification preference RPCs.
+service NotificationService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // GetUnreadCount returns the unread personal inbox badge count for the authenticated user.
+  rpc GetUnreadCount(GetUnreadCountRequest) returns (GetUnreadCountResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:read"
+    };
+  }
+
+  // ListInboxItems lists personal inbox items for the authenticated user.
+  rpc ListInboxItems(ListInboxItemsRequest) returns (ListInboxItemsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:read"
+    };
+  }
+
+  // MarkInboxItemRead marks one personal inbox item as read.
+  rpc MarkInboxItemRead(MarkInboxItemReadRequest) returns (MarkInboxItemReadResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:write"
+    };
+  }
+
+  // MarkAllInboxRead marks all unread personal inbox items for the authenticated user as read.
+  rpc MarkAllInboxRead(MarkAllInboxReadRequest) returns (MarkAllInboxReadResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:write"
+    };
+  }
+
+  // DeleteInboxItem deletes one personal inbox item owned by the authenticated user.
+  rpc DeleteInboxItem(DeleteInboxItemRequest) returns (DeleteInboxItemResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:write"
+    };
+  }
+
+  // GetPreferences returns effective per-channel notification preferences across all registered categories.
+  rpc GetPreferences(GetPreferencesRequest) returns (GetPreferencesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:read"
+    };
+  }
+
+  // UpdatePreferences applies atomic per-channel preference updates or resets for configurable categories.
+  rpc UpdatePreferences(UpdatePreferencesRequest) returns (UpdatePreferencesResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:write"
+    };
+  }
+
+  // ResetPreferences removes persisted preference overrides at the requested scope.
+  rpc ResetPreferences(ResetPreferencesRequest) returns (ResetPreferencesResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "notifications:inbox:write"
+    };
+  }
+}

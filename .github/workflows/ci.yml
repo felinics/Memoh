@@ -1,0 +1,153 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+
+jobs:
+  static-contracts:
+    name: Static, Lint, Proto, Contracts & Web
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: >-
+            go node pnpm buf sqlc golangci-lint
+            aqua:rhysd/actionlint aqua:hadolint/hadolint aqua:zizmorcore/zizmor
+
+      - name: Restore Go, golangci-lint, and pnpm caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/.local/share/pnpm/store
+          key: oss-static-${{ runner.os }}-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml', 'mise.toml') }}
+          restore-keys: |
+            oss-static-${{ runner.os }}-
+
+      - name: Validate PR title follows Conventional Commits
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .+'
+          if ! [[ "${PR_TITLE}" =~ ${pattern} ]]; then
+            echo "::error::PR title must follow Conventional Commits (and must not use 'wip:'): ${PR_TITLE}"
+            echo "Expected: <type>[(<scope>)][!]: <summary>"
+            echo "Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert"
+            exit 1
+          fi
+
+      - name: Run escape-hatch diff-guard on added PR lines
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          node .github/scripts/pr-diff-guard.mjs --base "${BASE_SHA}" --head HEAD
+
+      - name: Run GitHub governance script unit tests
+        run: node --test .github/scripts/*.test.mjs
+
+      - name: Check Protobuf breaking changes against PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: buf breaking --against ".git#ref=${BASE_SHA}"
+
+      - name: Run fast static, format, lint, contract, web, and CI hygiene gates
+        run: mise run check:static
+
+  test-integration:
+    name: Build & PG18/Redis8 Race Tests
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MEMOH_REQUIRE_INTEGRATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go
+
+      - name: Restore Go module and build caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: oss-go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: |
+            oss-go-${{ runner.os }}-
+
+      - name: Pre-pull PG18 and Redis 8 integration images
+        run: |
+          set -euo pipefail
+          docker pull postgres:18-alpine &
+          docker pull redis:8-alpine &
+          wait
+
+      - name: Build OSS binaries and run full -race test suite
+        run: mise run test
+
+  container:
+    name: Container Smoke Build & OSV Image Scan
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false
+          install_args: aqua:google/osv-scanner
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build OSS runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: runtime
+          push: false
+          load: true
+          tags: memoh-oss:ci
+          cache-from: type=gha,scope=memoh-oss
+          cache-to: type=gha,scope=memoh-oss,mode=max
+
+      - name: Scan built container image with OSV-Scanner
+        run: osv-scanner scan image --config .osv-scanner.toml memoh-oss:ci

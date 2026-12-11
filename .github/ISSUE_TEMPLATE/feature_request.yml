@@ -1,0 +1,47 @@
+name: Feature Request
+description: Propose an enhancement or new capability for Memoh.
+title: "[Feature]: "
+labels:
+  - enhancement
+  - triage
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which subsystem does this proposal target?
+      options:
+        - IAM
+        - Notifications
+        - Site
+        - Kernel / Runtime
+        - Protobuf / API
+        - Web SDK
+        - Local Dev / Docker
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: Describe the workflow gap or constraint you are hitting.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the desired API, configuration, or UX behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Mention any workarounds or alternative designs you evaluated.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links, architecture notes, or constraints.

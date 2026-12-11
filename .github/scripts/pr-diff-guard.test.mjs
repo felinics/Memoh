@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { analyzeDiff, formatStepSummary } from "./pr-diff-guard.mjs";
+
+function makeDiff(file, addedLines, startLine = 10) {
+  const body = addedLines.map((line) => `+${line}`).join("\n");
+  return [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    `@@ -${startLine},0 +${startLine},${addedLines.length} @@`,
+    body,
+    "",
+  ].join("\n");
+}
+
+test("blocks bare, spaced, all, and reasonless //nolint directives in Go files", () => {
+  const diff = makeDiff("domains/iam/internal/service/auth.go", [
+    "x := 1 //nolint",
+    "y := 2 //nolint // missing linter",
+    "z := 3 //nolint:all // too broad",
+    "w := 4 //nolint:gosec,all // sneaking all",
+    "a := 5 //nolint:gosec",
+    "b := 6 //nolint:gosec //",
+    "c := 7 // nolint:gosec // space after slashes",
+    "d := 8 // nolint",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 8);
+  assert.deepEqual(
+    result.violations.map((v) => v.rule),
+    [
+      "nolint-bare",
+      "nolint-bare",
+      "nolint-all",
+      "nolint-all",
+      "nolint-missing-reason",
+      "nolint-missing-reason",
+      "nolint-space",
+      "nolint-space",
+    ],
+  );
+});
+
+test("allows justified //nolint:gosec and highlights high-sensitivity linters in summary", () => {
+  const diff = makeDiff("domains/iam/internal/service/credential/resolver.go", [
+    'const keyPrefix = "iam:token:" //nolint:gosec // G101: synthetic benchmark secret',
+    "return nil, nil //nolint:nilnil // empty scope represents personal preference",
+    "defer rows.Close() //nolint:errcheck,sqlclosecheck // handled on outer path",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 0);
+  assert.equal(result.highlights.nolint.length, 2);
+  assert.deepEqual(result.highlights.nolint[0].linters, ["gosec"]);
+  assert.deepEqual(result.highlights.nolint[1].linters, [
+    "errcheck",
+    "sqlclosecheck",
+  ]);
+
+  const summary = formatStepSummary(result);
+  assert.match(summary, /Reviewer Highlights/);
+  assert.match(summary, /resolver\.go:10/);
+  assert.match(summary, /G101: synthetic benchmark secret/);
+});
+
+test("ignores //nolint inside Go string literals and removed lines", () => {
+  const diff = [
+    "diff --git a/policy/fixture.go b/policy/fixture.go",
+    "--- a/policy/fixture.go",
+    "+++ b/policy/fixture.go",
+    "@@ -10,1 +10,2 @@",
+    "-x := 1 //nolint",
+    '+const sample = "//nolint:all"',
+    "+// documentation mentions nolint guidelines",
+    "",
+  ].join("\n");
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 0);
+});
+
+test("blocks unjustified eslint-disable, @ts-ignore, and @ts-expect-error in JS/TS", () => {
+  const diff = makeDiff("web/packages/api-sdk/src/client.ts", [
+    "/* eslint-disable */",
+    "// eslint-disable-next-line",
+    "// eslint-disable-next-line no-console",
+    "// eslint-disable-next-line -- missing rule name",
+    "// eslint-disable-line no-console --",
+    "// @ts-ignore",
+    "// @ts-expect-error",
+    "// @ts-expect-error --",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 8);
+  assert.deepEqual(
+    result.violations.map((v) => v.rule),
+    [
+      "eslint-disable",
+      "eslint-disable",
+      "eslint-disable",
+      "eslint-disable",
+      "eslint-disable",
+      "ts-ignore",
+      "ts-expect-error",
+      "ts-expect-error",
+    ],
+  );
+});
+
+test("allows justified eslint-disable and @ts-expect-error/@ts-ignore in JS/TS", () => {
+  const diff = makeDiff("web/packages/api-sdk/src/client.ts", [
+    "// eslint-disable-next-line no-console -- CLI startup diagnostics",
+    "/* eslint-disable-next-line @typescript-eslint/no-explicit-any -- protobuf JSON boundary */",
+    "// eslint-disable-line no-bitwise // bitmask flag check",
+    "// @ts-expect-error -- testing invalid union discriminant handling",
+    "// @ts-ignore: external third-party global lacks declaration",
+    'const doc = "// @ts-ignore and eslint-disable inside string";',
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 0);
+});
+
+test("blocks bare t.Skip/t.Skipf/t.SkipNow outside -short or Docker/integration guards", () => {
+  const diff = makeDiff("domains/iam/internal/service/auth_test.go", [
+    "func TestAuth(t *testing.T) {",
+    '\tt.Skip("flaky")',
+    '\tt.Skip("todo: fix later")',
+    '\tt.Skipf("broken on %s", "ci")',
+    "\tt.SkipNow()",
+    "\tif err != nil {",
+    '\t\tt.Skip("hiding error")',
+    "\t}",
+    "\tif testing.Short() {",
+    '\t\tt.Log("short mode")',
+    "\t}",
+    '\tt.Skip("docker flaky without actual guard")',
+    "}",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 6);
+  assert.ok(result.violations.every((v) => v.rule === "bare-test-skip"));
+});
+
+test("allows t.Skip guarded by testing.Short(), Docker availability, or disk context", () => {
+  const diff = makeDiff("kernel/db/dbtest/cluster_test.go", [
+    "func TestShortGuard(t *testing.T) {",
+    "\tif testing.Short() {",
+    '\t\tt.Skip("skipping in -short mode")',
+    "\t}",
+    '\tif testing.Short() { t.Skip("inline short skip") }',
+    '\t// do not call t.Skip("flaky") in comments',
+    "}",
+    "func TestDockerGuard(t *testing.T) {",
+    "\tif !DockerAvailable() {",
+    '\t\tt.Skip("docker daemon is not reachable")',
+    "\t}",
+    "}",
+    "func RequireRedisHelper(tb testing.TB) {",
+    '\ttb.Skip("redis unavailable")',
+    "}",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 0);
+
+  const singleLineEdit = makeDiff(
+    "policy/binary_hygiene_test.go",
+    ['\t\tt.Skip("updated -short skip message")'],
+    3,
+  );
+  const diskLines = [
+    "func TestBinaryHygiene(t *testing.T) {",
+    "\tif testing.Short() {",
+    '\t\tt.Skip("updated -short skip message")',
+    "\t}",
+    "}",
+  ];
+  const diskResult = analyzeDiff(singleLineEdit, {
+    readFileLines: () => diskLines,
+  });
+  assert.equal(diskResult.violations.length, 0);
+});
+
+test("blocks t.Skip in else branch of testing.Short(), negated !testing.Short(), and shared *test helper files", () => {
+  const diff = [
+    makeDiff("domains/iam/internal/service/auth_test.go", [
+      "func TestElseBranchAndNegatedShort(t *testing.T) {",
+      "\tif testing.Short() {",
+      '\t\tt.Log("short")',
+      "\t} else {",
+      '\t\tt.Skip("skipping in non-short else branch")',
+      "\t}",
+      "\tif !testing.Short() {",
+      '\t\tt.Skip("negated short guard")',
+      "\t}",
+      "\tif ! testing.Short() {",
+      '\t\tt.Skip("spaced negated short guard")',
+      "\t}",
+      '\tif testing.Short() { t.Log("short") } else { t.Skip("inline else skip") }',
+      '\tif !testing.Short() { t.Skip("inline negated skip") }',
+      "}",
+    ]),
+    makeDiff("domains/iam/internal/iamtest/helpers.go", [
+      "func SetupFixture(tb testing.TB) {",
+      '\ttb.Skip("bare skip inside shared test helper")',
+      "}",
+      "func RequirePostgres(tb testing.TB) {",
+      '\ttb.Skip("allowed inside RequirePostgres helper")',
+      "}",
+    ]),
+    makeDiff("domains/iam/internal/service/else_if_test.go", [
+      "func TestElseIfShortAllowed(t *testing.T) {",
+      "\tif otherCond {",
+      '\t\tt.Log("other")',
+      "\t} else if testing.Short() {",
+      '\t\tt.Skip("allowed else-if short guard")',
+      "\t}",
+      "}",
+    ]),
+  ].join("\n");
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 6);
+  assert.ok(result.violations.every((v) => v.rule === "bare-test-skip"));
+  assert.deepEqual(
+    result.violations.map((v) => v.file),
+    [
+      "domains/iam/internal/service/auth_test.go",
+      "domains/iam/internal/service/auth_test.go",
+      "domains/iam/internal/service/auth_test.go",
+      "domains/iam/internal/service/auth_test.go",
+      "domains/iam/internal/service/auth_test.go",
+      "domains/iam/internal/iamtest/helpers.go",
+    ],
+  );
+});
+
+test("highlights touched OSS high-risk paths and excludes guard script/test and markdown docs", () => {
+  const diff = [
+    makeDiff(".github/scripts/pr-diff-guard.test.mjs", [
+      "// @ts-ignore",
+      "/* eslint-disable */",
+    ]),
+    makeDiff("docs/self-hosting.md", [
+      'Never add bare `//nolint` or `t.Skip("flaky")`.',
+    ]),
+    makeDiff("db/migrations/20261205000001_iam_idx.sql", ["-- migration"]),
+    makeDiff("domains/iam/service.go", ["// clean change"]),
+    makeDiff("policy/boundaries.go", ["// policy update"]),
+    makeDiff(".github/workflows/ci.yml", ["# ci update"]),
+    makeDiff(".golangci.yml", ["# linter update"]),
+  ].join("\n");
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 0);
+  assert.deepEqual(result.highlights.highRiskFiles, [
+    ".github/workflows/ci.yml",
+    ".golangci.yml",
+    "db/migrations/20261205000001_iam_idx.sql",
+    "domains/iam/service.go",
+    "policy/boundaries.go",
+  ]);
+});

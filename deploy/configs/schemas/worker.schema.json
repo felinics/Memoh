@@ -1,0 +1,998 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Memoh 2.0 WorkerProcessConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "cell_id": {
+      "description": "Optional share-nothing deployment cell identifier (empty for standalone OSS)",
+      "type": "string"
+    },
+    "db": {
+      "description": "Primary OLTP PostgreSQL worker connection pool (role_worker)",
+      "$ref": "#/$defs/DbPoolConfig"
+    },
+    "diagnostics": {
+      "description": "Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)",
+      "$ref": "#/$defs/HttpkitDiagnosticsConfig"
+    },
+    "env": {
+      "description": "Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test",
+      "type": "string"
+    },
+    "i18n": {
+      "description": "Platform BCP 47 locale negotiation and default fallback configuration",
+      "$ref": "#/$defs/I18nConfig"
+    },
+    "iam": {
+      "description": "IAM domain configuration",
+      "$ref": "#/$defs/IamConfig"
+    },
+    "notifications": {
+      "description": "Personal in-app inbox and 4NF notification preference configuration",
+      "$ref": "#/$defs/NotificationsConfig"
+    },
+    "probe_http": {
+      "description": "Kubernetes /healthz and /readyz HTTP probe listener (:18090)",
+      "$ref": "#/$defs/HttpkitServerConfig"
+    },
+    "redis": {
+      "description": "Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)",
+      "$ref": "#/$defs/RedisConfig"
+    },
+    "security": {
+      "description": "Master secret HKDF derivation and transport TLS policy configuration",
+      "$ref": "#/$defs/SecurityConfig"
+    },
+    "storage": {
+      "description": "Optional S3/R2/MinIO object storage configuration",
+      "$ref": "#/$defs/StorageConfig"
+    },
+    "telemetry": {
+      "description": "Structured logging and OpenTelemetry tracing configuration",
+      "$ref": "#/$defs/TelemetryConfig"
+    },
+    "worker": {
+      "description": "River worker polling and queue concurrency settings",
+      "$ref": "#/$defs/JobsWorkerConfig"
+    }
+  },
+  "$defs": {
+    "DbPoolConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connect_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "disable_pool_stats": {
+          "type": "boolean"
+        },
+        "dsn": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "extra_reset_gucs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "health_check_period": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "idle_in_tx_session_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "lock_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "max_conn_idle_time": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "max_conn_lifetime": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "max_conn_lifetime_jitter": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "max_conns": {
+          "type": "integer"
+        },
+        "min_conns": {
+          "type": "integer"
+        },
+        "pool_name": {
+          "type": "string"
+        },
+        "rollback_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "statement_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "tls_allow_tls12": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HttpclientConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_tls12": {
+          "type": "boolean"
+        },
+        "dial_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "disable_redirects": {
+          "type": "boolean"
+        },
+        "idle_conn_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "keep_alive": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "max_idle_conns": {
+          "type": "integer"
+        },
+        "max_idle_conns_per_host": {
+          "type": "integer"
+        },
+        "response_header_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "tls_handshake_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        }
+      }
+    },
+    "HttpkitDiagnosticsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pprof_addr": {
+          "description": "Listen address for dedicated pprof diagnostics server (default 127.0.0.1:6060; must be loopback in non-dev)",
+          "type": "string"
+        },
+        "pprof_enabled": {
+          "description": "Enable dedicated loopback-only net/http/pprof diagnostics listener (default false)",
+          "type": "boolean"
+        }
+      }
+    },
+    "HttpkitServerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "addr": {
+          "type": "string"
+        },
+        "drain_delay": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "grpc_reflection_enabled": {
+          "description": "Enable gRPC Server Reflection v1/v1alpha for ConnectRPC services on this listener (default false; forbidden on public plane in non-dev)",
+          "type": "boolean"
+        },
+        "idle_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "max_body_bytes": {
+          "type": "integer"
+        },
+        "max_header_bytes": {
+          "type": "integer"
+        },
+        "max_header_count": {
+          "type": "integer"
+        },
+        "read_header_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "read_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "shutdown_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "write_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        }
+      }
+    },
+    "I18nConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_locale": {
+          "description": "Fallback canonical BCP 47 locale tag when no user or request preference matches",
+          "type": "string"
+        },
+        "supported_locales": {
+          "description": "Ordered list of supported canonical BCP 47 locale tags",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "IamAdmissionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_team_invite_signup": {
+          "description": "Whether a valid pending team invitation permits creating a new customer identity when open_signup is false",
+          "type": "boolean"
+        },
+        "open_signup": {
+          "description": "Whether anyone with a verified identity may sign up without an invitation",
+          "type": "boolean"
+        }
+      }
+    },
+    "IamAppleOAuthConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_authorize_origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_signing_algs": {
+          "description": "Allowed Apple ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "issuer_url": {
+          "type": "string"
+        },
+        "key_id": {
+          "type": "string"
+        },
+        "private_key_pem": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "team_id": {
+          "type": "string"
+        }
+      }
+    },
+    "IamConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "admission": {
+          "description": "Customer signup admission switches (open_signup, allow_team_invite_signup)",
+          "$ref": "#/$defs/IamAdmissionConfig"
+        },
+        "auth_action_rate_limit": {
+          "type": "integer"
+        },
+        "cleanup_interval": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "cleanup_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "credential_environment": {
+          "description": "Active credential environment enforced for PAT and Team API key issuance/resolution (defaults to live)",
+          "type": "string"
+        },
+        "default_cli_client_name": {
+          "type": "string"
+        },
+        "default_passkey_nickname": {
+          "type": "string"
+        },
+        "default_personal_team_name": {
+          "type": "string"
+        },
+        "device_code_ttl_minutes": {
+          "type": "integer"
+        },
+        "device_poll_interval_seconds": {
+          "type": "integer"
+        },
+        "email_change_ttl_minutes": {
+          "type": "integer"
+        },
+        "factor_alert_ttl_hours": {
+          "type": "integer"
+        },
+        "factor_challenge_ttl_minutes": {
+          "type": "integer"
+        },
+        "first_factor_window_minutes": {
+          "type": "integer"
+        },
+        "frontend_base_url": {
+          "type": "string"
+        },
+        "invitation_ttl_hours": {
+          "type": "integer"
+        },
+        "invite_rate_limit": {
+          "type": "integer"
+        },
+        "local_password": {
+          "description": "Optional customer local email+password authentication settings (Argon2id)",
+          "$ref": "#/$defs/IamLocalPasswordConfig"
+        },
+        "max_teams_per_user": {
+          "description": "Optional maximum owned active teams per user (0 means unlimited)",
+          "type": "integer"
+        },
+        "oauth": {
+          "$ref": "#/$defs/IamCustomerOAuthConfig"
+        },
+        "oauth_state_ttl_minutes": {
+          "type": "integer"
+        },
+        "otp_max_attempts": {
+          "type": "integer"
+        },
+        "otp_pepper": {
+          "description": "Required to enable email OTP; provision a secret shared by API replicas",
+          "type": "string",
+          "writeOnly": true
+        },
+        "otp_ttl_minutes": {
+          "type": "integer"
+        },
+        "outbound_http": {
+          "$ref": "#/$defs/HttpclientConfig"
+        },
+        "pat_default_ttl_days": {
+          "type": "integer"
+        },
+        "pat_max_rotation_grace_hours": {
+          "type": "integer"
+        },
+        "pat_max_ttl_days": {
+          "type": "integer"
+        },
+        "pat_rotation_grace_minutes": {
+          "description": "Default overlap minutes after PAT/API key rotation (0 = immediate cutover; nil defaults to 5)",
+          "type": "integer"
+        },
+        "previous_totp_keys": {
+          "description": "Optional prior TOTP encryption secrets keyed by kid for zero-downtime key rotation",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "public_base_url": {
+          "type": "string"
+        },
+        "public_rate_limit_per_email": {
+          "type": "integer"
+        },
+        "public_rate_limit_per_ip": {
+          "type": "integer"
+        },
+        "routes": {
+          "$ref": "#/$defs/IamRoutesConfig"
+        },
+        "session_cookie_name": {
+          "type": "string"
+        },
+        "session_ttl_hours": {
+          "type": "integer"
+        },
+        "step_up_window_minutes": {
+          "type": "integer"
+        },
+        "team_deletion_grace_days": {
+          "type": "integer"
+        },
+        "tenancy": {
+          "description": "Tenant topology mode (single_tenant or multi_tenant) and single-tenant default workspace settings",
+          "$ref": "#/$defs/IamTenancyConfig"
+        },
+        "totp_encryption_key": {
+          "description": "32+ char secret key used to derive AES-256-GCM key for TOTP secrets at rest",
+          "type": "string",
+          "writeOnly": true
+        },
+        "totp_issuer": {
+          "type": "string"
+        },
+        "totp_key_id": {
+          "description": "Active key identifier (kid) for TOTP secret AEAD encryption (defaults to v1)",
+          "type": "string"
+        },
+        "webauthn": {
+          "$ref": "#/$defs/IamWebAuthnConfig"
+        }
+      }
+    },
+    "IamCustomerOAuthConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apple": {
+          "$ref": "#/$defs/IamAppleOAuthConfig"
+        },
+        "github": {
+          "$ref": "#/$defs/IamGitHubOAuthConfig"
+        },
+        "google": {
+          "$ref": "#/$defs/IamOIDCProviderConfig"
+        },
+        "oidc": {
+          "description": "Optional generic OpenID Connect provider for customer sign-in",
+          "$ref": "#/$defs/IamCustomerOIDCConfig"
+        }
+      }
+    },
+    "IamCustomerOIDCConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_authorize_origins": {
+          "description": "Optional extra allowed authorization endpoint origins beyond the issuer origin",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_signing_algs": {
+          "description": "Allowed customer OIDC ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "client_id": {
+          "description": "OIDC client identifier registered with the external identity provider",
+          "type": "string"
+        },
+        "client_secret": {
+          "description": "OIDC client secret used during authorization code exchange",
+          "type": "string",
+          "writeOnly": true
+        },
+        "enabled": {
+          "description": "Whether generic customer OIDC sign-in is enabled",
+          "type": "boolean"
+        },
+        "issuer_url": {
+          "description": "OpenID Connect issuer base URL supporting /.well-known/openid-configuration discovery",
+          "type": "string"
+        },
+        "scopes": {
+          "description": "Optional OAuth2/OIDC scopes requested during login (defaults to openid, email, profile)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "IamGitHubOAuthConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_authorize_origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "api_base_url": {
+          "type": "string"
+        },
+        "auth_url": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "client_secret": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "token_url": {
+          "type": "string"
+        }
+      }
+    },
+    "IamLocalPasswordConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Whether customer email+password registration, login, and password step-up are enabled",
+          "type": "boolean"
+        },
+        "max_length": {
+          "description": "Maximum accepted local password length in Unicode runes (defaults to 128; maximum 1024)",
+          "type": "integer"
+        },
+        "min_length": {
+          "description": "Minimum accepted local password length in Unicode runes (defaults to 12; minimum 8)",
+          "type": "integer"
+        }
+      }
+    },
+    "IamOIDCProviderConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_authorize_origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_signing_algs": {
+          "description": "Allowed OIDC ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "client_secret": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "groups_claim": {
+          "type": "string"
+        },
+        "issuer_url": {
+          "type": "string"
+        }
+      }
+    },
+    "IamRoutesConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device_verify_path": {
+          "description": "Frontend relative path for RFC 8628 CLI device authorization verification",
+          "type": "string"
+        },
+        "email_change_cancel_path": {
+          "description": "Public backend relative path handling emergency email change cancellation links",
+          "type": "string"
+        },
+        "email_change_result_path": {
+          "description": "Frontend relative path displaying email change cancellation status",
+          "type": "string"
+        },
+        "login_path": {
+          "description": "Frontend relative path for customer sign-in redirects",
+          "type": "string"
+        },
+        "mfa_path": {
+          "description": "Frontend relative path for second-factor MFA challenge redirects",
+          "type": "string"
+        },
+        "team_invite_path_prefix": {
+          "description": "Frontend relative path prefix prepended to team invitation tokens in email links",
+          "type": "string"
+        }
+      }
+    },
+    "IamSingleTenantConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_team_name": {
+          "description": "Display name for the unique default workspace created during single-tenant first-run setup (defaults to Workspace)",
+          "type": "string"
+        },
+        "default_team_slug": {
+          "description": "URL-safe slug for the unique default workspace created during single-tenant first-run setup (defaults to workspace)",
+          "type": "string"
+        }
+      }
+    },
+    "IamTenancyConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "Tenant topology mode: single_tenant (one shared workspace) or multi_tenant",
+          "type": "string",
+          "enum": [
+            "single_tenant",
+            "multi_tenant"
+          ]
+        },
+        "single_tenant": {
+          "description": "Default workspace naming applied during single-tenant first-run setup",
+          "$ref": "#/$defs/IamSingleTenantConfig"
+        }
+      }
+    },
+    "IamWebAuthnConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_legacy_es256": {
+          "description": "Whether to append legacy ES256 (-7) at the end of WebAuthn pubKeyCredParams for older authenticators (defaults to true; set false to enforce PQC/CNSA 2.0-only algorithms)",
+          "type": "boolean"
+        },
+        "rp_display_name": {
+          "description": "Human-readable relying party name displayed in browser passkey prompts",
+          "type": "string"
+        },
+        "rp_id": {
+          "description": "WebAuthn relying party identifier (effective domain without scheme or port)",
+          "type": "string"
+        },
+        "rp_origins": {
+          "description": "Allowed browser origins permitted to complete WebAuthn passkey ceremonies",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "JobsWorkerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "completed_job_retention_period": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "default_queue_workers": {
+          "type": "integer"
+        },
+        "drain_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "event_deliver_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "fetch_cooldown": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "fetch_poll_interval": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "job_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "queue_workers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "rescue_stuck_jobs_after": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        }
+      }
+    },
+    "NotificationsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app_name": {
+          "description": "Display application name injected into personal inbox templates",
+          "type": "string"
+        },
+        "cleanup_batch_limit": {
+          "description": "Maximum personal inbox items deleted per periodic cleanup batch",
+          "type": "integer"
+        },
+        "cleanup_interval": {
+          "description": "Interval between periodic personal inbox retention cleanup runs",
+          "type": "string"
+        },
+        "cleanup_max_batches": {
+          "description": "Maximum batches executed per periodic personal inbox cleanup tick",
+          "type": "integer"
+        },
+        "cleanup_timeout": {
+          "description": "Per-run timeout for periodic personal inbox retention cleanup",
+          "type": "string"
+        },
+        "default_page_size": {
+          "description": "Default page size for paginated personal inbox queries",
+          "type": "integer"
+        },
+        "inbox_retention": {
+          "description": "Retention duration for personal inbox items before periodic TTL cleanup",
+          "type": "string"
+        },
+        "locale_override_dir": {
+          "description": "Optional directory overlaying or extending i18n JSON locale catalogs (<bcp47>.json)",
+          "type": "string"
+        },
+        "max_page_size": {
+          "description": "Maximum page size for paginated personal inbox queries",
+          "type": "integer"
+        },
+        "templates_override_dir": {
+          "description": "Optional directory overriding embedded plain-text inbox templates (<template_id>.{title,body}.tmpl or <locale>/<template_id>.{title,body}.tmpl)",
+          "type": "string"
+        }
+      }
+    },
+    "PaginationCursorKeyConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "encryption_key": {
+          "description": "32+ char secret key used to derive AES-256-GCM subkeys for opaque pagination cursors (derived from security.secret_key when omitted)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "key_id": {
+          "description": "Active key identifier (kid) for pagination cursor AEAD encryption (defaults to v1)",
+          "type": "string"
+        },
+        "previous_keys": {
+          "description": "Optional prior pagination cursor encryption secrets keyed by key_id for zero-downtime key rotation",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "writeOnly": true
+          }
+        }
+      }
+    },
+    "RedisConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "addrs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "conn_max_idle_time": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "conn_max_lifetime": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "db": {
+          "type": "integer"
+        },
+        "dial_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "key_prefix": {
+          "type": "string"
+        },
+        "master_name": {
+          "type": "string"
+        },
+        "max_retries": {
+          "type": "integer"
+        },
+        "min_idle_conns": {
+          "type": "integer"
+        },
+        "password": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "pool_size": {
+          "type": "integer"
+        },
+        "pool_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "read_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "tls_allow_tls12": {
+          "type": "boolean"
+        },
+        "tls_enabled": {
+          "type": "boolean"
+        },
+        "tls_server_name": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "write_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        }
+      }
+    },
+    "SecurityConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pagination_cursor": {
+          "description": "Dedicated AEAD keyring for keyset pagination cursor tokens (derived from security.secret_key when omitted)",
+          "$ref": "#/$defs/PaginationCursorKeyConfig"
+        },
+        "secret_key": {
+          "description": "Optional 32+ char master secret used to derive omitted domain sub-keys via HKDF-SHA256 (explicit sub-keys take precedence)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "transport_mode": {
+          "description": "Transport TLS policy: strict_tls (enforce HTTPS/TLS outside dev) or private_network (permit plain HTTP/LAN/container transport while still enforcing strong secrets)",
+          "type": "string",
+          "enum": [
+            "strict_tls",
+            "private_network"
+          ]
+        }
+      }
+    },
+    "StorageConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "access_key_id": {
+          "type": "string"
+        },
+        "allowed_content_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "default_presign_ttl": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "http": {
+          "$ref": "#/$defs/HttpclientConfig"
+        },
+        "max_presign_ttl": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "max_upload_bytes": {
+          "type": "integer"
+        },
+        "public_endpoint": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "secret_access_key": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "use_path_style": {
+          "type": "boolean"
+        }
+      }
+    },
+    "TelemetryConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "add_source": {
+          "type": "boolean"
+        },
+        "client_sentry_dsn": {
+          "description": "Optional public Sentry DSN advertised to browser and desktop clients",
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "log_format": {
+          "type": "string"
+        },
+        "log_level": {
+          "type": "string"
+        },
+        "otlp_endpoint": {
+          "type": "string"
+        },
+        "otlp_insecure": {
+          "type": "boolean"
+        },
+        "sentry_capture_dependency_errors": {
+          "description": "Whether HTTP 503 dependency outage errors are reported to Sentry",
+          "type": "boolean"
+        },
+        "sentry_dsn": {
+          "description": "Optional private Sentry DSN for backend error and panic capture",
+          "type": "string",
+          "writeOnly": true
+        },
+        "sentry_environment": {
+          "description": "Optional Sentry deployment environment override (defaults to telemetry.environment)",
+          "type": "string"
+        },
+        "sentry_release": {
+          "description": "Optional Sentry release identifier override (defaults to build VCS revision)",
+          "type": "string"
+        },
+        "sentry_sample_rate": {
+          "description": "Sentry backend error event sample rate in [0, 1]",
+          "type": "number"
+        },
+        "service_name": {
+          "type": "string"
+        },
+        "trace_sample_ratio": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

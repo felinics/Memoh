@@ -1,0 +1,438 @@
+name: Release Verification & A/B Benchmark
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types: [published, prereleased]
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Git ref to compare against (auto-resolves previous v* tag, PR base SHA, or HEAD~1 when empty)"
+        required: false
+        default: ""
+        type: string
+      scenarios:
+        description: "Comma-separated OSS benchmark scenarios to run (default S1,S4,S5)"
+        required: false
+        default: "S1,S4,S5"
+        type: string
+      rounds:
+        description: "Number of interleaved A/B benchmark rounds (positive integer, default 5)"
+        required: false
+        default: "5"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e-container:
+    name: E2E-2 Single-Binary Container Verification (memoh-oss)
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'run-bench' && github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false
+          install_args: go
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build memoh-oss runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: runtime
+          push: false
+          load: true
+          tags: memoh-oss:verify
+
+      - name: Start isolated PG18 (fsync=on) and Redis 8 stack
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/verify-compose-override.yaml" <<'EOF'
+          services:
+            postgres:
+              command:
+                - postgres
+                - -c
+                - fsync=on
+                - -c
+                - synchronous_commit=on
+          EOF
+
+          docker compose \
+            -p memoh-oss-verify \
+            -f deploy/dev/compose.yaml \
+            -f "${RUNNER_TEMP}/verify-compose-override.yaml" \
+            up -d --wait postgres redis
+
+          docker compose \
+            -p memoh-oss-verify \
+            -f deploy/dev/compose.yaml \
+            -f "${RUNNER_TEMP}/verify-compose-override.yaml" \
+            exec -T -e PGPASSWORD=postgres_dev postgres \
+            psql -X -v ON_ERROR_STOP=1 -U postgres -d memoh \
+            -c "SHOW fsync; SHOW synchronous_commit;"
+
+      - name: Run database migrations and deterministic dev fixtures seed
+        run: |
+          set -euo pipefail
+          go run ./cmd/seed -config deploy/configs/oss.yaml -profile=rich -json > "${RUNNER_TEMP}/seed.json"
+
+      - name: Boot containerized memoh-oss and verify /readyz
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/configs"
+          cp deploy/configs/oss.yaml "${RUNNER_TEMP}/configs/oss.yaml"
+          chmod 644 "${RUNNER_TEMP}/configs/oss.yaml"
+
+          docker run -d \
+            --name memoh-oss-verify \
+            --network memoh-oss-verify_default \
+            -p 127.0.0.1:18080:18080 \
+            -p 127.0.0.1:19090:19090 \
+            -v "${RUNNER_TEMP}/configs/oss.yaml:/etc/memoh/oss.yaml:ro" \
+            -e MEMOH_INTERNAL_RPC__ENABLED="true" \
+            -e MEMOH_INTERNAL_RPC__SHARED_SECRET="dev-internal-rpc-shared-secret-change-me" \
+            -e MEMOH_DB__DSN="postgres://role_app_tenant:app_tenant_dev@postgres:5432/memoh?sslmode=disable" \
+            -e MEMOH_WORKER_DB__DSN="postgres://role_worker:worker_dev@postgres:5432/memoh?sslmode=disable" \
+            -e MEMOH_MIGRATOR__DSN="postgres://role_migrator:migrator_dev@postgres:5432/memoh?sslmode=disable" \
+            -e MEMOH_REDIS__ADDRS="redis:6379" \
+            memoh-oss:verify \
+            -config /etc/memoh/oss.yaml
+
+          wait_ready() {
+            local name="$1"
+            local url="$2"
+            local attempt=0
+            until curl -fsS "${url}" >/dev/null 2>&1; do
+              attempt=$((attempt + 1))
+              if [ "${attempt}" -ge 60 ]; then
+                echo "::error::${name} did not pass readiness check at ${url}"
+                return 1
+              fi
+              sleep 1
+            done
+            echo "[ok] ${name} ready at ${url}"
+          }
+
+          wait_ready "memoh-oss (public)" "http://127.0.0.1:18080/readyz"
+
+      - name: Run full OSS devsim suite against live memoh-oss container
+        run: |
+          set -euo pipefail
+          go run ./tools/devsim \
+            -scenario=all \
+            -config=deploy/configs/oss.yaml \
+            -seed-json="${RUNNER_TEMP}/seed.json" \
+            -base-url="http://127.0.0.1:18080" \
+            -internal-url="http://127.0.0.1:19090"
+
+      - name: Collect container logs on failure
+        if: failure()
+        run: |
+          set +e
+          echo "=== memoh-oss-verify logs ==="
+          docker logs --tail=200 memoh-oss-verify || true
+          echo "=== compose dependency logs ==="
+          docker compose -p memoh-oss-verify -f deploy/dev/compose.yaml logs --tail=100 || true
+
+      - name: Tear down verification containers and network
+        if: always()
+        run: |
+          set +e
+          docker rm -f memoh-oss-verify >/dev/null 2>&1 || true
+          docker compose -p memoh-oss-verify -f deploy/dev/compose.yaml down -v --remove-orphans || true
+
+  bench-ab:
+    name: P1+P2 Interleaved A/B Benchmark (benchstat)
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'run-bench' && github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false
+          install_args: go
+
+      - name: Resolve benchmark parameters and A/B git refs
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+          INPUT_SCENARIOS: ${{ inputs.scenarios }}
+          INPUT_ROUNDS: ${{ inputs.rounds }}
+        run: |
+          set -euo pipefail
+
+          scenarios="${INPUT_SCENARIOS:-S1,S4,S5}"
+          if ! [[ "${scenarios}" =~ ^[A-Za-z0-9,_:-]+$ ]]; then
+            echo "::error::Invalid scenarios input '${scenarios}'."
+            exit 1
+          fi
+
+          rounds="${INPUT_ROUNDS:-5}"
+          if ! [[ "${rounds}" =~ ^[1-9][0-9]*$ ]] || [ "${rounds}" -gt 20 ]; then
+            echo "::error::Invalid rounds input '${rounds}' (expected integer 1..20)."
+            exit 1
+          fi
+
+          head_sha="$(git rev-parse HEAD)"
+          base_label=""
+          base_sha=""
+
+          if [ -n "${INPUT_BASE_REF}" ]; then
+            if [[ "${INPUT_BASE_REF}" == -* ]] || ! [[ "${INPUT_BASE_REF}" =~ ^[A-Za-z0-9._/^~@-]+$ ]]; then
+              echo "::error::Invalid base_ref input '${INPUT_BASE_REF}'."
+              exit 1
+            fi
+            if ! git rev-parse --verify -- "${INPUT_BASE_REF}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags origin -- "${INPUT_BASE_REF}" || true
+            fi
+            base_sha="$(git rev-parse --verify -- "${INPUT_BASE_REF}^{commit}")"
+            base_label="${INPUT_BASE_REF}"
+          elif [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PR_BASE_SHA}" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+            base_sha="${PR_BASE_SHA}"
+            base_label="pr-base (${PR_BASE_SHA:0:12})"
+          else
+            prev_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD~1 2>/dev/null || true)"
+            if [ -n "${prev_tag}" ]; then
+              base_sha="$(git rev-parse --verify -- "${prev_tag}^{commit}")"
+              base_label="${prev_tag}"
+            elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              base_sha="$(git rev-parse HEAD~1)"
+              base_label="HEAD~1 (${base_sha:0:12})"
+            fi
+          fi
+
+          if [ "${base_sha}" = "${head_sha}" ]; then
+            base_sha=""
+            base_label=""
+          fi
+
+          {
+            echo "head_sha=${head_sha}"
+            echo "base_sha=${base_sha}"
+            echo "base_label=${base_label}"
+            echo "scenarios=${scenarios}"
+            echo "rounds=${rounds}"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "Benchmark plan: head=${head_sha:0:12} base=${base_label:-none} scenarios=${scenarios} rounds=${rounds}"
+
+      - name: Pre-pull durable PG18 and Redis 8 images
+        run: |
+          set -euo pipefail
+          docker pull postgres:18-alpine &
+          docker pull redis:8-alpine &
+          wait
+
+      - name: Build standard non-race bench binaries for HEAD and base_ref
+        id: build
+        env:
+          BASE_SHA: ${{ steps.plan.outputs.base_sha }}
+          BASE_LABEL: ${{ steps.plan.outputs.base_label }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="${RUNNER_TEMP}/bench-bin"
+          BASE_WORKTREE="${RUNNER_TEMP}/base-worktree"
+          mkdir -p "${BIN_DIR}"
+
+          if [ ! -d ./tools/bench ]; then
+            echo "::error::./tools/bench does not exist at HEAD."
+            exit 1
+          fi
+
+          echo "Building HEAD tools/bench (standard non-race binary)..."
+          go build -trimpath -o "${BIN_DIR}/bench-head" ./tools/bench
+
+          has_base="false"
+          base_note=""
+          if [ -n "${BASE_SHA}" ]; then
+            git worktree add --detach "${BASE_WORKTREE}" "${BASE_SHA}"
+            if [ -d "${BASE_WORKTREE}/tools/bench" ] && [ -n "$(find "${BASE_WORKTREE}/tools/bench" -maxdepth 2 -name '*.go' -print -quit)" ]; then
+              echo "Building base (${BASE_LABEL}) tools/bench (standard non-race binary)..."
+              (cd "${BASE_WORKTREE}" && go build -trimpath -o "${BIN_DIR}/bench-base" ./tools/bench)
+              has_base="true"
+            else
+              base_note="Base ref \`${BASE_LABEL}\` (${BASE_SHA:0:12}) predates \`tools/bench\`; running HEAD-only P1+P2 baseline."
+              echo "::notice::${base_note}"
+            fi
+          else
+            base_note="No distinct base ref resolved; running HEAD-only P1+P2 baseline."
+            echo "::notice::${base_note}"
+          fi
+
+          {
+            echo "has_base=${has_base}"
+            echo "base_note=${base_note}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Run interleaved A/B P1+P2 benchmark rounds
+        env:
+          HAS_BASE: ${{ steps.build.outputs.has_base }}
+          SCENARIOS: ${{ steps.plan.outputs.scenarios }}
+          ROUNDS: ${{ steps.plan.outputs.rounds }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="${RUNNER_TEMP}/bench-bin"
+          BASE_WORKTREE="${RUNNER_TEMP}/base-worktree"
+          OUT_DIR="${RUNNER_TEMP}/bench-results"
+          mkdir -p "${OUT_DIR}"
+
+          : > "${OUT_DIR}/head.txt"
+          if [ "${HAS_BASE}" = "true" ]; then
+            : > "${OUT_DIR}/base.txt"
+          fi
+
+          for r in $(seq 1 "${ROUNDS}"); do
+            if [ "${HAS_BASE}" = "true" ]; then
+              echo "=== Round ${r}/${ROUNDS}: BASE ==="
+              (
+                cd "${BASE_WORKTREE}"
+                "${BIN_DIR}/bench-base" \
+                  -embedded=true \
+                  -scenario="${SCENARIOS}" \
+                  -tenants=200 \
+                  -rate=60 \
+                  -warmup=3s \
+                  -duration=15s \
+                  -cooldown=3s \
+                  -enforce-p1=true \
+                  -json-out="${OUT_DIR}/base-round-${r}.json" \
+                  -benchstat-out="${OUT_DIR}/base-round-${r}.txt"
+              )
+              cat "${OUT_DIR}/base-round-${r}.txt" >> "${OUT_DIR}/base.txt"
+              printf '\n' >> "${OUT_DIR}/base.txt"
+            fi
+
+            echo "=== Round ${r}/${ROUNDS}: HEAD ==="
+            "${BIN_DIR}/bench-head" \
+              -embedded=true \
+              -scenario="${SCENARIOS}" \
+              -tenants=200 \
+              -rate=60 \
+              -warmup=3s \
+              -duration=15s \
+              -cooldown=3s \
+              -enforce-p1=true \
+              -json-out="${OUT_DIR}/head-round-${r}.json" \
+              -benchstat-out="${OUT_DIR}/head-round-${r}.txt"
+            cat "${OUT_DIR}/head-round-${r}.txt" >> "${OUT_DIR}/head.txt"
+            printf '\n' >> "${OUT_DIR}/head.txt"
+          done
+
+          if [ -s "${OUT_DIR}/head-round-${ROUNDS}.json" ]; then
+            jq -r '
+              [.scenarios[] | .id as $sid | (.telemetry.top_statements // [])[] |
+                {sid: $sid, calls: .calls, total_ms: .total_exec_ms, mean_ms: .mean_exec_ms,
+                 rows: .rows, hit: .shared_blks_hit, read: .shared_blks_read,
+                 query: (.query | gsub("[\\r\\n|`]+"; " "))[0:90]}]
+              | sort_by(-.total_ms) | .[:10][]
+              | [.sid, (.calls|tostring), ((.total_ms*100|round/100)|tostring), ((.mean_ms*1000|round/1000)|tostring),
+                 (.rows|tostring), (.hit|tostring), (.read|tostring), .query]
+              | join("|")
+            ' "${OUT_DIR}/head-round-${ROUNDS}.json" > "${OUT_DIR}/pg_stat_statements_top10.psv"
+          fi
+
+      - name: Run benchstat and publish Step Summary
+        env:
+          HAS_BASE: ${{ steps.build.outputs.has_base }}
+          BASE_NOTE: ${{ steps.build.outputs.base_note }}
+          BASE_LABEL: ${{ steps.plan.outputs.base_label }}
+          HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
+          SCENARIOS: ${{ steps.plan.outputs.scenarios }}
+          ROUNDS: ${{ steps.plan.outputs.rounds }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/bench-results"
+          BENCHSTAT_VER="v0.0.0-20261117185222-4febdb082b2c"
+          go install "golang.org/x/perf/cmd/benchstat@${BENCHSTAT_VER}"
+          BENCHSTAT_BIN="$(go env GOPATH)/bin/benchstat"
+
+          if [ "${HAS_BASE}" = "true" ] && [ -s "${OUT_DIR}/base.txt" ] && [ -s "${OUT_DIR}/head.txt" ]; then
+            "${BENCHSTAT_BIN}" -alpha 0.05 "${OUT_DIR}/base.txt" "${OUT_DIR}/head.txt" > "${OUT_DIR}/benchstat.txt"
+            "${BENCHSTAT_BIN}" -alpha 0.05 -format csv "${OUT_DIR}/base.txt" "${OUT_DIR}/head.txt" > "${OUT_DIR}/benchstat.csv"
+          elif [ -s "${OUT_DIR}/head.txt" ]; then
+            "${BENCHSTAT_BIN}" "${OUT_DIR}/head.txt" > "${OUT_DIR}/benchstat.txt"
+            "${BENCHSTAT_BIN}" -format csv "${OUT_DIR}/head.txt" > "${OUT_DIR}/benchstat.csv"
+          fi
+
+          {
+            echo "## P1+P2 Interleaved A/B Benchmark Summary (Memoh OSS)"
+            echo ""
+            echo "- **HEAD**: \`${HEAD_SHA:0:12}\`"
+            echo "- **Base**: \`${BASE_LABEL:-HEAD-only}\`"
+            echo "- **Scenarios**: \`${SCENARIOS}\`"
+            echo "- **Rounds**: \`${ROUNDS}\` (same-runner interleaved A-B, standard non-\`-race\`, PG18 \`fsync=on\` / \`synchronous_commit=on\`)"
+            if [ -n "${BASE_NOTE}" ]; then
+              echo "- **Note**: ${BASE_NOTE}"
+            fi
+            echo ""
+            if [ -s "${OUT_DIR}/benchstat.txt" ]; then
+              echo "### benchstat (Mann-Whitney U, alpha=0.05)"
+              echo ""
+              echo '```text'
+              cat "${OUT_DIR}/benchstat.txt"
+              echo '```'
+              echo ""
+            fi
+            echo "### pg_stat_statements Top-10 (HEAD Final Round)"
+            echo ""
+            if [ -s "${OUT_DIR}/pg_stat_statements_top10.psv" ]; then
+              echo "| Scenario | Calls | Total ms | Mean ms | Rows | Shared Hit | Shared Read | Query |"
+              echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |"
+              while IFS='|' read -r sid calls total_ms mean_ms rows hit read_blks query; do
+                printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' \
+                  "${sid}" "${calls}" "${total_ms}" "${mean_ms}" "${rows}" "${hit}" "${read_blks}" "\`${query}\`"
+              done < "${OUT_DIR}/pg_stat_statements_top10.psv"
+            else
+              echo "_No pg_stat_statements rows captured._"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload benchmark JSON and benchstat artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memoh-oss-bench-ab-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bench-results
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Clean up base worktree
+        if: always()
+        run: |
+          set +e
+          if [ -d "${RUNNER_TEMP}/base-worktree" ]; then
+            git worktree remove --force "${RUNNER_TEMP}/base-worktree" >/dev/null 2>&1 || rm -rf "${RUNNER_TEMP}/base-worktree"
+          fi
