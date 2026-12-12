@@ -94,6 +94,15 @@ export default defineConfig(({ mode }) => {
       },
     },
     optimizeDeps: {
+      // Include excluded local source-package entries in Vite's dep scan so all nested runtime
+      // and CJS dependencies (e.g. Base UI's CJS use-sync-external-store/shim, qrcode, ConnectRPC)
+      // are discovered and pre-bundled automatically with zero manual include lists.
+      entries: [
+        'index.html',
+        '../../packages/ui/src/index.ts',
+        '../../packages/portal/src/index.ts',
+        '../../packages/api-sdk/src/index.ts',
+      ],
       exclude: ['@memoh/api-sdk', '@memoh/ui', '@memoh/portal'],
     },
     resolve: {
