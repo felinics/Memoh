@@ -17,6 +17,14 @@ const FORBIDDEN_SCOPED_PREFIX = ['@memoh', 'cloud'].join('-') + '/';
 const FORBIDDEN_SENTRY_PREFIX = ['@sentry', ''].join('/');
 const FORBIDDEN_CONTRACT_SUBPATH_RE = /(?:^|\/)(?:admin|internal)(?:$|\/)/;
 const FORBIDDEN_LEGACY_ROUTER_RE = /^react-router($|\/)/;
+const FORBIDDEN_REMOVED_PATTERNS = [
+  ['Portal', 'Plugin'].join(''),
+  ['Resolved', 'Portal', 'Extensions'].join(''),
+  ['Portal', 'Extensions', 'Provider'].join(''),
+  ['mount', 'Portal', 'App'].join(''),
+  ['shared', 'extensions'].join('/'),
+  ['WAITLIST', 'REQUIRED'].join('_'),
+];
 
 function walkSourceFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -73,7 +81,6 @@ function classifyLayer(relPath) {
   if (relPath.startsWith('shared/session/')) return { layer: 'shared:session', feature: null };
   if (relPath.startsWith('shared/api/')) return { layer: 'shared:api', feature: null };
   if (relPath.startsWith('shared/auth/')) return { layer: 'shared:auth', feature: null };
-  if (relPath.startsWith('shared/extensions/')) return { layer: 'shared:extensions', feature: null };
   if (relPath.startsWith('features/')) {
     const feature = relPath.split('/')[1] ?? null;
     return { layer: 'feature', feature };
@@ -98,15 +105,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:api',
     'shared:auth',
   ]),
-  'shared:extensions': new Set([
-    'shared:lib',
-    'shared:theme',
-    'shared:i18n',
-    'shared:session',
-    'shared:api',
-    'shared:auth',
-    'shared:extensions',
-  ]),
   feature: new Set([
     'shared:lib',
     'shared:theme',
@@ -114,7 +112,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:session',
     'shared:api',
     'shared:auth',
-    'shared:extensions',
     'assets',
   ]),
   app: new Set([
@@ -124,7 +121,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:session',
     'shared:api',
     'shared:auth',
-    'shared:extensions',
     'feature',
     'app',
     'assets',
@@ -136,7 +132,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:session',
     'shared:api',
     'shared:auth',
-    'shared:extensions',
     'feature',
     'app',
     'index',
@@ -161,6 +156,12 @@ for (const absPath of files) {
 
   if (from.layer === 'unknown') {
     errors.push(`[structure] ${relPath}: file is outside recognized layers (shared/*, features/*, app/*, index.ts)`);
+  }
+
+  for (const token of FORBIDDEN_REMOVED_PATTERNS) {
+    if (content.includes(token)) {
+      errors.push(`[composition] ${relPath}: forbidden legacy token "${token}" must not appear in @memoh/portal`);
+    }
   }
 
   for (const match of content.matchAll(IMPORT_RE)) {

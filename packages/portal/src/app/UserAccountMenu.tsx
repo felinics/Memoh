@@ -12,10 +12,9 @@ import {
   cn,
 } from '@memoh/ui';
 import { ArrowUpRight, Bell, BookText, Check, Info, LogOut, Settings, User as UserIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
-import { isExtensionAllowed, usePortalExtensions } from '#shared/extensions/types';
-import { useLocale, useMessages } from '#shared/i18n';
+import { useMessages } from '#shared/i18n';
 
 const DOCS_URL = 'https://docs.memoh.ai';
 
@@ -24,9 +23,10 @@ export interface UserAccountMenuProps {
   readonly teams: readonly TeamMembership[];
   readonly activeTeamId: string | null;
   readonly capabilities: SiteCapabilities | undefined;
-  readonly currentRole: string | undefined;
   readonly unreadBadge?: string | null;
   readonly collapsed?: boolean;
+  /** Optional host-composed menu items rendered directly above Notifications. */
+  readonly extraMenuItems?: ReactNode;
   readonly onSwitchTeam: (teamId: string) => void;
   readonly onOpenSettings: (section?: string) => void;
   readonly onLogout: () => void;
@@ -38,25 +38,20 @@ export function UserAccountMenu({
   teams,
   activeTeamId,
   capabilities,
-  currentRole,
   unreadBadge = null,
   collapsed = false,
+  extraMenuItems,
   onSwitchTeam,
   onOpenSettings,
   onLogout,
   loggingOut = false,
 }: UserAccountMenuProps) {
   const m = useMessages();
-  const { locale } = useLocale();
-  const extensions = usePortalExtensions();
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
   const identityName = (user?.displayName || user?.email || '').trim();
   const displayName = identityName || m.nav_account();
   const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
-  const userMenuSections = extensions.settingsSections.filter(
-    (section) => Boolean(section.showInUserMenu) && isExtensionAllowed(section, capabilities, currentRole),
-  );
 
   return (
     <>
@@ -121,14 +116,7 @@ export function UserAccountMenu({
           </div>
           <MenuSeparator />
 
-          {userMenuSections.map((section) => {
-            const Icon = section.icon;
-            return (
-              <MenuItem key={section.id} icon={<Icon size={15} />} onClick={() => onOpenSettings(section.id)}>
-                {section.getLabel(locale)}
-              </MenuItem>
-            );
-          })}
+          {extraMenuItems}
           <MenuItem
             icon={<Bell size={15} />}
             trailing={unreadBadge ? <Badge tone="accent">{unreadBadge}</Badge> : undefined}

@@ -6,6 +6,7 @@ import {
   FEATURE_IAM_MULTI_TEAM,
   FEATURE_NOTIFICATIONS_IN_APP,
   hasAllSiteFeatures,
+  hasFeatureRoleAccess,
   hasSiteFeature,
   isMultiTenantDeployment,
   isSingleTenantDeployment,
@@ -96,5 +97,29 @@ describe('site capabilities helpers', () => {
     expect(matchesRequiredRole('ADMIN', ['OWNER', 'ADMIN'])).toBe(true);
     expect(matchesRequiredRole('MEMBER', ['OWNER', 'ADMIN'])).toBe(false);
     expect(matchesRequiredRole(undefined, ['OWNER'])).toBe(false);
+  });
+
+  it('evaluates combined feature and role gates via hasFeatureRoleAccess', () => {
+    const caps = create(SiteCapabilitiesSchema, {
+      features: [FEATURE_NOTIFICATIONS_IN_APP, FEATURE_IAM_MULTI_TEAM],
+    });
+    expect(hasFeatureRoleAccess({}, caps, undefined)).toBe(true);
+    expect(
+      hasFeatureRoleAccess(
+        { requiredFeatures: [FEATURE_NOTIFICATIONS_IN_APP], requiredRoles: ['OWNER'] },
+        caps,
+        'owner',
+      ),
+    ).toBe(true);
+    expect(
+      hasFeatureRoleAccess(
+        { requiredFeatures: [FEATURE_NOTIFICATIONS_IN_APP], requiredRoles: ['OWNER'] },
+        caps,
+        'MEMBER',
+      ),
+    ).toBe(false);
+    expect(
+      hasFeatureRoleAccess({ requiredFeatures: [FEATURE_IAM_EMAIL_CHANGE], requiredRoles: ['OWNER'] }, caps, 'OWNER'),
+    ).toBe(false);
   });
 });

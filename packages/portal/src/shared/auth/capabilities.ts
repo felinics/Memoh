@@ -89,3 +89,18 @@ export function matchesRequiredRole(
   const normalized = currentRole.trim().toUpperCase();
   return requiredRoles.some((role) => role.trim().toUpperCase() === normalized);
 }
+
+export interface FeatureRoleGate {
+  readonly requiredFeatures?: readonly string[];
+  readonly requiredRoles?: readonly string[];
+}
+
+export function hasFeatureRoleAccess(
+  gate: FeatureRoleGate,
+  capabilities: SiteCapabilities | undefined,
+  currentRole: string | undefined,
+): boolean {
+  return (
+    hasAllSiteFeatures(capabilities, gate.requiredFeatures) && matchesRequiredRole(currentRole, gate.requiredRoles)
+  );
+}

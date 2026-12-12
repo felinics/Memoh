@@ -12,15 +12,14 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
-import {
-  PortalExtensionsProvider,
-  resolvePortalExtensions,
-  type PortalAuthViewProps,
-  type PortalPlugin,
-} from '#shared/extensions/types';
+import { ADMISSION_DENIED_CODE, LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
 import { setActiveLocale } from '#shared/i18n';
-import { LoginPage } from './LoginPage';
+import {
+  LoginPage,
+  type LoginAlternateView,
+  type LoginAlternateViewRenderProps,
+  type LoginPageProps,
+} from './LoginPage';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
@@ -46,10 +45,12 @@ vi.mock('#shared/api/clients', () => ({
   },
 }));
 
-function MockWaitlistView({ email, onBackToLogin }: PortalAuthViewProps) {
+const CUSTOM_ACCESS_OUTCOME: AuthOutcome = AuthOutcome.UNSPECIFIED;
+
+function MockAccessRequestView({ email, onBackToLogin }: LoginAlternateViewRenderProps) {
   return (
     <div>
-      <div data-testid="waitlist-view">Waitlist form for {email || 'guest'}</div>
+      <div data-testid="alternate-auth-view">Access request form for {email || 'guest'}</div>
       <button type="button" onClick={onBackToLogin}>
         Return to login
       </button>
@@ -57,21 +58,15 @@ function MockWaitlistView({ email, onBackToLogin }: PortalAuthViewProps) {
   );
 }
 
-const mockWaitlistPlugin: PortalPlugin = {
-  id: 'mock-waitlist',
-  authViews: [
-    {
-      id: 'waitlist',
-      triggerOutcome: 'WAITLIST_REQUIRED',
-      isEnabled: (caps) => Boolean(caps?.waitlistEnabled),
-      getTriggerLabel: () => 'Join the waitlist',
-      getTitle: () => 'Request early access',
-      getSubtitle: () => 'Leave your email and we will notify you.',
-      getOutcomeNotice: () => 'Signups are currently gated by waitlist.',
-      Component: MockWaitlistView,
-    },
-  ],
-};
+const mockAlternateAuthViews: readonly LoginAlternateView[] = [
+  {
+    id: 'access-request',
+    triggerLabel: 'Request access',
+    title: 'Request early access',
+    subtitle: 'Leave your email and we will notify you.',
+    render: (props) => <MockAccessRequestView {...props} />,
+  },
+];
 
 function SignupCompleteEcho() {
   const location = useLocation();
@@ -80,13 +75,12 @@ function SignupCompleteEcho() {
 
 function renderLoginPage(options?: {
   readonly initialEntry?: string;
-  readonly plugins?: readonly PortalPlugin[];
+  readonly loginProps?: LoginPageProps;
   readonly onOAuthNavigate?: (url: string) => void;
 }) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const extensions = resolvePortalExtensions(options?.plugins ?? []);
 
   const rootRoute = createRootRoute({
     component: () => <Outlet />,
@@ -94,7 +88,7 @@ function renderLoginPage(options?: {
   const loginRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/login',
-    component: () => <LoginPage onOAuthNavigate={options?.onOAuthNavigate} />,
+    component: () => <LoginPage onOAuthNavigate={options?.onOAuthNavigate} {...options?.loginProps} />,
   });
   const signupCompleteRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -121,9 +115,7 @@ function renderLoginPage(options?: {
 
   return render(
     <QueryClientProvider client={qc}>
-      <PortalExtensionsProvider extensions={extensions}>
-        <RouterProvider router={router} />
-      </PortalExtensionsProvider>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -280,7 +272,7 @@ describe('LoginPage', () => {
     );
   });
 
-  it('renders OTP-only flow with invite code toggle and waitlist plugin slot', async () => {
+  it('renders OTP-only flow with invite code toggle and neutral extraAuthViews via matchAuthOutcome', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'hosted',
@@ -298,9 +290,17 @@ describe('LoginPage', () => {
       },
     });
     mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_otp_1' });
-    mocks.verifyEmailOTP.mockResolvedValue({ outcome: AuthOutcome.WAITLIST_REQUIRED });
+    mocks.verifyEmailOTP.mockResolvedValue({ outcome: CUSTOM_ACCESS_OUTCOME });
 
-    renderLoginPage({ plugins: [mockWaitlistPlugin] });
+    renderLoginPage({
+      loginProps: {
+        extraAuthViews: mockAlternateAuthViews,
+        matchAuthOutcome: (outcome) =>
+          outcome === CUSTOM_ACCESS_OUTCOME
+            ? { viewId: 'access-request', noticeText: 'Signups currently require approval.' }
+            : null,
+      },
+    });
 
     expect(await screen.findByRole('button', { name: 'Send code' })).toBeTruthy();
     expect(screen.queryByLabelText('Password')).toBeNull();
@@ -326,11 +326,74 @@ describe('LoginPage', () => {
     await user.paste('123456');
     await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
-    expect(await screen.findByTestId('waitlist-view')).toBeTruthy();
-    expect(screen.getByText('Signups are currently gated by waitlist.')).toBeTruthy();
+    expect(await screen.findByTestId('alternate-auth-view')).toBeTruthy();
+    expect(screen.getByText('Access request form for bob@example.com')).toBeTruthy();
+    expect(screen.getByText('Signups currently require approval.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Return to login' }));
-    expect(await screen.findByRole('button', { name: 'Join the waitlist' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Request access' })).toBeTruthy();
+  });
+
+  it('activates extraAuthViews on matched query outcome and matchAuthError', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'us-east-1',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: true,
+        allowTeamInviteSignup: false,
+        authMethods: ['password'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+    mocks.loginWithPassword.mockRejectedValueOnce(
+      new MemohApiError({
+        code: ADMISSION_DENIED_CODE,
+        kind: 'permission_denied',
+        status: 403,
+        message: 'Admission denied',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    renderLoginPage({
+      initialEntry: '/login?outcome=CUSTOM_APPROVAL',
+      loginProps: {
+        extraAuthViews: mockAlternateAuthViews,
+        matchAuthOutcome: (outcome) =>
+          outcome === 'CUSTOM_APPROVAL'
+            ? { viewId: 'access-request', noticeText: 'Approval required before sign-in.' }
+            : null,
+        matchAuthError: (error) =>
+          error instanceof MemohApiError && error.code === ADMISSION_DENIED_CODE
+            ? { viewId: 'access-request', noticeText: 'Request access to continue.' }
+            : null,
+      },
+    });
+
+    expect(await screen.findByTestId('alternate-auth-view')).toBeTruthy();
+    expect(screen.getByText('Approval required before sign-in.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Return to login' }));
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'carol@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Pass1234!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByTestId('alternate-auth-view')).toBeTruthy();
+    expect(screen.getByText('Access request form for carol@example.com')).toBeTruthy();
+    expect(screen.getByText('Request access to continue.')).toBeTruthy();
   });
 
   it('displays OAuth link required notice for ?error=iam.oauth_link_required', async () => {

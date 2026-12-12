@@ -20,6 +20,8 @@ function isPublicAuthPath(pathname: string): boolean {
 export interface CreatePortalQueryClientOptions {
   /** Optional navigation override for tests; defaults to window.location.assign. */
   readonly onUnauthenticatedNavigate?: (loginUrl: string) => void;
+  /** Optional hook invoked after core cache clear when a session expires (401). */
+  readonly onUnauthenticated?: () => void;
 }
 
 export function createPortalQueryClient(options: CreatePortalQueryClientOptions = {}): QueryClient {
@@ -39,6 +41,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     clearPendingSignupReturnTo();
     setErrorTrackingPrincipal(null);
     client.clear();
+    options.onUnauthenticated?.();
 
     const safeReturnTo = sanitizeReturnTo(`${pathname}${search}${hash}`);
     const loginUrl =

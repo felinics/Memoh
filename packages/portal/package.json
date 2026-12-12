@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "sideEffects": ["*.css"],
-  "description": "Open-source Memoh 2.0 customer web portal core (IAM auth flows, shell, workspace settings, and host extension points)",
+  "description": "Open-source Memoh 2.0 customer web portal core (IAM auth flows, composable shell, and workspace settings)",
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css"
@@ -14,7 +14,6 @@
     "#shared/i18n": "./src/shared/i18n/index.ts",
     "#shared/api/*": "./src/shared/api/*.ts",
     "#shared/auth/*": "./src/shared/auth/*.ts",
-    "#shared/extensions/*": "./src/shared/extensions/*.ts",
     "#shared/lib/*": "./src/shared/lib/*.ts",
     "#shared/session/*": "./src/shared/session/*.ts",
     "#shared/theme/*": "./src/shared/theme/*.ts",

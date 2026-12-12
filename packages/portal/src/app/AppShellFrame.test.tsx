@@ -1,6 +1,6 @@
 import { TenancyMode } from '@memoh/api-sdk';
-import { TooltipProvider, UiLabelsProvider } from '@memoh/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MenuItem } from '@memoh/ui';
+import { QueryClient } from '@tanstack/react-query';
 import {
   Outlet,
   RouterProvider,
@@ -12,11 +12,12 @@ import {
 } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Sparkles } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PortalExtensionsProvider, resolvePortalExtensions } from '#shared/extensions/types';
 import { setActiveLocale } from '#shared/i18n';
-import { setActiveTeamId } from '#shared/session/teamStore';
-import { AppShell } from './AppShell';
+import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { AppShellFrame, type AppShellFrameProps } from './AppShellFrame';
+import { PortalProviders } from './PortalProviders';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
@@ -44,19 +45,28 @@ function LocationEcho() {
   );
 }
 
-function renderAppShell(initialEntry = '/notifications') {
+function renderAppShellFrame(options?: {
+  readonly initialEntry?: string;
+  readonly shellProps?: AppShellFrameProps;
+  readonly onProviderTeamChanged?: (teamId: string) => void;
+  readonly onProviderLoggedOut?: () => void;
+}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const extensions = resolvePortalExtensions();
 
   const rootRoute = createRootRoute({
     component: () => <Outlet />,
   });
+  const loginRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login',
+    component: () => <div data-testid="login-route">Login</div>,
+  });
   const shellRoute = createRoute({
     getParentRoute: () => rootRoute,
     id: '_shell',
-    component: AppShell,
+    component: () => <AppShellFrame {...options?.shellProps} />,
   });
   const homeRoute = createRoute({
     getParentRoute: () => shellRoute,
@@ -70,26 +80,24 @@ function renderAppShell(initialEntry = '/notifications') {
   });
 
   const router = createRouter({
-    routeTree: rootRoute.addChildren([shellRoute.addChildren([homeRoute, notificationsRoute])]),
+    routeTree: rootRoute.addChildren([loginRoute, shellRoute.addChildren([homeRoute, notificationsRoute])]),
     history: createMemoryHistory({
-      initialEntries: [initialEntry],
+      initialEntries: [options?.initialEntry ?? '/notifications'],
     }),
   });
 
   return render(
-    <QueryClientProvider client={qc}>
-      <UiLabelsProvider labels={{ close: 'Close', settings: 'Settings' }}>
-        <TooltipProvider>
-          <PortalExtensionsProvider extensions={extensions}>
-            <RouterProvider router={router} />
-          </PortalExtensionsProvider>
-        </TooltipProvider>
-      </UiLabelsProvider>
-    </QueryClientProvider>,
+    <PortalProviders
+      queryClient={qc}
+      onTeamChanged={options?.onProviderTeamChanged}
+      onLoggedOut={options?.onProviderLoggedOut}
+    >
+      <RouterProvider router={router} />
+    </PortalProviders>,
   );
 }
 
-describe('AppShell workspace skeleton and hash settings overlay', () => {
+describe('AppShellFrame workspace skeleton, composition slots, and lifecycle hooks', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
@@ -113,6 +121,7 @@ describe('AppShell workspace skeleton and hash settings overlay', () => {
       items: [{ team: { id: 'team_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
     });
     mocks.getUnreadCount.mockResolvedValue({ unreadCount: 3n });
+    mocks.logout.mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -122,7 +131,7 @@ describe('AppShell workspace skeleton and hash settings overlay', () => {
 
   it('keeps main sidebar free of legacy settings tabs and routes settings/notifications via UserAccountMenu & hash overlay', async () => {
     const user = userEvent.setup();
-    renderAppShell('/notifications');
+    renderAppShellFrame({ initialEntry: '/notifications' });
 
     expect((await screen.findByTestId('pathname')).textContent).toBe('/notifications');
     expect(await screen.findByText('Alice')).toBeTruthy();
@@ -167,6 +176,102 @@ describe('AppShell workspace skeleton and hash settings overlay', () => {
     await waitFor(() => {
       expect(screen.getByTestId('pathname').textContent).toBe('/notifications');
       expect(screen.getByTestId('hash').textContent).toBe('settings/account');
+    });
+  });
+
+  it('composes topBanners, userMenuItems, and custom settingsGroups explicitly via props', async () => {
+    const user = userEvent.setup();
+
+    renderAppShellFrame({
+      initialEntry: '/notifications',
+      shellProps: {
+        topBanners: <div data-testid="host-banner">Scheduled maintenance notice</div>,
+        userMenuItems: ({ openSettings }) => (
+          <MenuItem icon={<Sparkles size={15} />} onClick={() => openSettings('custom-module')}>
+            Custom Module
+          </MenuItem>
+        ),
+        settingsGroups: ({ coreGroups }) => [
+          ...coreGroups,
+          {
+            id: 'custom',
+            label: 'Workspace Modules',
+            items: [
+              {
+                id: 'custom-module',
+                label: 'Custom Module',
+                icon: Sparkles,
+                render: () => <div data-testid="custom-module-panel">Custom settings panel content</div>,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(await screen.findByTestId('host-banner')).toBeTruthy();
+
+    await user.click(await screen.findByRole('button', { name: 'Alice' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Custom Module' }));
+
+    expect(await screen.findByTestId('custom-module-panel')).toBeTruthy();
+    expect(screen.getByTestId('pathname').textContent).toBe('/notifications');
+    expect(screen.getByTestId('hash').textContent).toBe('settings/custom-module');
+  });
+
+  it('notifies both PortalProviders and AppShellFrame lifecycle hooks on team switch and logout', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['iam.multi_team'],
+      },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        { team: { id: 'team_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } },
+        { team: { id: 'team_2', slug: 'beta', displayName: 'Beta Lab' }, member: { role: 'ADMIN' } },
+      ],
+    });
+
+    const onProviderTeamChanged = vi.fn<(teamId: string) => void>();
+    const onShellTeamChanged = vi.fn<(teamId: string) => void>();
+    const onProviderLoggedOut = vi.fn<() => void>();
+    const onShellLoggedOut = vi.fn<() => void>();
+
+    renderAppShellFrame({
+      initialEntry: '/',
+      onProviderTeamChanged,
+      onProviderLoggedOut,
+      shellProps: {
+        onTeamChanged: onShellTeamChanged,
+        onLoggedOut: onShellLoggedOut,
+      },
+    });
+
+    const switcher = await screen.findByRole('button', { name: 'Acme' });
+    await user.click(switcher);
+    await user.click(await screen.findByRole('menuitem', { name: 'Beta Lab' }));
+
+    await waitFor(() => {
+      expect(getActiveTeamId()).toBe('team_2');
+      expect(onProviderTeamChanged).toHaveBeenCalledWith('team_2');
+      expect(onShellTeamChanged).toHaveBeenCalledWith('team_2');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    await waitFor(() => {
+      expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
+      expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('login-route')).toBeTruthy();
     });
   });
 });

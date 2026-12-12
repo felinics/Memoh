@@ -4,8 +4,9 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   plugins: [react()],
   test: {
-    passWithNoTests: true,
-    environment: 'node',
+    passWithNoTests: false,
+    environment: 'happy-dom',
+    globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
   },
 });

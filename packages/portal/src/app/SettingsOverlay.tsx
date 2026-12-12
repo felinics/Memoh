@@ -1,48 +1,91 @@
-import type { SiteCapabilities } from '@memoh/api-sdk';
 import { ModalShell, Separator, Skeleton, cn } from '@memoh/ui';
 import { Bell, CircleUserRound, Info, Palette, Users, type LucideIcon } from 'lucide-react';
-import { Fragment, Suspense, lazy, type ComponentType } from 'react';
-import { isExtensionAllowed, usePortalExtensions } from '#shared/extensions/types';
-import { useLocale, useMessages } from '#shared/i18n';
+import { Fragment, Suspense, type ReactNode } from 'react';
+import { useMessages, type PortalMessages } from '#shared/i18n';
+import {
+  LazyAboutSection,
+  LazyAccountSection,
+  LazyAppearanceSection,
+  LazyNotificationsPanel,
+  LazyTeamSection,
+} from './RoutePrimitives';
 
 export const CORE_SETTINGS_SECTION_IDS = ['team', 'notifications', 'account', 'appearance', 'about'] as const;
 
 export type CoreSettingsSectionId = (typeof CORE_SETTINGS_SECTION_IDS)[number];
 
+export interface SettingsNavItem {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: LucideIcon;
+  /** Renders the section content inside SettingsOverlay's Suspense boundary. */
+  readonly render: () => ReactNode;
+}
+
+export interface SettingsNavGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly items: readonly SettingsNavItem[];
+}
+
 export interface SettingsOverlayProps {
   readonly open: boolean;
   readonly section: string;
-  readonly capabilities: SiteCapabilities | undefined;
-  readonly currentRole: string | undefined;
+  readonly groups: readonly SettingsNavGroup[];
   readonly onClose: () => void;
   readonly onSelectSection: (section: string) => void;
 }
 
-const LazyTeamSection = lazy(() => import('#features/team/TeamSection').then((mod) => ({ default: mod.TeamSection })));
-const LazyNotificationsPanel = lazy(() =>
-  import('#features/notifications/NotificationsPanel').then((mod) => ({ default: mod.NotificationsPanel })),
-);
-const LazyAccountSection = lazy(() =>
-  import('#features/account/AccountSection').then((mod) => ({ default: mod.AccountSection })),
-);
-const LazyAppearanceSection = lazy(() =>
-  import('#features/preferences/AppearanceSection').then((mod) => ({ default: mod.AppearanceSection })),
-);
-const LazyAboutSection = lazy(() =>
-  import('#features/preferences/AboutSection').then((mod) => ({ default: mod.AboutSection })),
-);
-
-interface ResolvedSettingsNavItem {
-  readonly id: string;
-  readonly label: string;
-  readonly icon: LucideIcon;
-  readonly Component: ComponentType;
+export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNavGroup[] {
+  return [
+    {
+      id: 'workspace',
+      label: m.nav_groupWorkspace(),
+      items: [
+        {
+          id: 'team',
+          label: m.nav_team(),
+          icon: Users,
+          render: () => <LazyTeamSection />,
+        },
+        {
+          id: 'notifications',
+          label: m.nav_notifications(),
+          icon: Bell,
+          render: () => <LazyNotificationsPanel />,
+        },
+      ],
+    },
+    {
+      id: 'system',
+      label: m.nav_groupSystem(),
+      items: [
+        {
+          id: 'account',
+          label: m.nav_account(),
+          icon: CircleUserRound,
+          render: () => <LazyAccountSection />,
+        },
+        {
+          id: 'appearance',
+          label: m.nav_appearance(),
+          icon: Palette,
+          render: () => <LazyAppearanceSection />,
+        },
+        {
+          id: 'about',
+          label: m.nav_about(),
+          icon: Info,
+          render: () => <LazyAboutSection />,
+        },
+      ],
+    },
+  ];
 }
 
-interface ResolvedSettingsNavGroup {
-  readonly id: string;
-  readonly label: string;
-  readonly items: readonly ResolvedSettingsNavItem[];
+export function useCoreSettingsGroups(): readonly SettingsNavGroup[] {
+  const m = useMessages();
+  return buildCoreSettingsGroups(m);
 }
 
 function SectionSkeleton() {
@@ -61,89 +104,17 @@ function SectionSkeleton() {
   );
 }
 
-export function SettingsOverlay({
-  open,
-  section,
-  capabilities,
-  currentRole,
-  onClose,
-  onSelectSection,
-}: SettingsOverlayProps) {
+export function SettingsOverlay({ open, section, groups, onClose, onSelectSection }: SettingsOverlayProps) {
   const m = useMessages();
-  const { locale } = useLocale();
-  const extensions = usePortalExtensions();
 
-  const allowedPluginSections = extensions.settingsSections.filter((item) =>
-    isExtensionAllowed(item, capabilities, currentRole),
-  );
-
-  const workspacePluginItems: ResolvedSettingsNavItem[] = allowedPluginSections
-    .filter((item) => item.group === 'workspace')
-    .map((item) => ({
-      id: item.id,
-      label: item.getLabel(locale),
-      icon: item.icon,
-      Component: item.Component,
-    }));
-
-  const extensionPluginSections = allowedPluginSections.filter((item) => item.group === 'extensions');
-  const extensionPluginItems: ResolvedSettingsNavItem[] = extensionPluginSections.map((item) => ({
-    id: item.id,
-    label: item.getLabel(locale),
-    icon: item.icon,
-    Component: item.Component,
-  }));
-
-  const systemPluginItems: ResolvedSettingsNavItem[] = allowedPluginSections
-    .filter((item) => item.group === 'system')
-    .map((item) => ({
-      id: item.id,
-      label: item.getLabel(locale),
-      icon: item.icon,
-      Component: item.Component,
-    }));
-
-  const groups: ResolvedSettingsNavGroup[] = [
-    {
-      id: 'workspace',
-      label: m.nav_groupWorkspace(),
-      items: [
-        { id: 'team', label: m.nav_team(), icon: Users, Component: LazyTeamSection },
-        ...workspacePluginItems,
-        { id: 'notifications', label: m.nav_notifications(), icon: Bell, Component: LazyNotificationsPanel },
-      ],
-    },
-  ];
-
-  if (extensionPluginItems.length > 0) {
-    const extensionGroupLabel =
-      extensionPluginSections.find((item) => item.getGroupLabel)?.getGroupLabel?.(locale) ?? m.nav_settings();
-    groups.push({
-      id: 'extensions',
-      label: extensionGroupLabel,
-      items: extensionPluginItems,
-    });
-  }
-
-  groups.push({
-    id: 'system',
-    label: m.nav_groupSystem(),
-    items: [
-      { id: 'account', label: m.nav_account(), icon: CircleUserRound, Component: LazyAccountSection },
-      { id: 'appearance', label: m.nav_appearance(), icon: Palette, Component: LazyAppearanceSection },
-      { id: 'about', label: m.nav_about(), icon: Info, Component: LazyAboutSection },
-      ...systemPluginItems,
-    ],
-  });
-
-  const allItems = groups.flatMap((group) => group.items);
+  const visibleGroups = groups.filter((group) => group.items.length > 0);
+  const allItems = visibleGroups.flatMap((group) => group.items);
   const activeItem =
     allItems.find((item) => item.id === section) ?? allItems.find((item) => item.id === 'account') ?? allItems[0];
-  const ActiveComponent = activeItem?.Component;
 
   const sidebar = (
     <div className="flex h-full flex-col overflow-y-auto p-3">
-      {groups.map((group, idx) => (
+      {visibleGroups.map((group, idx) => (
         <Fragment key={group.id}>
           {idx > 0 && <Separator className="mx-2 my-2 w-auto" />}
           <div className="px-2.5 pb-1 text-[11px] font-medium text-ink-3 select-none">{group.label}</div>
@@ -188,9 +159,9 @@ export function SettingsOverlay({
       scrollResetKey={activeItem?.id ?? section}
       sidebar={sidebar}
     >
-      {open && ActiveComponent ? (
-        <Suspense fallback={<SectionSkeleton />}>
-          <ActiveComponent />
+      {open && activeItem ? (
+        <Suspense key={activeItem.id} fallback={<SectionSkeleton />}>
+          {activeItem.render()}
         </Suspense>
       ) : null}
     </ModalShell>

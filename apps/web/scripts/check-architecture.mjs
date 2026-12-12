@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * OSS web portal host architecture and production bundle hygiene gate.
- * Validates host import boundaries and (with --bundle) hidden sourcemap, entry budget, and zero initial Sentry runtime.
+ * Validates host import boundaries and (with --bundle) hidden sourcemap, entry budget, and zero initial Sentry/QRCode runtime.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
@@ -19,6 +19,8 @@ const FORBIDDEN_SCOPED_PREFIX = ['@memoh', 'cloud'].join('-') + '/';
 const FORBIDDEN_SENTRY_PREFIX = ['@sentry', ''].join('/');
 const FORBIDDEN_REACT_ROUTER_RE = /^react-router($|\/)/;
 const FORBIDDEN_CONTRACT_SUBPATH_RE = /(?:^|\/)(?:admin|internal)(?:$|\/)/;
+const FORBIDDEN_LEGACY_SYMBOL_RE =
+  /\b(?:PortalPlugin|ResolvedPortalExtensions|PortalExtensionsProvider|usePortalExtensions|mountPortalApp)\b/;
 const ENTRY_GZIP_BUDGET_KB = 180;
 
 function walkSourceFiles(dir, out = []) {
@@ -45,6 +47,11 @@ const errors = [];
 for (const absPath of files) {
   const relPath = relative(srcRoot, absPath).replaceAll('\\', '/');
   const content = readFileSync(absPath, 'utf8');
+
+  const legacyMatch = FORBIDDEN_LEGACY_SYMBOL_RE.exec(content);
+  if (legacyMatch) {
+    errors.push(`[composition] ${relPath}: removed plugin abstraction "${legacyMatch[0]}" is forbidden`);
+  }
 
   for (const match of content.matchAll(IMPORT_RE)) {
     const spec = match[1] ?? match[2];
@@ -111,6 +118,9 @@ if (checkBundle) {
         const text = readFileSync(join(assetsDir, file), 'utf8');
         if (text.includes('BrowserClient') || text.includes('sentry_key')) {
           errors.push(`[bundle] initial chunk ${file} eagerly bundles error-tracking runtime (BrowserClient/sentry_key)`);
+        }
+        if (/\bQRCode\b/.test(text)) {
+          errors.push(`[bundle] initial chunk ${file} eagerly bundles qrcode runtime`);
         }
       }
     }

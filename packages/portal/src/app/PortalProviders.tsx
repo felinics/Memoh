@@ -1,19 +1,17 @@
 import { TransportProvider, createReactRootErrorHandlers } from '@memoh/api-sdk';
 import { TooltipProvider, UiLabelsProvider } from '@memoh/ui';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { RouterProvider } from '@tanstack/react-router';
-import { StrictMode, useState, type ReactNode } from 'react';
+import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Toaster } from 'sonner';
 import { StepUpProvider } from '#features/auth/StepUpProvider';
 import { portalErrorTracker } from '#shared/api/errorTracking';
 import { portalTransport } from '#shared/api/transport';
-import { PortalExtensionsProvider, resolvePortalExtensions, type PortalPlugin } from '#shared/extensions/types';
+import { PortalLifecycleContext, type PortalLifecycleHandlers } from '#shared/auth/lifecycleContext';
 import { initLocale, useLocale, useMessages } from '#shared/i18n';
 import { initThemeMode, useThemeMode } from '#shared/theme/colorMode';
 import { PortalRuntimeSync } from './PortalRuntimeSync';
 import { createPortalQueryClient } from './queryClient';
-import { createPortalRouter } from './router';
 
 function PortalUiLabelsProvider({ children }: { readonly children: ReactNode }) {
   const { locale } = useLocale();
@@ -51,32 +49,66 @@ function AppToaster() {
   return <Toaster theme={mode} position="bottom-right" richColors closeButton />;
 }
 
-export interface PortalAppProps {
-  readonly plugins?: readonly PortalPlugin[];
+export interface PortalProvidersProps {
+  readonly children: ReactNode;
   readonly queryClient?: QueryClient;
+  /** Invoked when the active team changes via useSwitchTeam. */
+  readonly onTeamChanged?: (teamId: string) => void;
+  /** Invoked when the user signs out or the session expires (401). */
+  readonly onLoggedOut?: () => void;
 }
 
-const EMPTY_PLUGINS: readonly PortalPlugin[] = [];
+interface PortalRuntimeBundle {
+  readonly setHandlers: (handlers: PortalLifecycleHandlers) => void;
+  readonly lifecycleHandlers: PortalLifecycleHandlers;
+  readonly defaultQueryClient: QueryClient;
+}
 
-export function PortalApp({ plugins = EMPTY_PLUGINS, queryClient }: PortalAppProps) {
-  const [defaultQueryClient] = useState(() => createPortalQueryClient());
-  const [extensions] = useState(() => resolvePortalExtensions(plugins));
-  const [router] = useState(() => createPortalRouter(extensions));
+function createPortalRuntimeBundle(): PortalRuntimeBundle {
+  let currentHandlers: PortalLifecycleHandlers = {};
+  const lifecycleHandlers: PortalLifecycleHandlers = {
+    onTeamChanged(teamId) {
+      currentHandlers.onTeamChanged?.(teamId);
+    },
+    onLoggedOut() {
+      currentHandlers.onLoggedOut?.();
+    },
+  };
+  const defaultQueryClient = createPortalQueryClient({
+    onUnauthenticated() {
+      currentHandlers.onLoggedOut?.();
+    },
+  });
+  return {
+    setHandlers(next) {
+      currentHandlers = next;
+    },
+    lifecycleHandlers,
+    defaultQueryClient,
+  };
+}
 
-  const resolvedQueryClient = queryClient ?? defaultQueryClient;
+export function PortalProviders({ children, queryClient, onTeamChanged, onLoggedOut }: PortalProvidersProps) {
+  const [runtime] = useState(createPortalRuntimeBundle);
+
+  useEffect(() => {
+    runtime.setHandlers({ onTeamChanged, onLoggedOut });
+  }, [onTeamChanged, onLoggedOut, runtime]);
+
+  const resolvedQueryClient = queryClient ?? runtime.defaultQueryClient;
 
   return (
     <TransportProvider transport={portalTransport}>
       <QueryClientProvider client={resolvedQueryClient}>
         <PortalUiLabelsProvider>
           <TooltipProvider>
-            <PortalExtensionsProvider extensions={extensions}>
+            <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
               <PortalRuntimeSync />
               <StepUpProvider>
-                <RouterProvider router={router} />
+                {children}
                 <AppToaster />
               </StepUpProvider>
-            </PortalExtensionsProvider>
+            </PortalLifecycleContext.Provider>
           </TooltipProvider>
         </PortalUiLabelsProvider>
       </QueryClientProvider>
@@ -84,19 +116,11 @@ export function PortalApp({ plugins = EMPTY_PLUGINS, queryClient }: PortalAppPro
   );
 }
 
-export interface MountPortalAppOptions {
-  readonly plugins?: readonly PortalPlugin[];
-}
-
-export function mountPortalApp(container: HTMLElement, options: MountPortalAppOptions = {}): Root {
+export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root {
   initThemeMode();
   initLocale();
   const errorHandlers = createReactRootErrorHandlers(portalErrorTracker);
   const root = createRoot(container, errorHandlers);
-  root.render(
-    <StrictMode>
-      <PortalApp plugins={options.plugins} />
-    </StrictMode>,
-  );
+  root.render(<StrictMode>{node}</StrictMode>);
   return root;
 }

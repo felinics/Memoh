@@ -133,13 +133,16 @@ function SignupCompleteForm({
           queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
           await navigate({ href: '/login?outcome=INVITE_REQUIRED', replace: true });
           return;
-        case AuthOutcome.WAITLIST_REQUIRED:
-          clearPendingSignupReturnTo();
-          queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-          await navigate({ href: '/login?outcome=WAITLIST_REQUIRED', replace: true });
-          return;
-        default:
+        default: {
+          const outcomeName = AuthOutcome[resp.outcome];
+          if (typeof outcomeName === 'string' && resp.outcome !== AuthOutcome.UNSPECIFIED) {
+            clearPendingSignupReturnTo();
+            queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
+            await navigate({ href: `/login?outcome=${encodeURIComponent(outcomeName)}`, replace: true });
+            return;
+          }
           toast.error(m.common_unknownError());
+        }
       }
     } catch (error) {
       if (isLegalAcceptanceRequiredError(error)) {

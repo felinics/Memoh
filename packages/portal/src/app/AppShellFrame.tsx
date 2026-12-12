@@ -1,65 +1,117 @@
+import type { SiteCapabilities } from '@memoh/api-sdk';
 import { Badge, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, Tooltip, cn } from '@memoh/ui';
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { Check, ChevronsUpDown, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import {
   useLogoutMutation,
   useMeQuery,
-  useMyTeamsQuery,
-  useSiteMetaQuery,
+  usePortalAccess,
   useSwitchTeam,
   useUnreadCountQuery,
 } from '#shared/auth/useAuth';
-import { isExtensionAllowed, usePortalExtensions } from '#shared/extensions/types';
 import { useMessages } from '#shared/i18n';
 import { formatBadgeCount } from '#shared/lib/format';
 import { buildSettingsHash, parseSettingsHash } from '#shared/lib/settingsHash';
-import { useActiveTeamId } from '#shared/session/teamStore';
-import { CORE_SETTINGS_SECTION_IDS, SettingsOverlay } from './SettingsOverlay';
+import { SettingsOverlay, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
 import { UserAccountMenu } from './UserAccountMenu';
 
-export function AppShell() {
+export interface AppShellSlotContext {
+  readonly openSettings: (section?: string) => void;
+  readonly closeSettings: () => void;
+  readonly capabilities: SiteCapabilities | undefined;
+  readonly currentRole: string | undefined;
+  readonly activeTeamId: string | null;
+}
+
+export interface AppShellSettingsContext extends AppShellSlotContext {
+  readonly coreGroups: readonly SettingsNavGroup[];
+}
+
+export interface AppShellFrameProps {
+  /** Optional top banners rendered above <main> (e.g. site announcements). */
+  readonly topBanners?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
+  /** Optional extra menu items rendered in UserAccountMenu directly above Notifications. */
+  readonly userMenuItems?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
+  /**
+   * Settings groups rendered inside SettingsOverlay.
+   * Defaults to core OSS settings groups when omitted.
+   */
+  readonly settingsGroups?:
+    | readonly SettingsNavGroup[]
+    | ((ctx: AppShellSettingsContext) => readonly SettingsNavGroup[]);
+  /** Optional main region override; defaults to TanStack Router <Outlet />. */
+  readonly children?: ReactNode;
+  /** Optional hook invoked when switching teams from the shell. */
+  readonly onTeamChanged?: (teamId: string) => void;
+  /** Optional hook invoked after logging out from the shell. */
+  readonly onLoggedOut?: () => void;
+}
+
+export function AppShellFrame({
+  topBanners,
+  userMenuItems,
+  settingsGroups,
+  children,
+  onTeamChanged,
+  onLoggedOut,
+}: AppShellFrameProps = {}) {
   const m = useMessages();
   const location = useLocation();
   const navigate = useNavigate();
-  const extensions = usePortalExtensions();
 
-  const siteMetaQuery = useSiteMetaQuery();
+  const { capabilities, teams, activeTeamId, activeMembership, currentRole } = usePortalAccess();
   const meQuery = useMeQuery();
-  const teamsQuery = useMyTeamsQuery();
   const unreadQuery = useUnreadCountQuery();
-  const activeTeamId = useActiveTeamId();
-  const switchTeam = useSwitchTeam();
-  const logoutMutation = useLogoutMutation();
+  const switchTeam = useSwitchTeam({ onTeamChanged });
+  const logoutMutation = useLogoutMutation({ onLoggedOut });
+  const coreGroups = useCoreSettingsGroups();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
   const mobileOpen = mobileNavPath === location.pathname;
 
-  const capabilities = siteMetaQuery.data?.capabilities;
-  const teams = teamsQuery.data?.items ?? [];
-  const activeMembership = teams.find((item) => item.team?.id === activeTeamId) ?? teams[0];
-  const currentRole = activeMembership?.member?.role;
   const activeTeamName = activeMembership?.team?.displayName || activeMembership?.team?.slug || m.nav_noTeam();
   const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
   const unreadBadge = formatBadgeCount(unreadQuery.data?.unreadCount);
 
-  const allowedPluginSections = extensions.settingsSections.filter((item) =>
-    isExtensionAllowed(item, capabilities, currentRole),
+  const baseHref = `${location.pathname}${location.searchStr}`;
+
+  function openSettings(section = 'account') {
+    setMobileNavPath(null);
+    const currentOpen = parseSettingsHash(location.hash).open;
+    void navigate({
+      href: `${baseHref}#${buildSettingsHash(section)}`,
+      replace: currentOpen,
+    });
+  }
+
+  function closeSettings() {
+    void navigate({ href: baseHref, replace: true });
+  }
+
+  const slotContext: AppShellSlotContext = {
+    openSettings,
+    closeSettings,
+    capabilities,
+    currentRole,
+    activeTeamId,
+  };
+
+  const resolvedSettingsGroups =
+    typeof settingsGroups === 'function'
+      ? settingsGroups({ ...slotContext, coreGroups })
+      : (settingsGroups ?? coreGroups);
+
+  const allowedSectionIds = new Set<string>(
+    resolvedSettingsGroups.flatMap((group) => group.items.map((item) => item.id)),
   );
-  const allowedSectionIds = new Set<string>([
-    ...CORE_SETTINGS_SECTION_IDS,
-    ...allowedPluginSections.map((item) => item.id),
-  ]);
   const settingsState = parseSettingsHash(location.hash, allowedSectionIds);
 
-  const visibleTopBanners = extensions.topBanners.filter((banner) =>
-    isExtensionAllowed(banner, capabilities, currentRole),
-  );
-
-  const baseHref = `${location.pathname}${location.searchStr}`;
+  const renderedTopBanners = typeof topBanners === 'function' ? topBanners(slotContext) : topBanners;
+  const renderedUserMenuItems = typeof userMenuItems === 'function' ? userMenuItems(slotContext) : userMenuItems;
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -75,18 +127,6 @@ export function AppShell() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [baseHref, navigate, settingsState.open]);
-
-  function openSettings(section = 'account') {
-    setMobileNavPath(null);
-    void navigate({
-      href: `${baseHref}#${buildSettingsHash(section)}`,
-      replace: settingsState.open,
-    });
-  }
-
-  function closeSettings() {
-    void navigate({ href: baseHref, replace: true });
-  }
 
   const sidebarContent = (isMobileDrawer: boolean) => {
     const isNarrow = !isMobileDrawer && collapsed;
@@ -175,9 +215,9 @@ export function AppShell() {
             teams={teams}
             activeTeamId={activeTeamId}
             capabilities={capabilities}
-            currentRole={currentRole}
             unreadBadge={unreadBadge}
             collapsed={isNarrow}
+            extraMenuItems={renderedUserMenuItems}
             onSwitchTeam={switchTeam}
             onOpenSettings={openSettings}
             onLogout={() => logoutMutation.mutate()}
@@ -217,21 +257,15 @@ export function AppShell() {
           <span className="truncate text-[14px] font-medium text-ink">{m.common_appName()}</span>
         </header>
 
-        {visibleTopBanners.map((banner) => {
-          const BannerComponent = banner.Component;
-          return <BannerComponent key={banner.id} />;
-        })}
+        {renderedTopBanners}
 
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <Outlet />
-        </main>
+        <main className="min-h-0 flex-1 overflow-y-auto">{children ?? <Outlet />}</main>
       </div>
 
       <SettingsOverlay
         open={settingsState.open}
         section={settingsState.section}
-        capabilities={capabilities}
-        currentRole={currentRole}
+        groups={resolvedSettingsGroups}
         onClose={closeSettings}
         onSelectSection={(next) => openSettings(next)}
       />

@@ -6,7 +6,7 @@ import { setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
 import { initThemeMode } from '#shared/theme/colorMode';
 
 /**
- * Single mounted runtime coordinator inside PortalApp.
+ * Single mounted runtime coordinator inside PortalProviders.
  * Synchronizes theme/locale bootstrapping, lazy error tracking setup, principal identity,
  * and active-team reconciliation without duplicating side-effects across query hooks.
  */

@@ -1,6 +1,65 @@
-export { PortalApp, mountPortalApp, type MountPortalAppOptions, type PortalAppProps } from './app/PortalApp';
+export {
+  AppShellFrame,
+  type AppShellFrameProps,
+  type AppShellSettingsContext,
+  type AppShellSlotContext,
+} from './app/AppShellFrame';
+export { AuthGuard } from './app/AuthGuard';
+export { PortalProviders, mountPortalRoot, type PortalProvidersProps } from './app/PortalProviders';
+export { PortalRuntimeSync } from './app/PortalRuntimeSync';
+export {
+  LazyAboutSection,
+  LazyAccountSection,
+  LazyAppearanceSection,
+  LazyDevicePage,
+  LazyEmailChangeCancelPage,
+  LazyInvitePage,
+  LazyLoginPage,
+  LazyMfaPage,
+  LazyNotificationsPage,
+  LazyNotificationsPanel,
+  LazyRoute,
+  LazySignupCompletePage,
+  LazyTeamSection,
+  LazyWorkspaceHomePage,
+  PortalNotFound,
+  RequireFeatureRole,
+  RouteFallback,
+  type LazyRouteProps,
+  type RequireFeatureRoleProps,
+} from './app/RoutePrimitives';
+export {
+  CORE_SETTINGS_SECTION_IDS,
+  SettingsOverlay,
+  buildCoreSettingsGroups,
+  useCoreSettingsGroups,
+  type CoreSettingsSectionId,
+  type SettingsNavGroup,
+  type SettingsNavItem,
+  type SettingsOverlayProps,
+} from './app/SettingsOverlay';
+export { UserAccountMenu, type UserAccountMenuProps } from './app/UserAccountMenu';
 export { createPortalQueryClient, type CreatePortalQueryClientOptions } from './app/queryClient';
-export { createPortalRouter, type CreatePortalRouterOptions } from './app/router';
+
+export { AccountSection } from './features/account/AccountSection';
+export { DevicePage } from './features/auth/DevicePage';
+export { EmailChangeCancelPage } from './features/auth/EmailChangeCancelPage';
+export { InvitePage } from './features/auth/InvitePage';
+export {
+  LoginPage,
+  type LoginAlternateView,
+  type LoginAlternateViewMatch,
+  type LoginAlternateViewRenderProps,
+  type LoginPageProps,
+} from './features/auth/LoginPage';
+export { MfaPage } from './features/auth/MfaPage';
+export { SignupCompletePage } from './features/auth/SignupCompletePage';
+export { WorkspaceHomePage } from './features/home/WorkspaceHomePage';
+export { NotificationsPage } from './features/notifications/NotificationsPage';
+export { NotificationsPanel } from './features/notifications/NotificationsPanel';
+export { AboutSection } from './features/preferences/AboutSection';
+export { AppearanceSection } from './features/preferences/AppearanceSection';
+export { TeamSection } from './features/team/TeamSection';
 
 export {
   accountClient,
@@ -51,13 +110,20 @@ export {
   FEATURE_IAM_TOTP,
   FEATURE_NOTIFICATIONS_IN_APP,
   hasAllSiteFeatures,
+  hasFeatureRoleAccess,
   hasSiteFeature,
   isMultiTenantDeployment,
   isSingleTenantDeployment,
   matchesRequiredRole,
   parseAuthCapabilities,
+  type FeatureRoleGate,
   type ParsedAuthCapabilities,
 } from './shared/auth/capabilities';
+export {
+  PortalLifecycleContext,
+  usePortalLifecycle,
+  type PortalLifecycleHandlers,
+} from './shared/auth/lifecycleContext';
 export { buildOAuthStartUrl, type OAuthStartOptions } from './shared/auth/oauth';
 export { sanitizeReturnTo } from './shared/auth/returnTo';
 export { StepUpContext, useStepUp, type StepUpContextValue } from './shared/auth/stepUpContext';
@@ -67,25 +133,13 @@ export {
   useLogoutMutation,
   useMeQuery,
   useMyTeamsQuery,
+  usePortalAccess,
   useSiteMetaQuery,
   useSwitchTeam,
   useUnreadCountQuery,
+  type UseLogoutMutationOptions,
+  type UseSwitchTeamOptions,
 } from './shared/auth/useAuth';
-
-export {
-  PortalExtensionsProvider,
-  isExtensionAllowed,
-  resolvePortalExtensions,
-  usePortalExtensions,
-  type ExtensionGate,
-  type PortalAuthExtension,
-  type PortalAuthViewProps,
-  type PortalBannerExtension,
-  type PortalPlugin,
-  type PortalRouteExtension,
-  type PortalSettingsSectionExtension,
-  type ResolvedPortalExtensions,
-} from './shared/extensions/types';
 
 export {
   SUPPORTED_LOCALES,

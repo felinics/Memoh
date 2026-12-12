@@ -31,10 +31,14 @@ describe('createPortalQueryClient', () => {
     setActiveTeamId(null);
   });
 
-  it('clears active team and cache and redirects with return_to on unauthenticated query error', async () => {
+  it('clears active team and cache, notifies onUnauthenticated, and redirects with return_to on unauthenticated query error', async () => {
     window.history.replaceState(null, '', '/settings/account?tab=sessions');
     const onNavigate = vi.fn<(url: string) => void>();
-    const qc = createPortalQueryClient({ onUnauthenticatedNavigate: onNavigate });
+    const onUnauthenticated = vi.fn<() => void>();
+    const qc = createPortalQueryClient({
+      onUnauthenticatedNavigate: onNavigate,
+      onUnauthenticated,
+    });
     qc.setQueryData(['site', 'meta'], { edition: 'oss' });
 
     await expect(
@@ -47,6 +51,7 @@ describe('createPortalQueryClient', () => {
 
     expect(getActiveTeamId()).toBeNull();
     expect(qc.getQueryData(['site', 'meta'])).toBeUndefined();
+    expect(onUnauthenticated).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount%3Ftab%3Dsessions');
   });
 

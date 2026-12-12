@@ -4,7 +4,7 @@ import { Button, CalloutBanner, FieldStack, Input, InputOTP, SecretInput, Segmen
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -14,7 +14,6 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
-import { usePortalExtensions } from '#shared/extensions/types';
 import { useLocale, useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
@@ -27,6 +26,10 @@ import { toAcceptedAgreements, type LegalDocumentDescriptor } from './legalDocum
 
 type CoreViewMode = 'login' | 'register';
 type LoginTab = 'password' | 'otp';
+type AlternateViewState =
+  | { readonly mode: 'auto' }
+  | { readonly mode: 'closed' }
+  | { readonly mode: 'selected'; readonly viewId: string };
 
 const emailSchema = z.string().trim().pipe(z.email());
 
@@ -453,19 +456,57 @@ function RegisterForm({
   );
 }
 
+export interface LoginAlternateViewRenderProps {
+  readonly email: string;
+  readonly onEmailChange: (email: string) => void;
+  readonly noticeText: string | null;
+  readonly onBackToLogin: () => void;
+}
+
+export interface LoginAlternateView {
+  readonly id: string;
+  readonly triggerLabel: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly render: (props: LoginAlternateViewRenderProps) => ReactNode;
+}
+
+export interface LoginAlternateViewMatch {
+  readonly viewId: string;
+  readonly noticeText?: string;
+}
+
 export interface LoginPageProps {
   /** Optional navigation override used by unit tests to verify OAuth/OIDC redirects. */
   readonly onOAuthNavigate?: (url: string) => void;
+  /** Optional host-composed alternate auth views rendered inside AuthShell. */
+  readonly extraAuthViews?: readonly LoginAlternateView[];
+  /**
+   * Optional neutral matcher for non-core auth outcomes (either an RPC AuthOutcome value
+   * or an uppercase ?outcome= query string) that should activate an alternate view or notice.
+   */
+  readonly matchAuthOutcome?: (outcome: AuthOutcome | string) => LoginAlternateViewMatch | null;
+  /**
+   * Optional neutral matcher for auth RPC errors that should activate an alternate view or notice
+   * instead of displaying a generic toast error.
+   */
+  readonly matchAuthError?: (error: unknown) => LoginAlternateViewMatch | null;
 }
 
-export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
+const EMPTY_EXTRA_AUTH_VIEWS: readonly LoginAlternateView[] = [];
+
+export function LoginPage({
+  onOAuthNavigate,
+  extraAuthViews = EMPTY_EXTRA_AUTH_VIEWS,
+  matchAuthOutcome,
+  matchAuthError,
+}: LoginPageProps = {}) {
   const m = useMessages();
   const { locale } = useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
-  const extensions = usePortalExtensions();
 
   const searchParams = new URLSearchParams(location.searchStr);
   const returnTo = sanitizeReturnTo(searchParams.get('return_to'));
@@ -475,11 +516,9 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
 
   const capabilities = siteMetaQuery.data?.capabilities;
   const authCaps = parseAuthCapabilities(capabilities, supportsWebAuthn());
-  const enabledAuthViews = extensions.authViews.filter((view) => view.isEnabled(capabilities));
-  const waitlistExtension = enabledAuthViews.find((view) => view.triggerOutcome === 'WAITLIST_REQUIRED') ?? null;
 
   const [viewMode, setViewMode] = useState<CoreViewMode>('login');
-  const [activeExtViewId, setActiveExtViewId] = useState<string | null>(null);
+  const [alternateViewState, setAlternateViewState] = useState<AlternateViewState>({ mode: 'auto' });
   const [loginTab, setLoginTab] = useState<LoginTab>('password');
   const [sharedEmail, setSharedEmail] = useState('');
   const [sharedInviteCode, setSharedInviteCode] = useState('');
@@ -499,10 +538,19 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
     return () => window.clearInterval(id);
   }, [otpCooldown]);
 
-  const queryTriggeredExtView =
-    activeExtViewId === null && queryOutcome === 'WAITLIST_REQUIRED' && waitlistExtension ? waitlistExtension : null;
-  const activeExtView =
-    (activeExtViewId ? enabledAuthViews.find((view) => view.id === activeExtViewId) : null) ?? queryTriggeredExtView;
+  const queryOutcomeMatch =
+    queryOutcome && queryOutcome !== 'INVITE_REQUIRED' ? (matchAuthOutcome?.(queryOutcome) ?? null) : null;
+
+  const activeAlternateView = (() => {
+    if (alternateViewState.mode === 'closed') return null;
+    if (alternateViewState.mode === 'selected') {
+      return extraAuthViews.find((view) => view.id === alternateViewState.viewId) ?? null;
+    }
+    if (queryOutcomeMatch) {
+      return extraAuthViews.find((view) => view.id === queryOutcomeMatch.viewId) ?? null;
+    }
+    return null;
+  })();
 
   const derivedQueryNotice = (() => {
     if (queryError === OAUTH_LINK_REQUIRED_CODE) {
@@ -511,13 +559,35 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
     if (queryOutcome === 'INVITE_REQUIRED') {
       return m.auth_inviteRequiredNotice();
     }
-    if (queryOutcome === 'WAITLIST_REQUIRED') {
-      return waitlistExtension?.getOutcomeNotice?.(locale) ?? m.auth_inviteRequiredNotice();
+    if (queryOutcomeMatch?.noticeText) {
+      return queryOutcomeMatch.noticeText;
     }
     return null;
   })();
 
   const noticeText = runtimeNotice ?? derivedQueryNotice;
+
+  function applyAlternateMatch(match: LoginAlternateViewMatch | null): boolean {
+    if (!match) return false;
+    const targetView = extraAuthViews.find((view) => view.id === match.viewId);
+    if (targetView) {
+      setRuntimeNotice(match.noticeText ?? null);
+      setAlternateViewState({ mode: 'selected', viewId: targetView.id });
+      return true;
+    }
+    if (match.noticeText) {
+      setRuntimeNotice(match.noticeText);
+      return true;
+    }
+    return false;
+  }
+
+  function handleAuthError(error: unknown) {
+    if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
+      return;
+    }
+    toast.error(formatErrorMessage(error, m.common_unknownError()));
+  }
 
   const effectiveLoginTab: LoginTab = (() => {
     if (authCaps.supportsPassword && authCaps.supportsEmailOtp) {
@@ -579,16 +649,10 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
           setViewMode('register');
         }
         return;
-      case AuthOutcome.WAITLIST_REQUIRED:
-        if (waitlistExtension) {
-          setRuntimeNotice(waitlistExtension.getOutcomeNotice?.(locale) ?? m.auth_inviteRequiredNotice());
-          setActiveExtViewId(waitlistExtension.id);
-        } else {
-          setRuntimeNotice(m.auth_inviteRequiredNotice());
-        }
-        return;
       default:
-        toast.error(m.common_unknownError());
+        if (!applyAlternateMatch(matchAuthOutcome?.(resp.outcome) ?? null)) {
+          toast.error(m.common_unknownError());
+        }
     }
   }
 
@@ -604,7 +668,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
       });
       await handleOutcome(resp);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      handleAuthError(error);
     } finally {
       setSubmitting(false);
     }
@@ -627,7 +691,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
       setOtpCooldown(60);
       toast.success(m.auth_otpSent());
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      handleAuthError(error);
     } finally {
       setSubmitting(false);
     }
@@ -651,7 +715,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
       });
       await handleOutcome(resp);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      handleAuthError(error);
     } finally {
       setSubmitting(false);
     }
@@ -684,7 +748,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
         setRuntimeNotice(m.auth_signupAgreementsUpdatedNotice());
         void siteMetaQuery.refetch();
       } else {
-        toast.error(formatErrorMessage(error, m.common_unknownError()));
+        handleAuthError(error);
       }
     } finally {
       setSubmitting(false);
@@ -704,7 +768,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
       });
       await handleOutcome(finishResp);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      handleAuthError(error);
     } finally {
       setSubmitting(false);
     }
@@ -734,24 +798,19 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
     );
   }
 
-  if (activeExtView) {
-    const ExtComponent = activeExtView.Component;
+  if (activeAlternateView) {
     return (
-      <AuthShell
-        headline={activeExtView.getTitle(locale)}
-        subtitle={activeExtView.getSubtitle(locale)}
-        noticeText={noticeText}
-      >
-        <ExtComponent
-          email={sharedEmail}
-          onEmailChange={setSharedEmail}
-          noticeText={noticeText}
-          onBackToLogin={() => {
+      <AuthShell headline={activeAlternateView.title} subtitle={activeAlternateView.subtitle} noticeText={noticeText}>
+        {activeAlternateView.render({
+          email: sharedEmail,
+          onEmailChange: setSharedEmail,
+          noticeText,
+          onBackToLogin: () => {
             setRuntimeNotice(null);
-            setActiveExtViewId('');
+            setAlternateViewState({ mode: 'closed' });
             setViewMode('login');
-          }}
-        />
+          },
+        })}
       </AuthShell>
     );
   }
@@ -897,7 +956,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
             </Button>
           )}
 
-          {(canSelfRegisterPassword || enabledAuthViews.length > 0) && (
+          {(canSelfRegisterPassword || extraAuthViews.length > 0) && (
             <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[13px] text-ink-3">
               {canSelfRegisterPassword && (
                 <button
@@ -911,17 +970,17 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
                   {m.auth_switchToRegister()}
                 </button>
               )}
-              {enabledAuthViews.map((extView) => (
+              {extraAuthViews.map((altView) => (
                 <button
-                  key={extView.id}
+                  key={altView.id}
                   type="button"
                   className="cursor-pointer hover:text-ink"
                   onClick={() => {
                     setRuntimeNotice(null);
-                    setActiveExtViewId(extView.id);
+                    setAlternateViewState({ mode: 'selected', viewId: altView.id });
                   }}
                 >
-                  {extView.getTriggerLabel(locale)}
+                  {altView.triggerLabel}
                 </button>
               ))}
             </div>

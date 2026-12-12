@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { accountClient, authClient, notificationClient, siteClient, teamClient } from '#shared/api/clients';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
@@ -53,8 +54,33 @@ export function useUnreadCountQuery(options?: { readonly enabled?: boolean }) {
   });
 }
 
-export function useSwitchTeam() {
+export function usePortalAccess() {
+  const siteMetaQuery = useSiteMetaQuery();
+  const teamsQuery = useMyTeamsQuery();
+  const activeTeamId = useActiveTeamId();
+
+  const capabilities = siteMetaQuery.data?.capabilities;
+  const teams = teamsQuery.data?.items ?? [];
+  const activeMembership = teams.find((item) => item.team?.id === activeTeamId) ?? teams[0];
+  const currentRole = activeMembership?.member?.role;
+
+  return {
+    capabilities,
+    teams,
+    activeTeamId,
+    activeMembership,
+    currentRole,
+    isPending: siteMetaQuery.isPending || teamsQuery.isPending,
+  };
+}
+
+export interface UseSwitchTeamOptions {
+  readonly onTeamChanged?: (teamId: string) => void;
+}
+
+export function useSwitchTeam(options?: UseSwitchTeamOptions) {
   const qc = useQueryClient();
+  const lifecycle = usePortalLifecycle();
   return (nextTeamId: string) => {
     setActiveTeamId(nextTeamId);
     void qc.invalidateQueries({
@@ -63,12 +89,19 @@ export function useSwitchTeam() {
         return root !== 'site' && root !== 'account';
       },
     });
+    lifecycle.onTeamChanged?.(nextTeamId);
+    options?.onTeamChanged?.(nextTeamId);
   };
 }
 
-export function useLogoutMutation() {
+export interface UseLogoutMutationOptions {
+  readonly onLoggedOut?: () => void;
+}
+
+export function useLogoutMutation(options?: UseLogoutMutationOptions) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const lifecycle = usePortalLifecycle();
 
   return useMutation({
     mutationFn: () => authClient.logout({}),
@@ -78,6 +111,8 @@ export function useLogoutMutation() {
       clearPendingSignupReturnTo();
       setErrorTrackingPrincipal(null);
       qc.clear();
+      lifecycle.onLoggedOut?.();
+      options?.onLoggedOut?.();
       await navigate({ to: '/login', replace: true });
     },
   });
