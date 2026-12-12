@@ -41,6 +41,7 @@ type stubTransportService struct {
 	mfaStatus              public.MFAStatus
 	declinedToken          string
 	lastMyTeamsIn          public.ListMyTeamsInput
+	lastSetTeamID          public.TeamID
 	lastSessionsIn         public.ListSessionsInput
 	lastMembersIn          public.ListTeamMembersInput
 	lastInvitesIn          public.ListTeamInvitationsInput
@@ -158,6 +159,11 @@ func (s *stubTransportService) FinishOAuth(_ context.Context, in public.OAuthCal
 
 func (s *stubTransportService) GetMe(_ context.Context, _ public.UserID, _ uuid.UUID) (public.User, *time.Time, error) {
 	return s.users[0], s.stepUpExpiresAt, nil
+}
+
+func (s *stubTransportService) SetLastTeam(_ context.Context, _ public.UserID, teamID public.TeamID) (public.TeamID, error) {
+	s.lastSetTeamID = teamID
+	return teamID, nil
 }
 
 func (s *stubTransportService) AbortPendingEmailChange(_ context.Context, _ public.SessionActor) error {

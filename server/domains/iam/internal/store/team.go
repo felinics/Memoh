@@ -25,6 +25,19 @@ func (s *Store) LockTeamLifecycle(ctx context.Context, tx db.WriteTx, teamID pub
 	return storeError(s.q.LockTeamLifecycle(ctx, raw.UnwrapWriteTx(tx), teamID.UUID().String()), "failed to lock team lifecycle")
 }
 
+// GetUserTeamMembership looks up a single actor-scoped membership joined with team details.
+func (s *Store) GetUserTeamMembership(ctx context.Context, r db.GlobalReader, userID public.UserID, teamID public.TeamID) (public.Membership, error) {
+	row, err := s.q.GetUserTeamMembership(ctx, raw.UnwrapGlobalReader(r), sqlcgen.GetUserTeamMembershipParams{
+		UserID: userID.UUID(),
+		TeamID: teamID.UUID(),
+	})
+	if err != nil {
+		return public.Membership{}, notFoundOrStoreError(err, public.CodeMemberNotFound, "team membership not found", "failed to query user team membership")
+	}
+	member := toDomainHydratedMember(row.IamTeamMember.TeamID, row.IamTeamMember.UserID, row.IamTeamMember.Role, row.IamTeamMember.JoinedAt, row.UserEmail, row.UserDisplayName, row.UserStatus)
+	return public.Membership{Team: toDomainTeam(row.IamTeam), Member: member}, nil
+}
+
 // ListUserMemberships joins memberships to teams for the user established in app.actor_id,
 // optionally narrowed by team statuses, visibility rules, and keyset cursor.
 func (s *Store) ListUserMemberships(ctx context.Context, r db.GlobalReader, f ports.ListUserMembershipsFilter) ([]public.Membership, error) {

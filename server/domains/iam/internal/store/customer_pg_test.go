@@ -420,6 +420,160 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 			}
 		}
 	})
+
+	t.Run("last team preference, actor RLS, and index plans", func(t *testing.T) {
+		ctx := t.Context()
+
+		// 1. UpdateUserLastTeamID persists a valid team and rejects nonexistent team IDs via FK.
+		mustSucceed(t, pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			if err := s.UpdateUserLastTeamID(txCtx, tx, owner, &team); err != nil {
+				return err
+			}
+			// Idempotent repeat write must succeed cleanly.
+			if err := s.UpdateUserLastTeamID(txCtx, tx, owner, &team); err != nil {
+				return err
+			}
+			u, err := s.GetUserByID(txCtx, tx, owner)
+			if err != nil {
+				return err
+			}
+			if u.LastTeamID == nil || *u.LastTeamID != team {
+				return fmt.Errorf("GetUserByID.LastTeamID = %v, want %v", u.LastTeamID, team)
+			}
+			// Actor-scoped GetUserTeamMembership returns own membership and hides another user's membership under FORCE RLS.
+			return db.WithActorScope(txCtx, tx, owner.UUID(), func(aCtx context.Context) error {
+				own, memErr := s.GetUserTeamMembership(aCtx, tx, owner, team)
+				if memErr != nil {
+					return fmt.Errorf("GetUserTeamMembership(owner, team): %w", memErr)
+				}
+				if own.Team.ID != team || own.Member.UserID != owner {
+					return fmt.Errorf("GetUserTeamMembership(owner, team) = %+v", own)
+				}
+				_, crossErr := s.GetUserTeamMembership(aCtx, tx, recipient, otherTeam)
+				_ = apperrtest.RequireCode(t, crossErr, public.CodeMemberNotFound)
+
+				// ClearUserLastTeamIfNotMember must NOT clear while membership still exists.
+				if clearErr := s.ClearUserLastTeamIfNotMember(aCtx, tx, owner, team); clearErr != nil {
+					return clearErr
+				}
+				stillSet, getErr := s.GetUserByID(aCtx, tx, owner)
+				if getErr != nil {
+					return fmt.Errorf("GetUserByID after ClearUserLastTeamIfNotMember: %w", getErr)
+				}
+				if stillSet.LastTeamID == nil || *stillSet.LastTeamID != team {
+					return fmt.Errorf("ClearUserLastTeamIfNotMember cleared active member preference: %v", stillSet.LastTeamID)
+				}
+				return nil
+			})
+		}))
+
+		// 2. Nonexistent team violates fk_iam_users_last_team.
+		unknownTeam := public.NewTeamID()
+		fkErr := pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			return s.UpdateUserLastTeamID(txCtx, tx, owner, &unknownTeam)
+		})
+		if fkErr == nil {
+			t.Fatal("expected FK violation when setting last_team_id to a nonexistent team")
+		}
+
+		// 3. ClearUserLastTeamIfNotMember fails closed without matching app.actor_id, and clears after removal with matching actor scope.
+		tempTeam := public.NewTeamID()
+		mustSucceed(t, pool.WithinTeamTx(ctx, tempTeam.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+			if _, err := s.InsertTeam(txCtx, tx, public.Team{ID: tempTeam, Slug: "temp-" + tempTeam.String()[:8], DisplayName: "Temp", CreatedBy: recipient, CreatedAt: at}); err != nil {
+				return err
+			}
+			if _, err := s.InsertTeamMember(txCtx, tx, public.TeamMember{TeamID: tempTeam, UserID: recipient, Role: public.RoleOwner, JoinedAt: at}); err != nil {
+				return err
+			}
+			_, err := s.InsertTeamMember(txCtx, tx, public.TeamMember{TeamID: tempTeam, UserID: owner, Role: public.RoleMember, JoinedAt: at})
+			return err
+		}))
+		mustSucceed(t, pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			if err := s.UpdateUserLastTeamID(txCtx, tx, owner, &tempTeam); err != nil {
+				return err
+			}
+			// Omitting actor scope must fail closed and leave last_team_id intact while member is still active.
+			if err := s.ClearUserLastTeamIfNotMember(txCtx, tx, owner, tempTeam); err != nil {
+				return err
+			}
+			stillIntact, getErr := s.GetUserByID(txCtx, tx, owner)
+			if getErr != nil {
+				return fmt.Errorf("GetUserByID without actor scope: %w", getErr)
+			}
+			if stillIntact.LastTeamID == nil || *stillIntact.LastTeamID != tempTeam {
+				return fmt.Errorf("ClearUserLastTeamIfNotMember failed open without actor scope: got %v", stillIntact.LastTeamID)
+			}
+			// Wrong actor scope must also fail closed.
+			return db.WithActorScope(txCtx, tx, recipient.UUID(), func(wrongCtx context.Context) error {
+				if err := s.ClearUserLastTeamIfNotMember(wrongCtx, tx, owner, tempTeam); err != nil {
+					return err
+				}
+				wrongCheck, checkErr := s.GetUserByID(wrongCtx, tx, owner)
+				if checkErr != nil {
+					return fmt.Errorf("GetUserByID with mismatched actor scope: %w", checkErr)
+				}
+				if wrongCheck.LastTeamID == nil || *wrongCheck.LastTeamID != tempTeam {
+					return fmt.Errorf("ClearUserLastTeamIfNotMember failed open under wrong actor scope: got %v", wrongCheck.LastTeamID)
+				}
+				return nil
+			})
+		}))
+		mustSucceed(t, pool.WithinTeamTx(ctx, tempTeam.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+			_, err := s.DeleteTeamMember(txCtx, tx, tempTeam, owner)
+			return err
+		}))
+		mustSucceed(t, pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			return db.WithActorScope(txCtx, tx, owner.UUID(), func(aCtx context.Context) error {
+				if err := s.ClearUserLastTeamIfNotMember(aCtx, tx, owner, tempTeam); err != nil {
+					return err
+				}
+				cleared, getErr := s.GetUserByID(aCtx, tx, owner)
+				if getErr != nil {
+					return fmt.Errorf("GetUserByID after membership removal: %w", getErr)
+				}
+				if cleared.LastTeamID != nil {
+					return fmt.Errorf("expected LastTeamID=nil after membership removal, got %v", cleared.LastTeamID)
+				}
+				return nil
+			})
+		}))
+
+		// 4. Verify FOR NO KEY UPDATE on GetTeamForUpdate coexists with FOR KEY SHARE from fk_iam_users_last_team
+		// (and FOR NO KEY UPDATE on UpdateUserLastTeamID coexists with FOR KEY SHARE from invited_by_user_id).
+		// Without FOR NO KEY UPDATE, holding GetTeamForUpdate while another connection updates iam_users.last_team_id blocks/deadlocks.
+		lockCtx, cancelLock := context.WithTimeout(ctx, 5*time.Second)
+		defer cancelLock()
+		teamLocked := make(chan struct{})
+		releaseTeamLock := make(chan struct{})
+		tx1Err := make(chan error, 1)
+		go func() {
+			tx1Err <- pool.WithinTeamTx(lockCtx, team.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+				if _, err := s.GetTeamForUpdate(txCtx, tx, team); err != nil {
+					return err
+				}
+				close(teamLocked)
+				<-releaseTeamLock
+				return nil
+			})
+		}()
+		select {
+		case <-teamLocked:
+		case err := <-tx1Err:
+			t.Fatalf("tx1 failed before locking team: %v", err)
+		case <-lockCtx.Done():
+			t.Fatalf("timed out waiting for tx1 to lock team: %v", lockCtx.Err())
+		}
+		updateErr := pool.WithinGlobalTx(lockCtx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			return s.UpdateUserLastTeamID(txCtx, tx, owner, &team)
+		})
+		close(releaseTeamLock)
+		if err := <-tx1Err; err != nil {
+			t.Fatalf("tx1 GetTeamForUpdate failed: %v", err)
+		}
+		if updateErr != nil {
+			t.Fatalf("UpdateUserLastTeamID blocked or deadlocked while GetTeamForUpdate held lock: %v", updateErr)
+		}
+	})
 }
 
 func assertSingleRotation(t *testing.T, rotate func(context.Context, ports.CredentialRotation) error, at time.Time) {

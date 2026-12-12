@@ -39,21 +39,40 @@ SET display_name = $2,
     locale = $3,
     updated_at = $4
 WHERE id = $1 AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at;
+RETURNING id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at;
+
+-- name: UpdateUserLastTeamID :exec
+UPDATE public.iam_users
+SET last_team_id = sqlc.narg(last_team_id)::uuid
+WHERE id = sqlc.arg(id)::uuid
+  AND status = 'ACTIVE'
+  AND last_team_id IS DISTINCT FROM sqlc.narg(last_team_id)::uuid;
+
+-- name: ClearUserLastTeamIfNotMember :exec
+UPDATE public.iam_users AS u
+SET last_team_id = NULL
+WHERE u.id = sqlc.arg(user_id)::uuid
+  AND u.id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
+  AND u.last_team_id = sqlc.arg(team_id)::uuid
+  AND NOT EXISTS (
+      SELECT 1 FROM public.iam_team_members AS m
+      WHERE m.team_id = sqlc.arg(team_id)::uuid
+        AND m.user_id = u.id
+  );
 
 -- name: UpdateUserStatus :one
 UPDATE public.iam_users
 SET status = sqlc.arg(status),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at;
+RETURNING id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at;
 
 -- name: GetUserByID :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1;
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1;
 
 -- name: ListUsersByIDs :many
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided ID array
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: SearchTeamsDirectory :many
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
@@ -68,11 +87,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: GetUserByNormalizedEmail :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = $1;
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = $1;
 
 -- name: ListUsersByNormalizedEmails :many
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided email array
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = ANY(sqlc.arg(emails)::text[]);
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = ANY(sqlc.arg(emails)::text[]);
 
 -- name: HasActiveUserByNormalizedEmail :one
 SELECT EXISTS (
@@ -108,9 +127,11 @@ LEFT JOIN public.iam_team_members AS m
 WHERE t.id = sqlc.arg(team_id)::uuid;
 
 -- name: GetTeamForUpdate :one
+-- FOR NO KEY UPDATE serializes all team mutations while remaining compatible with FOR KEY SHARE
+-- acquired by referencing foreign keys (such as public.iam_users.last_team_id), preventing AB-BA deadlocks.
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
 WHERE id = $1
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: UpdateTeamStatus :one
 UPDATE public.iam_teams
@@ -213,6 +234,16 @@ WHERE m.team_id = sqlc.arg(team_id)
   AND (m.joined_at, m.user_id) < (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_user_id)::uuid)
 ORDER BY m.joined_at DESC, m.user_id DESC
 LIMIT sqlc.arg(page_limit);
+
+-- name: GetUserTeamMembership :one
+SELECT sqlc.embed(m), sqlc.embed(t),
+       u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
+FROM public.iam_team_members AS m
+JOIN public.iam_teams AS t ON t.id = m.team_id
+JOIN public.iam_users AS u ON u.id = m.user_id
+WHERE m.user_id = sqlc.arg(user_id)
+  AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
+  AND m.team_id = sqlc.arg(team_id);
 
 -- name: ListUserMembershipsFirst :many
 SELECT sqlc.embed(m), sqlc.embed(t),

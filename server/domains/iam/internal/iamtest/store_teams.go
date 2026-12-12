@@ -337,6 +337,21 @@ func (r *TeamRepo) DeleteTeamMember(_ context.Context, _ db.Tx, teamID public.Te
 	return public.TeamMember{}, apperr.New(apperr.KindNotFound, public.CodeMemberNotFound, errMsgNotFound)
 }
 
+func (r *TeamRepo) GetUserTeamMembership(_ context.Context, _ db.GlobalReader, userID public.UserID, teamID public.TeamID) (public.Membership, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	team, ok := r.teams[teamID]
+	if !ok {
+		return public.Membership{}, apperr.New(apperr.KindNotFound, public.CodeMemberNotFound, errMsgNotFound)
+	}
+	for _, m := range r.members[teamID] {
+		if m.UserID == userID {
+			return public.Membership{Team: team, Member: m}, nil
+		}
+	}
+	return public.Membership{}, apperr.New(apperr.KindNotFound, public.CodeMemberNotFound, errMsgNotFound)
+}
+
 func (r *TeamRepo) ListUserMemberships(_ context.Context, _ db.GlobalReader, f ports.ListUserMembershipsFilter) ([]public.Membership, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

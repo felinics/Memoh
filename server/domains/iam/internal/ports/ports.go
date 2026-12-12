@@ -20,6 +20,8 @@ type UserCoreRepository interface {
 	ListUsersByNormalizedEmails(ctx context.Context, r db.GlobalReader, normalizedEmails []string) ([]public.User, error)
 	HasActiveUserByNormalizedEmail(ctx context.Context, r db.GlobalReader, normalizedEmail string) (bool, error)
 	UpdateUserProfile(ctx context.Context, exec db.GlobalExec, id public.UserID, displayName, locale string, updatedAt time.Time) (public.User, error)
+	UpdateUserLastTeamID(ctx context.Context, exec db.GlobalExec, id public.UserID, teamID *public.TeamID) error
+	ClearUserLastTeamIfNotMember(ctx context.Context, exec db.GlobalExec, userID public.UserID, teamID public.TeamID) error
 	UpdateUserStatus(ctx context.Context, exec db.GlobalExec, id public.UserID, status public.UserStatus, updatedAt time.Time) (public.User, error)
 	BumpUserCredentialsRevokedAt(ctx context.Context, tx db.WriteTx, userID public.UserID, at time.Time) error
 	LockCustomer(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error)
@@ -103,6 +105,7 @@ type TeamMemberRepository interface {
 	CountTeamMembersByRole(ctx context.Context, r db.Reader, teamID public.TeamID, role public.Role) (int64, error)
 	UpdateTeamMemberRole(ctx context.Context, tx db.Tx, teamID public.TeamID, userID public.UserID, role public.Role) (public.TeamMember, error)
 	DeleteTeamMember(ctx context.Context, tx db.Tx, teamID public.TeamID, userID public.UserID) (public.TeamMember, error)
+	GetUserTeamMembership(ctx context.Context, r db.GlobalReader, userID public.UserID, teamID public.TeamID) (public.Membership, error)
 	ListUserMemberships(ctx context.Context, r db.GlobalReader, filter ListUserMembershipsFilter) ([]public.Membership, error)
 	ListOwnedActiveTeamIDsInTx(ctx context.Context, r db.Reader, userID public.UserID, ownerRoles []string) ([]public.TeamID, error)
 }

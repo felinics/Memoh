@@ -327,7 +327,7 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, db DBTX, userID u
 }
 
 const lockCustomer = `-- name: LockCustomer :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1 FOR UPDATE
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockCustomer(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -340,6 +340,7 @@ func (q *Queries) LockCustomer(ctx context.Context, db DBTX, id uuid.UUID) (IamU
 		&i.DisplayName,
 		&i.Status,
 		&i.Locale,
+		&i.LastTeamID,
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,

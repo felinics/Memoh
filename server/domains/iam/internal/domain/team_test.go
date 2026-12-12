@@ -242,3 +242,64 @@ func TestDeriveSlugBaseAndGenerateTeamSlug(t *testing.T) {
 		t.Fatalf("expected distinct random suffixes across calls, both returned %q", first)
 	}
 }
+
+func TestResolveDefaultMembership(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	uid := public.NewUserID()
+
+	activeA := public.Membership{
+		Team:   public.Team{ID: public.NewTeamID(), Status: public.TeamActive},
+		Member: public.TeamMember{UserID: uid, Role: public.RoleOwner},
+	}
+	activeB := public.Membership{
+		Team:   public.Team{ID: public.NewTeamID(), Status: public.TeamActive},
+		Member: public.TeamMember{UserID: uid, Role: public.RoleMember},
+	}
+	suspendedTeam := public.Membership{
+		Team:   public.Team{ID: public.NewTeamID(), Status: public.TeamActive, SuspendedAt: new(now)},
+		Member: public.TeamMember{UserID: uid, Role: public.RoleOwner},
+	}
+	pendingOwner := public.Membership{
+		Team:   public.Team{ID: public.NewTeamID(), Status: public.TeamPendingDeletion, DeleteAfter: new(now.Add(24 * time.Hour))},
+		Member: public.TeamMember{UserID: uid, Role: public.RoleOwner},
+	}
+	pendingMember := public.Membership{
+		Team:   public.Team{ID: public.NewTeamID(), Status: public.TeamPendingDeletion, DeleteAfter: new(now.Add(24 * time.Hour))},
+		Member: public.TeamMember{UserID: uid, Role: public.RoleMember},
+	}
+	deletedTeam := public.Membership{
+		Team:   public.Team{ID: public.NewTeamID(), Status: public.TeamDeleted},
+		Member: public.TeamMember{UserID: uid, Role: public.RoleOwner},
+	}
+
+	// 1. Valid preferred team wins over earlier active team.
+	if got, ok := domain.ResolveDefaultMembership(&activeB.Team.ID, []public.Membership{activeA, activeB}); !ok || got.Team.ID != activeB.Team.ID {
+		t.Fatalf("expected preferred activeB, got (%v, %v)", got.Team.ID, ok)
+	}
+
+	// 2. Preferred suspended lifeline or owner-restorable team is honored when explicitly stored.
+	if got, ok := domain.ResolveDefaultMembership(&suspendedTeam.Team.ID, []public.Membership{activeA, suspendedTeam}); !ok || got.Team.ID != suspendedTeam.Team.ID {
+		t.Fatalf("expected preferred suspended lifeline team, got (%v, %v)", got.Team.ID, ok)
+	}
+	if got, ok := domain.ResolveDefaultMembership(&pendingOwner.Team.ID, []public.Membership{activeA, pendingOwner}); !ok || got.Team.ID != pendingOwner.Team.ID {
+		t.Fatalf("expected preferred owner-restorable team, got (%v, %v)", got.Team.ID, ok)
+	}
+
+	// 3. Non-selectable preferred team (member on PENDING_DELETION or DELETED) falls back to healthy ACTIVE team first.
+	if got, ok := domain.ResolveDefaultMembership(&pendingMember.Team.ID, []public.Membership{suspendedTeam, pendingOwner, activeB, pendingMember}); !ok || got.Team.ID != activeB.Team.ID {
+		t.Fatalf("expected healthy activeB fallback over suspended/pending, got (%v, %v)", got.Team.ID, ok)
+	}
+	if got, ok := domain.ResolveDefaultMembership(&deletedTeam.Team.ID, []public.Membership{pendingOwner, suspendedTeam, deletedTeam}); !ok || got.Team.ID != suspendedTeam.Team.ID {
+		t.Fatalf("expected suspended lifeline fallback over pending deletion, got (%v, %v)", got.Team.ID, ok)
+	}
+	if got, ok := domain.ResolveDefaultMembership(nil, []public.Membership{deletedTeam, pendingMember, pendingOwner}); !ok || got.Team.ID != pendingOwner.Team.ID {
+		t.Fatalf("expected owner-restorable fallback when no active team exists, got (%v, %v)", got.Team.ID, ok)
+	}
+
+	// 4. Empty or wholly non-selectable list yields false.
+	if _, ok := domain.ResolveDefaultMembership(&deletedTeam.Team.ID, []public.Membership{deletedTeam, pendingMember}); ok {
+		t.Fatal("expected false when no selectable team exists")
+	}
+}

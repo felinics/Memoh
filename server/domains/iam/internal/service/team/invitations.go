@@ -383,20 +383,28 @@ func (s *Service) applyInvitationDecisionTx(
 	}
 	now := s.clock.Now()
 	invAgg := domain.RehydrateInvitation(invite)
-	if accept {
-		if accErr := invAgg.Accept(user.ID, user.EmailNormalized, now); accErr != nil {
-			return public.Membership{}, accErr
+	if !accept {
+		if decErr := invAgg.Decline(user.ID, user.EmailNormalized, now); decErr != nil {
+			return public.Membership{}, decErr
 		}
-		member, accErr := s.AcceptInvitationTx(ctx, tx, team, invAgg.Record, user.ID, now)
-		return public.Membership{Team: team, Member: member}, accErr
+		if _, respErr := s.invitations.RespondTeamInvitation(ctx, tx, invite.TeamID, invite.ID, user.ID, now, false); respErr != nil {
+			return public.Membership{}, respErr
+		}
+		return public.Membership{}, s.security.RecordTeamAudit(ctx, tx, invite.TeamID, user.ID, shared.AuditInvitationDecline, shared.AuditTargetInvitation, invite.ID.String(), nil)
 	}
-	if decErr := invAgg.Decline(user.ID, user.EmailNormalized, now); decErr != nil {
-		return public.Membership{}, decErr
+	if accErr := invAgg.Accept(user.ID, user.EmailNormalized, now); accErr != nil {
+		return public.Membership{}, accErr
 	}
-	if _, respErr := s.invitations.RespondTeamInvitation(ctx, tx, invite.TeamID, invite.ID, user.ID, now, false); respErr != nil {
-		return public.Membership{}, respErr
+	member, accErr := s.AcceptInvitationTx(ctx, tx, team, invAgg.Record, user.ID, now)
+	if accErr != nil {
+		return public.Membership{}, accErr
 	}
-	return public.Membership{}, s.security.RecordTeamAudit(ctx, tx, invite.TeamID, user.ID, shared.AuditInvitationDecline, shared.AuditTargetInvitation, invite.ID.String(), nil)
+	if s.users != nil {
+		if prefErr := s.users.UpdateUserLastTeamID(ctx, tx, user.ID, &team.ID); prefErr != nil {
+			return public.Membership{}, prefErr
+		}
+	}
+	return public.Membership{Team: team, Member: member}, nil
 }
 
 // DiscoverInvitation resolves a pending eligible invitation by raw token digest inside a global tx.

@@ -12,6 +12,29 @@ import (
 	"uuid"
 )
 
+const clearUserLastTeamIfNotMember = `-- name: ClearUserLastTeamIfNotMember :exec
+UPDATE public.iam_users AS u
+SET last_team_id = NULL
+WHERE u.id = $1::uuid
+  AND u.id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
+  AND u.last_team_id = $2::uuid
+  AND NOT EXISTS (
+      SELECT 1 FROM public.iam_team_members AS m
+      WHERE m.team_id = $2::uuid
+        AND m.user_id = u.id
+  )
+`
+
+type ClearUserLastTeamIfNotMemberParams struct {
+	UserID uuid.UUID
+	TeamID uuid.UUID
+}
+
+func (q *Queries) ClearUserLastTeamIfNotMember(ctx context.Context, db DBTX, arg ClearUserLastTeamIfNotMemberParams) error {
+	_, err := db.Exec(ctx, clearUserLastTeamIfNotMember, arg.UserID, arg.TeamID)
+	return err
+}
+
 const countTeamMembersByRole = `-- name: CountTeamMembersByRole :one
 SELECT count(*) FROM public.iam_team_members
 WHERE team_id = $1 AND role = $2
@@ -90,9 +113,11 @@ func (q *Queries) GetTeamByID(ctx context.Context, db DBTX, id uuid.UUID) (IamTe
 const getTeamForUpdate = `-- name: GetTeamForUpdate :one
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
 WHERE id = $1
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
+// FOR NO KEY UPDATE serializes all team mutations while remaining compatible with FOR KEY SHARE
+// acquired by referencing foreign keys (such as public.iam_users.last_team_id), preventing AB-BA deadlocks.
 func (q *Queries) GetTeamForUpdate(ctx context.Context, db DBTX, id uuid.UUID) (IamTeam, error) {
 	row := db.QueryRow(ctx, getTeamForUpdate, id)
 	var i IamTeam
@@ -195,7 +220,7 @@ func (q *Queries) GetTeamWithMemberRole(ctx context.Context, db DBTX, arg GetTea
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -208,6 +233,7 @@ func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUs
 		&i.DisplayName,
 		&i.Status,
 		&i.Locale,
+		&i.LastTeamID,
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -216,7 +242,7 @@ func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUs
 }
 
 const getUserByNormalizedEmail = `-- name: GetUserByNormalizedEmail :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = $1
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = $1
 `
 
 func (q *Queries) GetUserByNormalizedEmail(ctx context.Context, db DBTX, emailNormalized string) (IamUser, error) {
@@ -229,9 +255,58 @@ func (q *Queries) GetUserByNormalizedEmail(ctx context.Context, db DBTX, emailNo
 		&i.DisplayName,
 		&i.Status,
 		&i.Locale,
+		&i.LastTeamID,
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getUserTeamMembership = `-- name: GetUserTeamMembership :one
+SELECT m.team_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at,
+       u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
+FROM public.iam_team_members AS m
+JOIN public.iam_teams AS t ON t.id = m.team_id
+JOIN public.iam_users AS u ON u.id = m.user_id
+WHERE m.user_id = $1
+  AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
+  AND m.team_id = $2
+`
+
+type GetUserTeamMembershipParams struct {
+	UserID uuid.UUID
+	TeamID uuid.UUID
+}
+
+type GetUserTeamMembershipRow struct {
+	IamTeamMember   IamTeamMember
+	IamTeam         IamTeam
+	UserEmail       string
+	UserDisplayName string
+	UserStatus      string
+}
+
+func (q *Queries) GetUserTeamMembership(ctx context.Context, db DBTX, arg GetUserTeamMembershipParams) (GetUserTeamMembershipRow, error) {
+	row := db.QueryRow(ctx, getUserTeamMembership, arg.UserID, arg.TeamID)
+	var i GetUserTeamMembershipRow
+	err := row.Scan(
+		&i.IamTeamMember.TeamID,
+		&i.IamTeamMember.UserID,
+		&i.IamTeamMember.Role,
+		&i.IamTeamMember.JoinedAt,
+		&i.IamTeam.ID,
+		&i.IamTeam.Slug,
+		&i.IamTeam.DisplayName,
+		&i.IamTeam.Status,
+		&i.IamTeam.SuspendedAt,
+		&i.IamTeam.DeleteAfter,
+		&i.IamTeam.CreatedBy,
+		&i.IamTeam.CreatedAt,
+		&i.IamTeam.UpdatedAt,
+		&i.UserEmail,
+		&i.UserDisplayName,
+		&i.UserStatus,
 	)
 	return i, err
 }
@@ -361,7 +436,7 @@ INSERT INTO public.iam_users (id, email, email_normalized, display_name, status,
 VALUES ($1, $2, lower(btrim($2::text)), $3,
         coalesce(nullif($4::text, ''), 'ACTIVE'),
         coalesce(nullif($5::text, ''), 'en-US'), $6)
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at
+RETURNING id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at
 `
 
 type InsertUserParams struct {
@@ -390,6 +465,7 @@ func (q *Queries) InsertUser(ctx context.Context, db DBTX, arg InsertUserParams)
 		&i.DisplayName,
 		&i.Status,
 		&i.Locale,
+		&i.LastTeamID,
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -1052,7 +1128,7 @@ func (q *Queries) ListUserMembershipsFirst(ctx context.Context, db DBTX, arg Lis
 }
 
 const listUsersByIDs = `-- name: ListUsersByIDs :many
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = ANY($1::uuid[])
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = ANY($1::uuid[])
 `
 
 // migrationlint:allow-unbounded-list batch hydration bounded by caller-provided ID array
@@ -1072,6 +1148,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, db DBTX, ids []uuid.UUID) 
 			&i.DisplayName,
 			&i.Status,
 			&i.Locale,
+			&i.LastTeamID,
 			&i.CredentialsRevokedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -1087,7 +1164,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, db DBTX, ids []uuid.UUID) 
 }
 
 const listUsersByNormalizedEmails = `-- name: ListUsersByNormalizedEmails :many
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = ANY($1::text[])
+SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE email_normalized = ANY($1::text[])
 `
 
 // migrationlint:allow-unbounded-list batch hydration bounded by caller-provided email array
@@ -1107,6 +1184,7 @@ func (q *Queries) ListUsersByNormalizedEmails(ctx context.Context, db DBTX, emai
 			&i.DisplayName,
 			&i.Status,
 			&i.Locale,
+			&i.LastTeamID,
 			&i.CredentialsRevokedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -1373,13 +1451,31 @@ func (q *Queries) UpdateTeamSuspension(ctx context.Context, db DBTX, arg UpdateT
 	return i, err
 }
 
+const updateUserLastTeamID = `-- name: UpdateUserLastTeamID :exec
+UPDATE public.iam_users
+SET last_team_id = $1::uuid
+WHERE id = $2::uuid
+  AND status = 'ACTIVE'
+  AND last_team_id IS DISTINCT FROM $1::uuid
+`
+
+type UpdateUserLastTeamIDParams struct {
+	LastTeamID *uuid.UUID
+	ID         uuid.UUID
+}
+
+func (q *Queries) UpdateUserLastTeamID(ctx context.Context, db DBTX, arg UpdateUserLastTeamIDParams) error {
+	_, err := db.Exec(ctx, updateUserLastTeamID, arg.LastTeamID, arg.ID)
+	return err
+}
+
 const updateUserProfile = `-- name: UpdateUserProfile :one
 UPDATE public.iam_users
 SET display_name = $2,
     locale = $3,
     updated_at = $4
 WHERE id = $1 AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at
+RETURNING id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at
 `
 
 type UpdateUserProfileParams struct {
@@ -1404,6 +1500,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, db DBTX, arg UpdateUser
 		&i.DisplayName,
 		&i.Status,
 		&i.Locale,
+		&i.LastTeamID,
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -1416,7 +1513,7 @@ UPDATE public.iam_users
 SET status = $1,
     updated_at = $2
 WHERE id = $3
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at
+RETURNING id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at
 `
 
 type UpdateUserStatusParams struct {
@@ -1435,6 +1532,7 @@ func (q *Queries) UpdateUserStatus(ctx context.Context, db DBTX, arg UpdateUserS
 		&i.DisplayName,
 		&i.Status,
 		&i.Locale,
+		&i.LastTeamID,
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,

@@ -135,6 +135,18 @@ FROM iam_team_members AS m
 JOIN iam_users AS u ON u.id = m.user_id
 WHERE m.team_id = $1 AND m.user_id = $2`
 
+	sqlGetUserTeamMembership = `
+SELECT m.team_id, m.user_id, m.role, m.joined_at,
+       t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after,
+       t.created_by, t.created_at, t.updated_at,
+       u.email, u.display_name, u.status
+FROM public.iam_team_members AS m
+JOIN public.iam_teams AS t ON t.id = m.team_id
+JOIN public.iam_users AS u ON u.id = m.user_id
+WHERE m.user_id = $1::uuid
+  AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
+  AND m.team_id = $2::uuid`
+
 	sqlListUserMembershipsFirst = `
 SELECT m.team_id, m.user_id, m.role, m.joined_at,
        t.id, t.slug, t.display_name, t.status, t.delete_after, t.created_by, t.created_at, t.updated_at,
@@ -698,6 +710,23 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			roleScope: "role_app_tenant/WithinTeamRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
 				return harness.ExplainTeamRead(ctx, appPool, fx.targetTeamID, sqlGetTeamWithMemberRole, fx.targetUserID, fx.targetTeamID)
+			},
+			checkNoSeqScan:           true,
+			forbidBitmapOr:           true,
+			forbidSort:               true,
+			requireInitPlan:          true,
+			forbidBareCurrentSetting: true,
+			maxSharedBlocks:          15,
+			maxFilteredRows:          5,
+		},
+		{
+			name:      "GetUserTeamMembership",
+			roleScope: "role_app_tenant/WithinActorRead",
+			run: func(ctx context.Context) (harness.ExplainPlan, error) {
+				return harness.ExplainGlobalRead(
+					ctx, appPool, map[string]string{"app.actor_id": fx.targetUserID.String()},
+					sqlGetUserTeamMembership, fx.targetUserID, fx.targetTeamID,
+				)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,

@@ -14,6 +14,7 @@ message User {
   google.protobuf.Timestamp created_at = 4;
   string locale = 5;
   string status = 6;
+  string last_team_id = 7;
 }
 
 // Team represents a root tenant boundary.

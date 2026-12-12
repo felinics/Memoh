@@ -71,6 +71,8 @@ type User struct {
 	ExternalID *string
 	// Locale is the user preferred BCP-47 locale tag.
 	Locale string
+	// LastTeamID optionally records the user's most recently visited team for default landing selection.
+	LastTeamID *TeamID
 	// CredentialsRevokedAt records the latest credential/session revocation watermark used to invalidate in-flight MFA challenges.
 	CredentialsRevokedAt *time.Time
 	// CreatedAt records when the user was created in UTC.

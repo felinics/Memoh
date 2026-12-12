@@ -107,6 +107,18 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("AbortPendingEmailChange failed: aborted=%v err=%v", stub.abortedChange, abortErr)
 	}
 
+	// SetLastTeam validates team_id format and persists the selected team for interactive sessions.
+	if _, emptyErr := accountClient.SetLastTeam(ownerCtx(), &iamv1.SetLastTeamRequest{}); emptyErr == nil {
+		t.Fatal("expected SetLastTeam with empty team_id to fail")
+	}
+	if _, badErr := accountClient.SetLastTeam(ownerCtx(), &iamv1.SetLastTeamRequest{TeamId: "not-a-team"}); badErr == nil {
+		t.Fatal("expected SetLastTeam with malformed team_id to fail")
+	}
+	setLastResp, err := accountClient.SetLastTeam(ownerCtx(), &iamv1.SetLastTeamRequest{TeamId: parsedTeamID.String()})
+	if err != nil || setLastResp.GetLastTeamId() != parsedTeamID.String() || stub.lastSetTeamID != parsedTeamID {
+		t.Fatalf("SetLastTeam failed: resp=%+v saved=%v err=%v", setLastResp, stub.lastSetTeamID, err)
+	}
+
 	// ListMyTeams forwards optional status filters and bidirectional keyset pagination.
 	myTeamsResp, err := teamClient.ListMyTeams(ownerCtx(), &iamv1.ListMyTeamsRequest{Statuses: []string{"active"}, PageSize: 12, PageToken: "tok-0"})
 	if err != nil || len(myTeamsResp.GetItems()) != 1 || myTeamsResp.GetNextPageToken() != "next-teams" || myTeamsResp.GetPrevPageToken() != "prev-teams" ||

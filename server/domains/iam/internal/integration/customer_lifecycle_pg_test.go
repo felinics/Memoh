@@ -383,6 +383,27 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		suspendedTeamID, parseSuspErr := public.ParseTeamID(suspendedTeamIDStr)
 		okResult(t, parseSuspErr)
 
+		// Verify CreateTeam updated last_team_id, SetLastTeam rejects foreign teams, and fresh login lands on persisted last_team_id.
+		meAfterCreate, meErr := approvedBrowser.account.GetMe(ctx, &iamv1.GetMeRequest{})
+		okResult(t, meErr)
+		if meAfterCreate.GetUser().GetLastTeamId() != suspendedTeamIDStr {
+			t.Fatalf("GetMe.last_team_id after CreateTeam = %q, want %q", meAfterCreate.GetUser().GetLastTeamId(), suspendedTeamIDStr)
+		}
+		_, foreignLastErr := approvedBrowser.account.SetLastTeam(ctx, &iamv1.SetLastTeamRequest{TeamId: ownerTeamIDStr})
+		rpckittest.RequireCode(t, foreignLastErr, connect.CodePermissionDenied, public.CodeTeamForbidden)
+		setBackResp, setBackErr := approvedBrowser.account.SetLastTeam(ctx, &iamv1.SetLastTeamRequest{TeamId: approvedTeamIDStr})
+		okResult(t, setBackErr)
+		if setBackResp.GetLastTeamId() != approvedTeamIDStr {
+			t.Fatalf("SetLastTeam = %q, want %q", setBackResp.GetLastTeamId(), approvedTeamIDStr)
+		}
+		_, setSecondErr := approvedBrowser.account.SetLastTeam(ctx, &iamv1.SetLastTeamRequest{TeamId: suspendedTeamIDStr})
+		okResult(t, setSecondErr)
+		reloginBrowser := newLifecycleBrowser(t, pubSrv)
+		reloginResp, _ := sendAndVerify(t, reloginBrowser, mail, approvedEmail, "", sessionCookieName)
+		if reloginResp.GetActiveTeamId() != suspendedTeamIDStr || reloginResp.GetUser().GetLastTeamId() != suspendedTeamIDStr {
+			t.Fatalf("relogin landed on active=%q last=%q, want %q", reloginResp.GetActiveTeamId(), reloginResp.GetUser().GetLastTeamId(), suspendedTeamIDStr)
+		}
+
 		// Verify ListTeamsByIDsGlobal batch loader works on live PG18.
 		teamMap, listErr := mod.ListTeamsByIDsGlobal(ctx, []public.TeamID{approvedTeamID, suspendedTeamID})
 		okResult(t, listErr)

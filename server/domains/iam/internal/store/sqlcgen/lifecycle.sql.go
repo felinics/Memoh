@@ -476,6 +476,7 @@ SET email = $1,
     email_normalized = $2,
     display_name = 'Deleted User',
     status = 'DELETED_TOMBSTONE',
+    last_team_id = NULL,
     credentials_revoked_at = GREATEST(COALESCE(credentials_revoked_at, '-infinity'::timestamptz), $3),
     updated_at = $3
 WHERE id = $4

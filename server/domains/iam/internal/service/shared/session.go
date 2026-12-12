@@ -294,31 +294,25 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 	}, nil
 }
 
-// CompleteSessionLogin lists visible/restorable teams (matching ListMyTeams) and issues a browser session.
+// CompleteSessionLogin lists visible/restorable teams (matching ListMyTeams), resolves the default landing team,
+// and issues a browser session.
 func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx, user public.User, client public.LoginClient, strong bool) (public.LoginResult, error) {
 	if h == nil || h.teamMembers == nil {
 		return public.LoginResult{}, NotConfigured("team member repository")
 	}
-	var teams []public.Membership
-	if err := db.WithActorScope(ctx, tx, user.ID.UUID(), func(aCtx context.Context) error {
-		var listErr error
-		teams, listErr = h.teamMembers.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{
-			UserID:      user.ID,
-			VisibleOnly: true,
-			Limit:       pagination.MaxPageSize,
-		})
-		return listErr
-	}); err != nil {
-		return public.LoginResult{}, err
-	}
-	out, err := h.IssueBrowserSession(ctx, tx, user, nil, client, strong)
+	visibleTeams, preferredMembership, err := h.loadLoginMemberships(ctx, tx, user)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
-	out.Teams = slices.DeleteFunc(teams, func(m public.Membership) bool {
-		agg := domain.RehydrateTeam(m.Team, nil)
-		return !agg.IsReadableInLifeline() && !agg.CanRestore(m.Member.Role)
-	})
+	landing := selectLoginLandingMembership(&user, visibleTeams, preferredMembership)
+	if preferredMembership != nil {
+		visibleTeams = append(visibleTeams, *preferredMembership)
+	}
+	out, err := h.IssueBrowserSession(ctx, tx, user, landing, client, strong)
+	if err != nil {
+		return public.LoginResult{}, err
+	}
+	out.Teams = visibleTeams
 	return out, nil
 }
 
@@ -378,4 +372,71 @@ func (h *SessionHelper) IssueBrowserSession(
 		Session:      session,
 		SessionToken: token,
 	}, nil
+}
+
+func (h *SessionHelper) loadLoginMemberships(ctx context.Context, tx db.GlobalTx, user public.User) ([]public.Membership, *public.Membership, error) {
+	var (
+		teams               []public.Membership
+		preferredMembership *public.Membership
+	)
+	err := db.WithActorScope(ctx, tx, user.ID.UUID(), func(aCtx context.Context) error {
+		var listErr error
+		teams, listErr = h.teamMembers.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{
+			UserID:      user.ID,
+			VisibleOnly: true,
+			Limit:       pagination.MaxPageSize,
+		})
+		if listErr != nil {
+			return listErr
+		}
+		if !needsPreferredMembershipLookup(user.LastTeamID, teams) {
+			return nil
+		}
+		extra, lookupErr := h.teamMembers.GetUserTeamMembership(aCtx, tx, user.ID, *user.LastTeamID)
+		if lookupErr != nil {
+			if HasCode(lookupErr, public.CodeMemberNotFound) {
+				return nil
+			}
+			return lookupErr
+		}
+		if domain.RehydrateTeam(extra.Team, nil).IsSelectableBy(extra.Member.Role) {
+			preferredMembership = &extra
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	visibleTeams := slices.DeleteFunc(teams, func(m public.Membership) bool {
+		return !domain.RehydrateTeam(m.Team, nil).IsSelectableBy(m.Member.Role)
+	})
+	return visibleTeams, preferredMembership, nil
+}
+
+func needsPreferredMembershipLookup(preferred *public.TeamID, teams []public.Membership) bool {
+	return preferred != nil && !preferred.IsZero() && len(teams) == int(pagination.MaxPageSize) && !containsTeamID(teams, *preferred)
+}
+
+func selectLoginLandingMembership(user *public.User, visibleTeams []public.Membership, preferredMembership *public.Membership) *public.Membership {
+	if preferredMembership != nil {
+		return preferredMembership
+	}
+	var landing *public.Membership
+	if resolved, ok := domain.ResolveDefaultMembership(user.LastTeamID, visibleTeams); ok {
+		landing = &resolved
+	}
+	if user.LastTeamID != nil && (landing == nil || landing.Team.ID != *user.LastTeamID) {
+		// Never expose a stale or non-selectable last_team_id in login responses.
+		user.LastTeamID = nil
+	}
+	return landing
+}
+
+func containsTeamID(teams []public.Membership, target public.TeamID) bool {
+	for _, m := range teams {
+		if m.Team.ID == target {
+			return true
+		}
+	}
+	return false
 }

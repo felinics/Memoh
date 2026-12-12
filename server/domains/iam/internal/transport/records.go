@@ -56,6 +56,10 @@ func permissionStrings(perms []authctx.Permission) []string {
 }
 
 func toProtoUser(u public.User) *iamv1.User {
+	var lastTeamID string
+	if u.LastTeamID != nil && !u.LastTeamID.IsZero() {
+		lastTeamID = u.LastTeamID.String()
+	}
 	return &iamv1.User{
 		Id:          u.ID.String(),
 		Email:       u.Email,
@@ -63,6 +67,7 @@ func toProtoUser(u public.User) *iamv1.User {
 		CreatedAt:   timestamppb.New(u.CreatedAt),
 		Locale:      u.Locale,
 		Status:      string(u.Status),
+		LastTeamId:  lastTeamID,
 	}
 }
 

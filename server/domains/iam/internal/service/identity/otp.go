@@ -711,7 +711,7 @@ func (s *Service) provisionInTeam(ctx context.Context, tx db.Tx, in VerifiedSign
 	if legalErr := s.recordLegalAcceptancesTx(ctx, tx, user.ID, in.AcceptedLegalDocuments, in.Client, in.AuthMethod, now); legalErr != nil {
 		return public.LoginResult{}, legalErr
 	}
-	membership, err := s.joinInitialTeam(ctx, tx, user, teamID, teamRec, invite, decision, in.TeamDisplayName, now)
+	membership, err := s.joinAndRememberInitialTeam(ctx, tx, &user, teamID, teamRec, invite, decision, in.TeamDisplayName, now)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -730,6 +730,28 @@ func (s *Service) provisionInTeam(ctx context.Context, tx db.Tx, in VerifiedSign
 	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, false)
 	result.Teams = []public.Membership{membership}
 	return result, err
+}
+
+func (s *Service) joinAndRememberInitialTeam(
+	ctx context.Context,
+	tx db.Tx,
+	user *public.User,
+	teamID public.TeamID,
+	teamRec public.Team,
+	invite public.TeamInvitation,
+	decision LoginDecision,
+	teamDisplayName string,
+	now time.Time,
+) (public.Membership, error) {
+	membership, err := s.joinInitialTeam(ctx, tx, *user, teamID, teamRec, invite, decision, teamDisplayName, now)
+	if err != nil {
+		return public.Membership{}, err
+	}
+	if prefErr := s.users.UpdateUserLastTeamID(ctx, tx, user.ID, &membership.Team.ID); prefErr != nil {
+		return public.Membership{}, prefErr
+	}
+	user.LastTeamID = new(membership.Team.ID)
+	return membership, nil
 }
 
 func (s *Service) prepareSignupInTeam(

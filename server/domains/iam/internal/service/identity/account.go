@@ -36,6 +36,9 @@ func (s *Service) GetMe(ctx context.Context, actor public.UserID, sessionID uuid
 		if err != nil {
 			return err
 		}
+		if err = s.sanitizeLastTeamID(txCtx, r, &user); err != nil {
+			return err
+		}
 		if sessionID == uuid.Nil() || s.sessionRepo == nil {
 			return nil
 		}
@@ -107,6 +110,56 @@ func (s *Service) UpdateMyProfile(ctx context.Context, in public.UpdateMyProfile
 		return public.User{}, err
 	}
 	return updated, nil
+}
+
+// SetLastTeam persists the authenticated customer's preferred landing team after verifying live selectable membership.
+func (s *Service) SetLastTeam(ctx context.Context, userID public.UserID, teamID public.TeamID) (public.TeamID, error) {
+	v := apperr.NewValidator(public.CodeInvalidInput, "user_id and team_id are required")
+	if userID.IsZero() {
+		v.Add("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	if teamID.IsZero() {
+		v.Add("team_id", apperr.ViolationRequired, "team_id is required")
+	}
+	if err := v.Err(); err != nil {
+		return public.TeamID{}, err
+	}
+	if s.users == nil || s.teamMembers == nil {
+		return public.TeamID{}, shared.NotConfigured("customer team preference ports")
+	}
+	if s.settings.IsSingleTenant() {
+		defaultTeamID, ok, dtErr := s.DefaultTeamID(ctx)
+		if dtErr != nil {
+			return public.TeamID{}, dtErr
+		}
+		if !ok || teamID.UUID() != defaultTeamID {
+			return public.TeamID{}, domain.TeamForbidden()
+		}
+	}
+	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		return db.WithActorScope(txCtx, tx, userID.UUID(), func(aCtx context.Context) error {
+			// Read active status without FOR UPDATE so UpdateUserLastTeamID only takes FOR NO KEY UPDATE
+			// on iam_users and FOR KEY SHARE on iam_teams, avoiding AB-BA deadlocks with team write locks.
+			if _, activeErr := s.sessions.ActiveUser(aCtx, tx, userID); activeErr != nil {
+				return activeErr
+			}
+			membership, memErr := s.teamMembers.GetUserTeamMembership(aCtx, tx, userID, teamID)
+			if shared.HasCode(memErr, public.CodeMemberNotFound) {
+				return domain.TeamForbidden()
+			}
+			if memErr != nil {
+				return memErr
+			}
+			if !domain.RehydrateTeam(membership.Team, nil).IsSelectableBy(membership.Member.Role) {
+				return domain.TeamForbidden()
+			}
+			return s.users.UpdateUserLastTeamID(aCtx, tx, userID, &teamID)
+		})
+	})
+	if err != nil {
+		return public.TeamID{}, err
+	}
+	return teamID, nil
 }
 
 // DeleteMyAccount erases personal data while retaining the opaque user UUID for historical references.
@@ -266,4 +319,45 @@ func (s *Service) shouldSuppressAAL1StepUp(
 		return facErr
 	})
 	return hasStrong, err
+}
+
+func (s *Service) sanitizeLastTeamID(ctx context.Context, r db.GlobalReader, user *public.User) error {
+	if user.LastTeamID == nil || user.LastTeamID.IsZero() || s.teamMembers == nil {
+		return nil
+	}
+	if s.settings.IsSingleTenant() {
+		defaultTeamID, ok, err := s.singleTenantDefaultTeamInTx(ctx, r)
+		if err != nil {
+			return err
+		}
+		if !ok || user.LastTeamID.UUID() != defaultTeamID {
+			user.LastTeamID = nil
+			return nil
+		}
+	}
+	membership, err := s.teamMembers.GetUserTeamMembership(ctx, r, user.ID, *user.LastTeamID)
+	switch {
+	case shared.HasCode(err, public.CodeMemberNotFound):
+		user.LastTeamID = nil
+		return nil
+	case err != nil:
+		return err
+	case !domain.RehydrateTeam(membership.Team, nil).IsSelectableBy(membership.Member.Role):
+		user.LastTeamID = nil
+	}
+	return nil
+}
+
+func (s *Service) singleTenantDefaultTeamInTx(ctx context.Context, r db.GlobalReader) (uuid.UUID, bool, error) {
+	if cached := s.defaultTeamID.Load(); cached != nil && *cached != uuid.Nil() {
+		return *cached, true, nil
+	}
+	state, found, err := s.getInstanceStateInTx(ctx, r)
+	if err != nil {
+		return uuid.Nil(), false, err
+	}
+	if !found || state.DefaultTeamID.IsZero() {
+		return uuid.Nil(), false, nil
+	}
+	return state.DefaultTeamID.UUID(), true, nil
 }
