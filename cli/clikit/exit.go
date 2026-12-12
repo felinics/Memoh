@@ -28,16 +28,30 @@ const (
 	ExitConfig = 78
 )
 
+// ExitCodeDoc documents one sysexits-style exit code in machine-readable schemas.
+type ExitCodeDoc struct {
+	// Code is the numeric process exit status.
+	Code int `json:"code"`
+	// Name is the symbolic constant name.
+	Name string `json:"name"`
+	// Description explains when this exit code is returned.
+	Description string `json:"description"`
+}
+
 // UsageError reports invalid command line usage and maps to ExitUsage.
 type UsageError struct {
 	// Message describes the usage problem.
 	Message string
+	// Hint provides an actionable recovery suggestion.
+	Hint string
 }
 
 // ConfigError reports a local configuration problem and maps to ExitConfig.
 type ConfigError struct {
 	// Message describes the configuration problem.
 	Message string
+	// Hint provides an actionable recovery suggestion.
+	Hint string
 }
 
 // ExitError attaches an explicit exit code to an error.
@@ -70,9 +84,19 @@ func Usagef(format string, args ...any) error {
 	return &UsageError{Message: fmt.Sprintf(format, args...)}
 }
 
+// UsageWithHint creates a UsageError carrying an actionable recovery hint.
+func UsageWithHint(message, hint string) error {
+	return &UsageError{Message: message, Hint: hint}
+}
+
 // Configf formats a ConfigError.
 func Configf(format string, args ...any) error {
 	return &ConfigError{Message: fmt.Sprintf(format, args...)}
+}
+
+// ConfigWithHint creates a ConfigError carrying an actionable recovery hint.
+func ConfigWithHint(message, hint string) error {
+	return &ConfigError{Message: message, Hint: hint}
 }
 
 // ExitCode maps err to a sysexits-style process exit code.
@@ -131,5 +155,19 @@ func HTTPStatusExitCode(status int) int {
 		return ExitDataErr
 	default:
 		return ExitUnavailable
+	}
+}
+
+// ExitCodeDocs returns the standard exit code catalog used in command schemas.
+func ExitCodeDocs() []ExitCodeDoc {
+	return []ExitCodeDoc{
+		{Code: ExitOK, Name: "EX_OK", Description: "Success"},
+		{Code: ExitFailure, Name: "EXIT_FAILURE", Description: "Unclassified failure or canceled operation"},
+		{Code: ExitUsage, Name: "EX_USAGE", Description: "Invalid command line usage, flags, or arguments"},
+		{Code: ExitDataErr, Name: "EX_DATAERR", Description: "Invalid input data, missing resource, or failed precondition"},
+		{Code: ExitUnavailable, Name: "EX_UNAVAILABLE", Description: "Remote service unavailable or server error"},
+		{Code: ExitTempFail, Name: "EX_TEMPFAIL", Description: "Transient error, rate limit, or timeout worth retrying"},
+		{Code: ExitNoPerm, Name: "EX_NOPERM", Description: "Missing or rejected authentication or authorization"},
+		{Code: ExitConfig, Name: "EX_CONFIG", Description: "Local configuration error or missing credentials"},
 	}
 }

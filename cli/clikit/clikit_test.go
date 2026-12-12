@@ -4,26 +4,25 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
-	"flag"
+	"errors"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectproto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
-	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	"github.com/felinics/memoh/v2/cli/clikit"
 )
 
-func TestStoreSaveLoadPermissionsAndAtomicity(t *testing.T) {
+func TestStoreSaveLoadProfileHelpersAndAtomicity(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -41,13 +40,15 @@ func TestStoreSaveLoadPermissionsAndAtomicity(t *testing.T) {
 		t.Fatalf("store.Path = %q, want %q", store.Path, wantPath)
 	}
 
-	// Loading missing config returns empty Config.
 	cfg, err := store.Load()
 	if err != nil {
 		t.Fatalf("Load missing: %v", err)
 	}
 	if len(cfg.Profiles) != 0 {
 		t.Fatalf("expected empty profiles, got %v", cfg.Profiles)
+	}
+	if _, ok := cfg.LookupProfile("prod"); ok {
+		t.Fatal("expected LookupProfile false on empty config")
 	}
 
 	exp := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -60,6 +61,7 @@ func TestStoreSaveLoadPermissionsAndAtomicity(t *testing.T) {
 		p.Subject = "alice@example.test"
 		p.ExpiresAt = exp
 		p.Extra = map[string]string{"env": "live"}
+		c.Profile("dev").Server = "http://127.0.0.1:18080"
 		return nil
 	})
 	if err != nil {
@@ -82,7 +84,6 @@ func TestStoreSaveLoadPermissionsAndAtomicity(t *testing.T) {
 		t.Fatalf("config dir mode = %04o, want 0700", perm)
 	}
 
-	// Verify no leftover temp files remain.
 	entries, err := os.ReadDir(filepath.Dir(store.Path))
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)
@@ -95,15 +96,20 @@ func TestStoreSaveLoadPermissionsAndAtomicity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load saved: %v", err)
 	}
-	if reloaded.CurrentProfile != "prod" {
-		t.Fatalf("CurrentProfile = %q, want prod", reloaded.CurrentProfile)
+	if got := reloaded.ProfileNames(); !slices.Equal(got, []string{"dev", "prod"}) {
+		t.Fatalf("ProfileNames = %v, want [dev prod]", got)
 	}
-	p := reloaded.Profile("")
-	if p.Server != "https://api.example.test" || p.Token != "tok_secret_value" || !p.ExpiresAt.Equal(exp) {
-		t.Fatalf("unexpected reloaded profile: %+v", p)
+	p, ok := reloaded.LookupProfile("")
+	if !ok || p.Server != "https://api.example.test" || p.Token != "tok_secret_value" || !p.ExpiresAt.Equal(exp) {
+		t.Fatalf("unexpected LookupProfile: ok=%v profile=%+v", ok, p)
+	}
+	if !reloaded.DeleteProfile("prod") || reloaded.CurrentProfile != "" {
+		t.Fatalf("expected DeleteProfile to clear CurrentProfile, got %q", reloaded.CurrentProfile)
+	}
+	if reloaded.DeleteProfile("missing") {
+		t.Fatal("expected DeleteProfile false for missing profile")
 	}
 
-	// Corrupt JSON yields ExitConfig.
 	if writeErr := os.WriteFile(store.Path, []byte("{bad"), fs.FileMode(0o600)); writeErr != nil {
 		t.Fatalf("WriteFile corrupt: %v", writeErr)
 	}
@@ -113,7 +119,7 @@ func TestStoreSaveLoadPermissionsAndAtomicity(t *testing.T) {
 	}
 }
 
-func TestExitCodeAndErrorRendering(t *testing.T) {
+func TestExitCodeAndErrorRenderingWithHints(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -123,7 +129,9 @@ func TestExitCodeAndErrorRendering(t *testing.T) {
 	}{
 		{"nil", nil, clikit.ExitOK},
 		{"usage", clikit.Usagef("missing arg"), clikit.ExitUsage},
+		{"usage_hint", clikit.UsageWithHint("bad flag", "try --help"), clikit.ExitUsage},
 		{"config", clikit.Configf("no profile"), clikit.ExitConfig},
+		{"config_hint", clikit.ConfigWithHint("not signed in", "run login"), clikit.ExitConfig},
 		{"invalid_arg", connect.NewError(connect.CodeInvalidArgument, "bad input"), clikit.ExitDataErr},
 		{"failed_precondition", connect.NewError(connect.CodeFailedPrecondition, "precond"), clikit.ExitDataErr},
 		{"already_exists", connect.NewError(connect.CodeAlreadyExists, "dup"), clikit.ExitDataErr},
@@ -139,7 +147,6 @@ func TestExitCodeAndErrorRendering(t *testing.T) {
 		}
 	}
 
-	// Connect error with ErrorDetail renders code, violations, request_id, and trace_id.
 	ce := connect.NewError(connect.CodeInvalidArgument, "invalid request")
 	detail, err := connectproto.NewErrorDetail(&commonv1.ErrorDetail{
 		Code:      "iam.invalid_email",
@@ -163,69 +170,28 @@ func TestExitCodeAndErrorRendering(t *testing.T) {
 		}
 	}
 
-	var jsonBuf bytes.Buffer
-	clikit.WriteError(&jsonBuf, ce, clikit.ResponseMeta{}, clikit.FormatJSON)
+	var hintText bytes.Buffer
+	clikit.WriteError(&hintText, clikit.UsageWithHint("bad flag", "did you mean \"--page-size\"?"), clikit.ResponseMeta{}, clikit.FormatTable)
+	if !strings.Contains(hintText.String(), "hint: did you mean \"--page-size\"?") {
+		t.Fatalf("expected hint in text output:\n%s", hintText.String())
+	}
+
+	var jsonlBuf bytes.Buffer
+	clikit.WriteError(&jsonlBuf, clikit.ConfigWithHint("missing token", "run auth login"), clikit.ResponseMeta{}, clikit.FormatJSONL)
+	lines := strings.Split(strings.TrimSuffix(jsonlBuf.String(), "\n"), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected single-line JSONL error, got %d lines:\n%s", len(lines), jsonlBuf.String())
+	}
 	var parsed map[string]clikit.ErrorReport
-	if err := json.Unmarshal(jsonBuf.Bytes(), &parsed); err != nil {
-		t.Fatalf("Unmarshal JSON error: %v\n%s", err, jsonBuf.String())
+	if err := json.Unmarshal([]byte(lines[0]), &parsed); err != nil {
+		t.Fatalf("Unmarshal JSONL error: %v\n%s", err, lines[0])
 	}
-	rep := parsed["error"]
-	if rep.Code != "invalid_argument" || rep.Reason != "iam.invalid_email" || rep.RequestID != "req_abc" || rep.TraceID != "trc_xyz" || rep.ExitCode != clikit.ExitDataErr {
-		t.Fatalf("unexpected JSON error report: %+v", rep)
-	}
-	if len(rep.FieldViolations) != 1 || rep.FieldViolations[0].Field != "email" {
-		t.Fatalf("unexpected field violations: %+v", rep.FieldViolations)
+	if rep := parsed["error"]; rep.Code != "config" || rep.Hint != "run auth login" || rep.ExitCode != clikit.ExitConfig {
+		t.Fatalf("unexpected JSONL error report: %+v", rep)
 	}
 }
 
-func TestPrinterTableJSONAndColor(t *testing.T) {
-	t.Parallel()
-
-	tbl := &clikit.Table{
-		Columns: []string{"id", "display name"},
-		Rows: [][]string{
-			{"u_1", "Alice"},
-			{"u_2", "Bob"},
-		},
-	}
-
-	var tableBuf bytes.Buffer
-	p := &clikit.Printer{W: &tableBuf, Format: clikit.FormatTable, Color: false}
-	if err := p.Print(tbl); err != nil {
-		t.Fatalf("Print table: %v", err)
-	}
-	out := tableBuf.String()
-	if !strings.Contains(out, "ID   DISPLAY NAME") || !strings.Contains(out, "u_1  Alice") || strings.Contains(out, "\x1b[") {
-		t.Fatalf("unexpected table output:\n%s", out)
-	}
-
-	var jsonBuf bytes.Buffer
-	pj := &clikit.Printer{W: &jsonBuf, Format: clikit.FormatJSON}
-	if err := pj.Print(tbl); err != nil {
-		t.Fatalf("Print json: %v", err)
-	}
-	var rows []map[string]string
-	if err := json.Unmarshal(jsonBuf.Bytes(), &rows); err != nil {
-		t.Fatalf("Unmarshal json table: %v\n%s", err, jsonBuf.String())
-	}
-	if len(rows) != 2 || rows[0]["display_name"] != "Alice" {
-		t.Fatalf("unexpected json rows: %+v", rows)
-	}
-
-	if clikit.ColorEnabled(&tableBuf, func(string) string { return "" }) {
-		t.Fatalf("expected ColorEnabled false for non-TTY buffer")
-	}
-	if clikit.ColorEnabled(os.Stdout, func(k string) string {
-		if k == "NO_COLOR" {
-			return "1"
-		}
-		return ""
-	}) {
-		t.Fatalf("expected ColorEnabled false when NO_COLOR is set")
-	}
-}
-
-func TestRPCClientHeadersAndResponseMeta(t *testing.T) {
+func TestRPCClientHeadersAndInvocationResponseRecorder(t *testing.T) {
 	t.Parallel()
 
 	var gotAuth, gotExtra, gotUA string
@@ -235,40 +201,57 @@ func TestRPCClientHeadersAndResponseMeta(t *testing.T) {
 		gotUA = r.Header.Get("User-Agent")
 		w.Header().Set("X-Request-ID", "req_999")
 		w.Header().Set("X-Trace-Id", "trc_888")
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(srv.Close)
 
-	rpc, err := clikit.NewRPC(clikit.ClientConfig{
-		BaseURL:   srv.URL,
-		Token:     "tok_123",
-		UserAgent: "sample-cli/1.0",
-		Headers:   map[string]string{"X-Custom-Header": "actor-42"},
+	var stdout, stderr bytes.Buffer
+	app := clikit.NewApp("sample", "sample cli")
+	app.Stdout = &stdout
+	app.Stderr = &stderr
+	app.Root.Add(&clikit.Command{
+		Name:  "ping",
+		Short: "Ping endpoint",
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := inv.NewRPC(clikit.ClientConfig{
+				BaseURL:   srv.URL,
+				Token:     "tok_123",
+				UserAgent: "sample-cli/1.0",
+				Headers:   map[string]string{"X-Custom-Header": "actor-42"},
+			})
+			if err != nil {
+				return err
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, rpc.BaseURL()+"/ping", nil)
+			if err != nil {
+				return err
+			}
+			resp, err := rpc.HTTPClient().Do(req)
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
+			return connect.NewError(connect.CodeUnavailable, "backend down")
+		},
 	})
-	if err != nil {
-		t.Fatalf("NewRPC: %v", err)
-	}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rpc.BaseURL()+"/ping", nil)
-	if err != nil {
-		t.Fatalf("NewRequest: %v", err)
+	code := app.Run(t.Context(), []string{"ping", "--json"})
+	if code != clikit.ExitUnavailable {
+		t.Fatalf("exit=%d, want %d; stderr=%s", code, clikit.ExitUnavailable, stderr.String())
 	}
-	resp, err := rpc.HTTPClient().Do(req)
-	if err != nil {
-		t.Fatalf("Do: %v", err)
-	}
-	_ = resp.Body.Close()
-
 	if gotAuth != "Bearer tok_123" || gotExtra != "actor-42" || gotUA != "sample-cli/1.0" {
 		t.Fatalf("headers = (%q, %q, %q)", gotAuth, gotExtra, gotUA)
 	}
-	meta := rpc.LastResponse()
-	if meta.RequestID != "req_999" || meta.TraceID != "trc_888" || meta.Status != http.StatusOK {
-		t.Fatalf("unexpected LastResponse: %+v", meta)
+	var parsed map[string]clikit.ErrorReport
+	if err := json.Unmarshal(stderr.Bytes(), &parsed); err != nil {
+		t.Fatalf("unmarshal stderr: %v\n%s", err, stderr.String())
+	}
+	if rep := parsed["error"]; rep.RequestID != "req_999" || rep.TraceID != "trc_888" {
+		t.Fatalf("expected invocation response metadata in error report, got %+v", rep)
 	}
 }
 
-func TestPKCEAndUnaryPagination(t *testing.T) {
+func TestPKCEAndPrimitives(t *testing.T) {
 	t.Parallel()
 
 	pkce, err := clikit.NewPKCE()
@@ -279,65 +262,342 @@ func TestPKCEAndUnaryPagination(t *testing.T) {
 		t.Fatalf("unexpected PKCE: %+v", pkce)
 	}
 
-	// Test Unary builder with keyset pagination (--page-size, --page-token, --all) and interleaved flags.
-	var seenTokens []string
-	var seenPageSize int32
-	fakeClient := func(context.Context, *clikit.Invocation) (struct{}, error) { return struct{}{}, nil }
-	fakeMethod := func(_ struct{}, _ context.Context, req *iamv1.ListTeamMembersRequest) (*iamv1.ListTeamMembersResponse, error) {
-		seenTokens = append(seenTokens, req.GetPageToken())
-		seenPageSize = req.GetPageSize()
-		if req.GetPageToken() == "" {
-			return &iamv1.ListTeamMembersResponse{
-				Items: []*iamv1.TeamMember{
-					{UserId: "u_1", Email: "a@example.test", Role: "OWNER", JoinedAt: timestamppb.Now()},
-				},
-				NextPageToken: "cur_2",
-			}, nil
-		}
-		return &iamv1.ListTeamMembersResponse{
-			Items: []*iamv1.TeamMember{
-				{UserId: "u_2", Email: "b@example.test", Role: "MEMBER", JoinedAt: timestamppb.Now()},
-			},
-			PrevPageToken: "cur_1",
-		}, nil
+	k1 := clikit.NewIdempotencyKey("create")
+	k2 := clikit.NewIdempotencyKey("create")
+	if !strings.HasPrefix(k1, "create_") || len(k1) != len("create_")+32 || k1 == k2 {
+		t.Fatalf("unexpected idempotency keys: %q vs %q", k1, k2)
+	}
+	if k3 := clikit.NewIdempotencyKey(""); len(k3) != 32 || strings.Contains(k3, "_") {
+		t.Fatalf("unexpected unprefixed key: %q", k3)
 	}
 
+	if got := clikit.SplitCSV(" a, ,b , c "); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Fatalf("SplitCSV = %v", got)
+	}
+	if got := clikit.SplitCSV(" , "); len(got) != 0 {
+		t.Fatalf("expected empty SplitCSV, got %v", got)
+	}
+
+	target := filepath.Join(t.TempDir(), "nested", "data.txt")
+	if writeErr := clikit.WriteFileAtomic(target, []byte("hello"), 0o600); writeErr != nil {
+		t.Fatalf("WriteFileAtomic: %v", writeErr)
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil || string(raw) != "hello" {
+		t.Fatalf("ReadFile = (%q, %v)", string(raw), err)
+	}
+	info, err := os.Stat(target)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("WriteFileAtomic perm = %v, err = %v", info.Mode().Perm(), err)
+	}
+}
+
+func TestProfileEnvResolution(t *testing.T) {
+	t.Parallel()
+
+	if got := clikit.ResolveSetting("", " env ", "prof", "fallback"); got != "env" {
+		t.Fatalf("ResolveSetting = %q, want env", got)
+	}
+	if got := clikit.ResolveSetting("  ", "", " prof ", "fallback"); got != "prof" {
+		t.Fatalf("ResolveSetting = %q, want prof", got)
+	}
+
+	cfg := &clikit.Config{
+		CurrentProfile: "prod",
+		Profiles: map[string]*clikit.Profile{
+			"prod": {
+				Server: "https://prod.example.test",
+				Token:  "tok_prod",
+				Team:   "team_prod",
+				Extra:  map[string]string{"actor": "ops-1"},
+			},
+			"stage": {
+				Server: "https://stage.example.test",
+				Token:  "tok_stage",
+				Team:   "team_stage",
+			},
+		},
+	}
+
+	env := clikit.ProfileEnv{
+		ProfileFlag:   "profile",
+		ProfileEnv:    "SAMPLE_PROFILE",
+		ServerFlag:    "server",
+		ServerEnv:     "SAMPLE_SERVER",
+		DefaultServer: "http://127.0.0.1:18080",
+		TokenFlag:     "token",
+		TokenEnv:      "SAMPLE_TOKEN",
+		TeamFlag:      "team",
+		TeamEnv:       "SAMPLE_TEAM",
+	}
+
+	var gotServer, gotToken, gotTeam, gotProfile, gotExtra string
+	app := clikit.NewApp("sample", "sample")
+	app.GlobalFlags = []clikit.FlagSpec{
+		{Name: "profile", EnvVar: "SAMPLE_PROFILE"},
+		{Name: "server", EnvVar: "SAMPLE_SERVER"},
+		{Name: "token", EnvVar: "SAMPLE_TOKEN"},
+		{Name: "team", EnvVar: "SAMPLE_TEAM"},
+		{Name: "actor"},
+	}
+	app.Getenv = func(k string) string {
+		if k == "SAMPLE_TOKEN" {
+			return "tok_from_env"
+		}
+		return ""
+	}
+	app.Root.Add(&clikit.Command{
+		Name:  "check",
+		Short: "Check profile",
+		Run: func(_ context.Context, inv *clikit.Invocation) error {
+			gotProfile, _ = env.ActiveProfile(inv, cfg)
+			gotServer = env.ServerURL(inv, cfg)
+			gotToken = env.Token(inv, cfg)
+			gotTeam = env.Team(inv, cfg)
+			gotExtra = env.Extra(inv, cfg, "actor", "", "actor", "default-actor")
+			return nil
+		},
+	})
+
+	if err := app.Execute(t.Context(), []string{"check", "--server", "https://flag.example.test"}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if gotProfile != "prod" || gotServer != "https://flag.example.test" || gotToken != "tok_from_env" || gotTeam != "team_prod" || gotExtra != "ops-1" {
+		t.Fatalf("unexpected resolved profile: profile=%q server=%q token=%q team=%q extra=%q", gotProfile, gotServer, gotToken, gotTeam, gotExtra)
+	}
+
+	if err := app.Execute(t.Context(), []string{"check", "--profile", "stage"}); err != nil {
+		t.Fatalf("Execute stage: %v", err)
+	}
+	if gotProfile != "stage" || gotServer != "https://stage.example.test" || gotTeam != "team_stage" || gotExtra != "default-actor" {
+		t.Fatalf("unexpected stage profile: profile=%q server=%q team=%q extra=%q", gotProfile, gotServer, gotTeam, gotExtra)
+	}
+}
+
+func TestNoInputGuardrailsAndReadSecretInput(t *testing.T) {
+	t.Parallel()
+
+	// Non-TTY stdin triggers inv.NoInput automatically and fails fast on Prompt / PromptSecret.
 	var stdout, stderr bytes.Buffer
-	var profile string
-	app := clikit.NewApp("sample", "sample cli")
+	app := clikit.NewApp("sample", "sample")
+	app.Stdin = strings.NewReader("ignored\n")
 	app.Stdout = &stdout
 	app.Stderr = &stderr
-	app.Globals = func(fs *flag.FlagSet) {
-		fs.StringVar(&profile, "profile", "default", "profile name")
-	}
-	app.Root.Add(clikit.Unary("members", "list members", fakeClient, fakeMethod))
+	app.Root.Add(&clikit.Command{
+		Name:  "ask",
+		Short: "Prompt user",
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			if !inv.NoInput {
+				return errors.New("expected inv.NoInput true for non-TTY stdin")
+			}
+			if _, err := inv.Prompt("Email: "); clikit.ExitCode(err) != clikit.ExitUsage {
+				return errors.New("expected ExitUsage from Prompt")
+			}
+			_, err := inv.PromptSecret(ctx, "Secret: ")
+			return err
+		},
+	})
 
-	code := app.Run(t.Context(), []string{"--profile", "ops", "members", "--page-size", "10", "--all", "--json"})
-	if code != clikit.ExitOK {
-		t.Fatalf("Run exit=%d stderr=%s", code, stderr.String())
+	code := app.Run(t.Context(), []string{"ask", "--json"})
+	if code != clikit.ExitUsage {
+		t.Fatalf("ask exit=%d, want %d; stderr=%s", code, clikit.ExitUsage, stderr.String())
 	}
-	if profile != "ops" || seenPageSize != 10 || len(seenTokens) != 2 || seenTokens[0] != "" || seenTokens[1] != "cur_2" {
-		t.Fatalf("unexpected pagination state: profile=%q page_size=%d tokens=%v", profile, seenPageSize, seenTokens)
-	}
-	if !strings.Contains(stdout.String(), "u_1") || !strings.Contains(stdout.String(), "u_2") {
-		t.Fatalf("expected merged pages in output:\n%s", stdout.String())
-	}
-	if strings.Contains(stdout.String(), "cur_1") || strings.Contains(stdout.String(), "cur_2") {
-		t.Fatalf("expected merged --all output to clear page tokens:\n%s", stdout.String())
+	if !strings.Contains(stderr.String(), `"hint"`) {
+		t.Fatalf("expected actionable hint on non-interactive prompt error:\n%s", stderr.String())
 	}
 
-	// Verify --cursor alias works on a second execution without leaking previous --all state.
-	stdout.Reset()
-	stderr.Reset()
-	seenTokens = nil
-	code = app.Run(t.Context(), []string{"members", "--cursor", "cur_2"})
-	if code != clikit.ExitOK {
-		t.Fatalf("Run cursor exit=%d stderr=%s", code, stderr.String())
+	// ReadSecretInput: --stdin, positional arg, conflict, oversize, and interactive fallback.
+	invStdin := &clikit.Invocation{
+		Stdin:   strings.NewReader("  tok_from_stdin \n"),
+		Stderr:  &bytes.Buffer{},
+		NoInput: true,
 	}
-	if len(seenTokens) != 1 || seenTokens[0] != "cur_2" {
-		t.Fatalf("expected single cursor call, got %v", seenTokens)
+	got, err := clikit.ReadSecretInput(t.Context(), invStdin, true, 0, "Token: ", 64)
+	if err != nil || got != "tok_from_stdin" {
+		t.Fatalf("ReadSecretInput stdin = (%q, %v)", got, err)
 	}
-	if !strings.Contains(stdout.String(), "b@example.test") || strings.Contains(stdout.String(), "a@example.test") {
-		t.Fatalf("unexpected table output:\n%s", stdout.String())
+
+	invConflict := &clikit.Invocation{
+		Args:    []string{"pos_tok"},
+		Stdin:   strings.NewReader("stdin_tok"),
+		Stderr:  &bytes.Buffer{},
+		NoInput: true,
+	}
+	if _, conflictErr := clikit.ReadSecretInput(t.Context(), invConflict, true, 0, "Token: ", 64); clikit.ExitCode(conflictErr) != clikit.ExitUsage {
+		t.Fatalf("expected ExitUsage for --stdin + positional conflict, got %v", conflictErr)
+	}
+
+	invOversize := &clikit.Invocation{
+		Stdin:   strings.NewReader("123456789"),
+		Stderr:  &bytes.Buffer{},
+		NoInput: true,
+	}
+	if _, sizeErr := clikit.ReadSecretInput(t.Context(), invOversize, true, 0, "Token: ", 4); clikit.ExitCode(sizeErr) != clikit.ExitUsage {
+		t.Fatalf("expected ExitUsage for oversize stdin, got %v", sizeErr)
+	}
+
+	invArg := &clikit.Invocation{
+		Args:    []string{"tok_from_arg"},
+		Stderr:  &bytes.Buffer{},
+		NoInput: true,
+	}
+	got, err = clikit.ReadSecretInput(t.Context(), invArg, false, 0, "Token: ", 64)
+	if err != nil || got != "tok_from_arg" {
+		t.Fatalf("ReadSecretInput arg = (%q, %v)", got, err)
+	}
+
+	invInteractive := &clikit.Invocation{
+		Stdin:   strings.NewReader("tok_interactive\n"),
+		Stderr:  &bytes.Buffer{},
+		NoInput: false,
+	}
+	got, err = clikit.ReadSecretInput(t.Context(), invInteractive, false, 0, "Token: ", 64)
+	if err != nil || got != "tok_interactive" {
+		t.Fatalf("ReadSecretInput interactive = (%q, %v)", got, err)
+	}
+
+	invBlocked := &clikit.Invocation{
+		Stdin:   strings.NewReader("never_read\n"),
+		Stderr:  &bytes.Buffer{},
+		NoInput: true,
+	}
+	if _, err := clikit.ReadSecretInput(t.Context(), invBlocked, false, 0, "Token: ", 64); clikit.ExitCode(err) != clikit.ExitUsage {
+		t.Fatalf("expected ExitUsage when NoInput blocks interactive fallback, got %v", err)
+	}
+}
+
+func TestPollDeviceToken(t *testing.T) {
+	t.Parallel()
+
+	// Succeeds after pending + slow_down.
+	attempts := 0
+	var timestamps []time.Time
+	tok, err := clikit.PollDeviceToken(t.Context(), clikit.DevicePollConfig{
+		Interval:          5 * time.Millisecond,
+		SlowDownIncrement: 10 * time.Millisecond,
+		ExpiresIn:         2 * time.Second,
+	}, func(context.Context) (string, string, error) {
+		attempts++
+		timestamps = append(timestamps, time.Now())
+		switch attempts {
+		case 1:
+			return "", clikit.DevicePollPending, nil
+		case 2:
+			return "", clikit.DevicePollSlowDown, nil
+		default:
+			return "tok_approved", "", nil
+		}
+	})
+	if err != nil || tok != "tok_approved" || attempts != 3 {
+		t.Fatalf("PollDeviceToken = (%q, %v) attempts=%d", tok, err, attempts)
+	}
+	if gap := timestamps[2].Sub(timestamps[1]); gap < 10*time.Millisecond {
+		t.Fatalf("expected slow_down to increase interval, got gap %v", gap)
+	}
+
+	// Times out with ExitConfig.
+	_, err = clikit.PollDeviceToken(t.Context(), clikit.DevicePollConfig{
+		Interval:       5 * time.Millisecond,
+		ExpiresIn:      20 * time.Millisecond,
+		TimeoutMessage: "custom timeout",
+	}, func(context.Context) (string, string, error) {
+		return "", "authorization_pending", nil
+	})
+	if clikit.ExitCode(err) != clikit.ExitConfig || !strings.Contains(err.Error(), "custom timeout") {
+		t.Fatalf("expected ExitConfig timeout, got %v", err)
+	}
+
+	// Honors context cancellation.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = clikit.PollDeviceToken(ctx, clikit.DevicePollConfig{
+		Interval:  50 * time.Millisecond,
+		ExpiresIn: time.Second,
+	}, func(context.Context) (string, string, error) {
+		return "", clikit.DevicePollPending, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestValidateCommandTree(t *testing.T) {
+	t.Parallel()
+
+	// Valid app passes.
+	good := clikit.NewApp("sample", "sample cli")
+	good.GlobalFlags = []clikit.FlagSpec{
+		{Name: "profile", Short: "p", Type: clikit.FlagString, Default: "default"},
+	}
+	good.Root.Add(&clikit.Command{
+		Name:    "items",
+		Aliases: []string{"it"},
+		Short:   "List items",
+		Flags: []clikit.FlagSpec{
+			{Name: "limit", Short: "l", Type: clikit.FlagInt, Default: "10"},
+		},
+		Args: []clikit.ArgSpec{
+			{Name: "scope", Required: true},
+			{Name: "tags", Required: false, Variadic: true},
+		},
+		Run: func(context.Context, *clikit.Invocation) error { return nil },
+	})
+	if err := clikit.Validate(good); err != nil {
+		t.Fatalf("Validate(good) unexpected error: %v", err)
+	}
+
+	// Nil / empty checks.
+	if err := clikit.Validate(nil); err == nil {
+		t.Fatal("expected error for nil app")
+	}
+	if err := clikit.Validate(&clikit.App{}); err == nil {
+		t.Fatal("expected error for empty app")
+	}
+
+	// Tree with every defect category.
+	bad := clikit.NewApp("sample", "sample")
+	bad.GlobalFlags = []clikit.FlagSpec{
+		{Name: "output"},                // collides with built-in --output
+		{Name: "dup-short", Short: "o"}, // collides with built-in -o
+	}
+	bad.Root.Add(
+		&clikit.Command{Name: "", Short: "missing name"},
+		&clikit.Command{Name: "dup", Aliases: []string{"d"}},
+		&clikit.Command{Name: "other", Aliases: []string{"d"}},
+		&clikit.Command{
+			Name: "broken",
+			Flags: []clikit.FlagSpec{
+				{Name: "profile", Short: "badshort"},
+				{Name: "bad-type", Type: clikit.FlagType("bogus")},
+				{Name: "bad-def", Type: clikit.FlagInt, Default: "notanint"},
+				{Name: "x", Short: "x"},
+				{Name: "y", Short: "x"},
+			},
+			Args: []clikit.ArgSpec{
+				{Name: "opt", Required: false, Variadic: true},
+				{Name: "req", Required: true},
+			},
+		},
+	)
+	err := clikit.Validate(bad)
+	if err == nil {
+		t.Fatal("expected Validate(bad) to report errors")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"duplicate flag --output",
+		"duplicate short flag -o",
+		"invalid command name",
+		"duplicate sibling alias",
+		"invalid short alias",
+		"unknown type",
+		"invalid default",
+		"duplicate short flag -x",
+		"cannot follow an optional argument",
+		"must be the final argument",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("Validate error missing %q:\n%s", want, msg)
+		}
 	}
 }

@@ -1,9 +1,11 @@
-// Package clikit is a dependency-light toolkit for building command line clients on top of the
-// standard library flag package and ConnectRPC.
+// Package clikit is a standard-library toolkit for building declarative, immutable command line
+// clients on top of ConnectRPC and Protobuf reflection.
 //
-// It provides a command tree with interleaved flag parsing, global flags shared by every leaf,
-// table and JSON output rendering, sysexits-style exit codes, ConnectRPC error formatting with
-// request correlation identifiers, a reflection-driven unary RPC command builder with keyset
-// pagination, an XDG multi-profile credential store written atomically with 0600 permissions,
-// a system browser opener, and RFC 7636 PKCE helpers.
+// It provides an immutable command tree with declarative flag and argument specifications,
+// stateless per-invocation POSIX-like interleaved flag parsing, grouped help generation,
+// JSON Schema 2020-12 introspection, table/JSON/JSONL rendering with field projection and typed
+// data/view separation, sysexits-style exit codes with actionable hints, ConnectRPC error
+// formatting with per-invocation correlation identifiers, a stateless reflection-driven unary RPC
+// command builder with dry-run and streaming keyset pagination, an XDG multi-profile credential
+// store, an RFC 8628 device polling loop, RFC 7636 PKCE helpers, and a static tree validator.
 package clikit

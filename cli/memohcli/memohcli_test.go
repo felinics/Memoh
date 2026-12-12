@@ -3,9 +3,13 @@ package memohcli_test
 import (
 	"bytes"
 	"context"
+	json "encoding/json/v2"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +28,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli"
+	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
@@ -37,9 +42,18 @@ type fakeCustomerServer struct {
 	sitev1connect.UnimplementedSiteServiceHandler
 
 	polls            atomic.Int32
+	createTeamCalls  atomic.Int32
+	mu               sync.Mutex
 	lastAuth         string
 	lastTeamHdr      string
 	lastCreateTeamIn *iamv1.CreateTeamRequest
+	lastUpdateTeamIn *iamv1.UpdateTeamRequest
+	lastMemberRoleIn *iamv1.UpdateTeamMemberRoleRequest
+	lastRemoveUserID string
+	lastInviteToken  string
+	lastScopesIn     *iamv1.GetGrantableScopesRequest
+	lastPrefsSetIn   *notifv1.UpdatePreferencesRequest
+	lastPrefsResetIn *notifv1.ResetPreferencesRequest
 }
 
 func (s *fakeCustomerServer) StartDeviceAuthorization(_ context.Context, _ *iamv1.StartDeviceAuthorizationRequest) (*iamv1.StartDeviceAuthorizationResponse, error) {
@@ -70,7 +84,47 @@ func (s *fakeCustomerServer) PollDeviceToken(_ context.Context, req *iamv1.PollD
 	}, nil
 }
 
+func (s *fakeCustomerServer) LoginWithPassword(_ context.Context, req *iamv1.LoginWithPasswordRequest) (*iamv1.LoginWithPasswordResponse, error) {
+	if req.GetEmail() != "alice@example.test" || req.GetPassword() != "s3cret" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid credentials")
+	}
+	return &iamv1.LoginWithPasswordResponse{
+		ActiveTeamId: "team_1",
+		MfaTicket:    "mfa_ticket_1",
+	}, nil
+}
+
+func (s *fakeCustomerServer) VerifyMFAChallenge(_ context.Context, req *iamv1.VerifyMFAChallengeRequest) (*iamv1.VerifyMFAChallengeResponse, error) {
+	if req.GetMfaTicket() != "mfa_ticket_1" || req.GetTotpCode() != "123456" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid mfa code")
+	}
+	return &iamv1.VerifyMFAChallengeResponse{ActiveTeamId: "team_2"}, nil
+}
+
+func (s *fakeCustomerServer) CreatePersonalAccessToken(_ context.Context, req *iamv1.CreatePersonalAccessTokenRequest) (*iamv1.CreatePersonalAccessTokenResponse, error) {
+	return &iamv1.CreatePersonalAccessTokenResponse{
+		RawToken: "mc_pat_from_prompt_login",
+		Token: &iamv1.PersonalAccessToken{
+			Id:        "pat_prompt_1",
+			Name:      req.GetName(),
+			ExpiresAt: timestamppb.New(time.Date(2027, 7, 1, 0, 0, 0, 0, time.UTC)),
+		},
+	}, nil
+}
+
+func (s *fakeCustomerServer) Logout(_ context.Context, _ *iamv1.LogoutRequest) (*iamv1.LogoutResponse, error) {
+	return &iamv1.LogoutResponse{}, nil
+}
+
+func (s *fakeCustomerServer) RevokePersonalAccessToken(_ context.Context, _ *iamv1.RevokePersonalAccessTokenRequest) (*iamv1.RevokePersonalAccessTokenResponse, error) {
+	return &iamv1.RevokePersonalAccessTokenResponse{}, nil
+}
+
 func (s *fakeCustomerServer) GetMe(_ context.Context, _ *iamv1.GetMeRequest) (*iamv1.GetMeResponse, error) {
+	auth, _ := s.headers()
+	if auth == "Bearer mc_pat_bad" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "token revoked")
+	}
 	return &iamv1.GetMeResponse{
 		User: &iamv1.User{Id: "usr_1", Email: "alice@example.test", DisplayName: "Alice"},
 	}, nil
@@ -93,7 +147,10 @@ func (s *fakeCustomerServer) ListMyTeams(_ context.Context, req *iamv1.ListMyTea
 }
 
 func (s *fakeCustomerServer) CreateTeam(_ context.Context, req *iamv1.CreateTeamRequest) (*iamv1.CreateTeamResponse, error) {
+	s.createTeamCalls.Add(1)
+	s.mu.Lock()
 	s.lastCreateTeamIn = req
+	s.mu.Unlock()
 	slug := req.GetSlug()
 	if slug == "" {
 		slug = "auto-generated-123456"
@@ -105,12 +162,75 @@ func (s *fakeCustomerServer) CreateTeam(_ context.Context, req *iamv1.CreateTeam
 	}, nil
 }
 
+func (s *fakeCustomerServer) AcceptTeamInvitation(_ context.Context, req *iamv1.AcceptTeamInvitationRequest) (*iamv1.AcceptTeamInvitationResponse, error) {
+	s.mu.Lock()
+	s.lastInviteToken = req.GetToken()
+	s.mu.Unlock()
+	return &iamv1.AcceptTeamInvitationResponse{
+		Membership: &iamv1.TeamMembership{
+			Team: &iamv1.Team{Id: "team_inv", Slug: "invited", DisplayName: "Invited"},
+		},
+	}, nil
+}
+
+func (s *fakeCustomerServer) UpdateTeam(_ context.Context, req *iamv1.UpdateTeamRequest) (*iamv1.UpdateTeamResponse, error) {
+	s.mu.Lock()
+	s.lastUpdateTeamIn = req
+	s.mu.Unlock()
+	return &iamv1.UpdateTeamResponse{
+		Team: &iamv1.Team{Id: "team_1", Slug: req.GetSlug(), DisplayName: req.GetDisplayName()},
+	}, nil
+}
+
+func (s *fakeCustomerServer) UpdateTeamMemberRole(_ context.Context, req *iamv1.UpdateTeamMemberRoleRequest) (*iamv1.UpdateTeamMemberRoleResponse, error) {
+	s.mu.Lock()
+	s.lastMemberRoleIn = req
+	s.mu.Unlock()
+	return &iamv1.UpdateTeamMemberRoleResponse{
+		Member: &iamv1.TeamMember{UserId: req.GetUserId(), Role: req.GetRole()},
+	}, nil
+}
+
+func (s *fakeCustomerServer) RemoveTeamMember(_ context.Context, req *iamv1.RemoveTeamMemberRequest) (*iamv1.RemoveTeamMemberResponse, error) {
+	s.mu.Lock()
+	s.lastRemoveUserID = req.GetUserId()
+	s.mu.Unlock()
+	return &iamv1.RemoveTeamMemberResponse{}, nil
+}
+
+func (s *fakeCustomerServer) GetGrantableScopes(_ context.Context, req *iamv1.GetGrantableScopesRequest) (*iamv1.GetGrantableScopesResponse, error) {
+	s.mu.Lock()
+	s.lastScopesIn = req
+	s.mu.Unlock()
+	return &iamv1.GetGrantableScopesResponse{Scopes: []string{"iam:self:read", "team:read"}}, nil
+}
+
 func (s *fakeCustomerServer) GetUnreadCount(_ context.Context, _ *notifv1.GetUnreadCountRequest) (*notifv1.GetUnreadCountResponse, error) {
 	return &notifv1.GetUnreadCountResponse{UnreadCount: 7}, nil
 }
 
+func (s *fakeCustomerServer) UpdatePreferences(_ context.Context, req *notifv1.UpdatePreferencesRequest) (*notifv1.UpdatePreferencesResponse, error) {
+	s.mu.Lock()
+	s.lastPrefsSetIn = req
+	s.mu.Unlock()
+	return &notifv1.UpdatePreferencesResponse{}, nil
+}
+
+func (s *fakeCustomerServer) ResetPreferences(_ context.Context, req *notifv1.ResetPreferencesRequest) (*notifv1.ResetPreferencesResponse, error) {
+	s.mu.Lock()
+	s.lastPrefsResetIn = req
+	s.mu.Unlock()
+	return &notifv1.ResetPreferencesResponse{}, nil
+}
+
 func (s *fakeCustomerServer) GetSiteMeta(_ context.Context, _ *sitev1.GetSiteMetaRequest) (*sitev1.GetSiteMetaResponse, error) {
 	return &sitev1.GetSiteMetaResponse{Edition: "oss", DefaultLocale: "en"}, nil
+}
+
+func (s *fakeCustomerServer) headers() (string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastAuth, s.lastTeamHdr
 }
 
 func newTestServer(t *testing.T, svc *fakeCustomerServer) *httptest.Server {
@@ -125,12 +245,30 @@ func newTestServer(t *testing.T, svc *fakeCustomerServer) *httptest.Server {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, cs)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		svc.mu.Lock()
 		svc.lastAuth = r.Header.Get("Authorization")
 		svc.lastTeamHdr = r.Header.Get(httpkit.DefaultTeamHeader)
+		svc.mu.Unlock()
+		w.Header().Set("X-Request-ID", "req-"+r.Header.Get(httpkit.DefaultTeamHeader))
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func TestValidateApp(t *testing.T) {
+	t.Parallel()
+
+	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	if err := clikit.Validate(app); err != nil {
+		t.Fatalf("clikit.Validate(app) failed: %v", err)
+	}
+	if app.OutputEnv != runtime.EnvOutput {
+		t.Fatalf("OutputEnv = %q, want %q", app.OutputEnv, runtime.EnvOutput)
+	}
+	if app.NoInputEnv != runtime.EnvNoInput {
+		t.Fatalf("NoInputEnv = %q, want %q", app.NoInputEnv, runtime.EnvNoInput)
+	}
 }
 
 func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
@@ -149,17 +287,20 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 			openedURL = target
 			return nil
 		}),
-		memohcli.WithExtension(func(root *clikit.Command, _ *memohcli.Runtime) {
+		memohcli.WithExtension(func(root *clikit.Command, _ *runtime.Runtime) {
 			root.Add(&clikit.Command{
-				Name:  "custom-ext",
-				Short: "test extension",
-				Args:  clikit.NoArgs,
+				Name:        "custom-ext",
+				Short:       "test extension",
+				Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true},
 				Run: func(_ context.Context, inv *clikit.Invocation) error {
 					return inv.Print(clikit.Message("ext-ok"))
 				},
 			})
 		}),
 	)
+	if err := clikit.Validate(app); err != nil {
+		t.Fatalf("clikit.Validate(app) failed: %v", err)
+	}
 	app.Stdout = &stdout
 	app.Stderr = &stderr
 	app.Getenv = func(k string) string {
@@ -175,6 +316,20 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `"edition": "oss"`) {
 		t.Fatalf("unexpected site meta output: %s", stdout.String())
+	}
+
+	// 1b. Auth status before login reports typed JSON bool authenticated=false.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "status", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth status (logged out) exit=%d stderr=%s", code, stderr.String())
+	}
+	var loggedOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &loggedOut); err != nil {
+		t.Fatalf("unmarshal auth status JSON: %v\n%s", err, stdout.String())
+	}
+	if authVal, ok := loggedOut["authenticated"].(bool); !ok || authVal {
+		t.Fatalf("expected boolean authenticated=false, got %T (%v)", loggedOut["authenticated"], loggedOut["authenticated"])
 	}
 
 	// 2. Whoami without login exits with ExitConfig (78).
@@ -197,6 +352,23 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 		t.Fatalf("expected subject in login output:\n%s", stdout.String())
 	}
 
+	// 3b. Auth status after login reports typed JSON bool authenticated=true and supports --fields.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"auth", "status", "--json", "--fields", "profile,authenticated"}); code != clikit.ExitOK {
+		t.Fatalf("auth status (logged in) exit=%d stderr=%s", code, stderr.String())
+	}
+	var loggedIn map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &loggedIn); err != nil {
+		t.Fatalf("unmarshal projected auth status JSON: %v\n%s", err, stdout.String())
+	}
+	if authVal, ok := loggedIn["authenticated"].(bool); !ok || !authVal {
+		t.Fatalf("expected boolean authenticated=true, got %T (%v)", loggedIn["authenticated"], loggedIn["authenticated"])
+	}
+	if len(loggedIn) != 2 || loggedIn["profile"] != "default" {
+		t.Fatalf("expected projected fields {profile, authenticated}, got %v", loggedIn)
+	}
+
 	// 4. Switch team by slug and verify subsequent command sends X-Memoh-Team-ID header.
 	stdout.Reset()
 	stderr.Reset()
@@ -208,8 +380,9 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"inbox", "unread-count"}); code != clikit.ExitOK {
 		t.Fatalf("inbox unread-count exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastAuth != "Bearer mc_pat_test_device_token" || svc.lastTeamHdr != "team_1" {
-		t.Fatalf("unexpected headers: auth=%q team=%q", svc.lastAuth, svc.lastTeamHdr)
+	lastAuth, lastTeamHdr := svc.headers()
+	if lastAuth != "Bearer mc_pat_test_device_token" || lastTeamHdr != "team_1" {
+		t.Fatalf("unexpected headers: auth=%q team=%q", lastAuth, lastTeamHdr)
 	}
 	if !strings.Contains(stdout.String(), "7") {
 		t.Fatalf("expected unread count 7, got %s", stdout.String())
@@ -218,16 +391,24 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	// 4b. Switch team paginates across multiple ListMyTeams pages to find teams beyond page 1.
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), []string{"team", "switch", "beta"}); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), []string{"team", "switch", "beta", "--json"}); code != clikit.ExitOK {
 		t.Fatalf("team switch (page 2) exit=%d stderr=%s", code, stderr.String())
+	}
+	var switchOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &switchOut); err != nil {
+		t.Fatalf("unmarshal team switch JSON: %v\n%s", err, stdout.String())
+	}
+	if switchOut["team_id"] != "team_2" || switchOut["slug"] != "beta" {
+		t.Fatalf("unexpected team switch JSON: %v", switchOut)
 	}
 	stdout.Reset()
 	stderr.Reset()
 	if code := app.Run(t.Context(), []string{"inbox", "unread-count"}); code != clikit.ExitOK {
 		t.Fatalf("inbox unread-count (page 2 team) exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastTeamHdr != "team_2" {
-		t.Fatalf("expected switched team header team_2, got %q", svc.lastTeamHdr)
+	_, lastTeamHdr = svc.headers()
+	if lastTeamHdr != "team_2" {
+		t.Fatalf("expected switched team header team_2, got %q", lastTeamHdr)
 	}
 
 	// 4c. Create team requires display_name while keeping slug optional.
@@ -248,6 +429,17 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 		t.Fatalf("unexpected explicit-slug CreateTeam request: %+v", svc.lastCreateTeamIn)
 	}
 
+	// 4d. Team invite accept binds positional token without colliding with global --token.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--token", "mc_pat_override", "team", "invite", "accept", "inv_secret_tok"}); code != clikit.ExitOK {
+		t.Fatalf("team invite accept exit=%d stderr=%s", code, stderr.String())
+	}
+	lastAuth, _ = svc.headers()
+	if lastAuth != "Bearer mc_pat_override" || svc.lastInviteToken != "inv_secret_tok" {
+		t.Fatalf("auth=%q inviteToken=%q", lastAuth, svc.lastInviteToken)
+	}
+
 	// 5. Route A extension command works.
 	stdout.Reset()
 	stderr.Reset()
@@ -258,23 +450,468 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 		t.Fatalf("unexpected ext output: %q", stdout.String())
 	}
 
-	// 6. auth set-token supports --stdin and interactive prompt without exposing token on argv.
+	// 6. auth set-token supports --stdin and interactive prompt (with --no-input=false).
 	app.Stdin = strings.NewReader("mc_pat_from_stdin\n")
 	stdout.Reset()
 	stderr.Reset()
 	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "set-token", "--stdin"}); code != clikit.ExitOK {
 		t.Fatalf("set-token --stdin exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastAuth != "Bearer mc_pat_from_stdin" {
-		t.Fatalf("lastAuth = %q, want Bearer mc_pat_from_stdin", svc.lastAuth)
+	lastAuth, _ = svc.headers()
+	if lastAuth != "Bearer mc_pat_from_stdin" {
+		t.Fatalf("lastAuth = %q, want Bearer mc_pat_from_stdin", lastAuth)
 	}
 	app.Stdin = strings.NewReader("mc_pat_from_prompt\n")
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "set-token"}); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--no-input=false", "auth", "set-token"}); code != clikit.ExitOK {
 		t.Fatalf("set-token prompt exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastAuth != "Bearer mc_pat_from_prompt" {
-		t.Fatalf("lastAuth = %q, want Bearer mc_pat_from_prompt", svc.lastAuth)
+	lastAuth, _ = svc.headers()
+	if lastAuth != "Bearer mc_pat_from_prompt" {
+		t.Fatalf("lastAuth = %q, want Bearer mc_pat_from_prompt", lastAuth)
+	}
+
+	// 7. version prints typed JSON or human message.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"version"}); code != clikit.ExitOK {
+		t.Fatalf("version exit=%d stderr=%s", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "memoh 2.0.0-test" {
+		t.Fatalf("version text = %q", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"version", "--json", "--compact"}); code != clikit.ExitOK {
+		t.Fatalf("version --json exit=%d stderr=%s", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != `{"name":"memoh","version":"2.0.0-test"}` {
+		t.Fatalf("version json = %q", stdout.String())
+	}
+
+	// 8. auth logout prints typed JSON and clears stored credentials.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"auth", "logout", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth logout exit=%d stderr=%s", code, stderr.String())
+	}
+	var logoutOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &logoutOut); err != nil {
+		t.Fatalf("unmarshal auth logout JSON: %v\n%s", err, stdout.String())
+	}
+	if signedOut, ok := logoutOut["signed_out"].(bool); !ok || !signedOut {
+		t.Fatalf("expected signed_out=true bool, got %v", logoutOut)
+	}
+}
+
+func TestSchemaDryRunNoInputAndFields(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakeCustomerServer{}
+	srv := newTestServer(t, svc)
+	xdgDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	app.Stdout = &stdout
+	app.Stderr = &stderr
+	app.Stdin = strings.NewReader("")
+	app.Getenv = func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return xdgDir
+		}
+		return ""
+	}
+
+	// 1. Built-in schema index lists commands with annotations.
+	if code := app.Run(t.Context(), []string{"schema"}); code != clikit.ExitOK {
+		t.Fatalf("schema exit=%d stderr=%s", code, stderr.String())
+	}
+	var idx clikit.SchemaIndex
+	if err := json.Unmarshal(stdout.Bytes(), &idx); err != nil {
+		t.Fatalf("unmarshal schema index: %v\n%s", err, stdout.String())
+	}
+	if idx.Name != runtime.AppName || len(idx.Commands) == 0 {
+		t.Fatalf("unexpected schema index: %+v", idx)
+	}
+
+	// 2. --describe on team invite accept shows positional token arg and supports_dry_run without colliding with --token.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"team", "invite", "accept", "--describe"}); code != clikit.ExitOK {
+		t.Fatalf("describe exit=%d stderr=%s", code, stderr.String())
+	}
+	var cmdSchema clikit.CommandSchema
+	if err := json.Unmarshal(stdout.Bytes(), &cmdSchema); err != nil {
+		t.Fatalf("unmarshal command schema: %v\n%s", err, stdout.String())
+	}
+	if !cmdSchema.Annotations.SupportsDryRun || !cmdSchema.Annotations.RequiresAuth || !cmdSchema.Annotations.Idempotent {
+		t.Fatalf("unexpected team invite accept annotations: %+v", cmdSchema.Annotations)
+	}
+	if len(cmdSchema.Args) != 1 || cmdSchema.Args[0].Name != "token" || !cmdSchema.Args[0].Required {
+		t.Fatalf("unexpected team invite accept args: %+v", cmdSchema.Args)
+	}
+
+	// 3. --dry-run on write command previews request without calling the server.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "team", "create", "Preview Lab", "preview-lab", "--dry-run", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("team create --dry-run exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.createTeamCalls.Load() != 0 {
+		t.Fatalf("expected 0 CreateTeam RPCs during --dry-run, got %d", svc.createTeamCalls.Load())
+	}
+	var dryRun clikit.DryRunResult
+	if err := json.Unmarshal(stdout.Bytes(), &dryRun); err != nil {
+		t.Fatalf("unmarshal dry-run JSON: %v\n%s", err, stdout.String())
+	}
+	var dryReq map[string]any
+	if err := json.Unmarshal([]byte(dryRun.Request), &dryReq); err != nil {
+		t.Fatalf("unmarshal dry-run request JSON: %v\n%s", err, string(dryRun.Request))
+	}
+	if !dryRun.DryRun || dryReq["display_name"] != "Preview Lab" || dryReq["slug"] != "preview-lab" {
+		t.Fatalf("unexpected dry-run result: %+v (%v)", dryRun, dryReq)
+	}
+
+	// 4. --no-input fails fast on interactive commands with ExitUsage and hint.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--no-input", "--json", "auth", "set-token"}); code != clikit.ExitUsage {
+		t.Fatalf("set-token --no-input exit=%d, want %d; stderr=%s", code, clikit.ExitUsage, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), `"hint"`) {
+		t.Fatalf("expected hint on --no-input failure:\n%s", stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--no-input", "--json", "auth", "login", "--prompt"}); code != clikit.ExitUsage {
+		t.Fatalf("auth login --prompt --no-input exit=%d, want %d; stderr=%s", code, clikit.ExitUsage, stderr.String())
+	}
+
+	// 5. --fields projects site meta JSON output.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "site", "meta", "--json", "--fields", "edition"}); code != clikit.ExitOK {
+		t.Fatalf("site meta --fields exit=%d stderr=%s", code, stderr.String())
+	}
+	var projected map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &projected); err != nil {
+		t.Fatalf("unmarshal projected site meta: %v\n%s", err, stdout.String())
+	}
+	if len(projected) != 1 || projected["edition"] != "oss" {
+		t.Fatalf("unexpected projected site meta: %v", projected)
+	}
+}
+
+func TestConcurrentInvocationsRaceSafe(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakeCustomerServer{}
+	srv := newTestServer(t, svc)
+	xdgDir := t.TempDir()
+
+	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	app.Stdout = io.Discard
+	app.Stderr = io.Discard
+	app.Getenv = func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return xdgDir
+		}
+		return ""
+	}
+
+	const workers = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			teamID := fmt.Sprintf("team_%02d", idx)
+			tok := fmt.Sprintf("mc_pat_%02d", idx)
+			var args []string
+			switch idx % 4 {
+			case 0:
+				args = []string{"--server", srv.URL, "site", "meta", "--json"}
+			case 1:
+				args = []string{"--server", srv.URL, "--token", tok, "--team", teamID, "inbox", "unread", "--json"}
+			case 2:
+				args = []string{"--server", srv.URL, "--token", tok, "--team", teamID, "auth", "whoami", "--json"}
+			default:
+				args = []string{"version", "--json"}
+			}
+			if err := app.Execute(t.Context(), args); err != nil {
+				errs <- fmt.Errorf("worker %d (%v): %w", idx, args, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("concurrent invocation failed: %v", err)
+	}
+}
+
+func TestPromptLoginAndPerInvocationResponseMeta(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakeCustomerServer{}
+	srv := newTestServer(t, svc)
+	xdgDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	app.Stdout = &stdout
+	app.Stderr = &stderr
+	app.Getenv = func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return xdgDir
+		}
+		return ""
+	}
+
+	// Interactive --prompt flow (email + password + MFA) mints a PAT when --no-input=false.
+	app.Stdin = strings.NewReader("alice@example.test\ns3cret\n123456\n")
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--no-input=false", "auth", "login", "--prompt", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth login --prompt exit=%d stderr=%s", code, stderr.String())
+	}
+	var loginOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &loginOut); err != nil {
+		t.Fatalf("unmarshal prompt login JSON: %v\n%s", err, stdout.String())
+	}
+	if loginOut["token_id"] != "pat_prompt_1" || loginOut["subject"] != "Alice <alice@example.test>" {
+		t.Fatalf("unexpected prompt login JSON: %v", loginOut)
+	}
+
+	// Failed RPC surfaces per-invocation X-Request-ID in JSON error envelope.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--token", "mc_pat_bad", "--team", "team_err", "auth", "whoami", "--json"}); code != clikit.ExitNoPerm {
+		t.Fatalf("whoami bad token exit=%d, want %d; stderr=%s", code, clikit.ExitNoPerm, stderr.String())
+	}
+	var errEnv map[string]clikit.ErrorReport
+	if err := json.Unmarshal(stderr.Bytes(), &errEnv); err != nil {
+		t.Fatalf("unmarshal error envelope: %v\n%s", err, stderr.String())
+	}
+	if errEnv["error"].RequestID != "req-team_err" || errEnv["error"].Code != "unauthenticated" {
+		t.Fatalf("unexpected error envelope: %+v", errEnv["error"])
+	}
+}
+
+func TestCrossServerNonClobberingLoginAndProfileCommands(t *testing.T) {
+	t.Parallel()
+
+	svc1 := &fakeCustomerServer{}
+	srv1 := newTestServer(t, svc1)
+	svc2 := &fakeCustomerServer{}
+	srv2 := newTestServer(t, svc2)
+	xdgDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	app := memohcli.NewApp(
+		memohcli.WithVersion("2.0.0-test"),
+		memohcli.WithPollInterval(time.Millisecond),
+		memohcli.WithBrowserOpener(func(context.Context, string) error { return nil }),
+	)
+	app.Stdout = &stdout
+	app.Stderr = &stderr
+	app.Getenv = func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return xdgDir
+		}
+		return ""
+	}
+
+	// 1. First login targeting srv1 saves under "default".
+	if code := app.Run(t.Context(), []string{"--server", srv1.URL, "auth", "login", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("login srv1 exit=%d stderr=%s", code, stderr.String())
+	}
+	var firstLogin map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &firstLogin); err != nil {
+		t.Fatalf("unmarshal srv1 login: %v", err)
+	}
+	if firstLogin["profile"] != clikit.DefaultProfile {
+		t.Fatalf("first login profile = %v, want %q", firstLogin["profile"], clikit.DefaultProfile)
+	}
+
+	// 2. Second login targeting a DIFFERENT server without --profile does NOT clobber "default".
+	const secondSecret = "mc_pat_second_server_secret"
+	stdout.Reset()
+	stderr.Reset()
+	app.Stdin = strings.NewReader(secondSecret + "\n")
+	if code := app.Run(t.Context(), []string{"--server", srv2.URL, "auth", "set-token", "--stdin", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("set-token srv2 exit=%d stderr=%s", code, stderr.String())
+	}
+	var secondLogin map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &secondLogin); err != nil {
+		t.Fatalf("unmarshal srv2 set-token: %v", err)
+	}
+	secondProfile, _ := secondLogin["profile"].(string)
+	if secondProfile == "" || secondProfile == clikit.DefaultProfile {
+		t.Fatalf("expected non-default profile for second server, got %q", secondProfile)
+	}
+
+	// 3. profile list shows both profiles with has_token=true and NEVER exposes plaintext tokens.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"profile", "list", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("profile list exit=%d stderr=%s", code, stderr.String())
+	}
+	listRaw := stdout.String()
+	if strings.Contains(listRaw, secondSecret) || strings.Contains(listRaw, "mc_pat_test_device_token") {
+		t.Fatalf("profile list leaked plaintext token:\n%s", listRaw)
+	}
+	var listRes clikit.ProfileListResult
+	if err := json.Unmarshal(stdout.Bytes(), &listRes); err != nil {
+		t.Fatalf("unmarshal profile list: %v\n%s", err, listRaw)
+	}
+	if len(listRes.Items) != 2 || listRes.CurrentProfile != secondProfile {
+		t.Fatalf("unexpected profile list: current=%q items=%+v", listRes.CurrentProfile, listRes.Items)
+	}
+
+	// 4. profile show default confirms default still points to srv1.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"profile", "show", clikit.DefaultProfile, "--json"}); code != clikit.ExitOK {
+		t.Fatalf("profile show default exit=%d stderr=%s", code, stderr.String())
+	}
+	var defSummary clikit.ProfileSummary
+	if err := json.Unmarshal(stdout.Bytes(), &defSummary); err != nil {
+		t.Fatalf("unmarshal default summary: %v", err)
+	}
+	if defSummary.Server != srv1.URL || !defSummary.HasToken {
+		t.Fatalf("default profile was clobbered: %+v", defSummary)
+	}
+
+	// 5. profile use default switches active profile, profile current reports it, profile delete removes second.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"profile", "use", clikit.DefaultProfile}); code != clikit.ExitOK {
+		t.Fatalf("profile use default exit=%d stderr=%s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"profile", "current", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("profile current exit=%d stderr=%s", code, stderr.String())
+	}
+	var curRes clikit.ProfileCurrentResult
+	if err := json.Unmarshal(stdout.Bytes(), &curRes); err != nil {
+		t.Fatalf("unmarshal profile current: %v", err)
+	}
+	if curRes.Profile != clikit.DefaultProfile || curRes.Server != srv1.URL || !curRes.HasToken {
+		t.Fatalf("unexpected profile current: %+v", curRes)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"profile", "delete", secondProfile, "--json"}); code != clikit.ExitOK {
+		t.Fatalf("profile delete exit=%d stderr=%s", code, stderr.String())
+	}
+	var delRes clikit.ProfileDeleteResult
+	if err := json.Unmarshal(stdout.Bytes(), &delRes); err != nil {
+		t.Fatalf("unmarshal profile delete: %v", err)
+	}
+	if delRes.Deleted != secondProfile {
+		t.Fatalf("unexpected profile delete result: %+v", delRes)
+	}
+}
+
+func TestOSSMachineCallableRPCs(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakeCustomerServer{}
+	srv := newTestServer(t, svc)
+	xdgDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	app.Stdout = &stdout
+	app.Stderr = &stderr
+	app.Getenv = func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return xdgDir
+		}
+		return ""
+	}
+	base := []string{"--server", srv.URL, "--token", "mc_pat_test"}
+
+	// 1. token scopes & team-key scopes send the right CredentialKind.
+	if code := app.Run(t.Context(), append(base, "token", "scopes", "--scoped-team-id", "team_1", "--json")); code != clikit.ExitOK {
+		t.Fatalf("token scopes exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN || svc.lastScopesIn.GetScopedTeamId() != "team_1" {
+		t.Fatalf("unexpected token scopes req: %+v", svc.lastScopesIn)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), append(base, "team-key", "scopes", "--json")); code != clikit.ExitOK {
+		t.Fatalf("team-key scopes exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY {
+		t.Fatalf("unexpected team-key scopes req: %+v", svc.lastScopesIn)
+	}
+
+	// 2. team update, member-role (and alias), member-remove (and alias).
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), append(base, "team", "update", "--display-name", "Renamed", "--slug", "renamed")); code != clikit.ExitOK {
+		t.Fatalf("team update exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastUpdateTeamIn.GetDisplayName() != "Renamed" || svc.lastUpdateTeamIn.GetSlug() != "renamed" {
+		t.Fatalf("unexpected UpdateTeam req: %+v", svc.lastUpdateTeamIn)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), append(base, "team", "set-member-role", "usr_2", "admin")); code != clikit.ExitOK {
+		t.Fatalf("team set-member-role exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastMemberRoleIn.GetUserId() != "usr_2" || svc.lastMemberRoleIn.GetRole() != "admin" {
+		t.Fatalf("unexpected UpdateTeamMemberRole req: %+v", svc.lastMemberRoleIn)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), append(base, "team", "remove-member", "usr_2")); code != clikit.ExitOK {
+		t.Fatalf("team remove-member exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastRemoveUserID != "usr_2" {
+		t.Fatalf("lastRemoveUserID = %q, want usr_2", svc.lastRemoveUserID)
+	}
+
+	// 3. inbox prefs-set (alias set-prefs) and prefs-reset (alias reset-prefs).
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), append(base, "inbox", "set-prefs", "--scope-team-id", "team_1")); code != clikit.ExitOK {
+		t.Fatalf("inbox set-prefs exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastPrefsSetIn.GetScopeTeamId() != "team_1" {
+		t.Fatalf("unexpected UpdatePreferences req: %+v", svc.lastPrefsSetIn)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), append(base, "inbox", "reset-prefs", "security")); code != clikit.ExitOK {
+		t.Fatalf("inbox reset-prefs exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastPrefsResetIn.GetCategory() != "security" {
+		t.Fatalf("unexpected ResetPreferences req: %+v", svc.lastPrefsResetIn)
+	}
+
+	// 4. Schema annotations check on destructive & read-only new commands.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"team", "member-remove", "--describe"}); code != clikit.ExitOK {
+		t.Fatalf("describe team member-remove exit=%d stderr=%s", code, stderr.String())
+	}
+	var rmSchema clikit.CommandSchema
+	if err := json.Unmarshal(stdout.Bytes(), &rmSchema); err != nil {
+		t.Fatalf("unmarshal member-remove schema: %v", err)
+	}
+	if !rmSchema.Annotations.Destructive || !rmSchema.Annotations.RequiresAuth || !rmSchema.Annotations.SupportsDryRun {
+		t.Fatalf("unexpected member-remove annotations: %+v", rmSchema.Annotations)
 	}
 }

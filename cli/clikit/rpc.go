@@ -45,16 +45,18 @@ type ClientConfig struct {
 	Timeout time.Duration
 	// Transport overrides the underlying round tripper (tests).
 	Transport http.RoundTripper
+	// ResponseRecorder optionally receives ResponseMeta after every HTTP round trip.
+	ResponseRecorder func(ResponseMeta)
 }
 
-// ResponseMeta records correlation identifiers from the most recent HTTP response.
+// ResponseMeta records correlation identifiers from an HTTP response.
 type ResponseMeta struct {
 	// RequestID is the X-Request-Id response header.
 	RequestID string `json:"request_id,omitempty"`
 	// TraceID is the X-Trace-Id response header.
 	TraceID string `json:"trace_id,omitempty"`
 	// Status is the HTTP status code.
-	Status int `json:"status,omitempty"`
+	Status int `json:"status,omitzero"`
 }
 
 // RPC bundles a ConnectRPC client and an HTTP client sharing header injection and response
@@ -72,9 +74,10 @@ type metaRecorder struct {
 }
 
 type headerTransport struct {
-	next     http.RoundTripper
-	headers  map[string]string
-	recorder *metaRecorder
+	next       http.RoundTripper
+	headers    map[string]string
+	recorder   *metaRecorder
+	onResponse func(ResponseMeta)
 }
 
 // FieldViolation is a rejected request field reported by the server.
@@ -93,14 +96,16 @@ type ErrorReport struct {
 	Code string `json:"code"`
 	// Message is the human-readable error message.
 	Message string `json:"message"`
+	// Hint provides an actionable recovery suggestion when available.
+	Hint string `json:"hint,omitempty"`
 	// Reason is the stable server error code from the error detail.
 	Reason string `json:"reason,omitempty"`
 	// FieldViolations lists rejected request fields.
 	FieldViolations []FieldViolation `json:"field_violations,omitempty"`
 	// Retryable reports whether the server marked the failure retryable.
-	Retryable bool `json:"retryable,omitempty"`
+	Retryable bool `json:"retryable,omitzero"`
 	// RetryAfterMS is the server retry hint in milliseconds.
-	RetryAfterMS int64 `json:"retry_after_ms,omitempty"`
+	RetryAfterMS int64 `json:"retry_after_ms,omitzero"`
 	// RequestID is the server request correlation identifier.
 	RequestID string `json:"request_id,omitempty"`
 	// TraceID is the distributed trace identifier.
@@ -113,8 +118,11 @@ type ErrorReport struct {
 func NewRPC(cfg ClientConfig) (*RPC, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, Configf("invalid server URL %q (want http(s)://host:port)", cfg.BaseURL)
+	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+		return nil, ConfigWithHint(
+			fmt.Sprintf("invalid server URL %q", cfg.BaseURL),
+			"provide a full http:// or https:// URL",
+		)
 	}
 	inner := cfg.Transport
 	if inner == nil {
@@ -136,11 +144,22 @@ func NewRPC(cfg ClientConfig) (*RPC, error) {
 		timeout = defaultRPCTimeout
 	}
 	hc := &http.Client{
-		Timeout:   timeout,
-		Transport: &headerTransport{next: inner, headers: headers, recorder: rec},
+		Timeout: timeout,
+		Transport: &headerTransport{
+			next:       inner,
+			headers:    headers,
+			recorder:   rec,
+			onResponse: cfg.ResponseRecorder,
+		},
 	}
 	conn := connect.NewClient(connecthttp.NewTransport(hc, base, connecthttp.WithReadMaxBytes(defaultReadMaxBytes)))
 	return &RPC{conn: conn, httpClient: hc, recorder: rec, baseURL: base}, nil
+}
+
+// WithResponseRecorder returns a copy of cfg with fn registered as the response metadata hook.
+func (c ClientConfig) WithResponseRecorder(fn func(ResponseMeta)) ClientConfig {
+	c.ResponseRecorder = fn
+	return c
 }
 
 // Conn returns the shared ConnectRPC client for generated service constructors.
@@ -183,22 +202,34 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.recorder.set(ResponseMeta{
+	meta := ResponseMeta{
 		RequestID: resp.Header.Get(headerRequestID),
 		TraceID:   resp.Header.Get(headerTraceID),
 		Status:    resp.StatusCode,
-	})
+	}
+	t.recorder.set(meta)
+	if t.onResponse != nil {
+		t.onResponse(meta)
+	}
 	return resp, nil
 }
 
 // NewErrorReport builds an ErrorReport from err and the most recent response metadata.
 func NewErrorReport(err error, meta ResponseMeta) ErrorReport {
-	rep := ErrorReport{Code: errCodeGeneric, Message: err.Error(), ExitCode: ExitCode(err), RequestID: meta.RequestID, TraceID: meta.TraceID}
-	if _, ok := errors.AsType[*UsageError](err); ok {
-		rep.Code = errCodeUsage
+	rep := ErrorReport{
+		Code:      errCodeGeneric,
+		Message:   err.Error(),
+		ExitCode:  ExitCode(err),
+		RequestID: meta.RequestID,
+		TraceID:   meta.TraceID,
 	}
-	if _, ok := errors.AsType[*ConfigError](err); ok {
+	if ue, ok := errors.AsType[*UsageError](err); ok {
+		rep.Code = errCodeUsage
+		rep.Hint = ue.Hint
+	}
+	if ce, ok := errors.AsType[*ConfigError](err); ok {
 		rep.Code = errCodeConfig
+		rep.Hint = ce.Hint
 	}
 	ce, ok := errors.AsType[*connect.Error](err)
 	if !ok {
@@ -210,20 +241,28 @@ func NewErrorReport(err error, meta ResponseMeta) ErrorReport {
 	rep.Code = ce.Code().String()
 	rep.Message = ce.Message()
 	if detail, found := errorDetail(ce); found {
-		rep.Reason = detail.GetCode()
-		rep.Retryable = detail.GetRetryable()
-		rep.RetryAfterMS = detail.GetRetryAfterMs()
-		if detail.GetRequestId() != "" {
-			rep.RequestID = detail.GetRequestId()
-		}
-		if detail.GetTraceId() != "" {
-			rep.TraceID = detail.GetTraceId()
-		}
-		for _, fv := range detail.GetFieldViolations() {
-			rep.FieldViolations = append(rep.FieldViolations, FieldViolation{Field: fv.GetField(), Code: fv.GetCode(), Description: fv.GetDescription()})
-		}
+		populateErrorDetail(&rep, detail)
 	}
 	return rep
+}
+
+func populateErrorDetail(rep *ErrorReport, detail *commonv1.ErrorDetail) {
+	rep.Reason = detail.GetCode()
+	rep.Retryable = detail.GetRetryable()
+	rep.RetryAfterMS = detail.GetRetryAfterMs()
+	if detail.GetRequestId() != "" {
+		rep.RequestID = detail.GetRequestId()
+	}
+	if detail.GetTraceId() != "" {
+		rep.TraceID = detail.GetTraceId()
+	}
+	for _, fv := range detail.GetFieldViolations() {
+		rep.FieldViolations = append(rep.FieldViolations, FieldViolation{
+			Field:       fv.GetField(),
+			Code:        fv.GetCode(),
+			Description: fv.GetDescription(),
+		})
+	}
 }
 
 func errorDetail(ce *connect.Error) (*commonv1.ErrorDetail, bool) {
@@ -239,11 +278,21 @@ func errorDetail(ce *connect.Error) (*commonv1.ErrorDetail, bool) {
 	return nil, false
 }
 
-// WriteError writes err to w as a structured JSON document (FormatJSON) or as human-readable text.
+// WriteError writes err to w as a structured JSON document (FormatJSON or FormatJSONL) or as
+// human-readable text.
 func WriteError(w io.Writer, err error, meta ResponseMeta, format Format) {
+	writeError(w, err, meta, format, format == FormatJSONL)
+}
+
+func writeError(w io.Writer, err error, meta ResponseMeta, format Format, compact bool) {
 	rep := NewErrorReport(err, meta)
-	if format == FormatJSON {
-		_ = WriteJSON(w, map[string]ErrorReport{"error": rep})
+	if format == FormatJSON || format == FormatJSONL {
+		envelope := map[string]ErrorReport{"error": rep}
+		if compact || format == FormatJSONL {
+			_ = WriteCompactJSON(w, envelope)
+			return
+		}
+		_ = WriteJSON(w, envelope)
 		return
 	}
 	var b strings.Builder
@@ -256,6 +305,9 @@ func WriteError(w io.Writer, err error, meta ResponseMeta, format Format) {
 		fmt.Fprintf(&b, " (%s)", rep.Reason)
 	}
 	b.WriteString("\n")
+	if rep.Hint != "" {
+		fmt.Fprintf(&b, "  hint: %s\n", rep.Hint)
+	}
 	for _, fv := range rep.FieldViolations {
 		fmt.Fprintf(&b, "  - %s: %s", fv.Field, fv.Description)
 		if fv.Code != "" {

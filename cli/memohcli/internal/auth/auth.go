@@ -1,0 +1,662 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"strconv"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+)
+
+const (
+	defaultClientName       = "memoh-cli"
+	defaultPollSec          = 5
+	defaultDeviceExpiresSec = 60
+	slowDownBump            = 5 * time.Second
+	maxStdinTokenBytes      = 4096
+	cookieHTTPTimeout       = 60 * time.Second
+
+	flagNoBrowser = "no-browser"
+	flagPrompt    = "prompt"
+	flagOTP       = "otp"
+	flagEmail     = "email"
+	flagName      = "name"
+	flagScopes    = "scopes"
+	flagTeamID    = "team-id"
+	flagStdin     = "stdin"
+
+	fieldProfile = "profile"
+	fieldServer  = "server"
+	fieldSubject = "subject"
+	fieldConfig  = "config"
+)
+
+type bindTokenResult struct {
+	Profile string `json:"profile"`
+	Server  string `json:"server"`
+	Subject string `json:"subject,omitempty"`
+	Config  string `json:"config"`
+}
+
+type loginResult struct {
+	Profile   string    `json:"profile"`
+	Server    string    `json:"server"`
+	Subject   string    `json:"subject,omitempty"`
+	TokenID   string    `json:"token_id,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	Config    string    `json:"config"`
+}
+
+type statusResult struct {
+	Profile       string    `json:"profile"`
+	Server        string    `json:"server"`
+	Authenticated bool      `json:"authenticated"`
+	Subject       string    `json:"subject,omitempty"`
+	Team          string    `json:"team,omitempty"`
+	ExpiresAt     time.Time `json:"expires_at,omitzero"`
+	Config        string    `json:"config"`
+}
+
+type logoutResult struct {
+	Profile   string `json:"profile"`
+	SignedOut bool   `json:"signed_out"`
+}
+
+// NewCommand builds the auth command group.
+func NewCommand(rt *runtime.Runtime) *clikit.Command {
+	cmd := &clikit.Command{
+		Name:  "auth",
+		Short: "Authenticate and manage stored credentials",
+	}
+	cmd.Add(
+		loginCommand(rt),
+		setTokenCommand(rt),
+		whoamiCommand(rt),
+		statusCommand(rt),
+		logoutCommand(rt),
+	)
+	return cmd
+}
+
+func loginCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "login",
+		Short: "Sign in via browser device authorization, interactive prompt, or --token",
+		Flags: []clikit.FlagSpec{
+			{Name: flagNoBrowser, Type: clikit.FlagBool, Description: "Print the verification URL without opening a browser"},
+			{Name: flagPrompt, Type: clikit.FlagBool, Description: "Sign in interactively in the terminal and mint a personal access token"},
+			{Name: flagOTP, Type: clikit.FlagBool, Description: "Use email one-time code instead of password with --prompt"},
+			{Name: flagEmail, Type: clikit.FlagString, Description: "Account email address for --prompt sign-in"},
+			{Name: flagName, Type: clikit.FlagString, Default: defaultClientName, Description: "Display name for the minted personal access token"},
+			{Name: flagScopes, Type: clikit.FlagString, Description: "Comma-separated scopes to request"},
+			{Name: flagTeamID, Type: clikit.FlagString, Description: "Optional team ID to scope the minted token"},
+		},
+		Annotations: clikit.Annotations{Interactive: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			if inv.FlagSet(runtime.FlagToken) {
+				if tok := strings.TrimSpace(inv.String(runtime.FlagToken)); tok != "" {
+					return bindStaticToken(ctx, rt, inv, tok)
+				}
+			}
+			scopes := clikit.SplitCSV(inv.String(flagScopes))
+			clientName := inv.String(flagName)
+			scopedTeam := inv.String(flagTeamID)
+			if inv.Bool(flagPrompt) {
+				return loginPrompt(ctx, rt, inv, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTeam)
+			}
+			return loginDevice(ctx, rt, inv, inv.Bool(flagNoBrowser), clientName, scopes, scopedTeam)
+		},
+	}
+}
+
+func setTokenCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "set-token",
+		Short: "Verify and store an existing personal access token",
+		Args: []clikit.ArgSpec{
+			{Name: "token", Description: "Personal access token (prefer --stdin or interactive prompt)"},
+		},
+		Flags: []clikit.FlagSpec{
+			{Name: flagStdin, Type: clikit.FlagBool, Description: "Read the token from standard input"},
+		},
+		Annotations: clikit.Annotations{Idempotent: true, Interactive: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			tok, err := clikit.ReadSecretInput(ctx, inv, inv.Bool(flagStdin), 0, "Token: ", maxStdinTokenBytes)
+			if err != nil {
+				return err
+			}
+			return bindStaticToken(ctx, rt, inv, tok)
+		},
+	}
+}
+
+func whoamiCommand(rt *runtime.Runtime) *clikit.Command {
+	accountClient := func(ctx context.Context, inv *clikit.Invocation) (iamv1connect.AccountServiceClient, error) {
+		rpc, err := rt.RPC(ctx, inv, true)
+		if err != nil {
+			return nil, err
+		}
+		return iamv1connect.NewAccountServiceClient(rpc.Conn()), nil
+	}
+	return clikit.Unary(
+		"whoami",
+		"Show the currently authenticated user",
+		accountClient,
+		iamv1connect.AccountServiceClient.GetMe,
+		clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true}),
+	)
+}
+
+func statusCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:        "status",
+		Short:       "Show active profile and sign-in status",
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return runStatus(ctx, rt, inv)
+		},
+	}
+}
+
+func runStatus(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	store, err := rt.Store(inv)
+	if err != nil {
+		return err
+	}
+	cfg, err := store.Load()
+	if err != nil {
+		return err
+	}
+	profileName := cfg.ResolveName(rt.ProfileName(inv))
+	server := rt.ServerURL(inv, cfg)
+	token := rt.Token(inv, cfg)
+	team := rt.TeamID(inv, cfg)
+
+	res := statusResult{
+		Profile: profileName,
+		Server:  server,
+		Team:    team,
+		Config:  store.Path,
+	}
+	if p, ok := cfg.LookupProfile(profileName); ok {
+		res.Subject = p.Subject
+		res.ExpiresAt = p.ExpiresAt
+	}
+	if token != "" {
+		rpc, rpcErr := rt.NewRPCWith(inv, server, token, team)
+		if rpcErr != nil {
+			return rpcErr
+		}
+		me, meErr := iamv1connect.NewAccountServiceClient(rpc.Conn()).GetMe(ctx, &iamv1.GetMeRequest{})
+		if meErr != nil {
+			return meErr
+		}
+		res.Authenticated = true
+		res.Subject = formatUserSubject(me.GetUser())
+	}
+	return inv.Print(clikit.Result{Data: res, View: statusFields(res)})
+}
+
+func statusFields(res statusResult) clikit.Fields {
+	expires := ""
+	if !res.ExpiresAt.IsZero() {
+		expires = res.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return clikit.Fields{
+		{Key: fieldProfile, Value: res.Profile},
+		{Key: fieldServer, Value: res.Server},
+		{Key: "authenticated", Value: strconv.FormatBool(res.Authenticated)},
+		{Key: fieldSubject, Value: res.Subject},
+		{Key: "team", Value: res.Team},
+		{Key: "expires_at", Value: expires},
+		{Key: fieldConfig, Value: res.Config},
+	}
+}
+
+func logoutCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:        "logout",
+		Short:       "Clear stored credentials for the active profile",
+		Annotations: clikit.Annotations{Idempotent: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return runLogout(ctx, rt, inv)
+		},
+	}
+}
+
+func runLogout(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	store, err := rt.Store(inv)
+	if err != nil {
+		return err
+	}
+	cfg, err := store.Load()
+	if err != nil {
+		return err
+	}
+	profileName := cfg.ResolveName(rt.ProfileName(inv))
+	if p, ok := cfg.LookupProfile(profileName); ok && p.Token != "" {
+		revokeStoredToken(ctx, rt, inv, cfg, p)
+	}
+	if err := store.Update(func(c *clikit.Config) error {
+		if cur, ok := c.LookupProfile(profileName); ok {
+			cur.Token = ""
+			cur.TokenID = ""
+			cur.Subject = ""
+			cur.ExpiresAt = time.Time{}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return inv.Print(clikit.Result{
+		Data: logoutResult{Profile: profileName, SignedOut: true},
+		View: clikit.Message(fmt.Sprintf("Signed out profile %q", profileName)),
+	})
+}
+
+func revokeStoredToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, cfg *clikit.Config, p *clikit.Profile) {
+	rpc, err := rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), p.Token, rt.TeamID(inv, cfg))
+	if err != nil {
+		return
+	}
+	if p.TokenID != "" {
+		_, _ = iamv1connect.NewCredentialServiceClient(rpc.Conn()).RevokePersonalAccessToken(ctx, &iamv1.RevokePersonalAccessTokenRequest{
+			TokenId: p.TokenID,
+		})
+		return
+	}
+	_, _ = iamv1connect.NewAuthServiceClient(rpc.Conn()).Logout(ctx, &iamv1.LogoutRequest{})
+}
+
+func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, token string) error {
+	if token == "" {
+		return clikit.Usagef("token must not be empty")
+	}
+	store, err := rt.Store(inv)
+	if err != nil {
+		return err
+	}
+	cfg, err := store.Load()
+	if err != nil {
+		return err
+	}
+	server := rt.ServerURL(inv, cfg)
+	rpc, err := rt.NewRPCWith(inv, server, token, rt.TeamID(inv, cfg))
+	if err != nil {
+		return err
+	}
+	me, err := iamv1connect.NewAccountServiceClient(rpc.Conn()).GetMe(ctx, &iamv1.GetMeRequest{})
+	if err != nil {
+		return err
+	}
+	var profileName string
+	subject := formatUserSubject(me.GetUser())
+	if err := store.Update(func(c *clikit.Config) error {
+		profileName = clikit.ResolveLoginProfileName(c, rt.ProfileName(inv), server)
+		c.CurrentProfile = profileName
+		p := c.Profile(profileName)
+		p.Server = server
+		p.Token = token
+		p.TokenID = ""
+		p.Subject = subject
+		p.ExpiresAt = time.Time{}
+		return nil
+	}); err != nil {
+		return err
+	}
+	res := bindTokenResult{
+		Profile: profileName,
+		Server:  server,
+		Subject: subject,
+		Config:  store.Path,
+	}
+	return inv.Print(clikit.Result{
+		Data: res,
+		View: clikit.Fields{
+			{Key: fieldProfile, Value: res.Profile},
+			{Key: fieldServer, Value: res.Server},
+			{Key: fieldSubject, Value: res.Subject},
+			{Key: fieldConfig, Value: res.Config},
+		},
+	})
+}
+
+func loginDevice(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	noBrowser bool,
+	clientName string,
+	scopes []string,
+	scopedTeam string,
+) error {
+	store, err := rt.Store(inv)
+	if err != nil {
+		return err
+	}
+	cfg, err := store.Load()
+	if err != nil {
+		return err
+	}
+	server := rt.ServerURL(inv, cfg)
+	rpc, err := rt.NewRPCWith(inv, server, "", rt.TeamID(inv, cfg))
+	if err != nil {
+		return err
+	}
+	authClient := iamv1connect.NewAuthServiceClient(rpc.Conn())
+	startRes, err := authClient.StartDeviceAuthorization(ctx, &iamv1.StartDeviceAuthorizationRequest{
+		ClientName:   clientName,
+		Scopes:       scopes,
+		ScopedTeamId: scopedTeam,
+	})
+	if err != nil {
+		return err
+	}
+
+	targetURL := startRes.GetVerificationUriComplete()
+	if targetURL == "" {
+		targetURL = startRes.GetVerificationUri()
+	}
+	inv.Infof("Verification code: %s", startRes.GetUserCode())
+	clikit.OpenOrPrint(ctx, inv.Stderr, rt.BrowserOpener(), !noBrowser, targetURL)
+	inv.Infof("Waiting for browser approval...")
+
+	pollRes, err := pollDeviceToken(ctx, rt, authClient, startRes)
+	if err != nil {
+		return err
+	}
+	var exp time.Time
+	if ts := pollRes.GetExpiresAt(); ts != nil {
+		exp = ts.AsTime()
+	}
+	return saveMintedToken(ctx, rt, inv, store, server, pollRes.GetAccessToken(), pollRes.GetPat().GetId(), exp, scopedTeam)
+}
+
+func pollDeviceToken(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	authClient iamv1connect.AuthServiceClient,
+	startRes *iamv1.StartDeviceAuthorizationResponse,
+) (*iamv1.PollDeviceTokenResponse, error) {
+	interval := time.Duration(max(int(startRes.GetInterval()), defaultPollSec)) * time.Second
+	fixedInterval := false
+	if override := rt.PollInterval(); override > 0 {
+		interval = override
+		fixedInterval = true
+	}
+	expiresIn := time.Duration(max(int(startRes.GetExpiresIn()), defaultDeviceExpiresSec)) * time.Second
+	return clikit.PollDeviceToken(ctx, clikit.DevicePollConfig{
+		Interval:          interval,
+		SlowDownIncrement: slowDownBump,
+		FixedInterval:     fixedInterval,
+		ExpiresIn:         expiresIn,
+	}, func(pollCtx context.Context) (*iamv1.PollDeviceTokenResponse, string, error) {
+		res, err := authClient.PollDeviceToken(pollCtx, &iamv1.PollDeviceTokenRequest{
+			DeviceCode: startRes.GetDeviceCode(),
+		})
+		if err == nil {
+			return res, "", nil
+		}
+		switch deviceErrorReason(err) {
+		case iampub.CodeDeviceAuthorizationPending:
+			return nil, clikit.DevicePollPending, nil
+		case iampub.CodeDeviceSlowDown:
+			return nil, clikit.DevicePollSlowDown, nil
+		default:
+			return nil, "", err
+		}
+	})
+}
+
+func loginPrompt(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	email string,
+	useOTP bool,
+	clientName string,
+	scopes []string,
+	scopedTeam string,
+) error {
+	store, err := rt.Store(inv)
+	if err != nil {
+		return err
+	}
+	cfg, err := store.Load()
+	if err != nil {
+		return err
+	}
+	server := rt.ServerURL(inv, cfg)
+	if strings.TrimSpace(email) == "" {
+		if email, err = inv.Prompt("Email: "); err != nil {
+			return err
+		}
+	}
+
+	conn, err := newCookieConnectClient(rt, server)
+	if err != nil {
+		return err
+	}
+	activeTeam, err := signInPromptSession(ctx, inv, iamv1connect.NewAuthServiceClient(conn), email, useOTP)
+	if err != nil {
+		return err
+	}
+	minted, err := iamv1connect.NewCredentialServiceClient(conn).CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{
+		Name:         clientName,
+		Scopes:       scopes,
+		ScopedTeamId: scopedTeam,
+	})
+	if err != nil {
+		return err
+	}
+	var exp time.Time
+	if ts := minted.GetToken().GetExpiresAt(); ts != nil {
+		exp = ts.AsTime()
+	}
+	if scopedTeam != "" {
+		activeTeam = scopedTeam
+	}
+	return saveMintedToken(ctx, rt, inv, store, server, minted.GetRawToken(), minted.GetToken().GetId(), exp, activeTeam)
+}
+
+func newCookieConnectClient(rt *runtime.Runtime, server string) (*connect.Client, error) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, err
+	}
+	transport := rt.Transport()
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	hc := &http.Client{Timeout: cookieHTTPTimeout, Jar: jar, Transport: transport}
+	return connect.NewClient(connecthttp.NewTransport(hc, strings.TrimRight(server, "/"))), nil
+}
+
+func signInPromptSession(
+	ctx context.Context,
+	inv *clikit.Invocation,
+	authClient iamv1connect.AuthServiceClient,
+	email string,
+	useOTP bool,
+) (string, error) {
+	activeTeam, mfaTicket, err := authenticatePromptSession(ctx, inv, authClient, email, useOTP)
+	if err != nil {
+		return "", err
+	}
+	if mfaTicket != "" {
+		mfaTeam, mfaErr := completeMFAPrompt(ctx, inv, authClient, mfaTicket)
+		if mfaErr != nil {
+			return "", mfaErr
+		}
+		if mfaTeam != "" {
+			activeTeam = mfaTeam
+		}
+	}
+	return activeTeam, nil
+}
+
+func authenticatePromptSession(
+	ctx context.Context,
+	inv *clikit.Invocation,
+	authClient iamv1connect.AuthServiceClient,
+	email string,
+	useOTP bool,
+) (string, string, error) {
+	if !useOTP {
+		password, err := inv.PromptSecret(ctx, "Password: ")
+		if err != nil {
+			return "", "", err
+		}
+		res, err := authClient.LoginWithPassword(ctx, &iamv1.LoginWithPasswordRequest{
+			Email:    email,
+			Password: password,
+		})
+		if err != nil {
+			return "", "", err
+		}
+		return res.GetActiveTeamId(), res.GetMfaTicket(), nil
+	}
+	sent, err := authClient.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: email})
+	if err != nil {
+		return "", "", err
+	}
+	code, err := inv.Prompt("One-time code: ")
+	if err != nil {
+		return "", "", err
+	}
+	ver, err := authClient.VerifyEmailOTP(ctx, &iamv1.VerifyEmailOTPRequest{
+		Email:       email,
+		ChallengeId: sent.GetChallengeId(),
+		Code:        code,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return ver.GetActiveTeamId(), ver.GetMfaTicket(), nil
+}
+
+func completeMFAPrompt(
+	ctx context.Context,
+	inv *clikit.Invocation,
+	authClient iamv1connect.AuthServiceClient,
+	mfaTicket string,
+) (string, error) {
+	totp, err := inv.Prompt("MFA code (TOTP): ")
+	if err != nil {
+		return "", err
+	}
+	mfaRes, err := authClient.VerifyMFAChallenge(ctx, &iamv1.VerifyMFAChallengeRequest{
+		MfaTicket: mfaTicket,
+		TotpCode:  totp,
+	})
+	if err != nil {
+		return "", err
+	}
+	return mfaRes.GetActiveTeamId(), nil
+}
+
+func saveMintedToken(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	store *clikit.Store,
+	server, rawToken, tokenID string,
+	expiresAt time.Time,
+	teamID string,
+) error {
+	subject := lookupSubject(ctx, rt, inv, server, rawToken, teamID)
+	var profileName string
+	if err := store.Update(func(c *clikit.Config) error {
+		profileName = clikit.ResolveLoginProfileName(c, rt.ProfileName(inv), server)
+		c.CurrentProfile = profileName
+		p := c.Profile(profileName)
+		p.Server = server
+		p.Token = rawToken
+		p.TokenID = tokenID
+		if teamID != "" {
+			p.Team = teamID
+		}
+		if subject != "" {
+			p.Subject = subject
+		}
+		p.ExpiresAt = expiresAt
+		return nil
+	}); err != nil {
+		return err
+	}
+	res := loginResult{
+		Profile:   profileName,
+		Server:    server,
+		Subject:   subject,
+		TokenID:   tokenID,
+		ExpiresAt: expiresAt,
+		Config:    store.Path,
+	}
+	return inv.Print(clikit.Result{Data: res, View: loginFields(res)})
+}
+
+func lookupSubject(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, server, rawToken, teamID string) string {
+	rpc, err := rt.NewRPCWith(inv, server, rawToken, teamID)
+	if err != nil {
+		return ""
+	}
+	me, err := iamv1connect.NewAccountServiceClient(rpc.Conn()).GetMe(ctx, &iamv1.GetMeRequest{})
+	if err != nil {
+		return ""
+	}
+	return formatUserSubject(me.GetUser())
+}
+
+func loginFields(res loginResult) clikit.Fields {
+	fields := clikit.Fields{
+		{Key: fieldProfile, Value: res.Profile},
+		{Key: fieldServer, Value: res.Server},
+	}
+	if res.Subject != "" {
+		fields = append(fields, clikit.Field{Key: fieldSubject, Value: res.Subject})
+	}
+	if res.TokenID != "" {
+		fields = append(fields, clikit.Field{Key: "token_id", Value: res.TokenID})
+	}
+	if !res.ExpiresAt.IsZero() {
+		fields = append(fields, clikit.Field{Key: "expires_at", Value: res.ExpiresAt.UTC().Format(time.RFC3339)})
+	}
+	fields = append(fields, clikit.Field{Key: fieldConfig, Value: res.Config})
+	return fields
+}
+
+func formatUserSubject(u *iamv1.User) string {
+	if u == nil {
+		return ""
+	}
+	if u.GetDisplayName() != "" && u.GetEmail() != "" {
+		return fmt.Sprintf("%s <%s>", u.GetDisplayName(), u.GetEmail())
+	}
+	if u.GetEmail() != "" {
+		return u.GetEmail()
+	}
+	return u.GetId()
+}
+
+func deviceErrorReason(err error) string {
+	rep := clikit.NewErrorReport(err, clikit.ResponseMeta{})
+	if rep.Reason != "" {
+		return rep.Reason
+	}
+	if ce, ok := errors.AsType[*connect.Error](err); ok {
+		return ce.Message()
+	}
+	return ""
+}

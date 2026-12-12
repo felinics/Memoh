@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"flag"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 
@@ -15,21 +15,26 @@ import (
 )
 
 const (
-	// FormatTable renders aligned human-readable tables.
+	// FormatTable renders aligned human-readable tables and key/value sections.
 	FormatTable Format = "table"
-	// FormatJSON renders indented JSON documents.
+	// FormatJSON renders JSON documents (indented by default, or single-line with --compact).
 	FormatJSON Format = "json"
+	// FormatJSONL renders newline-delimited compact JSON objects (one item per line).
+	FormatJSONL Format = "jsonl"
+	// FormatAuto resolves to FormatTable when stdout is a terminal and FormatJSON otherwise.
+	FormatAuto Format = "auto"
 )
 
 // Format names an output rendering mode.
 type Format string
 
-// OutputOptions holds the --output and --json global flags.
-type OutputOptions struct {
-	// Format is the raw --output value.
-	Format string
-	// JSON is the --json shorthand.
-	JSON bool
+// Result pairs a typed structured payload for machine output with a human-oriented view
+// rendered in table mode.
+type Result struct {
+	// Data is encoded for json and jsonl formats.
+	Data any
+	// View is rendered in table format; when nil, Data is rendered instead.
+	View any
 }
 
 // Table is a rectangular result rendered as aligned columns or a JSON array of objects.
@@ -62,100 +67,10 @@ type Printer struct {
 	Format Format
 	// Color enables ANSI emphasis in table output.
 	Color bool
-}
-
-// Register binds the output flags on fs.
-func (o *OutputOptions) Register(fs *flag.FlagSet) {
-	if fs.Lookup("output") == nil {
-		fs.StringVar(&o.Format, "output", string(FormatTable), "output format: table|json")
-	}
-	if fs.Lookup("json") == nil {
-		fs.BoolVar(&o.JSON, "json", false, "shorthand for --output json")
-	}
-}
-
-// Resolve validates and returns the selected format.
-func (o *OutputOptions) Resolve() (Format, error) {
-	if o.JSON {
-		return FormatJSON, nil
-	}
-	switch Format(strings.ToLower(strings.TrimSpace(o.Format))) {
-	case "", FormatTable:
-		return FormatTable, nil
-	case FormatJSON:
-		return FormatJSON, nil
-	default:
-		return FormatTable, Usagef("invalid --output %q (want table or json)", o.Format)
-	}
-}
-
-// Print renders v; proto messages, *Table, Fields, and Message have dedicated renderers and
-// other values are encoded as JSON or printed with fmt.
-func (p *Printer) Print(v any) error {
-	if p.Format == FormatJSON {
-		return p.printJSON(v)
-	}
-	switch val := v.(type) {
-	case proto.Message:
-		return p.printSections(MessageSections(val))
-	case *Table:
-		return p.printTable(val)
-	case Fields:
-		return p.printFields(val)
-	case Message:
-		_, err := fmt.Fprintln(p.W, string(val))
-		return err
-	case string:
-		_, err := fmt.Fprintln(p.W, val)
-		return err
-	default:
-		return WriteJSON(p.W, v)
-	}
-}
-
-func (p *Printer) printJSON(v any) error {
-	switch val := v.(type) {
-	case proto.Message:
-		return WriteProtoJSON(p.W, val)
-	case *Table:
-		rows := make([]map[string]string, 0, len(val.Rows))
-		for _, row := range val.Rows {
-			obj := make(map[string]string, len(val.Columns))
-			for i, col := range val.Columns {
-				if i < len(row) {
-					obj[jsonKey(col)] = row[i]
-				}
-			}
-			rows = append(rows, obj)
-		}
-		return WriteJSON(p.W, rows)
-	case Fields:
-		var buf bytes.Buffer
-		enc := jsontext.NewEncoder(&buf)
-		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-			return err
-		}
-		for _, f := range val {
-			if err := enc.WriteToken(jsontext.String(jsonKey(f.Key))); err != nil {
-				return err
-			}
-			if err := enc.WriteToken(jsontext.String(f.Value)); err != nil {
-				return err
-			}
-		}
-		if err := enc.WriteToken(jsontext.EndObject); err != nil {
-			return err
-		}
-		return writeIndented(p.W, buf.Bytes())
-	case Message:
-		return WriteJSON(p.W, map[string]string{"message": string(val)})
-	default:
-		return WriteJSON(p.W, v)
-	}
-}
-
-func jsonKey(label string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(label)), " ", "_")
+	// Compact emits single-line JSON instead of indented JSON.
+	Compact bool
+	// Fields restricts output to the specified top-level or dotted field paths.
+	Fields []string
 }
 
 // WriteJSON encodes v with encoding/json/v2 as indented JSON followed by a newline.
@@ -164,25 +79,151 @@ func WriteJSON(w io.Writer, v any) error {
 	if err != nil {
 		return err
 	}
-	return writeIndented(w, raw)
+	return writeFormattedJSON(w, raw, false)
+}
+
+// WriteCompactJSON encodes v with encoding/json/v2 as single-line JSON followed by a newline.
+func WriteCompactJSON(w io.Writer, v any) error {
+	raw, err := json.Marshal(v, json.Deterministic(true))
+	if err != nil {
+		return err
+	}
+	return writeFormattedJSON(w, raw, true)
 }
 
 // WriteProtoJSON encodes m with protojson using proto field names, indented by jsontext.
 func WriteProtoJSON(w io.Writer, m proto.Message) error {
-	raw, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(m)
+	raw, err := marshalProtoRaw(m)
 	if err != nil {
 		return err
 	}
-	return writeIndented(w, raw)
+	return writeFormattedJSON(w, raw, false)
 }
 
-func writeIndented(w io.Writer, raw []byte) error {
-	val := jsontext.Value(raw)
-	if err := val.Indent(jsontext.WithIndent("  ")); err != nil {
+// WriteCompactProtoJSON encodes m with protojson as a single-line JSON document followed by a newline.
+func WriteCompactProtoJSON(w io.Writer, m proto.Message) error {
+	raw, err := marshalProtoRaw(m)
+	if err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(w, "%s\n", val)
-	return err
+	return writeFormattedJSON(w, raw, true)
+}
+
+// Print renders v according to the printer's Format, Compact, Fields, and Color settings.
+func (p *Printer) Print(v any) error {
+	v = unwrapResult(v, p.Format)
+	switch p.Format {
+	case FormatJSON:
+		return p.printJSON(v)
+	case FormatJSONL:
+		return p.printJSONL(v)
+	case FormatTable, FormatAuto:
+		return p.printTableMode(v)
+	default:
+		return p.printTableMode(v)
+	}
+}
+
+func (p *Printer) printTableMode(v any) error {
+	switch val := v.(type) {
+	case proto.Message:
+		return p.printSections(filterSections(MessageSections(val), p.Fields))
+	case *Table:
+		return p.printTable(filterTable(val, p.Fields))
+	case Fields:
+		return p.printFields(filterFields(val, p.Fields))
+	case Message:
+		_, err := fmt.Fprintln(p.W, string(val))
+		return err
+	case string:
+		_, err := fmt.Fprintln(p.W, val)
+		return err
+	default:
+		return p.printJSON(v)
+	}
+}
+
+func (p *Printer) printJSON(v any) error {
+	raw, err := encodeRawJSON(v)
+	if err != nil {
+		return err
+	}
+	if len(p.Fields) > 0 {
+		raw, err = projectJSON(raw, p.Fields)
+		if err != nil {
+			return err
+		}
+	}
+	return writeFormattedJSON(p.W, raw, p.Compact)
+}
+
+func (p *Printer) printJSONL(v any) error {
+	switch val := v.(type) {
+	case proto.Message:
+		return p.printProtoJSONL(val)
+	case *Table:
+		return p.printTableJSONL(val)
+	default:
+		return p.printGenericJSONL(v)
+	}
+}
+
+func (p *Printer) printProtoJSONL(m proto.Message) error {
+	if m == nil {
+		return nil
+	}
+	msg := m.ProtoReflect()
+	if fd := primaryRepeatedMessageField(msg.Descriptor()); fd != nil {
+		list := msg.Get(fd).List()
+		for i := range list.Len() {
+			if err := p.writeJSONLLine(list.Get(i).Message().Interface()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return p.writeJSONLLine(m)
+}
+
+func (p *Printer) printTableJSONL(t *Table) error {
+	for _, row := range tableToObjects(t) {
+		if err := p.writeJSONLLine(row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Printer) printGenericJSONL(v any) error {
+	if v == nil {
+		return nil
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+		if _, isBytes := v.([]byte); !isBytes && !isFieldsType(v) {
+			for i := range rv.Len() {
+				if err := p.writeJSONLLine(rv.Index(i).Interface()); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	return p.writeJSONLLine(v)
+}
+
+func (p *Printer) writeJSONLLine(item any) error {
+	raw, err := encodeRawJSON(item)
+	if err != nil {
+		return err
+	}
+	if len(p.Fields) > 0 {
+		raw, err = projectJSON(raw, p.Fields)
+		if err != nil {
+			return err
+		}
+	}
+	return writeFormattedJSON(p.W, raw, true)
 }
 
 func (p *Printer) printSections(sections []Section) error {
@@ -215,7 +256,7 @@ func (p *Printer) printSections(sections []Section) error {
 }
 
 func (p *Printer) printTable(t *Table) error {
-	if len(t.Rows) == 0 {
+	if t == nil || len(t.Columns) == 0 || len(t.Rows) == 0 {
 		_, err := fmt.Fprintln(p.W, "(no results)")
 		return err
 	}
@@ -271,6 +312,115 @@ func (p *Printer) emphasize(s string) string {
 		return s
 	}
 	return "\x1b[1m" + s + "\x1b[0m"
+}
+
+func unwrapResult(v any, format Format) any {
+	switch r := v.(type) {
+	case Result:
+		return pickResultSide(r, format)
+	case *Result:
+		if r == nil {
+			return nil
+		}
+		return pickResultSide(*r, format)
+	default:
+		return v
+	}
+}
+
+func pickResultSide(r Result, format Format) any {
+	if format == FormatJSON || format == FormatJSONL {
+		if r.Data != nil {
+			return r.Data
+		}
+		return r.View
+	}
+	if r.View != nil {
+		return r.View
+	}
+	return r.Data
+}
+
+func isFieldsType(v any) bool {
+	_, ok := v.(Fields)
+	return ok
+}
+
+func encodeRawJSON(v any) ([]byte, error) {
+	switch val := v.(type) {
+	case proto.Message:
+		return marshalProtoRaw(val)
+	case jsontext.Value:
+		return []byte(val), nil
+	case *Table:
+		return json.Marshal(tableToObjects(val), json.Deterministic(true))
+	case Fields:
+		return encodeFieldsJSON(val)
+	case Message:
+		return json.Marshal(map[string]string{"message": string(val)}, json.Deterministic(true))
+	default:
+		return json.Marshal(v, json.Deterministic(true))
+	}
+}
+
+func marshalProtoRaw(m proto.Message) ([]byte, error) {
+	return protojson.MarshalOptions{UseProtoNames: true}.Marshal(m)
+}
+
+func tableToObjects(t *Table) []map[string]string {
+	if t == nil {
+		return nil
+	}
+	rows := make([]map[string]string, 0, len(t.Rows))
+	for _, row := range t.Rows {
+		obj := make(map[string]string, len(t.Columns))
+		for i, col := range t.Columns {
+			if i < len(row) {
+				obj[jsonKey(col)] = row[i]
+			}
+		}
+		rows = append(rows, obj)
+	}
+	return rows
+}
+
+func encodeFieldsJSON(fields Fields) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := jsontext.NewEncoder(&buf)
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return nil, err
+	}
+	for _, f := range fields {
+		if err := enc.WriteToken(jsontext.String(jsonKey(f.Key))); err != nil {
+			return nil, err
+		}
+		if err := enc.WriteToken(jsontext.String(f.Value)); err != nil {
+			return nil, err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func writeFormattedJSON(w io.Writer, raw []byte, compact bool) error {
+	val := jsontext.Value(bytes.Clone(raw))
+	if compact {
+		if err := val.Compact(); err != nil {
+			return err
+		}
+	} else {
+		if err := val.Indent(jsontext.WithIndent("  ")); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(w, "%s\n", val)
+	return err
+}
+
+func jsonKey(label string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(label)), " ", "_")
 }
 
 func pad(s string, width int, last bool) string {

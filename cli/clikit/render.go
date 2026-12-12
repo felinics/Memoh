@@ -259,3 +259,22 @@ func formatWellKnown(m protoreflect.Message) string {
 		return "{...}"
 	}
 }
+
+// primaryRepeatedMessageField finds the primary repeated message field on md (preferring
+// a field named "items", otherwise the first repeated non-well-known message field).
+func primaryRepeatedMessageField(md protoreflect.MessageDescriptor) protoreflect.FieldDescriptor {
+	if md == nil {
+		return nil
+	}
+	fds := md.Fields()
+	if fd := fds.ByName("items"); fd != nil && fd.IsList() && fd.Message() != nil && !isWellKnownScalar(fd.Message()) {
+		return fd
+	}
+	for i := range fds.Len() {
+		fd := fds.Get(i)
+		if fd.IsList() && fd.Message() != nil && !isWellKnownScalar(fd.Message()) {
+			return fd
+		}
+	}
+	return nil
+}

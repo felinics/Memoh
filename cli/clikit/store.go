@@ -4,8 +4,10 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -49,33 +51,6 @@ type Store struct {
 	Path string
 }
 
-// Profile returns the named profile, creating it when absent. An empty name selects
-// CurrentProfile, then DefaultProfile.
-func (c *Config) Profile(name string) *Profile {
-	name = c.ResolveName(name)
-	if c.Profiles == nil {
-		c.Profiles = map[string]*Profile{}
-	}
-	p, ok := c.Profiles[name]
-	if !ok {
-		p = &Profile{}
-		c.Profiles[name] = p
-	}
-	return p
-}
-
-// ResolveName returns name, or CurrentProfile, or DefaultProfile.
-func (c *Config) ResolveName(name string) string {
-	switch {
-	case name != "":
-		return name
-	case c.CurrentProfile != "":
-		return c.CurrentProfile
-	default:
-		return DefaultProfile
-	}
-}
-
 // NewStore returns a Store for $XDG_CONFIG_HOME/<dir>/config.json, falling back to
 // $HOME/.config/<dir>/config.json.
 func NewStore(dir string, getenv func(string) string) (*Store, error) {
@@ -94,6 +69,69 @@ func NewStore(dir string, getenv func(string) string) (*Store, error) {
 		base = filepath.Join(home, ".config")
 	}
 	return &Store{Path: filepath.Join(base, dir, configFileName)}, nil
+}
+
+// Profile returns the named profile, creating it when absent. An empty name selects
+// CurrentProfile, then DefaultProfile.
+func (c *Config) Profile(name string) *Profile {
+	name = c.ResolveName(name)
+	if c.Profiles == nil {
+		c.Profiles = map[string]*Profile{}
+	}
+	p, ok := c.Profiles[name]
+	if !ok {
+		p = &Profile{}
+		c.Profiles[name] = p
+	}
+	return p
+}
+
+// LookupProfile returns the named profile without mutating c. An empty name resolves via ResolveName.
+func (c *Config) LookupProfile(name string) (*Profile, bool) {
+	if c == nil || c.Profiles == nil {
+		return nil, false
+	}
+	p, ok := c.Profiles[c.ResolveName(name)]
+	if !ok || p == nil {
+		return nil, false
+	}
+	return p, true
+}
+
+// DeleteProfile removes the named profile from c, clearing CurrentProfile if it matched.
+func (c *Config) DeleteProfile(name string) bool {
+	if c == nil || c.Profiles == nil {
+		return false
+	}
+	resolved := c.ResolveName(name)
+	if _, ok := c.Profiles[resolved]; !ok {
+		return false
+	}
+	delete(c.Profiles, resolved)
+	if c.CurrentProfile == resolved {
+		c.CurrentProfile = ""
+	}
+	return true
+}
+
+// ProfileNames returns all stored profile names in sorted order.
+func (c *Config) ProfileNames() []string {
+	if c == nil || len(c.Profiles) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(c.Profiles))
+}
+
+// ResolveName returns name, or CurrentProfile, or DefaultProfile.
+func (c *Config) ResolveName(name string) string {
+	switch {
+	case name != "":
+		return name
+	case c != nil && c.CurrentProfile != "":
+		return c.CurrentProfile
+	default:
+		return DefaultProfile
+	}
 }
 
 // Load reads the configuration; a missing file yields an empty Config.
@@ -122,35 +160,10 @@ func (s *Store) Save(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
-	if err != nil {
-		return Configf("write %s: %v", s.Path, err)
+	if err := WriteFileAtomic(s.Path, raw, configFileMode); err != nil {
+		return Configf("%v", err)
 	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if err := writeAndSync(tmp, raw); err != nil {
-		return Configf("write %s: %v", s.Path, err)
-	}
-	if err := os.Rename(tmpName, s.Path); err != nil {
-		return Configf("replace %s: %v", s.Path, err)
-	}
-	return os.Chmod(s.Path, configFileMode)
-}
-
-func writeAndSync(f *os.File, raw []byte) error {
-	if err := f.Chmod(configFileMode); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return nil
 }
 
 // Update loads the configuration, applies fn, and saves the result.

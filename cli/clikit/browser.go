@@ -46,7 +46,7 @@ func PKCEChallenge(verifier string) string {
 // OpenBrowser launches the platform URL handler (open, xdg-open, or rundll32) for an http(s) URL.
 func OpenBrowser(ctx context.Context, target string) error {
 	u, err := url.Parse(target)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) {
 		return fmt.Errorf("refusing to open non-http URL %q", target)
 	}
 	var cmd *exec.Cmd
