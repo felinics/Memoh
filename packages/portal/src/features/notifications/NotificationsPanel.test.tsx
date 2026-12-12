@@ -1,14 +1,17 @@
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
-import { OptOutPolicy, Severity } from '@memoh/api-sdk';
+import { OptOutPolicy, Severity, TenancyMode } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setActiveLocale } from '#shared/i18n';
+import { PortalProviders } from '#app/PortalProviders';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { NotificationsPanel } from './NotificationsPanel';
 
 const mocks = vi.hoisted(() => ({
+  toastError: vi.fn<(msg: unknown) => void>(),
+  toastSuccess: vi.fn<(msg: unknown) => void>(),
   listInboxItems: vi.fn<(req: unknown) => Promise<unknown>>(),
   getPreferences: vi.fn<() => Promise<unknown>>(),
   markInboxItemRead: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -16,6 +19,16 @@ const mocks = vi.hoisted(() => ({
   deleteInboxItem: vi.fn<(req: unknown) => Promise<unknown>>(),
   updatePreferences: vi.fn<(req: unknown) => Promise<unknown>>(),
   resetPreferences: vi.fn<() => Promise<unknown>>(),
+  getMe: vi.fn<() => Promise<unknown>>(),
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
+}));
+
+vi.mock('sonner', () => ({
+  Toaster: () => null,
+  toast: {
+    error: mocks.toastError,
+    success: mocks.toastSuccess,
+  },
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -28,17 +41,55 @@ vi.mock('#shared/api/clients', () => ({
     updatePreferences: mocks.updatePreferences,
     resetPreferences: mocks.resetPreferences,
   },
+  accountClient: {
+    getMe: mocks.getMe,
+  },
+  siteClient: {
+    getSiteMeta: mocks.getSiteMeta,
+  },
+  teamClient: {
+    listMyTeams: vi.fn<() => Promise<unknown>>().mockResolvedValue({ items: [] }),
+  },
 }));
 
-function renderPanel() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
   });
+}
+
+function renderPanel() {
+  const qc = makeQueryClient();
   return render(
     <QueryClientProvider client={qc}>
       <NotificationsPanel />
     </QueryClientProvider>,
   );
+}
+
+function providerCategoryResolver(category: string): string | undefined {
+  if (category === 'WORKSPACE_ALERTS') return 'Provider Workspace Alerts';
+  if (category === 'TEAM') return 'Provider Team';
+  return undefined;
+}
+
+function providerChannelResolver(channel: string): string | undefined {
+  if (channel === 'push_mobile') return 'Provider Mobile Push';
+  if (channel === 'email') return 'Provider Email';
+  return undefined;
+}
+
+function localCategoryResolver(category: string): string | undefined {
+  if (category === 'TEAM') return 'Local Team Override';
+  return undefined;
+}
+
+function localChannelResolver(channel: string): string | undefined {
+  if (channel === 'email') return 'Local Email Override';
+  return undefined;
 }
 
 describe('NotificationsPanel loading states', () => {
@@ -165,5 +216,183 @@ describe('NotificationsPanel loading states', () => {
     });
 
     resolveReset({});
+  });
+});
+
+describe('NotificationsPanel localized categories and channels', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setActiveLocale('en-US');
+    vi.clearAllMocks();
+
+    mocks.getMe.mockResolvedValue({ user: { id: 'user_1', email: 'alice@example.com' } });
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US', 'zh-CN', 'ja-JP'],
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['notifications.in_app'],
+      },
+    });
+    mocks.listInboxItems.mockResolvedValue({
+      items: [
+        {
+          id: 'ntfi_1',
+          title: 'Security notice',
+          body: 'Passkey added',
+          category: 'SECURITY',
+          severity: Severity.CRITICAL,
+        },
+        {
+          id: 'ntfi_2',
+          title: 'Maintenance window',
+          body: 'Scheduled maintenance',
+          category: 'SERVICE_MANDATORY',
+          severity: Severity.WARNING,
+        },
+        {
+          id: 'ntfi_3',
+          title: 'Weekly digest',
+          body: 'Summary ready',
+          category: 'OPERATIONAL',
+          severity: Severity.INFO,
+        },
+        {
+          id: 'ntfi_4',
+          title: 'Future event',
+          body: 'Unknown category fallback',
+          category: 'WORKSPACE_ALERTS',
+          severity: Severity.INFO,
+        },
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+    mocks.getPreferences.mockResolvedValue({
+      preferences: [
+        {
+          category: 'SERVICE_MANDATORY',
+          optOutPolicy: OptOutPolicy.REQUIRED,
+          channels: [
+            { channel: 'in_app', enabled: true, defaultEnabled: true, inherited: true },
+            { channel: 'email', enabled: true, defaultEnabled: true, inherited: true },
+          ],
+        },
+        {
+          category: 'TEAM',
+          optOutPolicy: OptOutPolicy.CONFIGURABLE,
+          channels: [
+            { channel: 'in_app', enabled: true, defaultEnabled: true, inherited: true },
+            { channel: 'push_mobile', enabled: false, defaultEnabled: false, inherited: true },
+          ],
+        },
+      ],
+    });
+    mocks.updatePreferences.mockResolvedValue({ preferences: [] });
+  });
+
+  afterEach(() => {
+    setActiveLocale('en-US');
+    cleanup();
+  });
+
+  it('renders localized inbox category badges and preference labels across locales and sends raw wire codes on toggle', async () => {
+    const qc = makeQueryClient();
+    render(
+      <PortalProviders queryClient={qc}>
+        <NotificationsPanel />
+      </PortalProviders>,
+    );
+
+    const en = getMessages('en-US');
+    expect(await screen.findByText(en.notifications_category_security())).toBeTruthy();
+    expect(screen.getByText(en.notifications_category_service_mandatory())).toBeTruthy();
+    expect(screen.getByText(en.notifications_category_operational())).toBeTruthy();
+    expect(screen.getByText('Workspace alerts')).toBeTruthy();
+
+    // Raw wire codes are never rendered as visible badge labels.
+    expect(screen.queryByText('SECURITY')).toBeNull();
+    expect(screen.queryByText('SERVICE_MANDATORY')).toBeNull();
+    expect(screen.queryByText('OPERATIONAL')).toBeNull();
+    expect(screen.queryByText('WORKSPACE_ALERTS')).toBeNull();
+
+    // Switch to Preferences tab and inspect localized categories and channels.
+    fireEvent.click(screen.getByRole('tab', { name: en.notifications_preferencesTab() }));
+    expect(await screen.findByText(en.notifications_category_team())).toBeTruthy();
+    expect(screen.getByText(en.notifications_category_service_mandatory())).toBeTruthy();
+    expect(screen.getAllByText(en.notifications_channel_in_app())).toHaveLength(2);
+    expect(screen.getByText(en.notifications_channel_email())).toBeTruthy();
+    expect(screen.getByText('Push mobile')).toBeTruthy();
+
+    expect(screen.queryByText('in_app')).toBeNull();
+    expect(screen.queryByText('email')).toBeNull();
+    expect(screen.queryByText('push_mobile')).toBeNull();
+    expect(screen.queryByText('TEAM')).toBeNull();
+
+    // Toggling the configurable TEAM / in_app switch must still submit raw wire codes.
+    const switches = screen.getAllByRole('switch');
+    const teamInAppSwitch = switches[2];
+    expect(teamInAppSwitch).toBeTruthy();
+    if (teamInAppSwitch) {
+      fireEvent.click(teamInAppSwitch);
+    }
+
+    await waitFor(() => {
+      expect(mocks.updatePreferences).toHaveBeenCalledWith({
+        patches: [
+          {
+            category: 'TEAM',
+            channel: 'in_app',
+            action: { case: 'enabled', value: false },
+          },
+        ],
+      });
+    });
+
+    // Switching active locale updates preference category and channel labels reactively.
+    act(() => {
+      setActiveLocale('zh-CN');
+    });
+    const zh = getMessages('zh-CN');
+    expect(await screen.findByText(zh.notifications_category_team())).toBeTruthy();
+    expect(screen.getByText(zh.notifications_category_service_mandatory())).toBeTruthy();
+    expect(screen.getAllByText(zh.notifications_channel_in_app())).toHaveLength(2);
+    expect(screen.getByText(zh.notifications_channel_email())).toBeTruthy();
+
+    act(() => {
+      setActiveLocale('ja-JP');
+    });
+    const ja = getMessages('ja-JP');
+    expect(await screen.findByText(ja.notifications_category_team())).toBeTruthy();
+    expect(screen.getByText(ja.notifications_category_service_mandatory())).toBeTruthy();
+    expect(screen.getAllByText(ja.notifications_channel_in_app())).toHaveLength(2);
+    expect(screen.getByText(ja.notifications_channel_email())).toBeTruthy();
+  });
+
+  it('composes PortalProviders and local NotificationsPanel category/channel resolvers in precedence order', async () => {
+    const qc = makeQueryClient();
+
+    render(
+      <PortalProviders
+        queryClient={qc}
+        resolveNotificationCategory={providerCategoryResolver}
+        resolveNotificationChannel={providerChannelResolver}
+      >
+        <NotificationsPanel resolveCategory={localCategoryResolver} resolveChannel={localChannelResolver} />
+      </PortalProviders>,
+    );
+
+    // Inbox tab picks up PortalProviders custom category label.
+    expect(await screen.findByText('Provider Workspace Alerts')).toBeTruthy();
+
+    // Preferences tab applies local override > PortalProviders > built-in OSS catalog.
+    fireEvent.click(screen.getByRole('tab', { name: getMessages('en-US').notifications_preferencesTab() }));
+    expect(await screen.findByText('Local Team Override')).toBeTruthy();
+    expect(screen.getByText('Local Email Override')).toBeTruthy();
+    expect(screen.getByText('Provider Mobile Push')).toBeTruthy();
+    expect(screen.getAllByText(getMessages('en-US').notifications_channel_in_app())).toHaveLength(2);
   });
 });

@@ -8,6 +8,8 @@ import { StepUpProvider } from '#features/auth/StepUpProvider';
 import { PortalErrorProvider } from '#shared/api/errorContext';
 import { portalErrorTracker } from '#shared/api/errorTracking';
 import type { PortalErrorCodeResolver } from '#shared/api/errors';
+import { PortalNotificationProvider } from '#shared/api/notificationContext';
+import type { NotificationCategoryLabelResolver, NotificationChannelLabelResolver } from '#shared/api/notifications';
 import { portalTransport } from '#shared/api/transport';
 import { PortalLifecycleContext, type PortalLifecycleHandlers } from '#shared/auth/lifecycleContext';
 import { initLocale, useLocale, useMessages } from '#shared/i18n';
@@ -58,6 +60,10 @@ export interface PortalProvidersProps {
   readonly queryClient?: QueryClient;
   /** Optional host-domain error code resolver merged ahead of the OSS error catalog. */
   readonly resolveErrorCode?: PortalErrorCodeResolver;
+  /** Optional host-domain notification category label resolver merged ahead of built-in OSS categories. */
+  readonly resolveNotificationCategory?: NotificationCategoryLabelResolver;
+  /** Optional host-domain notification channel label resolver merged ahead of built-in channels. */
+  readonly resolveNotificationChannel?: NotificationChannelLabelResolver;
   /** Invoked when the active team changes via useSwitchTeam. */
   readonly onTeamChanged?: (teamId: string) => void;
   /** Invoked when the user signs out or the session expires (401). */
@@ -98,6 +104,8 @@ export function PortalProviders({
   children,
   queryClient,
   resolveErrorCode,
+  resolveNotificationCategory,
+  resolveNotificationChannel,
   onTeamChanged,
   onLoggedOut,
 }: PortalProvidersProps) {
@@ -113,17 +121,22 @@ export function PortalProviders({
     <TransportProvider transport={portalTransport}>
       <QueryClientProvider client={resolvedQueryClient}>
         <PortalErrorProvider resolveErrorCode={resolveErrorCode}>
-          <PortalUiLabelsProvider>
-            <TooltipProvider>
-              <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
-                <PortalRuntimeSync />
-                <StepUpProvider>
-                  {children}
-                  <AppToaster />
-                </StepUpProvider>
-              </PortalLifecycleContext.Provider>
-            </TooltipProvider>
-          </PortalUiLabelsProvider>
+          <PortalNotificationProvider
+            resolveCategory={resolveNotificationCategory}
+            resolveChannel={resolveNotificationChannel}
+          >
+            <PortalUiLabelsProvider>
+              <TooltipProvider>
+                <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
+                  <PortalRuntimeSync />
+                  <StepUpProvider>
+                    {children}
+                    <AppToaster />
+                  </StepUpProvider>
+                </PortalLifecycleContext.Provider>
+              </TooltipProvider>
+            </PortalUiLabelsProvider>
+          </PortalNotificationProvider>
         </PortalErrorProvider>
       </QueryClientProvider>
     </TransportProvider>

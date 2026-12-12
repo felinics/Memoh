@@ -13,6 +13,7 @@
     "#paraglide/*": "./src/paraglide/*.js",
     "#shared/i18n": "./src/shared/i18n/index.ts",
     "#shared/api/errorContext": "./src/shared/api/errorContext.tsx",
+    "#shared/api/notificationContext": "./src/shared/api/notificationContext.tsx",
     "#shared/api/*": "./src/shared/api/*.ts",
     "#shared/auth/*": "./src/shared/auth/*.ts",
     "#shared/lib/*": "./src/shared/lib/*.ts",

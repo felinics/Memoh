@@ -19,6 +19,8 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { notificationClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { useNotificationLabels } from '#shared/api/notificationContext';
+import type { NotificationCategoryLabelResolver, NotificationChannelLabelResolver } from '#shared/api/notifications';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
@@ -64,10 +66,18 @@ function NotificationRowsSkeleton() {
   );
 }
 
-export function NotificationsPanel() {
+export interface NotificationsPanelProps {
+  /** Optional local category label resolver merged ahead of PortalProviders and built-in OSS labels. */
+  readonly resolveCategory?: NotificationCategoryLabelResolver;
+  /** Optional local channel label resolver merged ahead of PortalProviders and built-in labels. */
+  readonly resolveChannel?: NotificationChannelLabelResolver;
+}
+
+export function NotificationsPanel({ resolveCategory, resolveChannel }: NotificationsPanelProps = {}) {
   const m = useMessages();
   const { locale } = useLocale();
   const { formatError } = usePortalErrorFormatter();
+  const { formatCategory, formatChannel } = useNotificationLabels({ resolveCategory, resolveChannel });
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<NotificationTab>('inbox');
   const [filter, setFilter] = useState<InboxFilter>('all');
@@ -308,7 +318,7 @@ export function NotificationsPanel() {
                           <span className="inline-flex flex-wrap items-center gap-2">
                             {unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
                             <span className={unread ? 'font-medium text-ink' : 'text-ink-2'}>{item.title}</span>
-                            <Badge tone={severityTone(item.severity)}>{item.category}</Badge>
+                            <Badge tone={severityTone(item.severity)}>{formatCategory(item.category)}</Badge>
                           </span>
                         }
                         description={
@@ -396,14 +406,14 @@ export function NotificationsPanel() {
                   return (
                     <SettingsSection
                       key={cat.category}
-                      title={cat.category}
+                      title={formatCategory(cat.category)}
                       action={required ? <Badge tone="neutral">{m.notifications_requiredPolicy()}</Badge> : undefined}
                     >
                       {cat.channels.map((ch) => {
                         const prefKey = `${cat.category}:${ch.channel}`;
                         const updatingThis = updatePrefMutation.isPending && pendingPrefKey === prefKey;
                         return (
-                          <SettingsRow key={prefKey} label={ch.channel}>
+                          <SettingsRow key={prefKey} label={formatChannel(ch.channel)}>
                             <div className="flex items-center gap-2">
                               {updatingThis && <Spinner size="xs" />}
                               <Switch

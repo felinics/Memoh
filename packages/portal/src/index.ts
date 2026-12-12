@@ -57,8 +57,8 @@ export {
 export { MfaPage } from './features/auth/MfaPage';
 export { SignupCompletePage } from './features/auth/SignupCompletePage';
 export { WorkspaceHomePage } from './features/home/WorkspaceHomePage';
-export { NotificationsPage } from './features/notifications/NotificationsPage';
-export { NotificationsPanel } from './features/notifications/NotificationsPanel';
+export { NotificationsPage, type NotificationsPageProps } from './features/notifications/NotificationsPage';
+export { NotificationsPanel, type NotificationsPanelProps } from './features/notifications/NotificationsPanel';
 export { AboutSection } from './features/preferences/AboutSection';
 export { AppearanceSection } from './features/preferences/AppearanceSection';
 export { TeamSection } from './features/team/TeamSection';
@@ -120,6 +120,28 @@ export {
   type PortalErrorCodeResolver,
   type PortalErrorFormatOptions,
 } from './shared/api/errors';
+export {
+  PortalNotificationContext,
+  PortalNotificationProvider,
+  useNotificationLabels,
+  usePortalNotificationResolvers,
+  type NotificationLabelFormatter,
+  type PortalNotificationContextValue,
+  type PortalNotificationProviderProps,
+} from './shared/api/notificationContext';
+export {
+  OSS_NOTIFICATION_CATEGORIES,
+  OSS_NOTIFICATION_CHANNELS,
+  formatNotificationCategoryLabel,
+  formatNotificationChannelLabel,
+  type FormatNotificationCategoryOptions,
+  type FormatNotificationChannelOptions,
+  type NotificationCategoryLabelResolver,
+  type NotificationChannelLabelResolver,
+  type NotificationLabelResolvers,
+  type OssNotificationCategory,
+  type OssNotificationChannel,
+} from './shared/api/notifications';
 export { portalQueryKeys } from './shared/api/queryKeys';
 export { TEAM_ID_HEADER, createPortalTransport, portalTransport } from './shared/api/transport';
 
