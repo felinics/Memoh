@@ -135,7 +135,7 @@ var (
 	}
 )
 
-// IAMOptions customizes IAM fixture seeding with additional scopes or tenancy mode.
+// IAMOptions customizes IAM fixture seeding with additional scopes, tenancy mode, or interactive factor fixtures.
 type IAMOptions struct {
 	// ExtraPATScopes appends extra permission scopes to seeded owner personal access tokens.
 	ExtraPATScopes []string
@@ -143,6 +143,20 @@ type IAMOptions struct {
 	ExtraTeamKeyScopes []string
 	// SingleTenant restricts seeded teams to the primary DevTeamID and records public.iam_instance_state.
 	SingleTenant bool
+	// SeedLocalPasswords writes deterministic OWASP Argon2id password hashes to public.iam_user_passwords
+	// for named interactive accounts (and the anchor suspended user). Leave false for passwordless deployments.
+	SeedLocalPasswords bool
+	// LocalPassword overrides DefaultLocalPassword when SeedLocalPasswords is true.
+	LocalPassword string
+	// TOTPEncryptionKey enables deterministic verified TOTP + recovery-code seeding for the
+	// designated MFA customer anchor (admin-2) when at least 32 characters.
+	TOTPEncryptionKey string
+	// TOTPKeyID is the AEAD key identifier paired with TOTPEncryptionKey (defaults to "v1").
+	TOTPKeyID string
+	// OTPPepper is the HMAC pepper used for recovery codes (falls back to HKDF from TOTPEncryptionKey when empty).
+	OTPPepper string
+	// TOTPIssuer is the display issuer embedded in otpauth:// URIs (defaults to "Memoh").
+	TOTPIssuer string
 }
 
 // SeededCustomer describes one named interactive customer account provisioned in both Postgres and Dex.
@@ -227,6 +241,14 @@ type IAMSummary struct {
 	PATToken string
 	// TeamAPIKeyToken is the plaintext primary team API key.
 	TeamAPIKeyToken string
+	// LocalPassword is the plaintext local development password seeded when IAMOptions.SeedLocalPasswords is true.
+	LocalPassword string
+	// SuspendedEmail is the anchor suspended user email when IncludeSuspendedUser is enabled.
+	SuspendedEmail string
+	// PendingInvitation is the deterministic pending team invitation on memoh-dev when seeded.
+	PendingInvitation *SeededInvitation
+	// MFAAccount is the deterministic TOTP MFA customer account (admin-2) when seeded.
+	MFAAccount *SeededMFAAccount
 
 	// Customers lists all named interactive customer accounts (1..N owners, admins, members).
 	Customers []SeededCustomer
@@ -257,6 +279,12 @@ type IAMSummary struct {
 	PATs int
 	// SecurityEvents is the count of seeded auth security events.
 	SecurityEvents int
+	// LocalPasswords is the count of seeded local password credentials.
+	LocalPasswords int
+	// TOTPFactors is the count of seeded verified TOTP factors.
+	TOTPFactors int
+	// RecoveryCodes is the count of seeded single-use MFA recovery codes.
+	RecoveryCodes int
 }
 
 type iamTeamFixture struct {
@@ -395,10 +423,15 @@ func newIAMSummaryFromPlan(plan iamSeedPlan) IAMSummary {
 	for _, u := range plan.extraUsers {
 		extraUserIDs = append(extraUserIDs, u.ID)
 	}
+	suspendedEmail := ""
+	if plan.spec.Actors.IncludeSuspendedUser {
+		suspendedEmail = SuspendedEmail
+	}
 	return IAMSummary{
 		FounderID:            plan.named[0].customer.UserID,
 		DevTeamID:            plan.teams[0].team.ID,
 		CustomerSessionToken: plan.named[0].customer.SessionToken,
+		SuspendedEmail:       suspendedEmail,
 		Customers:            customers,
 		UsersList:            slices.Clone(plan.users),
 		TeamsList:            teamsList,

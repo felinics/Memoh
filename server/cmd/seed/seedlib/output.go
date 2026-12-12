@@ -30,6 +30,12 @@ type CoreCounts struct {
 	PATs int `json:"personal_access_tokens"`
 	// SecurityEvents is the number of seeded IAM security events.
 	SecurityEvents int `json:"auth_security_events"`
+	// LocalPasswords is the number of seeded customer local password credentials.
+	LocalPasswords int `json:"local_passwords"`
+	// TOTPFactors is the number of seeded verified customer TOTP factors.
+	TOTPFactors int `json:"totp_factors"`
+	// RecoveryCodes is the number of seeded customer MFA recovery codes.
+	RecoveryCodes int `json:"recovery_codes"`
 	// InboxItems is the number of seeded notification inbox items.
 	InboxItems int `json:"inbox_items"`
 	// Preferences is the number of seeded 4NF notification preference rows.
@@ -66,6 +72,9 @@ func NewCoreCounts(iamRes IAMSummary, notifRes NotificationsSummary) CoreCounts 
 		TeamAPIKeys:     iamRes.TeamAPIKeys,
 		PATs:            iamRes.PATs,
 		SecurityEvents:  iamRes.SecurityEvents,
+		LocalPasswords:  iamRes.LocalPasswords,
+		TOTPFactors:     iamRes.TOTPFactors,
+		RecoveryCodes:   iamRes.RecoveryCodes,
 		InboxItems:      notifRes.InboxItems,
 		Preferences:     notifRes.Preferences,
 	}

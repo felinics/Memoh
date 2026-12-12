@@ -49,6 +49,8 @@ type seedOptions struct {
 	specOverrides  []seedlib.CoreSpecOverride
 	oidcOutPath    string
 	renderOIDCOnly bool
+	totpOnly       bool
+	totpSecret     string
 	jsonOut        bool
 	stdout         io.Writer
 	stderr         io.Writer
@@ -72,6 +74,8 @@ type rawCLIFlags struct {
 	inboxItems     int
 	oidcOut        string
 	renderOIDCOnly bool
+	totpOnly       bool
+	totpSecret     string
 	jsonOut        bool
 }
 
@@ -112,6 +116,8 @@ func parseCLIFlags(fs *flag.FlagSet, args []string) (seedOptions, error) {
 		specOverrides:  overrides,
 		oidcOutPath:    strings.TrimSpace(f.oidcOut),
 		renderOIDCOnly: f.renderOIDCOnly,
+		totpOnly:       f.totpOnly,
+		totpSecret:     strings.TrimSpace(f.totpSecret),
 		jsonOut:        f.jsonOut,
 	}, nil
 }
@@ -134,6 +140,8 @@ func registerCLIFlags(fs *flag.FlagSet, f *rawCLIFlags) {
 	fs.IntVar(&f.inboxItems, "inbox-items", 0, "number of personal inbox notification items")
 	fs.StringVar(&f.oidcOut, "oidc-out", "", "optional path to render synchronized Dex Mock OIDC YAML")
 	fs.BoolVar(&f.renderOIDCOnly, "render-oidc-only", false, "render Dex Mock OIDC YAML without connecting to PostgreSQL")
+	fs.BoolVar(&f.totpOnly, "totp", false, "compute a live 6-digit TOTP code without connecting to PostgreSQL")
+	fs.StringVar(&f.totpSecret, "totp-secret", "", "optional Base32 secret or otpauth:// URI for -totp (defaults to seeded admin-2)")
 	fs.BoolVar(&f.jsonOut, "json", false, "output machine-readable JSON credentials and URLs to stdout")
 }
 
@@ -219,6 +227,9 @@ func runWithOptions(parent context.Context, opts seedOptions) error {
 	if err != nil {
 		return err
 	}
+	if opts.totpOnly {
+		return runTOTPOnly(opts, spec)
+	}
 	if opts.renderOIDCOnly {
 		return runRenderOIDCOnly(opts, spec)
 	}
@@ -278,6 +289,42 @@ func migrateAndSeed(ctx context.Context, cfg bootstrap.AllInOneConfig, spec seed
 	return report, nil
 }
 
+func runTOTPOnly(opts seedOptions, spec seedlib.CoreSpec) error {
+	secret := seedlib.DeterministicMFATOTPSecret(spec.Seed)
+	account := seedlib.DefaultMFAAccountEmail
+	if opts.totpSecret != "" {
+		parsedSecret, label, err := seedlib.ParseTOTPSecretInput(opts.totpSecret)
+		if err != nil {
+			return err
+		}
+		secret = parsedSecret
+		account = label
+	}
+	code, remainingSec, err := seedlib.GenerateTOTPCodeWithTTL(secret, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("generate totp code: %w", err)
+	}
+	out := opts.stdout
+	if out == nil {
+		out = os.Stdout
+	}
+	if opts.jsonOut {
+		return seedlib.WriteJSONReport(out, struct {
+			Account          string `json:"account"`
+			Secret           string `json:"secret"`
+			Code             string `json:"code"`
+			RemainingSeconds int    `json:"remaining_seconds"`
+		}{
+			Account:          account,
+			Secret:           secret,
+			Code:             code,
+			RemainingSeconds: remainingSec,
+		})
+	}
+	_, err = fmt.Fprintf(out, "TOTP: %s (valid %ds · %s)\n", code, remainingSec, account)
+	return err
+}
+
 func runRenderOIDCOnly(opts seedOptions, spec seedlib.CoreSpec) error {
 	rendered, err := renderOSSOIDCConfig(spec)
 	if err != nil {
@@ -325,9 +372,18 @@ func seedFixtures(
 	spec seedlib.CoreSpec,
 	now time.Time,
 ) (seedReport, error) {
-	credEnv := seedlib.ResolveCredentialEnv(cfg.IAM.CredentialEnvironment)
+	resolvedCfg, err := cfg.ResolveSecurityDefaults()
+	if err != nil {
+		return seedReport{}, err
+	}
+	credEnv := seedlib.ResolveCredentialEnv(resolvedCfg.IAM.CredentialEnvironment)
 	iamRes, err := seedlib.SeedIAMFixtures(ctx, conns, spec, credEnv, now, seedlib.IAMOptions{
-		SingleTenant: cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+		SingleTenant:       resolvedCfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+		SeedLocalPasswords: resolvedCfg.IAM.LocalPassword.Enabled,
+		TOTPEncryptionKey:  resolvedCfg.IAM.TOTPEncryptionKey.ExposeSecret(),
+		TOTPKeyID:          resolvedCfg.IAM.TOTPKeyID,
+		OTPPepper:          resolvedCfg.IAM.OTPPepper.ExposeSecret(),
+		TOTPIssuer:         resolvedCfg.IAM.TOTPIssuer,
 	})
 	if err != nil {
 		return seedReport{}, err
@@ -337,7 +393,7 @@ func seedFixtures(
 	if err != nil {
 		return seedReport{}, err
 	}
-	return buildSeedReport(cfg, spec, credEnv, iamRes, notifRes), nil
+	return buildSeedReport(resolvedCfg, spec, credEnv, iamRes, notifRes), nil
 }
 
 func buildSeedReport(
@@ -352,21 +408,27 @@ func buildSeedReport(
 	if spec.Actors.IncludeJITCustomer {
 		jitEmail = seedlib.JITCustomerEmail
 	}
+	urls := buildSeedURLs(cfg)
+	pendingInv := resolvePendingInvitation(urls.WebPortal, cfg.IAM.Routes.TeamInvitePathPrefix, iamRes.PendingInvitation)
 	return seedReport{
-		Spec:             spec,
-		Profile:          string(spec.Profile),
-		Env:              cfg.Env,
-		FounderUserID:    userTypeID,
-		FounderUserUUID:  iamRes.FounderID,
-		FounderEmail:     founderEmail,
-		DevTeamID:        teamTypeID,
-		DevTeamUUID:      iamRes.DevTeamID,
-		DevTeamSlug:      devTeamSlug,
-		CredentialEnv:    credEnv,
-		Customers:        iamRes.Customers,
-		JITCustomerEmail: jitEmail,
-		URLs:             buildSeedURLs(cfg),
+		Spec:              spec,
+		Profile:           string(spec.Profile),
+		Env:               cfg.Env,
+		FounderUserID:     userTypeID,
+		FounderUserUUID:   iamRes.FounderID,
+		FounderEmail:      founderEmail,
+		DevTeamID:         teamTypeID,
+		DevTeamUUID:       iamRes.DevTeamID,
+		DevTeamSlug:       devTeamSlug,
+		CredentialEnv:     credEnv,
+		Customers:         iamRes.Customers,
+		SuspendedEmail:    iamRes.SuspendedEmail,
+		JITCustomerEmail:  jitEmail,
+		MFAAccount:        iamRes.MFAAccount,
+		PendingInvitation: pendingInv,
+		URLs:              urls,
 		Credentials: seedCredentials{
+			LocalPassword:         iamRes.LocalPassword,
 			CustomerSessionCookie: iampub.LocalSessionCookieName + "=" + iamRes.CustomerSessionToken,
 			CustomerSessionToken:  iamRes.CustomerSessionToken,
 			PersonalAccessToken:   iamRes.PATToken,
@@ -376,9 +438,26 @@ func buildSeedReport(
 	}
 }
 
+func resolvePendingInvitation(webPortalURL, invitePathPrefix string, inv *seedlib.SeededInvitation) *seedlib.SeededInvitation {
+	if inv == nil {
+		return nil
+	}
+	cp := *inv
+	prefix := strings.TrimSpace(invitePathPrefix)
+	if prefix == "" {
+		prefix = "/teams/invites/"
+	}
+	if !strings.HasPrefix(prefix, "/") {
+		prefix = "/" + prefix
+	}
+	cp.URL = strings.TrimRight(webPortalURL, "/") + prefix + cp.Token
+	return &cp
+}
+
 func buildSeedURLs(cfg bootstrap.AllInOneConfig) seedURLs {
 	urls := seedURLs{
 		PublicAPI: seedlib.FormatListenURL(cfg.PublicHTTP.Addr, "http://127.0.0.1:18080"),
+		WebPortal: seedlib.ResolveWebPortalURL(cfg.IAM.FrontendBaseURL),
 		Mailpit:   seedlib.ResolveDevPortURL("DEV_MAILPIT_HTTP_PORT", "", seedlib.DefaultMailpitURL),
 		S3Console: seedlib.ResolveDevPortURL("DEV_S3_CONSOLE_PORT", "", seedlib.DefaultS3ConsoleURL),
 		MockOIDC:  seedlib.ResolveDevPortURL("DEV_MOCK_OIDC_PORT", "/default", seedlib.DefaultMockOIDCURL),

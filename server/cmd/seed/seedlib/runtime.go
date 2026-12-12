@@ -26,6 +26,8 @@ const (
 	// ProfileScale seeds large-volume multi-user and multi-team fixtures for pagination and load checks.
 	ProfileScale = Profile("scale")
 
+	// DefaultWebPortalURL is the default local customer Web Portal URL.
+	DefaultWebPortalURL = "http://localhost:3000"
 	// DefaultMailpitURL is the default local Mailpit web UI URL.
 	DefaultMailpitURL = "http://127.0.0.1:18025"
 	// DefaultS3ConsoleURL is the default local object storage console URL.
@@ -172,6 +174,17 @@ func ResolveDevPortURL(envVar, suffix, fallback string) string {
 		return "http://127.0.0.1:" + port + suffix
 	}
 	return fallback
+}
+
+// ResolveWebPortalURL resolves the customer Web Portal origin from DEV_WEB_PORT, frontendBaseURL, or DefaultWebPortalURL.
+func ResolveWebPortalURL(frontendBaseURL string) string {
+	if port := strings.TrimSpace(os.Getenv("DEV_WEB_PORT")); port != "" {
+		return "http://localhost:" + port
+	}
+	if raw := strings.TrimSpace(frontendBaseURL); raw != "" {
+		return strings.TrimRight(raw, "/")
+	}
+	return DefaultWebPortalURL
 }
 
 // FormatSeedIDs converts founder user and dev team UUIDs into canonical TypeID strings.

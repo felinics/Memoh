@@ -13,6 +13,7 @@ type seedCounts = seedlib.CoreCounts
 
 type seedURLs struct {
 	PublicAPI   string `json:"public_api"`
+	WebPortal   string `json:"web_portal,omitzero"`
 	InternalRPC string `json:"internal_rpc,omitzero"`
 	Pprof       string `json:"pprof,omitzero"`
 	Mailpit     string `json:"mailpit"`
@@ -22,6 +23,7 @@ type seedURLs struct {
 }
 
 type seedCredentials struct {
+	LocalPassword         string `json:"local_password,omitzero"`
 	CustomerSessionCookie string `json:"customer_session_cookie"`
 	CustomerSessionToken  string `json:"customer_session_token"`
 	PersonalAccessToken   string `json:"personal_access_token"`
@@ -29,23 +31,26 @@ type seedCredentials struct {
 }
 
 type seedReport struct {
-	Spec              seedlib.CoreSpec         `json:"spec"`
-	Profile           string                   `json:"profile"`
-	Env               string                   `json:"env"`
-	FounderUserID     string                   `json:"founder_user_id"`
-	FounderUserUUID   uuid.UUID                `json:"founder_user_uuid"`
-	FounderEmail      string                   `json:"founder_email"`
-	DevTeamID         string                   `json:"dev_team_id"`
-	DevTeamUUID       uuid.UUID                `json:"dev_team_uuid"`
-	DevTeamSlug       string                   `json:"dev_team_slug"`
-	CredentialEnv     string                   `json:"credential_env"`
-	Customers         []seedlib.SeededCustomer `json:"customers"`
-	JITCustomerEmail  string                   `json:"jit_customer_email,omitzero"`
-	OIDCConfigPath    string                   `json:"oidc_config_path,omitzero"`
-	OIDCConfigChanged bool                     `json:"oidc_config_changed,omitzero"`
-	URLs              seedURLs                 `json:"urls"`
-	Credentials       seedCredentials          `json:"credentials"`
-	Counts            seedCounts               `json:"counts"`
+	Spec              seedlib.CoreSpec          `json:"spec"`
+	Profile           string                    `json:"profile"`
+	Env               string                    `json:"env"`
+	FounderUserID     string                    `json:"founder_user_id"`
+	FounderUserUUID   uuid.UUID                 `json:"founder_user_uuid"`
+	FounderEmail      string                    `json:"founder_email"`
+	DevTeamID         string                    `json:"dev_team_id"`
+	DevTeamUUID       uuid.UUID                 `json:"dev_team_uuid"`
+	DevTeamSlug       string                    `json:"dev_team_slug"`
+	CredentialEnv     string                    `json:"credential_env"`
+	Customers         []seedlib.SeededCustomer  `json:"customers"`
+	SuspendedEmail    string                    `json:"suspended_email,omitzero"`
+	JITCustomerEmail  string                    `json:"jit_customer_email,omitzero"`
+	MFAAccount        *seedlib.SeededMFAAccount `json:"mfa_account,omitzero"`
+	PendingInvitation *seedlib.SeededInvitation `json:"pending_invitation,omitzero"`
+	OIDCConfigPath    string                    `json:"oidc_config_path,omitzero"`
+	OIDCConfigChanged bool                      `json:"oidc_config_changed,omitzero"`
+	URLs              seedURLs                  `json:"urls"`
+	Credentials       seedCredentials           `json:"credentials"`
+	Counts            seedCounts                `json:"counts"`
 }
 
 func writeCheatSheet(w io.Writer, report seedReport) error {
@@ -65,13 +70,19 @@ func writeCheatSheet(w io.Writer, report seedReport) error {
 		"Team Header:             X-Memoh-Team-ID: " + report.DevTeamID,
 	}
 
+	customerHeader := "--- Customer Accounts (Mock OIDC password: " + seedlib.DefaultDevPassword + ") ---"
+	if report.Credentials.LocalPassword != "" {
+		customerHeader = fmt.Sprintf("--- Customer Accounts (Local Password: %s | Mock OIDC: %s) ---",
+			report.Credentials.LocalPassword, seedlib.DefaultDevPassword)
+	}
+
 	return seedlib.WriteCheatSheet(w, seedlib.CheatSheetSpec{
 		Title:  "=== Memoh OSS Dev Seed Cheat Sheet ===",
 		Footer: "======================================",
 		Sections: []seedlib.CheatSheetSection{
 			{Lines: headerLines},
 			{
-				Header: "--- Customer Accounts (Mock OIDC password: " + seedlib.DefaultDevPassword + ") ---",
+				Header: customerHeader,
 				Lines:  customerLines,
 			},
 			{
@@ -80,9 +91,7 @@ func writeCheatSheet(w io.Writer, report seedReport) error {
 			},
 			{
 				Header: "--- Browser / Interactive Login ---",
-				Lines: []string{
-					"Customer Login:  founder@dev.memoh.ai via Email OTP (check Mailpit UI) or Mock OIDC (" + seedlib.DefaultDevPassword + ")",
-				},
+				Lines:  buildInteractiveLoginLines(report),
 			},
 			{
 				Header: "--- Real DB-Hashed Dev Credentials (Primary Owner #1) ---",
@@ -90,6 +99,28 @@ func writeCheatSheet(w io.Writer, report seedReport) error {
 			},
 		},
 	})
+}
+
+func buildInteractiveLoginLines(report seedReport) []string {
+	var lines []string
+	if report.Credentials.LocalPassword != "" {
+		lines = append(lines, fmt.Sprintf("Local Password (default): founder@dev.memoh.ai / %s (all named accounts above)", report.Credentials.LocalPassword))
+		lines = append(lines, fmt.Sprintf("Mock OIDC (optional):     founder@dev.memoh.ai / %s (when iam.oauth.oidc.enabled=true)", seedlib.DefaultDevPassword))
+	} else {
+		lines = append(lines, "Customer Login:           founder@dev.memoh.ai via Email OTP (check Mailpit UI) or Mock OIDC ("+seedlib.DefaultDevPassword+")")
+	}
+	if report.MFAAccount != nil {
+		recoveryPreview := ""
+		if len(report.MFAAccount.RecoveryCodes) >= 2 {
+			recoveryPreview = fmt.Sprintf("; recovery: %s, %s (+%d in JSON=1)",
+				report.MFAAccount.RecoveryCodes[0], report.MFAAccount.RecoveryCodes[1], len(report.MFAAccount.RecoveryCodes)-2)
+		}
+		lines = append(lines, fmt.Sprintf("TOTP MFA / Step-Up:       %s (secret: %s%s)", report.MFAAccount.Email, report.MFAAccount.TOTPSecret, recoveryPreview))
+	}
+	if report.PendingInvitation != nil {
+		lines = append(lines, fmt.Sprintf("Team Invite Link:         %s (%s, %s)", report.PendingInvitation.URL, report.PendingInvitation.Email, report.PendingInvitation.Role))
+	}
+	return lines
 }
 
 func buildHeaderLines(report seedReport) []string {
@@ -100,6 +131,9 @@ func buildHeaderLines(report seedReport) []string {
 	lines := []string{
 		"Profile:       " + specSummary,
 		"Public API:    " + report.URLs.PublicAPI,
+	}
+	if report.URLs.WebPortal != "" {
+		lines = append(lines, "Web Portal:    "+report.URLs.WebPortal+" (start: mise run web)")
 	}
 	if report.URLs.InternalRPC != "" {
 		lines = append(lines, "Internal RPC:  "+report.URLs.InternalRPC)
@@ -133,6 +167,12 @@ func buildCustomerLines(report seedReport) []string {
 		if line := seedlib.FormatRoleEmailSummary(role, byRole[role]); line != "" {
 			lines = append(lines, line)
 		}
+	}
+	if report.SuspendedEmail != "" {
+		lines = append(lines, fmt.Sprintf("%-14s %s (suspended anchor; verifies login rejection)", "SUSPENDED:", report.SuspendedEmail))
+	}
+	if report.MFAAccount != nil {
+		lines = append(lines, fmt.Sprintf("%-14s %s (verified TOTP + %d recovery codes)", "MFA (TOTP):", report.MFAAccount.Email, len(report.MFAAccount.RecoveryCodes)))
 	}
 	if report.JITCustomerEmail != "" {
 		lines = append(lines, fmt.Sprintf("%-14s %s (unseeded in DB; tests fresh OIDC JIT signup)", "JIT OIDC:", report.JITCustomerEmail))

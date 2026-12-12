@@ -108,6 +108,67 @@ func TestSeedCLIArgsAndRenderOIDCOnly(t *testing.T) {
 			t.Fatal("expected conflicting -teams/-extra-teams to fail")
 		}
 	})
+
+	t.Run("totp_only_default_custom_uri_and_invalid", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		fs := flag.NewFlagSet("seed", flag.ContinueOnError)
+		opts, err := parseCLIFlags(fs, []string{"-totp", "-json"})
+		if err != nil {
+			t.Fatalf("parseCLIFlags(-totp -json): %v", err)
+		}
+		opts.stdout = &out
+		opts.stderr = &bytes.Buffer{}
+		if runErr := runWithOptions(t.Context(), opts); runErr != nil {
+			t.Fatalf("runWithOptions(-totp -json): %v", runErr)
+		}
+		var res struct {
+			Account          string `json:"account"`
+			Secret           string `json:"secret"`
+			Code             string `json:"code"`
+			RemainingSeconds int    `json:"remaining_seconds"`
+		}
+		if unmarshalErr := json.Unmarshal(out.Bytes(), &res); unmarshalErr != nil {
+			t.Fatalf("unmarshal totp json: %v\nraw: %s", unmarshalErr, out.String())
+		}
+		if res.Account != seedlib.DefaultMFAAccountEmail ||
+			res.Secret != seedlib.DeterministicMFATOTPSecret(seedlib.DefaultSeed) ||
+			len(res.Code) != 6 || res.RemainingSeconds < 1 || res.RemainingSeconds > 30 {
+			t.Fatalf("unexpected default totp output: %+v", res)
+		}
+
+		// Custom otpauth:// URI input normalizes secret and extracts label.
+		out.Reset()
+		uri := "otpauth://totp/Memoh:custom@dev.memoh.ai?secret=jbsw-y3dp%20ehpk3pxp=&issuer=Memoh"
+		fsURI := flag.NewFlagSet("seed", flag.ContinueOnError)
+		optsURI, err := parseCLIFlags(fsURI, []string{"-totp", "-totp-secret=" + uri, "-json"})
+		if err != nil {
+			t.Fatalf("parseCLIFlags(uri): %v", err)
+		}
+		optsURI.stdout = &out
+		optsURI.stderr = &bytes.Buffer{}
+		if runErr := runWithOptions(t.Context(), optsURI); runErr != nil {
+			t.Fatalf("runWithOptions(uri): %v", runErr)
+		}
+		if unmarshalErr := json.Unmarshal(out.Bytes(), &res); unmarshalErr != nil {
+			t.Fatalf("unmarshal uri totp json: %v", unmarshalErr)
+		}
+		if res.Secret != "JBSWY3DPEHPK3PXP" || res.Account != "Memoh:custom@dev.memoh.ai" || len(res.Code) != 6 {
+			t.Fatalf("unexpected uri totp output: %+v", res)
+		}
+
+		// Invalid Base32 secret must fail loudly.
+		fsBad := flag.NewFlagSet("seed", flag.ContinueOnError)
+		optsBad, err := parseCLIFlags(fsBad, []string{"-totp", "-totp-secret=not-valid-base32!!!"})
+		if err != nil {
+			t.Fatalf("parseCLIFlags(bad): %v", err)
+		}
+		optsBad.stdout = &bytes.Buffer{}
+		optsBad.stderr = &bytes.Buffer{}
+		if runErr := runWithOptions(t.Context(), optsBad); runErr == nil {
+			t.Fatal("expected invalid base32 secret to fail")
+		}
+	})
 }
 
 func TestSeedRefusesNonDevEnvironments(t *testing.T) {
@@ -191,8 +252,12 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 		}
 		if first.Counts.Users != 2 || first.Counts.Teams != 1 || first.Counts.OAuthIdentities != 2 ||
 			first.Counts.Sessions != 2 || first.Counts.PATs != 2 || first.Counts.TeamAPIKeys != 1 ||
+			first.Counts.LocalPasswords != 2 || first.Counts.TOTPFactors != 0 || first.Counts.RecoveryCodes != 0 ||
 			first.Counts.SecurityEvents != 0 || first.Counts.InboxItems != 0 {
 			t.Fatalf("unexpected minimal counts: %+v", first.Counts)
+		}
+		if first.Credentials.LocalPassword != seedlib.DefaultLocalPassword || first.URLs.WebPortal == "" {
+			t.Fatalf("expected minimal OSS seed to expose local password and web portal URL: creds=%+v urls=%+v", first.Credentials, first.URLs)
 		}
 		if len(first.Customers) != 2 || first.Customers[0].Email != founderEmail || first.Customers[1].Email != "founder-2@dev.memoh.ai" {
 			t.Fatalf("unexpected minimal customers: %+v", first.Customers)
@@ -259,9 +324,17 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 		// Rich defaults: 6 named + 1 suspended anchor + 22 extra = 29 users; 4 anchors + 20 extra = 24 teams.
 		if rep1.Counts.Users != 29 || rep1.Counts.Teams != 24 || rep1.Counts.OAuthIdentities != 6 ||
 			rep1.Counts.Invitations < 10 || rep1.Counts.TeamAPIKeys < 25 || rep1.Counts.PATs < 15 ||
+			rep1.Counts.LocalPasswords != 7 || rep1.Counts.TOTPFactors != 1 || rep1.Counts.RecoveryCodes != 10 ||
 			rep1.Counts.SecurityEvents != seedlib.SecurityEventSeedCount ||
 			rep1.Counts.InboxItems != seedlib.DefaultRichInboxItems || rep1.Counts.Preferences < 15 {
 			t.Fatalf("unexpected rich seed counts: %+v", rep1.Counts)
+		}
+		if rep1.Credentials.LocalPassword != seedlib.DefaultLocalPassword ||
+			rep1.SuspendedEmail != seedlib.SuspendedEmail ||
+			rep1.URLs.WebPortal == "" ||
+			rep1.PendingInvitation == nil || rep1.PendingInvitation.Token == "" || !strings.Contains(rep1.PendingInvitation.URL, "/teams/invites/") ||
+			rep1.MFAAccount == nil || rep1.MFAAccount.Email != "admin-2@dev.memoh.ai" || rep1.MFAAccount.TOTPSecret == "" || len(rep1.MFAAccount.RecoveryCodes) != 10 {
+			t.Fatalf("unexpected rich interactive fixtures: creds=%+v urls=%+v inv=%+v mfa=%+v", rep1.Credentials, rep1.URLs, rep1.PendingInvitation, rep1.MFAAccount)
 		}
 
 		verifyRichDiversityInDB(t, testDB, rep1)
@@ -279,14 +352,23 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 		cheat := cheatOut.String()
 		for _, want := range []string{
 			"Memoh OSS Dev Seed Cheat Sheet",
+			"Web Portal:",
 			"OWNER (x2):",
 			"founder@dev.memoh.ai, founder-2@dev.memoh.ai",
 			"ADMIN (x2):",
 			"admin@dev.memoh.ai, admin-2@dev.memoh.ai",
 			"MEMBER (x2):",
 			"member@dev.memoh.ai, member-2@dev.memoh.ai",
+			"SUSPENDED:",
+			seedlib.SuspendedEmail,
+			"MFA (TOTP):",
+			"admin-2@dev.memoh.ai",
 			seedlib.JITCustomerEmail,
-			"founder@dev.memoh.ai via Email OTP",
+			"Local Password (default): founder@dev.memoh.ai / " + seedlib.DefaultLocalPassword,
+			"TOTP MFA / Step-Up:",
+			rep1.MFAAccount.TOTPSecret,
+			"Team Invite Link:",
+			rep1.PendingInvitation.URL,
 			rep1.Credentials.CustomerSessionCookie,
 			rep1.Credentials.PersonalAccessToken,
 			rep1.Credentials.TeamAPIKey,
@@ -575,6 +657,8 @@ func verifyLiveSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase, rep 
 		t.Fatalf("Team API Key GetCurrentTeam slug = %q, want %q", tkResp.GetTeam().GetSlug(), devTeamSlug)
 	}
 
+	verifyLiveLocalPasswordAndMFA(t, pubCli, rep)
+
 	badReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, pubSrv.URL+iamv1connect.TeamServiceGetCurrentTeamProcedure, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
@@ -650,6 +734,82 @@ func verifyLiveNoviceSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase
 	}
 	if len(inboxResp.GetItems()) != 10 {
 		t.Fatalf("novice ListInboxItems count = %d, want 10", len(inboxResp.GetItems()))
+	}
+
+	authClient := iamv1connect.NewAuthServiceClient(pubCli)
+	loginResp, err := authClient.LoginWithPassword(t.Context(), &iamv1.LoginWithPasswordRequest{
+		Email:    founderEmail,
+		Password: rep.Credentials.LocalPassword,
+	})
+	if err != nil {
+		t.Fatalf("novice LoginWithPassword(founder) failed: %v", err)
+	}
+	if loginResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || loginResp.GetUser().GetEmail() != founderEmail {
+		t.Fatalf("novice LoginWithPassword(founder) = %+v, want AUTHENTICATED", loginResp)
+	}
+}
+
+func verifyLiveLocalPasswordAndMFA(t *testing.T, pubCli *connect.Client, rep seedReport) {
+	t.Helper()
+
+	authClient := iamv1connect.NewAuthServiceClient(pubCli)
+	founderLogin, err := authClient.LoginWithPassword(t.Context(), &iamv1.LoginWithPasswordRequest{
+		Email:    founderEmail,
+		Password: rep.Credentials.LocalPassword,
+	})
+	if err != nil {
+		t.Fatalf("LoginWithPassword(founder) failed: %v", err)
+	}
+	if founderLogin.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || founderLogin.GetUser().GetEmail() != founderEmail {
+		t.Fatalf("LoginWithPassword(founder) = %+v, want AUTHENTICATED", founderLogin)
+	}
+
+	mfaLogin1, err := authClient.LoginWithPassword(t.Context(), &iamv1.LoginWithPasswordRequest{
+		Email:    rep.MFAAccount.Email,
+		Password: rep.Credentials.LocalPassword,
+	})
+	if err != nil {
+		t.Fatalf("LoginWithPassword(admin-2) #1 failed: %v", err)
+	}
+	if mfaLogin1.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED || mfaLogin1.GetMfaTicket() == "" {
+		t.Fatalf("LoginWithPassword(admin-2) = %+v, want MFA_REQUIRED with ticket", mfaLogin1)
+	}
+	totpCode, err := seedlib.GenerateTOTPCode(rep.MFAAccount.TOTPSecret, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode: %v", err)
+	}
+	totpVerify, err := authClient.VerifyMFAChallenge(t.Context(), &iamv1.VerifyMFAChallengeRequest{
+		MfaTicket: mfaLogin1.GetMfaTicket(),
+		TotpCode:  totpCode,
+	})
+	if err != nil || totpVerify.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
+		t.Fatalf("VerifyMFAChallenge(totp) = (%+v, %v), want AUTHENTICATED", totpVerify, err)
+	}
+
+	mfaLogin2, err := authClient.LoginWithPassword(t.Context(), &iamv1.LoginWithPasswordRequest{
+		Email:    rep.MFAAccount.Email,
+		Password: rep.Credentials.LocalPassword,
+	})
+	if err != nil || mfaLogin2.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED {
+		t.Fatalf("LoginWithPassword(admin-2) #2 = (%+v, %v), want MFA_REQUIRED", mfaLogin2, err)
+	}
+	rcVerify, err := authClient.VerifyMFAChallenge(t.Context(), &iamv1.VerifyMFAChallengeRequest{
+		MfaTicket:    mfaLogin2.GetMfaTicket(),
+		RecoveryCode: rep.MFAAccount.RecoveryCodes[0],
+	})
+	if err != nil || rcVerify.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
+		t.Fatalf("VerifyMFAChallenge(recovery_code) = (%+v, %v), want AUTHENTICATED", rcVerify, err)
+	}
+
+	teamClient := iamv1connect.NewTeamServiceClient(pubCli)
+	invResp, err := teamClient.InspectTeamInvitation(t.Context(), &iamv1.InspectTeamInvitationRequest{
+		Token: rep.PendingInvitation.Token,
+	})
+	if err != nil {
+		t.Fatalf("InspectTeamInvitation(pending) failed: %v", err)
+	}
+	if invResp.GetTeamSlug() != devTeamSlug || invResp.GetStatus() != "PENDING" || invResp.GetRole() != string(iampub.RoleMember) {
+		t.Fatalf("InspectTeamInvitation(pending) = %+v, want memoh-dev PENDING MEMBER", invResp)
 	}
 }
 

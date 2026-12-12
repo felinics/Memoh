@@ -126,17 +126,46 @@ func seedIAMCustomerResources(
 	summary.TeamAPIKeyToken = tkToken
 	summary.TeamAPIKeys = tkCount
 
-	invCount, err := seedIAMInvitations(ctx, tx, plan)
+	pendingInv, invCount, err := seedIAMInvitations(ctx, tx, plan)
 	if err != nil {
 		return err
 	}
+	summary.PendingInvitation = pendingInv
 	summary.Invitations = invCount
+
+	if err = seedIAMAuthFactors(ctx, tx, plan, opts, summary); err != nil {
+		return err
+	}
 
 	evCount, err := seedIAMSecurityEvents(ctx, tx, plan)
 	if err != nil {
 		return err
 	}
 	summary.SecurityEvents = evCount
+	return nil
+}
+
+func seedIAMAuthFactors(
+	ctx context.Context,
+	tx pgx.Tx,
+	plan iamSeedPlan,
+	opts IAMOptions,
+	summary *IAMSummary,
+) error {
+	localPW, pwCount, err := seedIAMLocalPasswords(ctx, tx, plan, opts)
+	if err != nil {
+		return err
+	}
+	summary.LocalPassword = localPW
+	summary.LocalPasswords = pwCount
+
+	mfaAcct, totpCount, rcCount, err := seedIAMMFAAccount(ctx, tx, plan, opts)
+	if err != nil {
+		return err
+	}
+	summary.MFAAccount = mfaAcct
+	summary.TOTPFactors = totpCount
+	summary.RecoveryCodes = rcCount
 	return nil
 }
 
@@ -393,14 +422,15 @@ func seedExtraTeamAPIKeys(
 	return count, nil
 }
 
-func seedIAMInvitations(ctx context.Context, tx pgx.Tx, plan iamSeedPlan) (int, error) {
+func seedIAMInvitations(ctx context.Context, tx pgx.Tx, plan iamSeedPlan) (*SeededInvitation, int, error) {
 	if plan.spec.Profile == ProfileMinimal && len(plan.teams) <= 1 {
-		return 0, nil
+		return nil, 0, nil
 	}
 	fixtures := buildInvitationFixtures(plan)
+	var pending *SeededInvitation
 	for _, inv := range fixtures {
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, inv.teamID.String()); err != nil {
-			return 0, fmt.Errorf("set invitation rls scope %s: %w", inv.teamID, err)
+			return nil, 0, fmt.Errorf("set invitation rls scope %s: %w", inv.teamID, err)
 		}
 		tok := plan.gen.StructuredSecret(iampub.TeamInvitationTokenPrefix, inv.tokenSeed)
 		if _, err := tx.Exec(ctx, `
@@ -410,10 +440,18 @@ func seedIAMInvitations(ctx context.Context, tx pgx.Tx, plan iamSeedPlan) (int, 
 			ON CONFLICT DO NOTHING`,
 			inv.id, inv.teamID, inv.email, inv.role, tok.SHA256Digest[:], inv.invitedBy, inv.status, inv.expiresAt, inv.createdAt,
 		); err != nil {
-			return 0, fmt.Errorf("insert team invitation %s: %w", inv.email, err)
+			return nil, 0, fmt.Errorf("insert team invitation %s: %w", inv.email, err)
+		}
+		if inv.tokenSeed == "invite-pending" && pending == nil {
+			pending = &SeededInvitation{
+				Email:    inv.email,
+				TeamSlug: plan.teams[0].team.Slug,
+				Role:     inv.role,
+				Token:    tok.Plaintext,
+			}
 		}
 	}
-	return len(fixtures), nil
+	return pending, len(fixtures), nil
 }
 
 func buildInvitationFixtures(plan iamSeedPlan) []iamInvitationFixture {
