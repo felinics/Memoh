@@ -7,7 +7,7 @@ import { useSettingsStore } from '@/store/settings'
 import { isChunkLoadError, reloadForChunkLoadError } from '@/lib/chunk-load-error'
 import { dismissBootSplash, showBootFailure } from '@/lib/boot-splash'
 import { holdPrefetchUntil, whenNetworkQuiet } from '@/lib/idle-prefetch'
-import { loadMainSection, prefetchAppPages, showsChatWorkspace } from './routes'
+import { loadMainSection, prefetchAppPages, showsChatWorkspace, showsWorkspaceOverlay } from './routes'
 
 useSettingsStore()
 
@@ -65,10 +65,10 @@ const MainSection = defineAsyncComponent({
 // (KeepAlive can't achieve this: it detaches the subtree, which is what caused
 // all three regressions.)
 //   - chat routes (home/bot): only MainSection shows.
-//   - settings routes: MainSection stays mounted, settings content renders above it.
+//   - settings and projects: MainSection stays mounted under the overlay.
 //   - auth-boundary routes (login/onboarding/oauth/dev): MainSection is not
 //     mounted at all; those render alone via RouterView.
-const isSettingsRoute = computed(() => route.path.startsWith('/settings'))
+const isOverlayRoute = computed(() => showsWorkspaceOverlay(route))
 const isAppArea = computed(() => showsChatWorkspace(route))
 
 // index.html shows a loading splash (#boot-splash) while the entry downloads.
@@ -107,16 +107,19 @@ const toastHeadings = computed(() => ({
 
 <template>
   <section>
-    <!-- Persistent chat area. Stays mounted (and full-size) across chat↔settings
+    <!-- Persistent chat area. Stays full-size behind settings and projects
          so its workbench/scroll survive untouched. Unmounts only when leaving the
          authenticated app area (login/onboarding). -->
-    <MainSection v-if="isAppArea" />
+    <MainSection
+      v-if="isAppArea"
+      :inert="route.name === 'projects' || undefined"
+    />
 
-    <!-- Single RouterView (v-slot) drives both the settings section and the
+    <!-- Single RouterView (v-slot) drives workspace overlays and the
          auth-boundary pages. On chat routes the matched component is a null stub,
          so `Component` renders nothing. -->
     <RouterView v-slot="{ Component }">
-      <!-- Settings section: a permanent fixed full-screen positioning layer
+      <!-- Settings and projects share a permanent full-screen positioning layer
            (always in the DOM + compositor layer tree), toggled with `visibility`
            only — never v-if, never opacity. Why each matters:
            (1) v-if'ing the layer tore down a promoted compositor layer in one
@@ -137,11 +140,11 @@ const toastHeadings = computed(() => ({
            preserves the original strict 40-over-30 inequality. -->
       <div
         class="fixed inset-0 z-(--z-overlay)"
-        :class="isSettingsRoute ? 'visible' : 'pointer-events-none invisible'"
+        :class="isOverlayRoute ? 'visible' : 'pointer-events-none invisible'"
       >
         <component
           :is="Component"
-          v-if="isSettingsRoute"
+          v-if="isOverlayRoute"
         />
       </div>
       <!-- Auth-boundary routes (login/onboarding/oauth/dev) render full-screen on

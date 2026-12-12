@@ -68,7 +68,7 @@
 import { Avatar, AvatarImage, AvatarFallback, Button, toast } from '@felinic/ui'
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQueryCache } from '@pinia/colada'
 import { getBotsQueryKey } from '@memohai/sdk/colada'
@@ -83,6 +83,7 @@ import BotCreateTerminal from './components/bot-create-terminal.vue'
 const props = defineProps<{ onboarding?: boolean }>()
 const onboardingSteps = useOnboarding()
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 const queryCache = useQueryCache()
 const store = useBotCreateProgressStore()
@@ -154,9 +155,13 @@ async function goToBot() {
   }
   void queryCache.invalidateQueries({ key: getBotsQueryKey() })
   try {
-    await (target
-      ? router.replace({ name: 'bot-detail', params: { botName: target }, ...(signInFirst && { query: { tab: 'agents', openAgent: agent.id } }) })
-      : router.replace({ name: 'bots' }))
+    if (target && route.query.from === 'projects' && !signInFirst && !setupError.value && status.value === 'ready') {
+      await router.replace({ name: 'projects' })
+    } else {
+      await (target
+        ? router.replace({ name: 'bot-detail', params: { botName: target }, ...(signInFirst && { query: { tab: 'agents', openAgent: agent.id } }) })
+        : router.replace({ name: 'bots' }))
+    }
   } catch {
     // Navigation aborted/failed — keep the page as-is rather than blanking it.
     return

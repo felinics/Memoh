@@ -20,6 +20,16 @@
         {{ t('chat.newSession') }}
       </SidebarNavButton>
       <SidebarNavButton
+        data-open-projects
+        @click="router.push({ name: 'projects', params: { projectId: projects.lastOpened } })"
+      >
+        <Workflow
+          :stroke-width="1.75"
+          class="size-[18px]"
+        />
+        {{ t('projects.title') }}
+      </SidebarNavButton>
+      <SidebarNavButton
         :disabled="!currentBotId"
         @click="handleBotSettings"
       >
@@ -105,9 +115,10 @@ import { computed, onMounted, provide, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { SquarePen, Settings2 } from 'lucide-vue-next'
+import { SquarePen, Settings2, Workflow } from 'lucide-vue-next'
 import { ScrollArea } from '@felinic/ui'
 import { useChatStore } from '@/store/chat-list'
+import { useProjectDrafts } from '@/store/project-drafts'
 import { useWorkspaceTabsStore } from '@/store/workspace-tabs'
 import SidebarPanelHeader from './panel-header.vue'
 import SidebarNavButton from './nav-button.vue'
@@ -134,6 +145,7 @@ onMounted(() => {
   listScrollEl.value = rootEl?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
 })
 const router = useRouter()
+const projects = useProjectDrafts()
 const chatStore = useChatStore()
 const workspaceTabs = useWorkspaceTabsStore()
 const { currentBotId, bots } = storeToRefs(chatStore)

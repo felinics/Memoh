@@ -29,6 +29,8 @@ export default defineConfig({
         test: {
           name: 'web',
           environment: 'jsdom',
+          // Raw stylesheets are downloadable source text, not side-effect imports.
+          css: { include: [/\.css\?raw$/] },
           environmentOptions: {
             jsdom: {
               url: 'http://localhost/',

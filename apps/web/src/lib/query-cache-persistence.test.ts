@@ -56,7 +56,7 @@ describe('persistableQueryFilter', () => {
   })
 
   it('excludes whole-payload secrets, volatile state, and opaque workspace files', () => {
-    for (const key of [['remote-runtimes'], ['session-status', 'b', 's'], ['bot-hooks-config', 'bot-1']]) {
+    for (const key of [['remote-runtimes'], ['session-status', 'b', 's'], ['bot-hooks-config', 'bot-1'], ['parallel-projects', 'detail', 'p']]) {
       expect(predicate(entryWith(key)), `expected ${String(key[0])} to be excluded`).toBe(false)
     }
   })

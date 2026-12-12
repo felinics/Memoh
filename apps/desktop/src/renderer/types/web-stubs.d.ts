@@ -42,6 +42,7 @@ declare module '@memohai/web/routes' {
     default: DefineComponent<Record<string, never>, Record<string, never>, unknown>
   }>
   export function showsChatWorkspace(route: Pick<RouteLocationNormalized, 'name' | 'path'>): boolean
+  export function showsWorkspaceOverlay(route: Pick<RouteLocationNormalized, 'name' | 'path'>): boolean
   export function prefetchAppPages(): void
   export function createAppRoutes(platform: 'web' | 'desktop'): RouteRecordRaw[]
 }

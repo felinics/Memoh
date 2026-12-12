@@ -56,6 +56,9 @@ const EXCLUDED_QUERY_KEY_HEADS: ReadonlySet<string> = new Set([
   // inside an opaque string.
   'bot-hooks-config',
   'container-fs-text',
+  // Developer plans can contain private instructions. A project snapshot
+  // also includes volatile access decisions and run state.
+  'parallel-projects',
   // Per-turn context audit: a debug surface with no reload value.
   'context-lifecycle',
   // These endpoints return secrets in clear and replace the stored config with
