@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { getClient, getReplay } from "@sentry/browser";
 import {
   ErrorDetailSchema,
   ErrorTrackingConfigSchema,
@@ -14,11 +15,16 @@ import {
   createErrorTracker,
   createErrorTrackingInterceptor,
   createLazyErrorTracker,
+  createMemohSentryBundleDefines,
   createNoopErrorTracker,
   createReactRootErrorHandlers,
   initErrorTrackerFromSiteMeta,
+  scrubBreadcrumb,
   scrubErrorEvent,
+  scrubReplayEvent,
+  scrubReplayRecordingEvent,
 } from "../node_modules/.cache/api-sdk-test/index.js";
+import * as errorTrackingReplaySubpath from "../node_modules/.cache/api-sdk-test/error-tracking-replay.js";
 import * as buildOptionsSubpath from "../src/build-options.js";
 
 const TEST_DSN = "https://publickey@sentry.example.invalid/42";
@@ -510,6 +516,18 @@ test("Vite hidden sourcemap & Sentry bundle define presets match specification a
   });
   assert.equal(buildOptionsSubpath.MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS.sourcemap, "hidden");
   assert.deepEqual(buildOptionsSubpath.MEMOH_SENTRY_BUNDLE_DEFINES, MEMOH_SENTRY_BUNDLE_DEFINES);
+  assert.deepEqual(createMemohSentryBundleDefines(), MEMOH_SENTRY_BUNDLE_DEFINES);
+  assert.deepEqual(createMemohSentryBundleDefines({ release: "   " }), MEMOH_SENTRY_BUNDLE_DEFINES);
+  assert.equal("__SENTRY_RELEASE__" in createMemohSentryBundleDefines(), false);
+  assert.deepEqual(createMemohSentryBundleDefines({ release: "  web@2.1.0+abc  " }), {
+    __SENTRY_DEBUG__: "false",
+    __SENTRY_TRACING__: "false",
+    __SENTRY_RELEASE__: '"web@2.1.0+abc"',
+  });
+  assert.deepEqual(
+    buildOptionsSubpath.createMemohSentryBundleDefines({ release: "web@2.1.0" }),
+    createMemohSentryBundleDefines({ release: "web@2.1.0" }),
+  );
 
   const noopTracker = createNoopErrorTracker();
   assert.equal(noopTracker.enabled, false);
@@ -692,4 +710,1098 @@ test("createLazyErrorTracker replays pending principal, merges default redactors
 
   await controller.tracker.close(1000);
   controller.teardown();
+});
+
+test("bound Sentry browser client installs curated CORS-safe integrations, links Error.cause, filters noise, captures HttpContext, and detaches cleanly on close", async () => {
+  const mock = createMockTransport();
+  const prevLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+
+  const mockLocation = {
+    href: "https://app.example.test/settings?token=secret-query-val&tab=security",
+  };
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: mockLocation,
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      location: mockLocation,
+      referrer: "https://ref.example.test/login?code=oauth-secret",
+    },
+  });
+
+  const tracker = createErrorTracker(
+    { dsn: TEST_DSN, environment: "production", release: "srv-1.0.0", sampleRate: 1.0 },
+    { app: "web", transport: mock.transport },
+  );
+
+  try {
+    const client = getClient();
+    assert.ok(client, "expected bound Sentry client to be active");
+    assert.deepEqual(client.getOptions().tracePropagationTargets, []);
+
+    for (const expectedName of [
+      "EventFilters",
+      "FunctionToString",
+      "BrowserApiErrors",
+      "Breadcrumbs",
+      "Console",
+      "LinkedErrors",
+      "Dedupe",
+      "HttpContext",
+      "CultureContext",
+      "BrowserSession",
+    ]) {
+      assert.ok(
+        client.getIntegrationByName(expectedName),
+        `expected curated integration ${expectedName} to be installed`,
+      );
+    }
+    for (const forbiddenName of [
+      "BrowserTracing",
+      "FetchTracing",
+      "XhrTracing",
+      "GlobalHandlers",
+      "Replay",
+    ]) {
+      assert.equal(
+        client.getIntegrationByName(forbiddenName),
+        undefined,
+        `must not install integration ${forbiddenName}`,
+      );
+    }
+
+    // Console breadcrumbs are captured and scrubbed of secrets before leaving the client.
+    console.warn("session refresh failed Bearer top-secret-console-jwt https://api.test/cb?code=abc", {
+      password: "console-password",
+      safe: "visible",
+    });
+
+    // EventFilters drops known browser noise such as ResizeObserver loop notifications.
+    tracker.captureException(new Error("ResizeObserver loop completed with undelivered notifications."));
+    await tracker.flush(1000);
+    assert.equal(mock.events.length, 0);
+
+    // LinkedErrors preserves Error.cause chains, HttpContext captures scrubbed page URL without headers.
+    const rootCause = new Error("root database timeout");
+    const outerError = new Error("profile render failed", { cause: rootCause });
+    tracker.captureException(outerError);
+    await tracker.flush(1000);
+
+    assert.equal(mock.events.length, 1);
+    const event = mock.events[0];
+    assert.equal(event.tags?.app, "web");
+    assert.equal(event.request?.headers, undefined);
+    assert.equal(event.request?.cookies, undefined);
+    assert.ok(
+      typeof event.request?.url === "string" &&
+        event.request.url.startsWith("https://app.example.test/settings") &&
+        !event.request.url.includes("secret-query-val"),
+      `unexpected request.url: ${event.request?.url}`,
+    );
+    assert.ok(event.contexts?.culture?.locale, "expected CultureContext locale");
+
+    const exceptionValues = (event.exception?.values ?? []).map((item) => item.value);
+    assert.ok(exceptionValues.includes("root database timeout"), `missing root cause in ${JSON.stringify(exceptionValues)}`);
+    assert.ok(exceptionValues.includes("profile render failed"), `missing outer error in ${JSON.stringify(exceptionValues)}`);
+
+    const consoleCrumb = (event.breadcrumbs ?? []).find(
+      (b) => b.category === "console" && typeof b.message === "string" && b.message.includes("session refresh failed"),
+    );
+    assert.ok(consoleCrumb, "expected console breadcrumb to be recorded");
+    assert.ok(!consoleCrumb.message.includes("top-secret-console-jwt"));
+    assert.ok(!consoleCrumb.message.includes("=abc"));
+    assert.ok(consoleCrumb.message.includes("Bearer [REDACTED]"));
+    const serializedCrumbData = JSON.stringify(consoleCrumb.data);
+    assert.ok(!serializedCrumbData.includes("console-password"));
+    assert.ok(!serializedCrumbData.includes("top-secret-console-jwt"));
+    assert.ok(!serializedCrumbData.includes("=abc"));
+    assert.ok(serializedCrumbData.includes("[REDACTED]"));
+  } finally {
+    await tracker.close(1000);
+    if (prevLocation) {
+      Object.defineProperty(globalThis, "location", prevLocation);
+    } else {
+      delete globalThis.location;
+    }
+    if (prevDocument) {
+      Object.defineProperty(globalThis, "document", prevDocument);
+    } else {
+      delete globalThis.document;
+    }
+  }
+
+  assert.equal(tracker.enabled, false);
+  assert.equal(getClient(), undefined);
+
+  // Subsequent tracker starts with completely clean scopes (no leaked `app` tag or breadcrumbs).
+  const nextMock = createMockTransport();
+  const nextTracker = createErrorTracker(
+    { dsn: TEST_DSN, environment: "staging", release: "srv-2.0.0" },
+    { transport: nextMock.transport },
+  );
+  nextTracker.captureException(new Error("isolated second tracker"));
+  await nextTracker.flush(1000);
+  assert.equal(nextMock.events.length, 1);
+  assert.equal("app" in (nextMock.events[0].tags ?? {}), false);
+  assert.equal(
+    (nextMock.events[0].breadcrumbs ?? []).some(
+      (b) => typeof b.message === "string" && b.message.includes("session refresh failed"),
+    ),
+    false,
+  );
+  await nextTracker.close(1000);
+  assert.equal(getClient(), undefined);
+});
+
+test("release precedence prefers options.release, then compile-time __SENTRY_RELEASE__, then backend config.release", async () => {
+  const prevRelease = Object.getOwnPropertyDescriptor(globalThis, "__SENTRY_RELEASE__");
+  try {
+    // 1. Backend fallback when neither option nor compile-time release is set.
+    delete globalThis.__SENTRY_RELEASE__;
+    const mock1 = createMockTransport();
+    const t1 = createErrorTracker(
+      { dsn: TEST_DSN, release: "backend-v2.0.0" },
+      { transport: mock1.transport },
+    );
+    t1.captureException(new Error("release fallback check"));
+    await t1.flush(1000);
+    assert.equal(mock1.events[0]?.release, "backend-v2.0.0");
+    await t1.close(1000);
+
+    // 2. Compile-time __SENTRY_RELEASE__ overrides backend config.release.
+    globalThis.__SENTRY_RELEASE__ = "frontend-build-abc123";
+    const mock2 = createMockTransport();
+    const t2 = createErrorTracker(
+      { dsn: TEST_DSN, release: "backend-v2.0.0" },
+      { transport: mock2.transport },
+    );
+    t2.captureException(new Error("compile-time release override check"));
+    await t2.flush(1000);
+    assert.equal(mock2.events[0]?.release, "frontend-build-abc123");
+    await t2.close(1000);
+
+    // 3. Explicit options.release wins over both compile-time __SENTRY_RELEASE__ and backend config.release.
+    const mock3 = createMockTransport();
+    const t3 = createErrorTracker(
+      { dsn: TEST_DSN, release: "backend-v2.0.0" },
+      { release: "explicit-web-v3.0.0", transport: mock3.transport },
+    );
+    t3.captureException(new Error("explicit release override check"));
+    await t3.flush(1000);
+    assert.equal(mock3.events[0]?.release, "explicit-web-v3.0.0");
+    await t3.close(1000);
+
+    // 4. Whitespace-only compile-time __SENTRY_RELEASE__ falls back to backend config.release.
+    globalThis.__SENTRY_RELEASE__ = "   ";
+    const mock4 = createMockTransport();
+    const t4 = createErrorTracker(
+      { dsn: TEST_DSN, release: "backend-v2.0.0" },
+      { transport: mock4.transport },
+    );
+    t4.captureException(new Error("whitespace compile-time release fallback check"));
+    await t4.flush(1000);
+    assert.equal(mock4.events[0]?.release, "backend-v2.0.0");
+    await t4.close(1000);
+  } finally {
+    if (prevRelease) {
+      Object.defineProperty(globalThis, "__SENTRY_RELEASE__", prevRelease);
+    } else {
+      delete globalThis.__SENTRY_RELEASE__;
+    }
+  }
+});
+
+test("installGlobalHandlers handles ErrorEvent with error: null, ignores bare Script error., and falls back to non-empty message", async () => {
+  const mock = createMockTransport();
+  const tracker = createErrorTracker({ dsn: TEST_DSN }, { transport: mock.transport });
+  const listeners = new Map();
+  const fakeTarget = {
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) {
+        listeners.delete(type);
+      }
+    },
+  };
+
+  const uninstall = tracker.installGlobalHandlers(fakeTarget);
+  try {
+    const onError = listeners.get("error");
+    onError({ error: null, message: "Script error." });
+    onError({ error: null, message: "Script error" });
+    onError({ error: undefined, message: "  Script error.  " });
+    onError({ error: null, message: "   " });
+    onError({ error: null });
+    onError(null);
+    await tracker.flush(1000);
+    assert.equal(mock.events.length, 0, "expected cross-origin Script error. and empty ErrorEvent to be ignored");
+
+    onError({ error: null, message: "Uncaught ReferenceError: widget is not defined" });
+    await tracker.flush(1000);
+    assert.equal(mock.events.length, 1);
+    assert.equal(
+      mock.events[0].exception?.values?.[0]?.value,
+      "Uncaught ReferenceError: widget is not defined",
+    );
+    assert.equal(mock.events[0].exception?.values?.[0]?.mechanism?.type, "onerror");
+    assert.equal(mock.events[0].exception?.values?.[0]?.mechanism?.handled, false);
+  } finally {
+    uninstall();
+    await tracker.close(1000);
+  }
+});
+
+test("createLazyErrorTracker buffers bounded pre-init breadcrumbs and deduped exceptions, flushes on activation, and drops on empty DSN or teardown", async () => {
+  // 1. Flush buffered breadcrumbs & exceptions on activation (with bounded limits and object dedupe).
+  const mock = createMockTransport();
+  const controller = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    { transport: mock.transport },
+  );
+
+  for (let i = 1; i <= 35; i += 1) {
+    controller.tracker.addBreadcrumb({ category: "boot", message: `step-${i}` });
+  }
+  const sharedBootErr = new Error("duplicate boot error");
+  controller.tracker.captureException(sharedBootErr, { tags: { phase: "boot" } });
+  controller.tracker.captureException(sharedBootErr, { tags: { phase: "boot-dup" } });
+  for (let i = 2; i <= 25; i += 1) {
+    controller.tracker.captureException(new Error(`boot failure ${i}`));
+  }
+
+  assert.equal(controller.tracker.enabled, false);
+  assert.equal(mock.events.length, 0);
+
+  await controller.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: { dsn: TEST_DSN, environment: "prod", release: "v2.0.0", sampleRate: 1 },
+  });
+  await controller.tracker.flush(1000);
+
+  assert.equal(controller.tracker.enabled, true);
+  assert.equal(mock.events.length, 20, "expected bounded max 20 buffered exceptions");
+  assert.equal(mock.events[0].exception?.values?.[0]?.value, "duplicate boot error");
+  assert.equal(mock.events[0].tags?.phase, "boot");
+  assert.equal(mock.events[19].exception?.values?.[0]?.value, "boot failure 20");
+
+  const bootCrumbs = (mock.events[0].breadcrumbs ?? []).filter((b) => b.category === "boot");
+  assert.equal(bootCrumbs.length, 30, "expected bounded max 30 buffered breadcrumbs");
+  assert.equal(bootCrumbs[0]?.message, "step-6");
+  assert.equal(bootCrumbs[29]?.message, "step-35");
+
+  await controller.tracker.close(1000);
+  controller.teardown();
+
+  // 2. Empty DSN drops pre-init buffers and never calls loadRuntime.
+  let runtimeLoads = 0;
+  const emptyMock = createMockTransport();
+  const disabledController = createLazyErrorTracker(
+    async () => {
+      runtimeLoads += 1;
+      return { initErrorTrackerFromSiteMeta };
+    },
+    { transport: emptyMock.transport },
+  );
+  disabledController.tracker.addBreadcrumb({ category: "boot", message: "should-drop" });
+  disabledController.tracker.captureException(new Error("should be discarded on empty dsn"));
+  await disabledController.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: { dsn: "", environment: "dev" },
+  });
+  assert.equal(runtimeLoads, 0);
+  assert.equal(disabledController.tracker.enabled, false);
+
+  // Even if initialized later with a real DSN, previously discarded pre-init items must NOT replay.
+  await disabledController.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: { dsn: TEST_DSN, environment: "prod", sampleRate: 1 },
+  });
+  await disabledController.tracker.flush(1000);
+  assert.equal(runtimeLoads, 1);
+  assert.equal(emptyMock.events.length, 0);
+  await disabledController.tracker.close(1000);
+  disabledController.teardown();
+
+  // 3. Teardown before activation discards buffered exceptions and breadcrumbs cleanly.
+  const teardownMock = createMockTransport();
+  const teardownController = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    { transport: teardownMock.transport },
+  );
+  teardownController.tracker.addBreadcrumb({ category: "boot", message: "stale-crumb" });
+  teardownController.tracker.captureException(new Error("stale pre-teardown error"));
+  teardownController.teardown();
+
+  await teardownController.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: { dsn: TEST_DSN, environment: "prod", sampleRate: 1 },
+  });
+  await teardownController.tracker.flush(1000);
+  assert.equal(teardownMock.events.length, 0);
+  await teardownController.tracker.close(1000);
+  teardownController.teardown();
+});
+
+test("Replay lazy loader is called ONLY when loadReplay is provided and a replay sample rate > 0, and enforces locked privacy defaults", async () => {
+  // 1. Omitted loadReplay never attaches Replay even if rates are non-zero.
+  const noLoaderMock = createMockTransport();
+  const noLoaderCtrl = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    { transport: noLoaderMock.transport },
+  );
+  await noLoaderCtrl.initFromSiteMeta({
+    edition: "cloud",
+    errorTracking: {
+      dsn: TEST_DSN,
+      environment: "prod",
+      sampleRate: 1,
+      replaySessionSampleRate: 0.5,
+      replayOnErrorSampleRate: 1.0,
+    },
+  });
+  assert.equal(getClient()?.getIntegrationByName("Replay"), undefined);
+  await noLoaderCtrl.tracker.close(1000);
+  noLoaderCtrl.teardown();
+
+  // 2. Provided loadReplay is NEVER called when both replay rates are 0 or omitted.
+  let replayLoaderCalls = 0;
+  const zeroRateMock = createMockTransport();
+  const zeroRateCtrl = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    {
+      transport: zeroRateMock.transport,
+      loadReplay: async () => {
+        replayLoaderCalls += 1;
+        return errorTrackingReplaySubpath;
+      },
+    },
+  );
+  await zeroRateCtrl.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: {
+      dsn: TEST_DSN,
+      environment: "prod",
+      sampleRate: 1,
+      replaySessionSampleRate: 0,
+      replayOnErrorSampleRate: 0,
+    },
+  });
+  assert.equal(replayLoaderCalls, 0);
+  assert.equal(getClient()?.getIntegrationByName("Replay"), undefined);
+  await zeroRateCtrl.tracker.close(1000);
+  zeroRateCtrl.teardown();
+
+  // 3. Provided loadReplay IS called when replayOnErrorSampleRate > 0 and attaches Replay cleanly.
+  const activeMock = createMockTransport();
+  const activeCtrl = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    {
+      transport: activeMock.transport,
+      replayOptions: { extraBlockSelectors: [".mfa-secret"] },
+      loadReplay: async () => {
+        replayLoaderCalls += 1;
+        return errorTrackingReplaySubpath;
+      },
+    },
+  );
+  await activeCtrl.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: {
+      dsn: TEST_DSN,
+      environment: "prod",
+      sampleRate: 1,
+      replaySessionSampleRate: 0,
+      replayOnErrorSampleRate: 0.25,
+    },
+  });
+  assert.equal(replayLoaderCalls, 1);
+  const activeClient = getClient();
+  assert.ok(activeClient?.getIntegrationByName("Replay"), "expected Replay integration to be attached");
+  assert.equal(activeClient?.getOptions().replaysSessionSampleRate, 0);
+  assert.equal(activeClient?.getOptions().replaysOnErrorSampleRate, 0.25);
+  await activeCtrl.tracker.close(1000);
+  activeCtrl.teardown();
+  assert.equal(getClient(), undefined);
+
+  // 4. Teardown race while loadReplay is pending prevents stale Replay attachment.
+  let resolveReplay;
+  const pendingReplay = new Promise((resolve) => {
+    resolveReplay = resolve;
+  });
+  let attachCalls = 0;
+  const raceMock = createMockTransport();
+  const raceCtrl = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    {
+      transport: raceMock.transport,
+      loadReplay: () => pendingReplay,
+    },
+  );
+  const raceInit = raceCtrl.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: {
+      dsn: TEST_DSN,
+      replaySessionSampleRate: 0.1,
+    },
+  });
+  await Promise.resolve();
+  raceCtrl.teardown();
+  resolveReplay({
+    attachReplayIntegration() {
+      attachCalls += 1;
+      return true;
+    },
+  });
+  await raceInit;
+  assert.equal(attachCalls, 0);
+
+  // 5. Privacy defaults and direct attachReplayIntegration guards.
+  assert.deepEqual(errorTrackingReplaySubpath.MEMOH_REPLAY_PRIVACY_DEFAULTS, {
+    maskAllText: true,
+    maskAllInputs: true,
+    blockAllMedia: true,
+    networkDetailAllowUrls: [],
+    networkCaptureBodies: false,
+    block: [".sentry-block", "[data-sentry-block]"],
+  });
+  assert.equal(errorTrackingReplaySubpath.attachReplayIntegration({ replayOnErrorSampleRate: 1 }), false);
+
+  const replayInst = errorTrackingReplaySubpath.createReplayIntegration({
+    extraBlockSelectors: [".secret-box", "[data-sentry-block]"],
+  });
+  assert.equal(replayInst.name, "Replay");
+  assert.equal(replayInst._options?.maskAllText, true);
+  assert.equal(replayInst._options?.maskAllInputs, true);
+  assert.equal(replayInst._options?.blockAllMedia, true);
+  assert.deepEqual(replayInst._options?.networkDetailAllowUrls, []);
+  assert.equal(replayInst._options?.networkCaptureBodies, false);
+  assert.deepEqual(replayInst._options?.block, [".sentry-block", "[data-sentry-block]", ".secret-box"]);
+});
+
+test("scrubErrorEvent scrubs history and console breadcrumb data without mutating safe RPC fields", () => {
+  const scrubbed = scrubErrorEvent(
+    {
+      type: undefined,
+      breadcrumbs: [
+        {
+          category: "navigation",
+          data: {
+            from: "/login?token=from-secret",
+            to: "/hook-secret/12345:SECRET/done?code=oauth123",
+          },
+        },
+        {
+          category: "console",
+          message: "Bearer console-jwt ?secret=abc",
+          data: {
+            logger: "console",
+            arguments: ["failed Bearer arg-jwt", { api_token: "raw-tok", ok: "yes" }],
+          },
+        },
+        {
+          type: "http",
+          category: "rpc",
+          data: {
+            procedure: "/memoh.site.v1.SiteService/GetSiteMeta",
+            status: 200,
+            code: "ok",
+            request_id: "req-1",
+            trace_id: VALID_TRACE_ID,
+          },
+        },
+      ],
+    },
+    { pathRedactors: [/\/hook-secret\/[^/?#\s"'<>]+/g] },
+  );
+
+  assert.deepEqual(scrubbed.breadcrumbs?.[0]?.data, {
+    from: "/login?token=[REDACTED]",
+    to: "[REDACTED]/done?code=[REDACTED]",
+  });
+  assert.equal(scrubbed.breadcrumbs?.[1]?.message, "Bearer [REDACTED] ?secret=[REDACTED]");
+  assert.deepEqual(scrubbed.breadcrumbs?.[1]?.data, {
+    logger: "console",
+    arguments: ["failed Bearer [REDACTED]", { api_token: "[REDACTED]", ok: "yes" }],
+  });
+  assert.deepEqual(scrubbed.breadcrumbs?.[2]?.data, {
+    procedure: "/memoh.site.v1.SiteService/GetSiteMeta",
+    status: 200,
+    code: "ok",
+    request_id: "req-1",
+    trace_id: VALID_TRACE_ID,
+  });
+});
+
+test("scrubBreadcrumb, scrubReplayEvent, and scrubReplayRecordingEvent strip URL query values, fragments, path secrets, and sensitive fields", () => {
+  const pathRedactors = [
+    /(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g,
+    /(?<=\bmc_ecc_)[^\s"'<>]+/g,
+  ];
+
+  const crumb = scrubBreadcrumb(
+    {
+      category: "navigation",
+      message: "navigated Bearer secret-jwt",
+      data: {
+        from: "https://app.example.test/teams/invites/mc_tinv_123?token=abc#mc_ecc_frag1",
+        to: "/#settings/account?code=xyz",
+        password: "hidden",
+      },
+    },
+    { pathRedactors },
+  );
+  assert.equal(crumb.message, "navigated Bearer [REDACTED]");
+  assert.deepEqual(crumb.data, {
+    from: "https://app.example.test/teams/invites/[REDACTED]?token=[REDACTED]#mc_ecc_[REDACTED]",
+    to: "/#settings/account?code=[REDACTED]",
+    password: "[REDACTED]",
+  });
+
+  const replayEvt = scrubReplayEvent(
+    {
+      type: "replay_event",
+      urls: [
+        "https://app.example.test/teams/invites/mc_tinv_999?token=q1&email=u@test.com#mc_ecc_secret",
+        "https://app.example.test/settings?tab=security#section-secret",
+      ],
+      user: { id: "user-uuid-1", email: "pii@example.test", ip_address: "203.0.113.5" },
+      request: {
+        url: "https://app.example.test/teams/invites/mc_tinv_999?token=q1#mc_ecc_secret",
+        headers: { authorization: "Bearer raw" },
+        cookies: { sid: "raw-cookie" },
+      },
+      tags: { api_token: "raw-tag", safe: "ok" },
+      extra: { secret_key: "raw-extra" },
+    },
+    { pathRedactors },
+  );
+  assert.deepEqual(replayEvt.urls, [
+    "https://app.example.test/teams/invites/[REDACTED]?token=[REDACTED]&email=[REDACTED]",
+    "https://app.example.test/settings?tab=[REDACTED]",
+  ]);
+  assert.deepEqual(replayEvt.user, { id: "user-uuid-1" });
+  assert.equal(replayEvt.request?.headers, undefined);
+  assert.equal(replayEvt.request?.cookies, undefined);
+  assert.equal(
+    replayEvt.request?.url,
+    "https://app.example.test/teams/invites/[REDACTED]?token=[REDACTED]",
+  );
+  assert.equal(replayEvt.tags?.api_token, "[REDACTED]");
+  assert.equal(replayEvt.tags?.safe, "ok");
+  assert.equal(replayEvt.extra?.secret_key, "[REDACTED]");
+
+  const metaEvt = scrubReplayRecordingEvent(
+    {
+      type: 4,
+      timestamp: 1000,
+      data: {
+        href: "https://app.example.test/teams/invites/mc_tinv_meta?token=metaq#mc_ecc_metafrag",
+        width: 1280,
+        height: 720,
+      },
+    },
+    { pathRedactors },
+  );
+  assert.deepEqual(metaEvt.data, {
+    href: "https://app.example.test/teams/invites/[REDACTED]?token=[REDACTED]",
+    width: 1280,
+    height: 720,
+  });
+
+  const spanEvt = scrubReplayRecordingEvent(
+    {
+      type: 5,
+      timestamp: 1001,
+      data: {
+        tag: "performanceSpan",
+        payload: {
+          op: "navigation.push",
+          description: "https://app.example.test/teams/invites/mc_tinv_span?token=spanq#mc_ecc_spanfrag",
+          startTimestamp: 1,
+          endTimestamp: 2,
+          data: {
+            previous: "https://app.example.test/callback?code=prevq#raw_arbitrary_frag_999",
+            from: "/login?next=secret#hash1",
+            to: "/teams/invites/mc_tinv_span?token=spanq#mc_ecc_spanfrag",
+            authorization: "Bearer raw-auth",
+          },
+        },
+      },
+    },
+    { pathRedactors },
+  );
+  assert.equal(
+    spanEvt.data.payload.description,
+    "https://app.example.test/teams/invites/[REDACTED]?token=[REDACTED]",
+  );
+  assert.deepEqual(spanEvt.data.payload.data, {
+    previous: "https://app.example.test/callback?code=[REDACTED]",
+    from: "/login?next=[REDACTED]",
+    to: "/teams/invites/[REDACTED]?token=[REDACTED]",
+    authorization: "[REDACTED]",
+  });
+
+  const slowClickEvt = scrubReplayRecordingEvent(
+    {
+      type: 5,
+      timestamp: 1002,
+      data: {
+        tag: "breadcrumb",
+        payload: {
+          category: "ui.slowClickDetected",
+          message: "button.submit",
+          data: {
+            url: "https://app.example.test/teams/invites/mc_tinv_click?token=clickq#frag",
+            timeAfterClickMs: 500,
+          },
+        },
+      },
+    },
+    { pathRedactors },
+  );
+  assert.equal(
+    slowClickEvt.data.payload.data.url,
+    "https://app.example.test/teams/invites/[REDACTED]?token=[REDACTED]",
+  );
+  assert.equal(slowClickEvt.data.payload.data.timeAfterClickMs, 500);
+
+  const optionsEvt = scrubReplayRecordingEvent(
+    {
+      type: 5,
+      timestamp: 1003,
+      data: { tag: "options", payload: { maskAllText: true, maskAllInputs: true } },
+    },
+    { pathRedactors },
+  );
+  assert.deepEqual(optionsEvt.data.payload, { maskAllText: true, maskAllInputs: true });
+});
+
+test("createErrorTrackingInterceptor buffers pre-init boot 5xx RPCs and flushes on activation or drops on empty DSN", async () => {
+  // 1. Concurrent boot-time RPCs before initFromSiteMeta resolves are buffered and flushed on activation.
+  const mock = createMockTransport();
+  const controller = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    { transport: mock.transport },
+  );
+  const trackingInterceptor = createErrorTrackingInterceptor(controller.tracker);
+  const runRpc = async (handler) => trackingInterceptor(apiErrorInterceptor(handler))(makeMockRpcRequest());
+
+  await runRpc(async () => ({
+    stream: false,
+    service: SiteService,
+    method: SiteService.method.getSiteMeta,
+    header: new Headers({ "x-request-id": "req-boot-200", "x-trace-id": VALID_TRACE_ID }),
+    trailer: new Headers(),
+    message: {},
+  }));
+
+  const detail500 = create(ErrorDetailSchema, {
+    code: "site.boot_failed",
+    kind: "internal",
+    httpStatus: 500,
+    requestId: "req-boot-500",
+    traceId: VALID_TRACE_ID,
+  });
+  const ce500 = new ConnectError("boot internal failure", Code.Internal, undefined, [
+    { desc: ErrorDetailSchema, value: detail500 },
+  ]);
+  await assert.rejects(
+    async () => {
+      await runRpc(async () => {
+        throw ce500;
+      });
+    },
+    (thrown) => thrown instanceof MemohApiError && thrown.status === 500,
+  );
+  assert.equal(controller.tracker.enabled, false);
+  assert.equal(mock.events.length, 0);
+
+  await controller.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: { dsn: TEST_DSN, environment: "prod", release: "v2.0.0", sampleRate: 1 },
+  });
+  await controller.tracker.flush(1000);
+
+  assert.equal(mock.events.length, 1);
+  assert.equal(mock.events[0].tags?.["apperr.code"], "site.boot_failed");
+  assert.equal(mock.events[0].tags?.["request.id"], "req-boot-500");
+  assert.equal(mock.events[0].contexts?.trace?.trace_id, VALID_TRACE_ID);
+  const rpcCrumbs = (mock.events[0].breadcrumbs ?? []).filter((b) => b.category === "rpc");
+  assert.equal(rpcCrumbs.length, 2);
+  assert.equal(rpcCrumbs[0]?.data?.request_id, "req-boot-200");
+  assert.equal(rpcCrumbs[1]?.data?.request_id, "req-boot-500");
+
+  await controller.tracker.close(1000);
+  controller.teardown();
+
+  // 2. Empty DSN drops buffered boot-time 5xx RPCs and stops buffering subsequent RPCs.
+  const emptyMock = createMockTransport();
+  const emptyCtrl = createLazyErrorTracker(
+    async () => ({ initErrorTrackerFromSiteMeta }),
+    { transport: emptyMock.transport },
+  );
+  const emptyInterceptor = createErrorTrackingInterceptor(emptyCtrl.tracker);
+  await assert.rejects(async () => {
+    await emptyInterceptor(apiErrorInterceptor(async () => {
+      throw ce500;
+    }))(makeMockRpcRequest());
+  });
+  await emptyCtrl.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: { dsn: "", environment: "dev" },
+  });
+  // Subsequent 5xx RPC after empty DSN must not buffer either.
+  await assert.rejects(async () => {
+    await emptyInterceptor(apiErrorInterceptor(async () => {
+      throw ce500;
+    }))(makeMockRpcRequest());
+  });
+  await emptyCtrl.initFromSiteMeta({
+    edition: "oss",
+    errorTracking: { dsn: TEST_DSN, environment: "prod", sampleRate: 1 },
+  });
+  await emptyCtrl.tracker.flush(1000);
+  assert.equal(emptyMock.events.length, 0);
+  await emptyCtrl.tracker.close(1000);
+  emptyCtrl.teardown();
+});
+
+test("browser-mode Replay activates buffer->session on error, scrubs replay_event & replay_recording (including Meta, console, rpc, navigation), and supports teardown + re-init", async () => {
+  const savedDescriptors = new Map();
+  const globalKeys = [
+    "window",
+    "addEventListener",
+    "removeEventListener",
+    "document",
+    "location",
+    "history",
+    "MutationObserver",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "HTMLFormElement",
+    "HTMLInputElement",
+    "HTMLTextAreaElement",
+    "HTMLSelectElement",
+    "HTMLOptionElement",
+    "CSSStyleDeclaration",
+    "CSSStyleSheet",
+    "sessionStorage",
+  ];
+  for (const key of globalKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  const savedProcessType = Object.getOwnPropertyDescriptor(process, "type");
+
+  const storage = new Map();
+  const mockLocation = {
+    href: "https://app.example.test/teams/invites/mc_tinv_secret999?token=qsecret&email=a@b.test#mc_ecc_fragsecret",
+    origin: "https://app.example.test",
+    pathname: "/teams/invites/mc_tinv_secret999",
+    search: "?token=qsecret&email=a@b.test",
+    hash: "#mc_ecc_fragsecret",
+  };
+  class MockNode {
+    static ELEMENT_NODE = 1;
+    static TEXT_NODE = 3;
+    static DOCUMENT_NODE = 9;
+    static DOCUMENT_TYPE_NODE = 10;
+    ELEMENT_NODE = 1;
+    TEXT_NODE = 3;
+    DOCUMENT_NODE = 9;
+    DOCUMENT_TYPE_NODE = 10;
+    contains() {
+      return false;
+    }
+  }
+  class MockElement extends MockNode {
+    attachShadow() {
+      return null;
+    }
+  }
+  class MockCSSStyleDeclaration {
+    setProperty() {}
+    removeProperty() {
+      return "";
+    }
+  }
+  class MockCSSStyleSheet {
+    insertRule() {
+      return 0;
+    }
+    deleteRule() {}
+    replace() {
+      return Promise.resolve(this);
+    }
+    replaceSync() {}
+  }
+  const mockDocEl = Object.assign(new MockElement(), {
+    nodeType: 1,
+    tagName: "HTML",
+    nodeName: "HTML",
+    childNodes: [],
+    attributes: [],
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    matches: () => false,
+  });
+  const mockDocument = Object.assign(new MockNode(), {
+    nodeType: 9,
+    documentElement: mockDocEl,
+    childNodes: [mockDocEl],
+    head: Object.assign(new MockElement(), {
+      nodeType: 1,
+      tagName: "HEAD",
+      nodeName: "HEAD",
+      childNodes: [],
+      attributes: [],
+    }),
+    body: Object.assign(new MockElement(), {
+      nodeType: 1,
+      tagName: "BODY",
+      nodeName: "BODY",
+      childNodes: [],
+      attributes: [],
+    }),
+    location: mockLocation,
+    visibilityState: "visible",
+    compatMode: "CSS1Compat",
+    referrer: "https://ref.example.test/?code=refsecret",
+    defaultView: globalThis,
+    readyState: "complete",
+    getSelection: () => null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementsByTagName: () => [],
+    createElement: () => ({ setAttribute() {}, style: {} }),
+  });
+  mockDocEl.ownerDocument = mockDocument;
+  const mockHistory = {
+    pushState(_state, _title, url) {
+      const next = new URL(String(url), mockLocation.origin);
+      mockLocation.href = next.href;
+      mockLocation.pathname = next.pathname;
+      mockLocation.search = next.search;
+      mockLocation.hash = next.hash;
+    },
+    replaceState() {},
+  };
+
+  for (const [key, value] of Object.entries({
+    window: globalThis,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    document: mockDocument,
+    location: mockLocation,
+    history: mockHistory,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    },
+    Node: MockNode,
+    Element: MockElement,
+    HTMLElement: class extends MockElement {},
+    HTMLFormElement: class extends MockElement {},
+    HTMLInputElement: class extends MockElement {},
+    HTMLTextAreaElement: class extends MockElement {},
+    HTMLSelectElement: class extends MockElement {},
+    HTMLOptionElement: class extends MockElement {},
+    CSSStyleDeclaration: MockCSSStyleDeclaration,
+    CSSStyleSheet: MockCSSStyleSheet,
+    sessionStorage: {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+  })) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  Object.defineProperty(process, "type", { configurable: true, value: "renderer" });
+
+  const replayEvents = [];
+  const replayRecordings = [];
+  const mock = createMockTransport();
+  const baseSend = mock.transport.send;
+  mock.transport.send = async (envelope) => {
+    for (const [itemHeader, payload] of envelope[1]) {
+      if (itemHeader?.type === "replay_event") {
+        replayEvents.push(payload);
+      } else if (itemHeader?.type === "replay_recording") {
+        replayRecordings.push(
+          typeof payload === "string" ? payload : new TextDecoder().decode(payload),
+        );
+      }
+    }
+    return await baseSend(envelope);
+  };
+
+  let controller1;
+  let controller2;
+  try {
+    controller1 = createLazyErrorTracker(
+      async () => ({ initErrorTrackerFromSiteMeta }),
+      {
+        app: "web",
+        transport: mock.transport,
+        pathRedactors: [/(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g],
+        loadReplay: async () => errorTrackingReplaySubpath,
+      },
+    );
+    await controller1.initFromSiteMeta({
+      edition: "oss",
+      errorTracking: {
+        dsn: TEST_DSN,
+        environment: "prod",
+        release: "web@2.1.0",
+        sampleRate: 1.0,
+        replaySessionSampleRate: 0,
+        replayOnErrorSampleRate: 1.0,
+      },
+    });
+
+    const replay1 = getReplay();
+    assert.ok(replay1, "expected browser-mode Replay integration to activate");
+    assert.equal(replay1.getRecordingMode(), "buffer");
+
+    // Emit structured rpc breadcrumb (via tracker.addBreadcrumb -> Sentry.addBreadcrumb),
+    // console breadcrumb with secrets, and history pushState with query + fragment secrets.
+    controller1.tracker.addBreadcrumb({
+      type: "http",
+      category: "rpc",
+      level: "info",
+      data: {
+        procedure: "/memoh.site.v1.SiteService/GetSiteMeta",
+        status: 200,
+        code: "ok",
+        request_id: "req-replay-rpc-1",
+      },
+    });
+    console.warn("replay console Bearer replay-jwt https://api.test/cb?code=console-code", {
+      password: "replay-password",
+      ok: "yes",
+    });
+    mockHistory.pushState({}, "", "/callback?code=prevcode#raw_arbitrary_frag_999");
+    mockHistory.pushState({}, "", "/settings?token=navsecret#mc_ecc_navfrag");
+
+    // Backdate simulated session start past minReplayDuration so buffer->session flushes immediately on error.
+    const replayContainer = replay1["_replay"];
+    if (replayContainer?.session) {
+      replayContainer.session.started = Date.now() - 10_000;
+    }
+
+    controller1.tracker.captureException(new Error("browser mode replay trigger"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await controller1.tracker.flush(1000);
+
+    assert.equal(replay1.getRecordingMode(), "session");
+    assert.ok(replayEvents.length >= 1, "expected replay_event envelope to be sent");
+    assert.ok(replayRecordings.length >= 1, "expected replay_recording envelope to be sent");
+
+    const serializedReplayEvents = JSON.stringify(replayEvents);
+    const serializedRecordings = replayRecordings.join("\n");
+    for (const leaked of [
+      "mc_tinv_secret999",
+      "qsecret",
+      "a@b.test",
+      "mc_ecc_fragsecret",
+      "prevcode",
+      "raw_arbitrary_frag_999",
+      "navsecret",
+      "mc_ecc_navfrag",
+      "replay-jwt",
+      "console-code",
+      "replay-password",
+      "refsecret",
+    ]) {
+      assert.ok(
+        !serializedReplayEvents.includes(leaked),
+        `secret leaked in replay_event: ${leaked}`,
+      );
+      assert.ok(
+        !serializedRecordings.includes(leaked),
+        `secret leaked in replay_recording: ${leaked}`,
+      );
+    }
+
+    assert.ok(
+      replayEvents[0].urls?.some(
+        (u) =>
+          u.startsWith("https://app.example.test/teams/invites/[REDACTED]") &&
+          !u.includes("mc_tinv_secret999") &&
+          !u.includes("qsecret") &&
+          !u.includes("#"),
+      ),
+      `expected scrubbed initial URL in replay_event.urls, got ${JSON.stringify(replayEvents[0].urls)}`,
+    );
+    assert.ok(
+      serializedRecordings.includes("https://app.example.test/teams/invites/[REDACTED]"),
+      "expected scrubbed Meta event href in replay_recording",
+    );
+    assert.ok(
+      serializedRecordings.includes("req-replay-rpc-1"),
+      "expected structured rpc breadcrumb to reach replay_recording via Sentry.addBreadcrumb",
+    );
+    assert.ok(
+      serializedRecordings.includes("Bearer [REDACTED]"),
+      "expected scrubbed console breadcrumb in replay_recording",
+    );
+
+    // Teardown and re-init in browser mode must cleanly re-attach Replay without singleton collision.
+    await controller1.tracker.close(1000);
+    controller1.teardown();
+    assert.equal(getClient(), undefined);
+    assert.equal(getReplay(), undefined);
+
+    const mock2 = createMockTransport();
+    controller2 = createLazyErrorTracker(
+      async () => ({ initErrorTrackerFromSiteMeta }),
+      {
+        app: "web",
+        transport: mock2.transport,
+        loadReplay: async () => errorTrackingReplaySubpath,
+      },
+    );
+    await controller2.initFromSiteMeta({
+      edition: "oss",
+      errorTracking: {
+        dsn: TEST_DSN,
+        environment: "prod",
+        sampleRate: 1.0,
+        replaySessionSampleRate: 0,
+        replayOnErrorSampleRate: 1.0,
+      },
+    });
+    const replay2 = getReplay();
+    assert.ok(replay2, "expected browser-mode Replay re-init to succeed after teardown");
+    assert.equal(replay2.getRecordingMode(), "buffer");
+    await controller2.tracker.close(1000);
+    controller2.teardown();
+  } finally {
+    await controller1?.tracker.close(0);
+    controller1?.teardown();
+    await controller2?.tracker.close(0);
+    controller2?.teardown();
+    for (const [key, desc] of savedDescriptors.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete globalThis[key];
+      }
+    }
+    if (savedProcessType) {
+      Object.defineProperty(process, "type", savedProcessType);
+    } else {
+      delete process.type;
+    }
+  }
 });

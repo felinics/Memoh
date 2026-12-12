@@ -1,13 +1,32 @@
 import {
-  BrowserClient,
-  Scope,
+  addBreadcrumb as addSentryBreadcrumb,
+  breadcrumbsIntegration,
+  browserApiErrorsIntegration,
+  browserSessionIntegration,
+  consoleIntegration,
+  cultureContextIntegration,
+  dedupeIntegration,
   defaultStackParser,
+  eventFiltersIntegration,
+  functionToStringIntegration,
+  getClient,
+  getCurrentScope,
+  getIsolationScope,
+  httpContextIntegration,
+  init,
+  linkedErrorsIntegration,
   makeFetchTransport,
+  type BrowserOptions,
+  type Scope,
 } from "@sentry/browser";
 import { MemohApiError } from "./errors.js";
 import {
   createNoopErrorTracker,
+  registerClientPathRedactors,
+  resolveReplaySampleRate,
+  scrubBreadcrumb,
   scrubErrorEvent,
+  scrubReplayEvent,
   type CaptureErrorContext,
   type ErrorTracker,
   type ErrorTrackerBreadcrumb,
@@ -21,6 +40,17 @@ import {
 
 export * from "./error-tracking-core.js";
 
+declare const __SENTRY_RELEASE__: string | undefined;
+
+interface StoppableIntegration {
+  stop?: (options?: { flush?: boolean }) => Promise<void> | void;
+}
+
+type BoundClient = NonNullable<ReturnType<typeof getClient>>;
+
+const SCRIPT_ERROR_PATTERN = /^Script error\.?$/i;
+
+const closingClients = /* @__PURE__ */ new WeakSet<BoundClient>();
 const trackerScopes = /* @__PURE__ */ new WeakMap<ErrorTracker, Scope>();
 
 export function createErrorTracker(
@@ -32,13 +62,31 @@ export function createErrorTracker(
     return createNoopErrorTracker();
   }
 
-  const pathRedactors = options?.pathRedactors ? [...options.pathRedactors] : undefined;
+  const existingClient = getClient();
+  if (!existingClient || closingClients.has(existingClient)) {
+    getCurrentScope().setClient(undefined);
+    resetScope(getCurrentScope());
+    resetScope(getIsolationScope());
+  }
 
-  const clientOptions: ConstructorParameters<typeof BrowserClient>[0] = {
+  const pathRedactors = options?.pathRedactors ? [...options.pathRedactors] : undefined;
+  const replaysSessionSampleRate = resolveReplaySampleRate(
+    config?.replaySessionSampleRate,
+    options?.replaySessionSampleRate,
+  );
+  const replaysOnErrorSampleRate = resolveReplaySampleRate(
+    config?.replayOnErrorSampleRate,
+    options?.replayOnErrorSampleRate,
+  );
+  const hasReplayRates = replaysSessionSampleRate > 0 || replaysOnErrorSampleRate > 0;
+
+  const initOptions: BrowserOptions = {
     dsn,
     environment: nonEmpty(config?.environment) ?? nonEmpty(options?.environment),
-    release: nonEmpty(config?.release) ?? nonEmpty(options?.release),
+    release: resolveRelease(config?.release, options?.release),
     sampleRate: resolveSampleRate(config?.sampleRate, options?.sampleRate),
+    ...(hasReplayRates ? { replaysSessionSampleRate, replaysOnErrorSampleRate } : {}),
+    tracePropagationTargets: [],
     dataCollection: {
       userInfo: false,
       cookies: false,
@@ -48,10 +96,30 @@ export function createErrorTracker(
       stackFrameVariables: false,
     },
     attachStacktrace: true,
-    integrations: [],
+    defaultIntegrations: false,
+    integrations: [
+      eventFiltersIntegration(),
+      functionToStringIntegration(),
+      browserApiErrorsIntegration(),
+      breadcrumbsIntegration({
+        dom: true,
+        history: true,
+        fetch: false,
+        xhr: false,
+      }),
+      consoleIntegration(),
+      linkedErrorsIntegration(),
+      dedupeIntegration(),
+      httpContextIntegration(),
+      cultureContextIntegration(),
+      browserSessionIntegration(),
+    ],
     stackParser: defaultStackParser,
     transport: resolveTransportFactory(options?.transport),
     transportOptions: options?.transportOptions,
+    beforeBreadcrumb(breadcrumb) {
+      return scrubBreadcrumb(breadcrumb, { pathRedactors });
+    },
     beforeSend(event, hint) {
       const scrubbed = scrubErrorEvent(event, { pathRedactors });
       if (!scrubbed) {
@@ -61,50 +129,83 @@ export function createErrorTracker(
     },
   };
 
-  let client: BrowserClient;
+  let client: BoundClient | undefined;
   try {
-    client = new BrowserClient(clientOptions);
+    client = init(initOptions);
   } catch {
     return createNoopErrorTracker();
   }
 
-  const scope = new Scope();
-  scope.setClient(client);
-  client.init();
+  if (!client || !client.getDsn() || !client.getTransport()) {
+    if (client && getCurrentScope().getClient() === client) {
+      getCurrentScope().setClient(undefined);
+    }
+    return createNoopErrorTracker();
+  }
+
+  registerClientPathRedactors(client, pathRedactors);
+  client.addEventProcessor((event) => {
+    if (event.type === "replay_event") {
+      return scrubReplayEvent(event, { pathRedactors });
+    }
+    return event;
+  });
+
+  const currentScope = getCurrentScope();
+  const isolationScope = getIsolationScope();
+  const app = nonEmpty(options?.app);
+  if (app) {
+    isolationScope.setTag("app", app);
+  }
+
   const capturedErrors = new WeakSet<object>();
+  let closed = false;
+
+  const isActive = (): boolean => !closed && currentScope.getClient() === client;
 
   const tracker: ErrorTracker = {
-    enabled: true,
+    get enabled(): boolean {
+      return isActive();
+    },
 
     setPrincipal(principal: ErrorTrackerPrincipal | null): void {
+      if (!isActive()) {
+        return;
+      }
       if (principal === null) {
-        scope.setUser(null);
-        scope.setTag("tenant.id", undefined);
-        scope.setTag("auth.plane", undefined);
+        isolationScope.setUser(null);
+        unsetScopeTag(isolationScope, "tenant.id");
+        unsetScopeTag(isolationScope, "auth.plane");
         return;
       }
 
       const actorId = nonEmpty(principal.actorId);
-      scope.setUser(actorId ? { id: actorId } : null);
-      scope.setTag("tenant.id", nonEmpty(principal.teamId));
-      scope.setTag("auth.plane", nonEmpty(principal.plane));
+      isolationScope.setUser(actorId ? { id: actorId } : null);
+      setOrUnsetScopeTag(isolationScope, "tenant.id", nonEmpty(principal.teamId));
+      setOrUnsetScopeTag(isolationScope, "auth.plane", nonEmpty(principal.plane));
     },
 
     addBreadcrumb(breadcrumb: ErrorTrackerBreadcrumb): void {
-      scope.addBreadcrumb({
+      if (!isActive()) {
+        return;
+      }
+      addSentryBreadcrumb({
         timestamp: Date.now() / 1000,
         ...breadcrumb,
       });
     },
 
     captureException(error: unknown, context?: CaptureErrorContext): string | undefined {
+      if (!isActive()) {
+        return undefined;
+      }
       if (typeof error === "object" && error !== null) {
         if (capturedErrors.has(error)) {
           return undefined;
         }
         capturedErrors.add(error);
       }
-      return scope.captureException(error, {
+      return currentScope.captureException(error, {
         mechanism: context?.mechanism,
         captureContext: (captureScope) => {
           if (context?.level) {
@@ -175,11 +276,52 @@ export function createErrorTracker(
     },
 
     async close(timeoutMs?: number): Promise<boolean> {
-      return Boolean(await client.close(timeoutMs));
+      if (closed) {
+        return true;
+      }
+      closed = true;
+      closingClients.add(client);
+
+      let replayStopPromise: Promise<void> | undefined;
+      const replay = client.getIntegrationByName("Replay") as StoppableIntegration | undefined;
+      if (replay) {
+        if (typeof replay.stop === "function") {
+          try {
+            const maybePromise = replay.stop({ flush: false });
+            if (maybePromise) {
+              replayStopPromise = Promise.resolve(maybePromise).catch(() => {
+                // Ignore replay shutdown errors so client close always completes.
+              });
+            }
+          } catch {
+            // Ignore synchronous replay shutdown errors so client close always completes.
+          }
+        }
+        // Reset replay module singleton guard so subsequent browser-mode re-init succeeds.
+        try {
+          (replay as Record<string, unknown>)["_isInitialized"] = false;
+        } catch {
+          // Ignore if integration does not expose mutable initialization state.
+        }
+      }
+
+      // Start flushing queued envelopes before detaching so synchronous teardown()
+      // immediately clears the bound client and scopes without racing re-init.
+      const closePromise = client.close(timeoutMs);
+      if (getCurrentScope().getClient() === client) {
+        getCurrentScope().setClient(undefined);
+        resetScope(getCurrentScope());
+        resetScope(getIsolationScope());
+      }
+
+      if (replayStopPromise) {
+        await replayStopPromise;
+      }
+      return Boolean(await closePromise);
     },
   };
 
-  trackerScopes.set(tracker, scope);
+  trackerScopes.set(tracker, isolationScope);
   return tracker;
 }
 
@@ -207,6 +349,56 @@ export function initErrorTrackerFromSiteMeta(
 }
 
 function noop(): void {}
+
+function resolveRelease(
+  configRelease: string | undefined,
+  optionRelease: string | undefined,
+): string | undefined {
+  return nonEmpty(optionRelease) ?? resolveCompileTimeRelease() ?? nonEmpty(configRelease);
+}
+
+function resolveCompileTimeRelease(): string | undefined {
+  try {
+    return typeof __SENTRY_RELEASE__ === "string" ? nonEmpty(__SENTRY_RELEASE__) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function setOrUnsetScopeTag(scope: Scope, key: string, value: string | undefined): void {
+  if (value === undefined) {
+    unsetScopeTag(scope, key);
+    return;
+  }
+  scope.setTag(key, value);
+}
+
+function unsetScopeTag(scope: Scope, key: string): void {
+  scope.setTag(key, undefined);
+  delete scope.getScopeData().tags[key];
+}
+
+function resetScope(scope: Scope): void {
+  const data = scope.getScopeData();
+  for (const key of Object.keys(data.tags)) {
+    delete data.tags[key];
+  }
+  for (const key of Object.keys(data.extra)) {
+    delete data.extra[key];
+  }
+  for (const key of Object.keys(data.contexts)) {
+    scope.setContext(key, null);
+  }
+  for (const key of Object.keys(data.attributes)) {
+    scope.removeAttribute(key);
+  }
+  scope.setUser({});
+  scope.setSession(undefined);
+  scope.setFingerprint([]);
+  scope.setTransactionName(undefined);
+  scope.clearBreadcrumbs();
+  scope.clearAttachments();
+}
 
 function isNonFatalApiError(err: unknown): boolean {
   if (!(err instanceof MemohApiError)) {
@@ -253,13 +445,26 @@ function resolveDefaultEventTarget(): GlobalErrorHandlerTarget | undefined {
 }
 
 function extractGlobalErrorEvent(event: unknown): unknown {
-  if (typeof event === "object" && event !== null) {
+  if (event == null) {
+    return undefined;
+  }
+  if (event instanceof Error) {
+    return event;
+  }
+  if (typeof event === "object") {
     const record = event as { error?: unknown; message?: unknown };
-    if (record.error !== undefined) {
+    if (record.error != null) {
       return record.error;
     }
-    if (typeof record.message === "string" && record.message.trim().length > 0) {
-      return new Error(record.message);
+    if (typeof record.message === "string") {
+      const message = record.message.trim();
+      if (message.length === 0 || SCRIPT_ERROR_PATTERN.test(message)) {
+        return undefined;
+      }
+      return new Error(message);
+    }
+    if ("error" in record || "message" in record) {
+      return undefined;
     }
   }
   return event;

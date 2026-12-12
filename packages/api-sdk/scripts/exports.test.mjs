@@ -428,7 +428,12 @@ test("100% export coverage across all generated memoh/* proto files by plane", (
 });
 
 test("OSS error-tracking sources contain zero hardcoded Telegram bot path regexes", () => {
-  for (const rel of ["error-tracking.ts", "error-tracking-core.ts", "build-options.js"]) {
+  for (const rel of [
+    "error-tracking.ts",
+    "error-tracking-core.ts",
+    "error-tracking-replay.ts",
+    "build-options.js",
+  ]) {
     const src = readFileSync(join(pkgRoot, "src", rel), "utf8");
     assert.equal(src.includes("BOT_PATH_PATTERN"), false, `${rel} must not contain BOT_PATH_PATTERN`);
     assert.equal(/\/bot\[/.test(src), false, `${rel} must not contain /bot[ regex`);
@@ -436,13 +441,34 @@ test("OSS error-tracking sources contain zero hardcoded Telegram bot path regexe
   }
 });
 
-test("OSS error-tracking-core contains zero runtime @sentry/browser value imports", () => {
+test("OSS error-tracking-core contains zero runtime @sentry/browser value imports and core/index never import Replay", () => {
   const coreSrc = readFileSync(join(pkgRoot, "src", "error-tracking-core.ts"), "utf8");
-  const valueSentryImport = /import\s+(?!type\b)[^;]*from\s+["']@sentry\/browser["']/;
+  const runtimeSrc = readFileSync(join(pkgRoot, "src", "error-tracking.ts"), "utf8");
+  const indexSrc = readFileSync(join(pkgRoot, "src", "index.ts"), "utf8");
+
+  const valueSentryImport = /import\s+(?!type\b)[^;]*from\s+["']@sentry\/(?:browser|replay)["']/;
   assert.equal(valueSentryImport.test(coreSrc), false);
+
+  for (const [label, src] of [
+    ["error-tracking-core.ts", coreSrc],
+    ["error-tracking.ts", runtimeSrc],
+    ["index.ts", indexSrc],
+  ]) {
+    assert.equal(src.includes("@sentry/replay"), false, `${label} must not import @sentry/replay`);
+    assert.equal(src.includes("replayIntegration"), false, `${label} must not reference replayIntegration`);
+    assert.equal(src.includes("getReplay"), false, `${label} must not reference getReplay`);
+  }
+  assert.equal(
+    indexSrc.includes("error-tracking-replay"),
+    false,
+    "index.ts must not eagerly export error-tracking-replay",
+  );
+  assert.equal(typeof customerSdk.createMemohSentryBundleDefines, "function");
+  assert.equal("createReplayIntegration" in customerSdk, false);
+  assert.equal("attachReplayIntegration" in customerSdk, false);
 });
 
-test("package.json declares ., ./internal, ./build-options, and ./error-tracking without ./admin", () => {
+test("package.json declares ., ./internal, ./build-options, ./error-tracking, and ./error-tracking-replay without ./admin", () => {
   const pkg = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"));
   assert.equal(pkg.exports["."], "./src/index.ts");
   assert.equal("./admin" in pkg.exports, false);
@@ -452,4 +478,5 @@ test("package.json declares ., ./internal, ./build-options, and ./error-tracking
     default: "./src/build-options.js",
   });
   assert.equal(pkg.exports["./error-tracking"], "./src/error-tracking.ts");
+  assert.equal(pkg.exports["./error-tracking-replay"], "./src/error-tracking-replay.ts");
 });

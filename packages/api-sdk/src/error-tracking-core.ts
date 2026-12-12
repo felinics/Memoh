@@ -3,16 +3,19 @@ import type {
   BrowserOptions,
   Breadcrumb,
   ErrorEvent,
+  Event,
   EventHint,
   SeverityLevel,
   makeFetchTransport,
 } from "@sentry/browser";
-import { MemohApiError, parseApiError } from "./errors.js";
-import type { ErrorTrackingConfig } from "./gen/memoh/site/v1/site_pb.js";
+import { type MemohApiError, parseApiError } from "./errors.js";
 
 export {
   MEMOH_SENTRY_BUNDLE_DEFINES,
   MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS,
+  createMemohSentryBundleDefines,
+  type MemohSentryBundleDefineOptions,
+  type MemohSentryBundleDefines,
 } from "./build-options.js";
 
 const REDACTED = "[REDACTED]";
@@ -20,6 +23,13 @@ const TRACE_ID_HEX_PATTERN = /^[0-9a-f]{32}$/i;
 const ALL_ZERO_TRACE_ID = /^0{32}$/;
 const BEARER_PATTERN = /Bearer\s+[^\s"'<>]+/gi;
 const QUERY_IN_TEXT_PATTERN = /\?[^\s"'<>#]+/g;
+
+const DEFAULT_MAX_BUFFERED_EXCEPTIONS = 20;
+const DEFAULT_MAX_BUFFERED_BREADCRUMBS = 30;
+
+const EMPTY_URL_KEYS: ReadonlySet<string> = new Set();
+const URL_DATA_KEYS = new Set(["url", "from", "to"]);
+const SPAN_URL_DATA_KEYS = new Set(["url", "from", "to", "name", "previous"]);
 
 const SENSITIVE_TAG_TERMS = [
   "password",
@@ -36,9 +46,17 @@ const SENSITIVE_TAG_TERMS = [
   "private_key",
 ] as const;
 
-export type ErrorTrackingInitConfig = Partial<
-  Pick<ErrorTrackingConfig, "dsn" | "environment" | "release" | "sampleRate">
->;
+const bufferingTrackers = /* @__PURE__ */ new WeakSet<ErrorTracker>();
+const clientPathRedactors = /* @__PURE__ */ new WeakMap<object, readonly RegExp[]>();
+
+export interface ErrorTrackingInitConfig {
+  readonly dsn?: string;
+  readonly environment?: string;
+  readonly release?: string;
+  readonly sampleRate?: number;
+  readonly replaySessionSampleRate?: number;
+  readonly replayOnErrorSampleRate?: number;
+}
 
 export type ErrorTrackerTransportFactory = NonNullable<BrowserOptions["transport"]>;
 export type ErrorTrackerTransport = ReturnType<ErrorTrackerTransportFactory>;
@@ -57,13 +75,43 @@ export interface SiteMetaErrorTrackingSource {
 }
 
 export interface ErrorTrackerOptions {
+  readonly app?: string;
   readonly environment?: string;
   readonly release?: string;
   readonly sampleRate?: number;
+  readonly replaySessionSampleRate?: number;
+  readonly replayOnErrorSampleRate?: number;
   readonly transport?: ErrorTrackerTransport | ErrorTrackerTransportFactory;
   readonly transportOptions?: Partial<ErrorTrackerTransportOptions>;
   readonly pathRedactors?: readonly RegExp[];
-  readonly beforeSend?: (event: ErrorEvent, hint: EventHint) => ErrorEvent | PromiseLike<ErrorEvent | null> | null;
+  readonly beforeSend?: (
+    event: ErrorEvent,
+    hint: EventHint,
+  ) => ErrorEvent | PromiseLike<ErrorEvent | null> | null;
+}
+
+export interface ErrorTrackingReplayOptions {
+  readonly extraBlockSelectors?: readonly string[];
+  readonly mask?: readonly string[];
+  readonly ignore?: readonly string[];
+  readonly stickySession?: boolean;
+  readonly pathRedactors?: readonly RegExp[];
+}
+
+export interface AttachReplayIntegrationOptions extends ErrorTrackingReplayOptions {
+  readonly replaySessionSampleRate?: number;
+  readonly replayOnErrorSampleRate?: number;
+}
+
+export interface ErrorTrackingReplayModule {
+  readonly attachReplayIntegration: (options?: AttachReplayIntegrationOptions) => boolean;
+}
+
+export interface LazyErrorTrackerOptions extends ErrorTrackerOptions {
+  readonly loadReplay?: () => Promise<ErrorTrackingReplayModule>;
+  readonly replayOptions?: ErrorTrackingReplayOptions;
+  readonly maxBufferedExceptions?: number;
+  readonly maxBufferedBreadcrumbs?: number;
 }
 
 export interface ErrorTrackerPrincipal {
@@ -140,6 +188,43 @@ export interface LazyErrorTrackerController {
   teardown(): void;
 }
 
+export interface ReplayRecordingEventLike {
+  readonly type: number;
+  readonly timestamp?: number;
+  data?: unknown;
+}
+
+interface BufferedExceptionEntry {
+  readonly error: unknown;
+  readonly context?: CaptureErrorContext;
+}
+
+export function registerClientPathRedactors(
+  client: object,
+  pathRedactors: readonly RegExp[] | undefined,
+): void {
+  if (pathRedactors && pathRedactors.length > 0) {
+    clientPathRedactors.set(client, [...pathRedactors]);
+  } else {
+    clientPathRedactors.delete(client);
+  }
+}
+
+export function getClientPathRedactors(client: object | undefined): readonly RegExp[] | undefined {
+  return client ? clientPathRedactors.get(client) : undefined;
+}
+
+export function resolveReplaySampleRate(
+  configRate: number | undefined,
+  optionRate: number | undefined,
+): number {
+  const candidate = optionRate ?? configRate;
+  if (typeof candidate !== "number" || !Number.isFinite(candidate) || candidate <= 0) {
+    return 0;
+  }
+  return candidate > 1 ? 1 : candidate;
+}
+
 export function createNoopErrorTracker(): ErrorTracker {
   return {
     enabled: false,
@@ -155,17 +240,46 @@ export function createNoopErrorTracker(): ErrorTracker {
 /**
  * Creates a zero-cost synchronous ErrorTracker proxy that stays Noop until
  * SiteMeta.errorTracking provides a non-empty DSN, lazily loading the browser
- * tracking runtime on demand so entry bundles stay completely free of it.
+ * tracking runtime (and optional replay module when replay rates are enabled)
+ * on demand so entry bundles stay completely free of them.
  */
 export function createLazyErrorTracker(
   loadRuntime: () => Promise<ErrorTrackingRuntimeModule>,
-  defaultOptions?: ErrorTrackerOptions,
+  defaultOptions?: LazyErrorTrackerOptions,
 ): LazyErrorTrackerController {
+  const {
+    loadReplay,
+    replayOptions,
+    maxBufferedExceptions: rawMaxExceptions,
+    maxBufferedBreadcrumbs: rawMaxBreadcrumbs,
+    ...defaultTrackerOptions
+  } = defaultOptions ?? {};
+
+  const maxBufferedExceptions = normalizeBufferLimit(
+    rawMaxExceptions,
+    DEFAULT_MAX_BUFFERED_EXCEPTIONS,
+  );
+  const maxBufferedBreadcrumbs = normalizeBufferLimit(
+    rawMaxBreadcrumbs,
+    DEFAULT_MAX_BUFFERED_BREADCRUMBS,
+  );
+
   let activeTracker: ErrorTracker | null = null;
   let uninstallGlobal: (() => void) | null = null;
   let pendingPrincipal: ErrorTrackerPrincipal | null = null;
   let initialized = false;
+  let buffering = true;
   let epoch = 0;
+
+  const bufferedExceptions: BufferedExceptionEntry[] = [];
+  let bufferedErrorObjects = new WeakSet<object>();
+  const bufferedBreadcrumbs: ErrorTrackerBreadcrumb[] = [];
+
+  function clearBuffers(): void {
+    bufferedExceptions.length = 0;
+    bufferedErrorObjects = new WeakSet<object>();
+    bufferedBreadcrumbs.length = 0;
+  }
 
   function setPrincipal(principal: ErrorTrackerPrincipal | null): void {
     pendingPrincipal = principal;
@@ -182,14 +296,39 @@ export function createLazyErrorTracker(
     },
 
     addBreadcrumb(breadcrumb: ErrorTrackerBreadcrumb): void {
-      activeTracker?.addBreadcrumb(breadcrumb);
+      if (activeTracker) {
+        activeTracker.addBreadcrumb(breadcrumb);
+        return;
+      }
+      if (!buffering || maxBufferedBreadcrumbs === 0) {
+        return;
+      }
+      bufferedBreadcrumbs.push({
+        timestamp: Date.now() / 1000,
+        ...breadcrumb,
+      });
+      if (bufferedBreadcrumbs.length > maxBufferedBreadcrumbs) {
+        bufferedBreadcrumbs.shift();
+      }
     },
 
     captureException(error: unknown, context?: CaptureErrorContext): string | undefined {
-      if (!activeTracker?.enabled) {
+      if (activeTracker?.enabled) {
+        return activeTracker.captureException(error, context);
+      }
+      if (!buffering || maxBufferedExceptions === 0) {
         return undefined;
       }
-      return activeTracker.captureException(error, context);
+      if (typeof error === "object" && error !== null) {
+        if (bufferedErrorObjects.has(error)) {
+          return undefined;
+        }
+        bufferedErrorObjects.add(error);
+      }
+      if (bufferedExceptions.length < maxBufferedExceptions) {
+        bufferedExceptions.push({ error, context });
+      }
+      return undefined;
     },
 
     installGlobalHandlers(target?: GlobalErrorHandlerTarget): () => void {
@@ -205,6 +344,17 @@ export function createLazyErrorTracker(
     },
   };
 
+  function setBuffering(next: boolean): void {
+    buffering = next;
+    if (next) {
+      bufferingTrackers.add(tracker);
+    } else {
+      bufferingTrackers.delete(tracker);
+    }
+  }
+
+  setBuffering(true);
+
   async function initFromSiteMeta(
     siteMeta: SiteMetaErrorTrackingSource | null | undefined,
     options?: ErrorTrackerOptions,
@@ -214,6 +364,8 @@ export function createLazyErrorTracker(
     }
     const dsn = nonEmpty(siteMeta?.errorTracking?.dsn);
     if (!dsn) {
+      setBuffering(false);
+      clearBuffers();
       return;
     }
     initialized = true;
@@ -224,11 +376,11 @@ export function createLazyErrorTracker(
         return;
       }
       const mergedRedactors = [
-        ...(defaultOptions?.pathRedactors ?? []),
+        ...(defaultTrackerOptions.pathRedactors ?? []),
         ...(options?.pathRedactors ?? []),
       ];
       const mergedOptions: ErrorTrackerOptions = {
-        ...defaultOptions,
+        ...defaultTrackerOptions,
         ...options,
         ...(mergedRedactors.length > 0 ? { pathRedactors: mergedRedactors } : {}),
       };
@@ -239,16 +391,63 @@ export function createLazyErrorTracker(
       }
       if (!nextTracker.enabled) {
         initialized = false;
+        setBuffering(false);
+        clearBuffers();
         return;
       }
       activeTracker = nextTracker;
+      setBuffering(false);
       if (pendingPrincipal) {
         nextTracker.setPrincipal(pendingPrincipal);
       }
+
+      const crumbsToFlush = bufferedBreadcrumbs.splice(0, bufferedBreadcrumbs.length);
+      for (const crumb of crumbsToFlush) {
+        nextTracker.addBreadcrumb(crumb);
+      }
+
+      const exceptionsToFlush = bufferedExceptions.splice(0, bufferedExceptions.length);
+      bufferedErrorObjects = new WeakSet<object>();
+      for (const entry of exceptionsToFlush) {
+        nextTracker.captureException(entry.error, entry.context);
+      }
+
       uninstallGlobal = nextTracker.installGlobalHandlers();
+
+      const replaySessionSampleRate = resolveReplaySampleRate(
+        siteMeta?.errorTracking?.replaySessionSampleRate,
+        mergedOptions.replaySessionSampleRate,
+      );
+      const replayOnErrorSampleRate = resolveReplaySampleRate(
+        siteMeta?.errorTracking?.replayOnErrorSampleRate,
+        mergedOptions.replayOnErrorSampleRate,
+      );
+      if (loadReplay && (replaySessionSampleRate > 0 || replayOnErrorSampleRate > 0)) {
+        try {
+          const replayModule = await loadReplay();
+          if (callEpoch === epoch && activeTracker === nextTracker && nextTracker.enabled) {
+            const combinedReplayRedactors = [
+              ...mergedRedactors,
+              ...(replayOptions?.pathRedactors ?? []),
+            ];
+            replayModule.attachReplayIntegration({
+              ...replayOptions,
+              ...(combinedReplayRedactors.length > 0
+                ? { pathRedactors: combinedReplayRedactors }
+                : {}),
+              replaySessionSampleRate,
+              replayOnErrorSampleRate,
+            });
+          }
+        } catch {
+          // Optional replay loading must never disrupt active error tracking.
+        }
+      }
     } catch {
       if (callEpoch === epoch) {
         initialized = false;
+        setBuffering(false);
+        clearBuffers();
       }
     }
   }
@@ -257,9 +456,15 @@ export function createLazyErrorTracker(
     epoch += 1;
     uninstallGlobal?.();
     uninstallGlobal = null;
+    const prevTracker = activeTracker;
     activeTracker = null;
     pendingPrincipal = null;
     initialized = false;
+    clearBuffers();
+    setBuffering(true);
+    if (prevTracker) {
+      void prevTracker.close(0);
+    }
   }
 
   return {
@@ -272,7 +477,7 @@ export function createLazyErrorTracker(
 
 export function createErrorTrackingInterceptor(tracker: ErrorTracker): Interceptor {
   return (next) => async (req) => {
-    if (!tracker.enabled) {
+    if (!tracker.enabled && !bufferingTrackers.has(tracker)) {
       return await next(req);
     }
 
@@ -337,12 +542,142 @@ export function createReactRootErrorHandlers(tracker: ErrorTracker): ReactRootEr
   };
 }
 
+export function scrubBreadcrumb<T extends ErrorTrackerBreadcrumb>(
+  breadcrumb: T,
+  options?: ScrubErrorEventOptions,
+): T {
+  const pathRedactors = options?.pathRedactors;
+  const next: T = { ...breadcrumb };
+  if (typeof next.message === "string") {
+    next.message = scrubText(next.message, pathRedactors);
+  }
+  if (next.data && typeof next.data === "object") {
+    next.data = scrubDataRecord(next.data, pathRedactors, EMPTY_URL_KEYS);
+  }
+  return next;
+}
+
 export function scrubErrorEvent(
   event: ErrorEvent,
   options?: ScrubErrorEventOptions,
 ): ErrorEvent {
-  const pathRedactors = options?.pathRedactors;
+  scrubCommonEventFields(event, options?.pathRedactors, false);
+  return event;
+}
 
+export function scrubReplayEvent<T extends Event>(
+  event: T,
+  options?: ScrubErrorEventOptions,
+): T {
+  const pathRedactors = options?.pathRedactors;
+  scrubCommonEventFields(event, pathRedactors, true);
+  const record = event as { urls?: unknown };
+  if (Array.isArray(record.urls)) {
+    record.urls = record.urls.map((entry) =>
+      typeof entry === "string" ? scrubUrl(entry, pathRedactors) : String(entry),
+    );
+  }
+  return event;
+}
+
+export function scrubReplayRecordingEvent<T extends ReplayRecordingEventLike>(
+  event: T,
+  options?: ScrubErrorEventOptions,
+): T {
+  const pathRedactors = options?.pathRedactors;
+  if (!event || typeof event !== "object" || !event.data || typeof event.data !== "object") {
+    return event;
+  }
+
+  // rrweb Meta event (type === 4) captures raw location.href directly.
+  if (event.type === 4) {
+    const meta = event.data as Record<string, unknown>;
+    if (typeof meta.href === "string") {
+      return {
+        ...event,
+        data: {
+          ...meta,
+          href: scrubUrl(meta.href, pathRedactors),
+        },
+      };
+    }
+    return event;
+  }
+
+  // Custom Replay frame events (type === 5): breadcrumb, performanceSpan, options, etc.
+  if (event.type !== 5) {
+    return event;
+  }
+
+  const customData = event.data as { tag?: unknown; payload?: unknown };
+  const tag = customData.tag;
+  if (tag === "options") {
+    return event;
+  }
+
+  const payload = customData.payload;
+  if (!payload || typeof payload !== "object") {
+    return event;
+  }
+
+  if (tag === "breadcrumb") {
+    const frame = payload as Record<string, unknown>;
+    const nextFrame: Record<string, unknown> = { ...frame };
+    if (typeof nextFrame.message === "string") {
+      nextFrame.message = scrubText(nextFrame.message, pathRedactors);
+    }
+    if (nextFrame.data && typeof nextFrame.data === "object") {
+      nextFrame.data = scrubDataRecord(
+        nextFrame.data as Record<string, unknown>,
+        pathRedactors,
+        URL_DATA_KEYS,
+      );
+    }
+    return {
+      ...event,
+      data: {
+        ...customData,
+        payload: nextFrame,
+      },
+    };
+  }
+
+  if (tag === "performanceSpan") {
+    const span = payload as Record<string, unknown>;
+    const nextSpan: Record<string, unknown> = { ...span };
+    if (typeof nextSpan.description === "string") {
+      nextSpan.description = scrubUrl(nextSpan.description, pathRedactors);
+    }
+    if (nextSpan.data && typeof nextSpan.data === "object") {
+      nextSpan.data = scrubDataRecord(
+        nextSpan.data as Record<string, unknown>,
+        pathRedactors,
+        SPAN_URL_DATA_KEYS,
+      );
+    }
+    return {
+      ...event,
+      data: {
+        ...customData,
+        payload: nextSpan,
+      },
+    };
+  }
+
+  return {
+    ...event,
+    data: {
+      ...customData,
+      payload: scrubDataRecord(payload as Record<string, unknown>, pathRedactors, URL_DATA_KEYS),
+    },
+  };
+}
+
+function scrubCommonEventFields(
+  event: Event,
+  pathRedactors: readonly RegExp[] | undefined,
+  stripFragmentsFromUrls: boolean,
+): void {
   if (event.user) {
     const rawId = event.user.id;
     const id =
@@ -364,7 +699,9 @@ export function scrubErrorEvent(
     delete event.request.data;
     delete event.request.env;
     if (typeof event.request.url === "string") {
-      event.request.url = scrubUrlAndSecrets(event.request.url, pathRedactors);
+      event.request.url = stripFragmentsFromUrls
+        ? scrubUrl(event.request.url, pathRedactors)
+        : scrubText(event.request.url, pathRedactors);
     }
     if (event.request.query_string !== undefined) {
       event.request.query_string = scrubQueryParams(event.request.query_string, pathRedactors);
@@ -386,26 +723,7 @@ export function scrubErrorEvent(
   }
 
   if (Array.isArray(event.breadcrumbs)) {
-    for (const crumb of event.breadcrumbs) {
-      if (typeof crumb.message === "string") {
-        crumb.message = scrubText(crumb.message, pathRedactors);
-      }
-      if (crumb.data) {
-        let nextData: Record<string, unknown> | undefined;
-        if (typeof crumb.data.url === "string") {
-          nextData = { ...crumb.data, url: scrubUrlAndSecrets(crumb.data.url, pathRedactors) };
-        }
-        if (typeof crumb.data.componentStack === "string") {
-          nextData = {
-            ...(nextData ?? crumb.data),
-            componentStack: scrubText(crumb.data.componentStack, pathRedactors),
-          };
-        }
-        if (nextData) {
-          crumb.data = nextData;
-        }
-      }
-    }
+    event.breadcrumbs = event.breadcrumbs.map((crumb) => scrubBreadcrumb(crumb, { pathRedactors }));
   }
 
   const reactCtx = event.contexts?.react;
@@ -444,11 +762,40 @@ export function scrubErrorEvent(
       }
     }
   }
+}
 
-  return event;
+function scrubDataRecord(
+  record: Record<string, unknown>,
+  pathRedactors: readonly RegExp[] | undefined,
+  urlKeys: ReadonlySet<string>,
+): Record<string, unknown> {
+  const active = new WeakSet<object>();
+  active.add(record);
+  const nextData: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (isSensitiveTagKey(key)) {
+      nextData[key] = REDACTED;
+    } else if (typeof value === "string" && urlKeys.has(key)) {
+      nextData[key] = scrubUrl(value, pathRedactors);
+    } else {
+      nextData[key] = scrubExtraValue(value, pathRedactors, active, 0);
+    }
+  }
+  return nextData;
 }
 
 function noop(): void {}
+
+function normalizeBufferLimit(raw: number | undefined, fallback: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return fallback;
+  }
+  const floored = Math.floor(raw);
+  return floored < 0 ? 0 : floored;
+}
 
 function wrapStreamResponse<T extends StreamResponse>(
   res: T,
@@ -600,7 +947,10 @@ function extractBoundaryTags(
     } catch {
       meta = undefined;
     }
-  } else if (typeof carrier.errorTrackingMetadata === "object" && carrier.errorTrackingMetadata !== null) {
+  } else if (
+    typeof carrier.errorTrackingMetadata === "object" &&
+    carrier.errorTrackingMetadata !== null
+  ) {
     meta = carrier.errorTrackingMetadata;
   }
   if (!meta) {
@@ -667,8 +1017,10 @@ function scrubExtraValue(
   }
 }
 
-function scrubUrlAndSecrets(raw: string, pathRedactors?: readonly RegExp[]): string {
-  return scrubText(raw, pathRedactors);
+function scrubUrl(raw: string, pathRedactors?: readonly RegExp[]): string {
+  const hashIdx = raw.indexOf("#");
+  const withoutFragment = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  return scrubText(withoutFragment, pathRedactors);
 }
 
 function scrubText(raw: string, pathRedactors?: readonly RegExp[]): string {
