@@ -1,4 +1,4 @@
-import { ConnectError, isApiError, isChunkLoadError, parseApiError, type MemohApiError } from '@memoh/api-sdk';
+import { extractApiError, isChunkLoadError } from '@memoh/api-sdk';
 import { Button, CopyButton, SurfaceCard, cn } from '@memoh/ui';
 import { AlertTriangle, Home, RefreshCw, RotateCcw } from 'lucide-react';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
@@ -25,19 +25,6 @@ function defaultReload(): void {
   }
 }
 
-function unwrapApiError(error: unknown): MemohApiError | null {
-  if (isApiError(error)) {
-    return error;
-  }
-  if (error instanceof Error && isApiError(error.cause)) {
-    return error.cause;
-  }
-  if (error instanceof ConnectError) {
-    return parseApiError(error);
-  }
-  return null;
-}
-
 function RouteErrorView({
   error,
   reset,
@@ -49,7 +36,7 @@ function RouteErrorView({
   const { describeError } = usePortalErrorFormatter();
 
   const chunkError = isChunkLoadError(error);
-  const apiErr = unwrapApiError(error);
+  const apiErr = extractApiError(error);
   const described = apiErr ? describeError(apiErr, { alwaysShowReferenceId: true }) : null;
   const referenceId = apiErr?.requestId?.trim() || null;
 

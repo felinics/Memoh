@@ -822,42 +822,25 @@ export function isUnauthenticatedError(error: unknown): boolean {
 }
 
 export function isStepUpRequiredError(error: unknown): boolean {
-  if (isApiErrorCode(error, STEP_UP_REQUIRED_CODE)) {
-    return true;
-  }
-  return parseApiError(error).code === STEP_UP_REQUIRED_CODE;
+  return isApiErrorCode(error, STEP_UP_REQUIRED_CODE);
 }
 
 export function isSignupTicketInvalidError(error: unknown): boolean {
-  if (isApiErrorCode(error, SIGNUP_TICKET_INVALID_CODE)) {
-    return true;
-  }
   const parsed = parseApiError(error);
   return parsed.code === SIGNUP_TICKET_INVALID_CODE || parsed.kind === 'unauthenticated' || parsed.kind === 'not_found';
 }
 
 export function isLegalAcceptanceRequiredError(error: unknown): boolean {
-  if (isApiErrorCode(error, LEGAL_ACCEPTANCE_REQUIRED_CODE)) {
-    return true;
-  }
-  const parsed = parseApiError(error);
-  return parsed.code === LEGAL_ACCEPTANCE_REQUIRED_CODE;
+  return isApiErrorCode(error, LEGAL_ACCEPTANCE_REQUIRED_CODE);
 }
 
 export function isEmailTakenError(error: unknown): boolean {
-  if (isApiErrorCode(error, EMAIL_TAKEN_CODE)) {
-    return true;
-  }
   const parsed = parseApiError(error);
   return parsed.code === EMAIL_TAKEN_CODE || parsed.kind === 'conflict';
 }
 
 export function isTeamSlugTakenError(error: unknown): boolean {
-  if (isApiErrorCode(error, TEAM_SLUG_TAKEN_CODE)) {
-    return true;
-  }
-  const parsed = parseApiError(error);
-  return parsed.code === TEAM_SLUG_TAKEN_CODE;
+  return isApiErrorCode(error, TEAM_SLUG_TAKEN_CODE);
 }
 
 export function isSignupAdmissionError(error: unknown): boolean {

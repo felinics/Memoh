@@ -152,15 +152,26 @@ export function isApiError(err: unknown): err is MemohApiError {
   );
 }
 
+export function extractApiError(err: unknown): MemohApiError | null {
+  if (isApiError(err)) {
+    return err;
+  }
+  if (err instanceof Error && isApiError(err.cause)) {
+    return err.cause;
+  }
+  if (err instanceof ConnectError) {
+    return fromConnectError(err);
+  }
+  return null;
+}
+
 export function isApiErrorCode(err: unknown, code: string): boolean {
-  return isApiError(err) && err.code === code;
+  const apiErr = extractApiError(err);
+  return apiErr !== null && apiErr.code === code;
 }
 
 export function isInvalidPageTokenError(err: unknown): boolean {
-  if (!err) {
-    return false;
-  }
-  return parseApiError(err).code === COMMON_ERROR_CODES.invalidPageToken;
+  return isApiErrorCode(err, COMMON_ERROR_CODES.invalidPageToken);
 }
 
 export interface PartitionFieldViolationsOptions<K extends string = string> {

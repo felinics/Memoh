@@ -3,6 +3,7 @@ import test from "node:test";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  AccountService,
   COMMON_ERROR_CODES,
   ErrorDetailSchema,
   FieldViolationSchema,
@@ -10,6 +11,9 @@ import {
   VIOLATION_CODES,
   apiErrorInterceptor,
   apiRetryDelay,
+  createClient,
+  createConnectTransport,
+  extractApiError,
   installChunkReloadHandler,
   isApiError,
   isApiErrorCode,
@@ -290,6 +294,76 @@ test("normalizes AbortError, fetch TypeError, and Connect interceptor rejections
   assert.equal(unwrapped.kind, "invalid_input");
   assert.equal(unwrapped.requestId, "req_01hxyz");
   assert.equal(unwrapped.fieldViolations[0]?.field, "name");
+  assert.equal(extractApiError(doubleWrapped), innerApiErr);
+  assert.equal(isApiErrorCode(doubleWrapped, "item.invalid_input"), true);
+  assert.equal(isApiErrorCode(doubleWrapped, "other.code"), false);
+
+  // Raw ConnectError carrying ErrorDetail matches extractApiError/isApiErrorCode directly; plain non-API errors do not.
+  const rawStepUpDetail = create(ErrorDetailSchema, {
+    code: "iam.step_up_required",
+    kind: "permission_denied",
+    httpStatus: 403,
+  });
+  const rawStepUpCe = new ConnectError("recent verification is required", Code.PermissionDenied, undefined, [
+    { desc: ErrorDetailSchema, value: rawStepUpDetail },
+  ]);
+  assert.equal(extractApiError(rawStepUpCe)?.code, "iam.step_up_required");
+  assert.equal(isApiErrorCode(rawStepUpCe, "iam.step_up_required"), true);
+  assert.equal(extractApiError(new Error("boom")), null);
+  assert.equal(extractApiError(null), null);
+  assert.equal(extractApiError(undefined), null);
+  assert.equal(isApiErrorCode(new Error("boom"), "internal_error"), false);
+  assert.equal(isApiErrorCode(null, "internal_error"), false);
+  assert.equal(isApiErrorCode(undefined, "internal_error"), false);
+});
+
+test("createConnectTransport with apiErrorInterceptor preserves error code through isApiErrorCode, extractApiError, and parseApiError", async () => {
+  const detail = create(ErrorDetailSchema, {
+    code: "iam.step_up_required",
+    kind: "permission_denied",
+    httpStatus: 403,
+    requestId: "req_stepup_1",
+    traceId: "trace_stepup_1",
+  });
+  const encodedDetail = Buffer.from(toBinary(ErrorDetailSchema, detail)).toString("base64").replace(/=+$/, "");
+
+  const transport = createConnectTransport({
+    baseUrl: "http://localhost",
+    interceptors: [apiErrorInterceptor],
+    fetch: async () =>
+      new Response(
+        JSON.stringify({
+          code: "permission_denied",
+          message: "recent verification is required",
+          details: [{ type: ErrorDetailSchema.typeName, value: encodedDetail }],
+        }),
+        {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+  });
+
+  const client = createClient(AccountService, transport);
+  await assert.rejects(
+    async () => client.beginTOTPEnrollment({}),
+    (thrown) => {
+      assert.equal(isApiErrorCode(thrown, "iam.step_up_required"), true);
+      assert.equal(isApiErrorCode(thrown, "iam.other"), false);
+      const extracted = extractApiError(thrown);
+      assert.ok(extracted);
+      assert.equal(extracted.code, "iam.step_up_required");
+      const parsed = parseApiError(thrown);
+      assert.equal(parsed, extracted);
+      assert.equal(parsed.code, "iam.step_up_required");
+      assert.equal(parsed.kind, "permission_denied");
+      assert.equal(parsed.status, 403);
+      assert.equal(parsed.message, "recent verification is required");
+      assert.equal(parsed.requestId, "req_stepup_1");
+      assert.equal(parsed.traceId, "trace_stepup_1");
+      return true;
+    },
+  );
 });
 
 test("partitionFieldViolations groups exact, aliased, nested, array, and unmatched violations", () => {

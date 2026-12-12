@@ -8,6 +8,7 @@ export {
   VIOLATION_CODES,
   apiErrorInterceptor,
   apiRetryDelay,
+  extractApiError,
   isApiError,
   isApiErrorCode,
   isInvalidPageTokenError,
