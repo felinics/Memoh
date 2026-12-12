@@ -151,7 +151,7 @@ describe('Account and InvitePage loading states', () => {
     });
     resolveMfa({ hasPassword: true, totpEnabled: true, recoveryCodesRemaining: 5 });
 
-    expect(await screen.findByRole('button', { name: 'Confirm email change' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Verify' })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Disable TOTP' })).toBeTruthy();
   });
 

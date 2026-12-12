@@ -107,7 +107,7 @@ export function MfaPasskeyCard() {
   });
 
   const confirmTotpMutation = useMutation({
-    mutationFn: (code: string) => accountClient.confirmTOTPEnrollment({ code: code.trim() }),
+    mutationFn: (code: string) => runWithStepUp(() => accountClient.confirmTOTPEnrollment({ code: code.trim() })),
     onSuccess(resp) {
       setRecoveryCodes([...resp.recoveryCodes]);
       setSavedConfirmed(false);
@@ -116,6 +116,7 @@ export function MfaPasskeyCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
+      if (isStepUpCanceledError(error)) return;
       toast.error(formatError(error, m.common_unknownError()));
     },
   });

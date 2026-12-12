@@ -1,4 +1,6 @@
+import { Code, ConnectError } from '@connectrpc/connect';
 import { MemohApiError } from '@memoh/api-sdk';
+import { ModalShell, UiLabelsProvider } from '@memoh/ui';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -249,5 +251,69 @@ describe('StepUpProvider', () => {
     await waitFor(() => {
       expect(screen.getByTestId('concurrent-results').textContent).toBe('true,false');
     });
+  });
+
+  it('intercepts ConnectError-wrapped MemohApiError from transport interceptors, completes email OTP step-up over ModalShell, and replays once', async () => {
+    const user = userEvent.setup();
+    const innerErr = new MemohApiError({
+      kind: 'permission_denied',
+      code: STEP_UP_REQUIRED_CODE,
+      status: 403,
+      message: 'recent verification is required',
+      retryable: false,
+      retryAfterMs: null,
+      requestId: null,
+      traceId: null,
+      fieldViolations: [],
+      metadata: {},
+      cause: undefined,
+    });
+    // Connect client runUnaryCall re-wraps non-ConnectError thrown by apiErrorInterceptor into ConnectError(Unknown, cause).
+    const wrappedErr = new ConnectError(innerErr.message, Code.Unknown, undefined, undefined, innerErr);
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(wrappedErr).mockResolvedValueOnce('enrolled');
+    const onModalOpenChange = vi.fn<(open: boolean) => void>();
+
+    mocks.beginStepUp.mockResolvedValue({
+      methods: ['email_otp'],
+      challengeId: 'chal_email_stepup_1',
+    });
+    mocks.verifyStepUp.mockResolvedValue({});
+
+    render(
+      <UiLabelsProvider labels={{ close: 'Close', navigation: 'Navigation', settings: 'Settings' }}>
+        <StepUpProvider>
+          <ModalShell open onOpenChange={onModalOpenChange} title="Account">
+            <StepUpHarness action={action} />
+          </ModalShell>
+        </StepUpProvider>
+      </UiLabelsProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+
+    const otpGroup = await screen.findByLabelText('Email verification code');
+    const otpSlots = within(otpGroup).getAllByRole('textbox');
+    expect(otpSlots).toHaveLength(6);
+    const firstSlot = otpSlots[0];
+    expect(firstSlot).toBeTruthy();
+    if (firstSlot) {
+      await user.click(firstSlot);
+    }
+    await user.paste('123456');
+    await user.click(screen.getByRole('button', { name: 'Verify & continue' }));
+
+    await waitFor(() => {
+      expect(mocks.verifyStepUp).toHaveBeenCalledWith({
+        challengeId: 'chal_email_stepup_1',
+        totpCode: '',
+        password: '',
+        otpCode: '123456',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('ok:enrolled');
+    });
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(onModalOpenChange).not.toHaveBeenCalledWith(false);
   });
 });
