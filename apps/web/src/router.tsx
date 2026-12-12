@@ -9,7 +9,9 @@ import {
   LazyRoute,
   LazySignupCompletePage,
   LazyWorkspaceHomePage,
+  PortalEmbeddedRouteError,
   PortalNotFound,
+  PortalRouteError,
 } from '@memoh/portal';
 import { Outlet, createRootRoute, createRoute, createRouter, type RouterHistory } from '@tanstack/react-router';
 import { OssAppShell } from './AppShell';
@@ -22,6 +24,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
   const rootRoute = createRootRoute({
     component: Outlet,
     notFoundComponent: PortalNotFound,
+    errorComponent: PortalRouteError,
   });
 
   const loginRoute = createRoute({
@@ -94,6 +97,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     getParentRoute: () => authLayoutRoute,
     id: '_shell',
     component: OssAppShell,
+    errorComponent: PortalEmbeddedRouteError,
   });
 
   const homeRoute = createRoute({
@@ -128,6 +132,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
   return createRouter({
     routeTree,
     defaultNotFoundComponent: PortalNotFound,
+    defaultErrorComponent: PortalRouteError,
     ...(options?.history ? { history: options.history } : {}),
   });
 }
