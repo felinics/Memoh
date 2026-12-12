@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/felinics/memoh/internal/rpc"
 )
@@ -16,6 +17,12 @@ var (
 	ErrBadRequest  = errors.New("invalid argument")
 	ErrForbidden   = errors.New("permission denied")
 )
+
+// IsUnsupported lets callers of newer operations offer an upgrade path
+// without changing the gRPC status expected by existing bridge clients.
+func IsUnsupported(err error) bool {
+	return status.Code(rpc.Received(err)) == codes.Unimplemented
+}
 
 // restoredByCode is how the client restores a bridge status: the bridge
 // reports its failures by status code alone.

@@ -835,16 +835,37 @@ func resolveExitCode(waitErr error) int32 {
 	return int32(ec)
 }
 
-func (s *Server) ReadRaw(req *pb.ReadRawRequest, stream pb.ContainerService_ReadRawServer) error {
+func (s *Server) openRaw(req *pb.ReadRawRequest) (*os.File, error) {
+	if relative := req.GetRegularDataPath(); relative != "" {
+		if req.GetPath() != "" || !fs.ValidPath(relative) || relative == "." {
+			return nil, status.Error(codes.InvalidArgument, "invalid data path")
+		}
+		f, err := openRegularData(s.resolvePath(s.dataMount), relative)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, status.Error(codes.NotFound, "file not found")
+		}
+		if err != nil {
+			return nil, status.Error(codes.PermissionDenied, "expected a regular data file")
+		}
+		return f, nil
+	}
 	path := req.GetPath()
 	if path == "" {
-		return status.Error(codes.InvalidArgument, "path is required")
+		return nil, status.Error(codes.InvalidArgument, "path is required")
 	}
 	path = s.resolvePath(path)
 
 	f, err := os.Open(path) //nolint:gosec // G304: workspace bridge intentionally serves agent-selected paths.
 	if err != nil {
-		return status.Errorf(codes.NotFound, "open: %v", err)
+		return nil, status.Errorf(codes.NotFound, "open: %v", err)
+	}
+	return f, nil
+}
+
+func (s *Server) ReadRaw(req *pb.ReadRawRequest, stream pb.ContainerService_ReadRawServer) error {
+	f, err := s.openRaw(req)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = f.Close() }()
 

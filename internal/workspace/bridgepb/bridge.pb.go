@@ -1319,10 +1319,13 @@ func (*ReverseHTTPFrame_Response) isReverseHTTPFrame_Frame() {}
 func (*ReverseHTTPFrame_Error) isReverseHTTPFrame_Frame() {}
 
 type ReadRawRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Relative to the data mount. Reject links in every component and require
+	// a regular file. Leave path empty so older bridges fail closed.
+	RegularDataPath string `protobuf:"bytes,2,opt,name=regular_data_path,json=regularDataPath,proto3" json:"regular_data_path,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ReadRawRequest) Reset() {
@@ -1358,6 +1361,13 @@ func (*ReadRawRequest) Descriptor() ([]byte, []int) {
 func (x *ReadRawRequest) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *ReadRawRequest) GetRegularDataPath() string {
+	if x != nil {
+		return x.RegularDataPath
 	}
 	return ""
 }
@@ -1857,6 +1867,50 @@ func (*RenameResponse) Descriptor() ([]byte, []int) {
 	return file_internal_workspace_bridgepb_bridge_proto_rawDescGZIP(), []int{30}
 }
 
+type CreateFileSetResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateFileSetResponse) Reset() {
+	*x = CreateFileSetResponse{}
+	mi := &file_internal_workspace_bridgepb_bridge_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateFileSetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateFileSetResponse) ProtoMessage() {}
+
+func (x *CreateFileSetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_workspace_bridgepb_bridge_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateFileSetResponse.ProtoReflect.Descriptor instead.
+func (*CreateFileSetResponse) Descriptor() ([]byte, []int) {
+	return file_internal_workspace_bridgepb_bridge_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *CreateFileSetResponse) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 var File_internal_workspace_bridgepb_bridge_proto protoreflect.FileDescriptor
 
 const file_internal_workspace_bridgepb_bridge_proto_rawDesc = "" +
@@ -1960,9 +2014,10 @@ const file_internal_workspace_bridgepb_bridge_proto_rawDesc = "" +
 	"\arequest\x18\x01 \x01(\v2\x1c.bridgepb.ReverseHTTPRequestH\x00R\arequest\x12;\n" +
 	"\bresponse\x18\x02 \x01(\v2\x1d.bridgepb.ReverseHTTPResponseH\x00R\bresponse\x122\n" +
 	"\x05error\x18\x03 \x01(\v2\x1a.bridgepb.ReverseHTTPErrorH\x00R\x05errorB\a\n" +
-	"\x05frame\"$\n" +
+	"\x05frame\"P\n" +
 	"\x0eReadRawRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\"\x1f\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12*\n" +
+	"\x11regular_data_path\x18\x02 \x01(\tR\x0fregularDataPath\"\x1f\n" +
 	"\tDataChunk\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"M\n" +
 	"\rWriteRawChunk\x12\x12\n" +
@@ -1985,7 +2040,9 @@ const file_internal_workspace_bridgepb_bridge_proto_rawDesc = "" +
 	"\rRenameRequest\x12\x19\n" +
 	"\bold_path\x18\x01 \x01(\tR\aoldPath\x12\x19\n" +
 	"\bnew_path\x18\x02 \x01(\tR\anewPath\"\x10\n" +
-	"\x0eRenameResponse2\x8f\x06\n" +
+	"\x0eRenameResponse\"+\n" +
+	"\x15CreateFileSetResponse\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path2\xdf\x06\n" +
 	"\x10ContainerService\x12A\n" +
 	"\bReadFile\x12\x19.bridgepb.ReadFileRequest\x1a\x1a.bridgepb.ReadFileResponse\x12D\n" +
 	"\tWriteFile\x12\x1a.bridgepb.WriteFileRequest\x1a\x1b.bridgepb.WriteFileResponse\x12>\n" +
@@ -1999,7 +2056,8 @@ const file_internal_workspace_bridgepb_bridge_proto_rawDesc = "" +
 	"\aReadRaw\x12\x18.bridgepb.ReadRawRequest\x1a\x13.bridgepb.DataChunk0\x01\x12A\n" +
 	"\bWriteRaw\x12\x17.bridgepb.WriteRawChunk\x1a\x1a.bridgepb.WriteRawResponse(\x01\x12G\n" +
 	"\n" +
-	"DeleteFile\x12\x1b.bridgepb.DeleteFileRequest\x1a\x1c.bridgepb.DeleteFileResponseB7Z5github.com/felinics/memoh/internal/workspace/bridgepbb\x06proto3"
+	"DeleteFile\x12\x1b.bridgepb.DeleteFileRequest\x1a\x1c.bridgepb.DeleteFileResponse\x12N\n" +
+	"\rCreateFileSet\x12\x1a.bridgepb.WriteFileRequest\x1a\x1f.bridgepb.CreateFileSetResponse(\x01B7Z5github.com/felinics/memoh/internal/workspace/bridgepbb\x06proto3"
 
 var (
 	file_internal_workspace_bridgepb_bridge_proto_rawDescOnce sync.Once
@@ -2014,40 +2072,41 @@ func file_internal_workspace_bridgepb_bridge_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_workspace_bridgepb_bridge_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_internal_workspace_bridgepb_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_internal_workspace_bridgepb_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_internal_workspace_bridgepb_bridge_proto_goTypes = []any{
-	(ExecOutput_Stream)(0),      // 0: bridgepb.ExecOutput.Stream
-	(*ReadFileRequest)(nil),     // 1: bridgepb.ReadFileRequest
-	(*ReadFileResponse)(nil),    // 2: bridgepb.ReadFileResponse
-	(*WriteFileRequest)(nil),    // 3: bridgepb.WriteFileRequest
-	(*WriteFileResponse)(nil),   // 4: bridgepb.WriteFileResponse
-	(*ListDirRequest)(nil),      // 5: bridgepb.ListDirRequest
-	(*FileEntry)(nil),           // 6: bridgepb.FileEntry
-	(*ListDirResponse)(nil),     // 7: bridgepb.ListDirResponse
-	(*ExecInput)(nil),           // 8: bridgepb.ExecInput
-	(*TerminalResize)(nil),      // 9: bridgepb.TerminalResize
-	(*ExecOutput)(nil),          // 10: bridgepb.ExecOutput
-	(*TunnelOpen)(nil),          // 11: bridgepb.TunnelOpen
-	(*TunnelData)(nil),          // 12: bridgepb.TunnelData
-	(*TunnelClose)(nil),         // 13: bridgepb.TunnelClose
-	(*TunnelFrame)(nil),         // 14: bridgepb.TunnelFrame
-	(*HTTPHeader)(nil),          // 15: bridgepb.HTTPHeader
-	(*ReverseHTTPRequest)(nil),  // 16: bridgepb.ReverseHTTPRequest
-	(*ReverseHTTPResponse)(nil), // 17: bridgepb.ReverseHTTPResponse
-	(*ReverseHTTPError)(nil),    // 18: bridgepb.ReverseHTTPError
-	(*ReverseHTTPFrame)(nil),    // 19: bridgepb.ReverseHTTPFrame
-	(*ReadRawRequest)(nil),      // 20: bridgepb.ReadRawRequest
-	(*DataChunk)(nil),           // 21: bridgepb.DataChunk
-	(*WriteRawChunk)(nil),       // 22: bridgepb.WriteRawChunk
-	(*WriteRawResponse)(nil),    // 23: bridgepb.WriteRawResponse
-	(*DeleteFileRequest)(nil),   // 24: bridgepb.DeleteFileRequest
-	(*DeleteFileResponse)(nil),  // 25: bridgepb.DeleteFileResponse
-	(*StatRequest)(nil),         // 26: bridgepb.StatRequest
-	(*StatResponse)(nil),        // 27: bridgepb.StatResponse
-	(*MkdirRequest)(nil),        // 28: bridgepb.MkdirRequest
-	(*MkdirResponse)(nil),       // 29: bridgepb.MkdirResponse
-	(*RenameRequest)(nil),       // 30: bridgepb.RenameRequest
-	(*RenameResponse)(nil),      // 31: bridgepb.RenameResponse
+	(ExecOutput_Stream)(0),        // 0: bridgepb.ExecOutput.Stream
+	(*ReadFileRequest)(nil),       // 1: bridgepb.ReadFileRequest
+	(*ReadFileResponse)(nil),      // 2: bridgepb.ReadFileResponse
+	(*WriteFileRequest)(nil),      // 3: bridgepb.WriteFileRequest
+	(*WriteFileResponse)(nil),     // 4: bridgepb.WriteFileResponse
+	(*ListDirRequest)(nil),        // 5: bridgepb.ListDirRequest
+	(*FileEntry)(nil),             // 6: bridgepb.FileEntry
+	(*ListDirResponse)(nil),       // 7: bridgepb.ListDirResponse
+	(*ExecInput)(nil),             // 8: bridgepb.ExecInput
+	(*TerminalResize)(nil),        // 9: bridgepb.TerminalResize
+	(*ExecOutput)(nil),            // 10: bridgepb.ExecOutput
+	(*TunnelOpen)(nil),            // 11: bridgepb.TunnelOpen
+	(*TunnelData)(nil),            // 12: bridgepb.TunnelData
+	(*TunnelClose)(nil),           // 13: bridgepb.TunnelClose
+	(*TunnelFrame)(nil),           // 14: bridgepb.TunnelFrame
+	(*HTTPHeader)(nil),            // 15: bridgepb.HTTPHeader
+	(*ReverseHTTPRequest)(nil),    // 16: bridgepb.ReverseHTTPRequest
+	(*ReverseHTTPResponse)(nil),   // 17: bridgepb.ReverseHTTPResponse
+	(*ReverseHTTPError)(nil),      // 18: bridgepb.ReverseHTTPError
+	(*ReverseHTTPFrame)(nil),      // 19: bridgepb.ReverseHTTPFrame
+	(*ReadRawRequest)(nil),        // 20: bridgepb.ReadRawRequest
+	(*DataChunk)(nil),             // 21: bridgepb.DataChunk
+	(*WriteRawChunk)(nil),         // 22: bridgepb.WriteRawChunk
+	(*WriteRawResponse)(nil),      // 23: bridgepb.WriteRawResponse
+	(*DeleteFileRequest)(nil),     // 24: bridgepb.DeleteFileRequest
+	(*DeleteFileResponse)(nil),    // 25: bridgepb.DeleteFileResponse
+	(*StatRequest)(nil),           // 26: bridgepb.StatRequest
+	(*StatResponse)(nil),          // 27: bridgepb.StatResponse
+	(*MkdirRequest)(nil),          // 28: bridgepb.MkdirRequest
+	(*MkdirResponse)(nil),         // 29: bridgepb.MkdirResponse
+	(*RenameRequest)(nil),         // 30: bridgepb.RenameRequest
+	(*RenameResponse)(nil),        // 31: bridgepb.RenameResponse
+	(*CreateFileSetResponse)(nil), // 32: bridgepb.CreateFileSetResponse
 }
 var file_internal_workspace_bridgepb_bridge_proto_depIdxs = []int32{
 	6,  // 0: bridgepb.ListDirResponse.entries:type_name -> bridgepb.FileEntry
@@ -2074,20 +2133,22 @@ var file_internal_workspace_bridgepb_bridge_proto_depIdxs = []int32{
 	20, // 21: bridgepb.ContainerService.ReadRaw:input_type -> bridgepb.ReadRawRequest
 	22, // 22: bridgepb.ContainerService.WriteRaw:input_type -> bridgepb.WriteRawChunk
 	24, // 23: bridgepb.ContainerService.DeleteFile:input_type -> bridgepb.DeleteFileRequest
-	2,  // 24: bridgepb.ContainerService.ReadFile:output_type -> bridgepb.ReadFileResponse
-	4,  // 25: bridgepb.ContainerService.WriteFile:output_type -> bridgepb.WriteFileResponse
-	7,  // 26: bridgepb.ContainerService.ListDir:output_type -> bridgepb.ListDirResponse
-	27, // 27: bridgepb.ContainerService.Stat:output_type -> bridgepb.StatResponse
-	29, // 28: bridgepb.ContainerService.Mkdir:output_type -> bridgepb.MkdirResponse
-	31, // 29: bridgepb.ContainerService.Rename:output_type -> bridgepb.RenameResponse
-	10, // 30: bridgepb.ContainerService.Exec:output_type -> bridgepb.ExecOutput
-	14, // 31: bridgepb.ContainerService.Tunnel:output_type -> bridgepb.TunnelFrame
-	19, // 32: bridgepb.ContainerService.ReverseHTTP:output_type -> bridgepb.ReverseHTTPFrame
-	21, // 33: bridgepb.ContainerService.ReadRaw:output_type -> bridgepb.DataChunk
-	23, // 34: bridgepb.ContainerService.WriteRaw:output_type -> bridgepb.WriteRawResponse
-	25, // 35: bridgepb.ContainerService.DeleteFile:output_type -> bridgepb.DeleteFileResponse
-	24, // [24:36] is the sub-list for method output_type
-	12, // [12:24] is the sub-list for method input_type
+	3,  // 24: bridgepb.ContainerService.CreateFileSet:input_type -> bridgepb.WriteFileRequest
+	2,  // 25: bridgepb.ContainerService.ReadFile:output_type -> bridgepb.ReadFileResponse
+	4,  // 26: bridgepb.ContainerService.WriteFile:output_type -> bridgepb.WriteFileResponse
+	7,  // 27: bridgepb.ContainerService.ListDir:output_type -> bridgepb.ListDirResponse
+	27, // 28: bridgepb.ContainerService.Stat:output_type -> bridgepb.StatResponse
+	29, // 29: bridgepb.ContainerService.Mkdir:output_type -> bridgepb.MkdirResponse
+	31, // 30: bridgepb.ContainerService.Rename:output_type -> bridgepb.RenameResponse
+	10, // 31: bridgepb.ContainerService.Exec:output_type -> bridgepb.ExecOutput
+	14, // 32: bridgepb.ContainerService.Tunnel:output_type -> bridgepb.TunnelFrame
+	19, // 33: bridgepb.ContainerService.ReverseHTTP:output_type -> bridgepb.ReverseHTTPFrame
+	21, // 34: bridgepb.ContainerService.ReadRaw:output_type -> bridgepb.DataChunk
+	23, // 35: bridgepb.ContainerService.WriteRaw:output_type -> bridgepb.WriteRawResponse
+	25, // 36: bridgepb.ContainerService.DeleteFile:output_type -> bridgepb.DeleteFileResponse
+	32, // 37: bridgepb.ContainerService.CreateFileSet:output_type -> bridgepb.CreateFileSetResponse
+	25, // [25:38] is the sub-list for method output_type
+	12, // [12:25] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name
@@ -2114,7 +2175,7 @@ func file_internal_workspace_bridgepb_bridge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_workspace_bridgepb_bridge_proto_rawDesc), len(file_internal_workspace_bridgepb_bridge_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   31,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

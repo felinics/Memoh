@@ -19,18 +19,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ContainerService_ReadFile_FullMethodName    = "/bridgepb.ContainerService/ReadFile"
-	ContainerService_WriteFile_FullMethodName   = "/bridgepb.ContainerService/WriteFile"
-	ContainerService_ListDir_FullMethodName     = "/bridgepb.ContainerService/ListDir"
-	ContainerService_Stat_FullMethodName        = "/bridgepb.ContainerService/Stat"
-	ContainerService_Mkdir_FullMethodName       = "/bridgepb.ContainerService/Mkdir"
-	ContainerService_Rename_FullMethodName      = "/bridgepb.ContainerService/Rename"
-	ContainerService_Exec_FullMethodName        = "/bridgepb.ContainerService/Exec"
-	ContainerService_Tunnel_FullMethodName      = "/bridgepb.ContainerService/Tunnel"
-	ContainerService_ReverseHTTP_FullMethodName = "/bridgepb.ContainerService/ReverseHTTP"
-	ContainerService_ReadRaw_FullMethodName     = "/bridgepb.ContainerService/ReadRaw"
-	ContainerService_WriteRaw_FullMethodName    = "/bridgepb.ContainerService/WriteRaw"
-	ContainerService_DeleteFile_FullMethodName  = "/bridgepb.ContainerService/DeleteFile"
+	ContainerService_ReadFile_FullMethodName      = "/bridgepb.ContainerService/ReadFile"
+	ContainerService_WriteFile_FullMethodName     = "/bridgepb.ContainerService/WriteFile"
+	ContainerService_ListDir_FullMethodName       = "/bridgepb.ContainerService/ListDir"
+	ContainerService_Stat_FullMethodName          = "/bridgepb.ContainerService/Stat"
+	ContainerService_Mkdir_FullMethodName         = "/bridgepb.ContainerService/Mkdir"
+	ContainerService_Rename_FullMethodName        = "/bridgepb.ContainerService/Rename"
+	ContainerService_Exec_FullMethodName          = "/bridgepb.ContainerService/Exec"
+	ContainerService_Tunnel_FullMethodName        = "/bridgepb.ContainerService/Tunnel"
+	ContainerService_ReverseHTTP_FullMethodName   = "/bridgepb.ContainerService/ReverseHTTP"
+	ContainerService_ReadRaw_FullMethodName       = "/bridgepb.ContainerService/ReadRaw"
+	ContainerService_WriteRaw_FullMethodName      = "/bridgepb.ContainerService/WriteRaw"
+	ContainerService_DeleteFile_FullMethodName    = "/bridgepb.ContainerService/DeleteFile"
+	ContainerService_CreateFileSet_FullMethodName = "/bridgepb.ContainerService/CreateFileSet"
 )
 
 // ContainerServiceClient is the client API for ContainerService service.
@@ -49,6 +50,9 @@ type ContainerServiceClient interface {
 	ReadRaw(ctx context.Context, in *ReadRawRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DataChunk], error)
 	WriteRaw(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteRawChunk, WriteRawResponse], error)
 	DeleteFile(ctx context.Context, in *DeleteFileRequest, opts ...grpc.CallOption) (*DeleteFileResponse, error)
+	// Create a fresh directory under the data mount. Each message supplies
+	// one complete, flat file. The bridge chooses the directory name.
+	CreateFileSet(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, CreateFileSetResponse], error)
 }
 
 type containerServiceClient struct {
@@ -200,6 +204,19 @@ func (c *containerServiceClient) DeleteFile(ctx context.Context, in *DeleteFileR
 	return out, nil
 }
 
+func (c *containerServiceClient) CreateFileSet(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, CreateFileSetResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ContainerService_ServiceDesc.Streams[5], ContainerService_CreateFileSet_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WriteFileRequest, CreateFileSetResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ContainerService_CreateFileSetClient = grpc.ClientStreamingClient[WriteFileRequest, CreateFileSetResponse]
+
 // ContainerServiceServer is the server API for ContainerService service.
 // All implementations must embed UnimplementedContainerServiceServer
 // for forward compatibility.
@@ -216,6 +233,9 @@ type ContainerServiceServer interface {
 	ReadRaw(*ReadRawRequest, grpc.ServerStreamingServer[DataChunk]) error
 	WriteRaw(grpc.ClientStreamingServer[WriteRawChunk, WriteRawResponse]) error
 	DeleteFile(context.Context, *DeleteFileRequest) (*DeleteFileResponse, error)
+	// Create a fresh directory under the data mount. Each message supplies
+	// one complete, flat file. The bridge chooses the directory name.
+	CreateFileSet(grpc.ClientStreamingServer[WriteFileRequest, CreateFileSetResponse]) error
 	mustEmbedUnimplementedContainerServiceServer()
 }
 
@@ -261,6 +281,9 @@ func (UnimplementedContainerServiceServer) WriteRaw(grpc.ClientStreamingServer[W
 }
 func (UnimplementedContainerServiceServer) DeleteFile(context.Context, *DeleteFileRequest) (*DeleteFileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteFile not implemented")
+}
+func (UnimplementedContainerServiceServer) CreateFileSet(grpc.ClientStreamingServer[WriteFileRequest, CreateFileSetResponse]) error {
+	return status.Error(codes.Unimplemented, "method CreateFileSet not implemented")
 }
 func (UnimplementedContainerServiceServer) mustEmbedUnimplementedContainerServiceServer() {}
 func (UnimplementedContainerServiceServer) testEmbeddedByValue()                          {}
@@ -448,6 +471,13 @@ func _ContainerService_DeleteFile_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ContainerService_CreateFileSet_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(ContainerServiceServer).CreateFileSet(&grpc.GenericServerStream[WriteFileRequest, CreateFileSetResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ContainerService_CreateFileSetServer = grpc.ClientStreamingServer[WriteFileRequest, CreateFileSetResponse]
+
 // ContainerService_ServiceDesc is the grpc.ServiceDesc for ContainerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -511,6 +541,11 @@ var ContainerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WriteRaw",
 			Handler:       _ContainerService_WriteRaw_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "CreateFileSet",
+			Handler:       _ContainerService_CreateFileSet_Handler,
 			ClientStreams: true,
 		},
 	},

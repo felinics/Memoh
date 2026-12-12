@@ -17,6 +17,9 @@ service ContainerService {
   rpc ReadRaw(ReadRawRequest) returns (stream DataChunk);
   rpc WriteRaw(stream WriteRawChunk) returns (WriteRawResponse);
   rpc DeleteFile(DeleteFileRequest) returns (DeleteFileResponse);
+  // Create a fresh directory under the data mount. Each message supplies
+  // one complete, flat file. The bridge chooses the directory name.
+  rpc CreateFileSet(stream WriteFileRequest) returns (CreateFileSetResponse);
 }
 
 message ReadFileRequest {
@@ -152,6 +155,9 @@ message ReverseHTTPFrame {
 
 message ReadRawRequest {
   string path = 1;
+  // Relative to the data mount. Reject links in every component and require
+  // a regular file. Leave path empty so older bridges fail closed.
+  string regular_data_path = 2;
 }
 
 message DataChunk {
@@ -198,3 +204,7 @@ message RenameRequest {
 }
 
 message RenameResponse {}
+
+message CreateFileSetResponse {
+  string path = 1;
+}
