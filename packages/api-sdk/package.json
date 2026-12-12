@@ -23,10 +23,10 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@connectrpc/connect": "^2.3.2",
+    "@connectrpc/connect": "^2.4.0",
     "@connectrpc/connect-query": "^2.3.1",
-    "@connectrpc/connect-web": "^2.3.2",
-    "@sentry/browser": "^11.24.0"
+    "@connectrpc/connect-web": "^2.4.0",
+    "@sentry/browser": "^11.26.0"
   },
   "peerDependencies": {
     "@tanstack/react-query": "^5.0.0",
