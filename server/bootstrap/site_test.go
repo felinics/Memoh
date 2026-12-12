@@ -96,19 +96,21 @@ func (waitlistAdmissionHookStub) EraseCustomerAdmissionTx(context.Context, db.Gl
 func TestSiteMetaErrorTrackingVisibilityAndFallbacks(t *testing.T) {
 	t.Parallel()
 
-	// Private backend SentryDSN and replay rates must NEVER be exposed when ClientSentryDSN is empty.
+	// Private backend SentryDSN, replay rates, and tunnel must NEVER be exposed when ClientSentryDSN is empty.
 	privateOnlyCfg := bootstrap.DefaultAPIConfig()
 	privateOnlyCfg.Telemetry.SentryDSN = config.NewSecret("https://backendsecret@sentry.example.com/1")
+	privateOnlyCfg.Telemetry.ClientSentryTunnel = "/_/t"
 	privateOnlyCfg.Telemetry.ClientReplaySessionSampleRate = 0.2
 	privateOnlyCfg.Telemetry.ClientReplayOnErrorSampleRate = 1.0
 	if meta := bootstrap.BuildSiteConfig(privateOnlyCfg); meta.ErrorTracking != nil {
 		t.Fatalf("expected ErrorTracking=nil when ClientSentryDSN is empty, got %+v", meta.ErrorTracking)
 	}
 
-	// Populated ClientSentryDSN advertises ErrorTrackingConfig (including Replay sample rates) via SiteService.GetSiteMeta.
+	// Populated ClientSentryDSN advertises ErrorTrackingConfig (including Replay sample rates and optional tunnel) via SiteService.GetSiteMeta.
 	pubCfg := bootstrap.DefaultAPIConfig()
 	pubCfg.Env = "staging"
 	pubCfg.Telemetry.ClientSentryDSN = "https://clientpub@sentry.example.com/2"
+	pubCfg.Telemetry.ClientSentryTunnel = "/_/t"
 	pubCfg.Telemetry.SentryRelease = "2.0.0-rc1"
 	pubCfg.Telemetry.SentrySampleRate = 0.25
 	pubCfg.Telemetry.ClientReplaySessionSampleRate = 0.05
@@ -140,13 +142,15 @@ func TestSiteMetaErrorTrackingVisibilityAndFallbacks(t *testing.T) {
 		et.GetRelease() != "2.0.0-rc1" ||
 		et.GetSampleRate() != 0.25 ||
 		et.GetReplaySessionSampleRate() != 0.05 ||
-		et.GetReplayOnErrorSampleRate() != 0.5 {
+		et.GetReplayOnErrorSampleRate() != 0.5 ||
+		et.GetTunnel() != "/_/t" {
 		t.Fatalf("unexpected ErrorTrackingConfig: %+v", et)
 	}
 }
 
 func TestSiteMetaErrorTrackingReplayEnvOverrides(t *testing.T) {
 	t.Setenv("SENTRY_CLIENT_DSN", "https://envpub@sentry.example.com/9")
+	t.Setenv("SENTRY_CLIENT_TUNNEL", "https://tunnel.example.com/envelope")
 	t.Setenv("SENTRY_CLIENT_REPLAY_SESSION_SAMPLE_RATE", "0.1")
 	t.Setenv("SENTRY_CLIENT_REPLAY_ON_ERROR_SAMPLE_RATE", "1.0")
 
@@ -157,9 +161,16 @@ func TestSiteMetaErrorTrackingReplayEnvOverrides(t *testing.T) {
 		t.Fatal("expected non-nil ErrorTracking from SENTRY_CLIENT_DSN")
 	}
 	if meta.ErrorTracking.DSN != "https://envpub@sentry.example.com/9" ||
+		meta.ErrorTracking.Tunnel != "https://tunnel.example.com/envelope" ||
 		meta.ErrorTracking.ReplaySessionSampleRate != 0.1 ||
 		meta.ErrorTracking.ReplayOnErrorSampleRate != 1.0 {
 		t.Fatalf("unexpected env-overridden ErrorTracking: %+v", meta.ErrorTracking)
+	}
+
+	// Tunnel env var alone without ClientSentryDSN still keeps ErrorTracking nil.
+	t.Setenv("SENTRY_CLIENT_DSN", "")
+	if metaNoDSN := bootstrap.BuildSiteConfig(cfg); metaNoDSN.ErrorTracking != nil {
+		t.Fatalf("expected ErrorTracking=nil when SENTRY_CLIENT_DSN is empty even with SENTRY_CLIENT_TUNNEL set, got %+v", metaNoDSN.ErrorTracking)
 	}
 }
 

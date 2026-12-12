@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/getsentry/sentry-go"
 
@@ -39,6 +42,7 @@ const (
 	envOTELTracesSamplerArg                = "OTEL_TRACES_SAMPLER_ARG"
 	envSentryDSN                           = "SENTRY_DSN"
 	envSentryClientDSN                     = "SENTRY_CLIENT_DSN"
+	envSentryClientTunnel                  = "SENTRY_CLIENT_TUNNEL"
 	envSentryEnvironment                   = "SENTRY_ENVIRONMENT"
 	envSentryRelease                       = "SENTRY_RELEASE"
 	envSentryClientReplaySessionSampleRate = "SENTRY_CLIENT_REPLAY_SESSION_SAMPLE_RATE"
@@ -51,6 +55,15 @@ const (
 	schemePrefixHTTPS = "https://"
 	otlpTracesPath    = "/v1/traces"
 	otlpMetricsPath   = "/v1/metrics"
+
+	maxTunnelHostLength = 253
+	minTunnelPort       = 1
+	maxTunnelPort       = 65535
+)
+
+var (
+	validTunnelHostLabelPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	tunnelDigitsOnlyPattern     = regexp.MustCompile(`^[0-9]+$`)
 )
 
 // Config defines structured logging and OpenTelemetry collector export settings for a process.
@@ -77,6 +90,8 @@ type Config struct {
 	SentryDSN config.Secret `json:"sentry_dsn,omitzero" doc:"Optional private Sentry DSN for backend error and panic capture"`
 	// ClientSentryDSN configures the public Sentry-compatible DSN advertised via SiteService.GetSiteMeta.
 	ClientSentryDSN string `json:"client_sentry_dsn,omitzero" doc:"Optional public Sentry DSN advertised to browser and desktop clients"`
+	// ClientSentryTunnel configures an optional same-origin path or HTTPS tunnel URL for browser error-tracking envelopes.
+	ClientSentryTunnel string `json:"client_sentry_tunnel,omitzero" doc:"Optional same-origin path or HTTPS tunnel URL for browser error-tracking envelopes"`
 	// SentryEnvironment overrides the deployment environment reported to Sentry.
 	SentryEnvironment string `json:"sentry_environment,omitzero" doc:"Optional Sentry deployment environment override (defaults to telemetry.environment)"`
 	// SentryRelease overrides the application release reported to Sentry (defaults to VCS revision).
@@ -180,6 +195,108 @@ func ValidateSentryDSN(raw string) error {
 	return err
 }
 
+// ValidateSentryTunnel verifies that a non-empty string is either a clean same-origin
+// relative path starting with a single "/" or an absolute https:// URL without userinfo,
+// query string, fragment, whitespace, control characters, or backslashes.
+func ValidateSentryTunnel(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.ContainsFunc(trimmed, isSpaceOrControl) {
+		return errors.New("tunnel must not contain whitespace or control characters")
+	}
+	if strings.ContainsAny(trimmed, "?#\\") {
+		return errors.New("tunnel must not contain query, fragment, or backslash characters")
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		return validateRelativeSentryTunnel(trimmed)
+	}
+	return validateAbsoluteSentryTunnel(trimmed)
+}
+
+func isSpaceOrControl(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r)
+}
+
+func validateRelativeSentryTunnel(trimmed string) error {
+	if strings.HasPrefix(trimmed, "//") {
+		return errors.New("relative tunnel path must start with a single '/'")
+	}
+	if strings.Contains(trimmed, "://") {
+		return errors.New("relative tunnel path must not contain a URL scheme")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return fmt.Errorf("invalid relative tunnel path %q", trimmed)
+	}
+	return nil
+}
+
+func validateAbsoluteSentryTunnel(trimmed string) error {
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid tunnel URL: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, schemeHTTPS) || u.Opaque != "" {
+		return errors.New("tunnel must be a relative path starting with '/' or an https:// URL")
+	}
+	if u.User != nil {
+		return errors.New("tunnel URL must not include userinfo")
+	}
+	if err := validateTunnelHostAndPort(u); err != nil {
+		return err
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("tunnel URL must not contain query or fragment components")
+	}
+	return nil
+}
+
+func validateTunnelHostAndPort(u *url.URL) error {
+	if strings.HasSuffix(u.Host, ":") {
+		return errors.New("tunnel URL port must not be empty")
+	}
+	if portStr := u.Port(); portStr != "" {
+		port, err := strconv.Atoi(portStr)
+		if err != nil || !tunnelDigitsOnlyPattern.MatchString(portStr) || port < minTunnelPort || port > maxTunnelPort {
+			return fmt.Errorf("tunnel URL port %q must be in [%d, %d]", portStr, minTunnelPort, maxTunnelPort)
+		}
+	}
+	host := u.Hostname()
+	if host == "" {
+		return errors.New("tunnel URL must include a non-empty host")
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return fmt.Errorf("tunnel URL contains invalid IPv6 host %q", host)
+		}
+		return nil
+	}
+	return validateTunnelDNSOrIPv4Host(host)
+}
+
+func validateTunnelDNSOrIPv4Host(host string) error {
+	if len(host) > maxTunnelHostLength {
+		return fmt.Errorf("tunnel URL host %q exceeds maximum length", host)
+	}
+	var lastLabel string
+	for label := range strings.SplitSeq(host, ".") {
+		if !validTunnelHostLabelPattern.MatchString(label) {
+			return fmt.Errorf("tunnel URL contains invalid host %q", host)
+		}
+		lastLabel = label
+	}
+	if tunnelDigitsOnlyPattern.MatchString(lastLabel) {
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.Is4() {
+			return fmt.Errorf("tunnel URL contains invalid IPv4 host %q", host)
+		}
+	}
+	return nil
+}
+
 func (c Config) validateSentry() []error {
 	var errs []error
 	if !isValidSampleRate(c.SentrySampleRate) {
@@ -197,6 +314,9 @@ func (c Config) validateSentry() []error {
 	if err := ValidateSentryDSN(c.ClientSentryDSN); err != nil {
 		errs = append(errs, fmt.Errorf("telemetry: invalid client_sentry_dsn: %w", err))
 	}
+	if err := ValidateSentryTunnel(c.ClientSentryTunnel); err != nil {
+		errs = append(errs, fmt.Errorf("telemetry: invalid client_sentry_tunnel: %w", err))
+	}
 	return errs
 }
 
@@ -210,6 +330,9 @@ func applySentryEnv(effective *Config) {
 	}
 	if rawClientDSN := strings.TrimSpace(os.Getenv(envSentryClientDSN)); rawClientDSN != "" {
 		effective.ClientSentryDSN = rawClientDSN
+	}
+	if rawClientTunnel := strings.TrimSpace(os.Getenv(envSentryClientTunnel)); rawClientTunnel != "" {
+		effective.ClientSentryTunnel = rawClientTunnel
 	}
 	if rawEnv := strings.TrimSpace(os.Getenv(envSentryEnvironment)); rawEnv != "" {
 		effective.SentryEnvironment = rawEnv

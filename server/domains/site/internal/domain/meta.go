@@ -37,6 +37,7 @@ func NormalizeMeta(in sitepub.Meta) sitepub.Meta {
 				SampleRate:              in.ErrorTracking.SampleRate,
 				ReplaySessionSampleRate: in.ErrorTracking.ReplaySessionSampleRate,
 				ReplayOnErrorSampleRate: in.ErrorTracking.ReplayOnErrorSampleRate,
+				Tunnel:                  strings.TrimSpace(in.ErrorTracking.Tunnel),
 			}
 		}
 	}

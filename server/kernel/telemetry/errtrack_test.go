@@ -85,6 +85,7 @@ func (m *memorySentryTransport) snapshot() []*sentry.Event {
 func TestSentryConfigEnvValidationAndNoOTLPSetup(t *testing.T) {
 	t.Setenv("SENTRY_DSN", "https://publickey@sentry.example.com/42")
 	t.Setenv("SENTRY_CLIENT_DSN", "https://clientkey@sentry.example.com/43")
+	t.Setenv("SENTRY_CLIENT_TUNNEL", "/_/t")
 	t.Setenv("SENTRY_ENVIRONMENT", "staging")
 	t.Setenv("SENTRY_RELEASE", "v2.0.1-test")
 	t.Setenv("SENTRY_CLIENT_REPLAY_SESSION_SAMPLE_RATE", "0.15")
@@ -103,6 +104,9 @@ func TestSentryConfigEnvValidationAndNoOTLPSetup(t *testing.T) {
 	}
 	if eff.ClientSentryDSN != "https://clientkey@sentry.example.com/43" {
 		t.Fatalf("ClientSentryDSN = %q", eff.ClientSentryDSN)
+	}
+	if eff.ClientSentryTunnel != "/_/t" {
+		t.Fatalf("ClientSentryTunnel = %q, want /_/t", eff.ClientSentryTunnel)
 	}
 	if eff.SentryEnvironment != "staging" || eff.SentryRelease != "v2.0.1-test" {
 		t.Fatalf("unexpected sentry env/release: env=%q rel=%q", eff.SentryEnvironment, eff.SentryRelease)
@@ -140,6 +144,17 @@ func TestSentryConfigEnvValidationAndNoOTLPSetup(t *testing.T) {
 		t.Fatal("expected ValidateSentryDSN(invalid) error")
 	}
 
+	badClientTunnel := telemetry.DefaultConfig("api")
+	badClientTunnel.ClientSentryTunnel = "//evil.example/t"
+	if err := badClientTunnel.Validate(); err == nil || !strings.Contains(err.Error(), "client_sentry_tunnel") {
+		t.Fatalf("expected Validate error on invalid ClientSentryTunnel, got %v", err)
+	}
+	goodClientTunnel := telemetry.DefaultConfig("api")
+	goodClientTunnel.ClientSentryTunnel = "https://tunnel.example.com/envelope"
+	if err := goodClientTunnel.Validate(); err != nil {
+		t.Fatalf("expected Validate to accept valid ClientSentryTunnel, got %v", err)
+	}
+
 	badRate := telemetry.DefaultConfig("api")
 	badRate.SentrySampleRate = 1.5
 	if err := badRate.Validate(); err == nil {
@@ -173,6 +188,103 @@ func TestSentryConfigEnvValidationAndNoOTLPSetup(t *testing.T) {
 	}
 	if !rt.ErrorTrackingEnabled() {
 		t.Fatal("expected ErrorTrackingEnabled()=true even without OTLP / with OTEL_SDK_DISABLED=true")
+	}
+
+	// Invalid SENTRY_CLIENT_TUNNEL env override fails SetupWithWriter closed.
+	t.Setenv("SENTRY_CLIENT_TUNNEL", "http://insecure.example/t")
+	if _, err := telemetry.SetupWithWriter(t.Context(), t.Output(), telemetry.DefaultConfig("api")); err == nil || !strings.Contains(err.Error(), "client_sentry_tunnel") {
+		t.Fatalf("expected SetupWithWriter to reject invalid SENTRY_CLIENT_TUNNEL, got %v", err)
+	}
+}
+
+func TestValidateSentryTunnel(t *testing.T) {
+	t.Parallel()
+
+	validCases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "empty", raw: ""},
+		{name: "whitespace only", raw: "   \t\n "},
+		{name: "root path", raw: "/"},
+		{name: "short relative path", raw: "/_/t"},
+		{name: "trimmed relative path", raw: "  /_/t  "},
+		{name: "nested relative path", raw: "/api/v1/sentry-tunnel"},
+		{name: "https url", raw: "https://tunnel.example.com/envelope"},
+		{name: "https url with port", raw: "https://tunnel.example.com:8443/sentry/t"},
+		{name: "https url max port", raw: "https://tunnel.example.com:65535/t"},
+		{name: "https ipv4 url", raw: "https://127.0.0.1/t"},
+		{name: "https ipv6 url", raw: "https://[2001:db8::1]/t"},
+		{name: "https ipv6 url with port", raw: "https://[2001:db8::1]:8443/t"},
+		{name: "uppercase https scheme", raw: "HTTPS://tunnel.example.com/t"},
+		{name: "relative valid percent escape", raw: "/api/v1%2Ftunnel"},
+	}
+	for _, tc := range validCases {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := telemetry.ValidateSentryTunnel(tc.raw); err != nil {
+				t.Fatalf("ValidateSentryTunnel(%q) unexpected error: %v", tc.raw, err)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "protocol relative", raw: "//evil.example/t"},
+		{name: "triple slash relative", raw: "///evil.example/t"},
+		{name: "relative backslash", raw: `/\evil.example/t`},
+		{name: "relative embedded scheme", raw: "/foo://bar"},
+		{name: "relative query", raw: "/_/t?a=1"},
+		{name: "relative empty query", raw: "/_/t?"},
+		{name: "relative fragment", raw: "/_/t#frag"},
+		{name: "relative empty fragment", raw: "/_/t#"},
+		{name: "relative internal space", raw: "/_/t bad"},
+		{name: "relative nul control char", raw: "/_/t\x00"},
+		{name: "relative newline control char", raw: "/_/t\nfoo"},
+		{name: "relative malformed percent escape", raw: "/%ZZ"},
+		{name: "relative truncated percent escape", raw: "/%2"},
+		{name: "relative bare path without slash", raw: "tunnel/path"},
+		{name: "plaintext http url", raw: "http://remote.example/t"},
+		{name: "plaintext localhost http", raw: "http://localhost:8080/t"},
+		{name: "javascript scheme", raw: "javascript:alert(1)"},
+		{name: "data scheme", raw: "data:text/plain,abc"},
+		{name: "https with user and pass", raw: "https://user:pass@t.example/x"},
+		{name: "https with user only", raw: "https://user@t.example/x"},
+		{name: "https with empty userinfo", raw: "https://@t.example/x"},
+		{name: "https empty host", raw: "https:///t"},
+		{name: "https port without host", raw: "https://:443/t"},
+		{name: "https port zero", raw: "https://tunnel.example.com:0/t"},
+		{name: "https port overflow 65536", raw: "https://tunnel.example.com:65536/t"},
+		{name: "https port overflow 99999", raw: "https://tunnel.example.com:99999/t"},
+		{name: "https empty trailing port colon", raw: "https://tunnel.example.com:/t"},
+		{name: "https non-numeric port", raw: "https://tunnel.example.com:abc/t"},
+		{name: "https host angle brackets", raw: "https://evil.com<script>/t"},
+		{name: "https host quote", raw: `https://evil"com/t`},
+		{name: "https host braces", raw: "https://evil{com}/t"},
+		{name: "https host pipe", raw: "https://evil|com/t"},
+		{name: "https host percent", raw: "https://evil%20com/t"},
+		{name: "https host leading hyphen", raw: "https://-bad.example/t"},
+		{name: "https host empty label", raw: "https://foo..bar/t"},
+		{name: "https invalid ipv4 host", raw: "https://999.999.999.999/t"},
+		{name: "https invalid ipv6 host", raw: "https://[invalid]/t"},
+		{name: "https ipv6 port overflow", raw: "https://[2001:db8::1]:99999/t"},
+		{name: "https malformed percent escape in path", raw: "https://tunnel.example.com/%ZZ"},
+		{name: "https opaque without slashes", raw: "https:t.example/x"},
+		{name: "https query", raw: "https://t.example/x?a=1"},
+		{name: "https fragment", raw: "https://t.example/x#frag"},
+		{name: "https backslash", raw: `https://t.example\x`},
+		{name: "https internal space", raw: "https://t.example/x y"},
+		{name: "https control char", raw: "https://t.example/\x7f"},
+	}
+	for _, tc := range invalidCases {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := telemetry.ValidateSentryTunnel(tc.raw); err == nil {
+				t.Fatalf("ValidateSentryTunnel(%q) = nil, want error", tc.raw)
+			}
+		})
 	}
 }
 

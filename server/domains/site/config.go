@@ -11,6 +11,7 @@ import (
 
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
+	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
 // DefaultEdition is the standalone open-source edition identifier advertised by DefaultConfig.
@@ -82,6 +83,9 @@ func (c Config) Validate() error {
 		}
 		if !isValidSampleRate(c.ErrorTracking.ReplayOnErrorSampleRate) {
 			errs = append(errs, errors.New("site: error_tracking.replay_on_error_sample_rate must be between 0 and 1"))
+		}
+		if err := telemetry.ValidateSentryTunnel(c.ErrorTracking.Tunnel); err != nil {
+			errs = append(errs, fmt.Errorf("site: invalid error_tracking.tunnel: %w", err))
 		}
 	}
 	return errors.Join(errs...)

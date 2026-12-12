@@ -710,6 +710,7 @@ func resolveSiteErrorTracking(cfg APIConfig) *sitepub.ErrorTrackingConfig {
 		SampleRate:              effectiveTel.SentrySampleRate,
 		ReplaySessionSampleRate: effectiveTel.ClientReplaySessionSampleRate,
 		ReplayOnErrorSampleRate: effectiveTel.ClientReplayOnErrorSampleRate,
+		Tunnel:                  strings.TrimSpace(effectiveTel.ClientSentryTunnel),
 	}
 }
 

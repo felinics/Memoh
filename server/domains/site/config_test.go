@@ -86,9 +86,41 @@ func TestConfigValidateStandaloneAndErrors(t *testing.T) {
 		SampleRate:              1.0,
 		ReplaySessionSampleRate: 0.1,
 		ReplayOnErrorSampleRate: 1.0,
+		Tunnel:                  "/_/t",
 	}
 	if err := validReplay.Validate(); err != nil {
-		t.Fatalf("Validate with valid ErrorTracking replay rates failed: %v", err)
+		t.Fatalf("Validate with valid ErrorTracking replay rates and relative tunnel failed: %v", err)
+	}
+
+	validHTTPSTunnel := cfg
+	validHTTPSTunnel.ErrorTracking = &sitepub.ErrorTrackingConfig{
+		DSN:        "https://key@sentry.example.com/1",
+		SampleRate: 1.0,
+		Tunnel:     "https://tunnel.example.com/envelope",
+	}
+	if err := validHTTPSTunnel.Validate(); err != nil {
+		t.Fatalf("Validate with valid ErrorTracking https tunnel failed: %v", err)
+	}
+
+	for _, badTunnel := range []string{
+		"//evil.example/t",
+		`/\evil.example/t`,
+		"http://remote.example/t",
+		"javascript:alert(1)",
+		"https://user:pass@t.example/x",
+		"/_/t?a=1",
+		"/_/t#frag",
+		"/_/t bad",
+	} {
+		invalidTunnelCfg := cfg
+		invalidTunnelCfg.ErrorTracking = &sitepub.ErrorTrackingConfig{
+			DSN:        "https://key@sentry.example.com/1",
+			SampleRate: 1.0,
+			Tunnel:     badTunnel,
+		}
+		if err := invalidTunnelCfg.Validate(); err == nil {
+			t.Fatalf("expected Validate to reject invalid ErrorTracking.Tunnel=%q", badTunnel)
+		}
 	}
 
 	// Valid and invalid TenancyMode values (orthogonal admission booleans accept any combination).

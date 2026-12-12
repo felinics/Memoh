@@ -1086,6 +1086,10 @@
           "description": "Optional public Sentry DSN advertised to browser and desktop clients",
           "type": "string"
         },
+        "client_sentry_tunnel": {
+          "description": "Optional same-origin path or HTTPS tunnel URL for browser error-tracking envelopes",
+          "type": "string"
+        },
         "environment": {
           "type": "string"
         },

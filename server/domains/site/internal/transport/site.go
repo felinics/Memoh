@@ -74,6 +74,7 @@ func (h *Handler) GetSiteMeta(
 			SampleRate:              meta.ErrorTracking.SampleRate,
 			ReplaySessionSampleRate: meta.ErrorTracking.ReplaySessionSampleRate,
 			ReplayOnErrorSampleRate: meta.ErrorTracking.ReplayOnErrorSampleRate,
+			Tunnel:                  meta.ErrorTracking.Tunnel,
 		}
 	}
 	return resp, nil

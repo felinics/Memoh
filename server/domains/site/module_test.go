@@ -48,6 +48,7 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 		SampleRate:              0.5,
 		ReplaySessionSampleRate: 0.1,
 		ReplayOnErrorSampleRate: 0.75,
+		Tunnel:                  "  /_/t  ",
 	}
 
 	mod := site.New(cfg, site.Dependencies{
@@ -108,7 +109,8 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	if msg.GetErrorTracking().GetDsn() != "https://public@err.example.com/1" ||
 		msg.GetErrorTracking().GetSampleRate() != 0.5 ||
 		msg.GetErrorTracking().GetReplaySessionSampleRate() != 0.1 ||
-		msg.GetErrorTracking().GetReplayOnErrorSampleRate() != 0.75 {
+		msg.GetErrorTracking().GetReplayOnErrorSampleRate() != 0.75 ||
+		msg.GetErrorTracking().GetTunnel() != "/_/t" {
 		t.Fatalf("unexpected ErrorTracking: %+v", msg.GetErrorTracking())
 	}
 

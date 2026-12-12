@@ -60,6 +60,8 @@ type ErrorTrackingConfig struct {
 	ReplaySessionSampleRate float64 `json:"replay_session_sample_rate,omitzero"`
 	// ReplayOnErrorSampleRate is the client error-triggered replay sample rate in [0, 1] (0 disables replay on error).
 	ReplayOnErrorSampleRate float64 `json:"replay_on_error_sample_rate,omitzero"`
+	// Tunnel is the optional same-origin path or HTTPS tunnel URL for browser error-tracking envelopes.
+	Tunnel string `json:"tunnel,omitzero"`
 }
 
 // Meta holds deployment edition, optional cell identifier, capability flags, locale configuration,
