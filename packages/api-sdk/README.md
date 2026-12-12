@@ -23,87 +23,113 @@ import {
   createClient,
   createConnectTransport,
   createErrorTrackingInterceptor,
-  initErrorTrackerFromSiteMeta,
+  createLazyErrorTracker,
 } from "@memoh/api-sdk";
 
-// 1. Bootstrap public site metadata first (no error-tracking headers injected).
-const bootstrapTransport = createConnectTransport({
-  baseUrl: "https://api.example.com",
-  fetch: (input, init) => fetch(input, { ...init, credentials: "include" }),
-  interceptors: [apiErrorInterceptor],
-});
-const siteClient = createClient(SiteService, bootstrapTransport);
-const siteMeta = await siteClient.getSiteMeta({});
+// 1. Create a zero-cost lazy error tracker proxy (Noop until a non-empty DSN is discovered).
+// Pass `loadReplay` only when you want opt-in Session Replay on non-zero server sample rates.
+const errorTrackerController = createLazyErrorTracker(
+  () => import("@memoh/api-sdk/error-tracking"),
+  {
+    app: "web",
+    loadReplay: () => import("@memoh/api-sdk/error-tracking-replay"),
+  },
+);
 
-// 2. Initialize isolated Sentry-protocol error tracker (zero-cost Noop if DSN is empty).
-const errorTracker = initErrorTrackerFromSiteMeta(siteMeta);
-
-// 3. Attach RPC error tracking + normalization to your app transport.
+// 2. Attach RPC error tracking + normalization to your app transport.
 const transport = createConnectTransport({
   baseUrl: "https://api.example.com",
   fetch: (input, init) => fetch(input, { ...init, credentials: "include" }),
-  interceptors: [createErrorTrackingInterceptor(errorTracker), apiErrorInterceptor],
+  interceptors: [
+    createErrorTrackingInterceptor(errorTrackerController.tracker),
+    apiErrorInterceptor,
+  ],
 });
+
+// 3. Bootstrap public site metadata and activate browser error tracking on demand.
+const siteClient = createClient(SiteService, transport);
+const siteMeta = await siteClient.getSiteMeta({});
+await errorTrackerController.initFromSiteMeta(siteMeta);
 
 const teamClient = createClient(TeamService, transport);
 ```
 
-Consumers using `@connectrpc/connect-query` can pass the same `transport` to `TransportProvider`, `createQueryOptions`, `useQuery`, and `useMutation`.
+Consumers using `@connectrpc/connect-query` can pass the same `transport` to `TransportProvider`, `createQueryOptions`, `useQuery`, and `useMutation`. If you prefer eager initialization without dynamic imports, import `createErrorTracker` or `initErrorTrackerFromSiteMeta` directly from `@memoh/api-sdk/error-tracking`.
 
 ## Subpath Entrypoints by Plane
 
-- `@memoh/api-sdk` (default `"."`): Customer/public services (`SiteService`, `AuthService`, `AccountService`, `TeamService`, `CredentialService`, `NotificationService` under `memoh.*.v1`) plus error normalization and error-tracking helpers. Never re-exports internal H2C services into customer browser bundles.
+- `@memoh/api-sdk` (default `"."`): Customer/public services (`SiteService`, `AuthService`, `AccountService`, `TeamService`, `CredentialService`, `NotificationService` under `memoh.*.v1`), error normalization, stale-chunk reload recovery, and error-tracking helpers (`createLazyErrorTracker`, `createErrorTrackingInterceptor`, `createReactRootErrorHandlers`, `scrubErrorEvent`, `scrubBreadcrumb`, `scrubReplayEvent`, `scrubReplayRecordingEvent`). Never re-exports internal H2C services or Session Replay into default bundles.
+- `@memoh/api-sdk/errors`: Zero-runtime-SDK error normalization (`MemohApiError`, `parseApiError`, `parseHttpResponseError`, `partitionFieldViolations`, retry helpers).
 - `@memoh/api-sdk/internal`: Internal H2C service descriptors (`AuthzService` under `memoh.iam.authz.v1`) for trusted server/BFF TypeScript consumers (`:19090`).
-- `@memoh/api-sdk/build-options`: Zero-dependency Vite build constants (`MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS`, `MEMOH_SENTRY_BUNDLE_DEFINES`) safe to import directly inside `vite.config.ts`.
+- `@memoh/api-sdk/build-options`: Zero-dependency Vite build helpers (`MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS`, `MEMOH_SENTRY_BUNDLE_DEFINES`, `createMemohSentryBundleDefines`) safe to import directly inside `vite.config.ts`.
+- `@memoh/api-sdk/error-tracking`: Lazy-loaded standard bound browser Sentry runtime (`createErrorTracker`, `initErrorTrackerFromSiteMeta`, plus re-exports of core helpers). Never imports or bundles Session Replay.
+- `@memoh/api-sdk/error-tracking-replay`: Optional secondary lazy subpath for privacy-locked Session Replay (`createReplayIntegration`, `attachReplayIntegration`, `MEMOH_REPLAY_PRIVACY_DEFAULTS`, `MEMOH_REPLAY_BLOCK_SELECTORS`). Never re-exported from `"."` or `./error-tracking`.
 
 ## Error Tracking & React 19 Integration
 
-`@memoh/api-sdk/error-tracking` (also re-exported from `@memoh/api-sdk`) wraps an isolated `BrowserClient` + `Scope` with `integrations: []`:
+`@memoh/api-sdk/error-tracking` initializes a standard bound `@sentry/browser` client targeting Sentry SaaS (or any Sentry-compatible receiver) with `defaultIntegrations: false` and an explicit, CORS-safe integration set:
 
-- **No cross-origin header injection**: Does not attach `sentry-trace` or `baggage` headers to outgoing `fetch()` requests, avoiding CORS preflight failures.
-- **Zero-PII scrubbing & pluggable redactors**: Disables default PII collection (`userInfo`, `cookies`, `httpHeaders`, `httpBodies`, `urlQueryParams`), strips user email/IP/username, request cookies/headers/bodies, `Bearer ...` tokens, and URL query parameter values in `beforeSend`, and accepts optional `pathRedactors: RegExp[]` for deployment-specific path scrubbing (with optional `cellId` tagging for multi-cell deployments).
-- **Noise filtering**: `createErrorTrackingInterceptor(tracker)` records sanitized `"rpc"` breadcrumbs on all calls, ignores `4xx`, `canceled` (`AbortError` / `499`), and `network` (`status === 0`) errors, and captures server `5xx` errors with OTel `trace_id`, `request.id`, and deterministic `["memoh-rpc-5xx", procedure, code]` fingerprints.
-- **React 19 root error handlers**: Wire `createReactRootErrorHandlers(errorTracker)` into `createRoot` / `hydrateRoot`:
+- **Zero-cost lazy activation & pre-init buffering**: `createLazyErrorTracker(loadRuntime, options?)` remains a `Noop` proxy when no DSN is configured, keeping initial entry chunks free of Sentry code. Exceptions and breadcrumbs recorded before `initFromSiteMeta()` finishes are stored in a bounded pre-init buffer (up to 20 deduplicated exceptions and 30 breadcrumbs by default), replayed in order on activation, and discarded on an empty DSN or `teardown()`.
+- **Curated browser integrations**: Explicitly enables `eventFiltersIntegration`, `functionToStringIntegration`, `browserApiErrorsIntegration`, `breadcrumbsIntegration({ dom: true, history: true, fetch: false, xhr: false })`, `consoleIntegration`, `linkedErrorsIntegration`, `dedupeIntegration`, `httpContextIntegration`, `cultureContextIntegration`, and `browserSessionIntegration`. Fetch/XHR breadcrumbs stay disabled so structured ConnectRPC breadcrumbs are never duplicated.
+- **No cross-origin header injection**: Excludes all tracing integrations (`BrowserTracing`, `FetchTracing`, `XhrTracing`) and locks `tracePropagationTargets: []`, so outgoing `fetch()` requests never attach `sentry-trace` or `baggage` headers and never trigger extra CORS preflights.
+- **Zero-PII scrubbing & pluggable redactors**: Disables default `dataCollection` (`userInfo`, `cookies`, `httpHeaders`, `httpBodies`, `urlQueryParams`, `stackFrameVariables`). `scrubErrorEvent` in `beforeSend`, `scrubBreadcrumb` in `beforeBreadcrumb`, and `scrubReplayEvent` in a `replay_event` event processor strip user email/IP/username, cookies, headers, request bodies, `Bearer ...` tokens, query parameter values, URL fragments on replay metadata, sensitive tags, recursive nested `extra` payloads, and breadcrumb `data` (including navigation URLs and console arguments), while propagating optional `pathRedactors: RegExp[]`, `app` tagging, and `cellId` tagging.
+- **Release precedence & clean teardown**: Resolves the frontend release in order: explicit `options.release` > build-time `__SENTRY_RELEASE__` > backend `errorTracking.release`. Calling `close()` stops Replay if attached, flushes and closes the client, and resets global scopes cleanly.
+- **Filtered global handlers & RPC noise filtering**: Omits Sentry's default `GlobalHandlers` in favor of custom filtered `installGlobalHandlers()`, ignoring 4xx/canceled/network `MemohApiError` rejections as well as bare `"Script error."` and `{ error: null }` events without a message. `createErrorTrackingInterceptor(tracker)` records sanitized `"rpc"` breadcrumbs on all calls, ignores `4xx`, `canceled` (`AbortError` / `499`), and `network` (`status === 0`) errors, and captures server `5xx` errors with OTel `trace_id`, `request.id`, and deterministic `["memoh-rpc-5xx", procedure, code]` fingerprints.
+- **React 19 root error handlers**: Wire `createReactRootErrorHandlers(errorTracker)` into `createRoot` / `hydrateRoot` (class error boundaries can implement `ErrorBoundaryMetadataCarrier` to attach `boundary` and `feature` tags without double-capturing in `componentDidCatch`):
 
 ```ts
 import { createRoot } from "react-dom/client";
 import { createReactRootErrorHandlers } from "@memoh/api-sdk";
+
+const errorTracker = errorTrackerController.tracker;
 
 const root = createRoot(document.getElementById("root")!, {
   ...createReactRootErrorHandlers(errorTracker),
 });
 
 // Optional: attach authenticated principal UUIDs only (no email/username)
-errorTracker.setPrincipal({
+errorTrackerController.setPrincipal({
   actorId: "0195a1b2-...",
   teamId: "0195a1b3-...",
   plane: "customer",
 });
-
-// Optional: opt in to window error / unhandledrejection listeners
-const uninstallGlobalHandlers = errorTracker.installGlobalHandlers();
 ```
 
-## Vite Hidden SourceMap Build Configuration
+## Optional Session Replay (Off by Default)
 
-For Vite app builds, emit hidden source maps (`dist/**/*.map` without `//# sourceMappingURL=` comments in served `.js` files), upload them to your Sentry-compatible backend during release builds, and delete `.map` artifacts before publishing static assets:
+Session Replay is opt-in and isolated in `@memoh/api-sdk/error-tracking-replay` so applications that do not need it incur zero bundle or runtime cost:
+
+- **Zero-by-default server control**: `SiteService.GetSiteMeta().error_tracking` advertises optional `replaySessionSampleRate` and `replayOnErrorSampleRate` (configured via `SENTRY_CLIENT_REPLAY_SESSION_SAMPLE_RATE` and `SENTRY_CLIENT_REPLAY_ON_ERROR_SAMPLE_RATE`, both defaulting to `0` = off).
+- **Double-gated lazy loading**: `createLazyErrorTracker` invokes `loadReplay` only when the caller explicitly provides `loadReplay` AND at least one replay sample rate is `> 0`. When both rates are `0` (or `loadReplay` is omitted), the Replay chunk is never downloaded or mounted.
+- **Hard-locked privacy baseline**: `createReplayIntegration` and `attachReplayIntegration` enforce non-overridable defaults (`MEMOH_REPLAY_PRIVACY_DEFAULTS`): `maskAllText: true`, `maskAllInputs: true`, `blockAllMedia: true`, `networkDetailAllowUrls: []`, and `networkCaptureBodies: false`. Sensitive views (secrets, recovery codes, MFA setup) are blocked via `MEMOH_REPLAY_BLOCK_SELECTORS` (`[".sentry-block", "[data-sentry-block]"]`), with optional `extraBlockSelectors` appended without weakening defaults. Recording pipelines further enforce `beforeAddRecordingEvent` (`scrubReplayRecordingEvent`), `beforeBreadcrumb` (`scrubBreadcrumb`), `replay_event` URL/fragment scrubbing (`scrubReplayEvent`), and rrweb `Meta` `href` scrubbing with the active client's `pathRedactors`.
+
+## Vite Hidden SourceMap & Release Build Configuration
+
+For Vite app builds, emit hidden source maps (`dist/**/*.map` without `//# sourceMappingURL=` comments in served `.js` files) and use `createMemohSentryBundleDefines` to strip debug/tracing code and inject an independent frontend build release (`__SENTRY_RELEASE__`). Upload `.map` artifacts with Debug IDs to Sentry SaaS (or your compatible receiver) during release builds, and delete `dist/**/*.map` before publishing static assets:
 
 ```ts
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import {
-  MEMOH_SENTRY_BUNDLE_DEFINES,
   MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS,
+  createMemohSentryBundleDefines,
 } from "@memoh/api-sdk/build-options";
 
-export default defineConfig({
-  define: {
-    ...MEMOH_SENTRY_BUNDLE_DEFINES,
-  },
-  build: {
-    ...MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS, // { sourcemap: "hidden" }
-  },
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  return {
+    define: {
+      ...createMemohSentryBundleDefines({
+        release: env.SENTRY_RELEASE || env.VITE_APP_RELEASE,
+      }),
+    },
+    build: {
+      ...MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS, // { sourcemap: "hidden" }
+    },
+  };
 });
 ```
+
+`MEMOH_SENTRY_BUNDLE_DEFINES` remains available when you do not pass a build-time release override (frontend events then fall back to `GetSiteMeta().error_tracking.release`).
 
 ## Wire & Session Contracts
 
