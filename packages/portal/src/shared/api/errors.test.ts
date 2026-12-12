@@ -18,6 +18,7 @@ import {
   formatViolationReason,
   isStepUpCanceledError,
   isStepUpRequiredError,
+  isTeamAccessRevokedError,
 } from './errors';
 
 const ALL_KINDS: readonly ApiErrorKind[] = [
@@ -397,5 +398,14 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(isStepUpRequiredError(inner)).toBe(true);
     expect(isStepUpRequiredError(wrapped)).toBe(true);
     expect(isStepUpRequiredError(new Error('unrelated'))).toBe(false);
+  });
+
+  it('treats auth.team_required and team forbidden/not-found errors as revoked team access', () => {
+    for (const code of ['auth.team_required', 'iam.team_not_found', 'iam.team_forbidden', 'auth.forbidden']) {
+      expect(isTeamAccessRevokedError(makeApiError({ code, kind: 'permission_denied', status: 403 }))).toBe(true);
+    }
+    expect(isTeamAccessRevokedError(makeApiError({ code: 'internal_error', kind: 'internal', status: 500 }))).toBe(
+      false,
+    );
   });
 });

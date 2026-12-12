@@ -8,10 +8,10 @@ import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTransientLoadError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { useMeQuery } from '#shared/auth/useAuth';
+import { syncMeLastTeamCache, upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
+import { useMeQuery, useSwitchTeam } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
-import { setActiveTeamId } from '#shared/session/teamStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { DotMatrixBg } from './DotMatrixBg';
 
@@ -23,6 +23,7 @@ export function InvitePage() {
   const { formatError } = usePortalErrorFormatter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const switchTeam = useSwitchTeam();
 
   const inspectQuery = useQuery({
     queryKey: ['team', 'invitation', 'inspect', token],
@@ -37,9 +38,13 @@ export function InvitePage() {
   const acceptMutation = useMutation({
     mutationFn: () => teamClient.acceptTeamInvitation({ token }),
     async onSuccess(resp) {
-      const teamId = resp.membership?.team?.id;
-      if (teamId) {
-        setActiveTeamId(teamId);
+      const membership = resp.membership;
+      const teamId = membership?.team?.id;
+      if (membership && teamId) {
+        await queryClient.cancelQueries({ queryKey: portalQueryKeys.myTeams });
+        upsertMyTeamsCache(queryClient, membership);
+        syncMeLastTeamCache(queryClient, teamId);
+        switchTeam(teamId, { persistRemote: false });
       }
       await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.auth_inviteAccepted());

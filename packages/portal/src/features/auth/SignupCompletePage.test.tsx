@@ -165,7 +165,10 @@ describe('SignupCompletePage', () => {
       returnTo: '/notifications',
     });
 
-    const { invalidateSpy } = renderSignupComplete();
+    const { queryClient, invalidateSpy } = renderSignupComplete();
+    queryClient.setQueryData(portalQueryKeys.siteMeta, { edition: 'oss' });
+    queryClient.setQueryData(portalQueryKeys.me, { user: { id: 'stale_user' } });
+    queryClient.setQueryData(portalQueryKeys.myTeams, { items: [{ team: { id: 'stale_team' } }] });
 
     expect(await screen.findByText('alice@example.com')).toBeTruthy();
     expect(screen.getByText('Verified')).toBeTruthy();
@@ -221,8 +224,9 @@ describe('SignupCompletePage', () => {
 
     expect(await screen.findByTestId('notifications-route')).toBeTruthy();
     expect(getActiveTeamId()).toBe('team_new_1');
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.me });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.myTeams });
+    expect(queryClient.getQueryData(portalQueryKeys.me)).toBeUndefined();
+    expect(queryClient.getQueryData(portalQueryKeys.myTeams)).toBeUndefined();
+    expect(queryClient.getQueryData(portalQueryKeys.siteMeta)).toEqual({ edition: 'oss' });
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: portalQueryKeys.siteMeta });
   });
 

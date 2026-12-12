@@ -1,15 +1,31 @@
-import type { Team } from '@memoh/api-sdk';
+import type { GetMeResponse, Team } from '@memoh/api-sdk';
 import { AlertDialog, Button, CalloutBanner, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { useStepUp } from '#shared/auth/stepUpContext';
+import {
+  cancelPendingLastTeamSync,
+  removeTeamFromMyTeamsCache,
+  resetPortalTeamQueries,
+  syncMeLastTeamCache,
+} from '#shared/auth/teamLifecycle';
+import { useSwitchTeam } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
-import { setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
+import {
+  readUserLastTeamId,
+  selectDefaultTeamId,
+  setActiveTeamId,
+  stripExplicitTeamIdFromLocation,
+  useActiveTeamId,
+  writeUserLastTeamId,
+} from '#shared/session/teamStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 export interface TeamLifecycleCardProps {
@@ -33,6 +49,11 @@ export function TeamLifecycleCard({
   const { formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
+  const lifecycle = usePortalLifecycle();
+  const switchTeam = useSwitchTeam();
+  const router = useRouter({ warn: false }) as
+    | { navigate?: (opts: { href: string; replace?: boolean }) => Promise<void> }
+    | undefined;
   const { runWithStepUp } = useStepUp();
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -69,10 +90,33 @@ export function TeamLifecycleCard({
   });
 
   const leaveTeamMutation = useMutation({
-    mutationFn: () => teamClient.leaveTeam({}),
-    onSuccess() {
+    mutationFn: (leavingTeamId: string | null) => teamClient.leaveTeam({}).then(() => leavingTeamId),
+    async onSuccess(leavingTeamId) {
       setLeaveConfirmOpen(false);
-      setActiveTeamId(null);
+      const targetId = leavingTeamId ?? activeTeamId;
+      const userId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
+      await queryClient.cancelQueries({ queryKey: portalQueryKeys.myTeams });
+      const remaining = removeTeamFromMyTeamsCache(queryClient, targetId);
+      const nextTeamId = selectDefaultTeamId(remaining);
+      if (userId && targetId && readUserLastTeamId(userId) === targetId) {
+        writeUserLastTeamId(userId, nextTeamId);
+      }
+      if (nextTeamId) {
+        switchTeam(nextTeamId);
+      } else {
+        cancelPendingLastTeamSync();
+        syncMeLastTeamCache(queryClient, '');
+        setActiveTeamId(null);
+        stripExplicitTeamIdFromLocation(
+          router?.navigate
+            ? (nextHref) => {
+                void router.navigate?.({ href: nextHref, replace: true });
+              }
+            : undefined,
+        );
+        resetPortalTeamQueries(queryClient);
+        lifecycle.onTeamChanged?.('');
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.common_saved());
     },
@@ -180,7 +224,7 @@ export function TeamLifecycleCard({
         cancelLabel={m.common_cancel()}
         tone="danger"
         loading={leaveTeamMutation.isPending}
-        onConfirm={() => leaveTeamMutation.mutate()}
+        onConfirm={() => leaveTeamMutation.mutate(activeTeamId)}
       />
     </>
   );

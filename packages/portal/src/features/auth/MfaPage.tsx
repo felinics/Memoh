@@ -10,12 +10,12 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { portalQueryKeys } from '#shared/api/queryKeys';
+import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
-import { setActiveTeamId } from '#shared/session/teamStore';
 import { AuthShell } from './AuthShell';
 
 const mfaCodeSchema = z.object({
@@ -35,6 +35,7 @@ export function MfaPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const lifecycle = usePortalLifecycle();
 
   const searchParams = new URLSearchParams(location.searchStr);
   const pending = getPendingMfaChallenge();
@@ -68,13 +69,13 @@ export function MfaPage() {
 
   const watchedCode = useWatch({ control, name: 'code' }) ?? '';
 
-  async function completeAuthenticated(activeTeamId: string | undefined) {
+  async function completeAuthenticated(activeTeamId: string | undefined, userId: string | undefined) {
     clearPendingMfaChallenge();
-    if (activeTeamId) {
-      setActiveTeamId(activeTeamId);
-    }
-    await queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
-    await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
+    prepareAuthenticatedSession(queryClient, {
+      activeTeamId,
+      userId,
+      onResetSession: lifecycle.onLoggedOut,
+    });
     await navigate({ href: returnTo, replace: true });
   }
 
@@ -89,7 +90,7 @@ export function MfaPage() {
         recoveryCode: recoveryMode ? trimmed : '',
       });
       if (resp.outcome === AuthOutcome.AUTHENTICATED) {
-        await completeAuthenticated(resp.activeTeamId);
+        await completeAuthenticated(resp.activeTeamId, resp.user?.id);
         return;
       }
       toast.error(m.common_unknownError());
@@ -129,7 +130,7 @@ export function MfaPage() {
         assertionJson,
       });
       if (finishResp.outcome === AuthOutcome.AUTHENTICATED) {
-        await completeAuthenticated(finishResp.activeTeamId);
+        await completeAuthenticated(finishResp.activeTeamId, finishResp.user?.id);
         return;
       }
       toast.error(m.common_unknownError());

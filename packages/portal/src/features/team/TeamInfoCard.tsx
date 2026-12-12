@@ -23,6 +23,7 @@ import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTeamSlugTakenError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { syncMeLastTeamCache, upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
 import { useSwitchTeam } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
@@ -139,14 +140,18 @@ export function TeamInfoCard({
       teamClient.createTeam({
         displayName: values.displayName,
       }),
-    onSuccess(resp) {
+    async onSuccess(resp) {
       setCreateTeamOpen(false);
       createForm.reset({ displayName: '' });
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
-      const createdId = resp.membership?.team?.id;
-      if (createdId) {
-        switchTeam(createdId);
+      const membership = resp.membership;
+      const createdId = membership?.team?.id;
+      if (membership && createdId) {
+        await queryClient.cancelQueries({ queryKey: portalQueryKeys.myTeams });
+        upsertMyTeamsCache(queryClient, membership);
+        syncMeLastTeamCache(queryClient, createdId);
+        switchTeam(createdId, { persistRemote: false });
       }
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.common_saved());
     },
     onError(mutationError) {

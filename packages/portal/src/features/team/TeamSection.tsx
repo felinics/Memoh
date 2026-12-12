@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { isTeamAccessRevokedError } from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { useCurrentTeamQuery, useMeQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useActiveTeamId } from '#shared/session/teamStore';
@@ -11,11 +14,30 @@ import { TeamLifecycleCard } from './TeamLifecycleCard';
 import { TeamMembersCard } from './TeamMembersCard';
 
 export function TeamSection() {
+  const queryClient = useQueryClient();
   const meQuery = useMeQuery();
   const siteMetaQuery = useSiteMetaQuery();
   const currentTeamQuery = useCurrentTeamQuery();
   const activeTeamId = useActiveTeamId();
   const [inviteOpen, setInviteOpen] = useState(false);
+  const invalidatedRevokedTeamRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!activeTeamId || !currentTeamQuery.isError) {
+      if (invalidatedRevokedTeamRef.current !== null) {
+        invalidatedRevokedTeamRef.current = null;
+      }
+      return;
+    }
+    if (!isTeamAccessRevokedError(currentTeamQuery.error)) {
+      return;
+    }
+    if (invalidatedRevokedTeamRef.current === activeTeamId) {
+      return;
+    }
+    invalidatedRevokedTeamRef.current = activeTeamId;
+    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
+  }, [activeTeamId, currentTeamQuery.error, currentTeamQuery.isError, queryClient]);
 
   if (currentTeamQuery.isError && !currentTeamQuery.data) {
     return (

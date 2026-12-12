@@ -13,13 +13,14 @@ import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { OAUTH_LINK_REQUIRED_CODE, isLegalAcceptanceRequiredError, type FormSetError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
+import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { setPendingSignupReturnTo } from '#shared/session/signupSession';
-import { setActiveTeamId } from '#shared/session/teamStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { AuthShell } from './AuthShell';
 import { LegalConsentField } from './LegalConsentField';
@@ -64,6 +65,7 @@ type RegisterValues = z.infer<typeof registerSchema>;
 
 interface AuthOutcomePayload {
   readonly outcome: AuthOutcome;
+  readonly user?: { readonly id?: string };
   readonly activeTeamId?: string;
   readonly mfaTicket?: string;
   readonly mfaMethods?: readonly string[];
@@ -555,6 +557,7 @@ export function LoginPage({
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const lifecycle = usePortalLifecycle();
   const siteMetaQuery = useSiteMetaQuery();
 
   const searchParams = new URLSearchParams(location.searchStr);
@@ -655,19 +658,19 @@ export function LoginPage({
     !isInitialSetup &&
     (authCaps.openSignup || authCaps.allowTeamInviteSignup || Boolean(inviteTokenFromQuery));
 
-  async function completeAuthenticated(activeTeamId: string | undefined) {
-    if (activeTeamId) {
-      setActiveTeamId(activeTeamId);
-    }
-    await queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
-    await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
+  async function completeAuthenticated(activeTeamId: string | undefined, userId: string | undefined) {
+    prepareAuthenticatedSession(queryClient, {
+      activeTeamId,
+      userId,
+      onResetSession: lifecycle.onLoggedOut,
+    });
     await navigate({ href: returnTo, replace: true });
   }
 
   async function handleOutcome(resp: AuthOutcomePayload) {
     switch (resp.outcome) {
       case AuthOutcome.AUTHENTICATED:
-        await completeAuthenticated(resp.activeTeamId);
+        await completeAuthenticated(resp.activeTeamId, resp.user?.id);
         return;
       case AuthOutcome.MFA_REQUIRED: {
         setPendingMfaChallenge({

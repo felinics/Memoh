@@ -843,6 +843,16 @@ export function isTeamSlugTakenError(error: unknown): boolean {
   return isApiErrorCode(error, TEAM_SLUG_TAKEN_CODE);
 }
 
+export function isTeamAccessRevokedError(error: unknown): boolean {
+  const parsed = parseApiError(error);
+  return (
+    parsed.code === 'auth.team_required' ||
+    parsed.code === 'iam.team_not_found' ||
+    parsed.code === 'iam.team_forbidden' ||
+    parsed.code === 'auth.forbidden'
+  );
+}
+
 export function isSignupAdmissionError(error: unknown): boolean {
   const parsed = parseApiError(error);
   return SIGNUP_ADMISSION_CODES.has(parsed.code);

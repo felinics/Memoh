@@ -14,6 +14,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveLocale } from '#shared/i18n';
+import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import { AuthGuard } from './AuthGuard';
 import { RouteFallback } from './RoutePrimitives';
 import { UserAccountMenu } from './UserAccountMenu';
@@ -66,12 +67,15 @@ function renderGuardedRoute() {
 
 describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
   beforeEach(() => {
+    window.sessionStorage.clear();
     window.localStorage.clear();
+    setActiveTeamId(null);
     setActiveLocale('en-US');
     vi.clearAllMocks();
   });
 
   afterEach(() => {
+    setActiveTeamId(null);
     cleanup();
   });
 
@@ -157,5 +161,49 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
     });
+  });
+
+  it('reconciles server lastTeamId and explicit ?team_id= before rendering protected outlet children', async () => {
+    const observedTeams: (string | null)[] = [];
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
+    });
+    mocks.getMe.mockResolvedValue({
+      user: { id: 'usr_1', email: 'alice@example.com', lastTeamId: 'team_2' },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        { team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
+        { team: { id: 'team_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
+        { team: { id: 'team_3', slug: 'three', displayName: 'Three', status: 'ACTIVE' }, member: { role: 'MEMBER' } },
+      ],
+    });
+
+    function ChildProbe() {
+      observedTeams.push(getActiveTeamId());
+      return <div data-testid="team-probe">{getActiveTeamId()}</div>;
+    }
+
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const authRoute = createRoute({ getParentRoute: () => rootRoute, id: '_auth', component: AuthGuard });
+    const homeRoute = createRoute({ getParentRoute: () => authRoute, path: '/', component: ChildProbe });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([authRoute.addChildren([homeRoute])]),
+      history: createMemoryHistory({ initialEntries: ['/?team_id=team_3'] }),
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    expect((await screen.findByTestId('team-probe')).textContent).toBe('team_3');
+    // Child component must NEVER have mounted with null or stale team ID.
+    expect(observedTeams).toEqual(['team_3']);
   });
 });

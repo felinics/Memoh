@@ -18,10 +18,11 @@ import {
   isTransientLoadError,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useLocale, useMessages } from '#shared/i18n';
 import { clearPendingSignupReturnTo, getPendingSignupReturnTo } from '#shared/session/signupSession';
-import { setActiveTeamId } from '#shared/session/teamStore';
 import { AuthShell } from './AuthShell';
 import { LegalConsentField } from './LegalConsentField';
 import { toAcceptedAgreements } from './legalDocuments';
@@ -59,6 +60,7 @@ function SignupCompleteForm({
   const { formatError, applyFormError } = usePortalErrorFormatter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const lifecycle = usePortalLifecycle();
 
   const displayNameId = useId();
   const teamNameId = useId();
@@ -117,12 +119,11 @@ function SignupCompleteForm({
       switch (resp.outcome) {
         case AuthOutcome.AUTHENTICATED: {
           clearPendingSignupReturnTo();
-          queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-          if (resp.activeTeamId) {
-            setActiveTeamId(resp.activeTeamId);
-          }
-          await queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
-          await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
+          prepareAuthenticatedSession(queryClient, {
+            activeTeamId: resp.activeTeamId,
+            userId: resp.user?.id,
+            onResetSession: lifecycle.onLoggedOut,
+          });
           if (isBootstrap) {
             await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
           }

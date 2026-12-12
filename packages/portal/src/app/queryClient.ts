@@ -3,6 +3,7 @@ import { MutationCache, QueryCache, QueryClient, onlineManager } from '@tanstack
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { cancelPendingLastTeamSync } from '#shared/auth/teamLifecycle';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
@@ -64,6 +65,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     if (redirecting) return;
 
     redirecting = true;
+    cancelPendingLastTeamSync();
     setActiveTeamId(null);
     clearPendingMfaChallenge();
     clearPendingSignupReturnTo();
