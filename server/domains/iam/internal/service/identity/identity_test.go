@@ -13,10 +13,14 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
+	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
 
@@ -290,4 +294,93 @@ func TestListSessionsKeysetPagination(t *testing.T) {
 	_ = apperrtest.RequireKind(t, err, apperr.KindInvalidInput)
 	_, err = svc.ListSessions(t.Context(), public.ListSessionsInput{UserID: user.ID, CurrentSessionID: s2.ID, PageToken: "bad-token"})
 	_ = apperrtest.RequireKind(t, err, apperr.KindInvalidInput)
+}
+
+func TestBeginEmailChangeIndependentRateLimitBuckets(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	st := iamtest.NewMemStore()
+	seedActor := func(email string) public.SessionActor {
+		u := iamtest.NewTestUser(func(u *public.User) {
+			u.Email, u.EmailNormalized = email, email
+		})
+		s := iamtest.NewTestSession(u.ID, func(s *public.Session) {
+			s.ExpiresAt = now.Add(time.Hour)
+			s.StepUpVerifiedAt = &now
+		})
+		st.Users.Seed(u)
+		st.Sessions.Seed(s)
+		return public.SessionActor{UserID: u.ID, SessionID: s.ID}
+	}
+
+	actorA := seedActor("a@example.com")
+	actorB := seedActor("b@example.com")
+	actorC := seedActor("c@example.com")
+	actorD := seedActor("d@example.com")
+	actorE := seedActor("e@example.com")
+	actorF := seedActor("f@example.com")
+
+	limiter := redis.NewMemoryRateLimiterWithClock(func() time.Time { return now })
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	enq := jobstest.NewFakeEnqueuer(jobs.NewRegistry())
+	clock := shared.NewClock(func() time.Time { return now })
+	settings := shared.CustomerSettings{
+		PublicBaseURL: "https://api.example.com",
+		OTPPepper:     config.NewSecret("test-otp-pepper-32-characters-long"),
+		StepUpWindow:  5 * time.Minute,
+	}
+	mailer := shared.NewOutboundMailer(&iamtest.FakeOutboundMailer{}, enq, nil)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{
+		PublicPerIP:    3,
+		PublicPerEmail: 2,
+	})
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, mailer, rates, clock, settings)
+	svc := identity.New(identity.Deps{
+		Users:        st.Users,
+		EmailChanges: st.EmailChanges,
+		GlobalEvents: pub,
+		Sessions:     sessions,
+		Security:     security,
+		Mailer:       mailer,
+		Rates:        rates,
+		Clock:        clock,
+		Settings:     settings,
+	})
+
+	// 1. Rotating IPs and target addresses cannot bypass the independent per-user cap (2 per window).
+	if _, callErr := svc.BeginEmailChange(t.Context(), actorA, "rot-1@example.net", "198.51.100.1"); callErr != nil {
+		t.Fatalf("actorA attempt 1 failed: %v", callErr)
+	}
+	if _, callErr := svc.BeginEmailChange(t.Context(), actorA, "rot-2@example.net", "198.51.100.2"); callErr != nil {
+		t.Fatalf("actorA attempt 2 failed: %v", callErr)
+	}
+	_, err := svc.BeginEmailChange(t.Context(), actorA, "rot-3@example.net", "198.51.100.3")
+	_ = apperrtest.RequireError(t, err, apperr.KindRateLimited, public.CodeRateLimited)
+
+	// 2. Distinct users and IPs targeting the same normalized email hit the per-target-email cap (2 per window).
+	if _, callErr := svc.BeginEmailChange(t.Context(), actorB, "  Victim@Example.NET ", "198.51.100.11"); callErr != nil {
+		t.Fatalf("actorB victim attempt 1 failed: %v", callErr)
+	}
+	if _, callErr := svc.BeginEmailChange(t.Context(), actorC, "victim@example.net", "198.51.100.12"); callErr != nil {
+		t.Fatalf("actorC victim attempt 2 failed: %v", callErr)
+	}
+	_, err = svc.BeginEmailChange(t.Context(), actorD, "VICTIM@example.net", "198.51.100.13")
+	_ = apperrtest.RequireError(t, err, apperr.KindRateLimited, public.CodeRateLimited)
+
+	// 3. Shared IP across distinct users and distinct targets hits the independent per-IP cap (3 per window).
+	const sharedIP = "198.51.100.99"
+	if _, callErr := svc.BeginEmailChange(t.Context(), actorD, "ip-target-1@example.net", sharedIP); callErr != nil {
+		t.Fatalf("sharedIP attempt 1 failed: %v", callErr)
+	}
+	if _, callErr := svc.BeginEmailChange(t.Context(), actorE, "ip-target-2@example.net", sharedIP); callErr != nil {
+		t.Fatalf("sharedIP attempt 2 failed: %v", callErr)
+	}
+	if _, callErr := svc.BeginEmailChange(t.Context(), actorF, "ip-target-3@example.net", sharedIP); callErr != nil {
+		t.Fatalf("sharedIP attempt 3 failed: %v", callErr)
+	}
+	_, err = svc.BeginEmailChange(t.Context(), actorE, "ip-target-4@example.net", sharedIP)
+	_ = apperrtest.RequireError(t, err, apperr.KindRateLimited, public.CodeRateLimited)
 }

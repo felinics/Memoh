@@ -18,16 +18,18 @@ import (
 )
 
 const (
-	emailChangeCancelPrefix    = "mc_ecc"
-	rateLimitEmailChangeBegin  = "iam:email_change.begin:user_ip"
-	rateLimitEmailChangeCancel = "iam:email_change.cancel:ip"
-	emailChangeCodeDigits      = 6
-	emailChangeCancelRandomLen = 32
-	emailChangeSideNew         = "new"
-	emailChangeSideOld         = "old"
-	emailChangeSideChanged     = "changed"
-	emailChangeDedupPrefix     = "iam.email_change:"
-	emailChangeAlertTTL        = 24 * time.Hour
+	emailChangeCancelPrefix        = "mc_ecc"
+	rateLimitEmailChangeBeginIP    = "iam:email_change.begin:ip"
+	rateLimitEmailChangeBeginUser  = "iam:email_change.begin:user"
+	rateLimitEmailChangeBeginEmail = "iam:email_change.begin:email"
+	rateLimitEmailChangeCancel     = "iam:email_change.cancel:ip"
+	emailChangeCodeDigits          = 6
+	emailChangeCancelRandomLen     = 32
+	emailChangeSideNew             = "new"
+	emailChangeSideOld             = "old"
+	emailChangeSideChanged         = "changed"
+	emailChangeDedupPrefix         = "iam.email_change:"
+	emailChangeAlertTTL            = 24 * time.Hour
 )
 
 // BeginEmailChange starts a strong or double-confirmation mailbox change after fresh step-up.
@@ -44,8 +46,9 @@ func (s *Service) BeginEmailChange(ctx context.Context, actor public.SessionActo
 	if err != nil {
 		return public.EmailChange{}, err
 	}
-	// Charge rate limiter outside PG transaction.
-	if rateErr := s.rates.AllowBucket(ctx, rateLimitEmailChangeBegin, actor.UserID.String()+"\x00"+domain.RateIPKey(clientIP), s.rates.PublicEmailLimit()); rateErr != nil {
+	// Charge independent IP, user, and target-email buckets outside any PG transaction so
+	// IP rotation cannot bypass per-user caps and multiple accounts cannot mail-bomb one target address.
+	if rateErr := s.limitBeginEmailChange(ctx, actor.UserID, email, clientIP); rateErr != nil {
 		return public.EmailChange{}, rateErr
 	}
 	var out public.EmailChange
@@ -58,6 +61,16 @@ func (s *Service) BeginEmailChange(ctx context.Context, actor public.SessionActo
 		return public.EmailChange{}, err
 	}
 	return out, nil
+}
+
+func (s *Service) limitBeginEmailChange(ctx context.Context, userID public.UserID, targetEmail, clientIP string) error {
+	if err := s.rates.AllowBucket(ctx, rateLimitEmailChangeBeginIP, domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+		return err
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitEmailChangeBeginUser, userID.String(), s.rates.PublicEmailLimit()); err != nil {
+		return err
+	}
+	return s.rates.AllowBucket(ctx, rateLimitEmailChangeBeginEmail, targetEmail, s.rates.PublicEmailLimit())
 }
 
 func (s *Service) beginEmailChangeTx(
