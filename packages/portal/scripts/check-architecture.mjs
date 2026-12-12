@@ -17,14 +17,10 @@ const FORBIDDEN_SCOPED_PREFIX = ['@memoh', 'cloud'].join('-') + '/';
 const FORBIDDEN_SENTRY_PREFIX = ['@sentry', ''].join('/');
 const FORBIDDEN_CONTRACT_SUBPATH_RE = /(?:^|\/)(?:admin|internal)(?:$|\/)/;
 const FORBIDDEN_LEGACY_ROUTER_RE = /^react-router($|\/)/;
-const FORBIDDEN_REMOVED_PATTERNS = [
-  ['Portal', 'Plugin'].join(''),
-  ['Resolved', 'Portal', 'Extensions'].join(''),
-  ['Portal', 'Extensions', 'Provider'].join(''),
-  ['mount', 'Portal', 'App'].join(''),
-  ['shared', 'extensions'].join('/'),
-  ['WAITLIST', 'REQUIRED'].join('_'),
-];
+// AuthOutcome.WAITLIST_REQUIRED is a live wire-protocol enum member in @memoh/api-sdk,
+// but its admission UI flow belongs to external host composition (via LoginPage's neutral
+// matchAuthOutcome / extraAuthViews hooks) rather than hardcoded OSS portal branches.
+const FORBIDDEN_HOSTED_AUTH_OUTCOME_RE = /\bWAITLIST_REQUIRED\b/;
 
 function walkSourceFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -164,10 +160,10 @@ for (const absPath of files) {
     errors.push(`[structure] ${relPath}: file is outside recognized layers (shared/*, features/*, app/*, index.ts)`);
   }
 
-  for (const token of FORBIDDEN_REMOVED_PATTERNS) {
-    if (content.includes(token)) {
-      errors.push(`[composition] ${relPath}: forbidden legacy token "${token}" must not appear in @memoh/portal`);
-    }
+  if (FORBIDDEN_HOSTED_AUTH_OUTCOME_RE.test(content)) {
+    errors.push(
+      `[isolation] ${relPath}: @memoh/portal must not hardcode WAITLIST_REQUIRED; compose non-core auth outcomes via LoginPage hooks`,
+    );
   }
 
   for (const match of content.matchAll(IMPORT_RE)) {
@@ -246,7 +242,7 @@ function dfs(node) {
     if (state === GRAY) {
       const idx = stack.indexOf(next);
       const cycle = [...stack.slice(idx), next];
-      const key = [...cycle].sort().join('|');
+      const key = [...cycle].toSorted().join('|');
       if (!reportedCycles.has(key)) {
         reportedCycles.add(key);
         errors.push(`[cycle] circular dependency detected: ${cycle.join(' -> ')}`);

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
@@ -442,7 +445,185 @@ test("shouldRetryApiError and apiRetryDelay respect retryable flag and Retry-Aft
     isInvalidPageTokenError(mkErr({ code: COMMON_ERROR_CODES.invalidPageToken, kind: "invalid_input", status: 400 })),
     true,
   );
-  assert.equal(VIOLATION_CODES.length, 24);
+});
+
+const OSS_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const APPERR_DIR = join(OSS_ROOT, "server", "kernel", "apperr");
+
+// Rate-limit field violation token used by wire contracts and client formatters beyond core apperr.Violation* constants.
+const SUPPLEMENTAL_SDK_VIOLATION_CODES = new Set(["throttled"]);
+
+function stripGoComments(src) {
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < src.length) {
+        const c = src[i] ?? "";
+        out += c;
+        if (c === "\\" && i + 1 < src.length) {
+          out += src[i + 1] ?? "";
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (c === quote) break;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      out += ch;
+      i += 1;
+      while (i < src.length) {
+        const c = src[i] ?? "";
+        out += c;
+        i += 1;
+        if (c === "`") break;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < src.length && src[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) i += 1;
+      i += 2;
+      out += " ";
+      continue;
+    }
+    out += ch ?? "";
+    i += 1;
+  }
+  return out;
+}
+
+function findMatchingParen(src, openIdx) {
+  let depth = 0;
+  let i = openIdx;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      i += 1;
+      while (i < src.length && src[i] !== "`") i += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+function parseGoViolationConstsFromSource(src, label) {
+  const cleaned = stripGoComments(src);
+  const codes = new Set();
+  const unresolved = [];
+
+  const inspectLine = (rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    const decl = line.match(/^(?:const\s+)?(Violation[A-Z]\w*)(?:\s+[A-Za-z0-9_.*]+)?\s*=\s*(.+)$/);
+    if (!decl) return;
+    const [, ident, rawRhs] = decl;
+    const rhs = rawRhs.trim();
+    const lit = rhs.match(/^"([^"]+)"$/);
+    if (lit?.[1]) {
+      codes.add(lit[1]);
+    } else {
+      unresolved.push(`${label}: non-literal Violation constant ${ident} = ${rhs}`);
+    }
+  };
+
+  for (const m of cleaned.matchAll(/(?:^|\n)\s*const\s*\(/g)) {
+    const openParen = cleaned.indexOf("(", m.index);
+    const closeParen = findMatchingParen(cleaned, openParen);
+    if (closeParen < 0) {
+      unresolved.push(`${label}: unterminated const block`);
+      continue;
+    }
+    for (const line of cleaned.slice(openParen + 1, closeParen).split("\n")) {
+      inspectLine(line);
+    }
+  }
+
+  for (const m of cleaned.matchAll(/^\s*const\s+(Violation[A-Z]\w*[^\n]*)$/gm)) {
+    inspectLine(`const ${m[1]}`);
+  }
+
+  return { codes, unresolved };
+}
+
+test("VIOLATION_CODES maintains strict bidirectional parity with Go apperr Violation* constants", () => {
+  const goFiles = readdirSync(APPERR_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".go") && !entry.name.endsWith("_test.go"))
+    .map((entry) => entry.name)
+    .sort();
+  assert.ok(goFiles.length > 0, "expected Go source files in server/kernel/apperr");
+
+  const goCodes = new Set();
+  const unresolved = [];
+  for (const fileName of goFiles) {
+    const parsed = parseGoViolationConstsFromSource(readFileSync(join(APPERR_DIR, fileName), "utf8"), fileName);
+    for (const code of parsed.codes) goCodes.add(code);
+    unresolved.push(...parsed.unresolved);
+  }
+
+  assert.deepEqual(unresolved, []);
+  assert.ok(goCodes.size > 0, "expected Violation* constants in server/kernel/apperr");
+  assert.equal(new Set(VIOLATION_CODES).size, VIOLATION_CODES.length, "VIOLATION_CODES must not contain duplicates");
+
+  const redundantSupplemental = [...SUPPLEMENTAL_SDK_VIOLATION_CODES].filter((code) => goCodes.has(code)).sort();
+  assert.deepEqual(redundantSupplemental, []);
+
+  const expected = new Set([...goCodes, ...SUPPLEMENTAL_SDK_VIOLATION_CODES]);
+  const actual = new Set(VIOLATION_CODES);
+  const missingFromSdk = [...expected].filter((code) => !actual.has(code)).sort();
+  const ghostInSdk = [...actual].filter((code) => !expected.has(code)).sort();
+  assert.deepEqual({ missingFromSdk, ghostInSdk }, { missingFromSdk: [], ghostInSdk: [] });
+
+  // Verify parser ignores comments and surfaces non-literal Violation* expressions.
+  const fixture = parseGoViolationConstsFromSource(
+    `
+      const (
+        // ViolationCommented = "commented_out"
+        /* ViolationBlock = "block_commented" */
+        ViolationAlpha = "alpha"
+        ViolationDynamic = dynamicToken
+      )
+      const ViolationBeta string = "beta"
+    `,
+    "fixture.go",
+  );
+  assert.deepEqual([...fixture.codes].sort(), ["alpha", "beta"]);
+  assert.deepEqual(fixture.unresolved, ["fixture.go: non-literal Violation constant ViolationDynamic = dynamicToken"]);
 });
 
 test("isChunkLoadError and installChunkReloadHandler detect stale chunks and guard reload cooldown", () => {
