@@ -53,8 +53,12 @@ mise run up
 常用开发命令：
 
 ```sh
+mise run up:all         # 一键启动本地依赖、种子数据、Air 后端与客户 Web 门户（:3000）
+mise run web            # 启动客户 Web 门户开发服务器（默认 http://localhost:3000）
 mise run dev:urls       # 查看本地全部服务端点（自动适配 .worktree.env）
-mise run seed           # 写入确定性的本地开发数据（PROFILE=rich|minimal，JSON=1）
+mise run dev:totp       # 计算 admin-2 或任意粘贴 Base32 / otpauth:// 的实时 6 位 TOTP 码
+mise run dev:otp        # 从本地 Mailpit 提取最新 6 位 Email OTP（可指定邮箱）
+mise run seed           # 写入确定性的本地开发数据，含本地密码、TOTP MFA 与团队邀请链接（PROFILE=rich|minimal，JSON=1）
 mise run sim            # 运行本地 devsim 认证引导与安全仿真场景
 mise run gen            # 重生成 Protobuf、Web SDK、sqlc 与配置 JSON Schema
 mise run check          # 运行静态检查、生成物漂移校验、前端校验、编译与竞态测试

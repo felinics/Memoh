@@ -39,8 +39,12 @@ mise run fmt           # gofumpt/gci (golangci-lint fmt) + buf format -w
 
 ### L1 — Local Stack, DB & Simulation
 ```sh
-mise run up            # start PG18/Redis/RustFS/Mock-OIDC, seed, run Air (OBS=1, WATCH=0)
+mise run up:all        # start PG18/Redis/RustFS/Mock-OIDC, seed, Air backend & customer web portal (:3000)
+mise run up            # start PG18/Redis/RustFS/Mock-OIDC, seed, run Air (OBS=1, WATCH=0, WEB=1)
+mise run web           # start customer web portal dev server (default http://localhost:3000)
 mise run dev:urls      # print local endpoints (honors .worktree.env)
+mise run dev:totp      # compute live 6-digit TOTP code for admin-2 or any pasted Base32 / otpauth:// URI
+mise run dev:otp       # fetch latest 6-digit Email OTP from local Mailpit (optional email filter)
 mise run db:reset      # non-interactive volume wipe + migrate + seed
 SQL='SELECT count(*) FROM public.iam_users;' mise run db:query
 mise run jobs:status   # inspect public.river_job counts by queue and state
@@ -58,4 +62,4 @@ mise run sec:secrets   # gitleaks scan against .gitleaks.toml
 ## Docs & Local Login Entrypoints
 
 - Self-hosting guides (strictly 3 English files): [`docs/self-hosting.md`](docs/self-hosting.md) · [`docs/authentication.md`](docs/authentication.md) · [`docs/notifications-and-inbox.md`](docs/notifications-and-inbox.md)
-- Local dev interactive credentials & Mock OIDC users: run `mise run seed` (Cheat Sheet) or inspect [`deploy/dev/mock-oidc/config.template.yaml`](deploy/dev/mock-oidc/config.template.yaml).
+- Local dev interactive credentials (local passwords, TOTP MFA, pending invite link, and Mock OIDC users): run `mise run seed` (Cheat Sheet or `JSON=1`) or inspect [`deploy/dev/mock-oidc/config.template.yaml`](deploy/dev/mock-oidc/config.template.yaml).

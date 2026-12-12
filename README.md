@@ -53,8 +53,12 @@ mise run up
 Useful development commands:
 
 ```sh
+mise run up:all         # start local infra, seed, Air backend, and customer web portal (:3000)
+mise run web            # start the customer web portal dev server (default http://localhost:3000)
 mise run dev:urls       # print all local endpoints (honors .worktree.env)
-mise run seed           # load deterministic development fixtures (PROFILE=rich|minimal, JSON=1)
+mise run dev:totp       # compute live 6-digit TOTP code for admin-2 or any pasted Base32 / otpauth:// URI
+mise run dev:otp        # fetch latest 6-digit Email OTP from local Mailpit (optional email filter)
+mise run seed           # load deterministic dev fixtures incl. local passwords, TOTP MFA & invite link (PROFILE=rich|minimal, JSON=1)
 mise run sim            # run local devsim onboarding & security scenarios
 mise run gen            # regenerate Protobuf, Web SDK, sqlc & config schemas
 mise run check          # run linters, drift checks, web checks, build & race-enabled tests
