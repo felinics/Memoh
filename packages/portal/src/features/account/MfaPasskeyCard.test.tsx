@@ -135,4 +135,38 @@ describe('MfaPasskeyCard', () => {
     await user.click(screen.getByRole('checkbox'));
     expect(primaryClose?.disabled).toBe(false);
   });
+
+  it('unmasks static MFA headings and buttons while keeping passkey nicknames masked and TOTP secrets blocked', async () => {
+    const user = userEvent.setup();
+    mocks.listPasskeys.mockResolvedValue({
+      items: [
+        {
+          id: 'pk_1',
+          nickname: 'Alice Personal YubiKey',
+          backupState: true,
+        },
+      ],
+    });
+    mocks.beginTOTPEnrollment.mockResolvedValue({
+      secretBase32: 'JBSWY3DPEHPK3PXP',
+      otpauthUri: 'otpauth://totp/Memoh:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Memoh',
+    });
+
+    renderMfaCard();
+
+    const setupButton = await screen.findByRole('button', { name: 'Set up TOTP' });
+    const totpRowLabel = screen.getByText('TOTP authenticator');
+    const passkeyName = screen.getByText('Alice Personal YubiKey');
+
+    expect(setupButton.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(totpRowLabel.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(passkeyName.closest('[data-sentry-unmask]')).toBeNull();
+
+    await user.click(setupButton);
+
+    const qrImg = await screen.findByRole<HTMLImageElement>('img', { name: 'Set up TOTP' });
+    expect(qrImg.hasAttribute('data-sentry-unblock')).toBe(false);
+    expect(qrImg.closest('[data-sentry-block]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Confirm' }).closest('[data-sentry-unmask]')).toBeTruthy();
+  });
 });

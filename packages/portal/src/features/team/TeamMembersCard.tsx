@@ -117,7 +117,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
         title={m.team_membersSection()}
         action={
           canManageTeam ? (
-            <SectionAction onClick={onOpenInvite}>
+            <SectionAction data-sentry-unmask="" onClick={onOpenInvite}>
               <UserPlus size={13} />
               {m.team_inviteMember()}
             </SectionAction>
@@ -174,7 +174,9 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
             )}
             {members.length === 0 ? (
               <SettingsRow>
-                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+                <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+                  {m.common_empty()}
+                </span>
               </SettingsRow>
             ) : (
               <div
@@ -219,6 +221,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
                           <Button
                             variant="ghost"
                             size="xs"
+                            data-sentry-unmask=""
                             disabled={memberMutationBusy}
                             onClick={() => setTransferTargetUserId(member.userId)}
                           >
@@ -229,6 +232,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
                           <Button
                             variant="dangerGhost"
                             size="xs"
+                            data-sentry-unmask=""
                             disabled={memberMutationBusy}
                             onClick={() => setRemoveTargetUserId(member.userId)}
                           >
@@ -250,8 +254,8 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
         onOpenChange={(next) => {
           if (!next && !transferOwnerMutation.isPending) setTransferTargetUserId(null);
         }}
-        title={m.team_transferOwnerTitle()}
-        description={m.team_transferOwnerDesc()}
+        title={<span data-sentry-unmask="">{m.team_transferOwnerTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.team_transferOwnerDesc()}</span>}
         confirmLabel={m.team_transferOwner()}
         cancelLabel={m.common_cancel()}
         tone="danger"
@@ -268,8 +272,8 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
         onOpenChange={(next) => {
           if (!next && !removeMemberMutation.isPending) setRemoveTargetUserId(null);
         }}
-        title={m.team_removeMemberConfirmTitle()}
-        description={m.team_removeMemberConfirmDesc()}
+        title={<span data-sentry-unmask="">{m.team_removeMemberConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.team_removeMemberConfirmDesc()}</span>}
         confirmLabel={m.team_remove()}
         cancelLabel={m.common_cancel()}
         tone="danger"

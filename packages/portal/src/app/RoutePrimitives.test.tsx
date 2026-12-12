@@ -1,4 +1,4 @@
-import { TenancyMode } from '@memoh/api-sdk';
+import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Outlet,
@@ -11,7 +11,8 @@ import {
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveTeamId } from '#shared/session/teamStore';
-import { PortalNotFound, RequireFeatureRole } from './RoutePrimitives';
+import { PortalRouteError } from './PortalRouteError';
+import { PortalNotFound, RequireFeatureRole, RouteFallback } from './RoutePrimitives';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
@@ -111,5 +112,35 @@ describe('RoutePrimitives', () => {
     renderRouteTree('/does-not-exist');
     expect(await screen.findByTestId('home-route')).toBeTruthy();
     expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
+  });
+
+  it('unmasks static copy in RouteFallback and PortalRouteError while keeping request IDs masked', () => {
+    const { container, unmount } = render(<RouteFallback />);
+    expect(container.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    unmount();
+
+    const apiError = new MemohApiError({
+      code: 'internal_error',
+      kind: 'internal',
+      status: 500,
+      message: 'raw backend secret details',
+      retryable: false,
+      retryAfterMs: null,
+      requestId: 'req_trace_sensitive_01',
+      traceId: null,
+      fieldViolations: [],
+      metadata: {},
+      cause: undefined,
+    });
+
+    render(<PortalRouteError error={apiError} reset={() => {}} onGoHome={() => {}} onReload={() => {}} />);
+
+    const heading = screen.getByRole('heading', { level: 1 });
+    const retryButton = screen.getByRole('button', { name: 'Retry' });
+    const refIdCode = screen.getByText('req_trace_sensitive_01');
+
+    expect(heading.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(retryButton.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(refIdCode.closest('[data-sentry-unmask]')).toBeNull();
   });
 });

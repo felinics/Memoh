@@ -239,11 +239,16 @@ export function MfaPasskeyCard() {
             )}
             <SettingsRow
               leading={<ShieldCheck size={16} className="text-ink-2" />}
-              label={m.account_totpStatus()}
+              label={<span data-sentry-unmask="">{m.account_totpStatus()}</span>}
               description={
-                mfa?.totpEnabled
-                  ? `${m.common_enabled()} · ${mfa.recoveryCodesRemaining} recovery codes`
-                  : m.common_disabled()
+                mfa?.totpEnabled ? (
+                  <>
+                    <span data-sentry-unmask="">{m.common_enabled()}</span>
+                    {` · ${mfa.recoveryCodesRemaining} recovery codes`}
+                  </>
+                ) : (
+                  <span data-sentry-unmask="">{m.common_disabled()}</span>
+                )
               }
             >
               {mfa?.totpEnabled ? (
@@ -251,6 +256,7 @@ export function MfaPasskeyCard() {
                   <Button
                     variant="secondary"
                     size="xs"
+                    data-sentry-unmask=""
                     loading={regenRecoveryMutation.isPending}
                     disabled={totpRowBusy}
                     onClick={() => setRegenConfirmOpen(true)}
@@ -260,6 +266,7 @@ export function MfaPasskeyCard() {
                   <Button
                     variant="dangerGhost"
                     size="xs"
+                    data-sentry-unmask=""
                     loading={disableTotpMutation.isPending}
                     disabled={totpRowBusy}
                     onClick={() => setDisableConfirmOpen(true)}
@@ -271,6 +278,7 @@ export function MfaPasskeyCard() {
                 <Button
                   variant="secondary"
                   size="xs"
+                  data-sentry-unmask=""
                   loading={beginTotpMutation.isPending}
                   disabled={totpRowBusy}
                   onClick={() => beginTotpMutation.mutate()}
@@ -288,6 +296,7 @@ export function MfaPasskeyCard() {
         action={
           passkeyFeatureEnabled ? (
             <SectionAction
+              data-sentry-unmask=""
               disabled={passkeyRowBusy}
               onClick={() => {
                 setPasskeyNickname('');
@@ -327,7 +336,9 @@ export function MfaPasskeyCard() {
             )}
             {passkeys.length === 0 ? (
               <SettingsRow>
-                <span className="text-[13px] text-ink-3">{m.account_noPasskeys()}</span>
+                <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+                  {m.account_noPasskeys()}
+                </span>
               </SettingsRow>
             ) : (
               passkeys.map((pk) => {
@@ -340,7 +351,11 @@ export function MfaPasskeyCard() {
                     description={formatDateTime(pk.lastUsedAt ?? pk.createdAt, locale)}
                   >
                     <div className="flex items-center gap-2">
-                      {pk.backupState && <Badge tone="neutral">Synced</Badge>}
+                      {pk.backupState && (
+                        <Badge tone="neutral" data-sentry-unmask="">
+                          Synced
+                        </Badge>
+                      )}
                       <Button
                         variant="dangerGhost"
                         size="xs"
@@ -363,14 +378,18 @@ export function MfaPasskeyCard() {
       <Dialog
         open={totpDialogOpen}
         onOpenChange={handleTotpDialogOpenChange}
-        title={recoveryCodes ? m.account_recoveryCodesTitle() : m.account_enableTotp()}
-        description={recoveryCodes ? undefined : m.account_totpScanDesc()}
+        title={
+          <span data-sentry-unmask="">{recoveryCodes ? m.account_recoveryCodesTitle() : m.account_enableTotp()}</span>
+        }
+        description={recoveryCodes ? undefined : <span data-sentry-unmask="">{m.account_totpScanDesc()}</span>}
         closeLabel={m.common_close()}
         loading={confirmTotpMutation.isPending}
       >
         {recoveryCodes ? (
           <div className="flex flex-col gap-3.5">
-            <CalloutBanner tone="warning">{m.account_recoveryCodesNotice()}</CalloutBanner>
+            <CalloutBanner tone="warning">
+              <span data-sentry-unmask="">{m.account_recoveryCodesNotice()}</span>
+            </CalloutBanner>
             <div
               data-sentry-block=""
               className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text"
@@ -391,6 +410,7 @@ export function MfaPasskeyCard() {
                 type="button"
                 variant="secondary"
                 size="xs"
+                data-sentry-unmask=""
                 onClick={() => downloadRecoveryCodesFile(recoveryCodes)}
               >
                 <Download size={13} aria-hidden="true" />
@@ -399,12 +419,22 @@ export function MfaPasskeyCard() {
             </div>
             <div className="flex items-center gap-2 pt-0.5">
               <Checkbox id={savedConfirmId} checked={savedConfirmed} onCheckedChange={setSavedConfirmed} />
-              <label htmlFor={savedConfirmId} className="cursor-pointer text-[12.5px] text-ink-2 select-none">
+              <label
+                htmlFor={savedConfirmId}
+                data-sentry-unmask=""
+                className="cursor-pointer text-[12.5px] text-ink-2 select-none"
+              >
                 {m.account_totpSavedConfirm()}
               </label>
             </div>
             <div className="flex justify-end">
-              <Button variant="primary" size="sm" disabled={!savedConfirmed} onClick={() => setTotpDialogOpen(false)}>
+              <Button
+                variant="primary"
+                size="sm"
+                data-sentry-unmask=""
+                disabled={!savedConfirmed}
+                onClick={() => setTotpDialogOpen(false)}
+              >
                 {m.common_close()}
               </Button>
             </div>
@@ -438,7 +468,7 @@ export function MfaPasskeyCard() {
                     <ChevronRight size={13.5} strokeWidth={1.75} aria-hidden="true" />
                   )}
                   <KeyRound size={13} strokeWidth={1.65} aria-hidden="true" />
-                  <span>{m.account_totpManualKeyToggle()}</span>
+                  <span data-sentry-unmask="">{m.account_totpManualKeyToggle()}</span>
                 </button>
 
                 {showManualKey && (
@@ -453,7 +483,7 @@ export function MfaPasskeyCard() {
               </div>
             )}
 
-            <FieldStack label={m.account_totpVerifyCode()}>
+            <FieldStack label={<span data-sentry-unmask="">{m.account_totpVerifyCode()}</span>}>
               <div data-sentry-block="" className="flex justify-center pt-0.5">
                 <InputOTP
                   maxLength={6}
@@ -470,6 +500,7 @@ export function MfaPasskeyCard() {
               <Button
                 variant="secondary"
                 size="sm"
+                data-sentry-unmask=""
                 disabled={confirmTotpMutation.isPending}
                 onClick={() => setTotpDialogOpen(false)}
               >
@@ -479,6 +510,7 @@ export function MfaPasskeyCard() {
                 type="submit"
                 variant="primary"
                 size="sm"
+                data-sentry-unmask=""
                 loading={confirmTotpMutation.isPending}
                 disabled={totpCode.trim().length < 6}
               >
@@ -494,8 +526,8 @@ export function MfaPasskeyCard() {
         onOpenChange={(next) => {
           if (!disableTotpMutation.isPending) setDisableConfirmOpen(next);
         }}
-        title={m.account_totpDisableConfirmTitle()}
-        description={m.account_totpDisableConfirmDesc()}
+        title={<span data-sentry-unmask="">{m.account_totpDisableConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.account_totpDisableConfirmDesc()}</span>}
         confirmLabel={m.account_disableTotp()}
         cancelLabel={m.common_cancel()}
         tone="danger"
@@ -508,8 +540,8 @@ export function MfaPasskeyCard() {
         onOpenChange={(next) => {
           if (!regenRecoveryMutation.isPending) setRegenConfirmOpen(next);
         }}
-        title={m.account_totpRegenConfirmTitle()}
-        description={m.account_totpRegenConfirmDesc()}
+        title={<span data-sentry-unmask="">{m.account_totpRegenConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.account_totpRegenConfirmDesc()}</span>}
         confirmLabel={m.account_regenerateRecoveryCodes()}
         cancelLabel={m.common_cancel()}
         tone="danger"
@@ -522,7 +554,7 @@ export function MfaPasskeyCard() {
         onOpenChange={(next) => {
           if (!registerPasskeyMutation.isPending) setPasskeyDialogOpen(next);
         }}
-        title={m.account_addPasskey()}
+        title={<span data-sentry-unmask="">{m.account_addPasskey()}</span>}
         closeLabel={m.common_close()}
         loading={registerPasskeyMutation.isPending}
       >
@@ -533,7 +565,10 @@ export function MfaPasskeyCard() {
             registerPasskeyMutation.mutate();
           }}
         >
-          <FieldStack label={m.account_passkeyNickname()} htmlFor={passkeyNicknameId}>
+          <FieldStack
+            label={<span data-sentry-unmask="">{m.account_passkeyNickname()}</span>}
+            htmlFor={passkeyNicknameId}
+          >
             <Input
               id={passkeyNicknameId}
               value={passkeyNickname}
@@ -546,12 +581,19 @@ export function MfaPasskeyCard() {
             <Button
               variant="secondary"
               size="sm"
+              data-sentry-unmask=""
               disabled={registerPasskeyMutation.isPending}
               onClick={() => setPasskeyDialogOpen(false)}
             >
               {m.common_cancel()}
             </Button>
-            <Button type="submit" variant="primary" size="sm" loading={registerPasskeyMutation.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              data-sentry-unmask=""
+              loading={registerPasskeyMutation.isPending}
+            >
               {m.account_addPasskey()}
             </Button>
           </div>

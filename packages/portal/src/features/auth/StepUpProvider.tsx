@@ -150,15 +150,15 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
             settle(false);
           }
         }}
-        title={m.stepUp_title()}
-        description={m.stepUp_subtitle()}
+        title={<span data-sentry-unmask="">{m.stepUp_title()}</span>}
+        description={<span data-sentry-unmask="">{m.stepUp_subtitle()}</span>}
         closeLabel={m.common_close()}
         loading={busy || loadingOptions}
       >
         {loadingOptions ? (
           <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
             <Spinner />
-            <span>{m.common_loading()}</span>
+            <span data-sentry-unmask="">{m.common_loading()}</span>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -167,6 +167,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                 type="button"
                 variant={formMethod ? 'secondary' : 'primary'}
                 size="md"
+                data-sentry-unmask=""
                 loading={activeAction === 'passkey'}
                 disabled={busy}
                 onClick={() => void handlePasskeyVerify()}
@@ -180,7 +181,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
             {hasPasskey && formMethod && (
               <div className="flex items-center gap-3 text-[12px] text-ink-3">
                 <span className="h-px flex-1 bg-line" />
-                <span>{m.common_or()}</span>
+                <span data-sentry-unmask="">{m.common_or()}</span>
                 <span className="h-px flex-1 bg-line" />
               </div>
             )}

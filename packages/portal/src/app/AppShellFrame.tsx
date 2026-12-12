@@ -145,11 +145,11 @@ export function AppShellFrame({
               onClick={() => void navigate({ to: '/' })}
               className="flex min-w-0 cursor-pointer items-center gap-2 rounded-[var(--radius-item)] px-1.5 py-1 text-left outline-none hover:bg-rail-hover"
             >
-              <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-6 shrink-0" />
-              <span className="truncate text-[14.5px] font-semibold tracking-[-0.02em] text-ink">
+              <img src={memohLogoUrl} alt="" aria-hidden="true" data-sentry-unblock="" className="size-6 shrink-0" />
+              <span data-sentry-unmask="" className="truncate text-[14.5px] font-semibold tracking-[-0.02em] text-ink">
                 {m.common_appName()}
               </span>
-              <Badge tone="neutral" className="text-[10.5px]">
+              <Badge tone="neutral" data-sentry-unmask="" className="text-[10.5px]">
                 2.0
               </Badge>
             </button>
@@ -260,8 +260,10 @@ export function AppShellFrame({
           <IconButton label={m.nav_expandSidebar()} size="sm" onClick={() => setMobileNavPath(location.pathname)}>
             <MenuIcon size={17} />
           </IconButton>
-          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-5 shrink-0" />
-          <span className="truncate text-[14px] font-medium text-ink">{m.common_appName()}</span>
+          <img src={memohLogoUrl} alt="" aria-hidden="true" data-sentry-unblock="" className="size-5 shrink-0" />
+          <span data-sentry-unmask="" className="truncate text-[14px] font-medium text-ink">
+            {m.common_appName()}
+          </span>
         </header>
 
         <OfflineBanner />

@@ -62,13 +62,19 @@ function RouteErrorView({
         </span>
 
         <div className="space-y-1.5">
-          <h1 className="text-[18px] leading-snug font-medium tracking-[-0.02em] text-ink">{title}</h1>
-          <p className="text-[13.5px] leading-relaxed text-ink-3">{description}</p>
+          <h1 data-sentry-unmask="" className="text-[18px] leading-snug font-medium tracking-[-0.02em] text-ink">
+            {title}
+          </h1>
+          <p data-sentry-unmask="" className="text-[13.5px] leading-relaxed text-ink-3">
+            {description}
+          </p>
         </div>
 
         {referenceId && (
           <div className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-inset px-2.5 py-1 text-[12px] text-ink-3">
-            <span className="shrink-0">{m.error_referenceId()}:</span>
+            <span data-sentry-unmask="" className="shrink-0">
+              {m.error_referenceId()}:
+            </span>
             <code className="truncate font-mono text-ink-2 select-text">{referenceId}</code>
             <CopyButton value={referenceId} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
           </div>
@@ -77,11 +83,11 @@ function RouteErrorView({
         <div className="flex w-full flex-wrap items-center justify-center gap-2 pt-1">
           {chunkError ? (
             <>
-              <Button variant="primary" size="sm" onClick={onReload}>
+              <Button variant="primary" size="sm" data-sentry-unmask="" onClick={onReload}>
                 <RefreshCw size={14} aria-hidden="true" />
                 {m.error_reloadPage()}
               </Button>
-              <Button variant="secondary" size="sm" onClick={onGoHome}>
+              <Button variant="secondary" size="sm" data-sentry-unmask="" onClick={onGoHome}>
                 <Home size={14} aria-hidden="true" />
                 {m.error_goHome()}
               </Button>
@@ -89,16 +95,16 @@ function RouteErrorView({
           ) : (
             <>
               {reset && (
-                <Button variant="primary" size="sm" onClick={reset}>
+                <Button variant="primary" size="sm" data-sentry-unmask="" onClick={reset}>
                   <RotateCcw size={14} aria-hidden="true" />
                   {m.common_retry()}
                 </Button>
               )}
-              <Button variant="secondary" size="sm" onClick={onGoHome}>
+              <Button variant="secondary" size="sm" data-sentry-unmask="" onClick={onGoHome}>
                 <Home size={14} aria-hidden="true" />
                 {m.error_goHome()}
               </Button>
-              <Button variant="ghost" size="sm" onClick={onReload}>
+              <Button variant="ghost" size="sm" data-sentry-unmask="" onClick={onReload}>
                 <RefreshCw size={14} aria-hidden="true" />
                 {m.error_reloadPage()}
               </Button>

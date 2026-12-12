@@ -157,6 +157,7 @@ export function MfaPage() {
             type="button"
             variant={canUseTotp ? 'secondary' : 'primary'}
             size="md"
+            data-sentry-unmask=""
             loading={activeAction === 'passkey'}
             disabled={busy}
             onClick={() => void handlePasskeyMfa()}
@@ -170,7 +171,7 @@ export function MfaPage() {
         {canUsePasskey && canUseTotp && (
           <div className="my-0.5 flex items-center gap-3 text-[12px] text-ink-3">
             <span className="h-px flex-1 bg-line" />
-            <span>{m.common_or()}</span>
+            <span data-sentry-unmask="">{m.common_or()}</span>
             <span className="h-px flex-1 bg-line" />
           </div>
         )}
@@ -234,6 +235,7 @@ export function MfaPage() {
           {canUseTotp ? (
             <button
               type="button"
+              data-sentry-unmask=""
               disabled={busy}
               className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
               onClick={() => {
@@ -248,6 +250,7 @@ export function MfaPage() {
           )}
           <button
             type="button"
+            data-sentry-unmask=""
             disabled={busy}
             className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
             onClick={() => {

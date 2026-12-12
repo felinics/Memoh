@@ -120,7 +120,7 @@ export function TeamInfoCard({
 
   const teamLabel = (team?.displayName || team?.slug || '').trim();
   const createTeamAction = multiTenant ? (
-    <SectionAction onClick={() => setCreateTeamOpen(true)}>
+    <SectionAction data-sentry-unmask="" onClick={() => setCreateTeamOpen(true)}>
       <Plus size={13} />
       {m.team_createTeam()}
     </SectionAction>
@@ -180,6 +180,7 @@ export function TeamInfoCard({
                   type="submit"
                   variant="primary"
                   size="sm"
+                  data-sentry-unmask=""
                   loading={updateTeamMutation.isPending}
                   disabled={!hasChanges || !trimmedTeamName || !normalizedTeamSlug}
                 >
@@ -202,7 +203,7 @@ export function TeamInfoCard({
                 <Badge tone="accent">{myRole || '—'}</Badge>
               </div>
             </SettingsRow>
-            <SettingsRow label={m.team_teamName()} stack="sm">
+            <SettingsRow label={<span data-sentry-unmask="">{m.team_teamName()}</span>} stack="sm">
               <div className="w-full sm:w-64">
                 <Input
                   aria-label={m.team_teamName()}
@@ -213,7 +214,7 @@ export function TeamInfoCard({
                 <FieldError message={updateForm.formState.errors.displayName?.message} />
               </div>
             </SettingsRow>
-            <SettingsRow label={m.team_teamSlug()} stack="sm">
+            <SettingsRow label={<span data-sentry-unmask="">{m.team_teamSlug()}</span>} stack="sm">
               <div className="w-full sm:w-64">
                 <Input
                   aria-label={m.team_teamSlug()}

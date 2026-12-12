@@ -50,31 +50,44 @@ export function EmailChangeCancelPage() {
       <DotMatrixBg className="absolute inset-0" />
       <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-2xl p-6">
         <div className="mb-6 flex items-center gap-3">
-          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-9 shrink-0 select-none" />
-          <h1 className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
+          <img
+            src={memohLogoUrl}
+            alt=""
+            aria-hidden="true"
+            data-sentry-unblock=""
+            className="size-9 shrink-0 select-none"
+          />
+          <h1 data-sentry-unmask="" className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
             {m.auth_emailChangeCancelTitle()}
           </h1>
         </div>
 
         {canceled ? (
           <div className="flex flex-col gap-4">
-            <CalloutBanner tone="ok">{m.auth_emailChangeCanceled()}</CalloutBanner>
+            <CalloutBanner tone="ok">
+              <span data-sentry-unmask="">{m.auth_emailChangeCanceled()}</span>
+            </CalloutBanner>
             <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
-              {m.auth_signIn()}
+              <span data-sentry-unmask="">{m.auth_signIn()}</span>
             </Link>
           </div>
         ) : !token || statusParam === 'invalid' ? (
           <div className="flex flex-col gap-4">
-            <CalloutBanner tone="danger">{m.auth_emailChangeInvalid()}</CalloutBanner>
+            <CalloutBanner tone="danger">
+              <span data-sentry-unmask="">{m.auth_emailChangeInvalid()}</span>
+            </CalloutBanner>
             <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
-              {m.auth_signIn()}
+              <span data-sentry-unmask="">{m.auth_signIn()}</span>
             </Link>
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            <p className="text-[13.5px] leading-relaxed text-ink-2">{m.auth_emailChangeCancelDesc()}</p>
+            <p data-sentry-unmask="" className="text-[13.5px] leading-relaxed text-ink-2">
+              {m.auth_emailChangeCancelDesc()}
+            </p>
             <Button
               variant="danger"
+              data-sentry-unmask=""
               className="w-full"
               loading={cancelMutation.isPending}
               onClick={() => cancelMutation.mutate()}

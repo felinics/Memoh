@@ -104,26 +104,42 @@ export function DevicePage() {
       <DotMatrixBg className="absolute inset-0" />
       <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-2xl p-6">
         <div className="mb-6 flex items-start gap-3">
-          <img src={memohLogoUrl} alt="" aria-hidden="true" className="mt-0.5 size-9 shrink-0 select-none" />
+          <img
+            src={memohLogoUrl}
+            alt=""
+            aria-hidden="true"
+            data-sentry-unblock=""
+            className="mt-0.5 size-9 shrink-0 select-none"
+          />
           <div className="flex flex-col gap-1">
-            <h1 className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
+            <h1 data-sentry-unmask="" className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
               {m.auth_deviceTitle()}
             </h1>
-            <p className="text-[13px] leading-relaxed text-ink-3">{m.auth_deviceSubtitle()}</p>
+            <p data-sentry-unmask="" className="text-[13px] leading-relaxed text-ink-3">
+              {m.auth_deviceSubtitle()}
+            </p>
           </div>
         </div>
 
         {completedState === 'approved' ? (
-          <CalloutBanner tone="ok">{m.auth_deviceApproved()}</CalloutBanner>
+          <CalloutBanner tone="ok">
+            <span data-sentry-unmask="">{m.auth_deviceApproved()}</span>
+          </CalloutBanner>
         ) : completedState === 'denied' ? (
-          <CalloutBanner tone="warning">{m.auth_deviceDenied()}</CalloutBanner>
+          <CalloutBanner tone="warning">
+            <span data-sentry-unmask="">{m.auth_deviceDenied()}</span>
+          </CalloutBanner>
         ) : !activeCode ? (
           <form
             className="flex flex-col gap-3.5"
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitLookup)(event)}
           >
-            <FieldStack label={m.auth_deviceCodeLabel()} htmlFor={codeFieldId} error={errors.code?.message}>
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.auth_deviceCodeLabel()}</span>}
+              htmlFor={codeFieldId}
+              error={errors.code?.message}
+            >
               <Input
                 id={codeFieldId}
                 type="text"
@@ -134,14 +150,20 @@ export function DevicePage() {
                 {...register('code')}
               />
             </FieldStack>
-            <Button type="submit" variant="primary" className="w-full" disabled={!watchedCode.trim()}>
+            <Button
+              type="submit"
+              variant="primary"
+              data-sentry-unmask=""
+              className="w-full"
+              disabled={!watchedCode.trim()}
+            >
               {m.auth_deviceLookup()}
             </Button>
           </form>
         ) : inspectQuery.isPending ? (
           <div className="flex items-center justify-center gap-2 py-8 text-[13.5px] text-ink-3">
             <Spinner />
-            <span>{m.common_loading()}</span>
+            <span data-sentry-unmask="">{m.common_loading()}</span>
           </div>
         ) : inspectQuery.isError || !details ? (
           <div className="flex flex-col gap-3">
@@ -153,9 +175,11 @@ export function DevicePage() {
                 retrying={inspectQuery.isFetching}
               />
             ) : (
-              <CalloutBanner tone="danger">{m.common_unknownError()}</CalloutBanner>
+              <CalloutBanner tone="danger">
+                <span data-sentry-unmask="">{m.common_unknownError()}</span>
+              </CalloutBanner>
             )}
-            <Button variant="secondary" className="w-full" onClick={() => setActiveCode('')}>
+            <Button variant="secondary" data-sentry-unmask="" className="w-full" onClick={() => setActiveCode('')}>
               {m.common_back()}
             </Button>
           </div>
@@ -163,7 +187,7 @@ export function DevicePage() {
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2.5 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 text-[13px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-ink-3">
+                <span data-sentry-unmask="" className="inline-flex items-center gap-1.5 text-ink-3">
                   <Terminal size={14} aria-hidden="true" />
                   {m.auth_deviceClientName()}
                 </span>
@@ -171,12 +195,20 @@ export function DevicePage() {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <span className="text-ink-3">{m.auth_deviceRequestedScopes()}</span>
+                <span data-sentry-unmask="" className="text-ink-3">
+                  {m.auth_deviceRequestedScopes()}
+                </span>
                 <div className="flex flex-wrap gap-1.5">
                   {details.requestedScopes.map((scope) => {
                     const label = lookupScope(scope);
                     return (
-                      <Badge key={scope} tone="neutral" title={scope} className={label ? undefined : 'font-mono'}>
+                      <Badge
+                        key={scope}
+                        tone="neutral"
+                        title={scope}
+                        data-sentry-unmask={label ? '' : undefined}
+                        className={label ? undefined : 'font-mono'}
+                      >
                         {label ?? scope}
                       </Badge>
                     );
@@ -185,13 +217,15 @@ export function DevicePage() {
               </div>
 
               <div className="flex items-center justify-between gap-2 text-[12.5px]">
-                <span className="text-ink-3">{m.auth_deviceExpiresAt()}</span>
+                <span data-sentry-unmask="" className="text-ink-3">
+                  {m.auth_deviceExpiresAt()}
+                </span>
                 <span className="text-ink-2">{formatDateTime(details.expiresAt, locale)}</span>
               </div>
             </div>
 
             {multiTenant && !details.scopedTeamId && teams.length > 0 && (
-              <FieldStack label={m.auth_deviceScopedTeam()}>
+              <FieldStack label={<span data-sentry-unmask="">{m.auth_deviceScopedTeam()}</span>}>
                 <Select
                   value={overrideTeamId}
                   disabled={approveMutation.isPending || denyMutation.isPending}
@@ -212,6 +246,7 @@ export function DevicePage() {
             <div className="flex items-center gap-2.5">
               <Button
                 variant="primary"
+                data-sentry-unmask=""
                 className="flex-1"
                 loading={approveMutation.isPending}
                 disabled={denyMutation.isPending}
@@ -221,6 +256,7 @@ export function DevicePage() {
               </Button>
               <Button
                 variant="secondary"
+                data-sentry-unmask=""
                 loading={denyMutation.isPending}
                 disabled={approveMutation.isPending}
                 onClick={() => denyMutation.mutate()}

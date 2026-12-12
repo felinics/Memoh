@@ -679,4 +679,37 @@ describe('LoginPage', () => {
     const verifyBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Verify & sign in' });
     expect(verifyBtn.getAttribute('data-loading')).toBeNull();
   });
+
+  it('unmasks static login chrome and unblocks the brand logo while keeping password inputs blocked', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password', 'email_otp'],
+        openSignup: true,
+      },
+    });
+
+    const { container } = renderLoginPage();
+
+    const signInButton = await screen.findByRole('button', { name: 'Sign in' });
+    const heading = screen.getByRole('heading', { level: 1 });
+    const passwordTab = screen.getByRole('tab', { name: 'Password' });
+    const otpTab = screen.getByRole('tab', { name: 'Email code' });
+    const logoImg = container.querySelector('img');
+    const emailInput = screen.getByLabelText('Email address');
+    const passwordInput = screen.getByLabelText('Password');
+
+    expect(heading.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(signInButton.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(passwordTab.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    expect(otpTab.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    expect(logoImg?.hasAttribute('data-sentry-unblock')).toBe(true);
+    expect(emailInput.closest('[data-sentry-unmask]')).toBeNull();
+    expect(passwordInput.closest('[data-sentry-unmask]')).toBeNull();
+    expect(passwordInput.closest('[data-sentry-block]')).toBeTruthy();
+  });
 });

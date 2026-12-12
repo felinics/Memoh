@@ -49,12 +49,12 @@ export function QueryErrorState({
     >
       <div className="flex max-w-md items-start justify-center gap-2 text-[13px] leading-relaxed text-danger">
         <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-        <span>{described.title}</span>
+        <span data-sentry-unmask="">{described.title}</span>
       </div>
 
       {described.showReferenceId && described.requestId && (
         <div className="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-inset px-2.5 py-1 text-[11.5px] text-ink-3">
-          <span>{m.error_referenceId()}:</span>
+          <span data-sentry-unmask="">{m.error_referenceId()}:</span>
           <code className="font-mono text-ink-2 select-text">{described.requestId}</code>
           <CopyButton value={described.requestId} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
         </div>
@@ -63,12 +63,12 @@ export function QueryErrorState({
       {(showResetPage || onRetry) && (
         <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
           {showResetPage && onResetPage && (
-            <Button variant="primary" size="xs" onClick={onResetPage}>
+            <Button variant="primary" size="xs" data-sentry-unmask="" onClick={onResetPage}>
               {m.error_backToFirstPage()}
             </Button>
           )}
           {onRetry && (
-            <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
+            <Button variant="secondary" size="xs" data-sentry-unmask="" loading={retrying} onClick={onRetry}>
               <RotateCcw size={13} aria-hidden="true" />
               {m.common_retry()}
             </Button>

@@ -32,14 +32,14 @@ export function InlineRefreshErrorBanner({
       className={className}
       action={
         onRetry ? (
-          <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
+          <Button variant="secondary" size="xs" data-sentry-unmask="" loading={retrying} onClick={onRetry}>
             <RotateCcw size={12} aria-hidden="true" />
             {m.common_retry()}
           </Button>
         ) : undefined
       }
     >
-      {m.error_refreshFailedPrefix({ message })}
+      <span data-sentry-unmask="">{m.error_refreshFailedPrefix({ message })}</span>
     </CalloutBanner>
   );
 }

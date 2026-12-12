@@ -26,15 +26,15 @@ function SectionErrorFallback({ compact, onRetry }: { readonly compact?: boolean
     return (
       <CalloutBanner
         tone="danger"
-        title={m.error_sectionTitle()}
+        title={<span data-sentry-unmask="">{m.error_sectionTitle()}</span>}
         action={
-          <Button variant="secondary" size="xs" onClick={onRetry}>
+          <Button variant="secondary" size="xs" data-sentry-unmask="" onClick={onRetry}>
             <RotateCcw size={13} aria-hidden="true" />
             {m.common_retry()}
           </Button>
         }
       >
-        {m.error_sectionDesc()}
+        <span data-sentry-unmask="">{m.error_sectionDesc()}</span>
       </CalloutBanner>
     );
   }
@@ -45,10 +45,14 @@ function SectionErrorFallback({ compact, onRetry }: { readonly compact?: boolean
         <AlertTriangle size={18} aria-hidden="true" />
       </span>
       <div className="space-y-1">
-        <div className="text-[14.5px] font-medium text-ink">{m.error_sectionTitle()}</div>
-        <p className="max-w-sm text-[13px] leading-relaxed text-ink-3">{m.error_sectionDesc()}</p>
+        <div data-sentry-unmask="" className="text-[14.5px] font-medium text-ink">
+          {m.error_sectionTitle()}
+        </div>
+        <p data-sentry-unmask="" className="max-w-sm text-[13px] leading-relaxed text-ink-3">
+          {m.error_sectionDesc()}
+        </p>
       </div>
-      <Button variant="secondary" size="sm" onClick={onRetry} className="mt-1">
+      <Button variant="secondary" size="sm" data-sentry-unmask="" onClick={onRetry} className="mt-1">
         <RotateCcw size={14} aria-hidden="true" />
         {m.common_retry()}
       </Button>

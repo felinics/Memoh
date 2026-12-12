@@ -10,21 +10,21 @@ export function AppearanceSection() {
   return (
     <div className="flex flex-col gap-6">
       <SettingsSection title={m.appearance_themeSection()}>
-        <SettingsRow label={m.appearance_themeLabel()} stack="sm">
+        <SettingsRow label={<span data-sentry-unmask="">{m.appearance_themeLabel()}</span>} stack="sm">
           <SegmentedTabs<ThemeMode>
             value={mode}
             onValueChange={setMode}
             items={[
-              { value: 'system', label: m.appearance_themeSystem() },
-              { value: 'light', label: m.appearance_themeLight() },
-              { value: 'dark', label: m.appearance_themeDark() },
+              { value: 'system', label: <span data-sentry-unmask="">{m.appearance_themeSystem()}</span> },
+              { value: 'light', label: <span data-sentry-unmask="">{m.appearance_themeLight()}</span> },
+              { value: 'dark', label: <span data-sentry-unmask="">{m.appearance_themeDark()}</span> },
             ]}
           />
         </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title={m.appearance_languageSection()}>
-        <SettingsRow label={m.appearance_languageLabel()} stack="sm">
+        <SettingsRow label={<span data-sentry-unmask="">{m.appearance_languageLabel()}</span>} stack="sm">
           <Select
             value={locale}
             onChange={(event) => setLocale(normalizeLocale(event.target.value))}

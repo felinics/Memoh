@@ -255,18 +255,31 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
               <Button
                 variant="dangerGhost"
                 size="xs"
+                data-sentry-unmask=""
                 loading={abortMutation.isPending}
                 disabled={dialogBusy}
                 onClick={() => abortMutation.mutate({ inDialog: false })}
               >
                 {m.account_abortEmailChange()}
               </Button>
-              <Button variant="secondary" size="xs" disabled={dialogBusy} onClick={openChangeDialog}>
+              <Button
+                variant="secondary"
+                size="xs"
+                data-sentry-unmask=""
+                disabled={dialogBusy}
+                onClick={openChangeDialog}
+              >
                 {m.account_emailChangeContinue()}
               </Button>
             </div>
           ) : (
-            <Button variant="secondary" size="xs" disabled={dialogBusy} onClick={openChangeDialog}>
+            <Button
+              variant="secondary"
+              size="xs"
+              data-sentry-unmask=""
+              disabled={dialogBusy}
+              onClick={openChangeDialog}
+            >
               {m.account_beginEmailChange()}
             </Button>
           )}
@@ -287,8 +300,8 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
       <Dialog
         open={dialogOpen}
         onOpenChange={handleDialogOpenChange}
-        title={dialogTitle}
-        description={dialogDescription}
+        title={<span data-sentry-unmask="">{dialogTitle}</span>}
+        description={<span data-sentry-unmask="">{dialogDescription}</span>}
         closeLabel={m.common_close()}
         loading={dialogBusy}
       >
@@ -386,16 +399,22 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
             noValidate
             onSubmit={(event) => void beginForm.handleSubmit(handleBeginSubmit)(event)}
           >
-            {dialogError && <CalloutBanner tone="danger">{dialogError}</CalloutBanner>}
+            {dialogError && (
+              <CalloutBanner tone="danger">
+                <span data-sentry-unmask="">{dialogError}</span>
+              </CalloutBanner>
+            )}
             <div className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 text-[13px]">
-              <span className="shrink-0 text-ink-3">{m.account_currentEmail()}</span>
+              <span data-sentry-unmask="" className="shrink-0 text-ink-3">
+                {m.account_currentEmail()}
+              </span>
               <span title={currentEmail} className="min-w-0 truncate font-medium text-ink select-text">
                 {currentEmail || '—'}
               </span>
             </div>
 
             <FieldStack
-              label={m.account_newEmail()}
+              label={<span data-sentry-unmask="">{m.account_newEmail()}</span>}
               htmlFor={newEmailId}
               error={beginForm.formState.errors.newEmail?.message}
             >
@@ -417,6 +436,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
                 type="button"
                 variant="secondary"
                 size="sm"
+                data-sentry-unmask=""
                 disabled={beginMutation.isPending}
                 onClick={() => handleDialogOpenChange(false)}
               >
@@ -426,6 +446,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
                 type="submit"
                 variant="primary"
                 size="sm"
+                data-sentry-unmask=""
                 loading={beginMutation.isPending}
                 disabled={!watchedNewEmail.trim()}
               >

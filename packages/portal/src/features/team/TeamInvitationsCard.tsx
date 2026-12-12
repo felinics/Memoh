@@ -221,7 +221,9 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
             )}
             {invitations.length === 0 ? (
               <SettingsRow>
-                <span className="text-[13px] text-ink-3">{m.team_noInvitations()}</span>
+                <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+                  {m.team_noInvitations()}
+                </span>
               </SettingsRow>
             ) : (
               <div
@@ -249,6 +251,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                           <Button
                             variant="ghost"
                             size="xs"
+                            data-sentry-unmask=""
                             loading={resendingThis}
                             disabled={rowBusy}
                             onClick={() => resendInvitationMutation.mutate(inv.id)}
@@ -258,6 +261,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                           <Button
                             variant="dangerGhost"
                             size="xs"
+                            data-sentry-unmask=""
                             loading={revokingThis}
                             disabled={rowBusy}
                             onClick={() => revokeInvitationMutation.mutate(inv.id)}
@@ -278,13 +282,15 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
       <Dialog
         open={inviteOpen}
         onOpenChange={handleDialogChange}
-        title={m.team_inviteMember()}
+        title={<span data-sentry-unmask="">{m.team_inviteMember()}</span>}
         closeLabel={m.common_close()}
         loading={createInvitationMutation.isPending}
       >
         {manualInviteUrl ? (
           <div className="flex flex-col gap-3">
-            <CalloutBanner tone="info">{m.team_manualInviteLinkNotice()}</CalloutBanner>
+            <CalloutBanner tone="info">
+              <span data-sentry-unmask="">{m.team_manualInviteLinkNotice()}</span>
+            </CalloutBanner>
             <div
               data-sentry-block=""
               className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12px]"
@@ -293,7 +299,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
               <CopyButton value={manualInviteUrl} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
             </div>
             <div className="flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => handleDialogChange(false)}>
+              <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => handleDialogChange(false)}>
                 {m.common_close()}
               </Button>
             </div>
@@ -304,7 +310,12 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
             noValidate
             onSubmit={(event) => void handleSubmit((values) => createInvitationMutation.mutate(values))(event)}
           >
-            <FieldStack label={m.auth_emailLabel()} htmlFor={inviteEmailId} error={errors.email?.message} required>
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.auth_emailLabel()}</span>}
+              htmlFor={inviteEmailId}
+              error={errors.email?.message}
+              required
+            >
               <Input
                 id={inviteEmailId}
                 type="email"
@@ -314,7 +325,11 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                 {...register('email')}
               />
             </FieldStack>
-            <FieldStack label={m.team_inviteRoleLabel()} htmlFor={inviteRoleId} error={errors.role?.message}>
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.team_inviteRoleLabel()}</span>}
+              htmlFor={inviteRoleId}
+              error={errors.role?.message}
+            >
               <Select
                 id={inviteRoleId}
                 disabled={createInvitationMutation.isPending}
@@ -330,6 +345,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
               <Button
                 variant="secondary"
                 size="sm"
+                data-sentry-unmask=""
                 disabled={createInvitationMutation.isPending}
                 onClick={() => handleDialogChange(false)}
               >
@@ -339,6 +355,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                 type="submit"
                 variant="primary"
                 size="sm"
+                data-sentry-unmask=""
                 loading={createInvitationMutation.isPending}
                 disabled={!watchedInviteEmail.trim()}
               >

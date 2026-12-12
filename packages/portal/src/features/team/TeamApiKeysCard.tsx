@@ -237,7 +237,11 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
         title={m.team_apiKeysSection()}
         action={
           canManageTeam ? (
-            <SectionAction disabled={rotateApiKeyMutation.isPending} onClick={handleOpenCreateDialog}>
+            <SectionAction
+              data-sentry-unmask=""
+              disabled={rotateApiKeyMutation.isPending}
+              onClick={handleOpenCreateDialog}
+            >
               <Plus size={13} />
               {m.team_createApiKey()}
             </SectionAction>
@@ -287,7 +291,9 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
             )}
             {apiKeys.length === 0 ? (
               <SettingsRow>
-                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+                <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+                  {m.common_empty()}
+                </span>
               </SettingsRow>
             ) : (
               <div
@@ -326,7 +332,9 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                       label={
                         <span className="inline-flex flex-wrap items-center gap-2">
                           <span>{key.name}</span>
-                          <Badge tone={statusTone}>{statusLabel}</Badge>
+                          <Badge tone={statusTone} data-sentry-unmask="">
+                            {statusLabel}
+                          </Badge>
                         </span>
                       }
                       description={
@@ -346,6 +354,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                                     key={scope}
                                     tone="neutral"
                                     title={scope}
+                                    data-sentry-unmask={label ? '' : undefined}
                                     className={label ? 'text-[11px]' : 'font-mono text-[11px]'}
                                   >
                                     {label ?? scope}
@@ -377,6 +386,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                             <Button
                               variant="ghost"
                               size="xs"
+                              data-sentry-unmask=""
                               loading={rotatingThis}
                               disabled={rowBusy}
                               onClick={() => rotateApiKeyMutation.mutate(key.id)}
@@ -387,6 +397,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                           <Button
                             variant="dangerGhost"
                             size="xs"
+                            data-sentry-unmask=""
                             loading={revokingThis}
                             disabled={rowBusy}
                             onClick={() => revokeApiKeyMutation.mutate(key.id)}
@@ -407,14 +418,16 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       <Dialog
         open={apiKeyOpen}
         onOpenChange={handleDialogOpenChange}
-        title={m.team_createApiKey()}
+        title={<span data-sentry-unmask="">{m.team_createApiKey()}</span>}
         closeLabel={m.common_close()}
         maxWidthClassName="max-w-[520px]"
         loading={createApiKeyMutation.isPending}
       >
         {revealedKey ? (
           <div className="flex flex-col gap-3">
-            <CalloutBanner tone="warning">{m.account_secretOnceNotice()}</CalloutBanner>
+            <CalloutBanner tone="warning">
+              <span data-sentry-unmask="">{m.account_secretOnceNotice()}</span>
+            </CalloutBanner>
             <div data-sentry-block="" className="flex items-center gap-2">
               <SecretInput
                 readOnly
@@ -426,7 +439,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
               <CopyButton value={revealedKey} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
             </div>
             <div className="flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setApiKeyOpen(false)}>
+              <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => setApiKeyOpen(false)}>
                 {m.common_close()}
               </Button>
             </div>
@@ -437,7 +450,12 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitCreate)(event)}
           >
-            <FieldStack label={m.credential_nameLabel()} htmlFor={apiKeyNameId} error={errors.name?.message} required>
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.credential_nameLabel()}</span>}
+              htmlFor={apiKeyNameId}
+              error={errors.name?.message}
+              required
+            >
               <Input
                 id={apiKeyNameId}
                 placeholder={m.team_apiKeyNamePlaceholder()}
@@ -447,7 +465,10 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
               />
             </FieldStack>
 
-            <FieldStack label={m.credential_expirationLabel()} htmlFor={apiKeyExpiryId}>
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.credential_expirationLabel()}</span>}
+              htmlFor={apiKeyExpiryId}
+            >
               <Select
                 id={apiKeyExpiryId}
                 disabled={createApiKeyMutation.isPending}
@@ -480,6 +501,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
               <Button
                 variant="secondary"
                 size="sm"
+                data-sentry-unmask=""
                 disabled={createApiKeyMutation.isPending}
                 onClick={() => handleDialogOpenChange(false)}
               >
@@ -489,6 +511,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                 type="submit"
                 variant="primary"
                 size="sm"
+                data-sentry-unmask=""
                 loading={createApiKeyMutation.isPending}
                 disabled={
                   !watchedApiKeyName.trim() ||

@@ -127,7 +127,9 @@ export function SettingsOverlay({
       {visibleGroups.map((group, idx) => (
         <Fragment key={group.id}>
           {idx > 0 && <Separator className="mx-2 my-2 w-auto" />}
-          <div className="px-2.5 pb-1 text-[11px] font-medium text-ink-3 select-none">{group.label}</div>
+          <div data-sentry-unmask="" className="px-2.5 pb-1 text-[11px] font-medium text-ink-3 select-none">
+            {group.label}
+          </div>
           <div className="flex flex-col gap-0.5">
             {group.items.map((item) => {
               const Icon = item.icon;
@@ -146,7 +148,9 @@ export function SettingsOverlay({
                   )}
                 >
                   <Icon size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
+                  <span data-sentry-unmask="" className="truncate">
+                    {item.label}
+                  </span>
                 </button>
               );
             })}
@@ -162,7 +166,7 @@ export function SettingsOverlay({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={activeItem?.label ?? m.nav_settings()}
+      title={<span data-sentry-unmask="">{activeItem?.label ?? m.nav_settings()}</span>}
       ariaTitle={activeItem?.label ?? m.nav_settings()}
       closeLabel={m.common_close()}
       menuLabel={m.nav_settings()}

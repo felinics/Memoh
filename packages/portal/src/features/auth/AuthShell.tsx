@@ -9,12 +9,21 @@ import { DotMatrixBg } from './DotMatrixBg';
 export interface AuthShellProps {
   readonly headline: string;
   readonly subtitle?: string;
+  /** Set to false when subtitle interpolates dynamic tenant or user data that must remain masked in Session Replay. */
+  readonly unmaskSubtitle?: boolean;
   readonly noticeText?: string | null;
   readonly noticeTone?: 'info' | 'warning' | 'danger' | 'ok';
   readonly children: ReactNode;
 }
 
-export function AuthShell({ headline, subtitle, noticeText, noticeTone = 'warning', children }: AuthShellProps) {
+export function AuthShell({
+  headline,
+  subtitle,
+  unmaskSubtitle = true,
+  noticeText,
+  noticeTone = 'warning',
+  children,
+}: AuthShellProps) {
   const m = useMessages();
   const { locale, setLocale } = useLocale();
   const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
@@ -40,6 +49,7 @@ export function AuthShell({ headline, subtitle, noticeText, noticeTone = 'warnin
             <button
               key={item.code}
               type="button"
+              data-sentry-unmask=""
               onClick={() => setLocale(item.code)}
               className={cn(
                 'h-7 cursor-pointer rounded-[calc(var(--radius-control)-2px)] px-2 text-[12px] transition-colors',
@@ -61,16 +71,25 @@ export function AuthShell({ headline, subtitle, noticeText, noticeTone = 'warnin
 
       <section className="login-scope relative z-10 flex w-full max-w-[23rem] -translate-y-4 flex-col items-center gap-5">
         <div className="flex flex-col items-center gap-3 text-center">
-          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-14 select-none" />
+          <img src={memohLogoUrl} alt="" aria-hidden="true" data-sentry-unblock="" className="size-14 select-none" />
           <div className="flex flex-col items-center gap-2">
-            <h1 className="login-headline">{headline}</h1>
-            {subtitle && <p className="max-w-[20rem] text-[13.5px] leading-relaxed text-ink-3">{subtitle}</p>}
+            <h1 data-sentry-unmask="" className="login-headline">
+              {headline}
+            </h1>
+            {subtitle && (
+              <p
+                data-sentry-unmask={unmaskSubtitle ? '' : undefined}
+                className="max-w-[20rem] text-[13.5px] leading-relaxed text-ink-3"
+              >
+                {subtitle}
+              </p>
+            )}
           </div>
         </div>
 
         {noticeText && (
           <CalloutBanner tone={noticeTone} className="w-full">
-            {noticeText}
+            <span data-sentry-unmask="">{noticeText}</span>
           </CalloutBanner>
         )}
 

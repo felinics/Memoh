@@ -145,6 +145,7 @@ function PasswordLoginForm({
         type="submit"
         variant="primary"
         size="md"
+        data-sentry-unmask=""
         loading={loading}
         disabled={busy || !watchedEmail.trim() || !watchedPassword}
         className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
@@ -265,6 +266,7 @@ function OtpLoginForm({
             type="button"
             variant="secondary"
             size="md"
+            data-sentry-unmask=""
             loading={sendingOtp}
             disabled={busy || !watchedEmail.trim() || otpCooldown > 0}
             onClick={() => void handleRequestCode()}
@@ -292,6 +294,7 @@ function OtpLoginForm({
         !inviteTokenFromQuery && (
           <button
             type="button"
+            data-sentry-unmask=""
             disabled={busy}
             className="self-start cursor-pointer text-[12px] text-ink-3 hover:text-ink disabled:pointer-events-none disabled:opacity-45"
             onClick={onShowInviteCodeInput}
@@ -303,7 +306,11 @@ function OtpLoginForm({
 
       {otpChallengeId && (
         <>
-          <FieldStack label={m.auth_otpCodeLabel()} error={errors.otpCode?.message} className="pt-1">
+          <FieldStack
+            label={<span data-sentry-unmask="">{m.auth_otpCodeLabel()}</span>}
+            error={errors.otpCode?.message}
+            className="pt-1"
+          >
             <div data-sentry-block="" className="flex justify-center">
               <Controller
                 control={control}
@@ -326,6 +333,7 @@ function OtpLoginForm({
             type="submit"
             variant="primary"
             size="md"
+            data-sentry-unmask=""
             loading={verifyingOtp}
             disabled={busy || watchedOtpCode.trim().length < 6}
             className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
@@ -490,6 +498,7 @@ function RegisterForm({
         type="submit"
         variant="primary"
         size="md"
+        data-sentry-unmask=""
         loading={loading}
         disabled={busy || !watchedEmail.trim() || !watchedPassword || (requiresLegalConsent && !watchedLegalAccepted)}
         className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
@@ -499,6 +508,7 @@ function RegisterForm({
       {onSwitchToLogin && (
         <button
           type="button"
+          data-sentry-unmask=""
           disabled={busy}
           className="mt-1 cursor-pointer text-[13px] text-ink-3 hover:text-ink disabled:pointer-events-none disabled:opacity-45"
           onClick={onSwitchToLogin}
@@ -914,7 +924,7 @@ export function LoginPage({
       <AuthShell headline={m.auth_welcomeTitle()} subtitle={m.auth_welcomeSubtitle()}>
         <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
           <Spinner />
-          <span>{m.common_loading()}</span>
+          <span data-sentry-unmask="">{m.common_loading()}</span>
         </div>
       </AuthShell>
     );
@@ -970,7 +980,7 @@ export function LoginPage({
     <AuthShell headline={headline} subtitle={subtitle} noticeText={noticeText}>
       {!authCaps.hasAnyMethod ? (
         <CalloutBanner tone="warning" className="w-full">
-          {m.auth_noAuthMethodsNotice()}
+          <span data-sentry-unmask="">{m.auth_noAuthMethodsNotice()}</span>
         </CalloutBanner>
       ) : isInitialSetup ? (
         <div className="flex w-full flex-col gap-3">
@@ -991,7 +1001,7 @@ export function LoginPage({
           {authCaps.supportsPassword && authCaps.oauthProviders.length > 0 && (
             <div className="my-1 flex items-center gap-3 text-[12px] text-ink-3">
               <span className="h-px flex-1 bg-line" />
-              <span>{m.common_or()}</span>
+              <span data-sentry-unmask="">{m.common_or()}</span>
               <span className="h-px flex-1 bg-line" />
             </div>
           )}
@@ -1032,8 +1042,8 @@ export function LoginPage({
                 }}
                 className={busy ? 'pointer-events-none opacity-60' : undefined}
                 items={[
-                  { value: 'password', label: m.auth_tabPassword() },
-                  { value: 'otp', label: m.auth_tabOtp() },
+                  { value: 'password', label: <span data-sentry-unmask="">{m.auth_tabPassword()}</span> },
+                  { value: 'otp', label: <span data-sentry-unmask="">{m.auth_tabOtp()}</span> },
                 ]}
               />
             </div>
@@ -1072,7 +1082,7 @@ export function LoginPage({
           {hasPrimaryForm && hasSecondaryMethods && (
             <div className="my-1 flex items-center gap-3 text-[12px] text-ink-3">
               <span className="h-px flex-1 bg-line" />
-              <span>{m.common_or()}</span>
+              <span data-sentry-unmask="">{m.common_or()}</span>
               <span className="h-px flex-1 bg-line" />
             </div>
           )}
@@ -1091,6 +1101,7 @@ export function LoginPage({
               type="button"
               variant="secondary"
               size="md"
+              data-sentry-unmask=""
               loading={activeAction === 'passkey'}
               disabled={busy}
               onClick={() => void handlePasskeyLogin()}
@@ -1106,6 +1117,7 @@ export function LoginPage({
               {canSelfRegisterPassword && (
                 <button
                   type="button"
+                  data-sentry-unmask=""
                   disabled={busy}
                   className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
                   onClick={() => {
@@ -1120,6 +1132,7 @@ export function LoginPage({
                 <button
                   key={altView.id}
                   type="button"
+                  data-sentry-unmask=""
                   disabled={busy}
                   className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
                   onClick={() => {

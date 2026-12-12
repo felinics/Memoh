@@ -96,7 +96,7 @@ export function CredentialScopePicker({
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-[12.5px] font-medium text-ink-2">
+          <span data-sentry-unmask="" className="text-[12.5px] font-medium text-ink-2">
             {m.credential_scopesLabel()}
             <span className="ml-0.5 text-danger" aria-hidden="true">
               *
@@ -116,6 +116,7 @@ export function CredentialScopePicker({
             type="button"
             variant="ghost"
             size="xs"
+            data-sentry-unmask=""
             disabled={controlsDisabled || allSelected}
             onClick={() => onChange([...allGrantable])}
           >
@@ -125,6 +126,7 @@ export function CredentialScopePicker({
             type="button"
             variant="ghost"
             size="xs"
+            data-sentry-unmask=""
             disabled={controlsDisabled || isDefaultSelection}
             onClick={onResetDefault}
           >
@@ -159,14 +161,19 @@ export function CredentialScopePicker({
           />
         </div>
       ) : groups.length === 0 ? (
-        <div className="rounded-[var(--radius-control)] border border-line bg-inset/50 p-3 text-[12.5px] text-ink-3">
+        <div
+          data-sentry-unmask=""
+          className="rounded-[var(--radius-control)] border border-line bg-inset/50 p-3 text-[12.5px] text-ink-3"
+        >
           {m.credential_scopesEmpty()}
         </div>
       ) : (
         <div className="flex max-h-56 flex-col gap-3 overflow-y-auto rounded-[var(--radius-control)] border border-line bg-inset/40 p-3">
           {groups.map((group) => (
             <fieldset key={group.domain} className="flex flex-col gap-1.5 border-0 p-0">
-              <legend className="mb-1 text-[11.5px] font-medium text-ink-3">{formatDomain(group.domain)}</legend>
+              <legend data-sentry-unmask="" className="mb-1 text-[11.5px] font-medium text-ink-3">
+                {formatDomain(group.domain)}
+              </legend>
               <div className="flex flex-col gap-1.5">
                 {group.scopes.map((scope) => {
                   const checkboxId = `${baseId}-${scope}`;
@@ -183,6 +190,7 @@ export function CredentialScopePicker({
                       />
                       <label
                         htmlFor={checkboxId}
+                        data-sentry-unmask=""
                         className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 select-none"
                       >
                         {label ? (

@@ -210,8 +210,8 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
           value={tab}
           onValueChange={setTab}
           items={[
-            { value: 'inbox', label: m.notifications_inboxTab() },
-            { value: 'preferences', label: m.notifications_preferencesTab() },
+            { value: 'inbox', label: <span data-sentry-unmask="">{m.notifications_inboxTab()}</span> },
+            { value: 'preferences', label: <span data-sentry-unmask="">{m.notifications_preferencesTab()}</span> },
           ]}
         />
         {tab === 'inbox' && (
@@ -223,14 +223,15 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
                 setPageToken('');
               }}
               items={[
-                { value: 'all', label: m.notifications_filterAll() },
-                { value: 'unread', label: m.notifications_filterUnread() },
+                { value: 'all', label: <span data-sentry-unmask="">{m.notifications_filterAll()}</span> },
+                { value: 'unread', label: <span data-sentry-unmask="">{m.notifications_filterUnread()}</span> },
               ]}
             />
             {hasUnread && (
               <Button
                 variant="secondary"
                 size="xs"
+                data-sentry-unmask=""
                 loading={markAllReadMutation.isPending}
                 disabled={inboxBusy}
                 onClick={() => markAllReadMutation.mutate()}
@@ -243,6 +244,7 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
         )}
         {tab === 'preferences' && preferences.length > 0 && (
           <SectionAction
+            data-sentry-unmask=""
             loading={resetPrefsMutation.isPending}
             disabled={prefsBusy}
             leadingIcon={<RotateCcw size={13} />}
@@ -292,7 +294,11 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
               {items.length === 0 ? (
                 <EmptyState
                   icon={<Bell size={18} />}
-                  title={filter === 'unread' ? m.notifications_emptyUnread() : m.notifications_emptyInbox()}
+                  title={
+                    <span data-sentry-unmask="">
+                      {filter === 'unread' ? m.notifications_emptyUnread() : m.notifications_emptyInbox()}
+                    </span>
+                  }
                 />
               ) : (
                 <div
@@ -333,6 +339,7 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
                             <Button
                               variant="ghost"
                               size="xs"
+                              data-sentry-unmask=""
                               loading={markingThis}
                               disabled={inboxBusy}
                               onClick={() => markReadMutation.mutate(item.id)}
@@ -397,7 +404,9 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
               {preferences.length === 0 ? (
                 <SettingsSection>
                   <SettingsRow>
-                    <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+                    <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+                      {m.common_empty()}
+                    </span>
                   </SettingsRow>
                 </SettingsSection>
               ) : (
@@ -407,13 +416,22 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
                     <SettingsSection
                       key={cat.category}
                       title={formatCategory(cat.category)}
-                      action={required ? <Badge tone="neutral">{m.notifications_requiredPolicy()}</Badge> : undefined}
+                      action={
+                        required ? (
+                          <Badge tone="neutral" data-sentry-unmask="">
+                            {m.notifications_requiredPolicy()}
+                          </Badge>
+                        ) : undefined
+                      }
                     >
                       {cat.channels.map((ch) => {
                         const prefKey = `${cat.category}:${ch.channel}`;
                         const updatingThis = updatePrefMutation.isPending && pendingPrefKey === prefKey;
                         return (
-                          <SettingsRow key={prefKey} label={formatChannel(ch.channel)}>
+                          <SettingsRow
+                            key={prefKey}
+                            label={<span data-sentry-unmask="">{formatChannel(ch.channel)}</span>}
+                          >
                             <div className="flex items-center gap-2">
                               {updatingThis && <Spinner size="xs" />}
                               <Switch

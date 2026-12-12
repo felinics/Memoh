@@ -274,4 +274,64 @@ describe('AppShellFrame workspace skeleton, composition slots, and lifecycle hoo
       expect(screen.getByTestId('login-route')).toBeTruthy();
     });
   });
+
+  it('unmasks static shell chrome and unblocks the brand logo while keeping user identity and team names masked', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['iam.multi_team'],
+      },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        { team: { id: 'team_1', slug: 'acme', displayName: 'Acme Secret Team' }, member: { role: 'OWNER' } },
+        { team: { id: 'team_2', slug: 'beta', displayName: 'Beta Private Lab' }, member: { role: 'ADMIN' } },
+      ],
+    });
+
+    const { container } = renderAppShellFrame({ initialEntry: '/notifications' });
+
+    const teamTrigger = await screen.findByRole('button', { name: 'Acme Secret Team' });
+    const logoImgs = Array.from(container.querySelectorAll('img'));
+    expect(logoImgs.length).toBeGreaterThan(0);
+    for (const img of logoImgs) {
+      expect(img.hasAttribute('data-sentry-unblock')).toBe(true);
+    }
+
+    const brandLabels = screen.getAllByText('Memoh');
+    expect(brandLabels.length).toBeGreaterThan(0);
+    for (const label of brandLabels) {
+      expect(label.closest('[data-sentry-unmask]')).toBeTruthy();
+    }
+
+    // Dynamic team name and user identity remain masked by default.
+    expect(teamTrigger.closest('[data-sentry-unmask]')).toBeNull();
+    expect(screen.getByText('Alice').closest('[data-sentry-unmask]')).toBeNull();
+
+    // Open user menu and verify static navigation items are unmasked while email/team entries stay masked.
+    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    const settingsItem = await screen.findByRole('menuitem', { name: /Settings/ });
+    const logoutItem = screen.getByRole('menuitem', { name: 'Sign out' });
+    const switchTeamLabel = screen.getByText('Switch team');
+    const emailEl = screen.getByText('alice@example.com');
+    const menuTeamItem = screen.getByRole('menuitem', { name: 'Beta Private Lab' });
+
+    expect(settingsItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    expect(logoutItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    expect(switchTeamLabel.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(emailEl.closest('[data-sentry-unmask]')).toBeNull();
+    expect(menuTeamItem.closest('[data-sentry-unmask]')).toBeNull();
+    expect(menuTeamItem.querySelector('[data-sentry-unmask]')).toBeNull();
+
+    // Open SettingsOverlay and verify static sidebar group & item labels are unmasked.
+    await user.click(settingsItem);
+    const teamNavBtn = await screen.findByRole('button', { name: 'Team & Members' });
+    expect(teamNavBtn.querySelector('[data-sentry-unmask]')).toBeTruthy();
+  });
 });

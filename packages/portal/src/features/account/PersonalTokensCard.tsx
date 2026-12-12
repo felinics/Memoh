@@ -271,7 +271,7 @@ export function PersonalTokensCard() {
       <SettingsSection
         title={m.account_patsSection()}
         action={
-          <SectionAction disabled={rotatePatMutation.isPending} onClick={handleOpenCreateDialog}>
+          <SectionAction data-sentry-unmask="" disabled={rotatePatMutation.isPending} onClick={handleOpenCreateDialog}>
             <Plus size={13} />
             {m.account_createPat()}
           </SectionAction>
@@ -320,7 +320,9 @@ export function PersonalTokensCard() {
             )}
             {pats.length === 0 ? (
               <SettingsRow>
-                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+                <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+                  {m.common_empty()}
+                </span>
               </SettingsRow>
             ) : (
               <div
@@ -361,7 +363,9 @@ export function PersonalTokensCard() {
                       label={
                         <span className="inline-flex flex-wrap items-center gap-2">
                           <span>{pat.name}</span>
-                          <Badge tone={statusTone}>{statusLabel}</Badge>
+                          <Badge tone={statusTone} data-sentry-unmask="">
+                            {statusLabel}
+                          </Badge>
                           {scopedTeamName && (
                             <Badge tone="accent">{m.credential_teamScopeLocked({ team: scopedTeamName })}</Badge>
                           )}
@@ -384,6 +388,7 @@ export function PersonalTokensCard() {
                                     key={scope}
                                     tone="neutral"
                                     title={scope}
+                                    data-sentry-unmask={label ? '' : undefined}
                                     className={label ? 'text-[11px]' : 'font-mono text-[11px]'}
                                   >
                                     {label ?? scope}
@@ -415,6 +420,7 @@ export function PersonalTokensCard() {
                             <Button
                               variant="ghost"
                               size="xs"
+                              data-sentry-unmask=""
                               loading={rotatingThis}
                               disabled={rowBusy}
                               onClick={() => rotatePatMutation.mutate(pat.id)}
@@ -425,6 +431,7 @@ export function PersonalTokensCard() {
                           <Button
                             variant="dangerGhost"
                             size="xs"
+                            data-sentry-unmask=""
                             loading={revokingThis}
                             disabled={rowBusy}
                             onClick={() => revokePatMutation.mutate(pat.id)}
@@ -445,14 +452,16 @@ export function PersonalTokensCard() {
       <Dialog
         open={patDialogOpen}
         onOpenChange={handleDialogOpenChange}
-        title={m.account_createPat()}
+        title={<span data-sentry-unmask="">{m.account_createPat()}</span>}
         closeLabel={m.common_close()}
         maxWidthClassName="max-w-[520px]"
         loading={createPatMutation.isPending}
       >
         {revealedSecret ? (
           <div className="flex flex-col gap-3">
-            <CalloutBanner tone="warning">{m.account_secretOnceNotice()}</CalloutBanner>
+            <CalloutBanner tone="warning">
+              <span data-sentry-unmask="">{m.account_secretOnceNotice()}</span>
+            </CalloutBanner>
             <div data-sentry-block="" className="flex items-center gap-2">
               <SecretInput
                 readOnly
@@ -464,7 +473,7 @@ export function PersonalTokensCard() {
               <CopyButton value={revealedSecret} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
             </div>
             <div className="flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setPatDialogOpen(false)}>
+              <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => setPatDialogOpen(false)}>
                 {m.common_close()}
               </Button>
             </div>
@@ -475,7 +484,12 @@ export function PersonalTokensCard() {
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitCreate)(event)}
           >
-            <FieldStack label={m.credential_nameLabel()} htmlFor={patNameId} error={errors.name?.message} required>
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.credential_nameLabel()}</span>}
+              htmlFor={patNameId}
+              error={errors.name?.message}
+              required
+            >
               <Input
                 id={patNameId}
                 placeholder={m.account_patNamePlaceholder()}
@@ -486,7 +500,10 @@ export function PersonalTokensCard() {
             </FieldStack>
 
             {multiTenant && (
-              <FieldStack label={m.credential_teamScopeLabel()} htmlFor={patTeamScopeId}>
+              <FieldStack
+                label={<span data-sentry-unmask="">{m.credential_teamScopeLabel()}</span>}
+                htmlFor={patTeamScopeId}
+              >
                 {myTeamsQuery.isPending ? (
                   <Skeleton className="h-9 w-full" />
                 ) : (
@@ -501,7 +518,10 @@ export function PersonalTokensCard() {
               </FieldStack>
             )}
 
-            <FieldStack label={m.credential_expirationLabel()} htmlFor={patExpiryId}>
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.credential_expirationLabel()}</span>}
+              htmlFor={patExpiryId}
+            >
               <Select
                 id={patExpiryId}
                 disabled={createPatMutation.isPending}
@@ -534,6 +554,7 @@ export function PersonalTokensCard() {
               <Button
                 variant="secondary"
                 size="sm"
+                data-sentry-unmask=""
                 disabled={createPatMutation.isPending}
                 onClick={() => handleDialogOpenChange(false)}
               >
@@ -543,6 +564,7 @@ export function PersonalTokensCard() {
                 type="submit"
                 variant="primary"
                 size="sm"
+                data-sentry-unmask=""
                 loading={createPatMutation.isPending}
                 disabled={
                   !watchedPatName.trim() ||

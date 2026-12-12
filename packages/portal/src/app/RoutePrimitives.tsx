@@ -44,7 +44,7 @@ export const LazyAboutSection = lazy(() =>
 export function RouteFallback() {
   const m = useMessages();
   return (
-    <div className="flex h-full min-h-[50dvh] w-full items-center justify-center text-ink-3">
+    <div data-sentry-unmask="" className="flex h-full min-h-[50dvh] w-full items-center justify-center text-ink-3">
       <Spinner label={m.common_loading()} />
     </div>
   );

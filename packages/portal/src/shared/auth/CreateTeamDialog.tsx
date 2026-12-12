@@ -83,7 +83,7 @@ export function CreateTeamDialog({ open, onOpenChange, onCreated }: CreateTeamDi
     <Dialog
       open={open}
       onOpenChange={handleOpenChange}
-      title={m.team_createTeamTitle()}
+      title={<span data-sentry-unmask="">{m.team_createTeamTitle()}</span>}
       closeLabel={m.common_close()}
       loading={createTeamMutation.isPending}
     >
@@ -98,7 +98,7 @@ export function CreateTeamDialog({ open, onOpenChange, onCreated }: CreateTeamDi
         }
       >
         <FieldStack
-          label={m.team_teamName()}
+          label={<span data-sentry-unmask="">{m.team_teamName()}</span>}
           htmlFor={inputId}
           error={createForm.formState.errors.displayName?.message}
           required
@@ -115,6 +115,7 @@ export function CreateTeamDialog({ open, onOpenChange, onCreated }: CreateTeamDi
           <Button
             variant="secondary"
             size="sm"
+            data-sentry-unmask=""
             disabled={createTeamMutation.isPending}
             onClick={() => handleOpenChange(false)}
           >
@@ -124,6 +125,7 @@ export function CreateTeamDialog({ open, onOpenChange, onCreated }: CreateTeamDi
             type="submit"
             variant="primary"
             size="sm"
+            data-sentry-unmask=""
             loading={createTeamMutation.isPending}
             disabled={!watchedName.trim()}
           >

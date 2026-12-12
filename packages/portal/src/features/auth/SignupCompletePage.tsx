@@ -213,18 +213,21 @@ function SignupCompleteForm({
     <AuthShell
       headline={m.auth_signupCompleteTitle()}
       subtitle={subtitle}
+      unmaskSubtitle={!(isJoinInvited && Boolean(invitedTeamName))}
       noticeText={formNotice?.text}
       noticeTone={formNotice?.tone ?? 'warning'}
     >
       <form className="flex w-full flex-col gap-3" noValidate onSubmit={(event) => void handleSubmit(onSubmit)(event)}>
         <div className="flex w-full flex-col gap-1.5">
-          <span className="text-[12.5px] font-medium text-ink-2">{m.auth_emailLabel()}</span>
+          <span data-sentry-unmask="" className="text-[12.5px] font-medium text-ink-2">
+            {m.auth_emailLabel()}
+          </span>
           <div
             aria-label={m.auth_emailLabel()}
             className="login-readonly-row flex h-9 w-full items-center justify-between gap-2 px-3"
           >
             <span className="min-w-0 truncate select-text text-[13.5px] font-medium text-ink">{pending.email}</span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-ink-3">
+            <span data-sentry-unmask="" className="inline-flex shrink-0 items-center gap-1 text-[12px] text-ink-3">
               <Check size={13} aria-hidden="true" />
               {m.auth_signupVerifiedEmailBadge()}
             </span>
@@ -233,7 +236,9 @@ function SignupCompleteForm({
 
         {isJoinInvited && invitedTeamName && (
           <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-line bg-inset/70 px-3 py-2 text-[12.5px]">
-            <span className="shrink-0 text-ink-3">{m.auth_signupJoiningTeamLabel()}</span>
+            <span data-sentry-unmask="" className="shrink-0 text-ink-3">
+              {m.auth_signupJoiningTeamLabel()}
+            </span>
             <span className="min-w-0 truncate font-medium text-ink">
               {invitedTeamName}
               {pending.invitedRole ? ` · ${pending.invitedRole}` : ''}
@@ -241,7 +246,11 @@ function SignupCompleteForm({
           </div>
         )}
 
-        <FieldStack label={m.auth_displayNameLabel()} htmlFor={displayNameId} error={errors.displayName?.message}>
+        <FieldStack
+          label={<span data-sentry-unmask="">{m.auth_displayNameLabel()}</span>}
+          htmlFor={displayNameId}
+          error={errors.displayName?.message}
+        >
           <Input
             id={displayNameId}
             type="text"
@@ -256,7 +265,11 @@ function SignupCompleteForm({
         </FieldStack>
 
         {canEditTeamName && (
-          <FieldStack label={m.auth_teamNameLabel()} htmlFor={teamNameId} error={errors.teamDisplayName?.message}>
+          <FieldStack
+            label={<span data-sentry-unmask="">{m.auth_teamNameLabel()}</span>}
+            htmlFor={teamNameId}
+            error={errors.teamDisplayName?.message}
+          >
             <Input
               id={teamNameId}
               type="text"
@@ -287,6 +300,7 @@ function SignupCompleteForm({
           type="submit"
           variant="primary"
           size="md"
+          data-sentry-unmask=""
           loading={submitting}
           disabled={busy || (hasRequiredDocuments && !agreed)}
           className="login-primary-btn mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
@@ -296,6 +310,7 @@ function SignupCompleteForm({
 
         <button
           type="button"
+          data-sentry-unmask=""
           disabled={busy}
           onClick={() => void handleCancel()}
           className="login-quiet-btn mt-0.5 inline-flex cursor-pointer items-center justify-center gap-1.5 text-[13px]"
@@ -348,10 +363,13 @@ export function SignupCompletePage() {
     return (
       <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex w-full flex-col gap-3">
-          <CalloutBanner tone={terminalNotice.tone}>{terminalNotice.text}</CalloutBanner>
+          <CalloutBanner tone={terminalNotice.tone}>
+            <span data-sentry-unmask="">{terminalNotice.text}</span>
+          </CalloutBanner>
           <Button
             variant="primary"
             size="md"
+            data-sentry-unmask=""
             onClick={navigateBackToLogin}
             className="login-primary-btn h-[38px] w-full rounded-[var(--radius-md)]"
           >
@@ -367,7 +385,7 @@ export function SignupCompletePage() {
       <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
           <Spinner />
-          <span>{m.common_loading()}</span>
+          <span data-sentry-unmask="">{m.common_loading()}</span>
         </div>
       </AuthShell>
     );
@@ -381,10 +399,13 @@ export function SignupCompletePage() {
       return (
         <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
           <div className="flex w-full flex-col gap-3">
-            <CalloutBanner tone="danger">{m.auth_signupLoadError()}</CalloutBanner>
+            <CalloutBanner tone="danger">
+              <span data-sentry-unmask="">{m.auth_signupLoadError()}</span>
+            </CalloutBanner>
             <Button
               variant="secondary"
               size="md"
+              data-sentry-unmask=""
               loading={pendingQuery.isFetching}
               onClick={() => void pendingQuery.refetch()}
               className="h-[38px] w-full rounded-[var(--radius-md)]"
@@ -393,6 +414,7 @@ export function SignupCompletePage() {
             </Button>
             <button
               type="button"
+              data-sentry-unmask=""
               disabled={pendingQuery.isFetching}
               onClick={navigateBackToLogin}
               className="login-quiet-btn mt-0.5 cursor-pointer text-[13px] disabled:pointer-events-none disabled:opacity-45"
@@ -408,11 +430,14 @@ export function SignupCompletePage() {
       <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex w-full flex-col gap-3">
           <CalloutBanner tone={expired ? 'warning' : 'danger'}>
-            {expired ? m.auth_signupExpiredNotice() : formatError(pendingQuery.error, m.auth_signupExpiredNotice())}
+            <span data-sentry-unmask="">
+              {expired ? m.auth_signupExpiredNotice() : formatError(pendingQuery.error, m.auth_signupExpiredNotice())}
+            </span>
           </CalloutBanner>
           <Button
             variant="primary"
             size="md"
+            data-sentry-unmask=""
             onClick={navigateBackToLogin}
             className="login-primary-btn h-[38px] w-full rounded-[var(--radius-md)]"
           >
@@ -428,10 +453,13 @@ export function SignupCompletePage() {
     return (
       <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex w-full flex-col gap-3">
-          <CalloutBanner tone="warning">{m.auth_signupExpiredNotice()}</CalloutBanner>
+          <CalloutBanner tone="warning">
+            <span data-sentry-unmask="">{m.auth_signupExpiredNotice()}</span>
+          </CalloutBanner>
           <Button
             variant="primary"
             size="md"
+            data-sentry-unmask=""
             onClick={navigateBackToLogin}
             className="login-primary-btn h-[38px] w-full rounded-[var(--radius-md)]"
           >

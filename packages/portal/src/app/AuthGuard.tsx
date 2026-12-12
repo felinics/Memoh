@@ -125,7 +125,7 @@ export function AuthGuard() {
       <div className="flex h-dvh w-full items-center justify-center bg-page text-ink-3">
         <output className="flex items-center gap-2.5 text-[13.5px]">
           <Spinner />
-          <span>{m.common_loading()}</span>
+          <span data-sentry-unmask="">{m.common_loading()}</span>
         </output>
       </div>
     );
@@ -156,7 +156,7 @@ export function AuthGuard() {
       <div className="flex h-dvh w-full items-center justify-center bg-page text-ink-3">
         <output className="flex items-center gap-2.5 text-[13.5px]">
           <Spinner />
-          <span>{m.common_loading()}</span>
+          <span data-sentry-unmask="">{m.common_loading()}</span>
         </output>
       </div>
     );

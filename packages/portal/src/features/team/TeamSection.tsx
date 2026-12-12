@@ -34,11 +34,11 @@ export function TeamSection() {
         <SettingsSection title={m.team_infoSection()}>
           <EmptyState
             icon={<Users size={18} />}
-            title={m.team_noTeamTitle()}
-            description={m.team_noTeamDesc()}
+            title={<span data-sentry-unmask="">{m.team_noTeamTitle()}</span>}
+            description={<span data-sentry-unmask="">{m.team_noTeamDesc()}</span>}
             action={
               multiTenant ? (
-                <Button variant="primary" size="sm" onClick={() => setCreateTeamOpen(true)}>
+                <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => setCreateTeamOpen(true)}>
                   <Plus size={14} aria-hidden="true" />
                   {m.team_createTeam()}
                 </Button>

@@ -75,9 +75,15 @@ export function InvitePage() {
       <DotMatrixBg className="absolute inset-0" />
       <SurfaceCard className="relative z-10 w-full max-w-[420px] rounded-2xl p-6">
         <div className="mb-6 flex items-center gap-3">
-          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-9 shrink-0 select-none" />
+          <img
+            src={memohLogoUrl}
+            alt=""
+            aria-hidden="true"
+            data-sentry-unblock=""
+            className="size-9 shrink-0 select-none"
+          />
           <div className="min-w-0">
-            <h1 className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
+            <h1 data-sentry-unmask="" className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
               {m.auth_invitePageTitle()}
             </h1>
             {invite?.teamSlug && <p className="mt-0.5 truncate text-[12.5px] text-ink-3">@{invite.teamSlug}</p>}
@@ -99,10 +105,12 @@ export function InvitePage() {
                 retrying={inspectQuery.isFetching}
               />
             ) : (
-              <CalloutBanner tone="danger">{m.auth_invitePageInvalid()}</CalloutBanner>
+              <CalloutBanner tone="danger">
+                <span data-sentry-unmask="">{m.auth_invitePageInvalid()}</span>
+              </CalloutBanner>
             )}
             <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
-              {m.auth_switchToLogin()}
+              <span data-sentry-unmask="">{m.auth_switchToLogin()}</span>
             </Link>
           </div>
         ) : (
@@ -137,6 +145,7 @@ export function InvitePage() {
               <div className="flex items-center gap-2.5">
                 <Button
                   variant="primary"
+                  data-sentry-unmask=""
                   className="flex-1"
                   loading={acceptMutation.isPending}
                   disabled={declineMutation.isPending}
@@ -146,6 +155,7 @@ export function InvitePage() {
                 </Button>
                 <Button
                   variant="secondary"
+                  data-sentry-unmask=""
                   loading={declineMutation.isPending}
                   disabled={acceptMutation.isPending}
                   onClick={() => declineMutation.mutate()}
@@ -155,8 +165,15 @@ export function InvitePage() {
               </div>
             ) : (
               <div className="flex flex-col gap-3">
-                <p className="text-[13px] leading-relaxed text-ink-2">{m.auth_inviteSignInFirst()}</p>
-                <Button variant="primary" className="w-full" onClick={() => void navigate({ href: loginHref })}>
+                <p data-sentry-unmask="" className="text-[13px] leading-relaxed text-ink-2">
+                  {m.auth_inviteSignInFirst()}
+                </p>
+                <Button
+                  variant="primary"
+                  data-sentry-unmask=""
+                  className="w-full"
+                  onClick={() => void navigate({ href: loginHref })}
+                >
                   {m.auth_signIn()}
                 </Button>
               </div>

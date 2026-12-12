@@ -68,6 +68,7 @@ export function OAuthProviderButtons({
             type="button"
             variant="secondary"
             size="md"
+            data-sentry-unmask=""
             loading={isActive}
             disabled={disabled || activeProvider !== null}
             onClick={() => startOAuth(provider)}

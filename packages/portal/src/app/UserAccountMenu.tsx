@@ -137,28 +137,34 @@ export function UserAccountMenu({
             trailing={unreadBadge ? <Badge tone="accent">{unreadBadge}</Badge> : undefined}
             onClick={() => onOpenSettings('notifications')}
           >
-            {m.nav_notifications()}
+            <span data-sentry-unmask="">{m.nav_notifications()}</span>
           </MenuItem>
           <MenuSeparator />
 
-          <MenuItem icon={<Settings size={15} />} trailing="⌘," onClick={() => onOpenSettings('account')}>
-            {m.nav_settings()}
+          <MenuItem
+            icon={<Settings size={15} />}
+            trailing={<span data-sentry-unmask="">⌘,</span>}
+            onClick={() => onOpenSettings('account')}
+          >
+            <span data-sentry-unmask="">{m.nav_settings()}</span>
           </MenuItem>
           <MenuItem icon={<Info size={15} />} onClick={() => onOpenSettings('about')}>
-            {m.nav_about()}
+            <span data-sentry-unmask="">{m.nav_about()}</span>
           </MenuItem>
           <MenuItem
             icon={<BookText size={15} />}
             trailing={<ArrowUpRight size={13} />}
             onClick={() => window.open(DOCS_URL, '_blank', 'noopener,noreferrer')}
           >
-            {m.nav_docs()}
+            <span data-sentry-unmask="">{m.nav_docs()}</span>
           </MenuItem>
 
           {showTeamSwitcher && (
             <>
               <MenuSeparator />
-              <MenuGroupLabel>{m.nav_switchTeam()}</MenuGroupLabel>
+              <MenuGroupLabel>
+                <span data-sentry-unmask="">{m.nav_switchTeam()}</span>
+              </MenuGroupLabel>
               {teams.map((membership) => {
                 const team = membership.team;
                 if (!team) return null;
@@ -187,7 +193,7 @@ export function UserAccountMenu({
             disabled={isLoggingOut}
             onClick={() => setConfirmLogoutOpen(true)}
           >
-            {m.nav_logout()}
+            <span data-sentry-unmask="">{m.nav_logout()}</span>
           </MenuItem>
         </MenuContent>
       </Menu>
@@ -199,8 +205,8 @@ export function UserAccountMenu({
             setConfirmLogoutOpen(next);
           }
         }}
-        title={m.nav_logoutConfirmTitle()}
-        description={m.nav_logoutConfirmDesc()}
+        title={<span data-sentry-unmask="">{m.nav_logoutConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.nav_logoutConfirmDesc()}</span>}
         confirmLabel={m.nav_logout()}
         cancelLabel={m.common_cancel()}
         tone="danger"

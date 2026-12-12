@@ -74,7 +74,7 @@ export function LegalConsentField({ documents, checked, onCheckedChange, disable
         ariaLabelledBy={labelId}
         className="login-checkbox mt-0.5"
       />
-      <span id={labelId} className="text-[12.5px] leading-relaxed text-ink-2">
+      <span id={labelId} data-sentry-unmask="" className="text-[12.5px] leading-relaxed text-ink-2">
         {before && (
           <label htmlFor={checkboxId} className="cursor-pointer">
             {before}

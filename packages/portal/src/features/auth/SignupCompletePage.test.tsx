@@ -660,4 +660,32 @@ describe('SignupCompletePage', () => {
       expect(labelEl?.textContent?.endsWith(expectedAfter)).toBe(true);
     },
   );
+
+  it('keeps dynamic user email and invited team names masked while unmasking static signup chrome', async () => {
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: makePendingSignup({
+        email: 'private-invitee@example.com',
+        workspaceMode: SignupWorkspaceMode.JOIN_INVITED_TEAM,
+        invitedTeamName: 'Secret Holdings Inc',
+        invitedRole: 'ADMIN',
+      }),
+    });
+
+    renderSignupComplete();
+
+    const emailValue = await screen.findByText('private-invitee@example.com');
+    const teamMentions = screen.getAllByText(/Secret Holdings Inc/);
+    const heading = screen.getByRole('heading', { level: 1 });
+    const submitButton = screen.getByRole('button', { name: 'Create account' });
+    const verifiedBadge = screen.getByText('Verified');
+
+    expect(heading.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(submitButton.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(verifiedBadge.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(emailValue.closest('[data-sentry-unmask]')).toBeNull();
+    expect(teamMentions.length).toBeGreaterThanOrEqual(2);
+    for (const el of teamMentions) {
+      expect(el.closest('[data-sentry-unmask]')).toBeNull();
+    }
+  });
 });

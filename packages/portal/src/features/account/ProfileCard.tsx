@@ -126,7 +126,13 @@ export function ProfileCard({
       <SettingsSection
         title={m.account_profileSection()}
         footer={
-          <Button type="submit" variant="primary" size="sm" loading={updateProfileMutation.isPending}>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            data-sentry-unmask=""
+            loading={updateProfileMutation.isPending}
+          >
             {m.common_save()}
           </Button>
         }
@@ -143,7 +149,7 @@ export function ProfileCard({
           </div>
         </SettingsRow>
         {showEmailRow && (
-          <SettingsRow label={m.account_email()} stack="sm">
+          <SettingsRow label={<span data-sentry-unmask="">{m.account_email()}</span>} stack="sm">
             <span
               title={user?.email}
               className="block max-w-full truncate text-[13.5px] font-medium text-ink select-text sm:max-w-72 sm:text-right"
@@ -152,7 +158,7 @@ export function ProfileCard({
             </span>
           </SettingsRow>
         )}
-        <SettingsRow label={m.account_displayName()} stack="sm">
+        <SettingsRow label={<span data-sentry-unmask="">{m.account_displayName()}</span>} stack="sm">
           <div className="w-full sm:w-64">
             <Input
               aria-invalid={Boolean(errors.displayName)}
@@ -163,7 +169,7 @@ export function ProfileCard({
             <FieldError message={errors.displayName?.message} />
           </div>
         </SettingsRow>
-        <SettingsRow label={m.account_locale()} stack="sm">
+        <SettingsRow label={<span data-sentry-unmask="">{m.account_locale()}</span>} stack="sm">
           <div className="w-full sm:w-48">
             <Select
               aria-invalid={Boolean(errors.locale)}

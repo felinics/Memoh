@@ -121,7 +121,9 @@ export function OAuthConnectionsCard() {
           </div>
         )}
         <SettingsRow>
-          <span className="text-[13px] text-ink-3">{m.account_noOAuth()}</span>
+          <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+            {m.account_noOAuth()}
+          </span>
         </SettingsRow>
       </SettingsSection>
     );
@@ -143,6 +145,7 @@ export function OAuthConnectionsCard() {
           <Button
             variant="dangerGhost"
             size="xs"
+            data-sentry-unmask=""
             loading={
               unlinkMutation.isPending &&
               pendingAction?.kind === 'unlink' &&
@@ -156,10 +159,15 @@ export function OAuthConnectionsCard() {
         </SettingsRow>
       ))}
       {linkableProviders.map((provider) => (
-        <SettingsRow key={`link:${provider}`} label={provider} description={m.common_disabled()}>
+        <SettingsRow
+          key={`link:${provider}`}
+          label={provider}
+          description={<span data-sentry-unmask="">{m.common_disabled()}</span>}
+        >
           <Button
             variant="secondary"
             size="xs"
+            data-sentry-unmask=""
             loading={pendingAction?.kind === 'link' && pendingAction.provider === provider}
             disabled={rowBusy}
             onClick={() => linkMutation.mutate(provider)}

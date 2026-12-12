@@ -73,7 +73,7 @@ export function SessionsCard() {
         title={m.account_sessionsSection()}
         action={
           sessions.length > 1 ? (
-            <SectionAction disabled={sessionBusy} onClick={() => setRevokeOthersOpen(true)}>
+            <SectionAction data-sentry-unmask="" disabled={sessionBusy} onClick={() => setRevokeOthersOpen(true)}>
               {m.account_revokeOthers()}
             </SectionAction>
           ) : undefined
@@ -126,7 +126,9 @@ export function SessionsCard() {
             )}
             {sessions.length === 0 ? (
               <SettingsRow>
-                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+                <span data-sentry-unmask="" className="text-[13px] text-ink-3">
+                  {m.common_empty()}
+                </span>
               </SettingsRow>
             ) : (
               <div
@@ -140,7 +142,11 @@ export function SessionsCard() {
                     label={
                       <span className="inline-flex items-center gap-2">
                         <span>{session.userAgentSummary || session.id.slice(0, 8)}</span>
-                        {session.isCurrent && <Badge tone="accent">{m.common_current()}</Badge>}
+                        {session.isCurrent && (
+                          <Badge tone="accent" data-sentry-unmask="">
+                            {m.common_current()}
+                          </Badge>
+                        )}
                       </span>
                     }
                     description={`${session.ipMasked || '—'} · ${formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}`}
@@ -149,6 +155,7 @@ export function SessionsCard() {
                       <Button
                         variant="dangerGhost"
                         size="xs"
+                        data-sentry-unmask=""
                         disabled={sessionBusy}
                         onClick={() => setRevokeTargetId(session.id)}
                       >
@@ -168,8 +175,8 @@ export function SessionsCard() {
         onOpenChange={(next) => {
           if (!next && !revokeSessionMutation.isPending) setRevokeTargetId(null);
         }}
-        title={m.account_revokeSessionConfirmTitle()}
-        description={m.account_revokeSessionConfirmDesc()}
+        title={<span data-sentry-unmask="">{m.account_revokeSessionConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.account_revokeSessionConfirmDesc()}</span>}
         confirmLabel={m.account_revoke()}
         cancelLabel={m.common_cancel()}
         tone="danger"
@@ -186,8 +193,8 @@ export function SessionsCard() {
         onOpenChange={(next) => {
           if (!revokeOtherSessionsMutation.isPending) setRevokeOthersOpen(next);
         }}
-        title={m.account_revokeOthersConfirmTitle()}
-        description={m.account_revokeOthersConfirmDesc()}
+        title={<span data-sentry-unmask="">{m.account_revokeOthersConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.account_revokeOthersConfirmDesc()}</span>}
         confirmLabel={m.account_revokeOthers()}
         cancelLabel={m.common_cancel()}
         tone="danger"

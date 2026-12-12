@@ -32,7 +32,7 @@ export function OfflineBanner() {
       className="flex shrink-0 items-center justify-center gap-2 border-b border-status-warning/35 bg-status-warning/12 px-4 py-2 text-[12.5px] font-medium text-ink"
     >
       <WifiOff size={14} className="shrink-0 text-status-warning" aria-hidden="true" />
-      <span>{m.error_offlineBanner()}</span>
+      <span data-sentry-unmask="">{m.error_offlineBanner()}</span>
     </output>
   );
 }
