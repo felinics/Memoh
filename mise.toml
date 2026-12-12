@@ -185,12 +185,14 @@ run = [
 ]
 
 [tasks."web:check"]
-description = "Verify frontend frozen lockfile, typechecks, builds, architecture and bundle gates, and unit tests"
+description = "Verify frontend frozen lockfile, i18n catalogs, typechecks, builds, architecture and bundle gates, and unit tests"
 run = [
   "pnpm install --frozen-lockfile",
   "pnpm run typecheck",
   "pnpm run build",
+  "node packages/ui/scripts/check-architecture.mjs",
   "node packages/portal/scripts/check-architecture.mjs",
+  "node packages/portal/scripts/check-i18n.mjs",
   "node apps/web/scripts/check-architecture.mjs --bundle",
   "pnpm test",
 ]

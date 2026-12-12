@@ -36,21 +36,12 @@ export interface PortalBannerExtension extends ExtensionGate {
   readonly Component: ComponentType;
 }
 
-export interface PortalPrimaryNavExtension extends ExtensionGate {
-  readonly id: string;
-  readonly to: string;
-  readonly icon: LucideIcon;
-  readonly getLabel: (locale: Locale) => string;
-  readonly order?: number;
-}
-
 export interface PortalSettingsSectionExtension extends ExtensionGate {
   readonly id: string;
   readonly group: 'workspace' | 'extensions' | 'system';
   readonly getGroupLabel?: (locale: Locale) => string;
   readonly icon: LucideIcon;
   readonly getLabel: (locale: Locale) => string;
-  readonly showInSidebarShortcut?: boolean;
   readonly showInUserMenu?: boolean;
   readonly order?: number;
   readonly Component: ComponentType;
@@ -61,40 +52,19 @@ export interface PortalRouteExtension extends ExtensionGate {
   readonly Component: ComponentType;
 }
 
-export interface PortalHomeWidgetExtension extends ExtensionGate {
-  readonly id: string;
-  readonly order?: number;
-  readonly Component: ComponentType;
-}
-
-export interface PortalHomeQuickEntryExtension extends ExtensionGate {
-  readonly id: string;
-  readonly icon: LucideIcon;
-  readonly getTitle: (locale: Locale) => string;
-  readonly getDescription: (locale: Locale) => string;
-  readonly to: string;
-  readonly order?: number;
-}
-
 export interface PortalPlugin {
   readonly id: string;
   readonly authViews?: readonly PortalAuthExtension[];
   readonly topBanners?: readonly PortalBannerExtension[];
-  readonly primaryNavItems?: readonly PortalPrimaryNavExtension[];
   readonly settingsSections?: readonly PortalSettingsSectionExtension[];
   readonly routes?: readonly PortalRouteExtension[];
-  readonly homeWidgets?: readonly PortalHomeWidgetExtension[];
-  readonly homeQuickEntries?: readonly PortalHomeQuickEntryExtension[];
 }
 
 export interface ResolvedPortalExtensions {
   readonly authViews: readonly PortalAuthExtension[];
   readonly topBanners: readonly PortalBannerExtension[];
-  readonly primaryNavItems: readonly PortalPrimaryNavExtension[];
   readonly settingsSections: readonly PortalSettingsSectionExtension[];
   readonly routes: readonly PortalRouteExtension[];
-  readonly homeWidgets: readonly PortalHomeWidgetExtension[];
-  readonly homeQuickEntries: readonly PortalHomeQuickEntryExtension[];
 }
 
 function sortByOrder<T extends { readonly order?: number }>(items: readonly T[]): T[] {
@@ -105,11 +75,8 @@ export function resolvePortalExtensions(plugins: readonly PortalPlugin[] = []): 
   return {
     authViews: plugins.flatMap((plugin) => plugin.authViews ?? []),
     topBanners: plugins.flatMap((plugin) => plugin.topBanners ?? []),
-    primaryNavItems: sortByOrder(plugins.flatMap((plugin) => plugin.primaryNavItems ?? [])),
     settingsSections: sortByOrder(plugins.flatMap((plugin) => plugin.settingsSections ?? [])),
     routes: plugins.flatMap((plugin) => plugin.routes ?? []),
-    homeWidgets: sortByOrder(plugins.flatMap((plugin) => plugin.homeWidgets ?? [])),
-    homeQuickEntries: sortByOrder(plugins.flatMap((plugin) => plugin.homeQuickEntries ?? [])),
   };
 }
 

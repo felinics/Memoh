@@ -1,3 +1,15 @@
+import {
+  AlertDialog,
+  Avatar,
+  Badge,
+  Button,
+  CursorPagination,
+  SectionAction,
+  Select,
+  SettingsRow,
+  SettingsSection,
+  Skeleton,
+} from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserPlus } from 'lucide-react';
 import { useState } from 'react';
@@ -6,19 +18,8 @@ import { teamClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
-import { useI18n } from '#shared/i18n';
+import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
-import {
-  AlertDialog,
-  Badge,
-  Button,
-  CursorPagination,
-  SectionAction,
-  Select,
-  SettingsRow,
-  SettingsSection,
-  Spinner,
-} from '#shared/ui';
 
 export interface TeamMembersCardProps {
   readonly myUserId: string | undefined;
@@ -28,7 +29,7 @@ export interface TeamMembersCardProps {
 }
 
 export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite }: TeamMembersCardProps) {
-  const { m } = useI18n();
+  const m = useMessages();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
   const { runWithStepUp } = useStepUp();
@@ -40,6 +41,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
   const pageToken = cursorState.teamId === activeTeamId ? cursorState.token : '';
   const setPageToken = (token: string) => setCursorState({ teamId: activeTeamId, token });
   const [transferTargetUserId, setTransferTargetUserId] = useState<string | null>(null);
+  const [removeTargetUserId, setRemoveTargetUserId] = useState<string | null>(null);
 
   const membersQuery = useQuery({
     queryKey: portalQueryKeys.teamMembers(activeTeamId, pageToken),
@@ -52,21 +54,22 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
       teamClient.updateTeamMemberRole({ userId, role }),
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamMembersRoot(activeTeamId) });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   const removeMemberMutation = useMutation({
     mutationFn: (userId: string) => teamClient.removeTeamMember({ userId }),
     onSuccess() {
+      setRemoveTargetUserId(null);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamMembersRoot(activeTeamId) });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -77,10 +80,10 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamMembersRoot(activeTeamId) });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTeam(activeTeamId) });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -92,12 +95,12 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
   return (
     <>
       <SettingsSection
-        title={m.team.membersSection}
+        title={m.team_membersSection()}
         action={
           canManageTeam ? (
             <SectionAction onClick={onOpenInvite}>
               <UserPlus size={13} />
-              {m.team.inviteMember}
+              {m.team_inviteMember()}
             </SectionAction>
           ) : undefined
         }
@@ -107,30 +110,45 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
               prevPageToken={prevPageToken}
               nextPageToken={nextPageToken}
               loading={membersQuery.isFetching}
-              prevLabel={m.common.prev}
-              nextLabel={m.common.next}
+              prevLabel={m.common_prev()}
+              nextLabel={m.common_next()}
               onNavigate={setPageToken}
             />
           ) : undefined
         }
       >
         {membersQuery.isPending ? (
-          <SettingsRow>
-            <Spinner />
-          </SettingsRow>
+          <>
+            {[0, 1].map((idx) => (
+              <SettingsRow key={idx}>
+                <div className="flex w-full items-center justify-between py-1">
+                  <div className="flex items-center gap-3">
+                    <Skeleton className="size-8 rounded-full" />
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-3 w-44" />
+                    </div>
+                  </div>
+                  <Skeleton className="h-6 w-16" />
+                </div>
+              </SettingsRow>
+            ))}
+          </>
         ) : members.length === 0 ? (
           <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.common.empty}</span>
+            <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
           </SettingsRow>
         ) : (
           members.map((member) => {
             const isSelf = member.userId === myUserId;
             const isOwner = member.role === 'OWNER';
+            const displayLabel = member.displayName || member.email;
             return (
               <SettingsRow
                 key={member.userId}
                 stack="sm"
-                label={member.displayName || member.email}
+                leading={<Avatar size="sm" name={displayLabel || undefined} />}
+                label={displayLabel}
                 description={member.email}
               >
                 <div className="flex flex-wrap items-center gap-2">
@@ -156,7 +174,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
                       disabled={transferOwnerMutation.isPending}
                       onClick={() => setTransferTargetUserId(member.userId)}
                     >
-                      {m.team.transferOwner}
+                      {m.team_transferOwner()}
                     </Button>
                   )}
                   {canManageTeam && !isOwner && !isSelf && (
@@ -164,9 +182,9 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
                       variant="dangerGhost"
                       size="xs"
                       disabled={removeMemberMutation.isPending}
-                      onClick={() => removeMemberMutation.mutate(member.userId)}
+                      onClick={() => setRemoveTargetUserId(member.userId)}
                     >
-                      {m.team.remove}
+                      {m.team_remove()}
                     </Button>
                   )}
                 </div>
@@ -181,15 +199,33 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
         onOpenChange={(next) => {
           if (!next) setTransferTargetUserId(null);
         }}
-        title={m.team.transferOwnerTitle}
-        description={m.team.transferOwnerDesc}
-        confirmLabel={m.team.transferOwner}
-        cancelLabel={m.common.cancel}
+        title={m.team_transferOwnerTitle()}
+        description={m.team_transferOwnerDesc()}
+        confirmLabel={m.team_transferOwner()}
+        cancelLabel={m.common_cancel()}
         tone="danger"
         loading={transferOwnerMutation.isPending}
         onConfirm={() => {
           if (transferTargetUserId) {
             transferOwnerMutation.mutate(transferTargetUserId);
+          }
+        }}
+      />
+
+      <AlertDialog
+        open={removeTargetUserId !== null}
+        onOpenChange={(next) => {
+          if (!next) setRemoveTargetUserId(null);
+        }}
+        title={m.team_removeMemberConfirmTitle()}
+        description={m.team_removeMemberConfirmDesc()}
+        confirmLabel={m.team_remove()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={removeMemberMutation.isPending}
+        onConfirm={() => {
+          if (removeTargetUserId) {
+            removeMemberMutation.mutate(removeTargetUserId);
           }
         }}
       />

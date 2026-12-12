@@ -183,11 +183,12 @@ func TestDocsPolicyFixtures(t *testing.T) {
 		}
 	})
 
-	t.Run("source_no_cjk_skips_dist_build_artifacts", func(t *testing.T) {
+	t.Run("source_no_cjk_skips_generated_build_artifacts", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
 		writeFixtureFile(t, dir, "apps/web/dist/assets/locale-bundle.js", "export const label = \"\u4e2d\u6587\";\n")
+		writeFixtureFile(t, dir, "packages/portal/src/paraglide/messages/zh-CN.js", "export const common_save = () => \"\u4fdd\u5b58\";\n")
 		writeFixtureFile(t, dir, "apps/web/src/clean.ts", "export const ok = \"English only\";\n")
 		writeFixtureFile(t, dir, "apps/web/src/bad.ts", "// \u4e2d\u6587 comment\nexport const bad = true;\n")
 
@@ -199,7 +200,7 @@ func TestDocsPolicyFixtures(t *testing.T) {
 
 		got := checkOSSSourceNoCJK(t, root)
 		if len(got) != 1 || got[0].file != "apps/web/src/bad.ts" || got[0].line != 1 {
-			t.Fatalf("expected exactly 1 CJK violation on src/bad.ts:1 (skipping dist/), got %+v", got)
+			t.Fatalf("expected exactly 1 CJK violation on src/bad.ts:1 (skipping dist/ and src/paraglide/), got %+v", got)
 		}
 	})
 }
@@ -347,7 +348,7 @@ func walkOSSFiles(root *os.Root, visit func(rel string) error) error {
 		}
 		if entry.IsDir() {
 			base := entry.Name()
-			if (strings.HasPrefix(base, ".") && base != ".mise") || base == "node_modules" || base == "vendor" || base == "dist" {
+			if (strings.HasPrefix(base, ".") && base != ".mise") || base == "node_modules" || base == "vendor" || base == "dist" || isParaglideGeneratedDir(name) {
 				return fs.SkipDir
 			}
 			return nil
@@ -372,8 +373,12 @@ func isExemptOSSSourceCJK(rel string) bool {
 	if strings.HasSuffix(rel, "_test.go") {
 		return true
 	}
-	// Localized i18n JSON bundles under locales/ intentionally contain non-ASCII translations.
-	return strings.Contains(rel, "locales/") && strings.HasSuffix(rel, ".json")
+	// Localized i18n JSON catalogs under messages/ (or locales/) intentionally contain non-ASCII translations.
+	return (strings.Contains(rel, "messages/") || strings.Contains(rel, "locales/")) && strings.HasSuffix(rel, ".json")
+}
+
+func isParaglideGeneratedDir(rel string) bool {
+	return rel == "src/paraglide" || strings.HasSuffix(rel, "/src/paraglide")
 }
 
 func isLocalizedMarkdownMirror(rel string) bool {
@@ -510,6 +515,8 @@ func isGeneratedOSSPath(rel string) bool {
 	return strings.HasPrefix(rel, "api/gen/") ||
 		strings.Contains(rel, "/sqlcgen/") ||
 		strings.Contains(rel, "/src/gen/") ||
+		strings.HasPrefix(rel, "src/paraglide/") ||
+		strings.Contains(rel, "/src/paraglide/") ||
 		strings.Contains(rel, "/dist/") ||
 		strings.HasSuffix(rel, ".pb.go") ||
 		strings.HasSuffix(rel, ".connect.go")

@@ -1,7 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { create } from 'zustand';
 
 const STORAGE_KEY = 'memoh:active-team-id';
-const listeners = new Set<() => void>();
 
 function readStoredTeamId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -13,37 +12,42 @@ function readStoredTeamId(): string | null {
   }
 }
 
-let activeTeamId: string | null = readStoredTeamId();
-
-export function getActiveTeamId(): string | null {
-  return activeTeamId;
-}
-
-export function setActiveTeamId(next: string | null): void {
-  const normalized = next?.trim() || null;
-  if (activeTeamId === normalized) return;
-  activeTeamId = normalized;
+function writeStoredTeamId(teamId: string | null): void {
+  if (typeof window === 'undefined') return;
   try {
-    if (normalized) {
-      window.localStorage.setItem(STORAGE_KEY, normalized);
+    if (teamId) {
+      window.localStorage.setItem(STORAGE_KEY, teamId);
     } else {
       window.localStorage.removeItem(STORAGE_KEY);
     }
   } catch {
     // Ignore storage restrictions in private browsing mode.
   }
-  for (const listener of listeners) {
-    listener();
-  }
 }
 
-function subscribe(callback: () => void): () => void {
-  listeners.add(callback);
-  return () => {
-    listeners.delete(callback);
-  };
+export interface TeamStoreState {
+  readonly activeTeamId: string | null;
+  readonly setActiveTeamId: (next: string | null) => void;
+}
+
+export const useTeamStore = create<TeamStoreState>((set, get) => ({
+  activeTeamId: readStoredTeamId(),
+  setActiveTeamId(next) {
+    const normalized = next?.trim() || null;
+    if (get().activeTeamId === normalized) return;
+    writeStoredTeamId(normalized);
+    set({ activeTeamId: normalized });
+  },
+}));
+
+export function getActiveTeamId(): string | null {
+  return useTeamStore.getState().activeTeamId;
+}
+
+export function setActiveTeamId(next: string | null): void {
+  useTeamStore.getState().setActiveTeamId(next);
 }
 
 export function useActiveTeamId(): string | null {
-  return useSyncExternalStore(subscribe, getActiveTeamId, () => null);
+  return useTeamStore((state) => state.activeTeamId);
 }

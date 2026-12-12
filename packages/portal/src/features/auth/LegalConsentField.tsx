@@ -1,6 +1,6 @@
+import { Checkbox } from '@memoh/ui';
 import { Fragment, useId } from 'react';
-import { useI18n } from '#shared/i18n';
-import { Checkbox } from '#shared/ui';
+import { useMessages } from '#shared/i18n';
 import { isSafeLegalDocumentUrl, resolveLegalDocumentLabel, type LegalDocumentDescriptor } from './legalDocuments';
 
 export interface LegalConsentFieldProps {
@@ -10,24 +10,24 @@ export interface LegalConsentFieldProps {
   readonly disabled?: boolean;
 }
 
-const DOCUMENTS_PLACEHOLDER = '{documents}';
+const DOCUMENTS_SENTINEL = '__MEMOH_LEGAL_DOCUMENTS__';
 
 function formatListSeparator(
   index: number,
   total: number,
   separators: {
-    readonly signupConsentListSeparator: string;
-    readonly signupConsentListPairConjunction: string;
-    readonly signupConsentListLastConjunction: string;
+    readonly separator: string;
+    readonly pairConjunction: string;
+    readonly lastConjunction: string;
   },
 ): string {
   if (total === 2 && index === 1) {
-    return separators.signupConsentListPairConjunction;
+    return separators.pairConjunction;
   }
   if (index === total - 1) {
-    return separators.signupConsentListLastConjunction;
+    return separators.lastConjunction;
   }
-  return separators.signupConsentListSeparator;
+  return separators.separator;
 }
 
 /**
@@ -36,7 +36,7 @@ function formatListSeparator(
  * document in a new tab never inadvertently toggles consent.
  */
 export function LegalConsentField({ documents, checked, onCheckedChange, disabled = false }: LegalConsentFieldProps) {
-  const { m } = useI18n();
+  const m = useMessages();
   const checkboxId = useId();
   const labelId = useId();
 
@@ -44,10 +44,24 @@ export function LegalConsentField({ documents, checked, onCheckedChange, disable
     return null;
   }
 
-  const template = m.auth.signupConsentTemplate;
-  const placeholderIdx = template.indexOf(DOCUMENTS_PLACEHOLDER);
-  const before = placeholderIdx >= 0 ? template.slice(0, placeholderIdx) : template;
-  const after = placeholderIdx >= 0 ? template.slice(placeholderIdx + DOCUMENTS_PLACEHOLDER.length) : '';
+  const renderedTemplate = m.auth_signupConsentTemplate({ documents: DOCUMENTS_SENTINEL });
+  const sentinelIdx = renderedTemplate.indexOf(DOCUMENTS_SENTINEL);
+  const before = sentinelIdx >= 0 ? renderedTemplate.slice(0, sentinelIdx) : renderedTemplate;
+  const after = sentinelIdx >= 0 ? renderedTemplate.slice(sentinelIdx + DOCUMENTS_SENTINEL.length) : '';
+
+  const localizedLegalDocTypes: Readonly<Record<string, string>> = {
+    terms_of_service: m.auth_legalDocTypes_terms_of_service(),
+    acceptable_use_policy: m.auth_legalDocTypes_acceptable_use_policy(),
+    privacy_policy: m.auth_legalDocTypes_privacy_policy(),
+    data_processing_addendum: m.auth_legalDocTypes_data_processing_addendum(),
+    cookie_policy: m.auth_legalDocTypes_cookie_policy(),
+  };
+
+  const separators = {
+    separator: m.auth_signupConsentListSeparator(),
+    pairConjunction: m.auth_signupConsentListPairConjunction(),
+    lastConjunction: m.auth_signupConsentListLastConjunction(),
+  };
 
   return (
     <div className="flex items-start gap-2.5 pt-0.5 text-left">
@@ -67,13 +81,13 @@ export function LegalConsentField({ documents, checked, onCheckedChange, disable
           </label>
         )}
         {documents.map((doc, index) => {
-          const label = resolveLegalDocumentLabel(doc.type, m.auth.legalDocTypes);
+          const label = resolveLegalDocumentLabel(doc.type, localizedLegalDocTypes);
           const safeUrl = isSafeLegalDocumentUrl(doc.url) ? doc.url.trim() : null;
           return (
             <Fragment key={`${doc.type}:${doc.version}`}>
               {index > 0 && (
                 <label htmlFor={checkboxId} className="cursor-pointer">
-                  {formatListSeparator(index, documents.length, m.auth)}
+                  {formatListSeparator(index, documents.length, separators)}
                 </label>
               )}
               {safeUrl ? (

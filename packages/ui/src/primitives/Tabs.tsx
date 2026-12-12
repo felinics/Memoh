@@ -1,0 +1,51 @@
+import { Tabs as BaseTabs } from '@base-ui/react/tabs';
+import type { ReactNode } from 'react';
+import { cn } from './cn';
+
+export interface TabItem<T extends string = string> {
+  readonly value: T;
+  readonly label: ReactNode;
+}
+
+export interface SegmentedTabsProps<T extends string = string> {
+  readonly value: T;
+  readonly onValueChange: (value: T) => void;
+  readonly items: readonly TabItem<T>[];
+  readonly className?: string;
+}
+
+export function SegmentedTabs<T extends string = string>({
+  value,
+  onValueChange,
+  items,
+  className,
+}: SegmentedTabsProps<T>) {
+  return (
+    <BaseTabs.Root
+      value={value}
+      onValueChange={(next) => {
+        const matched = items.find((item) => item.value === next);
+        if (matched) {
+          onValueChange(matched.value);
+        }
+      }}
+    >
+      <BaseTabs.List
+        className={cn(
+          'inline-flex items-center gap-0.5 rounded-[var(--radius-control)] border border-line bg-segment-track p-0.5',
+          className,
+        )}
+      >
+        {items.map((item) => (
+          <BaseTabs.Tab
+            key={item.value}
+            value={item.value}
+            className="inline-flex h-7 cursor-pointer items-center justify-center rounded-[calc(var(--radius-control)-2px)] px-3 text-[12.5px] font-medium text-ink-2 outline-none transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/40 data-[selected]:bg-surface data-[selected]:text-ink data-[selected]:shadow-xs"
+          >
+            {item.label}
+          </BaseTabs.Tab>
+        ))}
+      </BaseTabs.List>
+    </BaseTabs.Root>
+  );
+}

@@ -1,10 +1,10 @@
+import { CalloutBanner, IconButton, cn } from '@memoh/ui';
 import { Moon, Sun } from 'lucide-react';
 import type { ReactNode } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
-import { SUPPORTED_LOCALES, useI18n } from '#shared/i18n';
-import { cn } from '#shared/lib/cn';
+import { SUPPORTED_LOCALES, useLocale, useMessages } from '#shared/i18n';
 import { useThemeMode } from '#shared/theme/colorMode';
-import { CalloutBanner, DotMatrixBg, IconButton } from '#shared/ui';
+import { DotMatrixBg } from './DotMatrixBg';
 
 export interface AuthShellProps {
   readonly headline: string;
@@ -15,7 +15,8 @@ export interface AuthShellProps {
 }
 
 export function AuthShell({ headline, subtitle, noticeText, noticeTone = 'warning', children }: AuthShellProps) {
-  const { m, locale, setLocale } = useI18n();
+  const m = useMessages();
+  const { locale, setLocale } = useLocale();
   const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
 
   const resolvedDark =
@@ -50,7 +51,7 @@ export function AuthShell({ headline, subtitle, noticeText, noticeTone = 'warnin
           ))}
         </div>
         <IconButton
-          label={resolvedDark ? m.appearance.themeLight : m.appearance.themeDark}
+          label={resolvedDark ? m.appearance_themeLight() : m.appearance_themeDark()}
           onClick={toggleTheme}
           className="border border-line bg-surface/80 backdrop-blur-sm"
         >

@@ -1,10 +1,11 @@
 import { MemohApiError } from '@memoh/api-sdk';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STEP_UP_REQUIRED_CODE } from '#shared/api/errors';
 import { useStepUp } from '#shared/auth/stepUpContext';
-import { I18nProvider } from '#shared/i18n';
+import { setActiveLocale } from '#shared/i18n';
 import { StepUpProvider } from './StepUpProvider';
 
 const mocks = vi.hoisted(() => ({
@@ -49,7 +50,7 @@ function StepUpHarness({ action }: { readonly action: () => Promise<string> }) {
 describe('StepUpProvider', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    window.localStorage.setItem('memoh:locale', 'en-US');
+    setActiveLocale('en-US');
     vi.clearAllMocks();
   });
 
@@ -58,6 +59,7 @@ describe('StepUpProvider', () => {
   });
 
   it('intercepts iam.step_up_required by error code, verifies step-up, and replays the action once', async () => {
+    const user = userEvent.setup();
     const stepUpErr = new MemohApiError({
       kind: 'permission_denied',
       code: STEP_UP_REQUIRED_CODE,
@@ -80,18 +82,19 @@ describe('StepUpProvider', () => {
     mocks.verifyStepUp.mockResolvedValue({});
 
     render(
-      <I18nProvider>
-        <StepUpProvider>
-          <StepUpHarness action={action} />
-        </StepUpProvider>
-      </I18nProvider>,
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
 
-    const totpInput = await screen.findByLabelText('Authenticator code');
-    fireEvent.change(totpInput, { target: { value: '654321' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Verify & continue' }));
+    const totpGroup = await screen.findByLabelText('Authenticator code');
+    const totpSlots = within(totpGroup).getAllByRole('textbox');
+    expect(totpSlots).toHaveLength(6);
+    await user.click(totpSlots[0]);
+    await user.paste('654321');
+    await user.click(screen.getByRole('button', { name: 'Verify & continue' }));
 
     await waitFor(() => {
       expect(mocks.verifyStepUp).toHaveBeenCalledWith({
@@ -124,11 +127,9 @@ describe('StepUpProvider', () => {
     const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(otherErr);
 
     render(
-      <I18nProvider>
-        <StepUpProvider>
-          <StepUpHarness action={action} />
-        </StepUpProvider>
-      </I18nProvider>,
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));

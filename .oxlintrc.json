@@ -10,7 +10,7 @@
     "browser": true,
     "es2024": true
   },
-  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/src/gen/**", "**/e2e-artifacts/**"],
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/src/gen/**", "**/src/paraglide/**", "**/e2e-artifacts/**"],
   "rules": {
     "react/react-in-jsx-scope": "off",
     "react/jsx-no-target-blank": "error",
@@ -28,7 +28,7 @@
     "import/no-cycle": "error",
     "import/no-self-import": "error",
     "import/no-duplicates": "error",
-    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }],
+    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css", "@fontsource-variable/*"] }],
     "jsx-a11y/media-has-caption": "off",
     "jsx-a11y/no-autofocus": "off",
     "no-console": "error"

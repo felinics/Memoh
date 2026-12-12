@@ -1,5 +1,7 @@
 @import 'tailwindcss';
+@import '@memoh/ui/tokens.css';
 @import '@memoh/portal/styles.css';
+@source '../../../packages/ui/src';
 @source '../../../packages/portal/src';
 
 @custom-variant dark (&:where(.dark, .dark *));

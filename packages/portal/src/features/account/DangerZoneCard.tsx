@@ -1,18 +1,18 @@
+import { AlertDialog, Button, SettingsRow, SettingsSection } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { formatErrorMessage } from '#shared/api/errors';
 import { useStepUp } from '#shared/auth/stepUpContext';
-import { useI18n } from '#shared/i18n';
+import { useMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
-import { AlertDialog, Button, SettingsRow, SettingsSection } from '#shared/ui';
 
 export function DangerZoneCard() {
-  const { m } = useI18n();
+  const m = useMessages();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { runWithStepUp } = useStepUp();
@@ -26,19 +26,19 @@ export function DangerZoneCard() {
       clearPendingMfaChallenge();
       setErrorTrackingPrincipal(null);
       queryClient.clear();
-      await navigate('/login', { replace: true });
+      await navigate({ to: '/login', replace: true });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   return (
     <>
-      <SettingsSection title={m.account.dangerSection}>
-        <SettingsRow label={m.account.deleteAccount} description={m.account.deleteAccountDesc} stack="sm">
+      <SettingsSection title={m.account_dangerSection()}>
+        <SettingsRow label={m.account_deleteAccount()} description={m.account_deleteAccountDesc()} stack="sm">
           <Button variant="dangerGhost" size="xs" onClick={() => setConfirmOpen(true)}>
-            {m.account.deleteAccount}
+            {m.account_deleteAccount()}
           </Button>
         </SettingsRow>
       </SettingsSection>
@@ -46,10 +46,10 @@ export function DangerZoneCard() {
       <AlertDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={m.account.deleteAccountConfirmTitle}
-        description={m.account.deleteAccountConfirmDesc}
-        confirmLabel={m.account.deleteAccount}
-        cancelLabel={m.common.cancel}
+        title={m.account_deleteAccountConfirmTitle()}
+        description={m.account_deleteAccountConfirmDesc()}
+        confirmLabel={m.account_deleteAccount()}
+        cancelLabel={m.common_cancel()}
         tone="danger"
         loading={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}

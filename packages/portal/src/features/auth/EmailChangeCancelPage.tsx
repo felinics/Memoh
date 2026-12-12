@@ -1,12 +1,13 @@
+import { Button, CalloutBanner, SurfaceCard } from '@memoh/ui';
 import { useMutation } from '@tanstack/react-query';
+import { Link, useLocation } from '@tanstack/react-router';
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { accountClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
-import { useI18n } from '#shared/i18n';
-import { Button, CalloutBanner, DotMatrixBg, SurfaceCard } from '#shared/ui';
+import { useMessages } from '#shared/i18n';
+import { DotMatrixBg } from './DotMatrixBg';
 
 function readFragmentToken(): string {
   if (typeof window === 'undefined') return '';
@@ -20,8 +21,9 @@ function readFragmentToken(): string {
  * requires an explicit user click to submit CancelEmailChange with the #mc_ecc_ fragment token.
  */
 export function EmailChangeCancelPage() {
-  const { m } = useI18n();
-  const [searchParams] = useSearchParams();
+  const m = useMessages();
+  const location = useLocation();
+  const searchParams = new URLSearchParams(location.searchStr);
   const statusParam = searchParams.get('status')?.trim().toLowerCase() ?? '';
   const [token] = useState<string>(readFragmentToken);
   const [canceled, setCanceled] = useState(statusParam === 'canceled');
@@ -33,46 +35,48 @@ export function EmailChangeCancelPage() {
       if (typeof window !== 'undefined' && window.location.hash) {
         window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
       }
-      toast.success(m.auth.emailChangeCanceled);
+      toast.success(m.auth_emailChangeCanceled());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   return (
     <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-page px-4 py-10 text-ink">
       <DotMatrixBg className="absolute inset-0" />
-      <SurfaceCard className="relative z-10 w-full max-w-[440px] p-6">
-        <div className="mb-5 flex items-center gap-3">
-          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-9" />
-          <h1 className="text-[17px] font-medium text-ink">{m.auth.emailChangeCancelTitle}</h1>
+      <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-2xl p-6">
+        <div className="mb-6 flex items-center gap-3">
+          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-9 shrink-0 select-none" />
+          <h1 className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
+            {m.auth_emailChangeCancelTitle()}
+          </h1>
         </div>
 
         {canceled ? (
           <div className="flex flex-col gap-4">
-            <CalloutBanner tone="ok">{m.auth.emailChangeCanceled}</CalloutBanner>
+            <CalloutBanner tone="ok">{m.auth_emailChangeCanceled()}</CalloutBanner>
             <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
-              {m.auth.signIn}
+              {m.auth_signIn()}
             </Link>
           </div>
         ) : !token || statusParam === 'invalid' ? (
           <div className="flex flex-col gap-4">
-            <CalloutBanner tone="danger">{m.auth.emailChangeInvalid}</CalloutBanner>
+            <CalloutBanner tone="danger">{m.auth_emailChangeInvalid()}</CalloutBanner>
             <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
-              {m.auth.signIn}
+              {m.auth_signIn()}
             </Link>
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            <p className="text-[13.5px] leading-relaxed text-ink-2">{m.auth.emailChangeCancelDesc}</p>
+            <p className="text-[13.5px] leading-relaxed text-ink-2">{m.auth_emailChangeCancelDesc()}</p>
             <Button
               variant="danger"
               className="w-full"
               loading={cancelMutation.isPending}
               onClick={() => cancelMutation.mutate()}
             >
-              {m.auth.emailChangeCancelConfirm}
+              {m.auth_emailChangeCancelConfirm()}
             </Button>
           </div>
         )}

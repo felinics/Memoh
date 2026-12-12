@@ -1,8 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider } from '#shared/i18n';
+import { setActiveLocale } from '#shared/i18n';
 import { EmailChangeCancelPage } from './EmailChangeCancelPage';
 
 const mocks = vi.hoisted(() => ({
@@ -20,16 +27,30 @@ function renderCancelPage(initialEntry = '/settings/email-change') {
     defaultOptions: { queries: { retry: false } },
   });
 
+  const rootRoute = createRootRoute({
+    component: () => <Outlet />,
+  });
+  const cancelRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/email-change',
+    component: EmailChangeCancelPage,
+  });
+  const loginRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login',
+    component: () => <div data-testid="login-route">Login</div>,
+  });
+
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([cancelRoute, loginRoute]),
+    history: createMemoryHistory({
+      initialEntries: [initialEntry],
+    }),
+  });
+
   return render(
     <QueryClientProvider client={qc}>
-      <I18nProvider>
-        <MemoryRouter initialEntries={[initialEntry]}>
-          <Routes>
-            <Route path="/settings/email-change" element={<EmailChangeCancelPage />} />
-            <Route path="/login" element={<div data-testid="login-route">Login</div>} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -37,7 +58,7 @@ function renderCancelPage(initialEntry = '/settings/email-change') {
 describe('EmailChangeCancelPage', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    window.localStorage.setItem('memoh:locale', 'en-US');
+    setActiveLocale('en-US');
     window.history.replaceState(null, '', '/settings/email-change');
     vi.clearAllMocks();
   });
@@ -53,7 +74,7 @@ describe('EmailChangeCancelPage', () => {
 
     renderCancelPage('/settings/email-change');
 
-    const confirmBtn = screen.getByRole('button', { name: 'Confirm cancellation' });
+    const confirmBtn = await screen.findByRole('button', { name: 'Confirm cancellation' });
     expect(mocks.cancelEmailChange).not.toHaveBeenCalled();
 
     fireEvent.click(confirmBtn);
@@ -69,12 +90,12 @@ describe('EmailChangeCancelPage', () => {
     expect(window.location.hash).toBe('');
   });
 
-  it('shows invalid token banner when fragment token is missing', () => {
+  it('shows invalid token banner when fragment token is missing', async () => {
     window.history.replaceState(null, '', '/settings/email-change');
 
     renderCancelPage('/settings/email-change');
 
-    expect(screen.getByText('This cancellation link is missing a valid token or has expired.')).toBeTruthy();
+    expect(await screen.findByText('This cancellation link is missing a valid token or has expired.')).toBeTruthy();
     expect(mocks.cancelEmailChange).not.toHaveBeenCalled();
   });
 });

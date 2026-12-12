@@ -5,10 +5,10 @@
   "type": "module",
   "description": "Open-source Memoh 2.0 customer web portal host application",
   "scripts": {
-    "dev": "vite",
+    "dev": "pnpm --filter @memoh/portal run i18n:compile && vite",
     "build": "pnpm run typecheck && vite build",
-    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
-    "test": "vitest run && node ./scripts/check-architecture.mjs && pnpm run lint:quiet && pnpm run format:check",
+    "typecheck": "pnpm --filter @memoh/portal run i18n:compile && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "pnpm --filter @memoh/portal run i18n:compile && vitest run && node ./scripts/check-architecture.mjs && pnpm run lint:quiet && pnpm run format:check",
     "check:arch": "node ./scripts/check-architecture.mjs",
     "lint": "oxlint -c ../../.oxlintrc.json --type-aware src vite.config.ts vitest.config.ts",
     "lint:quiet": "oxlint -c ../../.oxlintrc.json --type-aware --quiet src vite.config.ts vitest.config.ts",
@@ -19,15 +19,18 @@
   "dependencies": {
     "@memoh/api-sdk": "workspace:*",
     "@memoh/portal": "workspace:*",
+    "@memoh/ui": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@rolldown/plugin-babel": "^0.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "babel-plugin-react-compiler": "^1.0.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",

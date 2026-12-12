@@ -1,7 +1,16 @@
 import { AuthOutcome, MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  useLocation,
+} from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
 import {
@@ -10,7 +19,7 @@ import {
   type PortalAuthViewProps,
   type PortalPlugin,
 } from '#shared/extensions/types';
-import { I18nProvider } from '#shared/i18n';
+import { setActiveLocale } from '#shared/i18n';
 import { LoginPage } from './LoginPage';
 
 const mocks = vi.hoisted(() => ({
@@ -66,7 +75,7 @@ const mockWaitlistPlugin: PortalPlugin = {
 
 function SignupCompleteEcho() {
   const location = useLocation();
-  return <div data-testid="signup-complete-route">{`${location.pathname}${location.search}`}</div>;
+  return <div data-testid="signup-complete-route">{`${location.pathname}${location.searchStr}`}</div>;
 }
 
 function renderLoginPage(options?: {
@@ -79,20 +88,42 @@ function renderLoginPage(options?: {
   });
   const extensions = resolvePortalExtensions(options?.plugins ?? []);
 
+  const rootRoute = createRootRoute({
+    component: () => <Outlet />,
+  });
+  const loginRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login',
+    component: () => <LoginPage onOAuthNavigate={options?.onOAuthNavigate} />,
+  });
+  const signupCompleteRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/signup/complete',
+    component: SignupCompleteEcho,
+  });
+  const homeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: () => <div data-testid="home-route">Home</div>,
+  });
+  const notificationsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/notifications',
+    component: () => <div data-testid="notifications-route">Notifications</div>,
+  });
+
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([loginRoute, signupCompleteRoute, homeRoute, notificationsRoute]),
+    history: createMemoryHistory({
+      initialEntries: [options?.initialEntry ?? '/login'],
+    }),
+  });
+
   return render(
     <QueryClientProvider client={qc}>
-      <I18nProvider>
-        <PortalExtensionsProvider extensions={extensions}>
-          <MemoryRouter initialEntries={[options?.initialEntry ?? '/login']}>
-            <Routes>
-              <Route path="/login" element={<LoginPage onOAuthNavigate={options?.onOAuthNavigate} />} />
-              <Route path="/signup/complete" element={<SignupCompleteEcho />} />
-              <Route path="/" element={<div data-testid="home-route">Home</div>} />
-              <Route path="/notifications" element={<div data-testid="notifications-route">Notifications</div>} />
-            </Routes>
-          </MemoryRouter>
-        </PortalExtensionsProvider>
-      </I18nProvider>
+      <PortalExtensionsProvider extensions={extensions}>
+        <RouterProvider router={router} />
+      </PortalExtensionsProvider>
     </QueryClientProvider>,
   );
 }
@@ -100,7 +131,7 @@ function renderLoginPage(options?: {
 describe('LoginPage', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    window.localStorage.setItem('memoh:locale', 'en-US');
+    setActiveLocale('en-US');
     vi.clearAllMocks();
   });
 
@@ -189,6 +220,33 @@ describe('LoginPage', () => {
     expect(await screen.findByTestId('notifications-route')).toBeTruthy();
   });
 
+  it('displays Zod FieldError validation alert on invalid email address before calling RPC', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['password'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage();
+
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'not-an-email' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'SecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mocks.loginWithPassword).not.toHaveBeenCalled();
+  });
+
   it('renders OIDC-only login without fabricating password/OTP forms and builds exact redirect URL', async () => {
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
@@ -223,6 +281,7 @@ describe('LoginPage', () => {
   });
 
   it('renders OTP-only flow with invite code toggle and waitlist plugin slot', async () => {
+    const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'hosted',
       cellId: 'us-east-1',
@@ -260,9 +319,12 @@ describe('LoginPage', () => {
       });
     });
 
-    const otpInput = await screen.findByLabelText('Verification code');
-    fireEvent.change(otpInput, { target: { value: '123456' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Verify & sign in' }));
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const otpSlots = within(otpGroup).getAllByRole('textbox');
+    expect(otpSlots).toHaveLength(6);
+    await user.click(otpSlots[0]);
+    await user.paste('123456');
+    await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
     expect(await screen.findByTestId('waitlist-view')).toBeTruthy();
     expect(screen.getByText('Signups are currently gated by waitlist.')).toBeTruthy();
@@ -372,6 +434,7 @@ describe('LoginPage', () => {
   });
 
   it('routes OTP AUTH_OUTCOME_SIGNUP_REQUIRED to /signup/complete preserving safe return_to', async () => {
+    const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'hosted',
       cellId: 'us-east-1',
@@ -397,8 +460,11 @@ describe('LoginPage', () => {
     fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'newuser@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
 
-    fireEvent.change(await screen.findByLabelText('Verification code'), { target: { value: '654321' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Verify & sign in' }));
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const otpSlots = within(otpGroup).getAllByRole('textbox');
+    await user.click(otpSlots[0]);
+    await user.paste('654321');
+    await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
     const routeEcho = await screen.findByTestId('signup-complete-route');
     expect(routeEcho.textContent).toBe('/signup/complete?return_to=%2Fnotifications');

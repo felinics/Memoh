@@ -14,6 +14,9 @@
             (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.classList.toggle('dark', dark);
           document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          var rawLocale = (localStorage.getItem('memoh:locale') || '').toLowerCase();
+          document.documentElement.lang =
+            rawLocale.indexOf('zh') === 0 ? 'zh-CN' : rawLocale.indexOf('ja') === 0 ? 'ja-JP' : 'en-US';
         } catch (_e) {}
       })();
     </script>

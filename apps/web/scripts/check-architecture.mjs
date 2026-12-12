@@ -17,6 +17,7 @@ const IMPORT_RE =
 
 const FORBIDDEN_SCOPED_PREFIX = ['@memoh', 'cloud'].join('-') + '/';
 const FORBIDDEN_SENTRY_PREFIX = ['@sentry', ''].join('/');
+const FORBIDDEN_REACT_ROUTER_RE = /^react-router($|\/)/;
 const FORBIDDEN_CONTRACT_SUBPATH_RE = /(?:^|\/)(?:admin|internal)(?:$|\/)/;
 const ENTRY_GZIP_BUDGET_KB = 180;
 
@@ -55,6 +56,10 @@ for (const absPath of files) {
 
     if (spec.startsWith(FORBIDDEN_SCOPED_PREFIX)) {
       errors.push(`[isolation] ${relPath}: OSS host app must not import hosted package "${spec}"`);
+    }
+
+    if (FORBIDDEN_REACT_ROUTER_RE.test(spec)) {
+      errors.push(`[router] ${relPath}: react-router import "${spec}" is forbidden; use @tanstack/react-router`);
     }
 
     if (!spec.startsWith('.') && FORBIDDEN_CONTRACT_SUBPATH_RE.test(spec)) {

@@ -8,9 +8,17 @@ import {
   type PendingSignup,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  useLocation,
+} from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ADMISSION_DENIED_CODE,
@@ -19,7 +27,7 @@ import {
   SIGNUP_TICKET_INVALID_CODE,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { I18nProvider, useI18n, type PortalMessages } from '#shared/i18n';
+import { getMessages, setActiveLocale, type PortalMessages } from '#shared/i18n';
 import { clearPendingSignupReturnTo, setPendingSignupReturnTo } from '#shared/session/signupSession';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import { SignupCompletePage } from './SignupCompletePage';
@@ -82,37 +90,49 @@ function makePendingSignup(overrides: Partial<PendingSignup> = {}): PendingSignu
 
 function RouteEcho({ testId }: { readonly testId: string }) {
   const location = useLocation();
-  return <div data-testid={testId}>{`${location.pathname}${location.search}`}</div>;
+  return <div data-testid={testId}>{`${location.pathname}${location.searchStr}`}</div>;
 }
 
-function renderSignupComplete(options?: {
-  readonly initialEntry?: string;
-  readonly onMessages?: (messages: PortalMessages) => void;
-}) {
+function renderSignupComplete(options?: { readonly initialEntry?: string }) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
 
-  function MessagesProbe() {
-    const { m } = useI18n();
-    options?.onMessages?.(m);
-    return null;
-  }
+  const rootRoute = createRootRoute({
+    component: () => <Outlet />,
+  });
+  const signupCompleteRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/signup/complete',
+    component: SignupCompletePage,
+  });
+  const loginRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login',
+    component: () => <RouteEcho testId="login-route" />,
+  });
+  const notificationsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/notifications',
+    component: () => <RouteEcho testId="notifications-route" />,
+  });
+  const homeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: () => <RouteEcho testId="home-route" />,
+  });
+
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([signupCompleteRoute, loginRoute, notificationsRoute, homeRoute]),
+    history: createMemoryHistory({
+      initialEntries: [options?.initialEntry ?? '/signup/complete'],
+    }),
+  });
 
   const view = render(
     <QueryClientProvider client={qc}>
-      <I18nProvider>
-        <MessagesProbe />
-        <MemoryRouter initialEntries={[options?.initialEntry ?? '/signup/complete']}>
-          <Routes>
-            <Route path="/signup/complete" element={<SignupCompletePage />} />
-            <Route path="/login" element={<RouteEcho testId="login-route" />} />
-            <Route path="/notifications" element={<RouteEcho testId="notifications-route" />} />
-            <Route path="/" element={<RouteEcho testId="home-route" />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 
@@ -122,7 +142,7 @@ function renderSignupComplete(options?: {
 describe('SignupCompletePage', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    window.localStorage.setItem('memoh:locale', 'en-US');
+    setActiveLocale('en-US');
     clearPendingSignupReturnTo();
     setActiveTeamId(null);
     vi.clearAllMocks();
@@ -599,30 +619,23 @@ describe('SignupCompletePage', () => {
         pendingSignup: makePendingSignup(),
       });
 
-      window.localStorage.setItem('memoh:locale', targetLocale);
-      let captured: PortalMessages | null = null;
-      renderSignupComplete({
-        onMessages(messages) {
-          captured = messages;
-        },
-      });
-
-      const resolved = captured as PortalMessages | null;
-      expect(resolved).not.toBeNull();
-      if (!resolved) return;
+      setActiveLocale(targetLocale);
+      const resolved: PortalMessages = getMessages(targetLocale);
+      renderSignupComplete();
 
       expect(await screen.findByText('alice@example.com')).toBeTruthy();
-      expect(screen.getByRole('heading', { name: resolved.auth.signupCompleteTitle })).toBeTruthy();
-      expect(screen.getByRole('link', { name: resolved.auth.legalDocTypes.terms_of_service })).toBeTruthy();
-      expect(screen.getByRole('link', { name: resolved.auth.legalDocTypes.acceptable_use_policy })).toBeTruthy();
-      expect(screen.getByRole('link', { name: resolved.auth.legalDocTypes.privacy_policy })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: resolved.auth_signupCompleteTitle() })).toBeTruthy();
+      expect(screen.getByRole('link', { name: resolved.auth_legalDocTypes_terms_of_service() })).toBeTruthy();
+      expect(screen.getByRole('link', { name: resolved.auth_legalDocTypes_acceptable_use_policy() })).toBeTruthy();
+      expect(screen.getByRole('link', { name: resolved.auth_legalDocTypes_privacy_policy() })).toBeTruthy();
 
       const checkbox = screen.getByRole('checkbox');
       const labelledBy = checkbox.getAttribute('aria-labelledby');
       expect(labelledBy).toBeTruthy();
       const labelEl = labelledBy ? document.getElementById(labelledBy) : null;
-      const expectedBefore = resolved.auth.signupConsentTemplate.split('{documents}')[0] ?? '';
-      const expectedAfter = resolved.auth.signupConsentTemplate.split('{documents}')[1] ?? '';
+      const sentinel = '__SENTINEL__';
+      const template = resolved.auth_signupConsentTemplate({ documents: sentinel });
+      const [expectedBefore = '', expectedAfter = ''] = template.split(sentinel);
       expect(labelEl?.textContent?.startsWith(expectedBefore)).toBe(true);
       expect(labelEl?.textContent?.endsWith(expectedAfter)).toBe(true);
     },

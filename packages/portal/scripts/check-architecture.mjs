@@ -16,12 +16,14 @@ const IMPORT_RE =
 const FORBIDDEN_SCOPED_PREFIX = ['@memoh', 'cloud'].join('-') + '/';
 const FORBIDDEN_SENTRY_PREFIX = ['@sentry', ''].join('/');
 const FORBIDDEN_CONTRACT_SUBPATH_RE = /(?:^|\/)(?:admin|internal)(?:$|\/)/;
+const FORBIDDEN_LEGACY_ROUTER_RE = /^react-router($|\/)/;
 
 function walkSourceFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (entry.name === 'paraglide') continue;
       walkSourceFiles(full, out);
     } else if (
       SOURCE_EXTS.has(extname(entry.name)) &&
@@ -49,6 +51,7 @@ function resolveInternal(fromFile, spec) {
     base,
     `${base}.ts`,
     `${base}.tsx`,
+    `${base}.js`,
     join(base, 'index.ts'),
     join(base, 'index.tsx'),
   ];
@@ -62,12 +65,12 @@ function resolveInternal(fromFile, spec) {
 
 function classifyLayer(relPath) {
   if (relPath === 'index.ts') return { layer: 'index', feature: null };
+  if (relPath.startsWith('paraglide/')) return { layer: 'paraglide', feature: null };
   if (relPath.startsWith('app/')) return { layer: 'app', feature: null };
   if (relPath.startsWith('shared/lib/')) return { layer: 'shared:lib', feature: null };
   if (relPath.startsWith('shared/theme/')) return { layer: 'shared:theme', feature: null };
   if (relPath.startsWith('shared/i18n/')) return { layer: 'shared:i18n', feature: null };
   if (relPath.startsWith('shared/session/')) return { layer: 'shared:session', feature: null };
-  if (relPath.startsWith('shared/ui/')) return { layer: 'shared:ui', feature: null };
   if (relPath.startsWith('shared/api/')) return { layer: 'shared:api', feature: null };
   if (relPath.startsWith('shared/auth/')) return { layer: 'shared:auth', feature: null };
   if (relPath.startsWith('shared/extensions/')) return { layer: 'shared:extensions', feature: null };
@@ -84,16 +87,14 @@ function classifyLayer(relPath) {
 const ALLOWED_INTERNAL_DEPS = {
   'shared:lib': new Set(['shared:lib']),
   'shared:theme': new Set(['shared:lib', 'shared:theme']),
-  'shared:i18n': new Set(['shared:lib', 'shared:i18n']),
+  'shared:i18n': new Set(['shared:lib', 'shared:i18n', 'paraglide']),
   'shared:session': new Set(['shared:lib', 'shared:session']),
-  'shared:ui': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:ui', 'assets']),
-  'shared:api': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:session', 'shared:ui', 'shared:api']),
+  'shared:api': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:session', 'shared:api']),
   'shared:auth': new Set([
     'shared:lib',
     'shared:theme',
     'shared:i18n',
     'shared:session',
-    'shared:ui',
     'shared:api',
     'shared:auth',
   ]),
@@ -102,7 +103,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:theme',
     'shared:i18n',
     'shared:session',
-    'shared:ui',
     'shared:api',
     'shared:auth',
     'shared:extensions',
@@ -112,7 +112,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:theme',
     'shared:i18n',
     'shared:session',
-    'shared:ui',
     'shared:api',
     'shared:auth',
     'shared:extensions',
@@ -123,7 +122,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:theme',
     'shared:i18n',
     'shared:session',
-    'shared:ui',
     'shared:api',
     'shared:auth',
     'shared:extensions',
@@ -136,7 +134,6 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:theme',
     'shared:i18n',
     'shared:session',
-    'shared:ui',
     'shared:api',
     'shared:auth',
     'shared:extensions',
@@ -148,8 +145,7 @@ const ALLOWED_INTERNAL_DEPS = {
 };
 
 const FORBIDDEN_EXTERNAL_BY_LAYER = {
-  'shared:lib': [/^react($|\/)/, /^react-dom($|\/)/, /^react-router($|\/)/, /^@tanstack\//, /^@memoh\/api-sdk/],
-  'shared:ui': [/^@memoh\/api-sdk/],
+  'shared:lib': [/^react($|\/)/, /^react-dom($|\/)/, /^@tanstack\//, /^@memoh\/api-sdk/, /^@memoh\/ui($|\/)/],
 };
 
 const files = walkSourceFiles(srcRoot);
@@ -179,6 +175,10 @@ for (const absPath of files) {
     if (spec === '..' || spec.startsWith('../')) {
       errors.push(`[imports] ${relPath}: cross-directory import "${spec}" must use a "#..." subpath import`);
       continue;
+    }
+
+    if (FORBIDDEN_LEGACY_ROUTER_RE.test(spec)) {
+      errors.push(`[router] ${relPath}: "${spec}" is forbidden; use @tanstack/react-router`);
     }
 
     if (spec.startsWith(FORBIDDEN_SENTRY_PREFIX)) {

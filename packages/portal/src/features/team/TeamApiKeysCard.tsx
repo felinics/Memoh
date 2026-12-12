@@ -1,13 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Key, Plus } from 'lucide-react';
-import { useState } from 'react';
-import { toast } from 'sonner';
-import { credentialClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
-import { portalQueryKeys } from '#shared/api/queryKeys';
-import { useI18n } from '#shared/i18n';
-import { formatDateTime } from '#shared/lib/format';
-import { useActiveTeamId } from '#shared/session/teamStore';
+import { zodResolver } from '@hookform/resolvers/zod';
 import {
   Badge,
   Button,
@@ -15,17 +6,41 @@ import {
   CopyButton,
   CursorPagination,
   Dialog,
+  FieldStack,
   Input,
+  SecretInput,
   SectionAction,
   Select,
   SettingsRow,
   SettingsSection,
-} from '#shared/ui';
+} from '@memoh/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Key, Plus } from 'lucide-react';
+import { useId, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
+import { toast } from 'sonner';
+import { z } from 'zod';
+import { credentialClient } from '#shared/api/clients';
+import { formatErrorMessage } from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { useLocale, useMessages } from '#shared/i18n';
+import { formatDateTime } from '#shared/lib/format';
+import { useActiveTeamId } from '#shared/session/teamStore';
+
+const createTeamApiKeySchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  environment: z.enum(['live', 'test']),
+});
+
+type CreateTeamApiKeyFormValues = z.infer<typeof createTeamApiKeySchema>;
 
 export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boolean }) {
-  const { m, locale } = useI18n();
+  const m = useMessages();
+  const { locale } = useLocale();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
+  const apiKeyNameId = useId();
+  const apiKeyEnvId = useId();
 
   const [cursorState, setCursorState] = useState<{ readonly teamId: string | null; readonly token: string }>({
     teamId: activeTeamId,
@@ -34,9 +49,20 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
   const pageToken = cursorState.teamId === activeTeamId ? cursorState.token : '';
   const setPageToken = (token: string) => setCursorState({ teamId: activeTeamId, token });
   const [apiKeyOpen, setApiKeyOpen] = useState(false);
-  const [apiKeyName, setApiKeyName] = useState('');
-  const [apiKeyEnv, setApiKeyEnv] = useState('live');
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<CreateTeamApiKeyFormValues>({
+    resolver: zodResolver(createTeamApiKeySchema),
+    defaultValues: { name: '', environment: 'live' },
+  });
+
+  const watchedApiKeyName = useWatch({ control, name: 'name' }) ?? '';
 
   const apiKeysQuery = useQuery({
     queryKey: portalQueryKeys.teamApiKeys(activeTeamId, pageToken),
@@ -45,19 +71,19 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
   });
 
   const createApiKeyMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (values: CreateTeamApiKeyFormValues) =>
       credentialClient.createTeamAPIKey({
-        name: apiKeyName.trim(),
+        name: values.name,
         scopes: ['iam:team:read'],
-        environment: apiKeyEnv,
+        environment: values.environment,
       }),
     onSuccess(resp) {
       setRevealedKey(resp.rawKey);
-      setApiKeyName('');
+      reset({ name: '', environment: 'live' });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -69,7 +95,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -77,10 +103,10 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
     mutationFn: (keyId: string) => credentialClient.revokeTeamAPIKey({ keyId }),
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -91,18 +117,18 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
   return (
     <>
       <SettingsSection
-        title={m.team.apiKeysSection}
+        title={m.team_apiKeysSection()}
         action={
           canManageTeam ? (
             <SectionAction
               onClick={() => {
                 setRevealedKey(null);
-                setApiKeyName('');
+                reset({ name: '', environment: 'live' });
                 setApiKeyOpen(true);
               }}
             >
               <Plus size={13} />
-              {m.team.createApiKey}
+              {m.team_createApiKey()}
             </SectionAction>
           ) : undefined
         }
@@ -112,8 +138,8 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
               prevPageToken={prevPageToken}
               nextPageToken={nextPageToken}
               loading={apiKeysQuery.isFetching}
-              prevLabel={m.common.prev}
-              nextLabel={m.common.next}
+              prevLabel={m.common_prev()}
+              nextLabel={m.common_next()}
               onNavigate={setPageToken}
             />
           ) : undefined
@@ -121,7 +147,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       >
         {apiKeys.length === 0 ? (
           <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.common.empty}</span>
+            <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
           </SettingsRow>
         ) : (
           apiKeys.map((key) => {
@@ -133,7 +159,9 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                 label={
                   <span className="inline-flex items-center gap-2">
                     <span>{key.name}</span>
-                    <Badge tone={isRevoked ? 'neutral' : 'ok'}>{isRevoked ? m.common.revoked : m.common.active}</Badge>
+                    <Badge tone={isRevoked ? 'neutral' : 'ok'}>
+                      {isRevoked ? m.common_revoked() : m.common_active()}
+                    </Badge>
                   </span>
                 }
                 description={`${key.keyPrefix}… · ${key.environment} · ${formatDateTime(key.createdAt, locale)}`}
@@ -146,7 +174,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                       disabled={rotateApiKeyMutation.isPending}
                       onClick={() => rotateApiKeyMutation.mutate(key.id)}
                     >
-                      {m.account.rotate}
+                      {m.account_rotate()}
                     </Button>
                     <Button
                       variant="dangerGhost"
@@ -154,7 +182,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                       disabled={revokeApiKeyMutation.isPending}
                       onClick={() => revokeApiKeyMutation.mutate(key.id)}
                     >
-                      {m.team.revoke}
+                      {m.team_revoke()}
                     </Button>
                   </div>
                 )}
@@ -164,54 +192,68 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
         )}
       </SettingsSection>
 
-      <Dialog open={apiKeyOpen} onOpenChange={setApiKeyOpen} title={m.team.createApiKey} closeLabel={m.common.close}>
+      <Dialog
+        open={apiKeyOpen}
+        onOpenChange={setApiKeyOpen}
+        title={m.team_createApiKey()}
+        closeLabel={m.common_close()}
+      >
         {revealedKey ? (
           <div className="flex flex-col gap-3">
-            <CalloutBanner tone="warning">{m.account.secretOnceNotice}</CalloutBanner>
-            <div className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12.5px]">
-              <span className="min-w-0 flex-1 break-all">{revealedKey}</span>
-              <CopyButton value={revealedKey} copyLabel={m.common.copy} copiedLabel={m.common.copied} />
+            <CalloutBanner tone="warning">{m.account_secretOnceNotice()}</CalloutBanner>
+            <div className="flex items-center gap-2">
+              <SecretInput
+                readOnly
+                value={revealedKey}
+                aria-label={m.team_apiKeysSection()}
+                className="flex-1"
+                inputClassName="font-mono text-[12.5px]"
+              />
+              <CopyButton value={revealedKey} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
             </div>
             <div className="flex justify-end">
               <Button variant="primary" size="sm" onClick={() => setApiKeyOpen(false)}>
-                {m.common.close}
+                {m.common_close()}
               </Button>
             </div>
           </div>
         ) : (
           <form
-            className="flex flex-col gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              createApiKeyMutation.mutate();
-            }}
+            className="flex flex-col gap-3.5"
+            noValidate
+            onSubmit={(event) => void handleSubmit((values) => createApiKeyMutation.mutate(values))(event)}
           >
-            <Input
-              value={apiKeyName}
-              onChange={(event) => setApiKeyName(event.target.value)}
-              placeholder={m.team.apiKeyNamePlaceholder}
-              required
-            />
-            <Select
-              value={apiKeyEnv}
-              onChange={(event) => setApiKeyEnv(event.target.value)}
-              options={[
-                { value: 'live', label: 'live' },
-                { value: 'test', label: 'test' },
-              ]}
-            />
+            <FieldStack label={m.team_createApiKey()} htmlFor={apiKeyNameId} error={errors.name?.message} required>
+              <Input
+                id={apiKeyNameId}
+                placeholder={m.team_apiKeyNamePlaceholder()}
+                aria-invalid={Boolean(errors.name)}
+                {...register('name')}
+              />
+            </FieldStack>
+            <FieldStack label={m.account_patEnvLabel()} htmlFor={apiKeyEnvId} error={errors.environment?.message}>
+              <Select
+                id={apiKeyEnvId}
+                aria-invalid={Boolean(errors.environment)}
+                options={[
+                  { value: 'live', label: 'live' },
+                  { value: 'test', label: 'test' },
+                ]}
+                {...register('environment')}
+              />
+            </FieldStack>
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="secondary" size="sm" onClick={() => setApiKeyOpen(false)}>
-                {m.common.cancel}
+                {m.common_cancel()}
               </Button>
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
                 loading={createApiKeyMutation.isPending}
-                disabled={!apiKeyName.trim()}
+                disabled={!watchedApiKeyName.trim()}
               >
-                {m.common.create}
+                {m.common_create()}
               </Button>
             </div>
           </form>

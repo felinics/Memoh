@@ -1,11 +1,21 @@
 import type { SiteCapabilities, TeamMembership, User } from '@memoh/api-sdk';
+import {
+  AlertDialog,
+  Avatar,
+  Badge,
+  Menu,
+  MenuContent,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  cn,
+} from '@memoh/ui';
 import { ArrowUpRight, Bell, BookText, Check, Info, LogOut, Settings, User as UserIcon } from 'lucide-react';
 import { useState } from 'react';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { isExtensionAllowed, usePortalExtensions } from '#shared/extensions/types';
-import { useI18n } from '#shared/i18n';
-import { cn } from '#shared/lib/cn';
-import { AlertDialog, Menu, MenuContent, MenuGroupLabel, MenuItem, MenuSeparator, MenuTrigger } from '#shared/ui';
+import { useLocale, useMessages } from '#shared/i18n';
 
 const DOCS_URL = 'https://docs.memoh.ai';
 
@@ -15,19 +25,12 @@ export interface UserAccountMenuProps {
   readonly activeTeamId: string | null;
   readonly capabilities: SiteCapabilities | undefined;
   readonly currentRole: string | undefined;
+  readonly unreadBadge?: string | null;
   readonly collapsed?: boolean;
   readonly onSwitchTeam: (teamId: string) => void;
   readonly onOpenSettings: (section?: string) => void;
-  readonly onOpenNotifications: () => void;
   readonly onLogout: () => void;
   readonly loggingOut?: boolean;
-}
-
-function getInitial(user: User | undefined): string {
-  const source = (user?.displayName || user?.email || '').trim();
-  if (!source) return '';
-  const first = Array.from(source)[0] ?? '';
-  return /[a-z]/.test(first) ? first.toUpperCase() : first;
 }
 
 export function UserAccountMenu({
@@ -36,19 +39,20 @@ export function UserAccountMenu({
   activeTeamId,
   capabilities,
   currentRole,
+  unreadBadge = null,
   collapsed = false,
   onSwitchTeam,
   onOpenSettings,
-  onOpenNotifications,
   onLogout,
   loggingOut = false,
 }: UserAccountMenuProps) {
-  const { m, locale } = useI18n();
+  const m = useMessages();
+  const { locale } = useLocale();
   const extensions = usePortalExtensions();
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
-  const displayName = (user?.displayName || user?.email || m.nav.account).trim();
-  const initial = getInitial(user);
+  const identityName = (user?.displayName || user?.email || '').trim();
+  const displayName = identityName || m.nav_account();
   const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
   const userMenuSections = extensions.settingsSections.filter(
     (section) => Boolean(section.showInUserMenu) && isExtensionAllowed(section, capabilities, currentRole),
@@ -64,31 +68,56 @@ export function UserAccountMenu({
               aria-label={displayName}
               className={cn(
                 collapsed
-                  ? 'grid size-9 shrink-0 cursor-pointer place-items-center rounded-full outline-none select-none hover:bg-hover focus-visible:bg-hover'
-                  : 'inline-flex h-9 max-w-full shrink-0 cursor-pointer items-center gap-2 rounded-full bg-capsule py-0 pr-3.5 pl-0 text-[13.5px] font-medium text-ink ring-1 ring-inset ring-card-border shadow-[var(--capsule-shadow)] outline-none select-none transition-colors duration-150 hover:bg-selected focus-visible:ring-2 focus-visible:ring-accent',
+                  ? 'relative grid size-9 shrink-0 cursor-pointer place-items-center rounded-full outline-none select-none hover:bg-hover focus-visible:bg-hover'
+                  : 'relative inline-flex h-9 max-w-full shrink-0 cursor-pointer items-center gap-2 rounded-full bg-capsule py-0 pr-3.5 pl-0 text-[13.5px] font-medium text-ink ring-1 ring-inset ring-card-border shadow-[var(--capsule-shadow)] outline-none select-none transition-colors duration-150 hover:bg-selected focus-visible:ring-2 focus-visible:ring-accent',
               )}
             >
-              <span
-                className={cn(
-                  'grid shrink-0 place-items-center rounded-full bg-avatar-bg font-medium text-ink',
-                  collapsed ? 'size-7 text-[12px] ring-1 ring-inset ring-selected-ring' : 'size-9 text-[13px]',
-                )}
-              >
-                {initial ? (
-                  <span aria-hidden="true">{initial}</span>
-                ) : (
-                  <UserIcon size={14} strokeWidth={1.75} className="text-ink-2" aria-hidden="true" />
+              <span className="relative inline-flex shrink-0">
+                <Avatar
+                  name={identityName || undefined}
+                  fallback={
+                    identityName ? undefined : (
+                      <UserIcon size={14} strokeWidth={1.75} className="text-ink-2" aria-hidden="true" />
+                    )
+                  }
+                  size={collapsed ? 'sm' : 'md'}
+                  className={cn(
+                    collapsed ? 'size-7 text-[11px] ring-1 ring-inset ring-selected-ring' : 'size-9 text-ink',
+                  )}
+                />
+                {unreadBadge && (
+                  <span
+                    aria-hidden="true"
+                    data-slot="unread-indicator"
+                    className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-accent ring-2 ring-rail"
+                  />
                 )}
               </span>
               {!collapsed && <span className="min-w-0 truncate leading-none">{displayName}</span>}
+              {!collapsed && unreadBadge && (
+                <Badge tone="accent" className="ml-0.5 text-[10.5px]">
+                  {unreadBadge}
+                </Badge>
+              )}
             </button>
           }
         />
 
         <MenuContent side="top" align="start" sideOffset={8} className="w-60">
-          <div className="px-2.5 py-2">
-            <div className="truncate text-[13px] font-medium text-ink">{displayName}</div>
-            {user?.email && <div className="truncate text-[12px] text-ink-3">{user.email}</div>}
+          <div className="flex items-center gap-2.5 px-2.5 py-2">
+            <Avatar
+              name={identityName || undefined}
+              fallback={
+                identityName ? undefined : (
+                  <UserIcon size={14} strokeWidth={1.75} className="text-ink-2" aria-hidden="true" />
+                )
+              }
+              size="sm"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-medium text-ink">{displayName}</div>
+              {user?.email && <div className="truncate text-[12px] text-ink-3">{user.email}</div>}
+            </div>
           </div>
           <MenuSeparator />
 
@@ -100,27 +129,33 @@ export function UserAccountMenu({
               </MenuItem>
             );
           })}
-          <MenuItem icon={<Bell size={15} />} onClick={onOpenNotifications}>
-            {m.nav.notifications}
+          <MenuItem
+            icon={<Bell size={15} />}
+            trailing={unreadBadge ? <Badge tone="accent">{unreadBadge}</Badge> : undefined}
+            onClick={() => onOpenSettings('notifications')}
+          >
+            {m.nav_notifications()}
           </MenuItem>
+          <MenuSeparator />
+
           <MenuItem icon={<Settings size={15} />} trailing="⌘," onClick={() => onOpenSettings('account')}>
-            {m.nav.settings}
+            {m.nav_settings()}
           </MenuItem>
           <MenuItem icon={<Info size={15} />} onClick={() => onOpenSettings('about')}>
-            {m.nav.about}
+            {m.nav_about()}
           </MenuItem>
           <MenuItem
             icon={<BookText size={15} />}
             trailing={<ArrowUpRight size={13} />}
             onClick={() => window.open(DOCS_URL, '_blank', 'noopener,noreferrer')}
           >
-            {m.nav.docs}
+            {m.nav_docs()}
           </MenuItem>
 
           {showTeamSwitcher && (
             <>
               <MenuSeparator />
-              <MenuGroupLabel>{m.nav.switchTeam}</MenuGroupLabel>
+              <MenuGroupLabel>{m.nav_switchTeam()}</MenuGroupLabel>
               {teams.map((membership) => {
                 const team = membership.team;
                 if (!team) return null;
@@ -144,7 +179,7 @@ export function UserAccountMenu({
 
           <MenuSeparator />
           <MenuItem icon={<LogOut size={15} />} danger onClick={() => setConfirmLogoutOpen(true)}>
-            {m.nav.logout}
+            {m.nav_logout()}
           </MenuItem>
         </MenuContent>
       </Menu>
@@ -152,10 +187,10 @@ export function UserAccountMenu({
       <AlertDialog
         open={confirmLogoutOpen}
         onOpenChange={setConfirmLogoutOpen}
-        title={m.nav.logoutConfirmTitle}
-        description={m.nav.logoutConfirmDesc}
-        confirmLabel={m.nav.logout}
-        cancelLabel={m.common.cancel}
+        title={m.nav_logoutConfirmTitle()}
+        description={m.nav_logoutConfirmDesc()}
+        confirmLabel={m.nav_logout()}
+        cancelLabel={m.common_cancel()}
         tone="danger"
         loading={loggingOut}
         onConfirm={() => {

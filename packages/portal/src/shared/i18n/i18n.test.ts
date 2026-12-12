@@ -1,46 +1,134 @@
-import { describe, expect, it } from 'vitest';
-import enUS from './locales/en-US.json';
-import jaJP from './locales/ja-JP.json';
-import zhCN from './locales/zh-CN.json';
+import { afterEach, describe, expect, it } from 'vitest';
+import { getLocale as getParaglideLocale } from '#paraglide/runtime';
+import { SUPPORTED_LOCALES, getActiveLocale, getMessages, initLocale, normalizeLocale, setActiveLocale } from './index';
 
-function collectLeafEntries(value: unknown, prefix = '', out = new Map<string, string>()): Map<string, string> {
-  if (typeof value === 'string') {
-    out.set(prefix, value);
-    return out;
+function invokeMessage(catalog: object, key: string, params?: Record<string, string>): string {
+  const fn: unknown = Reflect.get(catalog, key);
+  if (typeof fn !== 'function') {
+    throw new TypeError(`Expected message function for key "${key}"`);
   }
-  if (value !== null && typeof value === 'object') {
-    for (const [key, nested] of Object.entries(value)) {
-      const path = prefix ? `${prefix}.${key}` : key;
-      collectLeafEntries(nested, path, out);
-    }
+  const result: unknown = Reflect.apply(fn, catalog, params ? [params] : []);
+  if (typeof result !== 'string') {
+    throw new TypeError(`Expected string output for key "${key}"`);
   }
-  return out;
+  return result;
 }
 
-describe('Portal core i18n bundles', () => {
-  const enEntries = collectLeafEntries(enUS);
-  const zhEntries = collectLeafEntries(zhCN);
-  const jaEntries = collectLeafEntries(jaJP);
+describe('Portal core Paraglide v3 i18n', () => {
+  afterEach(() => {
+    setActiveLocale('en-US');
+  });
 
-  it('has identical keys and non-empty strings across en-US, zh-CN, and ja-JP', () => {
-    const expectedKeys = [...enEntries.keys()].toSorted();
-    expect([...zhEntries.keys()].toSorted()).toEqual(expectedKeys);
-    expect([...jaEntries.keys()].toSorted()).toEqual(expectedKeys);
+  it('compiles all 286 flat message functions and renders non-empty values across en-US, zh-CN, and ja-JP', () => {
+    const en = getMessages('en-US');
+    const zh = getMessages('zh-CN');
+    const ja = getMessages('ja-JP');
 
-    for (const key of expectedKeys) {
-      expect(enEntries.get(key)?.trim().length, `en-US ${key}`).toBeGreaterThan(0);
-      expect(zhEntries.get(key)?.trim().length, `zh-CN ${key}`).toBeGreaterThan(0);
-      expect(jaEntries.get(key)?.trim().length, `ja-JP ${key}`).toBeGreaterThan(0);
+    const keys = Object.keys(en).toSorted();
+    expect(keys).toHaveLength(286);
+    expect(Object.keys(zh).toSorted()).toEqual(keys);
+    expect(Object.keys(ja).toSorted()).toEqual(keys);
+
+    const sampleParams: Readonly<Record<string, Record<string, string>>> = {
+      auth_signupCompleteJoinTeamSubtitle: { team: 'Acme Workspace' },
+      auth_signupConsentTemplate: { documents: '__DOCS__' },
+    };
+
+    for (const key of keys) {
+      const params = sampleParams[key];
+      const enVal = invokeMessage(en, key, params);
+      const zhVal = invokeMessage(zh, key, params);
+      const jaVal = invokeMessage(ja, key, params);
+
+      expect(enVal.trim().length, `en-US ${key}`).toBeGreaterThan(0);
+      expect(zhVal.trim().length, `zh-CN ${key}`).toBeGreaterThan(0);
+      expect(jaVal.trim().length, `ja-JP ${key}`).toBeGreaterThan(0);
     }
   });
 
-  it('provides localized signup and legal document translations in zh-CN and ja-JP', () => {
-    expect(zhCN.auth.signupCompleteTitle).not.toBe(enUS.auth.signupCompleteTitle);
-    expect(jaJP.auth.signupCompleteTitle).not.toBe(enUS.auth.signupCompleteTitle);
-    expect(zhCN.auth.legalDocTypes.terms_of_service).not.toBe(enUS.auth.legalDocTypes.terms_of_service);
-    expect(jaJP.auth.legalDocTypes.terms_of_service).not.toBe(enUS.auth.legalDocTypes.terms_of_service);
-    expect(zhCN.auth.signupConsentTemplate).toContain('{documents}');
-    expect(jaJP.auth.signupConsentTemplate).toContain('{documents}');
-    expect(enUS.auth.signupConsentTemplate).toContain('{documents}');
+  it('interpolates named parameters cleanly across all locales', () => {
+    const en = getMessages('en-US');
+    const zh = getMessages('zh-CN');
+    const ja = getMessages('ja-JP');
+
+    const enJoin = en.auth_signupCompleteJoinTeamSubtitle({ team: 'Acme' });
+    const zhJoin = zh.auth_signupCompleteJoinTeamSubtitle({ team: 'Acme' });
+    const jaJoin = ja.auth_signupCompleteJoinTeamSubtitle({ team: 'Acme' });
+
+    expect(enJoin).toBe('Review your details to create your account and join Acme.');
+    expect(zhJoin).toContain('Acme');
+    expect(zhJoin).not.toBe(enJoin);
+    expect(/[\u4e00-\u9fff]/.test(zhJoin)).toBe(true);
+    expect(jaJoin).toContain('Acme');
+    expect(jaJoin).not.toBe(enJoin);
+    expect(/[\u3040-\u30ff]/.test(jaJoin)).toBe(true);
+
+    const enConsent = en.auth_signupConsentTemplate({ documents: '__DOCS__' });
+    const zhConsent = zh.auth_signupConsentTemplate({ documents: '__DOCS__' });
+    const jaConsent = ja.auth_signupConsentTemplate({ documents: '__DOCS__' });
+
+    expect(enConsent).toBe('I have read and agree to the __DOCS__.');
+    expect(zhConsent).toContain('__DOCS__');
+    expect(zhConsent).not.toBe(enConsent);
+    expect(jaConsent).toContain('__DOCS__');
+    expect(jaConsent).not.toBe(enConsent);
+  });
+
+  it('provides localized signup and legal document labels in zh-CN and ja-JP', () => {
+    const en = getMessages('en-US');
+    const zh = getMessages('zh-CN');
+    const ja = getMessages('ja-JP');
+
+    expect(zh.auth_signupCompleteTitle()).not.toBe(en.auth_signupCompleteTitle());
+    expect(ja.auth_signupCompleteTitle()).not.toBe(en.auth_signupCompleteTitle());
+    expect(zh.auth_legalDocTypes_terms_of_service()).not.toBe(en.auth_legalDocTypes_terms_of_service());
+    expect(ja.auth_legalDocTypes_terms_of_service()).not.toBe(en.auth_legalDocTypes_terms_of_service());
+    expect(zh.auth_legalDocTypes_privacy_policy()).not.toBe(en.auth_legalDocTypes_privacy_policy());
+    expect(ja.auth_legalDocTypes_privacy_policy()).not.toBe(en.auth_legalDocTypes_privacy_policy());
+  });
+
+  it('switches active locale via Zustand store and preserves cached per-locale proxy identity', () => {
+    expect(initLocale()).toBe('en-US');
+    expect(getActiveLocale()).toBe('en-US');
+    expect(getParaglideLocale()).toBe('en-US');
+    expect(getMessages().common_save()).toBe('Save');
+
+    const enProxyFirst = getMessages('en-US');
+    const enProxySecond = getMessages('en-US');
+    expect(enProxyFirst).toBe(enProxySecond);
+    expect(enProxyFirst.common_save).toBe(enProxySecond.common_save);
+
+    setActiveLocale('zh-CN');
+    expect(getActiveLocale()).toBe('zh-CN');
+    expect(getParaglideLocale()).toBe('zh-CN');
+    const zhProxy = getMessages();
+    expect(zhProxy).not.toBe(enProxyFirst);
+    expect(zhProxy.common_save()).not.toBe('Save');
+    expect(enProxyFirst.common_save()).toBe('Save');
+
+    setActiveLocale('ja-JP');
+    expect(getActiveLocale()).toBe('ja-JP');
+    expect(getParaglideLocale()).toBe('ja-JP');
+    const jaProxy = getMessages();
+    expect(jaProxy).not.toBe(zhProxy);
+    expect(jaProxy.common_cancel()).not.toBe(enProxyFirst.common_cancel());
+    expect(enProxyFirst.common_cancel()).toBe('Cancel');
+  });
+
+  it('normalizes BCP-47 tags and exposes supported locale descriptors', () => {
+    expect(normalizeLocale('zh')).toBe('zh-CN');
+    expect(normalizeLocale('zh-Hans-SG')).toBe('zh-CN');
+    expect(normalizeLocale('ja')).toBe('ja-JP');
+    expect(normalizeLocale('JA-jp')).toBe('ja-JP');
+    expect(normalizeLocale('en-GB')).toBe('en-US');
+    expect(normalizeLocale('fr-FR')).toBe('en-US');
+    expect(normalizeLocale(undefined)).toBe('en-US');
+    expect(normalizeLocale(null)).toBe('en-US');
+
+    expect(SUPPORTED_LOCALES.map((item) => item.code)).toEqual(['zh-CN', 'en-US', 'ja-JP']);
+    for (const item of SUPPORTED_LOCALES) {
+      expect(item.label.trim().length).toBeGreaterThan(0);
+      expect(item.shortLabel.trim().length).toBeGreaterThan(0);
+    }
   });
 });

@@ -1,3 +1,4 @@
+import '@memoh/ui/fonts.css';
 import { mountPortalApp } from '@memoh/portal';
 import './index.css';
 

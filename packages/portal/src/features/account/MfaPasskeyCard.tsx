@@ -1,6 +1,22 @@
+import {
+  AlertDialog,
+  Badge,
+  Button,
+  CalloutBanner,
+  Checkbox,
+  CopyButton,
+  Dialog,
+  FieldStack,
+  Input,
+  InputOTP,
+  SectionAction,
+  SettingsRow,
+  SettingsSection,
+  Skeleton,
+} from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronDown, ChevronRight, Download, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
@@ -8,26 +24,39 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
-import { useI18n } from '#shared/i18n';
+import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { performPasskeyRegistration, supportsWebAuthn } from '#shared/lib/webauthn';
-import {
-  Badge,
-  Button,
-  CalloutBanner,
-  CopyButton,
-  Dialog,
-  Input,
-  SectionAction,
-  SettingsRow,
-  SettingsSection,
-} from '#shared/ui';
+import { TotpQrCode } from './TotpQrCode';
+
+function downloadRecoveryCodesFile(codes: readonly string[]): void {
+  if (typeof document === 'undefined' || codes.length === 0) return;
+  const content = [
+    'Memoh Two-Factor Authentication Recovery Codes',
+    '==============================================',
+    '',
+    ...codes,
+    '',
+  ].join('\n');
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'memoh-recovery-codes.txt';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
 
 export function MfaPasskeyCard() {
-  const { m, locale } = useI18n();
+  const m = useMessages();
+  const { locale } = useLocale();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
+  const passkeyNicknameId = useId();
+  const savedConfirmId = useId();
 
   const passkeyFeatureEnabled =
     supportsWebAuthn() && hasSiteFeature(siteMetaQuery.data?.capabilities, FEATURE_IAM_PASSKEY);
@@ -36,7 +65,11 @@ export function MfaPasskeyCard() {
   const [totpSecret, setTotpSecret] = useState('');
   const [totpUri, setTotpUri] = useState('');
   const [totpCode, setTotpCode] = useState('');
+  const [showManualKey, setShowManualKey] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [savedConfirmed, setSavedConfirmed] = useState(false);
+  const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
+  const [regenConfirmOpen, setRegenConfirmOpen] = useState(false);
 
   const [passkeyDialogOpen, setPasskeyDialogOpen] = useState(false);
   const [passkeyNickname, setPasskeyNickname] = useState('');
@@ -57,46 +90,53 @@ export function MfaPasskeyCard() {
       setTotpSecret(resp.secretBase32);
       setTotpUri(resp.otpauthUri);
       setTotpCode('');
+      setShowManualKey(false);
       setRecoveryCodes(null);
+      setSavedConfirmed(false);
       setTotpDialogOpen(true);
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   const confirmTotpMutation = useMutation({
-    mutationFn: () => accountClient.confirmTOTPEnrollment({ code: totpCode.trim() }),
+    mutationFn: (code: string) => accountClient.confirmTOTPEnrollment({ code: code.trim() }),
     onSuccess(resp) {
       setRecoveryCodes([...resp.recoveryCodes]);
+      setSavedConfirmed(false);
       setTotpCode('');
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   const disableTotpMutation = useMutation({
     mutationFn: () => runWithStepUp(() => accountClient.disableTOTP({})),
     onSuccess() {
+      setDisableConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   const regenRecoveryMutation = useMutation({
     mutationFn: () => runWithStepUp(() => accountClient.regenerateRecoveryCodes({})),
     onSuccess(resp) {
+      setRegenConfirmOpen(false);
       setRecoveryCodes([...resp.recoveryCodes]);
+      setSavedConfirmed(false);
       setTotpDialogOpen(true);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -115,10 +155,10 @@ export function MfaPasskeyCard() {
       setPasskeyNickname('');
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -127,24 +167,36 @@ export function MfaPasskeyCard() {
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   const mfa = mfaQuery.data;
   const passkeys = passkeysQuery.data?.items ?? [];
 
+  function handleTotpDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen && recoveryCodes && !savedConfirmed) {
+      return;
+    }
+    if (!nextOpen && confirmTotpMutation.isPending) {
+      return;
+    }
+    setTotpDialogOpen(nextOpen);
+  }
+
   return (
     <>
-      <SettingsSection title={m.account.mfaSection}>
+      <SettingsSection title={m.account_mfaSection()}>
         <SettingsRow
           leading={<ShieldCheck size={16} className="text-ink-2" />}
-          label={m.account.totpStatus}
+          label={m.account_totpStatus()}
           description={
-            mfa?.totpEnabled ? `${m.common.enabled} · ${mfa.recoveryCodesRemaining} recovery codes` : m.common.disabled
+            mfa?.totpEnabled
+              ? `${m.common_enabled()} · ${mfa.recoveryCodesRemaining} recovery codes`
+              : m.common_disabled()
           }
         >
           {mfa?.totpEnabled ? (
@@ -153,17 +205,17 @@ export function MfaPasskeyCard() {
                 variant="secondary"
                 size="xs"
                 loading={regenRecoveryMutation.isPending}
-                onClick={() => regenRecoveryMutation.mutate()}
+                onClick={() => setRegenConfirmOpen(true)}
               >
-                {m.account.regenerateRecoveryCodes}
+                {m.account_regenerateRecoveryCodes()}
               </Button>
               <Button
                 variant="dangerGhost"
                 size="xs"
                 loading={disableTotpMutation.isPending}
-                onClick={() => disableTotpMutation.mutate()}
+                onClick={() => setDisableConfirmOpen(true)}
               >
-                {m.account.disableTotp}
+                {m.account_disableTotp()}
               </Button>
             </div>
           ) : (
@@ -173,14 +225,14 @@ export function MfaPasskeyCard() {
               loading={beginTotpMutation.isPending}
               onClick={() => beginTotpMutation.mutate()}
             >
-              {m.account.enableTotp}
+              {m.account_enableTotp()}
             </Button>
           )}
         </SettingsRow>
       </SettingsSection>
 
       <SettingsSection
-        title={m.account.passkeysSection}
+        title={m.account_passkeysSection()}
         action={
           passkeyFeatureEnabled ? (
             <SectionAction
@@ -190,14 +242,21 @@ export function MfaPasskeyCard() {
               }}
             >
               <Plus size={13} />
-              {m.account.addPasskey}
+              {m.account_addPasskey()}
             </SectionAction>
           ) : undefined
         }
       >
-        {passkeys.length === 0 ? (
+        {passkeysQuery.isPending ? (
           <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.account.noPasskeys}</span>
+            <div className="flex w-full items-center justify-between py-1">
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-6 w-14" />
+            </div>
+          </SettingsRow>
+        ) : passkeys.length === 0 ? (
+          <SettingsRow>
+            <span className="text-[13px] text-ink-3">{m.account_noPasskeys()}</span>
           </SettingsRow>
         ) : (
           passkeys.map((pk) => (
@@ -212,6 +271,7 @@ export function MfaPasskeyCard() {
                 <Button
                   variant="dangerGhost"
                   size="xs"
+                  aria-label={m.common_delete()}
                   disabled={deletePasskeyMutation.isPending}
                   onClick={() => deletePasskeyMutation.mutate(pk.id)}
                 >
@@ -225,98 +285,172 @@ export function MfaPasskeyCard() {
 
       <Dialog
         open={totpDialogOpen}
-        onOpenChange={setTotpDialogOpen}
-        title={recoveryCodes ? m.account.recoveryCodesTitle : m.account.enableTotp}
-        closeLabel={m.common.close}
+        onOpenChange={handleTotpDialogOpenChange}
+        title={recoveryCodes ? m.account_recoveryCodesTitle() : m.account_enableTotp()}
+        description={recoveryCodes ? undefined : m.account_totpScanDesc()}
+        closeLabel={m.common_close()}
       >
         {recoveryCodes ? (
-          <div className="flex flex-col gap-3">
-            <CalloutBanner tone="warning">{m.account.recoveryCodesNotice}</CalloutBanner>
-            <div className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3 font-mono text-[12.5px]">
+          <div className="flex flex-col gap-3.5">
+            <CalloutBanner tone="warning">{m.account_recoveryCodesNotice()}</CalloutBanner>
+            <div className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text">
               {recoveryCodes.map((code) => (
-                <span key={code}>{code}</span>
+                <span key={code} className="truncate">
+                  {code}
+                </span>
               ))}
             </div>
-            <div className="flex justify-end gap-2">
-              <CopyButton value={recoveryCodes.join('\n')} copyLabel={m.common.copy} copiedLabel={m.common.copied} />
-              <Button variant="primary" size="sm" onClick={() => setTotpDialogOpen(false)}>
-                {m.common.close}
+            <div className="flex flex-wrap items-center gap-2">
+              <CopyButton
+                value={recoveryCodes.join('\n')}
+                copyLabel={m.common_copy()}
+                copiedLabel={m.common_copied()}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                onClick={() => downloadRecoveryCodesFile(recoveryCodes)}
+              >
+                <Download size={13} aria-hidden="true" />
+                {m.account_totpDownloadCodes()}
+              </Button>
+            </div>
+            <div className="flex items-center gap-2 pt-0.5">
+              <Checkbox id={savedConfirmId} checked={savedConfirmed} onCheckedChange={setSavedConfirmed} />
+              <label htmlFor={savedConfirmId} className="cursor-pointer text-[12.5px] text-ink-2 select-none">
+                {m.account_totpSavedConfirm()}
+              </label>
+            </div>
+            <div className="flex justify-end">
+              <Button variant="primary" size="sm" disabled={!savedConfirmed} onClick={() => setTotpDialogOpen(false)}>
+                {m.common_close()}
               </Button>
             </div>
           </div>
         ) : (
           <form
-            className="flex flex-col gap-3.5"
+            className="flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              confirmTotpMutation.mutate();
+              if (totpCode.trim().length >= 6) {
+                confirmTotpMutation.mutate(totpCode);
+              }
             }}
           >
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[12.5px] text-ink-2">{m.account.totpSecretLabel}</span>
-              <div className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12.5px]">
-                <span className="min-w-0 flex-1 break-all">{totpSecret}</span>
-                <CopyButton value={totpSecret} copyLabel={m.common.copy} copiedLabel={m.common.copied} />
+            {totpUri && (
+              <div className="flex justify-center pt-1">
+                <TotpQrCode value={totpUri} alt={m.account_enableTotp()} />
               </div>
-              {totpUri && (
-                <span className="break-all font-mono text-[11px] text-ink-3" title={totpUri}>
-                  {totpUri}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[12.5px] text-ink-2">{m.account.totpVerifyCode}</span>
-              <Input
-                value={totpCode}
-                onChange={(event) => setTotpCode(event.target.value)}
-                inputMode="numeric"
-                placeholder="123456"
-                required
-              />
-            </div>
+            )}
+
+            {totpSecret && (
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowManualKey((prev) => !prev)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 self-start text-[12.5px] font-medium text-ink-2 outline-none hover:text-ink"
+                >
+                  {showManualKey ? (
+                    <ChevronDown size={13.5} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={13.5} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <KeyRound size={13} strokeWidth={1.65} aria-hidden="true" />
+                  <span>{m.account_totpManualKeyToggle()}</span>
+                </button>
+
+                {showManualKey && (
+                  <div className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12.5px]">
+                    <span className="min-w-0 flex-1 break-all select-text">{totpSecret}</span>
+                    <CopyButton value={totpSecret} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <FieldStack label={m.account_totpVerifyCode()}>
+              <div className="flex justify-center pt-0.5">
+                <InputOTP
+                  maxLength={6}
+                  separatorAfter={3}
+                  value={totpCode}
+                  onValueChange={setTotpCode}
+                  aria-label={m.account_totpVerifyCode()}
+                  disabled={confirmTotpMutation.isPending}
+                />
+              </div>
+            </FieldStack>
+
             <div className="flex justify-end gap-2">
               <Button variant="secondary" size="sm" onClick={() => setTotpDialogOpen(false)}>
-                {m.common.cancel}
+                {m.common_cancel()}
               </Button>
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
                 loading={confirmTotpMutation.isPending}
-                disabled={!totpCode.trim()}
+                disabled={totpCode.trim().length < 6}
               >
-                {m.common.confirm}
+                {m.common_confirm()}
               </Button>
             </div>
           </form>
         )}
       </Dialog>
 
+      <AlertDialog
+        open={disableConfirmOpen}
+        onOpenChange={setDisableConfirmOpen}
+        title={m.account_totpDisableConfirmTitle()}
+        description={m.account_totpDisableConfirmDesc()}
+        confirmLabel={m.account_disableTotp()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={disableTotpMutation.isPending}
+        onConfirm={() => disableTotpMutation.mutate()}
+      />
+
+      <AlertDialog
+        open={regenConfirmOpen}
+        onOpenChange={setRegenConfirmOpen}
+        title={m.account_totpRegenConfirmTitle()}
+        description={m.account_totpRegenConfirmDesc()}
+        confirmLabel={m.account_regenerateRecoveryCodes()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={regenRecoveryMutation.isPending}
+        onConfirm={() => regenRecoveryMutation.mutate()}
+      />
+
       <Dialog
         open={passkeyDialogOpen}
         onOpenChange={setPasskeyDialogOpen}
-        title={m.account.addPasskey}
-        closeLabel={m.common.close}
+        title={m.account_addPasskey()}
+        closeLabel={m.common_close()}
       >
         <form
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-3.5"
           onSubmit={(event) => {
             event.preventDefault();
             registerPasskeyMutation.mutate();
           }}
         >
-          <Input
-            value={passkeyNickname}
-            onChange={(event) => setPasskeyNickname(event.target.value)}
-            placeholder={m.account.passkeyNicknamePlaceholder}
-            aria-label={m.account.passkeyNickname}
-          />
+          <FieldStack label={m.account_passkeyNickname()} htmlFor={passkeyNicknameId}>
+            <Input
+              id={passkeyNicknameId}
+              value={passkeyNickname}
+              onChange={(event) => setPasskeyNickname(event.target.value)}
+              placeholder={m.account_passkeyNicknamePlaceholder()}
+            />
+          </FieldStack>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="secondary" size="sm" onClick={() => setPasskeyDialogOpen(false)}>
-              {m.common.cancel}
+              {m.common_cancel()}
             </Button>
             <Button type="submit" variant="primary" size="sm" loading={registerPasskeyMutation.isPending}>
-              {m.account.addPasskey}
+              {m.account_addPasskey()}
             </Button>
           </div>
         </form>

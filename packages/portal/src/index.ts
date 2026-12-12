@@ -1,6 +1,6 @@
 export { PortalApp, mountPortalApp, type MountPortalAppOptions, type PortalAppProps } from './app/PortalApp';
 export { createPortalQueryClient, type CreatePortalQueryClientOptions } from './app/queryClient';
-export { createPortalRouter } from './app/router';
+export { createPortalRouter, type CreatePortalRouterOptions } from './app/router';
 
 export {
   accountClient,
@@ -81,26 +81,26 @@ export {
   type PortalAuthExtension,
   type PortalAuthViewProps,
   type PortalBannerExtension,
-  type PortalHomeQuickEntryExtension,
-  type PortalHomeWidgetExtension,
   type PortalPlugin,
-  type PortalPrimaryNavExtension,
   type PortalRouteExtension,
   type PortalSettingsSectionExtension,
   type ResolvedPortalExtensions,
 } from './shared/extensions/types';
 
 export {
-  I18nProvider,
   SUPPORTED_LOCALES,
+  getActiveLocale,
+  getMessages,
+  initLocale,
   normalizeLocale,
-  useI18n,
+  setActiveLocale,
+  useLocale,
+  useMessages,
   type Locale,
   type LocaleDescriptor,
   type PortalMessages,
 } from './shared/i18n';
 
-export { cn, prefersReducedMotion } from './shared/lib/cn';
 export {
   currencyExponent,
   formatBadgeCount,
@@ -112,9 +112,15 @@ export {
   timestampToDate,
 } from './shared/lib/format';
 export { createIdempotencyKey } from './shared/lib/idempotency';
+export {
+  DEFAULT_SETTINGS_SECTION,
+  SETTINGS_HASH_PREFIX,
+  buildSettingsHash,
+  buildSettingsHref,
+  parseSettingsHash,
+  type ParsedSettingsHash,
+} from './shared/lib/settingsHash';
 
-export { getActiveTeamId, setActiveTeamId, useActiveTeamId } from './shared/session/teamStore';
+export { getActiveTeamId, setActiveTeamId, useActiveTeamId, useTeamStore } from './shared/session/teamStore';
 
-export { initThemeMode, setThemeMode, useThemeMode, type ThemeMode } from './shared/theme/colorMode';
-
-export * from './shared/ui';
+export { initThemeMode, setThemeMode, useThemeMode, useThemeStore, type ThemeMode } from './shared/theme/colorMode';

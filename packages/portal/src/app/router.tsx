@@ -1,5 +1,13 @@
+import { Spinner } from '@memoh/ui';
+import {
+  Navigate,
+  Outlet,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  type RouterHistory,
+} from '@tanstack/react-router';
 import { Suspense, lazy, type ComponentType } from 'react';
-import { Navigate, createBrowserRouter } from 'react-router';
 import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import {
   isExtensionAllowed,
@@ -8,7 +16,6 @@ import {
   type ResolvedPortalExtensions,
 } from '#shared/extensions/types';
 import { useActiveTeamId } from '#shared/session/teamStore';
-import { Spinner } from '#shared/ui';
 import { AppShell } from './AppShell';
 import { AuthGuard } from './AuthGuard';
 
@@ -37,12 +44,22 @@ function RouteFallback() {
   );
 }
 
-function LazyRoute({ Component }: { readonly Component: ComponentType }) {
-  return (
-    <Suspense fallback={<RouteFallback />}>
-      <Component />
-    </Suspense>
-  );
+function createLazyRouteComponent(Component: ComponentType) {
+  return function LazyRouteView() {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <Component />
+      </Suspense>
+    );
+  };
+}
+
+function RootLayout() {
+  return <Outlet />;
+}
+
+function RedirectHome() {
+  return <Navigate to="/" replace />;
 }
 
 function ProtectedExtensionRoute({ route }: { readonly route: PortalRouteExtension }) {
@@ -71,53 +88,104 @@ function ProtectedExtensionRoute({ route }: { readonly route: PortalRouteExtensi
   );
 }
 
-export function createPortalRouter(extensions: ResolvedPortalExtensions = resolvePortalExtensions()) {
-  return createBrowserRouter([
-    {
-      path: '/login',
-      element: <LazyRoute Component={LazyLoginPage} />,
-    },
-    {
-      path: '/login/mfa',
-      element: <LazyRoute Component={LazyMfaPage} />,
-    },
-    {
-      path: '/signup/complete',
-      element: <LazyRoute Component={LazySignupCompletePage} />,
-    },
-    {
-      path: '/teams/invites/:token',
-      element: <LazyRoute Component={LazyInvitePage} />,
-    },
-    {
-      path: '/settings/email-change',
-      element: <LazyRoute Component={LazyEmailChangeCancelPage} />,
-    },
-    {
-      element: <AuthGuard />,
-      children: [
-        {
-          path: '/device',
-          element: <LazyRoute Component={LazyDevicePage} />,
-        },
-        {
-          element: <AppShell />,
-          children: [
-            { path: '/', element: <LazyRoute Component={LazyWorkspaceHomePage} /> },
-            { path: '/settings', element: <LazyRoute Component={LazyWorkspaceHomePage} /> },
-            { path: '/settings/:section', element: <LazyRoute Component={LazyWorkspaceHomePage} /> },
-            { path: '/notifications', element: <LazyRoute Component={LazyNotificationsPage} /> },
-            ...extensions.routes.map((route) => ({
-              path: route.path,
-              element: <ProtectedExtensionRoute route={route} />,
-            })),
-          ],
-        },
-      ],
-    },
-    {
-      path: '*',
-      element: <Navigate to="/" replace />,
-    },
+export interface CreatePortalRouterOptions {
+  readonly history?: RouterHistory;
+}
+
+export function createPortalRouter(
+  extensions: ResolvedPortalExtensions = resolvePortalExtensions(),
+  options: CreatePortalRouterOptions = {},
+) {
+  const rootRoute = createRootRoute({
+    component: RootLayout,
+    notFoundComponent: RedirectHome,
+  });
+
+  const loginRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login',
+    component: createLazyRouteComponent(LazyLoginPage),
+  });
+
+  const mfaRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login/mfa',
+    component: createLazyRouteComponent(LazyMfaPage),
+  });
+
+  const signupCompleteRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/signup/complete',
+    component: createLazyRouteComponent(LazySignupCompletePage),
+  });
+
+  const inviteRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/teams/invites/$token',
+    component: createLazyRouteComponent(LazyInvitePage),
+  });
+
+  const emailChangeCancelRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/email-change',
+    component: createLazyRouteComponent(LazyEmailChangeCancelPage),
+  });
+
+  const authLayoutRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    id: '_auth',
+    component: AuthGuard,
+  });
+
+  const deviceRoute = createRoute({
+    getParentRoute: () => authLayoutRoute,
+    path: '/device',
+    component: createLazyRouteComponent(LazyDevicePage),
+  });
+
+  const shellLayoutRoute = createRoute({
+    getParentRoute: () => authLayoutRoute,
+    id: '_shell',
+    component: AppShell,
+  });
+
+  const homeRoute = createRoute({
+    getParentRoute: () => shellLayoutRoute,
+    path: '/',
+    component: createLazyRouteComponent(LazyWorkspaceHomePage),
+  });
+
+  const notificationsRoute = createRoute({
+    getParentRoute: () => shellLayoutRoute,
+    path: '/notifications',
+    component: createLazyRouteComponent(LazyNotificationsPage),
+  });
+
+  const extensionRoutes = extensions.routes.map((route) =>
+    createRoute({
+      getParentRoute: () => shellLayoutRoute,
+      path: route.path,
+      component: function ExtensionRouteView() {
+        return <ProtectedExtensionRoute route={route} />;
+      },
+    }),
+  );
+
+  const routeTree = rootRoute.addChildren([
+    loginRoute,
+    mfaRoute,
+    signupCompleteRoute,
+    inviteRoute,
+    emailChangeCancelRoute,
+    authLayoutRoute.addChildren([
+      deviceRoute,
+      shellLayoutRoute.addChildren([homeRoute, notificationsRoute, ...extensionRoutes]),
+    ]),
   ]);
+
+  return createRouter({
+    routeTree,
+    history: options.history,
+    defaultNotFoundComponent: RedirectHome,
+  });
 }

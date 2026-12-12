@@ -1,10 +1,9 @@
 import type { SiteCapabilities } from '@memoh/api-sdk';
+import { ModalShell, Separator, Skeleton, cn } from '@memoh/ui';
 import { Bell, CircleUserRound, Info, Palette, Users, type LucideIcon } from 'lucide-react';
 import { Fragment, Suspense, lazy, type ComponentType } from 'react';
 import { isExtensionAllowed, usePortalExtensions } from '#shared/extensions/types';
-import { useI18n } from '#shared/i18n';
-import { cn } from '#shared/lib/cn';
-import { ModalShell, Spinner } from '#shared/ui';
+import { useLocale, useMessages } from '#shared/i18n';
 
 export const CORE_SETTINGS_SECTION_IDS = ['team', 'notifications', 'account', 'appearance', 'about'] as const;
 
@@ -46,6 +45,22 @@ interface ResolvedSettingsNavGroup {
   readonly items: readonly ResolvedSettingsNavItem[];
 }
 
+function SectionSkeleton() {
+  return (
+    <div className="flex flex-col gap-5 py-2">
+      <div className="space-y-2.5 rounded-[var(--radius-card)] border border-card-border bg-surface p-4">
+        <Skeleton className="h-4 w-32" />
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-4/5" />
+      </div>
+      <div className="space-y-2.5 rounded-[var(--radius-card)] border border-card-border bg-surface p-4">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-9 w-full" />
+      </div>
+    </div>
+  );
+}
+
 export function SettingsOverlay({
   open,
   section,
@@ -54,7 +69,8 @@ export function SettingsOverlay({
   onClose,
   onSelectSection,
 }: SettingsOverlayProps) {
-  const { m, locale } = useI18n();
+  const m = useMessages();
+  const { locale } = useLocale();
   const extensions = usePortalExtensions();
 
   const allowedPluginSections = extensions.settingsSections.filter((item) =>
@@ -90,18 +106,18 @@ export function SettingsOverlay({
   const groups: ResolvedSettingsNavGroup[] = [
     {
       id: 'workspace',
-      label: m.nav.groupWorkspace,
+      label: m.nav_groupWorkspace(),
       items: [
-        { id: 'team', label: m.nav.team, icon: Users, Component: LazyTeamSection },
+        { id: 'team', label: m.nav_team(), icon: Users, Component: LazyTeamSection },
         ...workspacePluginItems,
-        { id: 'notifications', label: m.nav.notifications, icon: Bell, Component: LazyNotificationsPanel },
+        { id: 'notifications', label: m.nav_notifications(), icon: Bell, Component: LazyNotificationsPanel },
       ],
     },
   ];
 
   if (extensionPluginItems.length > 0) {
     const extensionGroupLabel =
-      extensionPluginSections.find((item) => item.getGroupLabel)?.getGroupLabel?.(locale) ?? m.nav.settings;
+      extensionPluginSections.find((item) => item.getGroupLabel)?.getGroupLabel?.(locale) ?? m.nav_settings();
     groups.push({
       id: 'extensions',
       label: extensionGroupLabel,
@@ -111,11 +127,11 @@ export function SettingsOverlay({
 
   groups.push({
     id: 'system',
-    label: m.nav.groupSystem,
+    label: m.nav_groupSystem(),
     items: [
-      { id: 'account', label: m.nav.account, icon: CircleUserRound, Component: LazyAccountSection },
-      { id: 'appearance', label: m.nav.appearance, icon: Palette, Component: LazyAppearanceSection },
-      { id: 'about', label: m.nav.about, icon: Info, Component: LazyAboutSection },
+      { id: 'account', label: m.nav_account(), icon: CircleUserRound, Component: LazyAccountSection },
+      { id: 'appearance', label: m.nav_appearance(), icon: Palette, Component: LazyAppearanceSection },
+      { id: 'about', label: m.nav_about(), icon: Info, Component: LazyAboutSection },
       ...systemPluginItems,
     ],
   });
@@ -129,7 +145,7 @@ export function SettingsOverlay({
     <div className="flex h-full flex-col overflow-y-auto p-3">
       {groups.map((group, idx) => (
         <Fragment key={group.id}>
-          {idx > 0 && <hr className="mx-2 my-2 border-0 border-t border-line" />}
+          {idx > 0 && <Separator className="mx-2 my-2 w-auto" />}
           <div className="px-2.5 pb-1 text-[11px] font-medium text-ink-3 select-none">{group.label}</div>
           <div className="flex flex-col gap-0.5">
             {group.items.map((item) => {
@@ -142,7 +158,7 @@ export function SettingsOverlay({
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => onSelectSection(item.id)}
                   className={cn(
-                    'flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-item)] px-2.5 text-left text-[13.5px] outline-none select-none',
+                    'flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-item)] px-2.5 text-left text-[13.5px] transition-colors outline-none select-none',
                     isActive
                       ? 'bg-rail-selected font-medium text-ink'
                       : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
@@ -165,22 +181,15 @@ export function SettingsOverlay({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={activeItem?.label ?? m.nav.settings}
-      ariaTitle={activeItem?.label ?? m.nav.settings}
-      closeLabel={m.common.close}
-      menuLabel={m.nav.settings}
+      title={activeItem?.label ?? m.nav_settings()}
+      ariaTitle={activeItem?.label ?? m.nav_settings()}
+      closeLabel={m.common_close()}
+      menuLabel={m.nav_settings()}
       scrollResetKey={activeItem?.id ?? section}
       sidebar={sidebar}
     >
       {open && ActiveComponent ? (
-        <Suspense
-          fallback={
-            <div className="flex items-center justify-center gap-2 py-12 text-[13.5px] text-ink-3">
-              <Spinner />
-              <span>{m.common.loading}</span>
-            </div>
-          }
-        >
+        <Suspense fallback={<SectionSkeleton />}>
           <ActiveComponent />
         </Suspense>
       ) : null}

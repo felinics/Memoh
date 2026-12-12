@@ -1,18 +1,7 @@
-import {
-  Bell,
-  Check,
-  ChevronsUpDown,
-  CircleUserRound,
-  LayoutGrid,
-  Menu as MenuIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Settings,
-  Users,
-  X,
-} from 'lucide-react';
+import { Badge, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, Tooltip, cn } from '@memoh/ui';
+import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
+import { Check, ChevronsUpDown, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import {
@@ -24,33 +13,15 @@ import {
   useUnreadCountQuery,
 } from '#shared/auth/useAuth';
 import { isExtensionAllowed, usePortalExtensions } from '#shared/extensions/types';
-import { useI18n } from '#shared/i18n';
-import { cn } from '#shared/lib/cn';
+import { useMessages } from '#shared/i18n';
 import { formatBadgeCount } from '#shared/lib/format';
+import { buildSettingsHash, parseSettingsHash } from '#shared/lib/settingsHash';
 import { useActiveTeamId } from '#shared/session/teamStore';
-import { Badge, IconButton, Menu, MenuContent, MenuItem, MenuTrigger } from '#shared/ui';
 import { CORE_SETTINGS_SECTION_IDS, SettingsOverlay } from './SettingsOverlay';
 import { UserAccountMenu } from './UserAccountMenu';
 
-function parseSettingsPath(
-  pathname: string,
-  allowedSections: ReadonlySet<string>,
-): { readonly open: boolean; readonly section: string } {
-  if (pathname === '/settings' || pathname === '/settings/') {
-    return { open: true, section: 'account' };
-  }
-  if (pathname.startsWith('/settings/')) {
-    const raw = pathname.slice('/settings/'.length).split('/')[0] ?? '';
-    if (allowedSections.has(raw)) {
-      return { open: true, section: raw };
-    }
-    return { open: true, section: 'account' };
-  }
-  return { open: false, section: 'account' };
-}
-
 export function AppShell() {
-  const { m, locale } = useI18n();
+  const m = useMessages();
   const location = useLocation();
   const navigate = useNavigate();
   const extensions = usePortalExtensions();
@@ -71,8 +42,8 @@ export function AppShell() {
   const teams = teamsQuery.data?.items ?? [];
   const activeMembership = teams.find((item) => item.team?.id === activeTeamId) ?? teams[0];
   const currentRole = activeMembership?.member?.role;
-  const activeTeamName = activeMembership?.team?.displayName || activeMembership?.team?.slug || m.nav.noTeam;
-  const multiTenant = isMultiTenantDeployment(capabilities);
+  const activeTeamName = activeMembership?.team?.displayName || activeMembership?.team?.slug || m.nav_noTeam();
+  const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
   const unreadBadge = formatBadgeCount(unreadQuery.data?.unreadCount);
 
   const allowedPluginSections = extensions.settingsSections.filter((item) =>
@@ -82,69 +53,40 @@ export function AppShell() {
     ...CORE_SETTINGS_SECTION_IDS,
     ...allowedPluginSections.map((item) => item.id),
   ]);
-  const settingsState = parseSettingsPath(location.pathname, allowedSectionIds);
+  const settingsState = parseSettingsHash(location.hash, allowedSectionIds);
 
   const visibleTopBanners = extensions.topBanners.filter((banner) =>
     isExtensionAllowed(banner, capabilities, currentRole),
   );
-  const visiblePluginPrimaryNav = extensions.primaryNavItems.filter((item) =>
-    isExtensionAllowed(item, capabilities, currentRole),
-  );
-  const sidebarPluginSections = allowedPluginSections.filter((item) => Boolean(item.showInSidebarShortcut));
+
+  const baseHref = `${location.pathname}${location.searchStr}`;
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') {
         event.preventDefault();
         if (settingsState.open) {
-          void navigate('/');
+          void navigate({ href: baseHref, replace: true });
         } else {
-          void navigate('/settings/account');
+          void navigate({ href: `${baseHref}#${buildSettingsHash('account')}` });
         }
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigate, settingsState.open]);
+  }, [baseHref, navigate, settingsState.open]);
 
   function openSettings(section = 'account') {
     setMobileNavPath(null);
-    void navigate(`/settings/${section}`);
+    void navigate({
+      href: `${baseHref}#${buildSettingsHash(section)}`,
+      replace: settingsState.open,
+    });
   }
 
   function closeSettings() {
-    void navigate('/', { replace: true });
+    void navigate({ href: baseHref, replace: true });
   }
-
-  const primaryNav = [
-    { id: 'workspace', to: '/', label: m.nav.workspace, icon: LayoutGrid, badge: null as string | null, end: true },
-    {
-      id: 'notifications',
-      to: '/notifications',
-      label: m.nav.notifications,
-      icon: Bell,
-      badge: unreadBadge,
-      end: false,
-    },
-    ...visiblePluginPrimaryNav.map((item) => ({
-      id: item.id,
-      to: item.to,
-      label: item.getLabel(locale),
-      icon: item.icon,
-      badge: null as string | null,
-      end: false,
-    })),
-  ];
-
-  const platformSettingsNav = [
-    { section: 'team', label: m.nav.team, icon: Users },
-    ...sidebarPluginSections.map((item) => ({
-      section: item.id,
-      label: item.getLabel(locale),
-      icon: item.icon,
-    })),
-    { section: 'account', label: m.nav.account, icon: CircleUserRound },
-  ];
 
   const sidebarContent = (isMobileDrawer: boolean) => {
     const isNarrow = !isMobileDrawer && collapsed;
@@ -159,12 +101,12 @@ export function AppShell() {
           {!isNarrow && (
             <button
               type="button"
-              onClick={() => void navigate('/')}
+              onClick={() => void navigate({ to: '/' })}
               className="flex min-w-0 cursor-pointer items-center gap-2 rounded-[var(--radius-item)] px-1.5 py-1 text-left outline-none hover:bg-rail-hover"
             >
               <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-6 shrink-0" />
               <span className="truncate text-[14.5px] font-semibold tracking-[-0.02em] text-ink">
-                {m.common.appName}
+                {m.common_appName()}
               </span>
               <Badge tone="neutral" className="text-[10.5px]">
                 2.0
@@ -172,21 +114,23 @@ export function AppShell() {
             </button>
           )}
           {isMobileDrawer ? (
-            <IconButton label={m.common.close} size="sm" onClick={() => setMobileNavPath(null)}>
+            <IconButton label={m.common_close()} size="sm" onClick={() => setMobileNavPath(null)}>
               <X size={16} />
             </IconButton>
           ) : (
-            <IconButton
-              label={isNarrow ? m.nav.expandSidebar : m.nav.collapseSidebar}
-              size="sm"
-              onClick={() => setCollapsed((prev) => !prev)}
-            >
-              {isNarrow ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-            </IconButton>
+            <Tooltip label={isNarrow ? m.nav_expandSidebar() : m.nav_collapseSidebar()} side="right">
+              <IconButton
+                label={isNarrow ? m.nav_expandSidebar() : m.nav_collapseSidebar()}
+                size="sm"
+                onClick={() => setCollapsed((prev) => !prev)}
+              >
+                {isNarrow ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+              </IconButton>
+            </Tooltip>
           )}
         </div>
 
-        {!isNarrow && multiTenant && teams.length > 0 && (
+        {!isNarrow && showTeamSwitcher && (
           <div className="shrink-0 px-2.5 pb-2">
             <Menu>
               <MenuTrigger
@@ -222,93 +166,23 @@ export function AppShell() {
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
-          <div className="flex flex-col gap-0.5">
-            {primaryNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.id}
-                  to={item.to}
-                  end={item.end}
-                  title={isNarrow ? item.label : undefined}
-                  onClick={() => setMobileNavPath(null)}
-                  className={({ isActive }) =>
-                    cn(
-                      'flex h-9 items-center gap-2.5 rounded-[var(--radius-item)] px-2.5 text-[13.5px] transition-colors outline-none select-none',
-                      isNarrow && 'justify-center px-0',
-                      isActive && !settingsState.open
-                        ? 'bg-rail-selected font-medium text-ink'
-                        : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
-                    )
-                  }
-                >
-                  <Icon size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
-                  {!isNarrow && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
-                  {!isNarrow && item.badge && <Badge tone="accent">{item.badge}</Badge>}
-                </NavLink>
-              );
-            })}
-          </div>
+        {/* Reserved workspace/sessions rail region for upcoming conversation and bot modules. */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-workspace-rail" />
 
-          <hr className="mx-2 my-2.5 border-0 border-t border-line" />
-
-          {!isNarrow && (
-            <div className="px-2.5 pb-1 text-[11px] font-medium text-ink-3 select-none">{m.nav.groupWorkspace}</div>
-          )}
-          <div className="flex flex-col gap-0.5">
-            {platformSettingsNav.map((item) => {
-              const Icon = item.icon;
-              const active = settingsState.open && settingsState.section === item.section;
-              return (
-                <button
-                  key={item.section}
-                  type="button"
-                  title={isNarrow ? item.label : undefined}
-                  onClick={() => openSettings(item.section)}
-                  className={cn(
-                    'flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-item)] px-2.5 text-left text-[13.5px] transition-colors outline-none select-none',
-                    isNarrow && 'justify-center px-0',
-                    active
-                      ? 'bg-rail-selected font-medium text-ink'
-                      : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
-                  )}
-                >
-                  <Icon size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
-                  {!isNarrow && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div
-          className={cn(
-            'flex shrink-0 items-center border-t border-line/70 px-2.5 py-2.5',
-            isNarrow ? 'justify-center' : 'justify-between gap-2',
-          )}
-        >
+        <div className={cn('flex shrink-0 items-center px-2.5 py-2.5', isNarrow ? 'justify-center' : 'justify-start')}>
           <UserAccountMenu
             user={meQuery.data?.user}
             teams={teams}
             activeTeamId={activeTeamId}
             capabilities={capabilities}
             currentRole={currentRole}
+            unreadBadge={unreadBadge}
             collapsed={isNarrow}
             onSwitchTeam={switchTeam}
             onOpenSettings={openSettings}
-            onOpenNotifications={() => {
-              setMobileNavPath(null);
-              void navigate('/notifications');
-            }}
             onLogout={() => logoutMutation.mutate()}
             loggingOut={logoutMutation.isPending}
           />
-          {!isNarrow && (
-            <IconButton label={m.nav.settings} size="sm" onClick={() => openSettings('account')}>
-              <Settings size={16} strokeWidth={1.7} />
-            </IconButton>
-          )}
         </div>
       </div>
     );
@@ -335,17 +209,12 @@ export function AppShell() {
       )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 md:hidden">
-          <div className="flex min-w-0 items-center gap-2">
-            <IconButton label={m.nav.expandSidebar} size="sm" onClick={() => setMobileNavPath(location.pathname)}>
-              <MenuIcon size={17} />
-            </IconButton>
-            <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-5 shrink-0" />
-            <span className="truncate text-[14px] font-medium text-ink">{activeTeamName}</span>
-          </div>
-          <IconButton label={m.nav.settings} size="sm" onClick={() => openSettings('account')}>
-            <Settings size={16} />
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 md:hidden">
+          <IconButton label={m.nav_expandSidebar()} size="sm" onClick={() => setMobileNavPath(location.pathname)}>
+            <MenuIcon size={17} />
           </IconButton>
+          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-5 shrink-0" />
+          <span className="truncate text-[14px] font-medium text-ink">{m.common_appName()}</span>
         </header>
 
         {visibleTopBanners.map((banner) => {

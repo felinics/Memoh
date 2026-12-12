@@ -8,5 +8,12 @@
   "jsxSingleQuote": false,
   "trailingComma": "all",
   "endOfLine": "lf",
-  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/src/gen/**", "**/e2e-artifacts/**", "pnpm-lock.yaml"]
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/src/gen/**",
+    "**/src/paraglide/**",
+    "**/e2e-artifacts/**",
+    "pnpm-lock.yaml"
+  ]
 }

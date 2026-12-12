@@ -2,16 +2,18 @@
   "name": "memoh-web",
   "version": "0.1.0",
   "private": true,
-  "description": "Pure Open-Source Memoh 2.0 web workspace (@memoh/api-sdk, @memoh/portal, and @memoh/web)",
+  "description": "Pure Open-Source Memoh 2.0 web workspace (@memoh/api-sdk, @memoh/ui, @memoh/portal, and @memoh/web)",
   "scripts": {
     "generate": "pnpm --filter './packages/*' --if-present run generate",
     "typecheck": "pnpm -r --if-present run typecheck",
     "build": "pnpm -r --if-present run build",
     "test": "pnpm -r --if-present run test",
-    "lint": "oxlint -c .oxlintrc.json packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
-    "lint:type": "oxlint -c .oxlintrc.json --type-aware packages/portal/src apps/web/src",
-    "format": "oxfmt -c .oxfmtrc.json --write packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
-    "format:check": "oxfmt -c .oxfmtrc.json --check packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts"
+    "check:arch": "pnpm -r --if-present run check:arch",
+    "i18n:check": "pnpm -r --if-present run i18n:check",
+    "lint": "oxlint -c .oxlintrc.json packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
+    "lint:type": "oxlint -c .oxlintrc.json --type-aware packages/ui/src packages/portal/src apps/web/src",
+    "format": "oxfmt -c .oxfmtrc.json --write packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
+    "format:check": "oxfmt -c .oxfmtrc.json --check packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts"
   },
   "devDependencies": {
     "oxfmt": "^0.82.0",

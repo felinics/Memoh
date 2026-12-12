@@ -5,7 +5,7 @@ Standalone open-source module (`github.com/felinics/memoh/v2`) for individuals a
 ## Architecture Map
 
 - `api/{proto,proto-internal,gen}/` — ConnectRPC v2 / Protobuf (`memoh.*`) contracts and generated Go stubs.
-- `apps/web/` & `packages/{api-sdk,portal}/` — Open-source web portal app, `@memoh/api-sdk`, and `@memoh/portal` under the root `pnpm-workspace.yaml` (`apps/*`, `packages/*`).
+- `apps/web/` & `packages/{api-sdk,ui,portal}/` — Open-source web portal app, `@memoh/api-sdk`, `@memoh/ui`, and `@memoh/portal` under the root `pnpm-workspace.yaml` (`apps/*`, `packages/*`).
 - `cli/{clikit,memohcli,memoh}/` — CLI layer: `cli/clikit` is the stdlib-only CLI toolkit (command tree on `flag`, `--output table|json`, sysexits codes, ConnectRPC error formatting, keyset pagination, XDG `0600` multi-profile store, browser opener, PKCE helpers); `cli/memohcli` lets host compositions mount extra subcommands; `cli/memoh` is the `memoh` CLI binary (RFC 8628 device login against `:18080`).
 - `server/kernel/` — Zero-business-noun platform primitives (`app`, `apperr`, `authctx`, `buildinfo`, `circuitbreaker`, `config`, `crypto`, `db`, `events`, `flags`, `httpclient`, `httpkit`, `i18n`, `jobs`, `pagination`, `redis`, `rpckit`, `storage`, `telemetry`, `timewindow`, `typeid`).
 - `server/domains/{iam,notifications,site,_template}/` — Domain modules following the 6-axis DAG: `config.go` + `module.go` + `public/` + optional `spi/` + `internal/{domain,ports,metrics,store,service/<feature>,transport,jobs}` (plus optional test-only `internal/integration/` for single-domain PostgreSQL integration tests).

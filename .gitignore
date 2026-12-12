@@ -34,3 +34,5 @@ node_modules/
 .pnpm-store/
 apps/**/dist/
 packages/**/dist/
+**/src/paraglide/
+**/project.inlang/cache/

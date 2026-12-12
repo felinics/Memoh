@@ -2,10 +2,17 @@ import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { TenancyMode } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider } from '#shared/i18n';
+import { setActiveLocale } from '#shared/i18n';
 import { DevicePage } from './DevicePage';
 
 const mocks = vi.hoisted(() => ({
@@ -35,15 +42,24 @@ function renderDevicePage(initialEntry = '/device') {
     defaultOptions: { queries: { retry: false } },
   });
 
+  const rootRoute = createRootRoute({
+    component: () => <Outlet />,
+  });
+  const deviceRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/device',
+    component: DevicePage,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([deviceRoute]),
+    history: createMemoryHistory({
+      initialEntries: [initialEntry],
+    }),
+  });
+
   return render(
     <QueryClientProvider client={qc}>
-      <I18nProvider>
-        <MemoryRouter initialEntries={[initialEntry]}>
-          <Routes>
-            <Route path="/device" element={<DevicePage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -51,7 +67,7 @@ function renderDevicePage(initialEntry = '/device') {
 describe('DevicePage', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    window.localStorage.setItem('memoh:locale', 'en-US');
+    setActiveLocale('en-US');
     vi.clearAllMocks();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
@@ -108,7 +124,7 @@ describe('DevicePage', () => {
 
     renderDevicePage('/device');
 
-    fireEvent.change(screen.getByLabelText('User code'), { target: { value: 'wxyz-5678' } });
+    fireEvent.change(await screen.findByLabelText('User code'), { target: { value: 'wxyz-5678' } });
     fireEvent.click(screen.getByRole('button', { name: 'Review request' }));
 
     await waitFor(() => {

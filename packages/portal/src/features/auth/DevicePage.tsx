@@ -1,29 +1,53 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Badge, Button, CalloutBanner, FieldStack, Input, Select, Spinner, SurfaceCard } from '@memoh/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useLocation } from '@tanstack/react-router';
 import { Terminal } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router';
+import { useId, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { authClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
-import { useI18n } from '#shared/i18n';
+import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
-import { Badge, Button, CalloutBanner, DotMatrixBg, Input, Select, Spinner, SurfaceCard } from '#shared/ui';
+import { DotMatrixBg } from './DotMatrixBg';
+
+const deviceCodeSchema = z.object({
+  code: z.string().trim().min(1),
+});
+
+type DeviceCodeFormValues = z.infer<typeof deviceCodeSchema>;
 
 /**
  * RFC 8628 customer CLI device authorization consent page (/device).
  */
 export function DevicePage() {
-  const { m, locale } = useI18n();
-  const [searchParams] = useSearchParams();
-  const initialCode = (searchParams.get('user_code') ?? searchParams.get('code') ?? '').trim();
+  const m = useMessages();
+  const { locale } = useLocale();
+  const location = useLocation();
+  const codeFieldId = useId();
+  const searchParams = new URLSearchParams(location.searchStr);
+  const initialCode = (searchParams.get('user_code') ?? searchParams.get('code') ?? '').trim().toUpperCase();
 
-  const [inputCode, setInputCode] = useState(initialCode);
   const [activeCode, setActiveCode] = useState(initialCode);
   const [overrideTeamId, setOverrideTeamId] = useState('');
   const [completedState, setCompletedState] = useState<'approved' | 'denied' | null>(null);
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<DeviceCodeFormValues>({
+    resolver: zodResolver(deviceCodeSchema),
+    defaultValues: { code: initialCode },
+  });
+
+  const watchedCode = useWatch({ control, name: 'code' }) ?? '';
 
   const siteMetaQuery = useSiteMetaQuery();
   const teamsQuery = useMyTeamsQuery();
@@ -45,10 +69,10 @@ export function DevicePage() {
       }),
     onSuccess() {
       setCompletedState('approved');
-      toast.success(m.auth.deviceApproved);
+      toast.success(m.auth_deviceApproved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -56,19 +80,16 @@ export function DevicePage() {
     mutationFn: () => authClient.denyDeviceAuthorization({ userCode: activeCode }),
     onSuccess() {
       setCompletedState('denied');
-      toast.success(m.auth.deviceDenied);
+      toast.success(m.auth_deviceDenied());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
-  function handleLookup(event: FormEvent) {
-    event.preventDefault();
-    const trimmed = inputCode.trim();
-    if (!trimmed) return;
+  function onSubmitLookup(values: DeviceCodeFormValues) {
     setCompletedState(null);
-    setActiveCode(trimmed);
+    setActiveCode(values.code.toUpperCase());
   }
 
   const details = inspectQuery.data;
@@ -76,45 +97,54 @@ export function DevicePage() {
   return (
     <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-page px-4 py-10 text-ink">
       <DotMatrixBg className="absolute inset-0" />
-      <SurfaceCard className="relative z-10 w-full max-w-[440px] p-6">
-        <div className="mb-5 flex items-center gap-3">
-          <img src={memohLogoUrl} alt="" aria-hidden="true" className="size-9" />
-          <div>
-            <h1 className="text-[17px] font-medium text-ink">{m.auth.deviceTitle}</h1>
-            <p className="text-[12.5px] text-ink-3">{m.auth.deviceSubtitle}</p>
+      <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-2xl p-6">
+        <div className="mb-6 flex items-start gap-3">
+          <img src={memohLogoUrl} alt="" aria-hidden="true" className="mt-0.5 size-9 shrink-0 select-none" />
+          <div className="flex flex-col gap-1">
+            <h1 className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
+              {m.auth_deviceTitle()}
+            </h1>
+            <p className="text-[13px] leading-relaxed text-ink-3">{m.auth_deviceSubtitle()}</p>
           </div>
         </div>
 
         {completedState === 'approved' ? (
-          <CalloutBanner tone="ok">{m.auth.deviceApproved}</CalloutBanner>
+          <CalloutBanner tone="ok">{m.auth_deviceApproved()}</CalloutBanner>
         ) : completedState === 'denied' ? (
-          <CalloutBanner tone="warning">{m.auth.deviceDenied}</CalloutBanner>
+          <CalloutBanner tone="warning">{m.auth_deviceDenied()}</CalloutBanner>
         ) : !activeCode ? (
-          <form className="flex flex-col gap-3" onSubmit={handleLookup}>
-            <Input
-              type="text"
-              autoFocus
-              required
-              placeholder={m.auth.deviceCodePlaceholder}
-              aria-label={m.auth.deviceCodeLabel}
-              value={inputCode}
-              onChange={(event) => setInputCode(event.target.value.toUpperCase())}
-              className="text-center font-mono tracking-widest"
-            />
-            <Button type="submit" variant="primary" className="w-full" disabled={!inputCode.trim()}>
-              {m.auth.deviceLookup}
+          <form
+            className="flex flex-col gap-3.5"
+            noValidate
+            onSubmit={(event) => void handleSubmit(onSubmitLookup)(event)}
+          >
+            <FieldStack label={m.auth_deviceCodeLabel()} htmlFor={codeFieldId} error={errors.code?.message}>
+              <Input
+                id={codeFieldId}
+                type="text"
+                autoFocus
+                placeholder={m.auth_deviceCodePlaceholder()}
+                aria-invalid={Boolean(errors.code)}
+                className="text-center font-mono tracking-widest uppercase"
+                {...register('code')}
+              />
+            </FieldStack>
+            <Button type="submit" variant="primary" className="w-full" disabled={!watchedCode.trim()}>
+              {m.auth_deviceLookup()}
             </Button>
           </form>
         ) : inspectQuery.isPending ? (
           <div className="flex items-center justify-center gap-2 py-8 text-[13.5px] text-ink-3">
             <Spinner />
-            <span>{m.common.loading}</span>
+            <span>{m.common_loading()}</span>
           </div>
         ) : inspectQuery.isError || !details ? (
           <div className="flex flex-col gap-3">
-            <CalloutBanner tone="danger">{formatErrorMessage(inspectQuery.error, m.common.unknownError)}</CalloutBanner>
+            <CalloutBanner tone="danger">
+              {formatErrorMessage(inspectQuery.error, m.common_unknownError())}
+            </CalloutBanner>
             <Button variant="secondary" className="w-full" onClick={() => setActiveCode('')}>
-              {m.common.back}
+              {m.common_back()}
             </Button>
           </div>
         ) : (
@@ -123,13 +153,13 @@ export function DevicePage() {
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-ink-3">
                   <Terminal size={14} aria-hidden="true" />
-                  {m.auth.deviceClientName}
+                  {m.auth_deviceClientName()}
                 </span>
                 <span className="font-medium text-ink">{details.clientName}</span>
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <span className="text-ink-3">{m.auth.deviceRequestedScopes}</span>
+                <span className="text-ink-3">{m.auth_deviceRequestedScopes()}</span>
                 <div className="flex flex-wrap gap-1.5">
                   {details.requestedScopes.map((scope) => (
                     <Badge key={scope} tone="neutral">
@@ -140,19 +170,18 @@ export function DevicePage() {
               </div>
 
               <div className="flex items-center justify-between gap-2 text-[12.5px]">
-                <span className="text-ink-3">{m.auth.deviceExpiresAt}</span>
+                <span className="text-ink-3">{m.auth_deviceExpiresAt()}</span>
                 <span className="text-ink-2">{formatDateTime(details.expiresAt, locale)}</span>
               </div>
             </div>
 
             {multiTenant && !details.scopedTeamId && teams.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12.5px] text-ink-2">{m.auth.deviceScopedTeam}</span>
+              <FieldStack label={m.auth_deviceScopedTeam()}>
                 <Select
                   value={overrideTeamId}
                   onChange={(event) => setOverrideTeamId(event.target.value)}
                   options={[
-                    { value: '', label: m.auth.deviceAllTeams },
+                    { value: '', label: m.auth_deviceAllTeams() },
                     ...teams
                       .filter((entry) => Boolean(entry.team?.id))
                       .map((entry) => ({
@@ -161,7 +190,7 @@ export function DevicePage() {
                       })),
                   ]}
                 />
-              </div>
+              </FieldStack>
             )}
 
             <div className="flex items-center gap-2.5">
@@ -172,7 +201,7 @@ export function DevicePage() {
                 disabled={denyMutation.isPending}
                 onClick={() => approveMutation.mutate()}
               >
-                {m.auth.deviceApprove}
+                {m.auth_deviceApprove()}
               </Button>
               <Button
                 variant="secondary"
@@ -180,7 +209,7 @@ export function DevicePage() {
                 disabled={approveMutation.isPending}
                 onClick={() => denyMutation.mutate()}
               >
-                {m.auth.deviceDeny}
+                {m.auth_deviceDeny()}
               </Button>
             </div>
           </div>

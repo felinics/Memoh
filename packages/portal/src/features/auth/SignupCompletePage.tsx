@@ -1,9 +1,13 @@
+import { zodResolver } from '@hookform/resolvers/zod';
 import { AuthOutcome, SignupWorkspaceMode, parseApiError, type PendingSignup } from '@memoh/api-sdk';
+import { Button, CalloutBanner, FieldError, FieldStack, Input, Spinner } from '@memoh/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useId, useState } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import {
   formatErrorMessage,
@@ -15,10 +19,9 @@ import {
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
-import { useI18n } from '#shared/i18n';
+import { useLocale, useMessages } from '#shared/i18n';
 import { clearPendingSignupReturnTo, getPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
-import { Button, CalloutBanner, Input, Spinner } from '#shared/ui';
 import { AuthShell } from './AuthShell';
 import { LegalConsentField } from './LegalConsentField';
 import { toAcceptedAgreements } from './legalDocuments';
@@ -27,6 +30,14 @@ interface TerminalNoticeState {
   readonly tone: 'warning' | 'danger';
   readonly text: string;
 }
+
+const signupCompleteSchema = z.object({
+  displayName: z.string().trim().max(120),
+  teamDisplayName: z.string().trim().max(120),
+  agreed: z.boolean(),
+});
+
+type SignupCompleteFormValues = z.infer<typeof signupCompleteSchema>;
 
 interface SignupCompleteFormProps {
   readonly pending: PendingSignup;
@@ -43,19 +54,34 @@ function SignupCompleteForm({
   onRefetchPending,
   onTerminalError,
 }: SignupCompleteFormProps) {
-  const { m, locale } = useI18n();
+  const m = useMessages();
+  const { locale } = useLocale();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const displayNameId = useId();
   const teamNameId = useId();
 
-  const [displayName, setDisplayName] = useState(pending.suggestedDisplayName || '');
-  const [teamDisplayName, setTeamDisplayName] = useState(pending.suggestedTeamName || '');
-  const [agreed, setAgreed] = useState(false);
   const [formNotice, setFormNotice] = useState<TerminalNoticeState | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [canceling, setCanceling] = useState(false);
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    setValue,
+    formState: { errors },
+  } = useForm<SignupCompleteFormValues>({
+    resolver: zodResolver(signupCompleteSchema),
+    defaultValues: {
+      displayName: pending.suggestedDisplayName || '',
+      teamDisplayName: pending.suggestedTeamName || '',
+      agreed: false,
+    },
+  });
+
+  const agreed = useWatch({ control, name: 'agreed' }) ?? false;
 
   const isBootstrap = pending.workspaceMode === SignupWorkspaceMode.BOOTSTRAP_INSTANCE;
   const isJoinInvited = pending.workspaceMode === SignupWorkspaceMode.JOIN_INVITED_TEAM;
@@ -69,20 +95,19 @@ function SignupCompleteForm({
 
   const subtitle =
     isJoinInvited && invitedTeamName
-      ? m.auth.signupCompleteJoinTeamSubtitle.replace('{team}', invitedTeamName)
+      ? m.auth_signupCompleteJoinTeamSubtitle({ team: invitedTeamName })
       : hasRequiredDocuments
-        ? m.auth.signupCompleteSubtitle
-        : m.auth.signupCompleteConfirmSubtitle;
+        ? m.auth_signupCompleteSubtitle()
+        : m.auth_signupCompleteConfirmSubtitle();
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (busy || (hasRequiredDocuments && !agreed)) return;
+  async function onSubmit(values: SignupCompleteFormValues) {
+    if (busy || (hasRequiredDocuments && !values.agreed)) return;
     setSubmitting(true);
     setFormNotice(null);
     try {
       const resp = await authClient.completeSignup({
-        displayName: displayName.trim(),
-        teamDisplayName: canEditTeamName ? teamDisplayName.trim() : '',
+        displayName: values.displayName,
+        teamDisplayName: canEditTeamName ? values.teamDisplayName : '',
         locale,
         acceptedAgreements: [...toAcceptedAgreements(requiredDocuments)],
       });
@@ -100,49 +125,49 @@ function SignupCompleteForm({
             await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
           }
           const destination = sanitizeReturnTo(resp.returnTo || pending.returnTo || fallbackReturnTo);
-          await navigate(destination, { replace: true });
+          await navigate({ href: destination, replace: true });
           return;
         }
         case AuthOutcome.INVITE_REQUIRED:
           clearPendingSignupReturnTo();
           queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-          await navigate('/login?outcome=INVITE_REQUIRED', { replace: true });
+          await navigate({ href: '/login?outcome=INVITE_REQUIRED', replace: true });
           return;
         case AuthOutcome.WAITLIST_REQUIRED:
           clearPendingSignupReturnTo();
           queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-          await navigate('/login?outcome=WAITLIST_REQUIRED', { replace: true });
+          await navigate({ href: '/login?outcome=WAITLIST_REQUIRED', replace: true });
           return;
         default:
-          toast.error(m.common.unknownError);
+          toast.error(m.common_unknownError());
       }
     } catch (error) {
       if (isLegalAcceptanceRequiredError(error)) {
-        setAgreed(false);
-        setFormNotice({ tone: 'warning', text: m.auth.signupAgreementsUpdatedNotice });
+        setValue('agreed', false);
+        setFormNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
         void onRefetchPending();
         return;
       }
       if (isSignupTicketInvalidError(error)) {
-        onTerminalError({ tone: 'warning', text: m.auth.signupExpiredNotice });
+        onTerminalError({ tone: 'warning', text: m.auth_signupExpiredNotice() });
         return;
       }
       if (isEmailTakenError(error)) {
-        onTerminalError({ tone: 'danger', text: m.auth.signupEmailExistsNotice });
+        onTerminalError({ tone: 'danger', text: m.auth_signupEmailExistsNotice() });
         return;
       }
       if (isSignupAdmissionError(error)) {
         onTerminalError({
           tone: 'danger',
-          text: formatErrorMessage(error, m.auth.signupAdmissionFailedNotice),
+          text: formatErrorMessage(error, m.auth_signupAdmissionFailedNotice()),
         });
         return;
       }
       if (parseApiError(error).kind === 'invalid_input') {
-        setFormNotice({ tone: 'danger', text: formatErrorMessage(error, m.common.unknownError) });
+        setFormNotice({ tone: 'danger', text: formatErrorMessage(error, m.common_unknownError()) });
         return;
       }
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
@@ -155,41 +180,41 @@ function SignupCompleteForm({
       await authClient.cancelPendingSignup({});
     } catch (error) {
       if (!isSignupTicketInvalidError(error)) {
-        toast.error(formatErrorMessage(error, m.common.unknownError));
+        toast.error(formatErrorMessage(error, m.common_unknownError()));
       }
     } finally {
       clearPendingSignupReturnTo();
       queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
       setCanceling(false);
-      await navigate(loginBackHref, { replace: true });
+      await navigate({ href: loginBackHref, replace: true });
     }
   }
 
   return (
     <AuthShell
-      headline={m.auth.signupCompleteTitle}
+      headline={m.auth_signupCompleteTitle()}
       subtitle={subtitle}
       noticeText={formNotice?.text}
       noticeTone={formNotice?.tone ?? 'warning'}
     >
-      <form className="flex w-full flex-col gap-3" onSubmit={(event) => void handleSubmit(event)}>
+      <form className="flex w-full flex-col gap-3" noValidate onSubmit={(event) => void handleSubmit(onSubmit)(event)}>
         <div className="flex w-full flex-col gap-1.5">
-          <span className="text-[12.5px] font-medium text-ink-2">{m.auth.emailLabel}</span>
+          <span className="text-[12.5px] font-medium text-ink-2">{m.auth_emailLabel()}</span>
           <div
-            aria-label={m.auth.emailLabel}
+            aria-label={m.auth_emailLabel()}
             className="login-readonly-row flex h-9 w-full items-center justify-between gap-2 px-3"
           >
             <span className="min-w-0 truncate select-text text-[13.5px] font-medium text-ink">{pending.email}</span>
             <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-ink-3">
               <Check size={13} aria-hidden="true" />
-              {m.auth.signupVerifiedEmailBadge}
+              {m.auth_signupVerifiedEmailBadge()}
             </span>
           </div>
         </div>
 
         {isJoinInvited && invitedTeamName && (
           <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-line bg-inset/70 px-3 py-2 text-[12.5px]">
-            <span className="shrink-0 text-ink-3">{m.auth.signupJoiningTeamLabel}</span>
+            <span className="shrink-0 text-ink-3">{m.auth_signupJoiningTeamLabel()}</span>
             <span className="min-w-0 truncate font-medium text-ink">
               {invitedTeamName}
               {pending.invitedRole ? ` · ${pending.invitedRole}` : ''}
@@ -197,41 +222,47 @@ function SignupCompleteForm({
           </div>
         )}
 
-        <div className="flex w-full flex-col gap-1.5">
-          <label htmlFor={displayNameId} className="text-[12.5px] font-medium text-ink-2">
-            {m.auth.displayNameLabel}
-          </label>
+        <FieldStack label={m.auth_displayNameLabel()} htmlFor={displayNameId} error={errors.displayName?.message}>
           <Input
             id={displayNameId}
             type="text"
             autoComplete="name"
             autoFocus
-            placeholder={m.auth.displayNamePlaceholder}
-            value={displayName}
-            onChange={(event) => setDisplayName(event.target.value)}
+            placeholder={m.auth_displayNamePlaceholder()}
+            aria-invalid={Boolean(errors.displayName)}
             disabled={busy}
             className="login-input"
+            {...register('displayName')}
           />
-        </div>
+        </FieldStack>
 
         {canEditTeamName && (
-          <div className="flex w-full flex-col gap-1.5">
-            <label htmlFor={teamNameId} className="text-[12.5px] font-medium text-ink-2">
-              {m.auth.teamNameLabel}
-            </label>
+          <FieldStack label={m.auth_teamNameLabel()} htmlFor={teamNameId} error={errors.teamDisplayName?.message}>
             <Input
               id={teamNameId}
               type="text"
-              placeholder={m.auth.teamNamePlaceholder}
-              value={teamDisplayName}
-              onChange={(event) => setTeamDisplayName(event.target.value)}
+              placeholder={m.auth_teamNamePlaceholder()}
+              aria-invalid={Boolean(errors.teamDisplayName)}
               disabled={busy}
               className="login-input"
+              {...register('teamDisplayName')}
             />
-          </div>
+          </FieldStack>
         )}
 
-        <LegalConsentField documents={requiredDocuments} checked={agreed} onCheckedChange={setAgreed} disabled={busy} />
+        <Controller
+          control={control}
+          name="agreed"
+          render={({ field }) => (
+            <LegalConsentField
+              documents={requiredDocuments}
+              checked={field.value}
+              onCheckedChange={field.onChange}
+              disabled={busy}
+            />
+          )}
+        />
+        <FieldError message={errors.agreed?.message} />
 
         <Button
           type="submit"
@@ -241,7 +272,7 @@ function SignupCompleteForm({
           disabled={busy || (hasRequiredDocuments && !agreed)}
           className="login-primary-btn mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
         >
-          {m.auth.signupCompleteSubmit}
+          {m.auth_signupCompleteSubmit()}
         </Button>
 
         <button
@@ -251,7 +282,7 @@ function SignupCompleteForm({
           className="login-quiet-btn mt-0.5 inline-flex cursor-pointer items-center justify-center gap-1.5 text-[13px]"
         >
           {canceling && <Spinner className="size-3" />}
-          {m.auth.signupCancel}
+          {m.auth_signupCancel()}
         </button>
       </form>
     </AuthShell>
@@ -263,11 +294,12 @@ function SignupCompleteForm({
  * Consumes the server-managed HttpOnly signup ticket cookie without ever storing tickets in JS state or URLs.
  */
 export function SignupCompletePage() {
-  const { m } = useI18n();
+  const m = useMessages();
+  const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
 
+  const searchParams = new URLSearchParams(location.searchStr);
   const fallbackReturnTo = sanitizeReturnTo(searchParams.get('return_to') ?? getPendingSignupReturnTo());
   const loginBackHref =
     fallbackReturnTo && fallbackReturnTo !== '/'
@@ -288,12 +320,12 @@ export function SignupCompletePage() {
   function navigateBackToLogin() {
     clearPendingSignupReturnTo();
     queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-    void navigate(loginBackHref, { replace: true });
+    void navigate({ href: loginBackHref, replace: true });
   }
 
   if (terminalNotice) {
     return (
-      <AuthShell headline={m.auth.signupCompleteTitle} subtitle={m.auth.signupCompleteConfirmSubtitle}>
+      <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex w-full flex-col gap-3">
           <CalloutBanner tone={terminalNotice.tone}>{terminalNotice.text}</CalloutBanner>
           <Button
@@ -302,7 +334,7 @@ export function SignupCompletePage() {
             onClick={navigateBackToLogin}
             className="login-primary-btn h-[38px] w-full rounded-[var(--radius-md)]"
           >
-            {m.auth.backToLogin}
+            {m.auth_backToLogin()}
           </Button>
         </div>
       </AuthShell>
@@ -311,10 +343,10 @@ export function SignupCompletePage() {
 
   if (pendingQuery.isPending) {
     return (
-      <AuthShell headline={m.auth.signupCompleteTitle} subtitle={m.auth.signupCompleteConfirmSubtitle}>
+      <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
           <Spinner />
-          <span>{m.common.loading}</span>
+          <span>{m.common_loading()}</span>
         </div>
       </AuthShell>
     );
@@ -326,23 +358,23 @@ export function SignupCompletePage() {
 
     if (transient) {
       return (
-        <AuthShell headline={m.auth.signupCompleteTitle} subtitle={m.auth.signupCompleteConfirmSubtitle}>
+        <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
           <div className="flex w-full flex-col gap-3">
-            <CalloutBanner tone="danger">{m.auth.signupLoadError}</CalloutBanner>
+            <CalloutBanner tone="danger">{m.auth_signupLoadError()}</CalloutBanner>
             <Button
               variant="secondary"
               size="md"
               onClick={() => void pendingQuery.refetch()}
               className="h-[38px] w-full rounded-[var(--radius-md)]"
             >
-              {m.common.retry}
+              {m.common_retry()}
             </Button>
             <button
               type="button"
               onClick={navigateBackToLogin}
               className="login-quiet-btn mt-0.5 cursor-pointer text-[13px]"
             >
-              {m.auth.backToLogin}
+              {m.auth_backToLogin()}
             </button>
           </div>
         </AuthShell>
@@ -350,10 +382,12 @@ export function SignupCompletePage() {
     }
 
     return (
-      <AuthShell headline={m.auth.signupCompleteTitle} subtitle={m.auth.signupCompleteConfirmSubtitle}>
+      <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex w-full flex-col gap-3">
           <CalloutBanner tone={expired ? 'warning' : 'danger'}>
-            {expired ? m.auth.signupExpiredNotice : formatErrorMessage(pendingQuery.error, m.auth.signupExpiredNotice)}
+            {expired
+              ? m.auth_signupExpiredNotice()
+              : formatErrorMessage(pendingQuery.error, m.auth_signupExpiredNotice())}
           </CalloutBanner>
           <Button
             variant="primary"
@@ -361,7 +395,7 @@ export function SignupCompletePage() {
             onClick={navigateBackToLogin}
             className="login-primary-btn h-[38px] w-full rounded-[var(--radius-md)]"
           >
-            {m.auth.backToLogin}
+            {m.auth_backToLogin()}
           </Button>
         </div>
       </AuthShell>
@@ -371,16 +405,16 @@ export function SignupCompletePage() {
   const pending = pendingQuery.data?.pendingSignup;
   if (!pending) {
     return (
-      <AuthShell headline={m.auth.signupCompleteTitle} subtitle={m.auth.signupCompleteConfirmSubtitle}>
+      <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex w-full flex-col gap-3">
-          <CalloutBanner tone="warning">{m.auth.signupExpiredNotice}</CalloutBanner>
+          <CalloutBanner tone="warning">{m.auth_signupExpiredNotice()}</CalloutBanner>
           <Button
             variant="primary"
             size="md"
             onClick={navigateBackToLogin}
             className="login-primary-btn h-[38px] w-full rounded-[var(--radius-md)]"
           >
-            {m.auth.backToLogin}
+            {m.auth_backToLogin()}
           </Button>
         </div>
       </AuthShell>

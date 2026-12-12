@@ -1,87 +1,109 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Button, FieldStack, SecretInput, SettingsRow, SettingsSection, Switch } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { accountClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
-import { useI18n } from '#shared/i18n';
-import { Button, Input, SettingsRow, SettingsSection, Switch } from '#shared/ui';
+import { useMessages } from '#shared/i18n';
+
+const passwordSchema = z.object({
+  currentPassword: z.string(),
+  newPassword: z.string().min(1),
+  revokeOthers: z.boolean(),
+});
+
+type PasswordFormValues = z.infer<typeof passwordSchema>;
 
 export function PasswordCard({ hasPassword }: { readonly hasPassword: boolean }) {
-  const { m } = useI18n();
+  const m = useMessages();
   const queryClient = useQueryClient();
   const { runWithStepUp } = useStepUp();
 
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [revokeOthers, setRevokeOthers] = useState(true);
-
-  const changePasswordMutation = useMutation({
-    mutationFn: () =>
-      runWithStepUp(() =>
-        accountClient.changePassword({
-          currentPassword: currentPassword.trim() ? currentPassword : undefined,
-          newPassword,
-          revokeOtherSessions: revokeOthers,
-        }),
-      ),
-    onSuccess() {
-      setCurrentPassword('');
-      setNewPassword('');
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.sessionsRoot });
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
-      toast.success(m.common.saved);
-    },
-    onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+  const {
+    control,
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<PasswordFormValues>({
+    resolver: zodResolver(passwordSchema),
+    defaultValues: {
+      currentPassword: '',
+      newPassword: '',
+      revokeOthers: true,
     },
   });
 
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!newPassword) return;
-    changePasswordMutation.mutate();
-  }
+  const watchedNewPassword = useWatch({ control, name: 'newPassword' }) ?? '';
+
+  const changePasswordMutation = useMutation({
+    mutationFn: (values: PasswordFormValues) =>
+      runWithStepUp(() =>
+        accountClient.changePassword({
+          currentPassword: values.currentPassword.trim() ? values.currentPassword : undefined,
+          newPassword: values.newPassword,
+          revokeOtherSessions: values.revokeOthers,
+        }),
+      ),
+    onSuccess() {
+      reset({ currentPassword: '', newPassword: '', revokeOthers: true });
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.sessionsRoot });
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
+      toast.success(m.common_saved());
+    },
+    onError(error) {
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
+    },
+  });
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form noValidate onSubmit={(event) => void handleSubmit((values) => changePasswordMutation.mutate(values))(event)}>
       <SettingsSection
-        title={m.account.passwordSection}
+        title={m.account_passwordSection()}
         footer={
           <Button
             type="submit"
             variant="secondary"
             size="sm"
             loading={changePasswordMutation.isPending}
-            disabled={!newPassword}
+            disabled={!watchedNewPassword}
           >
-            {m.account.updatePassword}
+            {m.account_updatePassword()}
           </Button>
         }
       >
         {hasPassword && (
-          <SettingsRow label={m.account.currentPassword} stack="sm">
-            <Input
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-              className="sm:w-64"
-            />
+          <SettingsRow label={m.account_currentPassword()} stack="sm">
+            <FieldStack error={errors.currentPassword?.message} className="w-full sm:w-64">
+              <SecretInput
+                autoComplete="current-password"
+                aria-label={m.account_currentPassword()}
+                aria-invalid={Boolean(errors.currentPassword)}
+                {...register('currentPassword')}
+              />
+            </FieldStack>
           </SettingsRow>
         )}
-        <SettingsRow label={m.account.newPassword} stack="sm">
-          <Input
-            type="password"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            className="sm:w-64"
-          />
+        <SettingsRow label={m.account_newPassword()} stack="sm">
+          <FieldStack error={errors.newPassword?.message} className="w-full sm:w-64">
+            <SecretInput
+              autoComplete="new-password"
+              aria-label={m.account_newPassword()}
+              aria-invalid={Boolean(errors.newPassword)}
+              {...register('newPassword')}
+            />
+          </FieldStack>
         </SettingsRow>
-        <SettingsRow label={m.account.revokeOtherSessions}>
-          <Switch checked={revokeOthers} onCheckedChange={setRevokeOthers} />
+        <SettingsRow label={m.account_revokeOtherSessions()}>
+          <Controller
+            control={control}
+            name="revokeOthers"
+            render={({ field }) => <Switch checked={field.value} onCheckedChange={field.onChange} />}
+          />
         </SettingsRow>
       </SettingsSection>
     </form>

@@ -1,9 +1,18 @@
 import { AuthOutcome } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  useLocation,
+} from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider } from '#shared/i18n';
+import { setActiveLocale } from '#shared/i18n';
 import { clearPendingMfaChallenge, setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { MfaPage } from './MfaPage';
 
@@ -28,24 +37,51 @@ vi.mock('#shared/lib/webauthn', () => ({
   performPasskeyAssertion: mocks.performPasskeyAssertion,
 }));
 
+function HomeEcho() {
+  const location = useLocation();
+  const full = `${location.pathname}${location.hash ? `#${location.hash}` : ''}`;
+  return <div data-testid="home-route">{full}</div>;
+}
+
 function renderMfaPage(initialEntry = '/login/mfa') {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 
+  const rootRoute = createRootRoute({
+    component: () => <Outlet />,
+  });
+  const mfaRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login/mfa',
+    component: MfaPage,
+  });
+  const loginRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login',
+    component: () => <div data-testid="login-route">Login</div>,
+  });
+  const notificationsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/notifications',
+    component: () => <div data-testid="notifications-route">Notifications</div>,
+  });
+  const homeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: HomeEcho,
+  });
+
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([mfaRoute, loginRoute, notificationsRoute, homeRoute]),
+    history: createMemoryHistory({
+      initialEntries: [initialEntry],
+    }),
+  });
+
   return render(
     <QueryClientProvider client={qc}>
-      <I18nProvider>
-        <MemoryRouter initialEntries={[initialEntry]}>
-          <Routes>
-            <Route path="/login/mfa" element={<MfaPage />} />
-            <Route path="/login" element={<div data-testid="login-route">Login</div>} />
-            <Route path="/settings/account" element={<div data-testid="account-route">Account</div>} />
-            <Route path="/notifications" element={<div data-testid="notifications-route">Notifications</div>} />
-            <Route path="/" element={<div data-testid="home-route">Home</div>} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -53,7 +89,7 @@ function renderMfaPage(initialEntry = '/login/mfa') {
 describe('MfaPage', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    window.localStorage.setItem('memoh:locale', 'en-US');
+    setActiveLocale('en-US');
     clearPendingMfaChallenge();
     vi.clearAllMocks();
     mocks.supportsWebAuthn.mockReturnValue(true);
@@ -64,11 +100,12 @@ describe('MfaPage', () => {
     cleanup();
   });
 
-  it('verifies TOTP code using in-memory MFA ticket and navigates to returnTo', async () => {
+  it('verifies TOTP code using in-memory MFA ticket and navigates to hash returnTo', async () => {
+    const user = userEvent.setup();
     setPendingMfaChallenge({
       ticket: 'mfa_ticket_mem',
       methods: ['totp', 'recovery_code'],
-      returnTo: '/settings/account',
+      returnTo: '/#settings/account',
     });
     mocks.verifyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
@@ -77,8 +114,12 @@ describe('MfaPage', () => {
 
     renderMfaPage('/login/mfa');
 
-    fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '123456' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const otpSlots = within(otpGroup).getAllByRole('textbox');
+    expect(otpSlots).toHaveLength(6);
+    await user.click(otpSlots[0]);
+    await user.paste('123456');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
 
     await waitFor(() => {
       expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
@@ -87,7 +128,8 @@ describe('MfaPage', () => {
         recoveryCode: '',
       });
     });
-    expect(await screen.findByTestId('account-route')).toBeTruthy();
+    const home = await screen.findByTestId('home-route');
+    expect(home.textContent).toBe('/#settings/account');
   });
 
   it('supports cookie-bound MFA with empty mfaTicket and recovery code toggle', async () => {
@@ -98,7 +140,7 @@ describe('MfaPage', () => {
 
     renderMfaPage('/login/mfa?methods=totp,recovery_code&return_to=%2Fnotifications');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use recovery code instead' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use recovery code instead' }));
     fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: 'RECOV-9999' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
 
@@ -125,7 +167,7 @@ describe('MfaPage', () => {
 
     renderMfaPage('/login/mfa?methods=passkey,totp');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Verify with Passkey' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify with Passkey' }));
 
     await waitFor(() => {
       expect(mocks.beginPasskeyMFAChallenge).toHaveBeenCalledWith({ mfaTicket: '' });

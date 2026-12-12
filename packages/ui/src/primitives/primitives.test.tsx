@@ -1,0 +1,226 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Avatar } from './Avatar';
+import { FieldStack } from './FieldStack';
+import { Input } from './Input';
+import { InputOTP } from './InputOTP';
+import { NumberField } from './NumberField';
+import { Popover, PopoverContent, PopoverTrigger } from './Popover';
+import { SecretInput } from './SecretInput';
+import { Separator } from './Separator';
+import { Skeleton } from './Skeleton';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './Tooltip';
+import { DEFAULT_UI_LABELS, UiLabelsProvider } from './ui-labels';
+
+describe('Stage 2 @memoh/ui primitives', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  describe('Avatar', () => {
+    it('renders two-letter initials from display name and falls back when image fails to load', () => {
+      const { rerender } = render(<Avatar name="Ada Lovelace" size="lg" />);
+      const fallbackAvatar = screen.getByRole('img', { name: 'Ada Lovelace' });
+      expect(fallbackAvatar.textContent).toBe('AL');
+
+      rerender(<Avatar name="Grace Hopper" src="https://example.test/avatar.png" />);
+      const img = screen.getByRole('img', { name: 'Grace Hopper' });
+      expect(img.tagName).toBe('IMG');
+
+      fireEvent.error(img);
+      const recovered = screen.getByRole('img', { name: 'Grace Hopper' });
+      expect(recovered.tagName).toBe('SPAN');
+      expect(recovered.textContent).toBe('GH');
+    });
+
+    it('renders question mark when name and src are missing', () => {
+      const { container } = render(<Avatar size="xs" />);
+      expect(container.querySelector('[data-slot="avatar"]')?.textContent).toBe('?');
+    });
+  });
+
+  describe('FieldStack', () => {
+    it('renders label, required indicator, description, hint, and FieldError alert', () => {
+      render(
+        <FieldStack
+          label="Email address"
+          htmlFor="email-field"
+          description="Used for sign-in and account recovery."
+          hint="Use your work email."
+          error="Please enter a valid email."
+          errorId="email-field-error"
+          required
+        >
+          <Input id="email-field" aria-invalid="true" aria-describedby="email-field-error" />
+        </FieldStack>,
+      );
+
+      expect(screen.getByLabelText('Email address')).toBeTruthy();
+      expect(screen.getByText('Used for sign-in and account recovery.')).toBeTruthy();
+      expect(screen.getByText('Use your work email.')).toBeTruthy();
+
+      const alert = screen.getByRole('alert');
+      expect(alert.id).toBe('email-field-error');
+      expect(alert.textContent).toBe('Please enter a valid email.');
+    });
+  });
+
+  describe('SecretInput', () => {
+    it('toggles visibility using localized UiLabelsProvider labels and forwards React 19 ref', () => {
+      const inputRef = createRef<HTMLInputElement>();
+
+      render(
+        <UiLabelsProvider labels={{ showSecret: 'Reveal password', hideSecret: 'Mask password' }}>
+          <SecretInput ref={inputRef} aria-label="Password" defaultValue="s3cr3t!" aria-invalid="true" />
+        </UiLabelsProvider>,
+      );
+
+      expect(inputRef.current).toBeInstanceOf(HTMLInputElement);
+      expect(inputRef.current?.type).toBe('password');
+      expect(inputRef.current?.getAttribute('aria-invalid')).toBe('true');
+
+      const showButton = screen.getByRole('button', { name: 'Reveal password' });
+      expect(showButton.getAttribute('aria-pressed')).toBe('false');
+
+      fireEvent.click(showButton);
+      expect(inputRef.current?.type).toBe('text');
+      const hideButton = screen.getByRole('button', { name: 'Mask password' });
+      expect(hideButton.getAttribute('aria-pressed')).toBe('true');
+
+      fireEvent.click(hideButton);
+      expect(inputRef.current?.type).toBe('password');
+    });
+
+    it('lets explicit showLabel and hideLabel props override provider defaults', () => {
+      render(
+        <UiLabelsProvider labels={{ showSecret: 'Provider show', hideSecret: 'Provider hide' }}>
+          <SecretInput aria-label="Token" showLabel="Show token" hideLabel="Hide token" />
+        </UiLabelsProvider>,
+      );
+
+      const toggle = screen.getByRole('button', { name: 'Show token' });
+      fireEvent.click(toggle);
+      expect(screen.getByRole('button', { name: 'Hide token' })).toBeTruthy();
+    });
+  });
+
+  describe('InputOTP', () => {
+    it('renders 6 segmented slots by default and supports typing, paste, backspace, and arrow navigation', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn<(value: string) => void>();
+      const onComplete = vi.fn<(value: string) => void>();
+
+      render(<InputOTP maxLength={6} onChange={onChange} onComplete={onComplete} aria-invalid="true" />);
+
+      const slots = screen.getAllByRole('textbox');
+      expect(slots).toHaveLength(6);
+      expect(slots[0]?.getAttribute('aria-invalid')).toBe('true');
+
+      await user.click(slots[0]);
+      await user.paste('123456');
+
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenCalledWith('123456');
+      });
+      expect(onChange).toHaveBeenLastCalledWith('123456');
+
+      await user.keyboard('{Backspace}');
+      expect(onChange).toHaveBeenLastCalledWith('12345');
+
+      await user.keyboard('{ArrowLeft}');
+      expect(document.activeElement).toBe(slots[3]);
+    });
+  });
+
+  describe('NumberField', () => {
+    it('renders prefix/suffix, forwards input ref, and updates value via steppers', () => {
+      const inputRef = createRef<HTMLInputElement>();
+      const onValueChange = vi.fn<(value: number | null) => void>();
+
+      render(
+        <NumberField
+          ref={inputRef}
+          aria-label="Top-up amount"
+          prefix="$"
+          suffix="USD"
+          defaultValue={10}
+          min={5}
+          max={100}
+          step={5}
+          onValueChange={onValueChange}
+        />,
+      );
+
+      expect(inputRef.current).toBeInstanceOf(HTMLInputElement);
+      expect(screen.getByText('$')).toBeTruthy();
+      expect(screen.getByText('USD')).toBeTruthy();
+
+      const buttons = screen.getAllByRole('button');
+      expect(buttons).toHaveLength(2);
+      fireEvent.click(buttons[1]);
+      expect(onValueChange).toHaveBeenCalledWith(15);
+    });
+  });
+
+  describe('Tooltip', () => {
+    it('renders composable TooltipProvider + Tooltip + TooltipTrigger + TooltipContent on open', async () => {
+      render(
+        <TooltipProvider delay={0}>
+          <Tooltip defaultOpen>
+            <TooltipTrigger render={<button type="button">Hover target</button>} />
+            <TooltipContent>Helpful explanation</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>,
+      );
+
+      expect(await screen.findByText('Helpful explanation')).toBeTruthy();
+    });
+
+    it('supports shorthand Tooltip with label and shortcut', async () => {
+      render(
+        <TooltipProvider delay={0}>
+          <Tooltip defaultOpen label="Open settings" shortcut="Ctrl+,">
+            <button type="button">Settings</button>
+          </Tooltip>
+        </TooltipProvider>,
+      );
+
+      expect(await screen.findByText('Open settings')).toBeTruthy();
+      expect(screen.getByText('Ctrl+,')).toBeTruthy();
+    });
+  });
+
+  describe('Popover, Separator, and Skeleton', () => {
+    it('opens PopoverContent when PopoverTrigger is clicked', async () => {
+      render(
+        <Popover>
+          <PopoverTrigger render={<button type="button">More info</button>} />
+          <PopoverContent>Popover body text</PopoverContent>
+        </Popover>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'More info' }));
+      expect(await screen.findByText('Popover body text')).toBeTruthy();
+    });
+
+    it('renders Separator and Skeleton slots with expected defaults', () => {
+      const { container } = render(
+        <>
+          <Separator orientation="horizontal" />
+          <Skeleton className="h-4 w-24" />
+        </>,
+      );
+
+      expect(screen.getByRole('separator')).toBeTruthy();
+      const skeleton = container.querySelector('[data-slot="skeleton"]');
+      expect(skeleton?.getAttribute('aria-hidden')).toBe('true');
+      expect(DEFAULT_UI_LABELS.searchPlaceholder).toBe('Search');
+      expect(DEFAULT_UI_LABELS.emptySearch).toBe('No results.');
+      expect(DEFAULT_UI_LABELS.back).toBe('Back');
+      expect(DEFAULT_UI_LABELS.clear).toBe('Clear');
+    });
+  });
+});

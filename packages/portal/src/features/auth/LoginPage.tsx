@@ -1,9 +1,13 @@
+import { zodResolver } from '@hookform/resolvers/zod';
 import { AuthOutcome } from '@memoh/api-sdk';
+import { Button, CalloutBanner, FieldStack, Input, InputOTP, SecretInput, SegmentedTabs, Spinner } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import { OAUTH_LINK_REQUIRED_CODE, formatErrorMessage, isLegalAcceptanceRequiredError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
@@ -11,19 +15,443 @@ import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { usePortalExtensions } from '#shared/extensions/types';
-import { useI18n } from '#shared/i18n';
+import { useLocale, useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { setPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
-import { Button, CalloutBanner, Input, SegmentedTabs, Spinner } from '#shared/ui';
 import { AuthShell } from './AuthShell';
 import { LegalConsentField } from './LegalConsentField';
 import { OAuthProviderButtons } from './OAuthProviderButtons';
-import { toAcceptedAgreements } from './legalDocuments';
+import { toAcceptedAgreements, type LegalDocumentDescriptor } from './legalDocuments';
 
 type CoreViewMode = 'login' | 'register';
 type LoginTab = 'password' | 'otp';
+
+const emailSchema = z.string().trim().pipe(z.email());
+
+const passwordLoginSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1),
+});
+
+type PasswordLoginValues = z.infer<typeof passwordLoginSchema>;
+
+const otpLoginSchema = z.object({
+  email: emailSchema,
+  inviteCode: z.string().trim(),
+  otpCode: z.string().trim().min(6),
+});
+
+type OtpLoginValues = z.infer<typeof otpLoginSchema>;
+
+const registerSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1),
+  displayName: z.string().trim(),
+  teamDisplayName: z.string().trim(),
+  inviteCode: z.string().trim(),
+  legalAccepted: z.boolean(),
+});
+
+type RegisterValues = z.infer<typeof registerSchema>;
+
+interface AuthOutcomePayload {
+  readonly outcome: AuthOutcome;
+  readonly activeTeamId?: string;
+  readonly mfaTicket?: string;
+  readonly mfaMethods?: readonly string[];
+}
+
+interface PasswordLoginFormProps {
+  readonly defaultEmail: string;
+  readonly submitting: boolean;
+  readonly onEmailChange: (email: string) => void;
+  readonly onSubmitCredentials: (values: PasswordLoginValues) => Promise<void>;
+}
+
+function PasswordLoginForm({ defaultEmail, submitting, onEmailChange, onSubmitCredentials }: PasswordLoginFormProps) {
+  const m = useMessages();
+  const {
+    control,
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<PasswordLoginValues>({
+    resolver: zodResolver(passwordLoginSchema),
+    defaultValues: { email: defaultEmail, password: '' },
+  });
+
+  const watchedEmail = useWatch({ control, name: 'email' }) ?? '';
+  const watchedPassword = useWatch({ control, name: 'password' }) ?? '';
+  const emailField = register('email', {
+    onChange(event: { readonly target: { readonly value: string } }) {
+      onEmailChange(event.target.value);
+    },
+  });
+
+  return (
+    <form
+      className="flex w-full flex-col gap-2.5"
+      noValidate
+      onSubmit={(event) => void handleSubmit(onSubmitCredentials)(event)}
+    >
+      <FieldStack error={errors.email?.message}>
+        <Input
+          type="email"
+          autoComplete="email"
+          autoFocus
+          placeholder={m.auth_emailPlaceholder()}
+          aria-label={m.auth_emailLabel()}
+          aria-invalid={Boolean(errors.email)}
+          disabled={submitting}
+          className="login-input"
+          {...emailField}
+        />
+      </FieldStack>
+      <FieldStack error={errors.password?.message}>
+        <SecretInput
+          autoComplete="current-password"
+          placeholder={m.auth_passwordPlaceholder()}
+          aria-label={m.auth_passwordLabel()}
+          aria-invalid={Boolean(errors.password)}
+          disabled={submitting}
+          className="login-input"
+          {...register('password')}
+        />
+      </FieldStack>
+      <Button
+        type="submit"
+        variant="primary"
+        size="md"
+        loading={submitting}
+        disabled={!watchedEmail.trim() || !watchedPassword}
+        className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
+      >
+        {m.auth_signIn()}
+      </Button>
+    </form>
+  );
+}
+
+interface OtpLoginFormProps {
+  readonly defaultEmail: string;
+  readonly defaultInviteCode: string;
+  readonly openSignup: boolean;
+  readonly inviteTokenFromQuery: string;
+  readonly showInviteCodeInput: boolean;
+  readonly onShowInviteCodeInput: () => void;
+  readonly submitting: boolean;
+  readonly otpChallengeId: string;
+  readonly otpCooldown: number;
+  readonly onEmailChange: (email: string) => void;
+  readonly onInviteCodeChange: (code: string) => void;
+  readonly onSendOtp: (email: string, inviteCode: string) => Promise<void>;
+  readonly onVerifyOtp: (values: OtpLoginValues) => Promise<void>;
+}
+
+function OtpLoginForm({
+  defaultEmail,
+  defaultInviteCode,
+  openSignup,
+  inviteTokenFromQuery,
+  showInviteCodeInput,
+  onShowInviteCodeInput,
+  submitting,
+  otpChallengeId,
+  otpCooldown,
+  onEmailChange,
+  onInviteCodeChange,
+  onSendOtp,
+  onVerifyOtp,
+}: OtpLoginFormProps) {
+  const m = useMessages();
+  const {
+    control,
+    register,
+    handleSubmit,
+    trigger,
+    getValues,
+    formState: { errors },
+  } = useForm<OtpLoginValues>({
+    resolver: zodResolver(otpLoginSchema),
+    defaultValues: {
+      email: defaultEmail,
+      inviteCode: defaultInviteCode,
+      otpCode: '',
+    },
+  });
+
+  const watchedEmail = useWatch({ control, name: 'email' }) ?? '';
+  const watchedOtpCode = useWatch({ control, name: 'otpCode' }) ?? '';
+
+  const emailField = register('email', {
+    onChange(event: { readonly target: { readonly value: string } }) {
+      onEmailChange(event.target.value);
+    },
+  });
+  const inviteCodeField = register('inviteCode', {
+    onChange(event: { readonly target: { readonly value: string } }) {
+      onInviteCodeChange(event.target.value);
+    },
+  });
+
+  async function handleRequestCode() {
+    const valid = await trigger('email');
+    if (!valid) return;
+    const values = getValues();
+    await onSendOtp(values.email.trim(), values.inviteCode.trim());
+  }
+
+  return (
+    <form
+      className="flex w-full flex-col gap-2.5"
+      noValidate
+      onSubmit={(event) => {
+        if (!otpChallengeId) {
+          event.preventDefault();
+          void handleRequestCode();
+          return;
+        }
+        void handleSubmit(onVerifyOtp)(event);
+      }}
+    >
+      <FieldStack error={errors.email?.message}>
+        <div className="flex items-center gap-2">
+          <Input
+            type="email"
+            autoComplete="email"
+            placeholder={m.auth_emailPlaceholder()}
+            aria-label={m.auth_emailLabel()}
+            aria-invalid={Boolean(errors.email)}
+            disabled={submitting}
+            className="login-input flex-1"
+            {...emailField}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            disabled={submitting || !watchedEmail.trim() || otpCooldown > 0}
+            onClick={() => void handleRequestCode()}
+            className="h-9 shrink-0 rounded-[var(--radius-md)] px-3.5"
+          >
+            {otpCooldown > 0 ? `${otpCooldown}s` : otpChallengeId ? m.auth_resendOtp() : m.auth_sendOtp()}
+          </Button>
+        </div>
+      </FieldStack>
+
+      {showInviteCodeInput ? (
+        <Input
+          type="text"
+          placeholder={m.auth_inviteCodePlaceholder()}
+          aria-label={m.auth_inviteCodeLabel()}
+          disabled={submitting}
+          className="login-input"
+          {...inviteCodeField}
+        />
+      ) : (
+        !openSignup &&
+        !inviteTokenFromQuery && (
+          <button
+            type="button"
+            className="self-start cursor-pointer text-[12px] text-ink-3 hover:text-ink"
+            onClick={onShowInviteCodeInput}
+          >
+            {m.auth_haveInviteCode()}
+          </button>
+        )
+      )}
+
+      {otpChallengeId && (
+        <>
+          <FieldStack label={m.auth_otpCodeLabel()} error={errors.otpCode?.message} className="pt-1">
+            <div className="flex justify-center">
+              <Controller
+                control={control}
+                name="otpCode"
+                render={({ field }) => (
+                  <InputOTP
+                    maxLength={6}
+                    separatorAfter={3}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    aria-label={m.auth_otpCodeLabel()}
+                    aria-invalid={Boolean(errors.otpCode)}
+                    disabled={submitting}
+                  />
+                )}
+              />
+            </div>
+          </FieldStack>
+          <Button
+            type="submit"
+            variant="primary"
+            size="md"
+            loading={submitting}
+            disabled={watchedOtpCode.trim().length < 6}
+            className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
+          >
+            {m.auth_verifyOtp()}
+          </Button>
+        </>
+      )}
+    </form>
+  );
+}
+
+interface RegisterFormProps {
+  readonly isInitialSetup: boolean;
+  readonly defaultEmail: string;
+  readonly defaultInviteCode: string;
+  readonly requiredLegalDocuments: readonly LegalDocumentDescriptor[];
+  readonly submitting: boolean;
+  readonly onEmailChange: (email: string) => void;
+  readonly onInviteCodeChange: (code: string) => void;
+  readonly onSubmitRegister: (values: RegisterValues, resetLegalConsent: () => void) => Promise<void>;
+  readonly onSwitchToLogin?: () => void;
+}
+
+function RegisterForm({
+  isInitialSetup,
+  defaultEmail,
+  defaultInviteCode,
+  requiredLegalDocuments,
+  submitting,
+  onEmailChange,
+  onInviteCodeChange,
+  onSubmitRegister,
+  onSwitchToLogin,
+}: RegisterFormProps) {
+  const m = useMessages();
+  const {
+    control,
+    register,
+    handleSubmit,
+    setValue,
+    formState: { errors },
+  } = useForm<RegisterValues>({
+    resolver: zodResolver(registerSchema),
+    defaultValues: {
+      email: defaultEmail,
+      password: '',
+      displayName: '',
+      teamDisplayName: '',
+      inviteCode: defaultInviteCode,
+      legalAccepted: false,
+    },
+  });
+
+  const watchedEmail = useWatch({ control, name: 'email' }) ?? '';
+  const watchedPassword = useWatch({ control, name: 'password' }) ?? '';
+  const watchedLegalAccepted = useWatch({ control, name: 'legalAccepted' }) ?? false;
+  const requiresLegalConsent = requiredLegalDocuments.length > 0;
+
+  const emailField = register('email', {
+    onChange(event: { readonly target: { readonly value: string } }) {
+      onEmailChange(event.target.value);
+    },
+  });
+  const inviteCodeField = register('inviteCode', {
+    onChange(event: { readonly target: { readonly value: string } }) {
+      onInviteCodeChange(event.target.value);
+    },
+  });
+
+  async function onSubmit(values: RegisterValues) {
+    if (requiresLegalConsent && !values.legalAccepted) return;
+    await onSubmitRegister(values, () => setValue('legalAccepted', false));
+  }
+
+  return (
+    <form className="flex w-full flex-col gap-2.5" noValidate onSubmit={(event) => void handleSubmit(onSubmit)(event)}>
+      <FieldStack error={errors.email?.message}>
+        <Input
+          type="email"
+          autoComplete="email"
+          autoFocus={isInitialSetup}
+          placeholder={m.auth_emailPlaceholder()}
+          aria-label={m.auth_emailLabel()}
+          aria-invalid={Boolean(errors.email)}
+          disabled={submitting}
+          className="login-input"
+          {...emailField}
+        />
+      </FieldStack>
+      <FieldStack error={errors.password?.message}>
+        <SecretInput
+          autoComplete="new-password"
+          placeholder={m.auth_passwordPlaceholder()}
+          aria-label={m.auth_passwordLabel()}
+          aria-invalid={Boolean(errors.password)}
+          disabled={submitting}
+          className="login-input"
+          {...register('password')}
+        />
+      </FieldStack>
+      <Input
+        type="text"
+        autoComplete="name"
+        placeholder={m.auth_displayNamePlaceholder()}
+        aria-label={m.auth_displayNameLabel()}
+        disabled={submitting}
+        className="login-input"
+        {...register('displayName')}
+      />
+      {!isInitialSetup && (
+        <>
+          <Input
+            type="text"
+            placeholder={m.auth_teamNamePlaceholder()}
+            aria-label={m.auth_teamNameLabel()}
+            disabled={submitting}
+            className="login-input"
+            {...register('teamDisplayName')}
+          />
+          <Input
+            type="text"
+            placeholder={m.auth_inviteCodePlaceholder()}
+            aria-label={m.auth_inviteCodeLabel()}
+            disabled={submitting}
+            className="login-input"
+            {...inviteCodeField}
+          />
+        </>
+      )}
+      <Controller
+        control={control}
+        name="legalAccepted"
+        render={({ field }) => (
+          <LegalConsentField
+            documents={requiredLegalDocuments}
+            checked={field.value}
+            onCheckedChange={field.onChange}
+            disabled={submitting}
+          />
+        )}
+      />
+      <Button
+        type="submit"
+        variant="primary"
+        size="md"
+        loading={submitting}
+        disabled={!watchedEmail.trim() || !watchedPassword || (requiresLegalConsent && !watchedLegalAccepted)}
+        className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
+      >
+        {isInitialSetup ? m.auth_initialSetupSubmit() : m.auth_signUp()}
+      </Button>
+      {onSwitchToLogin && (
+        <button
+          type="button"
+          className="mt-1 cursor-pointer text-[13px] text-ink-3 hover:text-ink"
+          onClick={onSwitchToLogin}
+        >
+          {m.auth_switchToLogin()}
+        </button>
+      )}
+    </form>
+  );
+}
 
 export interface LoginPageProps {
   /** Optional navigation override used by unit tests to verify OAuth/OIDC redirects. */
@@ -31,13 +459,15 @@ export interface LoginPageProps {
 }
 
 export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
-  const { m, locale } = useI18n();
+  const m = useMessages();
+  const { locale } = useLocale();
+  const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
   const extensions = usePortalExtensions();
 
+  const searchParams = new URLSearchParams(location.searchStr);
   const returnTo = sanitizeReturnTo(searchParams.get('return_to'));
   const inviteTokenFromQuery = searchParams.get('invite_token')?.trim() ?? '';
   const queryError = searchParams.get('error')?.trim() ?? '';
@@ -51,19 +481,14 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
   const [viewMode, setViewMode] = useState<CoreViewMode>('login');
   const [activeExtViewId, setActiveExtViewId] = useState<string | null>(null);
   const [loginTab, setLoginTab] = useState<LoginTab>('password');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [teamDisplayName, setTeamDisplayName] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
+  const [sharedEmail, setSharedEmail] = useState('');
+  const [sharedInviteCode, setSharedInviteCode] = useState('');
   const [showInviteCodeInput, setShowInviteCodeInput] = useState(queryOutcome === 'INVITE_REQUIRED');
 
   const [otpChallengeId, setOtpChallengeId] = useState('');
-  const [otpCode, setOtpCode] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
 
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null);
-  const [legalAccepted, setLegalAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -81,13 +506,13 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
 
   const derivedQueryNotice = (() => {
     if (queryError === OAUTH_LINK_REQUIRED_CODE) {
-      return m.auth.oauthLinkRequiredNotice;
+      return m.auth_oauthLinkRequiredNotice();
     }
     if (queryOutcome === 'INVITE_REQUIRED') {
-      return m.auth.inviteRequiredNotice;
+      return m.auth_inviteRequiredNotice();
     }
     if (queryOutcome === 'WAITLIST_REQUIRED') {
-      return waitlistExtension?.getOutcomeNotice?.(locale) ?? m.auth.inviteRequiredNotice;
+      return waitlistExtension?.getOutcomeNotice?.(locale) ?? m.auth_inviteRequiredNotice();
     }
     return null;
   })();
@@ -116,15 +541,10 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
     }
     await queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
     await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
-    await navigate(returnTo, { replace: true });
+    await navigate({ href: returnTo, replace: true });
   }
 
-  async function handleOutcome(resp: {
-    readonly outcome: AuthOutcome;
-    readonly activeTeamId?: string;
-    readonly mfaTicket?: string;
-    readonly mfaMethods?: readonly string[];
-  }) {
+  async function handleOutcome(resp: AuthOutcomePayload) {
     switch (resp.outcome) {
       case AuthOutcome.AUTHENTICATED:
         await completeAuthenticated(resp.activeTeamId);
@@ -143,17 +563,17 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
           params.set('methods', resp.mfaMethods.join(','));
         }
         const suffix = params.toString();
-        await navigate(suffix ? `/login/mfa?${suffix}` : '/login/mfa', { replace: true });
+        await navigate({ href: suffix ? `/login/mfa?${suffix}` : '/login/mfa', replace: true });
         return;
       }
       case AuthOutcome.SIGNUP_REQUIRED: {
         setPendingSignupReturnTo(returnTo);
         const suffix = returnTo && returnTo !== '/' ? `?return_to=${encodeURIComponent(returnTo)}` : '';
-        await navigate(`/signup/complete${suffix}`, { replace: true });
+        await navigate({ href: `/signup/complete${suffix}`, replace: true });
         return;
       }
       case AuthOutcome.INVITE_REQUIRED:
-        setRuntimeNotice(m.auth.inviteRequiredNotice);
+        setRuntimeNotice(m.auth_inviteRequiredNotice());
         setShowInviteCodeInput(true);
         if (authCaps.supportsPassword && effectiveLoginTab === 'password') {
           setViewMode('register');
@@ -161,97 +581,96 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
         return;
       case AuthOutcome.WAITLIST_REQUIRED:
         if (waitlistExtension) {
-          setRuntimeNotice(waitlistExtension.getOutcomeNotice?.(locale) ?? m.auth.inviteRequiredNotice);
+          setRuntimeNotice(waitlistExtension.getOutcomeNotice?.(locale) ?? m.auth_inviteRequiredNotice());
           setActiveExtViewId(waitlistExtension.id);
         } else {
-          setRuntimeNotice(m.auth.inviteRequiredNotice);
+          setRuntimeNotice(m.auth_inviteRequiredNotice());
         }
         return;
       default:
-        toast.error(m.common.unknownError);
+        toast.error(m.common_unknownError());
     }
   }
 
-  async function handlePasswordLogin(event: FormEvent) {
-    event.preventDefault();
-    if (!email.trim() || !password || submitting) return;
+  async function handlePasswordLogin(values: PasswordLoginValues) {
+    if (submitting) return;
     setSubmitting(true);
     setRuntimeNotice(null);
+    setSharedEmail(values.email);
     try {
       const resp = await authClient.loginWithPassword({
-        email: email.trim(),
-        password,
+        email: values.email,
+        password: values.password,
       });
       await handleOutcome(resp);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleSendOtp() {
-    if (!email.trim() || submitting || otpCooldown > 0) return;
+  async function handleSendOtp(emailValue: string, inviteCodeValue: string) {
+    if (!emailValue || submitting || otpCooldown > 0) return;
     setSubmitting(true);
     setRuntimeNotice(null);
+    setSharedEmail(emailValue);
+    setSharedInviteCode(inviteCodeValue);
     try {
       const resp = await authClient.sendEmailOTP({
-        email: email.trim(),
+        email: emailValue,
         locale,
         teamInvitationToken: inviteTokenFromQuery,
-        signupInviteCode: inviteCode.trim(),
+        signupInviteCode: inviteCodeValue,
       });
       setOtpChallengeId(resp.challengeId);
       setOtpCooldown(60);
-      toast.success(m.auth.otpSent);
+      toast.success(m.auth_otpSent());
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleVerifyOtp(event: FormEvent) {
-    event.preventDefault();
-    if (!otpChallengeId) {
-      await handleSendOtp();
-      return;
-    }
-    if (!email.trim() || !otpCode.trim() || submitting) return;
+  async function handleVerifyOtp(values: OtpLoginValues) {
+    if (!otpChallengeId || submitting) return;
     setSubmitting(true);
     setRuntimeNotice(null);
+    setSharedEmail(values.email);
+    setSharedInviteCode(values.inviteCode);
     try {
       const resp = await authClient.verifyEmailOTP({
-        email: email.trim(),
+        email: values.email,
         challengeId: otpChallengeId,
-        code: otpCode.trim(),
+        code: values.otpCode,
         teamInvitationToken: inviteTokenFromQuery,
-        userDisplayName: displayName.trim(),
-        teamDisplayName: teamDisplayName.trim(),
-        signupInviteCode: inviteCode.trim(),
+        userDisplayName: '',
+        teamDisplayName: '',
+        signupInviteCode: values.inviteCode,
       });
       await handleOutcome(resp);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleRegister(event: FormEvent) {
-    event.preventDefault();
-    const requiresLegalConsent = authCaps.requiredLegalDocuments.length > 0;
-    if (!email.trim() || !password || submitting || (requiresLegalConsent && !legalAccepted)) return;
+  async function handleRegister(values: RegisterValues, resetLegalConsent: () => void) {
+    if (submitting) return;
     setSubmitting(true);
     setRuntimeNotice(null);
+    setSharedEmail(values.email);
+    setSharedInviteCode(values.inviteCode);
     try {
       const resp = await authClient.registerWithPassword({
-        email: email.trim(),
-        password,
-        displayName: displayName.trim(),
-        teamDisplayName: teamDisplayName.trim(),
+        email: values.email,
+        password: values.password,
+        displayName: values.displayName,
+        teamDisplayName: isInitialSetup ? '' : values.teamDisplayName,
         teamInvitationToken: inviteTokenFromQuery,
-        signupInviteCode: inviteCode.trim(),
+        signupInviteCode: isInitialSetup ? '' : values.inviteCode,
         locale,
         acceptedAgreements: [...toAcceptedAgreements(authCaps.requiredLegalDocuments)],
       });
@@ -261,11 +680,11 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
       await handleOutcome(resp);
     } catch (error) {
       if (isLegalAcceptanceRequiredError(error)) {
-        setLegalAccepted(false);
-        setRuntimeNotice(m.auth.signupAgreementsUpdatedNotice);
+        resetLegalConsent();
+        setRuntimeNotice(m.auth_signupAgreementsUpdatedNotice());
         void siteMetaQuery.refetch();
       } else {
-        toast.error(formatErrorMessage(error, m.common.unknownError));
+        toast.error(formatErrorMessage(error, m.common_unknownError()));
       }
     } finally {
       setSubmitting(false);
@@ -285,7 +704,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
       });
       await handleOutcome(finishResp);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
@@ -293,10 +712,10 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
 
   if (siteMetaQuery.isPending) {
     return (
-      <AuthShell headline={m.auth.welcomeTitle} subtitle={m.auth.welcomeSubtitle}>
+      <AuthShell headline={m.auth_welcomeTitle()} subtitle={m.auth_welcomeSubtitle()}>
         <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
           <Spinner />
-          <span>{m.common.loading}</span>
+          <span>{m.common_loading()}</span>
         </div>
       </AuthShell>
     );
@@ -304,11 +723,11 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
 
   if (siteMetaQuery.isError) {
     return (
-      <AuthShell headline={m.auth.welcomeTitle} subtitle={m.auth.welcomeSubtitle}>
+      <AuthShell headline={m.auth_welcomeTitle()} subtitle={m.auth_welcomeSubtitle()}>
         <div className="flex w-full flex-col gap-3">
-          <CalloutBanner tone="danger">{m.auth.siteMetaLoadError}</CalloutBanner>
+          <CalloutBanner tone="danger">{m.auth_siteMetaLoadError()}</CalloutBanner>
           <Button variant="secondary" size="md" className="w-full" onClick={() => void siteMetaQuery.refetch()}>
-            {m.common.retry}
+            {m.common_retry()}
           </Button>
         </div>
       </AuthShell>
@@ -324,8 +743,8 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
         noticeText={noticeText}
       >
         <ExtComponent
-          email={email}
-          onEmailChange={setEmail}
+          email={sharedEmail}
+          onEmailChange={setSharedEmail}
           noticeText={noticeText}
           onBackToLogin={() => {
             setRuntimeNotice(null);
@@ -338,16 +757,16 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
   }
 
   const headline = isInitialSetup
-    ? m.auth.initialSetupTitle
+    ? m.auth_initialSetupTitle()
     : viewMode === 'register'
-      ? m.auth.registerTitle
-      : m.auth.welcomeTitle;
+      ? m.auth_registerTitle()
+      : m.auth_welcomeTitle();
 
   const subtitle = isInitialSetup
-    ? m.auth.initialSetupSubtitle
+    ? m.auth_initialSetupSubtitle()
     : viewMode === 'register'
-      ? m.auth.registerSubtitle
-      : m.auth.welcomeSubtitle;
+      ? m.auth_registerSubtitle()
+      : m.auth_welcomeSubtitle();
 
   const hasPrimaryForm = authCaps.supportsPassword || authCaps.supportsEmailOtp;
   const hasSecondaryMethods = authCaps.oauthProviders.length > 0 || authCaps.supportsPasskey;
@@ -356,68 +775,27 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
     <AuthShell headline={headline} subtitle={subtitle} noticeText={noticeText}>
       {!authCaps.hasAnyMethod ? (
         <CalloutBanner tone="warning" className="w-full">
-          {m.auth.noAuthMethodsNotice}
+          {m.auth_noAuthMethodsNotice()}
         </CalloutBanner>
       ) : isInitialSetup ? (
         <div className="flex w-full flex-col gap-3">
           {authCaps.supportsPassword && (
-            <form className="flex w-full flex-col gap-2.5" onSubmit={(event) => void handleRegister(event)}>
-              <Input
-                type="email"
-                autoComplete="email"
-                autoFocus
-                required
-                placeholder={m.auth.emailPlaceholder}
-                aria-label={m.auth.emailLabel}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                disabled={submitting}
-                className="login-input"
-              />
-              <Input
-                type="password"
-                autoComplete="new-password"
-                required
-                placeholder={m.auth.passwordPlaceholder}
-                aria-label={m.auth.passwordLabel}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={submitting}
-                className="login-input"
-              />
-              <Input
-                type="text"
-                autoComplete="name"
-                placeholder={m.auth.displayNamePlaceholder}
-                aria-label={m.auth.displayNameLabel}
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
-                disabled={submitting}
-                className="login-input"
-              />
-              <LegalConsentField
-                documents={authCaps.requiredLegalDocuments}
-                checked={legalAccepted}
-                onCheckedChange={setLegalAccepted}
-                disabled={submitting}
-              />
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                loading={submitting}
-                disabled={!email.trim() || !password || (authCaps.requiredLegalDocuments.length > 0 && !legalAccepted)}
-                className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
-              >
-                {m.auth.initialSetupSubmit}
-              </Button>
-            </form>
+            <RegisterForm
+              isInitialSetup
+              defaultEmail={sharedEmail}
+              defaultInviteCode=""
+              requiredLegalDocuments={authCaps.requiredLegalDocuments}
+              submitting={submitting}
+              onEmailChange={setSharedEmail}
+              onInviteCodeChange={setSharedInviteCode}
+              onSubmitRegister={handleRegister}
+            />
           )}
 
           {authCaps.supportsPassword && authCaps.oauthProviders.length > 0 && (
             <div className="my-1 flex items-center gap-3 text-[12px] text-ink-3">
               <span className="h-px flex-1 bg-line" />
-              <span>{m.common.or}</span>
+              <span>{m.common_or()}</span>
               <span className="h-px flex-1 bg-line" />
             </div>
           )}
@@ -432,85 +810,20 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
           />
         </div>
       ) : viewMode === 'register' && authCaps.supportsPassword ? (
-        <form className="flex w-full flex-col gap-2.5" onSubmit={(event) => void handleRegister(event)}>
-          <Input
-            type="email"
-            autoComplete="email"
-            required
-            placeholder={m.auth.emailPlaceholder}
-            aria-label={m.auth.emailLabel}
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            disabled={submitting}
-            className="login-input"
-          />
-          <Input
-            type="password"
-            autoComplete="new-password"
-            required
-            placeholder={m.auth.passwordPlaceholder}
-            aria-label={m.auth.passwordLabel}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            disabled={submitting}
-            className="login-input"
-          />
-          <Input
-            type="text"
-            autoComplete="name"
-            placeholder={m.auth.displayNamePlaceholder}
-            aria-label={m.auth.displayNameLabel}
-            value={displayName}
-            onChange={(event) => setDisplayName(event.target.value)}
-            disabled={submitting}
-            className="login-input"
-          />
-          <Input
-            type="text"
-            placeholder={m.auth.teamNamePlaceholder}
-            aria-label={m.auth.teamNameLabel}
-            value={teamDisplayName}
-            onChange={(event) => setTeamDisplayName(event.target.value)}
-            disabled={submitting}
-            className="login-input"
-          />
-          <Input
-            type="text"
-            placeholder={m.auth.inviteCodePlaceholder}
-            aria-label={m.auth.inviteCodeLabel}
-            value={inviteCode}
-            onChange={(event) => setInviteCode(event.target.value)}
-            disabled={submitting}
-            className="login-input"
-          />
-          <LegalConsentField
-            documents={authCaps.requiredLegalDocuments}
-            checked={legalAccepted}
-            onCheckedChange={setLegalAccepted}
-            disabled={submitting}
-          />
-          <Button
-            type="submit"
-            variant="primary"
-            size="md"
-            loading={submitting}
-            disabled={!email.trim() || !password || (authCaps.requiredLegalDocuments.length > 0 && !legalAccepted)}
-            className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
-          >
-            {m.auth.signUp}
-          </Button>
-          <button
-            type="button"
-            className="mt-1 cursor-pointer text-[13px] text-ink-3 hover:text-ink"
-            onClick={() => {
-              setRuntimeNotice(null);
-              setLegalAccepted(false);
-              setViewMode('login');
-            }}
-          >
-            {m.auth.switchToLogin}
-          </button>
-        </form>
+        <RegisterForm
+          isInitialSetup={false}
+          defaultEmail={sharedEmail}
+          defaultInviteCode={sharedInviteCode}
+          requiredLegalDocuments={authCaps.requiredLegalDocuments}
+          submitting={submitting}
+          onEmailChange={setSharedEmail}
+          onInviteCodeChange={setSharedInviteCode}
+          onSubmitRegister={handleRegister}
+          onSwitchToLogin={() => {
+            setRuntimeNotice(null);
+            setViewMode('login');
+          }}
+        />
       ) : (
         <div className="flex w-full flex-col gap-3">
           {authCaps.supportsPassword && authCaps.supportsEmailOtp && (
@@ -519,131 +832,44 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
                 value={loginTab}
                 onValueChange={setLoginTab}
                 items={[
-                  { value: 'password', label: m.auth.tabPassword },
-                  { value: 'otp', label: m.auth.tabOtp },
+                  { value: 'password', label: m.auth_tabPassword() },
+                  { value: 'otp', label: m.auth_tabOtp() },
                 ]}
               />
             </div>
           )}
 
           {hasPrimaryForm && effectiveLoginTab === 'password' && authCaps.supportsPassword && (
-            <form className="flex w-full flex-col gap-2.5" onSubmit={(event) => void handlePasswordLogin(event)}>
-              <Input
-                type="email"
-                autoComplete="email"
-                autoFocus
-                required
-                placeholder={m.auth.emailPlaceholder}
-                aria-label={m.auth.emailLabel}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                disabled={submitting}
-                className="login-input"
-              />
-              <Input
-                type="password"
-                autoComplete="current-password"
-                required
-                placeholder={m.auth.passwordPlaceholder}
-                aria-label={m.auth.passwordLabel}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={submitting}
-                className="login-input"
-              />
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                loading={submitting}
-                disabled={!email.trim() || !password}
-                className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
-              >
-                {m.auth.signIn}
-              </Button>
-            </form>
+            <PasswordLoginForm
+              defaultEmail={sharedEmail}
+              submitting={submitting}
+              onEmailChange={setSharedEmail}
+              onSubmitCredentials={handlePasswordLogin}
+            />
           )}
 
           {hasPrimaryForm && effectiveLoginTab === 'otp' && authCaps.supportsEmailOtp && (
-            <form className="flex w-full flex-col gap-2.5" onSubmit={(event) => void handleVerifyOtp(event)}>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="email"
-                  autoComplete="email"
-                  required
-                  placeholder={m.auth.emailPlaceholder}
-                  aria-label={m.auth.emailLabel}
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  disabled={submitting}
-                  className="login-input flex-1"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  disabled={submitting || !email.trim() || otpCooldown > 0}
-                  onClick={() => void handleSendOtp()}
-                  className="h-9 shrink-0 rounded-[var(--radius-md)] px-3.5"
-                >
-                  {otpCooldown > 0 ? `${otpCooldown}s` : otpChallengeId ? m.auth.resendOtp : m.auth.sendOtp}
-                </Button>
-              </div>
-              {showInviteCodeInput ? (
-                <Input
-                  type="text"
-                  placeholder={m.auth.inviteCodePlaceholder}
-                  aria-label={m.auth.inviteCodeLabel}
-                  value={inviteCode}
-                  onChange={(event) => setInviteCode(event.target.value)}
-                  disabled={submitting}
-                  className="login-input"
-                />
-              ) : (
-                !authCaps.openSignup &&
-                !inviteTokenFromQuery && (
-                  <button
-                    type="button"
-                    className="self-start cursor-pointer text-[12px] text-ink-3 hover:text-ink"
-                    onClick={() => setShowInviteCodeInput(true)}
-                  >
-                    {m.auth.haveInviteCode}
-                  </button>
-                )
-              )}
-              {otpChallengeId && (
-                <>
-                  <Input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    required
-                    placeholder={m.auth.otpCodePlaceholder}
-                    aria-label={m.auth.otpCodeLabel}
-                    value={otpCode}
-                    onChange={(event) => setOtpCode(event.target.value)}
-                    disabled={submitting}
-                    className="login-input"
-                  />
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="md"
-                    loading={submitting}
-                    disabled={!otpCode.trim()}
-                    className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
-                  >
-                    {m.auth.verifyOtp}
-                  </Button>
-                </>
-              )}
-            </form>
+            <OtpLoginForm
+              defaultEmail={sharedEmail}
+              defaultInviteCode={sharedInviteCode}
+              openSignup={authCaps.openSignup}
+              inviteTokenFromQuery={inviteTokenFromQuery}
+              showInviteCodeInput={showInviteCodeInput}
+              onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
+              submitting={submitting}
+              otpChallengeId={otpChallengeId}
+              otpCooldown={otpCooldown}
+              onEmailChange={setSharedEmail}
+              onInviteCodeChange={setSharedInviteCode}
+              onSendOtp={handleSendOtp}
+              onVerifyOtp={handleVerifyOtp}
+            />
           )}
 
           {hasPrimaryForm && hasSecondaryMethods && (
             <div className="my-1 flex items-center gap-3 text-[12px] text-ink-3">
               <span className="h-px flex-1 bg-line" />
-              <span>{m.common.or}</span>
+              <span>{m.common_or()}</span>
               <span className="h-px flex-1 bg-line" />
             </div>
           )}
@@ -652,7 +878,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
             providers={authCaps.oauthProviders}
             returnTo={returnTo}
             inviteToken={inviteTokenFromQuery}
-            signupInviteCode={inviteCode.trim()}
+            signupInviteCode={sharedInviteCode.trim()}
             disabled={submitting}
             onNavigate={onOAuthNavigate}
           />
@@ -667,7 +893,7 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
               className="h-[38px] w-full rounded-[var(--radius-md)]"
             >
               <KeyRound size={15} />
-              {m.auth.signInWithPasskey}
+              {m.auth_signInWithPasskey()}
             </Button>
           )}
 
@@ -679,11 +905,10 @@ export function LoginPage({ onOAuthNavigate }: LoginPageProps = {}) {
                   className="cursor-pointer hover:text-ink"
                   onClick={() => {
                     setRuntimeNotice(null);
-                    setLegalAccepted(false);
                     setViewMode('register');
                   }}
                 >
-                  {m.auth.switchToRegister}
+                  {m.auth_switchToRegister()}
                 </button>
               )}
               {enabledAuthViews.map((extView) => (

@@ -1,3 +1,4 @@
+import { Button, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
@@ -6,11 +7,11 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
-import { useI18n } from '#shared/i18n';
-import { Button, SettingsRow, SettingsSection } from '#shared/ui';
+import { useMessages } from '#shared/i18n';
+import { buildSettingsHref } from '#shared/lib/settingsHash';
 
 export function OAuthConnectionsCard() {
-  const { m } = useI18n();
+  const m = useMessages();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
@@ -27,7 +28,7 @@ export function OAuthConnectionsCard() {
       runWithStepUp(() =>
         accountClient.beginOAuthLink({
           provider,
-          returnTo: '/settings/account',
+          returnTo: `/${buildSettingsHref('account')}`,
         }),
       ),
     onSuccess(resp) {
@@ -36,7 +37,7 @@ export function OAuthConnectionsCard() {
       }
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -44,10 +45,10 @@ export function OAuthConnectionsCard() {
     mutationFn: (provider: string) => runWithStepUp(() => accountClient.unlinkOAuthIdentity({ provider })),
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.oauthIdentities });
-      toast.success(m.common.saved);
+      toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
@@ -55,18 +56,31 @@ export function OAuthConnectionsCard() {
   const linkedSet = new Set(linked.map((item) => item.provider.toLowerCase()));
   const linkableProviders = authCaps.oauthProviders.filter((provider) => !linkedSet.has(provider));
 
+  if (oauthQuery.isPending) {
+    return (
+      <SettingsSection title={m.account_oauthSection()}>
+        <SettingsRow>
+          <div className="flex w-full items-center justify-between py-1">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-6 w-16" />
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+    );
+  }
+
   if (linked.length === 0 && linkableProviders.length === 0) {
     return (
-      <SettingsSection title={m.account.oauthSection}>
+      <SettingsSection title={m.account_oauthSection()}>
         <SettingsRow>
-          <span className="text-[13px] text-ink-3">{m.account.noOAuth}</span>
+          <span className="text-[13px] text-ink-3">{m.account_noOAuth()}</span>
         </SettingsRow>
       </SettingsSection>
     );
   }
 
   return (
-    <SettingsSection title={m.account.oauthSection}>
+    <SettingsSection title={m.account_oauthSection()}>
       {linked.map((identity) => (
         <SettingsRow key={identity.id} label={identity.provider} description={identity.providerEmail || identity.id}>
           <Button
@@ -75,19 +89,19 @@ export function OAuthConnectionsCard() {
             disabled={unlinkMutation.isPending}
             onClick={() => unlinkMutation.mutate(identity.provider)}
           >
-            {m.account.unlink}
+            {m.account_unlink()}
           </Button>
         </SettingsRow>
       ))}
       {linkableProviders.map((provider) => (
-        <SettingsRow key={`link:${provider}`} label={provider} description={m.common.disabled}>
+        <SettingsRow key={`link:${provider}`} label={provider} description={m.common_disabled()}>
           <Button
             variant="secondary"
             size="xs"
             loading={linkMutation.isPending}
             onClick={() => linkMutation.mutate(provider)}
           >
-            {m.account.linkProvider}
+            {m.account_linkProvider()}
           </Button>
         </SettingsRow>
       ))}

@@ -1,9 +1,8 @@
+import { Button, cn } from '@memoh/ui';
 import { KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import { buildOAuthStartUrl } from '#shared/auth/oauth';
-import { useI18n } from '#shared/i18n';
-import { cn } from '#shared/lib/cn';
-import { Button } from '#shared/ui';
+import { useLocale, useMessages, type PortalMessages } from '#shared/i18n';
 
 export interface OAuthProviderButtonsProps {
   readonly providers: readonly string[];
@@ -14,26 +13,18 @@ export interface OAuthProviderButtonsProps {
   readonly onNavigate?: (url: string) => void;
 }
 
-function providerLabel(
-  provider: string,
-  authCopy: {
-    readonly continueWithGoogle: string;
-    readonly continueWithGitHub: string;
-    readonly continueWithApple: string;
-    readonly continueWithOidc: string;
-  },
-): string {
+function providerLabel(provider: string, m: PortalMessages): string {
   switch (provider) {
     case 'google':
-      return authCopy.continueWithGoogle;
+      return m.auth_continueWithGoogle();
     case 'github':
-      return authCopy.continueWithGitHub;
+      return m.auth_continueWithGitHub();
     case 'apple':
-      return authCopy.continueWithApple;
+      return m.auth_continueWithApple();
     case 'oidc':
-      return authCopy.continueWithOidc;
+      return m.auth_continueWithOidc();
     default:
-      return `${authCopy.continueWithOidc} (${provider})`;
+      return `${m.auth_continueWithOidc()} (${provider})`;
   }
 }
 
@@ -45,7 +36,8 @@ export function OAuthProviderButtons({
   disabled = false,
   onNavigate,
 }: OAuthProviderButtonsProps) {
-  const { m, locale } = useI18n();
+  const m = useMessages();
+  const { locale } = useLocale();
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
 
   if (providers.length === 0) return null;
@@ -85,7 +77,7 @@ export function OAuthProviderButtons({
             )}
           >
             <KeyRound size={15} aria-hidden="true" />
-            {providerLabel(provider, m.auth)}
+            {providerLabel(provider, m)}
           </Button>
         );
       })}

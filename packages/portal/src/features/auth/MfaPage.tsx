@@ -1,19 +1,28 @@
+import { zodResolver } from '@hookform/resolvers/zod';
 import { AuthOutcome } from '@memoh/api-sdk';
+import { Button, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { KeyRound, ShieldCheck } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useState } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
-import { useI18n } from '#shared/i18n';
+import { useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
-import { Button, Input } from '#shared/ui';
 import { AuthShell } from './AuthShell';
+
+const mfaCodeSchema = z.object({
+  code: z.string().trim().min(1),
+});
+
+type MfaCodeFormValues = z.infer<typeof mfaCodeSchema>;
 
 /**
  * Second-factor verification route (/login/mfa).
@@ -21,11 +30,12 @@ import { AuthShell } from './AuthShell';
  * set by OAuth/OIDC callbacks (sending an empty mfaTicket lets the backend resolve the HttpOnly cookie).
  */
 export function MfaPage() {
-  const { m } = useI18n();
+  const m = useMessages();
+  const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
 
+  const searchParams = new URLSearchParams(location.searchStr);
   const pending = getPendingMfaChallenge();
   const mfaTicket = pending?.ticket ?? '';
   const returnTo = sanitizeReturnTo(searchParams.get('return_to') ?? pending?.returnTo);
@@ -39,9 +49,21 @@ export function MfaPage() {
   const canUsePasskey = supportsWebAuthn() && (methods.length === 0 || methods.includes('passkey'));
   const canUseTotp = methods.length === 0 || methods.includes('totp') || methods.includes('recovery_code');
 
-  const [code, setCode] = useState('');
   const [useRecovery, setUseRecovery] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<MfaCodeFormValues>({
+    resolver: zodResolver(mfaCodeSchema),
+    defaultValues: { code: '' },
+  });
+
+  const watchedCode = useWatch({ control, name: 'code' }) ?? '';
 
   async function completeAuthenticated(activeTeamId: string | undefined) {
     clearPendingMfaChallenge();
@@ -50,29 +72,33 @@ export function MfaPage() {
     }
     await queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
     await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
-    await navigate(returnTo, { replace: true });
+    await navigate({ href: returnTo, replace: true });
   }
 
-  async function handleVerifyCode(event: FormEvent) {
-    event.preventDefault();
-    if (!code.trim() || submitting) return;
+  async function submitMfaCode(rawCode: string, recoveryMode: boolean) {
+    const trimmed = rawCode.trim();
+    if (!trimmed || submitting) return;
     setSubmitting(true);
     try {
       const resp = await authClient.verifyMFAChallenge({
         mfaTicket,
-        totpCode: useRecovery ? '' : code.trim(),
-        recoveryCode: useRecovery ? code.trim() : '',
+        totpCode: recoveryMode ? '' : trimmed,
+        recoveryCode: recoveryMode ? trimmed : '',
       });
       if (resp.outcome === AuthOutcome.AUTHENTICATED) {
         await completeAuthenticated(resp.activeTeamId);
         return;
       }
-      toast.error(m.common.unknownError);
+      toast.error(m.common_unknownError());
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function onSubmitCode(values: MfaCodeFormValues) {
+    await submitMfaCode(values.code, useRecovery);
   }
 
   async function handlePasskeyMfa() {
@@ -90,16 +116,16 @@ export function MfaPage() {
         await completeAuthenticated(finishResp.activeTeamId);
         return;
       }
-      toast.error(m.common.unknownError);
+      toast.error(m.common_unknownError());
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common.unknownError));
+      toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <AuthShell headline={m.auth.mfaTitle} subtitle={m.auth.mfaSubtitle}>
+    <AuthShell headline={m.auth_mfaTitle()} subtitle={m.auth_mfaSubtitle()}>
       <div className="flex w-full flex-col gap-3">
         <div className="mb-1 flex justify-center">
           <span className="grid size-10 place-items-center rounded-full bg-surface text-ink-2 ring-1 ring-card-border">
@@ -118,41 +144,68 @@ export function MfaPage() {
             className="h-[38px] w-full rounded-[var(--radius-md)]"
           >
             <KeyRound size={15} />
-            {m.auth.mfaPasskeyButton}
+            {m.auth_mfaPasskeyButton()}
           </Button>
         )}
 
         {canUsePasskey && canUseTotp && (
           <div className="my-0.5 flex items-center gap-3 text-[12px] text-ink-3">
             <span className="h-px flex-1 bg-line" />
-            <span>{m.common.or}</span>
+            <span>{m.common_or()}</span>
             <span className="h-px flex-1 bg-line" />
           </div>
         )}
 
         {canUseTotp && (
-          <form className="flex w-full flex-col gap-2.5" onSubmit={(event) => void handleVerifyCode(event)}>
-            <Input
-              type="text"
-              autoFocus={!canUsePasskey}
-              required
-              autoComplete="one-time-code"
-              placeholder={m.auth.mfaCodePlaceholder}
-              aria-label={m.auth.mfaCodeLabel}
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              disabled={submitting}
-              className="login-input text-center tracking-widest"
-            />
+          <form
+            className="flex w-full flex-col gap-3"
+            noValidate
+            onSubmit={(event) => void handleSubmit(onSubmitCode)(event)}
+          >
+            {useRecovery ? (
+              <FieldStack error={errors.code?.message}>
+                <Input
+                  type="text"
+                  autoFocus={!canUsePasskey}
+                  autoComplete="one-time-code"
+                  placeholder={m.auth_mfaCodePlaceholder()}
+                  aria-label={m.auth_mfaCodeLabel()}
+                  aria-invalid={Boolean(errors.code)}
+                  disabled={submitting}
+                  className="login-input text-center font-mono tracking-widest"
+                  {...register('code')}
+                />
+              </FieldStack>
+            ) : (
+              <FieldStack error={errors.code?.message}>
+                <div className="flex justify-center">
+                  <Controller
+                    control={control}
+                    name="code"
+                    render={({ field }) => (
+                      <InputOTP
+                        maxLength={6}
+                        separatorAfter={3}
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        aria-label={m.auth_mfaCodeLabel()}
+                        aria-invalid={Boolean(errors.code)}
+                        disabled={submitting}
+                      />
+                    )}
+                  />
+                </div>
+              </FieldStack>
+            )}
             <Button
               type="submit"
               variant="primary"
               size="md"
               loading={submitting}
-              disabled={!code.trim()}
+              disabled={useRecovery ? !watchedCode.trim() : watchedCode.trim().length < 6}
               className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
             >
-              {m.auth.mfaVerify}
+              {m.auth_mfaVerify()}
             </Button>
           </form>
         )}
@@ -164,10 +217,10 @@ export function MfaPage() {
               className="cursor-pointer hover:text-ink"
               onClick={() => {
                 setUseRecovery((prev) => !prev);
-                setCode('');
+                reset({ code: '' });
               }}
             >
-              {useRecovery ? m.auth.mfaTotpToggle : m.auth.mfaRecoveryToggle}
+              {useRecovery ? m.auth_mfaTotpToggle() : m.auth_mfaRecoveryToggle()}
             </button>
           ) : (
             <span />
@@ -177,10 +230,10 @@ export function MfaPage() {
             className="cursor-pointer hover:text-ink"
             onClick={() => {
               clearPendingMfaChallenge();
-              void navigate('/login', { replace: true });
+              void navigate({ to: '/login', replace: true });
             }}
           >
-            {m.common.back}
+            {m.common_back()}
           </button>
         </div>
       </div>
