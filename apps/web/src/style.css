@@ -898,6 +898,14 @@
   --code-border: oklch(0.915 0 0);
 }
 
+/* Markstream reserves 600px for each offscreen renderer. A reply can have
+ * many short text blocks between tool calls. Measuring them only as they
+ * approach the viewport makes the conversation jump backwards in Safari. */
+[data-chat-content] .markdown-renderer[data-custom-id="chat-msg"] {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
 /* Paragraph/heading nodes hard-set font-size from --ms-text-* via scoped rules;
  * keep them inheriting so chat text stays compact. The paragraph's OWN vertical
  * margins are zeroed: markstream 2.0 wraps slot children in an inner
