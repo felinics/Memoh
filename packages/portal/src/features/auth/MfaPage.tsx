@@ -13,6 +13,7 @@ import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
+import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
@@ -30,6 +31,7 @@ type MfaCodeFormValues = z.infer<typeof mfaCodeSchema>;
  * set by OAuth/OIDC callbacks (sending an empty mfaTicket lets the backend resolve the HttpOnly cookie).
  */
 export function MfaPage() {
+  useSiteMetaQuery();
   const m = useMessages();
   const { formatError, applyFormError } = usePortalErrorFormatter();
   const location = useLocation();
@@ -175,6 +177,7 @@ export function MfaPage() {
 
         {canUseTotp && (
           <form
+            data-sentry-block=""
             className="flex w-full flex-col gap-3"
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitCode)(event)}

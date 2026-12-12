@@ -294,6 +294,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
       >
         {stepTwoTarget ? (
           <form
+            data-sentry-block=""
             className="flex flex-col gap-4"
             noValidate
             onSubmit={(event) =>

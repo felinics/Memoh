@@ -116,7 +116,9 @@ describe('Account and InvitePage loading states', () => {
     resolveMfa({ hasPassword: true, totpEnabled: false, recoveryCodesRemaining: 0 });
 
     expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
-    expect(await screen.findByLabelText('Current password')).toBeTruthy();
+    const currentPasswordInput = await screen.findByLabelText('Current password');
+    expect(currentPasswordInput).toBeTruthy();
+    expect(currentPasswordInput.closest('[data-sentry-block]')).toBeTruthy();
   });
 
   it('shows skeleton in EmailChangeCard and MfaPasskeyCard before queries settle', async () => {
@@ -226,6 +228,7 @@ describe('Account and InvitePage loading states', () => {
     );
 
     expect(await screen.findByText('Acme Corp')).toBeTruthy();
+    expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
 

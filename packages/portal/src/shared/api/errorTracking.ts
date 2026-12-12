@@ -6,12 +6,28 @@ import {
   type SiteMetaErrorTrackingSource,
 } from '@memoh/api-sdk';
 
-const errorTrackerController = createLazyErrorTracker(() => import('@memoh/api-sdk/error-tracking'));
+/** Matches the opaque token segment in /teams/invites/<token> while preserving the route prefix. */
+export const TEAM_INVITE_TOKEN_PATH_REDACTOR = /(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g;
+
+/** Matches the secret portion of mc_ecc_<token> email-change cancellation tokens (including URL fragments). */
+export const EMAIL_CHANGE_CANCEL_TOKEN_REDACTOR = /(?<=\bmc_ecc_)[^\s"'<>]+/g;
+
+export const PORTAL_PATH_REDACTORS: readonly RegExp[] = Object.freeze([
+  TEAM_INVITE_TOKEN_PATH_REDACTOR,
+  EMAIL_CHANGE_CANCEL_TOKEN_REDACTOR,
+]);
+
+const errorTrackerController = createLazyErrorTracker(() => import('@memoh/api-sdk/error-tracking'), {
+  app: 'web',
+  pathRedactors: PORTAL_PATH_REDACTORS,
+  loadReplay: () => import('@memoh/api-sdk/error-tracking-replay'),
+});
 
 /**
  * Zero-cost synchronous proxy that stays Noop when SiteMeta.errorTracking has no DSN,
- * lazily importing @memoh/api-sdk/error-tracking only when configured so the initial
- * entry bundle never pulls in the browser error-tracking runtime.
+ * lazily importing @memoh/api-sdk/error-tracking only when configured and the separate
+ * @memoh/api-sdk/error-tracking-replay subpath only when replay sample rates are > 0,
+ * so the initial entry bundle never pulls in error-tracking or replay runtimes.
  */
 export const portalErrorTracker: ErrorTracker = errorTrackerController.tracker;
 

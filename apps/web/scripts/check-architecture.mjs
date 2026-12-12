@@ -22,6 +22,34 @@ const FORBIDDEN_CONTRACT_SUBPATH_RE = /(?:^|\/)(?:admin|internal)(?:$|\/)/;
 const FORBIDDEN_LEGACY_SYMBOL_RE =
   /\b(?:PortalPlugin|ResolvedPortalExtensions|PortalExtensionsProvider|usePortalExtensions|mountPortalApp)\b/;
 const ENTRY_GZIP_BUDGET_KB = 180;
+const STATIC_CHUNK_IMPORT_RE =
+  /(?:^|[;}\n])\s*(?:import|export)\s*(?:[^;()'"\n]*?\bfrom\s*)?['"]\.\/([^'"]+\.js)['"]/g;
+const CORE_ERROR_TRACKING_MARKERS = ['BrowserClient', 'sentry_key'];
+const REPLAY_RUNTIME_MARKERS = ['replayIntegration', 'ReplayContainer', 'rrweb'];
+
+function collectStaticChunkClosure(assetsDir, entryFiles) {
+  const visited = new Set();
+  const queue = [...entryFiles];
+  while (queue.length > 0) {
+    const file = queue.shift();
+    if (!file || visited.has(file)) continue;
+    const absPath = join(assetsDir, file);
+    if (!existsSync(absPath)) continue;
+    visited.add(file);
+    const text = readFileSync(absPath, 'utf8');
+    for (const match of text.matchAll(STATIC_CHUNK_IMPORT_RE)) {
+      const dep = match[1];
+      if (dep && !visited.has(dep) && existsSync(join(assetsDir, dep))) {
+        queue.push(dep);
+      }
+    }
+  }
+  return visited;
+}
+
+function findMatchedMarkers(text, markers) {
+  return markers.filter((marker) => text.includes(marker));
+}
 
 function walkSourceFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -103,24 +131,59 @@ if (checkBundle) {
         errors.push(`[bundle] entry chunk ${entryJs} gzip size ${gzKb.toFixed(1)} KB exceeds ${ENTRY_GZIP_BUDGET_KB} KB`);
       }
 
-      const initialChunkFiles = new Set([entryJs]);
+      const initialRoots = new Set([entryJs]);
       const indexHtmlPath = join(distDir, 'index.html');
       if (existsSync(indexHtmlPath)) {
         const html = readFileSync(indexHtmlPath, 'utf8');
         for (const match of html.matchAll(/\/assets\/([^"]+\.js)/g)) {
           if (match[1] && existsSync(join(assetsDir, match[1]))) {
-            initialChunkFiles.add(match[1]);
+            initialRoots.add(match[1]);
           }
         }
       }
 
+      const initialChunkFiles = collectStaticChunkClosure(assetsDir, initialRoots);
       for (const file of initialChunkFiles) {
         const text = readFileSync(join(assetsDir, file), 'utf8');
-        if (text.includes('BrowserClient') || text.includes('sentry_key')) {
-          errors.push(`[bundle] initial chunk ${file} eagerly bundles error-tracking runtime (BrowserClient/sentry_key)`);
+        const coreHits = findMatchedMarkers(text, CORE_ERROR_TRACKING_MARKERS);
+        if (coreHits.length > 0) {
+          errors.push(
+            `[bundle] initial chunk ${file} eagerly bundles error-tracking runtime (${coreHits.join(', ')})`,
+          );
+        }
+        const replayHits = findMatchedMarkers(text, REPLAY_RUNTIME_MARKERS);
+        if (replayHits.length > 0) {
+          errors.push(`[bundle] initial chunk ${file} eagerly bundles replay runtime (${replayHits.join(', ')})`);
         }
         if (/\bQRCode\b/.test(text)) {
           errors.push(`[bundle] initial chunk ${file} eagerly bundles qrcode runtime`);
+        }
+      }
+
+      const coreErrorTrackingChunks = jsFiles.filter((file) => /^error-tracking-(?!core-|replay-).*\.js$/.test(file));
+      const replayChunks = jsFiles.filter((file) => /^error-tracking-replay-.*\.js$/.test(file));
+      const replayChunkSet = new Set(replayChunks);
+
+      if (coreErrorTrackingChunks.length === 0) {
+        errors.push('[bundle] missing lazy core error-tracking chunk (error-tracking-*.js) under dist/assets');
+      }
+      if (replayChunks.length === 0) {
+        errors.push('[bundle] missing separate lazy replay chunk (error-tracking-replay-*.js) under dist/assets');
+      }
+
+      if (coreErrorTrackingChunks.length > 0) {
+        const coreClosure = collectStaticChunkClosure(assetsDir, coreErrorTrackingChunks);
+        for (const file of coreClosure) {
+          if (replayChunkSet.has(file)) {
+            errors.push(`[bundle] core error-tracking chunk statically imports replay chunk ${file}`);
+          }
+          const text = readFileSync(join(assetsDir, file), 'utf8');
+          const replayHits = findMatchedMarkers(text, REPLAY_RUNTIME_MARKERS);
+          if (replayHits.length > 0) {
+            errors.push(
+              `[bundle] core error-tracking closure chunk ${file} bundles replay runtime (${replayHits.join(', ')})`,
+            );
+          }
         }
       }
     }

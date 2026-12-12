@@ -169,6 +169,7 @@ describe('PersonalTokensCard', () => {
     ).toBeTruthy();
     const secretInput = within(dialog).getByLabelText<HTMLInputElement>('Personal access tokens');
     expect(secretInput.value).toBe(rawToken);
+    expect(secretInput.closest('[data-sentry-block]')).toBeTruthy();
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: portalQueryKeys.patsRoot,
     });

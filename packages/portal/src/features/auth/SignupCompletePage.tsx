@@ -21,6 +21,7 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
+import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { clearPendingSignupReturnTo, getPendingSignupReturnTo } from '#shared/session/signupSession';
 import { AuthShell } from './AuthShell';
@@ -312,6 +313,7 @@ function SignupCompleteForm({
  * Consumes the server-managed HttpOnly signup ticket cookie without ever storing tickets in JS state or URLs.
  */
 export function SignupCompletePage() {
+  useSiteMetaQuery();
   const m = useMessages();
   const { formatError } = usePortalErrorFormatter();
   const location = useLocation();

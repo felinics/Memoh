@@ -16,6 +16,7 @@ import {
   PortalProviders,
   PortalRouteError,
   accountClient,
+  authClient,
   notificationClient,
   setActiveLocale,
   setActiveTeamId,
@@ -220,4 +221,32 @@ describe('OSS host router composition', () => {
 
     queryClient.clear();
   });
+
+  it.each(['/login/mfa', '/signup/complete', '/teams/invites/tok_pub', '/settings/email-change', '/unknown-public'])(
+    'triggers GetSiteMeta once when landing directly on public route %s',
+    async (entryPath) => {
+      vi.spyOn(authClient, 'getPendingSignup').mockRejectedValue(new Error('expired'));
+      vi.spyOn(teamClient, 'inspectTeamInvitation').mockRejectedValue(new Error('invalid'));
+      vi.spyOn(accountClient, 'getMe').mockRejectedValue(new Error('unauthenticated'));
+      const getSiteMetaSpy = vi.mocked(siteClient.getSiteMeta);
+      getSiteMetaSpy.mockClear();
+
+      const queryClient = createTestQueryClient();
+      const router = createOssRouter({
+        history: createMemoryHistory({ initialEntries: [entryPath] }),
+      });
+
+      render(
+        <PortalProviders queryClient={queryClient}>
+          <RouterProvider router={router} />
+        </PortalProviders>,
+      );
+
+      await waitFor(() => {
+        expect(getSiteMetaSpy).toHaveBeenCalledTimes(1);
+      });
+
+      queryClient.clear();
+    },
+  );
 });

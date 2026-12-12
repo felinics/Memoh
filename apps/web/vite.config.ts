@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { MEMOH_SENTRY_BUNDLE_DEFINES, MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS } from '@memoh/api-sdk/build-options';
+import { MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS, createMemohSentryBundleDefines } from '@memoh/api-sdk/build-options';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
@@ -69,7 +69,7 @@ export default defineConfig(({ mode }) => {
       babel({ presets: [reactCompilerPreset()] }),
       tailwindcss(),
     ],
-    define: { ...MEMOH_SENTRY_BUNDLE_DEFINES },
+    define: { ...createMemohSentryBundleDefines({ release: env.SENTRY_RELEASE || env.VITE_APP_RELEASE }) },
     build: {
       ...MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS,
       chunkSizeWarningLimit: 750,

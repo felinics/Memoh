@@ -129,15 +129,17 @@ function PasswordLoginForm({
         />
       </FieldStack>
       <FieldStack error={errors.password?.message}>
-        <SecretInput
-          autoComplete="current-password"
-          placeholder={m.auth_passwordPlaceholder()}
-          aria-label={m.auth_passwordLabel()}
-          aria-invalid={Boolean(errors.password)}
-          disabled={busy}
-          className="login-input"
-          {...register('password')}
-        />
+        <div data-sentry-block="" className="w-full">
+          <SecretInput
+            autoComplete="current-password"
+            placeholder={m.auth_passwordPlaceholder()}
+            aria-label={m.auth_passwordLabel()}
+            aria-invalid={Boolean(errors.password)}
+            disabled={busy}
+            className="login-input"
+            {...register('password')}
+          />
+        </div>
       </FieldStack>
       <Button
         type="submit"
@@ -302,7 +304,7 @@ function OtpLoginForm({
       {otpChallengeId && (
         <>
           <FieldStack label={m.auth_otpCodeLabel()} error={errors.otpCode?.message} className="pt-1">
-            <div className="flex justify-center">
+            <div data-sentry-block="" className="flex justify-center">
               <Controller
                 control={control}
                 name="otpCode"
@@ -422,15 +424,17 @@ function RegisterForm({
         />
       </FieldStack>
       <FieldStack error={errors.password?.message}>
-        <SecretInput
-          autoComplete="new-password"
-          placeholder={m.auth_passwordPlaceholder()}
-          aria-label={m.auth_passwordLabel()}
-          aria-invalid={Boolean(errors.password)}
-          disabled={busy}
-          className="login-input"
-          {...register('password')}
-        />
+        <div data-sentry-block="" className="w-full">
+          <SecretInput
+            autoComplete="new-password"
+            placeholder={m.auth_passwordPlaceholder()}
+            aria-label={m.auth_passwordLabel()}
+            aria-invalid={Boolean(errors.password)}
+            disabled={busy}
+            className="login-input"
+            {...register('password')}
+          />
+        </div>
       </FieldStack>
       <FieldStack error={errors.displayName?.message}>
         <Input

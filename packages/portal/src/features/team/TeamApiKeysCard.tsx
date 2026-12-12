@@ -415,7 +415,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
         {revealedKey ? (
           <div className="flex flex-col gap-3">
             <CalloutBanner tone="warning">{m.account_secretOnceNotice()}</CalloutBanner>
-            <div className="flex items-center gap-2">
+            <div data-sentry-block="" className="flex items-center gap-2">
               <SecretInput
                 readOnly
                 value={revealedKey}

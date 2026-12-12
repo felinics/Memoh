@@ -121,7 +121,11 @@ export function PasswordCard({
   }
 
   return (
-    <form noValidate onSubmit={(event) => void handleSubmit((values) => changePasswordMutation.mutate(values))(event)}>
+    <form
+      data-sentry-block=""
+      noValidate
+      onSubmit={(event) => void handleSubmit((values) => changePasswordMutation.mutate(values))(event)}
+    >
       <SettingsSection
         title={m.account_passwordSection()}
         footer={

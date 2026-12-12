@@ -186,7 +186,11 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
             )}
 
             {formMethod && (
-              <form className="flex flex-col gap-3.5" onSubmit={(event) => void handleFormVerify(event)}>
+              <form
+                data-sentry-block=""
+                className="flex flex-col gap-3.5"
+                onSubmit={(event) => void handleFormVerify(event)}
+              >
                 {formMethod === 'email_otp' && <CalloutBanner tone="info">{m.stepUp_emailOtpNotice()}</CalloutBanner>}
                 {formMethod === 'password' ? (
                   <FieldStack label={m.stepUp_passwordLabel()}>

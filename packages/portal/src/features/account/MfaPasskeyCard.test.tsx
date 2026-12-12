@@ -93,6 +93,7 @@ describe('MfaPasskeyCard', () => {
 
     const qrImg = await screen.findByRole<HTMLImageElement>('img', { name: 'Set up TOTP' });
     expect(qrImg.src).toBe('data:image/png;base64,MOCKQRDATA');
+    expect(qrImg.closest('[data-sentry-block]')).toBeTruthy();
     expect(mocks.qrToDataURL).toHaveBeenCalledWith(
       'otpauth://totp/Memoh:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Memoh',
       expect.objectContaining({ errorCorrectionLevel: 'M' }),
@@ -101,10 +102,13 @@ describe('MfaPasskeyCard', () => {
     // Manual secret key starts collapsed and expands on click.
     expect(screen.queryByText('JBSWY3DPEHPK3PXP')).toBeNull();
     await user.click(screen.getByRole('button', { name: "Can't scan? Enter setup key manually" }));
-    expect(await screen.findByText('JBSWY3DPEHPK3PXP')).toBeTruthy();
+    const manualSecret = await screen.findByText('JBSWY3DPEHPK3PXP');
+    expect(manualSecret).toBeTruthy();
+    expect(manualSecret.closest('[data-sentry-block]')).toBeTruthy();
 
     // Enter 6-digit code via InputOTP and submit.
     const otpGroup = screen.getByLabelText('Authenticator code');
+    expect(otpGroup.closest('[data-sentry-block]')).toBeTruthy();
     const slots = within(otpGroup).getAllByRole('textbox');
     expect(slots).toHaveLength(6);
     const firstSlot = slots[0];
@@ -120,7 +124,9 @@ describe('MfaPasskeyCard', () => {
     });
 
     // Recovery codes display and require saved confirmation checkbox before Close is enabled.
-    expect(await screen.findByText('RECOV-1111')).toBeTruthy();
+    const firstRecoveryCode = await screen.findByText('RECOV-1111');
+    expect(firstRecoveryCode).toBeTruthy();
+    expect(firstRecoveryCode.closest('[data-sentry-block]')).toBeTruthy();
     expect(screen.getByText('RECOV-2222')).toBeTruthy();
     const closeButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Close' });
     const primaryClose = closeButtons.find((btn) => btn.disabled);

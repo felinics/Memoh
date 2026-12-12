@@ -2,7 +2,7 @@ import { Spinner } from '@memoh/ui';
 import { Navigate } from '@tanstack/react-router';
 import { Suspense, lazy, type ReactNode } from 'react';
 import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
-import { usePortalAccess } from '#shared/auth/useAuth';
+import { usePortalAccess, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 
 export const LazyLoginPage = lazy(() => import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })));
@@ -60,6 +60,7 @@ export function LazyRoute({ children, fallback }: LazyRouteProps) {
 }
 
 export function PortalNotFound() {
+  useSiteMetaQuery();
   return <Navigate to="/" replace />;
 }
 

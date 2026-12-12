@@ -33,12 +33,16 @@ import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import { SignupCompletePage } from './SignupCompletePage';
 
 const mocks = vi.hoisted(() => ({
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
   getPendingSignup: vi.fn<() => Promise<unknown>>(),
   completeSignup: vi.fn<(req: unknown) => Promise<unknown>>(),
   cancelPendingSignup: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
+  siteClient: {
+    getSiteMeta: mocks.getSiteMeta,
+  },
   authClient: {
     getPendingSignup: mocks.getPendingSignup,
     completeSignup: mocks.completeSignup,
@@ -146,6 +150,7 @@ describe('SignupCompletePage', () => {
     clearPendingSignupReturnTo();
     setActiveTeamId(null);
     vi.clearAllMocks();
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss' });
   });
 
   afterEach(() => {
@@ -171,6 +176,7 @@ describe('SignupCompletePage', () => {
     queryClient.setQueryData(portalQueryKeys.myTeams, { items: [{ team: { id: 'stale_team' } }] });
 
     expect(await screen.findByText('alice@example.com')).toBeTruthy();
+    expect(mocks.getSiteMeta).not.toHaveBeenCalled();
     expect(screen.getByText('Verified')).toBeTruthy();
 
     const displayNameInput = screen.getByLabelText<HTMLInputElement>('Display name');
@@ -250,6 +256,7 @@ describe('SignupCompletePage', () => {
     renderSignupComplete();
 
     expect(await screen.findByText('Joining workspace')).toBeTruthy();
+    expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Acme Engineering · MEMBER')).toBeTruthy();
     expect(screen.queryByLabelText('Workspace name')).toBeNull();
 

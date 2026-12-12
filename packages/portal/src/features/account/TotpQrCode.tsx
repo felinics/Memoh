@@ -57,6 +57,7 @@ export function TotpQrCode({ value, alt, size = 192 }: TotpQrCodeProps) {
   if (loading) {
     return (
       <div
+        data-sentry-block=""
         className="grid place-items-center rounded-[var(--radius-card)] border border-line bg-inset text-ink-3"
         style={{ width: size + 20, height: size + 20 }}
       >
@@ -70,7 +71,10 @@ export function TotpQrCode({ value, alt, size = 192 }: TotpQrCodeProps) {
   }
 
   return (
-    <div className="inline-flex rounded-[var(--radius-card)] border border-line bg-white p-2.5 shadow-xs">
+    <div
+      data-sentry-block=""
+      className="inline-flex rounded-[var(--radius-card)] border border-line bg-white p-2.5 shadow-xs"
+    >
       <img src={state.dataUrl} alt={alt} width={size} height={size} className="block rounded-sm" />
     </div>
   );

@@ -371,7 +371,10 @@ export function MfaPasskeyCard() {
         {recoveryCodes ? (
           <div className="flex flex-col gap-3.5">
             <CalloutBanner tone="warning">{m.account_recoveryCodesNotice()}</CalloutBanner>
-            <div className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text">
+            <div
+              data-sentry-block=""
+              className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text"
+            >
               {recoveryCodes.map((code) => (
                 <span key={code} className="truncate">
                   {code}
@@ -417,7 +420,7 @@ export function MfaPasskeyCard() {
             }}
           >
             {totpUri && (
-              <div className="flex justify-center pt-1">
+              <div data-sentry-block="" className="flex justify-center pt-1">
                 <TotpQrCode value={totpUri} alt={m.account_enableTotp()} />
               </div>
             )}
@@ -439,7 +442,10 @@ export function MfaPasskeyCard() {
                 </button>
 
                 {showManualKey && (
-                  <div className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12.5px]">
+                  <div
+                    data-sentry-block=""
+                    className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12.5px]"
+                  >
                     <span className="min-w-0 flex-1 break-all select-text">{totpSecret}</span>
                     <CopyButton value={totpSecret} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
                   </div>
@@ -448,7 +454,7 @@ export function MfaPasskeyCard() {
             )}
 
             <FieldStack label={m.account_totpVerifyCode()}>
-              <div className="flex justify-center pt-0.5">
+              <div data-sentry-block="" className="flex justify-center pt-0.5">
                 <InputOTP
                   maxLength={6}
                   separatorAfter={3}

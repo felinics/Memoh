@@ -166,6 +166,7 @@ describe('TeamApiKeysCard', () => {
     ).toBeTruthy();
     const secretInput = within(dialog).getByLabelText<HTMLInputElement>('Team API keys');
     expect(secretInput.value).toBe(rawKey);
+    expect(secretInput.closest('[data-sentry-block]')).toBeTruthy();
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: portalQueryKeys.teamApiKeysRoot(ACTIVE_TEAM_ID),
     });

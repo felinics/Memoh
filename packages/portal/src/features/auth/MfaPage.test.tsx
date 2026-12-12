@@ -17,6 +17,7 @@ import { clearPendingMfaChallenge, setPendingMfaChallenge } from '#shared/sessio
 import { MfaPage } from './MfaPage';
 
 const mocks = vi.hoisted(() => ({
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
   verifyMFAChallenge: vi.fn<(req: unknown) => Promise<unknown>>(),
   beginPasskeyMFAChallenge: vi.fn<(req: unknown) => Promise<unknown>>(),
   finishPasskeyMFAChallenge: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -25,6 +26,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('#shared/api/clients', () => ({
+  siteClient: {
+    getSiteMeta: mocks.getSiteMeta,
+  },
   authClient: {
     verifyMFAChallenge: mocks.verifyMFAChallenge,
     beginPasskeyMFAChallenge: mocks.beginPasskeyMFAChallenge,
@@ -92,6 +96,7 @@ describe('MfaPage', () => {
     setActiveLocale('en-US');
     clearPendingMfaChallenge();
     vi.clearAllMocks();
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss' });
     mocks.supportsWebAuthn.mockReturnValue(true);
   });
 
@@ -115,6 +120,8 @@ describe('MfaPage', () => {
     renderMfaPage('/login/mfa');
 
     const otpGroup = await screen.findByLabelText('Verification code');
+    expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
+    expect(otpGroup.closest('[data-sentry-block]')).toBeTruthy();
     const otpSlots = within(otpGroup).getAllByRole('textbox');
     expect(otpSlots).toHaveLength(6);
     await user.click(otpSlots[0]);
@@ -141,7 +148,9 @@ describe('MfaPage', () => {
     renderMfaPage('/login/mfa?methods=totp,recovery_code&return_to=%2Fnotifications');
 
     fireEvent.click(await screen.findByRole('button', { name: 'Use recovery code instead' }));
-    fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: 'RECOV-9999' } });
+    const recoveryInput = screen.getByLabelText('Verification code');
+    expect(recoveryInput.closest('[data-sentry-block]')).toBeTruthy();
+    fireEvent.change(recoveryInput, { target: { value: 'RECOV-9999' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
 
     await waitFor(() => {

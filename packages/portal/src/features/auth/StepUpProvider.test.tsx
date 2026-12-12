@@ -114,6 +114,7 @@ describe('StepUpProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
 
     const totpGroup = await screen.findByLabelText('Authenticator code');
+    expect(totpGroup.closest('[data-sentry-block]')).toBeTruthy();
     const totpSlots = within(totpGroup).getAllByRole('textbox');
     expect(totpSlots).toHaveLength(6);
     await user.click(totpSlots[0]);
@@ -234,6 +235,7 @@ describe('StepUpProvider', () => {
     resolveBegin({ methods: ['password'], challengeId: '' });
 
     const passwordInput = await screen.findByLabelText<HTMLInputElement>('Current password');
+    expect(passwordInput.closest('[data-sentry-block]')).toBeTruthy();
     await user.type(passwordInput, 'my-secret');
     const verifyBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Verify & continue' });
     await user.click(verifyBtn);

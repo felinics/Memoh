@@ -105,8 +105,11 @@ describe('RoutePrimitives', () => {
     expect(screen.queryByTestId('protected-route')).toBeNull();
   });
 
-  it('redirects unknown routes to / via PortalNotFound', async () => {
+  it('redirects unknown routes to / via PortalNotFound and triggers GetSiteMeta', async () => {
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss' });
+
     renderRouteTree('/does-not-exist');
     expect(await screen.findByTestId('home-route')).toBeTruthy();
+    expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
   });
 });

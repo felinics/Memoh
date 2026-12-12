@@ -13,10 +13,14 @@ import { setActiveLocale } from '#shared/i18n';
 import { EmailChangeCancelPage } from './EmailChangeCancelPage';
 
 const mocks = vi.hoisted(() => ({
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
   cancelEmailChange: vi.fn<(req: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
+  siteClient: {
+    getSiteMeta: mocks.getSiteMeta,
+  },
   accountClient: {
     cancelEmailChange: mocks.cancelEmailChange,
   },
@@ -61,6 +65,7 @@ describe('EmailChangeCancelPage', () => {
     setActiveLocale('en-US');
     window.history.replaceState(null, '', '/settings/email-change');
     vi.clearAllMocks();
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss' });
   });
 
   afterEach(() => {
@@ -75,6 +80,7 @@ describe('EmailChangeCancelPage', () => {
     renderCancelPage('/settings/email-change');
 
     const confirmBtn = await screen.findByRole('button', { name: 'Confirm cancellation' });
+    expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
     expect(mocks.cancelEmailChange).not.toHaveBeenCalled();
 
     fireEvent.click(confirmBtn);

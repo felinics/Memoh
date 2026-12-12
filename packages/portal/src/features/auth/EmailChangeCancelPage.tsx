@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { DotMatrixBg } from './DotMatrixBg';
 
@@ -21,6 +22,7 @@ function readFragmentToken(): string {
  * requires an explicit user click to submit CancelEmailChange with the #mc_ecc_ fragment token.
  */
 export function EmailChangeCancelPage() {
+  useSiteMetaQuery();
   const m = useMessages();
   const { formatError } = usePortalErrorFormatter();
   const location = useLocation();
