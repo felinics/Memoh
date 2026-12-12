@@ -314,7 +314,8 @@
     --dialog-shadow: none;
     --tooltip-shadow: none;
     --switch-thumb-shadow: none;
-    --segment-thumb-shadow: none;
+    /* Use transparent zero-offset shadow so Tailwind's multi-layer box-shadow stack keeps ring-* valid in light mode */
+    --segment-thumb-shadow: 0 0 #0000;
   }
 
   /* Dark mode (.dark): borderless color-block elevation hierarchy */

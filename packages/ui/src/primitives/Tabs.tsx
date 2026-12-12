@@ -29,6 +29,7 @@ export function SegmentedTabs<T extends string = string>({
           onValueChange(matched.value);
         }
       }}
+      className="inline-flex"
     >
       <BaseTabs.List
         className={cn(
@@ -40,7 +41,7 @@ export function SegmentedTabs<T extends string = string>({
           <BaseTabs.Tab
             key={item.value}
             value={item.value}
-            className="inline-flex h-7 cursor-pointer items-center justify-center rounded-[calc(var(--radius-control)-2px)] px-3 text-[12.5px] font-medium text-ink-2 outline-none transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/40 data-[selected]:bg-surface data-[selected]:text-ink data-[selected]:shadow-xs"
+            className="inline-flex h-7 cursor-pointer items-center justify-center rounded-[calc(var(--radius-control)-2px)] px-3 text-[12.5px] leading-none font-medium whitespace-nowrap text-segment-label outline-none select-none transition-colors hover:bg-segment-hover hover:text-segment-label-hover active:bg-segment-press focus-visible:ring-2 focus-visible:ring-accent/40 data-[active]:bg-segment-thumb data-[active]:text-ink data-[active]:ring-1 data-[active]:ring-segment-thumb-border data-[active]:shadow-[var(--segment-thumb-shadow)] data-[active]:focus-visible:ring-2 data-[active]:focus-visible:ring-accent/40"
           >
             {item.label}
           </BaseTabs.Tab>

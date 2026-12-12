@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './Popover';
 import { SecretInput } from './SecretInput';
 import { Separator } from './Separator';
 import { Skeleton } from './Skeleton';
+import { SegmentedTabs } from './Tabs';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './Tooltip';
 import { DEFAULT_UI_LABELS, UiLabelsProvider } from './ui-labels';
 
@@ -221,6 +222,53 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(DEFAULT_UI_LABELS.emptySearch).toBe('No results.');
       expect(DEFAULT_UI_LABELS.back).toBe('Back');
       expect(DEFAULT_UI_LABELS.clear).toBe('Clear');
+    });
+  });
+
+  describe('SegmentedTabs', () => {
+    it('marks the active tab with data-active and semantic thumb classes without baseline gap', async () => {
+      const user = userEvent.setup();
+      const onValueChange = vi.fn<(value: 'system' | 'light' | 'dark') => void>();
+      const items = [
+        { value: 'system', label: 'System' },
+        { value: 'light', label: 'Light' },
+        { value: 'dark', label: 'Dark' },
+      ] as const;
+
+      const { container, rerender } = render(
+        <SegmentedTabs value="light" onValueChange={onValueChange} items={items} />,
+      );
+
+      const root = container.firstElementChild;
+      expect(root?.classList.contains('inline-flex')).toBe(true);
+
+      const systemTab = screen.getByRole('tab', { name: 'System' });
+      const lightTab = screen.getByRole('tab', { name: 'Light' });
+      const darkTab = screen.getByRole('tab', { name: 'Dark' });
+
+      expect(lightTab.hasAttribute('data-active')).toBe(true);
+      expect(lightTab.getAttribute('aria-selected')).toBe('true');
+      expect(systemTab.hasAttribute('data-active')).toBe(false);
+      expect(systemTab.getAttribute('aria-selected')).toBe('false');
+      expect(darkTab.hasAttribute('data-active')).toBe(false);
+      expect(darkTab.getAttribute('aria-selected')).toBe('false');
+
+      expect(lightTab.className).toContain('data-[active]:bg-segment-thumb');
+      expect(lightTab.className).toContain('data-[active]:text-ink');
+      expect(lightTab.className).toContain('data-[active]:ring-1');
+      expect(lightTab.className).toContain('data-[active]:ring-segment-thumb-border');
+      expect(lightTab.className).toContain('data-[active]:shadow-[var(--segment-thumb-shadow)]');
+      expect(lightTab.className).toContain('leading-none');
+      expect(lightTab.className).not.toContain('data-[selected]');
+
+      await user.click(darkTab);
+      expect(onValueChange).toHaveBeenCalledWith('dark');
+
+      rerender(<SegmentedTabs value="dark" onValueChange={onValueChange} items={items} />);
+      expect(darkTab.hasAttribute('data-active')).toBe(true);
+      expect(darkTab.getAttribute('aria-selected')).toBe('true');
+      expect(lightTab.hasAttribute('data-active')).toBe(false);
+      expect(lightTab.getAttribute('aria-selected')).toBe('false');
     });
   });
 });
