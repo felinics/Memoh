@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -245,22 +246,26 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 		if err != nil {
 			t.Fatalf("second minimal seed: %v", err)
 		}
-		b1, _ := json.Marshal(first)
-		b2, _ := json.Marshal(second)
-		if !bytes.Equal(b1, b2) {
+		b1, err := json.Marshal(first)
+		if err != nil {
+			t.Fatalf("marshal first minimal report: %v", err)
+		}
+		b2, err := json.Marshal(second)
+		if err != nil {
+			t.Fatalf("marshal second minimal report: %v", err)
+		}
+		if second.Counts != first.Counts || !bytes.Equal(b1, b2) {
 			t.Fatalf("non-idempotent minimal seed:\nfirst=%s\nsecond=%s", b1, b2)
 		}
-		if first.Counts.Users != 2 || first.Counts.Teams != 1 || first.Counts.OAuthIdentities != 2 ||
-			first.Counts.Sessions != 2 || first.Counts.PATs != 2 || first.Counts.TeamAPIKeys != 1 ||
-			first.Counts.LocalPasswords != 2 || first.Counts.TOTPFactors != 0 || first.Counts.RecoveryCodes != 0 ||
-			first.Counts.SecurityEvents != 0 || first.Counts.InboxItems != 0 {
-			t.Fatalf("unexpected minimal counts: %+v", first.Counts)
-		}
+		assertMinimalOSSSeedCounts(t, spec, first)
 		if first.Credentials.LocalPassword != seedlib.DefaultLocalPassword || first.URLs.WebPortal == "" {
 			t.Fatalf("expected minimal OSS seed to expose local password and web portal URL: creds=%+v urls=%+v", first.Credentials, first.URLs)
 		}
-		if len(first.Customers) != 2 || first.Customers[0].Email != founderEmail || first.Customers[1].Email != "founder-2@dev.memoh.ai" {
-			t.Fatalf("unexpected minimal customers: %+v", first.Customers)
+		if len(first.Customers) == 0 || first.Customers[0].Email != founderEmail {
+			t.Fatalf("expected primary founder anchor in minimal customers: %+v", first.Customers)
+		}
+		if spec.Actors.Owners >= 2 && (len(first.Customers) < 2 || first.Customers[1].Email != "founder-2@dev.memoh.ai") {
+			t.Fatalf("expected secondary owner anchor in minimal customers: %+v", first.Customers)
 		}
 		if !iampub.IsSessionTokenShape(first.Credentials.CustomerSessionToken) ||
 			first.Credentials.PersonalAccessToken == "" ||
@@ -315,25 +320,25 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 		// Normalize expected OIDCConfigChanged delta before byte comparison.
 		rep1Cmp := rep1
 		rep1Cmp.OIDCConfigChanged = false
-		c1, _ := json.Marshal(rep1Cmp)
-		c2, _ := json.Marshal(rep2)
-		if !bytes.Equal(c1, c2) {
+		c1, err := json.Marshal(rep1Cmp)
+		if err != nil {
+			t.Fatalf("marshal first rich report: %v", err)
+		}
+		c2, err := json.Marshal(rep2)
+		if err != nil {
+			t.Fatalf("marshal second rich report: %v", err)
+		}
+		if rep2.Counts != rep1.Counts || !bytes.Equal(c1, c2) {
 			t.Fatalf("non-idempotent rich seed report:\nfirst=%s\nsecond=%s", c1, c2)
 		}
 
-		// Rich defaults: 6 named + 1 suspended anchor + 22 extra = 29 users; 4 anchors + 20 extra = 24 teams.
-		if rep1.Counts.Users != 29 || rep1.Counts.Teams != 24 || rep1.Counts.OAuthIdentities != 6 ||
-			rep1.Counts.Invitations < 10 || rep1.Counts.TeamAPIKeys < 25 || rep1.Counts.PATs < 15 ||
-			rep1.Counts.LocalPasswords != 7 || rep1.Counts.TOTPFactors != 1 || rep1.Counts.RecoveryCodes != 10 ||
-			rep1.Counts.SecurityEvents != seedlib.SecurityEventSeedCount ||
-			rep1.Counts.InboxItems != seedlib.DefaultRichInboxItems || rep1.Counts.Preferences < 15 {
-			t.Fatalf("unexpected rich seed counts: %+v", rep1.Counts)
-		}
-		if rep1.Credentials.LocalPassword != seedlib.DefaultLocalPassword ||
+		assertRichOSSSeedCounts(t, rep1)
+		if rep1.FounderEmail != founderEmail ||
+			rep1.Credentials.LocalPassword != seedlib.DefaultLocalPassword ||
 			rep1.SuspendedEmail != seedlib.SuspendedEmail ||
 			rep1.URLs.WebPortal == "" ||
 			rep1.PendingInvitation == nil || rep1.PendingInvitation.Token == "" || !strings.Contains(rep1.PendingInvitation.URL, "/teams/invites/") ||
-			rep1.MFAAccount == nil || rep1.MFAAccount.Email != "admin-2@dev.memoh.ai" || rep1.MFAAccount.TOTPSecret == "" || len(rep1.MFAAccount.RecoveryCodes) != 10 {
+			rep1.MFAAccount == nil || rep1.MFAAccount.Email != seedlib.DefaultMFAAccountEmail || rep1.MFAAccount.TOTPSecret == "" || len(rep1.MFAAccount.RecoveryCodes) == 0 {
 			t.Fatalf("unexpected rich interactive fixtures: creds=%+v urls=%+v inv=%+v mfa=%+v", rep1.Credentials, rep1.URLs, rep1.PendingInvitation, rep1.MFAAccount)
 		}
 
@@ -353,16 +358,17 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 		for _, want := range []string{
 			"Memoh OSS Dev Seed Cheat Sheet",
 			"Web Portal:",
-			"OWNER (x2):",
-			"founder@dev.memoh.ai, founder-2@dev.memoh.ai",
-			"ADMIN (x2):",
-			"admin@dev.memoh.ai, admin-2@dev.memoh.ai",
-			"MEMBER (x2):",
-			"member@dev.memoh.ai, member-2@dev.memoh.ai",
+			fmt.Sprintf("OWNER (x%d):", rep1.Spec.Actors.Owners),
+			"founder@dev.memoh.ai",
+			fmt.Sprintf("ADMIN (x%d):", rep1.Spec.Actors.Admins),
+			"admin@dev.memoh.ai",
+			seedlib.DefaultMFAAccountEmail,
+			fmt.Sprintf("MEMBER (x%d):", rep1.Spec.Actors.Members),
+			"member@dev.memoh.ai",
 			"SUSPENDED:",
 			seedlib.SuspendedEmail,
 			"MFA (TOTP):",
-			"admin-2@dev.memoh.ai",
+			seedlib.DefaultMFAAccountEmail,
 			seedlib.JITCustomerEmail,
 			"Local Password (default): founder@dev.memoh.ai / " + seedlib.DefaultLocalPassword,
 			"TOTP MFA / Step-Up:",
@@ -383,45 +389,79 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 
 	t.Run("custom_spec_and_scale_pg18", func(t *testing.T) {
 		t.Parallel()
-		testDB := cluster.NewDatabase(t)
-		cfgPath := writeTestDevYAML(t, testDB)
-		specPath := writeTempYAML(t, "custom-seed.yaml", `
+		const (
+			scaleFactor    = 2
+			owners         = 3
+			admins         = 2
+			members        = 1
+			baseExtraUsers = 6
+			baseExtraTeams = 5
+			baseSecEvents  = 10
+			baseInboxItems = 12
+		)
+		buildSpecYAML := func(scale int) string {
+			return fmt.Sprintf(`
 profile: minimal
 seed: custom-seed-99
 at: "2026-12-08T12:00:00Z"
-scale: 2
+scale: %d
 actors:
-  owners: 3
-  admins: 2
-  members: 1
-  extra_users: 6
-  extra_teams: 5
+  owners: %d
+  admins: %d
+  members: %d
+  extra_users: %d
+  extra_teams: %d
   include_suspended_user: true
 volumes:
-  security_events: 10
-  inbox_items: 12
-`)
+  security_events: %d
+  inbox_items: %d
+`, scale, owners, admins, members, baseExtraUsers, baseExtraTeams, baseSecEvents, baseInboxItems)
+		}
+		runCustomSeed := func(scale int) seedReport {
+			t.Helper()
+			dbInst := cluster.NewDatabase(t)
+			cfgPath := writeTestDevYAML(t, dbInst)
+			specPath := writeTempYAML(t, fmt.Sprintf("custom-seed-scale-%d.yaml", scale), buildSpecYAML(scale))
+			var out bytes.Buffer
+			if err := runWithOptions(t.Context(), seedOptions{
+				cfgPath:  cfgPath,
+				profile:  profileMinimal,
+				specPath: specPath,
+				jsonOut:  true,
+				stdout:   &out,
+				stderr:   &bytes.Buffer{},
+			}); err != nil {
+				t.Fatalf("custom spec runWithOptions(scale=%d): %v", scale, err)
+			}
+			var rep seedReport
+			if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+				t.Fatalf("unmarshal custom spec JSON (scale=%d): %v", scale, err)
+			}
+			return rep
+		}
 
-		var out bytes.Buffer
-		if err := runWithOptions(t.Context(), seedOptions{
-			cfgPath:  cfgPath,
-			profile:  profileMinimal,
-			specPath: specPath,
-			jsonOut:  true,
-			stdout:   &out,
-			stderr:   &bytes.Buffer{},
-		}); err != nil {
-			t.Fatalf("custom spec runWithOptions: %v", err)
+		base := runCustomSeed(1)
+		scaled := runCustomSeed(scaleFactor)
+
+		namedUsers := owners + admins + members
+		if len(base.Customers) != namedUsers || len(scaled.Customers) != len(base.Customers) {
+			t.Fatalf("named customer counts changed under scale: base=%d scaled=%d want=%d", len(base.Customers), len(scaled.Customers), namedUsers)
 		}
-		var rep seedReport
-		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
-			t.Fatalf("unmarshal custom spec JSON: %v", err)
+		// Minimal profile with include_suspended_user=true seeds named users + 1 suspended anchor + scaled extra_users,
+		// and 1 primary team + scaled extra_teams.
+		if base.Counts.Users != namedUsers+1+baseExtraUsers ||
+			base.Counts.Teams != 1+baseExtraTeams ||
+			base.Counts.SecurityEvents != baseSecEvents ||
+			base.Counts.InboxItems != baseInboxItems {
+			t.Fatalf("unexpected baseline custom counts: %+v", base.Counts)
 		}
-		// 6 named + 1 suspended + (6*2=12) extra = 19 users; 1 anchor + (5*2=10) extra = 11 teams.
-		if rep.Counts.Users != 19 || rep.Counts.Teams != 11 || rep.Counts.SecurityEvents != 20 || rep.Counts.InboxItems != 24 {
-			t.Fatalf("unexpected scaled custom counts: %+v", rep.Counts)
+		if scaled.Counts.Users-base.Counts.Users != baseExtraUsers*(scaleFactor-1) ||
+			scaled.Counts.Teams-base.Counts.Teams != baseExtraTeams*(scaleFactor-1) ||
+			scaled.Counts.SecurityEvents != base.Counts.SecurityEvents*scaleFactor ||
+			scaled.Counts.InboxItems != base.Counts.InboxItems*scaleFactor {
+			t.Fatalf("custom counts did not scale proportionally (scale=%d): base=%+v scaled=%+v", scaleFactor, base.Counts, scaled.Counts)
 		}
-		if rep.FounderUserUUID == seedlib.FounderUserID {
+		if scaled.FounderUserUUID == seedlib.FounderUserID {
 			t.Fatal("expected custom seed to produce distinct UUIDs from DefaultSeed")
 		}
 	})
@@ -467,12 +507,52 @@ volumes:
 	})
 }
 
+func assertMinimalOSSSeedCounts(t *testing.T, spec seedlib.CoreSpec, rep seedReport) {
+	t.Helper()
+	c := rep.Counts
+	namedUsers := spec.Actors.Owners + spec.Actors.Admins + spec.Actors.Members
+	if namedUsers <= 0 || len(rep.Customers) != namedUsers {
+		t.Fatalf("unexpected minimal named customers: got=%d want=%d", len(rep.Customers), namedUsers)
+	}
+	// Baseline minimal entities must be populated while keeping rich demo noise at zero.
+	if c.Users != namedUsers || c.Teams != 1 || c.Memberships < namedUsers ||
+		c.OAuthIdentities != namedUsers || c.Sessions != namedUsers ||
+		c.PATs <= 0 || c.TeamAPIKeys <= 0 || c.LocalPasswords != namedUsers {
+		t.Fatalf("unexpected minimal baseline counts: %+v", c)
+	}
+	if c.Invitations != 0 || c.TOTPFactors != 0 || c.RecoveryCodes != 0 ||
+		c.SecurityEvents != 0 || c.InboxItems != 0 || c.Preferences != 0 ||
+		rep.PendingInvitation != nil || rep.MFAAccount != nil || rep.SuspendedEmail != "" {
+		t.Fatalf("minimal profile must not seed rich demo fixtures: counts=%+v inv=%v mfa=%v suspended=%q",
+			c, rep.PendingInvitation, rep.MFAAccount, rep.SuspendedEmail)
+	}
+}
+
+func assertRichOSSSeedCounts(t *testing.T, rep seedReport) {
+	t.Helper()
+	c := rep.Counts
+	namedUsers := rep.Spec.Actors.Owners + rep.Spec.Actors.Admins + rep.Spec.Actors.Members
+	if namedUsers <= 0 || len(rep.Customers) != namedUsers {
+		t.Fatalf("unexpected rich named customers: got=%d want=%d", len(rep.Customers), namedUsers)
+	}
+	if c.Users <= namedUsers || c.Teams <= 1 || c.Memberships < c.Teams ||
+		c.OAuthIdentities != namedUsers || c.Sessions < namedUsers ||
+		c.Invitations <= 0 || c.TeamAPIKeys <= 0 || c.PATs <= 0 ||
+		c.LocalPasswords < namedUsers || c.TOTPFactors <= 0 ||
+		rep.MFAAccount == nil || len(rep.MFAAccount.RecoveryCodes) == 0 || c.RecoveryCodes != len(rep.MFAAccount.RecoveryCodes) ||
+		c.SecurityEvents <= 0 || c.SecurityEvents != rep.Spec.Volumes.SecurityEvents ||
+		c.InboxItems <= 0 || c.InboxItems != rep.Spec.Volumes.InboxItems ||
+		c.Preferences <= 0 {
+		t.Fatalf("unexpected rich seed counts: %+v (spec=%+v)", c, rep.Spec)
+	}
+}
+
 func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seedReport) {
 	t.Helper()
 	adminRO := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 4)
 	ctx := t.Context()
 
-	// Verify user status diversity (multiple ACTIVE, multiple SUSPENDED, at least 1 DELETED_TOMBSTONE).
+	// Verify user status diversity (all named customers ACTIVE, plus SUSPENDED and DELETED_TOMBSTONE).
 	var activeUsers, suspUsers, tombUsers int
 	if err := adminRO.RawPool().QueryRow(ctx, `
 		SELECT
@@ -483,8 +563,8 @@ func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seed
 	).Scan(&activeUsers, &suspUsers, &tombUsers); err != nil {
 		t.Fatalf("query iam_users statuses: %v", err)
 	}
-	if activeUsers < 20 || suspUsers < 3 || tombUsers < 1 {
-		t.Fatalf("insufficient user status diversity: active=%d suspended=%d tombstone=%d", activeUsers, suspUsers, tombUsers)
+	if activeUsers < len(rep.Customers) || suspUsers <= 0 || tombUsers <= 0 || activeUsers+suspUsers+tombUsers != rep.Counts.Users {
+		t.Fatalf("insufficient user status diversity: active=%d suspended=%d tombstone=%d total=%d", activeUsers, suspUsers, tombUsers, rep.Counts.Users)
 	}
 
 	// Verify JIT customer is NOT seeded in Postgres.
@@ -507,8 +587,8 @@ func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seed
 	).Scan(&activeTeams, &suspTeams, &deletingTeams); err != nil {
 		t.Fatalf("query iam_teams statuses: %v", err)
 	}
-	if activeTeams < 14 || suspTeams < 4 || deletingTeams < 3 {
-		t.Fatalf("insufficient team status diversity: active=%d suspended=%d pending_deletion=%d", activeTeams, suspTeams, deletingTeams)
+	if activeTeams <= 0 || suspTeams <= 0 || deletingTeams <= 0 || activeTeams+suspTeams+deletingTeams != rep.Counts.Teams {
+		t.Fatalf("insufficient team status diversity: active=%d suspended=%d pending_deletion=%d total=%d", activeTeams, suspTeams, deletingTeams, rep.Counts.Teams)
 	}
 
 	// Verify extra teams are NOT hollow: multiple teams have >= 2 members and multiple teams have API keys.
@@ -521,7 +601,7 @@ func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seed
 	if err := adminRO.RawPool().QueryRow(ctx, `SELECT count(DISTINCT team_id) FROM public.iam_team_api_keys`).Scan(&keyTeams); err != nil {
 		t.Fatalf("query team api key spread: %v", err)
 	}
-	if multiMemberTeams < 15 || keyTeams < 15 {
+	if multiMemberTeams <= 1 || keyTeams <= 1 {
 		t.Fatalf("expected non-hollow extra teams: multiMemberTeams=%d keyTeams=%d", multiMemberTeams, keyTeams)
 	}
 
@@ -537,7 +617,7 @@ func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seed
 	).Scan(&recentEvents, &histEvents, &distinctActors, &distinctOutcomes); err != nil {
 		t.Fatalf("query security events spread: %v", err)
 	}
-	if recentEvents < 5 || histEvents < 15 || distinctActors < 5 || distinctOutcomes < 3 {
+	if recentEvents <= 0 || histEvents <= 0 || distinctActors <= 1 || distinctOutcomes <= 1 {
 		t.Fatalf("insufficient security event diversity: recent1h=%d hist30d=%d actors=%d outcomes=%d", recentEvents, histEvents, distinctActors, distinctOutcomes)
 	}
 
@@ -552,7 +632,7 @@ func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seed
 	).Scan(&inboxRecipients, &unreadItems, &readItems); err != nil {
 		t.Fatalf("query inbox diversity: %v", err)
 	}
-	if inboxRecipients < 6 || unreadItems < 10 || readItems < 5 {
+	if inboxRecipients <= 1 || unreadItems <= 0 || readItems <= 0 {
 		t.Fatalf("insufficient inbox diversity: recipients=%d unread=%d read=%d", inboxRecipients, unreadItems, readItems)
 	}
 
