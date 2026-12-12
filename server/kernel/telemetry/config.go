@@ -30,18 +30,20 @@ const (
 	logFormatJSON = "json"
 	logFormatText = "text"
 
-	envOTELSDKDisabled         = "OTEL_SDK_DISABLED"
-	envOTELServiceName         = "OTEL_SERVICE_NAME"
-	envOTELExporterTracesEP    = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
-	envOTELExporterBaseEP      = "OTEL_EXPORTER_OTLP_ENDPOINT"
-	envOTELExporterTracesInsec = "OTEL_EXPORTER_OTLP_TRACES_INSECURE"
-	envOTELExporterInsec       = "OTEL_EXPORTER_OTLP_INSECURE"
-	envOTELTracesSamplerArg    = "OTEL_TRACES_SAMPLER_ARG"
-	envSentryDSN               = "SENTRY_DSN"
-	envSentryClientDSN         = "SENTRY_CLIENT_DSN"
-	envSentryEnvironment       = "SENTRY_ENVIRONMENT"
-	envSentryRelease           = "SENTRY_RELEASE"
-	buildInfoVCSRevisionKey    = "vcs.revision"
+	envOTELSDKDisabled                     = "OTEL_SDK_DISABLED"
+	envOTELServiceName                     = "OTEL_SERVICE_NAME"
+	envOTELExporterTracesEP                = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+	envOTELExporterBaseEP                  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+	envOTELExporterTracesInsec             = "OTEL_EXPORTER_OTLP_TRACES_INSECURE"
+	envOTELExporterInsec                   = "OTEL_EXPORTER_OTLP_INSECURE"
+	envOTELTracesSamplerArg                = "OTEL_TRACES_SAMPLER_ARG"
+	envSentryDSN                           = "SENTRY_DSN"
+	envSentryClientDSN                     = "SENTRY_CLIENT_DSN"
+	envSentryEnvironment                   = "SENTRY_ENVIRONMENT"
+	envSentryRelease                       = "SENTRY_RELEASE"
+	envSentryClientReplaySessionSampleRate = "SENTRY_CLIENT_REPLAY_SESSION_SAMPLE_RATE"
+	envSentryClientReplayOnErrorSampleRate = "SENTRY_CLIENT_REPLAY_ON_ERROR_SAMPLE_RATE"
+	buildInfoVCSRevisionKey                = "vcs.revision"
 
 	schemeHTTP        = "http"
 	schemeHTTPS       = "https"
@@ -81,6 +83,10 @@ type Config struct {
 	SentryRelease string `json:"sentry_release,omitzero" doc:"Optional Sentry release identifier override (defaults to build VCS revision)"`
 	// SentrySampleRate sets the backend error event sampling ratio in [0, 1].
 	SentrySampleRate float64 `json:"sentry_sample_rate,omitzero" doc:"Sentry backend error event sample rate in [0, 1]"`
+	// ClientReplaySessionSampleRate sets the client session replay sampling ratio in [0, 1] (0 disables session replay).
+	ClientReplaySessionSampleRate float64 `json:"client_replay_session_sample_rate,omitzero" doc:"Optional client session replay sample rate in [0, 1] (0 disables replay)"`
+	// ClientReplayOnErrorSampleRate sets the client error-triggered replay sampling ratio in [0, 1] (0 disables replay on error).
+	ClientReplayOnErrorSampleRate float64 `json:"client_replay_on_error_sample_rate,omitzero" doc:"Optional client error-triggered replay sample rate in [0, 1] (0 disables replay on error)"`
 	// SentryCaptureDependencyErrors controls whether HTTP 503 KindDependency errors are sent to Sentry.
 	SentryCaptureDependencyErrors bool `json:"sentry_capture_dependency_errors,omitzero" doc:"Whether HTTP 503 dependency outage errors are reported to Sentry"`
 }
@@ -164,22 +170,38 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
+// ValidateSentryDSN verifies that a non-empty string parses as a valid Sentry-compatible DSN.
+func ValidateSentryDSN(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	_, err := sentry.NewDsn(trimmed)
+	return err
+}
+
 func (c Config) validateSentry() []error {
 	var errs []error
-	if math.IsNaN(c.SentrySampleRate) || math.IsInf(c.SentrySampleRate, 0) || c.SentrySampleRate < 0 || c.SentrySampleRate > 1 {
+	if !isValidSampleRate(c.SentrySampleRate) {
 		errs = append(errs, errors.New("telemetry: sentry_sample_rate must be in [0, 1]"))
 	}
-	if raw := strings.TrimSpace(c.SentryDSN.ExposeSecret()); raw != "" {
-		if _, err := sentry.NewDsn(raw); err != nil {
-			errs = append(errs, fmt.Errorf("telemetry: invalid sentry_dsn: %w", err))
-		}
+	if !isValidSampleRate(c.ClientReplaySessionSampleRate) {
+		errs = append(errs, errors.New("telemetry: client_replay_session_sample_rate must be in [0, 1]"))
 	}
-	if raw := strings.TrimSpace(c.ClientSentryDSN); raw != "" {
-		if _, err := sentry.NewDsn(raw); err != nil {
-			errs = append(errs, fmt.Errorf("telemetry: invalid client_sentry_dsn: %w", err))
-		}
+	if !isValidSampleRate(c.ClientReplayOnErrorSampleRate) {
+		errs = append(errs, errors.New("telemetry: client_replay_on_error_sample_rate must be in [0, 1]"))
+	}
+	if err := ValidateSentryDSN(c.SentryDSN.ExposeSecret()); err != nil {
+		errs = append(errs, fmt.Errorf("telemetry: invalid sentry_dsn: %w", err))
+	}
+	if err := ValidateSentryDSN(c.ClientSentryDSN); err != nil {
+		errs = append(errs, fmt.Errorf("telemetry: invalid client_sentry_dsn: %w", err))
 	}
 	return errs
+}
+
+func isValidSampleRate(rate float64) bool {
+	return !math.IsNaN(rate) && !math.IsInf(rate, 0) && rate >= 0 && rate <= 1
 }
 
 func applySentryEnv(effective *Config) {
@@ -194,6 +216,16 @@ func applySentryEnv(effective *Config) {
 	}
 	if rawRelease := strings.TrimSpace(os.Getenv(envSentryRelease)); rawRelease != "" {
 		effective.SentryRelease = rawRelease
+	}
+	if rawRate := strings.TrimSpace(os.Getenv(envSentryClientReplaySessionSampleRate)); rawRate != "" {
+		if rate, err := strconv.ParseFloat(rawRate, 64); err == nil && isValidSampleRate(rate) {
+			effective.ClientReplaySessionSampleRate = rate
+		}
+	}
+	if rawRate := strings.TrimSpace(os.Getenv(envSentryClientReplayOnErrorSampleRate)); rawRate != "" {
+		if rate, err := strconv.ParseFloat(rawRate, 64); err == nil && isValidSampleRate(rate) {
+			effective.ClientReplayOnErrorSampleRate = rate
+		}
 	}
 	if strings.TrimSpace(effective.SentryRelease) == "" {
 		effective.SentryRelease = readVCSRevision()

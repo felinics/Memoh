@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -86,10 +87,15 @@ func TestSentryConfigEnvValidationAndNoOTLPSetup(t *testing.T) {
 	t.Setenv("SENTRY_CLIENT_DSN", "https://clientkey@sentry.example.com/43")
 	t.Setenv("SENTRY_ENVIRONMENT", "staging")
 	t.Setenv("SENTRY_RELEASE", "v2.0.1-test")
+	t.Setenv("SENTRY_CLIENT_REPLAY_SESSION_SAMPLE_RATE", "0.15")
+	t.Setenv("SENTRY_CLIENT_REPLAY_ON_ERROR_SAMPLE_RATE", "0.85")
 
 	cfg := telemetry.DefaultConfig("api")
 	if cfg.SentrySampleRate != 1.0 {
 		t.Fatalf("DefaultConfig SentrySampleRate = %v, want 1.0", cfg.SentrySampleRate)
+	}
+	if cfg.ClientReplaySessionSampleRate != 0 || cfg.ClientReplayOnErrorSampleRate != 0 {
+		t.Fatalf("DefaultConfig replay rates = (%v, %v), want (0, 0)", cfg.ClientReplaySessionSampleRate, cfg.ClientReplayOnErrorSampleRate)
 	}
 	eff, _ := telemetry.ApplyStandardOTelEnv(cfg)
 	if eff.SentryDSN.ExposeSecret() != "https://publickey@sentry.example.com/42" {
@@ -100,6 +106,17 @@ func TestSentryConfigEnvValidationAndNoOTLPSetup(t *testing.T) {
 	}
 	if eff.SentryEnvironment != "staging" || eff.SentryRelease != "v2.0.1-test" {
 		t.Fatalf("unexpected sentry env/release: env=%q rel=%q", eff.SentryEnvironment, eff.SentryRelease)
+	}
+	if eff.ClientReplaySessionSampleRate != 0.15 || eff.ClientReplayOnErrorSampleRate != 0.85 {
+		t.Fatalf("unexpected client replay rates: session=%v on_error=%v", eff.ClientReplaySessionSampleRate, eff.ClientReplayOnErrorSampleRate)
+	}
+
+	// Invalid replay env values are safely ignored without corrupting default 0.
+	t.Setenv("SENTRY_CLIENT_REPLAY_SESSION_SAMPLE_RATE", "1.5")
+	t.Setenv("SENTRY_CLIENT_REPLAY_ON_ERROR_SAMPLE_RATE", "not-a-float")
+	effInvalidReplay, _ := telemetry.ApplyStandardOTelEnv(cfg)
+	if effInvalidReplay.ClientReplaySessionSampleRate != 0 || effInvalidReplay.ClientReplayOnErrorSampleRate != 0 {
+		t.Fatalf("expected invalid replay env values ignored, got (%v, %v)", effInvalidReplay.ClientReplaySessionSampleRate, effInvalidReplay.ClientReplayOnErrorSampleRate)
 	}
 
 	badDSN := telemetry.DefaultConfig("api")
@@ -113,11 +130,34 @@ func TestSentryConfigEnvValidationAndNoOTLPSetup(t *testing.T) {
 	if err := badClientDSN.Validate(); err == nil {
 		t.Fatal("expected Validate error on invalid ClientSentryDSN")
 	}
+	if err := telemetry.ValidateSentryDSN(""); err != nil {
+		t.Fatalf("ValidateSentryDSN(empty) failed: %v", err)
+	}
+	if err := telemetry.ValidateSentryDSN("https://public@sentry.example.com/1"); err != nil {
+		t.Fatalf("ValidateSentryDSN(valid) failed: %v", err)
+	}
+	if err := telemetry.ValidateSentryDSN("not-a-dsn"); err == nil {
+		t.Fatal("expected ValidateSentryDSN(invalid) error")
+	}
 
 	badRate := telemetry.DefaultConfig("api")
 	badRate.SentrySampleRate = 1.5
 	if err := badRate.Validate(); err == nil {
 		t.Fatal("expected Validate error on SentrySampleRate > 1")
+	}
+
+	for _, invalidRate := range []float64{-0.01, 1.01, math.NaN(), math.Inf(1)} {
+		badSessionReplay := telemetry.DefaultConfig("api")
+		badSessionReplay.ClientReplaySessionSampleRate = invalidRate
+		if err := badSessionReplay.Validate(); err == nil {
+			t.Fatalf("expected Validate error on ClientReplaySessionSampleRate=%v", invalidRate)
+		}
+
+		badErrorReplay := telemetry.DefaultConfig("api")
+		badErrorReplay.ClientReplayOnErrorSampleRate = invalidRate
+		if err := badErrorReplay.Validate(); err == nil {
+			t.Fatalf("expected Validate error on ClientReplayOnErrorSampleRate=%v", invalidRate)
+		}
 	}
 
 	// Verify SetupWithWriter initializes Sentry even when OTLPEndpoint == "" and OTEL_SDK_DISABLED=true.

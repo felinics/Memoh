@@ -4,6 +4,7 @@ package site
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"unicode"
@@ -73,11 +74,21 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("site: invalid tenancy_mode %q", c.TenancyMode))
 	}
 	if c.ErrorTracking != nil {
-		if c.ErrorTracking.SampleRate < 0 || c.ErrorTracking.SampleRate > 1 {
+		if !isValidSampleRate(c.ErrorTracking.SampleRate) {
 			errs = append(errs, errors.New("site: error_tracking.sample_rate must be between 0 and 1"))
+		}
+		if !isValidSampleRate(c.ErrorTracking.ReplaySessionSampleRate) {
+			errs = append(errs, errors.New("site: error_tracking.replay_session_sample_rate must be between 0 and 1"))
+		}
+		if !isValidSampleRate(c.ErrorTracking.ReplayOnErrorSampleRate) {
+			errs = append(errs, errors.New("site: error_tracking.replay_on_error_sample_rate must be between 0 and 1"))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func isValidSampleRate(rate float64) bool {
+	return !math.IsNaN(rate) && !math.IsInf(rate, 0) && rate >= 0 && rate <= 1
 }
 
 func hasWhitespaceOrControl(s string) bool {

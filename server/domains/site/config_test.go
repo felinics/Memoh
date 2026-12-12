@@ -1,6 +1,7 @@
 package site_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/site"
@@ -47,14 +48,47 @@ func TestConfigValidateStandaloneAndErrors(t *testing.T) {
 		t.Fatal("expected Validate to reject DefaultLocale absent from SupportedLocales")
 	}
 
-	// Invalid ErrorTracking SampleRate fails validation.
-	badSampleRate := cfg
-	badSampleRate.ErrorTracking = &sitepub.ErrorTrackingConfig{
-		DSN:        "https://key@sentry.example.com/1",
-		SampleRate: 1.5,
+	// Invalid ErrorTracking SampleRate and replay rates fail validation.
+	for _, invalidRate := range []float64{-0.1, 1.5, math.NaN(), math.Inf(1)} {
+		badSampleRate := cfg
+		badSampleRate.ErrorTracking = &sitepub.ErrorTrackingConfig{
+			DSN:        "https://key@sentry.example.com/1",
+			SampleRate: invalidRate,
+		}
+		if err := badSampleRate.Validate(); err == nil {
+			t.Fatalf("expected Validate to reject SampleRate=%v", invalidRate)
+		}
+
+		badSessionReplay := cfg
+		badSessionReplay.ErrorTracking = &sitepub.ErrorTrackingConfig{
+			DSN:                     "https://key@sentry.example.com/1",
+			SampleRate:              1.0,
+			ReplaySessionSampleRate: invalidRate,
+		}
+		if err := badSessionReplay.Validate(); err == nil {
+			t.Fatalf("expected Validate to reject ReplaySessionSampleRate=%v", invalidRate)
+		}
+
+		badErrorReplay := cfg
+		badErrorReplay.ErrorTracking = &sitepub.ErrorTrackingConfig{
+			DSN:                     "https://key@sentry.example.com/1",
+			SampleRate:              1.0,
+			ReplayOnErrorSampleRate: invalidRate,
+		}
+		if err := badErrorReplay.Validate(); err == nil {
+			t.Fatalf("expected Validate to reject ReplayOnErrorSampleRate=%v", invalidRate)
+		}
 	}
-	if err := badSampleRate.Validate(); err == nil {
-		t.Fatal("expected Validate to reject SampleRate > 1")
+
+	validReplay := cfg
+	validReplay.ErrorTracking = &sitepub.ErrorTrackingConfig{
+		DSN:                     "https://key@sentry.example.com/1",
+		SampleRate:              1.0,
+		ReplaySessionSampleRate: 0.1,
+		ReplayOnErrorSampleRate: 1.0,
+	}
+	if err := validReplay.Validate(); err != nil {
+		t.Fatalf("Validate with valid ErrorTracking replay rates failed: %v", err)
 	}
 
 	// Valid and invalid TenancyMode values (orthogonal admission booleans accept any combination).

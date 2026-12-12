@@ -994,6 +994,14 @@
         "add_source": {
           "type": "boolean"
         },
+        "client_replay_on_error_sample_rate": {
+          "description": "Optional client error-triggered replay sample rate in [0, 1] (0 disables replay on error)",
+          "type": "number"
+        },
+        "client_replay_session_sample_rate": {
+          "description": "Optional client session replay sample rate in [0, 1] (0 disables replay)",
+          "type": "number"
+        },
         "client_sentry_dsn": {
           "description": "Optional public Sentry DSN advertised to browser and desktop clients",
           "type": "string"

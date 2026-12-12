@@ -56,6 +56,10 @@ type ErrorTrackingConfig struct {
 	Release string `json:"release,omitzero"`
 	// SampleRate is the client error sample rate in [0, 1].
 	SampleRate float64 `json:"sample_rate,omitzero"`
+	// ReplaySessionSampleRate is the client session replay sample rate in [0, 1] (0 disables session replay).
+	ReplaySessionSampleRate float64 `json:"replay_session_sample_rate,omitzero"`
+	// ReplayOnErrorSampleRate is the client error-triggered replay sample rate in [0, 1] (0 disables replay on error).
+	ReplayOnErrorSampleRate float64 `json:"replay_on_error_sample_rate,omitzero"`
 }
 
 // Meta holds deployment edition, optional cell identifier, capability flags, locale configuration,

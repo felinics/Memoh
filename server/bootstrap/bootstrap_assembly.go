@@ -704,10 +704,12 @@ func resolveSiteErrorTracking(cfg APIConfig) *sitepub.ErrorTrackingConfig {
 		env = strings.TrimSpace(cfg.Env)
 	}
 	return &sitepub.ErrorTrackingConfig{
-		DSN:         dsn,
-		Environment: env,
-		Release:     strings.TrimSpace(effectiveTel.SentryRelease),
-		SampleRate:  effectiveTel.SentrySampleRate,
+		DSN:                     dsn,
+		Environment:             env,
+		Release:                 strings.TrimSpace(effectiveTel.SentryRelease),
+		SampleRate:              effectiveTel.SentrySampleRate,
+		ReplaySessionSampleRate: effectiveTel.ClientReplaySessionSampleRate,
+		ReplayOnErrorSampleRate: effectiveTel.ClientReplayOnErrorSampleRate,
 	}
 }
 

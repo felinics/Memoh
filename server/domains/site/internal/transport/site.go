@@ -68,10 +68,12 @@ func (h *Handler) GetSiteMeta(
 	}
 	if meta.ErrorTracking != nil && strings.TrimSpace(meta.ErrorTracking.DSN) != "" {
 		resp.ErrorTracking = &sitev1.ErrorTrackingConfig{
-			Dsn:         meta.ErrorTracking.DSN,
-			Environment: meta.ErrorTracking.Environment,
-			Release:     meta.ErrorTracking.Release,
-			SampleRate:  meta.ErrorTracking.SampleRate,
+			Dsn:                     meta.ErrorTracking.DSN,
+			Environment:             meta.ErrorTracking.Environment,
+			Release:                 meta.ErrorTracking.Release,
+			SampleRate:              meta.ErrorTracking.SampleRate,
+			ReplaySessionSampleRate: meta.ErrorTracking.ReplaySessionSampleRate,
+			ReplayOnErrorSampleRate: meta.ErrorTracking.ReplayOnErrorSampleRate,
 		}
 	}
 	return resp, nil

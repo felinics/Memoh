@@ -244,13 +244,15 @@ func (x *SiteCapabilities) GetRequiredLegalDocuments() []*LegalDocument {
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.
 type ErrorTrackingConfig struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Dsn           string                 `protobuf:"bytes,1,opt,name=dsn,proto3" json:"dsn,omitempty"`
-	Environment   string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
-	Release       string                 `protobuf:"bytes,3,opt,name=release,proto3" json:"release,omitempty"`
-	SampleRate    float64                `protobuf:"fixed64,4,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	Dsn                     string                 `protobuf:"bytes,1,opt,name=dsn,proto3" json:"dsn,omitempty"`
+	Environment             string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	Release                 string                 `protobuf:"bytes,3,opt,name=release,proto3" json:"release,omitempty"`
+	SampleRate              float64                `protobuf:"fixed64,4,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
+	ReplaySessionSampleRate float64                `protobuf:"fixed64,5,opt,name=replay_session_sample_rate,json=replaySessionSampleRate,proto3" json:"replay_session_sample_rate,omitempty"`
+	ReplayOnErrorSampleRate float64                `protobuf:"fixed64,6,opt,name=replay_on_error_sample_rate,json=replayOnErrorSampleRate,proto3" json:"replay_on_error_sample_rate,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *ErrorTrackingConfig) Reset() {
@@ -307,6 +309,20 @@ func (x *ErrorTrackingConfig) GetRelease() string {
 func (x *ErrorTrackingConfig) GetSampleRate() float64 {
 	if x != nil {
 		return x.SampleRate
+	}
+	return 0
+}
+
+func (x *ErrorTrackingConfig) GetReplaySessionSampleRate() float64 {
+	if x != nil {
+		return x.ReplaySessionSampleRate
+	}
+	return 0
+}
+
+func (x *ErrorTrackingConfig) GetReplayOnErrorSampleRate() float64 {
+	if x != nil {
+		return x.ReplayOnErrorSampleRate
 	}
 	return 0
 }
@@ -452,13 +468,15 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\ftenancy_mode\x18\x06 \x01(\x0e2\x1a.memoh.site.v1.TenancyModeR\vtenancyMode\x12.\n" +
 	"\x13needs_initial_setup\x18\a \x01(\bR\x11needsInitialSetup\x12>\n" +
 	"\x1brequire_signup_confirmation\x18\b \x01(\bR\x19requireSignupConfirmation\x12V\n" +
-	"\x18required_legal_documents\x18\t \x03(\v2\x1c.memoh.site.v1.LegalDocumentR\x16requiredLegalDocuments\"\x84\x01\n" +
+	"\x18required_legal_documents\x18\t \x03(\v2\x1c.memoh.site.v1.LegalDocumentR\x16requiredLegalDocuments\"\xff\x01\n" +
 	"\x13ErrorTrackingConfig\x12\x10\n" +
 	"\x03dsn\x18\x01 \x01(\tR\x03dsn\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x18\n" +
 	"\arelease\x18\x03 \x01(\tR\arelease\x12\x1f\n" +
 	"\vsample_rate\x18\x04 \x01(\x01R\n" +
-	"sampleRate\"\x14\n" +
+	"sampleRate\x12;\n" +
+	"\x1areplay_session_sample_rate\x18\x05 \x01(\x01R\x17replaySessionSampleRate\x12<\n" +
+	"\x1breplay_on_error_sample_rate\x18\x06 \x01(\x01R\x17replayOnErrorSampleRate\"\x14\n" +
 	"\x12GetSiteMetaRequest\"\xac\x02\n" +
 	"\x13GetSiteMetaResponse\x12\x18\n" +
 	"\aedition\x18\x01 \x01(\tR\aedition\x12\x17\n" +

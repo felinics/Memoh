@@ -31,10 +31,12 @@ func NormalizeMeta(in sitepub.Meta) sitepub.Meta {
 		dsn := strings.TrimSpace(in.ErrorTracking.DSN)
 		if dsn != "" {
 			out.ErrorTracking = &sitepub.ErrorTrackingConfig{
-				DSN:         dsn,
-				Environment: strings.TrimSpace(in.ErrorTracking.Environment),
-				Release:     strings.TrimSpace(in.ErrorTracking.Release),
-				SampleRate:  in.ErrorTracking.SampleRate,
+				DSN:                     dsn,
+				Environment:             strings.TrimSpace(in.ErrorTracking.Environment),
+				Release:                 strings.TrimSpace(in.ErrorTracking.Release),
+				SampleRate:              in.ErrorTracking.SampleRate,
+				ReplaySessionSampleRate: in.ErrorTracking.ReplaySessionSampleRate,
+				ReplayOnErrorSampleRate: in.ErrorTracking.ReplayOnErrorSampleRate,
 			}
 		}
 	}

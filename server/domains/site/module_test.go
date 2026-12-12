@@ -42,10 +42,12 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	cfg.AuthMethods = []string{"email_otp", "passkey", "email_otp"}
 	cfg.Features = []string{"audit", "self_hosted"}
 	cfg.ErrorTracking = &sitepub.ErrorTrackingConfig{
-		DSN:         "https://public@err.example.com/1",
-		Environment: "prod",
-		Release:     "v2.1.0",
-		SampleRate:  0.5,
+		DSN:                     "https://public@err.example.com/1",
+		Environment:             "prod",
+		Release:                 "v2.1.0",
+		SampleRate:              0.5,
+		ReplaySessionSampleRate: 0.1,
+		ReplayOnErrorSampleRate: 0.75,
 	}
 
 	mod := site.New(cfg, site.Dependencies{
@@ -103,7 +105,10 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	if !slices.Equal(msg.GetCapabilities().GetFeatures(), wantFeatures) {
 		t.Fatalf("Features = %v, want %v", msg.GetCapabilities().GetFeatures(), wantFeatures)
 	}
-	if msg.GetErrorTracking().GetDsn() != "https://public@err.example.com/1" || msg.GetErrorTracking().GetSampleRate() != 0.5 {
+	if msg.GetErrorTracking().GetDsn() != "https://public@err.example.com/1" ||
+		msg.GetErrorTracking().GetSampleRate() != 0.5 ||
+		msg.GetErrorTracking().GetReplaySessionSampleRate() != 0.1 ||
+		msg.GetErrorTracking().GetReplayOnErrorSampleRate() != 0.75 {
 		t.Fatalf("unexpected ErrorTracking: %+v", msg.GetErrorTracking())
 	}
 

@@ -39,6 +39,8 @@ message ErrorTrackingConfig {
   string environment = 2;
   string release = 3;
   double sample_rate = 4;
+  double replay_session_sample_rate = 5;
+  double replay_on_error_sample_rate = 6;
 }
 
 // GetSiteMetaRequest queries public deployment edition and capability metadata.
