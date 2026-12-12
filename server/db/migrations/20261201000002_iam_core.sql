@@ -24,8 +24,6 @@ CREATE INDEX idx_iam_users_locale_created
     ON public.iam_users (locale, created_at DESC, id DESC);
 CREATE INDEX idx_iam_users_display_name_order
     ON public.iam_users (lower(display_name) ASC, id ASC);
-CREATE INDEX idx_iam_users_email_order
-    ON public.iam_users (email_normalized ASC, id ASC);
 CREATE INDEX idx_iam_users_email_trgm
     ON public.iam_users USING gin (email_normalized public.gin_trgm_ops);
 CREATE INDEX idx_iam_users_display_name_trgm

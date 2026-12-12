@@ -62,8 +62,6 @@ CREATE TABLE public.notif_preferences (
         UNIQUE NULLS NOT DISTINCT (user_id, scope_team_id, category, channel)
 );
 
-CREATE INDEX idx_notif_preferences_user_scope
-    ON public.notif_preferences (user_id, scope_team_id);
 CREATE INDEX idx_notif_preferences_scope_team
     ON public.notif_preferences (scope_team_id)
     WHERE scope_team_id IS NOT NULL;
