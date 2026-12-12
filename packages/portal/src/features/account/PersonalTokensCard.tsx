@@ -26,8 +26,9 @@ import { z } from 'zod';
 import { credentialClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { useScopeLabels } from '#shared/api/scopeContext';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
-import { CredentialScopePicker, resolveExpiryOptionLabel, resolveScopeLabel } from '#shared/auth/scopePicker';
+import { CredentialScopePicker, resolveExpiryOptionLabel } from '#shared/auth/scopePicker';
 import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import {
@@ -59,6 +60,7 @@ export function PersonalTokensCard() {
   const m = useMessages();
   const { locale } = useLocale();
   const { formatError, applyFormError } = usePortalErrorFormatter();
+  const { lookupScope } = useScopeLabels();
   const queryClient = useQueryClient();
   const patNameId = useId();
   const patTeamScopeId = useId();
@@ -375,18 +377,30 @@ export function PersonalTokensCard() {
                           </span>
                           {visible.length > 0 && (
                             <span className="flex flex-wrap items-center gap-1">
-                              {visible.map((scope) => (
-                                <Badge
-                                  key={scope}
-                                  tone="neutral"
-                                  title={resolveScopeLabel(scope, m) ?? scope}
-                                  className="font-mono text-[11px]"
-                                >
-                                  {scope}
-                                </Badge>
-                              ))}
+                              {visible.map((scope) => {
+                                const label = lookupScope(scope);
+                                return (
+                                  <Badge
+                                    key={scope}
+                                    tone="neutral"
+                                    title={scope}
+                                    className={label ? 'text-[11px]' : 'font-mono text-[11px]'}
+                                  >
+                                    {label ?? scope}
+                                  </Badge>
+                                );
+                              })}
                               {overflowCount > 0 && (
-                                <Badge tone="neutral" title={pat.scopes.join(', ')} className="text-[11px]">
+                                <Badge
+                                  tone="neutral"
+                                  title={pat.scopes
+                                    .map((scope) => {
+                                      const label = lookupScope(scope);
+                                      return label ? `${label} (${scope})` : scope;
+                                    })
+                                    .join(', ')}
+                                  className="text-[11px]"
+                                >
                                   +{overflowCount}
                                 </Badge>
                               )}

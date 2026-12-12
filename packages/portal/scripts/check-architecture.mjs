@@ -105,6 +105,7 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:i18n',
     'shared:session',
     'shared:api',
+    'shared:ui',
     'shared:auth',
   ]),
   feature: new Set([

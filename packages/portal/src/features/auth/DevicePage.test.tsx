@@ -12,7 +12,9 @@ import {
 } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setActiveLocale } from '#shared/i18n';
+import { PortalScopeProvider } from '#shared/api/scopeContext';
+import type { ScopeLabelResolver } from '#shared/api/scopes';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { DevicePage } from './DevicePage';
 
 const mocks = vi.hoisted(() => ({
@@ -37,7 +39,7 @@ vi.mock('#shared/api/clients', () => ({
   },
 }));
 
-function renderDevicePage(initialEntry = '/device') {
+function renderDevicePage(initialEntry = '/device', resolveScopeLabel?: ScopeLabelResolver) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -59,9 +61,15 @@ function renderDevicePage(initialEntry = '/device') {
 
   return render(
     <QueryClientProvider client={qc}>
-      <RouterProvider router={router} />
+      <PortalScopeProvider resolveScopeLabel={resolveScopeLabel}>
+        <RouterProvider router={router} />
+      </PortalScopeProvider>
     </QueryClientProvider>,
   );
+}
+
+function hostDeviceScopeResolver(scope: string): string | undefined {
+  return scope === 'acme:widgets:read' ? 'Read Acme widgets' : undefined;
 }
 
 describe('DevicePage', () => {
@@ -138,5 +146,23 @@ describe('DevicePage', () => {
       expect(mocks.denyDeviceAuthorization).toHaveBeenCalledWith({ userCode: 'WXYZ-5678' });
     });
     expect(await screen.findByText('Device authorization denied.')).toBeTruthy();
+  });
+
+  it('displays localized labels for built-in OSS and host-resolved device scopes with raw scope titles', async () => {
+    mocks.inspectDeviceAuthorization.mockResolvedValue({
+      clientName: 'memoh-cli',
+      requestedScopes: ['iam:self:read', 'acme:widgets:read', 'agent:run'],
+      scopedTeamId: '',
+      expiresAt: create(TimestampSchema, { seconds: 1_900_000_000n, nanos: 0 }),
+    });
+
+    renderDevicePage('/device?user_code=SCOP-9999', hostDeviceScopeResolver);
+
+    const en = getMessages('en-US');
+    expect(await screen.findByText(en.credential_scope_iam_self_read())).toBeTruthy();
+    expect(screen.getByText(en.credential_scope_iam_self_read()).getAttribute('title')).toBe('iam:self:read');
+    expect(screen.getByText('Read Acme widgets').getAttribute('title')).toBe('acme:widgets:read');
+    expect(screen.getByText('agent:run').getAttribute('title')).toBe('agent:run');
+    expect(screen.queryByText('iam:self:read')).toBeNull();
   });
 });

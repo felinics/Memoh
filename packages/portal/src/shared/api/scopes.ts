@@ -1,0 +1,161 @@
+import { getActiveLocale, getMessages, normalizeLocale, type Locale, type PortalMessages } from '#shared/i18n';
+import { formatFallbackDomainTitle } from '#shared/lib/credentialScopes';
+
+/**
+ * Built-in OSS credential scope domains.
+ * Kept in 1:1 parity with OSS backend customer-grantable permission domains.
+ */
+export const OSS_SCOPE_DOMAINS = ['iam', 'notifications'] as const;
+
+export type OssScopeDomain = (typeof OSS_SCOPE_DOMAINS)[number];
+
+/**
+ * Built-in OSS customer-grantable credential scopes (PAT and Team API Key).
+ * Kept in 1:1 parity with OSS backend IAM and Notifications permission constants.
+ */
+export const OSS_GRANTABLE_SCOPES = [
+  'iam:self:read',
+  'iam:team:read',
+  'iam:team:write',
+  'iam:team:delete',
+  'iam:team:transfer',
+  'iam:member:read',
+  'iam:member:write',
+  'iam:member:manage',
+  'iam:invitation:manage',
+  'iam:team_key:manage',
+  'notifications:inbox:read',
+  'notifications:inbox:write',
+] as const;
+
+export type OssGrantableScope = (typeof OSS_GRANTABLE_SCOPES)[number];
+
+/**
+ * Optional host-domain resolver for credential scope domain group titles.
+ * Receives the canonical trimmed lowercase domain name and active locale.
+ * Return a non-empty localized string to override or extend built-in OSS domains,
+ * or undefined to fall back to the built-in catalog and safe fallback title.
+ */
+export type ScopeDomainLabelResolver = (domain: string, locale: Locale) => string | undefined;
+
+/**
+ * Optional host-domain resolver for credential scope labels.
+ * Receives the trimmed scope identifier and active locale.
+ * Return a non-empty localized string to override or extend built-in OSS scopes,
+ * or undefined to fall back to the built-in catalog and raw scope identifier.
+ */
+export type ScopeLabelResolver = (scope: string, locale: Locale) => string | undefined;
+
+/** Composable host override bundle for credential scope domain and scope labels. */
+export interface ScopeLabelResolvers {
+  readonly resolveScopeDomain?: ScopeDomainLabelResolver;
+  readonly resolveScopeLabel?: ScopeLabelResolver;
+}
+
+export interface FormatScopeDomainOptions {
+  readonly locale?: Locale;
+  readonly messages?: PortalMessages;
+  readonly resolveScopeDomain?: ScopeDomainLabelResolver;
+}
+
+export interface FormatScopeLabelOptions {
+  readonly locale?: Locale;
+  readonly messages?: PortalMessages;
+  readonly resolveScopeLabel?: ScopeLabelResolver;
+}
+
+const DOMAIN_MESSAGE_RECORD: Readonly<Record<OssScopeDomain, (m: PortalMessages) => string>> = {
+  iam: (m) => m.credential_scopeGroup_iam(),
+  notifications: (m) => m.credential_scopeGroup_notifications(),
+};
+
+const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessages) => string>> = {
+  'iam:self:read': (m) => m.credential_scope_iam_self_read(),
+  'iam:team:read': (m) => m.credential_scope_iam_team_read(),
+  'iam:team:write': (m) => m.credential_scope_iam_team_write(),
+  'iam:team:delete': (m) => m.credential_scope_iam_team_delete(),
+  'iam:team:transfer': (m) => m.credential_scope_iam_team_transfer(),
+  'iam:member:read': (m) => m.credential_scope_iam_member_read(),
+  'iam:member:write': (m) => m.credential_scope_iam_member_write(),
+  'iam:member:manage': (m) => m.credential_scope_iam_member_manage(),
+  'iam:invitation:manage': (m) => m.credential_scope_iam_invitation_manage(),
+  'iam:team_key:manage': (m) => m.credential_scope_iam_team_key_manage(),
+  'notifications:inbox:read': (m) => m.credential_scope_notifications_inbox_read(),
+  'notifications:inbox:write': (m) => m.credential_scope_notifications_inbox_write(),
+};
+
+const DOMAIN_LOOKUP = new Map<string, (m: PortalMessages) => string>(Object.entries(DOMAIN_MESSAGE_RECORD));
+const SCOPE_LOOKUP = new Map<string, (m: PortalMessages) => string>(Object.entries(SCOPE_MESSAGE_RECORD));
+
+/**
+ * Resolves a localized domain title from an optional host resolver or the built-in OSS catalog.
+ * Returns undefined when the domain is unknown.
+ */
+export function lookupScopeDomainLabel(domain: string, options?: FormatScopeDomainOptions): string | undefined {
+  const trimmed = domain.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const locale = normalizeLocale(options?.locale ?? getActiveLocale());
+  const normalized = trimmed.toLowerCase();
+
+  const custom = options?.resolveScopeDomain?.(normalized, locale)?.trim();
+  if (custom) {
+    return custom;
+  }
+
+  const builtin = DOMAIN_LOOKUP.get(normalized);
+  if (builtin) {
+    return builtin(options?.messages ?? getMessages(locale));
+  }
+
+  return undefined;
+}
+
+/**
+ * Formats a credential scope domain identifier (e.g. iam, notifications)
+ * into a localized title, falling back to a readable title for unknown domains.
+ */
+export function formatScopeDomainLabel(domain: string, options?: FormatScopeDomainOptions): string {
+  const trimmed = domain.trim();
+  if (!trimmed) {
+    return '';
+  }
+  return lookupScopeDomainLabel(trimmed, options) ?? formatFallbackDomainTitle(trimmed);
+}
+
+/**
+ * Resolves a localized scope label from an optional host resolver or the built-in OSS catalog.
+ * Returns undefined when no translation matches so callers can distinguish translated labels from raw codes.
+ */
+export function lookupScopeLabel(scope: string, options?: FormatScopeLabelOptions): string | undefined {
+  const trimmed = scope.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const locale = normalizeLocale(options?.locale ?? getActiveLocale());
+
+  const custom = options?.resolveScopeLabel?.(trimmed, locale)?.trim();
+  if (custom) {
+    return custom;
+  }
+
+  const builtin = SCOPE_LOOKUP.get(trimmed);
+  if (builtin) {
+    return builtin(options?.messages ?? getMessages(locale));
+  }
+
+  return undefined;
+}
+
+/**
+ * Formats a credential scope identifier (e.g. iam:team:read) into a localized label,
+ * falling back to the trimmed raw scope code when unrecognized.
+ */
+export function formatScopeLabel(scope: string, options?: FormatScopeLabelOptions): string {
+  const trimmed = scope.trim();
+  if (!trimmed) {
+    return '';
+  }
+  return lookupScopeLabel(trimmed, options) ?? trimmed;
+}

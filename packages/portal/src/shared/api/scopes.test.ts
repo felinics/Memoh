@@ -1,0 +1,373 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveScopeDomainLabel, resolveScopeLabel } from '#shared/auth/scopePicker';
+import { getMessages, setActiveLocale, type Locale } from '#shared/i18n';
+import { extractScopeDomain } from '#shared/lib/credentialScopes';
+import {
+  OSS_GRANTABLE_SCOPES,
+  OSS_SCOPE_DOMAINS,
+  formatScopeDomainLabel,
+  formatScopeLabel,
+  lookupScopeDomainLabel,
+  lookupScopeLabel,
+} from './scopes';
+
+const HAN_RE = /[\u4e00-\u9fff]/;
+const JAPANESE_SCRIPT_RE = /[\u3040-\u30ff\u4e00-\u9fff]/;
+const PROTOTYPE_KEYS = ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'] as const;
+
+/**
+ * Strips Go line comments (`//`) and block comments (`/* ... *\/`) while preserving string literals.
+ */
+function stripGoComments(source: string): string {
+  let out = '';
+  let i = 0;
+  let state: 'code' | 'double' | 'raw' | 'line_comment' | 'block_comment' = 'code';
+
+  while (i < source.length) {
+    const ch = source[i] ?? '';
+    const next = source[i + 1] ?? '';
+
+    if (state === 'code') {
+      if (ch === '/' && next === '/') {
+        state = 'line_comment';
+        i += 2;
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        state = 'block_comment';
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        state = 'double';
+        out += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        state = 'raw';
+        out += ch;
+        i += 1;
+        continue;
+      }
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (state === 'line_comment') {
+      if (ch === '\n') {
+        state = 'code';
+        out += '\n';
+      }
+      i += 1;
+      continue;
+    }
+
+    if (state === 'block_comment') {
+      if (ch === '*' && next === '/') {
+        state = 'code';
+        i += 2;
+        continue;
+      }
+      if (ch === '\n') {
+        out += '\n';
+      }
+      i += 1;
+      continue;
+    }
+
+    if (state === 'double') {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        state = 'code';
+      }
+      i += 1;
+      continue;
+    }
+
+    // raw string literal
+    out += ch;
+    if (ch === '`') {
+      state = 'code';
+    }
+    i += 1;
+  }
+
+  return out;
+}
+
+function extractFunctionBody(source: string, signature: string): string {
+  const start = source.indexOf(signature);
+  if (start === -1) {
+    throw new Error(`Could not locate function signature: ${signature}`);
+  }
+  const openBrace = source.indexOf('{', start);
+  if (openBrace === -1) {
+    throw new Error(`Could not locate opening brace for: ${signature}`);
+  }
+  let depth = 0;
+  for (let idx = openBrace; idx < source.length; idx += 1) {
+    const ch = source[idx];
+    if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(openBrace + 1, idx);
+      }
+    }
+  }
+  throw new Error(`Unbalanced braces in function: ${signature}`);
+}
+
+function parseAuthctxPermissions(strippedSource: string): Map<string, string> {
+  const perms = new Map<string, string>();
+  for (const match of strippedSource.matchAll(/^\s*([A-Z][A-Za-z0-9]*)\s+Permission\s*=\s*"([^"]+)"/gm)) {
+    const ident = match[1];
+    const value = match[2];
+    if (ident && value) {
+      perms.set(ident, value);
+    }
+  }
+  return perms;
+}
+
+function parseDomainPermissions(
+  strippedSource: string,
+  authctxPerms: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const perms = new Map<string, string>();
+  for (const match of strippedSource.matchAll(
+    /^\s*(Perm[A-Z][A-Za-z0-9]*)\s+authctx\.Permission\s*=\s*(?:"([^"]+)"|authctx\.([A-Z][A-Za-z0-9]*))/gm,
+  )) {
+    const ident = match[1];
+    const literalValue = match[2];
+    const authctxIdent = match[3];
+    if (!ident) {
+      continue;
+    }
+    if (literalValue) {
+      perms.set(ident, literalValue);
+      continue;
+    }
+    if (authctxIdent) {
+      const resolved = authctxPerms.get(authctxIdent);
+      if (!resolved) {
+        throw new Error(`Unresolved authctx.${authctxIdent} reference for ${ident}`);
+      }
+      perms.set(ident, resolved);
+    }
+  }
+  return perms;
+}
+
+describe('OSS credential scope vocabulary and Go-TS parity', () => {
+  afterEach(() => {
+    setActiveLocale('en-US');
+  });
+
+  it('maintains exact 1:1 Go-to-TS parity with OSS IAM and Notifications permissions and grantable scopes', () => {
+    const ossServerRoot = resolve(import.meta.dirname, '../../../../../server');
+    const authctxSource = stripGoComments(readFileSync(join(ossServerRoot, 'kernel/authctx/authctx.go'), 'utf8'));
+    const authctxPerms = parseAuthctxPermissions(authctxSource);
+    const selfRead = authctxPerms.get('SelfRead');
+    expect(selfRead).toBe('iam:self:read');
+
+    const domainsRoot = join(ossServerRoot, 'domains');
+    const domainDirs = readdirSync(domainsRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_'))
+      .map((entry) => entry.name)
+      .toSorted();
+
+    const declaredPermByDomain = new Map<string, Map<string, string>>();
+    const allDeclaredScopes = new Set<string>();
+    for (const domainName of domainDirs) {
+      const permPath = join(domainsRoot, domainName, 'public/permissions.go');
+      if (!existsSync(permPath)) {
+        continue;
+      }
+      const stripped = stripGoComments(readFileSync(permPath, 'utf8'));
+      const domainPerms = parseDomainPermissions(stripped, authctxPerms);
+      if (domainPerms.size > 0) {
+        declaredPermByDomain.set(domainName, domainPerms);
+        for (const value of domainPerms.values()) {
+          allDeclaredScopes.add(value);
+        }
+      }
+    }
+
+    expect([...declaredPermByDomain.keys()].toSorted()).toEqual(['iam', 'notifications']);
+
+    // Verify GetGrantableScopes sources: IAM PermissionsForRole + Policy.AccountPerms (SelfRead) + Notifications AccountPerms.
+    const iamPermsSource = stripGoComments(readFileSync(join(domainsRoot, 'iam/public/permissions.go'), 'utf8'));
+    const iamPerms = declaredPermByDomain.get('iam') ?? new Map<string, string>();
+    const rolePermsBody = extractFunctionBody(iamPermsSource, 'func PermissionsForRole(role Role)');
+    const grantableScopes = new Set<string>();
+    for (const match of rolePermsBody.matchAll(/\b(Perm[A-Z][A-Za-z0-9]*)\b/g)) {
+      const ident = match[1] ?? '';
+      const val = iamPerms.get(ident);
+      expect(val, `Missing IAM permission constant for ${ident}`).toBeTruthy();
+      if (val) {
+        grantableScopes.add(val);
+      }
+    }
+
+    // Policy.NewPolicy seeds AccountPermissions with authctx.SelfRead.
+    const iamPolicySource = stripGoComments(
+      readFileSync(join(domainsRoot, 'iam/internal/service/shared/policy.go'), 'utf8'),
+    );
+    expect(iamPolicySource).toContain('authctx.SelfRead');
+    if (selfRead) {
+      grantableScopes.add(selfRead);
+    }
+
+    // Notifications Module.RolePermissions contributes AccountPerms to customer sessions and PATs.
+    const notifModuleSource = stripGoComments(readFileSync(join(domainsRoot, 'notifications/module.go'), 'utf8'));
+    const notifPerms = declaredPermByDomain.get('notifications') ?? new Map<string, string>();
+    const notifRolePermsBody = extractFunctionBody(notifModuleSource, 'func (*Module) RolePermissions()');
+    for (const match of notifRolePermsBody.matchAll(/\bpublic\.(Perm[A-Z][A-Za-z0-9]*)\b/g)) {
+      const ident = match[1] ?? '';
+      const val = notifPerms.get(ident);
+      expect(val, `Missing notifications permission constant for ${ident}`).toBeTruthy();
+      if (val) {
+        grantableScopes.add(val);
+      }
+    }
+
+    const sortedGrantableFromGo = [...grantableScopes].toSorted();
+    const sortedDeclaredFromGo = [...allDeclaredScopes].toSorted();
+    const sortedTsScopes = [...OSS_GRANTABLE_SCOPES].toSorted();
+
+    // 0 missing scopes and 0 stale/ghost scopes.
+    expect(sortedTsScopes).toEqual(sortedDeclaredFromGo);
+    expect(sortedTsScopes).toEqual(sortedGrantableFromGo);
+
+    // 0 missing domains and 0 stale/ghost domains.
+    const expectedDomains = [...new Set(sortedGrantableFromGo.map((scope) => extractScopeDomain(scope)))].toSorted();
+    expect([...OSS_SCOPE_DOMAINS].toSorted()).toEqual(expectedDomains);
+  });
+
+  it('translates all built-in OSS domains and scopes across en-US, zh-CN, and ja-JP without raw leaks', () => {
+    for (const domain of OSS_SCOPE_DOMAINS) {
+      const en = formatScopeDomainLabel(domain, { locale: 'en-US' });
+      const zh = formatScopeDomainLabel(domain, { locale: 'zh-CN' });
+      const ja = formatScopeDomainLabel(domain, { locale: 'ja-JP' });
+
+      expect(en.trim().length, `en-US domain ${domain}`).toBeGreaterThan(0);
+      expect(zh.trim().length, `zh-CN domain ${domain}`).toBeGreaterThan(0);
+      expect(ja.trim().length, `ja-JP domain ${domain}`).toBeGreaterThan(0);
+
+      expect(en, `en-US domain should not equal raw ${domain}`).not.toBe(domain);
+      expect(zh, `zh-CN domain should contain Chinese script for ${domain}`).toMatch(HAN_RE);
+      expect(zh, `zh-CN domain should differ from en-US for ${domain}`).not.toBe(en);
+      expect(ja, `ja-JP domain should contain Japanese script for ${domain}`).toMatch(JAPANESE_SCRIPT_RE);
+      expect(ja, `ja-JP domain should differ from en-US for ${domain}`).not.toBe(en);
+    }
+
+    for (const scope of OSS_GRANTABLE_SCOPES) {
+      const en = lookupScopeLabel(scope, { locale: 'en-US' });
+      const zh = lookupScopeLabel(scope, { locale: 'zh-CN' });
+      const ja = lookupScopeLabel(scope, { locale: 'ja-JP' });
+
+      expect(en, `en-US scope ${scope}`).toBeTruthy();
+      expect(zh, `zh-CN scope ${scope}`).toBeTruthy();
+      expect(ja, `ja-JP scope ${scope}`).toBeTruthy();
+
+      expect(en, `en-US scope should not equal raw ${scope}`).not.toBe(scope);
+      expect(zh, `zh-CN scope should contain Chinese script for ${scope}`).toMatch(HAN_RE);
+      expect(zh, `zh-CN scope should differ from en-US for ${scope}`).not.toBe(en);
+      expect(ja, `ja-JP scope should contain Japanese script for ${scope}`).toMatch(JAPANESE_SCRIPT_RE);
+      expect(ja, `ja-JP scope should differ from en-US for ${scope}`).not.toBe(en);
+    }
+
+    expect(formatScopeDomainLabel('iam', { locale: 'en-US' })).toBe(getMessages('en-US').credential_scopeGroup_iam());
+    expect(formatScopeLabel('iam:team:read', { locale: 'zh-CN' })).toBe(
+      getMessages('zh-CN').credential_scope_iam_team_read(),
+    );
+    expect(formatScopeLabel('notifications:inbox:write', { locale: 'ja-JP' })).toBe(
+      getMessages('ja-JP').credential_scope_notifications_inbox_write(),
+    );
+  });
+
+  it('stays prototype-safe for constructor, __proto__, toString, valueOf, and hasOwnProperty', () => {
+    const enMessages = getMessages('en-US');
+    for (const key of PROTOTYPE_KEYS) {
+      expect(lookupScopeDomainLabel(key)).toBeUndefined();
+      expect(typeof formatScopeDomainLabel(key)).toBe('string');
+      expect(formatScopeDomainLabel(key).length).toBeGreaterThan(0);
+
+      expect(lookupScopeLabel(key)).toBeUndefined();
+      expect(formatScopeLabel(key)).toBe(key);
+
+      expect(typeof resolveScopeDomainLabel(key, enMessages)).toBe('string');
+      expect(resolveScopeLabel(key, enMessages)).toBeNull();
+    }
+
+    expect(lookupScopeDomainLabel('')).toBeUndefined();
+    expect(formatScopeDomainLabel('')).toBe('');
+    expect(lookupScopeLabel('   ')).toBeUndefined();
+    expect(formatScopeLabel('   ')).toBe('');
+  });
+
+  it('supports composable 1-arg and 2-arg resolvers ahead of built-in OSS Maps and falls through on blank results', () => {
+    const oneArgDomainResolver = vi.fn<(domain: string) => string | undefined>((domain) => {
+      if (domain === 'acme') return 'Acme Workspace';
+      if (domain === 'iam') return '   ';
+      return undefined;
+    });
+    const twoArgScopeResolver = vi.fn<(scope: string, locale: Locale) => string | undefined>((scope, locale) => {
+      if (scope === 'acme:widgets:read') return `Read widgets (${locale})`;
+      if (scope === 'iam:team:read') return 'Custom team read';
+      if (scope === 'iam:self:read') return '';
+      return undefined;
+    });
+
+    expect(formatScopeDomainLabel(' ACME ', { locale: 'en-US', resolveScopeDomain: oneArgDomainResolver })).toBe(
+      'Acme Workspace',
+    );
+    expect(oneArgDomainResolver).toHaveBeenCalledWith('acme', 'en-US');
+
+    // Blank resolver output falls through cleanly to built-in OSS Map.
+    expect(formatScopeDomainLabel('iam', { locale: 'en-US', resolveScopeDomain: oneArgDomainResolver })).toBe(
+      getMessages('en-US').credential_scopeGroup_iam(),
+    );
+
+    // Unrecognized domain falls back to readable fallback title.
+    expect(formatScopeDomainLabel('custom_ops', { locale: 'en-US', resolveScopeDomain: oneArgDomainResolver })).toBe(
+      'Custom Ops',
+    );
+
+    expect(formatScopeLabel(' acme:widgets:read ', { locale: 'ja-JP', resolveScopeLabel: twoArgScopeResolver })).toBe(
+      'Read widgets (ja-JP)',
+    );
+    expect(twoArgScopeResolver).toHaveBeenCalledWith('acme:widgets:read', 'ja-JP');
+
+    // Host resolver can override a built-in OSS scope.
+    expect(formatScopeLabel('iam:team:read', { locale: 'en-US', resolveScopeLabel: twoArgScopeResolver })).toBe(
+      'Custom team read',
+    );
+    // Blank resolver output falls through cleanly to built-in OSS Map.
+    expect(formatScopeLabel('iam:self:read', { locale: 'en-US', resolveScopeLabel: twoArgScopeResolver })).toBe(
+      getMessages('en-US').credential_scope_iam_self_read(),
+    );
+    // Unrecognized scope falls back to trimmed raw scope identifier.
+    expect(formatScopeLabel(' unknown:ops:run ', { locale: 'en-US', resolveScopeLabel: twoArgScopeResolver })).toBe(
+      'unknown:ops:run',
+    );
+
+    // Active locale reactivity when locale option is omitted.
+    setActiveLocale('zh-CN');
+    expect(formatScopeDomainLabel('notifications')).toBe(getMessages('zh-CN').credential_scopeGroup_notifications());
+    expect(formatScopeLabel('notifications:inbox:read')).toBe(
+      getMessages('zh-CN').credential_scope_notifications_inbox_read(),
+    );
+  });
+});

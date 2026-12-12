@@ -6,8 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PortalScopeProvider } from '#shared/api/scopeContext';
+import type { ScopeDomainLabelResolver, ScopeLabelResolver } from '#shared/api/scopes';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { setActiveTeamId } from '#shared/session/teamStore';
 import { TeamApiKeysCard } from './TeamApiKeysCard';
 
@@ -44,7 +46,13 @@ function makeTeamApiKey(overrides: MessageInitShape<typeof TeamAPIKeySchema> = {
   });
 }
 
-function renderCard(canManageTeam = true) {
+function renderCard(
+  canManageTeam = true,
+  resolvers?: {
+    readonly resolveScopeDomain?: ScopeDomainLabelResolver;
+    readonly resolveScopeLabel?: ScopeLabelResolver;
+  },
+) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -52,13 +60,26 @@ function renderCard(canManageTeam = true) {
 
   const view = render(
     <QueryClientProvider client={qc}>
-      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
-        <TeamApiKeysCard canManageTeam={canManageTeam} />
-      </UiLabelsProvider>
+      <PortalScopeProvider
+        resolveScopeDomain={resolvers?.resolveScopeDomain}
+        resolveScopeLabel={resolvers?.resolveScopeLabel}
+      >
+        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+          <TeamApiKeysCard canManageTeam={canManageTeam} />
+        </UiLabelsProvider>
+      </PortalScopeProvider>
     </QueryClientProvider>,
   );
 
   return { ...view, invalidateSpy };
+}
+
+function hostKeyDomainResolver(domain: string): string | undefined {
+  return domain === 'acme' ? 'Acme Integrations' : undefined;
+}
+
+function hostKeyScopeResolver(scope: string): string | undefined {
+  return scope === 'acme:widgets:read' ? 'Read Acme widgets' : undefined;
 }
 
 describe('TeamApiKeysCard', () => {
@@ -217,11 +238,19 @@ describe('TeamApiKeysCard', () => {
     });
 
     expect(await screen.findByText('Build Pipeline')).toBeTruthy();
+    const en = getMessages('en-US');
+    const teamReadBadges = screen.getAllByText(en.credential_scope_iam_team_read());
+    expect(teamReadBadges.length).toBeGreaterThanOrEqual(2);
+    expect(teamReadBadges[0]?.getAttribute('title')).toBe('iam:team:read');
+    expect(screen.getByText(en.credential_scope_iam_team_write()).getAttribute('title')).toBe('iam:team:write');
+    expect(screen.queryByText('iam:team:read')).toBeNull();
     const description = screen.getByText(/mc_tk_test_1111aaaa…/);
     expect(description.textContent).not.toContain('· test ·');
     expect(description.textContent).toContain('4 scopes');
     expect(description.textContent).toContain('Expires');
-    expect(screen.getByText('+1')).toBeTruthy();
+    const overflowBadge = screen.getByText('+1');
+    expect(overflowBadge).toBeTruthy();
+    expect(overflowBadge.getAttribute('title')).toContain(en.credential_scope_iam_member_write());
 
     // Clicking Rotate on row 1 spins only row 1's Rotate and disables all row actions.
     let resolveRotate!: (val: unknown) => void;
@@ -279,5 +308,34 @@ describe('TeamApiKeysCard', () => {
       prevPageToken: 'tok_1',
     });
     expect(await screen.findByText('Page Two Key')).toBeTruthy();
+  });
+
+  it('applies host scope resolvers to Team API key row badges and scope picker', async () => {
+    const user = userEvent.setup();
+    mocks.listTeamAPIKeys.mockResolvedValue({
+      items: [
+        makeTeamApiKey({
+          id: 'key_custom',
+          name: 'Custom Host Key',
+          scopes: ['acme:widgets:read', 'unknown:ops:run'],
+        }),
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+
+    renderCard(true, {
+      resolveScopeDomain: hostKeyDomainResolver,
+      resolveScopeLabel: hostKeyScopeResolver,
+    });
+
+    expect(await screen.findByText('Custom Host Key')).toBeTruthy();
+    expect(screen.getByText('Read Acme widgets').getAttribute('title')).toBe('acme:widgets:read');
+    expect(screen.getByText('unknown:ops:run').getAttribute('title')).toBe('unknown:ops:run');
+
+    await user.click(screen.getByRole('button', { name: 'Create API key' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Acme Integrations')).toBeTruthy();
+    expect(within(dialog).getByText('Read Acme widgets')).toBeTruthy();
   });
 });

@@ -10,6 +10,8 @@ import { portalErrorTracker } from '#shared/api/errorTracking';
 import type { PortalErrorCodeResolver } from '#shared/api/errors';
 import { PortalNotificationProvider } from '#shared/api/notificationContext';
 import type { NotificationCategoryLabelResolver, NotificationChannelLabelResolver } from '#shared/api/notifications';
+import { PortalScopeProvider } from '#shared/api/scopeContext';
+import type { ScopeDomainLabelResolver, ScopeLabelResolver } from '#shared/api/scopes';
 import { portalTransport } from '#shared/api/transport';
 import { PortalLifecycleContext, type PortalLifecycleHandlers } from '#shared/auth/lifecycleContext';
 import { initLocale, useLocale, useMessages } from '#shared/i18n';
@@ -64,6 +66,10 @@ export interface PortalProvidersProps {
   readonly resolveNotificationCategory?: NotificationCategoryLabelResolver;
   /** Optional host-domain notification channel label resolver merged ahead of built-in channels. */
   readonly resolveNotificationChannel?: NotificationChannelLabelResolver;
+  /** Optional host-domain credential scope domain label resolver merged ahead of built-in OSS domains. */
+  readonly resolveScopeDomain?: ScopeDomainLabelResolver;
+  /** Optional host-domain credential scope label resolver merged ahead of built-in OSS scopes. */
+  readonly resolveScopeLabel?: ScopeLabelResolver;
   /** Invoked when the active team changes via useSwitchTeam. */
   readonly onTeamChanged?: (teamId: string) => void;
   /** Invoked when the user signs out or the session expires (401). */
@@ -106,6 +112,8 @@ export function PortalProviders({
   resolveErrorCode,
   resolveNotificationCategory,
   resolveNotificationChannel,
+  resolveScopeDomain,
+  resolveScopeLabel,
   onTeamChanged,
   onLoggedOut,
 }: PortalProvidersProps) {
@@ -125,17 +133,19 @@ export function PortalProviders({
             resolveCategory={resolveNotificationCategory}
             resolveChannel={resolveNotificationChannel}
           >
-            <PortalUiLabelsProvider>
-              <TooltipProvider>
-                <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
-                  <PortalRuntimeSync />
-                  <StepUpProvider>
-                    {children}
-                    <AppToaster />
-                  </StepUpProvider>
-                </PortalLifecycleContext.Provider>
-              </TooltipProvider>
-            </PortalUiLabelsProvider>
+            <PortalScopeProvider resolveScopeDomain={resolveScopeDomain} resolveScopeLabel={resolveScopeLabel}>
+              <PortalUiLabelsProvider>
+                <TooltipProvider>
+                  <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
+                    <PortalRuntimeSync />
+                    <StepUpProvider>
+                      {children}
+                      <AppToaster />
+                    </StepUpProvider>
+                  </PortalLifecycleContext.Provider>
+                </TooltipProvider>
+              </PortalUiLabelsProvider>
+            </PortalScopeProvider>
           </PortalNotificationProvider>
         </PortalErrorProvider>
       </QueryClientProvider>

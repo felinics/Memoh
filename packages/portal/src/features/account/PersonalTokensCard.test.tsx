@@ -6,8 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PortalScopeProvider } from '#shared/api/scopeContext';
+import type { ScopeDomainLabelResolver, ScopeLabelResolver } from '#shared/api/scopes';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { PersonalTokensCard } from './PersonalTokensCard';
 
 const mocks = vi.hoisted(() => ({
@@ -52,7 +54,10 @@ function makePersonalAccessToken(
   });
 }
 
-function renderCard() {
+function renderCard(resolvers?: {
+  readonly resolveScopeDomain?: ScopeDomainLabelResolver;
+  readonly resolveScopeLabel?: ScopeLabelResolver;
+}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -60,13 +65,26 @@ function renderCard() {
 
   const view = render(
     <QueryClientProvider client={qc}>
-      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
-        <PersonalTokensCard />
-      </UiLabelsProvider>
+      <PortalScopeProvider
+        resolveScopeDomain={resolvers?.resolveScopeDomain}
+        resolveScopeLabel={resolvers?.resolveScopeLabel}
+      >
+        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+          <PersonalTokensCard />
+        </UiLabelsProvider>
+      </PortalScopeProvider>
     </QueryClientProvider>,
   );
 
   return { ...view, invalidateSpy };
+}
+
+function hostScopeDomainResolver(domain: string): string | undefined {
+  return domain === 'acme' ? 'Acme Automation' : undefined;
+}
+
+function hostScopeLabelResolver(scope: string): string | undefined {
+  return scope === 'acme:widgets:read' ? 'Read Acme widgets' : undefined;
 }
 
 describe('PersonalTokensCard', () => {
@@ -274,6 +292,12 @@ describe('PersonalTokensCard', () => {
 
     expect(await screen.findByText('Laptop CLI')).toBeTruthy();
     expect(await screen.findByText('Team: Alpha')).toBeTruthy();
+    const en = getMessages('en-US');
+    const selfReadBadges = screen.getAllByText(en.credential_scope_iam_self_read());
+    expect(selfReadBadges.length).toBeGreaterThanOrEqual(2);
+    expect(selfReadBadges[0]?.getAttribute('title')).toBe('iam:self:read');
+    expect(screen.getByText(en.credential_scope_iam_team_read()).getAttribute('title')).toBe('iam:team:read');
+    expect(screen.queryByText('iam:self:read')).toBeNull();
     const description = screen.getByText(/mc_pat_test_1111aaaa…/);
     expect(description.textContent).not.toContain('· test ·');
     expect(description.textContent).toContain('2 scopes');
@@ -299,5 +323,38 @@ describe('PersonalTokensCard', () => {
     });
 
     resolveRevoke({});
+  });
+
+  it('applies host scope resolvers to PAT list badges and scope picker with clean raw-code fallback', async () => {
+    const user = userEvent.setup();
+    mocks.listPersonalAccessTokens.mockResolvedValue({
+      items: [
+        makePersonalAccessToken({
+          id: 'pat_custom',
+          name: 'Custom Host PAT',
+          scopes: ['acme:widgets:read', 'unknown:ops:run'],
+        }),
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+    mocks.getGrantableScopes.mockResolvedValue({
+      scopes: ['acme:widgets:read', 'iam:self:read', 'unknown:ops:run'],
+    });
+
+    renderCard({
+      resolveScopeDomain: hostScopeDomainResolver,
+      resolveScopeLabel: hostScopeLabelResolver,
+    });
+
+    expect(await screen.findByText('Custom Host PAT')).toBeTruthy();
+    expect(screen.getByText('Read Acme widgets').getAttribute('title')).toBe('acme:widgets:read');
+    expect(screen.getByText('unknown:ops:run').getAttribute('title')).toBe('unknown:ops:run');
+
+    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Acme Automation')).toBeTruthy();
+    expect(within(dialog).getByText('Read Acme widgets')).toBeTruthy();
+    expect(within(dialog).getByText('Unknown')).toBeTruthy();
   });
 });

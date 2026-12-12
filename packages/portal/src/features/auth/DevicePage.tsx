@@ -11,6 +11,7 @@ import memohLogoUrl from '#assets/memoh-logo.svg';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTransientLoadError } from '#shared/api/errors';
+import { useScopeLabels } from '#shared/api/scopeContext';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
@@ -31,6 +32,7 @@ export function DevicePage() {
   const m = useMessages();
   const { locale } = useLocale();
   const { formatError } = usePortalErrorFormatter();
+  const { lookupScope } = useScopeLabels();
   const location = useLocation();
   const codeFieldId = useId();
   const searchParams = new URLSearchParams(location.searchStr);
@@ -171,11 +173,14 @@ export function DevicePage() {
               <div className="flex flex-col gap-1.5">
                 <span className="text-ink-3">{m.auth_deviceRequestedScopes()}</span>
                 <div className="flex flex-wrap gap-1.5">
-                  {details.requestedScopes.map((scope) => (
-                    <Badge key={scope} tone="neutral">
-                      {scope}
-                    </Badge>
-                  ))}
+                  {details.requestedScopes.map((scope) => {
+                    const label = lookupScope(scope);
+                    return (
+                      <Badge key={scope} tone="neutral" title={scope} className={label ? undefined : 'font-mono'}>
+                        {label ?? scope}
+                      </Badge>
+                    );
+                  })}
                 </div>
               </div>
 

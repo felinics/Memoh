@@ -143,6 +143,30 @@ export {
   type OssNotificationChannel,
 } from './shared/api/notifications';
 export { portalQueryKeys } from './shared/api/queryKeys';
+export {
+  PortalScopeContext,
+  PortalScopeProvider,
+  usePortalScopeResolvers,
+  useScopeLabels,
+  type PortalScopeContextValue,
+  type PortalScopeProviderProps,
+  type ScopeLabelFormatter,
+} from './shared/api/scopeContext';
+export {
+  OSS_GRANTABLE_SCOPES,
+  OSS_SCOPE_DOMAINS,
+  formatScopeDomainLabel,
+  formatScopeLabel,
+  lookupScopeDomainLabel,
+  lookupScopeLabel,
+  type FormatScopeDomainOptions,
+  type FormatScopeLabelOptions,
+  type OssGrantableScope,
+  type OssScopeDomain,
+  type ScopeDomainLabelResolver,
+  type ScopeLabelResolver,
+  type ScopeLabelResolvers,
+} from './shared/api/scopes';
 export { TEAM_ID_HEADER, createPortalTransport, portalTransport } from './shared/api/transport';
 
 export {
@@ -174,6 +198,13 @@ export {
 } from './shared/auth/lifecycleContext';
 export { buildOAuthStartUrl, type OAuthStartOptions } from './shared/auth/oauth';
 export { sanitizeReturnTo } from './shared/auth/returnTo';
+export {
+  CredentialScopePicker,
+  resolveExpiryOptionLabel,
+  resolveScopeDomainLabel,
+  resolveScopeLabel,
+  type CredentialScopePickerProps,
+} from './shared/auth/scopePicker';
 export { StepUpContext, useStepUp, type StepUpContextValue } from './shared/auth/stepUpContext';
 export {
   authQueryKeys,
