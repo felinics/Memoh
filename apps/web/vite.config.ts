@@ -4,7 +4,7 @@ import { MEMOH_SENTRY_BUNDLE_DEFINES, MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS } from 
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
-import { defineConfig, loadEnv } from 'vite';
+import { type Plugin, defineConfig, loadEnv } from 'vite';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
 
@@ -32,6 +32,27 @@ function readWorktreePorts(env: Record<string, string>): { publicPort: string; w
   };
 }
 
+function redirectLoopbackIPToLocalhost(port: number): Plugin {
+  return {
+    name: 'redirect-loopback-ip-to-localhost',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const host = req.headers.host ?? '';
+        if (host === `127.0.0.1:${port}` || host === `[::1]:${port}`) {
+          const rawUrl = req.url ?? '/';
+          const safePath = rawUrl.startsWith('/') && !rawUrl.startsWith('//') ? rawUrl : '/';
+          res.statusCode = 302;
+          res.setHeader('Location', `http://localhost:${port}${safePath}`);
+          res.end();
+          return;
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const ports = readWorktreePorts(env);
@@ -42,7 +63,12 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
+    plugins: [
+      redirectLoopbackIPToLocalhost(ports.webPort),
+      react(),
+      babel({ presets: [reactCompilerPreset()] }),
+      tailwindcss(),
+    ],
     define: { ...MEMOH_SENTRY_BUNDLE_DEFINES },
     build: {
       ...MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS,

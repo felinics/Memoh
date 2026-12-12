@@ -63,6 +63,7 @@ MEMOH_MIGRATOR__DSN=postgres://role_migrator:migrator_dev@127.0.0.1:${pg_port}/m
 MEMOH_REDIS__ADDRS=127.0.0.1:${redis_port}
 MEMOH_IAM__PUBLIC_BASE_URL=http://localhost:${public_port}
 MEMOH_IAM__FRONTEND_BASE_URL=http://localhost:${web_port}
+MEMOH_IAM__OAUTH__OIDC__ISSUER_URL=http://127.0.0.1:${mock_oidc_port}/default
 EOF
 
 echo "Wrote .worktree.env (project=${project_name}, slot=${slot}, public=:${public_port}, web=:${web_port}, pg=:${pg_port}, mailpit=:${mailpit_http_port})"

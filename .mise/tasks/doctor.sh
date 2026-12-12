@@ -44,6 +44,33 @@ else
   printf "  [info] %-15s default ports (run 'mise run worktree:env' for parallel worktrees)\n" "ports"
 fi
 
+check_port() {
+  local label="$1"
+  local port="$2"
+  local holder=""
+  if command -v lsof >/dev/null 2>&1; then
+    holder="$(lsof -nP -iTCP:"${port}" -sTCP:LISTEN -F pc 2>/dev/null | awk '
+      /^p/ { pid = substr($0, 2) }
+      /^c/ { cmd = substr($0, 2); if (pid != "") { print cmd " (pid " pid ")"; exit } }
+    ' || true)"
+  elif command -v ss >/dev/null 2>&1; then
+    holder="$(ss -ltnp "sport = :${port}" 2>/dev/null | awk 'NR==2 { print $NF }' || true)"
+  else
+    return 0
+  fi
+  if [ -n "${holder}" ]; then
+    printf "  [info] %-15s :%s in use by %s\n" "${label}" "${port}" "${holder}"
+  else
+    printf "  [ok]   %-15s :%s available\n" "${label}" "${port}"
+  fi
+}
+
+check_port "port-public" "${DEV_PUBLIC_PORT:-18080}"
+check_port "port-web" "${DEV_WEB_PORT:-3000}"
+check_port "port-postgres" "${DEV_PG_PORT:-15432}"
+check_port "port-mailpit" "${DEV_MAILPIT_HTTP_PORT:-18025}"
+check_port "port-oidc" "${DEV_MOCK_OIDC_PORT:-18095}"
+
 if [ "${missing}" -ne 0 ]; then
   echo "doctor: one or more required tools are missing; run 'mise install'" >&2
   exit 1

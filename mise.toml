@@ -51,6 +51,10 @@ run = "docker compose -f deploy/dev/compose.yaml --profile app up -d --build"
 description = "Stop local dev, observability, and containerized app services"
 run = "docker compose -f deploy/dev/compose.yaml --profile obs --profile app down"
 
+[tasks."up:all"]
+description = "Start local infra, seed fixtures, Air backend, and customer Web Portal (:3000)"
+run = "WEB=1 mise run up"
+
 [tasks."redis:cli"]
 description = "Open interactive redis-cli against local Redis 8"
 run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"

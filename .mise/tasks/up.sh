@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Start local infra (OBS=1 for Grafana), seed fixtures, and run memoh-oss with Air (WATCH=0 to disable reload)"
+#MISE description="Start local infra (OBS=1 for Grafana), seed fixtures, and run memoh-oss with Air (WATCH=0 to disable reload, WEB=1 for customer portal)"
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,6 +28,39 @@ fi
 cfg="$(resolve_oss_config)"
 export DEV_CONFIG="${cfg}"
 "${SCRIPT_DIR}/seed.sh" "$@"
+
+bg_pids=()
+cleanup_bg() {
+  local pid
+  if [ "${#bg_pids[@]}" -eq 0 ]; then
+    return 0
+  fi
+  for pid in "${bg_pids[@]}"; do
+    kill "${pid}" 2>/dev/null || true
+  done
+  for pid in "${bg_pids[@]}"; do
+    wait "${pid}" 2>/dev/null || true
+  done
+  bg_pids=()
+}
+
+if [ "${WEB:-0}" = "1" ]; then
+  ensure_oss_web_deps
+  trap cleanup_bg EXIT INT TERM
+  echo "=== Local Dev URLs (${COMPOSE_PROJECT_NAME:-memoh-dev}) ==="
+  echo "  Web Portal : http://localhost:${DEV_WEB_PORT:-3000}"
+  echo "  Public API : http://127.0.0.1:${DEV_PUBLIC_PORT:-18080}  |  Mailpit UI : http://127.0.0.1:${DEV_MAILPIT_HTTP_PORT:-18025}"
+  echo "  TOTP Helper: mise run dev:totp"
+  echo "==============================================="
+  pnpm --dir apps/web run dev &
+  bg_pids+=("$!")
+  if [ "${WATCH:-1}" = "0" ]; then
+    go run ./server/cmd/memoh-oss -config "${cfg}"
+  else
+    air -c server/.air.toml
+  fi
+  exit $?
+fi
 
 if [ "${WATCH:-1}" = "0" ]; then
   exec go run ./server/cmd/memoh-oss -config "${cfg}"
