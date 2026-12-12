@@ -3,14 +3,22 @@ import test from "node:test";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  COMMON_ERROR_CODES,
   ErrorDetailSchema,
   FieldViolationSchema,
   MemohApiError,
+  VIOLATION_CODES,
   apiErrorInterceptor,
+  apiRetryDelay,
+  installChunkReloadHandler,
   isApiError,
   isApiErrorCode,
+  isChunkLoadError,
+  isInvalidPageTokenError,
   parseApiError,
   parseHttpResponseError,
+  partitionFieldViolations,
+  shouldRetryApiError,
 } from "../node_modules/.cache/api-sdk-test/index.js";
 
 test("normalizes ConnectError with rich ErrorDetail fields", () => {
@@ -282,4 +290,141 @@ test("normalizes AbortError, fetch TypeError, and Connect interceptor rejections
   assert.equal(unwrapped.kind, "invalid_input");
   assert.equal(unwrapped.requestId, "req_01hxyz");
   assert.equal(unwrapped.fieldViolations[0]?.field, "name");
+});
+
+test("partitionFieldViolations groups exact, aliased, nested, array, and unmatched violations", () => {
+  const err = new MemohApiError({
+    code: "iam.invalid_input",
+    kind: "invalid_input",
+    status: 400,
+    message: "invalid input",
+    retryable: false,
+    retryAfterMs: null,
+    requestId: "req_part",
+    traceId: null,
+    fieldViolations: [
+      { field: "email", code: "invalid_format", description: "bad email", params: {} },
+      { field: "display_name", code: "min_length", description: "too short", params: { min: "2" } },
+      { field: "locales.zh-CN.title", code: "required", description: "required", params: {} },
+      { field: "items[0].amount", code: "min_value", description: "positive", params: { min: "1" } },
+      { field: "unknown_root", code: "unknown_field", description: "unknown", params: {} },
+    ],
+    metadata: {},
+    cause: null,
+  });
+
+  const partitioned = partitionFieldViolations(err, {
+    fields: ["email", "displayName", "locales", "items"],
+    aliases: { display_name: "displayName" },
+  });
+
+  assert.equal(partitioned.hasViolations, true);
+  assert.equal(partitioned.allMatched, false);
+  assert.equal(partitioned.byField.email?.[0]?.exact, true);
+  assert.equal(partitioned.byField.displayName?.[0]?.exact, true);
+  assert.equal(partitioned.byField.locales?.[0]?.exact, false);
+  assert.equal(partitioned.byField.items?.[0]?.exact, false);
+  assert.deepEqual(partitioned.handledFields, ["email", "display_name", "locales.zh-CN.title", "items[0].amount"]);
+  assert.equal(partitioned.unmatched.length, 1);
+  assert.equal(partitioned.unmatched[0]?.field, "unknown_root");
+});
+
+test("shouldRetryApiError and apiRetryDelay respect retryable flag and Retry-After thresholds", () => {
+  const mkErr = (overrides) =>
+    new MemohApiError({
+      code: "test.err",
+      kind: "internal",
+      status: 500,
+      message: "boom",
+      retryable: false,
+      retryAfterMs: null,
+      requestId: null,
+      traceId: null,
+      fieldViolations: [],
+      metadata: {},
+      cause: null,
+      ...overrides,
+    });
+
+  assert.equal(shouldRetryApiError(0, mkErr({ kind: "invalid_input", status: 400, retryable: false })), false);
+  assert.equal(shouldRetryApiError(0, mkErr({ kind: "unauthenticated", status: 401, retryable: true })), false);
+  assert.equal(shouldRetryApiError(0, mkErr({ kind: "canceled", status: 499, retryable: true })), false);
+  assert.equal(shouldRetryApiError(0, mkErr({ kind: "network", status: 0, retryable: true })), true);
+  assert.equal(shouldRetryApiError(2, mkErr({ kind: "network", status: 0, retryable: true })), false);
+  assert.equal(
+    shouldRetryApiError(0, mkErr({ kind: "rate_limited", status: 429, retryable: true, retryAfterMs: 60_000 })),
+    false,
+  );
+  assert.equal(
+    shouldRetryApiError(0, mkErr({ kind: "rate_limited", status: 429, retryable: true, retryAfterMs: 3_000 })),
+    true,
+  );
+  assert.equal(
+    apiRetryDelay(0, mkErr({ kind: "rate_limited", status: 429, retryable: true, retryAfterMs: 3_500 })),
+    3_500,
+  );
+  assert.equal(apiRetryDelay(1, mkErr({ kind: "network", status: 0, retryable: true })), 2_000);
+  assert.equal(
+    isInvalidPageTokenError(mkErr({ code: COMMON_ERROR_CODES.invalidPageToken, kind: "invalid_input", status: 400 })),
+    true,
+  );
+  assert.equal(VIOLATION_CODES.length, 24);
+});
+
+test("isChunkLoadError and installChunkReloadHandler detect stale chunks and guard reload cooldown", () => {
+  assert.equal(isChunkLoadError(new TypeError("Failed to fetch dynamically imported module: /assets/Foo.js")), true);
+  assert.equal(isChunkLoadError(new Error("Importing a module script failed.")), true);
+  assert.equal(isChunkLoadError(new Error("normal runtime error")), false);
+
+  const listeners = new Map();
+  const store = new Map();
+  let reloads = 0;
+  let prevented = 0;
+  let now = 1_000;
+
+  const uninstall = installChunkReloadHandler({
+    target: {
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.get(type) === fn) listeners.delete(type);
+      },
+    },
+    storage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => {
+        store.set(k, v);
+      },
+    },
+    cooldownMs: 10_000,
+    now: () => now,
+    reload: () => {
+      reloads += 1;
+    },
+  });
+
+  const fire = () =>
+    listeners.get("vite:preloadError")?.({
+      preventDefault() {
+        prevented += 1;
+      },
+    });
+
+  fire();
+  assert.equal(reloads, 1);
+  assert.equal(prevented, 1);
+
+  // Within cooldown window: do not loop reloads.
+  now = 5_000;
+  fire();
+  assert.equal(reloads, 1);
+
+  // After cooldown window: allows a fresh reload.
+  now = 15_000;
+  fire();
+  assert.equal(reloads, 2);
+
+  uninstall();
+  assert.equal(listeners.size, 0);
 });

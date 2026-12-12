@@ -18,6 +18,50 @@ export type ApiErrorKind =
   | "timeout"
   | "network";
 
+export const VIOLATION_CODES = [
+  "required",
+  "invalid_format",
+  "invalid_type",
+  "invalid_syntax",
+  "invalid_enum",
+  "invalid_characters",
+  "min_length",
+  "max_length",
+  "out_of_range",
+  "min_value",
+  "max_value",
+  "min_items",
+  "max_items",
+  "max_depth",
+  "duplicate",
+  "conflict",
+  "must_be_after",
+  "must_be_before",
+  "invalid_reference",
+  "not_allowed",
+  "unknown_field",
+  "mismatch",
+  "immutable",
+  "throttled",
+] as const;
+
+export type ViolationCode = (typeof VIOLATION_CODES)[number];
+
+export const COMMON_ERROR_CODES = {
+  internalError: "internal_error",
+  payloadTooLarge: "http.payload_too_large",
+  rpcCanceled: "rpc.canceled",
+  rpcDeadlineExceeded: "rpc.deadline_exceeded",
+  clientCanceled: "client.canceled",
+  clientNetworkError: "client.network_error",
+  invalidPageToken: "pagination.invalid_page_token",
+  invalidPageSize: "pagination.invalid_page_size",
+  invalidTimeRange: "pagination.invalid_time_range",
+  invalidSortField: "pagination.invalid_sort_field",
+  invalidSortDirection: "pagination.invalid_sort_direction",
+  cursorSealerUnavailable: "pagination.cursor_sealer_unavailable",
+} as const;
+
 export interface FieldViolation {
   readonly field: string;
   readonly code: string;
@@ -110,6 +154,198 @@ export function isApiError(err: unknown): err is MemohApiError {
 
 export function isApiErrorCode(err: unknown, code: string): boolean {
   return isApiError(err) && err.code === code;
+}
+
+export function isInvalidPageTokenError(err: unknown): boolean {
+  if (!err) {
+    return false;
+  }
+  return parseApiError(err).code === COMMON_ERROR_CODES.invalidPageToken;
+}
+
+export interface PartitionFieldViolationsOptions<K extends string = string> {
+  readonly fields?: readonly K[];
+  readonly aliases?: Readonly<Record<string, K>>;
+}
+
+export interface MatchedFieldViolation<K extends string = string> {
+  readonly key: K;
+  readonly exact: boolean;
+  readonly violation: FieldViolation;
+}
+
+export interface PartitionedFieldViolations<K extends string = string> {
+  readonly matched: readonly MatchedFieldViolation<K>[];
+  readonly byField: Readonly<Partial<Record<K, readonly MatchedFieldViolation<K>[]>>>;
+  readonly unmatched: readonly FieldViolation[];
+  readonly handledFields: readonly string[];
+  readonly hasViolations: boolean;
+  readonly allMatched: boolean;
+}
+
+function parentFieldPaths(field: string): string[] {
+  const parents: string[] = [];
+  let current = field;
+  while (current.length > 0) {
+    const lastDot = current.lastIndexOf(".");
+    const lastBracket = current.lastIndexOf("[");
+    const cut = Math.max(lastDot, lastBracket);
+    if (cut <= 0) {
+      break;
+    }
+    current = current.slice(0, cut);
+    parents.push(current);
+  }
+  return parents;
+}
+
+function matchFormField<K extends string>(
+  rawField: string,
+  fieldSet: ReadonlySet<string>,
+  aliases?: Readonly<Record<string, K>>,
+): { key: K; exact: boolean } | null {
+  const field = rawField.trim();
+  if (!field) {
+    return null;
+  }
+  if (aliases && Object.hasOwn(aliases, field)) {
+    const aliased = aliases[field];
+    if (aliased !== undefined) {
+      return { key: aliased, exact: true };
+    }
+  }
+  if (fieldSet.has(field)) {
+    return { key: field as K, exact: true };
+  }
+  for (const parent of parentFieldPaths(field)) {
+    if (aliases && Object.hasOwn(aliases, parent)) {
+      const aliased = aliases[parent];
+      if (aliased !== undefined) {
+        return { key: aliased, exact: false };
+      }
+    }
+    if (fieldSet.has(parent)) {
+      return { key: parent as K, exact: false };
+    }
+  }
+  return null;
+}
+
+export function partitionFieldViolations<K extends string = string>(
+  err: unknown,
+  options?: PartitionFieldViolationsOptions<K>,
+): PartitionedFieldViolations<K> {
+  const emptyByField: Partial<Record<K, readonly MatchedFieldViolation<K>[]>> = {};
+  if (!err) {
+    return {
+      matched: [],
+      byField: emptyByField,
+      unmatched: [],
+      handledFields: [],
+      hasViolations: false,
+      allMatched: false,
+    };
+  }
+
+  const apiErr = parseApiError(err);
+  if (apiErr.fieldViolations.length === 0) {
+    return {
+      matched: [],
+      byField: emptyByField,
+      unmatched: [],
+      handledFields: [],
+      hasViolations: false,
+      allMatched: false,
+    };
+  }
+
+  const fieldSet = new Set<string>(options?.fields ?? []);
+  const matched: MatchedFieldViolation<K>[] = [];
+  const grouped = new Map<K, MatchedFieldViolation<K>[]>();
+  const unmatched: FieldViolation[] = [];
+  const handledSet = new Set<string>();
+
+  for (const violation of apiErr.fieldViolations) {
+    const hit = matchFormField(violation.field, fieldSet, options?.aliases);
+    if (hit) {
+      handledSet.add(violation.field);
+      const entry: MatchedFieldViolation<K> = {
+        key: hit.key,
+        exact: hit.exact,
+        violation,
+      };
+      matched.push(entry);
+      const bucket = grouped.get(hit.key) ?? [];
+      bucket.push(entry);
+      grouped.set(hit.key, bucket);
+    } else {
+      unmatched.push(violation);
+    }
+  }
+
+  const byField: Partial<Record<K, readonly MatchedFieldViolation<K>[]>> = {};
+  for (const [key, list] of grouped) {
+    byField[key] = list;
+  }
+
+  return {
+    matched,
+    byField,
+    unmatched,
+    handledFields: [...handledSet],
+    hasViolations: apiErr.fieldViolations.length > 0,
+    allMatched: apiErr.fieldViolations.length > 0 && unmatched.length === 0,
+  };
+}
+
+export interface ApiRetryPolicyOptions {
+  readonly maxRetries?: number;
+  readonly maxRateLimitRetryAfterMs?: number;
+}
+
+export function shouldRetryApiError(
+  failureCount: number,
+  err: unknown,
+  options?: ApiRetryPolicyOptions,
+): boolean {
+  const maxRetries = options?.maxRetries ?? 2;
+  if (failureCount >= maxRetries) {
+    return false;
+  }
+  const apiErr = parseApiError(err);
+  if (!apiErr.retryable) {
+    return false;
+  }
+  if (apiErr.kind === "canceled" || apiErr.kind === "unauthenticated") {
+    return false;
+  }
+  if (apiErr.kind === "rate_limited") {
+    const maxWait = options?.maxRateLimitRetryAfterMs ?? 5_000;
+    if (apiErr.retryAfterMs !== null && apiErr.retryAfterMs > maxWait) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export interface ApiRetryDelayOptions {
+  readonly baseDelayMs?: number;
+  readonly maxDelayMs?: number;
+}
+
+export function apiRetryDelay(
+  attemptIndex: number,
+  err: unknown,
+  options?: ApiRetryDelayOptions,
+): number {
+  const base = options?.baseDelayMs ?? 1_000;
+  const cap = options?.maxDelayMs ?? 30_000;
+  const expBackoff = Math.min(base * 2 ** Math.max(0, attemptIndex), cap);
+  const apiErr = parseApiError(err);
+  if (apiErr.retryAfterMs !== null && apiErr.retryAfterMs > 0) {
+    return Math.min(Math.max(apiErr.retryAfterMs, expBackoff), cap);
+  }
+  return expBackoff;
 }
 
 export interface ParseApiErrorInit {

@@ -91,8 +91,20 @@ export interface GlobalErrorHandlerTarget {
   removeEventListener(type: string, listener: (event: unknown) => void): void;
 }
 
+export interface ErrorBoundaryMetadata {
+  readonly boundary?: string;
+  readonly feature?: string;
+  readonly tags?: Readonly<Record<string, string | number | boolean>>;
+}
+
+export interface ErrorBoundaryMetadataCarrier {
+  readonly getErrorTrackingMetadata?: () => ErrorBoundaryMetadata | undefined;
+  readonly errorTrackingMetadata?: ErrorBoundaryMetadata;
+}
+
 export interface ReactErrorInfo {
   readonly componentStack?: string;
+  readonly errorBoundary?: unknown;
 }
 
 export interface ReactRootErrorHandlers {
@@ -111,6 +123,23 @@ export interface ErrorTracker {
   close(timeoutMs?: number): Promise<boolean>;
 }
 
+export interface ErrorTrackingRuntimeModule {
+  readonly initErrorTrackerFromSiteMeta: (
+    meta: SiteMetaErrorTrackingSource | null | undefined,
+    options?: ErrorTrackerOptions,
+  ) => ErrorTracker;
+}
+
+export interface LazyErrorTrackerController {
+  readonly tracker: ErrorTracker;
+  initFromSiteMeta(
+    siteMeta: SiteMetaErrorTrackingSource | null | undefined,
+    options?: ErrorTrackerOptions,
+  ): Promise<void>;
+  setPrincipal(principal: ErrorTrackerPrincipal | null): void;
+  teardown(): void;
+}
+
 export function createNoopErrorTracker(): ErrorTracker {
   return {
     enabled: false,
@@ -120,6 +149,124 @@ export function createNoopErrorTracker(): ErrorTracker {
     installGlobalHandlers: () => noop,
     flush: () => Promise.resolve(true),
     close: () => Promise.resolve(true),
+  };
+}
+
+/**
+ * Creates a zero-cost synchronous ErrorTracker proxy that stays Noop until
+ * SiteMeta.errorTracking provides a non-empty DSN, lazily loading the browser
+ * tracking runtime on demand so entry bundles stay completely free of it.
+ */
+export function createLazyErrorTracker(
+  loadRuntime: () => Promise<ErrorTrackingRuntimeModule>,
+  defaultOptions?: ErrorTrackerOptions,
+): LazyErrorTrackerController {
+  let activeTracker: ErrorTracker | null = null;
+  let uninstallGlobal: (() => void) | null = null;
+  let pendingPrincipal: ErrorTrackerPrincipal | null = null;
+  let initialized = false;
+  let epoch = 0;
+
+  function setPrincipal(principal: ErrorTrackerPrincipal | null): void {
+    pendingPrincipal = principal;
+    activeTracker?.setPrincipal(principal);
+  }
+
+  const tracker: ErrorTracker = {
+    get enabled(): boolean {
+      return activeTracker?.enabled ?? false;
+    },
+
+    setPrincipal(principal: ErrorTrackerPrincipal | null): void {
+      setPrincipal(principal);
+    },
+
+    addBreadcrumb(breadcrumb: ErrorTrackerBreadcrumb): void {
+      activeTracker?.addBreadcrumb(breadcrumb);
+    },
+
+    captureException(error: unknown, context?: CaptureErrorContext): string | undefined {
+      if (!activeTracker?.enabled) {
+        return undefined;
+      }
+      return activeTracker.captureException(error, context);
+    },
+
+    installGlobalHandlers(target?: GlobalErrorHandlerTarget): () => void {
+      return activeTracker ? activeTracker.installGlobalHandlers(target) : noop;
+    },
+
+    flush(timeoutMs?: number): Promise<boolean> {
+      return activeTracker ? activeTracker.flush(timeoutMs) : Promise.resolve(true);
+    },
+
+    close(timeoutMs?: number): Promise<boolean> {
+      return activeTracker ? activeTracker.close(timeoutMs) : Promise.resolve(true);
+    },
+  };
+
+  async function initFromSiteMeta(
+    siteMeta: SiteMetaErrorTrackingSource | null | undefined,
+    options?: ErrorTrackerOptions,
+  ): Promise<void> {
+    if (initialized) {
+      return;
+    }
+    const dsn = nonEmpty(siteMeta?.errorTracking?.dsn);
+    if (!dsn) {
+      return;
+    }
+    initialized = true;
+    const callEpoch = epoch;
+    try {
+      const runtime = await loadRuntime();
+      if (callEpoch !== epoch) {
+        return;
+      }
+      const mergedRedactors = [
+        ...(defaultOptions?.pathRedactors ?? []),
+        ...(options?.pathRedactors ?? []),
+      ];
+      const mergedOptions: ErrorTrackerOptions = {
+        ...defaultOptions,
+        ...options,
+        ...(mergedRedactors.length > 0 ? { pathRedactors: mergedRedactors } : {}),
+      };
+      const nextTracker = runtime.initErrorTrackerFromSiteMeta(siteMeta, mergedOptions);
+      if (callEpoch !== epoch) {
+        void nextTracker.close(0);
+        return;
+      }
+      if (!nextTracker.enabled) {
+        initialized = false;
+        return;
+      }
+      activeTracker = nextTracker;
+      if (pendingPrincipal) {
+        nextTracker.setPrincipal(pendingPrincipal);
+      }
+      uninstallGlobal = nextTracker.installGlobalHandlers();
+    } catch {
+      if (callEpoch === epoch) {
+        initialized = false;
+      }
+    }
+  }
+
+  function teardown(): void {
+    epoch += 1;
+    uninstallGlobal?.();
+    uninstallGlobal = null;
+    activeTracker = null;
+    pendingPrincipal = null;
+    initialized = false;
+  }
+
+  return {
+    tracker,
+    initFromSiteMeta,
+    setPrincipal,
+    teardown,
   };
 }
 
@@ -158,9 +305,11 @@ export function createReactRootErrorHandlers(tracker: ErrorTracker): ReactRootEr
     },
 
     onCaughtError(error: unknown, errorInfo?: ReactErrorInfo): void {
+      const boundaryTags = extractBoundaryTags(errorInfo?.errorBoundary);
       tracker.captureException(error, {
         mechanism: { type: "react.caught_error", handled: true },
         contexts: buildReactContext(errorInfo),
+        ...(boundaryTags ? { tags: boundaryTags } : {}),
       });
     },
 
@@ -278,6 +427,20 @@ export function scrubErrorEvent(
         event.tags[key] = REDACTED;
       } else if (typeof value === "string") {
         event.tags[key] = scrubText(value, pathRedactors);
+      }
+    }
+  }
+
+  if (event.extra) {
+    const active = new WeakSet<object>();
+    active.add(event.extra);
+    for (const [key, value] of Object.entries(event.extra)) {
+      if (value === undefined) {
+        delete event.extra[key];
+      } else if (isSensitiveTagKey(key)) {
+        event.extra[key] = REDACTED;
+      } else {
+        event.extra[key] = scrubExtraValue(value, pathRedactors, active, 0);
       }
     }
   }
@@ -421,6 +584,87 @@ function buildReactContext(errorInfo?: ReactErrorInfo): Record<string, Record<st
       componentStack: typeof errorInfo?.componentStack === "string" ? errorInfo.componentStack : "",
     },
   };
+}
+
+function extractBoundaryTags(
+  errorBoundary: unknown,
+): Record<string, string | number | boolean> | undefined {
+  if (typeof errorBoundary !== "object" || errorBoundary === null) {
+    return undefined;
+  }
+  const carrier = errorBoundary as ErrorBoundaryMetadataCarrier;
+  let meta: ErrorBoundaryMetadata | undefined;
+  if (typeof carrier.getErrorTrackingMetadata === "function") {
+    try {
+      meta = carrier.getErrorTrackingMetadata();
+    } catch {
+      meta = undefined;
+    }
+  } else if (typeof carrier.errorTrackingMetadata === "object" && carrier.errorTrackingMetadata !== null) {
+    meta = carrier.errorTrackingMetadata;
+  }
+  if (!meta) {
+    return undefined;
+  }
+  const tags: Record<string, string | number | boolean> = {};
+  if (meta.tags) {
+    for (const [key, value] of Object.entries(meta.tags)) {
+      tags[key] = value;
+    }
+  }
+  const boundary = nonEmpty(meta.boundary);
+  if (boundary) {
+    tags.boundary = boundary;
+  }
+  const feature = nonEmpty(meta.feature);
+  if (feature) {
+    tags.feature = feature;
+  }
+  return Object.keys(tags).length > 0 ? tags : undefined;
+}
+
+const MAX_EXTRA_SCRUB_DEPTH = 6;
+const CIRCULAR_PLACEHOLDER = "[Circular]";
+const TRUNCATED_PLACEHOLDER = "[Truncated]";
+
+function scrubExtraValue(
+  value: unknown,
+  pathRedactors: readonly RegExp[] | undefined,
+  active: WeakSet<object>,
+  depth: number,
+): unknown {
+  if (typeof value === "string") {
+    return scrubText(value, pathRedactors);
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  if (active.has(value)) {
+    return CIRCULAR_PLACEHOLDER;
+  }
+  if (depth >= MAX_EXTRA_SCRUB_DEPTH) {
+    return TRUNCATED_PLACEHOLDER;
+  }
+  active.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => scrubExtraValue(item, pathRedactors, active, depth + 1));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (entry === undefined) {
+        continue;
+      }
+      if (isSensitiveTagKey(key)) {
+        out[key] = REDACTED;
+      } else {
+        out[key] = scrubExtraValue(entry, pathRedactors, active, depth + 1);
+      }
+    }
+    return out;
+  } finally {
+    active.delete(value);
+  }
 }
 
 function scrubUrlAndSecrets(raw: string, pathRedactors?: readonly RegExp[]): string {

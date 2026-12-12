@@ -13,6 +13,7 @@ import {
   apiErrorInterceptor,
   createErrorTracker,
   createErrorTrackingInterceptor,
+  createLazyErrorTracker,
   createNoopErrorTracker,
   createReactRootErrorHandlers,
   initErrorTrackerFromSiteMeta,
@@ -513,4 +514,182 @@ test("Vite hidden sourcemap & Sentry bundle define presets match specification a
   const noopTracker = createNoopErrorTracker();
   assert.equal(noopTracker.enabled, false);
   assert.equal(noopTracker.captureException(new Error("ignored")), undefined);
+});
+
+test("createReactRootErrorHandlers reads boundary metadata from React 19 errorBoundary and scrubs extra payloads", async () => {
+  const mock = createMockTransport();
+  const tracker = createErrorTracker({ dsn: TEST_DSN }, { transport: mock.transport });
+  const handlers = createReactRootErrorHandlers(tracker);
+
+  const boundaryInstance = {
+    getErrorTrackingMetadata: () => ({
+      boundary: "section",
+      feature: "account",
+      tags: { region: "settings" },
+    }),
+  };
+
+  handlers.onCaughtError(new Error("section exploded"), {
+    componentStack: "\n    at AccountSection\n    at SectionErrorBoundary",
+    errorBoundary: boundaryInstance,
+  });
+
+  tracker.captureException(new Error("extra leak check"), {
+    extra: {
+      secret_token: "raw-secret",
+      nested: {
+        url: "https://example.test/cb?code=123456 Bearer super-secret",
+        password: "hidden",
+      },
+    },
+  });
+
+  await tracker.flush(1000);
+  assert.equal(mock.events.length, 2);
+  assert.equal(mock.events[0].tags?.boundary, "section");
+  assert.equal(mock.events[0].tags?.feature, "account");
+  assert.equal(mock.events[0].tags?.region, "settings");
+  assert.equal(mock.events[0].contexts?.react?.componentStack, "\n    at AccountSection\n    at SectionErrorBoundary");
+
+  const scrubbedExtra = mock.events[1].extra;
+  assert.equal(scrubbedExtra?.secret_token, "[REDACTED]");
+  assert.equal(scrubbedExtra?.nested?.password, "[REDACTED]");
+  assert.equal(scrubbedExtra?.nested?.url, "https://example.test/cb?code=[REDACTED] Bearer [REDACTED]");
+
+  await tracker.close(1000);
+});
+
+test("scrubErrorEvent scrubs shared extra refs, breaks cycles, and truncates deep extra subtrees without leaking secrets", () => {
+  const shared = {
+    password: "shared-secret",
+    url: "https://example.test/cb?code=12345",
+    safe: "ok",
+  };
+  const cyclic = {
+    password: "cycle-secret",
+    safe: "alive",
+  };
+  cyclic.self = cyclic;
+
+  const extra = {
+    first: shared,
+    second: shared,
+    list: [shared, shared],
+    cyclic,
+    deep: {
+      l1: {
+        l2: {
+          l3: {
+            l4: {
+              l5: {
+                leaf: "Bearer leaf-jwt",
+                tooDeepObject: { password: "deep-secret", note: "Bearer deep-jwt" },
+                tooDeepArray: [{ token: "arr-secret" }],
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  extra.rootSelf = extra;
+
+  const scrubbed = scrubErrorEvent({
+    type: undefined,
+    extra,
+  });
+
+  assert.deepEqual(scrubbed.extra?.first, {
+    password: "[REDACTED]",
+    url: "https://example.test/cb?code=[REDACTED]",
+    safe: "ok",
+  });
+  assert.deepEqual(scrubbed.extra?.second, {
+    password: "[REDACTED]",
+    url: "https://example.test/cb?code=[REDACTED]",
+    safe: "ok",
+  });
+  assert.deepEqual(scrubbed.extra?.list, [
+    {
+      password: "[REDACTED]",
+      url: "https://example.test/cb?code=[REDACTED]",
+      safe: "ok",
+    },
+    {
+      password: "[REDACTED]",
+      url: "https://example.test/cb?code=[REDACTED]",
+      safe: "ok",
+    },
+  ]);
+  assert.equal(shared.password, "shared-secret");
+
+  assert.deepEqual(scrubbed.extra?.cyclic, {
+    password: "[REDACTED]",
+    safe: "alive",
+    self: "[Circular]",
+  });
+  assert.equal(scrubbed.extra?.rootSelf, "[Circular]");
+
+  const l5 = scrubbed.extra?.deep?.l1?.l2?.l3?.l4?.l5;
+  assert.equal(l5?.leaf, "Bearer [REDACTED]");
+  assert.equal(l5?.tooDeepObject, "[Truncated]");
+  assert.equal(l5?.tooDeepArray, "[Truncated]");
+
+  const serialized = JSON.stringify(scrubbed);
+  for (const leaked of [
+    "shared-secret",
+    "cycle-secret",
+    "deep-secret",
+    "deep-jwt",
+    "arr-secret",
+    "leaf-jwt",
+    "12345",
+  ]) {
+    assert.ok(!serialized.includes(leaked), `unexpected secret leaked: ${leaked}`);
+  }
+});
+
+test("createLazyErrorTracker replays pending principal, merges default redactors, and guards teardown races", async () => {
+  const mock = createMockTransport();
+  let resolveLoader;
+  const loaderPromise = new Promise((resolve) => {
+    resolveLoader = resolve;
+  });
+
+  const controller = createLazyErrorTracker(() => loaderPromise, {
+    pathRedactors: [/\/secret-seg\/[^/?#\s"'<>]+/g],
+    transport: mock.transport,
+  });
+
+  controller.setPrincipal({ actorId: "user_1", teamId: "team_9", plane: "customer" });
+  const initPromise = controller.initFromSiteMeta({
+    edition: "cloud",
+    cellId: "cell-1",
+    errorTracking: { dsn: TEST_DSN, environment: "test", release: "v2", sampleRate: 1 },
+  });
+
+  // Teardown while loader is still pending should cancel activation cleanly.
+  controller.teardown();
+  resolveLoader({ initErrorTrackerFromSiteMeta });
+  await initPromise;
+  assert.equal(controller.tracker.enabled, false);
+
+  // Fresh init succeeds and applies both pending principal and default pathRedactors.
+  controller.setPrincipal({ actorId: "user_2", teamId: "team_42", plane: "customer" });
+  await controller.initFromSiteMeta({
+    edition: "cloud",
+    cellId: "cell-1",
+    errorTracking: { dsn: TEST_DSN, environment: "test", release: "v2", sampleRate: 1 },
+  });
+  assert.equal(controller.tracker.enabled, true);
+
+  controller.tracker.captureException(new Error("failed at https://api.test/secret-seg/top-secret/run"));
+  await controller.tracker.flush(1000);
+  assert.equal(mock.events.length, 1);
+  assert.equal(mock.events[0].user?.id, "user_2");
+  assert.equal(mock.events[0].tags?.["tenant.id"], "team_42");
+  assert.equal(mock.events[0].exception?.values?.[0]?.value, "failed at https://api.test[REDACTED]/run");
+
+  await controller.tracker.close(1000);
+  controller.teardown();
 });
