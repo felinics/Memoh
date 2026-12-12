@@ -13905,6 +13905,394 @@ const docTemplate = `{
                 }
             }
         },
+        "/projects": {
+            "get": {
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List the signed-in developer's parallel projects",
+                "parameters": [
+                    {
+                        "type": "boolean",
+                        "description": "List archived projects",
+                        "name": "archived",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Continue before this project ID",
+                        "name": "before",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/projects.Page"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Repeating the same request_id returns the existing project without starting more turns. A task still in ready state has no admitted run and can be started separately.",
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Create a parallel project and start one independent turn per computer",
+                "parameters": [
+                    {
+                        "description": "Plan with two to six distinct bot workspaces",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/projects.Plan"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/projects.Project"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/projects.Project"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 403, 404, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/plan": {
+            "post": {
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Suggest a division of work without starting any sessions",
+                "parameters": [
+                    {
+                        "description": "Project goal and computer count",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/projects.Brief"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/projects.Proposal"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 403, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{project_id}": {
+            "get": {
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Inspect a project and the latest run of each accessible task",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/projects.Project"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Archive or restore a project without stopping its sessions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Archive status",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.projectArchiveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{project_id}/assemble": {
+            "post": {
+                "description": "Requires Manage on the destination. Supply the ordered filenames, run IDs and SHA-256 digests returned by collect. Use use_reply only for an explicitly reviewed alternative to a missing file. No user-supplied content or destination path is accepted. By default this only copies files and opens a review chat. Setting run_node_tests explicitly runs the fixed Node test command in the fresh directory for a reviewed module and test pair.",
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Copy reviewed files into a fresh folder on one participating computer",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Destination session and reviewed file identities",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.assembleProjectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.assembledProject"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 403, 404, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{project_id}/collect": {
+            "post": {
+                "description": "Each file comes from the bot's native workspace. No caller-supplied path or recursive reads are allowed. A missing file may offer a separate fenced-code suggestion from the final reply for explicit review. It is never accepted automatically.",
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Read the declared output of each finished computer for review",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.projectCollection"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 404, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{project_id}/tasks/{session_id}/run": {
+            "post": {
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Start, retry or revise one assignment in its own conversation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Assignment session ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Latest observed run and optional revision",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.projectRunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted"
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 403, 404, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{project_id}/tasks/{session_id}/stop": {
+            "post": {
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Stop only the specified run, leaving sibling computers running",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Assignment session ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Run to stop",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.projectStopRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted"
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "default": {
+                        "description": "Problem details (including 400, 404, 500)",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/provider-templates": {
             "get": {
                 "description": "List active global provider templates and whether the current tenant has configured each template",
@@ -25217,6 +25605,54 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.assembleProjectRequest": {
+            "type": "object",
+            "required": [
+                "files",
+                "target_session_id"
+            ],
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.reviewedProjectFile"
+                    }
+                },
+                "run_node_tests": {
+                    "type": "boolean"
+                },
+                "target_session_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.assembledProject": {
+            "type": "object",
+            "required": [
+                "bot_id",
+                "path"
+            ],
+            "properties": {
+                "bot_id": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "setup_error_code": {
+                    "type": "string"
+                },
+                "test_result": {
+                    "$ref": "#/definitions/handlers.projectTestResult"
+                },
+                "workdir_id": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.browserSessionCreateRequest": {
             "type": "object",
             "properties": {
@@ -25694,6 +26130,105 @@ const docTemplate = `{
                 },
                 "state": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.projectArchiveRequest": {
+            "type": "object",
+            "required": [
+                "archived"
+            ],
+            "properties": {
+                "archived": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handlers.projectCollection": {
+            "type": "object",
+            "required": [
+                "files"
+            ],
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Output"
+                    }
+                }
+            }
+        },
+        "handlers.projectRunRequest": {
+            "type": "object",
+            "properties": {
+                "expected_run_id": {
+                    "description": "Empty only when no run has ever been admitted in this session.",
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.projectStopRequest": {
+            "type": "object",
+            "required": [
+                "run_id"
+            ],
+            "properties": {
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.projectTestResult": {
+            "type": "object",
+            "required": [
+                "command",
+                "duration_ms",
+                "output",
+                "truncated"
+            ],
+            "properties": {
+                "command": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "error_code": {
+                    "type": "string"
+                },
+                "exit_code": {
+                    "type": "integer"
+                },
+                "output": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handlers.reviewedProjectFile": {
+            "type": "object",
+            "required": [
+                "filename",
+                "run_id",
+                "sha256"
+            ],
+            "properties": {
+                "filename": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "use_reply": {
+                    "type": "boolean"
                 }
             }
         },
@@ -27057,6 +27592,306 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "task_status": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Assignment": {
+            "type": "object",
+            "required": [
+                "bot_id",
+                "filename",
+                "instruction",
+                "title"
+            ],
+            "properties": {
+                "bot_agent_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "bot_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "instruction": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Brief": {
+            "type": "object",
+            "required": [
+                "bot_id",
+                "count",
+                "goal"
+            ],
+            "properties": {
+                "bot_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "count": {
+                    "type": "integer",
+                    "maximum": 6,
+                    "minimum": 2
+                },
+                "goal": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Deliverable": {
+            "type": "object",
+            "required": [
+                "filename",
+                "instruction",
+                "title"
+            ],
+            "properties": {
+                "filename": {
+                    "type": "string"
+                },
+                "instruction": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Output": {
+            "type": "object",
+            "required": [
+                "filename",
+                "run_id",
+                "size"
+            ],
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "error_code": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "reply": {
+                    "$ref": "#/definitions/projects.ReplyCandidate"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.Page": {
+            "type": "object",
+            "required": [
+                "items"
+            ],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Summary"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Plan": {
+            "type": "object",
+            "required": [
+                "goal",
+                "request_id",
+                "tasks",
+                "title"
+            ],
+            "properties": {
+                "goal": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Assignment"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Project": {
+            "type": "object",
+            "required": [
+                "archived",
+                "created_at",
+                "goal",
+                "id",
+                "tasks",
+                "title"
+            ],
+            "properties": {
+                "archived": {
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "goal": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Task"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Proposal": {
+            "type": "object",
+            "required": [
+                "tasks",
+                "title"
+            ],
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Deliverable"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.ReplyCandidate": {
+            "type": "object",
+            "required": [
+                "content",
+                "sha256",
+                "size"
+            ],
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.Summary": {
+            "type": "object",
+            "required": [
+                "archived",
+                "created_at",
+                "id",
+                "task_count",
+                "title"
+            ],
+            "properties": {
+                "archived": {
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "task_count": {
+                    "type": "integer"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Task": {
+            "type": "object",
+            "required": [
+                "filename",
+                "instruction",
+                "path",
+                "state",
+                "stopping",
+                "title"
+            ],
+            "properties": {
+                "active_tool": {
+                    "type": "string"
+                },
+                "bot_agent_id": {
+                    "type": "string"
+                },
+                "bot_id": {
+                    "type": "string"
+                },
+                "error_code": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "instruction": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "runtime": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "stopping": {
+                    "type": "boolean"
+                },
+                "title": {
                     "type": "string"
                 }
             }

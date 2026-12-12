@@ -284,7 +284,7 @@ func (s *Service) generateTitle(ctx context.Context, userID string, model models
 		return "", nil
 	}
 
-	text, err := s.generateWithTitleModel(ctx, "agent.title", userID, model, provider, titleGenerationPrompt+userSnippet)
+	text, err := s.generateShortText(ctx, "agent.title", userID, model, provider, titleGenerationPrompt+userSnippet)
 	if err != nil {
 		return "", errs.Wrap(err, "generate title")
 	}
@@ -295,13 +295,20 @@ func (s *Service) generateTitle(ctx context.Context, userID string, model models
 	return title, nil
 }
 
-// generateWithTitleModel runs one short, non-streaming completion on the
-// account's title model: the cheap auxiliary model behind session titles and
-// starter prompts. The output budget and timeout are the title's, which is
-// sized for reasoning models answering briefly (see titleGenerateMaxTokens).
-// userID resolves OAuth-backed provider credentials; scope names the call in
-// retry logs.
-func (s *Service) generateWithTitleModel(ctx context.Context, scope, userID string, model models.GetResponse, provider sqlc.Provider, prompt string) (string, error) {
+// GenerateProjectPlan uses the planner bot's configured chat model with the
+// requesting account's credentials. Planning creates no session or tools.
+func (s *Service) GenerateProjectPlan(ctx context.Context, userID, modelID, prompt string) (string, error) {
+	model, provider, err := s.fetchChatModel(ctx, modelID)
+	if err != nil {
+		return "", err
+	}
+	return s.generateShortText(ctx, "agent.project_plan", userID, model, provider, prompt)
+}
+
+// generateShortText runs one short, tool-free completion for a title, a set of
+// starter prompts or a project plan. The caller selects the model and supplies
+// the user whose credentials it runs under. All share the title budget.
+func (s *Service) generateShortText(ctx context.Context, scope, userID string, model models.GetResponse, provider sqlc.Provider, prompt string) (string, error) {
 	authService := providers.NewService(nil, s.queries, "")
 	authCtx := oauthctx.WithUserID(ctx, userID)
 	creds, err := authService.ResolveModelCredentials(authCtx, provider)

@@ -160,7 +160,7 @@ func (s *Service) generateStarterPrompts(ctx context.Context, botID, ownerUserID
 }
 
 func (s *Service) completeStarterPrompts(ctx context.Context, logger *slog.Logger, ownerUserID string, model models.GetResponse, provider sqlc.Provider, prompt string) []StarterPrompt {
-	text, err := s.generateWithTitleModel(ctx, "agent.starter_prompts", ownerUserID, model, provider, prompt)
+	text, err := s.generateShortText(ctx, "agent.starter_prompts", ownerUserID, model, provider, prompt)
 	if err != nil {
 		logger.WarnContext(ctx, "starter prompts: generation failed", slog.Any("error", err))
 		return nil

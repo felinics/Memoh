@@ -74,6 +74,18 @@ func (s *Service) SetSessionRuntime(manager *sessionruntime.Manager) {
 	manager.SetWaitingDecisionObserver(s.markWaitingAttention)
 }
 
+// StartBackgroundTurn admits an interactive turn whose consumer is the
+// session runtime. Closing the project page must not stop the work. Ownership,
+// decisions, cancellation and shutdown still follow the ordinary turn path.
+func (s *Service) StartBackgroundTurn(ctx context.Context, cmd turn.StartTurnCommand) error {
+	handle, err := s.StartTurn(context.WithoutCancel(ctx), cmd)
+	if err != nil {
+		return err
+	}
+	go drainDeferredTurn(handle)
+	return nil
+}
+
 func drainDeferredTurn(handle turn.RunHandle) {
 	if handle == nil {
 		return

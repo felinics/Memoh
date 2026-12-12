@@ -11,6 +11,14 @@ import (
 type Code string
 
 const (
+	CodeProjectWorkspaceUpgrade                  Code = "project.workspace_upgrade"
+	CodeProjectOutputsChanged                    Code = "project.outputs_changed"
+	CodeProjectPlanFailed                        Code = "project.plan_failed"
+	CodeProjectNotFound                          Code = "project.not_found"
+	CodeProjectComputerUnavailable               Code = "project.computer_unavailable"
+	CodeProjectOutputInvalid                     Code = "project.output_invalid"
+	CodeProjectPlanConflict                      Code = "project.plan_conflict"
+	CodeProjectArchived                          Code = "project.archived"
 	CodeCapabilityNotFound                       Code = "capability.not_found"
 	CodeCapabilityApprovalRequired               Code = "capability.approval_required"
 	CodeCapabilityOperationFailed                Code = "capability.operation_failed"
@@ -1111,6 +1119,14 @@ var catalog = map[Code]Definition{
 	CodeSessionForkRuntimeUnsupported:  {HTTPStatus: http.StatusConflict, Detail: "This Agent does not support forking conversations. Start a new conversation instead."},
 	CodeSessionForkSourceInvalid:       {HTTPStatus: http.StatusConflict, Detail: "You can only fork from a reply in a chat conversation."},
 	CodeSessionModelPreferenceConflict: {HTTPStatus: http.StatusConflict, Detail: "The conversation model selection has changed. Refresh and try again."},
+	CodeProjectNotFound:                {HTTPStatus: http.StatusNotFound, Detail: "This project was not found."},
+	CodeProjectComputerUnavailable:     {HTTPStatus: http.StatusForbidden, Detail: "Choose an active bot with chat and workspace read, write and execution access."},
+	CodeProjectOutputInvalid:           {HTTPStatus: http.StatusUnprocessableEntity, Detail: "The deliverable must be a regular, non-empty UTF-8 file of at most 1 MiB."},
+	CodeProjectPlanConflict:            {HTTPStatus: http.StatusConflict, Detail: "A different plan already used this project request. Check your projects before starting again."},
+	CodeProjectArchived:                {HTTPStatus: http.StatusConflict, Detail: "Restore this project before starting another run."},
+	CodeProjectPlanFailed:              {HTTPStatus: http.StatusBadGateway, Detail: "Could not generate a usable plan. Try again or edit the assignments yourself."},
+	CodeProjectOutputsChanged:          {HTTPStatus: http.StatusConflict, Detail: "A task or file changed. Collect and review the files again before copying them."},
+	CodeProjectWorkspaceUpgrade:        {HTTPStatus: http.StatusConflict, Detail: "The workspace needs the updated bridge. After active work finishes, stop and start the workspace, then try again."},
 	CodeSessionBusy: {
 		HTTPStatus: http.StatusConflict,
 		Detail:     "This conversation is still working on the previous message. Please try again shortly.",

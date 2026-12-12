@@ -722,6 +722,28 @@ type ModelVariant struct {
 	TeamID    pgtype.UUID        `json:"team_id"`
 }
 
+type ParallelProject struct {
+	TeamID    pgtype.UUID        `json:"team_id"`
+	ID        pgtype.UUID        `json:"id"`
+	OwnerID   pgtype.UUID        `json:"owner_id"`
+	RequestID pgtype.UUID        `json:"request_id"`
+	PlanHash  []byte             `json:"plan_hash"`
+	Title     string             `json:"title"`
+	Goal      string             `json:"goal"`
+	Archived  bool               `json:"archived"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type ParallelProjectTask struct {
+	TeamID      pgtype.UUID `json:"team_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	Position    int32       `json:"position"`
+	SessionID   pgtype.UUID `json:"session_id"`
+	Title       string      `json:"title"`
+	Instruction string      `json:"instruction"`
+	Filename    string      `json:"filename"`
+}
+
 type Provider struct {
 	ID                 pgtype.UUID        `json:"id"`
 	ProviderTemplateID pgtype.UUID        `json:"provider_template_id"`

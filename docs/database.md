@@ -46,6 +46,8 @@ The canonical source of truth for the full PostgreSQL schema is `db/postgres/mig
 **Bots & Sessions**
 - `bots` — Bot definitions with model references and settings
 - `bot_sessions` — Bot conversation sessions; `history_checkpoint_id` points at the session's active history checkpoint
+- `parallel_projects` — Creator-scoped project plans, archive state and request identities for idempotent creation
+- `parallel_project_tasks` — Ordered assignments and output names linked to ordinary chat sessions. The session run ledger owns execution state.
 - `bot_session_events` — Session event log
 - `bot_channel_configs` — Per-bot channel configurations
 - `bot_channel_routes` — Conversation route mapping (inbound thread → bot history)

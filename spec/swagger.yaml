@@ -5348,6 +5348,38 @@ definitions:
           type: string
         type: object
     type: object
+  handlers.assembleProjectRequest:
+    properties:
+      files:
+        items:
+          $ref: '#/definitions/handlers.reviewedProjectFile'
+        type: array
+      run_node_tests:
+        type: boolean
+      target_session_id:
+        type: string
+    required:
+    - files
+    - target_session_id
+    type: object
+  handlers.assembledProject:
+    properties:
+      bot_id:
+        type: string
+      path:
+        type: string
+      session_id:
+        type: string
+      setup_error_code:
+        type: string
+      test_result:
+        $ref: '#/definitions/handlers.projectTestResult'
+      workdir_id:
+        type: string
+    required:
+    - bot_id
+    - path
+    type: object
   handlers.browserSessionCreateRequest:
     properties:
       path:
@@ -5673,6 +5705,72 @@ definitions:
         type: string
       state:
         type: string
+    type: object
+  handlers.projectArchiveRequest:
+    properties:
+      archived:
+        type: boolean
+    required:
+    - archived
+    type: object
+  handlers.projectCollection:
+    properties:
+      files:
+        items:
+          $ref: '#/definitions/projects.Output'
+        type: array
+    required:
+    - files
+    type: object
+  handlers.projectRunRequest:
+    properties:
+      expected_run_id:
+        description: Empty only when no run has ever been admitted in this session.
+        type: string
+      revision:
+        type: string
+    type: object
+  handlers.projectStopRequest:
+    properties:
+      run_id:
+        type: string
+    required:
+    - run_id
+    type: object
+  handlers.projectTestResult:
+    properties:
+      command:
+        type: string
+      duration_ms:
+        type: integer
+      error_code:
+        type: string
+      exit_code:
+        type: integer
+      output:
+        type: string
+      truncated:
+        type: boolean
+    required:
+    - command
+    - duration_ms
+    - output
+    - truncated
+    type: object
+  handlers.reviewedProjectFile:
+    properties:
+      filename:
+        type: string
+      run_id:
+        type: string
+      sha256:
+        type: string
+      use_reply:
+        type: boolean
+    required:
+    - filename
+    - run_id
+    - sha256
     type: object
   handlers.sessionInvocationResponse:
     properties:
@@ -6633,6 +6731,214 @@ definitions:
         type: string
     required:
     - state
+    type: object
+  projects.Assignment:
+    properties:
+      bot_agent_id:
+        format: uuid
+        type: string
+      bot_id:
+        format: uuid
+        type: string
+      filename:
+        type: string
+      instruction:
+        type: string
+      title:
+        type: string
+    required:
+    - bot_id
+    - filename
+    - instruction
+    - title
+    type: object
+  projects.Brief:
+    properties:
+      bot_id:
+        format: uuid
+        type: string
+      count:
+        maximum: 6
+        minimum: 2
+        type: integer
+      goal:
+        type: string
+    required:
+    - bot_id
+    - count
+    - goal
+    type: object
+  projects.Deliverable:
+    properties:
+      filename:
+        type: string
+      instruction:
+        type: string
+      title:
+        type: string
+    required:
+    - filename
+    - instruction
+    - title
+    type: object
+  projects.Output:
+    properties:
+      content:
+        type: string
+      error_code:
+        type: string
+      filename:
+        type: string
+      reply:
+        $ref: '#/definitions/projects.ReplyCandidate'
+      run_id:
+        type: string
+      sha256:
+        type: string
+      size:
+        type: integer
+    required:
+    - filename
+    - run_id
+    - size
+    type: object
+  projects.Page:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/projects.Summary'
+        type: array
+      next:
+        type: string
+    required:
+    - items
+    type: object
+  projects.Plan:
+    properties:
+      goal:
+        type: string
+      request_id:
+        format: uuid
+        type: string
+      tasks:
+        items:
+          $ref: '#/definitions/projects.Assignment'
+        type: array
+      title:
+        type: string
+    required:
+    - goal
+    - request_id
+    - tasks
+    - title
+    type: object
+  projects.Project:
+    properties:
+      archived:
+        type: boolean
+      created_at:
+        type: string
+      goal:
+        type: string
+      id:
+        type: string
+      tasks:
+        items:
+          $ref: '#/definitions/projects.Task'
+        type: array
+      title:
+        type: string
+    required:
+    - archived
+    - created_at
+    - goal
+    - id
+    - tasks
+    - title
+    type: object
+  projects.Proposal:
+    properties:
+      tasks:
+        items:
+          $ref: '#/definitions/projects.Deliverable'
+        type: array
+      title:
+        type: string
+    required:
+    - tasks
+    - title
+    type: object
+  projects.ReplyCandidate:
+    properties:
+      content:
+        type: string
+      sha256:
+        type: string
+      size:
+        type: integer
+    required:
+    - content
+    - sha256
+    - size
+    type: object
+  projects.Summary:
+    properties:
+      archived:
+        type: boolean
+      created_at:
+        type: string
+      id:
+        type: string
+      task_count:
+        type: integer
+      title:
+        type: string
+    required:
+    - archived
+    - created_at
+    - id
+    - task_count
+    - title
+    type: object
+  projects.Task:
+    properties:
+      active_tool:
+        type: string
+      bot_agent_id:
+        type: string
+      bot_id:
+        type: string
+      error_code:
+        type: string
+      filename:
+        type: string
+      finished_at:
+        type: string
+      instruction:
+        type: string
+      path:
+        type: string
+      run_id:
+        type: string
+      runtime:
+        type: string
+      session_id:
+        type: string
+      started_at:
+        type: string
+      state:
+        type: string
+      stopping:
+        type: boolean
+      title:
+        type: string
+    required:
+    - filename
+    - instruction
+    - path
+    - state
+    - stopping
+    - title
     type: object
   providers.CountResponse:
     properties:
@@ -17506,6 +17812,270 @@ paths:
       summary: Health check with server capabilities
       tags:
       - system
+  /projects:
+    get:
+      parameters:
+      - description: List archived projects
+        in: query
+        name: archived
+        type: boolean
+      - description: Continue before this project ID
+        in: query
+        name: before
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/projects.Page'
+        default:
+          description: Problem details (including 400, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: List the signed-in developer's parallel projects
+      tags:
+      - projects
+    post:
+      description: Repeating the same request_id returns the existing project without
+        starting more turns. A task still in ready state has no admitted run and can
+        be started separately.
+      parameters:
+      - description: Plan with two to six distinct bot workspaces
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/projects.Plan'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/projects.Project'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/projects.Project'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+        default:
+          description: Problem details (including 400, 403, 404, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Create a parallel project and start one independent turn per computer
+      tags:
+      - projects
+  /projects/{project_id}:
+    get:
+      parameters:
+      - description: Project ID
+        in: path
+        name: project_id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/projects.Project'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        default:
+          description: Problem details (including 400, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Inspect a project and the latest run of each accessible task
+      tags:
+      - projects
+    patch:
+      parameters:
+      - description: Project ID
+        in: path
+        name: project_id
+        required: true
+        type: string
+      - description: Archive status
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.projectArchiveRequest'
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        default:
+          description: Problem details (including 400, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Archive or restore a project without stopping its sessions
+      tags:
+      - projects
+  /projects/{project_id}/assemble:
+    post:
+      description: Requires Manage on the destination. Supply the ordered filenames,
+        run IDs and SHA-256 digests returned by collect. Use use_reply only for an
+        explicitly reviewed alternative to a missing file. No user-supplied content
+        or destination path is accepted. By default this only copies files and opens
+        a review chat. Setting run_node_tests explicitly runs the fixed Node test
+        command in the fresh directory for a reviewed module and test pair.
+      parameters:
+      - description: Project ID
+        in: path
+        name: project_id
+        required: true
+        type: string
+      - description: Destination session and reviewed file identities
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.assembleProjectRequest'
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/handlers.assembledProject'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/server.Problem'
+        default:
+          description: Problem details (including 400, 403, 404, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Copy reviewed files into a fresh folder on one participating computer
+      tags:
+      - projects
+  /projects/{project_id}/collect:
+    post:
+      description: Each file comes from the bot's native workspace. No caller-supplied
+        path or recursive reads are allowed. A missing file may offer a separate fenced-code
+        suggestion from the final reply for explicit review. It is never accepted
+        automatically.
+      parameters:
+      - description: Project ID
+        in: path
+        name: project_id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handlers.projectCollection'
+        default:
+          description: Problem details (including 400, 404, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Read the declared output of each finished computer for review
+      tags:
+      - projects
+  /projects/{project_id}/tasks/{session_id}/run:
+    post:
+      parameters:
+      - description: Project ID
+        in: path
+        name: project_id
+        required: true
+        type: string
+      - description: Assignment session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: Latest observed run and optional revision
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.projectRunRequest'
+      responses:
+        "202":
+          description: Accepted
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+        default:
+          description: Problem details (including 400, 403, 404, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Start, retry or revise one assignment in its own conversation
+      tags:
+      - projects
+  /projects/{project_id}/tasks/{session_id}/stop:
+    post:
+      parameters:
+      - description: Project ID
+        in: path
+        name: project_id
+        required: true
+        type: string
+      - description: Assignment session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: Run to stop
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.projectStopRequest'
+      responses:
+        "202":
+          description: Accepted
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+        default:
+          description: Problem details (including 400, 404, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Stop only the specified run, leaving sibling computers running
+      tags:
+      - projects
+  /projects/plan:
+    post:
+      parameters:
+      - description: Project goal and computer count
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/projects.Brief'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/projects.Proposal'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/server.Problem'
+        default:
+          description: Problem details (including 400, 403, 500)
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Suggest a division of work without starting any sessions
+      tags:
+      - projects
   /provider-templates:
     get:
       description: List active global provider templates and whether the current tenant

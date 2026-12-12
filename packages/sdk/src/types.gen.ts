@@ -3043,6 +3043,21 @@ export type HandlersAgentCredentialPutRequest = {
     };
 };
 
+export type HandlersAssembleProjectRequest = {
+    files: Array<HandlersReviewedProjectFile>;
+    run_node_tests?: boolean;
+    target_session_id: string;
+};
+
+export type HandlersAssembledProject = {
+    bot_id: string;
+    path: string;
+    session_id?: string;
+    setup_error_code?: string;
+    test_result?: HandlersProjectTestResult;
+    workdir_id?: string;
+};
+
 export type HandlersBrowserSessionCreateRequest = {
     path?: string;
     port?: number;
@@ -3251,6 +3266,42 @@ export type HandlersOauthDiscoverRequest = {
 export type HandlersOauthExchangeRequest = {
     code?: string;
     state?: string;
+};
+
+export type HandlersProjectArchiveRequest = {
+    archived: boolean;
+};
+
+export type HandlersProjectCollection = {
+    files: Array<ProjectsOutput>;
+};
+
+export type HandlersProjectRunRequest = {
+    /**
+     * Empty only when no run has ever been admitted in this session.
+     */
+    expected_run_id?: string;
+    revision?: string;
+};
+
+export type HandlersProjectStopRequest = {
+    run_id: string;
+};
+
+export type HandlersProjectTestResult = {
+    command: string;
+    duration_ms: number;
+    error_code?: string;
+    exit_code?: number;
+    output: string;
+    truncated: boolean;
+};
+
+export type HandlersReviewedProjectFile = {
+    filename: string;
+    run_id: string;
+    sha256: string;
+    use_reply?: boolean;
 };
 
 export type HandlersSessionInvocationResponse = {
@@ -3806,6 +3857,94 @@ export type NetworkWorkspaceRuntimeStatus = {
      */
     state: string;
     task_status?: string;
+};
+
+export type ProjectsAssignment = {
+    bot_agent_id?: string;
+    bot_id: string;
+    filename: string;
+    instruction: string;
+    title: string;
+};
+
+export type ProjectsBrief = {
+    bot_id: string;
+    count: number;
+    goal: string;
+};
+
+export type ProjectsDeliverable = {
+    filename: string;
+    instruction: string;
+    title: string;
+};
+
+export type ProjectsOutput = {
+    content?: string;
+    error_code?: string;
+    filename: string;
+    reply?: ProjectsReplyCandidate;
+    run_id: string;
+    sha256?: string;
+    size: number;
+};
+
+export type ProjectsPage = {
+    items: Array<ProjectsSummary>;
+    next?: string;
+};
+
+export type ProjectsPlan = {
+    goal: string;
+    request_id: string;
+    tasks: Array<ProjectsAssignment>;
+    title: string;
+};
+
+export type ProjectsProject = {
+    archived: boolean;
+    created_at: string;
+    goal: string;
+    id: string;
+    tasks: Array<ProjectsTask>;
+    title: string;
+};
+
+export type ProjectsProposal = {
+    tasks: Array<ProjectsDeliverable>;
+    title: string;
+};
+
+export type ProjectsReplyCandidate = {
+    content: string;
+    sha256: string;
+    size: number;
+};
+
+export type ProjectsSummary = {
+    archived: boolean;
+    created_at: string;
+    id: string;
+    task_count: number;
+    title: string;
+};
+
+export type ProjectsTask = {
+    active_tool?: string;
+    bot_agent_id?: string;
+    bot_id?: string;
+    error_code?: string;
+    filename: string;
+    finished_at?: string;
+    instruction: string;
+    path: string;
+    run_id?: string;
+    runtime?: string;
+    session_id?: string;
+    started_at?: string;
+    state: string;
+    stopping: boolean;
+    title: string;
 };
 
 export type ProvidersCountResponse = {
@@ -15791,6 +15930,330 @@ export type GetPingResponses = {
 };
 
 export type GetPingResponse = GetPingResponses[keyof GetPingResponses];
+
+export type GetProjectsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * List archived projects
+         */
+        archived?: boolean;
+        /**
+         * Continue before this project ID
+         */
+        before?: string;
+    };
+    url: '/projects';
+};
+
+export type GetProjectsErrors = {
+    /**
+     * Problem details (including 400, 500)
+     */
+    default: ServerProblem;
+};
+
+export type GetProjectsError = GetProjectsErrors[keyof GetProjectsErrors];
+
+export type GetProjectsResponses = {
+    /**
+     * OK
+     */
+    200: ProjectsPage;
+};
+
+export type GetProjectsResponse = GetProjectsResponses[keyof GetProjectsResponses];
+
+export type PostProjectsData = {
+    /**
+     * Plan with two to six distinct bot workspaces
+     */
+    body: ProjectsPlan;
+    path?: never;
+    query?: never;
+    url: '/projects';
+};
+
+export type PostProjectsErrors = {
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
+     * Problem details (including 400, 403, 404, 500)
+     */
+    default: ServerProblem;
+};
+
+export type PostProjectsError = PostProjectsErrors[keyof PostProjectsErrors];
+
+export type PostProjectsResponses = {
+    /**
+     * OK
+     */
+    200: ProjectsProject;
+    /**
+     * Created
+     */
+    201: ProjectsProject;
+};
+
+export type PostProjectsResponse = PostProjectsResponses[keyof PostProjectsResponses];
+
+export type PostProjectsPlanData = {
+    /**
+     * Project goal and computer count
+     */
+    body: ProjectsBrief;
+    path?: never;
+    query?: never;
+    url: '/projects/plan';
+};
+
+export type PostProjectsPlanErrors = {
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
+     * Bad Gateway
+     */
+    502: ServerProblem;
+    /**
+     * Problem details (including 400, 403, 500)
+     */
+    default: ServerProblem;
+};
+
+export type PostProjectsPlanError = PostProjectsPlanErrors[keyof PostProjectsPlanErrors];
+
+export type PostProjectsPlanResponses = {
+    /**
+     * OK
+     */
+    200: ProjectsProposal;
+};
+
+export type PostProjectsPlanResponse = PostProjectsPlanResponses[keyof PostProjectsPlanResponses];
+
+export type GetProjectsByProjectIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project ID
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}';
+};
+
+export type GetProjectsByProjectIdErrors = {
+    /**
+     * Not Found
+     */
+    404: ServerProblem;
+    /**
+     * Problem details (including 400, 500)
+     */
+    default: ServerProblem;
+};
+
+export type GetProjectsByProjectIdError = GetProjectsByProjectIdErrors[keyof GetProjectsByProjectIdErrors];
+
+export type GetProjectsByProjectIdResponses = {
+    /**
+     * OK
+     */
+    200: ProjectsProject;
+};
+
+export type GetProjectsByProjectIdResponse = GetProjectsByProjectIdResponses[keyof GetProjectsByProjectIdResponses];
+
+export type PatchProjectsByProjectIdData = {
+    /**
+     * Archive status
+     */
+    body: HandlersProjectArchiveRequest;
+    path: {
+        /**
+         * Project ID
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}';
+};
+
+export type PatchProjectsByProjectIdErrors = {
+    /**
+     * Not Found
+     */
+    404: ServerProblem;
+    /**
+     * Problem details (including 400, 500)
+     */
+    default: ServerProblem;
+};
+
+export type PatchProjectsByProjectIdError = PatchProjectsByProjectIdErrors[keyof PatchProjectsByProjectIdErrors];
+
+export type PatchProjectsByProjectIdResponses = {
+    /**
+     * No Content
+     */
+    204: unknown;
+};
+
+export type PostProjectsByProjectIdAssembleData = {
+    /**
+     * Destination session and reviewed file identities
+     */
+    body: HandlersAssembleProjectRequest;
+    path: {
+        /**
+         * Project ID
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}/assemble';
+};
+
+export type PostProjectsByProjectIdAssembleErrors = {
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
+     * Service Unavailable
+     */
+    503: ServerProblem;
+    /**
+     * Problem details (including 400, 403, 404, 500)
+     */
+    default: ServerProblem;
+};
+
+export type PostProjectsByProjectIdAssembleError = PostProjectsByProjectIdAssembleErrors[keyof PostProjectsByProjectIdAssembleErrors];
+
+export type PostProjectsByProjectIdAssembleResponses = {
+    /**
+     * Created
+     */
+    201: HandlersAssembledProject;
+};
+
+export type PostProjectsByProjectIdAssembleResponse = PostProjectsByProjectIdAssembleResponses[keyof PostProjectsByProjectIdAssembleResponses];
+
+export type PostProjectsByProjectIdCollectData = {
+    body?: never;
+    path: {
+        /**
+         * Project ID
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}/collect';
+};
+
+export type PostProjectsByProjectIdCollectErrors = {
+    /**
+     * Problem details (including 400, 404, 500)
+     */
+    default: ServerProblem;
+};
+
+export type PostProjectsByProjectIdCollectError = PostProjectsByProjectIdCollectErrors[keyof PostProjectsByProjectIdCollectErrors];
+
+export type PostProjectsByProjectIdCollectResponses = {
+    /**
+     * OK
+     */
+    200: HandlersProjectCollection;
+};
+
+export type PostProjectsByProjectIdCollectResponse = PostProjectsByProjectIdCollectResponses[keyof PostProjectsByProjectIdCollectResponses];
+
+export type PostProjectsByProjectIdTasksBySessionIdRunData = {
+    /**
+     * Latest observed run and optional revision
+     */
+    body: HandlersProjectRunRequest;
+    path: {
+        /**
+         * Project ID
+         */
+        project_id: string;
+        /**
+         * Assignment session ID
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}/tasks/{session_id}/run';
+};
+
+export type PostProjectsByProjectIdTasksBySessionIdRunErrors = {
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
+     * Problem details (including 400, 403, 404, 500)
+     */
+    default: ServerProblem;
+};
+
+export type PostProjectsByProjectIdTasksBySessionIdRunError = PostProjectsByProjectIdTasksBySessionIdRunErrors[keyof PostProjectsByProjectIdTasksBySessionIdRunErrors];
+
+export type PostProjectsByProjectIdTasksBySessionIdRunResponses = {
+    /**
+     * Accepted
+     */
+    202: unknown;
+};
+
+export type PostProjectsByProjectIdTasksBySessionIdStopData = {
+    /**
+     * Run to stop
+     */
+    body: HandlersProjectStopRequest;
+    path: {
+        /**
+         * Project ID
+         */
+        project_id: string;
+        /**
+         * Assignment session ID
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}/tasks/{session_id}/stop';
+};
+
+export type PostProjectsByProjectIdTasksBySessionIdStopErrors = {
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+    /**
+     * Problem details (including 400, 404, 500)
+     */
+    default: ServerProblem;
+};
+
+export type PostProjectsByProjectIdTasksBySessionIdStopError = PostProjectsByProjectIdTasksBySessionIdStopErrors[keyof PostProjectsByProjectIdTasksBySessionIdStopErrors];
+
+export type PostProjectsByProjectIdTasksBySessionIdStopResponses = {
+    /**
+     * Accepted
+     */
+    202: unknown;
+};
 
 export type GetProviderTemplatesData = {
     body?: never;

@@ -173,6 +173,14 @@ output_truncated	422
 profile.request_invalid	400
 profile.title_model_invalid	400
 profile.update_failed	500
+project.archived	409
+project.computer_unavailable	403
+project.not_found	404
+project.output_invalid	422
+project.outputs_changed	409
+project.plan_conflict	409
+project.plan_failed	502
+project.workspace_upgrade	409
 provider.catalog_source_not_found	404
 provider.catalog_unavailable	503
 provider.managed_readonly	403

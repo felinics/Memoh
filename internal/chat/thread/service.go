@@ -403,6 +403,17 @@ func canonicalChannelType(ct string) string {
 
 // Create creates a new thread.
 func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error) {
+	created, err := s.CreateInTransaction(ctx, s.queries, input)
+	if err != nil {
+		return Thread{}, err
+	}
+	s.NotifyCreated(ctx, created)
+	return created, nil
+}
+
+// CreateInTransaction lets a caller persist a thread and its owning resource
+// atomically. Call NotifyCreated only after the enclosing transaction commits.
+func (s *Service) CreateInTransaction(ctx context.Context, queries Queries, input CreateInput) (Thread, error) {
 	pgBotID, err := dbpkg.ParseUUID(input.BotID)
 	if err != nil {
 		return Thread{}, fmt.Errorf("invalid bot id: %w", err)
@@ -446,7 +457,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error)
 	runtimeMeta := desc.RuntimeMetadata
 	if runtimekind.IsExternal(desc.RuntimeType) {
 		var botAgentID string
-		meta, runtimeMeta, botAgentID, err = s.shapeExternalMetadata(ctx, s.queries, desc.RuntimeType, pgBotID, input.BotAgentID, meta, runtimeMeta, runtimeOwnerUserID, input.WorkdirPath)
+		meta, runtimeMeta, botAgentID, err = s.shapeExternalMetadata(ctx, queries, desc.RuntimeType, pgBotID, input.BotAgentID, meta, runtimeMeta, runtimeOwnerUserID, input.WorkdirPath)
 		if err != nil {
 			return Thread{}, err
 		}
@@ -481,7 +492,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error)
 		return Thread{}, fmt.Errorf("unknown session visibility %q", visibility)
 	}
 
-	row, err := s.queries.CreateSession(ctx, sqlc.CreateSessionParams{
+	row, err := queries.CreateSession(ctx, sqlc.CreateSessionParams{
 		BotID:           pgBotID,
 		BotAgentID:      pgBotAgentID,
 		RouteID:         pgRouteID,
@@ -504,10 +515,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error)
 	if err != nil {
 		return Thread{}, err
 	}
-	thread := toThread(row)
+	return toThread(row), nil
+}
+
+// NotifyCreated publishes the new thread and runs its start hook.
+func (s *Service) NotifyCreated(ctx context.Context, thread Thread) {
 	s.publishThreadCreated(thread)
 	s.runThreadStartHook(context.WithoutCancel(ctx), thread)
-	return thread, nil
 }
 
 // CreateSubagent atomically creates the hidden child thread and its pinned
