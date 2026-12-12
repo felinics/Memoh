@@ -394,7 +394,7 @@ type SessionView struct {
 type CreateTeamInput struct {
 	// OwnerID identifies the initial OWNER user.
 	OwnerID UserID
-	// Slug is the unique URL-safe identifier for the new team.
+	// Slug is an optional URL-safe identifier for the new team; when empty, it is derived from DisplayName with a collision-resistant suffix.
 	Slug string
 	// DisplayName is the human-readable team name.
 	DisplayName string

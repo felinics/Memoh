@@ -2,6 +2,7 @@ package identity_test
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -258,6 +259,9 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 		len(completed.Teams) != 1 ||
 		completed.Teams[0].Team.DisplayName != "Alice Workspace" {
 		t.Fatalf("unexpected CompleteSignup result: %+v", completed)
+	}
+	if !regexp.MustCompile(`^alice-workspace-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(completed.Teams[0].Team.Slug) {
+		t.Fatalf("expected auto-derived initial team slug from TeamDisplayName, got %q", completed.Teams[0].Team.Slug)
 	}
 	acceptances := h.st.LegalAcceptances.All()
 	if len(acceptances) != 2 {

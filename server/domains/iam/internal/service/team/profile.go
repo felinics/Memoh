@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"strings"
 	"time"
 	"uuid"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
+
+const maxGeneratedSlugAttempts = 3
 
 type teamCursorPageSpec[T any] struct {
 	actor        public.TeamActor
@@ -45,26 +48,77 @@ func (s *Service) CreateTeam(ctx context.Context, in public.CreateTeamInput) (pu
 	}
 	id := public.NewTeamID()
 	now := s.clock.Now()
-	teamAgg, createdEvt, err := domain.NewTeam(id, in.Slug, in.DisplayName, in.OwnerID, now)
+	autoSlug := strings.TrimSpace(in.Slug) == ""
+	teamAgg, createdEvt, err := newCreateTeamAggregate(id, in, now, autoSlug)
 	if err != nil {
 		return public.Membership{}, err
 	}
 	if s.tx == nil || s.teams == nil || s.teamMembers == nil {
 		return public.Membership{}, shared.NotConfigured("team database transactor")
 	}
-
-	var out public.Membership
-	err = s.tx.WithinTeamTx(ctx, id.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-		var txErr error
-		out, txErr = s.createTeamInTx(txCtx, tx, in.OwnerID, teamAgg, createdEvt)
-		return txErr
-	})
+	out, err := s.persistCreatedTeamWithRetry(ctx, id, in, now, autoSlug, teamAgg, createdEvt)
 	if err != nil {
 		s.metrics.RecordTeamLifecycle(ctx, metricTeamActionCreate, metrics.OutcomeError)
 		return public.Membership{}, err
 	}
 	s.metrics.RecordTeamLifecycle(ctx, metricTeamActionCreate, metrics.OutcomeSuccess)
 	return out, nil
+}
+
+func (s *Service) persistCreatedTeamWithRetry(
+	ctx context.Context,
+	id public.TeamID,
+	in public.CreateTeamInput,
+	now time.Time,
+	autoSlug bool,
+	teamAgg *domain.Team,
+	createdEvt public.TeamCreatedV1,
+) (public.Membership, error) {
+	attempts := 1
+	if autoSlug {
+		attempts = maxGeneratedSlugAttempts
+	}
+	var (
+		out public.Membership
+		err error
+	)
+	for attempt := range attempts {
+		if attempt > 0 {
+			teamAgg, createdEvt, err = newCreateTeamAggregate(id, in, now, true)
+			if err != nil {
+				return public.Membership{}, err
+			}
+		}
+		err = s.tx.WithinTeamTx(ctx, id.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+			var txErr error
+			out, txErr = s.createTeamInTx(txCtx, tx, in.OwnerID, teamAgg, createdEvt)
+			return txErr
+		})
+		if err == nil || !autoSlug || !shared.HasCode(err, public.CodeTeamSlugTaken) {
+			return out, err
+		}
+	}
+	return public.Membership{}, err
+}
+
+func newCreateTeamAggregate(
+	id public.TeamID,
+	in public.CreateTeamInput,
+	now time.Time,
+	autoSlug bool,
+) (*domain.Team, public.TeamCreatedV1, error) {
+	slug := in.Slug
+	if autoSlug {
+		if strings.TrimSpace(in.DisplayName) == "" {
+			return nil, public.TeamCreatedV1{}, domain.FieldError("display_name", apperr.ViolationRequired, "display_name is required")
+		}
+		var err error
+		slug, err = domain.GenerateTeamSlug(in.DisplayName)
+		if err != nil {
+			return nil, public.TeamCreatedV1{}, err
+		}
+	}
+	return domain.NewTeam(id, slug, in.DisplayName, in.OwnerID, now)
 }
 
 func (s *Service) createTeamInTx(

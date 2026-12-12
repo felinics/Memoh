@@ -120,6 +120,8 @@ export const ListMyTeamsResponseSchema: GenMessage<ListMyTeamsResponse> = /*@__P
  */
 export type CreateTeamRequest = Message<"memoh.iam.v1.CreateTeamRequest"> & {
   /**
+   * Optional URL-safe team slug; when empty, derived from display_name with a collision-resistant suffix.
+   *
    * @generated from field: string slug = 1;
    */
   slug: string;

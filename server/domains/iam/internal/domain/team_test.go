@@ -1,6 +1,8 @@
 package domain_test
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,4 +185,60 @@ func TestTeamAggregateLifecycleAndInvariants(t *testing.T) {
 		t.Fatalf("Unsuspend on PENDING_DELETION failed: status=%s suspended=%v err=%v", suspTeam.Record.Status, suspTeam.Record.IsSuspended(), err)
 	}
 	_ = apperrtest.RequireError(t, team.Suspend(now), apperr.KindNotFound, public.CodeTeamNotFound)
+}
+
+func TestDeriveSlugBaseAndGenerateTeamSlug(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "standard english", input: "Acme Corp, LLC!", want: "acme-corp-llc"},
+		{name: "diacritics NFKD", input: "Café & Über Lab", want: "cafe-uber-lab"},
+		{name: "apostrophes dropped", input: "Alice's Team’s Hub", want: "alices-teams-hub"},
+		{name: "single letter", input: "A", want: "a"},
+		{name: "fullwidth latin", input: "Ａｃｍｅ ２０２６", want: "acme-2026"},
+		{name: "mixed latin and cjk", input: "Memoh 团队", want: "memoh"},
+		{name: "cjk only fallback", input: "个人空间", want: "team"},
+		{name: "punctuation only fallback", input: " ---___!!! ", want: "team"},
+		{name: "long name truncated cleanly", input: strings.Repeat("a", 39) + " bbb", want: strings.Repeat("a", 39)},
+		{name: "long continuous word truncated", input: strings.Repeat("x", 60), want: strings.Repeat("x", 40)},
+	}
+
+	suffixPattern := regexp.MustCompile(`^[0-9a-hjkmnp-tv-z]{6}$`)
+	for _, tc := range cases {
+		if got := domain.DeriveSlugBase(tc.input); got != tc.want {
+			t.Fatalf("%s: DeriveSlugBase(%q) = %q, want %q", tc.name, tc.input, got, tc.want)
+		}
+
+		slug, err := domain.GenerateTeamSlug(tc.input)
+		if err != nil {
+			t.Fatalf("%s: GenerateTeamSlug(%q) error: %v", tc.name, tc.input, err)
+		}
+		prefix := tc.want + "-"
+		if !strings.HasPrefix(slug, prefix) {
+			t.Fatalf("%s: GenerateTeamSlug(%q) = %q, want prefix %q", tc.name, tc.input, slug, prefix)
+		}
+		suffix := strings.TrimPrefix(slug, prefix)
+		if !suffixPattern.MatchString(suffix) {
+			t.Fatalf("%s: GenerateTeamSlug(%q) suffix %q did not match Crockford Base32 pattern", tc.name, tc.input, suffix)
+		}
+		if norm, normErr := domain.NormalizeSlug(slug); normErr != nil || norm != slug {
+			t.Fatalf("%s: NormalizeSlug(%q) = (%q, %v)", tc.name, slug, norm, normErr)
+		}
+	}
+
+	first, err := domain.GenerateTeamSlug("Acme")
+	if err != nil {
+		t.Fatalf("GenerateTeamSlug first: %v", err)
+	}
+	second, err := domain.GenerateTeamSlug("Acme")
+	if err != nil {
+		t.Fatalf("GenerateTeamSlug second: %v", err)
+	}
+	if first == second {
+		t.Fatalf("expected distinct random suffixes across calls, both returned %q", first)
+	}
 }

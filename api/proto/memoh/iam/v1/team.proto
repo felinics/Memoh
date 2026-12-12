@@ -31,6 +31,7 @@ message ListMyTeamsResponse {
 }
 
 message CreateTeamRequest {
+  // Optional URL-safe team slug; when empty, derived from display_name with a collision-resistant suffix.
   string slug = 1;
   string display_name = 2;
 }

@@ -66,7 +66,7 @@ func (rt *Runtime) teamCommand() *clikit.Command {
 		clikit.Unary("list", "List teams you belong to", rt.teamClient, iamv1connect.TeamServiceClient.ListMyTeams),
 		clikit.Unary("get", "Show the active team", rt.teamClient, iamv1connect.TeamServiceClient.GetCurrentTeam, clikit.Aliases("current")),
 		rt.teamSwitchCommand(),
-		clikit.Unary("create", "Create a new team", rt.teamClient, iamv1connect.TeamServiceClient.CreateTeam, clikit.OptionalArgs("slug", "display_name"), clikit.Require("slug", "display_name")),
+		clikit.Unary("create", "Create a new team", rt.teamClient, iamv1connect.TeamServiceClient.CreateTeam, clikit.OptionalArgs("display_name", "slug"), clikit.Require("display_name")),
 		clikit.Unary("members", "List members of the active team", rt.teamClient, iamv1connect.TeamServiceClient.ListTeamMembers),
 		invite,
 	)

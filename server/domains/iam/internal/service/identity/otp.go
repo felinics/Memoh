@@ -22,12 +22,13 @@ import (
 )
 
 const (
-	otpPurpose            = "LOGIN"
-	rateLimitOTPSend      = "otp.send"
-	rateLimitOTPVerify    = "otp.verify"
-	otpCodeDigits         = 6
-	otpDedupPrefix        = "iam.otp:"
-	primaryMethodEmailOTP = "EMAIL_OTP"
+	otpPurpose               = "LOGIN"
+	rateLimitOTPSend         = "otp.send"
+	rateLimitOTPVerify       = "otp.verify"
+	otpCodeDigits            = 6
+	otpDedupPrefix           = "iam.otp:"
+	primaryMethodEmailOTP    = "EMAIL_OTP"
+	maxGeneratedSlugAttempts = 3
 )
 
 // Sentinel errors signaling optimistic retry races during concurrent signup provisioning.
@@ -551,7 +552,7 @@ func (s *Service) ProvisionVerifiedUser(ctx context.Context, in VerifiedSignup, 
 	case !decision.SingleTenantJoinTeamID.IsZero():
 		err = s.tx.WithinTeamTx(ctx, teamID.UUID(), nil, provision)
 	default:
-		err = s.provisionNewTeamUser(ctx, userID, teamID, provision)
+		err = s.provisionNewTeamUserWithSlugRetry(ctx, userID, teamID, provision)
 	}
 	if err != nil {
 		return public.LoginResult{}, err
@@ -638,6 +639,22 @@ func (s *Service) executeSingleTenantBootstrapTx(
 		UserAgentSummary: domain.SummarizeUserAgent(in.Client.UserAgent),
 	})
 	return out, public.TeamID{}, err
+}
+
+func (s *Service) provisionNewTeamUserWithSlugRetry(
+	ctx context.Context,
+	userID public.UserID,
+	teamID public.TeamID,
+	provision func(context.Context, db.Tx) error,
+) error {
+	var err error
+	for range maxGeneratedSlugAttempts {
+		err = s.provisionNewTeamUser(ctx, userID, teamID, provision)
+		if !shared.HasCode(err, public.CodeTeamSlugTaken) {
+			return err
+		}
+	}
+	return err
 }
 
 func (s *Service) provisionNewTeamUser(
@@ -816,15 +833,22 @@ func (s *Service) joinInitialTeam(
 	if !decision.SingleTenantJoinTeamID.IsZero() {
 		return s.teamSvc.AddMemberToExistingTeamTx(ctx, tx, decision.SingleTenantJoinTeamID, user.ID, public.RoleMember, now)
 	}
-	slug := teamID.UUID().String()
 	displayName := strings.TrimSpace(name)
+	var slug string
 	if decision.SingleTenantBootstrap {
 		slug = s.settings.SingleTenantTeamSlugOrDefault()
 		if displayName == "" {
 			displayName = s.settings.SingleTenantTeamNameOrDefault()
 		}
-	} else if displayName == "" {
-		displayName = s.settings.PersonalTeamNameOrDefault()
+	} else {
+		if displayName == "" {
+			displayName = s.settings.PersonalTeamNameOrDefault()
+		}
+		var slugErr error
+		slug, slugErr = domain.GenerateTeamSlug(displayName)
+		if slugErr != nil {
+			return public.Membership{}, slugErr
+		}
 	}
 	teamAgg, createdEvt, err := domain.NewTeam(teamID, slug, displayName, user.ID, now)
 	if err != nil {

@@ -206,6 +206,12 @@ func assertIAMIdentifierInvariants(t *testing.T, rawToken, rawIdentifier string)
 		}
 	}
 
+	if derived, err := domain.GenerateTeamSlug(rawIdentifier); err != nil {
+		t.Fatalf("GenerateTeamSlug(%q) failed: %v", rawIdentifier, err)
+	} else if norm, normErr := domain.NormalizeSlug(derived); normErr != nil || norm != derived {
+		t.Fatalf("GenerateTeamSlug(%q) = %q failed NormalizeSlug: (%q, %v)", rawIdentifier, derived, norm, normErr)
+	}
+
 	if code, err := domain.NormalizeUserCode(rawToken); err == nil {
 		if len(code) != domain.UserCodeLen {
 			t.Fatalf("NormalizeUserCode(%q) = %q has length %d", rawToken, code, len(code))

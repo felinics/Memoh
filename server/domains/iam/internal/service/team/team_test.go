@@ -3,7 +3,9 @@ package team_test
 import (
 	"bytes"
 	"context"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -26,6 +28,21 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
+
+type collidingTeamRepo struct {
+	*iamtest.TeamRepo
+	failRemaining int
+	seenSlugs     []string
+}
+
+func (r *collidingTeamRepo) InsertTeam(ctx context.Context, tx db.Tx, teamRec public.Team) (public.Team, error) {
+	r.seenSlugs = append(r.seenSlugs, teamRec.Slug)
+	if r.failRemaining > 0 {
+		r.failRemaining--
+		return public.Team{}, apperr.New(apperr.KindConflict, public.CodeTeamSlugTaken, "team slug is already taken")
+	}
+	return r.TeamRepo.InsertTeam(ctx, tx, teamRec)
+}
 
 func TestSingleTxSPIMiddlewareAndPATScopeEnforcementAndPagination(t *testing.T) {
 	t.Parallel()
@@ -845,4 +862,88 @@ func TestTeamListsAuthenticateBeforeOpeningCursor(t *testing.T) {
 		PageToken: "tampered-cursor",
 	})
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
+}
+
+func TestCreateTeamAutoSlugGenerationAndCollisionRetry(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	st := iamtest.NewMemStore()
+	owner := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized, u.DisplayName = "slug-owner@example.com", "slug-owner@example.com", "Slug Owner"
+	})
+	st.Users.Seed(owner)
+
+	repo := &collidingTeamRepo{TeamRepo: st.Teams}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return now })
+	policy := shared.NewPolicy(nil, public.EnvLive)
+	settings := shared.CustomerSettings{MaxTeamsPerUser: 10}
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, nil, nil, clock, settings)
+	svc := team.New(team.Deps{
+		Tx: dbtest.NewFakeTransactor(), Users: st.Users, Teams: repo, TeamMembers: st.Teams,
+		Invitations: st.Invitations, Events: pub, Sessions: sessions, Security: security,
+		Policy: policy, CursorSealer: iamtest.NewTestCursorSealer(), Clock: clock, Settings: settings,
+	})
+
+	// Empty display_name with empty slug still fails validation before touching the store.
+	_, err := svc.CreateTeam(t.Context(), public.CreateTeamInput{OwnerID: owner.ID, DisplayName: "   "})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	if len(repo.seenSlugs) != 0 {
+		t.Fatalf("expected no InsertTeam attempts on blank display_name, saw %v", repo.seenSlugs)
+	}
+
+	// Empty slug derives readable RFC 1123 slugs from DisplayName (including single-letter & CJK fallback).
+	suffixPattern := regexp.MustCompile(`^[0-9a-hjkmnp-tv-z]{6}$`)
+	for _, spec := range []struct {
+		displayName string
+		wantPrefix  string
+	}{
+		{displayName: "Acme Labs", wantPrefix: "acme-labs-"},
+		{displayName: "A", wantPrefix: "a-"},
+		{displayName: "个人空间", wantPrefix: "team-"},
+	} {
+		created, createErr := svc.CreateTeam(t.Context(), public.CreateTeamInput{
+			OwnerID:     owner.ID,
+			DisplayName: spec.displayName,
+		})
+		if createErr != nil {
+			t.Fatalf("CreateTeam(%q) failed: %v", spec.displayName, createErr)
+		}
+		if !strings.HasPrefix(created.Team.Slug, spec.wantPrefix) {
+			t.Fatalf("CreateTeam(%q) slug = %q, want prefix %q", spec.displayName, created.Team.Slug, spec.wantPrefix)
+		}
+		suffix := strings.TrimPrefix(created.Team.Slug, spec.wantPrefix)
+		if !suffixPattern.MatchString(suffix) {
+			t.Fatalf("CreateTeam(%q) suffix = %q, want 6-char Crockford Base32", spec.displayName, suffix)
+		}
+	}
+
+	// Collision on auto-generated slug retries with fresh suffixes and succeeds.
+	repo.seenSlugs = nil
+	repo.failRemaining = 2
+	retried, err := svc.CreateTeam(t.Context(), public.CreateTeamInput{
+		OwnerID:     owner.ID,
+		DisplayName: "Retry Co",
+	})
+	if err != nil {
+		t.Fatalf("CreateTeam auto-slug collision retry failed: %v", err)
+	}
+	if len(repo.seenSlugs) != 3 || !strings.HasPrefix(retried.Team.Slug, "retry-co-") {
+		t.Fatalf("expected 3 attempts ending in retry-co-* slug, got attempts=%v final=%q", repo.seenSlugs, retried.Team.Slug)
+	}
+
+	// Explicit slug must NEVER silently retry or mutate on conflict.
+	repo.seenSlugs = nil
+	repo.failRemaining = 1
+	_, err = svc.CreateTeam(t.Context(), public.CreateTeamInput{
+		OwnerID:     owner.ID,
+		Slug:        "taken-explicit",
+		DisplayName: "Explicit Team",
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindConflict, public.CodeTeamSlugTaken)
+	if len(repo.seenSlugs) != 1 || repo.seenSlugs[0] != "taken-explicit" {
+		t.Fatalf("expected exactly 1 attempt for explicit slug, saw %v", repo.seenSlugs)
+	}
 }

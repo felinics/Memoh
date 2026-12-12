@@ -3,6 +3,8 @@
 package domain
 
 import (
+	"crypto/rand"
+	"encoding/base32"
 	"net/mail"
 	"net/netip"
 	"net/url"
@@ -10,23 +12,34 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 const (
-	maxEmailLen            = 254
-	minSlugLen             = 2
-	maxSlugLen             = 63
-	ipv6MaskPrefixBits     = 48
-	ipv4MaskPrefixBits     = 24
-	maxUserAgentSummaryLen = 120
-	maxReturnPathLen       = 2048
-	maskedLiteral          = "***"
-	rateLimitUnknownIP     = "unknown"
-	paramMin               = "min"
-	paramMax               = "max"
+	maxEmailLen               = 254
+	minSlugLen                = 2
+	maxSlugLen                = 63
+	generatedSlugMaxBaseLen   = 40
+	generatedSlugFallbackBase = "team"
+	generatedSlugSuffixLen    = 6
+	slugSuffixEntropyBytes    = 4
+	slugSuffixAlphabet        = "0123456789abcdefghjkmnpqrstvwxyz"
+	ipv6MaskPrefixBits        = 48
+	ipv4MaskPrefixBits        = 24
+	maxUserAgentSummaryLen    = 120
+	maxReturnPathLen          = 2048
+	maskedLiteral             = "***"
+	rateLimitUnknownIP        = "unknown"
+	paramMin                  = "min"
+	paramMax                  = "max"
+	rightSingleQuotationMark  = '\u2019'
+	modifierLetterApostrophe  = '\u02bc'
 )
+
+var slugSuffixEncoding = base32.NewEncoding(slugSuffixAlphabet).WithPadding(base32.NoPadding)
 
 // NormalizeEmail trims and lowercases an email address and checks basic RFC syntax.
 func NormalizeEmail(rawEmail string) (string, error) {
@@ -97,6 +110,77 @@ func NormalizeSlug(rawSlug string) (string, error) {
 		}
 	}
 	return cleaned, nil
+}
+
+// DeriveSlugBase derives a URL-safe ASCII slug prefix from displayName using NFKD
+// decomposition and RFC 1123 label sanitization, falling back to "team" when no
+// ASCII alphanumeric characters remain.
+func DeriveSlugBase(displayName string) string {
+	decomposed := norm.NFKD.String(displayName)
+	var out strings.Builder
+	out.Grow(min(len(decomposed), generatedSlugMaxBaseLen))
+	pendingHyphen := false
+
+	for _, r := range decomposed {
+		if isIgnoredSlugRune(r) {
+			continue
+		}
+		if ch, ok := asciiSlugRune(r); ok {
+			if !appendSlugRune(&out, ch, pendingHyphen) {
+				break
+			}
+			pendingHyphen = false
+			continue
+		}
+		if out.Len() > 0 {
+			pendingHyphen = true
+		}
+	}
+
+	base := strings.TrimRight(out.String(), "-")
+	if base == "" {
+		return generatedSlugFallbackBase
+	}
+	return base
+}
+
+func isIgnoredSlugRune(r rune) bool {
+	return unicode.Is(unicode.Mn, r) || r == '\'' || r == rightSingleQuotationMark || r == modifierLetterApostrophe
+}
+
+func asciiSlugRune(r rune) (rune, bool) {
+	if r >= 'A' && r <= 'Z' {
+		return r + ('a' - 'A'), true
+	}
+	if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+		return r, true
+	}
+	return 0, false
+}
+
+func appendSlugRune(out *strings.Builder, ch rune, pendingHyphen bool) bool {
+	if pendingHyphen && out.Len() > 0 {
+		if out.Len() >= generatedSlugMaxBaseLen-1 {
+			return false
+		}
+		out.WriteByte('-')
+	}
+	if out.Len() >= generatedSlugMaxBaseLen {
+		return false
+	}
+	out.WriteRune(ch)
+	return true
+}
+
+// GenerateTeamSlug derives an RFC 1123-compliant team slug from displayName with
+// a 6-character cryptographic Crockford Base32 suffix for collision resistance.
+func GenerateTeamSlug(displayName string) (string, error) {
+	var entropy [slugSuffixEntropyBytes]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate team slug")
+	}
+	suffix := slugSuffixEncoding.EncodeToString(entropy[:])[:generatedSlugSuffixLen]
+	return DeriveSlugBase(displayName) + "-" + suffix, nil
 }
 
 // OrdinaryRole reports whether role is assignable via normal membership or invitation flows

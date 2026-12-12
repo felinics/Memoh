@@ -36,9 +36,10 @@ type fakeCustomerServer struct {
 	notificationsv1connect.UnimplementedNotificationServiceHandler
 	sitev1connect.UnimplementedSiteServiceHandler
 
-	polls       atomic.Int32
-	lastAuth    string
-	lastTeamHdr string
+	polls            atomic.Int32
+	lastAuth         string
+	lastTeamHdr      string
+	lastCreateTeamIn *iamv1.CreateTeamRequest
 }
 
 func (s *fakeCustomerServer) StartDeviceAuthorization(_ context.Context, _ *iamv1.StartDeviceAuthorizationRequest) (*iamv1.StartDeviceAuthorizationResponse, error) {
@@ -88,6 +89,19 @@ func (s *fakeCustomerServer) ListMyTeams(_ context.Context, req *iamv1.ListMyTea
 			{Team: &iamv1.Team{Id: "team_1", Slug: "acme", DisplayName: "Acme"}},
 		},
 		NextPageToken: "page-2",
+	}, nil
+}
+
+func (s *fakeCustomerServer) CreateTeam(_ context.Context, req *iamv1.CreateTeamRequest) (*iamv1.CreateTeamResponse, error) {
+	s.lastCreateTeamIn = req
+	slug := req.GetSlug()
+	if slug == "" {
+		slug = "auto-generated-123456"
+	}
+	return &iamv1.CreateTeamResponse{
+		Membership: &iamv1.TeamMembership{
+			Team: &iamv1.Team{Id: "team_new", Slug: slug, DisplayName: req.GetDisplayName()},
+		},
 	}, nil
 }
 
@@ -214,6 +228,24 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	}
 	if svc.lastTeamHdr != "team_2" {
 		t.Fatalf("expected switched team header team_2, got %q", svc.lastTeamHdr)
+	}
+
+	// 4c. Create team requires display_name while keeping slug optional.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"team", "create", "Gamma Labs"}); code != clikit.ExitOK {
+		t.Fatalf("team create (auto slug) exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastCreateTeamIn.GetDisplayName() != "Gamma Labs" || svc.lastCreateTeamIn.GetSlug() != "" {
+		t.Fatalf("unexpected auto-slug CreateTeam request: %+v", svc.lastCreateTeamIn)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"team", "create", "Delta Labs", "delta-labs"}); code != clikit.ExitOK {
+		t.Fatalf("team create (explicit slug) exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastCreateTeamIn.GetDisplayName() != "Delta Labs" || svc.lastCreateTeamIn.GetSlug() != "delta-labs" {
+		t.Fatalf("unexpected explicit-slug CreateTeam request: %+v", svc.lastCreateTeamIn)
 	}
 
 	// 5. Route A extension command works.
