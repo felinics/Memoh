@@ -25,7 +25,7 @@ export function ModalShell({
   title,
   ariaTitle,
   sidebar,
-  sidebarWidth = 224,
+  sidebarWidth = 228,
   closeLabel,
   menuLabel,
   scrollResetKey,
@@ -39,6 +39,7 @@ export function ModalShell({
 
   const [mobileNavKey, setMobileNavKey] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const sidebarBodyRef = useRef<HTMLDivElement>(null);
   const currentKey = `${scrollResetKey ?? ''}:${open ? '1' : '0'}`;
   const mobileNavOpen = mobileNavKey === currentKey;
 
@@ -48,10 +49,22 @@ export function ModalShell({
     }
   }, [currentKey]);
 
+  useEffect(() => {
+    const node = sidebarBodyRef.current;
+    if (!node || !mobileNavOpen) return undefined;
+    const handleNavActivation = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('button, a, [role="menuitem"], [role="tab"]')) {
+        setMobileNavKey(null);
+      }
+    };
+    node.addEventListener('click', handleNavActivation);
+    return () => node.removeEventListener('click', handleNavActivation);
+  }, [mobileNavOpen]);
+
   return (
     <BaseDialog.Root open={open} onOpenChange={onOpenChange}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-scrim transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-scrim transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:pointer-events-none data-[ending-style]:opacity-0" />
         <BaseDialog.Viewport
           onPointerDown={(event) => {
             if (open && event.button === 0 && event.target === event.currentTarget) {
@@ -62,18 +75,10 @@ export function ModalShell({
         >
           <BaseDialog.Popup
             className={cn(
-              'surface-neutral-scope relative flex h-[calc(100dvh-16px)] w-full flex-row overflow-hidden rounded-[var(--radius-modal)] border border-menu-border bg-modal text-ink shadow-[var(--modal-shadow)] outline-none transition-[transform,opacity] duration-150 data-[starting-style]:scale-97 data-[starting-style]:opacity-0 data-[ending-style]:scale-97 data-[ending-style]:opacity-0 sm:h-[min(780px,calc(100dvh-48px))] md:w-[min(980px,calc(100vw-32px))]',
+              'surface-neutral-scope relative flex h-[calc(100dvh-16px)] w-full flex-row overflow-hidden rounded-[var(--radius-modal)] border border-menu-border bg-modal text-ink shadow-[var(--modal-shadow)] outline-none transition-[transform,opacity] duration-150 data-[starting-style]:scale-97 data-[starting-style]:opacity-0 data-[ending-style]:pointer-events-none data-[ending-style]:scale-97 data-[ending-style]:opacity-0 sm:h-[min(800px,calc(100dvh-40px))] md:w-[min(1080px,calc(100vw-32px))]',
               className,
             )}
           >
-            <BaseDialog.Close
-              render={
-                <IconButton label={resolvedCloseLabel} size="sm" className="absolute top-3 right-3 z-20">
-                  <X size={16} strokeWidth={1.65} aria-hidden="true" />
-                </IconButton>
-              }
-            />
-
             {sidebar && mobileNavOpen && (
               <div
                 aria-hidden="true"
@@ -85,6 +90,7 @@ export function ModalShell({
             {sidebar && (
               <nav
                 aria-label={resolvedAriaTitle}
+                data-mobile-open={mobileNavOpen ? 'true' : 'false'}
                 style={{ width: sidebarWidth }}
                 className={cn(
                   'flex h-full shrink-0 flex-col border-r border-line text-sidebar-ink max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:max-w-[calc(100%-48px)] max-md:bg-modal max-md:shadow-[var(--modal-shadow)] max-md:transition-transform max-md:duration-200',
@@ -97,14 +103,16 @@ export function ModalShell({
                     <X size={15} strokeWidth={1.65} aria-hidden="true" />
                   </IconButton>
                 </div>
-                {sidebar}
+                <div ref={sidebarBodyRef} className="flex min-h-0 flex-1 flex-col">
+                  {sidebar}
+                </div>
               </nav>
             )}
 
-            <div ref={contentRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pt-5 pb-8 sm:px-7 sm:pt-8">
-              <div className="mx-auto flex w-full max-w-[640px] flex-col gap-5">
-                {title ? (
-                  <div className="flex h-8 shrink-0 items-center gap-2 pr-8 md:pr-0">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="shrink-0 px-4 pt-4 pb-2.5 sm:px-8 sm:pt-6 sm:pb-3">
+                <div className="mx-auto flex min-h-8 w-full max-w-[760px] items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     {sidebar && (
                       <IconButton
                         label={resolvedMenuLabel}
@@ -115,14 +123,26 @@ export function ModalShell({
                         <Menu size={16} strokeWidth={1.75} aria-hidden="true" />
                       </IconButton>
                     )}
-                    <BaseDialog.Title className="min-w-0 flex-1 truncate text-[17px] leading-snug font-medium text-ink">
-                      {title}
-                    </BaseDialog.Title>
+                    {title ? (
+                      <BaseDialog.Title className="min-w-0 flex-1 truncate text-[18px] leading-snug font-semibold tracking-[-0.26px] text-ink">
+                        {title}
+                      </BaseDialog.Title>
+                    ) : (
+                      <BaseDialog.Title className="sr-only">{resolvedAriaTitle}</BaseDialog.Title>
+                    )}
                   </div>
-                ) : (
-                  <BaseDialog.Title className="sr-only">{resolvedAriaTitle}</BaseDialog.Title>
-                )}
-                {children}
+                  <BaseDialog.Close
+                    render={
+                      <IconButton label={resolvedCloseLabel} size="sm" className="shrink-0">
+                        <X size={16} strokeWidth={1.65} aria-hidden="true" />
+                      </IconButton>
+                    }
+                  />
+                </div>
+              </div>
+
+              <div ref={contentRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pt-1 pb-8 sm:px-8">
+                <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5">{children}</div>
               </div>
             </div>
           </BaseDialog.Popup>

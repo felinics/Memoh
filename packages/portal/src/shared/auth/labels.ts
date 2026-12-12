@@ -1,0 +1,106 @@
+import type { PortalMessages } from '#shared/i18n';
+import {
+  AUTH_METHOD_EMAIL_OTP,
+  AUTH_METHOD_OAUTH_PREFIX,
+  AUTH_METHOD_PASSKEY,
+  AUTH_METHOD_PASSWORD,
+  FEATURE_IAM_EMAIL_CHANGE,
+  FEATURE_IAM_INVITE_EMAIL,
+  FEATURE_IAM_INVITE_LINK,
+  FEATURE_IAM_MULTI_TEAM,
+  FEATURE_IAM_PASSKEY,
+  FEATURE_IAM_TOTP,
+  FEATURE_NOTIFICATIONS_IN_APP,
+} from './capabilities';
+
+function humanizeWireToken(raw: string): string {
+  const cleaned = raw.trim().replaceAll(/[._-]+/g, ' ');
+  if (!cleaned) return '';
+  return cleaned.replaceAll(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+export function formatOAuthProviderName(provider: string, m: PortalMessages): string {
+  switch (provider.trim().toLowerCase()) {
+    case 'google':
+      return 'Google';
+    case 'github':
+      return 'GitHub';
+    case 'microsoft':
+      return 'Microsoft';
+    case 'apple':
+      return 'Apple';
+    case 'oidc':
+      return m.account_oauthProviderOidc();
+    default:
+      return humanizeWireToken(provider) || provider;
+  }
+}
+
+export function formatTeamRoleLabel(role: string, m: PortalMessages): string {
+  switch (role.trim().toUpperCase()) {
+    case 'OWNER':
+      return m.team_role_owner();
+    case 'ADMIN':
+      return m.team_role_admin();
+    case 'MEMBER':
+      return m.team_role_member();
+    default:
+      return humanizeWireToken(role.toLowerCase()) || role;
+  }
+}
+
+export function formatInvitationStatusLabel(status: string, m: PortalMessages): string {
+  switch (status.trim().toUpperCase()) {
+    case 'PENDING':
+      return m.team_invitationStatus_pending();
+    case 'ACCEPTED':
+      return m.team_invitationStatus_accepted();
+    case 'DECLINED':
+      return m.team_invitationStatus_declined();
+    case 'EXPIRED':
+      return m.team_invitationStatus_expired();
+    case 'REVOKED':
+      return m.team_invitationStatus_revoked();
+    default:
+      return humanizeWireToken(status.toLowerCase()) || status;
+  }
+}
+
+export function formatEditionLabel(edition: string, m: PortalMessages): string {
+  const normalized = edition.trim().toLowerCase();
+  if (!normalized) return '—';
+  if (normalized === 'oss') return m.about_editionOss();
+  return humanizeWireToken(normalized);
+}
+
+export function formatAuthMethodLabel(method: string, m: PortalMessages): string {
+  const normalized = method.trim().toLowerCase();
+  if (normalized === AUTH_METHOD_PASSWORD) return m.about_authMethodPassword();
+  if (normalized === AUTH_METHOD_EMAIL_OTP) return m.about_authMethodEmailOtp();
+  if (normalized === AUTH_METHOD_PASSKEY) return m.about_authMethodPasskey();
+  if (normalized.startsWith(AUTH_METHOD_OAUTH_PREFIX)) {
+    return formatOAuthProviderName(normalized.slice(AUTH_METHOD_OAUTH_PREFIX.length), m);
+  }
+  return humanizeWireToken(normalized) || method;
+}
+
+export function formatSiteFeatureLabel(feature: string, m: PortalMessages): string {
+  switch (feature.trim().toLowerCase()) {
+    case FEATURE_IAM_EMAIL_CHANGE:
+      return m.about_feature_iam_email_change();
+    case FEATURE_IAM_INVITE_EMAIL:
+      return m.about_feature_iam_invite_email();
+    case FEATURE_IAM_INVITE_LINK:
+      return m.about_feature_iam_invite_link();
+    case FEATURE_IAM_MULTI_TEAM:
+      return m.about_feature_iam_multi_team();
+    case FEATURE_IAM_PASSKEY:
+      return m.about_feature_iam_passkey();
+    case FEATURE_IAM_TOTP:
+      return m.about_feature_iam_totp();
+    case FEATURE_NOTIFICATIONS_IN_APP:
+      return m.about_feature_notifications_in_app();
+    default:
+      return humanizeWireToken(feature) || feature;
+  }
+}

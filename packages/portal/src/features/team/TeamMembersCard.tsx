@@ -21,6 +21,7 @@ import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { formatTeamRoleLabel } from '#shared/auth/labels';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
@@ -209,18 +210,18 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
                                 updateMemberRoleMutation.mutate({ userId: member.userId, role: event.target.value })
                               }
                               options={[
-                                { value: 'ADMIN', label: 'ADMIN' },
-                                { value: 'MEMBER', label: 'MEMBER' },
+                                { value: 'ADMIN', label: formatTeamRoleLabel('ADMIN', m) },
+                                { value: 'MEMBER', label: formatTeamRoleLabel('MEMBER', m) },
                               ]}
                             />
                           </div>
                         ) : (
-                          <Badge tone={isOwner ? 'accent' : 'neutral'}>{member.role}</Badge>
+                          <Badge tone={isOwner ? 'accent' : 'neutral'}>{formatTeamRoleLabel(member.role, m)}</Badge>
                         )}
                         {isCurrentOwner && !isOwner && !isSelf && (
                           <Button
                             variant="ghost"
-                            size="xs"
+                            size="sm"
                             data-sentry-unmask=""
                             disabled={memberMutationBusy}
                             onClick={() => setTransferTargetUserId(member.userId)}
@@ -231,7 +232,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
                         {canManageTeam && !isOwner && !isSelf && (
                           <Button
                             variant="dangerGhost"
-                            size="xs"
+                            size="sm"
                             data-sentry-unmask=""
                             disabled={memberMutationBusy}
                             onClick={() => setRemoveTargetUserId(member.userId)}

@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Button, FieldStack, SecretInput, SettingsRow, SettingsSection, Skeleton, Switch } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -12,13 +13,15 @@ import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-const passwordSchema = z.object({
-  currentPassword: z.string(),
-  newPassword: z.string().min(1),
-  revokeOthers: z.boolean(),
-});
+function createPasswordSchema(passwordRequiredError: string) {
+  return z.object({
+    currentPassword: z.string(),
+    newPassword: z.string().min(1, passwordRequiredError),
+    revokeOthers: z.boolean(),
+  });
+}
 
-type PasswordFormValues = z.infer<typeof passwordSchema>;
+type PasswordFormValues = z.infer<ReturnType<typeof createPasswordSchema>>;
 
 export interface PasswordCardProps {
   readonly hasPassword: boolean;
@@ -39,6 +42,9 @@ export function PasswordCard({
   const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const { runWithStepUp } = useStepUp();
+
+  const passwordRequiredError = m.auth_validationPasswordRequired();
+  const passwordSchema = useMemo(() => createPasswordSchema(passwordRequiredError), [passwordRequiredError]);
 
   const {
     control,

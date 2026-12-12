@@ -4,7 +4,7 @@ import { Button, CalloutBanner, FieldError, FieldStack, Input, Spinner } from '@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -18,6 +18,7 @@ import {
   isTransientLoadError,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { formatTeamRoleLabel } from '#shared/auth/labels';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
@@ -33,13 +34,15 @@ interface TerminalNoticeState {
   readonly text: string;
 }
 
-const signupCompleteSchema = z.object({
-  displayName: z.string().trim().max(120),
-  teamDisplayName: z.string().trim().max(120),
-  agreed: z.boolean(),
-});
+function createSignupCompleteSchema(maxLengthError: string) {
+  return z.object({
+    displayName: z.string().trim().max(120, maxLengthError),
+    teamDisplayName: z.string().trim().max(120, maxLengthError),
+    agreed: z.boolean(),
+  });
+}
 
-type SignupCompleteFormValues = z.infer<typeof signupCompleteSchema>;
+type SignupCompleteFormValues = z.infer<ReturnType<typeof createSignupCompleteSchema>>;
 
 interface SignupCompleteFormProps {
   readonly pending: PendingSignup;
@@ -69,6 +72,9 @@ function SignupCompleteForm({
   const [formNotice, setFormNotice] = useState<TerminalNoticeState | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [canceling, setCanceling] = useState(false);
+
+  const maxLengthError = m.error_violation_max_length_max({ max: '120' });
+  const signupCompleteSchema = useMemo(() => createSignupCompleteSchema(maxLengthError), [maxLengthError]);
 
   const {
     control,
@@ -235,13 +241,13 @@ function SignupCompleteForm({
         </div>
 
         {isJoinInvited && invitedTeamName && (
-          <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-line bg-inset/70 px-3 py-2 text-[12.5px]">
+          <div className="login-readonly-row flex items-center justify-between gap-2 px-3 py-2 text-[12.5px]">
             <span data-sentry-unmask="" className="shrink-0 text-ink-3">
               {m.auth_signupJoiningTeamLabel()}
             </span>
             <span className="min-w-0 truncate font-medium text-ink">
               {invitedTeamName}
-              {pending.invitedRole ? ` · ${pending.invitedRole}` : ''}
+              {pending.invitedRole ? ` · ${formatTeamRoleLabel(pending.invitedRole, m)}` : ''}
             </span>
           </div>
         )}
@@ -408,9 +414,9 @@ export function SignupCompletePage() {
               data-sentry-unmask=""
               loading={pendingQuery.isFetching}
               onClick={() => void pendingQuery.refetch()}
-              className="h-[38px] w-full rounded-[var(--radius-md)]"
+              className="login-oauth-btn w-full"
             >
-              {m.common_retry()}
+              <span className="login-oauth-label">{m.common_retry()}</span>
             </Button>
             <button
               type="button"

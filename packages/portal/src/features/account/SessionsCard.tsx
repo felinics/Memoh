@@ -22,6 +22,36 @@ import { formatDateTime } from '#shared/lib/format';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
+function formatSessionAgent(summary: string, fallbackId: string): string {
+  const raw = summary.trim();
+  if (!raw) return fallbackId.slice(0, 8);
+  const browser = /Edg(?:A|iOS)?\//i.test(raw)
+    ? 'Edge'
+    : /OPR\/|Opera/i.test(raw)
+      ? 'Opera'
+      : /Firefox\/|FxiOS\//i.test(raw)
+        ? 'Firefox'
+        : /Chrome\/|CriOS\//i.test(raw)
+          ? 'Chrome'
+          : /Safari\//i.test(raw)
+            ? 'Safari'
+            : null;
+  const os = /iPhone|iPad|iOS/i.test(raw)
+    ? 'iOS'
+    : /Android/i.test(raw)
+      ? 'Android'
+      : /Mac OS X|Macintosh|macOS/i.test(raw)
+        ? 'macOS'
+        : /Windows/i.test(raw)
+          ? 'Windows'
+          : /Linux/i.test(raw)
+            ? 'Linux'
+            : null;
+  if (browser && os) return `${browser} · ${os}`;
+  if (browser) return browser;
+  return raw;
+}
+
 export function SessionsCard() {
   const m = useMessages();
   const { locale } = useLocale();
@@ -127,7 +157,7 @@ export function SessionsCard() {
             {sessions.length === 0 ? (
               <SettingsRow>
                 <span data-sentry-unmask="" className="text-[13px] text-ink-3">
-                  {m.common_empty()}
+                  {m.account_noSessions()}
                 </span>
               </SettingsRow>
             ) : (
@@ -140,8 +170,10 @@ export function SessionsCard() {
                     key={session.id}
                     leading={<Laptop size={15} className="text-ink-2" />}
                     label={
-                      <span className="inline-flex items-center gap-2">
-                        <span>{session.userAgentSummary || session.id.slice(0, 8)}</span>
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <span className="truncate" title={session.userAgentSummary || undefined}>
+                          {formatSessionAgent(session.userAgentSummary, session.id)}
+                        </span>
                         {session.isCurrent && (
                           <Badge tone="accent" data-sentry-unmask="">
                             {m.common_current()}
@@ -154,7 +186,7 @@ export function SessionsCard() {
                     {!session.isCurrent && (
                       <Button
                         variant="dangerGhost"
-                        size="xs"
+                        size="sm"
                         data-sentry-unmask=""
                         disabled={sessionBusy}
                         onClick={() => setRevokeTargetId(session.id)}

@@ -31,7 +31,7 @@ export function TeamSection() {
   if (!activeTeamId) {
     return (
       <>
-        <SettingsSection title={m.team_infoSection()}>
+        <SettingsSection title={m.team_infoSection()} unframed>
           <EmptyState
             icon={<Users size={18} />}
             title={<span data-sentry-unmask="">{m.team_noTeamTitle()}</span>}

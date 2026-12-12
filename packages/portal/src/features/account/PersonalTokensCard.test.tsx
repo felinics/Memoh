@@ -315,6 +315,10 @@ describe('PersonalTokensCard', () => {
     const revokeButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Revoke' });
     const rotateButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Rotate' });
     await user.click(revokeButtons[0]);
+    expect(mocks.revokePersonalAccessToken).not.toHaveBeenCalled();
+
+    const confirmDialog = await screen.findByRole('alertdialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Revoke' }));
 
     await waitFor(() => {
       expect(revokeButtons[0]?.getAttribute('data-loading')).toBe('true');

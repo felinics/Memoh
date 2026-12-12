@@ -78,6 +78,7 @@ export function MfaPasskeyCard() {
   const [passkeyDialogOpen, setPasskeyDialogOpen] = useState(false);
   const [passkeyNickname, setPasskeyNickname] = useState('');
   const [pendingDeletePasskeyId, setPendingDeletePasskeyId] = useState<string | null>(null);
+  const [deleteTargetPasskeyId, setDeleteTargetPasskeyId] = useState<string | null>(null);
 
   const mfaQuery = useQuery({
     queryKey: portalQueryKeys.mfaStatus,
@@ -178,6 +179,7 @@ export function MfaPasskeyCard() {
       setPendingDeletePasskeyId(passkeyId);
     },
     onSuccess() {
+      setDeleteTargetPasskeyId(null);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
       toast.success(m.common_saved());
@@ -242,10 +244,11 @@ export function MfaPasskeyCard() {
               label={<span data-sentry-unmask="">{m.account_totpStatus()}</span>}
               description={
                 mfa?.totpEnabled ? (
-                  <>
-                    <span data-sentry-unmask="">{m.common_enabled()}</span>
-                    {` · ${mfa.recoveryCodesRemaining} recovery codes`}
-                  </>
+                  mfa.recoveryCodesRemaining === 1 ? (
+                    m.account_totpEnabledStatusOne()
+                  ) : (
+                    m.account_totpEnabledStatus({ count: String(mfa.recoveryCodesRemaining) })
+                  )
                 ) : (
                   <span data-sentry-unmask="">{m.common_disabled()}</span>
                 )
@@ -255,7 +258,7 @@ export function MfaPasskeyCard() {
                 <div className="flex items-center gap-1.5">
                   <Button
                     variant="secondary"
-                    size="xs"
+                    size="sm"
                     data-sentry-unmask=""
                     loading={regenRecoveryMutation.isPending}
                     disabled={totpRowBusy}
@@ -265,7 +268,7 @@ export function MfaPasskeyCard() {
                   </Button>
                   <Button
                     variant="dangerGhost"
-                    size="xs"
+                    size="sm"
                     data-sentry-unmask=""
                     loading={disableTotpMutation.isPending}
                     disabled={totpRowBusy}
@@ -277,7 +280,7 @@ export function MfaPasskeyCard() {
               ) : (
                 <Button
                   variant="secondary"
-                  size="xs"
+                  size="sm"
                   data-sentry-unmask=""
                   loading={beginTotpMutation.isPending}
                   disabled={totpRowBusy}
@@ -353,16 +356,16 @@ export function MfaPasskeyCard() {
                     <div className="flex items-center gap-2">
                       {pk.backupState && (
                         <Badge tone="neutral" data-sentry-unmask="">
-                          Synced
+                          {m.account_passkeySynced()}
                         </Badge>
                       )}
                       <Button
                         variant="dangerGhost"
-                        size="xs"
+                        size="sm"
                         aria-label={m.common_delete()}
                         loading={deletingThis}
                         disabled={passkeyRowBusy}
-                        onClick={() => deletePasskeyMutation.mutate(pk.id)}
+                        onClick={() => setDeleteTargetPasskeyId(pk.id)}
                       >
                         {!deletingThis && <Trash2 size={13} />}
                       </Button>
@@ -409,7 +412,7 @@ export function MfaPasskeyCard() {
               <Button
                 type="button"
                 variant="secondary"
-                size="xs"
+                size="sm"
                 data-sentry-unmask=""
                 onClick={() => downloadRecoveryCodesFile(recoveryCodes)}
               >
@@ -547,6 +550,24 @@ export function MfaPasskeyCard() {
         tone="danger"
         loading={regenRecoveryMutation.isPending}
         onConfirm={() => regenRecoveryMutation.mutate()}
+      />
+
+      <AlertDialog
+        open={deleteTargetPasskeyId !== null}
+        onOpenChange={(next) => {
+          if (!next && !deletePasskeyMutation.isPending) setDeleteTargetPasskeyId(null);
+        }}
+        title={<span data-sentry-unmask="">{m.account_deletePasskeyConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.account_deletePasskeyConfirmDesc()}</span>}
+        confirmLabel={m.common_delete()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={deletePasskeyMutation.isPending}
+        onConfirm={() => {
+          if (deleteTargetPasskeyId) {
+            deletePasskeyMutation.mutate(deleteTargetPasskeyId);
+          }
+        }}
       />
 
       <Dialog

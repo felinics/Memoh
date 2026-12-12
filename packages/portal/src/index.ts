@@ -196,6 +196,12 @@ export {
   usePortalLifecycle,
   type PortalLifecycleHandlers,
 } from './shared/auth/lifecycleContext';
+export {
+  PortalSiteFeatureProvider,
+  useSiteFeatureFormatter,
+  type PortalSiteFeatureProviderProps,
+  type SiteFeatureLabelResolver,
+} from './shared/auth/siteFeatureContext';
 export { buildOAuthStartUrl, type OAuthStartOptions } from './shared/auth/oauth';
 export { sanitizeReturnTo } from './shared/auth/returnTo';
 export {

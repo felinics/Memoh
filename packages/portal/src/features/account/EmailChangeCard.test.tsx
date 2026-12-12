@@ -241,6 +241,6 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
       </QueryClientProvider>,
     );
     expect(screen.getByText('Primary email')).toBeTruthy();
-    expect(screen.getAllByText('selfhost-oidc@example.com')).toHaveLength(2);
+    expect(screen.getAllByText('selfhost-oidc@example.com')).toHaveLength(1);
   });
 });

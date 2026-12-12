@@ -51,13 +51,17 @@ export function DangerZoneCard() {
     <>
       <SettingsSection title={m.account_dangerSection()}>
         <SettingsRow
-          label={<span data-sentry-unmask="">{m.account_deleteAccount()}</span>}
+          label={
+            <span data-sentry-unmask="" className="font-medium text-danger">
+              {m.account_deleteAccount()}
+            </span>
+          }
           description={<span data-sentry-unmask="">{m.account_deleteAccountDesc()}</span>}
           stack="sm"
         >
           <Button
             variant="dangerGhost"
-            size="xs"
+            size="sm"
             data-sentry-unmask=""
             disabled={deleteMutation.isPending}
             onClick={() => setConfirmOpen(true)}

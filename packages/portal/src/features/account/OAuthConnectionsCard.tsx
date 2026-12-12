@@ -1,4 +1,4 @@
-import { Button, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
+import { AlertDialog, Button, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -7,11 +7,13 @@ import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
+import { formatOAuthProviderName } from '#shared/auth/labels';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { buildSettingsHref } from '#shared/lib/settingsHash';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { OAuthProviderIcon } from '#shared/ui/OAuthProviderIcon';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 interface PendingOAuthAction {
@@ -26,6 +28,7 @@ export function OAuthConnectionsCard() {
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
   const [pendingAction, setPendingAction] = useState<PendingOAuthAction | null>(null);
+  const [unlinkTargetProvider, setUnlinkTargetProvider] = useState<string | null>(null);
 
   const authCaps = parseAuthCapabilities(siteMetaQuery.data?.capabilities, false);
 
@@ -65,6 +68,7 @@ export function OAuthConnectionsCard() {
       setPendingAction({ kind: 'unlink', provider });
     },
     onSuccess() {
+      setUnlinkTargetProvider(null);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.oauthIdentities });
       toast.success(m.common_saved());
     },
@@ -129,53 +133,81 @@ export function OAuthConnectionsCard() {
     );
   }
 
+  const unlinkProviderName = unlinkTargetProvider ? formatOAuthProviderName(unlinkTargetProvider, m) : '';
+
   return (
-    <SettingsSection title={m.account_oauthSection()}>
-      {oauthQuery.isError && (
-        <div className="p-3">
-          <InlineRefreshErrorBanner
-            error={oauthQuery.error}
-            onRetry={() => void oauthQuery.refetch()}
-            retrying={oauthQuery.isFetching}
-          />
-        </div>
-      )}
-      {linked.map((identity) => (
-        <SettingsRow key={identity.id} label={identity.provider} description={identity.providerEmail || identity.id}>
-          <Button
-            variant="dangerGhost"
-            size="xs"
-            data-sentry-unmask=""
-            loading={
-              unlinkMutation.isPending &&
-              pendingAction?.kind === 'unlink' &&
-              pendingAction.provider === identity.provider
-            }
-            disabled={rowBusy}
-            onClick={() => unlinkMutation.mutate(identity.provider)}
+    <>
+      <SettingsSection title={m.account_oauthSection()}>
+        {oauthQuery.isError && (
+          <div className="p-3">
+            <InlineRefreshErrorBanner
+              error={oauthQuery.error}
+              onRetry={() => void oauthQuery.refetch()}
+              retrying={oauthQuery.isFetching}
+            />
+          </div>
+        )}
+        {linked.map((identity) => (
+          <SettingsRow
+            key={identity.id}
+            leading={<OAuthProviderIcon provider={identity.provider} />}
+            label={formatOAuthProviderName(identity.provider, m)}
+            description={identity.providerEmail || identity.id}
           >
-            {m.account_unlink()}
-          </Button>
-        </SettingsRow>
-      ))}
-      {linkableProviders.map((provider) => (
-        <SettingsRow
-          key={`link:${provider}`}
-          label={provider}
-          description={<span data-sentry-unmask="">{m.common_disabled()}</span>}
-        >
-          <Button
-            variant="secondary"
-            size="xs"
-            data-sentry-unmask=""
-            loading={pendingAction?.kind === 'link' && pendingAction.provider === provider}
-            disabled={rowBusy}
-            onClick={() => linkMutation.mutate(provider)}
+            <Button
+              variant="dangerGhost"
+              size="sm"
+              data-sentry-unmask=""
+              loading={
+                unlinkMutation.isPending &&
+                pendingAction?.kind === 'unlink' &&
+                pendingAction.provider === identity.provider
+              }
+              disabled={rowBusy}
+              onClick={() => setUnlinkTargetProvider(identity.provider)}
+            >
+              {m.account_unlink()}
+            </Button>
+          </SettingsRow>
+        ))}
+        {linkableProviders.map((provider) => (
+          <SettingsRow
+            key={`link:${provider}`}
+            leading={<OAuthProviderIcon provider={provider} />}
+            label={formatOAuthProviderName(provider, m)}
+            description={<span data-sentry-unmask="">{m.account_oauthNotConnected()}</span>}
           >
-            {m.account_linkProvider()}
-          </Button>
-        </SettingsRow>
-      ))}
-    </SettingsSection>
+            <Button
+              variant="secondary"
+              size="sm"
+              data-sentry-unmask=""
+              loading={pendingAction?.kind === 'link' && pendingAction.provider === provider}
+              disabled={rowBusy}
+              onClick={() => linkMutation.mutate(provider)}
+            >
+              {m.account_linkProvider()}
+            </Button>
+          </SettingsRow>
+        ))}
+      </SettingsSection>
+
+      <AlertDialog
+        open={unlinkTargetProvider !== null}
+        onOpenChange={(next) => {
+          if (!next && !unlinkMutation.isPending) setUnlinkTargetProvider(null);
+        }}
+        title={m.account_oauthUnlinkConfirmTitle({ provider: unlinkProviderName })}
+        description={<span data-sentry-unmask="">{m.account_oauthUnlinkConfirmDesc()}</span>}
+        confirmLabel={m.account_unlink()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={unlinkMutation.isPending}
+        onConfirm={() => {
+          if (unlinkTargetProvider) {
+            unlinkMutation.mutate(unlinkTargetProvider);
+          }
+        }}
+      />
+    </>
   );
 }

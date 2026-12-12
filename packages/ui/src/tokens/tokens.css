@@ -641,6 +641,18 @@
     user-select: text;
   }
 
+  /* Strip native dropdown arrows consistently across WebKit/Blink so Select renders only its custom chevron. */
+  select[data-slot='select'] {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: none;
+  }
+
+  select[data-slot='select']::picker-icon {
+    display: none;
+  }
+
   /* Light mode uses solid stroke weights; dark mode CJK de-emphasizes weights to prevent OLED halation. */
   :root:not(.dark) body {
     font-weight: 420;

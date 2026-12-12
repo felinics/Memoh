@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { MfaPasskeyCard } from './MfaPasskeyCard';
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   confirmTOTPEnrollment: vi.fn<(req: unknown) => Promise<unknown>>(),
   disableTOTP: vi.fn<() => Promise<unknown>>(),
   regenerateRecoveryCodes: vi.fn<() => Promise<unknown>>(),
+  deletePasskey: vi.fn<(req: unknown) => Promise<unknown>>(),
   qrToDataURL: vi.fn<(value: string, options: unknown) => Promise<string>>(),
 }));
 
@@ -27,6 +28,7 @@ vi.mock('#shared/api/clients', () => ({
     confirmTOTPEnrollment: mocks.confirmTOTPEnrollment,
     disableTOTP: mocks.disableTOTP,
     regenerateRecoveryCodes: mocks.regenerateRecoveryCodes,
+    deletePasskey: mocks.deletePasskey,
   },
 }));
 
@@ -168,5 +170,36 @@ describe('MfaPasskeyCard', () => {
     expect(qrImg.hasAttribute('data-sentry-unblock')).toBe(false);
     expect(qrImg.closest('[data-sentry-block]')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Confirm' }).closest('[data-sentry-unmask]')).toBeTruthy();
+  });
+
+  it('localizes recovery codes status and Synced passkey badge and confirms passkey deletion via AlertDialog', async () => {
+    const user = userEvent.setup();
+    setActiveLocale('ja-JP');
+    const ja = getMessages('ja-JP');
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      recoveryCodesRemaining: 4,
+    });
+    mocks.listPasskeys.mockResolvedValue({
+      items: [{ id: 'pk_1', nickname: 'MacBook Pro', backupState: true }],
+    });
+    mocks.deletePasskey.mockResolvedValueOnce({});
+
+    renderMfaCard();
+
+    expect(await screen.findByText(ja.account_totpEnabledStatus({ count: '4' }))).toBeTruthy();
+    expect(screen.getByText(ja.account_passkeySynced())).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: ja.common_delete() }));
+    expect(mocks.deletePasskey).not.toHaveBeenCalled();
+
+    const confirmDialog = await screen.findByRole('alertdialog');
+    expect(within(confirmDialog).getByText(ja.account_deletePasskeyConfirmTitle())).toBeTruthy();
+    await user.click(within(confirmDialog).getByRole('button', { name: ja.common_delete() }));
+
+    await waitFor(() => {
+      expect(mocks.deletePasskey).toHaveBeenCalledWith({ passkeyId: 'pk_1' });
+    });
   });
 });

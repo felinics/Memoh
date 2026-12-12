@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { User } from '@memoh/api-sdk';
 import { Avatar, Button, FieldError, Input, Select, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -11,12 +12,14 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { SUPPORTED_LOCALES, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-const profileSchema = z.object({
-  displayName: z.string().trim().max(120),
-  locale: z.string().trim().min(1),
-});
+function createProfileSchema(messages: { readonly maxLength: string; readonly required: string }) {
+  return z.object({
+    displayName: z.string().trim().max(120, messages.maxLength),
+    locale: z.string().trim().min(1, messages.required),
+  });
+}
 
-type ProfileFormValues = z.infer<typeof profileSchema>;
+type ProfileFormValues = z.infer<ReturnType<typeof createProfileSchema>>;
 
 export interface ProfileCardProps {
   readonly user: User | undefined;
@@ -39,6 +42,13 @@ export function ProfileCard({
   const { locale, setLocale } = useLocale();
   const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
+
+  const maxLengthError = m.error_violation_max_length_max({ max: '120' });
+  const requiredError = m.error_violation_required();
+  const profileSchema = useMemo(
+    () => createProfileSchema({ maxLength: maxLengthError, required: requiredError }),
+    [maxLengthError, requiredError],
+  );
 
   const {
     register,
@@ -137,14 +147,16 @@ export function ProfileCard({
           </Button>
         }
       >
-        <SettingsRow className="py-3">
+        <SettingsRow className="py-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-3.5">
             <Avatar name={identityName || undefined} size="lg" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[14.5px] font-medium text-ink">
                 {user?.displayName || user?.email || '—'}
               </div>
-              {user?.email && <div className="mt-0.5 truncate text-[12.5px] text-ink-3 select-text">{user.email}</div>}
+              {!showEmailRow && user?.displayName && user?.email && (
+                <div className="mt-0.5 truncate text-[12.5px] text-ink-3 select-text">{user.email}</div>
+              )}
             </div>
           </div>
         </SettingsRow>

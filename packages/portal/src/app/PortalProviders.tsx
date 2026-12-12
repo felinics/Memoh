@@ -14,6 +14,7 @@ import { PortalScopeProvider } from '#shared/api/scopeContext';
 import type { ScopeDomainLabelResolver, ScopeLabelResolver } from '#shared/api/scopes';
 import { portalTransport } from '#shared/api/transport';
 import { PortalLifecycleContext, type PortalLifecycleHandlers } from '#shared/auth/lifecycleContext';
+import { PortalSiteFeatureProvider, type SiteFeatureLabelResolver } from '#shared/auth/siteFeatureContext';
 import { initLocale, useLocale, useMessages } from '#shared/i18n';
 import { initThemeMode, useThemeMode } from '#shared/theme/colorMode';
 import { PortalRuntimeSync } from './PortalRuntimeSync';
@@ -70,6 +71,8 @@ export interface PortalProvidersProps {
   readonly resolveScopeDomain?: ScopeDomainLabelResolver;
   /** Optional host-domain credential scope label resolver merged ahead of built-in OSS scopes. */
   readonly resolveScopeLabel?: ScopeLabelResolver;
+  /** Optional host-domain site feature label resolver merged ahead of built-in OSS features. */
+  readonly resolveSiteFeature?: SiteFeatureLabelResolver;
   /** Invoked when the active team changes via useSwitchTeam. */
   readonly onTeamChanged?: (teamId: string) => void;
   /** Invoked when the user signs out or the session expires (401). */
@@ -114,6 +117,7 @@ export function PortalProviders({
   resolveNotificationChannel,
   resolveScopeDomain,
   resolveScopeLabel,
+  resolveSiteFeature,
   onTeamChanged,
   onLoggedOut,
 }: PortalProvidersProps) {
@@ -134,17 +138,19 @@ export function PortalProviders({
             resolveChannel={resolveNotificationChannel}
           >
             <PortalScopeProvider resolveScopeDomain={resolveScopeDomain} resolveScopeLabel={resolveScopeLabel}>
-              <PortalUiLabelsProvider>
-                <TooltipProvider>
-                  <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
-                    <PortalRuntimeSync />
-                    <StepUpProvider>
-                      {children}
-                      <AppToaster />
-                    </StepUpProvider>
-                  </PortalLifecycleContext.Provider>
-                </TooltipProvider>
-              </PortalUiLabelsProvider>
+              <PortalSiteFeatureProvider resolveSiteFeature={resolveSiteFeature}>
+                <PortalUiLabelsProvider>
+                  <TooltipProvider>
+                    <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
+                      <PortalRuntimeSync />
+                      <StepUpProvider>
+                        {children}
+                        <AppToaster />
+                      </StepUpProvider>
+                    </PortalLifecycleContext.Provider>
+                  </TooltipProvider>
+                </PortalUiLabelsProvider>
+              </PortalSiteFeatureProvider>
             </PortalScopeProvider>
           </PortalNotificationProvider>
         </PortalErrorProvider>

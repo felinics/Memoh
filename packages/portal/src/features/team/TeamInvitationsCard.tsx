@@ -15,25 +15,31 @@ import {
   cn,
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { formatInvitationStatusLabel, formatTeamRoleLabel } from '#shared/auth/labels';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { useActiveTeamId } from '#shared/session/teamStore';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-const createInvitationSchema = z.object({
-  email: z.string().trim().pipe(z.email()),
-  role: z.enum(['MEMBER', 'ADMIN']),
-});
+function createInvitationFormSchema(invalidEmailError: string) {
+  return z.object({
+    email: z
+      .string()
+      .trim()
+      .pipe(z.email({ error: invalidEmailError })),
+    role: z.enum(['MEMBER', 'ADMIN']),
+  });
+}
 
-type CreateInvitationFormValues = z.infer<typeof createInvitationSchema>;
+type CreateInvitationFormValues = z.infer<ReturnType<typeof createInvitationFormSchema>>;
 
 export interface TeamInvitationsCardProps {
   readonly canManageTeam: boolean;
@@ -61,6 +67,9 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
     readonly id: string;
     readonly kind: 'resend' | 'revoke';
   } | null>(null);
+
+  const invalidEmailError = m.auth_validationInvalidEmail();
+  const createInvitationSchema = useMemo(() => createInvitationFormSchema(invalidEmailError), [invalidEmailError]);
 
   const {
     control,
@@ -244,13 +253,13 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                       key={inv.id}
                       stack="sm"
                       label={inv.email}
-                      description={`${inv.role} · ${inv.status} · ${formatDateTime(inv.expiresAt, locale)}`}
+                      description={`${formatTeamRoleLabel(inv.role, m)} · ${formatInvitationStatusLabel(inv.status, m)} · ${formatDateTime(inv.expiresAt, locale)}`}
                     >
                       {canManageTeam && inv.status.toUpperCase() === 'PENDING' && (
                         <div className="flex items-center gap-1.5">
                           <Button
                             variant="ghost"
-                            size="xs"
+                            size="sm"
                             data-sentry-unmask=""
                             loading={resendingThis}
                             disabled={rowBusy}
@@ -260,7 +269,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                           </Button>
                           <Button
                             variant="dangerGhost"
-                            size="xs"
+                            size="sm"
                             data-sentry-unmask=""
                             loading={revokingThis}
                             disabled={rowBusy}
@@ -335,8 +344,8 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                 disabled={createInvitationMutation.isPending}
                 aria-invalid={Boolean(errors.role)}
                 options={[
-                  { value: 'MEMBER', label: 'MEMBER' },
-                  { value: 'ADMIN', label: 'ADMIN' },
+                  { value: 'MEMBER', label: formatTeamRoleLabel('MEMBER', m) },
+                  { value: 'ADMIN', label: formatTeamRoleLabel('ADMIN', m) },
                 ]}
                 {...register('role')}
               />

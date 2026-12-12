@@ -257,7 +257,7 @@ describe('SignupCompletePage', () => {
 
     expect(await screen.findByText('Joining workspace')).toBeTruthy();
     expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Acme Engineering · MEMBER')).toBeTruthy();
+    expect(screen.getByText('Acme Engineering · Member')).toBeTruthy();
     expect(screen.queryByLabelText('Workspace name')).toBeNull();
 
     await user.click(screen.getByRole('checkbox'));

@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CredentialKind, isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
+  AlertDialog,
   Badge,
   Button,
   CalloutBanner,
@@ -18,8 +19,8 @@ import {
   cn,
 } from '@memoh/ui';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
-import { useId, useState } from 'react';
+import { Key, Plus } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -44,12 +45,14 @@ import { formatDate, formatDateTime, timestampToDate } from '#shared/lib/format'
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-const createPatSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  expiry: z.enum(PAT_EXPIRY_OPTIONS),
-});
+function createPatFormSchema(messages: { readonly required: string; readonly maxLength: string }) {
+  return z.object({
+    name: z.string().trim().min(1, messages.required).max(120, messages.maxLength),
+    expiry: z.enum(PAT_EXPIRY_OPTIONS),
+  });
+}
 
-type CreatePatFormValues = z.infer<typeof createPatSchema>;
+type CreatePatFormValues = z.infer<ReturnType<typeof createPatFormSchema>>;
 
 interface PendingPatAction {
   readonly id: string;
@@ -79,6 +82,14 @@ export function PersonalTokensCard() {
   const [scopesTouched, setScopesTouched] = useState(false);
   const [syncedGrantableKey, setSyncedGrantableKey] = useState<string | null>(null);
   const [pendingRowAction, setPendingRowAction] = useState<PendingPatAction | null>(null);
+  const [confirmRowAction, setConfirmRowAction] = useState<PendingPatAction | null>(null);
+
+  const requiredError = m.error_violation_required();
+  const maxLengthError = m.error_violation_max_length_max({ max: '120' });
+  const createPatSchema = useMemo(
+    () => createPatFormSchema({ required: requiredError, maxLength: maxLengthError }),
+    [requiredError, maxLengthError],
+  );
 
   const {
     control,
@@ -180,6 +191,7 @@ export function PersonalTokensCard() {
       setPendingRowAction({ id: tokenId, kind: 'rotate' });
     },
     onSuccess(resp) {
+      setConfirmRowAction(null);
       setRevealedSecret(resp.rawToken);
       setPatDialogOpen(true);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
@@ -198,6 +210,7 @@ export function PersonalTokensCard() {
       setPendingRowAction({ id: tokenId, kind: 'revoke' });
     },
     onSuccess() {
+      setConfirmRowAction(null);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
       toast.success(m.common_saved());
     },
@@ -360,6 +373,7 @@ export function PersonalTokensCard() {
                       key={pat.id}
                       align="start"
                       stack="sm"
+                      leading={<Key size={15} className="mt-0.5 text-ink-2" aria-hidden="true" />}
                       label={
                         <span className="inline-flex flex-wrap items-center gap-2">
                           <span>{pat.name}</span>
@@ -419,24 +433,24 @@ export function PersonalTokensCard() {
                           {!isExpired && (
                             <Button
                               variant="ghost"
-                              size="xs"
+                              size="sm"
                               data-sentry-unmask=""
                               loading={rotatingThis}
                               disabled={rowBusy}
-                              onClick={() => rotatePatMutation.mutate(pat.id)}
+                              onClick={() => setConfirmRowAction({ id: pat.id, kind: 'rotate' })}
                             >
                               {m.account_rotate()}
                             </Button>
                           )}
                           <Button
                             variant="dangerGhost"
-                            size="xs"
+                            size="sm"
                             data-sentry-unmask=""
                             loading={revokingThis}
                             disabled={rowBusy}
-                            onClick={() => revokePatMutation.mutate(pat.id)}
+                            onClick={() => setConfirmRowAction({ id: pat.id, kind: 'revoke' })}
                           >
-                            {m.account_revoke()}
+                            {m.account_revokeToken()}
                           </Button>
                         </div>
                       )}
@@ -448,6 +462,37 @@ export function PersonalTokensCard() {
           </>
         )}
       </SettingsSection>
+
+      <AlertDialog
+        open={confirmRowAction !== null}
+        onOpenChange={(next) => {
+          if (!next && !rowBusy) setConfirmRowAction(null);
+        }}
+        title={
+          <span data-sentry-unmask="">
+            {confirmRowAction?.kind === 'rotate'
+              ? m.account_rotatePatConfirmTitle()
+              : m.account_revokePatConfirmTitle()}
+          </span>
+        }
+        description={
+          <span data-sentry-unmask="">
+            {confirmRowAction?.kind === 'rotate' ? m.account_rotatePatConfirmDesc() : m.account_revokePatConfirmDesc()}
+          </span>
+        }
+        confirmLabel={confirmRowAction?.kind === 'rotate' ? m.account_rotate() : m.account_revokeToken()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={confirmRowAction?.kind === 'rotate' ? rotatePatMutation.isPending : revokePatMutation.isPending}
+        onConfirm={() => {
+          if (!confirmRowAction) return;
+          if (confirmRowAction.kind === 'rotate') {
+            rotatePatMutation.mutate(confirmRowAction.id);
+          } else {
+            revokePatMutation.mutate(confirmRowAction.id);
+          }
+        }}
+      />
 
       <Dialog
         open={patDialogOpen}

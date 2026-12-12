@@ -1,11 +1,30 @@
 import { TenancyMode } from '@memoh/api-sdk';
 import { Badge, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import memohLogoUrl from '#assets/memoh-logo.svg';
+import { formatAuthMethodLabel, formatEditionLabel } from '#shared/auth/labels';
+import { useSiteFeatureFormatter } from '#shared/auth/siteFeatureContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
-import { useMessages } from '#shared/i18n';
+import { SUPPORTED_LOCALES, useMessages } from '#shared/i18n';
+
+const LOCALE_LABELS = new Map<string, string>(SUPPORTED_LOCALES.map((item) => [item.code.toLowerCase(), item.label]));
+
+function formatLocaleTag(tag: string): string {
+  const normalized = tag.trim();
+  if (!normalized) return tag;
+  const known = LOCALE_LABELS.get(normalized.toLowerCase());
+  if (known) return known;
+  try {
+    const formatted = new Intl.DisplayNames([normalized], { type: 'language' }).of(normalized);
+    if (formatted) return formatted;
+  } catch {
+    // Fall back to the raw locale tag when Intl.DisplayNames rejects an unrecognized code.
+  }
+  return normalized;
+}
 
 export function AboutSection() {
   const m = useMessages();
+  const formatFeature = useSiteFeatureFormatter();
   const siteMetaQuery = useSiteMetaQuery();
   const meta = siteMetaQuery.data;
   const capabilities = meta?.capabilities;
@@ -17,24 +36,23 @@ export function AboutSection() {
         ? m.about_multiTenant()
         : '—';
 
+  const editionLabel = meta?.edition ? formatEditionLabel(meta.edition, m) : null;
+
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center gap-3.5 rounded-[var(--radius-card)] border border-card-border bg-surface p-4">
+      <div className="flex items-center gap-3.5 rounded-[var(--radius-card)] border border-card-border bg-surface px-4 py-3.5">
         <img
           src={memohLogoUrl}
           alt=""
           aria-hidden="true"
           data-sentry-unblock=""
-          className="size-11 shrink-0 select-none"
+          className="size-10 shrink-0 select-none"
         />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span data-sentry-unmask="" className="text-[16px] font-semibold tracking-[-0.015em] text-ink">
-              {m.common_appName()} 2.0
-            </span>
-            {meta?.edition && <Badge tone="accent">{meta.edition}</Badge>}
-          </div>
-          <div className="mt-0.5 truncate font-mono text-[12px] text-ink-3">{meta?.cellId || '—'}</div>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span data-sentry-unmask="" className="text-[16px] font-semibold tracking-[-0.015em] text-ink">
+            {m.common_appName()} 2.0
+          </span>
+          {editionLabel && <Badge tone="accent">{editionLabel}</Badge>}
         </div>
       </div>
 
@@ -52,11 +70,8 @@ export function AboutSection() {
           </>
         ) : (
           <>
-            <SettingsRow label={<span data-sentry-unmask="">{m.about_edition()}</span>}>
-              <Badge tone="accent">{meta?.edition || '—'}</Badge>
-            </SettingsRow>
             <SettingsRow label={<span data-sentry-unmask="">{m.about_cellId()}</span>}>
-              <span className="font-mono text-[12.5px] text-ink-2">{meta?.cellId || '—'}</span>
+              <span className="font-mono text-[12.5px] text-ink-2 select-text">{meta?.cellId || '—'}</span>
             </SettingsRow>
             <SettingsRow label={<span data-sentry-unmask="">{m.about_tenancyMode()}</span>}>
               <span data-sentry-unmask="" className="text-[13px] text-ink-2">
@@ -68,7 +83,7 @@ export function AboutSection() {
                 {(capabilities?.authMethods ?? []).length > 0 ? (
                   capabilities?.authMethods.map((method) => (
                     <Badge key={method} tone="neutral">
-                      {method}
+                      {formatAuthMethodLabel(method, m)}
                     </Badge>
                   ))
                 ) : (
@@ -81,7 +96,7 @@ export function AboutSection() {
                 {(meta?.supportedLocales ?? []).length > 0 ? (
                   meta?.supportedLocales.map((loc) => (
                     <Badge key={loc} tone="neutral">
-                      {loc}
+                      {formatLocaleTag(loc)}
                     </Badge>
                   ))
                 ) : (
@@ -89,12 +104,12 @@ export function AboutSection() {
                 )}
               </div>
             </SettingsRow>
-            <SettingsRow label={<span data-sentry-unmask="">{m.about_features()}</span>} stack="sm">
+            <SettingsRow label={<span data-sentry-unmask="">{m.about_features()}</span>} stack="always">
               <div className="flex flex-wrap gap-1.5">
                 {(capabilities?.features ?? []).length > 0 ? (
                   capabilities?.features.map((feat) => (
                     <Badge key={feat} tone="neutral">
-                      {feat}
+                      {formatFeature(feat)}
                     </Badge>
                   ))
                 ) : (

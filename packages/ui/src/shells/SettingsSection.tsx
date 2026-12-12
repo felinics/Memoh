@@ -51,8 +51,8 @@ export function SettingsSection({
           {children}
           {footer !== undefined && footer !== null && (
             <>
-              <div aria-hidden="true" className="mx-3.5 h-px bg-line" />
-              <div className={cn('flex flex-wrap items-center justify-end gap-2 px-3.5 py-2.5', footerClassName)}>
+              <div aria-hidden="true" className="mx-4 h-px bg-line" />
+              <div className={cn('flex flex-wrap items-center justify-end gap-2 px-4 py-3', footerClassName)}>
                 {footer}
               </div>
             </>
@@ -105,15 +105,15 @@ export function SettingsRow({
   onClick,
   active = false,
   disabled = false,
-  inset = 'left-3.5',
-  pad = 'px-3.5 py-2.5',
+  inset = 'left-4',
+  pad = 'px-4 py-3',
   className,
   children,
 }: SettingsRowProps) {
   const hasStructuredHeader = label !== undefined || description !== undefined || leading !== undefined;
 
   const baseClass = cn(
-    'group/row relative flex min-h-11 w-full text-left text-[13.5px] text-ink',
+    'group/row relative flex min-h-[52px] w-full text-left text-[13.5px] text-ink',
     resolveRowLayoutClass(stack, align),
     pad,
     active && 'bg-hover-soft',
@@ -126,7 +126,7 @@ export function SettingsRow({
       <span
         aria-hidden="true"
         className={cn(
-          'pointer-events-none absolute top-0 right-3.5 h-px bg-line [[data-settings-divider=false]+_&]:hidden',
+          'pointer-events-none absolute top-0 right-4 h-px bg-line [[data-settings-divider=false]+_&]:hidden',
           first === undefined && 'group-first/row:hidden',
           inset,
         )}

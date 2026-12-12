@@ -89,7 +89,8 @@ describe('Account and InvitePage loading states', () => {
     cleanup();
   });
 
-  it('shows ProfileCard and PasswordCard skeletons while meQuery and mfaQuery are pending', async () => {
+  it('shows ProfileCard and PasswordCard skeletons across Account tabs while meQuery and mfaQuery are pending', async () => {
+    const user = userEvent.setup();
     let resolveMe!: (val: unknown) => void;
     let resolveMfa!: (val: unknown) => void;
     mocks.getMe.mockImplementationOnce(
@@ -109,16 +110,22 @@ describe('Account and InvitePage loading states', () => {
 
     // ProfileCard must not show unhydrated Save button while meQuery is pending.
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-    // PasswordCard must not render with hasPassword=false while mfaQuery is pending.
+    resolveMe({ user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', locale: 'en-US' } });
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+
+    // Switch to Security tab while mfaQuery is still pending: PasswordCard must not render hasPassword=false.
+    await user.click(screen.getByRole('tab', { name: 'Security' }));
     expect(screen.queryByRole('button', { name: 'Update password' })).toBeNull();
 
-    resolveMe({ user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', locale: 'en-US' } });
     resolveMfa({ hasPassword: true, totpEnabled: false, recoveryCodesRemaining: 0 });
 
-    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
     const currentPasswordInput = await screen.findByLabelText('Current password');
     expect(currentPasswordInput).toBeTruthy();
     expect(currentPasswordInput.closest('[data-sentry-block]')).toBeTruthy();
+
+    // Switch to Tokens tab and verify PersonalTokensCard mounts cleanly.
+    await user.click(screen.getByRole('tab', { name: 'Tokens' }));
+    expect(await screen.findByText('Personal access tokens')).toBeTruthy();
   });
 
   it('shows skeleton in EmailChangeCard and MfaPasskeyCard before queries settle', async () => {
@@ -176,6 +183,10 @@ describe('Account and InvitePage loading states', () => {
     const connectButtons = await screen.findAllByRole<HTMLButtonElement>('button', { name: 'Connect' });
     const unlinkButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Unlink' });
     expect(connectButtons).toHaveLength(2);
+    expect(screen.getByText('Apple')).toBeTruthy();
+    expect(screen.getByText('Google')).toBeTruthy();
+    expect(screen.getByText('GitHub')).toBeTruthy();
+    expect(screen.getAllByText('Not connected')).toHaveLength(2);
 
     await user.click(connectButtons[0]);
 
@@ -189,6 +200,21 @@ describe('Account and InvitePage loading states', () => {
     resolveLink({ authorizeUrl: '' });
     await waitFor(() => {
       expect(unlinkButton.disabled).toBe(false);
+    });
+
+    // Unlink requires explicit AlertDialog confirmation before calling the RPC.
+    mocks.unlinkOAuthIdentity.mockResolvedValueOnce({});
+    await user.click(unlinkButton);
+    expect(mocks.unlinkOAuthIdentity).not.toHaveBeenCalled();
+    expect(await screen.findByText('Unlink Apple?')).toBeTruthy();
+    const unlinkButtons = screen.getAllByRole('button', { name: 'Unlink' });
+    const confirmUnlink = unlinkButtons[unlinkButtons.length - 1];
+    expect(confirmUnlink).toBeTruthy();
+    if (confirmUnlink) {
+      await user.click(confirmUnlink);
+    }
+    await waitFor(() => {
+      expect(mocks.unlinkOAuthIdentity).toHaveBeenCalledWith({ provider: 'apple' });
     });
   });
 
@@ -228,6 +254,8 @@ describe('Account and InvitePage loading states', () => {
     );
 
     expect(await screen.findByText('Acme Corp')).toBeTruthy();
+    expect(screen.getByText('Member')).toBeTruthy();
+    expect(screen.queryByText('MEMBER')).toBeNull();
     expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();

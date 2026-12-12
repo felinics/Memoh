@@ -12,7 +12,7 @@ import {
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Mail } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -25,18 +25,25 @@ import { useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-const beginEmailChangeSchema = z.object({
-  newEmail: z.string().trim().pipe(z.email()),
-});
+function createBeginEmailChangeSchema(invalidEmailError: string) {
+  return z.object({
+    newEmail: z
+      .string()
+      .trim()
+      .pipe(z.email({ error: invalidEmailError })),
+  });
+}
 
-type BeginEmailChangeValues = z.infer<typeof beginEmailChangeSchema>;
+type BeginEmailChangeValues = z.infer<ReturnType<typeof createBeginEmailChangeSchema>>;
 
-const confirmEmailChangeSchema = z.object({
-  newCode: z.string().trim().min(6),
-  oldCode: z.string().trim(),
-});
+function createConfirmEmailChangeSchema(otpLengthError: string) {
+  return z.object({
+    newCode: z.string().trim().min(6, otpLengthError),
+    oldCode: z.string().trim(),
+  });
+}
 
-type ConfirmEmailChangeValues = z.infer<typeof confirmEmailChangeSchema>;
+type ConfirmEmailChangeValues = z.infer<ReturnType<typeof createConfirmEmailChangeSchema>>;
 
 interface ActiveEmailChange {
   readonly requestId: string;
@@ -58,6 +65,11 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [activeChange, setActiveChange] = useState<ActiveEmailChange | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
+
+  const invalidEmailError = m.auth_validationInvalidEmail();
+  const otpLengthError = m.auth_validationOtpLength();
+  const beginEmailChangeSchema = useMemo(() => createBeginEmailChangeSchema(invalidEmailError), [invalidEmailError]);
+  const confirmEmailChangeSchema = useMemo(() => createConfirmEmailChangeSchema(otpLengthError), [otpLengthError]);
 
   const beginForm = useForm<BeginEmailChangeValues>({
     resolver: zodResolver(beginEmailChangeSchema),
@@ -254,7 +266,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
             <div className="flex items-center gap-1.5">
               <Button
                 variant="dangerGhost"
-                size="xs"
+                size="sm"
                 data-sentry-unmask=""
                 loading={abortMutation.isPending}
                 disabled={dialogBusy}
@@ -264,7 +276,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
               </Button>
               <Button
                 variant="secondary"
-                size="xs"
+                size="sm"
                 data-sentry-unmask=""
                 disabled={dialogBusy}
                 onClick={openChangeDialog}
@@ -275,7 +287,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
           ) : (
             <Button
               variant="secondary"
-              size="xs"
+              size="sm"
               data-sentry-unmask=""
               disabled={dialogBusy}
               onClick={openChangeDialog}

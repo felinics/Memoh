@@ -8,7 +8,7 @@ import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
-import { DotMatrixBg } from './DotMatrixBg';
+import { AuthBackdrop, AuthTopBar } from './AuthShell';
 
 function readFragmentToken(): string {
   if (typeof window === 'undefined') return '';
@@ -46,9 +46,10 @@ export function EmailChangeCancelPage() {
   });
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-page px-4 py-10 text-ink">
-      <DotMatrixBg className="absolute inset-0" />
-      <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-2xl p-6">
+    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-page px-4 pt-16 pb-10 text-ink">
+      <AuthBackdrop />
+      <AuthTopBar />
+      <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-[var(--radius-card)] p-6">
         <div className="mb-6 flex items-center gap-3">
           <img
             src={memohLogoUrl}

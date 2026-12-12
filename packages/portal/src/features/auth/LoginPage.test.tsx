@@ -11,9 +11,10 @@ import {
 } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMISSION_DENIED_CODE, LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import {
   LoginPage,
   type LoginAlternateView,
@@ -235,8 +236,51 @@ describe('LoginPage', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'SecretPass123!' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(getMessages('en-US').auth_validationInvalidEmail());
     expect(mocks.loginWithPassword).not.toHaveBeenCalled();
+  });
+
+  it('displays localized Zod validation alert in zh-CN and lets OTP step 2 return to edit email', async () => {
+    setActiveLocale('zh-CN');
+    const zh = getMessages('zh-CN');
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US', 'zh-CN', 'ja-JP'],
+      capabilities: {
+        openSignup: true,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['password', 'email_otp'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+    mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_edit_1' });
+
+    renderLoginPage();
+
+    fireEvent.change(await screen.findByLabelText(zh.auth_emailLabel()), { target: { value: 'invalid' } });
+    fireEvent.change(screen.getByLabelText(zh.auth_passwordLabel()), { target: { value: 'SecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: zh.auth_signIn() }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(zh.auth_validationInvalidEmail());
+
+    // Switch to OTP tab, send code, then click Edit to return to Step 1 email input.
+    fireEvent.click(screen.getByRole('tab', { name: zh.auth_tabOtp() }));
+    fireEvent.change(screen.getByLabelText(zh.auth_emailLabel()), { target: { value: 'alice@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: zh.auth_sendOtp() }));
+
+    expect(await screen.findByRole('button', { name: zh.auth_verifyOtp() })).toBeTruthy();
+    expect(screen.getByText('alice@example.com')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: zh.common_edit() }));
+    const editableInput = await screen.findByLabelText<HTMLInputElement>(zh.auth_emailLabel());
+    expect(editableInput.value).toBe('alice@example.com');
   });
 
   it('renders OIDC-only login without fabricating password/OTP forms and builds exact redirect URL', async () => {
@@ -692,6 +736,7 @@ describe('LoginPage', () => {
         openSignup: true,
       },
     });
+    mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_replay_1' });
 
     const { container } = renderLoginPage();
 
@@ -711,5 +756,130 @@ describe('LoginPage', () => {
     expect(emailInput.closest('[data-sentry-unmask]')).toBeNull();
     expect(passwordInput.closest('[data-sentry-unmask]')).toBeNull();
     expect(passwordInput.closest('[data-sentry-block]')).toBeTruthy();
+
+    fireEvent.click(otpTab);
+    const sendCodeButton = screen.getByRole('button', { name: 'Send code' });
+    expect(sendCodeButton.closest('[data-sentry-unmask]')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'private-otp@example.com' } });
+    fireEvent.click(sendCodeButton);
+
+    const verifyButton = await screen.findByRole('button', { name: 'Verify & sign in' });
+    const editButton = screen.getByRole('button', { name: 'Edit' });
+    const otpEmailDisplay = screen.getByText('private-otp@example.com');
+    const otpGroup = screen.getByLabelText('Verification code');
+
+    expect(verifyButton.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(editButton.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(otpEmailDisplay.closest('[data-sentry-unmask]')).toBeNull();
+    expect(otpGroup.closest('[data-sentry-block]')).toBeTruthy();
+  });
+
+  it('returns OTP step 2 to step 1 with invite input revealed on INVITE_REQUIRED', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'us-east-1',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['email_otp'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+    mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_invite_req' });
+    mocks.verifyEmailOTP.mockResolvedValue({ outcome: AuthOutcome.INVITE_REQUIRED });
+
+    renderLoginPage();
+
+    const emailInput = await screen.findByLabelText<HTMLInputElement>('Email address');
+    fireEvent.change(emailInput, { target: { value: 'newuser@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const otpSlots = within(otpGroup).getAllByRole('textbox');
+    await user.click(otpSlots[0]);
+    await user.paste('654321');
+    await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
+
+    const inviteInput = await screen.findByLabelText<HTMLInputElement>('Signup invite code');
+    expect(inviteInput).toBeTruthy();
+    expect(screen.queryByLabelText('Verification code')).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('Email address').value).toBe('newuser@example.com');
+    expect(screen.getByText(getMessages('en-US').auth_inviteRequiredNotice())).toBeTruthy();
+  });
+
+  it('surfaces unmounted email/invite field violations as toast during OTP step 2 verification', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'hosted',
+        cellId: 'us-east-1',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          openSignup: false,
+          waitlistEnabled: false,
+          allowTeamInviteSignup: false,
+          authMethods: ['email_otp'],
+          features: [],
+          tenancyMode: TenancyMode.MULTI,
+          needsInitialSetup: false,
+        },
+      });
+      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_step2_err' });
+      mocks.verifyEmailOTP.mockRejectedValueOnce(
+        new MemohApiError({
+          code: 'INVALID_ARGUMENT',
+          kind: 'invalid_input',
+          status: 400,
+          message: 'Validation failed',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [
+            {
+              field: 'signup_invite_code',
+              code: 'invalid_reference',
+              description: 'Invite code has expired',
+              params: {},
+            },
+          ],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      renderLoginPage();
+
+      fireEvent.change(await screen.findByLabelText('Email address'), {
+        target: { value: 'step2@example.com' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+      const otpGroup = await screen.findByLabelText('Verification code');
+      const otpSlots = within(otpGroup).getAllByRole('textbox');
+      await user.click(otpSlots[0]);
+      await user.paste('123456');
+      await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
+
+      await waitFor(() => {
+        expect(toastErrorSpy).toHaveBeenCalledWith(
+          getMessages('en-US').error_fieldSummary({
+            field: getMessages('en-US').auth_inviteCodeLabel(),
+            reason: getMessages('en-US').error_violation_invalid_reference(),
+          }),
+        );
+      });
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
   });
 });

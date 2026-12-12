@@ -3,8 +3,8 @@ import { AuthOutcome } from '@memoh/api-sdk';
 import { Button, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { KeyRound, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { Fingerprint } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -19,11 +19,13 @@ import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn'
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
 import { AuthShell } from './AuthShell';
 
-const mfaCodeSchema = z.object({
-  code: z.string().trim().min(1),
-});
+function createMfaCodeSchema(requiredMessage: string) {
+  return z.object({
+    code: z.string().trim().min(1, requiredMessage),
+  });
+}
 
-type MfaCodeFormValues = z.infer<typeof mfaCodeSchema>;
+type MfaCodeFormValues = z.infer<ReturnType<typeof createMfaCodeSchema>>;
 
 /**
  * Second-factor verification route (/login/mfa).
@@ -56,6 +58,9 @@ export function MfaPage() {
   const [useRecovery, setUseRecovery] = useState(false);
   const [activeAction, setActiveAction] = useState<'code' | 'passkey' | null>(null);
   const busy = activeAction !== null;
+
+  const requiredMessage = m.error_violation_required();
+  const mfaCodeSchema = useMemo(() => createMfaCodeSchema(requiredMessage), [requiredMessage]);
 
   const {
     control,
@@ -146,12 +151,6 @@ export function MfaPage() {
   return (
     <AuthShell headline={m.auth_mfaTitle()} subtitle={m.auth_mfaSubtitle()}>
       <div className="flex w-full flex-col gap-3">
-        <div className="mb-1 flex justify-center">
-          <span className="grid size-10 place-items-center rounded-full bg-surface text-ink-2 ring-1 ring-card-border">
-            <ShieldCheck size={18} />
-          </span>
-        </div>
-
         {canUsePasskey && (
           <Button
             type="button"
@@ -159,20 +158,26 @@ export function MfaPage() {
             size="md"
             data-sentry-unmask=""
             loading={activeAction === 'passkey'}
+            leadingIcon={<Fingerprint size={17} aria-hidden="true" />}
             disabled={busy}
             onClick={() => void handlePasskeyMfa()}
-            className="h-[38px] w-full rounded-[var(--radius-md)]"
+            className={canUseTotp ? 'login-oauth-btn w-full' : 'login-primary-btn w-full'}
           >
-            <KeyRound size={15} />
-            {m.auth_mfaPasskeyButton()}
+            {canUseTotp ? (
+              <span className="login-oauth-label">{m.auth_mfaPasskeyButton()}</span>
+            ) : (
+              m.auth_mfaPasskeyButton()
+            )}
           </Button>
         )}
 
         {canUsePasskey && canUseTotp && (
-          <div className="my-0.5 flex items-center gap-3 text-[12px] text-ink-3">
-            <span className="h-px flex-1 bg-line" />
-            <span data-sentry-unmask="">{m.common_or()}</span>
-            <span className="h-px flex-1 bg-line" />
+          <div className="my-0.5 flex items-center gap-3">
+            <span className="login-divider h-px flex-1" />
+            <span data-sentry-unmask="" className="text-[12px] font-medium text-ink-3 opacity-75">
+              {m.common_or()}
+            </span>
+            <span className="login-divider h-px flex-1" />
           </div>
         )}
 
@@ -224,20 +229,20 @@ export function MfaPage() {
               size="md"
               loading={activeAction === 'code'}
               disabled={busy || (useRecovery ? !watchedCode.trim() : watchedCode.trim().length < 6)}
-              className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
+              className="login-primary-btn mt-1 w-full"
             >
               {m.auth_mfaVerify()}
             </Button>
           </form>
         )}
 
-        <div className="mt-1 flex items-center justify-between text-[13px] text-ink-3">
+        <div className="mt-1 flex items-center justify-between text-[13px]">
           {canUseTotp ? (
             <button
               type="button"
               data-sentry-unmask=""
               disabled={busy}
-              className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
+              className="login-quiet-btn cursor-pointer"
               onClick={() => {
                 setUseRecovery((prev) => !prev);
                 reset({ code: '' });
@@ -252,7 +257,7 @@ export function MfaPage() {
             type="button"
             data-sentry-unmask=""
             disabled={busy}
-            className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
+            className="login-quiet-btn cursor-pointer"
             onClick={() => {
               clearPendingMfaChallenge();
               void navigate({ to: '/login', replace: true });

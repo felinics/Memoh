@@ -8,12 +8,13 @@ import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTransientLoadError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { formatInvitationStatusLabel, formatTeamRoleLabel } from '#shared/auth/labels';
 import { upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
 import { useMeQuery, useSiteMetaQuery, useSwitchTeam } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { DotMatrixBg } from './DotMatrixBg';
+import { AuthBackdrop, AuthTopBar } from './AuthShell';
 
 export function InvitePage() {
   const params = useParams({ strict: false });
@@ -71,9 +72,10 @@ export function InvitePage() {
   const loginHref = `/login?return_to=${encodeURIComponent(invitePath)}&invite_token=${encodeURIComponent(token)}`;
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-page px-4 py-10 text-ink">
-      <DotMatrixBg className="absolute inset-0" />
-      <SurfaceCard className="relative z-10 w-full max-w-[420px] rounded-2xl p-6">
+    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-page px-4 pt-16 pb-10 text-ink">
+      <AuthBackdrop />
+      <AuthTopBar />
+      <SurfaceCard className="relative z-10 w-full max-w-[420px] rounded-[var(--radius-card)] p-6">
         <div className="mb-6 flex items-center gap-3">
           <img
             src={memohLogoUrl}
@@ -121,7 +123,7 @@ export function InvitePage() {
                   <Users size={15} className="shrink-0 text-ink-3" aria-hidden="true" />
                   <span className="truncate">{invite.teamName || invite.teamSlug}</span>
                 </span>
-                <Badge tone="accent">{invite.role}</Badge>
+                <Badge tone="accent">{formatTeamRoleLabel(invite.role, m)}</Badge>
               </div>
               <div className="flex flex-col gap-1.5 text-[12.5px] text-ink-2">
                 {invite.maskedEmail && (
@@ -133,7 +135,7 @@ export function InvitePage() {
                 <span className="inline-flex items-center gap-1.5 text-ink-3">
                   <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
                   <span>
-                    {invite.status} · {formatDateTime(invite.expiresAt, locale)}
+                    {formatInvitationStatusLabel(invite.status, m)} · {formatDateTime(invite.expiresAt, locale)}
                   </span>
                 </span>
               </div>

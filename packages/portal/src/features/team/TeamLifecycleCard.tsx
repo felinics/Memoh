@@ -171,7 +171,7 @@ export function TeamLifecycleCard({
             <SettingsRow label={<span data-sentry-unmask="">{m.team_restoreTeam()}</span>}>
               <Button
                 variant="secondary"
-                size="xs"
+                size="sm"
                 data-sentry-unmask=""
                 loading={restoreTeamMutation.isPending}
                 onClick={() => restoreTeamMutation.mutate()}
@@ -181,13 +181,17 @@ export function TeamLifecycleCard({
             </SettingsRow>
           ) : (
             <SettingsRow
-              label={<span data-sentry-unmask="">{m.team_scheduleDeletion()}</span>}
+              label={
+                <span data-sentry-unmask="" className="font-medium text-danger">
+                  {m.team_scheduleDeletion()}
+                </span>
+              }
               description={<span data-sentry-unmask="">{m.team_scheduleDeletionDesc()}</span>}
               stack="sm"
             >
               <Button
                 variant="dangerGhost"
-                size="xs"
+                size="sm"
                 data-sentry-unmask=""
                 disabled={scheduleDeletionMutation.isPending}
                 onClick={() => setDeleteConfirmOpen(true)}
@@ -198,13 +202,17 @@ export function TeamLifecycleCard({
           )
         ) : (
           <SettingsRow
-            label={<span data-sentry-unmask="">{m.team_leaveTeam()}</span>}
+            label={
+              <span data-sentry-unmask="" className="font-medium text-danger">
+                {m.team_leaveTeam()}
+              </span>
+            }
             description={<span data-sentry-unmask="">{m.team_leaveTeamDesc()}</span>}
             stack="sm"
           >
             <Button
               variant="dangerGhost"
-              size="xs"
+              size="sm"
               data-sentry-unmask=""
               disabled={leaveTeamMutation.isPending}
               onClick={() => setLeaveConfirmOpen(true)}

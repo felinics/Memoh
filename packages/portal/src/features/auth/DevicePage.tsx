@@ -3,7 +3,7 @@ import { Badge, Button, CalloutBanner, FieldStack, Input, Select, Spinner, Surfa
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useLocation } from '@tanstack/react-router';
 import { Terminal } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -17,13 +17,15 @@ import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { DotMatrixBg } from './DotMatrixBg';
+import { AuthBackdrop, AuthTopBar } from './AuthShell';
 
-const deviceCodeSchema = z.object({
-  code: z.string().trim().min(1),
-});
+function createDeviceCodeSchema(requiredMessage: string) {
+  return z.object({
+    code: z.string().trim().min(1, requiredMessage),
+  });
+}
 
-type DeviceCodeFormValues = z.infer<typeof deviceCodeSchema>;
+type DeviceCodeFormValues = z.infer<ReturnType<typeof createDeviceCodeSchema>>;
 
 /**
  * RFC 8628 customer CLI device authorization consent page (/device).
@@ -41,6 +43,9 @@ export function DevicePage() {
   const [activeCode, setActiveCode] = useState(initialCode);
   const [overrideTeamId, setOverrideTeamId] = useState('');
   const [completedState, setCompletedState] = useState<'approved' | 'denied' | null>(null);
+
+  const requiredMessage = m.error_violation_required();
+  const deviceCodeSchema = useMemo(() => createDeviceCodeSchema(requiredMessage), [requiredMessage]);
 
   const {
     control,
@@ -100,9 +105,10 @@ export function DevicePage() {
   const details = inspectQuery.data;
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-page px-4 py-10 text-ink">
-      <DotMatrixBg className="absolute inset-0" />
-      <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-2xl p-6">
+    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-page px-4 pt-16 pb-10 text-ink">
+      <AuthBackdrop />
+      <AuthTopBar />
+      <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-[var(--radius-card)] p-6">
         <div className="mb-6 flex items-start gap-3">
           <img
             src={memohLogoUrl}

@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CredentialKind, isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
+  AlertDialog,
   Badge,
   Button,
   CalloutBanner,
@@ -19,7 +20,7 @@ import {
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Key, Plus } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -43,12 +44,14 @@ import { useActiveTeamId } from '#shared/session/teamStore';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-const createTeamApiKeySchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  expiry: z.enum(TEAM_API_KEY_EXPIRY_OPTIONS),
-});
+function createTeamApiKeyFormSchema(messages: { readonly required: string; readonly maxLength: string }) {
+  return z.object({
+    name: z.string().trim().min(1, messages.required).max(120, messages.maxLength),
+    expiry: z.enum(TEAM_API_KEY_EXPIRY_OPTIONS),
+  });
+}
 
-type CreateTeamApiKeyFormValues = z.infer<typeof createTeamApiKeySchema>;
+type CreateTeamApiKeyFormValues = z.infer<ReturnType<typeof createTeamApiKeyFormSchema>>;
 
 interface PendingKeyAction {
   readonly id: string;
@@ -78,6 +81,14 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
   const [scopesTouched, setScopesTouched] = useState(false);
   const [syncedGrantableKey, setSyncedGrantableKey] = useState<string | null>(null);
   const [pendingRowAction, setPendingRowAction] = useState<PendingKeyAction | null>(null);
+  const [confirmRowAction, setConfirmRowAction] = useState<PendingKeyAction | null>(null);
+
+  const requiredError = m.error_violation_required();
+  const maxLengthError = m.error_violation_max_length_max({ max: '120' });
+  const createTeamApiKeySchema = useMemo(
+    () => createTeamApiKeyFormSchema({ required: requiredError, maxLength: maxLengthError }),
+    [requiredError, maxLengthError],
+  );
 
   const {
     control,
@@ -165,6 +176,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       setPendingRowAction({ id: keyId, kind: 'rotate' });
     },
     onSuccess(resp) {
+      setConfirmRowAction(null);
       setRevealedKey(resp.rawKey);
       setApiKeyOpen(true);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
@@ -183,6 +195,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       setPendingRowAction({ id: keyId, kind: 'revoke' });
     },
     onSuccess() {
+      setConfirmRowAction(null);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
       toast.success(m.common_saved());
     },
@@ -385,22 +398,22 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                           {!isExpired && (
                             <Button
                               variant="ghost"
-                              size="xs"
+                              size="sm"
                               data-sentry-unmask=""
                               loading={rotatingThis}
                               disabled={rowBusy}
-                              onClick={() => rotateApiKeyMutation.mutate(key.id)}
+                              onClick={() => setConfirmRowAction({ id: key.id, kind: 'rotate' })}
                             >
                               {m.account_rotate()}
                             </Button>
                           )}
                           <Button
                             variant="dangerGhost"
-                            size="xs"
+                            size="sm"
                             data-sentry-unmask=""
                             loading={revokingThis}
                             disabled={rowBusy}
-                            onClick={() => revokeApiKeyMutation.mutate(key.id)}
+                            onClick={() => setConfirmRowAction({ id: key.id, kind: 'revoke' })}
                           >
                             {m.team_revoke()}
                           </Button>
@@ -414,6 +427,37 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
           </>
         )}
       </SettingsSection>
+
+      <AlertDialog
+        open={confirmRowAction !== null}
+        onOpenChange={(next) => {
+          if (!next && !rowBusy) setConfirmRowAction(null);
+        }}
+        title={
+          <span data-sentry-unmask="">
+            {confirmRowAction?.kind === 'rotate'
+              ? m.team_rotateApiKeyConfirmTitle()
+              : m.team_revokeApiKeyConfirmTitle()}
+          </span>
+        }
+        description={
+          <span data-sentry-unmask="">
+            {confirmRowAction?.kind === 'rotate' ? m.team_rotateApiKeyConfirmDesc() : m.team_revokeApiKeyConfirmDesc()}
+          </span>
+        }
+        confirmLabel={confirmRowAction?.kind === 'rotate' ? m.account_rotate() : m.team_revoke()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={confirmRowAction?.kind === 'rotate' ? rotateApiKeyMutation.isPending : revokeApiKeyMutation.isPending}
+        onConfirm={() => {
+          if (!confirmRowAction) return;
+          if (confirmRowAction.kind === 'rotate') {
+            rotateApiKeyMutation.mutate(confirmRowAction.id);
+          } else {
+            revokeApiKeyMutation.mutate(confirmRowAction.id);
+          }
+        }}
+      />
 
       <Dialog
         open={apiKeyOpen}

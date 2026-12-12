@@ -22,16 +22,21 @@ import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTeamSlugTakenError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { CreateTeamDialog } from '#shared/auth/CreateTeamDialog';
+import { formatTeamRoleLabel } from '#shared/auth/labels';
 import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const TEAM_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])$/;
 
-function createUpdateTeamSchema(slugFormatError: string) {
+function createUpdateTeamSchema(messages: {
+  readonly required: string;
+  readonly maxLength: string;
+  readonly slugFormatError: string;
+}) {
   return z.object({
-    displayName: z.string().trim().min(1).max(120),
-    slug: z.string().trim().toLowerCase().regex(TEAM_SLUG_RE, slugFormatError),
+    displayName: z.string().trim().min(1, messages.required).max(120, messages.maxLength),
+    slug: z.string().trim().toLowerCase().regex(TEAM_SLUG_RE, messages.slugFormatError),
   });
 }
 
@@ -65,8 +70,13 @@ export function TeamInfoCard({
 
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
 
+  const requiredError = m.error_violation_required();
+  const maxLengthError = m.error_violation_max_length_max({ max: '120' });
   const slugFormatError = m.team_teamSlugFormatError();
-  const updateTeamSchema = useMemo(() => createUpdateTeamSchema(slugFormatError), [slugFormatError]);
+  const updateTeamSchema = useMemo(
+    () => createUpdateTeamSchema({ required: requiredError, maxLength: maxLengthError, slugFormatError }),
+    [requiredError, maxLengthError, slugFormatError],
+  );
 
   const updateForm = useForm<UpdateTeamFormValues>({
     resolver: zodResolver(updateTeamSchema),
@@ -200,7 +210,7 @@ export function TeamInfoCard({
                     </div>
                   </div>
                 </div>
-                <Badge tone="accent">{myRole || '—'}</Badge>
+                <Badge tone="accent">{myRole ? formatTeamRoleLabel(myRole, m) : '—'}</Badge>
               </div>
             </SettingsRow>
             <SettingsRow label={<span data-sentry-unmask="">{m.team_teamName()}</span>} stack="sm">
@@ -222,7 +232,7 @@ export function TeamInfoCard({
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  placeholder="my-team-slug"
+                  placeholder={m.team_teamSlugPlaceholder()}
                   disabled={!canManageTeam || updateTeamMutation.isPending}
                   aria-invalid={Boolean(updateForm.formState.errors.slug)}
                   {...updateForm.register('slug')}

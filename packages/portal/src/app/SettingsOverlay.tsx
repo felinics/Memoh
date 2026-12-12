@@ -123,11 +123,14 @@ export function SettingsOverlay({
     allItems.find((item) => item.id === section) ?? allItems.find((item) => item.id === 'account') ?? allItems[0];
 
   const sidebar = (
-    <div className="flex h-full flex-col overflow-y-auto p-3">
+    <div className="flex h-full flex-col overflow-y-auto px-3 py-3.5">
       {visibleGroups.map((group, idx) => (
         <Fragment key={group.id}>
-          {idx > 0 && <Separator className="mx-2 my-2 w-auto" />}
-          <div data-sentry-unmask="" className="px-2.5 pb-1 text-[11px] font-medium text-ink-3 select-none">
+          {idx > 0 && <Separator className="mx-2 my-2.5 w-auto" />}
+          <div
+            data-sentry-unmask=""
+            className="px-2.5 pt-0.5 pb-1.5 text-[11.5px] font-medium tracking-[0.01em] text-ink-3 select-none"
+          >
             {group.label}
           </div>
           <div className="flex flex-col gap-0.5">
@@ -141,13 +144,18 @@ export function SettingsOverlay({
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => onSelectSection(item.id)}
                   className={cn(
-                    'flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-item)] px-2.5 text-left text-[13.5px] transition-colors outline-none select-none',
+                    'flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-item)] px-2.5 text-left text-[13.5px] transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-accent/40',
                     isActive
                       ? 'bg-rail-selected font-medium text-ink'
                       : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
                   )}
                 >
-                  <Icon size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+                  <Icon
+                    size={16}
+                    strokeWidth={1.7}
+                    className={cn('shrink-0', isActive ? 'text-ink' : 'text-ink-3')}
+                    aria-hidden="true"
+                  />
                   <span data-sentry-unmask="" className="truncate">
                     {item.label}
                   </span>

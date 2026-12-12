@@ -264,6 +264,10 @@ describe('TeamApiKeysCard', () => {
     const rotateButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Rotate' });
     const revokeButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Revoke' });
     await user.click(rotateButtons[0]);
+    expect(mocks.rotateTeamAPIKey).not.toHaveBeenCalled();
+
+    const confirmDialog = await screen.findByRole('alertdialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Rotate' }));
 
     await waitFor(() => {
       expect(rotateButtons[0]?.getAttribute('data-loading')).toBe('true');

@@ -19,8 +19,9 @@ export function Select({ options, className, wrapperClassName, ref, ...rest }: S
     <div className={cn('relative inline-flex w-full items-center', wrapperClassName)}>
       <select
         ref={ref}
+        data-slot="select"
         className={cn(
-          'h-9 w-full cursor-pointer appearance-none rounded-[var(--radius-control)] border border-control-border bg-control pr-8 pl-3 text-[13.5px] text-ink outline-none transition-colors hover:border-control-border-hover focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45',
+          'h-9 w-full cursor-pointer appearance-none rounded-[var(--radius-control)] border border-control-border bg-control bg-none py-1.5 pr-8 pl-3 text-[13.5px] leading-snug text-ink outline-none transition-colors hover:border-control-border-hover focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45',
           className,
         )}
         {...rest}
