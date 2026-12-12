@@ -106,8 +106,15 @@ func TestSanitizersAndGooseSection(t *testing.T) {
 	if !ok || up != "SELECT 1;" {
 		t.Fatalf("unexpected ExtractGooseUpSection: ok=%v up=%q", ok, up)
 	}
+	down, ok := ExtractGooseDownSection(mig)
+	if !ok || down != "DROP TABLE x;\n" {
+		t.Fatalf("unexpected ExtractGooseDownSection: ok=%v down=%q", ok, down)
+	}
 	if _, ok := ExtractGooseUpSection("SELECT 1;"); ok {
 		t.Fatal("expected missing goose Up section to return false")
+	}
+	if _, ok := ExtractGooseDownSection("-- +goose Up\nSELECT 1;\n"); ok {
+		t.Fatal("expected missing goose Down section to return false")
 	}
 }
 

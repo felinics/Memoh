@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/felinics/memoh/v2/server/tools/internal/sqllex"
+	pg_query "github.com/pganalyze/pg_query_go/v18"
 )
 
 // Violation represents a single SQL migration or query lint error.
@@ -42,19 +42,51 @@ func Lint(migrationsDir, domainsDir string, cfg Config) ([]Violation, error) {
 	return all, nil
 }
 
-func checkWildcardRowSerialization(sqlText, displayPath string) []Violation {
-	sanitized := sqllex.SanitizeKeepDollarBodies(sqlText)
-	found := reWildcardRowJSON.FindAllString(sanitized, -1)
-	if len(found) == 0 {
-		return nil
-	}
+func checkWildcardRowSerializationAST(stmt *pg_query.Node, displayPath string) []Violation {
 	var violations []Violation
-	for _, expr := range found {
-		violations = append(violations, Violation{
-			Check:   "check3_no_wildcard_row_json",
-			File:    displayPath,
-			Message: fmt.Sprintf("wildcard row serialization %q is forbidden; project explicit column lists in RETURNING", strings.TrimSpace(expr)),
-		})
-	}
+	walkAST(stmt, func(n any) bool {
+		fc, ok := n.(*pg_query.FuncCall)
+		if !ok || len(fc.GetArgs()) != 1 {
+			return true
+		}
+		schema, name := funcCallParts(fc)
+		if (schema != "" && schema != schemaPGCatalog) || (name != "to_jsonb" && name != "row_to_json") {
+			return true
+		}
+		if label, ok := matchWildcardOldNewArg(fc.GetArgs()[0]); ok {
+			violations = append(violations, Violation{
+				Check:   "check3_no_wildcard_row_json",
+				File:    displayPath,
+				Message: fmt.Sprintf("wildcard row serialization %q is forbidden; project explicit column lists in RETURNING", name+"("+label+")"),
+			})
+		}
+		return true
+	})
 	return violations
+}
+
+func matchWildcardOldNewArg(arg *pg_query.Node) (string, bool) {
+	cr := arg.GetColumnRef()
+	if cr == nil {
+		return "", false
+	}
+	fields := cr.GetFields()
+	if len(fields) == 1 {
+		if s := fields[0].GetString_(); s != nil {
+			lower := strings.ToLower(s.GetSval())
+			if lower == "old" || lower == "new" {
+				return strings.ToUpper(lower), true
+			}
+		}
+		return "", false
+	}
+	if len(fields) == 2 && fields[1].GetAStar() != nil {
+		if s := fields[0].GetString_(); s != nil {
+			lower := strings.ToLower(s.GetSval())
+			if lower == "old" || lower == "new" {
+				return strings.ToUpper(lower) + ".*", true
+			}
+		}
+	}
+	return "", false
 }

@@ -4,24 +4,101 @@ import (
 	"fmt"
 	"strings"
 
+	pg_query "github.com/pganalyze/pg_query_go/v18"
+
 	"github.com/felinics/memoh/v2/server/tools/internal/sqllex"
 )
 
-func checkMigrationSchemaIsolation(upSQL, displayPath, expectedSchema string) []Violation {
-	tokens := sqllex.Tokenize(upSQL, migrationLexOpts)
-	stmts := sqllex.SplitTokensOnSemicolon(tokens)
-
-	var violations []Violation
-	for _, stmt := range stmts {
-		for _, sub := range topLevelSubStatements(stmt) {
-			violations = append(violations, checkSchemaIsolatedSubStmt(sub, displayPath, expectedSchema)...)
+func collectMigrationRLSStateAST(stmts []parsedMigrationStmt, displayPath string, tables map[string]*tenantTableState) {
+	for _, s := range stmts {
+		if s.inFunction || s.node == nil {
+			continue
 		}
+		if cs := s.node.GetCreateStmt(); cs != nil {
+			if cs.GetRelation().GetRelpersistence() == "t" {
+				continue
+			}
+			tableName := rangeVarRef(cs.GetRelation()).QualifiedKey()
+			if createStmtHasTeamIDUUID(cs) && !isExemptFromTenantRLS(tableName) {
+				markTenantTable(tables, tableName, displayPath)
+			}
+			continue
+		}
+		if ats := s.node.GetAlterTableStmt(); ats != nil && ats.GetObjtype() == pg_query.ObjectType_OBJECT_TABLE {
+			applyAlterTableRLSAST(ats, displayPath, tables)
+		}
+	}
+}
+
+func createStmtHasTeamIDUUID(cs *pg_query.CreateStmt) bool {
+	for _, elt := range cs.GetTableElts() {
+		col := elt.GetColumnDef()
+		if col != nil && strings.EqualFold(col.GetColname(), "team_id") && isUUIDTypeName(col.GetTypeName()) {
+			return true
+		}
+	}
+	return false
+}
+
+func applyAlterTableRLSAST(ats *pg_query.AlterTableStmt, displayPath string, tables map[string]*tenantTableState) {
+	tableName := rangeVarRef(ats.GetRelation()).QualifiedKey()
+	for _, cmdNode := range ats.GetCmds() {
+		cmd := cmdNode.GetAlterTableCmd()
+		if cmd == nil {
+			continue
+		}
+		switch cmd.GetSubtype() {
+		case pg_query.AlterTableType_AT_AddColumn:
+			if col := cmd.GetDef().GetColumnDef(); col != nil &&
+				strings.EqualFold(col.GetColname(), "team_id") &&
+				isUUIDTypeName(col.GetTypeName()) &&
+				!isExemptFromTenantRLS(tableName) {
+				markTenantTable(tables, tableName, displayPath)
+			}
+		case pg_query.AlterTableType_AT_EnableRowSecurity:
+			ensureTenantState(tables, tableName).enableRLS = true
+		case pg_query.AlterTableType_AT_DisableRowSecurity:
+			ensureTenantState(tables, tableName).enableRLS = false
+		case pg_query.AlterTableType_AT_ForceRowSecurity:
+			ensureTenantState(tables, tableName).forceRLS = true
+		case pg_query.AlterTableType_AT_NoForceRowSecurity:
+			ensureTenantState(tables, tableName).forceRLS = false
+		default:
+		}
+	}
+}
+
+func ensureTenantState(tables map[string]*tenantTableState, tableName string) *tenantTableState {
+	st := tables[tableName]
+	if st == nil {
+		st = &tenantTableState{}
+		tables[tableName] = st
+	}
+	return st
+}
+
+func markTenantTable(tables map[string]*tenantTableState, tableName, displayPath string) {
+	st := ensureTenantState(tables, tableName)
+	if st.createdFile == "" {
+		st.createdFile = displayPath
+	}
+	st.hasTeamID = true
+}
+
+func checkMigrationSchemaIsolationAST(stmts []parsedMigrationStmt, displayPath, expectedSchema string) []Violation {
+	var violations []Violation
+	for _, s := range stmts {
+		if s.inFunction || s.dynamic || s.node == nil {
+			continue
+		}
+		violations = append(violations, checkSchemaIsolatedNode(s.node, displayPath, expectedSchema)...)
 	}
 	return violations
 }
 
-func checkSchemaIsolatedSubStmt(stmt []sqllex.Token, displayPath, expectedSchema string) []Violation {
-	if schemaName, ok := parseCreateSchemaName(stmt); ok {
+func checkSchemaIsolatedNode(node *pg_query.Node, displayPath, expectedSchema string) []Violation {
+	if cs := node.GetCreateSchemaStmt(); cs != nil {
+		schemaName := strings.ToLower(cs.GetSchemaname())
 		if schemaName != expectedSchema {
 			return []Violation{{
 				Check:   checkSchemaIsolation,
@@ -31,46 +108,127 @@ func checkSchemaIsolatedSubStmt(stmt []sqllex.Token, displayPath, expectedSchema
 		}
 		return nil
 	}
-	if ref, kind, ok := parseSingleSchemaTargetStmt(stmt); ok {
+	if ref, kind, ok := extractSingleSchemaTargetAST(node); ok {
 		return checkSchemaTarget(ref, kind, displayPath, expectedSchema)
 	}
-	return checkSchemaIsolatedMultiTargetStmt(stmt, displayPath, expectedSchema)
+	return checkMultiSchemaTargetAST(node, displayPath, expectedSchema)
 }
 
-func parseSingleSchemaTargetStmt(stmt []sqllex.Token) (sqllex.TableRef, string, bool) {
-	if srcRef, ok := parseCreateTableRef(stmt); ok {
-		return srcRef, "table", true
+func extractSingleSchemaTargetAST(node *pg_query.Node) (sqllex.TableRef, string, bool) {
+	if ref, kind, ok := extractRelationSchemaTargetAST(node); ok {
+		return ref, kind, true
 	}
-	if viewRef, ok := parseCreateViewRef(stmt); ok {
-		return viewRef, "view", true
-	}
-	if fnRef, ok := parseCreateFunctionRef(stmt); ok {
-		return fnRef, "function", true
-	}
-	if alterRef, _, ok := parseAlterTableTokenSlice(stmt); ok {
-		return alterRef, "ALTER TABLE target", true
-	}
-	if idxTableRef, ok := parseCreateIndexTableRef(stmt); ok {
-		return idxTableRef, "CREATE INDEX target", true
-	}
-	if policyTableRef, kind, ok := parsePolicyTableRef(stmt); ok {
-		return policyTableRef, kind, true
-	}
-	return parseTriggerTableRef(stmt)
+	return extractObjectSchemaTargetAST(node)
 }
 
-func checkSchemaIsolatedMultiTargetStmt(stmt []sqllex.Token, displayPath, expectedSchema string) []Violation {
-	if dropRefs, ok := parseDropTableRefs(stmt); ok {
-		return checkSchemaTargets(dropRefs, "DROP TABLE target", displayPath, expectedSchema)
+func extractRelationSchemaTargetAST(node *pg_query.Node) (sqllex.TableRef, string, bool) {
+	switch {
+	case node.GetCreateStmt() != nil:
+		return nonTempRangeVarTarget(node.GetCreateStmt().GetRelation(), "table")
+	case node.GetViewStmt() != nil:
+		return nonTempRangeVarTarget(node.GetViewStmt().GetView(), "view")
+	case node.GetCreateTableAsStmt() != nil:
+		ctas := node.GetCreateTableAsStmt()
+		kind := "table"
+		if ctas.GetObjtype() == pg_query.ObjectType_OBJECT_MATVIEW {
+			kind = "view"
+		}
+		return nonTempRangeVarTarget(ctas.GetInto().GetRel(), kind)
+	default:
+		return sqllex.TableRef{}, "", false
 	}
-	if dropIdxRefs, ok := parseDropIndexRefs(stmt); ok {
-		return checkSchemaTargets(dropIdxRefs, "DROP INDEX target", displayPath, expectedSchema)
+}
+
+func nonTempRangeVarTarget(rv *pg_query.RangeVar, kind string) (sqllex.TableRef, string, bool) {
+	if rv == nil || rv.GetRelpersistence() == "t" {
+		return sqllex.TableRef{}, "", false
 	}
-	if sqllex.IsWord(stmt, 0, "grant") || sqllex.IsWord(stmt, 0, "revoke") {
-		op := strings.ToUpper(stmt[0].Text)
-		return checkSchemaTargets(extractGrantOrRevokeTargets(stmt, 0), op+" target", displayPath, expectedSchema)
+	return rangeVarRef(rv), kind, true
+}
+
+func extractObjectSchemaTargetAST(node *pg_query.Node) (sqllex.TableRef, string, bool) {
+	switch {
+	case node.GetCreateFunctionStmt() != nil:
+		ref, ok := listToTableRef(node.GetCreateFunctionStmt().GetFuncname())
+		return ref, "function", ok
+	case node.GetAlterTableStmt() != nil:
+		if node.GetAlterTableStmt().GetObjtype() != pg_query.ObjectType_OBJECT_TABLE {
+			return sqllex.TableRef{}, "", false
+		}
+		return rangeVarRef(node.GetAlterTableStmt().GetRelation()), "ALTER TABLE target", true
+	case node.GetIndexStmt() != nil:
+		return rangeVarRef(node.GetIndexStmt().GetRelation()), "CREATE INDEX target", true
+	case node.GetCreatePolicyStmt() != nil:
+		return rangeVarRef(node.GetCreatePolicyStmt().GetTable()), "CREATE POLICY target", true
+	case node.GetAlterPolicyStmt() != nil:
+		return rangeVarRef(node.GetAlterPolicyStmt().GetTable()), "ALTER POLICY target", true
+	case node.GetCreateTrigStmt() != nil:
+		return rangeVarRef(node.GetCreateTrigStmt().GetRelation()), "CREATE TRIGGER target", true
+	default:
+		return sqllex.TableRef{}, "", false
+	}
+}
+
+func checkMultiSchemaTargetAST(node *pg_query.Node, displayPath, expectedSchema string) []Violation {
+	if ds := node.GetDropStmt(); ds != nil {
+		return checkDropSchemaTargetsAST(ds, displayPath, expectedSchema)
+	}
+	if gs := node.GetGrantStmt(); gs != nil &&
+		gs.GetObjtype() == pg_query.ObjectType_OBJECT_TABLE &&
+		gs.GetTargtype() == pg_query.GrantTargetType_ACL_TARGET_OBJECT {
+		op := "REVOKE target"
+		if gs.GetIsGrant() {
+			op = "GRANT target"
+		}
+		refs := make([]sqllex.TableRef, 0, len(gs.GetObjects()))
+		for _, obj := range gs.GetObjects() {
+			if rv := obj.GetRangeVar(); rv != nil {
+				refs = append(refs, rangeVarRef(rv))
+			}
+		}
+		return checkSchemaTargets(refs, op, displayPath, expectedSchema)
 	}
 	return nil
+}
+
+func checkDropSchemaTargetsAST(ds *pg_query.DropStmt, displayPath, expectedSchema string) []Violation {
+	var kind string
+	memberDrop := false
+	switch ds.GetRemoveType() {
+	case pg_query.ObjectType_OBJECT_TABLE:
+		kind = "DROP TABLE target"
+	case pg_query.ObjectType_OBJECT_INDEX:
+		kind = "DROP INDEX target"
+	case pg_query.ObjectType_OBJECT_POLICY:
+		kind = "DROP POLICY target"
+		memberDrop = true
+	case pg_query.ObjectType_OBJECT_TRIGGER:
+		kind = "DROP TRIGGER target"
+		memberDrop = true
+	default:
+		return nil
+	}
+
+	var refs []sqllex.TableRef
+	for _, obj := range ds.GetObjects() {
+		list := obj.GetList()
+		if list == nil {
+			continue
+		}
+		var (
+			ref sqllex.TableRef
+			ok  bool
+		)
+		if memberDrop {
+			ref, ok = dropMemberTableRef(list.GetItems())
+		} else {
+			ref, ok = listToTableRef(list.GetItems())
+		}
+		if ok {
+			refs = append(refs, ref)
+		}
+	}
+	return checkSchemaTargets(refs, kind, displayPath, expectedSchema)
 }
 
 func checkSchemaTargets(refs []sqllex.TableRef, kind, displayPath, expectedSchema string) []Violation {
@@ -103,342 +261,42 @@ func checkSchemaTarget(ref sqllex.TableRef, kind, displayPath, expectedSchema st
 }
 
 func isPGSystemCatalogRef(ref sqllex.TableRef) bool {
-	if strings.EqualFold(ref.Schema, "pg_catalog") || strings.EqualFold(ref.Schema, "information_schema") {
+	if strings.EqualFold(ref.Schema, schemaPGCatalog) || strings.EqualFold(ref.Schema, "information_schema") {
 		return true
 	}
 	return ref.Schema == "" && strings.HasPrefix(strings.ToLower(ref.Table), "pg_")
 }
 
-func parseCreateTableRef(stmt []sqllex.Token) (sqllex.TableRef, bool) {
-	ref, _, ok := parseCreateTableHeader(stmt)
-	return ref, ok
-}
-
-func parseCreateTableHeader(stmt []sqllex.Token) (sqllex.TableRef, int, bool) {
-	i := 0
-	if !sqllex.IsWord(stmt, i, "create") {
-		return sqllex.TableRef{}, 0, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "temp") || sqllex.IsWord(stmt, i, "temporary") {
-		return sqllex.TableRef{}, 0, false
-	}
-	if sqllex.IsWord(stmt, i, "unlogged") {
-		i++
-	}
-	if !sqllex.IsWord(stmt, i, "table") {
-		return sqllex.TableRef{}, 0, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "not") && sqllex.IsWord(stmt, i+2, "exists") {
-		i += 3
-	}
-	return sqllex.ReadTableRef(stmt, i)
-}
-
-func parseCreateIndexTableRef(stmt []sqllex.Token) (sqllex.TableRef, bool) {
-	i := 0
-	if !sqllex.IsWord(stmt, i, "create") {
-		return sqllex.TableRef{}, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "unique") {
-		i++
-	}
-	if !sqllex.IsWord(stmt, i, "index") {
-		return sqllex.TableRef{}, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "concurrently") {
-		i++
-	}
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "not") && sqllex.IsWord(stmt, i+2, "exists") {
-		i += 3
-	}
-	if !sqllex.IsWord(stmt, i, "on") {
-		if _, nextIdx, ok := sqllex.ReadTableRef(stmt, i); ok {
-			i = nextIdx
-		}
-	}
-	if !sqllex.IsWord(stmt, i, "on") {
-		return sqllex.TableRef{}, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "only") {
-		i++
-	}
-	ref, _, ok := sqllex.ReadTableRef(stmt, i)
-	return ref, ok
-}
-
-func parsePolicyTableRef(stmt []sqllex.Token) (sqllex.TableRef, string, bool) {
-	var kind string
-	var i int
-	switch {
-	case sqllex.IsWord(stmt, 0, "create") && sqllex.IsWord(stmt, 1, "policy"):
-		kind = "CREATE POLICY target"
-		i = 2
-	case sqllex.IsWord(stmt, 0, "alter") && sqllex.IsWord(stmt, 1, "policy"):
-		kind = "ALTER POLICY target"
-		i = 2
-	case sqllex.IsWord(stmt, 0, "drop") && sqllex.IsWord(stmt, 1, "policy"):
-		kind = "DROP POLICY target"
-		i = 2
-		if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "exists") {
-			i += 2
-		}
-	default:
-		return sqllex.TableRef{}, "", false
-	}
-	if i >= len(stmt) || !stmt[i].IsIdent() || !sqllex.IsWord(stmt, i+1, "on") {
-		return sqllex.TableRef{}, "", false
-	}
-	ref, _, ok := sqllex.ReadTableRef(stmt, i+2)
-	return ref, kind, ok
-}
-
-func parseTriggerTableRef(stmt []sqllex.Token) (sqllex.TableRef, string, bool) {
-	if ref, ok := parseCreateTriggerTableRef(stmt); ok {
-		return ref, "CREATE TRIGGER target", true
-	}
-	if ref, ok := parseDropTriggerTableRef(stmt); ok {
-		return ref, "DROP TRIGGER target", true
-	}
-	return sqllex.TableRef{}, "", false
-}
-
-func parseCreateTriggerTableRef(stmt []sqllex.Token) (sqllex.TableRef, bool) {
-	if !sqllex.IsWord(stmt, 0, "create") {
-		return sqllex.TableRef{}, false
-	}
-	i := 1
-	if sqllex.IsWord(stmt, i, "or") && sqllex.IsWord(stmt, i+1, "replace") {
-		i += 2
-	}
-	if sqllex.IsWord(stmt, i, "constraint") {
-		i++
-	}
-	if !sqllex.IsWord(stmt, i, "trigger") {
-		return sqllex.TableRef{}, false
-	}
-	i++
-	if i >= len(stmt) || !stmt[i].IsIdent() {
-		return sqllex.TableRef{}, false
-	}
-	return scanTriggerTargetTable(stmt, i+1)
-}
-
-func scanTriggerTargetTable(stmt []sqllex.Token, startIdx int) (sqllex.TableRef, bool) {
-	depth := 0
-	for i := startIdx; i < len(stmt); i++ {
-		switch stmt[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if sqllex.IsWord(stmt, i, "on") {
-			ref, _, ok := sqllex.ReadTableRef(stmt, i+1)
-			return ref, ok
-		}
-		if sqllex.IsWord(stmt, i, "for") || sqllex.IsWord(stmt, i, "execute") || sqllex.IsWord(stmt, i, "when") {
-			return sqllex.TableRef{}, false
-		}
-	}
-	return sqllex.TableRef{}, false
-}
-
-func parseDropTriggerTableRef(stmt []sqllex.Token) (sqllex.TableRef, bool) {
-	if !sqllex.IsWord(stmt, 0, "drop") || !sqllex.IsWord(stmt, 1, "trigger") {
-		return sqllex.TableRef{}, false
-	}
-	i := 2
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "exists") {
-		i += 2
-	}
-	if i >= len(stmt) || !stmt[i].IsIdent() || !sqllex.IsWord(stmt, i+1, "on") {
-		return sqllex.TableRef{}, false
-	}
-	ref, _, ok := sqllex.ReadTableRef(stmt, i+2)
-	return ref, ok
-}
-
-func parseDropTableRefs(stmt []sqllex.Token) ([]sqllex.TableRef, bool) {
-	if !sqllex.IsWord(stmt, 0, "drop") || !sqllex.IsWord(stmt, 1, "table") {
-		return nil, false
-	}
-	i := 2
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "exists") {
-		i += 2
-	}
-	return readCommaSeparatedTableRefs(stmt, i)
-}
-
-func parseDropIndexRefs(stmt []sqllex.Token) ([]sqllex.TableRef, bool) {
-	if !sqllex.IsWord(stmt, 0, "drop") || !sqllex.IsWord(stmt, 1, "index") {
-		return nil, false
-	}
-	i := 2
-	if sqllex.IsWord(stmt, i, "concurrently") {
-		i++
-	}
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "exists") {
-		i += 2
-	}
-	return readCommaSeparatedTableRefs(stmt, i)
-}
-
-func readCommaSeparatedTableRefs(stmt []sqllex.Token, startIdx int) ([]sqllex.TableRef, bool) {
-	var refs []sqllex.TableRef
-	for i := startIdx; i < len(stmt); {
-		ref, nextIdx, ok := sqllex.ReadTableRef(stmt, i)
-		if !ok {
-			break
-		}
-		refs = append(refs, ref)
-		if nextIdx >= len(stmt) || stmt[nextIdx].Text != "," {
-			break
-		}
-		i = nextIdx + 1
-	}
-	return refs, len(refs) > 0
-}
-
-func parseCreateViewRef(stmt []sqllex.Token) (sqllex.TableRef, bool) {
-	i := 0
-	if !sqllex.IsWord(stmt, i, "create") {
-		return sqllex.TableRef{}, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "or") && sqllex.IsWord(stmt, i+1, "replace") {
-		i += 2
-	}
-	if sqllex.IsWord(stmt, i, "temp") || sqllex.IsWord(stmt, i, "temporary") {
-		return sqllex.TableRef{}, false
-	}
-	if sqllex.IsWord(stmt, i, "recursive") || sqllex.IsWord(stmt, i, "materialized") {
-		i++
-	}
-	if !sqllex.IsWord(stmt, i, "view") {
-		return sqllex.TableRef{}, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "not") && sqllex.IsWord(stmt, i+2, "exists") {
-		i += 3
-	}
-	ref, _, ok := sqllex.ReadTableRef(stmt, i)
-	return ref, ok
-}
-
-func parseCreateFunctionRef(stmt []sqllex.Token) (sqllex.TableRef, bool) {
-	i := 0
-	if !sqllex.IsWord(stmt, i, "create") {
-		return sqllex.TableRef{}, false
-	}
-	i++
-	if sqllex.IsWord(stmt, i, "or") && sqllex.IsWord(stmt, i+1, "replace") {
-		i += 2
-	}
-	if !sqllex.IsWord(stmt, i, "function") && !sqllex.IsWord(stmt, i, "procedure") {
-		return sqllex.TableRef{}, false
-	}
-	ref, _, ok := sqllex.ReadTableRef(stmt, i+1)
-	return ref, ok
-}
-
-func parseCreateSchemaName(stmt []sqllex.Token) (string, bool) {
-	i := 0
-	if !sqllex.IsWord(stmt, i, "create") || !sqllex.IsWord(stmt, i+1, "schema") {
-		return "", false
-	}
-	i += 2
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "not") && sqllex.IsWord(stmt, i+2, "exists") {
-		i += 3
-	}
-	if i >= len(stmt) || !stmt[i].IsIdent() {
-		return "", false
-	}
-	return strings.ToLower(stmt[i].Text), true
-}
-
-func checkCrossDomainForeignKeys(upSQL, displayPath string) []Violation {
-	tokens := sqllex.Tokenize(upSQL, migrationLexOpts)
-	stmts := sqllex.SplitTokensOnSemicolon(tokens)
-
+func checkCrossDomainForeignKeysAST(stmts []parsedMigrationStmt, displayPath string) []Violation {
 	var violations []Violation
-	for _, stmt := range stmts {
-		if len(stmt) == 0 {
+	for _, s := range stmts {
+		if s.inFunction || s.node == nil {
 			continue
 		}
-		for _, sub := range topLevelSubStatements(stmt) {
-			if srcRef, bodyTokens, ok := parseCreateTableTokenSlice(sub); ok {
-				violations = append(violations, findCrossDomainReferences(srcRef, bodyTokens, displayPath)...)
-				continue
-			}
-			if srcRef, tailTokens, ok := parseAlterTableTokenSlice(sub); ok {
-				violations = append(violations, findCrossDomainReferences(srcRef, tailTokens, displayPath)...)
-			}
+		if cs := s.node.GetCreateStmt(); cs != nil {
+			srcRef := rangeVarRef(cs.GetRelation())
+			violations = append(violations, checkFKConstraintsInNode(srcRef, s.node, displayPath)...)
+			continue
+		}
+		if ats := s.node.GetAlterTableStmt(); ats != nil && ats.GetObjtype() == pg_query.ObjectType_OBJECT_TABLE {
+			srcRef := rangeVarRef(ats.GetRelation())
+			violations = append(violations, checkFKConstraintsInNode(srcRef, s.node, displayPath)...)
 		}
 	}
 	return violations
 }
 
-func parseCreateTableTokenSlice(stmt []sqllex.Token) (sqllex.TableRef, []sqllex.Token, bool) {
-	ref, i, hasRef := parseCreateTableHeader(stmt)
-	if !hasRef {
-		return sqllex.TableRef{}, nil, false
-	}
-	if i >= len(stmt) || stmt[i].Text != "(" {
-		return sqllex.TableRef{}, nil, false
-	}
-	endParen := sqllex.FindMatchingParen(stmt, i)
-	if endParen <= i {
-		return sqllex.TableRef{}, nil, false
-	}
-	return ref, stmt[i+1 : endParen], true
-}
-
-func parseAlterTableTokenSlice(stmt []sqllex.Token) (sqllex.TableRef, []sqllex.Token, bool) {
-	i := 0
-	if !sqllex.IsWord(stmt, i, "alter") || !sqllex.IsWord(stmt, i+1, "table") {
-		return sqllex.TableRef{}, nil, false
-	}
-	i += 2
-	if sqllex.IsWord(stmt, i, "if") && sqllex.IsWord(stmt, i+1, "exists") {
-		i += 2
-	}
-	if sqllex.IsWord(stmt, i, "only") {
-		i++
-	}
-	ref, nextIdx, hasRef := sqllex.ReadTableRef(stmt, i)
-	if !hasRef || nextIdx >= len(stmt) {
-		return sqllex.TableRef{}, nil, false
-	}
-	return ref, stmt[nextIdx:], true
-}
-
-func findCrossDomainReferences(srcRef sqllex.TableRef, tokens []sqllex.Token, displayPath string) []Violation {
+func checkFKConstraintsInNode(srcRef sqllex.TableRef, node *pg_query.Node, displayPath string) []Violation {
 	srcSchema := srcRef.NormSchema()
 	srcPrefix := tableOwnerPrefix(srcRef.Table)
-
 	var violations []Violation
-	for i := 0; i < len(tokens); i++ {
-		if !sqllex.IsWord(tokens, i, "references") {
-			continue
-		}
-		targetRef, nextIdx, hasTarget := sqllex.ReadTableRef(tokens, i+1)
-		if !hasTarget {
-			continue
-		}
-		i = nextIdx - 1
 
+	walkAST(node, func(n any) bool {
+		con, ok := n.(*pg_query.Constraint)
+		if !ok || con.GetContype() != pg_query.ConstrType_CONSTR_FOREIGN || con.GetPktable() == nil {
+			return true
+		}
+		targetRef := rangeVarRef(con.GetPktable())
 		if targetRef.Schema == "" && !isPGSystemCatalogRef(targetRef) {
 			violations = append(violations, Violation{
 				Check: checkSchemaIsolation,
@@ -449,11 +307,10 @@ func findCrossDomainReferences(srcRef sqllex.TableRef, tokens []sqllex.Token, di
 				),
 			})
 		}
-
 		targetSchema := targetRef.NormSchema()
 		targetPrefix := tableOwnerPrefix(targetRef.Table)
 		if srcSchema == targetSchema && srcPrefix != "" && srcPrefix == targetPrefix {
-			continue
+			return true
 		}
 		violations = append(violations, Violation{
 			Check: "check4_cross_domain_fk",
@@ -463,7 +320,8 @@ func findCrossDomainReferences(srcRef sqllex.TableRef, tokens []sqllex.Token, di
 				srcRef.Canonical(), srcPrefix, targetRef.Canonical(), targetPrefix,
 			),
 		})
-	}
+		return true
+	})
 	return violations
 }
 

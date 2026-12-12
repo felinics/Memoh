@@ -94,6 +94,7 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 		}
 	}
 	assertPureOSSDatabaseHasZeroCloudTables(t, mainMig.DSN)
+	harness.AssertZeroRedundantBTreeIndexes(t, mainMig.DSN.ExposeSecret(), "public")
 
 	pools := stack.DB.OpenRolePools(t)
 	pool := pools.App

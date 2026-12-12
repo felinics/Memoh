@@ -10,22 +10,14 @@ import (
 	"strings"
 	"time"
 
+	pg_query "github.com/pganalyze/pg_query_go/v18"
+
 	"github.com/felinics/memoh/v2/server/tools/internal/sqllex"
 )
 
 var (
-	reGrantStmt           = regexp.MustCompile(`(?is)\bGRANT\s+([^;]+?)\s+ON\s+([^;]+?)\s+TO\b`)
-	reForbiddenPrivs      = regexp.MustCompile(`(?i)\b(UPDATE|DELETE|TRUNCATE|ALL)\b`)
-	reEnableRLS           = regexp.MustCompile(`(?i)\bENABLE\s+ROW\s+LEVEL\s+SECURITY\b`)
-	reDisableRLS          = regexp.MustCompile(`(?i)\bDISABLE\s+ROW\s+LEVEL\s+SECURITY\b`)
-	reForceRLS            = regexp.MustCompile(`(?i)\bFORCE\s+ROW\s+LEVEL\s+SECURITY\b`)
-	reNoForceRLS          = regexp.MustCompile(`(?i)\bNO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\b`)
-	reWildcardRowJSON     = regexp.MustCompile(`(?i)\b(?:to_jsonb|row_to_json)\s*\(\s*(?:old|new)(?:\s*\.\s*\*)?\s*\)`)
-	reMigrationFileFormat = regexp.MustCompile(`^(\d{14})_[a-z0-9_]+\.sql$`)
-
+	reMigrationFileFormat             = regexp.MustCompile(`^(\d{14})_[a-z0-9_]+\.sql$`)
 	forbiddenCloudCrossDomainPrefixes = []string{"iam_", "notif_", "wh_"}
-	migrationLexOpts                  = sqllex.Options{DollarMode: sqllex.DollarQuoteUnwrap, RedactStringLiteral: true}
-	queryLexOpts                      = sqllex.Options{DollarMode: sqllex.DollarQuoteOpaque, RedactStringLiteral: true}
 )
 
 type tenantTableState struct {
@@ -35,8 +27,15 @@ type tenantTableState struct {
 	forceRLS    bool
 }
 
+type parsedMigrationStmt struct {
+	node       *pg_query.Node
+	comments   []string
+	inFunction bool
+	dynamic    bool
+}
+
 // LintMigrations enforces Check 1 (timeouts, tenant FORCE RLS, immutable audit grants), Check 3, Check 4 (cross-domain FK ban),
-// and RLS InitPlan enforcement on migrationsDir.
+// schema isolation, concurrent index idempotency, kernel ownership, and RLS InitPlan enforcement on migrationsDir.
 func LintMigrations(migrationsDir string, cfg Config) ([]Violation, error) {
 	root, err := os.OpenRoot(migrationsDir)
 	if err != nil {
@@ -123,11 +122,23 @@ func lintMigrationFile(
 
 	violations := validateMigrationFilename(baseName, displayPath, group, refNow, seenVersions)
 	expectedSchema := cfg.migrationSchema(group)
-	violations = append(violations, lintMigrationUpSection(content, displayPath, expectedSchema, rlsTables)...)
-	violations = append(violations, checkAuditGrants(content, displayPath)...)
-	violations = append(violations, checkWildcardRowSerialization(content, displayPath)...)
-	violations = append(violations, checkKernelTableOwnership(content, baseName, displayPath)...)
-	violations = append(violations, checkCrossDomainSQLReferences(content, displayPath, expectedSchema, cfg)...)
+
+	upStmts, upViolations := lintMigrationUpSection(content, displayPath, expectedSchema, rlsTables)
+	violations = append(violations, upViolations...)
+
+	downStmts, downViolations := lintMigrationDownSection(content, displayPath)
+	violations = append(violations, downViolations...)
+
+	allStmts := make([]parsedMigrationStmt, 0, len(upStmts)+len(downStmts))
+	allStmts = append(allStmts, upStmts...)
+	allStmts = append(allStmts, downStmts...)
+
+	violations = append(violations, checkAuditGrantsAST(allStmts, displayPath)...)
+	for _, s := range allStmts {
+		violations = append(violations, checkWildcardRowSerializationAST(s.node, displayPath)...)
+	}
+	violations = append(violations, checkKernelTableOwnershipAST(allStmts, baseName, displayPath)...)
+	violations = append(violations, checkCrossDomainSQLReferencesAST(allStmts, displayPath, expectedSchema, cfg)...)
 	return violations, nil
 }
 
@@ -180,37 +191,145 @@ func validateMigrationFilename(
 func lintMigrationUpSection(
 	content, displayPath, expectedSchema string,
 	rlsTables map[string]*tenantTableState,
-) []Violation {
+) ([]parsedMigrationStmt, []Violation) {
 	upSection, hasUp := sqllex.ExtractGooseUpSection(content)
 	if !hasUp {
-		return []Violation{{
+		return nil, []Violation{{
 			Check:   checkMigrationTimeouts,
 			File:    displayPath,
 			Message: `missing "-- +goose Up" section`,
 		}}
 	}
-	var violations []Violation
-	upRawStmts := sqllex.SplitTokensOnSemicolon(sqllex.Tokenize(upSection, rlsRawLexOpts))
-	if !hasMigrationTimeoutSetting(upRawStmts, "lock_timeout") {
-		violations = append(violations, Violation{
-			Check:   checkMigrationTimeouts,
-			File:    displayPath,
-			Message: `missing lock_timeout in "-- +goose Up" section`,
-		})
+	topStmts, expanded, parseViols := parseMigrationSection(upSection, displayPath)
+	if len(parseViols) > 0 && len(topStmts) == 0 {
+		return nil, parseViols
 	}
-	if !hasMigrationTimeoutSetting(upRawStmts, "statement_timeout") {
-		violations = append(violations, Violation{
-			Check:   checkMigrationTimeouts,
-			File:    displayPath,
-			Message: `missing statement_timeout in "-- +goose Up" section`,
-		})
+	noTx := hasGooseNoTransaction(content)
+	violations := append([]Violation(nil), parseViols...)
+	violations = append(violations, checkMigrationSectionTimeouts(expanded, displayPath, "-- +goose Up", noTx)...)
+	collectMigrationRLSStateAST(expanded, displayPath, rlsTables)
+	violations = append(violations, checkMigrationSchemaIsolationAST(expanded, displayPath, expectedSchema)...)
+	violations = append(violations, checkCrossDomainForeignKeysAST(expanded, displayPath)...)
+	violations = append(violations, checkConcurrentIndexRulesAST(content, topStmts, displayPath, expectedSchema)...)
+	violations = append(violations, checkMigrationRLSInitPlanAST(expanded, displayPath)...)
+	return expanded, violations
+}
+
+func lintMigrationDownSection(content, displayPath string) ([]parsedMigrationStmt, []Violation) {
+	downSection, hasDown := sqllex.ExtractGooseDownSection(content)
+	if !hasDown {
+		return nil, nil
 	}
-	collectMigrationRLSState(upSection, displayPath, rlsTables)
-	violations = append(violations, checkMigrationSchemaIsolation(upSection, displayPath, expectedSchema)...)
-	violations = append(violations, checkCrossDomainForeignKeys(upSection, displayPath)...)
-	violations = append(violations, checkConcurrentIndexRules(content, upSection, displayPath, expectedSchema)...)
-	violations = append(violations, checkMigrationRLSInitPlan(upSection, displayPath)...)
-	return violations
+	topStmts, expanded, parseViols := parseMigrationSection(downSection, displayPath)
+	if len(parseViols) > 0 && len(topStmts) == 0 {
+		return nil, parseViols
+	}
+	if len(topStmts) == 0 {
+		return nil, nil
+	}
+	noTx := hasGooseNoTransaction(content)
+	violations := append([]Violation(nil), parseViols...)
+	return expanded, append(violations, checkMigrationSectionTimeouts(expanded, displayPath, "-- +goose Down", noTx)...)
+}
+
+func parseMigrationSection(sqlSection, displayPath string) ([]parsedMigrationStmt, []parsedMigrationStmt, []Violation) {
+	tree, err := parsePGSQL(sqlSection)
+	if err != nil {
+		return nil, nil, []Violation{{
+			Check:   checkSQLSyntax,
+			File:    displayPath,
+			Message: fmt.Sprintf("PostgreSQL 18 parser rejected SQL: %v", err),
+		}}
+	}
+	rawStmts := tree.GetStmts()
+	topStmts := make([]parsedMigrationStmt, 0, len(rawStmts))
+	expanded := make([]parsedMigrationStmt, 0, len(rawStmts))
+	var parseViols []Violation
+	for _, raw := range rawStmts {
+		node := raw.GetStmt()
+		if node == nil {
+			continue
+		}
+		comments := extractLeadingComments(sqlSection, raw.GetStmtLocation())
+		stmtSQL := sliceRawStmtSQL(sqlSection, raw)
+		entry := parsedMigrationStmt{node: node, comments: comments}
+		topStmts = append(topStmts, entry)
+		expanded = append(expanded, entry)
+		nested, nestedViols := expandNestedMigrationStmt(stmtSQL, node, comments, displayPath)
+		expanded = append(expanded, nested...)
+		parseViols = append(parseViols, nestedViols...)
+	}
+	return topStmts, expanded, parseViols
+}
+
+func sliceRawStmtSQL(src string, raw *pg_query.RawStmt) string {
+	start := int(raw.GetStmtLocation())
+	length := int(raw.GetStmtLen())
+	if start < 0 || start >= len(src) {
+		return ""
+	}
+	if length <= 0 || start+length > len(src) {
+		return src[start:]
+	}
+	return src[start : start+length]
+}
+
+func expandNestedMigrationStmt(origSQL string, node *pg_query.Node, comments []string, displayPath string) ([]parsedMigrationStmt, []Violation) {
+	if doStmt := node.GetDoStmt(); doStmt != nil {
+		extracted, err := extractDoBlockStmts(doStmt, comments)
+		if err != nil {
+			return nil, []Violation{{
+				Check:   checkSQLSyntax,
+				File:    displayPath,
+				Message: fmt.Sprintf("PostgreSQL 18 PL/pgSQL parser rejected DO block: %v", err),
+			}}
+		}
+		return parseExtractedPLpgSQL(extracted, false, displayPath)
+	}
+	if fnStmt := node.GetCreateFunctionStmt(); fnStmt != nil {
+		extracted, ok, err := extractFunctionBodyStmts(origSQL, fnStmt, comments)
+		if err != nil {
+			return nil, []Violation{{
+				Check:   checkSQLSyntax,
+				File:    displayPath,
+				Message: fmt.Sprintf("PostgreSQL 18 PL/pgSQL parser rejected function body: %v", err),
+			}}
+		}
+		if !ok {
+			return nil, nil
+		}
+		return parseExtractedPLpgSQL(extracted, true, displayPath)
+	}
+	return nil, nil
+}
+
+func parseExtractedPLpgSQL(extracted []plpgsqlExtractedStmt, inFunction bool, displayPath string) ([]parsedMigrationStmt, []Violation) {
+	var out []parsedMigrationStmt
+	var parseViols []Violation
+	for _, item := range extracted {
+		tree, err := parsePGSQL(item.sql)
+		if err != nil {
+			continue
+		}
+		for _, raw := range tree.GetStmts() {
+			n := raw.GetStmt()
+			if n == nil {
+				continue
+			}
+			out = append(out, parsedMigrationStmt{
+				node:       n,
+				comments:   item.comments,
+				inFunction: inFunction,
+				dynamic:    item.dynamic,
+			})
+			if !item.exprOnly {
+				nested, nestedViols := expandNestedMigrationStmt(sliceRawStmtSQL(item.sql, raw), n, item.comments, displayPath)
+				out = append(out, nested...)
+				parseViols = append(parseViols, nestedViols...)
+			}
+		}
+	}
+	return out, parseViols
 }
 
 func verifyTenantForceRLS(groupOrder []string, rlsByGroup map[string]map[string]*tenantTableState) []Violation {
@@ -257,313 +376,6 @@ func hasGooseNoTransaction(content string) bool {
 		}
 	}
 	return false
-}
-
-func checkConcurrentIndexRules(fullContent, upSQL, displayPath, expectedSchema string) []Violation {
-	noTx := hasGooseNoTransaction(fullContent)
-	tokens := sqllex.Tokenize(upSQL, migrationLexOpts)
-	stmts := sqllex.SplitTokensOnSemicolon(tokens)
-
-	droppedConcurrently := make(map[string]bool)
-	var violations []Violation
-
-	for _, stmt := range stmts {
-		if len(stmt) == 0 {
-			continue
-		}
-		if recordDroppedConcurrentIndexes(stmt, expectedSchema, droppedConcurrently) {
-			continue
-		}
-		if v, ok := checkCreateConcurrentIndexStmt(stmt, noTx, displayPath, droppedConcurrently); ok {
-			violations = append(violations, v)
-		}
-	}
-
-	return violations
-}
-
-func recordDroppedConcurrentIndexes(stmt []sqllex.Token, expectedSchema string, dropped map[string]bool) bool {
-	if !sqllex.IsWord(stmt, 0, "drop") || !sqllex.IsWord(stmt, 1, "index") || !sqllex.IsWord(stmt, 2, "concurrently") ||
-		!sqllex.IsWord(stmt, 3, "if") || !sqllex.IsWord(stmt, 4, "exists") {
-		return false
-	}
-	for k := 5; k < len(stmt); {
-		ref, nextIdx, ok := sqllex.ReadTableRef(stmt, k)
-		if !ok {
-			break
-		}
-		if ref.Schema == "" || strings.EqualFold(ref.Schema, expectedSchema) {
-			dropped[strings.ToLower(ref.Table)] = true
-		}
-		if nextIdx >= len(stmt) || stmt[nextIdx].Text != "," {
-			break
-		}
-		k = nextIdx + 1
-	}
-	return true
-}
-
-func checkCreateConcurrentIndexStmt(
-	stmt []sqllex.Token,
-	noTx bool,
-	displayPath string,
-	droppedConcurrently map[string]bool,
-) (Violation, bool) {
-	k := 0
-	if !sqllex.IsWord(stmt, k, "create") {
-		return Violation{}, false
-	}
-	k++
-	uniquePrefix := ""
-	if sqllex.IsWord(stmt, k, "unique") {
-		uniquePrefix = "UNIQUE "
-		k++
-	}
-	if !sqllex.IsWord(stmt, k, "index") || !sqllex.IsWord(stmt, k+1, "concurrently") {
-		return Violation{}, false
-	}
-	k += 2
-	if sqllex.IsWord(stmt, k, "if") && sqllex.IsWord(stmt, k+1, "not") && sqllex.IsWord(stmt, k+2, "exists") {
-		k += 3
-	}
-	var idxRef sqllex.TableRef
-	hasName := false
-	if !sqllex.IsWord(stmt, k, "on") {
-		idxRef, _, hasName = sqllex.ReadTableRef(stmt, k)
-	}
-	idxLabel := "<unnamed>"
-	if hasName {
-		idxLabel = idxRef.Canonical()
-	}
-	if !noTx {
-		return Violation{
-			Check:   checkConcurrentIndexIdempotency,
-			File:    displayPath,
-			Message: fmt.Sprintf("CREATE %sINDEX CONCURRENTLY %q requires \"-- +goose NO TRANSACTION\"", uniquePrefix, idxLabel),
-		}, true
-	}
-	if !hasName {
-		return Violation{
-			Check: checkConcurrentIndexIdempotency,
-			File:  displayPath,
-			Message: fmt.Sprintf(
-				"CREATE %sINDEX CONCURRENTLY in \"-- +goose NO TRANSACTION\" migration must specify an explicit index name and be preceded by DROP INDEX CONCURRENTLY IF EXISTS",
-				uniquePrefix,
-			),
-		}, true
-	}
-	if !droppedConcurrently[strings.ToLower(idxRef.Table)] {
-		return Violation{
-			Check: checkConcurrentIndexIdempotency,
-			File:  displayPath,
-			Message: fmt.Sprintf(
-				"CREATE %sINDEX CONCURRENTLY %q in \"-- +goose NO TRANSACTION\" migration must be preceded by DROP INDEX CONCURRENTLY IF EXISTS (IF NOT EXISTS alone silently skips INVALID indexes)",
-				uniquePrefix, idxLabel,
-			),
-		}, true
-	}
-	return Violation{}, false
-}
-
-func collectMigrationRLSState(upSQL, displayPath string, tables map[string]*tenantTableState) {
-	tokens := sqllex.Tokenize(upSQL, migrationLexOpts)
-	stmts := sqllex.SplitTokensOnSemicolon(tokens)
-
-	for _, stmt := range stmts {
-		for _, sub := range topLevelSubStatements(stmt) {
-			if ref, bodyTokens, ok := parseCreateTableTokenSlice(sub); ok {
-				tableName := ref.QualifiedKey()
-				if hasTeamIDUUIDColumn(bodyTokens) && !isExemptFromTenantRLS(tableName) {
-					markTenantTable(tables, tableName, displayPath)
-				}
-				continue
-			}
-			if ref, tailTokens, ok := parseAlterTableTokenSlice(sub); ok {
-				tableName := ref.QualifiedKey()
-				if alterTableAddsTeamIDUUID(tailTokens) && !isExemptFromTenantRLS(tableName) {
-					markTenantTable(tables, tableName, displayPath)
-				}
-				applyAlterTableRLSFlags(tables, tableName, joinTokenTexts(tailTokens))
-			}
-		}
-	}
-}
-
-func hasMigrationTimeoutSetting(stmts [][]sqllex.Token, param string) bool {
-	for _, stmt := range stmts {
-		if stmtSetsTimeout(stmt, param) {
-			return true
-		}
-		if sqllex.IsWord(stmt, 0, "do") && doBlockSetsTimeout(stmt[1:], param) {
-			return true
-		}
-	}
-	return false
-}
-
-func doBlockSetsTimeout(tokens []sqllex.Token, param string) bool {
-	for _, tok := range tokens {
-		if tok.Kind != sqllex.KindDollarString && tok.Kind != sqllex.KindString {
-			continue
-		}
-		bodyStmts := sqllex.SplitTokensOnSemicolon(sqllex.Tokenize(tok.Text, rlsRawLexOpts))
-		if hasMigrationTimeoutSetting(bodyStmts, param) {
-			return true
-		}
-	}
-	return false
-}
-
-func stmtSetsTimeout(stmt []sqllex.Token, param string) bool {
-	for _, sub := range topLevelSubStatements(stmt) {
-		if isSetParamStmt(sub, param) || hasSetConfigCall(sub, param) {
-			return true
-		}
-	}
-	return false
-}
-
-func isSetParamStmt(stmt []sqllex.Token, param string) bool {
-	if !sqllex.IsWord(stmt, 0, "set") {
-		return false
-	}
-	k := 1
-	if sqllex.IsWord(stmt, k, "local") || sqllex.IsWord(stmt, k, "session") {
-		k++
-	}
-	if k+1 >= len(stmt) || !stmt[k].IsIdent() || !strings.EqualFold(stmt[k].Text, param) {
-		return false
-	}
-	return stmt[k+1].Text == "=" || sqllex.IsWord(stmt, k+1, "to")
-}
-
-func hasSetConfigCall(stmt []sqllex.Token, param string) bool {
-	if sqllex.IsWord(stmt, 0, "create") {
-		return false
-	}
-	for i := range stmt {
-		if !sqllex.IsWord(stmt, i, "set_config") {
-			continue
-		}
-		if i+3 < len(stmt) &&
-			stmt[i+1].Text == "(" &&
-			stmt[i+2].Kind == sqllex.KindString &&
-			strings.EqualFold(stmt[i+2].Text, param) &&
-			stmt[i+3].Text == "," {
-			return true
-		}
-	}
-	return false
-}
-
-func hasTeamIDUUIDColumn(bodyTokens []sqllex.Token) bool {
-	for _, item := range sqllex.SplitTopLevelComma(bodyTokens) {
-		if len(item) >= 2 && item[0].IsIdent() && strings.EqualFold(item[0].Text, "team_id") && isUUIDTypeAt(item, 1) {
-			return true
-		}
-	}
-	return false
-}
-
-func isUUIDTypeAt(tokens []sqllex.Token, idx int) bool {
-	if idx >= len(tokens) {
-		return false
-	}
-	if tokens[idx].IsIdent() && strings.EqualFold(tokens[idx].Text, "uuid") {
-		return true
-	}
-	return idx+2 < len(tokens) &&
-		tokens[idx].IsIdent() && strings.EqualFold(tokens[idx].Text, "pg_catalog") &&
-		tokens[idx+1].Text == "." &&
-		tokens[idx+2].IsIdent() && strings.EqualFold(tokens[idx+2].Text, "uuid")
-}
-
-func markTenantTable(tables map[string]*tenantTableState, tableName, displayPath string) {
-	st := tables[tableName]
-	if st == nil {
-		st = &tenantTableState{createdFile: displayPath}
-		tables[tableName] = st
-	}
-	if st.createdFile == "" {
-		st.createdFile = displayPath
-	}
-	st.hasTeamID = true
-}
-
-func alterTableAddsTeamIDUUID(tail []sqllex.Token) bool {
-	for i := range tail {
-		if !sqllex.IsWord(tail, i, "add") {
-			continue
-		}
-		k := i + 1
-		if sqllex.IsWord(tail, k, "column") {
-			k++
-		}
-		if sqllex.IsWord(tail, k, "if") && sqllex.IsWord(tail, k+1, "not") && sqllex.IsWord(tail, k+2, "exists") {
-			k += 3
-		}
-		if k < len(tail) && tail[k].IsIdent() && strings.EqualFold(tail[k].Text, "team_id") && isUUIDTypeAt(tail, k+1) {
-			return true
-		}
-	}
-	return false
-}
-
-func joinTokenTexts(tokens []sqllex.Token) string {
-	var sb strings.Builder
-	for k, tok := range tokens {
-		if k > 0 {
-			sb.WriteByte(' ')
-		}
-		sb.WriteString(tok.Text)
-	}
-	return sb.String()
-}
-
-func applyAlterTableRLSFlags(tables map[string]*tenantTableState, tableName, tailText string) {
-	hasDisable := reDisableRLS.MatchString(tailText)
-	hasEnable := reEnableRLS.MatchString(tailText)
-	hasNoForce := reNoForceRLS.MatchString(tailText)
-	hasForce := reForceRLS.MatchString(tailText)
-	if !hasDisable && !hasEnable && !hasNoForce && !hasForce {
-		return
-	}
-	st := tables[tableName]
-	if st == nil {
-		st = &tenantTableState{}
-		tables[tableName] = st
-	}
-	if hasDisable {
-		st.enableRLS = false
-	} else if hasEnable {
-		st.enableRLS = true
-	}
-	if hasNoForce {
-		st.forceRLS = false
-	} else if hasForce {
-		st.forceRLS = true
-	}
-}
-
-func topLevelSubStatements(stmt []sqllex.Token) [][]sqllex.Token {
-	var subs [][]sqllex.Token
-	depth := 0
-	for i := range stmt {
-		switch stmt[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth == 0 && isSQLStmtStart(stmt, i) {
-			subs = append(subs, stmt[i:])
-		}
-	}
-	return subs
 }
 
 func isExemptFromTenantRLS(tableName string) bool {

@@ -17,6 +17,7 @@ golangci-lint = "2.15.0"
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:hadolint/hadolint" = "2.15.1"
 "aqua:zizmorcore/zizmor" = "1.33.1"
+"github:sbdchd/squawk" = "2.75.0"
 
 [env]
 GOWORK = "off"
@@ -148,8 +149,11 @@ outputs = ["deploy/configs/schemas/**/*.json"]
 run = "go run ./server/tools/configschema -out deploy/configs"
 
 [tasks."migration:lint"]
-description = "Verify SQL migration lock safety, FORCE RLS, and query domain boundaries"
-run = "go run ./server/tools/migrationlint -migrations server/db/migrations -domains server/domains"
+description = "Verify SQL migration lock safety (Squawk + migrationlint), FORCE RLS, and query domain boundaries"
+run = [
+  { task = "migration:squawk" },
+  "go run ./server/tools/migrationlint -migrations server/db/migrations -domains server/domains",
+]
 
 [tasks."mod-tidy:check"]
 description = "Verify go.mod and go.sum tidiness"

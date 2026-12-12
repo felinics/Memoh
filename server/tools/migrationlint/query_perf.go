@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/felinics/memoh/v2/server/tools/internal/sqllex"
+	pg_query "github.com/pganalyze/pg_query_go/v18"
 )
 
 const (
@@ -34,38 +34,25 @@ var (
 	}
 )
 
-type cteDef struct {
-	name string
-	body []sqllex.Token
-}
-
-func checkDomainQueryPerformance(sqlText, displayPath string) []Violation {
-	blocks := splitSQLStatementBlocks(sqlText)
-	var violations []Violation
-	for _, block := range blocks {
-		tokens := sqllex.Tokenize(block.rawSQL, queryLexOpts)
-		if len(tokens) == 0 {
-			continue
-		}
-		queryName := extractSQLCQueryName(block.headerComments)
-		violations = append(violations, checkReadOnlyQueryNoDML(block, queryName, tokens, displayPath)...)
-		violations = append(violations, checkScannerNoOffset(block, queryName, tokens, displayPath)...)
-		violations = append(violations, checkRetentionDeleteBounded(block, queryName, tokens, displayPath)...)
-		violations = append(violations, checkListNoOrderByCase(queryName, tokens, displayPath)...)
-		violations = append(violations, checkNoOrKeysetCursor(queryName, tokens, displayPath)...)
-		violations = append(violations, checkListBoundedLimit(block, queryName, tokens, displayPath)...)
-	}
+func checkDomainQueryPerformanceAST(comments []string, stmt *pg_query.Node, displayPath string) []Violation {
+	queryName := extractSQLCQueryName(comments)
+	violations := make([]Violation, 0, 4)
+	violations = append(violations, checkReadOnlyQueryNoDMLAST(comments, queryName, stmt, displayPath)...)
+	violations = append(violations, checkScannerNoOffsetAST(comments, queryName, stmt, displayPath)...)
+	violations = append(violations, checkRetentionDeleteBoundedAST(comments, queryName, stmt, displayPath)...)
+	violations = append(violations, checkListNoOrderByCaseAST(queryName, stmt, displayPath)...)
+	violations = append(violations, checkNoNullableUnionSortAST(queryName, stmt, displayPath)...)
+	violations = append(violations, checkNoOrKeysetCursorAST(queryName, stmt, displayPath)...)
+	violations = append(violations, checkIndexBreakingPredicatesAST(comments, queryName, stmt, displayPath)...)
+	violations = append(violations, checkListBoundedLimitAST(comments, queryName, stmt, displayPath)...)
 	return violations
 }
 
-func checkReadOnlyQueryNoDML(block sqlStatementBlock, queryName string, tokens []sqllex.Token, displayPath string) []Violation {
-	if !hasReadOnlyQueryPrefix(queryName) {
+func checkReadOnlyQueryNoDMLAST(comments []string, queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if !hasReadOnlyQueryPrefix(queryName) || hasWhitelistDirective(comments, allowDMLInReadDirective) {
 		return nil
 	}
-	if hasWhitelistDirective(block.headerComments, allowDMLInReadDirective) {
-		return nil
-	}
-	dmlKw := findForbiddenReadDML(tokens)
+	dmlKw := findForbiddenReadDMLAST(stmt)
 	if dmlKw == "" {
 		return nil
 	}
@@ -88,191 +75,62 @@ func hasReadOnlyQueryPrefix(queryName string) bool {
 	return false
 }
 
-func findForbiddenReadDML(tokens []sqllex.Token) string {
-	starts := computeStmtStarts(tokens, true)
-	for idx := range starts {
-		if kw := readDMLKeyword(tokens, idx); kw != "" {
-			return kw
-		}
-	}
-	for _, body := range extractAllCTEBodies(tokens) {
-		if kw := findForbiddenReadDML(body); kw != "" {
-			return kw
-		}
-	}
-	for i := range tokens {
-		if i > 0 && tokens[i-1].Text == "(" && isParenthesizedDMLStart(tokens, i) {
-			return strings.ToUpper(tokens[i].Text)
-		}
-	}
-	return ""
-}
-
-func readDMLKeyword(tokens []sqllex.Token, idx int) string {
-	if idx < 0 || idx >= len(tokens) || tokens[idx].Kind != sqllex.KindWord {
-		return ""
-	}
-	switch strings.ToLower(tokens[idx].Text) {
-	case sqlKwInsert, sqlKwUpdate, sqlKwDelete, sqlKwMerge:
-		return strings.ToUpper(tokens[idx].Text)
-	default:
-		return ""
-	}
-}
-
-func isParenthesizedDMLStart(tokens []sqllex.Token, idx int) bool {
-	if idx < 0 || idx >= len(tokens) || tokens[idx].Kind != sqllex.KindWord {
-		return false
-	}
-	switch strings.ToLower(tokens[idx].Text) {
-	case sqlKwInsert, sqlKwMerge:
-		return sqllex.IsWord(tokens, idx+1, sqlKwInto)
-	case sqlKwDelete:
-		return sqllex.IsWord(tokens, idx+1, sqlKwFrom)
-	case sqlKwUpdate:
-		if idx == 0 || tokens[idx-1].Text != "(" {
+func findForbiddenReadDMLAST(stmt *pg_query.Node) string {
+	dml := ""
+	walkAST(stmt, func(n any) bool {
+		if dml != "" {
 			return false
 		}
-		closeIdx := sqllex.FindMatchingParen(tokens, idx-1)
-		if closeIdx <= idx {
+		switch n.(type) {
+		case *pg_query.InsertStmt:
+			dml = "INSERT"
+		case *pg_query.UpdateStmt:
+			dml = "UPDATE"
+		case *pg_query.DeleteStmt:
+			dml = "DELETE"
+		case *pg_query.MergeStmt:
+			dml = "MERGE"
+		}
+		return dml == ""
+	})
+	return dml
+}
+
+func checkScannerNoOffsetAST(comments []string, queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if hasWhitelistDirective(comments, allowOffsetDirective) {
+		return nil
+	}
+	hasOffset := false
+	walkAST(stmt, func(n any) bool {
+		if sel, ok := n.(*pg_query.SelectStmt); ok && sel.GetLimitOffset() != nil {
+			hasOffset = true
 			return false
 		}
-		return hasTopLevelWord(tokens[idx+1:closeIdx], "set")
-	default:
-		return false
-	}
-}
-
-func extractAllCTEBodies(tokens []sqllex.Token) [][]sqllex.Token {
-	var bodies [][]sqllex.Token
-	for i := range tokens {
-		if !sqllex.IsWord(tokens, i, sqlKwWith) || (i > 0 && tokens[i-1].Text != "(") {
-			continue
-		}
-		ctes, _ := parseWithClauseCTEs(tokens, i)
-		for _, cte := range ctes {
-			bodies = append(bodies, cte.body)
-		}
-	}
-	return bodies
-}
-
-func parseWithClauseCTEs(tokens []sqllex.Token, withIdx int) ([]cteDef, int) {
-	if !sqllex.IsWord(tokens, withIdx, sqlKwWith) {
-		return nil, withIdx
-	}
-	j := withIdx + 1
-	if sqllex.IsWord(tokens, j, "recursive") {
-		j++
-	}
-	var defs []cteDef
-	for j < len(tokens) {
-		def, nextIdx, ok := parseSingleCTE(tokens, j)
-		if !ok {
-			break
-		}
-		defs = append(defs, def)
-		j = nextIdx
-		if j < len(tokens) && tokens[j].Text == "," {
-			j++
-			continue
-		}
-		break
-	}
-	return defs, j
-}
-
-func parseSingleCTE(stmt []sqllex.Token, j int) (cteDef, int, bool) {
-	if j >= len(stmt) || !stmt[j].IsIdent() {
-		return cteDef{}, j, false
-	}
-	name := strings.ToLower(stmt[j].Text)
-	j++
-	if j < len(stmt) && stmt[j].Text == "(" {
-		closeIdx := sqllex.FindMatchingParen(stmt, j)
-		if closeIdx < 0 {
-			return cteDef{}, j, false
-		}
-		j = closeIdx + 1
-	}
-	if !sqllex.IsWord(stmt, j, "as") {
-		return cteDef{}, j, false
-	}
-	j++
-	if sqllex.IsWord(stmt, j, "not") {
-		j++
-	}
-	if sqllex.IsWord(stmt, j, "materialized") {
-		j++
-	}
-	if j >= len(stmt) || stmt[j].Text != "(" {
-		return cteDef{}, j, false
-	}
-	closeIdx := sqllex.FindMatchingParen(stmt, j)
-	if closeIdx < 0 {
-		return cteDef{}, j, false
-	}
-	return cteDef{name: name, body: stmt[j+1 : closeIdx]}, closeIdx + 1, true
-}
-
-func checkScannerNoOffset(block sqlStatementBlock, queryName string, tokens []sqllex.Token, displayPath string) []Violation {
-	if !hasOffsetKeyword(tokens) {
+		return true
+	})
+	if !hasOffset {
 		return nil
-	}
-	if hasWhitelistDirective(block.headerComments, allowOffsetDirective) {
-		return nil
-	}
-	label := "query"
-	if queryName != "" {
-		label = fmt.Sprintf("query %q", queryName)
 	}
 	return []Violation{{
 		Check: checkCodeScannerNoOffset,
 		File:  displayPath,
 		Message: fmt.Sprintf(
 			"%s uses OFFSET pagination; use keyset cursor pagination instead (or annotate with \"-- %s <reason>\")",
-			label, allowOffsetDirective,
+			formatQueryLabel(queryName), allowOffsetDirective,
 		),
 	}}
 }
 
-func hasOffsetKeyword(tokens []sqllex.Token) bool {
-	for i := range tokens {
-		if !sqllex.IsWord(tokens, i, "offset") {
-			continue
-		}
-		if i > 0 && tokens[i-1].Text == "." {
-			continue
-		}
-		if isInsideSQLCArgMacro(tokens, i) {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
-func isInsideSQLCArgMacro(tokens []sqllex.Token, idx int) bool {
-	return idx >= 4 &&
-		tokens[idx-1].Text == "(" &&
-		(sqllex.IsWord(tokens, idx-2, "arg") || sqllex.IsWord(tokens, idx-2, "narg")) &&
-		tokens[idx-3].Text == "." &&
-		sqllex.IsWord(tokens, idx-4, "sqlc")
-}
-
-func checkRetentionDeleteBounded(block sqlStatementBlock, queryName string, tokens []sqllex.Token, displayPath string) []Violation {
-	if !isDeleteQuery(tokens) {
-		return nil
-	}
-	if hasWhitelistDirective(block.headerComments, allowUnboundedDeleteDirective) {
+func checkRetentionDeleteBoundedAST(comments []string, queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if !containsDeleteStmtAST(stmt) || hasWhitelistDirective(comments, allowUnboundedDeleteDirective) {
 		return nil
 	}
 	byName := hasRetentionDeletePrefix(queryName)
-	byRange := !byName && hasRangeOrTimePredicate(tokens) && !isSingleEntityEqualityDelete(tokens)
+	byRange := !byName && hasRangeOrTimePredicateAST(stmt) && !isSingleEntityEqualityDeleteAST(stmt)
 	if !byName && !byRange {
 		return nil
 	}
-	if hasBoundedDeleteLimit(tokens) {
+	if hasBoundedDeleteLimitAST(stmt, nil) {
 		return nil
 	}
 	label := "DELETE query"
@@ -289,13 +147,16 @@ func checkRetentionDeleteBounded(block sqlStatementBlock, queryName string, toke
 	}}
 }
 
-func isDeleteQuery(tokens []sqllex.Token) bool {
-	for idx := range computeStmtStarts(tokens, true) {
-		if sqllex.IsWord(tokens, idx, sqlKwDelete) {
-			return true
+func containsDeleteStmtAST(stmt *pg_query.Node) bool {
+	found := false
+	walkAST(stmt, func(n any) bool {
+		if _, ok := n.(*pg_query.DeleteStmt); ok {
+			found = true
+			return false
 		}
-	}
-	return slices.ContainsFunc(extractAllCTEBodies(tokens), isDeleteQuery)
+		return true
+	})
+	return found
 }
 
 func hasRetentionDeletePrefix(queryName string) bool {
@@ -307,173 +168,87 @@ func hasRetentionDeletePrefix(queryName string) bool {
 	return false
 }
 
-func hasRangeOrTimePredicate(tokens []sqllex.Token) bool {
-	for i, tok := range tokens {
-		if tok.Kind == sqllex.KindPunct {
-			switch tok.Text {
-			case "<", "<=", ">", ">=":
-				return true
-			}
+func hasRangeOrTimePredicateAST(stmt *pg_query.Node) bool {
+	found := false
+	walkAST(stmt, func(n any) bool {
+		if found {
+			return false
 		}
-		if sqllex.IsWord(tokens, i, "interval") || sqllex.IsWord(tokens, i, "between") {
-			return true
-		}
-	}
-	return false
-}
-
-func isSingleEntityEqualityDelete(tokens []sqllex.Token) bool {
-	delIdx := findTopLevelDeleteStart(tokens)
-	if delIdx < 0 {
-		return false
-	}
-	whereClause := extractDeleteWhereClause(tokens[delIdx:])
-	whereClause = unwrapOuterParens(whereClause)
-	if len(whereClause) == 0 || hasTopLevelWord(whereClause, "or") {
-		return false
-	}
-	for _, conjunct := range splitTopLevelWord(whereClause, "and") {
-		if isEntityKeyEqualityConjunct(unwrapOuterParens(conjunct)) {
-			return true
-		}
-	}
-	return false
-}
-
-func findTopLevelDeleteStart(tokens []sqllex.Token) int {
-	for idx := range computeStmtStarts(tokens, true) {
-		if sqllex.IsWord(tokens, idx, sqlKwDelete) {
-			return idx
-		}
-	}
-	return -1
-}
-
-func extractDeleteWhereClause(delTokens []sqllex.Token) []sqllex.Token {
-	depth := 0
-	whereStart := -1
-	for i := range delTokens {
-		switch delTokens[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if whereStart < 0 && sqllex.IsWord(delTokens, i, "where") {
-			whereStart = i + 1
-			continue
-		}
-		if whereStart >= 0 && sqllex.IsWord(delTokens, i, "returning") {
-			return delTokens[whereStart:i]
-		}
-	}
-	if whereStart < 0 {
-		return nil
-	}
-	return delTokens[whereStart:]
-}
-
-func unwrapOuterParens(tokens []sqllex.Token) []sqllex.Token {
-	for len(tokens) >= 2 && tokens[0].Text == "(" && sqllex.FindMatchingParen(tokens, 0) == len(tokens)-1 {
-		tokens = tokens[1 : len(tokens)-1]
-	}
-	return tokens
-}
-
-func hasTopLevelWord(tokens []sqllex.Token, wordLower string) bool {
-	depth := 0
-	for i := range tokens {
-		switch tokens[i].Text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth == 0 && sqllex.IsWord(tokens, i, wordLower) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func splitTopLevelWord(tokens []sqllex.Token, wordLower string) [][]sqllex.Token {
-	var parts [][]sqllex.Token
-	depth := 0
-	start := 0
-	for i := range tokens {
-		switch tokens[i].Text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth == 0 && sqllex.IsWord(tokens, i, wordLower) {
-				if i > start {
-					parts = append(parts, tokens[start:i])
+		switch v := n.(type) {
+		case *pg_query.A_Expr:
+			switch v.GetKind() {
+			case pg_query.A_Expr_Kind_AEXPR_BETWEEN,
+				pg_query.A_Expr_Kind_AEXPR_NOT_BETWEEN,
+				pg_query.A_Expr_Kind_AEXPR_BETWEEN_SYM,
+				pg_query.A_Expr_Kind_AEXPR_NOT_BETWEEN_SYM:
+				found = true
+				return false
+			case pg_query.A_Expr_Kind_AEXPR_OP:
+				if isInequalityOpName(v.GetName()) {
+					found = true
+					return false
 				}
-				start = i + 1
+			default:
+			}
+		case *pg_query.TypeName:
+			parts := nodeStringList(v.GetNames())
+			if len(parts) > 0 && parts[len(parts)-1] == "interval" {
+				found = true
+				return false
 			}
 		}
-	}
-	if start < len(tokens) {
-		parts = append(parts, tokens[start:])
-	}
-	return parts
+		return true
+	})
+	return found
 }
 
-func isEntityKeyEqualityConjunct(conjunct []sqllex.Token) bool {
-	eqIdx := findTopLevelEquals(conjunct)
-	if eqIdx <= 0 || eqIdx >= len(conjunct)-1 {
+func isInequalityOpName(nodes []*pg_query.Node) bool {
+	ops := nodeStringList(nodes)
+	if len(ops) != 1 {
 		return false
 	}
-	lhs := conjunct[:eqIdx]
-	rhs := conjunct[eqIdx+1:]
-	return (isEntityKeyColExpr(lhs) && isScalarParamOrLiteralExpr(rhs)) ||
-		(isEntityKeyColExpr(rhs) && isScalarParamOrLiteralExpr(lhs))
-}
-
-func findTopLevelEquals(tokens []sqllex.Token) int {
-	depth := 0
-	for i := range tokens {
-		switch tokens[i].Text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		case "=":
-			if depth == 0 && tokens[i].Kind == sqllex.KindPunct {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-func isEntityKeyColExpr(expr []sqllex.Token) bool {
-	expr = unwrapOuterParens(expr)
-	var col string
-	switch {
-	case len(expr) == 1 && expr[0].IsIdent():
-		col = strings.ToLower(expr[0].Text)
-	case len(expr) == 3 && expr[0].IsIdent() && expr[1].Text == "." && expr[2].IsIdent():
-		col = strings.ToLower(expr[2].Text)
+	switch ops[0] {
+	case "<", "<=", ">", ">=":
+		return true
 	default:
 		return false
 	}
+}
+
+func isSingleEntityEqualityDeleteAST(stmt *pg_query.Node) bool {
+	del := stmt.GetDeleteStmt()
+	if del == nil || del.GetWhereClause() == nil {
+		return false
+	}
+	where := del.GetWhereClause()
+	if be := where.GetBoolExpr(); be != nil && be.GetBoolop() == pg_query.BoolExprType_OR_EXPR {
+		return false
+	}
+	return slices.ContainsFunc(flattenBoolArgs(where, pg_query.BoolExprType_AND_EXPR), isEntityKeyEqualityAST)
+}
+
+func isEntityKeyEqualityAST(node *pg_query.Node) bool {
+	ae := node.GetAExpr()
+	if ae == nil || ae.GetKind() != pg_query.A_Expr_Kind_AEXPR_OP {
+		return false
+	}
+	if ops := nodeStringList(ae.GetName()); len(ops) != 1 || ops[0] != "=" {
+		return false
+	}
+	return (isEntityKeyColAST(ae.GetLexpr()) && isScalarParamOrLiteralAST(ae.GetRexpr())) ||
+		(isEntityKeyColAST(ae.GetRexpr()) && isScalarParamOrLiteralAST(ae.GetLexpr()))
+}
+
+func isEntityKeyColAST(node *pg_query.Node) bool {
+	cr := unwrapTypeCast(node).GetColumnRef()
+	if cr == nil {
+		return false
+	}
+	parts := nodeStringList(cr.GetFields())
+	if len(parts) == 0 || len(parts) > 2 {
+		return false
+	}
+	col := parts[len(parts)-1]
 	switch col {
 	case "id", "ctid", "key", "code", "slug", "handle", "email", "email_normalized":
 		return true
@@ -484,378 +259,179 @@ func isEntityKeyColExpr(expr []sqllex.Token) bool {
 		strings.HasSuffix(col, "_hmac")
 }
 
-func isScalarParamOrLiteralExpr(expr []sqllex.Token) bool {
-	expr = unwrapOuterParens(expr)
-	if len(expr) == 0 {
+func isScalarParamOrLiteralAST(node *pg_query.Node) bool {
+	base := unwrapTypeCast(node)
+	if base == nil {
 		return false
 	}
-	end := stripTrailingTypeCasts(expr)
-	base := unwrapOuterParens(expr[:end])
-	if len(base) == 1 {
-		tok := base[0]
-		if tok.Kind == sqllex.KindString || tok.Kind == sqllex.KindNumber {
-			return true
-		}
-		return tok.Kind == sqllex.KindPunct && len(tok.Text) >= 2 && tok.Text[0] == '$'
+	if base.GetAConst() != nil || base.GetParamRef() != nil {
+		return true
 	}
-	return isSQLCParamExpr(base)
+	_, ok := sqlcArgName(base)
+	return ok
 }
 
-func stripTrailingTypeCasts(expr []sqllex.Token) int {
-	end := len(expr)
-	for end >= 3 {
-		castIdx := end - 2
-		if expr[castIdx].Text == "[" && end >= 5 {
-			castIdx -= 2
-		}
-		if castIdx > 0 && expr[castIdx].Text == "::" {
-			end = castIdx
-			continue
-		}
-		break
-	}
-	return end
-}
-
-func isSQLCParamExpr(tokens []sqllex.Token) bool {
-	return len(tokens) >= 6 &&
-		sqllex.IsWord(tokens, 0, "sqlc") &&
-		tokens[1].Text == "." &&
-		(sqllex.IsWord(tokens, 2, "arg") || sqllex.IsWord(tokens, 2, "narg")) &&
-		tokens[3].Text == "(" &&
-		sqllex.FindMatchingParen(tokens, 3) == len(tokens)-1
-}
-
-func hasBoundedDeleteLimit(tokens []sqllex.Token) bool {
-	return hasBoundedDeleteLimitWithCTEs(tokens, nil)
-}
-
-func hasBoundedDeleteLimitWithCTEs(tokens []sqllex.Token, outerBounded map[string]bool) bool {
+func hasBoundedDeleteLimitAST(stmt *pg_query.Node, outerBounded map[string]bool) bool {
 	boundedCTEs := make(map[string]bool, len(outerBounded))
 	maps.Copy(boundedCTEs, outerBounded)
 
-	ctes, _ := parseWithClauseCTEs(tokens, 0)
+	wc := extractStatementWithClause(stmt)
 	foundCTEDelete := false
 	allCTEDeletesBounded := true
-	for _, cte := range ctes {
-		if isDeleteQuery(cte.body) {
+	for _, cteNode := range wc.GetCtes() {
+		cte := cteNode.GetCommonTableExpr()
+		if cte == nil {
+			continue
+		}
+		name := strings.ToLower(cte.GetCtename())
+		body := cte.GetCtequery()
+		if containsDeleteStmtAST(body) {
 			foundCTEDelete = true
-			if hasBoundedDeleteLimitWithCTEs(cte.body, boundedCTEs) {
-				boundedCTEs[cte.name] = true
+			if hasBoundedDeleteLimitAST(body, boundedCTEs) {
+				boundedCTEs[name] = true
 			} else {
 				allCTEDeletesBounded = false
 			}
 			continue
 		}
-		if hasTopLevelBound(cte.body) || subquerySelectsFromBoundedCTE(cte.body, boundedCTEs) {
-			boundedCTEs[cte.name] = true
+		if selectIsBoundedAST(body, boundedCTEs) {
+			boundedCTEs[name] = true
 		}
 	}
 
-	delIdx := findTopLevelDeleteStart(tokens)
-	if delIdx < 0 {
+	del := stmt.GetDeleteStmt()
+	if del == nil {
 		return foundCTEDelete && allCTEDeletesBounded
 	}
 	if foundCTEDelete && !allCTEDeletesBounded {
 		return false
 	}
-	return isDeleteStmtBounded(tokens[delIdx:], boundedCTEs)
+	return isDeleteStmtBoundedAST(del, boundedCTEs)
 }
 
-func isDeleteStmtBounded(delTokens []sqllex.Token, boundedCTEs map[string]bool) bool {
-	if hasBoundedUsingClause(delTokens, boundedCTEs) {
-		return true
-	}
-	whereClause := unwrapOuterParens(extractDeleteWhereClause(delTokens))
-	if len(whereClause) == 0 || hasTopLevelWord(whereClause, "or") {
-		return false
-	}
-	return hasBoundedInOrAnySubquery(whereClause, boundedCTEs)
-}
-
-func hasBoundedUsingClause(delTokens []sqllex.Token, boundedCTEs map[string]bool) bool {
-	usingTokens := extractDeleteUsingClause(delTokens)
-	if len(usingTokens) == 0 {
-		return false
-	}
-	depth := 0
-	expectRel := true
-	for i := 0; i < len(usingTokens); i++ {
-		if depth == 0 && expectRel {
-			if matched, nextIdx := matchBoundedUsingItem(usingTokens, i, boundedCTEs); matched {
-				return true
-			} else if nextIdx > i {
-				i = nextIdx - 1
-				expectRel = false
-				continue
-			}
-		}
-		switch usingTokens[i].Text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		case ",":
-			if depth == 0 {
-				expectRel = true
-			}
-		default:
-			if depth == 0 && sqllex.IsWord(usingTokens, i, "join") {
-				expectRel = true
-			}
-		}
-	}
-	return false
-}
-
-func extractDeleteUsingClause(delTokens []sqllex.Token) []sqllex.Token {
-	depth := 0
-	usingStart := -1
-	for i := range delTokens {
-		switch delTokens[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if sqllex.IsWord(delTokens, i, "where") || sqllex.IsWord(delTokens, i, "returning") {
-			if usingStart >= 0 {
-				return delTokens[usingStart:i]
-			}
-			return nil
-		}
-		if usingStart < 0 && sqllex.IsWord(delTokens, i, sqlKwUsing) {
-			usingStart = i + 1
-		}
-	}
-	if usingStart < 0 {
-		return nil
-	}
-	return delTokens[usingStart:]
-}
-
-func matchBoundedUsingItem(usingTokens []sqllex.Token, i int, boundedCTEs map[string]bool) (bool, int) {
-	for i < len(usingTokens) && (sqllex.IsWord(usingTokens, i, "lateral") || sqllex.IsWord(usingTokens, i, "only")) {
-		i++
-	}
-	if i >= len(usingTokens) {
-		return false, i
-	}
-	if usingTokens[i].Text == "(" {
-		closeIdx := sqllex.FindMatchingParen(usingTokens, i)
-		if closeIdx > i {
-			inner := usingTokens[i+1 : closeIdx]
-			return hasTopLevelBound(inner) || subquerySelectsFromBoundedCTE(inner, boundedCTEs), closeIdx + 1
-		}
-		return false, i + 1
-	}
-	ref, nextIdx, ok := sqllex.ReadTableRef(usingTokens, i)
-	if !ok {
-		return false, i
-	}
-	return ref.Schema == "" && boundedCTEs[ref.Table], nextIdx
-}
-
-func hasBoundedInOrAnySubquery(whereTokens []sqllex.Token, boundedCTEs map[string]bool) bool {
-	for _, conjunct := range splitTopLevelWord(whereTokens, "and") {
-		if conjunctHasBoundedSubquery(unwrapOuterParens(conjunct), boundedCTEs) {
-			return true
-		}
-	}
-	return false
-}
-
-func conjunctHasBoundedSubquery(conjunct []sqllex.Token, boundedCTEs map[string]bool) bool {
-	depth := 0
-	for i := range conjunct {
-		if conjunct[i].Text == "(" {
-			if depth == 0 && isBoundedMembershipOp(conjunct, i) {
-				closeIdx := sqllex.FindMatchingParen(conjunct, i)
-				if closeIdx > i && checkInOrAnyBodyBounded(conjunct[i+1:closeIdx], boundedCTEs) {
-					return true
-				}
-			}
-			depth++
-		} else if conjunct[i].Text == ")" && depth > 0 {
-			depth--
-		}
-	}
-	return false
-}
-
-func isBoundedMembershipOp(conjunct []sqllex.Token, openParenIdx int) bool {
-	if openParenIdx <= 0 {
-		return false
-	}
-	if sqllex.IsWord(conjunct, openParenIdx-1, "in") {
-		return openParenIdx < 2 || !sqllex.IsWord(conjunct, openParenIdx-2, "not")
-	}
-	return sqllex.IsWord(conjunct, openParenIdx-1, "any") &&
-		openParenIdx >= 2 &&
-		conjunct[openParenIdx-2].Kind == sqllex.KindPunct &&
-		conjunct[openParenIdx-2].Text == "="
-}
-
-func checkInOrAnyBodyBounded(body []sqllex.Token, boundedCTEs map[string]bool) bool {
-	if hasTopLevelBound(body) || subquerySelectsFromBoundedCTE(body, boundedCTEs) {
-		return true
-	}
-	if sqllex.IsWord(body, 0, "array") && len(body) >= 3 && body[1].Text == "(" {
-		closeIdx := sqllex.FindMatchingParen(body, 1)
-		if closeIdx > 1 {
-			inner := body[2:closeIdx]
-			return hasTopLevelBound(inner) || subquerySelectsFromBoundedCTE(inner, boundedCTEs)
-		}
-	}
-	return false
-}
-
-func subquerySelectsFromBoundedCTE(subq []sqllex.Token, boundedCTEs map[string]bool) bool {
-	subq = unwrapOuterParens(subq)
-	if len(subq) == 0 {
-		return false
-	}
-	localBounded := boundedCTEs
-	if sqllex.IsWord(subq, 0, sqlKwWith) {
-		localBounded = make(map[string]bool, len(boundedCTEs))
-		maps.Copy(localBounded, boundedCTEs)
-		ctes, afterWith := parseWithClauseCTEs(subq, 0)
-		for _, cte := range ctes {
-			if hasTopLevelBound(cte.body) || subquerySelectsFromBoundedCTE(cte.body, localBounded) {
-				localBounded[cte.name] = true
-			}
-		}
-		subq = subq[afterWith:]
-	}
-	if len(localBounded) == 0 || len(subq) == 0 || hasTopLevelWord(subq, "union") {
-		return false
-	}
-	if sqllex.IsWord(subq, 0, "table") {
-		ref, _, ok := sqllex.ReadTableRef(subq, 1)
-		return ok && ref.Schema == "" && localBounded[ref.Table]
-	}
-	if !sqllex.IsWord(subq, 0, sqlKwSelect) {
-		return false
-	}
-	return selectFromClauseIsBoundedCTE(subq, localBounded)
-}
-
-func selectFromClauseIsBoundedCTE(selTokens []sqllex.Token, boundedCTEs map[string]bool) bool {
-	fromTokens := extractSelectFromClause(selTokens)
-	if len(fromTokens) == 0 || hasUnboundedFromCombiner(fromTokens) {
-		return false
-	}
-	pos := 0
-	for pos < len(fromTokens) && (sqllex.IsWord(fromTokens, pos, "only") || sqllex.IsWord(fromTokens, pos, "lateral")) {
-		pos++
-	}
-	ref, _, ok := sqllex.ReadTableRef(fromTokens, pos)
-	return ok && ref.Schema == "" && boundedCTEs[ref.Table]
-}
-
-func extractSelectFromClause(selTokens []sqllex.Token) []sqllex.Token {
-	depth := 0
-	fromStart := -1
-	for i := range selTokens {
-		switch selTokens[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if fromStart < 0 {
-			if sqllex.IsWord(selTokens, i, sqlKwFrom) && (i == 0 || !sqllex.IsWord(selTokens, i-1, "distinct")) {
-				fromStart = i + 1
-			}
-			continue
-		}
-		if isSelectClauseTerminator(selTokens, i) {
-			return selTokens[fromStart:i]
-		}
-	}
-	if fromStart < 0 {
-		return nil
-	}
-	return selTokens[fromStart:]
-}
-
-func isSelectClauseTerminator(tokens []sqllex.Token, i int) bool {
-	if tokens[i].Kind != sqllex.KindWord {
-		return false
-	}
-	switch strings.ToLower(tokens[i].Text) {
-	case "where", "group", "having", "window", "order", "limit", "fetch", "for", "union", "intersect", "except":
-		return true
+func extractStatementWithClause(stmt *pg_query.Node) *pg_query.WithClause {
+	switch {
+	case stmt.GetDeleteStmt() != nil:
+		return stmt.GetDeleteStmt().GetWithClause()
+	case stmt.GetSelectStmt() != nil:
+		return stmt.GetSelectStmt().GetWithClause()
+	case stmt.GetUpdateStmt() != nil:
+		return stmt.GetUpdateStmt().GetWithClause()
+	case stmt.GetInsertStmt() != nil:
+		return stmt.GetInsertStmt().GetWithClause()
 	default:
+		return nil
+	}
+}
+
+func isDeleteStmtBoundedAST(del *pg_query.DeleteStmt, boundedCTEs map[string]bool) bool {
+	for _, u := range del.GetUsingClause() {
+		if fromItemIsBoundedAST(u, boundedCTEs) {
+			return true
+		}
+	}
+	where := del.GetWhereClause()
+	if where == nil {
 		return false
 	}
+	if be := where.GetBoolExpr(); be != nil && be.GetBoolop() == pg_query.BoolExprType_OR_EXPR {
+		return false
+	}
+	for _, conjunct := range flattenBoolArgs(where, pg_query.BoolExprType_AND_EXPR) {
+		if conjunctHasBoundedMembershipAST(conjunct, boundedCTEs) {
+			return true
+		}
+	}
+	return false
 }
 
-func hasUnboundedFromCombiner(fromTokens []sqllex.Token) bool {
-	depth := 0
-	for i := range fromTokens {
-		switch fromTokens[i].Text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		case ",":
-			if depth == 0 {
-				return true
-			}
+func fromItemIsBoundedAST(item *pg_query.Node, boundedCTEs map[string]bool) bool {
+	if rv := item.GetRangeVar(); rv != nil {
+		return rv.GetSchemaname() == "" && boundedCTEs[strings.ToLower(rv.GetRelname())]
+	}
+	if rs := item.GetRangeSubselect(); rs != nil {
+		return selectIsBoundedAST(rs.GetSubquery(), boundedCTEs)
+	}
+	if je := item.GetJoinExpr(); je != nil {
+		left := fromItemIsBoundedAST(je.GetLarg(), boundedCTEs)
+		right := fromItemIsBoundedAST(je.GetRarg(), boundedCTEs)
+		switch je.GetJointype() {
+		case pg_query.JoinType_JOIN_INNER:
+			return left || right
+		case pg_query.JoinType_JOIN_LEFT:
+			return left
+		case pg_query.JoinType_JOIN_RIGHT:
+			return right
+		case pg_query.JoinType_JOIN_FULL:
+			return left && right
 		default:
-			if depth == 0 && (sqllex.IsWord(fromTokens, i, "cross") || sqllex.IsWord(fromTokens, i, "right") || sqllex.IsWord(fromTokens, i, "full")) {
-				return true
+			return false
+		}
+	}
+	return false
+}
+
+func conjunctHasBoundedMembershipAST(conjunct *pg_query.Node, boundedCTEs map[string]bool) bool {
+	if sl := conjunct.GetSubLink(); sl != nil && sl.GetSubLinkType() == pg_query.SubLinkType_ANY_SUBLINK {
+		ops := nodeStringList(sl.GetOperName())
+		if len(ops) == 0 || (len(ops) == 1 && ops[0] == "=") {
+			return selectIsBoundedAST(sl.GetSubselect(), boundedCTEs)
+		}
+	}
+	if ae := conjunct.GetAExpr(); ae != nil && ae.GetKind() == pg_query.A_Expr_Kind_AEXPR_OP_ANY {
+		if ops := nodeStringList(ae.GetName()); len(ops) == 1 && ops[0] == "=" {
+			if sl := ae.GetRexpr().GetSubLink(); sl != nil && sl.GetSubLinkType() == pg_query.SubLinkType_ARRAY_SUBLINK {
+				return selectIsBoundedAST(sl.GetSubselect(), boundedCTEs)
 			}
 		}
 	}
 	return false
 }
 
-func hasTopLevelBound(subquery []sqllex.Token) bool {
-	depth := 0
-	for i := range subquery {
-		switch subquery[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth > 0 {
-				depth--
+func selectIsBoundedAST(node *pg_query.Node, outerBounded map[string]bool) bool {
+	sel := node.GetSelectStmt()
+	if sel == nil {
+		return false
+	}
+	localBounded := outerBounded
+	if wc := sel.GetWithClause(); wc != nil {
+		localBounded = make(map[string]bool, len(outerBounded)+len(wc.GetCtes()))
+		maps.Copy(localBounded, outerBounded)
+		for _, cteNode := range wc.GetCtes() {
+			cte := cteNode.GetCommonTableExpr()
+			if cte != nil && selectIsBoundedAST(cte.GetCtequery(), localBounded) {
+				localBounded[strings.ToLower(cte.GetCtename())] = true
 			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if sqllex.IsWord(subquery, i, "limit") &&
-			i+1 < len(subquery) &&
-			!sqllex.IsWord(subquery, i+1, "all") &&
-			!sqllex.IsWord(subquery, i+1, "null") {
-			return true
-		}
-		if sqllex.IsWord(subquery, i, "fetch") &&
-			(sqllex.IsWord(subquery, i+1, "first") || sqllex.IsWord(subquery, i+1, "next")) {
-			return true
 		}
 	}
-	return false
+	if hasBoundedLimitAST(sel) {
+		return true
+	}
+	if sel.GetOp() != pg_query.SetOperation_SETOP_NONE || len(sel.GetFromClause()) != 1 {
+		return false
+	}
+	rv := sel.GetFromClause()[0].GetRangeVar()
+	return rv != nil && rv.GetSchemaname() == "" && localBounded[strings.ToLower(rv.GetRelname())]
+}
+
+func hasBoundedLimitAST(sel *pg_query.SelectStmt) bool {
+	if sel == nil || sel.GetLimitCount() == nil {
+		return false
+	}
+	return !isNullAConst(sel.GetLimitCount())
+}
+
+func flattenBoolArgs(node *pg_query.Node, op pg_query.BoolExprType) []*pg_query.Node {
+	if node == nil {
+		return nil
+	}
+	be := node.GetBoolExpr()
+	if be == nil || be.GetBoolop() != op {
+		return []*pg_query.Node{node}
+	}
+	var out []*pg_query.Node
+	for _, arg := range be.GetArgs() {
+		out = append(out, flattenBoolArgs(arg, op)...)
+	}
+	return out
 }

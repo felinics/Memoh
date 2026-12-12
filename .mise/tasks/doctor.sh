@@ -4,7 +4,7 @@ set -euo pipefail
 
 echo "=== Memoh Toolchain Doctor (GOWORK=${GOWORK:-unset}) ==="
 missing=0
-for tool in go node pnpm buf sqlc golangci-lint air govulncheck git docker; do
+for tool in go node pnpm buf sqlc squawk golangci-lint air govulncheck git docker; do
   if command -v "${tool}" >/dev/null 2>&1; then
     case "${tool}" in
       go)            ver="$(go version)" ;;
@@ -12,6 +12,7 @@ for tool in go node pnpm buf sqlc golangci-lint air govulncheck git docker; do
       pnpm)          ver="pnpm $(pnpm --version)" ;;
       buf)           ver="buf $(buf --version)" ;;
       sqlc)          ver="sqlc $(sqlc version)" ;;
+      squawk)        ver="$(squawk --version)" ;;
       golangci-lint) ver="$(golangci-lint --version | head -n 1)" ;;
       air)           ver="air $(air -v 2>&1 | grep -Eo 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || echo installed)" ;;
       govulncheck)   ver="$(govulncheck -version 2>&1 | tr '\n' ' ' | sed -E 's/[[:space:]]+/ /g; s/ $//' || echo installed)" ;;

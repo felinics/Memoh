@@ -30,7 +30,7 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: >-
-            go node pnpm buf sqlc golangci-lint
+            go node pnpm buf sqlc golangci-lint github:sbdchd/squawk
             aqua:rhysd/actionlint aqua:hadolint/hadolint aqua:zizmorcore/zizmor
 
       - name: Restore Go, golangci-lint, and pnpm caches

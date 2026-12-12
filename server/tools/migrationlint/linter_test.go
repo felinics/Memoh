@@ -85,6 +85,9 @@ END
 $$;
 
 -- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
 DROP TABLE IF EXISTS public.audit_team_events;
 `,
 			},
@@ -109,6 +112,108 @@ ALTER TABLE public.bot_agents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bot_agents FORCE ROW LEVEL SECURITY;
 `,
 			},
+		},
+		{
+			name: "valid_migration_timeouts_down_comment_only_and_ms_integer",
+			files: map[string]string{
+				"platform/20261201000001_timeouts_ok.sql": `-- +goose Up
+SET lock_timeout = 2000;
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+
+-- +goose Down
+-- irreversible migration
+`,
+			},
+		},
+		{
+			name: "valid_migration_timeouts_down_with_1500ms_and_30s",
+			files: map[string]string{
+				"platform/20261201000001_down_timeouts_ok.sql": `-- +goose Up
+SET lock_timeout = '1500ms';
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP TABLE IF EXISTS public.iam_users;
+`,
+			},
+		},
+		{
+			name: "invalid_missing_timeouts_in_non_empty_down_section",
+			files: map[string]string{
+				"platform/20261201000001_bad_down_timeout.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+
+-- +goose Down
+DROP TABLE IF EXISTS public.iam_users;
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_lock_timeout_exceeds_2s_in_up",
+			files: map[string]string{
+				"platform/20261201000001_slow_lock_timeout.sql": `-- +goose Up
+SET lock_timeout = '5s';
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_lock_timeout_exceeds_2s_in_down",
+			files: map[string]string{
+				"platform/20261201000001_slow_down_lock_timeout.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+
+-- +goose Down
+SET lock_timeout = '2500ms';
+SET statement_timeout = '30s';
+DROP TABLE IF EXISTS public.iam_users;
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_lock_timeout_zero_or_default_or_set_config_over_2s",
+			files: map[string]string{
+				"platform/20261201000001_zero_lock_timeout.sql": `-- +goose Up
+SET lock_timeout = '0';
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_lock_timeout_default_reset",
+			files: map[string]string{
+				"platform/20261201000001_default_lock_timeout.sql": `-- +goose Up
+SET lock_timeout = DEFAULT;
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_lock_timeout_set_config_exceeds_2s",
+			files: map[string]string{
+				"platform/20261201000001_set_config_slow.sql": `-- +goose Up
+SELECT set_config('lock_timeout', '3s', true);
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
 		},
 		{
 			name: "invalid_missing_lock_timeout_in_up_section",
@@ -1381,6 +1486,18 @@ WHERE u.id = $1;`,
 			},
 		},
 		{
+			name: "valid_for_update_of_table_alias",
+			files: map[string]string{
+				"iam/internal/store/queries/lock_alias.sql": `-- name: LockUser :one
+SELECT u.id
+FROM public.iam_users AS u
+JOIN public.iam_teams AS t ON t.owner_id = u.id
+WHERE u.id = $1
+FOR UPDATE OF u;
+`,
+			},
+		},
+		{
 			name:   "valid_cloud_mirror_domain_readonly_select_whitelisted_public_table",
 			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
 			files: map[string]string{
@@ -1768,7 +1885,7 @@ LIMIT $3;
 			name: "valid_offset_in_comments_strings_and_column_names",
 			querySQL: `-- name: GetUserTimezone :one
 -- Avoid OFFSET pagination in favor of keyset cursors.
-SELECT id, tz_offset, u."offset", 'OFFSET 10' AS hint, sqlc.arg(offset)
+SELECT id, tz_offset, u."offset", 'OFFSET 10' AS hint, sqlc.arg('offset')
 FROM public.iam_users AS u
 WHERE u.id = $1;
 `,
@@ -2459,16 +2576,27 @@ LIMIT sqlc.arg(page_limit);
 `,
 		},
 		{
-			name: "valid_two_phase_nullable_union_all_and_aggregate_order_by_case",
-			querySQL: `-- name: ListTeamsByDeleteAfterAscFirst :many
+			name: "valid_single_partition_nullable_queries_and_aggregate_order_by_case",
+			querySQL: `-- name: ListTeamsByDeleteAfterNonNullAscFirst :many
 SELECT id, delete_after
-FROM (
-    (SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NOT NULL ORDER BY delete_after ASC, id ASC LIMIT sqlc.arg(page_limit))
-    UNION ALL
-    (SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NULL ORDER BY id ASC LIMIT sqlc.arg(page_limit))
-) AS page
-ORDER BY (delete_after IS NULL) ASC, delete_after ASC NULLS LAST, id ASC
+FROM public.iam_teams
+WHERE delete_after IS NOT NULL
+ORDER BY delete_after ASC, id ASC
 LIMIT sqlc.arg(page_limit);
+
+-- name: ListTeamsByDeleteAfterNullAscFirst :many
+SELECT id, delete_after
+FROM public.iam_teams
+WHERE delete_after IS NULL
+ORDER BY id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListTeamsOrderedByDeletePresence :many
+SELECT id, delete_after
+FROM public.iam_teams
+WHERE owner_id = $1
+ORDER BY (delete_after IS NOT NULL) ASC, id ASC
+LIMIT $2;
 
 -- name: ListTeamRolesSummary :many
 SELECT team_id,
@@ -2479,6 +2607,50 @@ GROUP BY team_id
 ORDER BY team_id ASC
 LIMIT $1;
 `,
+		},
+		{
+			name: "valid_union_all_without_is_null_order_by_and_window_is_null",
+			querySQL: `-- name: ListCombinedTeamsByCreated :many
+SELECT id, created_at, ROW_NUMBER() OVER (ORDER BY (delete_after IS NULL) ASC) AS rn
+FROM (
+    SELECT id, created_at, delete_after FROM public.iam_teams WHERE status = 'ACTIVE'
+    UNION ALL
+    SELECT id, created_at, delete_after FROM public.iam_teams WHERE status = 'SUSPENDED'
+) AS combined
+ORDER BY created_at DESC, id DESC
+LIMIT $1;
+`,
+		},
+		{
+			name: "invalid_union_all_order_by_is_null",
+			querySQL: `-- name: ListTeamsByDeleteAfterAscFirst :many
+SELECT id, delete_after
+FROM (
+    (SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NOT NULL ORDER BY delete_after ASC, id ASC LIMIT sqlc.arg(page_limit))
+    UNION ALL
+    (SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NULL ORDER BY id ASC LIMIT sqlc.arg(page_limit))
+) AS page
+ORDER BY (delete_after IS NULL) ASC, delete_after ASC NULLS LAST, id ASC
+LIMIT sqlc.arg(page_limit);
+`,
+			wantCheckMatch: checkCodeNoNullableUnionSort,
+		},
+		{
+			name: "invalid_cte_union_all_order_by_is_not_null",
+			querySQL: `-- name: ListTeamsByDeleteAfterDescFirst :many
+WITH non_null AS (
+    SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NOT NULL ORDER BY delete_after DESC, id DESC LIMIT $1
+),
+null_tail AS (
+    SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NULL ORDER BY id DESC LIMIT $1
+)
+SELECT id, delete_after FROM non_null
+UNION ALL
+SELECT id, delete_after FROM null_tail
+ORDER BY (delete_after IS NOT NULL) DESC, delete_after DESC, id DESC
+LIMIT $1;
+`,
+			wantCheckMatch: checkCodeNoNullableUnionSort,
 		},
 		{
 			name: "valid_unbounded_list_with_allow_directive_and_non_many_list_query",
@@ -2678,6 +2850,120 @@ SELECT id FROM public.iam_users WHERE id = ANY($1::uuid[]);
 `,
 			wantCheckMatch: checkCodeListBoundedLimit,
 		},
+		{
+			name: "valid_like_with_rhs_text_cast_and_non_predicate_is_null_assignment",
+			querySQL: `-- name: ListUsersBySearch :many
+SELECT id, (delete_after IS NULL) AS is_active
+FROM public.iam_teams
+WHERE (sqlc.arg(query_like)::text = '' OR lower(display_name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\')
+  AND delete_after IS NULL
+ORDER BY created_at DESC, id DESC
+LIMIT $1;
+
+-- name: SyncTeamActiveFlag :exec
+UPDATE public.iam_teams
+SET is_active = (delete_after IS NULL)
+WHERE id = $1;
+
+-- name: MatchParamTextLike :one
+SELECT id FROM public.iam_teams
+WHERE sqlc.arg(prefix)::text LIKE 'team%'
+  AND id = $1;
+`,
+		},
+		{
+			name: "valid_index_breaking_predicate_with_whitelist_reason",
+			querySQL: `-- migrationlint:allow-index-breaking-predicate tiny static fixture table
+-- name: ListTeamsLegacyCast :many
+SELECT id FROM public.iam_teams
+WHERE id::text LIKE $1
+LIMIT 50;
+`,
+		},
+		{
+			name: "invalid_column_text_cast_before_like",
+			querySQL: `-- name: ListUsersByIDLike :many
+SELECT id FROM public.iam_users
+WHERE id::text LIKE '%' || sqlc.arg(q)::text || '%'
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_lower_wrapped_column_text_cast_before_like",
+			querySQL: `-- name: ListUsersByLowerIDLike :many
+SELECT u.id FROM public.iam_users AS u
+WHERE lower(u.id::text) LIKE '%' || lower(sqlc.arg(q)::text) || '%'
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_cast_as_text_before_ilike",
+			querySQL: `-- name: ListUsersByCastILike :many
+SELECT id FROM public.iam_users
+WHERE CAST(id AS text) ILIKE $1
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_varchar_cast_before_not_like",
+			querySQL: `-- name: ListUsersByVarcharNotLike :many
+SELECT id FROM public.iam_users
+WHERE btrim(id::varchar) NOT LIKE 'abc%'
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_is_null_equals_param_in_where",
+			querySQL: `-- name: ListTeamsByDeleteFlag :many
+SELECT id FROM public.iam_teams
+WHERE (delete_after IS NULL) = sqlc.arg(only_active)::boolean
+ORDER BY id DESC
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_param_equals_is_not_null_in_where",
+			querySQL: `-- name: ListTeamsByFlagFlipped :many
+SELECT id FROM public.iam_teams
+WHERE sqlc.arg(only_deleted)::boolean = (delete_after IS NOT NULL)
+ORDER BY id DESC
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_is_null_cast_bool_not_equals_in_where",
+			querySQL: `-- name: ListTeamsByCastBoolNotEq :many
+SELECT id FROM public.iam_teams
+WHERE (delete_after IS NULL)::boolean <> false
+ORDER BY id DESC
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_is_null_distinct_from_in_join_on",
+			querySQL: `-- name: ListTeamsJoinNullCmp :many
+SELECT t.id
+FROM public.iam_teams AS t
+JOIN public.iam_users AS u ON u.id = t.owner_id AND (t.delete_after IS NULL) IS DISTINCT FROM $1::boolean
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
+		{
+			name: "invalid_index_breaking_predicate_with_empty_whitelist_reason",
+			querySQL: `-- migrationlint:allow-index-breaking-predicate
+-- name: ListTeamsBadWhitelist :many
+SELECT id FROM public.iam_teams WHERE id::text LIKE $1 LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
+		},
 	}
 
 	for _, tc := range cases {
@@ -2694,6 +2980,423 @@ SELECT id FROM public.iam_users WHERE id = ANY($1::uuid[]);
 				t.Fatalf("LintDomains unexpected error: %v", err)
 			}
 			assertViolationMatch(t, got, tc.wantCheckMatch)
+		})
+	}
+}
+
+func TestMakerCheckerMigrationAndPLpgSQLRegressions(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		config         string
+		files          map[string]string
+		wantCheckMatch string
+	}{
+		{
+			name: "invalid_reset_lock_timeout_after_set",
+			files: map[string]string{
+				"platform/20261201000001_reset_lock.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+RESET lock_timeout;
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_reset_all_clears_timeouts",
+			files: map[string]string{
+				"platform/20261201000001_reset_all.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+RESET ALL;
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_non_literal_set_config_lock_timeout",
+			files: map[string]string{
+				"platform/20261201000001_dyn_lock.sql": `-- +goose Up
+SELECT set_config('lock_timeout', '5' || 's', true);
+SET statement_timeout = '30s';
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_set_local_timeout_under_no_transaction",
+			files: map[string]string{
+				"platform/20261201000001_local_notx.sql": `-- +goose NO TRANSACTION
+-- +goose Up
+SET LOCAL lock_timeout = '2s';
+SET statement_timeout = '30s';
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_set_config_local_true_under_no_transaction",
+			files: map[string]string{
+				"platform/20261201000001_set_config_local_notx.sql": `-- +goose NO TRANSACTION
+-- +goose Up
+SELECT set_config('lock_timeout', '2s', true);
+SET statement_timeout = '30s';
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "invalid_sub_millisecond_lock_timeout",
+			files: map[string]string{
+				"platform/20261201000001_subms_lock.sql": `-- +goose Up
+SET lock_timeout = '100us';
+SET statement_timeout = '30s';
+`,
+			},
+			wantCheckMatch: checkMigrationTimeouts,
+		},
+		{
+			name: "valid_session_set_config_false_under_no_transaction_with_concurrent_index",
+			files: map[string]string{
+				"platform/20261201000001_valid_notx.sql": `-- +goose NO TRANSACTION
+-- +goose Up
+SELECT set_config('lock_timeout', '2s', false);
+SET statement_timeout = '30s';
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_iam_users_email;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_iam_users_email ON public.iam_users (email);
+`,
+			},
+		},
+		{
+			name:   "invalid_plpgsql_for_in_select_cross_domain_reference",
+			config: `{"migrationSchemas":{"main":"cloud"}}`,
+			files: map[string]string{
+				"main/20261201000001_for_select.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+DECLARE r record;
+BEGIN
+    FOR r IN SELECT id FROM public.iam_users LOOP
+        NULL;
+    END LOOP;
+END
+$$;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name:   "invalid_plpgsql_for_in_execute_cross_domain_reference",
+			config: `{"migrationSchemas":{"main":"cloud"}}`,
+			files: map[string]string{
+				"main/20261201000001_for_execute.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+DECLARE r record;
+BEGIN
+    FOR r IN EXECUTE 'SELECT id FROM public.iam_users' LOOP
+        NULL;
+    END LOOP;
+END
+$$;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name:   "invalid_plpgsql_return_query_execute_cross_domain_reference",
+			config: `{"migrationSchemas":{"main":"cloud"}}`,
+			files: map[string]string{
+				"main/20261201000001_ret_query_exec.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE FUNCTION cloud.fn_leak() RETURNS SETOF uuid LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN QUERY EXECUTE 'SELECT id FROM public.iam_users';
+END;
+$$;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name:   "invalid_plpgsql_if_exists_cross_domain_reference",
+			config: `{"migrationSchemas":{"main":"cloud"}}`,
+			files: map[string]string{
+				"main/20261201000001_if_exists.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.iam_users) THEN
+        NULL;
+    END IF;
+END
+$$;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_plpgsql_declare_default_and_return_next_wildcard_json",
+			files: map[string]string{
+				"platform/20261201000001_decl_wildcard.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE FUNCTION public.fn_bad_trig() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    payload jsonb := to_jsonb(NEW);
+BEGIN
+    RETURN NEW;
+END;
+$$;
+`,
+			},
+			wantCheckMatch: "check3_no_wildcard_row_json",
+		},
+		{
+			name:   "invalid_plpgsql_declare_cursor_cross_domain_reference",
+			config: `{"migrationSchemas":{"main":"cloud"}}`,
+			files: map[string]string{
+				"main/20261201000001_decl_cursor.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+DECLARE
+    cur CURSOR FOR SELECT id FROM public.iam_users;
+BEGIN
+    OPEN cur;
+    CLOSE cur;
+END
+$$;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_plpgsql_syntax_error_not_silently_ignored",
+			files: map[string]string{
+				"platform/20261201000001_broken_plpgsql.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    IF THEN;
+END
+$$;
+`,
+			},
+			wantCheckMatch: checkSQLSyntax,
+		},
+		{
+			name: "invalid_dynamic_execute_ident_concat_and_spaced_format_ident",
+			files: map[string]string{
+				"platform/20261201000001_dyn_ident.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+DECLARE
+    suffix text := current_setting('app.unknown', true);
+BEGIN
+    EXECUTE format('GRANT UPDATE ON public.%I TO role_app_tenant', 'audit_' || suffix);
+END
+$$;
+`,
+			},
+			wantCheckMatch: "check1_immutable_audit_grants",
+		},
+		{
+			name: "invalid_dynamic_execute_spaced_policy_ident_bare_current_setting",
+			files: map[string]string{
+				"platform/20261201000001_dyn_policy_ident.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    EXECUTE format('CREATE POLICY %I ON public.iam_teams USING (team_id = current_setting(''app.team_id'', true)::uuid)', 'my policy');
+END
+$$;
+`,
+			},
+			wantCheckMatch: checkCodeRLSInitPlan,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			migDir := t.TempDir()
+			writeFileMap(t, migDir, tc.files)
+
+			cfg := defaultConfig(t)
+			if tc.config != "" {
+				cfgPath := filepath.Join(t.TempDir(), "migrationlint.json")
+				if err := os.WriteFile(cfgPath, []byte(tc.config), 0o600); err != nil {
+					t.Fatalf("write config: %v", err)
+				}
+				var loadErr error
+				cfg, loadErr = loadConfig(cfgPath)
+				if loadErr != nil {
+					t.Fatalf("LoadConfig: %v", loadErr)
+				}
+			}
+
+			got, err := LintMigrations(migDir, cfg)
+			if err != nil {
+				t.Fatalf("LintMigrations unexpected error: %v", err)
+			}
+			assertViolationMatch(t, got, tc.wantCheckMatch)
+		})
+	}
+}
+
+func TestMakerCheckerDomainQueryRegressions(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		querySQL       string
+		wantCheckMatch string
+	}{
+		{
+			name: "invalid_retention_delete_using_left_join_unbounded_left",
+			querySQL: `-- name: PurgeExpiredSessionsLeftJoin :execrows
+WITH doomed AS (
+    SELECT id FROM public.iam_sessions WHERE expires_at < $1 LIMIT 100
+)
+DELETE FROM public.iam_sessions AS s
+USING public.iam_users AS u LEFT JOIN doomed AS d ON d.id = u.id
+WHERE s.user_id = u.id;
+`,
+			wantCheckMatch: checkCodeRetentionDeleteBounded,
+		},
+		{
+			name: "invalid_retention_delete_using_full_join_half_bounded",
+			querySQL: `-- name: PurgeExpiredSessionsFullJoin :execrows
+WITH doomed AS (
+    SELECT id FROM public.iam_sessions WHERE expires_at < $1 LIMIT 100
+)
+DELETE FROM public.iam_sessions AS s
+USING doomed AS d FULL JOIN public.iam_users AS u ON d.id = u.id
+WHERE s.user_id = u.id;
+`,
+			wantCheckMatch: checkCodeRetentionDeleteBounded,
+		},
+		{
+			name: "invalid_retention_delete_non_equality_any_subquery",
+			querySQL: `-- name: PurgeExpiredSessionsNotEqAny :execrows
+DELETE FROM public.iam_sessions
+WHERE id <> ANY (SELECT id FROM public.iam_sessions WHERE expires_at < $1 LIMIT 1);
+`,
+			wantCheckMatch: checkCodeRetentionDeleteBounded,
+		},
+		{
+			name: "valid_single_table_null_sort_with_unrelated_union_in_where",
+			querySQL: `-- name: ListTeamsWhereUnion :many
+SELECT id, deleted_at
+FROM public.iam_teams
+WHERE id IN (
+    SELECT id FROM public.iam_teams WHERE slug = 'a'
+    UNION
+    SELECT id FROM public.iam_teams WHERE slug = 'b'
+)
+ORDER BY (deleted_at IS NULL), id DESC
+LIMIT 50;
+`,
+		},
+		{
+			name: "invalid_cte_union_sorted_by_null_test",
+			querySQL: `-- name: ListTeamsCTEUnionNullSort :many
+WITH combined AS (
+    SELECT id, deleted_at FROM public.iam_teams WHERE deleted_at IS NOT NULL
+    UNION ALL
+    SELECT id, deleted_at FROM public.iam_teams WHERE deleted_at IS NULL
+)
+SELECT id, deleted_at
+FROM combined
+ORDER BY (deleted_at IS NULL), id DESC
+LIMIT 50;
+`,
+			wantCheckMatch: checkCodeNoNullableUnionSort,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			domDir := t.TempDir()
+			writeFileMap(t, domDir, map[string]string{
+				"iam/internal/store/queries/regressions.sql": tc.querySQL,
+			})
+
+			got, err := LintDomains(domDir, defaultConfig(t))
+			if err != nil {
+				t.Fatalf("LintDomains unexpected error: %v", err)
+			}
+			assertViolationMatch(t, got, tc.wantCheckMatch)
+		})
+	}
+}
+
+func TestSanitizeLibPGQueryPLpgSQLJSON(t *testing.T) {
+	t.Parallel()
+
+	in := `[{"PLpgSQL_function":{"datums":[{}},{"PLpgSQL_var":{"refname":"s","note":",{}}"}},{}}],"action":{"PLpgSQL_stmt_return":{}}}}]`
+	want := `[{"PLpgSQL_function":{"datums":[{},{"PLpgSQL_var":{"refname":"s","note":",{}}"}},{}],"action":{"PLpgSQL_stmt_return":{}}}}]`
+	if got := sanitizeLibPGQueryPLpgSQLJSON(in); got != want {
+		t.Fatalf("sanitizeLibPGQueryPLpgSQLJSON mismatch:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestMirrorReadRejectsSelectIntoAndIndirectionStar(t *testing.T) {
+	t.Parallel()
+
+	cfgPath := filepath.Join(t.TempDir(), "migrationlint.json")
+	cfgJSON := `{"domains":{"iam":{"schema":"ext","prefix":"iam_","mirrorReadTables":["iam_users"]}}}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := loadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		querySQL string
+	}{
+		{
+			name: "select_into_rejected",
+			querySQL: `-- name: CopyUsers :exec
+SELECT id INTO ext.iam_copy FROM public.iam_users;
+`,
+		},
+		{
+			name: "indirection_star_rejected",
+			querySQL: `-- name: GetUsersStar :many
+SELECT (u).* FROM public.iam_users AS u LIMIT 10;
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			domDir := t.TempDir()
+			writeFileMap(t, domDir, map[string]string{
+				"iam/internal/store/queries/mirror.sql": tc.querySQL,
+			})
+			got, lintErr := LintDomains(domDir, cfg)
+			if lintErr != nil {
+				t.Fatalf("LintDomains: %v", lintErr)
+			}
+			assertViolationMatch(t, got, checkSchemaIsolation)
 		})
 	}
 }

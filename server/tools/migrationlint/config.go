@@ -11,24 +11,15 @@ import (
 
 const (
 	schemaPublic                    = "public"
+	schemaPGCatalog                 = "pg_catalog"
+	privAll                         = "ALL"
 	tableSysEventInbox              = "sys_event_inbox"
+	checkSQLSyntax                  = "check_sql_syntax"
 	checkMigrationFilename          = "check1_migration_filename"
 	checkSchemaIsolation            = "check5_schema_isolation"
 	checkConcurrentIndexIdempotency = "check6_concurrent_index_idempotency"
 	checkMigrationTimeouts          = "check1_migration_timeouts"
 	checkCodeKernelOwnership        = "check7_kernel_table_ownership"
-
-	sqlKwUsing    = "using"
-	sqlKwInto     = "into"
-	sqlKwInsert   = "insert"
-	sqlKwUpdate   = "update"
-	sqlKwDelete   = "delete"
-	sqlKwMerge    = "merge"
-	sqlKwFrom     = "from"
-	sqlKwWith     = "with"
-	sqlKwSelect   = "select"
-	sqlKwTruncate = "truncate"
-	sqlKwLock     = "lock"
 )
 
 // Config overrides schema and table ownership for an independently linted tree.

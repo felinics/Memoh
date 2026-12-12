@@ -226,6 +226,32 @@ func ExtractGooseUpSection(content string) (string, bool) {
 	return strings.Join(lines[upStart:upEnd], "\n"), true
 }
 
+// ExtractGooseDownSection returns the SQL lines after "-- +goose Down" until EOF (or a subsequent "-- +goose Up").
+func ExtractGooseDownSection(content string) (string, bool) {
+	lines := strings.Split(content, "\n")
+	downStart := -1
+	downEnd := len(lines)
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if after, ok := strings.CutPrefix(trimmed, "--"); ok {
+			directive := strings.ToLower(strings.TrimSpace(after))
+			if downStart < 0 && (directive == "+goose down" || strings.HasPrefix(directive, "+goose down ")) {
+				downStart = i + 1
+				continue
+			}
+			if downStart >= 0 && (directive == "+goose up" || strings.HasPrefix(directive, "+goose up ")) {
+				downEnd = i
+				break
+			}
+		}
+	}
+	if downStart < 0 {
+		return "", false
+	}
+	return strings.Join(lines[downStart:downEnd], "\n"), true
+}
+
 // SkipLineComment advances past a SQL line comment starting at i ("--"), stopping before '\n' or EOF.
 func SkipLineComment(s string, i int) int {
 	if i+1 < len(s) && s[i] == '-' && s[i+1] == '-' {

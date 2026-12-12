@@ -4,14 +4,17 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/felinics/memoh/v2/server/tools/internal/sqllex"
+	pg_query "github.com/pganalyze/pg_query_go/v18"
 )
 
 const (
-	checkCodeListNoOrderByCase  = "check_list_no_order_by_case"
-	checkCodeNoOrKeysetCursor   = "check_no_or_keyset_cursor"
-	checkCodeListBoundedLimit   = "check_list_bounded_limit"
-	allowUnboundedListDirective = "migrationlint:allow-unbounded-list"
+	checkCodeListNoOrderByCase           = "check_list_no_order_by_case"
+	checkCodeNoNullableUnionSort         = "check_no_nullable_union_sort"
+	checkCodeNoOrKeysetCursor            = "check_no_or_keyset_cursor"
+	checkCodeNoIndexBreakingPredicates   = "check_no_index_breaking_predicates"
+	checkCodeListBoundedLimit            = "check_list_bounded_limit"
+	allowUnboundedListDirective          = "migrationlint:allow-unbounded-list"
+	allowIndexBreakingPredicateDirective = "migrationlint:allow-index-breaking-predicate"
 )
 
 var forbiddenDynamicPaginationArgs = map[string]bool{
@@ -28,8 +31,8 @@ type colParamPair struct {
 	param string
 }
 
-func checkListNoOrderByCase(queryName string, tokens []sqllex.Token, displayPath string) []Violation {
-	if !hasQueryOrderByCase(tokens) {
+func checkListNoOrderByCaseAST(queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if !hasQuerySortClauseMatchingAST(stmt, func(n any) bool { _, ok := n.(*pg_query.CaseExpr); return ok }) {
 		return nil
 	}
 	return []Violation{{
@@ -39,8 +42,19 @@ func checkListNoOrderByCase(queryName string, tokens []sqllex.Token, displayPath
 	}}
 }
 
-func checkNoOrKeysetCursor(queryName string, tokens []sqllex.Token, displayPath string) []Violation {
-	if badArg := findForbiddenDynamicPaginationArg(tokens); badArg != "" {
+func checkNoNullableUnionSortAST(queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if !hasUnionSortedByNullTestAST(stmt) {
+		return nil
+	}
+	return []Violation{{
+		Check:   checkCodeNoNullableUnionSort,
+		File:    displayPath,
+		Message: formatQueryLabel(queryName) + " sorts a UNION result with ORDER BY (... IS [NOT] NULL), forcing a full materialize-and-sort; use dedicated single-partition non-null and null-tail queries instead",
+	}}
+}
+
+func checkNoOrKeysetCursorAST(queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if badArg := findForbiddenDynamicPaginationArgAST(stmt); badArg != "" {
 		return []Violation{{
 			Check: checkCodeNoOrKeysetCursor,
 			File:  displayPath,
@@ -50,7 +64,7 @@ func checkNoOrKeysetCursor(queryName string, tokens []sqllex.Token, displayPath 
 			),
 		}}
 	}
-	if reason := findOrKeysetCursorViolation(tokens); reason != "" {
+	if reason := findOrKeysetCursorViolationAST(stmt); reason != "" {
 		return []Violation{{
 			Check: checkCodeNoOrKeysetCursor,
 			File:  displayPath,
@@ -63,14 +77,39 @@ func checkNoOrKeysetCursor(queryName string, tokens []sqllex.Token, displayPath 
 	return nil
 }
 
-func checkListBoundedLimit(block sqlStatementBlock, queryName string, tokens []sqllex.Token, displayPath string) []Violation {
-	if !isListManyQuery(block.headerComments, queryName) {
+func checkIndexBreakingPredicatesAST(comments []string, queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if hasWhitelistDirective(comments, allowIndexBreakingPredicateDirective) {
 		return nil
 	}
-	if hasWhitelistDirective(block.headerComments, allowUnboundedListDirective) {
+	var violations []Violation
+	if detail := findTextCastBeforeLikeAST(stmt); detail != "" {
+		violations = append(violations, Violation{
+			Check: checkCodeNoIndexBreakingPredicates,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"%s applies a text cast on the left-hand side of LIKE/ILIKE (%s), defeating B-tree and trigram indexes; use exact equality/lookup or index the native column (or annotate with \"-- %s <reason>\")",
+				formatQueryLabel(queryName), detail, allowIndexBreakingPredicateDirective,
+			),
+		})
+	}
+	if op := findIsNullBooleanComparisonAST(stmt); op != "" {
+		violations = append(violations, Violation{
+			Check: checkCodeNoIndexBreakingPredicates,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"%s compares a boolean (expr IS [NOT] NULL) predicate with %s, blocking partial-index matching; split into explicit IS NULL / IS NOT NULL queries (or annotate with \"-- %s <reason>\")",
+				formatQueryLabel(queryName), op, allowIndexBreakingPredicateDirective,
+			),
+		})
+	}
+	return violations
+}
+
+func checkListBoundedLimitAST(comments []string, queryName string, stmt *pg_query.Node, displayPath string) []Violation {
+	if !isListManyQuery(comments, queryName) || hasWhitelistDirective(comments, allowUnboundedListDirective) {
 		return nil
 	}
-	if hasTopLevelBound(tokens) {
+	if sel := stmt.GetSelectStmt(); sel != nil && hasBoundedLimitAST(sel) {
 		return nil
 	}
 	return []Violation{{
@@ -97,238 +136,221 @@ func isListManyQuery(comments []string, queryName string) bool {
 	return extractSQLCQueryCommand(comments) == ":many"
 }
 
-func extractSQLCQueryCommand(comments []string) string {
-	for _, line := range comments {
-		after, ok := strings.CutPrefix(strings.TrimSpace(line), "--")
-		if !ok {
-			continue
-		}
-		rest, hasName := strings.CutPrefix(strings.TrimSpace(after), sqlcNameDirectivePrefix)
-		if !hasName {
-			continue
-		}
-		fields := strings.Fields(rest)
-		if len(fields) >= 2 {
-			return fields[1]
-		}
-	}
-	return ""
-}
-
-func hasQueryOrderByCase(tokens []sqllex.Token) bool {
-	var openParens []int
-	for i := range tokens {
-		switch tokens[i].Text {
-		case "(":
-			openParens = append(openParens, i)
-			continue
-		case ")":
-			if len(openParens) > 0 {
-				openParens = openParens[:len(openParens)-1]
-			}
-			continue
-		}
-		if !sqllex.IsWord(tokens, i, "order") || !sqllex.IsWord(tokens, i+1, "by") {
-			continue
-		}
-		if len(openParens) > 0 && !isSubqueryParen(tokens, openParens[len(openParens)-1]) {
-			continue
-		}
-		if orderBySliceContainsCase(tokens[i+2:]) {
-			return true
-		}
-	}
-	return false
-}
-
-func isSubqueryParen(tokens []sqllex.Token, openIdx int) bool {
-	for cur := openIdx + 1; cur < len(tokens); cur++ {
-		if tokens[cur].Text == "(" {
-			continue
-		}
-		return sqllex.IsWord(tokens, cur, sqlKwSelect) || sqllex.IsWord(tokens, cur, sqlKwWith)
-	}
-	return false
-}
-
-func orderBySliceContainsCase(rest []sqllex.Token) bool {
-	depth := 0
-	for i := range rest {
-		switch rest[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth == 0 {
-				return false
-			}
-			depth--
-			continue
-		}
-		if depth == 0 && isOrderByClauseTerminator(rest, i) {
+func hasUnionSortedByNullTestAST(stmt *pg_query.Node) bool {
+	unionCTEs := collectUnionCTENamesAST(stmt)
+	found := false
+	walkAST(stmt, func(n any) bool {
+		if found {
 			return false
 		}
-		if sqllex.IsWord(rest, i, "case") {
+		sel, ok := n.(*pg_query.SelectStmt)
+		if !ok || !selectSortClauseHasNullTestAST(sel) {
+			return true
+		}
+		if sel.GetOp() == pg_query.SetOperation_SETOP_UNION || fromClauseReadsUnionAST(sel.GetFromClause(), unionCTEs) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func collectUnionCTENamesAST(stmt *pg_query.Node) map[string]bool {
+	out := make(map[string]bool)
+	walkAST(stmt, func(n any) bool {
+		cte, ok := n.(*pg_query.CommonTableExpr)
+		if !ok {
+			return true
+		}
+		if hasUnionSelectAST(cte.GetCtequery()) {
+			out[strings.ToLower(cte.GetCtename())] = true
+		}
+		return true
+	})
+	return out
+}
+
+func selectSortClauseHasNullTestAST(sel *pg_query.SelectStmt) bool {
+	found := false
+	for _, sortNode := range sel.GetSortClause() {
+		sb := sortNode.GetSortBy()
+		if sb == nil {
+			continue
+		}
+		walkAST(sb.GetNode(), func(inner any) bool {
+			if _, ok := inner.(*pg_query.NullTest); ok {
+				found = true
+				return false
+			}
+			return true
+		})
+		if found {
 			return true
 		}
 	}
 	return false
 }
 
-func isOrderByClauseTerminator(tokens []sqllex.Token, i int) bool {
-	if tokens[i].Text == ";" {
-		return true
+func fromClauseReadsUnionAST(fromItems []*pg_query.Node, unionCTEs map[string]bool) bool {
+	for _, item := range fromItems {
+		if fromItemReadsUnionAST(item, unionCTEs) {
+			return true
+		}
 	}
-	if tokens[i].Kind != sqllex.KindWord {
+	return false
+}
+
+func fromItemReadsUnionAST(item *pg_query.Node, unionCTEs map[string]bool) bool {
+	if item == nil {
 		return false
 	}
-	return isSelectClauseTerminator(tokens, i) || sqllex.IsWord(tokens, i, "offset")
+	if rv := item.GetRangeVar(); rv != nil {
+		return rv.GetSchemaname() == "" && unionCTEs[strings.ToLower(rv.GetRelname())]
+	}
+	if rs := item.GetRangeSubselect(); rs != nil {
+		return hasUnionSelectAST(rs.GetSubquery())
+	}
+	if je := item.GetJoinExpr(); je != nil {
+		return fromItemReadsUnionAST(je.GetLarg(), unionCTEs) || fromItemReadsUnionAST(je.GetRarg(), unionCTEs)
+	}
+	return false
 }
 
-func findForbiddenDynamicPaginationArg(tokens []sqllex.Token) string {
-	for i := range tokens {
-		argName, ok := sqlcArgNameAt(tokens, i)
-		if ok && forbiddenDynamicPaginationArgs[strings.ToLower(argName)] {
-			return argName
+func hasUnionSelectAST(stmt *pg_query.Node) bool {
+	found := false
+	walkAST(stmt, func(n any) bool {
+		if sel, ok := n.(*pg_query.SelectStmt); ok && sel.GetOp() == pg_query.SetOperation_SETOP_UNION {
+			found = true
+			return false
 		}
-	}
-	return ""
+		return true
+	})
+	return found
 }
 
-func sqlcArgNameAt(tokens []sqllex.Token, i int) (string, bool) {
-	if i+5 >= len(tokens) {
-		return "", false
-	}
-	if !sqllex.IsWord(tokens, i, "sqlc") ||
-		tokens[i+1].Text != "." ||
-		(!sqllex.IsWord(tokens, i+2, "arg") && !sqllex.IsWord(tokens, i+2, "narg")) ||
-		tokens[i+3].Text != "(" ||
-		!tokens[i+4].IsIdent() ||
-		tokens[i+5].Text != ")" {
-		return "", false
-	}
-	return tokens[i+4].Text, true
-}
-
-func findOrKeysetCursorViolation(tokens []sqllex.Token) string {
-	for _, whereTokens := range extractAllWhereClauses(tokens) {
-		if reason := inspectExprForOrKeyset(whereTokens); reason != "" {
-			return reason
+func hasQuerySortClauseMatchingAST(stmt *pg_query.Node, match func(any) bool) bool {
+	found := false
+	walkAST(stmt, func(n any) bool {
+		if found {
+			return false
 		}
-	}
-	return ""
-}
-
-func extractAllWhereClauses(tokens []sqllex.Token) [][]sqllex.Token {
-	var clauses [][]sqllex.Token
-	for i := range tokens {
-		if !sqllex.IsWord(tokens, i, "where") {
-			continue
+		sel, ok := n.(*pg_query.SelectStmt)
+		if !ok {
+			return true
 		}
-		end := scanWhereClauseEnd(tokens, i+1)
-		if end > i+1 {
-			clauses = append(clauses, tokens[i+1:end])
-		}
-	}
-	return clauses
-}
-
-func scanWhereClauseEnd(tokens []sqllex.Token, start int) int {
-	depth := 0
-	for i := start; i < len(tokens); i++ {
-		switch tokens[i].Text {
-		case "(":
-			depth++
-			continue
-		case ")":
-			if depth == 0 {
-				return i
+		for _, sortNode := range sel.GetSortClause() {
+			sb := sortNode.GetSortBy()
+			if sb == nil {
+				continue
 			}
-			depth--
-			continue
+			walkAST(sb.GetNode(), func(inner any) bool {
+				if match(inner) {
+					found = true
+					return false
+				}
+				return true
+			})
+			if found {
+				return false
+			}
 		}
-		if depth != 0 {
-			continue
-		}
-		if isWhereClauseTerminator(tokens, i) {
-			return i
-		}
-	}
-	return len(tokens)
-}
-
-func isWhereClauseTerminator(tokens []sqllex.Token, i int) bool {
-	if tokens[i].Text == ";" {
 		return true
-	}
-	if tokens[i].Kind != sqllex.KindWord {
-		return false
-	}
-	return isSelectClauseTerminator(tokens, i) || sqllex.IsWord(tokens, i, "offset") || sqllex.IsWord(tokens, i, "returning")
+	})
+	return found
 }
 
-func inspectExprForOrKeyset(expr []sqllex.Token) string {
-	expr = unwrapOuterParens(expr)
-	if len(expr) == 0 {
+func findForbiddenDynamicPaginationArgAST(stmt *pg_query.Node) string {
+	badArg := ""
+	walkAST(stmt, func(n any) bool {
+		if badArg != "" {
+			return false
+		}
+		fc, ok := n.(*pg_query.FuncCall)
+		if !ok {
+			return true
+		}
+		if argName, matched := sqlcArgNameFromFuncCall(fc); matched && forbiddenDynamicPaginationArgs[argName] {
+			badArg = argName
+			return false
+		}
+		return true
+	})
+	return badArg
+}
+
+func findOrKeysetCursorViolationAST(stmt *pg_query.Node) string {
+	reason := ""
+	walkAST(stmt, func(n any) bool {
+		if reason != "" {
+			return false
+		}
+		switch v := n.(type) {
+		case *pg_query.SelectStmt:
+			reason = inspectWhereExprForOrKeysetAST(v.GetWhereClause())
+		case *pg_query.UpdateStmt:
+			reason = inspectWhereExprForOrKeysetAST(v.GetWhereClause())
+		case *pg_query.DeleteStmt:
+			reason = inspectWhereExprForOrKeysetAST(v.GetWhereClause())
+		}
+		return reason == ""
+	})
+	return reason
+}
+
+func inspectWhereExprForOrKeysetAST(expr *pg_query.Node) string {
+	if expr == nil {
 		return ""
 	}
-	branches := splitTopLevelWord(expr, "or")
-	if len(branches) >= 2 {
-		if reason := checkOrBranchesForKeyset(branches); reason != "" {
-			return reason
+	reason := ""
+	walkAST(expr, func(n any) bool {
+		if reason != "" {
+			return false
 		}
-	}
-	for _, branch := range branches {
-		conjuncts := splitTopLevelWord(unwrapOuterParens(branch), "and")
-		if reason := checkOuterBoundOrKeyset(conjuncts); reason != "" {
-			return reason
+		if _, isSub := n.(*pg_query.SubLink); isSub {
+			return false
 		}
-		for _, conjunct := range conjuncts {
-			if reason := inspectNestedParensForOrKeyset(conjunct); reason != "" {
-				return reason
-			}
+		be, ok := n.(*pg_query.BoolExpr)
+		if !ok {
+			return true
 		}
-	}
-	return ""
+		switch be.GetBoolop() {
+		case pg_query.BoolExprType_OR_EXPR:
+			reason = checkOrBranchesForKeysetAST(flattenBoolExpr(be, pg_query.BoolExprType_OR_EXPR))
+		case pg_query.BoolExprType_AND_EXPR:
+			reason = checkOuterBoundOrKeysetAST(flattenBoolExpr(be, pg_query.BoolExprType_AND_EXPR))
+		default:
+		}
+		return reason == ""
+	})
+	return reason
 }
 
-func inspectNestedParensForOrKeyset(tokens []sqllex.Token) string {
-	tokens = unwrapOuterParens(tokens)
-	if hasTopLevelWord(tokens, "or") {
-		return inspectExprForOrKeyset(tokens)
+func flattenBoolExpr(be *pg_query.BoolExpr, op pg_query.BoolExprType) []*pg_query.Node {
+	args := be.GetArgs()
+	out := make([]*pg_query.Node, 0, len(args))
+	for _, arg := range args {
+		out = append(out, flattenBoolArgs(arg, op)...)
 	}
-	for i := 0; i < len(tokens); i++ {
-		if tokens[i].Text != "(" {
-			continue
-		}
-		closeIdx := sqllex.FindMatchingParen(tokens, i)
-		if closeIdx <= i {
-			continue
-		}
-		inner := tokens[i+1 : closeIdx]
-		if !isSubqueryParen(tokens, i) {
-			if reason := inspectExprForOrKeyset(inner); reason != "" {
-				return reason
-			}
-		}
-		i = closeIdx
-	}
-	return ""
+	return out
 }
 
-func checkOrBranchesForKeyset(branches [][]sqllex.Token) string {
-	if reason := checkNullableCursorOrBranches(branches); reason != "" {
+func checkOrBranchesForKeysetAST(branches []*pg_query.Node) string {
+	if len(branches) < 2 {
+		return ""
+	}
+	if reason := checkNullableCursorOrBranchesAST(branches); reason != "" {
 		return reason
 	}
-	if reason := checkMultiBranchCursorOr(branches); reason != "" {
+	if reason := checkMultiBranchCursorOrAST(branches); reason != "" {
 		return reason
 	}
-	return checkPositionalMixedDirectionOr(branches)
+	return checkPositionalMixedDirectionOrAST(branches)
 }
 
-func checkNullableCursorOrBranches(branches [][]sqllex.Token) string {
+func checkNullableCursorOrBranchesAST(branches []*pg_query.Node) string {
 	for i, branch := range branches {
-		param, isNamedCursor, ok := matchParamIsNullBranch(branch)
+		param, isNamedCursor, ok := matchParamIsNullBranchAST(branch)
 		if !ok {
 			continue
 		}
@@ -336,10 +358,10 @@ func checkNullableCursorOrBranches(branches [][]sqllex.Token) string {
 			if i == j {
 				continue
 			}
-			if isNamedCursor && hasInequalityOp(other) {
+			if isNamedCursor && hasInequalityExprAST(other) {
 				return param + " IS NULL OR inequality comparison"
 			}
-			if hasTupleInequalityWithParam(other, param) {
+			if hasTupleInequalityWithParamAST(other, param) {
 				return param + " IS NULL OR row-tuple comparison"
 			}
 		}
@@ -347,10 +369,10 @@ func checkNullableCursorOrBranches(branches [][]sqllex.Token) string {
 	return ""
 }
 
-func checkMultiBranchCursorOr(branches [][]sqllex.Token) string {
+func checkMultiBranchCursorOrAST(branches []*pg_query.Node) string {
 	cursorBranches := 0
 	for _, branch := range branches {
-		if branchReferencesCursorParam(branch) {
+		if branchReferencesCursorParamAST(branch) {
 			cursorBranches++
 		}
 	}
@@ -360,17 +382,14 @@ func checkMultiBranchCursorOr(branches [][]sqllex.Token) string {
 	return ""
 }
 
-func checkPositionalMixedDirectionOr(branches [][]sqllex.Token) string {
+func checkPositionalMixedDirectionOrAST(branches []*pg_query.Node) string {
 	for i, branch := range branches {
-		strictCols := collectColumnStrictInequalityParams(branch)
+		strictCols := collectColumnInequalityParamsAST(branch, false)
 		if len(strictCols) == 0 {
 			continue
 		}
 		for j, other := range branches {
-			if i == j {
-				continue
-			}
-			if hasEqualityAndInequalityMatch(other, strictCols) {
+			if i != j && hasEqualityAndInequalityMatchAST(other, strictCols) {
 				return "mixed-direction OR keyset expansion"
 			}
 		}
@@ -378,19 +397,56 @@ func checkPositionalMixedDirectionOr(branches [][]sqllex.Token) string {
 	return ""
 }
 
-func matchParamIsNullBranch(branch []sqllex.Token) (string, bool, bool) {
-	b := unwrapOuterParens(branch)
-	if len(b) < 3 || !sqllex.IsWord(b, len(b)-1, "null") || !sqllex.IsWord(b, len(b)-2, "is") {
+func checkOuterBoundOrKeysetAST(conjuncts []*pg_query.Node) string {
+	if len(conjuncts) < 2 {
+		return ""
+	}
+	var inclusiveCols []colParamPair
+	for _, c := range conjuncts {
+		inclusiveCols = append(inclusiveCols, collectColumnInequalityParamsAST(c, true)...)
+	}
+	if len(inclusiveCols) == 0 {
+		return ""
+	}
+	for _, c := range conjuncts {
+		be := c.GetBoolExpr()
+		if be == nil || be.GetBoolop() != pg_query.BoolExprType_OR_EXPR {
+			continue
+		}
+		orBranches := flattenBoolArgs(c, pg_query.BoolExprType_OR_EXPR)
+		if matchesOuterBoundOrBranchesAST(orBranches, inclusiveCols) {
+			return "outer-bounded OR keyset expansion"
+		}
+	}
+	return ""
+}
+
+func matchesOuterBoundOrBranchesAST(orBranches []*pg_query.Node, inclusiveCols []colParamPair) bool {
+	for i, branch := range orBranches {
+		strictPairs := collectColumnInequalityParamsAST(branch, false)
+		if !hasSharedColParam(strictPairs, inclusiveCols) {
+			continue
+		}
+		for j, other := range orBranches {
+			if i != j && hasInequalityExprAST(other) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchParamIsNullBranchAST(branch *pg_query.Node) (string, bool, bool) {
+	nt := branch.GetNullTest()
+	if nt == nil || nt.GetNulltesttype() != pg_query.NullTestType_IS_NULL {
 		return "", false, false
 	}
-	lhs := b[:len(b)-2]
-	end := stripTrailingTypeCasts(lhs)
-	base := unwrapOuterParens(lhs[:end])
-	if argName, ok := sqlcArgNameAt(base, 0); ok && len(base) == 6 {
+	base := unwrapTypeCast(nt.GetArg())
+	if argName, ok := sqlcArgName(base); ok {
 		return argName, isCursorParamName(argName), true
 	}
-	if len(base) == 1 && base[0].Kind == sqllex.KindPunct && len(base[0].Text) >= 2 && base[0].Text[0] == '$' {
-		return base[0].Text, false, true
+	if pr := base.GetParamRef(); pr != nil {
+		return fmt.Sprintf("$%d", pr.GetNumber()), false, true
 	}
 	return "", false, false
 }
@@ -400,161 +456,144 @@ func isCursorParamName(name string) bool {
 	return lower == "cursor" || strings.HasPrefix(lower, "cursor_") || strings.HasPrefix(lower, "after_") || strings.HasPrefix(lower, "before_")
 }
 
-func branchReferencesCursorParam(tokens []sqllex.Token) bool {
-	for i := range tokens {
-		if argName, ok := sqlcArgNameAt(tokens, i); ok && isCursorParamName(argName) {
-			return true
+func branchReferencesCursorParamAST(branch *pg_query.Node) bool {
+	found := false
+	walkAST(branch, func(n any) bool {
+		if found {
+			return false
 		}
-	}
-	return false
-}
-
-func hasInequalityOp(tokens []sqllex.Token) bool {
-	for _, tok := range tokens {
-		if tok.Kind == sqllex.KindPunct {
-			switch tok.Text {
-			case "<", ">", "<=", ">=":
-				return true
+		if fc, ok := n.(*pg_query.FuncCall); ok {
+			if argName, matched := sqlcArgNameFromFuncCall(fc); matched && isCursorParamName(argName) {
+				found = true
+				return false
 			}
 		}
-	}
-	return false
+		return true
+	})
+	return found
 }
 
-func hasTupleInequalityWithParam(tokens []sqllex.Token, param string) bool {
-	for i := range tokens {
-		if tokens[i].Kind != sqllex.KindPunct || (tokens[i].Text != "<" && tokens[i].Text != ">" && tokens[i].Text != "<=" && tokens[i].Text != ">=") {
+func hasInequalityExprAST(node *pg_query.Node) bool {
+	found := false
+	walkAST(node, func(n any) bool {
+		if found {
+			return false
+		}
+		if _, isSub := n.(*pg_query.SubLink); isSub {
+			return false
+		}
+		if ae, ok := n.(*pg_query.A_Expr); ok && ae.GetKind() == pg_query.A_Expr_Kind_AEXPR_OP && isInequalityOpName(ae.GetName()) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func hasTupleInequalityWithParamAST(node *pg_query.Node, param string) bool {
+	found := false
+	walkAST(node, func(n any) bool {
+		if found {
+			return false
+		}
+		if _, isSub := n.(*pg_query.SubLink); isSub {
+			return false
+		}
+		ae, ok := n.(*pg_query.A_Expr)
+		if !ok || ae.GetKind() != pg_query.A_Expr_Kind_AEXPR_OP || !isInequalityOpName(ae.GetName()) {
+			return true
+		}
+		if ae.GetLexpr().GetRowExpr() == nil || ae.GetRexpr().GetRowExpr() == nil {
+			return true
+		}
+		if nodeContainsParamAST(ae.GetLexpr(), param) || nodeContainsParamAST(ae.GetRexpr(), param) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func nodeContainsParamAST(node *pg_query.Node, param string) bool {
+	found := false
+	walkAST(node, func(n any) bool {
+		if found {
+			return false
+		}
+		switch v := n.(type) {
+		case *pg_query.ParamRef:
+			if fmt.Sprintf("$%d", v.GetNumber()) == param {
+				found = true
+				return false
+			}
+		case *pg_query.FuncCall:
+			if argName, ok := sqlcArgNameFromFuncCall(v); ok && strings.EqualFold(argName, param) {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func collectColumnInequalityParamsAST(branch *pg_query.Node, inclusive bool) []colParamPair {
+	var pairs []colParamPair
+	for _, c := range flattenBoolArgs(branch, pg_query.BoolExprType_AND_EXPR) {
+		ae := c.GetAExpr()
+		if ae == nil || ae.GetKind() != pg_query.A_Expr_Kind_AEXPR_OP {
 			continue
 		}
-		lhsInner, okLHS := extractTupleBefore(tokens, i)
-		rhsInner, okRHS := extractTupleAfter(tokens, i)
-		if !okLHS || !okRHS {
+		ops := nodeStringList(ae.GetName())
+		if len(ops) != 1 {
 			continue
 		}
-		if containsParamToken(lhsInner, param) || containsParamToken(rhsInner, param) {
-			return true
-		}
-	}
-	return false
-}
-
-func extractTupleBefore(tokens []sqllex.Token, opIdx int) ([]sqllex.Token, bool) {
-	if opIdx == 0 || tokens[opIdx-1].Text != ")" {
-		return nil, false
-	}
-	openIdx := findMatchingOpenParen(tokens, opIdx-1)
-	if openIdx < 0 {
-		return nil, false
-	}
-	inner := tokens[openIdx+1 : opIdx-1]
-	if !hasTopLevelComma(inner) {
-		return nil, false
-	}
-	return inner, true
-}
-
-func extractTupleAfter(tokens []sqllex.Token, opIdx int) ([]sqllex.Token, bool) {
-	openIdx := opIdx + 1
-	if openIdx < len(tokens) && sqllex.IsWord(tokens, openIdx, "row") {
-		openIdx++
-	}
-	if openIdx >= len(tokens) || tokens[openIdx].Text != "(" {
-		return nil, false
-	}
-	closeIdx := sqllex.FindMatchingParen(tokens, openIdx)
-	if closeIdx <= openIdx {
-		return nil, false
-	}
-	inner := tokens[openIdx+1 : closeIdx]
-	if !hasTopLevelComma(inner) {
-		return nil, false
-	}
-	return inner, true
-}
-
-func findMatchingOpenParen(tokens []sqllex.Token, closeIdx int) int {
-	depth := 0
-	for i := closeIdx; i >= 0; i-- {
-		switch tokens[i].Text {
-		case ")":
-			depth++
-		case "(":
-			depth--
-			if depth == 0 {
-				return i
+		if inclusive {
+			if ops[0] != "<=" && ops[0] != ">=" {
+				continue
 			}
+		} else if ops[0] != "<" && ops[0] != ">" {
+			continue
+		}
+		if pair, ok := extractColParamComparisonAST(ae.GetLexpr(), ae.GetRexpr()); ok {
+			pairs = append(pairs, pair)
 		}
 	}
-	return -1
+	return pairs
 }
 
-func hasTopLevelComma(tokens []sqllex.Token) bool {
-	depth := 0
-	for _, tok := range tokens {
-		switch tok.Text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		case ",":
-			if depth == 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func containsParamToken(tokens []sqllex.Token, param string) bool {
-	for i := range tokens {
-		if tokens[i].Kind == sqllex.KindPunct && tokens[i].Text == param {
-			return true
-		}
-		if argName, ok := sqlcArgNameAt(tokens, i); ok && strings.EqualFold(argName, param) {
-			return true
-		}
-	}
-	return false
-}
-
-func checkOuterBoundOrKeyset(conjuncts [][]sqllex.Token) string {
+func hasEqualityAndInequalityMatchAST(branch *pg_query.Node, strictCols []colParamPair) bool {
+	conjuncts := flattenBoolArgs(branch, pg_query.BoolExprType_AND_EXPR)
 	if len(conjuncts) < 2 {
-		return ""
+		return false
 	}
-	var inclusiveCols []colParamPair
-	for _, conjunct := range conjuncts {
-		inclusiveCols = append(inclusiveCols, collectColumnInequalityParams(conjunct, true)...)
-	}
-	if len(inclusiveCols) == 0 {
-		return ""
-	}
-	for _, conjunct := range conjuncts {
-		orBranches := splitTopLevelWord(unwrapOuterParens(conjunct), "or")
-		if len(orBranches) < 2 {
+	matchedEq := false
+	hasOtherIneq := false
+	for _, c := range conjuncts {
+		if pair, ok := matchEqualityColParamAST(c); ok {
+			if hasSharedColParam([]colParamPair{pair}, strictCols) {
+				matchedEq = true
+			}
 			continue
 		}
-		if matchesOuterBoundOrBranches(orBranches, inclusiveCols) {
-			return "outer-bounded OR keyset expansion"
+		if hasInequalityExprAST(c) {
+			hasOtherIneq = true
 		}
 	}
-	return ""
+	return matchedEq && hasOtherIneq
 }
 
-func matchesOuterBoundOrBranches(orBranches [][]sqllex.Token, inclusiveCols []colParamPair) bool {
-	for i, branch := range orBranches {
-		strictPairs := collectColumnStrictInequalityParams(branch)
-		if !hasSharedColParam(strictPairs, inclusiveCols) {
-			continue
-		}
-		for j, other := range orBranches {
-			if i != j && hasInequalityOp(other) {
-				return true
-			}
-		}
+func matchEqualityColParamAST(c *pg_query.Node) (colParamPair, bool) {
+	ae := c.GetAExpr()
+	if ae == nil || ae.GetKind() != pg_query.A_Expr_Kind_AEXPR_OP {
+		return colParamPair{}, false
 	}
-	return false
+	if ops := nodeStringList(ae.GetName()); len(ops) != 1 || ops[0] != "=" {
+		return colParamPair{}, false
+	}
+	return extractColParamComparisonAST(ae.GetLexpr(), ae.GetRexpr())
 }
 
 func hasSharedColParam(a, b []colParamPair) bool {
@@ -568,105 +607,170 @@ func hasSharedColParam(a, b []colParamPair) bool {
 	return false
 }
 
-func collectColumnStrictInequalityParams(branch []sqllex.Token) []colParamPair {
-	return collectColumnInequalityParams(branch, false)
-}
-
-func collectColumnInequalityParams(branch []sqllex.Token, inclusive bool) []colParamPair {
-	var pairs []colParamPair
-	for _, conjunct := range splitTopLevelWord(unwrapOuterParens(branch), "and") {
-		c := unwrapOuterParens(conjunct)
-		for i := 1; i+1 < len(c); i++ {
-			if c[i].Kind != sqllex.KindPunct {
-				continue
-			}
-			if inclusive {
-				if c[i].Text != "<=" && c[i].Text != ">=" {
-					continue
-				}
-			} else if c[i].Text != "<" && c[i].Text != ">" {
-				continue
-			}
-			if pair, ok := extractColParamComparison(c[:i], c[i+1:]); ok {
-				pairs = append(pairs, pair)
-			}
-		}
-	}
-	return pairs
-}
-
-func hasEqualityAndInequalityMatch(branch []sqllex.Token, strictCols []colParamPair) bool {
-	conjuncts := splitTopLevelWord(unwrapOuterParens(branch), "and")
-	if len(conjuncts) < 2 {
-		return false
-	}
-	matchedEq := false
-	hasOtherIneq := false
-	for _, conjunct := range conjuncts {
-		c := unwrapOuterParens(conjunct)
-		if eqIdx := findTopLevelEquals(c); eqIdx > 0 && eqIdx+1 < len(c) {
-			if pair, ok := extractColParamComparison(c[:eqIdx], c[eqIdx+1:]); ok {
-				if hasSharedColParam([]colParamPair{pair}, strictCols) {
-					matchedEq = true
-				}
-			}
-			continue
-		}
-		if hasInequalityOp(c) {
-			hasOtherIneq = true
-		}
-	}
-	return matchedEq && hasOtherIneq
-}
-
-func extractColParamComparison(lhs, rhs []sqllex.Token) (colParamPair, bool) {
-	if col, param := extractSimpleColumnKey(lhs), extractParamKey(rhs); col != "" && param != "" {
+func extractColParamComparisonAST(lhs, rhs *pg_query.Node) (colParamPair, bool) {
+	if col, param := extractSimpleColumnKeyAST(lhs), extractParamKeyAST(rhs); col != "" && param != "" {
 		return colParamPair{col: col, param: param}, true
 	}
-	if col, param := extractSimpleColumnKey(rhs), extractParamKey(lhs); col != "" && param != "" {
+	if col, param := extractSimpleColumnKeyAST(rhs), extractParamKeyAST(lhs); col != "" && param != "" {
 		return colParamPair{col: col, param: param}, true
 	}
 	return colParamPair{}, false
 }
 
-func extractSimpleColumnKey(expr []sqllex.Token) string {
-	expr = unwrapOuterParens(expr)
-	if len(expr) == 0 {
+func extractSimpleColumnKeyAST(node *pg_query.Node) string {
+	base := unwrapTypeCast(node)
+	if base == nil {
 		return ""
 	}
-	end := stripTrailingTypeCasts(expr)
-	expr = unwrapOuterParens(expr[:end])
-	switch {
-	case len(expr) == 1 && expr[0].IsIdent():
-		return strings.ToLower(expr[0].Text)
-	case len(expr) == 3 && expr[0].IsIdent() && expr[1].Text == "." && expr[2].IsIdent():
-		return strings.ToLower(expr[2].Text)
-	case len(expr) >= 4 && expr[0].IsIdent() && expr[1].Text == "(" && expr[len(expr)-1].Text == ")":
-		if sqllex.FindMatchingParen(expr, 1) != len(expr)-1 {
-			return ""
+	if cr := base.GetColumnRef(); cr != nil {
+		parts := nodeStringList(cr.GetFields())
+		if len(parts) == 1 || len(parts) == 2 {
+			return parts[len(parts)-1]
 		}
-		inner := extractSimpleColumnKey(expr[2 : len(expr)-1])
-		if inner == "" {
-			return ""
-		}
-		return strings.ToLower(expr[0].Text) + "(" + inner + ")"
-	default:
 		return ""
+	}
+	if fc := base.GetFuncCall(); fc != nil && len(fc.GetArgs()) == 1 {
+		_, name := funcCallParts(fc)
+		inner := extractSimpleColumnKeyAST(fc.GetArgs()[0])
+		if name != "" && inner != "" {
+			return name + "(" + inner + ")"
+		}
+	}
+	return ""
+}
+
+func extractParamKeyAST(node *pg_query.Node) string {
+	base := unwrapTypeCast(node)
+	if base == nil {
+		return ""
+	}
+	if argName, ok := sqlcArgName(base); ok {
+		return "arg:" + argName
+	}
+	if pr := base.GetParamRef(); pr != nil {
+		return fmt.Sprintf("$%d", pr.GetNumber())
+	}
+	return ""
+}
+
+func findTextCastBeforeLikeAST(stmt *pg_query.Node) string {
+	detail := ""
+	walkAST(stmt, func(n any) bool {
+		if detail != "" {
+			return false
+		}
+		ae, ok := n.(*pg_query.A_Expr)
+		if !ok {
+			return true
+		}
+		if ae.GetKind() != pg_query.A_Expr_Kind_AEXPR_LIKE && ae.GetKind() != pg_query.A_Expr_Kind_AEXPR_ILIKE {
+			return true
+		}
+		detail = findColumnTextCastAST(ae.GetLexpr())
+		return detail == ""
+	})
+	return detail
+}
+
+func findColumnTextCastAST(expr *pg_query.Node) string {
+	detail := ""
+	walkAST(expr, func(n any) bool {
+		if detail != "" {
+			return false
+		}
+		if _, isSub := n.(*pg_query.SubLink); isSub {
+			return false
+		}
+		tc, ok := n.(*pg_query.TypeCast)
+		if !ok {
+			return true
+		}
+		typeName, matched := isTextTypeName(tc.GetTypeName())
+		if !matched || isScalarParamOrLiteralAST(tc.GetArg()) {
+			return true
+		}
+		detail = "::" + typeName
+		return false
+	})
+	return detail
+}
+
+func findIsNullBooleanComparisonAST(stmt *pg_query.Node) string {
+	op := ""
+	walkAST(stmt, func(n any) bool {
+		if op != "" {
+			return false
+		}
+		for _, predRoot := range extractPredicateRoots(n) {
+			if found := scanPredicateIsNullComparisonAST(predRoot); found != "" {
+				op = found
+				return false
+			}
+		}
+		return true
+	})
+	return op
+}
+
+func extractPredicateRoots(n any) []*pg_query.Node {
+	switch v := n.(type) {
+	case *pg_query.SelectStmt:
+		return []*pg_query.Node{v.GetWhereClause(), v.GetHavingClause()}
+	case *pg_query.JoinExpr:
+		return []*pg_query.Node{v.GetQuals()}
+	case *pg_query.UpdateStmt:
+		return []*pg_query.Node{v.GetWhereClause()}
+	case *pg_query.DeleteStmt:
+		return []*pg_query.Node{v.GetWhereClause()}
+	case *pg_query.FuncCall:
+		return []*pg_query.Node{v.GetAggFilter()}
+	default:
+		return nil
 	}
 }
 
-func extractParamKey(expr []sqllex.Token) string {
-	expr = unwrapOuterParens(expr)
-	if len(expr) == 0 {
+func scanPredicateIsNullComparisonAST(pred *pg_query.Node) string {
+	if pred == nil {
 		return ""
 	}
-	end := stripTrailingTypeCasts(expr)
-	base := unwrapOuterParens(expr[:end])
-	if argName, ok := sqlcArgNameAt(base, 0); ok && len(base) == 6 {
-		return "arg:" + strings.ToLower(argName)
+	found := ""
+	walkAST(pred, func(n any) bool {
+		if found != "" {
+			return false
+		}
+		if _, isSub := n.(*pg_query.SubLink); isSub {
+			return false
+		}
+		ae, ok := n.(*pg_query.A_Expr)
+		if !ok {
+			return true
+		}
+		opLabel, matched := matchBooleanNullComparisonOp(ae)
+		if !matched {
+			return true
+		}
+		if unwrapTypeCast(ae.GetLexpr()).GetNullTest() != nil || unwrapTypeCast(ae.GetRexpr()).GetNullTest() != nil {
+			found = opLabel
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func matchBooleanNullComparisonOp(ae *pg_query.A_Expr) (string, bool) {
+	switch ae.GetKind() {
+	case pg_query.A_Expr_Kind_AEXPR_DISTINCT:
+		return "IS DISTINCT FROM", true
+	case pg_query.A_Expr_Kind_AEXPR_NOT_DISTINCT:
+		return "IS NOT DISTINCT FROM", true
+	case pg_query.A_Expr_Kind_AEXPR_OP:
+		ops := nodeStringList(ae.GetName())
+		if len(ops) == 1 && (ops[0] == "=" || ops[0] == "<>" || ops[0] == "!=") {
+			return ops[0], true
+		}
+		return "", false
+	default:
+		return "", false
 	}
-	if len(base) == 1 && base[0].Kind == sqllex.KindPunct && len(base[0].Text) >= 2 && base[0].Text[0] == '$' {
-		return base[0].Text
-	}
-	return ""
 }

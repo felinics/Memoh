@@ -1,0 +1,8 @@
+pg_version = "18.0"
+
+# Memoh uses UUIDv7 for entity primary keys and BIGINT for ledger/monetary counters;
+# INT and SMALLINT are intentionally used for bounded configuration and rank fields.
+excluded_rules = [
+  "prefer-bigint-over-int",
+  "prefer-bigint-over-smallint",
+]
