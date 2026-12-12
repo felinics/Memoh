@@ -37,7 +37,12 @@ export function DangerZoneCard() {
     <>
       <SettingsSection title={m.account_dangerSection()}>
         <SettingsRow label={m.account_deleteAccount()} description={m.account_deleteAccountDesc()} stack="sm">
-          <Button variant="dangerGhost" size="xs" onClick={() => setConfirmOpen(true)}>
+          <Button
+            variant="dangerGhost"
+            size="xs"
+            disabled={deleteMutation.isPending}
+            onClick={() => setConfirmOpen(true)}
+          >
             {m.account_deleteAccount()}
           </Button>
         </SettingsRow>
@@ -45,7 +50,9 @@ export function DangerZoneCard() {
 
       <AlertDialog
         open={confirmOpen}
-        onOpenChange={setConfirmOpen}
+        onOpenChange={(next) => {
+          if (!deleteMutation.isPending) setConfirmOpen(next);
+        }}
         title={m.account_deleteAccountConfirmTitle()}
         description={m.account_deleteAccountConfirmDesc()}
         confirmLabel={m.account_deleteAccount()}

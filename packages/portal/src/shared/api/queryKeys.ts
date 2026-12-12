@@ -18,6 +18,7 @@ export const portalQueryKeys = {
   teamInvitationsRoot: (teamId: string | null) => ['team', 'invitations', teamId] as const,
   teamApiKeys: (teamId: string | null, pageToken: string) => ['team', 'apiKeys', teamId, pageToken] as const,
   teamApiKeysRoot: (teamId: string | null) => ['team', 'apiKeys', teamId] as const,
+  grantableScopes: (kind: number, scopeKey: string) => ['credentials', 'grantableScopes', kind, scopeKey] as const,
   unreadCount: ['notifications', 'unreadCount'] as const,
   inbox: (pageToken: string) => ['notifications', 'inbox', pageToken] as const,
   inboxRoot: ['notifications', 'inbox'] as const,

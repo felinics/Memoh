@@ -116,7 +116,9 @@ export function InvitePage() {
               </div>
             </div>
 
-            {isSignedIn ? (
+            {meQuery.isPending ? (
+              <Skeleton className="h-9 w-full" />
+            ) : isSignedIn ? (
               <div className="flex items-center gap-2.5">
                 <Button
                   variant="primary"

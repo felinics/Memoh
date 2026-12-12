@@ -3,12 +3,15 @@ import {
   Avatar,
   Badge,
   Button,
+  CalloutBanner,
   CursorPagination,
   SectionAction,
   Select,
   SettingsRow,
   SettingsSection,
   Skeleton,
+  Spinner,
+  cn,
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserPlus } from 'lucide-react';
@@ -42,22 +45,31 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
   const setPageToken = (token: string) => setCursorState({ teamId: activeTeamId, token });
   const [transferTargetUserId, setTransferTargetUserId] = useState<string | null>(null);
   const [removeTargetUserId, setRemoveTargetUserId] = useState<string | null>(null);
+  const [pendingRoleUserId, setPendingRoleUserId] = useState<string | null>(null);
 
   const membersQuery = useQuery({
     queryKey: portalQueryKeys.teamMembers(activeTeamId, pageToken),
     queryFn: () => teamClient.listTeamMembers({ pageSize: 25, pageToken }),
     enabled: Boolean(activeTeamId),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === activeTeamId ? previousData : undefined,
   });
 
   const updateMemberRoleMutation = useMutation({
     mutationFn: ({ userId, role }: { readonly userId: string; readonly role: string }) =>
       teamClient.updateTeamMemberRole({ userId, role }),
+    onMutate({ userId }) {
+      setPendingRoleUserId(userId);
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamMembersRoot(activeTeamId) });
       toast.success(m.common_saved());
     },
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
+    },
+    onSettled() {
+      setPendingRoleUserId(null);
     },
   });
 
@@ -91,6 +103,8 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
   const nextPageToken = membersQuery.data?.nextPageToken ?? '';
   const prevPageToken = membersQuery.data?.prevPageToken ?? '';
   const isCurrentOwner = myRole === 'OWNER';
+  const memberMutationBusy =
+    updateMemberRoleMutation.isPending || removeMemberMutation.isPending || transferOwnerMutation.isPending;
 
   return (
     <>
@@ -134,70 +148,97 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
               </SettingsRow>
             ))}
           </>
+        ) : membersQuery.isError ? (
+          <div className="flex flex-col gap-3 p-3.5">
+            <CalloutBanner tone="danger">
+              {formatErrorMessage(membersQuery.error, m.common_unknownError())}
+            </CalloutBanner>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={membersQuery.isFetching}
+                onClick={() => void membersQuery.refetch()}
+              >
+                {m.common_retry()}
+              </Button>
+            </div>
+          </div>
         ) : members.length === 0 ? (
           <SettingsRow>
             <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
           </SettingsRow>
         ) : (
-          members.map((member) => {
-            const isSelf = member.userId === myUserId;
-            const isOwner = member.role === 'OWNER';
-            const displayLabel = member.displayName || member.email;
-            return (
-              <SettingsRow
-                key={member.userId}
-                stack="sm"
-                leading={<Avatar size="sm" name={displayLabel || undefined} />}
-                label={displayLabel}
-                description={member.email}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {canManageTeam && !isOwner && !isSelf ? (
-                    <Select
-                      value={member.role}
-                      wrapperClassName="w-28"
-                      onChange={(event) =>
-                        updateMemberRoleMutation.mutate({ userId: member.userId, role: event.target.value })
-                      }
-                      options={[
-                        { value: 'ADMIN', label: 'ADMIN' },
-                        { value: 'MEMBER', label: 'MEMBER' },
-                      ]}
-                    />
-                  ) : (
-                    <Badge tone={isOwner ? 'accent' : 'neutral'}>{member.role}</Badge>
-                  )}
-                  {isCurrentOwner && !isOwner && !isSelf && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={transferOwnerMutation.isPending}
-                      onClick={() => setTransferTargetUserId(member.userId)}
-                    >
-                      {m.team_transferOwner()}
-                    </Button>
-                  )}
-                  {canManageTeam && !isOwner && !isSelf && (
-                    <Button
-                      variant="dangerGhost"
-                      size="xs"
-                      disabled={removeMemberMutation.isPending}
-                      onClick={() => setRemoveTargetUserId(member.userId)}
-                    >
-                      {m.team_remove()}
-                    </Button>
-                  )}
-                </div>
-              </SettingsRow>
-            );
-          })
+          <div
+            aria-busy={membersQuery.isFetching || undefined}
+            className={cn('transition-opacity', membersQuery.isPlaceholderData && 'opacity-60')}
+          >
+            {members.map((member) => {
+              const isSelf = member.userId === myUserId;
+              const isOwner = member.role === 'OWNER';
+              const displayLabel = member.displayName || member.email;
+              const updatingThisRole = updateMemberRoleMutation.isPending && pendingRoleUserId === member.userId;
+              return (
+                <SettingsRow
+                  key={member.userId}
+                  stack="sm"
+                  leading={<Avatar size="sm" name={displayLabel || undefined} />}
+                  label={displayLabel}
+                  description={member.email}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canManageTeam && !isOwner && !isSelf ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        {updatingThisRole && <Spinner size="xs" />}
+                        <Select
+                          value={member.role}
+                          wrapperClassName="w-28"
+                          disabled={memberMutationBusy}
+                          aria-busy={updatingThisRole || undefined}
+                          onChange={(event) =>
+                            updateMemberRoleMutation.mutate({ userId: member.userId, role: event.target.value })
+                          }
+                          options={[
+                            { value: 'ADMIN', label: 'ADMIN' },
+                            { value: 'MEMBER', label: 'MEMBER' },
+                          ]}
+                        />
+                      </div>
+                    ) : (
+                      <Badge tone={isOwner ? 'accent' : 'neutral'}>{member.role}</Badge>
+                    )}
+                    {isCurrentOwner && !isOwner && !isSelf && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        disabled={memberMutationBusy}
+                        onClick={() => setTransferTargetUserId(member.userId)}
+                      >
+                        {m.team_transferOwner()}
+                      </Button>
+                    )}
+                    {canManageTeam && !isOwner && !isSelf && (
+                      <Button
+                        variant="dangerGhost"
+                        size="xs"
+                        disabled={memberMutationBusy}
+                        onClick={() => setRemoveTargetUserId(member.userId)}
+                      >
+                        {m.team_remove()}
+                      </Button>
+                    )}
+                  </div>
+                </SettingsRow>
+              );
+            })}
+          </div>
         )}
       </SettingsSection>
 
       <AlertDialog
         open={transferTargetUserId !== null}
         onOpenChange={(next) => {
-          if (!next) setTransferTargetUserId(null);
+          if (!next && !transferOwnerMutation.isPending) setTransferTargetUserId(null);
         }}
         title={m.team_transferOwnerTitle()}
         description={m.team_transferOwnerDesc()}
@@ -215,7 +256,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
       <AlertDialog
         open={removeTargetUserId !== null}
         onOpenChange={(next) => {
-          if (!next) setRemoveTargetUserId(null);
+          if (!next && !removeMemberMutation.isPending) setRemoveTargetUserId(null);
         }}
         title={m.team_removeMemberConfirmTitle()}
         description={m.team_removeMemberConfirmDesc()}

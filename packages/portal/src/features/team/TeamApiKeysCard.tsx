@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { CredentialKind } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
@@ -13,6 +14,8 @@ import {
   Select,
   SettingsRow,
   SettingsSection,
+  Skeleton,
+  cn,
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Key, Plus } from 'lucide-react';
@@ -23,16 +26,31 @@ import { z } from 'zod';
 import { credentialClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { CredentialScopePicker, resolveExpiryOptionLabel, resolveScopeLabel } from '#shared/auth/scopePicker';
 import { useLocale, useMessages } from '#shared/i18n';
-import { formatDateTime } from '#shared/lib/format';
+import {
+  TEAM_API_KEY_DEFAULT_SCOPES,
+  TEAM_API_KEY_EXPIRY_OPTIONS,
+  computeDefaultScopes,
+  computeExpiryTimestamp,
+  pruneSelectedScopes,
+  summarizeVisibleScopes,
+  type TeamApiKeyExpiryOption,
+} from '#shared/lib/credentialScopes';
+import { formatDate, formatDateTime, timestampToDate } from '#shared/lib/format';
 import { useActiveTeamId } from '#shared/session/teamStore';
 
 const createTeamApiKeySchema = z.object({
   name: z.string().trim().min(1).max(120),
-  environment: z.enum(['live', 'test']),
+  expiry: z.enum(TEAM_API_KEY_EXPIRY_OPTIONS),
 });
 
 type CreateTeamApiKeyFormValues = z.infer<typeof createTeamApiKeySchema>;
+
+interface PendingKeyAction {
+  readonly id: string;
+  readonly kind: 'rotate' | 'revoke';
+}
 
 export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boolean }) {
   const m = useMessages();
@@ -40,7 +58,8 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
   const apiKeyNameId = useId();
-  const apiKeyEnvId = useId();
+  const apiKeyExpiryId = useId();
+  const [renderedAtMs] = useState(() => Date.now());
 
   const [cursorState, setCursorState] = useState<{ readonly teamId: string | null; readonly token: string }>({
     teamId: activeTeamId,
@@ -50,6 +69,10 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
   const setPageToken = (token: string) => setCursorState({ teamId: activeTeamId, token });
   const [apiKeyOpen, setApiKeyOpen] = useState(false);
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [draftScopes, setDraftScopes] = useState<readonly string[] | null>(null);
+  const [scopesTouched, setScopesTouched] = useState(false);
+  const [syncedGrantableKey, setSyncedGrantableKey] = useState<string | null>(null);
+  const [pendingRowAction, setPendingRowAction] = useState<PendingKeyAction | null>(null);
 
   const {
     control,
@@ -59,7 +82,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
     formState: { errors },
   } = useForm<CreateTeamApiKeyFormValues>({
     resolver: zodResolver(createTeamApiKeySchema),
-    defaultValues: { name: '', environment: 'live' },
+    defaultValues: { name: '', expiry: 'never' },
   });
 
   const watchedApiKeyName = useWatch({ control, name: 'name' }) ?? '';
@@ -68,18 +91,48 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
     queryKey: portalQueryKeys.teamApiKeys(activeTeamId, pageToken),
     queryFn: () => credentialClient.listTeamAPIKeys({ pageSize: 20, pageToken }),
     enabled: Boolean(activeTeamId),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === activeTeamId ? previousData : undefined,
   });
 
+  const grantableScopesQuery = useQuery({
+    queryKey: portalQueryKeys.grantableScopes(CredentialKind.TEAM_API_KEY, activeTeamId ?? ''),
+    queryFn: () => credentialClient.getGrantableScopes({ kind: CredentialKind.TEAM_API_KEY }),
+    enabled: apiKeyOpen && !revealedKey && Boolean(activeTeamId),
+  });
+
+  const grantableScopes = grantableScopesQuery.data?.scopes ?? [];
+  const defaultScopes = computeDefaultScopes(grantableScopes, TEAM_API_KEY_DEFAULT_SCOPES);
+  const grantableKey = grantableScopesQuery.data ? `${activeTeamId ?? ''}:${grantableScopes.join(',')}` : null;
+  if (grantableKey !== null && grantableKey !== syncedGrantableKey) {
+    setSyncedGrantableKey(grantableKey);
+    if (draftScopes !== null) {
+      setDraftScopes(pruneSelectedScopes(draftScopes, grantableScopes));
+    }
+  }
+
+  const effectiveScopes = draftScopes === null ? defaultScopes : pruneSelectedScopes(draftScopes, grantableScopes);
+  const showScopesRequiredError =
+    !grantableScopesQuery.isPending &&
+    !grantableScopesQuery.isError &&
+    grantableScopes.length > 0 &&
+    effectiveScopes.length === 0 &&
+    (scopesTouched || defaultScopes.length === 0);
+
   const createApiKeyMutation = useMutation({
-    mutationFn: (values: CreateTeamApiKeyFormValues) =>
-      credentialClient.createTeamAPIKey({
+    mutationFn: ({ values, scopes }: { readonly values: CreateTeamApiKeyFormValues; readonly scopes: string[] }) => {
+      const expiresAt = computeExpiryTimestamp(values.expiry);
+      return credentialClient.createTeamAPIKey({
         name: values.name,
-        scopes: ['iam:team:read'],
-        environment: values.environment,
-      }),
+        scopes,
+        ...(expiresAt ? { expiresAt } : {}),
+      });
+    },
     onSuccess(resp) {
       setRevealedKey(resp.rawKey);
-      reset({ name: '', environment: 'live' });
+      reset({ name: '', expiry: 'never' });
+      setDraftScopes(null);
+      setScopesTouched(false);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
     },
     onError(error) {
@@ -89,6 +142,9 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
 
   const rotateApiKeyMutation = useMutation({
     mutationFn: (keyId: string) => credentialClient.rotateTeamAPIKey({ keyId }),
+    onMutate(keyId) {
+      setPendingRowAction({ id: keyId, kind: 'rotate' });
+    },
     onSuccess(resp) {
       setRevealedKey(resp.rawKey);
       setApiKeyOpen(true);
@@ -97,10 +153,16 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
+    onSettled() {
+      setPendingRowAction(null);
+    },
   });
 
   const revokeApiKeyMutation = useMutation({
     mutationFn: (keyId: string) => credentialClient.revokeTeamAPIKey({ keyId }),
+    onMutate(keyId) {
+      setPendingRowAction({ id: keyId, kind: 'revoke' });
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
       toast.success(m.common_saved());
@@ -108,11 +170,47 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
+    onSettled() {
+      setPendingRowAction(null);
+    },
   });
 
   const apiKeys = apiKeysQuery.data?.items ?? [];
   const nextPageToken = apiKeysQuery.data?.nextPageToken ?? '';
   const prevPageToken = apiKeysQuery.data?.prevPageToken ?? '';
+  const rowBusy = rotateApiKeyMutation.isPending || revokeApiKeyMutation.isPending;
+
+  const expiryOptions = TEAM_API_KEY_EXPIRY_OPTIONS.map((option: TeamApiKeyExpiryOption) => ({
+    value: option,
+    label: resolveExpiryOptionLabel(option, m),
+  }));
+
+  function handleDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen && createApiKeyMutation.isPending) {
+      return;
+    }
+    setApiKeyOpen(nextOpen);
+  }
+
+  function handleOpenCreateDialog() {
+    setRevealedKey(null);
+    reset({ name: '', expiry: 'never' });
+    setDraftScopes(null);
+    setScopesTouched(false);
+    setSyncedGrantableKey(null);
+    setApiKeyOpen(true);
+  }
+
+  function onSubmitCreate(values: CreateTeamApiKeyFormValues) {
+    if (grantableScopesQuery.isPending || grantableScopesQuery.isError) {
+      return;
+    }
+    if (effectiveScopes.length === 0) {
+      setScopesTouched(true);
+      return;
+    }
+    createApiKeyMutation.mutate({ values, scopes: effectiveScopes });
+  }
 
   return (
     <>
@@ -120,13 +218,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
         title={m.team_apiKeysSection()}
         action={
           canManageTeam ? (
-            <SectionAction
-              onClick={() => {
-                setRevealedKey(null);
-                reset({ name: '', environment: 'live' });
-                setApiKeyOpen(true);
-              }}
-            >
+            <SectionAction disabled={rotateApiKeyMutation.isPending} onClick={handleOpenCreateDialog}>
               <Plus size={13} />
               {m.team_createApiKey()}
             </SectionAction>
@@ -145,58 +237,140 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
           ) : undefined
         }
       >
-        {apiKeys.length === 0 ? (
+        {apiKeysQuery.isPending ? (
+          <SettingsRow>
+            <div className="flex w-full items-center justify-between py-1">
+              <div className="space-y-1.5">
+                <Skeleton className="h-4 w-36" />
+                <Skeleton className="h-3 w-52" />
+              </div>
+              <Skeleton className="h-6 w-20" />
+            </div>
+          </SettingsRow>
+        ) : apiKeysQuery.isError ? (
+          <div className="flex flex-col gap-3 p-3.5">
+            <CalloutBanner tone="danger">
+              {formatErrorMessage(apiKeysQuery.error, m.common_unknownError())}
+            </CalloutBanner>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={apiKeysQuery.isFetching}
+                onClick={() => void apiKeysQuery.refetch()}
+              >
+                {m.common_retry()}
+              </Button>
+            </div>
+          </div>
+        ) : apiKeys.length === 0 ? (
           <SettingsRow>
             <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
           </SettingsRow>
         ) : (
-          apiKeys.map((key) => {
-            const isRevoked = Boolean(key.revokedAt);
-            return (
-              <SettingsRow
-                key={key.id}
-                leading={<Key size={15} className="text-ink-2" />}
-                label={
-                  <span className="inline-flex items-center gap-2">
-                    <span>{key.name}</span>
-                    <Badge tone={isRevoked ? 'neutral' : 'ok'}>
-                      {isRevoked ? m.common_revoked() : m.common_active()}
-                    </Badge>
-                  </span>
-                }
-                description={`${key.keyPrefix}… · ${key.environment} · ${formatDateTime(key.createdAt, locale)}`}
-              >
-                {canManageTeam && !isRevoked && (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={rotateApiKeyMutation.isPending}
-                      onClick={() => rotateApiKeyMutation.mutate(key.id)}
-                    >
-                      {m.account_rotate()}
-                    </Button>
-                    <Button
-                      variant="dangerGhost"
-                      size="xs"
-                      disabled={revokeApiKeyMutation.isPending}
-                      onClick={() => revokeApiKeyMutation.mutate(key.id)}
-                    >
-                      {m.team_revoke()}
-                    </Button>
-                  </div>
-                )}
-              </SettingsRow>
-            );
-          })
+          <div
+            aria-busy={apiKeysQuery.isFetching || undefined}
+            className={cn('transition-opacity', apiKeysQuery.isPlaceholderData && 'opacity-60')}
+          >
+            {apiKeys.map((key) => {
+              const isRevoked = Boolean(key.revokedAt);
+              const expiresDate = timestampToDate(key.expiresAt);
+              const isExpired = Boolean(!isRevoked && expiresDate && expiresDate.getTime() <= renderedAtMs);
+              const statusTone = isRevoked ? 'neutral' : isExpired ? 'warning' : 'ok';
+              const statusLabel = isRevoked
+                ? m.common_revoked()
+                : isExpired
+                  ? m.credential_expired()
+                  : m.common_active();
+              const expiryText = key.expiresAt
+                ? m.credential_expiresOn({ date: formatDate(key.expiresAt, locale) })
+                : m.credential_expiryNever();
+              const { visible, overflowCount } = summarizeVisibleScopes(key.scopes);
+              const rotatingThis =
+                rotateApiKeyMutation.isPending && pendingRowAction?.id === key.id && pendingRowAction.kind === 'rotate';
+              const revokingThis =
+                revokeApiKeyMutation.isPending && pendingRowAction?.id === key.id && pendingRowAction.kind === 'revoke';
+
+              return (
+                <SettingsRow
+                  key={key.id}
+                  align="start"
+                  stack="sm"
+                  leading={<Key size={15} className="mt-0.5 text-ink-2" />}
+                  label={
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <span>{key.name}</span>
+                      <Badge tone={statusTone}>{statusLabel}</Badge>
+                    </span>
+                  }
+                  description={
+                    <span className="flex flex-col gap-1.5">
+                      <span>
+                        {`${key.keyPrefix}… · ${formatDateTime(key.createdAt, locale)} · ${expiryText}`}
+                        {key.scopes.length > 0
+                          ? ` · ${m.credential_scopeCount({ count: String(key.scopes.length) })}`
+                          : ''}
+                      </span>
+                      {visible.length > 0 && (
+                        <span className="flex flex-wrap items-center gap-1">
+                          {visible.map((scope) => (
+                            <Badge
+                              key={scope}
+                              tone="neutral"
+                              title={resolveScopeLabel(scope, m) ?? scope}
+                              className="font-mono text-[11px]"
+                            >
+                              {scope}
+                            </Badge>
+                          ))}
+                          {overflowCount > 0 && (
+                            <Badge tone="neutral" title={key.scopes.join(', ')} className="text-[11px]">
+                              +{overflowCount}
+                            </Badge>
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  }
+                >
+                  {canManageTeam && !isRevoked && (
+                    <div className="flex items-center gap-1.5">
+                      {!isExpired && (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          loading={rotatingThis}
+                          disabled={rowBusy}
+                          onClick={() => rotateApiKeyMutation.mutate(key.id)}
+                        >
+                          {m.account_rotate()}
+                        </Button>
+                      )}
+                      <Button
+                        variant="dangerGhost"
+                        size="xs"
+                        loading={revokingThis}
+                        disabled={rowBusy}
+                        onClick={() => revokeApiKeyMutation.mutate(key.id)}
+                      >
+                        {m.team_revoke()}
+                      </Button>
+                    </div>
+                  )}
+                </SettingsRow>
+              );
+            })}
+          </div>
         )}
       </SettingsSection>
 
       <Dialog
         open={apiKeyOpen}
-        onOpenChange={setApiKeyOpen}
+        onOpenChange={handleDialogOpenChange}
         title={m.team_createApiKey()}
         closeLabel={m.common_close()}
+        maxWidthClassName="max-w-[520px]"
+        loading={createApiKeyMutation.isPending}
       >
         {revealedKey ? (
           <div className="flex flex-col gap-3">
@@ -221,29 +395,54 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
           <form
             className="flex flex-col gap-3.5"
             noValidate
-            onSubmit={(event) => void handleSubmit((values) => createApiKeyMutation.mutate(values))(event)}
+            onSubmit={(event) => void handleSubmit(onSubmitCreate)(event)}
           >
-            <FieldStack label={m.team_createApiKey()} htmlFor={apiKeyNameId} error={errors.name?.message} required>
+            <FieldStack label={m.credential_nameLabel()} htmlFor={apiKeyNameId} error={errors.name?.message} required>
               <Input
                 id={apiKeyNameId}
                 placeholder={m.team_apiKeyNamePlaceholder()}
+                disabled={createApiKeyMutation.isPending}
                 aria-invalid={Boolean(errors.name)}
                 {...register('name')}
               />
             </FieldStack>
-            <FieldStack label={m.account_patEnvLabel()} htmlFor={apiKeyEnvId} error={errors.environment?.message}>
+
+            <FieldStack label={m.credential_expirationLabel()} htmlFor={apiKeyExpiryId}>
               <Select
-                id={apiKeyEnvId}
-                aria-invalid={Boolean(errors.environment)}
-                options={[
-                  { value: 'live', label: 'live' },
-                  { value: 'test', label: 'test' },
-                ]}
-                {...register('environment')}
+                id={apiKeyExpiryId}
+                disabled={createApiKeyMutation.isPending}
+                options={expiryOptions}
+                {...register('expiry')}
               />
             </FieldStack>
+
+            <CredentialScopePicker
+              grantableScopes={grantableScopes}
+              selectedScopes={effectiveScopes}
+              defaultScopes={defaultScopes}
+              loading={grantableScopesQuery.isPending}
+              error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
+              retrying={grantableScopesQuery.isFetching}
+              disabled={createApiKeyMutation.isPending}
+              validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
+              onRetry={() => void grantableScopesQuery.refetch()}
+              onChange={(next) => {
+                setScopesTouched(true);
+                setDraftScopes(next);
+              }}
+              onResetDefault={() => {
+                setScopesTouched(false);
+                setDraftScopes(null);
+              }}
+            />
+
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" size="sm" onClick={() => setApiKeyOpen(false)}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={createApiKeyMutation.isPending}
+                onClick={() => handleDialogOpenChange(false)}
+              >
                 {m.common_cancel()}
               </Button>
               <Button
@@ -251,7 +450,12 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                 variant="primary"
                 size="sm"
                 loading={createApiKeyMutation.isPending}
-                disabled={!watchedApiKeyName.trim()}
+                disabled={
+                  !watchedApiKeyName.trim() ||
+                  grantableScopesQuery.isPending ||
+                  grantableScopesQuery.isError ||
+                  effectiveScopes.length === 0
+                }
               >
                 {m.common_create()}
               </Button>

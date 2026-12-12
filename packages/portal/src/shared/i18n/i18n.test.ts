@@ -19,19 +19,23 @@ describe('Portal core Paraglide v3 i18n', () => {
     setActiveLocale('en-US');
   });
 
-  it('compiles all 286 flat message functions and renders non-empty values across en-US, zh-CN, and ja-JP', () => {
+  it('compiles all 322 flat message functions and renders non-empty values across en-US, zh-CN, and ja-JP', () => {
     const en = getMessages('en-US');
     const zh = getMessages('zh-CN');
     const ja = getMessages('ja-JP');
 
     const keys = Object.keys(en).toSorted();
-    expect(keys).toHaveLength(286);
+    expect(keys).toHaveLength(322);
     expect(Object.keys(zh).toSorted()).toEqual(keys);
     expect(Object.keys(ja).toSorted()).toEqual(keys);
 
     const sampleParams: Readonly<Record<string, Record<string, string>>> = {
       auth_signupCompleteJoinTeamSubtitle: { team: 'Acme Workspace' },
       auth_signupConsentTemplate: { documents: '__DOCS__' },
+      credential_scopesSelectedCount: { count: '2', total: '8' },
+      credential_scopeCount: { count: '3' },
+      credential_expiresOn: { date: 'Jan 1, 2027' },
+      credential_teamScopeLocked: { team: 'Acme' },
     };
 
     for (const key of keys) {

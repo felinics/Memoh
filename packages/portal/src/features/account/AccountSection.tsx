@@ -27,9 +27,25 @@ export function AccountSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <ProfileCard key={`${user?.id ?? 'anon'}:${user?.displayName ?? ''}:${user?.locale ?? ''}`} user={user} />
-      {authCaps.supportsPassword && <PasswordCard hasPassword={Boolean(mfaQuery.data?.hasPassword)} />}
-      {emailChangeEnabled && <EmailChangeCard />}
+      <ProfileCard
+        key={`${user?.id ?? 'anon'}:${user?.displayName ?? ''}:${user?.locale ?? ''}`}
+        user={user}
+        showEmailRow={!siteMetaQuery.isPending && !emailChangeEnabled}
+        loading={meQuery.isPending}
+        error={meQuery.isError ? meQuery.error : null}
+        retrying={meQuery.isFetching}
+        onRetry={() => void meQuery.refetch()}
+      />
+      {!siteMetaQuery.isPending && authCaps.supportsPassword && (
+        <PasswordCard
+          hasPassword={Boolean(mfaQuery.data?.hasPassword)}
+          loading={mfaQuery.isPending}
+          error={mfaQuery.isError ? mfaQuery.error : null}
+          retrying={mfaQuery.isFetching}
+          onRetry={() => void mfaQuery.refetch()}
+        />
+      )}
+      {!siteMetaQuery.isPending && emailChangeEnabled && <EmailChangeCard currentEmail={user?.email} />}
       <MfaPasskeyCard />
       <OAuthConnectionsCard />
       <SessionsCard />

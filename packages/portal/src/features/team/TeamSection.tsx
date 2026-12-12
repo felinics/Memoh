@@ -21,15 +21,21 @@ export function TeamSection() {
   const myUserId = meQuery.data?.user?.id;
   const canManageTeam = myRole === 'OWNER' || myRole === 'ADMIN';
   const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
+  const teamLoading = Boolean(activeTeamId) && currentTeamQuery.isPending;
+  const teamError = currentTeamQuery.isError ? currentTeamQuery.error : null;
 
   return (
     <div className="flex flex-col gap-6">
       <TeamInfoCard
-        key={`${team?.id ?? 'none'}:${team?.displayName ?? ''}`}
+        key={`${team?.id ?? 'none'}:${team?.displayName ?? ''}:${team?.slug ?? ''}`}
         team={team}
         myRole={myRole}
         canManageTeam={canManageTeam}
         multiTenant={multiTenant}
+        loading={teamLoading}
+        error={teamError}
+        retrying={currentTeamQuery.isFetching}
+        onRetry={() => void currentTeamQuery.refetch()}
       />
       <TeamMembersCard
         key={`members:${teamScopeKey}`}
@@ -45,7 +51,16 @@ export function TeamSection() {
         onInviteOpenChange={setInviteOpen}
       />
       <TeamApiKeysCard key={`apikeys:${teamScopeKey}`} canManageTeam={canManageTeam} />
-      {multiTenant && <TeamLifecycleCard team={team} myRole={myRole} />}
+      {multiTenant && (
+        <TeamLifecycleCard
+          team={team}
+          myRole={myRole}
+          loading={teamLoading}
+          error={teamError}
+          retrying={currentTeamQuery.isFetching}
+          onRetry={() => void currentTeamQuery.refetch()}
+        />
+      )}
     </div>
   );
 }

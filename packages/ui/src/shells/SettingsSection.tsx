@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { cn } from '../primitives/cn';
+import { Spinner } from '../primitives/Spinner';
 
 export interface SettingsSectionProps {
   readonly title?: string;
@@ -191,24 +192,44 @@ export function RowLabel({ text, sub, truncate = false, className }: RowLabelPro
   );
 }
 
-export interface SectionActionProps {
-  readonly onClick?: () => void;
-  readonly disabled?: boolean;
-  readonly className?: string;
+export interface SectionActionProps extends Omit<ComponentPropsWithRef<'button'>, 'children'> {
+  readonly loading?: boolean;
+  readonly leadingIcon?: ReactNode;
   readonly children: ReactNode;
 }
 
-export function SectionAction({ onClick, disabled = false, className, children }: SectionActionProps) {
+export function SectionAction({
+  loading = false,
+  leadingIcon,
+  disabled = false,
+  type = 'button',
+  className,
+  children,
+  ref,
+  ...rest
+}: SectionActionProps) {
+  const effectiveDisabled = disabled || loading;
+
   return (
     <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
+      ref={ref}
+      type={type}
+      disabled={effectiveDisabled}
+      aria-busy={loading || undefined}
+      data-loading={loading ? 'true' : undefined}
       className={cn(
         'flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[12px] text-ink-3 outline-none hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink disabled:pointer-events-none disabled:opacity-40',
         className,
       )}
+      {...rest}
     >
+      {loading ? (
+        <span className="flex shrink-0 items-center">
+          <Spinner size="xs" />
+        </span>
+      ) : (
+        leadingIcon && <span className="flex shrink-0 items-center">{leadingIcon}</span>
+      )}
       {children}
     </button>
   );

@@ -1,5 +1,6 @@
-import { Button, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
+import { Button, CalloutBanner, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
@@ -10,11 +11,17 @@ import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { buildSettingsHref } from '#shared/lib/settingsHash';
 
+interface PendingOAuthAction {
+  readonly kind: 'link' | 'unlink';
+  readonly provider: string;
+}
+
 export function OAuthConnectionsCard() {
   const m = useMessages();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
+  const [pendingAction, setPendingAction] = useState<PendingOAuthAction | null>(null);
 
   const authCaps = parseAuthCapabilities(siteMetaQuery.data?.capabilities, false);
 
@@ -31,18 +38,27 @@ export function OAuthConnectionsCard() {
           returnTo: `/${buildSettingsHref('account')}`,
         }),
       ),
+    onMutate(provider) {
+      setPendingAction({ kind: 'link', provider });
+    },
     onSuccess(resp) {
       if (resp.authorizeUrl && typeof window !== 'undefined') {
         window.location.assign(resp.authorizeUrl);
+        return;
       }
+      setPendingAction(null);
     },
     onError(error) {
+      setPendingAction(null);
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
   });
 
   const unlinkMutation = useMutation({
     mutationFn: (provider: string) => runWithStepUp(() => accountClient.unlinkOAuthIdentity({ provider })),
+    onMutate(provider) {
+      setPendingAction({ kind: 'unlink', provider });
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.oauthIdentities });
       toast.success(m.common_saved());
@@ -50,13 +66,17 @@ export function OAuthConnectionsCard() {
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
+    onSettled() {
+      setPendingAction(null);
+    },
   });
 
   const linked = oauthQuery.data?.items ?? [];
   const linkedSet = new Set(linked.map((item) => item.provider.toLowerCase()));
   const linkableProviders = authCaps.oauthProviders.filter((provider) => !linkedSet.has(provider));
+  const rowBusy = linkMutation.isPending || unlinkMutation.isPending || pendingAction !== null;
 
-  if (oauthQuery.isPending) {
+  if (oauthQuery.isPending || siteMetaQuery.isPending) {
     return (
       <SettingsSection title={m.account_oauthSection()}>
         <SettingsRow>
@@ -65,6 +85,26 @@ export function OAuthConnectionsCard() {
             <Skeleton className="h-6 w-16" />
           </div>
         </SettingsRow>
+      </SettingsSection>
+    );
+  }
+
+  if (oauthQuery.isError) {
+    return (
+      <SettingsSection title={m.account_oauthSection()}>
+        <div className="flex flex-col gap-3 p-3.5">
+          <CalloutBanner tone="danger">{formatErrorMessage(oauthQuery.error, m.common_unknownError())}</CalloutBanner>
+          <div className="flex justify-end">
+            <Button
+              variant="secondary"
+              size="xs"
+              loading={oauthQuery.isFetching}
+              onClick={() => void oauthQuery.refetch()}
+            >
+              {m.common_retry()}
+            </Button>
+          </div>
+        </div>
       </SettingsSection>
     );
   }
@@ -86,7 +126,12 @@ export function OAuthConnectionsCard() {
           <Button
             variant="dangerGhost"
             size="xs"
-            disabled={unlinkMutation.isPending}
+            loading={
+              unlinkMutation.isPending &&
+              pendingAction?.kind === 'unlink' &&
+              pendingAction.provider === identity.provider
+            }
+            disabled={rowBusy}
             onClick={() => unlinkMutation.mutate(identity.provider)}
           >
             {m.account_unlink()}
@@ -98,7 +143,8 @@ export function OAuthConnectionsCard() {
           <Button
             variant="secondary"
             size="xs"
-            loading={linkMutation.isPending}
+            loading={pendingAction?.kind === 'link' && pendingAction.provider === provider}
+            disabled={rowBusy}
             onClick={() => linkMutation.mutate(provider)}
           >
             {m.account_linkProvider()}

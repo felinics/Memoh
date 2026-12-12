@@ -50,7 +50,8 @@ export function MfaPage() {
   const canUseTotp = methods.length === 0 || methods.includes('totp') || methods.includes('recovery_code');
 
   const [useRecovery, setUseRecovery] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [activeAction, setActiveAction] = useState<'code' | 'passkey' | null>(null);
+  const busy = activeAction !== null;
 
   const {
     control,
@@ -77,8 +78,8 @@ export function MfaPage() {
 
   async function submitMfaCode(rawCode: string, recoveryMode: boolean) {
     const trimmed = rawCode.trim();
-    if (!trimmed || submitting) return;
-    setSubmitting(true);
+    if (!trimmed || busy) return;
+    setActiveAction('code');
     try {
       const resp = await authClient.verifyMFAChallenge({
         mfaTicket,
@@ -93,7 +94,7 @@ export function MfaPage() {
     } catch (error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
@@ -102,8 +103,8 @@ export function MfaPage() {
   }
 
   async function handlePasskeyMfa() {
-    if (submitting) return;
-    setSubmitting(true);
+    if (busy) return;
+    setActiveAction('passkey');
     try {
       const beginResp = await authClient.beginPasskeyMFAChallenge({ mfaTicket });
       const assertionJson = await performPasskeyAssertion(beginResp.optionsJson);
@@ -120,7 +121,7 @@ export function MfaPage() {
     } catch (error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
@@ -138,8 +139,8 @@ export function MfaPage() {
             type="button"
             variant={canUseTotp ? 'secondary' : 'primary'}
             size="md"
-            loading={submitting}
-            disabled={submitting}
+            loading={activeAction === 'passkey'}
+            disabled={busy}
             onClick={() => void handlePasskeyMfa()}
             className="h-[38px] w-full rounded-[var(--radius-md)]"
           >
@@ -171,7 +172,7 @@ export function MfaPage() {
                   placeholder={m.auth_mfaCodePlaceholder()}
                   aria-label={m.auth_mfaCodeLabel()}
                   aria-invalid={Boolean(errors.code)}
-                  disabled={submitting}
+                  disabled={busy}
                   className="login-input text-center font-mono tracking-widest"
                   {...register('code')}
                 />
@@ -190,7 +191,7 @@ export function MfaPage() {
                         onValueChange={field.onChange}
                         aria-label={m.auth_mfaCodeLabel()}
                         aria-invalid={Boolean(errors.code)}
-                        disabled={submitting}
+                        disabled={busy}
                       />
                     )}
                   />
@@ -201,8 +202,8 @@ export function MfaPage() {
               type="submit"
               variant="primary"
               size="md"
-              loading={submitting}
-              disabled={useRecovery ? !watchedCode.trim() : watchedCode.trim().length < 6}
+              loading={activeAction === 'code'}
+              disabled={busy || (useRecovery ? !watchedCode.trim() : watchedCode.trim().length < 6)}
               className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
             >
               {m.auth_mfaVerify()}
@@ -214,7 +215,8 @@ export function MfaPage() {
           {canUseTotp ? (
             <button
               type="button"
-              className="cursor-pointer hover:text-ink"
+              disabled={busy}
+              className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
               onClick={() => {
                 setUseRecovery((prev) => !prev);
                 reset({ code: '' });
@@ -227,7 +229,8 @@ export function MfaPage() {
           )}
           <button
             type="button"
-            className="cursor-pointer hover:text-ink"
+            disabled={busy}
+            className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
             onClick={() => {
               clearPendingMfaChallenge();
               void navigate({ to: '/login', replace: true });

@@ -179,6 +179,7 @@ export function DevicePage() {
               <FieldStack label={m.auth_deviceScopedTeam()}>
                 <Select
                   value={overrideTeamId}
+                  disabled={approveMutation.isPending || denyMutation.isPending}
                   onChange={(event) => setOverrideTeamId(event.target.value)}
                   options={[
                     { value: '', label: m.auth_deviceAllTeams() },

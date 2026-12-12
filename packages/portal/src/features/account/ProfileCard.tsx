@@ -1,6 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { User } from '@memoh/api-sdk';
-import { Avatar, Button, FieldError, Input, Select, SettingsRow, SettingsSection } from '@memoh/ui';
+import {
+  Avatar,
+  Button,
+  CalloutBanner,
+  FieldError,
+  Input,
+  Select,
+  SettingsRow,
+  SettingsSection,
+  Skeleton,
+} from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -17,7 +27,23 @@ const profileSchema = z.object({
 
 type ProfileFormValues = z.infer<typeof profileSchema>;
 
-export function ProfileCard({ user }: { readonly user: User | undefined }) {
+export interface ProfileCardProps {
+  readonly user: User | undefined;
+  readonly showEmailRow?: boolean;
+  readonly loading?: boolean;
+  readonly error?: unknown;
+  readonly retrying?: boolean;
+  readonly onRetry?: () => void;
+}
+
+export function ProfileCard({
+  user,
+  showEmailRow = false,
+  loading = false,
+  error = null,
+  retrying = false,
+  onRetry,
+}: ProfileCardProps) {
   const m = useMessages();
   const { locale, setLocale } = useLocale();
   const queryClient = useQueryClient();
@@ -47,12 +73,57 @@ export function ProfileCard({ user }: { readonly user: User | undefined }) {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
       toast.success(m.common_saved());
     },
-    onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+    onError(mutationError) {
+      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
     },
   });
 
   const identityName = (user?.displayName || user?.email || '').trim();
+
+  if (loading) {
+    return (
+      <SettingsSection title={m.account_profileSection()}>
+        <SettingsRow className="py-3">
+          <div className="flex w-full items-center gap-3.5">
+            <Skeleton className="size-11 shrink-0 rounded-full" />
+            <div className="flex-1 space-y-1.5">
+              <Skeleton className="h-4 w-36" />
+              <Skeleton className="h-3 w-48" />
+            </div>
+          </div>
+        </SettingsRow>
+        <SettingsRow>
+          <div className="flex w-full items-center justify-between py-1">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-9 w-56" />
+          </div>
+        </SettingsRow>
+        <SettingsRow>
+          <div className="flex w-full items-center justify-between py-1">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-9 w-40" />
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+    );
+  }
+
+  if (error) {
+    return (
+      <SettingsSection title={m.account_profileSection()}>
+        <div className="flex flex-col gap-3 p-3.5">
+          <CalloutBanner tone="danger">{formatErrorMessage(error, m.common_unknownError())}</CalloutBanner>
+          {onRetry && (
+            <div className="flex justify-end">
+              <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
+                {m.common_retry()}
+              </Button>
+            </div>
+          )}
+        </div>
+      </SettingsSection>
+    );
+  }
 
   return (
     <form noValidate onSubmit={(event) => void handleSubmit((values) => updateProfileMutation.mutate(values))(event)}>
@@ -75,10 +146,21 @@ export function ProfileCard({ user }: { readonly user: User | undefined }) {
             </div>
           </div>
         </SettingsRow>
+        {showEmailRow && (
+          <SettingsRow label={m.account_email()} stack="sm">
+            <span
+              title={user?.email}
+              className="block max-w-full truncate text-[13.5px] font-medium text-ink select-text sm:max-w-72 sm:text-right"
+            >
+              {user?.email || '—'}
+            </span>
+          </SettingsRow>
+        )}
         <SettingsRow label={m.account_displayName()} stack="sm">
           <div className="w-full sm:w-64">
             <Input
               aria-invalid={Boolean(errors.displayName)}
+              disabled={updateProfileMutation.isPending}
               placeholder={m.auth_displayNamePlaceholder()}
               {...register('displayName')}
             />
@@ -89,6 +171,7 @@ export function ProfileCard({ user }: { readonly user: User | undefined }) {
           <div className="w-full sm:w-48">
             <Select
               aria-invalid={Boolean(errors.locale)}
+              disabled={updateProfileMutation.isPending}
               options={SUPPORTED_LOCALES.map((item) => ({ value: item.code, label: item.label }))}
               {...register('locale')}
             />

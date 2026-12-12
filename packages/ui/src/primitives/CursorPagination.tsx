@@ -1,5 +1,6 @@
 import { Button } from './Button';
 import { cn } from './cn';
+import { Spinner } from './Spinner';
 import { useUiLabels } from './ui-labels';
 
 export interface CursorPaginationProps {
@@ -34,23 +35,37 @@ export function CursorPagination({
   const resolvedAriaLabel = ariaLabel ?? labels.pagination;
 
   return (
-    <nav aria-label={resolvedAriaLabel} className={cn('flex w-full items-center justify-between gap-2', className)}>
+    <nav
+      aria-label={resolvedAriaLabel}
+      aria-busy={loading || undefined}
+      data-loading={loading ? 'true' : undefined}
+      className={cn('flex w-full items-center justify-between gap-2', className)}
+    >
       <Button
         variant="secondary"
         size="xs"
         disabled={!prevPageToken || loading}
         onClick={() => {
-          if (prevPageToken) onNavigate(prevPageToken);
+          if (prevPageToken && !loading) onNavigate(prevPageToken);
         }}
       >
         {resolvedPrevLabel}
       </Button>
+      <span
+        aria-hidden={loading ? undefined : true}
+        className={cn(
+          'flex size-4 shrink-0 items-center justify-center text-ink-3 transition-opacity duration-150',
+          loading ? 'opacity-100' : 'opacity-0',
+        )}
+      >
+        {loading && <Spinner size="xs" label={labels.loading} />}
+      </span>
       <Button
         variant="secondary"
         size="xs"
         disabled={!nextPageToken || loading}
         onClick={() => {
-          if (nextPageToken) onNavigate(nextPageToken);
+          if (nextPageToken && !loading) onNavigate(nextPageToken);
         }}
       >
         {resolvedNextLabel}

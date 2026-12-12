@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Button, CalloutBanner, FieldStack, Input, InputOTP, SettingsRow, SettingsSection } from '@memoh/ui';
+import { Button, CalloutBanner, FieldStack, Input, InputOTP, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -23,7 +23,11 @@ const confirmEmailChangeSchema = z.object({
 
 type ConfirmEmailChangeValues = z.infer<typeof confirmEmailChangeSchema>;
 
-export function EmailChangeCard() {
+export interface EmailChangeCardProps {
+  readonly currentEmail: string | undefined;
+}
+
+export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
   const m = useMessages();
   const queryClient = useQueryClient();
   const { runWithStepUp } = useStepUp();
@@ -92,10 +96,58 @@ export function EmailChangeCard() {
     },
   });
 
+  const currentEmailRow = (
+    <SettingsRow label={m.account_currentEmail()} stack="sm">
+      <span
+        title={currentEmail}
+        className="block max-w-full truncate text-[13.5px] font-medium text-ink select-text sm:max-w-72 sm:text-right"
+      >
+        {currentEmail || '—'}
+      </span>
+    </SettingsRow>
+  );
+
+  if (pendingQuery.isPending) {
+    return (
+      <SettingsSection title={m.account_emailChangeSection()}>
+        {currentEmailRow}
+        <SettingsRow>
+          <div className="flex w-full items-center justify-between py-1">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-9 w-56" />
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+    );
+  }
+
+  if (pendingQuery.isError) {
+    return (
+      <SettingsSection title={m.account_emailChangeSection()}>
+        {currentEmailRow}
+        <div aria-hidden="true" className="mx-3.5 h-px bg-line" />
+        <div className="flex flex-col gap-3 p-3.5">
+          <CalloutBanner tone="danger">{formatErrorMessage(pendingQuery.error, m.common_unknownError())}</CalloutBanner>
+          <div className="flex justify-end">
+            <Button
+              variant="secondary"
+              size="xs"
+              loading={pendingQuery.isFetching}
+              onClick={() => void pendingQuery.refetch()}
+            >
+              {m.common_retry()}
+            </Button>
+          </div>
+        </div>
+      </SettingsSection>
+    );
+  }
+
   const pending = pendingQuery.data?.pending;
 
   if (pending?.requestId) {
     const requestId = pending.requestId;
+    const pendingBusy = confirmMutation.isPending || abortMutation.isPending;
     return (
       <form
         noValidate
@@ -118,6 +170,7 @@ export function EmailChangeCard() {
                 variant="secondary"
                 size="sm"
                 loading={abortMutation.isPending}
+                disabled={confirmMutation.isPending}
                 onClick={() => abortMutation.mutate()}
               >
                 {m.account_abortEmailChange()}
@@ -128,6 +181,7 @@ export function EmailChangeCard() {
                 size="sm"
                 loading={confirmMutation.isPending}
                 disabled={
+                  abortMutation.isPending ||
                   watchedNewCode.trim().length < 6 ||
                   (pending.requiresOldEmailConfirm && watchedOldCode.trim().length < 6)
                 }
@@ -137,6 +191,8 @@ export function EmailChangeCard() {
             </div>
           }
         >
+          {currentEmailRow}
+          <div aria-hidden="true" className="mx-3.5 h-px bg-line" />
           <div className="p-3">
             <CalloutBanner tone="info">
               {m.account_pendingEmailNotice()} {pending.newEmail}
@@ -155,6 +211,7 @@ export function EmailChangeCard() {
                     onValueChange={field.onChange}
                     aria-label={m.account_newEmailCode()}
                     aria-invalid={Boolean(confirmForm.formState.errors.newCode)}
+                    disabled={pendingBusy}
                   />
                 )}
               />
@@ -174,6 +231,7 @@ export function EmailChangeCard() {
                       onValueChange={field.onChange}
                       aria-label={m.account_oldEmailCode()}
                       aria-invalid={Boolean(confirmForm.formState.errors.oldCode)}
+                      disabled={pendingBusy}
                     />
                   )}
                 />
@@ -201,6 +259,7 @@ export function EmailChangeCard() {
           </Button>
         }
       >
+        {currentEmailRow}
         <SettingsRow label={m.account_newEmail()} stack="sm">
           <FieldStack error={beginForm.formState.errors.newEmail?.message} className="w-full sm:w-64">
             <Input
@@ -208,6 +267,7 @@ export function EmailChangeCard() {
               placeholder={m.auth_emailPlaceholder()}
               aria-label={m.account_newEmail()}
               aria-invalid={Boolean(beginForm.formState.errors.newEmail)}
+              disabled={beginMutation.isPending}
               {...beginForm.register('newEmail')}
             />
           </FieldStack>

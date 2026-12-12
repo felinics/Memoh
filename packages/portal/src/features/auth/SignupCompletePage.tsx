@@ -367,6 +367,7 @@ export function SignupCompletePage() {
             <Button
               variant="secondary"
               size="md"
+              loading={pendingQuery.isFetching}
               onClick={() => void pendingQuery.refetch()}
               className="h-[38px] w-full rounded-[var(--radius-md)]"
             >
@@ -374,8 +375,9 @@ export function SignupCompletePage() {
             </Button>
             <button
               type="button"
+              disabled={pendingQuery.isFetching}
               onClick={navigateBackToLogin}
-              className="login-quiet-btn mt-0.5 cursor-pointer text-[13px]"
+              className="login-quiet-btn mt-0.5 cursor-pointer text-[13px] disabled:pointer-events-none disabled:opacity-45"
             >
               {m.auth_backToLogin()}
             </button>

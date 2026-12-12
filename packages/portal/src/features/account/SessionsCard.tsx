@@ -2,13 +2,15 @@ import {
   AlertDialog,
   Badge,
   Button,
+  CalloutBanner,
   CursorPagination,
   SectionAction,
   SettingsRow,
   SettingsSection,
   Skeleton,
+  cn,
 } from '@memoh/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Laptop } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -29,6 +31,7 @@ export function SessionsCard() {
   const sessionsQuery = useQuery({
     queryKey: portalQueryKeys.sessions(pageToken),
     queryFn: () => accountClient.listSessions({ pageSize: 20, pageToken }),
+    placeholderData: keepPreviousData,
   });
 
   const revokeSessionMutation = useMutation({
@@ -59,6 +62,7 @@ export function SessionsCard() {
   const sessions = sessionsQuery.data?.items ?? [];
   const nextPageToken = sessionsQuery.data?.nextPageToken ?? '';
   const prevPageToken = sessionsQuery.data?.prevPageToken ?? '';
+  const sessionBusy = revokeSessionMutation.isPending || revokeOtherSessionsMutation.isPending;
 
   return (
     <>
@@ -66,7 +70,7 @@ export function SessionsCard() {
         title={m.account_sessionsSection()}
         action={
           sessions.length > 1 ? (
-            <SectionAction disabled={revokeOtherSessionsMutation.isPending} onClick={() => setRevokeOthersOpen(true)}>
+            <SectionAction disabled={sessionBusy} onClick={() => setRevokeOthersOpen(true)}>
               {m.account_revokeOthers()}
             </SectionAction>
           ) : undefined
@@ -98,42 +102,63 @@ export function SessionsCard() {
               </SettingsRow>
             ))}
           </>
+        ) : sessionsQuery.isError ? (
+          <div className="flex flex-col gap-3 p-3.5">
+            <CalloutBanner tone="danger">
+              {formatErrorMessage(sessionsQuery.error, m.common_unknownError())}
+            </CalloutBanner>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={sessionsQuery.isFetching}
+                onClick={() => void sessionsQuery.refetch()}
+              >
+                {m.common_retry()}
+              </Button>
+            </div>
+          </div>
         ) : sessions.length === 0 ? (
           <SettingsRow>
             <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
           </SettingsRow>
         ) : (
-          sessions.map((session) => (
-            <SettingsRow
-              key={session.id}
-              leading={<Laptop size={15} className="text-ink-2" />}
-              label={
-                <span className="inline-flex items-center gap-2">
-                  <span>{session.userAgentSummary || session.id.slice(0, 8)}</span>
-                  {session.isCurrent && <Badge tone="accent">{m.common_current()}</Badge>}
-                </span>
-              }
-              description={`${session.ipMasked || '—'} · ${formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}`}
-            >
-              {!session.isCurrent && (
-                <Button
-                  variant="dangerGhost"
-                  size="xs"
-                  disabled={revokeSessionMutation.isPending}
-                  onClick={() => setRevokeTargetId(session.id)}
-                >
-                  {m.account_revoke()}
-                </Button>
-              )}
-            </SettingsRow>
-          ))
+          <div
+            aria-busy={sessionsQuery.isFetching || undefined}
+            className={cn('transition-opacity', sessionsQuery.isPlaceholderData && 'opacity-60')}
+          >
+            {sessions.map((session) => (
+              <SettingsRow
+                key={session.id}
+                leading={<Laptop size={15} className="text-ink-2" />}
+                label={
+                  <span className="inline-flex items-center gap-2">
+                    <span>{session.userAgentSummary || session.id.slice(0, 8)}</span>
+                    {session.isCurrent && <Badge tone="accent">{m.common_current()}</Badge>}
+                  </span>
+                }
+                description={`${session.ipMasked || '—'} · ${formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}`}
+              >
+                {!session.isCurrent && (
+                  <Button
+                    variant="dangerGhost"
+                    size="xs"
+                    disabled={sessionBusy}
+                    onClick={() => setRevokeTargetId(session.id)}
+                  >
+                    {m.account_revoke()}
+                  </Button>
+                )}
+              </SettingsRow>
+            ))}
+          </div>
         )}
       </SettingsSection>
 
       <AlertDialog
         open={revokeTargetId !== null}
         onOpenChange={(next) => {
-          if (!next) setRevokeTargetId(null);
+          if (!next && !revokeSessionMutation.isPending) setRevokeTargetId(null);
         }}
         title={m.account_revokeSessionConfirmTitle()}
         description={m.account_revokeSessionConfirmDesc()}
@@ -150,7 +175,9 @@ export function SessionsCard() {
 
       <AlertDialog
         open={revokeOthersOpen}
-        onOpenChange={setRevokeOthersOpen}
+        onOpenChange={(next) => {
+          if (!revokeOtherSessionsMutation.isPending) setRevokeOthersOpen(next);
+        }}
         title={m.account_revokeOthersConfirmTitle()}
         description={m.account_revokeOthersConfirmDesc()}
         confirmLabel={m.account_revokeOthers()}

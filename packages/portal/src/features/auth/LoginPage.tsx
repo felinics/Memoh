@@ -26,6 +26,7 @@ import { toAcceptedAgreements, type LegalDocumentDescriptor } from './legalDocum
 
 type CoreViewMode = 'login' | 'register';
 type LoginTab = 'password' | 'otp';
+type LoginAction = 'password' | 'send_otp' | 'verify_otp' | 'register' | 'passkey';
 type AlternateViewState =
   | { readonly mode: 'auto' }
   | { readonly mode: 'closed' }
@@ -68,12 +69,19 @@ interface AuthOutcomePayload {
 
 interface PasswordLoginFormProps {
   readonly defaultEmail: string;
-  readonly submitting: boolean;
+  readonly busy: boolean;
+  readonly loading: boolean;
   readonly onEmailChange: (email: string) => void;
   readonly onSubmitCredentials: (values: PasswordLoginValues) => Promise<void>;
 }
 
-function PasswordLoginForm({ defaultEmail, submitting, onEmailChange, onSubmitCredentials }: PasswordLoginFormProps) {
+function PasswordLoginForm({
+  defaultEmail,
+  busy,
+  loading,
+  onEmailChange,
+  onSubmitCredentials,
+}: PasswordLoginFormProps) {
   const m = useMessages();
   const {
     control,
@@ -107,7 +115,7 @@ function PasswordLoginForm({ defaultEmail, submitting, onEmailChange, onSubmitCr
           placeholder={m.auth_emailPlaceholder()}
           aria-label={m.auth_emailLabel()}
           aria-invalid={Boolean(errors.email)}
-          disabled={submitting}
+          disabled={busy}
           className="login-input"
           {...emailField}
         />
@@ -118,7 +126,7 @@ function PasswordLoginForm({ defaultEmail, submitting, onEmailChange, onSubmitCr
           placeholder={m.auth_passwordPlaceholder()}
           aria-label={m.auth_passwordLabel()}
           aria-invalid={Boolean(errors.password)}
-          disabled={submitting}
+          disabled={busy}
           className="login-input"
           {...register('password')}
         />
@@ -127,8 +135,8 @@ function PasswordLoginForm({ defaultEmail, submitting, onEmailChange, onSubmitCr
         type="submit"
         variant="primary"
         size="md"
-        loading={submitting}
-        disabled={!watchedEmail.trim() || !watchedPassword}
+        loading={loading}
+        disabled={busy || !watchedEmail.trim() || !watchedPassword}
         className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
       >
         {m.auth_signIn()}
@@ -144,7 +152,9 @@ interface OtpLoginFormProps {
   readonly inviteTokenFromQuery: string;
   readonly showInviteCodeInput: boolean;
   readonly onShowInviteCodeInput: () => void;
-  readonly submitting: boolean;
+  readonly busy: boolean;
+  readonly sendingOtp: boolean;
+  readonly verifyingOtp: boolean;
   readonly otpChallengeId: string;
   readonly otpCooldown: number;
   readonly onEmailChange: (email: string) => void;
@@ -160,7 +170,9 @@ function OtpLoginForm({
   inviteTokenFromQuery,
   showInviteCodeInput,
   onShowInviteCodeInput,
-  submitting,
+  busy,
+  sendingOtp,
+  verifyingOtp,
   otpChallengeId,
   otpCooldown,
   onEmailChange,
@@ -227,7 +239,7 @@ function OtpLoginForm({
             placeholder={m.auth_emailPlaceholder()}
             aria-label={m.auth_emailLabel()}
             aria-invalid={Boolean(errors.email)}
-            disabled={submitting}
+            disabled={busy}
             className="login-input flex-1"
             {...emailField}
           />
@@ -235,7 +247,8 @@ function OtpLoginForm({
             type="button"
             variant="secondary"
             size="md"
-            disabled={submitting || !watchedEmail.trim() || otpCooldown > 0}
+            loading={sendingOtp}
+            disabled={busy || !watchedEmail.trim() || otpCooldown > 0}
             onClick={() => void handleRequestCode()}
             className="h-9 shrink-0 rounded-[var(--radius-md)] px-3.5"
           >
@@ -249,7 +262,7 @@ function OtpLoginForm({
           type="text"
           placeholder={m.auth_inviteCodePlaceholder()}
           aria-label={m.auth_inviteCodeLabel()}
-          disabled={submitting}
+          disabled={busy}
           className="login-input"
           {...inviteCodeField}
         />
@@ -258,7 +271,8 @@ function OtpLoginForm({
         !inviteTokenFromQuery && (
           <button
             type="button"
-            className="self-start cursor-pointer text-[12px] text-ink-3 hover:text-ink"
+            disabled={busy}
+            className="self-start cursor-pointer text-[12px] text-ink-3 hover:text-ink disabled:pointer-events-none disabled:opacity-45"
             onClick={onShowInviteCodeInput}
           >
             {m.auth_haveInviteCode()}
@@ -281,7 +295,7 @@ function OtpLoginForm({
                     onValueChange={field.onChange}
                     aria-label={m.auth_otpCodeLabel()}
                     aria-invalid={Boolean(errors.otpCode)}
-                    disabled={submitting}
+                    disabled={busy}
                   />
                 )}
               />
@@ -291,8 +305,8 @@ function OtpLoginForm({
             type="submit"
             variant="primary"
             size="md"
-            loading={submitting}
-            disabled={watchedOtpCode.trim().length < 6}
+            loading={verifyingOtp}
+            disabled={busy || watchedOtpCode.trim().length < 6}
             className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
           >
             {m.auth_verifyOtp()}
@@ -308,7 +322,8 @@ interface RegisterFormProps {
   readonly defaultEmail: string;
   readonly defaultInviteCode: string;
   readonly requiredLegalDocuments: readonly LegalDocumentDescriptor[];
-  readonly submitting: boolean;
+  readonly busy: boolean;
+  readonly loading: boolean;
   readonly onEmailChange: (email: string) => void;
   readonly onInviteCodeChange: (code: string) => void;
   readonly onSubmitRegister: (values: RegisterValues, resetLegalConsent: () => void) => Promise<void>;
@@ -320,7 +335,8 @@ function RegisterForm({
   defaultEmail,
   defaultInviteCode,
   requiredLegalDocuments,
-  submitting,
+  busy,
+  loading,
   onEmailChange,
   onInviteCodeChange,
   onSubmitRegister,
@@ -376,7 +392,7 @@ function RegisterForm({
           placeholder={m.auth_emailPlaceholder()}
           aria-label={m.auth_emailLabel()}
           aria-invalid={Boolean(errors.email)}
-          disabled={submitting}
+          disabled={busy}
           className="login-input"
           {...emailField}
         />
@@ -387,7 +403,7 @@ function RegisterForm({
           placeholder={m.auth_passwordPlaceholder()}
           aria-label={m.auth_passwordLabel()}
           aria-invalid={Boolean(errors.password)}
-          disabled={submitting}
+          disabled={busy}
           className="login-input"
           {...register('password')}
         />
@@ -397,7 +413,7 @@ function RegisterForm({
         autoComplete="name"
         placeholder={m.auth_displayNamePlaceholder()}
         aria-label={m.auth_displayNameLabel()}
-        disabled={submitting}
+        disabled={busy}
         className="login-input"
         {...register('displayName')}
       />
@@ -407,7 +423,7 @@ function RegisterForm({
             type="text"
             placeholder={m.auth_teamNamePlaceholder()}
             aria-label={m.auth_teamNameLabel()}
-            disabled={submitting}
+            disabled={busy}
             className="login-input"
             {...register('teamDisplayName')}
           />
@@ -415,7 +431,7 @@ function RegisterForm({
             type="text"
             placeholder={m.auth_inviteCodePlaceholder()}
             aria-label={m.auth_inviteCodeLabel()}
-            disabled={submitting}
+            disabled={busy}
             className="login-input"
             {...inviteCodeField}
           />
@@ -429,7 +445,7 @@ function RegisterForm({
             documents={requiredLegalDocuments}
             checked={field.value}
             onCheckedChange={field.onChange}
-            disabled={submitting}
+            disabled={busy}
           />
         )}
       />
@@ -437,8 +453,8 @@ function RegisterForm({
         type="submit"
         variant="primary"
         size="md"
-        loading={submitting}
-        disabled={!watchedEmail.trim() || !watchedPassword || (requiresLegalConsent && !watchedLegalAccepted)}
+        loading={loading}
+        disabled={busy || !watchedEmail.trim() || !watchedPassword || (requiresLegalConsent && !watchedLegalAccepted)}
         className="mt-1 h-[38px] w-full rounded-[var(--radius-md)]"
       >
         {isInitialSetup ? m.auth_initialSetupSubmit() : m.auth_signUp()}
@@ -446,7 +462,8 @@ function RegisterForm({
       {onSwitchToLogin && (
         <button
           type="button"
-          className="mt-1 cursor-pointer text-[13px] text-ink-3 hover:text-ink"
+          disabled={busy}
+          className="mt-1 cursor-pointer text-[13px] text-ink-3 hover:text-ink disabled:pointer-events-none disabled:opacity-45"
           onClick={onSwitchToLogin}
         >
           {m.auth_switchToLogin()}
@@ -528,7 +545,8 @@ export function LoginPage({
   const [otpCooldown, setOtpCooldown] = useState(0);
 
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
+  const busy = activeAction !== null;
 
   useEffect(() => {
     if (otpCooldown <= 0) return undefined;
@@ -657,8 +675,8 @@ export function LoginPage({
   }
 
   async function handlePasswordLogin(values: PasswordLoginValues) {
-    if (submitting) return;
-    setSubmitting(true);
+    if (busy) return;
+    setActiveAction('password');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
     try {
@@ -670,13 +688,13 @@ export function LoginPage({
     } catch (error) {
       handleAuthError(error);
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
   async function handleSendOtp(emailValue: string, inviteCodeValue: string) {
-    if (!emailValue || submitting || otpCooldown > 0) return;
-    setSubmitting(true);
+    if (!emailValue || busy || otpCooldown > 0) return;
+    setActiveAction('send_otp');
     setRuntimeNotice(null);
     setSharedEmail(emailValue);
     setSharedInviteCode(inviteCodeValue);
@@ -693,13 +711,13 @@ export function LoginPage({
     } catch (error) {
       handleAuthError(error);
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
   async function handleVerifyOtp(values: OtpLoginValues) {
-    if (!otpChallengeId || submitting) return;
-    setSubmitting(true);
+    if (!otpChallengeId || busy) return;
+    setActiveAction('verify_otp');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
     setSharedInviteCode(values.inviteCode);
@@ -717,13 +735,13 @@ export function LoginPage({
     } catch (error) {
       handleAuthError(error);
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
   async function handleRegister(values: RegisterValues, resetLegalConsent: () => void) {
-    if (submitting) return;
-    setSubmitting(true);
+    if (busy) return;
+    setActiveAction('register');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
     setSharedInviteCode(values.inviteCode);
@@ -751,13 +769,13 @@ export function LoginPage({
         handleAuthError(error);
       }
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
   async function handlePasskeyLogin() {
-    if (submitting) return;
-    setSubmitting(true);
+    if (busy) return;
+    setActiveAction('passkey');
     setRuntimeNotice(null);
     try {
       const beginResp = await authClient.beginPasskeyLogin({});
@@ -770,7 +788,7 @@ export function LoginPage({
     } catch (error) {
       handleAuthError(error);
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
@@ -790,7 +808,13 @@ export function LoginPage({
       <AuthShell headline={m.auth_welcomeTitle()} subtitle={m.auth_welcomeSubtitle()}>
         <div className="flex w-full flex-col gap-3">
           <CalloutBanner tone="danger">{m.auth_siteMetaLoadError()}</CalloutBanner>
-          <Button variant="secondary" size="md" className="w-full" onClick={() => void siteMetaQuery.refetch()}>
+          <Button
+            variant="secondary"
+            size="md"
+            loading={siteMetaQuery.isFetching}
+            className="w-full"
+            onClick={() => void siteMetaQuery.refetch()}
+          >
             {m.common_retry()}
           </Button>
         </div>
@@ -844,7 +868,8 @@ export function LoginPage({
               defaultEmail={sharedEmail}
               defaultInviteCode=""
               requiredLegalDocuments={authCaps.requiredLegalDocuments}
-              submitting={submitting}
+              busy={busy}
+              loading={activeAction === 'register'}
               onEmailChange={setSharedEmail}
               onInviteCodeChange={setSharedInviteCode}
               onSubmitRegister={handleRegister}
@@ -864,7 +889,7 @@ export function LoginPage({
             returnTo={returnTo}
             inviteToken={inviteTokenFromQuery}
             signupInviteCode=""
-            disabled={submitting}
+            disabled={busy}
             onNavigate={onOAuthNavigate}
           />
         </div>
@@ -874,7 +899,8 @@ export function LoginPage({
           defaultEmail={sharedEmail}
           defaultInviteCode={sharedInviteCode}
           requiredLegalDocuments={authCaps.requiredLegalDocuments}
-          submitting={submitting}
+          busy={busy}
+          loading={activeAction === 'register'}
           onEmailChange={setSharedEmail}
           onInviteCodeChange={setSharedInviteCode}
           onSubmitRegister={handleRegister}
@@ -889,7 +915,10 @@ export function LoginPage({
             <div className="flex justify-center">
               <SegmentedTabs<LoginTab>
                 value={loginTab}
-                onValueChange={setLoginTab}
+                onValueChange={(next) => {
+                  if (!busy) setLoginTab(next);
+                }}
+                className={busy ? 'pointer-events-none opacity-60' : undefined}
                 items={[
                   { value: 'password', label: m.auth_tabPassword() },
                   { value: 'otp', label: m.auth_tabOtp() },
@@ -901,7 +930,8 @@ export function LoginPage({
           {hasPrimaryForm && effectiveLoginTab === 'password' && authCaps.supportsPassword && (
             <PasswordLoginForm
               defaultEmail={sharedEmail}
-              submitting={submitting}
+              busy={busy}
+              loading={activeAction === 'password'}
               onEmailChange={setSharedEmail}
               onSubmitCredentials={handlePasswordLogin}
             />
@@ -915,7 +945,9 @@ export function LoginPage({
               inviteTokenFromQuery={inviteTokenFromQuery}
               showInviteCodeInput={showInviteCodeInput}
               onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
-              submitting={submitting}
+              busy={busy}
+              sendingOtp={activeAction === 'send_otp'}
+              verifyingOtp={activeAction === 'verify_otp'}
               otpChallengeId={otpChallengeId}
               otpCooldown={otpCooldown}
               onEmailChange={setSharedEmail}
@@ -938,7 +970,7 @@ export function LoginPage({
             returnTo={returnTo}
             inviteToken={inviteTokenFromQuery}
             signupInviteCode={sharedInviteCode.trim()}
-            disabled={submitting}
+            disabled={busy}
             onNavigate={onOAuthNavigate}
           />
 
@@ -947,7 +979,8 @@ export function LoginPage({
               type="button"
               variant="secondary"
               size="md"
-              disabled={submitting}
+              loading={activeAction === 'passkey'}
+              disabled={busy}
               onClick={() => void handlePasskeyLogin()}
               className="h-[38px] w-full rounded-[var(--radius-md)]"
             >
@@ -961,7 +994,8 @@ export function LoginPage({
               {canSelfRegisterPassword && (
                 <button
                   type="button"
-                  className="cursor-pointer hover:text-ink"
+                  disabled={busy}
+                  className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
                   onClick={() => {
                     setRuntimeNotice(null);
                     setViewMode('register');
@@ -974,7 +1008,8 @@ export function LoginPage({
                 <button
                   key={altView.id}
                   type="button"
-                  className="cursor-pointer hover:text-ink"
+                  disabled={busy}
+                  className="cursor-pointer hover:text-ink disabled:pointer-events-none disabled:opacity-45"
                   onClick={() => {
                     setRuntimeNotice(null);
                     setAlternateViewState({ mode: 'selected', viewId: altView.id });

@@ -220,7 +220,13 @@ export function AppShellFrame({
             extraMenuItems={renderedUserMenuItems}
             onSwitchTeam={switchTeam}
             onOpenSettings={openSettings}
-            onLogout={() => logoutMutation.mutate()}
+            onLogout={async () => {
+              try {
+                await logoutMutation.mutateAsync();
+              } catch {
+                // Cleanup and redirect are handled in useLogoutMutation.onSettled.
+              }
+            }}
             loggingOut={logoutMutation.isPending}
           />
         </div>

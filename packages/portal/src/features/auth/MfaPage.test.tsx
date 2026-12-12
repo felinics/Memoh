@@ -180,4 +180,29 @@ describe('MfaPage', () => {
     });
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
+
+  it('spins only the Passkey button when Passkey MFA is in flight while disabling the Verify button', async () => {
+    let resolveBegin!: (val: unknown) => void;
+    mocks.beginPasskeyMFAChallenge.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveBegin = resolve;
+        }),
+    );
+
+    renderMfaPage('/login/mfa?methods=passkey,totp');
+
+    const passkeyBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Verify with Passkey' });
+    const verifyBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Verify' });
+
+    fireEvent.click(passkeyBtn);
+
+    await waitFor(() => {
+      expect(passkeyBtn.getAttribute('data-loading')).toBe('true');
+      expect(verifyBtn.getAttribute('data-loading')).toBeNull();
+      expect(verifyBtn.disabled).toBe(true);
+    });
+
+    resolveBegin({ challengeId: 'pk_1', optionsJson: '{}' });
+  });
 });

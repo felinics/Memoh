@@ -2,6 +2,7 @@ import { OptOutPolicy, ReadStateFilter, Severity } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
+  CalloutBanner,
   CursorPagination,
   EmptyState,
   SectionAction,
@@ -9,9 +10,11 @@ import {
   SettingsRow,
   SettingsSection,
   Skeleton,
+  Spinner,
   Switch,
+  cn,
 } from '@memoh/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -23,6 +26,10 @@ import { formatDateTime } from '#shared/lib/format';
 
 type NotificationTab = 'inbox' | 'preferences';
 type InboxFilter = 'all' | 'unread';
+interface PendingInboxAction {
+  readonly id: string;
+  readonly kind: 'read' | 'delete';
+}
 
 function severityTone(severity: Severity): 'neutral' | 'warning' | 'danger' | 'accent' {
   switch (severity) {
@@ -63,6 +70,8 @@ export function NotificationsPanel() {
   const [tab, setTab] = useState<NotificationTab>('inbox');
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [pageToken, setPageToken] = useState('');
+  const [pendingInboxAction, setPendingInboxAction] = useState<PendingInboxAction | null>(null);
+  const [pendingPrefKey, setPendingPrefKey] = useState<string | null>(null);
 
   const readState = filter === 'unread' ? ReadStateFilter.UNREAD : ReadStateFilter.UNSPECIFIED;
 
@@ -74,6 +83,7 @@ export function NotificationsPanel() {
         pageSize: 25,
         pageToken,
       }),
+    placeholderData: keepPreviousData,
   });
 
   const preferencesQuery = useQuery({
@@ -84,12 +94,18 @@ export function NotificationsPanel() {
 
   const markReadMutation = useMutation({
     mutationFn: (itemId: string) => notificationClient.markInboxItemRead({ itemId }),
+    onMutate(itemId) {
+      setPendingInboxAction({ id: itemId, kind: 'read' });
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.inboxRoot });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.unreadCount });
     },
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
+    },
+    onSettled() {
+      setPendingInboxAction(null);
     },
   });
 
@@ -107,12 +123,18 @@ export function NotificationsPanel() {
 
   const deleteItemMutation = useMutation({
     mutationFn: (itemId: string) => notificationClient.deleteInboxItem({ itemId }),
+    onMutate(itemId) {
+      setPendingInboxAction({ id: itemId, kind: 'delete' });
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.inboxRoot });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.unreadCount });
     },
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
+    },
+    onSettled() {
+      setPendingInboxAction(null);
     },
   });
 
@@ -135,12 +157,18 @@ export function NotificationsPanel() {
           },
         ],
       }),
+    onMutate({ category, channel }) {
+      setPendingPrefKey(`${category}:${channel}`);
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.notificationPreferences });
       toast.success(m.common_saved());
     },
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
+    },
+    onSettled() {
+      setPendingPrefKey(null);
     },
   });
 
@@ -160,6 +188,8 @@ export function NotificationsPanel() {
   const prevPageToken = inboxQuery.data?.prevPageToken ?? '';
   const preferences = preferencesQuery.data?.preferences ?? [];
   const hasUnread = items.some((item) => !item.readAt);
+  const inboxBusy = markReadMutation.isPending || deleteItemMutation.isPending || markAllReadMutation.isPending;
+  const prefsBusy = updatePrefMutation.isPending || resetPrefsMutation.isPending;
 
   return (
     <div className="flex flex-col gap-5">
@@ -190,6 +220,7 @@ export function NotificationsPanel() {
                 variant="secondary"
                 size="xs"
                 loading={markAllReadMutation.isPending}
+                disabled={inboxBusy}
                 onClick={() => markAllReadMutation.mutate()}
               >
                 <CheckCheck size={14} />
@@ -199,8 +230,12 @@ export function NotificationsPanel() {
           </div>
         )}
         {tab === 'preferences' && preferences.length > 0 && (
-          <SectionAction disabled={resetPrefsMutation.isPending} onClick={() => resetPrefsMutation.mutate()}>
-            <RotateCcw size={13} />
+          <SectionAction
+            loading={resetPrefsMutation.isPending}
+            disabled={prefsBusy}
+            leadingIcon={<RotateCcw size={13} />}
+            onClick={() => resetPrefsMutation.mutate()}
+          >
             {m.notifications_resetPreferences()}
           </SectionAction>
         )}
@@ -223,57 +258,88 @@ export function NotificationsPanel() {
         >
           {inboxQuery.isPending ? (
             <NotificationRowsSkeleton />
+          ) : inboxQuery.isError ? (
+            <div className="flex flex-col gap-3 p-3.5">
+              <CalloutBanner tone="danger">
+                {formatErrorMessage(inboxQuery.error, m.common_unknownError())}
+              </CalloutBanner>
+              <div className="flex justify-end">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  loading={inboxQuery.isFetching}
+                  onClick={() => void inboxQuery.refetch()}
+                >
+                  {m.common_retry()}
+                </Button>
+              </div>
+            </div>
           ) : items.length === 0 ? (
             <EmptyState
               icon={<Bell size={18} />}
               title={filter === 'unread' ? m.notifications_emptyUnread() : m.notifications_emptyInbox()}
             />
           ) : (
-            items.map((item) => {
-              const unread = !item.readAt;
-              return (
-                <SettingsRow
-                  key={item.id}
-                  align="start"
-                  stack="sm"
-                  label={
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      {unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
-                      <span className={unread ? 'font-medium text-ink' : 'text-ink-2'}>{item.title}</span>
-                      <Badge tone={severityTone(item.severity)}>{item.category}</Badge>
-                    </span>
-                  }
-                  description={
-                    <span className="flex flex-col gap-1">
-                      {item.body && <span>{item.body}</span>}
-                      <span className="text-[11.5px] text-ink-3">{formatDateTime(item.createdAt, locale)}</span>
-                    </span>
-                  }
-                >
-                  <div className="flex items-center gap-1.5">
-                    {unread && (
+            <div
+              aria-busy={inboxQuery.isFetching || undefined}
+              className={cn('transition-opacity', inboxQuery.isPlaceholderData && 'opacity-60')}
+            >
+              {items.map((item) => {
+                const unread = !item.readAt;
+                const markingThis =
+                  markReadMutation.isPending &&
+                  pendingInboxAction?.id === item.id &&
+                  pendingInboxAction.kind === 'read';
+                const deletingThis =
+                  deleteItemMutation.isPending &&
+                  pendingInboxAction?.id === item.id &&
+                  pendingInboxAction.kind === 'delete';
+                return (
+                  <SettingsRow
+                    key={item.id}
+                    align="start"
+                    stack="sm"
+                    label={
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        {unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
+                        <span className={unread ? 'font-medium text-ink' : 'text-ink-2'}>{item.title}</span>
+                        <Badge tone={severityTone(item.severity)}>{item.category}</Badge>
+                      </span>
+                    }
+                    description={
+                      <span className="flex flex-col gap-1">
+                        {item.body && <span>{item.body}</span>}
+                        <span className="text-[11.5px] text-ink-3">{formatDateTime(item.createdAt, locale)}</span>
+                      </span>
+                    }
+                  >
+                    <div className="flex items-center gap-1.5">
+                      {unread && (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          loading={markingThis}
+                          disabled={inboxBusy}
+                          onClick={() => markReadMutation.mutate(item.id)}
+                        >
+                          {m.notifications_markRead()}
+                        </Button>
+                      )}
                       <Button
-                        variant="ghost"
+                        variant="dangerGhost"
                         size="xs"
-                        disabled={markReadMutation.isPending}
-                        onClick={() => markReadMutation.mutate(item.id)}
+                        aria-label={m.common_delete()}
+                        loading={deletingThis}
+                        disabled={inboxBusy}
+                        onClick={() => deleteItemMutation.mutate(item.id)}
                       >
-                        {m.notifications_markRead()}
+                        {!deletingThis && <Trash2 size={13} />}
                       </Button>
-                    )}
-                    <Button
-                      variant="dangerGhost"
-                      size="xs"
-                      aria-label={m.common_delete()}
-                      disabled={deleteItemMutation.isPending}
-                      onClick={() => deleteItemMutation.mutate(item.id)}
-                    >
-                      <Trash2 size={13} />
-                    </Button>
-                  </div>
-                </SettingsRow>
-              );
-            })
+                    </div>
+                  </SettingsRow>
+                );
+              })}
+            </div>
           )}
         </SettingsSection>
       ) : (
@@ -293,6 +359,24 @@ export function NotificationsPanel() {
                 </div>
               </SettingsRow>
             </SettingsSection>
+          ) : preferencesQuery.isError ? (
+            <SettingsSection>
+              <div className="flex flex-col gap-3 p-3.5">
+                <CalloutBanner tone="danger">
+                  {formatErrorMessage(preferencesQuery.error, m.common_unknownError())}
+                </CalloutBanner>
+                <div className="flex justify-end">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    loading={preferencesQuery.isFetching}
+                    onClick={() => void preferencesQuery.refetch()}
+                  >
+                    {m.common_retry()}
+                  </Button>
+                </div>
+              </div>
+            </SettingsSection>
           ) : preferences.length === 0 ? (
             <SettingsSection>
               <SettingsRow>
@@ -308,21 +392,28 @@ export function NotificationsPanel() {
                   title={cat.category}
                   action={required ? <Badge tone="neutral">{m.notifications_requiredPolicy()}</Badge> : undefined}
                 >
-                  {cat.channels.map((ch) => (
-                    <SettingsRow key={`${cat.category}:${ch.channel}`} label={ch.channel}>
-                      <Switch
-                        checked={ch.enabled}
-                        disabled={required || updatePrefMutation.isPending}
-                        onCheckedChange={(enabled) =>
-                          updatePrefMutation.mutate({
-                            category: cat.category,
-                            channel: ch.channel,
-                            enabled,
-                          })
-                        }
-                      />
-                    </SettingsRow>
-                  ))}
+                  {cat.channels.map((ch) => {
+                    const prefKey = `${cat.category}:${ch.channel}`;
+                    const updatingThis = updatePrefMutation.isPending && pendingPrefKey === prefKey;
+                    return (
+                      <SettingsRow key={prefKey} label={ch.channel}>
+                        <div className="flex items-center gap-2">
+                          {updatingThis && <Spinner size="xs" />}
+                          <Switch
+                            checked={ch.enabled}
+                            disabled={required || prefsBusy}
+                            onCheckedChange={(enabled) =>
+                              updatePrefMutation.mutate({
+                                category: cat.category,
+                                channel: ch.channel,
+                                enabled,
+                              })
+                            }
+                          />
+                        </div>
+                      </SettingsRow>
+                    );
+                  })}
                 </SettingsSection>
               );
             })

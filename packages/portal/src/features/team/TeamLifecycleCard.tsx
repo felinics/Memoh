@@ -1,5 +1,5 @@
 import type { Team } from '@memoh/api-sdk';
-import { AlertDialog, Button, CalloutBanner, SettingsRow, SettingsSection } from '@memoh/ui';
+import { AlertDialog, Button, CalloutBanner, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -13,9 +13,20 @@ import { setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
 export interface TeamLifecycleCardProps {
   readonly team: Team | undefined;
   readonly myRole: string;
+  readonly loading?: boolean;
+  readonly error?: unknown;
+  readonly retrying?: boolean;
+  readonly onRetry?: () => void;
 }
 
-export function TeamLifecycleCard({ team, myRole }: TeamLifecycleCardProps) {
+export function TeamLifecycleCard({
+  team,
+  myRole,
+  loading = false,
+  error = null,
+  retrying = false,
+  onRetry,
+}: TeamLifecycleCardProps) {
   const m = useMessages();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
@@ -35,8 +46,8 @@ export function TeamLifecycleCard({ team, myRole }: TeamLifecycleCardProps) {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.common_saved());
     },
-    onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+    onError(mutationError) {
+      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
     },
   });
 
@@ -47,8 +58,8 @@ export function TeamLifecycleCard({ team, myRole }: TeamLifecycleCardProps) {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.common_saved());
     },
-    onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+    onError(mutationError) {
+      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
     },
   });
 
@@ -60,10 +71,47 @@ export function TeamLifecycleCard({ team, myRole }: TeamLifecycleCardProps) {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.common_saved());
     },
-    onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+    onError(mutationError) {
+      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
     },
   });
+
+  if (loading) {
+    return (
+      <SettingsSection title={m.team_lifecycleSection()}>
+        <SettingsRow>
+          <div className="flex w-full items-center justify-between py-1">
+            <div className="space-y-1.5">
+              <Skeleton className="h-4 w-36" />
+              <Skeleton className="h-3 w-56" />
+            </div>
+            <Skeleton className="h-7 w-24" />
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+    );
+  }
+
+  if (error) {
+    return (
+      <SettingsSection title={m.team_lifecycleSection()}>
+        <div className="flex flex-col gap-3 p-3.5">
+          <CalloutBanner tone="danger">{formatErrorMessage(error, m.common_unknownError())}</CalloutBanner>
+          {onRetry && (
+            <div className="flex justify-end">
+              <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
+                {m.common_retry()}
+              </Button>
+            </div>
+          )}
+        </div>
+      </SettingsSection>
+    );
+  }
+
+  if (!myRole) {
+    return null;
+  }
 
   return (
     <>
@@ -87,14 +135,24 @@ export function TeamLifecycleCard({ team, myRole }: TeamLifecycleCardProps) {
             </SettingsRow>
           ) : (
             <SettingsRow label={m.team_scheduleDeletion()} description={m.team_scheduleDeletionDesc()} stack="sm">
-              <Button variant="dangerGhost" size="xs" onClick={() => setDeleteConfirmOpen(true)}>
+              <Button
+                variant="dangerGhost"
+                size="xs"
+                disabled={scheduleDeletionMutation.isPending}
+                onClick={() => setDeleteConfirmOpen(true)}
+              >
                 {m.team_scheduleDeletion()}
               </Button>
             </SettingsRow>
           )
         ) : (
           <SettingsRow label={m.team_leaveTeam()} description={m.team_leaveTeamDesc()} stack="sm">
-            <Button variant="dangerGhost" size="xs" onClick={() => setLeaveConfirmOpen(true)}>
+            <Button
+              variant="dangerGhost"
+              size="xs"
+              disabled={leaveTeamMutation.isPending}
+              onClick={() => setLeaveConfirmOpen(true)}
+            >
               {m.team_leaveTeam()}
             </Button>
           </SettingsRow>
@@ -103,7 +161,9 @@ export function TeamLifecycleCard({ team, myRole }: TeamLifecycleCardProps) {
 
       <AlertDialog
         open={deleteConfirmOpen}
-        onOpenChange={setDeleteConfirmOpen}
+        onOpenChange={(next) => {
+          if (!scheduleDeletionMutation.isPending) setDeleteConfirmOpen(next);
+        }}
         title={m.team_scheduleDeletionTitle()}
         description={m.team_scheduleDeletionDesc()}
         confirmLabel={m.team_scheduleDeletion()}
@@ -115,7 +175,9 @@ export function TeamLifecycleCard({ team, myRole }: TeamLifecycleCardProps) {
 
       <AlertDialog
         open={leaveConfirmOpen}
-        onOpenChange={setLeaveConfirmOpen}
+        onOpenChange={(next) => {
+          if (!leaveTeamMutation.isPending) setLeaveConfirmOpen(next);
+        }}
         title={m.team_leaveTeamTitle()}
         description={m.team_leaveTeamDesc()}
         confirmLabel={m.team_leaveTeam()}

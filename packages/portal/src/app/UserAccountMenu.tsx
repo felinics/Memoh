@@ -29,7 +29,7 @@ export interface UserAccountMenuProps {
   readonly extraMenuItems?: ReactNode;
   readonly onSwitchTeam: (teamId: string) => void;
   readonly onOpenSettings: (section?: string) => void;
-  readonly onLogout: () => void;
+  readonly onLogout: () => void | Promise<unknown>;
   readonly loggingOut?: boolean;
 }
 
@@ -48,6 +48,21 @@ export function UserAccountMenu({
 }: UserAccountMenuProps) {
   const m = useMessages();
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [logoutPending, setLogoutPending] = useState(false);
+  const isLoggingOut = loggingOut || logoutPending;
+
+  async function handleConfirmLogout() {
+    if (isLoggingOut) return;
+    setLogoutPending(true);
+    try {
+      await onLogout();
+    } catch {
+      // Logout failure handling is owned by the caller's mutation.
+    } finally {
+      setLogoutPending(false);
+      setConfirmLogoutOpen(false);
+    }
+  }
 
   const identityName = (user?.displayName || user?.email || '').trim();
   const displayName = identityName || m.nav_account();
@@ -166,7 +181,12 @@ export function UserAccountMenu({
           )}
 
           <MenuSeparator />
-          <MenuItem icon={<LogOut size={15} />} danger onClick={() => setConfirmLogoutOpen(true)}>
+          <MenuItem
+            icon={<LogOut size={15} />}
+            danger
+            disabled={isLoggingOut}
+            onClick={() => setConfirmLogoutOpen(true)}
+          >
             {m.nav_logout()}
           </MenuItem>
         </MenuContent>
@@ -174,17 +194,18 @@ export function UserAccountMenu({
 
       <AlertDialog
         open={confirmLogoutOpen}
-        onOpenChange={setConfirmLogoutOpen}
+        onOpenChange={(next) => {
+          if (!isLoggingOut) {
+            setConfirmLogoutOpen(next);
+          }
+        }}
         title={m.nav_logoutConfirmTitle()}
         description={m.nav_logoutConfirmDesc()}
         confirmLabel={m.nav_logout()}
         cancelLabel={m.common_cancel()}
         tone="danger"
-        loading={loggingOut}
-        onConfirm={() => {
-          setConfirmLogoutOpen(false);
-          onLogout();
-        }}
+        loading={isLoggingOut}
+        onConfirm={() => void handleConfirmLogout()}
       />
     </>
   );

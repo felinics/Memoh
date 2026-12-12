@@ -3,6 +3,7 @@ import { Navigate } from '@tanstack/react-router';
 import { Suspense, lazy, type ReactNode } from 'react';
 import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
 import { usePortalAccess } from '#shared/auth/useAuth';
+import { useMessages } from '#shared/i18n';
 
 export const LazyLoginPage = lazy(() => import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })));
 export const LazyMfaPage = lazy(() => import('#features/auth/MfaPage').then((mod) => ({ default: mod.MfaPage })));
@@ -41,9 +42,10 @@ export const LazyAboutSection = lazy(() =>
 );
 
 export function RouteFallback() {
+  const m = useMessages();
   return (
-    <div className="flex min-h-[240px] w-full items-center justify-center text-ink-3">
-      <Spinner />
+    <div className="flex h-full min-h-[50dvh] w-full items-center justify-center text-ink-3">
+      <Spinner label={m.common_loading()} />
     </div>
   );
 }

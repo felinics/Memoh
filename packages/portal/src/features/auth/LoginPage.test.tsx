@@ -638,4 +638,45 @@ describe('LoginPage', () => {
     });
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
+
+  it('spins only the clicked Send code button during OTP send and disables sibling inputs', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password', 'email_otp'],
+        openSignup: false,
+      },
+    });
+
+    let resolveOtp!: (val: unknown) => void;
+    mocks.sendEmailOTP.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOtp = resolve;
+        }),
+    );
+
+    renderLoginPage();
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Email code' }));
+    const emailInput = screen.getByLabelText<HTMLInputElement>('Email address');
+    fireEvent.change(emailInput, { target: { value: 'otp@example.com' } });
+
+    const sendBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Send code' });
+    fireEvent.click(sendBtn);
+
+    await waitFor(() => {
+      expect(sendBtn.getAttribute('data-loading')).toBe('true');
+      expect(emailInput.disabled).toBe(true);
+    });
+
+    resolveOtp({ challengeId: 'chal_1' });
+
+    const verifyBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Verify & sign in' });
+    expect(verifyBtn.getAttribute('data-loading')).toBeNull();
+  });
 });

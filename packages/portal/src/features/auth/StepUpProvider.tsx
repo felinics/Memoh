@@ -17,12 +17,16 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
   const m = useMessages();
   const [open, setOpen] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [activeAction, setActiveAction] = useState<'passkey' | 'form' | null>(null);
   const [active, setActive] = useState<ActiveStepUp | null>(null);
   const [proofInput, setProofInput] = useState('');
+  const inFlightRef = useRef(false);
   const resolverRef = useRef<((verified: boolean) => void) | null>(null);
 
+  const busy = activeAction !== null;
+
   function settle(verified: boolean) {
+    inFlightRef.current = false;
     setOpen(false);
     setActive(null);
     setProofInput('');
@@ -33,9 +37,10 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
 
   const [contextValue] = useState<StepUpContextValue>(() => {
     const requestStepUp = async (): Promise<boolean> => {
-      if (resolverRef.current) {
+      if (inFlightRef.current || resolverRef.current) {
         return false;
       }
+      inFlightRef.current = true;
       setOpen(true);
       setLoadingOptions(true);
       setProofInput('');
@@ -46,6 +51,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
           challengeId: resp.challengeId,
         });
       } catch (error) {
+        inFlightRef.current = false;
         setOpen(false);
         toast.error(formatErrorMessage(error, getMessages().common_unknownError()));
         return false;
@@ -84,8 +90,8 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
   const formMethod = hasTotp ? 'totp' : hasPassword ? 'password' : hasEmailOtp ? 'email_otp' : null;
 
   async function handlePasskeyVerify() {
-    if (submitting) return;
-    setSubmitting(true);
+    if (busy) return;
+    setActiveAction('passkey');
     try {
       const beginResp = await accountClient.beginPasskeyStepUp({});
       const assertionJson = await performPasskeyAssertion(beginResp.optionsJson);
@@ -98,14 +104,14 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
     } catch (error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
   async function submitProof(value: string) {
     const trimmed = value.trim();
-    if (!formMethod || !trimmed || submitting) return;
-    setSubmitting(true);
+    if (!formMethod || !trimmed || busy) return;
+    setActiveAction('form');
     try {
       await accountClient.verifyStepUp({
         challengeId: formMethod === 'email_otp' ? (active?.challengeId ?? '') : '',
@@ -118,7 +124,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
     } catch (error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   }
 
@@ -133,11 +139,14 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
       <Dialog
         open={open}
         onOpenChange={(next) => {
-          if (!next) settle(false);
+          if (!next && !busy && !loadingOptions) {
+            settle(false);
+          }
         }}
         title={m.stepUp_title()}
         description={m.stepUp_subtitle()}
         closeLabel={m.common_close()}
+        loading={busy || loadingOptions}
       >
         {loadingOptions ? (
           <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
@@ -151,8 +160,8 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                 type="button"
                 variant={formMethod ? 'secondary' : 'primary'}
                 size="md"
-                loading={submitting}
-                disabled={submitting}
+                loading={activeAction === 'passkey'}
+                disabled={busy}
                 onClick={() => void handlePasskeyVerify()}
                 className="w-full"
               >
@@ -182,7 +191,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                       placeholder={m.stepUp_passwordPlaceholder()}
                       value={proofInput}
                       onChange={(event) => setProofInput(event.target.value)}
-                      disabled={submitting}
+                      disabled={busy}
                     />
                   </FieldStack>
                 ) : (
@@ -194,21 +203,21 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                         value={proofInput}
                         onValueChange={setProofInput}
                         aria-label={formMethod === 'totp' ? m.stepUp_totpLabel() : m.stepUp_emailOtpLabel()}
-                        disabled={submitting}
+                        disabled={busy}
                       />
                     </div>
                   </FieldStack>
                 )}
                 <div className="flex justify-end gap-2 pt-1">
-                  <Button variant="secondary" size="sm" onClick={() => settle(false)} disabled={submitting}>
+                  <Button variant="secondary" size="sm" onClick={() => settle(false)} disabled={busy}>
                     {m.common_cancel()}
                   </Button>
                   <Button
                     type="submit"
                     variant="primary"
                     size="sm"
-                    loading={submitting}
-                    disabled={formMethod === 'password' ? !proofInput.trim() : proofInput.trim().length < 6}
+                    loading={activeAction === 'form'}
+                    disabled={busy || (formMethod === 'password' ? !proofInput.trim() : proofInput.trim().length < 6)}
                   >
                     {m.stepUp_verify()}
                   </Button>

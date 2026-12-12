@@ -47,6 +47,24 @@ function StepUpHarness({ action }: { readonly action: () => Promise<string> }) {
   );
 }
 
+function ConcurrentStepUpHarness() {
+  const { requestStepUp } = useStepUp();
+  const [results, setResults] = useState<string>('');
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          void Promise.all([requestStepUp(), requestStepUp()]).then(([a, b]) => setResults(`${a},${b}`));
+        }}
+      >
+        Trigger twice
+      </button>
+      <div data-testid="concurrent-results">{results}</div>
+    </div>
+  );
+}
+
 describe('StepUpProvider', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -139,5 +157,53 @@ describe('StepUpProvider', () => {
     });
     expect(mocks.beginStepUp).not.toHaveBeenCalled();
     expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('guards concurrent requestStepUp calls while beginStepUp is loading and locks dialog close mid-submit', async () => {
+    const user = userEvent.setup();
+    let resolveBegin!: (val: unknown) => void;
+    let resolveVerify!: (val: unknown) => void;
+    mocks.beginStepUp.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveBegin = resolve;
+        }),
+    );
+    mocks.verifyStepUp.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveVerify = resolve;
+        }),
+    );
+
+    render(
+      <StepUpProvider>
+        <ConcurrentStepUpHarness />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger twice' }));
+    expect(mocks.beginStepUp).toHaveBeenCalledTimes(1);
+
+    resolveBegin({ methods: ['password'], challengeId: '' });
+
+    const passwordInput = await screen.findByLabelText<HTMLInputElement>('Current password');
+    await user.type(passwordInput, 'my-secret');
+    const verifyBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Verify & continue' });
+    await user.click(verifyBtn);
+
+    await waitFor(() => {
+      expect(verifyBtn.getAttribute('data-loading')).toBe('true');
+      expect(passwordInput.disabled).toBe(true);
+    });
+
+    // Escape must not close the StepUp dialog while verifyStepUp is pending.
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    resolveVerify({});
+    await waitFor(() => {
+      expect(screen.getByTestId('concurrent-results').textContent).toBe('true,false');
+    });
   });
 });

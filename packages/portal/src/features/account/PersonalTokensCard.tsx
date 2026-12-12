@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { CredentialKind } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
@@ -14,8 +15,9 @@ import {
   SettingsRow,
   SettingsSection,
   Skeleton,
+  cn,
 } from '@memoh/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
@@ -24,26 +26,54 @@ import { z } from 'zod';
 import { credentialClient } from '#shared/api/clients';
 import { formatErrorMessage } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { isMultiTenantDeployment } from '#shared/auth/capabilities';
+import { CredentialScopePicker, resolveExpiryOptionLabel, resolveScopeLabel } from '#shared/auth/scopePicker';
+import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
-import { formatDateTime } from '#shared/lib/format';
+import {
+  PAT_DEFAULT_SCOPES,
+  PAT_EXPIRY_OPTIONS,
+  computeDefaultScopes,
+  computeExpiryTimestamp,
+  pruneSelectedScopes,
+  summarizeVisibleScopes,
+  type PatExpiryOption,
+} from '#shared/lib/credentialScopes';
+import { formatDate, formatDateTime, timestampToDate } from '#shared/lib/format';
 
 const createPatSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  environment: z.enum(['live', 'test']),
+  expiry: z.enum(PAT_EXPIRY_OPTIONS),
 });
 
 type CreatePatFormValues = z.infer<typeof createPatSchema>;
+
+interface PendingPatAction {
+  readonly id: string;
+  readonly kind: 'rotate' | 'revoke';
+}
 
 export function PersonalTokensCard() {
   const m = useMessages();
   const { locale } = useLocale();
   const queryClient = useQueryClient();
   const patNameId = useId();
-  const patEnvId = useId();
+  const patTeamScopeId = useId();
+  const patExpiryId = useId();
+  const [renderedAtMs] = useState(() => Date.now());
+
+  const siteMetaQuery = useSiteMetaQuery();
+  const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
+  const myTeamsQuery = useMyTeamsQuery({ enabled: multiTenant });
 
   const [pageToken, setPageToken] = useState('');
   const [patDialogOpen, setPatDialogOpen] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
+  const [scopedTeamId, setScopedTeamId] = useState('');
+  const [draftScopes, setDraftScopes] = useState<readonly string[] | null>(null);
+  const [scopesTouched, setScopesTouched] = useState(false);
+  const [syncedGrantableKey, setSyncedGrantableKey] = useState<string | null>(null);
+  const [pendingRowAction, setPendingRowAction] = useState<PendingPatAction | null>(null);
 
   const {
     control,
@@ -53,7 +83,7 @@ export function PersonalTokensCard() {
     formState: { errors },
   } = useForm<CreatePatFormValues>({
     resolver: zodResolver(createPatSchema),
-    defaultValues: { name: '', environment: 'live' },
+    defaultValues: { name: '', expiry: '90d' },
   });
 
   const watchedPatName = useWatch({ control, name: 'name' }) ?? '';
@@ -61,18 +91,63 @@ export function PersonalTokensCard() {
   const patsQuery = useQuery({
     queryKey: portalQueryKeys.pats(pageToken),
     queryFn: () => credentialClient.listPersonalAccessTokens({ pageSize: 20, pageToken }),
+    placeholderData: keepPreviousData,
   });
 
-  const createPatMutation = useMutation({
-    mutationFn: (values: CreatePatFormValues) =>
-      credentialClient.createPersonalAccessToken({
-        name: values.name,
-        scopes: ['iam:self:read', 'iam:team:read'],
-        environment: values.environment,
+  const effectiveScopedTeamId = multiTenant ? scopedTeamId : '';
+
+  const grantableScopesQuery = useQuery({
+    queryKey: portalQueryKeys.grantableScopes(CredentialKind.PERSONAL_ACCESS_TOKEN, effectiveScopedTeamId),
+    queryFn: () =>
+      credentialClient.getGrantableScopes({
+        kind: CredentialKind.PERSONAL_ACCESS_TOKEN,
+        scopedTeamId: effectiveScopedTeamId,
       }),
+    enabled: patDialogOpen && !revealedSecret,
+  });
+
+  const grantableScopes = grantableScopesQuery.data?.scopes ?? [];
+  const defaultScopes = computeDefaultScopes(grantableScopes, PAT_DEFAULT_SCOPES);
+  const grantableKey = grantableScopesQuery.data ? `${effectiveScopedTeamId}:${grantableScopes.join(',')}` : null;
+  if (grantableKey !== null && grantableKey !== syncedGrantableKey) {
+    setSyncedGrantableKey(grantableKey);
+    if (draftScopes !== null) {
+      setDraftScopes(pruneSelectedScopes(draftScopes, grantableScopes));
+    }
+  }
+
+  const effectiveScopes = draftScopes === null ? defaultScopes : pruneSelectedScopes(draftScopes, grantableScopes);
+  const showScopesRequiredError =
+    !grantableScopesQuery.isPending &&
+    !grantableScopesQuery.isError &&
+    grantableScopes.length > 0 &&
+    effectiveScopes.length === 0 &&
+    (scopesTouched || defaultScopes.length === 0);
+
+  const createPatMutation = useMutation({
+    mutationFn: ({
+      values,
+      scopes,
+      teamId,
+    }: {
+      readonly values: CreatePatFormValues;
+      readonly scopes: string[];
+      readonly teamId: string;
+    }) => {
+      const expiresAt = computeExpiryTimestamp(values.expiry);
+      return credentialClient.createPersonalAccessToken({
+        name: values.name,
+        scopes,
+        ...(expiresAt ? { expiresAt } : {}),
+        ...(teamId ? { scopedTeamId: teamId } : {}),
+      });
+    },
     onSuccess(resp) {
       setRevealedSecret(resp.rawToken);
-      reset({ name: '', environment: 'live' });
+      reset({ name: '', expiry: '90d' });
+      setScopedTeamId('');
+      setDraftScopes(null);
+      setScopesTouched(false);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
     },
     onError(error) {
@@ -82,6 +157,9 @@ export function PersonalTokensCard() {
 
   const rotatePatMutation = useMutation({
     mutationFn: (tokenId: string) => credentialClient.rotatePersonalAccessToken({ tokenId }),
+    onMutate(tokenId) {
+      setPendingRowAction({ id: tokenId, kind: 'rotate' });
+    },
     onSuccess(resp) {
       setRevealedSecret(resp.rawToken);
       setPatDialogOpen(true);
@@ -90,10 +168,16 @@ export function PersonalTokensCard() {
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
+    onSettled() {
+      setPendingRowAction(null);
+    },
   });
 
   const revokePatMutation = useMutation({
     mutationFn: (tokenId: string) => credentialClient.revokePersonalAccessToken({ tokenId }),
+    onMutate(tokenId) {
+      setPendingRowAction({ id: tokenId, kind: 'revoke' });
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
       toast.success(m.common_saved());
@@ -101,24 +185,74 @@ export function PersonalTokensCard() {
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
+    onSettled() {
+      setPendingRowAction(null);
+    },
   });
 
   const pats = patsQuery.data?.items ?? [];
   const nextPageToken = patsQuery.data?.nextPageToken ?? '';
   const prevPageToken = patsQuery.data?.prevPageToken ?? '';
+  const rowBusy = rotatePatMutation.isPending || revokePatMutation.isPending;
+
+  const teams = myTeamsQuery.data?.items ?? [];
+  const teamNamesById = new Map<string, string>();
+  for (const entry of teams) {
+    const team = entry.team;
+    if (team?.id) {
+      teamNamesById.set(team.id, team.displayName || team.slug || team.id);
+    }
+  }
+
+  const teamScopeOptions = [
+    { value: '', label: m.credential_teamScopeAll() },
+    ...teams
+      .filter((entry) => Boolean(entry.team?.id))
+      .map((entry) => ({
+        value: entry.team?.id ?? '',
+        label: entry.team?.displayName || entry.team?.slug || entry.team?.id || '',
+      })),
+  ];
+
+  const expiryOptions = PAT_EXPIRY_OPTIONS.map((option: PatExpiryOption) => ({
+    value: option,
+    label: resolveExpiryOptionLabel(option, m),
+  }));
+
+  function handleDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen && createPatMutation.isPending) {
+      return;
+    }
+    setPatDialogOpen(nextOpen);
+  }
+
+  function handleOpenCreateDialog() {
+    setRevealedSecret(null);
+    reset({ name: '', expiry: '90d' });
+    setScopedTeamId('');
+    setDraftScopes(null);
+    setScopesTouched(false);
+    setSyncedGrantableKey(null);
+    setPatDialogOpen(true);
+  }
+
+  function onSubmitCreate(values: CreatePatFormValues) {
+    if (grantableScopesQuery.isPending || grantableScopesQuery.isError) {
+      return;
+    }
+    if (effectiveScopes.length === 0) {
+      setScopesTouched(true);
+      return;
+    }
+    createPatMutation.mutate({ values, scopes: effectiveScopes, teamId: effectiveScopedTeamId });
+  }
 
   return (
     <>
       <SettingsSection
         title={m.account_patsSection()}
         action={
-          <SectionAction
-            onClick={() => {
-              setRevealedSecret(null);
-              reset({ name: '', environment: 'live' });
-              setPatDialogOpen(true);
-            }}
-          >
+          <SectionAction disabled={rotatePatMutation.isPending} onClick={handleOpenCreateDialog}>
             <Plus size={13} />
             {m.account_createPat()}
           </SectionAction>
@@ -146,57 +280,133 @@ export function PersonalTokensCard() {
               <Skeleton className="h-6 w-20" />
             </div>
           </SettingsRow>
+        ) : patsQuery.isError ? (
+          <div className="flex flex-col gap-3 p-3.5">
+            <CalloutBanner tone="danger">{formatErrorMessage(patsQuery.error, m.common_unknownError())}</CalloutBanner>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={patsQuery.isFetching}
+                onClick={() => void patsQuery.refetch()}
+              >
+                {m.common_retry()}
+              </Button>
+            </div>
+          </div>
         ) : pats.length === 0 ? (
           <SettingsRow>
             <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
           </SettingsRow>
         ) : (
-          pats.map((pat) => {
-            const isRevoked = Boolean(pat.revokedAt);
-            return (
-              <SettingsRow
-                key={pat.id}
-                label={
-                  <span className="inline-flex items-center gap-2">
-                    <span>{pat.name}</span>
-                    <Badge tone={isRevoked ? 'neutral' : 'ok'}>
-                      {isRevoked ? m.common_revoked() : m.common_active()}
-                    </Badge>
-                  </span>
-                }
-                description={`${pat.tokenPrefix}… · ${pat.environment} · ${formatDateTime(pat.createdAt, locale)}`}
-              >
-                {!isRevoked && (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={rotatePatMutation.isPending}
-                      onClick={() => rotatePatMutation.mutate(pat.id)}
-                    >
-                      {m.account_rotate()}
-                    </Button>
-                    <Button
-                      variant="dangerGhost"
-                      size="xs"
-                      disabled={revokePatMutation.isPending}
-                      onClick={() => revokePatMutation.mutate(pat.id)}
-                    >
-                      {m.account_revoke()}
-                    </Button>
-                  </div>
-                )}
-              </SettingsRow>
-            );
-          })
+          <div
+            aria-busy={patsQuery.isFetching || undefined}
+            className={cn('transition-opacity', patsQuery.isPlaceholderData && 'opacity-60')}
+          >
+            {pats.map((pat) => {
+              const isRevoked = Boolean(pat.revokedAt);
+              const expiresDate = timestampToDate(pat.expiresAt);
+              const isExpired = Boolean(!isRevoked && expiresDate && expiresDate.getTime() <= renderedAtMs);
+              const statusTone = isRevoked ? 'neutral' : isExpired ? 'warning' : 'ok';
+              const statusLabel = isRevoked
+                ? m.common_revoked()
+                : isExpired
+                  ? m.credential_expired()
+                  : m.common_active();
+              const expiryText = pat.expiresAt
+                ? m.credential_expiresOn({ date: formatDate(pat.expiresAt, locale) })
+                : m.credential_expiryNever();
+              const scopedTeamName = pat.scopedTeamId
+                ? (teamNamesById.get(pat.scopedTeamId) ?? pat.scopedTeamId)
+                : null;
+              const { visible, overflowCount } = summarizeVisibleScopes(pat.scopes);
+              const rotatingThis =
+                rotatePatMutation.isPending && pendingRowAction?.id === pat.id && pendingRowAction.kind === 'rotate';
+              const revokingThis =
+                revokePatMutation.isPending && pendingRowAction?.id === pat.id && pendingRowAction.kind === 'revoke';
+
+              return (
+                <SettingsRow
+                  key={pat.id}
+                  align="start"
+                  stack="sm"
+                  label={
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <span>{pat.name}</span>
+                      <Badge tone={statusTone}>{statusLabel}</Badge>
+                      {scopedTeamName && (
+                        <Badge tone="accent">{m.credential_teamScopeLocked({ team: scopedTeamName })}</Badge>
+                      )}
+                    </span>
+                  }
+                  description={
+                    <span className="flex flex-col gap-1.5">
+                      <span>
+                        {`${pat.tokenPrefix}… · ${formatDateTime(pat.createdAt, locale)} · ${expiryText}`}
+                        {pat.scopes.length > 0
+                          ? ` · ${m.credential_scopeCount({ count: String(pat.scopes.length) })}`
+                          : ''}
+                      </span>
+                      {visible.length > 0 && (
+                        <span className="flex flex-wrap items-center gap-1">
+                          {visible.map((scope) => (
+                            <Badge
+                              key={scope}
+                              tone="neutral"
+                              title={resolveScopeLabel(scope, m) ?? scope}
+                              className="font-mono text-[11px]"
+                            >
+                              {scope}
+                            </Badge>
+                          ))}
+                          {overflowCount > 0 && (
+                            <Badge tone="neutral" title={pat.scopes.join(', ')} className="text-[11px]">
+                              +{overflowCount}
+                            </Badge>
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  }
+                >
+                  {!isRevoked && (
+                    <div className="flex items-center gap-1.5">
+                      {!isExpired && (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          loading={rotatingThis}
+                          disabled={rowBusy}
+                          onClick={() => rotatePatMutation.mutate(pat.id)}
+                        >
+                          {m.account_rotate()}
+                        </Button>
+                      )}
+                      <Button
+                        variant="dangerGhost"
+                        size="xs"
+                        loading={revokingThis}
+                        disabled={rowBusy}
+                        onClick={() => revokePatMutation.mutate(pat.id)}
+                      >
+                        {m.account_revoke()}
+                      </Button>
+                    </div>
+                  )}
+                </SettingsRow>
+              );
+            })}
+          </div>
         )}
       </SettingsSection>
 
       <Dialog
         open={patDialogOpen}
-        onOpenChange={setPatDialogOpen}
+        onOpenChange={handleDialogOpenChange}
         title={m.account_createPat()}
         closeLabel={m.common_close()}
+        maxWidthClassName="max-w-[520px]"
+        loading={createPatMutation.isPending}
       >
         {revealedSecret ? (
           <div className="flex flex-col gap-3">
@@ -221,29 +431,70 @@ export function PersonalTokensCard() {
           <form
             className="flex flex-col gap-3.5"
             noValidate
-            onSubmit={(event) => void handleSubmit((values) => createPatMutation.mutate(values))(event)}
+            onSubmit={(event) => void handleSubmit(onSubmitCreate)(event)}
           >
-            <FieldStack label={m.account_createPat()} htmlFor={patNameId} error={errors.name?.message}>
+            <FieldStack label={m.credential_nameLabel()} htmlFor={patNameId} error={errors.name?.message} required>
               <Input
                 id={patNameId}
                 placeholder={m.account_patNamePlaceholder()}
+                disabled={createPatMutation.isPending}
                 aria-invalid={Boolean(errors.name)}
                 {...register('name')}
               />
             </FieldStack>
-            <FieldStack label={m.account_patEnvLabel()} htmlFor={patEnvId} error={errors.environment?.message}>
+
+            {multiTenant && (
+              <FieldStack label={m.credential_teamScopeLabel()} htmlFor={patTeamScopeId}>
+                {myTeamsQuery.isPending ? (
+                  <Skeleton className="h-9 w-full" />
+                ) : (
+                  <Select
+                    id={patTeamScopeId}
+                    value={scopedTeamId}
+                    disabled={createPatMutation.isPending}
+                    options={teamScopeOptions}
+                    onChange={(event) => setScopedTeamId(event.target.value)}
+                  />
+                )}
+              </FieldStack>
+            )}
+
+            <FieldStack label={m.credential_expirationLabel()} htmlFor={patExpiryId}>
               <Select
-                id={patEnvId}
-                aria-invalid={Boolean(errors.environment)}
-                options={[
-                  { value: 'live', label: 'live' },
-                  { value: 'test', label: 'test' },
-                ]}
-                {...register('environment')}
+                id={patExpiryId}
+                disabled={createPatMutation.isPending}
+                options={expiryOptions}
+                {...register('expiry')}
               />
             </FieldStack>
+
+            <CredentialScopePicker
+              grantableScopes={grantableScopes}
+              selectedScopes={effectiveScopes}
+              defaultScopes={defaultScopes}
+              loading={grantableScopesQuery.isPending}
+              error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
+              retrying={grantableScopesQuery.isFetching}
+              disabled={createPatMutation.isPending}
+              validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
+              onRetry={() => void grantableScopesQuery.refetch()}
+              onChange={(next) => {
+                setScopesTouched(true);
+                setDraftScopes(next);
+              }}
+              onResetDefault={() => {
+                setScopesTouched(false);
+                setDraftScopes(null);
+              }}
+            />
+
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" size="sm" onClick={() => setPatDialogOpen(false)}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={createPatMutation.isPending}
+                onClick={() => handleDialogOpenChange(false)}
+              >
                 {m.common_cancel()}
               </Button>
               <Button
@@ -251,7 +502,12 @@ export function PersonalTokensCard() {
                 variant="primary"
                 size="sm"
                 loading={createPatMutation.isPending}
-                disabled={!watchedPatName.trim()}
+                disabled={
+                  !watchedPatName.trim() ||
+                  grantableScopesQuery.isPending ||
+                  grantableScopesQuery.isError ||
+                  effectiveScopes.length === 0
+                }
               >
                 {m.common_create()}
               </Button>

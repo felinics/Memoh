@@ -11,6 +11,8 @@ import {
   Select,
   SettingsRow,
   SettingsSection,
+  Skeleton,
+  cn,
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
@@ -52,6 +54,10 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
   const pageToken = cursorState.teamId === activeTeamId ? cursorState.token : '';
   const setPageToken = (token: string) => setCursorState({ teamId: activeTeamId, token });
   const [manualInviteUrl, setManualInviteUrl] = useState<string | null>(null);
+  const [pendingRowAction, setPendingRowAction] = useState<{
+    readonly id: string;
+    readonly kind: 'resend' | 'revoke';
+  } | null>(null);
 
   const {
     control,
@@ -70,6 +76,8 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
     queryKey: portalQueryKeys.teamInvitations(activeTeamId, pageToken),
     queryFn: () => teamClient.listTeamInvitations({ pageSize: 20, pageToken }),
     enabled: Boolean(activeTeamId),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === activeTeamId ? previousData : undefined,
   });
 
   const createInvitationMutation = useMutation({
@@ -97,6 +105,9 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
 
   const resendInvitationMutation = useMutation({
     mutationFn: (invitationId: string) => teamClient.resendTeamInvitation({ invitationId, locale }),
+    onMutate(invitationId) {
+      setPendingRowAction({ id: invitationId, kind: 'resend' });
+    },
     onSuccess(resp) {
       if (resp.deliveryMode === InvitationDeliveryMode.MANUAL_LINK && resp.manualInvitePath) {
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -109,10 +120,16 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
+    onSettled() {
+      setPendingRowAction(null);
+    },
   });
 
   const revokeInvitationMutation = useMutation({
     mutationFn: (invitationId: string) => teamClient.revokeTeamInvitation({ invitationId }),
+    onMutate(invitationId) {
+      setPendingRowAction({ id: invitationId, kind: 'revoke' });
+    },
     onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamInvitationsRoot(activeTeamId) });
       toast.success(m.common_saved());
@@ -120,13 +137,20 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
     onError(error) {
       toast.error(formatErrorMessage(error, m.common_unknownError()));
     },
+    onSettled() {
+      setPendingRowAction(null);
+    },
   });
 
   const invitations = invitationsQuery.data?.items ?? [];
   const nextPageToken = invitationsQuery.data?.nextPageToken ?? '';
   const prevPageToken = invitationsQuery.data?.prevPageToken ?? '';
+  const rowBusy = resendInvitationMutation.isPending || revokeInvitationMutation.isPending;
 
   function handleDialogChange(open: boolean) {
+    if (!open && createInvitationMutation.isPending) {
+      return;
+    }
     if (!open) {
       setManualInviteUrl(null);
       reset({ email: '', role: 'MEMBER' });
@@ -151,40 +175,83 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
           ) : undefined
         }
       >
-        {invitations.length === 0 ? (
+        {invitationsQuery.isPending ? (
+          <SettingsRow>
+            <div className="flex w-full items-center justify-between py-1">
+              <div className="space-y-1.5">
+                <Skeleton className="h-4 w-44" />
+                <Skeleton className="h-3 w-52" />
+              </div>
+              <Skeleton className="h-6 w-20" />
+            </div>
+          </SettingsRow>
+        ) : invitationsQuery.isError ? (
+          <div className="flex flex-col gap-3 p-3.5">
+            <CalloutBanner tone="danger">
+              {formatErrorMessage(invitationsQuery.error, m.common_unknownError())}
+            </CalloutBanner>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={invitationsQuery.isFetching}
+                onClick={() => void invitationsQuery.refetch()}
+              >
+                {m.common_retry()}
+              </Button>
+            </div>
+          </div>
+        ) : invitations.length === 0 ? (
           <SettingsRow>
             <span className="text-[13px] text-ink-3">{m.team_noInvitations()}</span>
           </SettingsRow>
         ) : (
-          invitations.map((inv) => (
-            <SettingsRow
-              key={inv.id}
-              stack="sm"
-              label={inv.email}
-              description={`${inv.role} · ${inv.status} · ${formatDateTime(inv.expiresAt, locale)}`}
-            >
-              {canManageTeam && inv.status.toUpperCase() === 'PENDING' && (
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={resendInvitationMutation.isPending}
-                    onClick={() => resendInvitationMutation.mutate(inv.id)}
-                  >
-                    {m.team_resend()}
-                  </Button>
-                  <Button
-                    variant="dangerGhost"
-                    size="xs"
-                    disabled={revokeInvitationMutation.isPending}
-                    onClick={() => revokeInvitationMutation.mutate(inv.id)}
-                  >
-                    {m.team_revoke()}
-                  </Button>
-                </div>
-              )}
-            </SettingsRow>
-          ))
+          <div
+            aria-busy={invitationsQuery.isFetching || undefined}
+            className={cn('transition-opacity', invitationsQuery.isPlaceholderData && 'opacity-60')}
+          >
+            {invitations.map((inv) => {
+              const resendingThis =
+                resendInvitationMutation.isPending &&
+                pendingRowAction?.id === inv.id &&
+                pendingRowAction.kind === 'resend';
+              const revokingThis =
+                revokeInvitationMutation.isPending &&
+                pendingRowAction?.id === inv.id &&
+                pendingRowAction.kind === 'revoke';
+              return (
+                <SettingsRow
+                  key={inv.id}
+                  stack="sm"
+                  label={inv.email}
+                  description={`${inv.role} · ${inv.status} · ${formatDateTime(inv.expiresAt, locale)}`}
+                >
+                  {canManageTeam && inv.status.toUpperCase() === 'PENDING' && (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        loading={resendingThis}
+                        disabled={rowBusy}
+                        onClick={() => resendInvitationMutation.mutate(inv.id)}
+                      >
+                        {m.team_resend()}
+                      </Button>
+                      <Button
+                        variant="dangerGhost"
+                        size="xs"
+                        loading={revokingThis}
+                        disabled={rowBusy}
+                        onClick={() => revokeInvitationMutation.mutate(inv.id)}
+                      >
+                        {m.team_revoke()}
+                      </Button>
+                    </div>
+                  )}
+                </SettingsRow>
+              );
+            })}
+          </div>
         )}
       </SettingsSection>
 
@@ -193,6 +260,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
         onOpenChange={handleDialogChange}
         title={m.team_inviteMember()}
         closeLabel={m.common_close()}
+        loading={createInvitationMutation.isPending}
       >
         {manualInviteUrl ? (
           <div className="flex flex-col gap-3">
@@ -218,6 +286,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                 id={inviteEmailId}
                 type="email"
                 placeholder={m.team_inviteEmailPlaceholder()}
+                disabled={createInvitationMutation.isPending}
                 aria-invalid={Boolean(errors.email)}
                 {...register('email')}
               />
@@ -225,6 +294,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
             <FieldStack label={m.team_inviteRoleLabel()} htmlFor={inviteRoleId} error={errors.role?.message}>
               <Select
                 id={inviteRoleId}
+                disabled={createInvitationMutation.isPending}
                 aria-invalid={Boolean(errors.role)}
                 options={[
                   { value: 'MEMBER', label: 'MEMBER' },
@@ -234,7 +304,12 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
               />
             </FieldStack>
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" size="sm" onClick={() => handleDialogChange(false)}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={createInvitationMutation.isPending}
+                onClick={() => handleDialogChange(false)}
+              >
                 {m.common_cancel()}
               </Button>
               <Button

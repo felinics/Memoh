@@ -20,6 +20,7 @@ export interface DialogProps {
   readonly description?: ReactNode;
   readonly maxWidthClassName?: string;
   readonly closeLabel?: string;
+  readonly loading?: boolean;
   readonly children: ReactNode;
 }
 
@@ -30,13 +31,22 @@ export function Dialog({
   description,
   maxWidthClassName = 'max-w-[460px]',
   closeLabel,
+  loading = false,
   children,
 }: DialogProps) {
   const labels = useUiLabels();
   const resolvedCloseLabel = closeLabel ?? labels.close;
 
+  const handleOpenChange: NonNullable<BaseDialog.Root.Props['onOpenChange']> = (nextOpen, eventDetails) => {
+    if (!nextOpen && loading) {
+      eventDetails.cancel();
+      return;
+    }
+    onOpenChange(nextOpen);
+  };
+
   return (
-    <BaseDialog.Root open={open} onOpenChange={onOpenChange}>
+    <BaseDialog.Root open={open} onOpenChange={handleOpenChange} disablePointerDismissal={loading}>
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-scrim transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
         <BaseDialog.Popup
@@ -56,7 +66,14 @@ export function Dialog({
                 </BaseDialog.Description>
               )}
             </div>
-            <IconButton label={resolvedCloseLabel} size="sm" onClick={() => onOpenChange(false)}>
+            <IconButton
+              label={resolvedCloseLabel}
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                if (!loading) onOpenChange(false);
+              }}
+            >
               <X className="size-4" aria-hidden="true" />
             </IconButton>
           </div>

@@ -8,7 +8,7 @@ import { useMessages } from '#shared/i18n';
 export function AuthGuard() {
   const m = useMessages();
   const location = useLocation();
-  useSiteMetaQuery();
+  const siteMetaQuery = useSiteMetaQuery();
 
   const meQuery = useMeQuery();
   const authenticated = Boolean(meQuery.data?.user?.id);
@@ -17,10 +17,10 @@ export function AuthGuard() {
   if (meQuery.isPending) {
     return (
       <div className="flex h-dvh w-full items-center justify-center bg-page text-ink-3">
-        <div className="flex items-center gap-2.5 text-[13.5px]">
+        <output className="flex items-center gap-2.5 text-[13.5px]">
           <Spinner />
           <span>{m.common_loading()}</span>
-        </div>
+        </output>
       </div>
     );
   }
@@ -37,7 +37,7 @@ export function AuthGuard() {
       <div className="flex h-dvh w-full items-center justify-center bg-page p-6">
         <div className="flex w-full max-w-md flex-col gap-3">
           <CalloutBanner tone="danger">{m.common_unknownError()}</CalloutBanner>
-          <Button variant="secondary" onClick={() => void meQuery.refetch()}>
+          <Button variant="secondary" loading={meQuery.isFetching} onClick={() => void meQuery.refetch()}>
             {m.common_retry()}
           </Button>
         </div>
@@ -45,12 +45,35 @@ export function AuthGuard() {
     );
   }
 
-  if (teamsQuery.isPending) {
+  if (teamsQuery.isPending || siteMetaQuery.isPending) {
     return (
       <div className="flex h-dvh w-full items-center justify-center bg-page text-ink-3">
-        <div className="flex items-center gap-2.5 text-[13.5px]">
+        <output className="flex items-center gap-2.5 text-[13.5px]">
           <Spinner />
           <span>{m.common_loading()}</span>
+        </output>
+      </div>
+    );
+  }
+
+  if (teamsQuery.isError || siteMetaQuery.isError) {
+    const retrying = teamsQuery.isFetching || siteMetaQuery.isFetching;
+    return (
+      <div className="flex h-dvh w-full items-center justify-center bg-page p-6">
+        <div className="flex w-full max-w-md flex-col gap-3">
+          <CalloutBanner tone="danger">
+            {siteMetaQuery.isError ? m.auth_siteMetaLoadError() : m.common_unknownError()}
+          </CalloutBanner>
+          <Button
+            variant="secondary"
+            loading={retrying}
+            onClick={() => {
+              if (siteMetaQuery.isError) void siteMetaQuery.refetch();
+              if (teamsQuery.isError) void teamsQuery.refetch();
+            }}
+          >
+            {m.common_retry()}
+          </Button>
         </div>
       </div>
     );

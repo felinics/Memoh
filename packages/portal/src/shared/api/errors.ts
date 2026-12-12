@@ -9,6 +9,7 @@ export const ADMISSION_DENIED_CODE = 'iam.admission_denied';
 export const SIGNUP_INVITATION_INVALID_CODE = 'iam.signup_invitation_invalid';
 export const TEAM_INVITATION_NOT_FOUND_CODE = 'iam.team_invitation_not_found';
 export const TEAM_INVITE_SIGNUP_DISABLED_CODE = 'iam.team_invite_signup_disabled';
+export const TEAM_SLUG_TAKEN_CODE = 'iam.team_slug_taken';
 
 const SIGNUP_ADMISSION_CODES = new Set([
   ADMISSION_DENIED_CODE,
@@ -66,6 +67,14 @@ export function isEmailTakenError(error: unknown): boolean {
   }
   const parsed = parseApiError(error);
   return parsed.code === EMAIL_TAKEN_CODE || parsed.kind === 'conflict';
+}
+
+export function isTeamSlugTakenError(error: unknown): boolean {
+  if (isApiErrorCode(error, TEAM_SLUG_TAKEN_CODE)) {
+    return true;
+  }
+  const parsed = parseApiError(error);
+  return parsed.code === TEAM_SLUG_TAKEN_CODE;
 }
 
 export function isSignupAdmissionError(error: unknown): boolean {

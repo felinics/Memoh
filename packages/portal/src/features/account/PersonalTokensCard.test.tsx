@@ -1,0 +1,303 @@
+import { create, type MessageInitShape } from '@bufbuild/protobuf';
+import { TimestampSchema } from '@bufbuild/protobuf/wkt';
+import { CredentialKind, PersonalAccessTokenSchema, TenancyMode, type PersonalAccessToken } from '@memoh/api-sdk';
+import { UiLabelsProvider } from '@memoh/ui';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { setActiveLocale } from '#shared/i18n';
+import { PersonalTokensCard } from './PersonalTokensCard';
+
+const mocks = vi.hoisted(() => ({
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listPersonalAccessTokens: vi.fn<(req: unknown) => Promise<unknown>>(),
+  getGrantableScopes: vi.fn<(req: unknown) => Promise<unknown>>(),
+  createPersonalAccessToken: vi.fn<(req: unknown) => Promise<unknown>>(),
+  rotatePersonalAccessToken: vi.fn<(req: unknown) => Promise<unknown>>(),
+  revokePersonalAccessToken: vi.fn<(req: unknown) => Promise<unknown>>(),
+}));
+
+vi.mock('#shared/api/clients', () => ({
+  siteClient: {
+    getSiteMeta: mocks.getSiteMeta,
+  },
+  teamClient: {
+    listMyTeams: mocks.listMyTeams,
+  },
+  credentialClient: {
+    listPersonalAccessTokens: mocks.listPersonalAccessTokens,
+    getGrantableScopes: mocks.getGrantableScopes,
+    createPersonalAccessToken: mocks.createPersonalAccessToken,
+    rotatePersonalAccessToken: mocks.rotatePersonalAccessToken,
+    revokePersonalAccessToken: mocks.revokePersonalAccessToken,
+  },
+}));
+
+function makePersonalAccessToken(
+  overrides: MessageInitShape<typeof PersonalAccessTokenSchema> = {},
+): PersonalAccessToken {
+  return create(PersonalAccessTokenSchema, {
+    id: 'pat_01a2694a0b817b47abe81b5f38a6aae2',
+    userId: 'usr_01a2694a0b817b47abe81b5f38a6aae2',
+    name: 'Existing Workstation',
+    tokenPrefix: 'mc_pat_live_0000aaaa',
+    scopes: ['iam:self:read', 'iam:team:read'],
+    environment: 'live',
+    createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
+    expiresAt: create(TimestampSchema, { seconds: 4_102_444_800n, nanos: 0 }),
+    ...overrides,
+  });
+}
+
+function renderCard() {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+        <PersonalTokensCard />
+      </UiLabelsProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, invalidateSpy };
+}
+
+describe('PersonalTokensCard', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setActiveLocale('en-US');
+    vi.clearAllMocks();
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password'],
+        features: [],
+      },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [],
+    });
+    mocks.listPersonalAccessTokens.mockResolvedValue({
+      items: [],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+    mocks.getGrantableScopes.mockResolvedValue({
+      scopes: ['iam:self:read', 'iam:team:read', 'iam:team:write', 'notifications:inbox:read'],
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('creates a personal access token with default scopes and 90-day expiry without an environment selector', async () => {
+    const user = userEvent.setup();
+    const rawToken = 'mc_pat_live_exampleRawSecretValue654321';
+    mocks.createPersonalAccessToken.mockResolvedValue({
+      token: makePersonalAccessToken({ name: 'CLI workstation' }),
+      rawToken,
+    });
+
+    const { invalidateSpy } = renderCard();
+
+    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    const dialog = await screen.findByRole('dialog');
+
+    await waitFor(() => {
+      expect(mocks.getGrantableScopes).toHaveBeenCalledWith({
+        kind: CredentialKind.PERSONAL_ACCESS_TOKEN,
+        scopedTeamId: '',
+      });
+    });
+
+    expect(within(dialog).queryByLabelText(/environment/i)).toBeNull();
+    expect(within(dialog).queryByLabelText('Team scope')).toBeNull();
+    expect(await within(dialog).findByText('Identity & Team')).toBeTruthy();
+    expect(within(dialog).getByText('Notifications')).toBeTruthy();
+
+    const expirySelect = within(dialog).getByLabelText<HTMLSelectElement>('Expiration');
+    expect(expirySelect.value).toBe('90d');
+
+    const createButton = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Create' });
+    expect(createButton.disabled).toBe(true);
+
+    await user.type(within(dialog).getByLabelText(/Name/), '  CLI workstation  ');
+    expect(createButton.disabled).toBe(false);
+
+    await user.click(createButton);
+
+    await waitFor(() => {
+      expect(mocks.createPersonalAccessToken).toHaveBeenCalledTimes(1);
+    });
+    const [requestArg] = mocks.createPersonalAccessToken.mock.calls[0] ?? [];
+    expect(requestArg).toMatchObject({
+      name: 'CLI workstation',
+      scopes: ['iam:self:read', 'iam:team:read'],
+    });
+    expect(requestArg).not.toHaveProperty('environment');
+    expect(requestArg).not.toHaveProperty('scopedTeamId');
+    expect(requestArg).toHaveProperty('expiresAt');
+
+    expect(
+      await within(dialog).findByText('Copy this secret now. For security reasons it will never be displayed again.'),
+    ).toBeTruthy();
+    const secretInput = within(dialog).getByLabelText<HTMLInputElement>('Personal access tokens');
+    expect(secretInput.value).toBe(rawToken);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: portalQueryKeys.patsRoot,
+    });
+  });
+
+  it('refetches grantable scopes when PAT team scope changes and prunes disallowed scopes automatically', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['iam.multi_team'],
+      },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        { team: { id: 'team_owner', slug: 'alpha', displayName: 'Alpha' }, member: { role: 'OWNER' } },
+        { team: { id: 'team_member', slug: 'beta', displayName: 'Beta' }, member: { role: 'MEMBER' } },
+      ],
+    });
+    mocks.getGrantableScopes.mockImplementation(async (req: unknown) => {
+      const scopedTeamId =
+        typeof req === 'object' && req !== null && 'scopedTeamId' in req ? Reflect.get(req, 'scopedTeamId') : '';
+      if (scopedTeamId === 'team_member') {
+        return { scopes: ['iam:member:read', 'iam:self:read', 'iam:team:read'] };
+      }
+      return {
+        scopes: ['iam:self:read', 'iam:team:read', 'iam:team:write', 'notifications:inbox:read'],
+      };
+    });
+    mocks.createPersonalAccessToken.mockResolvedValue({
+      token: makePersonalAccessToken({ name: 'Beta Scoped PAT', scopedTeamId: 'team_member' }),
+      rawToken: 'mc_pat_live_scopedSecret',
+    });
+
+    renderCard();
+
+    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    const dialog = await screen.findByRole('dialog');
+
+    const teamScopeSelect = await within(dialog).findByLabelText<HTMLSelectElement>('Team scope');
+    expect(teamScopeSelect.value).toBe('');
+
+    // Select an extra scope only available in unscoped mode.
+    const teamWriteCheckbox = await within(dialog).findByRole('checkbox', { name: /iam:team:write/ });
+    await user.click(teamWriteCheckbox);
+    expect(teamWriteCheckbox.getAttribute('aria-checked')).toBe('true');
+
+    // Switch team scope to team_member; iam:team:write must be pruned automatically.
+    await user.selectOptions(teamScopeSelect, 'team_member');
+
+    await waitFor(() => {
+      expect(mocks.getGrantableScopes).toHaveBeenCalledWith({
+        kind: CredentialKind.PERSONAL_ACCESS_TOKEN,
+        scopedTeamId: 'team_member',
+      });
+    });
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('checkbox', { name: /iam:team:write/ })).toBeNull();
+    });
+    expect(
+      within(dialog)
+        .getByRole('checkbox', { name: /iam:self:read/ })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(
+      within(dialog)
+        .getByRole('checkbox', { name: /iam:team:read/ })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+
+    await user.type(within(dialog).getByLabelText(/Name/), 'Beta Scoped PAT');
+    await user.selectOptions(within(dialog).getByLabelText('Expiration'), '180d');
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(mocks.createPersonalAccessToken).toHaveBeenCalledTimes(1);
+    });
+    const [requestArg] = mocks.createPersonalAccessToken.mock.calls[0] ?? [];
+    expect(requestArg).toMatchObject({
+      name: 'Beta Scoped PAT',
+      scopedTeamId: 'team_member',
+      scopes: ['iam:self:read', 'iam:team:read'],
+    });
+  });
+
+  it('renders team scope badge, scope badges, and expiry without redundant environment text, plus per-row loading', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['iam.multi_team'],
+      },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [{ team: { id: 'team_alpha', slug: 'alpha', displayName: 'Alpha' }, member: { role: 'OWNER' } }],
+    });
+    mocks.listPersonalAccessTokens.mockResolvedValue({
+      items: [
+        makePersonalAccessToken({
+          id: 'pat_1',
+          name: 'Laptop CLI',
+          tokenPrefix: 'mc_pat_test_1111aaaa',
+          environment: 'test',
+          scopedTeamId: 'team_alpha',
+          scopes: ['iam:self:read', 'iam:team:read'],
+        }),
+        makePersonalAccessToken({
+          id: 'pat_2',
+          name: 'Backup CLI',
+          tokenPrefix: 'mc_pat_live_9999ijkl',
+          scopes: ['iam:self:read'],
+        }),
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+
+    renderCard();
+
+    expect(await screen.findByText('Laptop CLI')).toBeTruthy();
+    expect(await screen.findByText('Team: Alpha')).toBeTruthy();
+    const description = screen.getByText(/mc_pat_test_1111aaaa…/);
+    expect(description.textContent).not.toContain('· test ·');
+    expect(description.textContent).toContain('2 scopes');
+    expect(description.textContent).toContain('Expires');
+
+    let resolveRevoke!: (val: unknown) => void;
+    mocks.revokePersonalAccessToken.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRevoke = resolve;
+        }),
+    );
+
+    const revokeButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Revoke' });
+    const rotateButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Rotate' });
+    await user.click(revokeButtons[0]);
+
+    await waitFor(() => {
+      expect(revokeButtons[0]?.getAttribute('data-loading')).toBe('true');
+      expect(revokeButtons[1]?.getAttribute('data-loading')).toBeNull();
+      expect(revokeButtons[1]?.disabled).toBe(true);
+      expect(rotateButtons[0]?.disabled).toBe(true);
+    });
+
+    resolveRevoke({});
+  });
+});
