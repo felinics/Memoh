@@ -17,7 +17,7 @@ render_args=(-profile="${PROFILE:-rich}" -render-oidc-only -oidc-out="${oidc_out
 if [ "$#" -gt 0 ]; then
   render_args+=("$@")
 fi
-go run ./cmd/seed "${render_args[@]}"
+go run ./server/cmd/seed "${render_args[@]}"
 
 if [ "${OBS:-0}" = "1" ]; then
   docker compose -f deploy/dev/compose.yaml --profile obs up -d --wait
@@ -30,6 +30,6 @@ export DEV_CONFIG="${cfg}"
 "${SCRIPT_DIR}/seed.sh" "$@"
 
 if [ "${WATCH:-1}" = "0" ]; then
-  exec go run ./cmd/memoh-oss -config "${cfg}"
+  exec go run ./server/cmd/memoh-oss -config "${cfg}"
 fi
-exec air -c .air.toml
+exec air -c server/.air.toml

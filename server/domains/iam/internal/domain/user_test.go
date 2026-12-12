@@ -1,0 +1,119 @@
+package domain_test
+
+import (
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+)
+
+func TestUserAggregateLifecycleAndAntiLockout(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	uid := public.NewUserID()
+
+	user, evt, err := domain.NewUser(uid, "  Alice@Example.COM ", "Alice", "en-US", now)
+	if err != nil {
+		t.Fatalf("NewUser failed: %v", err)
+	}
+	if user.Record.EmailNormalized != "alice@example.com" || evt.UserID != uid.UUID() {
+		t.Fatalf("unexpected user/event: user=%+v evt=%+v", user.Record, evt)
+	}
+
+	if _, _, badErr := domain.NewUser(uid, "not-an-email", "Alice", "en-US", now); badErr == nil {
+		t.Fatal("expected invalid email to fail")
+	}
+
+	// UpdateProfile rejects empty or control-char names, updates valid ones.
+	badName := "bad\nname"
+	_ = apperrtest.RequireError(t, user.UpdateProfile(&badName, nil, now.Add(time.Minute)), apperr.KindInvalidInput, public.CodeInvalidInput)
+	emptyName := "   "
+	_ = apperrtest.RequireError(t, user.UpdateProfile(&emptyName, nil, now.Add(time.Minute)), apperr.KindInvalidInput, public.CodeInvalidInput)
+
+	newName := "Alice Lovelace"
+	newLoc := "zh-CN"
+	if updateErr := user.UpdateProfile(&newName, &newLoc, now.Add(2*time.Minute)); updateErr != nil {
+		t.Fatalf("UpdateProfile failed: %v", updateErr)
+	}
+	if user.Record.DisplayName != "Alice Lovelace" || user.Record.Locale != "zh-CN" {
+		t.Fatalf("unexpected updated profile: %+v", user.Record)
+	}
+
+	// Anti-lockout: no primary email, single passkey -> cannot delete last passkey.
+	pk1 := uuid.NewV7()
+	pk2 := uuid.NewV7()
+	user.Factors = domain.EnrolledFactors{
+		PasskeyIDs:                 []uuid.UUID{pk1},
+		HasVerifiedTOTP:            true,
+		OAuthProviders:             nil,
+		PrimaryEmailLoginAvailable: false,
+	}
+	_ = apperrtest.RequireError(t, user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorPasskey, PasskeyID: pk1}), apperr.KindPrecondition, public.CodeAntiLockout)
+
+	// Adding second passkey allows removing pk1.
+	user.Factors.PasskeyIDs = []uuid.UUID{pk1, pk2}
+	if removeErr := user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorPasskey, PasskeyID: pk1}); removeErr != nil {
+		t.Fatalf("expected removal of pk1 when pk2 exists to succeed, got %v", removeErr)
+	}
+
+	// Removing OAuth when it is the only login path (email OTP unavailable, no passkeys) -> AntiLockout.
+	user.Factors = domain.EnrolledFactors{
+		OAuthProviders:             []string{"google"},
+		PrimaryEmailLoginAvailable: false,
+	}
+	_ = apperrtest.RequireError(t, user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorOAuth, Provider: "google"}), apperr.KindPrecondition, public.CodeAntiLockout)
+
+	// Removing OAuth when email login IS available -> succeeds.
+	user.Factors.PrimaryEmailLoginAvailable = true
+	if unlinkErr := user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorOAuth, Provider: "google"}); unlinkErr != nil {
+		t.Fatalf("expected OAuth unlink when email login available to succeed, got %v", unlinkErr)
+	}
+
+	// Tombstone email cannot disable TOTP if no passkey remains.
+	tombstoneEmailUser := domain.RehydrateUser(public.User{
+		ID:              uid,
+		EmailNormalized: "erased@tombstone.invalid",
+		Status:          public.UserActive,
+	}, domain.EnrolledFactors{
+		HasVerifiedTOTP: true,
+	})
+	// NormalizeIdentityEmail allows @tombstone.invalid unless PrimaryEmailLoginAvailable is false.
+	// When PrimaryEmailLoginAvailable is false and no passkey/oauth exists, TOTP cannot be disabled.
+	_ = apperrtest.RequireError(t, tombstoneEmailUser.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorTOTP}), apperr.KindPrecondition, public.CodeAntiLockout)
+
+	// Tombstone blocks when user is sole owner of any team.
+	soleTeam := public.NewTeamID()
+	_, err = user.Tombstone([]public.TeamID{soleTeam}, now.Add(3*time.Minute))
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeSoleOwnerMustTransferOrDeleteTeam)
+
+	delEvt, err := user.Tombstone(nil, now.Add(4*time.Minute))
+	if err != nil {
+		t.Fatalf("Tombstone failed: %v", err)
+	}
+	if user.Record.Status != public.UserDeletedTombstone || delEvt.UserID != uid.UUID() {
+		t.Fatalf("unexpected tombstone result: status=%s evt=%+v", user.Record.Status, delEvt)
+	}
+	// Inactive user rejects further profile edits.
+	_ = apperrtest.RequireError(t, user.UpdateProfile(&newName, nil, now.Add(5*time.Minute)), apperr.KindPermissionDenied, public.CodeUserInactive)
+
+	// Suspend and Unsuspend transitions.
+	suspUser, _, err := domain.NewUser(public.NewUserID(), "susp@example.com", "Susp", "en-US", now)
+	if err != nil {
+		t.Fatalf("NewUser failed: %v", err)
+	}
+	_ = apperrtest.RequireError(t, suspUser.Unsuspend(now), apperr.KindPrecondition, public.CodeUserInvalidState)
+	if err := suspUser.Suspend(now.Add(time.Minute)); err != nil || suspUser.Record.Status != public.UserSuspended {
+		t.Fatalf("Suspend failed: status=%s err=%v", suspUser.Record.Status, err)
+	}
+	_ = apperrtest.RequireError(t, suspUser.Suspend(now.Add(2*time.Minute)), apperr.KindPrecondition, public.CodeUserInvalidState)
+	_ = apperrtest.RequireError(t, suspUser.RequireActive(), apperr.KindPermissionDenied, public.CodeUserInactive)
+	if err := suspUser.Unsuspend(now.Add(3 * time.Minute)); err != nil || suspUser.Record.Status != public.UserActive {
+		t.Fatalf("Unsuspend failed: status=%s err=%v", suspUser.Record.Status, err)
+	}
+	_ = apperrtest.RequireError(t, user.Suspend(now), apperr.KindPrecondition, public.CodeUserInvalidState)
+}

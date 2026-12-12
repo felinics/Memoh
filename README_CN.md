@@ -10,8 +10,8 @@ Memoh 是一个可自托管的开源平台，提供身份认证、团队访问�
 - **静态注册准入**：两个配置开关（`iam.admission.open_signup`、`iam.admission.allow_team_invite_signup`）在首位 Owner 注册后默认将实例收紧为仅限邀请注册。
 - **不降级 RLS 的单租户与多租户**：默认运行于单一共享工作区（`public.iam_instance_state`），全程坚守 PostgreSQL 18 `FORCE ROW LEVEL SECURITY` 与最小权限角色（零 `BYPASSRLS`），可零数据迁移切换至多租户团队。
 - **零 Redis 与零配置文件启动**：可仅凭 `MEMOH_*` 环境变量启动（只需 `MEMOH_DB__DSN` 与 `MEMOH_SECURITY__SECRET_KEY`），经 HKDF 派生子密钥；`redis.addrs` 为空时降级为进程内存限流。
-- **`memoh` CLI 与机器凭证**：基于浏览器的 RFC 8628 设备登录、作用域受限的个人访问令牌（`mc_pat_*`）、团队 API Key（`mc_tk_*`）、轮换宽限期、`--output table|json` 输出与 sysexits 风格退出码。CLI 构建于仅依赖标准库的 `kernel/clikit` 工具包之上。
-- **个人站内信与 4NF 渠道偏好**：基于 `FORCE RLS` 隔离的个人收件箱（`public.notif_inbox_items`）、单渠道偏好继承（`public.notif_preferences`）、纯文本 `text/template` + `kernel/i18n` 多语言、运行时覆写与开放的 `spi.Extension` 扩展点。
+- **`memoh` CLI 与机器凭证**：基于浏览器的 RFC 8628 设备登录、作用域受限的个人访问令牌（`mc_pat_*`）、团队 API Key（`mc_tk_*`）、轮换宽限期、`--output table|json` 输出与 sysexits 风格退出码。CLI 构建于仅依赖标准库的 `cli/clikit` 工具包之上。
+- **个人站内信与 4NF 渠道偏好**：基于 `FORCE RLS` 隔离的个人收件箱（`public.notif_inbox_items`）、单渠道偏好继承（`public.notif_preferences`）、纯文本 `text/template` + `server/kernel/i18n` 多语言、运行时覆写与开放的 `spi.Extension` 扩展点。
 - **强类型接口契约**：基于 ConnectRPC v2 与 Protobuf（`memoh.*`），离线确定性生成 Go 与 TypeScript SDK（`@memoh/api-sdk`）。
 
 ## 快速自托管（Docker Compose）
@@ -31,7 +31,7 @@ docker compose -f deploy/compose.yaml up -d
 安装 CLI 并通过浏览器登录：
 
 ```sh
-go install github.com/felinics/memoh/v2/cmd/memoh@latest
+go install github.com/felinics/memoh/v2/cli/memoh@latest
 memoh --server http://127.0.0.1:18080 auth login
 memoh auth whoami
 memoh team list --output json

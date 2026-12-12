@@ -50,14 +50,14 @@ Thank you for your interest in contributing to Memoh. This guide describes the l
 
 - All source files (`.go`, `.proto`, `.sql`, `.ts`, `.tsx`, `.yaml`, `.yml`, `mise.toml`), code comments, and runtime log messages must be written in **English** (excluding localized message/template bundles under `locales/` or `dist/`).
 - All repository guidance, PR/issue templates, CI messages, and primary documentation files (`*.md`) must be written in **English**, except explicit localized mirrors such as `README_CN.md`.
-- Keep `docs/` strictly scoped to the 3 self-hosting guides ([`docs/self-hosting.md`](docs/self-hosting.md), [`docs/authentication.md`](docs/authentication.md), and [`docs/notifications-and-inbox.md`](docs/notifications-and-inbox.md)); do not add extra guides or generated schema dictionaries into `docs/`. The repository ships `tools/schemadoc` (`go run ./tools/schemadoc`) as a standalone pure-Go SQL schema dictionary and ERD generator when you want to inspect or validate migration schemas offline.
-- Automated checks in `policy/docs_policy_test.go` enforce language hygiene and zero broken relative Markdown links.
+- Keep `docs/` strictly scoped to the 3 self-hosting guides ([`docs/self-hosting.md`](docs/self-hosting.md), [`docs/authentication.md`](docs/authentication.md), and [`docs/notifications-and-inbox.md`](docs/notifications-and-inbox.md)); do not add extra guides or generated schema dictionaries into `docs/`. The repository ships `server/tools/schemadoc` (`go run ./server/tools/schemadoc`) as a standalone pure-Go SQL schema dictionary and ERD generator when you want to inspect or validate migration schemas offline.
+- Automated checks in `server/policy/docs_policy_test.go` enforce language hygiene and zero broken relative Markdown links.
 
 ### Architecture & Boundary Guardrails
 
 - **Domain Layering**: Keep domain logic pure in `internal/domain/`, repository/external contracts in `internal/ports/`, orchestration in `internal/service/<feature>/`, SQL adapters in `internal/store/`, ConnectRPC/HTTP handlers in `internal/transport/`, background workers in `internal/jobs/`, and optional single-domain integration tests in test-only `internal/integration/`.
-- **Database Safety**: Access PostgreSQL only through `kernel/db` opaque helpers (`WithinTeamTx`, `WithinTeamRead`, `WithinGlobalTx`, `WithinSystemRead`). Never add cross-domain foreign keys or joins; every tenant-scoped table must enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`.
-- **Zero `if dev` & Zero Build Tags**: Never guard dev logic with build tags or environment-name checks inside production packages. Keep seeding and simulation strictly in `cmd/seed` and `tools/devsim`.
+- **Database Safety**: Access PostgreSQL only through `server/kernel/db` opaque helpers (`WithinTeamTx`, `WithinTeamRead`, `WithinGlobalTx`, `WithinSystemRead`). Never add cross-domain foreign keys or joins; every tenant-scoped table must enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`.
+- **Zero `if dev` & Zero Build Tags**: Never guard dev logic with build tags or environment-name checks inside production packages. Keep seeding and simulation strictly in `server/cmd/seed` and `server/tools/devsim`.
 - **Protobuf Contracts**: Declare packages under `memoh.<domain>.v1` in `api/proto/` (and cluster-internal S2S protos under `api/proto-internal/memoh/<domain>/<capability>/v1`). Avoid cross-language reserved keywords (`internal`, `private`, `public`, etc.) as package segments and annotate every service/RPC with `memoh.common.v1.service_auth` and `memoh.common.v1.method_auth`.
 - **Testing**: Include unit tests for pure domain logic and PostgreSQL-backed integration tests for store, RLS, and service invariants. Always verify with `-race`.
 

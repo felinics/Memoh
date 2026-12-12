@@ -4,5 +4,5 @@ set -euo pipefail
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "${tmpdir}"' EXIT
-go run ./tools/configschema -out "${tmpdir}"
+go run ./server/tools/configschema -out "${tmpdir}"
 diff -ru deploy/configs/schemas "${tmpdir}/schemas"

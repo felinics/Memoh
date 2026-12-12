@@ -1,14 +1,14 @@
 # Personal inbox, preferences, and localization
 
-Memoh ships with a self-hosted personal in-app inbox and a 4NF per-channel preference engine (`domains/notifications`). It stores personal alerts and user preferences in PostgreSQL 18 under actor-scoped `FORCE ROW LEVEL SECURITY`, with no outbound email, SMTP, or site-wide banner coupling.
+Memoh ships with a self-hosted personal in-app inbox and a 4NF per-channel preference engine (`server/domains/notifications`). It stores personal alerts and user preferences in PostgreSQL 18 under actor-scoped `FORCE ROW LEVEL SECURITY`, with no outbound email, SMTP, or site-wide banner coupling.
 
 ## Scope and boundaries
 
-The `domains/notifications` module enforces three design boundaries:
+The `server/domains/notifications` module enforces three design boundaries:
 
 - Personal in-app inbox (`public.notif_inbox_items`). Stores actor-isolated alerts and notices (`InboxItemID` prefix `ntfi_`). Supports optional `scope_team_id`, idempotent `dedup_key`, relative `action_path` validation, keyset pagination, and read-state filters (`READ_STATE_FILTER_UNSPECIFIED` for all, `READ_STATE_FILTER_UNREAD`, and `READ_STATE_FILTER_READ`).
 - 4NF per-channel preferences (`public.notif_preferences`). Stores atomic single-channel override rows keyed by `(user_id, scope_team_id, category, channel)` using PostgreSQL 18 `UNIQUE NULLS NOT DISTINCT`. Account-global defaults use `scope_team_id IS NULL`, and updating one channel never alters sibling channels or their inheritance state.
-- Account-scoped API only. `memoh-oss` exposes only `memoh.notifications.v1.NotificationService` (8 account-scoped RPCs) and advertises `"notifications.in_app"` in `SiteService/GetSiteMeta` (`capabilities.features`) via `kernel/app.FeatureProvider`. Outbound transactional email and site-wide announcements stay decoupled behind `domains/iam/spi.OutboundMailer` and `domains/notifications/spi.Extension`.
+- Account-scoped API only. `memoh-oss` exposes only `memoh.notifications.v1.NotificationService` (8 account-scoped RPCs) and advertises `"notifications.in_app"` in `SiteService/GetSiteMeta` (`capabilities.features`) via `server/kernel/app.FeatureProvider`. Outbound transactional email and site-wide announcements stay decoupled behind `server/domains/iam/spi.OutboundMailer` and `server/domains/notifications/spi.Extension`.
 
 ## Customer ConnectRPC API
 
@@ -39,7 +39,7 @@ Personal inbox items and preferences enforce five rules:
 
 ## Plain-text inbox templates and runtime overrides
 
-Built-in inbox templates use pure Go `text/template` and `kernel/i18n` JSON message catalogs. No HTML compiler, CSS inliner, or Node.js runtime is required.
+Built-in inbox templates use pure Go `text/template` and `server/kernel/i18n` JSON message catalogs. No HTML compiler, CSS inliner, or Node.js runtime is required.
 
 ### Hybrid render-at-read and snapshot fallback
 
@@ -116,5 +116,5 @@ Host compositions embedding `github.com/felinics/memoh/v2` can extend notificati
 
 | Interface | Extension point | Capabilities |
 | --- | --- | --- |
-| `domains/notifications/spi.Extension` | `bootstrap.Extension.Notifications` | Registers extra plain-text `InboxTemplatePack` and `InboxTemplateSpec` definitions (supporting optional `DecodeJSON` or default `map[string]any` decoding via `RenderFromJSON`), `CategorySpec` entries, and 4NF `PreferenceChannel` entries. Modules adding outbound channels also implement `kernel/app.FeatureProvider` to advertise their tags alongside `"notifications.in_app"`. |
-| `domains/iam/spi.OutboundMailer` | `bootstrap.Extension.IAM.Mailer` | Injects a transactional mailer that returns `kernel/jobs.BatchItem` values enqueued atomically inside IAM database transactions. |
+| `server/domains/notifications/spi.Extension` | `server/bootstrap.Extension.Notifications` | Registers extra plain-text `InboxTemplatePack` and `InboxTemplateSpec` definitions (supporting optional `DecodeJSON` or default `map[string]any` decoding via `RenderFromJSON`), `CategorySpec` entries, and 4NF `PreferenceChannel` entries. Modules adding outbound channels also implement `server/kernel/app.FeatureProvider` to advertise their tags alongside `"notifications.in_app"`. |
+| `server/domains/iam/spi.OutboundMailer` | `server/bootstrap.Extension.IAM.Mailer` | Injects a transactional mailer that returns `server/kernel/jobs.BatchItem` values enqueued atomically inside IAM database transactions. |

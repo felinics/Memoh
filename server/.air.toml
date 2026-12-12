@@ -1,0 +1,24 @@
+# Hot-reload configuration for standalone Memoh OSS (github.com/felinics/memoh/v2).
+# Invoke from the repository root: air -c server/.air.toml
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "GOWORK=off go build -o ./tmp/memoh-oss ./server/cmd/memoh-oss"
+  full_bin = "./tmp/memoh-oss -config \"${DEV_CONFIG:-deploy/configs/oss.yaml}\""
+  include_ext = ["go", "yaml", "tmpl", "json"]
+  exclude_dir = ["tmp", ".air", ".git", ".github", "api/gen", "server/e2e", "apps", "packages", "docs", "node_modules", "deploy/dev/postgres"]
+  exclude_regex = ["_test\\.go$"]
+  exclude_unchanged = true
+  delay = 500
+  stop_on_error = true
+  send_interrupt = true
+  kill_delay = "5s"
+  log = "air.log"
+
+[log]
+  time = false
+  main_only = false
+
+[misc]
+  clean_on_exit = true

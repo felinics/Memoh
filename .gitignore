@@ -3,6 +3,7 @@ bin/
 /dist/
 /tmp/
 .air/
+/memoh
 /memoh-oss
 /seed
 *.exe
@@ -31,4 +32,5 @@ mise.local.toml
 # Frontend workspace
 node_modules/
 .pnpm-store/
-web/**/dist/
+apps/**/dist/
+packages/**/dist/

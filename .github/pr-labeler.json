@@ -5,8 +5,8 @@
     "**/*.gen.md",
     "deploy/configs/**/*.schema.json",
     "**/dist/**",
-    "web/packages/*/src/gen/**",
-    "web/pnpm-lock.yaml",
+    "packages/*/src/gen/**",
+    "pnpm-lock.yaml",
     "go.sum"
   ],
   "size_thresholds": [
@@ -27,16 +27,16 @@
     "chore": "chore"
   },
   "risk_rules": {
-    "risk:migrations": ["db/migrations/**"],
-    "risk:auth": ["domains/iam/**", "kernel/authctx/**", "kernel/crypto/**"],
+    "risk:migrations": ["server/db/migrations/**"],
+    "risk:auth": ["server/domains/iam/**", "server/kernel/authctx/**", "server/kernel/crypto/**"],
     "risk:kernel": [
-      "kernel/db/**",
-      "kernel/httpkit/**",
-      "kernel/rpckit/**",
-      "kernel/jobs/**",
-      "kernel/events/**"
+      "server/kernel/db/**",
+      "server/kernel/httpkit/**",
+      "server/kernel/rpckit/**",
+      "server/kernel/jobs/**",
+      "server/kernel/events/**"
     ],
-    "risk:policy": ["policy/**", ".golangci.yml", "tools/migrationlint/**"],
+    "risk:policy": ["server/policy/**", ".golangci.yml", "server/tools/migrationlint/**"],
     "risk:ci": [".github/**", ".githooks/**", "Dockerfile", "mise.toml", ".mise/**"]
   }
 }

@@ -7,4 +7,4 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
 
 ensure_oss_web_deps
-exec pnpm --dir web/apps/web run dev
+exec pnpm --dir apps/web run dev

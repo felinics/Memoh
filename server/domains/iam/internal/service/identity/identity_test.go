@@ -1,0 +1,293 @@
+package identity_test
+
+import (
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
+	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
+)
+
+func TestIdentityGDPRErasureNoDeadlockAndCancelRateLimit(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "erase@example.com", "erase@example.com"
+	})
+	sess := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = now.Add(time.Hour)
+		s.StepUpVerifiedAt = &now
+	})
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Sessions.Seed(sess)
+	st.Maintenance.SetReturnCount(7)
+
+	limiter := redistest.NewFakeRateLimiter(true)
+	tx := &dbtest.FakeTeamTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return now })
+	settings := shared.CustomerSettings{
+		Admission:    public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true},
+		StepUpWindow: 5 * time.Minute,
+	}
+	admission := iamtest.NewFakeSignupAdmissionHook()
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
+
+	teamSvc := team.New(team.Deps{
+		Tx: tx, Teams: st.Teams, TeamMembers: st.Teams, TeamPurge: st.Teams,
+		Events: pub, Sessions: sessions, Security: security, Clock: clock, Settings: settings,
+	})
+	svc := identity.New(identity.Deps{
+		Tx:              tx,
+		Users:           st.Users,
+		Teams:           st.Teams,
+		TeamMembers:     st.Teams,
+		SessionRepo:     st.Sessions,
+		OTP:             st.OTP,
+		EmailChanges:    st.EmailChanges,
+		Maintenance:     st.Maintenance,
+		Events:          pub,
+		GlobalEvents:    pub,
+		SignupAdmission: admission,
+		TeamSvc:         teamSvc,
+		Sessions:        sessions,
+		Security:        security,
+		Rates:           rates,
+		Clock:           clock,
+		Settings:        settings,
+	})
+
+	// 1. GetMe populates step_up_expires_at when active, omits when PAT (nil session) or expired.
+	meUser, stepUpExp, err := svc.GetMe(t.Context(), user.ID, sess.ID)
+	wantExp := now.Add(settings.StepUpWindow)
+	if err != nil || meUser.ID != user.ID || stepUpExp == nil || !stepUpExp.Equal(wantExp) {
+		t.Fatalf("GetMe(active step-up) = (%+v, %v, %v), want stepUpExp=%v", meUser, stepUpExp, err, wantExp)
+	}
+	_, patStepUpExp, err := svc.GetMe(t.Context(), user.ID, uuid.Nil())
+	if err != nil || patStepUpExp != nil {
+		t.Fatalf("GetMe(PAT) = (%v, %v), want nil stepUpExp", patStepUpExp, err)
+	}
+
+	// 2. AbortPendingEmailChange cancels pending request, audits it, and does NOT revoke sessions.
+	abortedID := uuid.NewV7()
+	st.EmailChanges.SetAbortedIDs(abortedID)
+	if abortErr := svc.AbortPendingEmailChange(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}); abortErr != nil {
+		t.Fatalf("AbortPendingEmailChange failed: %v", abortErr)
+	}
+	if st.EmailChanges.AbortCalls() != 1 || st.Sessions.RevokeCalls() != 0 {
+		t.Fatalf("AbortPendingEmailChange abortCalls=%d revokedCalls=%d, want 1 and 0", st.EmailChanges.AbortCalls(), st.Sessions.RevokeCalls())
+	}
+	events := st.SecurityEvents.Events()
+	if len(events) == 0 || events[len(events)-1].Action != shared.AuditUserEmailChangeAborted || events[len(events)-1].TargetID != abortedID.String() {
+		t.Fatalf("expected AuditUserEmailChangeAborted event, got %+v", events)
+	}
+
+	// 3. DeleteMyAccount tombstones user cleanly and notifies SignupAdmissionHook.
+	if delErr := svc.DeleteMyAccount(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}); delErr != nil {
+		t.Fatalf("DeleteMyAccount failed: %v", delErr)
+	}
+	storedUser, _ := st.Users.Get(user.ID)
+	if !st.Users.Tombstoned() || storedUser.Status != public.UserDeletedTombstone {
+		t.Fatalf("expected user tombstoned, got %+v", storedUser)
+	}
+	if erased := admission.ErasedEmails(); len(erased) != 1 || erased[0] != "erase@example.com" {
+		t.Fatalf("expected EraseCustomerAdmissionTx for erase@example.com, got %v", erased)
+	}
+
+	// 4. PurgeExpiredOperationalStateBatch delegates bounded batch limit.
+	deleted, err := svc.PurgeExpiredOperationalStateBatch(t.Context(), now, 500)
+	if err != nil || deleted != 7 || st.Maintenance.LastLimit() != 500 {
+		t.Fatalf("PurgeExpiredOperationalStateBatch = (%d, %v, limit=%d)", deleted, err, st.Maintenance.LastLimit())
+	}
+
+	// 5. CancelEmailChange enforces IP rate limiting.
+	limiter.SetAllow(false)
+	err = svc.CancelEmailChange(t.Context(), "any-token", "198.51.100.9")
+	_ = apperrtest.RequireKind(t, err, apperr.KindRateLimited)
+
+	// 6. Email-dependent flows fail cleanly with CodeEmailDeliveryUnavailable when Mailer == nil.
+	limiter.SetAllow(true)
+	_, otpErr := svc.SendEmailOTP(t.Context(), public.SendEmailOTPInput{Email: "nomail@example.com", ClientIP: "198.51.100.1"}, "en-US")
+	_ = apperrtest.RequireError(t, otpErr, apperr.KindPrecondition, public.CodeEmailDeliveryUnavailable)
+
+	_, beginErr := svc.BeginEmailChange(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, "next@example.com", "198.51.100.1")
+	_ = apperrtest.RequireError(t, beginErr, apperr.KindPrecondition, public.CodeEmailDeliveryUnavailable)
+
+	_, confirmErr := svc.ConfirmEmailChange(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, public.EmailChangeProof{RequestID: uuid.NewV7(), NewCode: "123456"})
+	_ = apperrtest.RequireError(t, confirmErr, apperr.KindPrecondition, public.CodeEmailDeliveryUnavailable)
+}
+
+func TestCancelEmailChangeBumpsCredentialsRevokedAt(t *testing.T) {
+	t.Parallel()
+
+	currentNow := iamtest.DefaultNow()
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "victim@example.com", "victim@example.com"
+	})
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+
+	cancelToken, _, cancelDigest, err := crypto.GenerateStructuredToken("mc_ecc", 32)
+	if err != nil {
+		t.Fatalf("GenerateStructuredToken: %v", err)
+	}
+	reqID := uuid.NewV7()
+	changeAgg, err := domain.NewEmailChange(reqID, user.ID, user.EmailNormalized, "attacker@example.com", false, 30*time.Minute, currentNow.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("NewEmailChange: %v", err)
+	}
+	changeAgg.Record.CancelDigest = cancelDigest[:]
+	if insErr := st.EmailChanges.InsertEmailChange(t.Context(), db.GlobalTx{}, changeAgg.Record); insErr != nil {
+		t.Fatalf("InsertEmailChange: %v", insErr)
+	}
+
+	limiter := redistest.NewFakeRateLimiter(true)
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return currentNow })
+	settings := shared.CustomerSettings{
+		Admission: public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true},
+	}
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
+
+	svc := identity.New(identity.Deps{
+		Users:        st.Users,
+		EmailChanges: st.EmailChanges,
+		Sessions:     sessions,
+		Security:     security,
+		Rates:        rates,
+		Clock:        clock,
+		Settings:     settings,
+	})
+
+	if err := svc.CancelEmailChange(t.Context(), cancelToken, "198.51.100.77"); err != nil {
+		t.Fatalf("CancelEmailChange failed: %v", err)
+	}
+	updated, ok := st.Users.Get(user.ID)
+	if !ok {
+		t.Fatal("user missing from store")
+	}
+	if updated.CredentialsRevokedAt == nil || !updated.CredentialsRevokedAt.Equal(currentNow) {
+		t.Fatalf("CredentialsRevokedAt = %v, want %v", updated.CredentialsRevokedAt, currentNow)
+	}
+	events := st.SecurityEvents.Events()
+	if len(events) == 0 || events[len(events)-1].Action != shared.AuditUserEmailChangeCanceled {
+		t.Fatalf("expected AuditUserEmailChangeCanceled event, got %+v", events)
+	}
+
+	// Replaying an already-canceled token must be an idempotent no-op without re-bumping the watermark.
+	firstRevokedAt := *updated.CredentialsRevokedAt
+	currentNow = currentNow.Add(5 * time.Minute)
+	if err := svc.CancelEmailChange(t.Context(), cancelToken, "198.51.100.77"); err != nil {
+		t.Fatalf("CancelEmailChange replay failed: %v", err)
+	}
+	replayed, _ := st.Users.Get(user.ID)
+	if replayed.CredentialsRevokedAt == nil || !replayed.CredentialsRevokedAt.Equal(firstRevokedAt) {
+		t.Fatalf("CredentialsRevokedAt after replay = %v, want unchanged %v", replayed.CredentialsRevokedAt, firstRevokedAt)
+	}
+}
+
+func TestListSessionsKeysetPagination(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "sessions@example.com", "sessions@example.com"
+	})
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+
+	s1 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-3 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	s2 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-2 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	s3 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-1 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	expired := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now
+		s.ExpiresAt = now.Add(-time.Second)
+	})
+	st.Sessions.Seed(s1, s2, s3, expired)
+
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return now })
+	settings := shared.CustomerSettings{}
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
+	svc := identity.New(identity.Deps{
+		Users:        st.Users,
+		SessionRepo:  st.Sessions,
+		Sessions:     sessions,
+		Security:     security,
+		CursorSealer: iamtest.NewTestCursorSealer(),
+		Clock:        clock,
+		Settings:     settings,
+	})
+
+	// Descending created_at order: s3, s2 on page 1; s1 on page 2; expired omitted.
+	p1, err := svc.ListSessions(t.Context(), public.ListSessionsInput{
+		UserID:           user.ID,
+		CurrentSessionID: s2.ID,
+		PageSize:         2,
+	})
+	if err != nil || len(p1.Items) != 2 || p1.NextPageToken == "" || p1.PrevPageToken != "" ||
+		p1.Items[0].ID != s3.ID || p1.Items[0].Current ||
+		p1.Items[1].ID != s2.ID || !p1.Items[1].Current {
+		t.Fatalf("ListSessions page 1 = (%+v, %v)", p1, err)
+	}
+
+	p2, err := svc.ListSessions(t.Context(), public.ListSessionsInput{
+		UserID:           user.ID,
+		CurrentSessionID: s2.ID,
+		PageSize:         2,
+		PageToken:        p1.NextPageToken,
+	})
+	if err != nil || len(p2.Items) != 1 || p2.NextPageToken != "" || p2.PrevPageToken == "" || p2.Items[0].ID != s1.ID || p2.Items[0].Current {
+		t.Fatalf("ListSessions page 2 = (%+v, %v)", p2, err)
+	}
+
+	// Bidirectional walk back to Page 1 preserves forward display order (s3, s2).
+	backToP1, err := svc.ListSessions(t.Context(), public.ListSessionsInput{
+		UserID:           user.ID,
+		CurrentSessionID: s2.ID,
+		PageSize:         2,
+		PageToken:        p2.PrevPageToken,
+	})
+	if err != nil || len(backToP1.Items) != 2 || backToP1.PrevPageToken != "" || backToP1.NextPageToken == "" ||
+		backToP1.Items[0].ID != s3.ID || backToP1.Items[1].ID != s2.ID || !backToP1.Items[1].Current {
+		t.Fatalf("ListSessions prev -> page 1 = (%+v, %v)", backToP1, err)
+	}
+
+	// Invalid page_size and malformed page_token return KindInvalidInput.
+	_, err = svc.ListSessions(t.Context(), public.ListSessionsInput{UserID: user.ID, CurrentSessionID: s2.ID, PageSize: -5})
+	_ = apperrtest.RequireKind(t, err, apperr.KindInvalidInput)
+	_, err = svc.ListSessions(t.Context(), public.ListSessionsInput{UserID: user.ID, CurrentSessionID: s2.ID, PageToken: "bad-token"})
+	_ = apperrtest.RequireKind(t, err, apperr.KindInvalidInput)
+}

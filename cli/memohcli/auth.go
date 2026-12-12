@@ -16,8 +16,8 @@ import (
 
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
-	iampub "github.com/felinics/memoh/v2/domains/iam/public"
-	"github.com/felinics/memoh/v2/kernel/clikit"
+	"github.com/felinics/memoh/v2/cli/clikit"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 )
 
 const (

@@ -25,11 +25,11 @@ export const HIGH_SENSITIVITY_LINTERS = new Set([
 ]);
 
 export const DEFAULT_HIGH_RISK_PATTERNS = [
-  "db/migrations/**",
-  "policy/**",
+  "server/db/migrations/**",
+  "server/policy/**",
   ".golangci.yml",
   ".github/workflows/**",
-  "domains/iam/**",
+  "server/domains/iam/**",
 ];
 
 const JS_TS_EXT_RE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;

@@ -1,0 +1,530 @@
+// Command memoh-oss runs the self-contained Open-Source Memoh server and River workers in a single binary.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/felinics/memoh/v2/server/bootstrap"
+	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
+	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
+	"github.com/felinics/memoh/v2/server/kernel/config"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
+	"github.com/felinics/memoh/v2/server/kernel/telemetry"
+)
+
+const (
+	serviceName              = "memoh-oss"
+	envPrefix                = "MEMOH_"
+	publicHTTPAddrEnv        = envPrefix + "PUBLIC_HTTP__ADDR"
+	telemetryShutdownTimeout = 5 * time.Second
+)
+
+type ossRuntimeDeps struct {
+	pool          *db.Pool
+	workerPool    *db.Pool
+	storageClient *storage.Client
+	redisClient   *redis.Client
+	enqueuer      jobs.Enqueuer
+	readyChecks   []httpkit.ReadinessCheck
+	mp            metric.MeterProvider
+	tp            trace.TracerProvider
+	logger        *slog.Logger
+}
+
+func defaultOSSConfig() bootstrap.AllInOneConfig {
+	cfg := bootstrap.DefaultAllInOneConfig()
+	cfg.Env = "production"
+	cfg.Security.TransportMode = bootstrap.TransportModePrivateNetwork
+	cfg.Telemetry = telemetry.DefaultConfig(serviceName)
+	return cfg
+}
+
+func loadOSSConfig(cfgPath string) (bootstrap.AllInOneConfig, error) {
+	var paths []string
+	if trimmed := strings.TrimSpace(cfgPath); trimmed != "" {
+		paths = []string{trimmed}
+	}
+	return config.Load(defaultOSSConfig(), paths, envPrefix)
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == resetPasswordSubcommand {
+		os.Exit(runResetPasswordCommand(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+
+	cfgPath := flag.String("config", "", "optional path to Memoh OSS YAML configuration file (omit to load purely from MEMOH_* environment variables)")
+	showVersion := flag.Bool("version", false, "print binary build version metadata and exit")
+	healthcheck := flag.Bool("healthcheck", false, "probe local /readyz endpoint and exit 0 on HTTP 200 or 1 otherwise")
+	healthcheckURL := flag.String("healthcheck-url", "", "override readiness probe URL for -healthcheck")
+	flag.Parse()
+
+	if *showVersion {
+		if err := printVersion(os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if *healthcheck {
+		os.Exit(runHealthcheck(context.Background(), *cfgPath, *healthcheckURL, os.Stderr))
+	}
+
+	bootLogger := telemetry.NewLogger(os.Stdout, slog.LevelInfo)
+	if err := run(*cfgPath); err != nil {
+		bootLogger.ErrorContext(context.Background(), "memoh_oss_failed", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+}
+
+func runHealthcheck(ctx context.Context, cfgPath, explicitURL string, stderr io.Writer) int {
+	targetURL := bootstrap.ResolveHealthcheckURL(
+		explicitURL,
+		cfgPath,
+		"public_http",
+		publicHTTPAddrEnv,
+		defaultOSSConfig().PublicHTTP.Addr,
+	)
+	if err := bootstrap.RunHealthcheck(ctx, targetURL); err != nil {
+		_, _ = fmt.Fprintf(stderr, "healthcheck failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func (d *ossRuntimeDeps) Close(ctx context.Context) {
+	if d.redisClient != nil {
+		if err := d.redisClient.Close(); err != nil && d.logger != nil {
+			d.logger.WarnContext(context.WithoutCancel(ctx), "oss_redis_close_failed", slog.String("error", err.Error()))
+		}
+	}
+	if d.workerPool != nil {
+		d.workerPool.Close()
+	}
+	if d.pool != nil {
+		d.pool.Close()
+	}
+}
+
+func (d *ossRuntimeDeps) effectiveWorkerPool() *db.Pool {
+	if d.workerPool != nil {
+		return d.workerPool
+	}
+	return d.pool
+}
+
+func (d *ossRuntimeDeps) systemReader() db.SystemReadRunner {
+	if d.workerPool != nil {
+		return d.workerPool
+	}
+	return nil
+}
+
+func openOSSRuntimeDeps(ctx context.Context, cfg bootstrap.AllInOneConfig, logger *slog.Logger, telRuntime *telemetry.Runtime) (*ossRuntimeDeps, error) {
+	mp := telRuntime.MeterProvider()
+	tp := telRuntime.TracerProvider()
+	deps, err := openOSSDBPools(ctx, cfg, logger, mp, tp)
+	if err != nil {
+		return nil, err
+	}
+
+	storageClient, err := storage.OpenOptional(
+		ctx,
+		cfg.Storage,
+		storage.WithMeterProvider(mp),
+		storage.WithTracerProvider(tp),
+	)
+	if err != nil {
+		deps.Close(ctx)
+		return nil, err
+	}
+	deps.storageClient = storageClient
+
+	if cfg.Redis.Enabled() {
+		cfg.Redis.Logger = logger
+		cfg.Redis.MeterProvider = mp
+		cfg.Redis.TracerProvider = tp
+		redisClient, redisErr := redis.Open(cfg.Redis)
+		if redisErr != nil {
+			deps.Close(ctx)
+			return nil, redisErr
+		}
+		deps.redisClient = redisClient
+	} else if logger != nil {
+		logger.InfoContext(ctx, "memoh_oss_redis_disabled",
+			slog.String("redis_mode", "in_memory_fallback"),
+		)
+	}
+
+	enqueuer, err := jobs.NewEnqueuer(deps.pool)
+	if err != nil {
+		deps.Close(ctx)
+		return nil, err
+	}
+	deps.enqueuer = enqueuer
+	deps.readyChecks = buildOSSReadinessChecks(deps)
+	return deps, nil
+}
+
+func openOSSDBPools(
+	ctx context.Context,
+	cfg bootstrap.AllInOneConfig,
+	logger *slog.Logger,
+	mp metric.MeterProvider,
+	tp trace.TracerProvider,
+) (*ossRuntimeDeps, error) {
+	deps := &ossRuntimeDeps{mp: mp, tp: tp, logger: logger}
+	pool, err := openNamedPool(ctx, cfg.DB, "app", logger, mp, tp)
+	if err != nil {
+		return nil, err
+	}
+	deps.pool = pool
+
+	if !cfg.WorkerDB.DSN.IsEmpty() {
+		deps.workerPool, err = openNamedPool(ctx, cfg.WorkerDB, "worker", logger, mp, tp)
+		if err != nil {
+			deps.Close(ctx)
+			return nil, err
+		}
+	} else if logger != nil {
+		logger.InfoContext(ctx, "memoh_oss_worker_db_fallback",
+			slog.String("worker_db_mode", "fallback_app_dsn"),
+			slog.Bool("system_reader_enabled", false),
+		)
+	}
+	return deps, nil
+}
+
+func openNamedPool(
+	ctx context.Context,
+	cfg db.PoolConfig,
+	defaultName string,
+	logger *slog.Logger,
+	mp metric.MeterProvider,
+	tp trace.TracerProvider,
+) (*db.Pool, error) {
+	if strings.TrimSpace(cfg.PoolName) == "" {
+		cfg.PoolName = defaultName
+	}
+	if logger != nil {
+		cfg.Logger = logger
+	}
+	cfg.MeterProvider = mp
+	cfg.TracerProvider = tp
+	return db.Open(ctx, cfg)
+}
+
+func buildOSSReadinessChecks(deps *ossRuntimeDeps) []httpkit.ReadinessCheck {
+	checks := []httpkit.ReadinessCheck{
+		{Name: "db", Check: deps.pool.Ping},
+	}
+	if deps.redisClient != nil {
+		checks = append(checks, httpkit.ReadinessCheck{Name: "redis", Check: deps.redisClient.Ping})
+	}
+	if deps.workerPool != nil {
+		checks = append(checks, httpkit.ReadinessCheck{Name: "worker_db", Check: deps.workerPool.Ping})
+	}
+	return checks
+}
+
+func run(cfgPath string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	cfg, err := loadOSSConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	applyBuildInfoDefaults(&cfg)
+
+	telRuntime, err := telemetry.Setup(ctx, cfg.Telemetry, bootstrap.TelemetryOptions()...)
+	if err != nil {
+		return err
+	}
+	logger := buildProcessLogger(telRuntime.Logger(), cfg.Env, cfg.CellID)
+	slog.SetDefault(logger)
+	defer func() {
+		sCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), telemetryShutdownTimeout)
+		defer cancel()
+		if shutErr := telRuntime.Shutdown(sCtx); shutErr != nil {
+			logger.WarnContext(sCtx, "telemetry_shutdown_failed", slog.String("error", shutErr.Error()))
+		}
+	}()
+
+	logger.InfoContext(ctx, "memoh_oss_starting",
+		slog.String("version", buildinfo.ServiceVersion()),
+		slog.Bool("otlp_enabled", telRuntime.Enabled()),
+		slog.Bool("error_tracking_enabled", telRuntime.ErrorTrackingEnabled()),
+		slog.Bool("internal_rpc_enabled", cfg.InternalRPC.Enabled),
+		slog.String("tenancy_mode", string(cfg.IAM.Tenancy.Mode)),
+		slog.Bool("open_signup", cfg.IAM.Admission.OpenSignup),
+		slog.Bool("allow_team_invite_signup", cfg.IAM.Admission.AllowTeamInviteSignup),
+		slog.String("transport_mode", cfg.Security.EffectiveTransportMode()),
+		slog.Bool("redis_enabled", cfg.Redis.Enabled()),
+		slog.Bool("worker_db_configured", !cfg.WorkerDB.DSN.IsEmpty()),
+	)
+
+	if runErr := runOSSWithTelemetry(ctx, stop, cfg, logger, telRuntime); runErr != nil {
+		if !errors.Is(runErr, context.Canceled) {
+			telRuntime.CaptureFatalError(ctx, runErr)
+		}
+		return runErr
+	}
+	logger.InfoContext(context.WithoutCancel(ctx), "memoh_oss_stopped")
+	return nil
+}
+
+func printVersion(w io.Writer) error {
+	_, err := fmt.Fprintln(w, buildinfo.Current().String())
+	return err
+}
+
+func applyBuildInfoDefaults(cfg *bootstrap.AllInOneConfig) {
+	if strings.TrimSpace(cfg.Telemetry.Environment) == "" {
+		cfg.Telemetry.Environment = cfg.Env
+	}
+	if strings.TrimSpace(cfg.Telemetry.SentryRelease) == "" {
+		cfg.Telemetry.SentryRelease = buildinfo.ServiceVersion()
+	}
+}
+
+func buildProcessLogger(base *slog.Logger, env, cellID string) *slog.Logger {
+	attrs := []any{slog.String("env", env)}
+	if trimmed := strings.TrimSpace(cellID); trimmed != "" {
+		attrs = append(attrs, slog.String("cell_id", trimmed))
+	}
+	return base.With(attrs...)
+}
+
+func runOSSWithTelemetry(
+	ctx context.Context,
+	stopSignals func(),
+	cfg bootstrap.AllInOneConfig,
+	logger *slog.Logger,
+	telRuntime *telemetry.Runtime,
+) error {
+	migCfg := cfg.EffectiveMigratorConfig()
+	if cfg.Migrator.DSN.IsEmpty() {
+		logger.InfoContext(ctx, "memoh_oss_migrator_dsn_fallback",
+			slog.String("fallback_dsn_field", "db.dsn"),
+		)
+	}
+	logger.InfoContext(ctx, "memoh_oss_migrating_database")
+	if migErr := bootstrap.RunMigrations(ctx, migCfg); migErr != nil {
+		return migErr
+	}
+
+	deps, err := openOSSRuntimeDeps(ctx, cfg, logger, telRuntime)
+	if err != nil {
+		return err
+	}
+	defer deps.Close(ctx)
+
+	return serveOSSRuntime(ctx, stopSignals, cfg, logger, deps)
+}
+
+func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.AllInOneConfig, logger *slog.Logger, deps *ossRuntimeDeps) error {
+	cfg.Worker.Logger = logger
+	cfg.Worker.MeterProvider = deps.mp
+	cfg.Worker.TracerProvider = deps.tp
+	apiCfg := cfg.ToAPIConfig()
+	asm, err := assembleOSSAPIAssembly(apiCfg, cfg, logger, deps)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := asm.Close(); closeErr != nil {
+			logger.WarnContext(context.WithoutCancel(ctx), "oss_assembly_close_failed", slog.String("error", closeErr.Error()))
+		}
+	}()
+
+	workerAsm, err := assembleOSSWorkerAssembly(cfg, logger, deps, asm.BreakerRegistry)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := workerAsm.Close(); closeErr != nil {
+			logger.WarnContext(context.WithoutCancel(ctx), "oss_worker_assembly_close_failed", slog.String("error", closeErr.Error()))
+		}
+	}()
+
+	bgCtx, cancelBG := context.WithCancel(context.WithoutCancel(ctx))
+	var bgWG sync.WaitGroup
+	startOSSBackgroundRunners(bgCtx, &bgWG, asm, logger)
+
+	workerClient, err := startOSSWorkerClient(ctx, deps.effectiveWorkerPool(), workerAsm.Registry, cfg.Worker)
+	if err != nil {
+		cancelBG()
+		bgWG.Wait()
+		return err
+	}
+	logger.InfoContext(ctx, "worker_client_started")
+
+	return runOSSServers(ctx, stopSignals, apiCfg, asm, workerClient, func() {
+		cancelBG()
+		bgWG.Wait()
+	}, logger)
+}
+
+func runOSSServers(
+	ctx context.Context,
+	stopSignals func(),
+	apiCfg bootstrap.APIConfig,
+	asm *bootstrap.Assembly,
+	workerClient *jobs.Client,
+	stopBG func(),
+	logger *slog.Logger,
+) error {
+	var (
+		drainOnce     sync.Once
+		workerStopErr error
+		workerDone    = make(chan struct{})
+	)
+	startWorkerDrain := func() {
+		drainOnce.Do(func() {
+			logCtx := context.WithoutCancel(ctx)
+			logger.InfoContext(logCtx, "worker_draining")
+			go func() {
+				defer close(workerDone)
+				started := time.Now()
+				workerStopErr = workerClient.Stop(logCtx)
+				durMS := time.Since(started).Milliseconds()
+				if workerStopErr != nil {
+					logger.WarnContext(logCtx, "worker_drained",
+						slog.Int64("duration_ms", durMS),
+						slog.String("error", workerStopErr.Error()),
+					)
+					return
+				}
+				logger.InfoContext(logCtx, "worker_drained", slog.Int64("duration_ms", durMS))
+			}()
+		})
+	}
+
+	servers := bootstrap.NewHTTPServers(apiCfg, asm, logger)
+	httpErr := servers.StartAndServe(ctx, logger, func() {
+		if stopSignals != nil {
+			stopSignals()
+		}
+		startWorkerDrain()
+	})
+
+	startWorkerDrain()
+	<-workerDone
+	stopBG()
+	return errors.Join(httpErr, workerStopErr)
+}
+
+func assembleOSSAPIAssembly(
+	apiCfg bootstrap.APIConfig,
+	cfg bootstrap.AllInOneConfig,
+	logger *slog.Logger,
+	deps *ossRuntimeDeps,
+) (*bootstrap.Assembly, error) {
+	return bootstrap.AssembleWithExtension(
+		apiCfg,
+		bootstrap.InfraDeps{
+			Pool:           deps.pool,
+			WorkerPool:     deps.workerPool,
+			SystemReader:   deps.systemReader(),
+			Redis:          deps.redisClient,
+			Storage:        deps.storageClient,
+			Enqueuer:       deps.enqueuer,
+			Logger:         logger,
+			ReadyChecks:    deps.readyChecks,
+			Env:            cfg.Env,
+			Security:       &cfg.Security,
+			Worker:         &cfg.Worker,
+			MeterProvider:  deps.mp,
+			TracerProvider: deps.tp,
+		},
+		bootstrap.Extension{},
+	)
+}
+
+func startOSSWorkerClient(
+	ctx context.Context,
+	pool *db.Pool,
+	reg *jobs.Registry,
+	cfg jobs.WorkerConfig,
+) (*jobs.Client, error) {
+	workerClient, err := jobs.NewWorkerClient(pool, reg, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if startErr := workerClient.Start(context.WithoutCancel(ctx)); startErr != nil {
+		return nil, startErr
+	}
+	return workerClient, nil
+}
+
+func buildOSSWorkerInfraDeps(
+	cfg bootstrap.WorkerProcessConfig,
+	logger *slog.Logger,
+	deps *ossRuntimeDeps,
+	enqueuer jobs.Enqueuer,
+) bootstrap.InfraDeps {
+	return bootstrap.InfraDeps{
+		Pool:           deps.effectiveWorkerPool(),
+		WorkerPool:     deps.workerPool,
+		SystemReader:   deps.systemReader(),
+		Redis:          deps.redisClient,
+		Storage:        deps.storageClient,
+		Enqueuer:       enqueuer,
+		Logger:         logger,
+		Env:            cfg.Env,
+		Security:       &cfg.Security,
+		Worker:         &cfg.Worker,
+		I18N:           &cfg.I18N,
+		IAM:            &cfg.IAM,
+		Notifications:  &cfg.Notifications,
+		MeterProvider:  deps.mp,
+		TracerProvider: deps.tp,
+	}
+}
+
+func assembleOSSWorkerAssembly(
+	cfg bootstrap.AllInOneConfig,
+	logger *slog.Logger,
+	deps *ossRuntimeDeps,
+	breakerReg *circuitbreaker.Registry,
+) (*bootstrap.WorkerAssembly, error) {
+	workerPool := deps.effectiveWorkerPool()
+	workerEnqueuer, err := jobs.NewEnqueuer(workerPool)
+	if err != nil {
+		return nil, err
+	}
+	workerDeps := buildOSSWorkerInfraDeps(cfg.ToWorkerProcessConfig(), logger, deps, workerEnqueuer)
+	workerDeps.BreakerRegistry = breakerReg
+	return bootstrap.AssembleWorkers(workerDeps)
+}
+
+func startOSSBackgroundRunners(
+	ctx context.Context,
+	wg *sync.WaitGroup,
+	asm *bootstrap.Assembly,
+	logger *slog.Logger,
+) {
+	wg.Go(func() {
+		defer telemetry.RecoverGoroutine(ctx, logger, "oss.background_runners")
+		if runErr := asm.RunBackground(ctx); runErr != nil && !errors.Is(runErr, context.Canceled) {
+			logger.WarnContext(ctx, "oss_background_runners_stopped", slog.String("error", runErr.Error()))
+		}
+	})
+}

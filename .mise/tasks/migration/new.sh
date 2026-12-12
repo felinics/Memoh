@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Scaffold a timestamped Goose SQL migration under db/migrations (NAME=<slug>)"
+#MISE description="Scaffold a timestamped Goose SQL migration under server/db/migrations (NAME=<slug>)"
 set -euo pipefail
 
 if [ -z "${NAME:-}" ]; then
@@ -11,7 +11,7 @@ if ! [[ "${NAME}" =~ ^[a-z][a-z0-9_]*$ ]]; then
   exit 1
 fi
 ts="$(date -u +%Y%m%d%H%M%S)"
-file="db/migrations/${ts}_${NAME}.sql"
+file="server/db/migrations/${ts}_${NAME}.sql"
 cat > "${file}" <<'EOF'
 -- +goose Up
 -- +goose StatementBegin

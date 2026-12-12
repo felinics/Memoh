@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/felinics/memoh/v2/kernel/clikit"
-	"github.com/felinics/memoh/v2/kernel/httpkit"
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
 
 const (

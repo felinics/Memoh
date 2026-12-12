@@ -10,8 +10,8 @@ Memoh is a self-hosted open-source platform for identity, team access control, a
 - **Static signup admission**: Two config switches (`iam.admission.open_signup`, `iam.admission.allow_team_invite_signup`) make the instance invite-only by default after the first owner signs up.
 - **Single-tenant and multi-tenant without RLS shortcuts**: Defaults to one shared workspace (`public.iam_instance_state`) with full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and least-privilege roles (zero `BYPASSRLS`). Switch to multi-tenant teams with zero data migration.
 - **Zero-Redis, zero-file boot**: Boots from `MEMOH_*` environment variables (only `MEMOH_DB__DSN` and `MEMOH_SECURITY__SECRET_KEY` are required), derives sub-keys via HKDF, and falls back to in-memory rate limiting when `redis.addrs` is empty.
-- **`memoh` CLI and machine credentials**: Browser-based RFC 8628 device login, scoped personal access tokens (`mc_pat_*`), team API keys (`mc_tk_*`), rotation grace windows, `--output table|json`, and sysexits-style exit codes. The CLI is built on the stdlib-only `kernel/clikit` toolkit.
-- **Personal inbox and 4NF preferences**: Actor-scoped `FORCE RLS` personal inbox (`public.notif_inbox_items`), per-channel preference inheritance (`public.notif_preferences`), plain-text `text/template` and `kernel/i18n` localization, runtime overrides, and open `spi.Extension` hooks.
+- **`memoh` CLI and machine credentials**: Browser-based RFC 8628 device login, scoped personal access tokens (`mc_pat_*`), team API keys (`mc_tk_*`), rotation grace windows, `--output table|json`, and sysexits-style exit codes. The CLI is built on the stdlib-only `cli/clikit` toolkit.
+- **Personal inbox and 4NF preferences**: Actor-scoped `FORCE RLS` personal inbox (`public.notif_inbox_items`), per-channel preference inheritance (`public.notif_preferences`), plain-text `text/template` and `server/kernel/i18n` localization, runtime overrides, and open `spi.Extension` hooks.
 - **Type-safe contracts**: ConnectRPC v2 and Protobuf contracts (`memoh.*`) with deterministic local code generation for Go and TypeScript (`@memoh/api-sdk`).
 
 ## Quick start with Docker Compose
@@ -31,7 +31,7 @@ Open the frontend and complete first-run setup to create the owner account. See 
 Install the CLI and sign in through your browser:
 
 ```sh
-go install github.com/felinics/memoh/v2/cmd/memoh@latest
+go install github.com/felinics/memoh/v2/cli/memoh@latest
 memoh --server http://127.0.0.1:18080 auth login
 memoh auth whoami
 memoh team list --output json

@@ -1,5 +1,5 @@
 # Local development customer OIDC provider configuration (Dex) for Memoh OSS.
-# Generated deterministically by cmd/seed; placeholders (__MOCK_OIDC_PORT__, __PUBLIC_PORT__)
+# Generated deterministically by server/cmd/seed; placeholders (__MOCK_OIDC_PORT__, __PUBLIC_PORT__)
 # are substituted at container start by the mock-oidc entrypoint.
 # Development use only -- default password for all accounts below is: password
 

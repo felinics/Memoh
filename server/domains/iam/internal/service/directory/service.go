@@ -1,0 +1,436 @@
+// Package directory implements cross-domain customer/team directory lookups and same-transaction
+// host lifecycle mutations exposed through iamspi.HostAdminAdapter.
+package directory
+
+import (
+	"context"
+	"encoding/hex"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
+)
+
+const (
+	defaultDirectoryListLimit = pagination.DefaultPageSize
+	maxDirectoryListLimit     = pagination.MaxPageSize
+	teamAPIKeyNegCachePrefix  = "iam:credential:v1:" + string(authctx.CredentialTeamAPIKey) + ":"
+	teamAPIKeyNegCacheTTL     = 15 * time.Second
+)
+
+var (
+	_ public.DirectoryReader      = (*Service)(nil)
+	_ public.EmailDirectoryReader = (*Service)(nil)
+	_ iamspi.HostAdminAdapter     = (*Service)(nil)
+)
+
+// Deps bundles the dependencies required by the directory and host adapter service.
+type Deps struct {
+	SystemReader db.SystemReadRunner
+	GlobalReader db.GlobalReader
+	GlobalTx     db.GlobalTransactor
+	Users        ports.UserCoreRepository
+	Teams        ports.TeamCoreRepository
+	TeamMembers  ports.TeamMemberRepository
+	TeamAPIKeys  ports.TeamAPIKeyRepository
+	SessionRepo  ports.SessionRepository
+	NegCache     public.NegativeCache
+	Security     *shared.SecurityRecorder
+}
+
+// Service implements customer/team directory read lookups and authoritative host lifecycle mutations.
+type Service struct {
+	crossRead   db.CrossTenantReader
+	globalTx    db.GlobalTransactor
+	users       ports.UserCoreRepository
+	teams       ports.TeamCoreRepository
+	teamMembers ports.TeamMemberRepository
+	teamAPIKeys ports.TeamAPIKeyRepository
+	sessionRepo ports.SessionRepository
+	negCache    public.NegativeCache
+	security    *shared.SecurityRecorder
+}
+
+// New constructs a directory Service.
+func New(d Deps) *Service {
+	return &Service{
+		crossRead:   shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
+		globalTx:    d.GlobalTx,
+		users:       d.Users,
+		teams:       d.Teams,
+		teamMembers: d.TeamMembers,
+		teamAPIKeys: d.TeamAPIKeys,
+		sessionRepo: d.SessionRepo,
+		negCache:    d.NegCache,
+		security:    d.Security,
+	}
+}
+
+// GetUserByIDGlobal implements public.DirectoryReader.
+func (s *Service) GetUserByIDGlobal(ctx context.Context, userID public.UserID) (public.User, error) {
+	if userID.IsZero() {
+		return public.User{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	if s.users == nil {
+		return public.User{}, shared.NotConfigured("user repository")
+	}
+	var out public.User
+	err := s.withinUserDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
+		var getErr error
+		out, getErr = s.users.GetUserByID(rCtx, r, userID)
+		return getErr
+	})
+	return out, err
+}
+
+// ListUsersByIDsGlobal implements public.DirectoryReader.
+func (s *Service) ListUsersByIDsGlobal(ctx context.Context, userIDs []public.UserID) (map[public.UserID]public.User, error) {
+	if s.users == nil {
+		return nil, shared.NotConfigured("user repository")
+	}
+	deduped := shared.DedupeIDs(userIDs, public.UserID.IsZero)
+	if len(deduped) == 0 {
+		return map[public.UserID]public.User{}, nil
+	}
+	var rows []public.User
+	if err := s.withinUserDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
+		var listErr error
+		rows, listErr = s.users.ListUsersByIDs(rCtx, r, deduped)
+		return listErr
+	}); err != nil {
+		return nil, err
+	}
+	out := make(map[public.UserID]public.User, len(rows))
+	for _, row := range rows {
+		out[row.ID] = row
+	}
+	return out, nil
+}
+
+// GetUserByEmailGlobal implements public.EmailDirectoryReader.
+func (s *Service) GetUserByEmailGlobal(ctx context.Context, email string) (public.User, error) {
+	norm, err := domain.NormalizeEmail(email)
+	if err != nil {
+		return public.User{}, err
+	}
+	if s.users == nil {
+		return public.User{}, shared.NotConfigured("user repository")
+	}
+	var out public.User
+	err = s.withinUserDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
+		var getErr error
+		out, getErr = s.users.GetUserByNormalizedEmail(rCtx, r, norm)
+		return getErr
+	})
+	return out, err
+}
+
+// ListUsersByEmailsGlobal implements public.EmailDirectoryReader.
+func (s *Service) ListUsersByEmailsGlobal(ctx context.Context, emails []string) (map[string]public.User, error) {
+	if s.users == nil {
+		return nil, shared.NotConfigured("user repository")
+	}
+	normalized := make([]string, 0, len(emails))
+	seen := make(map[string]struct{}, len(emails))
+	for _, raw := range emails {
+		norm, err := domain.NormalizeEmail(raw)
+		if err != nil {
+			continue
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		normalized = append(normalized, norm)
+	}
+	if len(normalized) == 0 {
+		return map[string]public.User{}, nil
+	}
+	var rows []public.User
+	if err := s.withinUserDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
+		var listErr error
+		rows, listErr = s.users.ListUsersByNormalizedEmails(rCtx, r, normalized)
+		return listErr
+	}); err != nil {
+		return nil, err
+	}
+	out := make(map[string]public.User, len(rows))
+	for _, row := range rows {
+		key := strings.ToLower(strings.TrimSpace(row.EmailNormalized))
+		if key == "" {
+			key = strings.ToLower(strings.TrimSpace(row.Email))
+		}
+		if key != "" {
+			out[key] = row
+		}
+	}
+	return out, nil
+}
+
+// ListTeamsBySlugsGlobal batch-fetches non-deleted teams matching lowercased slugs using the cross-tenant read handle.
+func (s *Service) ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]public.Team, error) {
+	if s.teams == nil {
+		return nil, shared.NotConfigured("team repository")
+	}
+	normalized := make([]string, 0, len(slugs))
+	seen := make(map[string]struct{}, len(slugs))
+	for _, rawSlug := range slugs {
+		clean := strings.ToLower(strings.TrimSpace(rawSlug))
+		if clean == "" {
+			continue
+		}
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		normalized = append(normalized, clean)
+	}
+	if len(normalized) == 0 {
+		return nil, nil
+	}
+	var out []public.Team
+	err := s.withinDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
+		var listErr error
+		out, listErr = s.teams.ListTeamsBySlugs(rCtx, r, normalized)
+		return listErr
+	})
+	return out, err
+}
+
+// SearchTeamsAdmin implements public.DirectoryReader for peer domains searching teams by slug/display name.
+func (s *Service) SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]public.Team, error) {
+	if s.teams == nil {
+		return nil, shared.NotConfigured("team repository")
+	}
+	clamped, err := pagination.ValidatePageSize(limit, defaultDirectoryListLimit, maxDirectoryListLimit)
+	if err != nil {
+		return nil, err
+	}
+	queryLike, queryID := splitTeamSearchQuery(query)
+	var out []public.Team
+	err = s.withinDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
+		var searchErr error
+		out, searchErr = s.teams.SearchTeamsDirectory(rCtx, r, queryLike, queryID, clamped)
+		return searchErr
+	})
+	return out, err
+}
+
+// SuspendUserTx implements iamspi.HostAdminAdapter.
+func (s *Service) SuspendUserTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, now time.Time) (public.User, int32, error) {
+	if s.users == nil || s.sessionRepo == nil {
+		return public.User{}, 0, shared.NotConfigured("user and session repositories")
+	}
+	if userID.IsZero() {
+		return public.User{}, 0, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	user, err := s.users.LockCustomer(ctx, tx, userID)
+	if err != nil {
+		return public.User{}, 0, err
+	}
+	agg := domain.RehydrateUser(user, domain.EnrolledFactors{})
+	if suspErr := agg.Suspend(now.UTC()); suspErr != nil {
+		return public.User{}, 0, suspErr
+	}
+	updated, err := s.users.UpdateUserStatus(ctx, tx, userID, agg.Record.Status, now.UTC())
+	if err != nil {
+		return public.User{}, 0, err
+	}
+	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, now.UTC()); bumpErr != nil {
+		return public.User{}, 0, bumpErr
+	}
+	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), now.UTC())
+	if err != nil {
+		return public.User{}, 0, err
+	}
+	return updated, clampCountInt32(len(digests)), nil
+}
+
+// UnsuspendUserTx implements iamspi.HostAdminAdapter.
+func (s *Service) UnsuspendUserTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, now time.Time) (public.User, error) {
+	if s.users == nil {
+		return public.User{}, shared.NotConfigured("user repository")
+	}
+	if userID.IsZero() {
+		return public.User{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	user, err := s.users.LockCustomer(ctx, tx, userID)
+	if err != nil {
+		return public.User{}, err
+	}
+	agg := domain.RehydrateUser(user, domain.EnrolledFactors{})
+	if unsuspErr := agg.Unsuspend(now.UTC()); unsuspErr != nil {
+		return public.User{}, unsuspErr
+	}
+	return s.users.UpdateUserStatus(ctx, tx, userID, agg.Record.Status, now.UTC())
+}
+
+// RevokeUserSessionsTx implements iamspi.HostAdminAdapter.
+func (s *Service) RevokeUserSessionsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, now time.Time) (int32, error) {
+	if s.users == nil || s.sessionRepo == nil {
+		return 0, shared.NotConfigured("user and session repositories")
+	}
+	if userID.IsZero() {
+		return 0, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	if _, err := s.users.LockCustomer(ctx, tx, userID); err != nil {
+		return 0, err
+	}
+	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, now.UTC()); bumpErr != nil {
+		return 0, bumpErr
+	}
+	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), now.UTC())
+	if err != nil {
+		return 0, err
+	}
+	return clampCountInt32(len(digests)), nil
+}
+
+// SuspendTeamTx implements iamspi.HostAdminAdapter.
+func (s *Service) SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID public.TeamID, now time.Time) (public.Team, [][]byte, error) {
+	if s.teams == nil || s.teamAPIKeys == nil {
+		return public.Team{}, nil, shared.NotConfigured("team and API key repositories")
+	}
+	if teamID.IsZero() {
+		return public.Team{}, nil, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+	}
+	var (
+		updated           public.Team
+		revokedKeyDigests [][]byte
+	)
+	err := db.WithTeamScope(ctx, tx, teamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
+		team, loadErr := s.teams.GetTeamForUpdate(teamCtx, teamTx, teamID)
+		if loadErr != nil {
+			return loadErr
+		}
+		agg := domain.RehydrateTeam(team, nil)
+		if suspErr := agg.Suspend(now.UTC()); suspErr != nil {
+			return suspErr
+		}
+		var updErr error
+		updated, updErr = s.teams.UpdateTeamSuspension(teamCtx, teamTx, teamID, agg.Record.SuspendedAt, now.UTC())
+		if updErr != nil {
+			return updErr
+		}
+		var revErr error
+		revokedKeyDigests, revErr = s.teamAPIKeys.RevokeAllTeamAPIKeys(teamCtx, teamTx, teamID, now.UTC())
+		return revErr
+	})
+	return updated, revokedKeyDigests, err
+}
+
+// UnsuspendTeamTx implements iamspi.HostAdminAdapter.
+func (s *Service) UnsuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID public.TeamID, now time.Time) (public.Team, error) {
+	if s.teams == nil || s.teamMembers == nil {
+		return public.Team{}, shared.NotConfigured("team and member repositories")
+	}
+	if teamID.IsZero() {
+		return public.Team{}, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+	}
+	var updated public.Team
+	err := db.WithTeamScope(ctx, tx, teamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
+		team, loadErr := s.teams.GetTeamForUpdate(teamCtx, teamTx, teamID)
+		if loadErr != nil {
+			return loadErr
+		}
+		members, memErr := s.teamMembers.ListTeamMembers(teamCtx, teamTx, teamID)
+		if memErr != nil {
+			return memErr
+		}
+		agg := domain.RehydrateTeam(team, members)
+		if unsuspErr := agg.Unsuspend(now.UTC()); unsuspErr != nil {
+			return unsuspErr
+		}
+		var updErr error
+		updated, updErr = s.teams.UpdateTeamSuspension(teamCtx, teamTx, teamID, agg.Record.SuspendedAt, now.UTC())
+		return updErr
+	})
+	return updated, err
+}
+
+// InvalidateTeamAPIKeyDigests implements iamspi.HostAdminAdapter.
+func (s *Service) InvalidateTeamAPIKeyDigests(ctx context.Context, digests [][]byte) {
+	if s.negCache == nil {
+		return
+	}
+	for _, digest := range digests {
+		if len(digest) > 0 {
+			s.negCache.MarkMissing(ctx, teamAPIKeyNegCachePrefix+hex.EncodeToString(digest), teamAPIKeyNegCacheTTL)
+		}
+	}
+}
+
+// RecordSecurityEventTx implements iamspi.HostAdminAdapter.
+func (s *Service) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in iamspi.HostSecurityEventInput) error {
+	if s.security == nil {
+		return shared.NotConfigured("security event recorder")
+	}
+	id := in.ID
+	if id == uuid.Nil() {
+		id = uuid.NewV7()
+	}
+	return s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
+		ID:               id,
+		OccurredAt:       in.OccurredAt.UTC(),
+		ActorType:        in.ActorType,
+		ActorID:          in.ActorID,
+		ContextTeamID:    in.ContextTeamID,
+		Action:           in.Action,
+		TargetType:       in.TargetType,
+		TargetID:         in.TargetID,
+		Outcome:          in.Outcome,
+		IPMasked:         in.IPMasked,
+		UserAgentSummary: in.UserAgentSummary,
+		Reason:           in.Reason,
+		Metadata:         in.Metadata,
+	})
+}
+
+func (s *Service) withinUserDirectoryRead(ctx context.Context, fn func(context.Context, db.GlobalReader) error) error {
+	if s.crossRead != nil {
+		return s.crossRead.WithinCrossTenantRead(ctx, fn)
+	}
+	if s.globalTx != nil {
+		return s.globalTx.WithinGlobalRead(ctx, nil, fn)
+	}
+	return shared.NotConfigured("directory read database handle")
+}
+
+func (s *Service) withinDirectoryRead(ctx context.Context, fn func(context.Context, db.GlobalReader) error) error {
+	if s.crossRead == nil {
+		return shared.NotConfigured("directory read database handle")
+	}
+	return s.crossRead.WithinCrossTenantRead(ctx, fn)
+}
+
+func splitTeamSearchQuery(raw string) (string, *uuid.UUID) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if id, err := public.ParseTeamUUID(trimmed); err == nil && id != uuid.Nil() {
+		return "", &id
+	}
+	return pagination.EscapeLike(trimmed), nil
+}
+
+func clampCountInt32(n int) int32 {
+	const maxCount = 1<<31 - 1
+	if n <= 0 {
+		return 0
+	}
+	if n > maxCount {
+		return maxCount
+	}
+	// #nosec G115 -- n is bounded to [1, math.MaxInt32].
+	return int32(n)
+}

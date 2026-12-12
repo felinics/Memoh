@@ -168,7 +168,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.local/share/pnpm/store
-          key: oss-sec-${{ runner.os }}-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml', 'mise.toml') }}
+          key: oss-sec-${{ runner.os }}-${{ hashFiles('go.sum', 'pnpm-lock.yaml', 'mise.toml') }}
           restore-keys: |
             oss-sec-${{ runner.os }}-
 
@@ -176,7 +176,7 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Run pnpm high-severity dependency audit
-        run: pnpm --dir web audit --audit-level=high
+        run: pnpm audit --audit-level=high
 
       - name: Run OSV-Scanner and emit SARIF
         id: osv

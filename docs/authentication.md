@@ -1,6 +1,6 @@
 # Authentication and access control
 
-Standalone `memoh-oss` targets individuals and small self-hosted teams. It works without an SMTP server or external identity provider because Argon2id local passwords and first-run web setup are on by default. It also supports WebAuthn passkeys, TOTP MFA, Google, GitHub, and Apple OAuth, and generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel). RFC 8628 device authorization powers the `memoh` CLI, and a host composition can inject Email OTP through `domains/iam/spi.OutboundMailer`.
+Standalone `memoh-oss` targets individuals and small self-hosted teams. It works without an SMTP server or external identity provider because Argon2id local passwords and first-run web setup are on by default. It also supports WebAuthn passkeys, TOTP MFA, Google, GitHub, and Apple OAuth, and generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel). RFC 8628 device authorization powers the `memoh` CLI, and a host composition can inject Email OTP through `server/domains/iam/spi.OutboundMailer`.
 
 For passwordless or SSO-only deployments, set `iam.local_password.enabled: false` and enable generic customer OIDC (`iam.oauth.oidc`), social OAuth, or a host-injected `OutboundMailer`. Startup validation requires at least one primary sign-in method (`local_password`, `email_otp`, or a customer OAuth or OIDC provider). Passkey-only configurations fail startup because a new deployment cannot register its first user with passkeys alone.
 
@@ -17,7 +17,7 @@ Clients query `memoh.site.v1.SiteService/GetSiteMeta` to inspect active sign-in 
 | `allow_team_invite_signup` | `bool` | Mirrors `iam.admission.allow_team_invite_signup`. When `true`, a valid pending team invitation lets a new user sign up while `open_signup` is `false`. |
 | `needs_initial_setup` | `bool` | Returns `true` on an uninitialized single-tenant instance waiting for its first owner. Turns `false` permanently after setup, and is always `false` in `multi_tenant` mode. |
 | `auth_methods` | `repeated string` | Active customer sign-in methods: `"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, and `"oauth_oidc"`. Omits `"email_otp"` when no outbound mailer is configured. |
-| `features` | `repeated string` | Sorted runtime feature tags contributed via `kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_team`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
+| `features` | `repeated string` | Sorted runtime feature tags contributed via `server/kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_team`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
 | `require_signup_confirmation` | `bool` | Mirrors `iam.signup.require_signup_confirmation`. When `true`, new OAuth, OIDC, and Email OTP signups pause for explicit confirmation before account creation. |
 | `required_legal_documents` | `repeated LegalDocument` | Lists active legal documents (`type`, `version`, and `url`) that new accounts must accept during signup. |
 
@@ -140,7 +140,7 @@ Invitees can redeem the token during `AuthService/RegisterWithPassword`, custome
 
 ## Email OTP with a host OutboundMailer
 
-Email OTP turns on automatically when a host composition injects a `domains/iam/spi.OutboundMailer` implementation and sets `iam.otp_pepper` (or derives it from `security.secret_key`). Without an outbound mailer, `SiteService/GetSiteMeta` omits `"email_otp"` from `auth_methods`, `/auth/email-change/cancel` is not mounted, and email-dependent flows return `iam.email_delivery_unavailable`.
+Email OTP turns on automatically when a host composition injects a `server/domains/iam/spi.OutboundMailer` implementation and sets `iam.otp_pepper` (or derives it from `security.secret_key`). Without an outbound mailer, `SiteService/GetSiteMeta` omits `"email_otp"` from `auth_methods`, `/auth/email-change/cancel` is not mounted, and email-dependent flows return `iam.email_delivery_unavailable`.
 
 Configure OTP lifetime and rate limits under `iam:`:
 
@@ -155,7 +155,7 @@ iam:
 Memoh protects OTP codes and keeps domain boundaries separate:
 
 - OTP codes are HMAC-hashed with `iam.otp_pepper` and are never stored in plaintext or logged.
-- `OutboundMailer.PrepareAuthOTP` returns a `kernel/jobs.BatchItem` that IAM enqueues inside its database transaction without importing `domains/notifications`.
+- `OutboundMailer.PrepareAuthOTP` returns a `server/kernel/jobs.BatchItem` that IAM enqueues inside its database transaction without importing `server/domains/notifications`.
 
 ## Passkeys and TOTP MFA
 

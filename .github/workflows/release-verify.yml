@@ -96,7 +96,7 @@ jobs:
       - name: Run database migrations and deterministic dev fixtures seed
         run: |
           set -euo pipefail
-          go run ./cmd/seed -config deploy/configs/oss.yaml -profile=rich -json > "${RUNNER_TEMP}/seed.json"
+          go run ./server/cmd/seed -config deploy/configs/oss.yaml -profile=rich -json > "${RUNNER_TEMP}/seed.json"
 
       - name: Boot containerized memoh-oss and verify /readyz
         run: |
@@ -140,7 +140,7 @@ jobs:
       - name: Run full OSS devsim suite against live memoh-oss container
         run: |
           set -euo pipefail
-          go run ./tools/devsim \
+          go run ./server/tools/devsim \
             -scenario=all \
             -config=deploy/configs/oss.yaml \
             -seed-json="${RUNNER_TEMP}/seed.json" \
@@ -267,24 +267,24 @@ jobs:
           BASE_WORKTREE="${RUNNER_TEMP}/base-worktree"
           mkdir -p "${BIN_DIR}"
 
-          if [ ! -d ./tools/bench ]; then
-            echo "::error::./tools/bench does not exist at HEAD."
+          if [ ! -d ./server/tools/bench ]; then
+            echo "::error::./server/tools/bench does not exist at HEAD."
             exit 1
           fi
 
-          echo "Building HEAD tools/bench (standard non-race binary)..."
-          go build -trimpath -o "${BIN_DIR}/bench-head" ./tools/bench
+          echo "Building HEAD server/tools/bench (standard non-race binary)..."
+          go build -trimpath -o "${BIN_DIR}/bench-head" ./server/tools/bench
 
           has_base="false"
           base_note=""
           if [ -n "${BASE_SHA}" ]; then
             git worktree add --detach "${BASE_WORKTREE}" "${BASE_SHA}"
-            if [ -d "${BASE_WORKTREE}/tools/bench" ] && [ -n "$(find "${BASE_WORKTREE}/tools/bench" -maxdepth 2 -name '*.go' -print -quit)" ]; then
-              echo "Building base (${BASE_LABEL}) tools/bench (standard non-race binary)..."
-              (cd "${BASE_WORKTREE}" && go build -trimpath -o "${BIN_DIR}/bench-base" ./tools/bench)
+            if [ -d "${BASE_WORKTREE}/server/tools/bench" ] && [ -n "$(find "${BASE_WORKTREE}/server/tools/bench" -maxdepth 2 -name '*.go' -print -quit)" ]; then
+              echo "Building base (${BASE_LABEL}) server/tools/bench (standard non-race binary)..."
+              (cd "${BASE_WORKTREE}" && go build -trimpath -o "${BIN_DIR}/bench-base" ./server/tools/bench)
               has_base="true"
             else
-              base_note="Base ref \`${BASE_LABEL}\` (${BASE_SHA:0:12}) predates \`tools/bench\`; running HEAD-only P1+P2 baseline."
+              base_note="Base ref \`${BASE_LABEL}\` (${BASE_SHA:0:12}) predates \`server/tools/bench\`; running HEAD-only P1+P2 baseline."
               echo "::notice::${base_note}"
             fi
           else

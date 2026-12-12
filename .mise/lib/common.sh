@@ -30,8 +30,8 @@ pg_role_password() {
 }
 
 ensure_oss_web_deps() {
-  if [ ! -d web/node_modules ]; then
-    pnpm --dir web install --frozen-lockfile
+  if [ ! -d node_modules ]; then
+    pnpm install --frozen-lockfile
   fi
 }
 
@@ -49,5 +49,5 @@ run_oss_devsim() {
   if [ "${JSON:-0}" = "1" ]; then
     args+=(-json)
   fi
-  go run ./tools/devsim "${args[@]}"
+  go run ./server/tools/devsim "${args[@]}"
 }

@@ -15,7 +15,7 @@ function makeDiff(file, addedLines, startLine = 10) {
 }
 
 test("blocks bare, spaced, all, and reasonless //nolint directives in Go files", () => {
-  const diff = makeDiff("domains/iam/internal/service/auth.go", [
+  const diff = makeDiff("server/domains/iam/internal/service/auth.go", [
     "x := 1 //nolint",
     "y := 2 //nolint // missing linter",
     "z := 3 //nolint:all // too broad",
@@ -44,7 +44,7 @@ test("blocks bare, spaced, all, and reasonless //nolint directives in Go files",
 });
 
 test("allows justified //nolint:gosec and highlights high-sensitivity linters in summary", () => {
-  const diff = makeDiff("domains/iam/internal/service/credential/resolver.go", [
+  const diff = makeDiff("server/domains/iam/internal/service/credential/resolver.go", [
     'const keyPrefix = "iam:token:" //nolint:gosec // G101: synthetic benchmark secret',
     "return nil, nil //nolint:nilnil // empty scope represents personal preference",
     "defer rows.Close() //nolint:errcheck,sqlclosecheck // handled on outer path",
@@ -67,9 +67,9 @@ test("allows justified //nolint:gosec and highlights high-sensitivity linters in
 
 test("ignores //nolint inside Go string literals and removed lines", () => {
   const diff = [
-    "diff --git a/policy/fixture.go b/policy/fixture.go",
-    "--- a/policy/fixture.go",
-    "+++ b/policy/fixture.go",
+    "diff --git a/server/policy/fixture.go b/server/policy/fixture.go",
+    "--- a/server/policy/fixture.go",
+    "+++ b/server/policy/fixture.go",
     "@@ -10,1 +10,2 @@",
     "-x := 1 //nolint",
     '+const sample = "//nolint:all"',
@@ -82,7 +82,7 @@ test("ignores //nolint inside Go string literals and removed lines", () => {
 });
 
 test("blocks unjustified eslint-disable, @ts-ignore, and @ts-expect-error in JS/TS", () => {
-  const diff = makeDiff("web/packages/api-sdk/src/client.ts", [
+  const diff = makeDiff("packages/api-sdk/src/client.ts", [
     "/* eslint-disable */",
     "// eslint-disable-next-line",
     "// eslint-disable-next-line no-console",
@@ -111,7 +111,7 @@ test("blocks unjustified eslint-disable, @ts-ignore, and @ts-expect-error in JS/
 });
 
 test("allows justified eslint-disable and @ts-expect-error/@ts-ignore in JS/TS", () => {
-  const diff = makeDiff("web/packages/api-sdk/src/client.ts", [
+  const diff = makeDiff("packages/api-sdk/src/client.ts", [
     "// eslint-disable-next-line no-console -- CLI startup diagnostics",
     "/* eslint-disable-next-line @typescript-eslint/no-explicit-any -- protobuf JSON boundary */",
     "// eslint-disable-line no-bitwise // bitmask flag check",
@@ -125,7 +125,7 @@ test("allows justified eslint-disable and @ts-expect-error/@ts-ignore in JS/TS",
 });
 
 test("blocks bare t.Skip/t.Skipf/t.SkipNow outside -short or Docker/integration guards", () => {
-  const diff = makeDiff("domains/iam/internal/service/auth_test.go", [
+  const diff = makeDiff("server/domains/iam/internal/service/auth_test.go", [
     "func TestAuth(t *testing.T) {",
     '\tt.Skip("flaky")',
     '\tt.Skip("todo: fix later")',
@@ -147,7 +147,7 @@ test("blocks bare t.Skip/t.Skipf/t.SkipNow outside -short or Docker/integration 
 });
 
 test("allows t.Skip guarded by testing.Short(), Docker availability, or disk context", () => {
-  const diff = makeDiff("kernel/db/dbtest/cluster_test.go", [
+  const diff = makeDiff("server/kernel/db/dbtest/cluster_test.go", [
     "func TestShortGuard(t *testing.T) {",
     "\tif testing.Short() {",
     '\t\tt.Skip("skipping in -short mode")',
@@ -169,7 +169,7 @@ test("allows t.Skip guarded by testing.Short(), Docker availability, or disk con
   assert.equal(result.violations.length, 0);
 
   const singleLineEdit = makeDiff(
-    "policy/binary_hygiene_test.go",
+    "server/policy/binary_hygiene_test.go",
     ['\t\tt.Skip("updated -short skip message")'],
     3,
   );
@@ -188,7 +188,7 @@ test("allows t.Skip guarded by testing.Short(), Docker availability, or disk con
 
 test("blocks t.Skip in else branch of testing.Short(), negated !testing.Short(), and shared *test helper files", () => {
   const diff = [
-    makeDiff("domains/iam/internal/service/auth_test.go", [
+    makeDiff("server/domains/iam/internal/service/auth_test.go", [
       "func TestElseBranchAndNegatedShort(t *testing.T) {",
       "\tif testing.Short() {",
       '\t\tt.Log("short")',
@@ -205,7 +205,7 @@ test("blocks t.Skip in else branch of testing.Short(), negated !testing.Short(),
       '\tif !testing.Short() { t.Skip("inline negated skip") }',
       "}",
     ]),
-    makeDiff("domains/iam/internal/iamtest/helpers.go", [
+    makeDiff("server/domains/iam/internal/iamtest/helpers.go", [
       "func SetupFixture(tb testing.TB) {",
       '\ttb.Skip("bare skip inside shared test helper")',
       "}",
@@ -213,7 +213,7 @@ test("blocks t.Skip in else branch of testing.Short(), negated !testing.Short(),
       '\ttb.Skip("allowed inside RequirePostgres helper")',
       "}",
     ]),
-    makeDiff("domains/iam/internal/service/else_if_test.go", [
+    makeDiff("server/domains/iam/internal/service/else_if_test.go", [
       "func TestElseIfShortAllowed(t *testing.T) {",
       "\tif otherCond {",
       '\t\tt.Log("other")',
@@ -230,12 +230,12 @@ test("blocks t.Skip in else branch of testing.Short(), negated !testing.Short(),
   assert.deepEqual(
     result.violations.map((v) => v.file),
     [
-      "domains/iam/internal/service/auth_test.go",
-      "domains/iam/internal/service/auth_test.go",
-      "domains/iam/internal/service/auth_test.go",
-      "domains/iam/internal/service/auth_test.go",
-      "domains/iam/internal/service/auth_test.go",
-      "domains/iam/internal/iamtest/helpers.go",
+      "server/domains/iam/internal/service/auth_test.go",
+      "server/domains/iam/internal/service/auth_test.go",
+      "server/domains/iam/internal/service/auth_test.go",
+      "server/domains/iam/internal/service/auth_test.go",
+      "server/domains/iam/internal/service/auth_test.go",
+      "server/domains/iam/internal/iamtest/helpers.go",
     ],
   );
 });
@@ -249,9 +249,9 @@ test("highlights touched OSS high-risk paths and excludes guard script/test and 
     makeDiff("docs/self-hosting.md", [
       'Never add bare `//nolint` or `t.Skip("flaky")`.',
     ]),
-    makeDiff("db/migrations/20261205000001_iam_idx.sql", ["-- migration"]),
-    makeDiff("domains/iam/service.go", ["// clean change"]),
-    makeDiff("policy/boundaries.go", ["// policy update"]),
+    makeDiff("server/db/migrations/20261205000001_iam_idx.sql", ["-- migration"]),
+    makeDiff("server/domains/iam/service.go", ["// clean change"]),
+    makeDiff("server/policy/boundaries.go", ["// policy update"]),
     makeDiff(".github/workflows/ci.yml", ["# ci update"]),
     makeDiff(".golangci.yml", ["# linter update"]),
   ].join("\n");
@@ -261,8 +261,8 @@ test("highlights touched OSS high-risk paths and excludes guard script/test and 
   assert.deepEqual(result.highlights.highRiskFiles, [
     ".github/workflows/ci.yml",
     ".golangci.yml",
-    "db/migrations/20261205000001_iam_idx.sql",
-    "domains/iam/service.go",
-    "policy/boundaries.go",
+    "server/db/migrations/20261205000001_iam_idx.sql",
+    "server/domains/iam/service.go",
+    "server/policy/boundaries.go",
   ]);
 });

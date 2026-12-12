@@ -41,7 +41,7 @@ jobs:
             ~/.cache/go-build
             ~/.cache/golangci-lint
             ~/.local/share/pnpm/store
-          key: oss-static-${{ runner.os }}-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml', 'mise.toml') }}
+          key: oss-static-${{ runner.os }}-${{ hashFiles('go.sum', 'pnpm-lock.yaml', 'mise.toml') }}
           restore-keys: |
             oss-static-${{ runner.os }}-
 

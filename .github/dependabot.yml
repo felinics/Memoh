@@ -25,7 +25,7 @@ updates:
           - major
 
   - package-ecosystem: npm
-    directory: /web
+    directory: /
     schedule:
       interval: weekly
       day: monday

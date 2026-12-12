@@ -25,5 +25,5 @@ deploy/configs/*.schema.json linguist-generated=true
 deploy/configs/schemas/*.schema.json linguist-generated=true
 **/templates/dist/** linguist-generated=true
 **/notifications/dist/** linguist-generated=true
-**/web/packages/*/src/gen/** linguist-generated=true
+packages/*/src/gen/** linguist-generated=true
 **/pnpm-lock.yaml linguist-generated=true

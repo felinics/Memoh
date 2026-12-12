@@ -22,10 +22,10 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1/notificationsv1connect"
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
+	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli"
-	iampub "github.com/felinics/memoh/v2/domains/iam/public"
-	"github.com/felinics/memoh/v2/kernel/clikit"
-	"github.com/felinics/memoh/v2/kernel/httpkit"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
 
 type fakeCustomerServer struct {

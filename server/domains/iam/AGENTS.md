@@ -1,0 +1,22 @@
+# IAM Domain (`server/domains/iam`)
+
+Owns customer identities (`iam_users`), root tenant teams (`iam_teams`), role-based memberships (`iam_team_members`), authentication factors/ceremonies, customer OAuth/OIDC federation, and machine credentials (Personal Access Tokens and Team API Keys) in the primary OLTP DB.
+
+## Orthogonal Package DAG
+`domain ← {ports, metrics} ← service/shared ← service/{team, factor, credential, directory} ← service/identity ← service/federation`; `jobs` depends only on `ports`, and `transport` depends only on `{ports, service/shared}` (both decoupled behind port interfaces).
+- `internal/webauthn/` isolates `go-webauthn` behind `ports.WebAuthnProvider`.
+- `internal/oauthprov/` implements concrete `spi.IdentityProvider` drivers (`OIDCProvider`, `GitHubProvider`, `AppleProvider`) without vendor branches in core service or transport code.
+- `internal/store/` implements aggregate-scoped PostgreSQL repositories, the bounded in-process `LocalNegativeCache`, and `CeremonyStore` (persisting short-lived WebAuthn challenges, OAuth states, and MFA tickets outside PostgreSQL transactions via `server/kernel/redis.EphemeralStore`, with a bounded 4096-entry in-process fallback when Redis is unconfigured).
+- `internal/jobs/` registers background team purge (`default` queue), the Type 3 periodic recovery sweeper `iam.team_purge_sweeper` (`scheduler` queue), and Type 2 batched operational cleanup (`maintenance` queue) strictly via `server/kernel/jobs` (zero raw `river` imports).
+- `internal/transport/` splits ConnectRPC handlers 1:1 across 5 services — `memoh.iam.v1` (`AuthService`, `AccountService`, `TeamService`, `CredentialService`) and `memoh.iam.authz.v1` (`AuthzService`) — plus polymorphic SPI-driven OAuth HTTP routes.
+- `internal/integration/` hosts single-domain PostgreSQL 18 integration tests (`customer_lifecycle_pg_test.go`).
+
+## Core Invariants
+- **Team-as-Root Isolation**: `iam_teams` (`id = app.team_id`) and `iam_team_members` (`team_id = app.team_id`) enforce `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` for `role_app_tenant`, with explicit `SELECT` policies for `role_system_ro` and host-level moderation extensions wired through `iam/spi.HostAdminAdapter`.
+- **Single-Transaction SPI Guards**: `CreateTeam`, invite-free signup provisioning, `TransferOwnership`, and `ScheduleTeamDeletion` acquire `LockTeamOwner` / `LockTeamLifecycle` (`pg_advisory_xact_lock`), pre-fetch owned active team IDs inside the same transaction via `ListOwnedActiveTeamIDsInTx`, and pass the active transaction's `db.ScopedReader` / `db.Reader` directly into `iam/spi` `TeamAdmissionMiddlewares` (zero 2nd PG connection, zero pool deadlock, zero nested transactions).
+- **Polymorphic SPI Federation & Open-Set RBAC**: Built-in OSS customer identity providers and extension providers register into `spi.IdentityProviderRegistry`; team roles and account/lifeline permissions resolve via `spi.TeamRolePolicy`.
+- **Scoped GUCs**: IAM store helpers clear private transaction-local GUCs (`app.iam_erasure_email`, `app.api_key_sha256`, `app.invite_token_sha256`) in a `defer` on return, and `db.WithActorScope` saves/restores `app.actor_id` around actor-scoped queries.
+- **Unified MFA & Deferred OAuth Auto-Link**: Both TOTP and Passkeys enforce strong-factor MFA uniformly; OAuth auto-linking defers `iam_oauth_identities` insertion until after MFA passes.
+- **Zero-PII Events & Mailer Decoupling**: Domain events (`iam.user.*`, `iam.team.*`) carry opaque IDs only. `server/domains/iam` must never import `server/domains/notifications`; outbound email flows exclusively through optional `iam/spi.OutboundMailer` (preparing `jobs.BatchItem` with zero `db.Tx`).
+- **Single-Tenant Default & Optional Local Passwords**: `single_tenant` mode anchors the shared default workspace in `public.iam_instance_state` (upgradable to `multi_tenant` with zero data migration). Optional Argon2id local password hashes live exclusively in `public.iam_user_passwords`, where `role_worker`, `role_admin_ro`, and `role_system_ro` hold column-level `SELECT (user_id, updated_at)` only, physically excluding `password_hash`.
+- **Static Admission Config & Extension Hook**: OSS self-hosted admission is controlled statically via `iam.admission.open_signup` and `iam.admission.allow_team_invite_signup` (with optional host admission overrides injected exclusively via `iam/spi.SignupAdmissionHook`). Unbounded member lists use keyset pagination (`ListTeamMembers`, `ListTeamInvitations`).

@@ -12,8 +12,8 @@ ensure_oss_web_deps
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "${tmpdir}"' EXIT
 cp -R api/gen/go "${tmpdir}/before-go"
-cp -R web/packages/api-sdk/src/gen "${tmpdir}/before-web"
+cp -R packages/api-sdk/src/gen "${tmpdir}/before-web"
 buf generate
-pnpm --dir web run generate
+pnpm run generate
 diff -ru "${tmpdir}/before-go" api/gen/go
-diff -ru "${tmpdir}/before-web" web/packages/api-sdk/src/gen
+diff -ru "${tmpdir}/before-web" packages/api-sdk/src/gen

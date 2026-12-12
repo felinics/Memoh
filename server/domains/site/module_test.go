@@ -1,0 +1,200 @@
+package site_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
+	"github.com/felinics/memoh/v2/server/domains/site"
+	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
+	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
+)
+
+func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *testing.T) {
+	t.Parallel()
+
+	// Verify SiteCapabilities proto schema exposes features and has ZERO billing_enabled field.
+	capDesc := (&sitev1.SiteCapabilities{}).ProtoReflect().Descriptor()
+	if capDesc.Fields().ByName("features") == nil {
+		t.Fatal("expected memoh.site.v1.SiteCapabilities.features field")
+	}
+	if capDesc.Fields().ByName("billing_enabled") != nil {
+		t.Fatal("memoh.site.v1.SiteCapabilities must not define legacy billing_enabled field")
+	}
+	if capDesc.Fields().ByName("admission_mode") != nil {
+		t.Fatal("memoh.site.v1.SiteCapabilities must not define removed admission_mode field")
+	}
+
+	prov := telemetrytest.NewProviders(t)
+
+	dynamicAdmission := site.AdmissionState{
+		OpenSignup:            false,
+		WaitlistEnabled:       true,
+		AllowTeamInviteSignup: true,
+	}
+	cfg := site.DefaultConfig()
+	cfg.AuthMethods = []string{"email_otp", "passkey", "email_otp"}
+	cfg.Features = []string{"audit", "self_hosted"}
+	cfg.ErrorTracking = &sitepub.ErrorTrackingConfig{
+		DSN:         "https://public@err.example.com/1",
+		Environment: "prod",
+		Release:     "v2.1.0",
+		SampleRate:  0.5,
+	}
+
+	mod := site.New(cfg, site.Dependencies{
+		Features:      []string{"support", "audit"},
+		Admission:     func(context.Context) site.AdmissionState { return dynamicAdmission },
+		MeterProvider: prov.MeterProvider,
+	})
+	t.Cleanup(func() { _ = mod.Close() })
+
+	// Mounting onto PLANE_CUSTOMER registrar passes ValidateAllAnnotated with exact 4-axis policy.
+	srv := rpckittest.NewEdgeServer(t, mod.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER))
+	procs := srv.Registrar.Procedures()
+	if len(procs) != 1 {
+		t.Fatalf("mounted procedures = %d, want 1", len(procs))
+	}
+	metaProc := procs[0]
+	if sitev1connect.SiteServiceGetSiteMetaProcedure != "/memoh.site.v1.SiteService/GetSiteMeta" {
+		t.Fatalf("SiteServiceGetSiteMetaProcedure = %q, want %q", sitev1connect.SiteServiceGetSiteMetaProcedure, "/memoh.site.v1.SiteService/GetSiteMeta")
+	}
+	if metaProc.Procedure != sitev1connect.SiteServiceGetSiteMetaProcedure ||
+		metaProc.Plane != commonv1.Plane_PLANE_CUSTOMER ||
+		metaProc.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
+		metaProc.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED ||
+		metaProc.AllowMachine ||
+		metaProc.Permission != "" ||
+		!metaProc.Annotated {
+		t.Fatalf("unexpected GetSiteMeta procedure metadata: %+v", metaProc)
+	}
+
+	// Mounting SiteService (PLANE_CUSTOMER) onto a PLANE_STAFF registrar must fail ValidateAllAnnotated.
+	staffReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_STAFF)
+	mod.RegisterPublic(staffReg, nil)
+	if err := staffReg.ValidateAllAnnotated(); err == nil {
+		t.Fatal("expected mounting PLANE_CUSTOMER SiteService on PLANE_STAFF registrar to fail validation")
+	}
+
+	// Anonymous ConnectRPC call succeeds and returns normalized capabilities and features.
+	cli := sitev1connect.NewSiteServiceClient(srv.ConnectClient())
+	resp, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	msg := rpckittest.Must(t, resp, err)
+	if msg.GetEdition() != site.DefaultEdition {
+		t.Fatalf("Edition = %q, want %q", msg.GetEdition(), site.DefaultEdition)
+	}
+	if msg.GetCellId() != "" {
+		t.Fatalf("CellId = %q, want empty in standalone OSS mode", msg.GetCellId())
+	}
+	if msg.GetCapabilities().GetOpenSignup() || !msg.GetCapabilities().GetWaitlistEnabled() || !msg.GetCapabilities().GetAllowTeamInviteSignup() {
+		t.Fatalf("unexpected dynamic admission switches: %+v", msg.GetCapabilities())
+	}
+	wantAuth := []string{"email_otp", "passkey"}
+	if !slices.Equal(msg.GetCapabilities().GetAuthMethods(), wantAuth) {
+		t.Fatalf("AuthMethods = %v, want %v", msg.GetCapabilities().GetAuthMethods(), wantAuth)
+	}
+	wantFeatures := []string{"audit", "self_hosted", "support"}
+	if !slices.Equal(msg.GetCapabilities().GetFeatures(), wantFeatures) {
+		t.Fatalf("Features = %v, want %v", msg.GetCapabilities().GetFeatures(), wantFeatures)
+	}
+	if msg.GetErrorTracking().GetDsn() != "https://public@err.example.com/1" || msg.GetErrorTracking().GetSampleRate() != 0.5 {
+		t.Fatalf("unexpected ErrorTracking: %+v", msg.GetErrorTracking())
+	}
+
+	// Dynamic admission change reflects immediately on subsequent calls.
+	dynamicAdmission = site.AdmissionState{
+		OpenSignup:            true,
+		WaitlistEnabled:       false,
+		AllowTeamInviteSignup: false,
+	}
+	directMeta, err := mod.GetSiteMeta(t.Context())
+	if err != nil {
+		t.Fatalf("Module.GetSiteMeta failed: %v", err)
+	}
+	if !directMeta.Capabilities.OpenSignup || directMeta.Capabilities.WaitlistEnabled || directMeta.Capabilities.AllowTeamInviteSignup {
+		t.Fatalf("unexpected updated dynamic admission switches: %+v", directMeta.Capabilities)
+	}
+
+	// Verify site.meta.requests counter recorded 2 calls.
+	if got := prov.CounterInt64(t, "site.meta.requests"); got != 2 {
+		t.Fatalf("site.meta.requests = %d, want 2", got)
+	}
+}
+
+func TestSiteModulePreservesEmptyAuthMethodsAndExposesTenancyAdmissionSetup(t *testing.T) {
+	t.Parallel()
+
+	// Empty AuthMethods MUST stay empty — never fabricate "email_otp".
+	cfg := site.DefaultConfig()
+	cfg.AuthMethods = nil
+	cfg.TenancyMode = sitepub.TenancyModeSingle
+	cfg.OpenSignup = false
+	cfg.WaitlistEnabled = false
+	cfg.AllowTeamInviteSignup = true
+
+	needsSetup := true
+	var setupErr error
+	dynamicAdmission := site.AdmissionState{
+		OpenSignup:            false,
+		WaitlistEnabled:       false,
+		AllowTeamInviteSignup: true,
+	}
+
+	mod := site.New(cfg, site.Dependencies{
+		Admission: func(context.Context) site.AdmissionState { return dynamicAdmission },
+		NeedsInitialSetup: func(context.Context) (bool, error) {
+			return needsSetup, setupErr
+		},
+	})
+	t.Cleanup(func() { _ = mod.Close() })
+
+	srv := rpckittest.NewEdgeServer(t, mod.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER))
+	cli := sitev1connect.NewSiteServiceClient(srv.ConnectClient())
+
+	resp, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	msg := rpckittest.Must(t, resp, err)
+	caps := msg.GetCapabilities()
+	if len(caps.GetAuthMethods()) != 0 {
+		t.Fatalf("AuthMethods = %v, want empty (must never fabricate email_otp)", caps.GetAuthMethods())
+	}
+	if caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_SINGLE {
+		t.Fatalf("TenancyMode = %v, want TENANCY_MODE_SINGLE", caps.GetTenancyMode())
+	}
+	if caps.GetOpenSignup() || caps.GetWaitlistEnabled() || !caps.GetAllowTeamInviteSignup() {
+		t.Fatalf("unexpected initial admission switches: open=%v waitlist=%v team_invite=%v",
+			caps.GetOpenSignup(), caps.GetWaitlistEnabled(), caps.GetAllowTeamInviteSignup())
+	}
+	if !caps.GetNeedsInitialSetup() {
+		t.Fatal("expected NeedsInitialSetup=true before initialization")
+	}
+
+	// Flip dynamic resolvers to verify live orthogonal updates.
+	needsSetup = false
+	dynamicAdmission = site.AdmissionState{
+		OpenSignup:            false,
+		WaitlistEnabled:       true,
+		AllowTeamInviteSignup: false,
+	}
+	resp2, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	msg2 := rpckittest.Must(t, resp2, err)
+	caps2 := msg2.GetCapabilities()
+	if caps2.GetNeedsInitialSetup() {
+		t.Fatal("expected NeedsInitialSetup=false after initialization")
+	}
+	if caps2.GetOpenSignup() || !caps2.GetWaitlistEnabled() || caps2.GetAllowTeamInviteSignup() {
+		t.Fatalf("expected dynamic waitlist=true team_invite=false, got open=%v waitlist=%v team_invite=%v",
+			caps2.GetOpenSignup(), caps2.GetWaitlistEnabled(), caps2.GetAllowTeamInviteSignup())
+	}
+
+	// Error from NeedsInitialSetup propagates fail-closed.
+	setupErr = errors.New("db unavailable")
+	if _, callErr := mod.GetSiteMeta(t.Context()); !errors.Is(callErr, setupErr) {
+		t.Fatalf("GetSiteMeta error = %v, want %v", callErr, setupErr)
+	}
+}

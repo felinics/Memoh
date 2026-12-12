@@ -55,14 +55,14 @@ test("computes size thresholds accurately and excludes generated files from line
     title: "feat(iam): add passkey login",
     files: [
       { filename: "api/gen/go/iam.pb.go", additions: 2500, deletions: 400 },
-      { filename: "domains/iam/internal/store/sqlcgen/db.go", additions: 900, deletions: 0 },
+      { filename: "server/domains/iam/internal/store/sqlcgen/db.go", additions: 900, deletions: 0 },
       { filename: "docs/schema.gen.md", additions: 500, deletions: 500 },
       { filename: "deploy/configs/schemas/api.schema.json", additions: 800, deletions: 100 },
-      { filename: "domains/notifications/internal/templates/dist/welcome.html.tmpl", additions: 300, deletions: 0 },
-      { filename: "web/packages/api-sdk/src/gen/client.ts", additions: 600, deletions: 0 },
-      { filename: "web/pnpm-lock.yaml", additions: 1000, deletions: 500 },
+      { filename: "server/domains/notifications/internal/templates/dist/welcome.html.tmpl", additions: 300, deletions: 0 },
+      { filename: "packages/api-sdk/src/gen/client.ts", additions: 600, deletions: 0 },
+      { filename: "pnpm-lock.yaml", additions: 1000, deletions: 500 },
       { filename: "go.sum", additions: 200, deletions: 50 },
-      { filename: "domains/iam/internal/service/passkey.go", additions: 30, deletions: 10 },
+      { filename: "server/domains/iam/internal/service/passkey.go", additions: 30, deletions: 10 },
     ],
     config,
   });
@@ -104,10 +104,10 @@ test("matches all OSS risk rules including renames", () => {
   const res = computeDesiredLabels({
     title: "chore(ci): harden workflows",
     files: [
-      { filename: "db/migrations/20261205_iam_idx.sql", additions: 10, deletions: 0 },
-      { filename: "domains/iam/module.go", additions: 5, deletions: 0 },
-      { filename: "kernel/db/pool.go", additions: 5, deletions: 0 },
-      { filename: "policy/boundaries_test.go", additions: 5, deletions: 0 },
+      { filename: "server/db/migrations/20261205_iam_idx.sql", additions: 10, deletions: 0 },
+      { filename: "server/domains/iam/module.go", additions: 5, deletions: 0 },
+      { filename: "server/kernel/db/pool.go", additions: 5, deletions: 0 },
+      { filename: "server/policy/boundaries_test.go", additions: 5, deletions: 0 },
       { filename: "README.md", previous_filename: ".github/workflows/ci.yml", additions: 1, deletions: 1 },
     ],
     config,
@@ -169,7 +169,7 @@ test("syncPullRequestLabels paginates files, ensures missing labels exist, and p
     if (method === "GET" && url.includes("/pulls/17/files?per_page=100&page=1")) {
       return new Response(
         JSON.stringify([
-          { filename: "domains/iam/internal/service/token.go", additions: 20, deletions: 5 },
+          { filename: "server/domains/iam/internal/service/token.go", additions: 20, deletions: 5 },
           { filename: "api/gen/go/iam.pb.go", additions: 2000, deletions: 0 },
         ]),
         { status: 200 },

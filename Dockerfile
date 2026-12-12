@@ -14,16 +14,16 @@ ENV CGO_ENABLED=0 \
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY bootstrap ./bootstrap
-COPY cmd/memoh-oss ./cmd/memoh-oss
-COPY db ./db
-COPY domains ./domains
+COPY server/bootstrap ./server/bootstrap
+COPY server/cmd/memoh-oss ./server/cmd/memoh-oss
+COPY server/db ./server/db
+COPY server/domains ./server/domains
 COPY api/gen ./api/gen
-COPY kernel ./kernel
+COPY server/kernel ./server/kernel
 
 RUN go build -trimpath \
-    -ldflags="-s -w -X github.com/felinics/memoh/v2/kernel/buildinfo.Version=${VERSION} -X github.com/felinics/memoh/v2/kernel/buildinfo.Commit=${COMMIT} -X github.com/felinics/memoh/v2/kernel/buildinfo.BuildTime=${BUILD_TIME}" \
-    -o /out/memoh-oss ./cmd/memoh-oss
+    -ldflags="-s -w -X github.com/felinics/memoh/v2/server/kernel/buildinfo.Version=${VERSION} -X github.com/felinics/memoh/v2/server/kernel/buildinfo.Commit=${COMMIT} -X github.com/felinics/memoh/v2/server/kernel/buildinfo.BuildTime=${BUILD_TIME}" \
+    -o /out/memoh-oss ./server/cmd/memoh-oss
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS runtime
 

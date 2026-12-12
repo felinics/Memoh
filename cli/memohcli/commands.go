@@ -10,7 +10,7 @@ import (
 	notifv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1/notificationsv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
-	"github.com/felinics/memoh/v2/kernel/clikit"
+	"github.com/felinics/memoh/v2/cli/clikit"
 )
 
 func (rt *Runtime) teamClient(ctx context.Context, inv *clikit.Invocation) (iamv1connect.TeamServiceClient, error) {

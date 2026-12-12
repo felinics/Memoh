@@ -40,7 +40,7 @@ if [ "$#" -gt 0 ]; then
   args+=("$@")
 fi
 
-go run ./cmd/seed "${args[@]}"
+go run ./server/cmd/seed "${args[@]}"
 
 after_hash="$(file_sha256 "${oidc_out}")"
 if [ "${before_hash}" != "${after_hash}" ] && command -v docker >/dev/null 2>&1; then
