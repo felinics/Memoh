@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/internal/channel/adapters/weixin"
 	"github.com/felinics/memoh/internal/config"
 	"github.com/felinics/memoh/internal/handlers"
+	"github.com/felinics/memoh/internal/projects"
 	"github.com/felinics/memoh/internal/telemetry"
 )
 
@@ -86,6 +87,8 @@ func commonOptions() fx.Option {
 			provideServerHandler(provideMemoryHandler),
 			provideServerHandler(provideMessageHandler),
 			provideServerHandler(provideSessionHandler),
+			projects.NewService,
+			provideServerHandler(handlers.NewProjectsHandler),
 			provideServerHandler(provideSessionQueueHandler),
 			provideServerHandler(handlers.NewStarterPromptsHandler),
 			provideServerHandler(handlers.NewUserRuntimeHandler),

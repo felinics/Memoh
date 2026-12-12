@@ -14,7 +14,7 @@ import {
 } from '@memohai/web/lib/desktop-shell'
 import { isChunkLoadError, reloadForChunkLoadError } from '@memohai/web/lib/chunk-load-error'
 import { holdPrefetchUntil, whenNetworkQuiet } from '@memohai/web/lib/idle-prefetch'
-import { loadMainSection, prefetchAppPages, showsChatWorkspace } from '@memohai/web/routes'
+import { loadMainSection, prefetchAppPages, showsChatWorkspace, showsWorkspaceOverlay } from '@memohai/web/routes'
 import { useSettingsStore } from '@memohai/web/store/settings'
 
 useSettingsStore()
@@ -58,11 +58,11 @@ const MainSection = defineAsyncComponent({
 })
 
 // Mirror apps/web App.vue: keep chat workbench/scroll alive (DOM attached,
-// full-size) while in settings, so returning has no black flash / re-scroll /
+// full-size) behind settings and projects, so returning has no flash / re-scroll /
 // relayout.
 const route = useRoute()
 const router = useRouter()
-const isSettingsRoute = computed(() => route.path.startsWith('/settings'))
+const isOverlayRoute = computed(() => showsWorkspaceOverlay(route))
 const isAppArea = computed(() => showsChatWorkspace(route))
 
 const firstScreenSettled = router.isReady()
@@ -97,19 +97,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDevKey))
 
 <template>
   <section>
-    <MainSection v-if="isAppArea" />
-    <!-- Permanent fixed settings layer (see apps/web App.vue): TRANSPARENT wrapper
+    <MainSection
+      v-if="isAppArea"
+      :inert="route.name === 'projects' || undefined"
+    />
+    <!-- Permanent overlay for settings and projects. The transparent wrapper is
          toggled with `visibility` only. settings-section paints its own opaque
          bg, so chat (not black) shows behind its slide/fade. No v-if (avoids
          compositor layer teardown flash), no opacity transition. -->
     <RouterView v-slot="{ Component }">
       <div
         class="fixed inset-0 z-(--z-overlay)"
-        :class="isSettingsRoute ? 'visible' : 'pointer-events-none invisible'"
+        :class="isOverlayRoute ? 'visible' : 'pointer-events-none invisible'"
       >
         <component
           :is="Component"
-          v-if="isSettingsRoute"
+          v-if="isOverlayRoute"
         />
       </div>
       <component

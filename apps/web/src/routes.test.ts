@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter, type RouteRecordRaw } from 'vue-router'
-import { createAppRoutes, settingsPageLoaders } from './routes'
+import { createAppRoutes, settingsPageLoaders, showsChatWorkspace, showsWorkspaceOverlay } from './routes'
 
 vi.mock('./i18n', () => ({ i18nRef: (key: string) => ({ value: key }) }))
 
@@ -22,6 +22,16 @@ function makeRouter(platform: 'web' | 'desktop') {
 }
 
 describe.each(['web', 'desktop'] as const)('%s shared routes', (platform) => {
+  it('keeps the workbench mounted behind new and existing projects', async () => {
+    const router = makeRouter(platform)
+    for (const projectId of ['', 'project-a']) {
+      await router.push({ name: 'projects', params: { projectId } })
+      expect(router.currentRoute.value.path).toBe(projectId ? '/projects/project-a' : '/projects')
+      expect(showsChatWorkspace(router.currentRoute.value)).toBe(true)
+      expect(showsWorkspaceOverlay(router.currentRoute.value)).toBe(true)
+    }
+  })
+
   it('opens App details from the marketplace and follows dependency links', async () => {
     const router = makeRouter(platform)
     await router.push({ name: 'supermarket' })

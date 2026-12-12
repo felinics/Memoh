@@ -82,7 +82,10 @@ const srcdoc = computed(() => themeStyle.value + (props.content ?? ''))
 
 <template>
   <div :class="['flex h-full w-full min-h-0 bg-surface-editor', props.class]">
+    <!-- Mount one complete document. Replacing srcdoc during the initial
+         stylesheet load can leave Chromium painting an empty frame. -->
     <iframe
+      v-if="themeStyle"
       :srcdoc="srcdoc"
       sandbox=""
       class="h-full w-full border-0"

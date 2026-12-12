@@ -577,7 +577,10 @@ async function handleSubmit() {
   // Hand the live workspace stream off to the dedicated progress route.
   void store.start(payload, options)
   try {
-    await router.push({ name: 'bot-create-progress' })
+    await router.push({
+      name: 'bot-create-progress',
+      ...(route.query.from === 'projects' && { query: { from: 'projects' } }),
+    })
   } finally {
     submitLoading.value = false
   }

@@ -463,8 +463,18 @@ func (c *Client) ExecStreamPTYWithOptions(ctx context.Context, command, workDir 
 
 // ReadRaw streams raw file bytes. Caller must consume the returned reader.
 func (c *Client) ReadRaw(ctx context.Context, path string) (io.ReadCloser, error) {
+	return c.readRaw(ctx, &pb.ReadRawRequest{Path: path})
+}
+
+// ReadRegularData reads one ordinary file under the data mount without
+// following links, including links in intermediate directories.
+func (c *Client) ReadRegularData(ctx context.Context, relative string) (io.ReadCloser, error) {
+	return c.readRaw(ctx, &pb.ReadRawRequest{RegularDataPath: relative})
+}
+
+func (c *Client) readRaw(ctx context.Context, req *pb.ReadRawRequest) (io.ReadCloser, error) {
 	streamCtx, cancel := context.WithCancel(ctx)
-	stream, err := c.svc.ReadRaw(streamCtx, &pb.ReadRawRequest{Path: path})
+	stream, err := c.svc.ReadRaw(streamCtx, req)
 	if err != nil {
 		cancel()
 		return nil, mapError(ctx, err)

@@ -724,6 +724,16 @@
       "title_model_invalid": "所选标题模型不可用或不是聊天模型。",
       "update_failed": "个人资料更新失败。"
     },
+    "project": {
+      "archived": "请先移出归档，再启动任务。",
+      "computer_unavailable": "请选择已启用且允许对话、读写和执行命令的 Bot。",
+      "not_found": "找不到该项目，请从项目记录重新打开。",
+      "output_invalid": "请交付非空的普通 UTF-8 文本文件，大小不超过 1 MiB。",
+      "outputs_changed": "任务或文件已变化，请重新收集并检查后再复制。",
+      "plan_conflict": "此请求已创建了另一份计划，请先查看项目记录。",
+      "plan_failed": "未能生成可用的分工。请重试，或手动编辑各项任务。",
+      "workspace_upgrade": "工作区组件需要更新。请等正在执行的任务结束，停止并重新启动工作区后再试。"
+    },
     "provider": {
       "catalog_source_not_found": "此服务商没有公共模型目录，请从服务商接口导入。",
       "catalog_unavailable": "模型目录暂不可用，请稍后重试，或选择从服务商接口导入。",

@@ -724,6 +724,16 @@
       "title_model_invalid": "The selected title model is unavailable or is not a chat model.",
       "update_failed": "The profile could not be updated."
     },
+    "project": {
+      "archived": "Restore this project before starting another run.",
+      "computer_unavailable": "Choose an active bot with chat and workspace read, write and execution access.",
+      "not_found": "This project was not found.",
+      "output_invalid": "The deliverable must be a regular, non-empty UTF-8 file of at most 1 MiB.",
+      "outputs_changed": "A task or file changed. Collect and review the files again before copying them.",
+      "plan_conflict": "A different plan already used this project request. Check your projects before starting again.",
+      "plan_failed": "Could not generate a usable plan. Try again or edit the assignments yourself.",
+      "workspace_upgrade": "The workspace needs the updated bridge. After active work finishes, stop and start the workspace, then try again."
+    },
     "provider": {
       "catalog_source_not_found": "This provider has no public model catalog. Import from its endpoint instead.",
       "catalog_unavailable": "The model catalog is unavailable. Try again later or import from the provider endpoint.",

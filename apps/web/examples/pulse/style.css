@@ -1,0 +1,129 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(ellipse at 50% 58%, #38284c, transparent 53%),
+    radial-gradient(ellipse at 50% 12%, #1d294c, #091126 72%);
+  color: #fff6ed;
+  font: 500 1rem system-ui, -apple-system, sans-serif;
+}
+
+main {
+  display: grid;
+  gap: clamp(20px, 4vh, 38px);
+  place-items: center;
+  padding: 28px 0;
+}
+
+h1 {
+  font-size: 14px;
+  font-weight: 600;
+  padding-left: .64em;
+  letter-spacing: .64em;
+  margin: 0;
+}
+
+#dial {
+  --progress: 0;
+  width: min(83vw, 53vh, 490px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: conic-gradient(#ffd69b calc(var(--progress) * 1turn), #ffffff30 0);
+  box-shadow: 0 0 0 12px #eee0ff06, 0 35px 90px #02051780;
+}
+
+#dial:before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: inherit;
+  background: center / cover url("./sunset.svg");
+}
+
+#dial:after {
+  content: "";
+  position: absolute;
+  inset: 2.7%;
+  border-radius: inherit;
+  background: repeating-conic-gradient(#fff8e78c 0deg .3deg, transparent .3deg 6deg);
+  mask: radial-gradient(transparent 68.8%, black 69%);
+}
+
+#time {
+  position: relative;
+  top: -9%;
+  color: #fff8ef;
+  font-family: ui-rounded, system-ui, sans-serif;
+  letter-spacing: -.055em;
+  font-weight: 300;
+  font-size: clamp(46px, min(17vw, 11vh), 102px);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 24px #4c225044;
+}
+
+#status {
+  margin: 0;
+  color: #e5dbef;
+  font-size: 14px;
+  letter-spacing: .2em;
+  font-weight: 400;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+}
+
+button {
+  min-width: 105px;
+  padding: 13px 23px;
+  border-radius: 28px;
+  border: 1px solid #ffffff44;
+  background: #11152c44;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  letter-spacing: .07em;
+}
+
+#toggle {
+  min-width: 132px;
+  border-color: #ffd4a5;
+  background: #ffd4a5;
+  color: #26182b;
+}
+
+button:hover {
+  filter: brightness(1.09);
+}
+
+button:focus-visible {
+  outline: 2px solid #dcd9ff;
+  outline-offset: 5px;
+}
+
+@media (max-height: 500px) {
+  main {
+    gap: 13px;
+  }
+
+  #dial {
+    width: min(69vw, 47vh);
+  }
+}

@@ -6,6 +6,7 @@ import type { Slots } from 'vue'
 import { useBotCreateProgressStore } from '@/store/bot-create-progress'
 
 const routerReplace = vi.fn()
+const route = { query: {} as Record<string, string> }
 const invalidateQueries = vi.fn()
 
 // Also installed as the global $t, whose overloads pass a plural count or a
@@ -16,6 +17,7 @@ function translate(key: string, params?: unknown) {
 }
 
 vi.mock('vue-router', () => ({
+  useRoute: () => route,
   useRouter: () => ({
     replace: routerReplace,
   }),
@@ -160,6 +162,7 @@ function buttonLabels(root: HTMLElement) {
 
 describe('bot create progress route', () => {
   beforeEach(() => {
+    route.query = {}
     vi.useFakeTimers()
     routerReplace.mockReset()
     nextStep.mockReset()
@@ -176,6 +179,16 @@ describe('bot create progress route', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('returns a ready computer to the parallel project that requested it', async () => {
+    route.query.from = 'projects'
+    const mounted = await mountKeptProgress()
+    mounted.store.status = 'ready'
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(750)
+    expect(routerReplace).toHaveBeenCalledWith({ name: 'projects' })
+    mounted.app.unmount()
   })
 
   it('does not navigate after the ready redirect delay when deactivated', async () => {

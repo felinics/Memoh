@@ -14,9 +14,14 @@ import { withStylesheetRecovery } from './lib/chunk-load-error'
  */
 export const loadMainSection = withStylesheetRecovery(() => import('@/pages/main-section/index.vue'))
 
-/** Whether App.vue mounts the chat workspace on this route: chat routes, and settings routes (rendered above it). */
+/** These routes render in the overlay above the mounted chat workbench. */
+export function showsWorkspaceOverlay(route: Pick<RouteLocationNormalized, 'name' | 'path'>): boolean {
+  return route.name === 'projects' || route.path.startsWith('/settings')
+}
+
+/** Keep the workbench mounted behind projects and settings. */
 export function showsChatWorkspace(route: Pick<RouteLocationNormalized, 'name' | 'path'>): boolean {
-  return route.name === 'home' || route.name === 'bot' || route.path.startsWith('/settings')
+  return route.name === 'home' || route.name === 'bot' || showsWorkspaceOverlay(route)
 }
 
 // ── Settings page loaders ────────────────────────────────────────────────────
@@ -132,6 +137,12 @@ export function createAppRoutes(platform: 'web' | 'desktop'): RouteRecordRaw[] {
           },
         },
       ],
+    },
+    {
+      path: '/projects/:projectId?',
+      name: 'projects',
+      component: withStylesheetRecovery(() => import('@/pages/projects/index.vue')),
+      meta: { breadcrumb: i18nRef('projects.title') },
     },
     {
       path: '/settings',
