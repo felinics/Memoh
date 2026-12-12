@@ -1,9 +1,10 @@
-import { Button, CalloutBanner, Spinner } from '@memoh/ui';
+import { Spinner } from '@memoh/ui';
 import { Navigate, Outlet, useLocation } from '@tanstack/react-router';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { useMeQuery, useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 export function AuthGuard() {
   const m = useMessages();
@@ -35,12 +36,12 @@ export function AuthGuard() {
     }
     return (
       <div className="flex h-dvh w-full items-center justify-center bg-page p-6">
-        <div className="flex w-full max-w-md flex-col gap-3">
-          <CalloutBanner tone="danger">{m.common_unknownError()}</CalloutBanner>
-          <Button variant="secondary" loading={meQuery.isFetching} onClick={() => void meQuery.refetch()}>
-            {m.common_retry()}
-          </Button>
-        </div>
+        <QueryErrorState
+          error={meQuery.error}
+          onRetry={() => void meQuery.refetch()}
+          retrying={meQuery.isFetching}
+          className="w-full max-w-md"
+        />
       </div>
     );
   }
@@ -60,21 +61,16 @@ export function AuthGuard() {
     const retrying = teamsQuery.isFetching || siteMetaQuery.isFetching;
     return (
       <div className="flex h-dvh w-full items-center justify-center bg-page p-6">
-        <div className="flex w-full max-w-md flex-col gap-3">
-          <CalloutBanner tone="danger">
-            {siteMetaQuery.isError ? m.auth_siteMetaLoadError() : m.common_unknownError()}
-          </CalloutBanner>
-          <Button
-            variant="secondary"
-            loading={retrying}
-            onClick={() => {
-              if (siteMetaQuery.isError) void siteMetaQuery.refetch();
-              if (teamsQuery.isError) void teamsQuery.refetch();
-            }}
-          >
-            {m.common_retry()}
-          </Button>
-        </div>
+        <QueryErrorState
+          error={siteMetaQuery.isError ? siteMetaQuery.error : teamsQuery.error}
+          fallback={siteMetaQuery.isError ? m.auth_siteMetaLoadError() : m.common_unknownError()}
+          onRetry={() => {
+            if (siteMetaQuery.isError) void siteMetaQuery.refetch();
+            if (teamsQuery.isError) void teamsQuery.refetch();
+          }}
+          retrying={retrying}
+          className="w-full max-w-md"
+        />
       </div>
     );
   }

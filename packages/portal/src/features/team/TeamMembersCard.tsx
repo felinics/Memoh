@@ -1,9 +1,9 @@
+import { isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
   AlertDialog,
   Avatar,
   Badge,
   Button,
-  CalloutBanner,
   CursorPagination,
   SectionAction,
   Select,
@@ -18,11 +18,14 @@ import { UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { teamClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 export interface TeamMembersCardProps {
   readonly myUserId: string | undefined;
@@ -33,6 +36,7 @@ export interface TeamMembersCardProps {
 
 export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite }: TeamMembersCardProps) {
   const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
   const { runWithStepUp } = useStepUp();
@@ -66,7 +70,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingRoleUserId(null);
@@ -81,7 +85,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -95,7 +99,8 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -148,90 +153,95 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
               </SettingsRow>
             ))}
           </>
-        ) : membersQuery.isError ? (
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">
-              {formatErrorMessage(membersQuery.error, m.common_unknownError())}
-            </CalloutBanner>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={membersQuery.isFetching}
-                onClick={() => void membersQuery.refetch()}
-              >
-                {m.common_retry()}
-              </Button>
-            </div>
-          </div>
-        ) : members.length === 0 ? (
-          <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
-          </SettingsRow>
+        ) : membersQuery.isError && (!membersQuery.data || isInvalidPageTokenError(membersQuery.error)) ? (
+          <QueryErrorState
+            compact
+            error={membersQuery.error}
+            onRetry={() => void membersQuery.refetch()}
+            retrying={membersQuery.isFetching}
+            onResetPage={() => setPageToken('')}
+          />
         ) : (
-          <div
-            aria-busy={membersQuery.isFetching || undefined}
-            className={cn('transition-opacity', membersQuery.isPlaceholderData && 'opacity-60')}
-          >
-            {members.map((member) => {
-              const isSelf = member.userId === myUserId;
-              const isOwner = member.role === 'OWNER';
-              const displayLabel = member.displayName || member.email;
-              const updatingThisRole = updateMemberRoleMutation.isPending && pendingRoleUserId === member.userId;
-              return (
-                <SettingsRow
-                  key={member.userId}
-                  stack="sm"
-                  leading={<Avatar size="sm" name={displayLabel || undefined} />}
-                  label={displayLabel}
-                  description={member.email}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canManageTeam && !isOwner && !isSelf ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        {updatingThisRole && <Spinner size="xs" />}
-                        <Select
-                          value={member.role}
-                          wrapperClassName="w-28"
-                          disabled={memberMutationBusy}
-                          aria-busy={updatingThisRole || undefined}
-                          onChange={(event) =>
-                            updateMemberRoleMutation.mutate({ userId: member.userId, role: event.target.value })
-                          }
-                          options={[
-                            { value: 'ADMIN', label: 'ADMIN' },
-                            { value: 'MEMBER', label: 'MEMBER' },
-                          ]}
-                        />
+          <>
+            {membersQuery.isError && (
+              <div className="p-3">
+                <InlineRefreshErrorBanner
+                  error={membersQuery.error}
+                  onRetry={() => void membersQuery.refetch()}
+                  retrying={membersQuery.isFetching}
+                />
+              </div>
+            )}
+            {members.length === 0 ? (
+              <SettingsRow>
+                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+              </SettingsRow>
+            ) : (
+              <div
+                aria-busy={membersQuery.isFetching || undefined}
+                className={cn('transition-opacity', membersQuery.isPlaceholderData && 'opacity-60')}
+              >
+                {members.map((member) => {
+                  const isSelf = member.userId === myUserId;
+                  const isOwner = member.role === 'OWNER';
+                  const displayLabel = member.displayName || member.email;
+                  const updatingThisRole = updateMemberRoleMutation.isPending && pendingRoleUserId === member.userId;
+                  return (
+                    <SettingsRow
+                      key={member.userId}
+                      stack="sm"
+                      leading={<Avatar size="sm" name={displayLabel || undefined} />}
+                      label={displayLabel}
+                      description={member.email}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canManageTeam && !isOwner && !isSelf ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            {updatingThisRole && <Spinner size="xs" />}
+                            <Select
+                              value={member.role}
+                              wrapperClassName="w-28"
+                              disabled={memberMutationBusy}
+                              aria-busy={updatingThisRole || undefined}
+                              onChange={(event) =>
+                                updateMemberRoleMutation.mutate({ userId: member.userId, role: event.target.value })
+                              }
+                              options={[
+                                { value: 'ADMIN', label: 'ADMIN' },
+                                { value: 'MEMBER', label: 'MEMBER' },
+                              ]}
+                            />
+                          </div>
+                        ) : (
+                          <Badge tone={isOwner ? 'accent' : 'neutral'}>{member.role}</Badge>
+                        )}
+                        {isCurrentOwner && !isOwner && !isSelf && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            disabled={memberMutationBusy}
+                            onClick={() => setTransferTargetUserId(member.userId)}
+                          >
+                            {m.team_transferOwner()}
+                          </Button>
+                        )}
+                        {canManageTeam && !isOwner && !isSelf && (
+                          <Button
+                            variant="dangerGhost"
+                            size="xs"
+                            disabled={memberMutationBusy}
+                            onClick={() => setRemoveTargetUserId(member.userId)}
+                          >
+                            {m.team_remove()}
+                          </Button>
+                        )}
                       </div>
-                    ) : (
-                      <Badge tone={isOwner ? 'accent' : 'neutral'}>{member.role}</Badge>
-                    )}
-                    {isCurrentOwner && !isOwner && !isSelf && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        disabled={memberMutationBusy}
-                        onClick={() => setTransferTargetUserId(member.userId)}
-                      >
-                        {m.team_transferOwner()}
-                      </Button>
-                    )}
-                    {canManageTeam && !isOwner && !isSelf && (
-                      <Button
-                        variant="dangerGhost"
-                        size="xs"
-                        disabled={memberMutationBusy}
-                        onClick={() => setRemoveTargetUserId(member.userId)}
-                      >
-                        {m.team_remove()}
-                      </Button>
-                    )}
-                  </div>
-                </SettingsRow>
-              );
-            })}
-          </div>
+                    </SettingsRow>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </SettingsSection>
 

@@ -4,15 +4,18 @@ import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
-import { formatErrorMessage } from '#shared/api/errors';
+import { isStepUpCanceledError } from '#shared/api/errors';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
+import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { setActiveTeamId } from '#shared/session/teamStore';
 
 export function DangerZoneCard() {
   const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { runWithStepUp } = useStepUp();
@@ -26,10 +29,12 @@ export function DangerZoneCard() {
       clearPendingMfaChallenge();
       setErrorTrackingPrincipal(null);
       queryClient.clear();
+      broadcastPortalSessionEnded('account_deleted');
       await navigate({ to: '/login', replace: true });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 

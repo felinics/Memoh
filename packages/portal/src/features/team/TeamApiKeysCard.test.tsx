@@ -165,7 +165,8 @@ describe('TeamApiKeysCard', () => {
     await user.click(screen.getByRole('button', { name: 'Create API key' }));
     const dialog = await screen.findByRole('dialog');
 
-    expect(await within(dialog).findByText('scope service unavailable')).toBeTruthy();
+    expect(await within(dialog).findByText('Unable to load available permissions.')).toBeTruthy();
+    expect(within(dialog).queryByText('scope service unavailable')).toBeNull();
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
     expect(await within(dialog).findByRole('checkbox', { name: /iam:team:read/ })).toBeTruthy();
 
@@ -255,7 +256,8 @@ describe('TeamApiKeysCard', () => {
 
     renderCard(false);
 
-    expect(await screen.findByText('network blip')).toBeTruthy();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('network blip')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Create API key' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));

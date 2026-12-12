@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { useCurrentTeamQuery, useMeQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useActiveTeamId } from '#shared/session/teamStore';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { TeamApiKeysCard } from './TeamApiKeysCard';
 import { TeamInfoCard } from './TeamInfoCard';
 import { TeamInvitationsCard } from './TeamInvitationsCard';
@@ -15,6 +17,16 @@ export function TeamSection() {
   const activeTeamId = useActiveTeamId();
   const [inviteOpen, setInviteOpen] = useState(false);
 
+  if (currentTeamQuery.isError && !currentTeamQuery.data) {
+    return (
+      <QueryErrorState
+        error={currentTeamQuery.error}
+        onRetry={() => void currentTeamQuery.refetch()}
+        retrying={currentTeamQuery.isFetching}
+      />
+    );
+  }
+
   const team = currentTeamQuery.data?.team;
   const teamScopeKey = activeTeamId ?? team?.id ?? 'none';
   const myRole = currentTeamQuery.data?.myRole ?? '';
@@ -26,6 +38,13 @@ export function TeamSection() {
 
   return (
     <div className="flex flex-col gap-6">
+      {currentTeamQuery.isError && (
+        <InlineRefreshErrorBanner
+          error={currentTeamQuery.error}
+          onRetry={() => void currentTeamQuery.refetch()}
+          retrying={currentTeamQuery.isFetching}
+        />
+      )}
       <TeamInfoCard
         key={`${team?.id ?? 'none'}:${team?.displayName ?? ''}:${team?.slug ?? ''}`}
         team={team}

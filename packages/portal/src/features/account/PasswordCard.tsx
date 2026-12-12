@@ -1,23 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import {
-  Button,
-  CalloutBanner,
-  FieldStack,
-  SecretInput,
-  SettingsRow,
-  SettingsSection,
-  Skeleton,
-  Switch,
-} from '@memoh/ui';
+import { Button, FieldStack, SecretInput, SettingsRow, SettingsSection, Skeleton, Switch } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const passwordSchema = z.object({
   currentPassword: z.string(),
@@ -43,6 +36,7 @@ export function PasswordCard({
   onRetry,
 }: PasswordCardProps) {
   const m = useMessages();
+  const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const { runWithStepUp } = useStepUp();
 
@@ -51,6 +45,7 @@ export function PasswordCard({
     register,
     handleSubmit,
     reset,
+    setError,
     formState: { errors },
   } = useForm<PasswordFormValues>({
     resolver: zodResolver(passwordSchema),
@@ -79,7 +74,26 @@ export function PasswordCard({
       toast.success(m.common_saved());
     },
     onError(mutationError) {
-      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
+      if (isStepUpCanceledError(mutationError)) return;
+      const result = applyFormError(mutationError, {
+        fields: ['currentPassword', 'newPassword', 'revokeOthers'] as const,
+        aliases: {
+          current_password: 'currentPassword',
+          new_password: 'newPassword',
+          password: 'newPassword',
+          revoke_other_sessions: 'revokeOthers',
+        },
+        setError,
+        fieldLabels: {
+          current_password: m.account_currentPassword(),
+          new_password: m.account_newPassword(),
+          password: m.account_newPassword(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -101,16 +115,7 @@ export function PasswordCard({
   if (error) {
     return (
       <SettingsSection title={m.account_passwordSection()}>
-        <div className="flex flex-col gap-3 p-3.5">
-          <CalloutBanner tone="danger">{formatErrorMessage(error, m.common_unknownError())}</CalloutBanner>
-          {onRetry && (
-            <div className="flex justify-end">
-              <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
-                {m.common_retry()}
-              </Button>
-            </div>
-          )}
-        </div>
+        <QueryErrorState compact error={error} onRetry={onRetry} retrying={retrying} />
       </SettingsSection>
     );
   }

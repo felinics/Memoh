@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { STEP_UP_REQUIRED_CODE } from '#shared/api/errors';
+import { STEP_UP_REQUIRED_CODE, isStepUpCanceledError } from '#shared/api/errors';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { setActiveLocale } from '#shared/i18n';
 import { StepUpProvider } from './StepUpProvider';
@@ -33,6 +33,10 @@ function StepUpHarness({ action }: { readonly action: () => Promise<string> }) {
       const value = await runWithStepUp(action);
       setStatus(`ok:${value}`);
     } catch (error) {
+      if (isStepUpCanceledError(error)) {
+        setStatus('canceled');
+        return;
+      }
       setStatus(`err:${error instanceof Error ? error.message : 'unknown'}`);
     }
   }
@@ -126,6 +130,46 @@ describe('StepUpProvider', () => {
       expect(screen.getByTestId('result').textContent).toBe('ok:deleted');
     });
     expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws StepUpCanceledError when the user cancels the Step-Up modal instead of rethrowing raw iam.step_up_required', async () => {
+    const user = userEvent.setup();
+    const stepUpErr = new MemohApiError({
+      kind: 'permission_denied',
+      code: STEP_UP_REQUIRED_CODE,
+      status: 403,
+      message: 'Recent strong verification required',
+      retryable: false,
+      retryAfterMs: null,
+      requestId: null,
+      traceId: null,
+      fieldViolations: [],
+      metadata: {},
+      cause: undefined,
+    });
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpErr);
+
+    mocks.beginStepUp.mockResolvedValue({
+      methods: ['totp'],
+      challengeId: '',
+    });
+
+    render(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    await screen.findByLabelText('Authenticator code');
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('canceled');
+    });
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(mocks.verifyStepUp).not.toHaveBeenCalled();
   });
 
   it('rethrows non-step-up errors immediately without opening the dialog', async () => {

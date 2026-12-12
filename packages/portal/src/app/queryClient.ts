@@ -1,19 +1,45 @@
-import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { apiRetryDelay, shouldRetryApiError } from '@memoh/api-sdk';
+import { MutationCache, QueryCache, QueryClient, onlineManager } from '@tanstack/react-query';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
+import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
 
 const PUBLIC_AUTH_PREFIXES = ['/login', '/signup', '/teams/invites/', '/settings/email-change'] as const;
 
-function isPublicAuthPath(pathname: string): boolean {
+let onlineManagerSynced = false;
+
+export function isPublicAuthPath(pathname: string): boolean {
   return PUBLIC_AUTH_PREFIXES.some((prefix) => {
     if (prefix.endsWith('/')) {
       return pathname.startsWith(prefix);
     }
     return pathname === prefix || pathname.startsWith(`${prefix}/`);
+  });
+}
+
+function ensureOnlineManagerSync(): void {
+  if (onlineManagerSynced || typeof window === 'undefined') {
+    return;
+  }
+  onlineManagerSynced = true;
+
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+    onlineManager.setOnline(navigator.onLine);
+  }
+
+  onlineManager.setEventListener((setOnline) => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   });
 }
 
@@ -25,6 +51,8 @@ export interface CreatePortalQueryClientOptions {
 }
 
 export function createPortalQueryClient(options: CreatePortalQueryClientOptions = {}): QueryClient {
+  ensureOnlineManagerSync();
+
   let redirecting = false;
   let client: QueryClient;
 
@@ -41,6 +69,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     clearPendingSignupReturnTo();
     setErrorTrackingPrincipal(null);
     client.clear();
+    broadcastPortalSessionEnded('unauthenticated');
     options.onUnauthenticated?.();
 
     const safeReturnTo = sanitizeReturnTo(`${pathname}${search}${hash}`);
@@ -71,16 +100,15 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     }),
     defaultOptions: {
       queries: {
+        networkMode: 'online',
         staleTime: 30_000,
         refetchOnWindowFocus: false,
-        retry(failureCount, error) {
-          if (isUnauthenticatedError(error)) {
-            return false;
-          }
-          return failureCount < 1;
-        },
+        refetchOnReconnect: true,
+        retry: (failureCount, error) => shouldRetryApiError(failureCount, error),
+        retryDelay: (attempt, error) => apiRetryDelay(attempt, error),
       },
       mutations: {
+        networkMode: 'online',
         retry: false,
       },
     },

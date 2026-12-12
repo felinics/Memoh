@@ -1,24 +1,15 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { User } from '@memoh/api-sdk';
-import {
-  Avatar,
-  Button,
-  CalloutBanner,
-  FieldError,
-  Input,
-  Select,
-  SettingsRow,
-  SettingsSection,
-  Skeleton,
-} from '@memoh/ui';
+import { Avatar, Button, FieldError, Input, Select, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { SUPPORTED_LOCALES, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const profileSchema = z.object({
   displayName: z.string().trim().max(120),
@@ -46,11 +37,13 @@ export function ProfileCard({
 }: ProfileCardProps) {
   const m = useMessages();
   const { locale, setLocale } = useLocale();
+  const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
 
   const {
     register,
     handleSubmit,
+    setError,
     formState: { errors },
   } = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
@@ -74,7 +67,19 @@ export function ProfileCard({
       toast.success(m.common_saved());
     },
     onError(mutationError) {
-      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
+      const result = applyFormError(mutationError, {
+        fields: ['displayName', 'locale'] as const,
+        aliases: { display_name: 'displayName' },
+        setError,
+        fieldLabels: {
+          display_name: m.account_displayName(),
+          locale: m.account_locale(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -111,16 +116,7 @@ export function ProfileCard({
   if (error) {
     return (
       <SettingsSection title={m.account_profileSection()}>
-        <div className="flex flex-col gap-3 p-3.5">
-          <CalloutBanner tone="danger">{formatErrorMessage(error, m.common_unknownError())}</CalloutBanner>
-          {onRetry && (
-            <div className="flex justify-end">
-              <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
-                {m.common_retry()}
-              </Button>
-            </div>
-          )}
-        </div>
+        <QueryErrorState compact error={error} onRetry={onRetry} retrying={retrying} />
       </SettingsSection>
     );
   }

@@ -4,7 +4,6 @@ import {
   Avatar,
   Badge,
   Button,
-  CalloutBanner,
   Dialog,
   FieldError,
   FieldStack,
@@ -21,11 +20,13 @@ import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { teamClient } from '#shared/api/clients';
-import { formatErrorMessage, isTeamSlugTakenError } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isTeamSlugTakenError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useSwitchTeam } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const TEAM_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])$/;
 
@@ -66,6 +67,7 @@ export function TeamInfoCard({
   onRetry,
 }: TeamInfoCardProps) {
   const m = useMessages();
+  const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
   const switchTeam = useSwitchTeam();
@@ -119,7 +121,16 @@ export function TeamInfoCard({
         updateForm.setError('slug', { message: m.team_teamSlugTakenError() });
         return;
       }
-      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
+      const result = applyFormError(mutationError, {
+        fields: ['displayName', 'slug'] as const,
+        aliases: { display_name: 'displayName' },
+        setError: updateForm.setError,
+        fieldLabels: { display_name: m.team_teamName(), slug: m.team_teamSlug() },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -139,7 +150,16 @@ export function TeamInfoCard({
       toast.success(m.common_saved());
     },
     onError(mutationError) {
-      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
+      const result = applyFormError(mutationError, {
+        fields: ['displayName'] as const,
+        aliases: { display_name: 'displayName' },
+        setError: createForm.setError,
+        fieldLabels: { display_name: m.team_teamName() },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -188,16 +208,7 @@ export function TeamInfoCard({
         </SettingsSection>
       ) : error ? (
         <SettingsSection title={m.team_infoSection()} action={createTeamAction}>
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">{formatErrorMessage(error, m.common_unknownError())}</CalloutBanner>
-            {onRetry && (
-              <div className="flex justify-end">
-                <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
-                  {m.common_retry()}
-                </Button>
-              </div>
-            )}
-          </div>
+          <QueryErrorState compact error={error} onRetry={onRetry} retrying={retrying} />
         </SettingsSection>
       ) : (
         <form

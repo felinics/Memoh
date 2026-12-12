@@ -4,11 +4,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { teamClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
 import { setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 export interface TeamLifecycleCardProps {
   readonly team: Team | undefined;
@@ -28,6 +30,7 @@ export function TeamLifecycleCard({
   onRetry,
 }: TeamLifecycleCardProps) {
   const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
   const { runWithStepUp } = useStepUp();
@@ -47,7 +50,8 @@ export function TeamLifecycleCard({
       toast.success(m.common_saved());
     },
     onError(mutationError) {
-      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
+      if (isStepUpCanceledError(mutationError)) return;
+      toast.error(formatError(mutationError, m.common_unknownError()));
     },
   });
 
@@ -59,7 +63,8 @@ export function TeamLifecycleCard({
       toast.success(m.common_saved());
     },
     onError(mutationError) {
-      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
+      if (isStepUpCanceledError(mutationError)) return;
+      toast.error(formatError(mutationError, m.common_unknownError()));
     },
   });
 
@@ -72,7 +77,7 @@ export function TeamLifecycleCard({
       toast.success(m.common_saved());
     },
     onError(mutationError) {
-      toast.error(formatErrorMessage(mutationError, m.common_unknownError()));
+      toast.error(formatError(mutationError, m.common_unknownError()));
     },
   });
 
@@ -95,16 +100,7 @@ export function TeamLifecycleCard({
   if (error) {
     return (
       <SettingsSection title={m.team_lifecycleSection()}>
-        <div className="flex flex-col gap-3 p-3.5">
-          <CalloutBanner tone="danger">{formatErrorMessage(error, m.common_unknownError())}</CalloutBanner>
-          {onRetry && (
-            <div className="flex justify-end">
-              <Button variant="secondary" size="xs" loading={retrying} onClick={onRetry}>
-                {m.common_retry()}
-              </Button>
-            </div>
-          )}
-        </div>
+        <QueryErrorState compact error={error} onRetry={onRetry} retrying={retrying} />
       </SettingsSection>
     );
   }

@@ -9,7 +9,8 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
-import { OAUTH_LINK_REQUIRED_CODE, formatErrorMessage, isLegalAcceptanceRequiredError } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { OAUTH_LINK_REQUIRED_CODE, isLegalAcceptanceRequiredError, type FormSetError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
@@ -19,6 +20,7 @@ import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn'
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { setPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId } from '#shared/session/teamStore';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { AuthShell } from './AuthShell';
 import { LegalConsentField } from './LegalConsentField';
 import { OAuthProviderButtons } from './OAuthProviderButtons';
@@ -72,7 +74,10 @@ interface PasswordLoginFormProps {
   readonly busy: boolean;
   readonly loading: boolean;
   readonly onEmailChange: (email: string) => void;
-  readonly onSubmitCredentials: (values: PasswordLoginValues) => Promise<void>;
+  readonly onSubmitCredentials: (
+    values: PasswordLoginValues,
+    setError: FormSetError<'email' | 'password'>,
+  ) => Promise<void>;
 }
 
 function PasswordLoginForm({
@@ -87,6 +92,7 @@ function PasswordLoginForm({
     control,
     register,
     handleSubmit,
+    setError,
     formState: { errors },
   } = useForm<PasswordLoginValues>({
     resolver: zodResolver(passwordLoginSchema),
@@ -105,7 +111,7 @@ function PasswordLoginForm({
     <form
       className="flex w-full flex-col gap-2.5"
       noValidate
-      onSubmit={(event) => void handleSubmit(onSubmitCredentials)(event)}
+      onSubmit={(event) => void handleSubmit((values) => onSubmitCredentials(values, setError))(event)}
     >
       <FieldStack error={errors.email?.message}>
         <Input
@@ -159,8 +165,15 @@ interface OtpLoginFormProps {
   readonly otpCooldown: number;
   readonly onEmailChange: (email: string) => void;
   readonly onInviteCodeChange: (code: string) => void;
-  readonly onSendOtp: (email: string, inviteCode: string) => Promise<void>;
-  readonly onVerifyOtp: (values: OtpLoginValues) => Promise<void>;
+  readonly onSendOtp: (
+    email: string,
+    inviteCode: string,
+    setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
+  ) => Promise<void>;
+  readonly onVerifyOtp: (
+    values: OtpLoginValues,
+    setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
+  ) => Promise<void>;
 }
 
 function OtpLoginForm({
@@ -185,6 +198,7 @@ function OtpLoginForm({
     control,
     register,
     handleSubmit,
+    setError,
     trigger,
     getValues,
     formState: { errors },
@@ -215,7 +229,7 @@ function OtpLoginForm({
     const valid = await trigger('email');
     if (!valid) return;
     const values = getValues();
-    await onSendOtp(values.email.trim(), values.inviteCode.trim());
+    await onSendOtp(values.email.trim(), values.inviteCode.trim(), setError);
   }
 
   return (
@@ -228,7 +242,7 @@ function OtpLoginForm({
           void handleRequestCode();
           return;
         }
-        void handleSubmit(onVerifyOtp)(event);
+        void handleSubmit((values) => onVerifyOtp(values, setError))(event);
       }}
     >
       <FieldStack error={errors.email?.message}>
@@ -258,14 +272,17 @@ function OtpLoginForm({
       </FieldStack>
 
       {showInviteCodeInput ? (
-        <Input
-          type="text"
-          placeholder={m.auth_inviteCodePlaceholder()}
-          aria-label={m.auth_inviteCodeLabel()}
-          disabled={busy}
-          className="login-input"
-          {...inviteCodeField}
-        />
+        <FieldStack error={errors.inviteCode?.message}>
+          <Input
+            type="text"
+            placeholder={m.auth_inviteCodePlaceholder()}
+            aria-label={m.auth_inviteCodeLabel()}
+            aria-invalid={Boolean(errors.inviteCode)}
+            disabled={busy}
+            className="login-input"
+            {...inviteCodeField}
+          />
+        </FieldStack>
       ) : (
         !openSignup &&
         !inviteTokenFromQuery && (
@@ -326,7 +343,11 @@ interface RegisterFormProps {
   readonly loading: boolean;
   readonly onEmailChange: (email: string) => void;
   readonly onInviteCodeChange: (code: string) => void;
-  readonly onSubmitRegister: (values: RegisterValues, resetLegalConsent: () => void) => Promise<void>;
+  readonly onSubmitRegister: (
+    values: RegisterValues,
+    resetLegalConsent: () => void,
+    setError: FormSetError<'email' | 'password' | 'displayName' | 'teamDisplayName' | 'inviteCode'>,
+  ) => Promise<void>;
   readonly onSwitchToLogin?: () => void;
 }
 
@@ -347,6 +368,7 @@ function RegisterForm({
     control,
     register,
     handleSubmit,
+    setError,
     setValue,
     formState: { errors },
   } = useForm<RegisterValues>({
@@ -379,7 +401,7 @@ function RegisterForm({
 
   async function onSubmit(values: RegisterValues) {
     if (requiresLegalConsent && !values.legalAccepted) return;
-    await onSubmitRegister(values, () => setValue('legalAccepted', false));
+    await onSubmitRegister(values, () => setValue('legalAccepted', false), setError);
   }
 
   return (
@@ -408,33 +430,42 @@ function RegisterForm({
           {...register('password')}
         />
       </FieldStack>
-      <Input
-        type="text"
-        autoComplete="name"
-        placeholder={m.auth_displayNamePlaceholder()}
-        aria-label={m.auth_displayNameLabel()}
-        disabled={busy}
-        className="login-input"
-        {...register('displayName')}
-      />
+      <FieldStack error={errors.displayName?.message}>
+        <Input
+          type="text"
+          autoComplete="name"
+          placeholder={m.auth_displayNamePlaceholder()}
+          aria-label={m.auth_displayNameLabel()}
+          aria-invalid={Boolean(errors.displayName)}
+          disabled={busy}
+          className="login-input"
+          {...register('displayName')}
+        />
+      </FieldStack>
       {!isInitialSetup && (
         <>
-          <Input
-            type="text"
-            placeholder={m.auth_teamNamePlaceholder()}
-            aria-label={m.auth_teamNameLabel()}
-            disabled={busy}
-            className="login-input"
-            {...register('teamDisplayName')}
-          />
-          <Input
-            type="text"
-            placeholder={m.auth_inviteCodePlaceholder()}
-            aria-label={m.auth_inviteCodeLabel()}
-            disabled={busy}
-            className="login-input"
-            {...inviteCodeField}
-          />
+          <FieldStack error={errors.teamDisplayName?.message}>
+            <Input
+              type="text"
+              placeholder={m.auth_teamNamePlaceholder()}
+              aria-label={m.auth_teamNameLabel()}
+              aria-invalid={Boolean(errors.teamDisplayName)}
+              disabled={busy}
+              className="login-input"
+              {...register('teamDisplayName')}
+            />
+          </FieldStack>
+          <FieldStack error={errors.inviteCode?.message}>
+            <Input
+              type="text"
+              placeholder={m.auth_inviteCodePlaceholder()}
+              aria-label={m.auth_inviteCodeLabel()}
+              aria-invalid={Boolean(errors.inviteCode)}
+              disabled={busy}
+              className="login-input"
+              {...inviteCodeField}
+            />
+          </FieldStack>
         </>
       )}
       <Controller
@@ -520,6 +551,7 @@ export function LoginPage({
 }: LoginPageProps = {}) {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError, applyFormError } = usePortalErrorFormatter();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -604,7 +636,7 @@ export function LoginPage({
     if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
       return;
     }
-    toast.error(formatErrorMessage(error, m.common_unknownError()));
+    toast.error(formatError(error, m.common_unknownError()));
   }
 
   const effectiveLoginTab: LoginTab = (() => {
@@ -674,7 +706,7 @@ export function LoginPage({
     }
   }
 
-  async function handlePasswordLogin(values: PasswordLoginValues) {
+  async function handlePasswordLogin(values: PasswordLoginValues, setError: FormSetError<'email' | 'password'>) {
     if (busy) return;
     setActiveAction('password');
     setRuntimeNotice(null);
@@ -686,13 +718,28 @@ export function LoginPage({
       });
       await handleOutcome(resp);
     } catch (error) {
-      handleAuthError(error);
+      if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
+        return;
+      }
+      const result = applyFormError(error, {
+        fields: ['email', 'password'] as const,
+        setError,
+        fieldLabels: { email: m.auth_emailLabel(), password: m.auth_passwordLabel() },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     } finally {
       setActiveAction(null);
     }
   }
 
-  async function handleSendOtp(emailValue: string, inviteCodeValue: string) {
+  async function handleSendOtp(
+    emailValue: string,
+    inviteCodeValue: string,
+    setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
+  ) {
     if (!emailValue || busy || otpCooldown > 0) return;
     setActiveAction('send_otp');
     setRuntimeNotice(null);
@@ -709,13 +756,29 @@ export function LoginPage({
       setOtpCooldown(60);
       toast.success(m.auth_otpSent());
     } catch (error) {
-      handleAuthError(error);
+      if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
+        return;
+      }
+      const result = applyFormError(error, {
+        fields: ['email', 'inviteCode', 'otpCode'] as const,
+        aliases: { signup_invite_code: 'inviteCode', invite_code: 'inviteCode', code: 'otpCode' },
+        setError,
+        fieldLabels: {
+          email: m.auth_emailLabel(),
+          signup_invite_code: m.auth_inviteCodeLabel(),
+          invite_code: m.auth_inviteCodeLabel(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     } finally {
       setActiveAction(null);
     }
   }
 
-  async function handleVerifyOtp(values: OtpLoginValues) {
+  async function handleVerifyOtp(values: OtpLoginValues, setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>) {
     if (!otpChallengeId || busy) return;
     setActiveAction('verify_otp');
     setRuntimeNotice(null);
@@ -733,13 +796,38 @@ export function LoginPage({
       });
       await handleOutcome(resp);
     } catch (error) {
-      handleAuthError(error);
+      if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
+        return;
+      }
+      const result = applyFormError(error, {
+        fields: ['email', 'inviteCode', 'otpCode'] as const,
+        aliases: {
+          signup_invite_code: 'inviteCode',
+          invite_code: 'inviteCode',
+          code: 'otpCode',
+          otp_code: 'otpCode',
+        },
+        setError,
+        fieldLabels: {
+          email: m.auth_emailLabel(),
+          code: m.auth_otpCodeLabel(),
+          signup_invite_code: m.auth_inviteCodeLabel(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     } finally {
       setActiveAction(null);
     }
   }
 
-  async function handleRegister(values: RegisterValues, resetLegalConsent: () => void) {
+  async function handleRegister(
+    values: RegisterValues,
+    resetLegalConsent: () => void,
+    setError: FormSetError<'email' | 'password' | 'displayName' | 'teamDisplayName' | 'inviteCode'>,
+  ) {
     if (busy) return;
     setActiveAction('register');
     setRuntimeNotice(null);
@@ -765,8 +853,30 @@ export function LoginPage({
         resetLegalConsent();
         setRuntimeNotice(m.auth_signupAgreementsUpdatedNotice());
         void siteMetaQuery.refetch();
+      } else if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
+        return;
       } else {
-        handleAuthError(error);
+        const result = applyFormError(error, {
+          fields: ['email', 'password', 'displayName', 'teamDisplayName', 'inviteCode'] as const,
+          aliases: {
+            display_name: 'displayName',
+            team_display_name: 'teamDisplayName',
+            signup_invite_code: 'inviteCode',
+            invite_code: 'inviteCode',
+          },
+          setError,
+          fieldLabels: {
+            email: m.auth_emailLabel(),
+            password: m.auth_passwordLabel(),
+            display_name: m.auth_displayNameLabel(),
+            team_display_name: m.auth_teamNameLabel(),
+            signup_invite_code: m.auth_inviteCodeLabel(),
+          },
+          fallback: m.common_unknownError(),
+        });
+        if (result.summary) {
+          toast.error(result.summary);
+        }
       }
     } finally {
       setActiveAction(null);
@@ -806,18 +916,13 @@ export function LoginPage({
   if (siteMetaQuery.isError) {
     return (
       <AuthShell headline={m.auth_welcomeTitle()} subtitle={m.auth_welcomeSubtitle()}>
-        <div className="flex w-full flex-col gap-3">
-          <CalloutBanner tone="danger">{m.auth_siteMetaLoadError()}</CalloutBanner>
-          <Button
-            variant="secondary"
-            size="md"
-            loading={siteMetaQuery.isFetching}
-            className="w-full"
-            onClick={() => void siteMetaQuery.refetch()}
-          >
-            {m.common_retry()}
-          </Button>
-        </div>
+        <QueryErrorState
+          error={siteMetaQuery.error}
+          fallback={m.auth_siteMetaLoadError()}
+          onRetry={() => void siteMetaQuery.refetch()}
+          retrying={siteMetaQuery.isFetching}
+          className="w-full"
+        />
       </AuthShell>
     );
   }

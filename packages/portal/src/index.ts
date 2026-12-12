@@ -5,8 +5,10 @@ export {
   type AppShellSlotContext,
 } from './app/AppShellFrame';
 export { AuthGuard } from './app/AuthGuard';
+export { OfflineBanner } from './app/OfflineBanner';
 export { PortalProviders, mountPortalRoot, type PortalProvidersProps } from './app/PortalProviders';
-export { PortalRuntimeSync } from './app/PortalRuntimeSync';
+export { PortalEmbeddedRouteError, PortalRouteError, type PortalRouteErrorProps } from './app/PortalRouteError';
+export { PortalRuntimeSync, type PortalRuntimeSyncProps } from './app/PortalRuntimeSync';
 export {
   LazyAboutSection,
   LazyAccountSection,
@@ -39,7 +41,7 @@ export {
   type SettingsOverlayProps,
 } from './app/SettingsOverlay';
 export { UserAccountMenu, type UserAccountMenuProps } from './app/UserAccountMenu';
-export { createPortalQueryClient, type CreatePortalQueryClientOptions } from './app/queryClient';
+export { createPortalQueryClient, isPublicAuthPath, type CreatePortalQueryClientOptions } from './app/queryClient';
 
 export { AccountSection } from './features/account/AccountSection';
 export { DevicePage } from './features/auth/DevicePage';
@@ -70,6 +72,15 @@ export {
   teamClient,
 } from './shared/api/clients';
 export {
+  PortalErrorContext,
+  PortalErrorProvider,
+  usePortalErrorFormatter,
+  usePortalErrorResolver,
+  type PortalErrorContextValue,
+  type PortalErrorFormatter,
+  type PortalErrorProviderProps,
+} from './shared/api/errorContext';
+export {
   initErrorTracking,
   portalErrorTracker,
   setErrorTrackingPrincipal,
@@ -83,18 +94,31 @@ export {
   SIGNUP_INVITATION_INVALID_CODE,
   SIGNUP_TICKET_INVALID_CODE,
   STEP_UP_REQUIRED_CODE,
+  StepUpCanceledError,
   TEAM_INVITATION_NOT_FOUND_CODE,
   TEAM_INVITE_SIGNUP_DISABLED_CODE,
   TEAM_SLUG_TAKEN_CODE,
+  applyFormApiError,
+  describePortalError,
   formatErrorMessage,
+  formatViolationReason,
   isEmailTakenError,
   isLegalAcceptanceRequiredError,
   isSignupAdmissionError,
   isSignupTicketInvalidError,
+  isStepUpCanceledError,
   isStepUpRequiredError,
   isTeamSlugTakenError,
   isTransientLoadError,
   isUnauthenticatedError,
+  resolveFieldLabel,
+  type ApplyFormApiErrorOptions,
+  type ApplyFormApiErrorResult,
+  type DescribedFieldViolation,
+  type DescribedPortalError,
+  type FormSetError,
+  type PortalErrorCodeResolver,
+  type PortalErrorFormatOptions,
 } from './shared/api/errors';
 export { portalQueryKeys } from './shared/api/queryKeys';
 export { TEAM_ID_HEADER, createPortalTransport, portalTransport } from './shared/api/transport';
@@ -177,6 +201,18 @@ export {
   type ParsedSettingsHash,
 } from './shared/lib/settingsHash';
 
+export {
+  PORTAL_LOGOUT_STORAGE_KEY,
+  PORTAL_SESSION_CHANNEL,
+  broadcastPortalSessionEnded,
+  subscribePortalSessionEnded,
+  type PortalSessionEndedEvent,
+  type PortalSessionEndedReason,
+} from './shared/session/sessionSync';
 export { getActiveTeamId, setActiveTeamId, useActiveTeamId, useTeamStore } from './shared/session/teamStore';
 
 export { initThemeMode, setThemeMode, useThemeMode, useThemeStore, type ThemeMode } from './shared/theme/colorMode';
+
+export { InlineRefreshErrorBanner, type InlineRefreshErrorBannerProps } from './shared/ui/InlineRefreshErrorBanner';
+export { QueryErrorState, type QueryErrorStateProps } from './shared/ui/QueryErrorState';
+export { SectionErrorBoundary, type SectionErrorBoundaryProps } from './shared/ui/SectionErrorBoundary';

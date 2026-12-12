@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CredentialKind } from '@memoh/api-sdk';
+import { CredentialKind, isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
@@ -24,7 +24,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { credentialClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { CredentialScopePicker, resolveExpiryOptionLabel, resolveScopeLabel } from '#shared/auth/scopePicker';
 import { useLocale, useMessages } from '#shared/i18n';
@@ -39,6 +39,8 @@ import {
 } from '#shared/lib/credentialScopes';
 import { formatDate, formatDateTime, timestampToDate } from '#shared/lib/format';
 import { useActiveTeamId } from '#shared/session/teamStore';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const createTeamApiKeySchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -55,6 +57,7 @@ interface PendingKeyAction {
 export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boolean }) {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError, applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
   const apiKeyNameId = useId();
@@ -79,6 +82,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
     register,
     handleSubmit,
     reset,
+    setError,
     formState: { errors },
   } = useForm<CreateTeamApiKeyFormValues>({
     resolver: zodResolver(createTeamApiKeySchema),
@@ -136,7 +140,20 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      const result = applyFormError(error, {
+        fields: ['name', 'expiry'] as const,
+        aliases: { expires_at: 'expiry' },
+        setError,
+        fieldLabels: {
+          name: m.credential_nameLabel(),
+          expiry: m.credential_expirationLabel(),
+          expires_at: m.credential_expirationLabel(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -151,7 +168,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.teamApiKeysRoot(activeTeamId) });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingRowAction(null);
@@ -168,7 +185,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingRowAction(null);
@@ -247,120 +264,129 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
               <Skeleton className="h-6 w-20" />
             </div>
           </SettingsRow>
-        ) : apiKeysQuery.isError ? (
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">
-              {formatErrorMessage(apiKeysQuery.error, m.common_unknownError())}
-            </CalloutBanner>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={apiKeysQuery.isFetching}
-                onClick={() => void apiKeysQuery.refetch()}
-              >
-                {m.common_retry()}
-              </Button>
-            </div>
-          </div>
-        ) : apiKeys.length === 0 ? (
-          <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
-          </SettingsRow>
+        ) : apiKeysQuery.isError && (!apiKeysQuery.data || isInvalidPageTokenError(apiKeysQuery.error)) ? (
+          <QueryErrorState
+            compact
+            error={apiKeysQuery.error}
+            onRetry={() => void apiKeysQuery.refetch()}
+            retrying={apiKeysQuery.isFetching}
+            onResetPage={() => setPageToken('')}
+          />
         ) : (
-          <div
-            aria-busy={apiKeysQuery.isFetching || undefined}
-            className={cn('transition-opacity', apiKeysQuery.isPlaceholderData && 'opacity-60')}
-          >
-            {apiKeys.map((key) => {
-              const isRevoked = Boolean(key.revokedAt);
-              const expiresDate = timestampToDate(key.expiresAt);
-              const isExpired = Boolean(!isRevoked && expiresDate && expiresDate.getTime() <= renderedAtMs);
-              const statusTone = isRevoked ? 'neutral' : isExpired ? 'warning' : 'ok';
-              const statusLabel = isRevoked
-                ? m.common_revoked()
-                : isExpired
-                  ? m.credential_expired()
-                  : m.common_active();
-              const expiryText = key.expiresAt
-                ? m.credential_expiresOn({ date: formatDate(key.expiresAt, locale) })
-                : m.credential_expiryNever();
-              const { visible, overflowCount } = summarizeVisibleScopes(key.scopes);
-              const rotatingThis =
-                rotateApiKeyMutation.isPending && pendingRowAction?.id === key.id && pendingRowAction.kind === 'rotate';
-              const revokingThis =
-                revokeApiKeyMutation.isPending && pendingRowAction?.id === key.id && pendingRowAction.kind === 'revoke';
+          <>
+            {apiKeysQuery.isError && (
+              <div className="p-3">
+                <InlineRefreshErrorBanner
+                  error={apiKeysQuery.error}
+                  onRetry={() => void apiKeysQuery.refetch()}
+                  retrying={apiKeysQuery.isFetching}
+                />
+              </div>
+            )}
+            {apiKeys.length === 0 ? (
+              <SettingsRow>
+                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+              </SettingsRow>
+            ) : (
+              <div
+                aria-busy={apiKeysQuery.isFetching || undefined}
+                className={cn('transition-opacity', apiKeysQuery.isPlaceholderData && 'opacity-60')}
+              >
+                {apiKeys.map((key) => {
+                  const isRevoked = Boolean(key.revokedAt);
+                  const expiresDate = timestampToDate(key.expiresAt);
+                  const isExpired = Boolean(!isRevoked && expiresDate && expiresDate.getTime() <= renderedAtMs);
+                  const statusTone = isRevoked ? 'neutral' : isExpired ? 'warning' : 'ok';
+                  const statusLabel = isRevoked
+                    ? m.common_revoked()
+                    : isExpired
+                      ? m.credential_expired()
+                      : m.common_active();
+                  const expiryText = key.expiresAt
+                    ? m.credential_expiresOn({ date: formatDate(key.expiresAt, locale) })
+                    : m.credential_expiryNever();
+                  const { visible, overflowCount } = summarizeVisibleScopes(key.scopes);
+                  const rotatingThis =
+                    rotateApiKeyMutation.isPending &&
+                    pendingRowAction?.id === key.id &&
+                    pendingRowAction.kind === 'rotate';
+                  const revokingThis =
+                    revokeApiKeyMutation.isPending &&
+                    pendingRowAction?.id === key.id &&
+                    pendingRowAction.kind === 'revoke';
 
-              return (
-                <SettingsRow
-                  key={key.id}
-                  align="start"
-                  stack="sm"
-                  leading={<Key size={15} className="mt-0.5 text-ink-2" />}
-                  label={
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      <span>{key.name}</span>
-                      <Badge tone={statusTone}>{statusLabel}</Badge>
-                    </span>
-                  }
-                  description={
-                    <span className="flex flex-col gap-1.5">
-                      <span>
-                        {`${key.keyPrefix}… · ${formatDateTime(key.createdAt, locale)} · ${expiryText}`}
-                        {key.scopes.length > 0
-                          ? ` · ${m.credential_scopeCount({ count: String(key.scopes.length) })}`
-                          : ''}
-                      </span>
-                      {visible.length > 0 && (
-                        <span className="flex flex-wrap items-center gap-1">
-                          {visible.map((scope) => (
-                            <Badge
-                              key={scope}
-                              tone="neutral"
-                              title={resolveScopeLabel(scope, m) ?? scope}
-                              className="font-mono text-[11px]"
-                            >
-                              {scope}
-                            </Badge>
-                          ))}
-                          {overflowCount > 0 && (
-                            <Badge tone="neutral" title={key.scopes.join(', ')} className="text-[11px]">
-                              +{overflowCount}
-                            </Badge>
+                  return (
+                    <SettingsRow
+                      key={key.id}
+                      align="start"
+                      stack="sm"
+                      leading={<Key size={15} className="mt-0.5 text-ink-2" />}
+                      label={
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <span>{key.name}</span>
+                          <Badge tone={statusTone}>{statusLabel}</Badge>
+                        </span>
+                      }
+                      description={
+                        <span className="flex flex-col gap-1.5">
+                          <span>
+                            {`${key.keyPrefix}… · ${formatDateTime(key.createdAt, locale)} · ${expiryText}`}
+                            {key.scopes.length > 0
+                              ? ` · ${m.credential_scopeCount({ count: String(key.scopes.length) })}`
+                              : ''}
+                          </span>
+                          {visible.length > 0 && (
+                            <span className="flex flex-wrap items-center gap-1">
+                              {visible.map((scope) => (
+                                <Badge
+                                  key={scope}
+                                  tone="neutral"
+                                  title={resolveScopeLabel(scope, m) ?? scope}
+                                  className="font-mono text-[11px]"
+                                >
+                                  {scope}
+                                </Badge>
+                              ))}
+                              {overflowCount > 0 && (
+                                <Badge tone="neutral" title={key.scopes.join(', ')} className="text-[11px]">
+                                  +{overflowCount}
+                                </Badge>
+                              )}
+                            </span>
                           )}
                         </span>
+                      }
+                    >
+                      {canManageTeam && !isRevoked && (
+                        <div className="flex items-center gap-1.5">
+                          {!isExpired && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              loading={rotatingThis}
+                              disabled={rowBusy}
+                              onClick={() => rotateApiKeyMutation.mutate(key.id)}
+                            >
+                              {m.account_rotate()}
+                            </Button>
+                          )}
+                          <Button
+                            variant="dangerGhost"
+                            size="xs"
+                            loading={revokingThis}
+                            disabled={rowBusy}
+                            onClick={() => revokeApiKeyMutation.mutate(key.id)}
+                          >
+                            {m.team_revoke()}
+                          </Button>
+                        </div>
                       )}
-                    </span>
-                  }
-                >
-                  {canManageTeam && !isRevoked && (
-                    <div className="flex items-center gap-1.5">
-                      {!isExpired && (
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          loading={rotatingThis}
-                          disabled={rowBusy}
-                          onClick={() => rotateApiKeyMutation.mutate(key.id)}
-                        >
-                          {m.account_rotate()}
-                        </Button>
-                      )}
-                      <Button
-                        variant="dangerGhost"
-                        size="xs"
-                        loading={revokingThis}
-                        disabled={rowBusy}
-                        onClick={() => revokeApiKeyMutation.mutate(key.id)}
-                      >
-                        {m.team_revoke()}
-                      </Button>
-                    </div>
-                  )}
-                </SettingsRow>
-              );
-            })}
-          </div>
+                    </SettingsRow>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </SettingsSection>
 

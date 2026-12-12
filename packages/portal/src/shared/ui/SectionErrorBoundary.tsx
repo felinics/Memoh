@@ -1,0 +1,110 @@
+import type { ErrorBoundaryMetadata, ErrorBoundaryMetadataCarrier } from '@memoh/api-sdk';
+import { Button, CalloutBanner, SurfaceCard } from '@memoh/ui';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { Component, type ReactNode } from 'react';
+import { useMessages } from '#shared/i18n';
+
+export interface SectionErrorBoundaryProps {
+  /** Stable feature or section identifier attached to React 19 onCaughtError telemetry metadata. */
+  readonly featureName: string;
+  /** Changing this key clears an active error state so section/team switches recover cleanly. */
+  readonly resetKey?: string;
+  /** Renders a compact inline fallback suitable for cards or narrow panels. */
+  readonly compact?: boolean;
+  readonly children: ReactNode;
+}
+
+interface SectionErrorBoundaryState {
+  readonly hasError: boolean;
+  readonly prevResetKey: string | undefined;
+}
+
+function SectionErrorFallback({ compact, onRetry }: { readonly compact?: boolean; readonly onRetry: () => void }) {
+  const m = useMessages();
+
+  if (compact) {
+    return (
+      <CalloutBanner
+        tone="danger"
+        title={m.error_sectionTitle()}
+        action={
+          <Button variant="secondary" size="xs" onClick={onRetry}>
+            <RotateCcw size={13} aria-hidden="true" />
+            {m.common_retry()}
+          </Button>
+        }
+      >
+        {m.error_sectionDesc()}
+      </CalloutBanner>
+    );
+  }
+
+  return (
+    <SurfaceCard className="flex flex-col items-center justify-center gap-3 px-6 py-10 text-center" role="alert">
+      <span className="grid size-10 place-items-center rounded-full bg-danger/10 text-danger">
+        <AlertTriangle size={18} aria-hidden="true" />
+      </span>
+      <div className="space-y-1">
+        <div className="text-[14.5px] font-medium text-ink">{m.error_sectionTitle()}</div>
+        <p className="max-w-sm text-[13px] leading-relaxed text-ink-3">{m.error_sectionDesc()}</p>
+      </div>
+      <Button variant="secondary" size="sm" onClick={onRetry} className="mt-1">
+        <RotateCcw size={14} aria-hidden="true" />
+        {m.common_retry()}
+      </Button>
+    </SurfaceCard>
+  );
+}
+
+/**
+ * Isolates rendering errors within a settings section or feature widget without tearing down
+ * the surrounding workspace shell. Exposes ErrorBoundaryMetadataCarrier so React 19's root
+ * onCaughtError handler serves as the single error-tracking capture point.
+ */
+export class SectionErrorBoundary
+  extends Component<SectionErrorBoundaryProps, SectionErrorBoundaryState>
+  implements ErrorBoundaryMetadataCarrier
+{
+  constructor(props: SectionErrorBoundaryProps) {
+    super(props);
+    this.state = {
+      hasError: false,
+      prevResetKey: props.resetKey,
+    };
+  }
+
+  static getDerivedStateFromError(): Partial<SectionErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: SectionErrorBoundaryProps,
+    state: SectionErrorBoundaryState,
+  ): Partial<SectionErrorBoundaryState> | null {
+    if (props.resetKey !== state.prevResetKey) {
+      return {
+        hasError: false,
+        prevResetKey: props.resetKey,
+      };
+    }
+    return null;
+  }
+
+  getErrorTrackingMetadata(): ErrorBoundaryMetadata {
+    return {
+      boundary: 'section',
+      feature: this.props.featureName,
+    };
+  }
+
+  private readonly handleReset = (): void => {
+    this.setState({ hasError: false });
+  };
+
+  override render(): ReactNode {
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+    return <SectionErrorFallback compact={this.props.compact} onRetry={this.handleReset} />;
+  }
+}

@@ -1,11 +1,12 @@
 import { Button, CalloutBanner, Dialog, FieldStack, InputOTP, SecretInput, Spinner } from '@memoh/ui';
 import { KeyRound } from 'lucide-react';
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage, isStepUpRequiredError } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { StepUpCanceledError, isStepUpRequiredError } from '#shared/api/errors';
 import { StepUpContext, type StepUpContextValue } from '#shared/auth/stepUpContext';
-import { getMessages, useMessages } from '#shared/i18n';
+import { useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 
 interface ActiveStepUp {
@@ -15,6 +16,12 @@ interface ActiveStepUp {
 
 export function StepUpProvider({ children }: { readonly children: ReactNode }) {
   const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
+  const formatErrorRef = useRef(formatError);
+  useEffect(() => {
+    formatErrorRef.current = formatError;
+  }, [formatError]);
+
   const [open, setOpen] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [activeAction, setActiveAction] = useState<'passkey' | 'form' | null>(null);
@@ -53,7 +60,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
       } catch (error) {
         inFlightRef.current = false;
         setOpen(false);
-        toast.error(formatErrorMessage(error, getMessages().common_unknownError()));
+        toast.error(formatErrorRef.current(error));
         return false;
       } finally {
         setLoadingOptions(false);
@@ -73,7 +80,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
         }
         const verified = await requestStepUp();
         if (!verified) {
-          throw error;
+          throw new StepUpCanceledError();
         }
         return action();
       }
@@ -102,7 +109,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
       toast.success(m.stepUp_verified());
       settle(true);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     } finally {
       setActiveAction(null);
     }
@@ -122,7 +129,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
       toast.success(m.stepUp_verified());
       settle(true);
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     } finally {
       setActiveAction(null);
     }

@@ -1,8 +1,8 @@
+import { isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
   AlertDialog,
   Badge,
   Button,
-  CalloutBanner,
   CursorPagination,
   SectionAction,
   SettingsRow,
@@ -15,14 +15,17 @@ import { Laptop } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 export function SessionsCard() {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const [pageToken, setPageToken] = useState('');
   const [revokeTargetId, setRevokeTargetId] = useState<string | null>(null);
@@ -42,7 +45,7 @@ export function SessionsCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -55,7 +58,7 @@ export function SessionsCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -102,56 +105,61 @@ export function SessionsCard() {
               </SettingsRow>
             ))}
           </>
-        ) : sessionsQuery.isError ? (
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">
-              {formatErrorMessage(sessionsQuery.error, m.common_unknownError())}
-            </CalloutBanner>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={sessionsQuery.isFetching}
-                onClick={() => void sessionsQuery.refetch()}
-              >
-                {m.common_retry()}
-              </Button>
-            </div>
-          </div>
-        ) : sessions.length === 0 ? (
-          <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
-          </SettingsRow>
+        ) : sessionsQuery.isError && (!sessionsQuery.data || isInvalidPageTokenError(sessionsQuery.error)) ? (
+          <QueryErrorState
+            compact
+            error={sessionsQuery.error}
+            onRetry={() => void sessionsQuery.refetch()}
+            retrying={sessionsQuery.isFetching}
+            onResetPage={() => setPageToken('')}
+          />
         ) : (
-          <div
-            aria-busy={sessionsQuery.isFetching || undefined}
-            className={cn('transition-opacity', sessionsQuery.isPlaceholderData && 'opacity-60')}
-          >
-            {sessions.map((session) => (
-              <SettingsRow
-                key={session.id}
-                leading={<Laptop size={15} className="text-ink-2" />}
-                label={
-                  <span className="inline-flex items-center gap-2">
-                    <span>{session.userAgentSummary || session.id.slice(0, 8)}</span>
-                    {session.isCurrent && <Badge tone="accent">{m.common_current()}</Badge>}
-                  </span>
-                }
-                description={`${session.ipMasked || '—'} · ${formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}`}
-              >
-                {!session.isCurrent && (
-                  <Button
-                    variant="dangerGhost"
-                    size="xs"
-                    disabled={sessionBusy}
-                    onClick={() => setRevokeTargetId(session.id)}
-                  >
-                    {m.account_revoke()}
-                  </Button>
-                )}
+          <>
+            {sessionsQuery.isError && (
+              <div className="p-3">
+                <InlineRefreshErrorBanner
+                  error={sessionsQuery.error}
+                  onRetry={() => void sessionsQuery.refetch()}
+                  retrying={sessionsQuery.isFetching}
+                />
+              </div>
+            )}
+            {sessions.length === 0 ? (
+              <SettingsRow>
+                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
               </SettingsRow>
-            ))}
-          </div>
+            ) : (
+              <div
+                aria-busy={sessionsQuery.isFetching || undefined}
+                className={cn('transition-opacity', sessionsQuery.isPlaceholderData && 'opacity-60')}
+              >
+                {sessions.map((session) => (
+                  <SettingsRow
+                    key={session.id}
+                    leading={<Laptop size={15} className="text-ink-2" />}
+                    label={
+                      <span className="inline-flex items-center gap-2">
+                        <span>{session.userAgentSummary || session.id.slice(0, 8)}</span>
+                        {session.isCurrent && <Badge tone="accent">{m.common_current()}</Badge>}
+                      </span>
+                    }
+                    description={`${session.ipMasked || '—'} · ${formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}`}
+                  >
+                    {!session.isCurrent && (
+                      <Button
+                        variant="dangerGhost"
+                        size="xs"
+                        disabled={sessionBusy}
+                        onClick={() => setRevokeTargetId(session.id)}
+                      >
+                        {m.account_revoke()}
+                      </Button>
+                    )}
+                  </SettingsRow>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </SettingsSection>
 

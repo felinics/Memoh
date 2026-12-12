@@ -19,7 +19,8 @@ import { ChevronDown, ChevronRight, Download, KeyRound, Plus, ShieldCheck, Trash
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import { useStepUp } from '#shared/auth/stepUpContext';
@@ -27,6 +28,8 @@ import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { performPasskeyRegistration, supportsWebAuthn } from '#shared/lib/webauthn';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { TotpQrCode } from './TotpQrCode';
 
 function downloadRecoveryCodesFile(codes: readonly string[]): void {
@@ -52,6 +55,7 @@ function downloadRecoveryCodesFile(codes: readonly string[]): void {
 export function MfaPasskeyCard() {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
@@ -97,7 +101,8 @@ export function MfaPasskeyCard() {
       setTotpDialogOpen(true);
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -111,7 +116,7 @@ export function MfaPasskeyCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -123,7 +128,8 @@ export function MfaPasskeyCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -137,7 +143,8 @@ export function MfaPasskeyCard() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -159,7 +166,8 @@ export function MfaPasskeyCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -174,7 +182,8 @@ export function MfaPasskeyCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingDeletePasskeyId(null);
@@ -209,63 +218,67 @@ export function MfaPasskeyCard() {
               <Skeleton className="h-7 w-24" />
             </div>
           </SettingsRow>
-        ) : mfaQuery.isError ? (
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">{formatErrorMessage(mfaQuery.error, m.common_unknownError())}</CalloutBanner>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={mfaQuery.isFetching}
-                onClick={() => void mfaQuery.refetch()}
-              >
-                {m.common_retry()}
-              </Button>
-            </div>
-          </div>
+        ) : mfaQuery.isError && !mfaQuery.data ? (
+          <QueryErrorState
+            compact
+            error={mfaQuery.error}
+            onRetry={() => void mfaQuery.refetch()}
+            retrying={mfaQuery.isFetching}
+          />
         ) : (
-          <SettingsRow
-            leading={<ShieldCheck size={16} className="text-ink-2" />}
-            label={m.account_totpStatus()}
-            description={
-              mfa?.totpEnabled
-                ? `${m.common_enabled()} · ${mfa.recoveryCodesRemaining} recovery codes`
-                : m.common_disabled()
-            }
-          >
-            {mfa?.totpEnabled ? (
-              <div className="flex items-center gap-1.5">
+          <>
+            {mfaQuery.isError && (
+              <div className="p-3">
+                <InlineRefreshErrorBanner
+                  error={mfaQuery.error}
+                  onRetry={() => void mfaQuery.refetch()}
+                  retrying={mfaQuery.isFetching}
+                />
+              </div>
+            )}
+            <SettingsRow
+              leading={<ShieldCheck size={16} className="text-ink-2" />}
+              label={m.account_totpStatus()}
+              description={
+                mfa?.totpEnabled
+                  ? `${m.common_enabled()} · ${mfa.recoveryCodesRemaining} recovery codes`
+                  : m.common_disabled()
+              }
+            >
+              {mfa?.totpEnabled ? (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    loading={regenRecoveryMutation.isPending}
+                    disabled={totpRowBusy}
+                    onClick={() => setRegenConfirmOpen(true)}
+                  >
+                    {m.account_regenerateRecoveryCodes()}
+                  </Button>
+                  <Button
+                    variant="dangerGhost"
+                    size="xs"
+                    loading={disableTotpMutation.isPending}
+                    disabled={totpRowBusy}
+                    onClick={() => setDisableConfirmOpen(true)}
+                  >
+                    {m.account_disableTotp()}
+                  </Button>
+                </div>
+              ) : (
                 <Button
                   variant="secondary"
                   size="xs"
-                  loading={regenRecoveryMutation.isPending}
+                  loading={beginTotpMutation.isPending}
                   disabled={totpRowBusy}
-                  onClick={() => setRegenConfirmOpen(true)}
+                  onClick={() => beginTotpMutation.mutate()}
                 >
-                  {m.account_regenerateRecoveryCodes()}
+                  {m.account_enableTotp()}
                 </Button>
-                <Button
-                  variant="dangerGhost"
-                  size="xs"
-                  loading={disableTotpMutation.isPending}
-                  disabled={totpRowBusy}
-                  onClick={() => setDisableConfirmOpen(true)}
-                >
-                  {m.account_disableTotp()}
-                </Button>
-              </div>
-            ) : (
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={beginTotpMutation.isPending}
-                disabled={totpRowBusy}
-                onClick={() => beginTotpMutation.mutate()}
-              >
-                {m.account_enableTotp()}
-              </Button>
-            )}
-          </SettingsRow>
+              )}
+            </SettingsRow>
+          </>
         )}
       </SettingsSection>
 
@@ -293,52 +306,56 @@ export function MfaPasskeyCard() {
               <Skeleton className="h-6 w-14" />
             </div>
           </SettingsRow>
-        ) : passkeysQuery.isError ? (
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">
-              {formatErrorMessage(passkeysQuery.error, m.common_unknownError())}
-            </CalloutBanner>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={passkeysQuery.isFetching}
-                onClick={() => void passkeysQuery.refetch()}
-              >
-                {m.common_retry()}
-              </Button>
-            </div>
-          </div>
-        ) : passkeys.length === 0 ? (
-          <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.account_noPasskeys()}</span>
-          </SettingsRow>
+        ) : passkeysQuery.isError && !passkeysQuery.data ? (
+          <QueryErrorState
+            compact
+            error={passkeysQuery.error}
+            onRetry={() => void passkeysQuery.refetch()}
+            retrying={passkeysQuery.isFetching}
+          />
         ) : (
-          passkeys.map((pk) => {
-            const deletingThis = deletePasskeyMutation.isPending && pendingDeletePasskeyId === pk.id;
-            return (
-              <SettingsRow
-                key={pk.id}
-                leading={<KeyRound size={15} className="text-ink-2" />}
-                label={pk.nickname || pk.id}
-                description={formatDateTime(pk.lastUsedAt ?? pk.createdAt, locale)}
-              >
-                <div className="flex items-center gap-2">
-                  {pk.backupState && <Badge tone="neutral">Synced</Badge>}
-                  <Button
-                    variant="dangerGhost"
-                    size="xs"
-                    aria-label={m.common_delete()}
-                    loading={deletingThis}
-                    disabled={passkeyRowBusy}
-                    onClick={() => deletePasskeyMutation.mutate(pk.id)}
-                  >
-                    {!deletingThis && <Trash2 size={13} />}
-                  </Button>
-                </div>
+          <>
+            {passkeysQuery.isError && (
+              <div className="p-3">
+                <InlineRefreshErrorBanner
+                  error={passkeysQuery.error}
+                  onRetry={() => void passkeysQuery.refetch()}
+                  retrying={passkeysQuery.isFetching}
+                />
+              </div>
+            )}
+            {passkeys.length === 0 ? (
+              <SettingsRow>
+                <span className="text-[13px] text-ink-3">{m.account_noPasskeys()}</span>
               </SettingsRow>
-            );
-          })
+            ) : (
+              passkeys.map((pk) => {
+                const deletingThis = deletePasskeyMutation.isPending && pendingDeletePasskeyId === pk.id;
+                return (
+                  <SettingsRow
+                    key={pk.id}
+                    leading={<KeyRound size={15} className="text-ink-2" />}
+                    label={pk.nickname || pk.id}
+                    description={formatDateTime(pk.lastUsedAt ?? pk.createdAt, locale)}
+                  >
+                    <div className="flex items-center gap-2">
+                      {pk.backupState && <Badge tone="neutral">Synced</Badge>}
+                      <Button
+                        variant="dangerGhost"
+                        size="xs"
+                        aria-label={m.common_delete()}
+                        loading={deletingThis}
+                        disabled={passkeyRowBusy}
+                        onClick={() => deletePasskeyMutation.mutate(pk.id)}
+                      >
+                        {!deletingThis && <Trash2 size={13} />}
+                      </Button>
+                    </div>
+                  </SettingsRow>
+                );
+              })
+            )}
+          </>
         )}
       </SettingsSection>
 

@@ -5,12 +5,14 @@ import { CalendarClock, Mail, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { teamClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isTransientLoadError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useMeQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { setActiveTeamId } from '#shared/session/teamStore';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { DotMatrixBg } from './DotMatrixBg';
 
 export function InvitePage() {
@@ -18,6 +20,7 @@ export function InvitePage() {
   const token = typeof params.token === 'string' ? params.token : '';
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError } = usePortalErrorFormatter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -43,7 +46,7 @@ export function InvitePage() {
       await navigate({ to: '/', replace: true });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -54,7 +57,7 @@ export function InvitePage() {
       await navigate({ to: '/', replace: true });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -83,9 +86,16 @@ export function InvitePage() {
           </div>
         ) : inspectQuery.isError || !invite ? (
           <div className="flex flex-col gap-4">
-            <CalloutBanner tone="danger">
-              {formatErrorMessage(inspectQuery.error, m.auth_invitePageInvalid())}
-            </CalloutBanner>
+            {inspectQuery.isError ? (
+              <QueryErrorState
+                error={inspectQuery.error}
+                fallback={m.auth_invitePageInvalid()}
+                onRetry={isTransientLoadError(inspectQuery.error) ? () => void inspectQuery.refetch() : undefined}
+                retrying={inspectQuery.isFetching}
+              />
+            ) : (
+              <CalloutBanner tone="danger">{m.auth_invitePageInvalid()}</CalloutBanner>
+            )}
             <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
               {m.auth_switchToLogin()}
             </Link>

@@ -15,6 +15,7 @@ import {
 import { useMessages } from '#shared/i18n';
 import { formatBadgeCount } from '#shared/lib/format';
 import { buildSettingsHash, parseSettingsHash } from '#shared/lib/settingsHash';
+import { OfflineBanner } from './OfflineBanner';
 import { SettingsOverlay, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
 import { UserAccountMenu } from './UserAccountMenu';
 
@@ -263,6 +264,8 @@ export function AppShellFrame({
           <span className="truncate text-[14px] font-medium text-ink">{m.common_appName()}</span>
         </header>
 
+        <OfflineBanner />
+
         {renderedTopBanners}
 
         <main className="min-h-0 flex-1 overflow-y-auto">{children ?? <Outlet />}</main>
@@ -272,6 +275,7 @@ export function AppShellFrame({
         open={settingsState.open}
         section={settingsState.section}
         groups={resolvedSettingsGroups}
+        sectionResetKey={activeTeamId ?? ''}
         onClose={closeSettings}
         onSelectSection={(next) => openSettings(next)}
       />

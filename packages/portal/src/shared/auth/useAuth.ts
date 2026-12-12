@@ -5,6 +5,7 @@ import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
+import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
 
@@ -111,6 +112,7 @@ export function useLogoutMutation(options?: UseLogoutMutationOptions) {
       clearPendingSignupReturnTo();
       setErrorTrackingPrincipal(null);
       qc.clear();
+      broadcastPortalSessionEnded('logout');
       lifecycle.onLoggedOut?.();
       options?.onLoggedOut?.();
       await navigate({ to: '/login', replace: true });

@@ -2,6 +2,7 @@ import { ModalShell, Separator, Skeleton, cn } from '@memoh/ui';
 import { Bell, CircleUserRound, Info, Palette, Users, type LucideIcon } from 'lucide-react';
 import { Fragment, Suspense, type ReactNode } from 'react';
 import { useMessages, type PortalMessages } from '#shared/i18n';
+import { SectionErrorBoundary } from '#shared/ui/SectionErrorBoundary';
 import {
   LazyAboutSection,
   LazyAccountSection,
@@ -34,6 +35,8 @@ export interface SettingsOverlayProps {
   readonly groups: readonly SettingsNavGroup[];
   readonly onClose: () => void;
   readonly onSelectSection: (section: string) => void;
+  /** Changing this key resets any caught section error boundary (for example on team switch). */
+  readonly sectionResetKey?: string;
 }
 
 export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNavGroup[] {
@@ -104,7 +107,14 @@ function SectionSkeleton() {
   );
 }
 
-export function SettingsOverlay({ open, section, groups, onClose, onSelectSection }: SettingsOverlayProps) {
+export function SettingsOverlay({
+  open,
+  section,
+  groups,
+  onClose,
+  onSelectSection,
+  sectionResetKey,
+}: SettingsOverlayProps) {
   const m = useMessages();
 
   const visibleGroups = groups.filter((group) => group.items.length > 0);
@@ -160,9 +170,13 @@ export function SettingsOverlay({ open, section, groups, onClose, onSelectSectio
       sidebar={sidebar}
     >
       {open && activeItem ? (
-        <Suspense key={activeItem.id} fallback={<SectionSkeleton />}>
-          {activeItem.render()}
-        </Suspense>
+        <SectionErrorBoundary
+          key={activeItem.id}
+          featureName={activeItem.id}
+          resetKey={`${activeItem.id}:${sectionResetKey ?? ''}`}
+        >
+          <Suspense fallback={<SectionSkeleton />}>{activeItem.render()}</Suspense>
+        </SectionErrorBoundary>
       ) : null}
     </ModalShell>
   );

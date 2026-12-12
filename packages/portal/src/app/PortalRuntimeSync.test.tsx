@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { PortalLifecycleContext } from '#shared/auth/lifecycleContext';
+import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import { PortalRuntimeSync } from './PortalRuntimeSync';
 
@@ -11,7 +13,12 @@ const mocks = vi.hoisted(() => ({
   listMyTeams: vi.fn<() => Promise<unknown>>(),
   initErrorTracking: vi.fn<(meta: unknown) => Promise<void>>(),
   setErrorTrackingPrincipal: vi.fn<(principal: unknown) => void>(),
+  onLoggedOut: vi.fn<() => void>(),
 }));
+
+const testLifecycleHandlers = {
+  onLoggedOut: mocks.onLoggedOut,
+};
 
 vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
@@ -27,17 +34,19 @@ vi.mock('#shared/api/errorTracking', () => ({
 describe('PortalRuntimeSync', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     setActiveTeamId(null);
     vi.clearAllMocks();
     mocks.initErrorTracking.mockResolvedValue();
   });
 
   afterEach(() => {
+    window.history.replaceState(null, '', '/');
     setActiveTeamId(null);
     cleanup();
   });
 
-  it('passively observes cache updates without issuing eager RPCs and syncs runtime state', async () => {
+  it('passively observes cache updates, syncs principal with teamId, reconciles team switches, and clears principal on sign-out', async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -63,24 +72,113 @@ describe('PortalRuntimeSync', () => {
 
     await waitFor(() => {
       expect(mocks.initErrorTracking).toHaveBeenCalledWith(meta);
-      expect(mocks.setErrorTrackingPrincipal).toHaveBeenCalledWith({
+      expect(getActiveTeamId()).toBe('team_alpha');
+      expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith({
         actorId: 'user_42',
+        teamId: 'team_alpha',
         plane: 'customer',
       });
-      expect(getActiveTeamId()).toBe('team_alpha');
     });
 
-    // Switching to another valid team is respected; switching to an invalid team reconciles back.
+    // Switching to another valid team re-syncs principal teamId immediately.
     act(() => {
       setActiveTeamId('team_beta');
     });
     expect(getActiveTeamId()).toBe('team_beta');
+    await waitFor(() => {
+      expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith({
+        actorId: 'user_42',
+        teamId: 'team_beta',
+        plane: 'customer',
+      });
+    });
 
+    // Switching to an invalid team reconciles back to the first valid team.
     act(() => {
       setActiveTeamId('team_deleted');
     });
     await waitFor(() => {
       expect(getActiveTeamId()).toBe('team_alpha');
+      expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith({
+        actorId: 'user_42',
+        teamId: 'team_alpha',
+        plane: 'customer',
+      });
     });
+
+    // Clearing signed-in user data clears the error tracking principal.
+    act(() => {
+      qc.removeQueries({ queryKey: portalQueryKeys.me });
+    });
+    await waitFor(() => {
+      expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith(null);
+    });
+  });
+
+  it('clears state and redirects to /login when another tab ends the session, skipping public auth routes', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const onNavigate = vi.fn<(url: string) => void>();
+
+    setActiveTeamId('team_alpha');
+    qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42' } });
+    window.history.replaceState(null, '', '/notifications');
+
+    render(
+      <QueryClientProvider client={qc}>
+        <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
+          <PortalRuntimeSync onSessionEndedNavigate={onNavigate} />
+        </PortalLifecycleContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGOUT_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_ended',
+            eventId: 'evt-other-tab-1',
+            senderId: 'other-tab',
+            reason: 'logout',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(getActiveTeamId()).toBeNull();
+      expect(qc.getQueryData(portalQueryKeys.me)).toBeUndefined();
+      expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith(null);
+      expect(mocks.onLoggedOut).toHaveBeenCalledTimes(1);
+      expect(onNavigate).toHaveBeenCalledWith('/login');
+    });
+
+    // On public auth paths, sibling tab session-end events must not clear or redirect.
+    mocks.onLoggedOut.mockClear();
+    onNavigate.mockClear();
+    setActiveTeamId('team_keep');
+    window.history.replaceState(null, '', '/login');
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGOUT_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_ended',
+            eventId: 'evt-other-tab-2',
+            senderId: 'other-tab',
+            reason: 'logout',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+
+    expect(getActiveTeamId()).toBe('team_keep');
+    expect(mocks.onLoggedOut).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 });

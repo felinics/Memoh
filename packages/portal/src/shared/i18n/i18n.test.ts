@@ -19,13 +19,13 @@ describe('Portal core Paraglide v3 i18n', () => {
     setActiveLocale('en-US');
   });
 
-  it('compiles all 322 flat message functions and renders non-empty values across en-US, zh-CN, and ja-JP', () => {
+  it('compiles all flat message functions and renders non-empty values across en-US, zh-CN, and ja-JP', () => {
     const en = getMessages('en-US');
     const zh = getMessages('zh-CN');
     const ja = getMessages('ja-JP');
 
     const keys = Object.keys(en).toSorted();
-    expect(keys).toHaveLength(322);
+    expect(keys).toHaveLength(509);
     expect(Object.keys(zh).toSorted()).toEqual(keys);
     expect(Object.keys(ja).toSorted()).toEqual(keys);
 
@@ -36,6 +36,35 @@ describe('Portal core Paraglide v3 i18n', () => {
       credential_scopeCount: { count: '3' },
       credential_expiresOn: { date: 'Jan 1, 2027' },
       credential_teamScopeLocked: { team: 'Acme' },
+      error_referenceIdSuffix: { id: 'req_123' },
+      error_refreshFailedPrefix: { message: 'Network error' },
+      error_fieldSummary: { field: 'Email', reason: 'Invalid format' },
+      error_kind_rate_limited_retry: { seconds: '30' },
+      error_violation_invalid_format_expected: { expected: 'RFC 3339' },
+      error_violation_invalid_type_expected: { expected: 'string' },
+      error_violation_invalid_enum_allowed: { allowed: 'ADMIN, MEMBER' },
+      error_violation_min_length_min: { min: '8' },
+      error_violation_max_length_max: { max: '120' },
+      error_violation_max_length_bytes: { max_bytes: '128' },
+      error_violation_out_of_range_bounds: { min: '1', max: '100' },
+      error_violation_out_of_range_seconds: { min_seconds: '60', max_seconds: '3600' },
+      error_violation_out_of_range_min_seconds: { min_seconds: '60' },
+      error_violation_out_of_range_max_seconds: { max_seconds: '3600' },
+      error_violation_min_value_min: { min: '1' },
+      error_violation_min_value_min_seconds: { min_seconds: '5' },
+      error_violation_max_value_max: { max: '200' },
+      error_violation_max_value_max_bytes: { max_bytes: '1024' },
+      error_violation_max_value_max_seconds: { max_seconds: '600' },
+      error_violation_min_items_min: { min: '1' },
+      error_violation_max_items_max: { max: '20' },
+      error_violation_max_depth_max: { max: '8' },
+      error_violation_conflict_target: { target: 'End time' },
+      error_violation_must_be_after_target: { target: 'Start time' },
+      error_violation_must_be_before_target: { target: 'End time' },
+      error_violation_not_allowed_allowed: { allowed: 'live, test' },
+      error_violation_not_allowed_supported: { supported: 'en-US, zh-CN' },
+      error_violation_mismatch_target: { target: 'Password' },
+      error_violation_throttled_window: { window_seconds: '60' },
     };
 
     for (const key of keys) {

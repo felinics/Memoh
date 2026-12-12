@@ -1,8 +1,7 @@
-import { OptOutPolicy, ReadStateFilter, Severity } from '@memoh/api-sdk';
+import { OptOutPolicy, ReadStateFilter, Severity, isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
-  CalloutBanner,
   CursorPagination,
   EmptyState,
   SectionAction,
@@ -19,10 +18,12 @@ import { Bell, CheckCheck, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { notificationClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 type NotificationTab = 'inbox' | 'preferences';
 type InboxFilter = 'all' | 'unread';
@@ -66,6 +67,7 @@ function NotificationRowsSkeleton() {
 export function NotificationsPanel() {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<NotificationTab>('inbox');
   const [filter, setFilter] = useState<InboxFilter>('all');
@@ -102,7 +104,7 @@ export function NotificationsPanel() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.unreadCount });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingInboxAction(null);
@@ -117,7 +119,7 @@ export function NotificationsPanel() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -131,7 +133,7 @@ export function NotificationsPanel() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.unreadCount });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingInboxAction(null);
@@ -165,7 +167,7 @@ export function NotificationsPanel() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingPrefKey(null);
@@ -179,7 +181,7 @@ export function NotificationsPanel() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -258,88 +260,93 @@ export function NotificationsPanel() {
         >
           {inboxQuery.isPending ? (
             <NotificationRowsSkeleton />
-          ) : inboxQuery.isError ? (
-            <div className="flex flex-col gap-3 p-3.5">
-              <CalloutBanner tone="danger">
-                {formatErrorMessage(inboxQuery.error, m.common_unknownError())}
-              </CalloutBanner>
-              <div className="flex justify-end">
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  loading={inboxQuery.isFetching}
-                  onClick={() => void inboxQuery.refetch()}
-                >
-                  {m.common_retry()}
-                </Button>
-              </div>
-            </div>
-          ) : items.length === 0 ? (
-            <EmptyState
-              icon={<Bell size={18} />}
-              title={filter === 'unread' ? m.notifications_emptyUnread() : m.notifications_emptyInbox()}
+          ) : inboxQuery.isError && (!inboxQuery.data || isInvalidPageTokenError(inboxQuery.error)) ? (
+            <QueryErrorState
+              compact
+              error={inboxQuery.error}
+              onRetry={() => void inboxQuery.refetch()}
+              retrying={inboxQuery.isFetching}
+              onResetPage={() => setPageToken('')}
             />
           ) : (
-            <div
-              aria-busy={inboxQuery.isFetching || undefined}
-              className={cn('transition-opacity', inboxQuery.isPlaceholderData && 'opacity-60')}
-            >
-              {items.map((item) => {
-                const unread = !item.readAt;
-                const markingThis =
-                  markReadMutation.isPending &&
-                  pendingInboxAction?.id === item.id &&
-                  pendingInboxAction.kind === 'read';
-                const deletingThis =
-                  deleteItemMutation.isPending &&
-                  pendingInboxAction?.id === item.id &&
-                  pendingInboxAction.kind === 'delete';
-                return (
-                  <SettingsRow
-                    key={item.id}
-                    align="start"
-                    stack="sm"
-                    label={
-                      <span className="inline-flex flex-wrap items-center gap-2">
-                        {unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
-                        <span className={unread ? 'font-medium text-ink' : 'text-ink-2'}>{item.title}</span>
-                        <Badge tone={severityTone(item.severity)}>{item.category}</Badge>
-                      </span>
-                    }
-                    description={
-                      <span className="flex flex-col gap-1">
-                        {item.body && <span>{item.body}</span>}
-                        <span className="text-[11.5px] text-ink-3">{formatDateTime(item.createdAt, locale)}</span>
-                      </span>
-                    }
-                  >
-                    <div className="flex items-center gap-1.5">
-                      {unread && (
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          loading={markingThis}
-                          disabled={inboxBusy}
-                          onClick={() => markReadMutation.mutate(item.id)}
-                        >
-                          {m.notifications_markRead()}
-                        </Button>
-                      )}
-                      <Button
-                        variant="dangerGhost"
-                        size="xs"
-                        aria-label={m.common_delete()}
-                        loading={deletingThis}
-                        disabled={inboxBusy}
-                        onClick={() => deleteItemMutation.mutate(item.id)}
+            <>
+              {inboxQuery.isError && (
+                <div className="p-3">
+                  <InlineRefreshErrorBanner
+                    error={inboxQuery.error}
+                    onRetry={() => void inboxQuery.refetch()}
+                    retrying={inboxQuery.isFetching}
+                  />
+                </div>
+              )}
+              {items.length === 0 ? (
+                <EmptyState
+                  icon={<Bell size={18} />}
+                  title={filter === 'unread' ? m.notifications_emptyUnread() : m.notifications_emptyInbox()}
+                />
+              ) : (
+                <div
+                  aria-busy={inboxQuery.isFetching || undefined}
+                  className={cn('transition-opacity', inboxQuery.isPlaceholderData && 'opacity-60')}
+                >
+                  {items.map((item) => {
+                    const unread = !item.readAt;
+                    const markingThis =
+                      markReadMutation.isPending &&
+                      pendingInboxAction?.id === item.id &&
+                      pendingInboxAction.kind === 'read';
+                    const deletingThis =
+                      deleteItemMutation.isPending &&
+                      pendingInboxAction?.id === item.id &&
+                      pendingInboxAction.kind === 'delete';
+                    return (
+                      <SettingsRow
+                        key={item.id}
+                        align="start"
+                        stack="sm"
+                        label={
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            {unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
+                            <span className={unread ? 'font-medium text-ink' : 'text-ink-2'}>{item.title}</span>
+                            <Badge tone={severityTone(item.severity)}>{item.category}</Badge>
+                          </span>
+                        }
+                        description={
+                          <span className="flex flex-col gap-1">
+                            {item.body && <span>{item.body}</span>}
+                            <span className="text-[11.5px] text-ink-3">{formatDateTime(item.createdAt, locale)}</span>
+                          </span>
+                        }
                       >
-                        {!deletingThis && <Trash2 size={13} />}
-                      </Button>
-                    </div>
-                  </SettingsRow>
-                );
-              })}
-            </div>
+                        <div className="flex items-center gap-1.5">
+                          {unread && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              loading={markingThis}
+                              disabled={inboxBusy}
+                              onClick={() => markReadMutation.mutate(item.id)}
+                            >
+                              {m.notifications_markRead()}
+                            </Button>
+                          )}
+                          <Button
+                            variant="dangerGhost"
+                            size="xs"
+                            aria-label={m.common_delete()}
+                            loading={deletingThis}
+                            disabled={inboxBusy}
+                            onClick={() => deleteItemMutation.mutate(item.id)}
+                          >
+                            {!deletingThis && <Trash2 size={13} />}
+                          </Button>
+                        </div>
+                      </SettingsRow>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </SettingsSection>
       ) : (
@@ -359,64 +366,66 @@ export function NotificationsPanel() {
                 </div>
               </SettingsRow>
             </SettingsSection>
-          ) : preferencesQuery.isError ? (
+          ) : preferencesQuery.isError && !preferencesQuery.data ? (
             <SettingsSection>
-              <div className="flex flex-col gap-3 p-3.5">
-                <CalloutBanner tone="danger">
-                  {formatErrorMessage(preferencesQuery.error, m.common_unknownError())}
-                </CalloutBanner>
-                <div className="flex justify-end">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    loading={preferencesQuery.isFetching}
-                    onClick={() => void preferencesQuery.refetch()}
-                  >
-                    {m.common_retry()}
-                  </Button>
-                </div>
-              </div>
-            </SettingsSection>
-          ) : preferences.length === 0 ? (
-            <SettingsSection>
-              <SettingsRow>
-                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
-              </SettingsRow>
+              <QueryErrorState
+                compact
+                error={preferencesQuery.error}
+                onRetry={() => void preferencesQuery.refetch()}
+                retrying={preferencesQuery.isFetching}
+              />
             </SettingsSection>
           ) : (
-            preferences.map((cat) => {
-              const required = cat.optOutPolicy === OptOutPolicy.REQUIRED;
-              return (
-                <SettingsSection
-                  key={cat.category}
-                  title={cat.category}
-                  action={required ? <Badge tone="neutral">{m.notifications_requiredPolicy()}</Badge> : undefined}
-                >
-                  {cat.channels.map((ch) => {
-                    const prefKey = `${cat.category}:${ch.channel}`;
-                    const updatingThis = updatePrefMutation.isPending && pendingPrefKey === prefKey;
-                    return (
-                      <SettingsRow key={prefKey} label={ch.channel}>
-                        <div className="flex items-center gap-2">
-                          {updatingThis && <Spinner size="xs" />}
-                          <Switch
-                            checked={ch.enabled}
-                            disabled={required || prefsBusy}
-                            onCheckedChange={(enabled) =>
-                              updatePrefMutation.mutate({
-                                category: cat.category,
-                                channel: ch.channel,
-                                enabled,
-                              })
-                            }
-                          />
-                        </div>
-                      </SettingsRow>
-                    );
-                  })}
+            <>
+              {preferencesQuery.isError && (
+                <InlineRefreshErrorBanner
+                  error={preferencesQuery.error}
+                  onRetry={() => void preferencesQuery.refetch()}
+                  retrying={preferencesQuery.isFetching}
+                />
+              )}
+              {preferences.length === 0 ? (
+                <SettingsSection>
+                  <SettingsRow>
+                    <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+                  </SettingsRow>
                 </SettingsSection>
-              );
-            })
+              ) : (
+                preferences.map((cat) => {
+                  const required = cat.optOutPolicy === OptOutPolicy.REQUIRED;
+                  return (
+                    <SettingsSection
+                      key={cat.category}
+                      title={cat.category}
+                      action={required ? <Badge tone="neutral">{m.notifications_requiredPolicy()}</Badge> : undefined}
+                    >
+                      {cat.channels.map((ch) => {
+                        const prefKey = `${cat.category}:${ch.channel}`;
+                        const updatingThis = updatePrefMutation.isPending && pendingPrefKey === prefKey;
+                        return (
+                          <SettingsRow key={prefKey} label={ch.channel}>
+                            <div className="flex items-center gap-2">
+                              {updatingThis && <Spinner size="xs" />}
+                              <Switch
+                                checked={ch.enabled}
+                                disabled={required || prefsBusy}
+                                onCheckedChange={(enabled) =>
+                                  updatePrefMutation.mutate({
+                                    category: cat.category,
+                                    channel: ch.channel,
+                                    enabled,
+                                  })
+                                }
+                              />
+                            </div>
+                          </SettingsRow>
+                        );
+                      })}
+                    </SettingsSection>
+                  );
+                })
+              )}
+            </>
           )}
         </div>
       )}

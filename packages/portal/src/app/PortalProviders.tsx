@@ -1,17 +1,21 @@
-import { TransportProvider, createReactRootErrorHandlers } from '@memoh/api-sdk';
+import { TransportProvider, createReactRootErrorHandlers, installChunkReloadHandler } from '@memoh/api-sdk';
 import { TooltipProvider, UiLabelsProvider } from '@memoh/ui';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Toaster } from 'sonner';
 import { StepUpProvider } from '#features/auth/StepUpProvider';
+import { PortalErrorProvider } from '#shared/api/errorContext';
 import { portalErrorTracker } from '#shared/api/errorTracking';
+import type { PortalErrorCodeResolver } from '#shared/api/errors';
 import { portalTransport } from '#shared/api/transport';
 import { PortalLifecycleContext, type PortalLifecycleHandlers } from '#shared/auth/lifecycleContext';
 import { initLocale, useLocale, useMessages } from '#shared/i18n';
 import { initThemeMode, useThemeMode } from '#shared/theme/colorMode';
 import { PortalRuntimeSync } from './PortalRuntimeSync';
 import { createPortalQueryClient } from './queryClient';
+
+let uninstallChunkReloadHandler: (() => void) | null = null;
 
 function PortalUiLabelsProvider({ children }: { readonly children: ReactNode }) {
   const { locale } = useLocale();
@@ -52,6 +56,8 @@ function AppToaster() {
 export interface PortalProvidersProps {
   readonly children: ReactNode;
   readonly queryClient?: QueryClient;
+  /** Optional host-domain error code resolver merged ahead of the OSS error catalog. */
+  readonly resolveErrorCode?: PortalErrorCodeResolver;
   /** Invoked when the active team changes via useSwitchTeam. */
   readonly onTeamChanged?: (teamId: string) => void;
   /** Invoked when the user signs out or the session expires (401). */
@@ -88,7 +94,13 @@ function createPortalRuntimeBundle(): PortalRuntimeBundle {
   };
 }
 
-export function PortalProviders({ children, queryClient, onTeamChanged, onLoggedOut }: PortalProvidersProps) {
+export function PortalProviders({
+  children,
+  queryClient,
+  resolveErrorCode,
+  onTeamChanged,
+  onLoggedOut,
+}: PortalProvidersProps) {
   const [runtime] = useState(createPortalRuntimeBundle);
 
   useEffect(() => {
@@ -100,17 +112,19 @@ export function PortalProviders({ children, queryClient, onTeamChanged, onLogged
   return (
     <TransportProvider transport={portalTransport}>
       <QueryClientProvider client={resolvedQueryClient}>
-        <PortalUiLabelsProvider>
-          <TooltipProvider>
-            <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
-              <PortalRuntimeSync />
-              <StepUpProvider>
-                {children}
-                <AppToaster />
-              </StepUpProvider>
-            </PortalLifecycleContext.Provider>
-          </TooltipProvider>
-        </PortalUiLabelsProvider>
+        <PortalErrorProvider resolveErrorCode={resolveErrorCode}>
+          <PortalUiLabelsProvider>
+            <TooltipProvider>
+              <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
+                <PortalRuntimeSync />
+                <StepUpProvider>
+                  {children}
+                  <AppToaster />
+                </StepUpProvider>
+              </PortalLifecycleContext.Provider>
+            </TooltipProvider>
+          </PortalUiLabelsProvider>
+        </PortalErrorProvider>
       </QueryClientProvider>
     </TransportProvider>
   );
@@ -119,6 +133,8 @@ export function PortalProviders({ children, queryClient, onTeamChanged, onLogged
 export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root {
   initThemeMode();
   initLocale();
+  uninstallChunkReloadHandler?.();
+  uninstallChunkReloadHandler = installChunkReloadHandler();
   const errorHandlers = createReactRootErrorHandlers(portalErrorTracker);
   const root = createRoot(container, errorHandlers);
   root.render(<StrictMode>{node}</StrictMode>);

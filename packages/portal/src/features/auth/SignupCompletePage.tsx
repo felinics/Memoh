@@ -9,8 +9,8 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import {
-  formatErrorMessage,
   isEmailTakenError,
   isLegalAcceptanceRequiredError,
   isSignupAdmissionError,
@@ -56,6 +56,7 @@ function SignupCompleteForm({
 }: SignupCompleteFormProps) {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError, applyFormError } = usePortalErrorFormatter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -70,6 +71,7 @@ function SignupCompleteForm({
     control,
     register,
     handleSubmit,
+    setError,
     setValue,
     formState: { errors },
   } = useForm<SignupCompleteFormValues>({
@@ -162,15 +164,27 @@ function SignupCompleteForm({
       if (isSignupAdmissionError(error)) {
         onTerminalError({
           tone: 'danger',
-          text: formatErrorMessage(error, m.auth_signupAdmissionFailedNotice()),
+          text: formatError(error, m.auth_signupAdmissionFailedNotice()),
         });
         return;
       }
       if (parseApiError(error).kind === 'invalid_input') {
-        setFormNotice({ tone: 'danger', text: formatErrorMessage(error, m.common_unknownError()) });
+        const result = applyFormError(error, {
+          fields: ['displayName', 'teamDisplayName'] as const,
+          aliases: { display_name: 'displayName', team_display_name: 'teamDisplayName' },
+          setError,
+          fieldLabels: {
+            display_name: m.auth_displayNameLabel(),
+            team_display_name: m.auth_teamNameLabel(),
+          },
+          fallback: m.common_unknownError(),
+        });
+        if (result.summary) {
+          setFormNotice({ tone: 'danger', text: result.summary });
+        }
         return;
       }
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     } finally {
       setSubmitting(false);
     }
@@ -183,7 +197,7 @@ function SignupCompleteForm({
       await authClient.cancelPendingSignup({});
     } catch (error) {
       if (!isSignupTicketInvalidError(error)) {
-        toast.error(formatErrorMessage(error, m.common_unknownError()));
+        toast.error(formatError(error, m.common_unknownError()));
       }
     } finally {
       clearPendingSignupReturnTo();
@@ -298,6 +312,7 @@ function SignupCompleteForm({
  */
 export function SignupCompletePage() {
   const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -390,9 +405,7 @@ export function SignupCompletePage() {
       <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={m.auth_signupCompleteConfirmSubtitle()}>
         <div className="flex w-full flex-col gap-3">
           <CalloutBanner tone={expired ? 'warning' : 'danger'}>
-            {expired
-              ? m.auth_signupExpiredNotice()
-              : formatErrorMessage(pendingQuery.error, m.auth_signupExpiredNotice())}
+            {expired ? m.auth_signupExpiredNotice() : formatError(pendingQuery.error, m.auth_signupExpiredNotice())}
           </CalloutBanner>
           <Button
             variant="primary"

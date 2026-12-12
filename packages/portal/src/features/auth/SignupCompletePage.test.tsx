@@ -509,7 +509,7 @@ describe('SignupCompletePage', () => {
     expect(await screen.findByTestId('notifications-route')).toBeTruthy();
   });
 
-  it('keeps form editable on invalid_input field violation so user can correct and resubmit', async () => {
+  it('keeps form editable on invalid_input field violation with localized inline error so user can correct and resubmit', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({ requiredLegalDocuments: [] }),
@@ -520,8 +520,15 @@ describe('SignupCompletePage', () => {
           code: 'iam.invalid_input',
           kind: 'invalid_input',
           status: 400,
-          message: 'validation failed',
-          fieldViolations: [{ field: 'display_name', code: 'too_long', description: 'too long', params: {} }],
+          message: 'raw backend English validation failed',
+          fieldViolations: [
+            {
+              field: 'display_name',
+              code: 'max_length',
+              description: 'raw backend English description',
+              params: { max: '120' },
+            },
+          ],
         }),
       )
       .mockResolvedValueOnce({
@@ -533,7 +540,8 @@ describe('SignupCompletePage', () => {
     renderSignupComplete();
 
     await user.click(await screen.findByRole('button', { name: 'Create account' }));
-    expect(await screen.findByText('display_name: too long')).toBeTruthy();
+    expect(await screen.findByText('Must be at most 120 characters.')).toBeTruthy();
+    expect(screen.queryByText(/raw backend English/)).toBeNull();
 
     const displayNameInput = screen.getByLabelText('Display name');
     await user.clear(displayNameInput);
@@ -543,7 +551,7 @@ describe('SignupCompletePage', () => {
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
-  it('transitions to terminal error state on concurrent signup (iam.email_taken) and admission denial', async () => {
+  it('transitions to terminal error state on concurrent signup (iam.email_taken) and admission denial without leaking raw backend English', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({ requiredLegalDocuments: [] }),
@@ -569,13 +577,14 @@ describe('SignupCompletePage', () => {
         code: ADMISSION_DENIED_CODE,
         kind: 'permission_denied',
         status: 403,
-        message: 'Signup policy no longer permits this invitation.',
+        message: 'RAW_BACKEND_ADMISSION_DETAIL_NEVER_SHOWN',
       }),
     );
 
     renderSignupComplete();
     await user.click(await screen.findByRole('button', { name: 'Create account' }));
-    expect(await screen.findByText('Signup policy no longer permits this invitation.')).toBeTruthy();
+    expect(await screen.findByText('Registration is not permitted under the current site policy.')).toBeTruthy();
+    expect(screen.queryByText(/RAW_BACKEND_ADMISSION_DETAIL_NEVER_SHOWN/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Back to sign in' })).toBeTruthy();
   });
 

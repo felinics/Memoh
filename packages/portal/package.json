@@ -12,11 +12,13 @@
   "imports": {
     "#paraglide/*": "./src/paraglide/*.js",
     "#shared/i18n": "./src/shared/i18n/index.ts",
+    "#shared/api/errorContext": "./src/shared/api/errorContext.tsx",
     "#shared/api/*": "./src/shared/api/*.ts",
     "#shared/auth/*": "./src/shared/auth/*.ts",
     "#shared/lib/*": "./src/shared/lib/*.ts",
     "#shared/session/*": "./src/shared/session/*.ts",
     "#shared/theme/*": "./src/shared/theme/*.ts",
+    "#shared/ui/*": "./src/shared/ui/*.tsx",
     "#features/*": "./src/features/*.tsx",
     "#app/queryClient": "./src/app/queryClient.ts",
     "#app/*": "./src/app/*.tsx",

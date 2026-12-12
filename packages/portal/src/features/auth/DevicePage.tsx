@@ -9,11 +9,13 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { authClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isTransientLoadError } from '#shared/api/errors';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { DotMatrixBg } from './DotMatrixBg';
 
 const deviceCodeSchema = z.object({
@@ -28,6 +30,7 @@ type DeviceCodeFormValues = z.infer<typeof deviceCodeSchema>;
 export function DevicePage() {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError } = usePortalErrorFormatter();
   const location = useLocation();
   const codeFieldId = useId();
   const searchParams = new URLSearchParams(location.searchStr);
@@ -72,7 +75,7 @@ export function DevicePage() {
       toast.success(m.auth_deviceApproved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -83,7 +86,7 @@ export function DevicePage() {
       toast.success(m.auth_deviceDenied());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -140,9 +143,16 @@ export function DevicePage() {
           </div>
         ) : inspectQuery.isError || !details ? (
           <div className="flex flex-col gap-3">
-            <CalloutBanner tone="danger">
-              {formatErrorMessage(inspectQuery.error, m.common_unknownError())}
-            </CalloutBanner>
+            {inspectQuery.isError ? (
+              <QueryErrorState
+                error={inspectQuery.error}
+                fallback={m.common_unknownError()}
+                onRetry={isTransientLoadError(inspectQuery.error) ? () => void inspectQuery.refetch() : undefined}
+                retrying={inspectQuery.isFetching}
+              />
+            ) : (
+              <CalloutBanner tone="danger">{m.common_unknownError()}</CalloutBanner>
+            )}
             <Button variant="secondary" className="w-full" onClick={() => setActiveCode('')}>
               {m.common_back()}
             </Button>

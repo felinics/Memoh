@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { useMessages } from '#shared/i18n';
 import { DotMatrixBg } from './DotMatrixBg';
 
@@ -22,6 +22,7 @@ function readFragmentToken(): string {
  */
 export function EmailChangeCancelPage() {
   const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.searchStr);
   const statusParam = searchParams.get('status')?.trim().toLowerCase() ?? '';
@@ -38,7 +39,7 @@ export function EmailChangeCancelPage() {
       toast.success(m.auth_emailChangeCanceled());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 

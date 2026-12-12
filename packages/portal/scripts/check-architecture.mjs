@@ -80,6 +80,7 @@ function classifyLayer(relPath) {
   if (relPath.startsWith('shared/i18n/')) return { layer: 'shared:i18n', feature: null };
   if (relPath.startsWith('shared/session/')) return { layer: 'shared:session', feature: null };
   if (relPath.startsWith('shared/api/')) return { layer: 'shared:api', feature: null };
+  if (relPath.startsWith('shared/ui/')) return { layer: 'shared:ui', feature: null };
   if (relPath.startsWith('shared/auth/')) return { layer: 'shared:auth', feature: null };
   if (relPath.startsWith('features/')) {
     const feature = relPath.split('/')[1] ?? null;
@@ -97,6 +98,7 @@ const ALLOWED_INTERNAL_DEPS = {
   'shared:i18n': new Set(['shared:lib', 'shared:i18n', 'paraglide']),
   'shared:session': new Set(['shared:lib', 'shared:session']),
   'shared:api': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:session', 'shared:api']),
+  'shared:ui': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:api', 'shared:ui']),
   'shared:auth': new Set([
     'shared:lib',
     'shared:theme',
@@ -111,6 +113,7 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:i18n',
     'shared:session',
     'shared:api',
+    'shared:ui',
     'shared:auth',
     'assets',
   ]),
@@ -120,6 +123,7 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:i18n',
     'shared:session',
     'shared:api',
+    'shared:ui',
     'shared:auth',
     'feature',
     'app',
@@ -131,6 +135,7 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:i18n',
     'shared:session',
     'shared:api',
+    'shared:ui',
     'shared:auth',
     'feature',
     'app',

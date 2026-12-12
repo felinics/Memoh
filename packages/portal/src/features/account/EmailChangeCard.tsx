@@ -5,10 +5,12 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const beginEmailChangeSchema = z.object({
   newEmail: z.string().trim().pipe(z.email()),
@@ -29,6 +31,7 @@ export interface EmailChangeCardProps {
 
 export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
   const m = useMessages();
+  const { formatError, applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const { runWithStepUp } = useStepUp();
 
@@ -61,7 +64,17 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
       toast.success(m.auth_otpSent());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      const result = applyFormError(error, {
+        fields: ['newEmail'] as const,
+        aliases: { new_email: 'newEmail', email: 'newEmail' },
+        setError: beginForm.setError,
+        fieldLabels: { new_email: m.account_newEmail(), email: m.account_newEmail() },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -80,7 +93,23 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      const result = applyFormError(error, {
+        fields: ['newCode', 'oldCode'] as const,
+        aliases: {
+          new_email_code: 'newCode',
+          old_email_code: 'oldCode',
+          code: 'newCode',
+        },
+        setError: confirmForm.setError,
+        fieldLabels: {
+          new_email_code: m.account_newEmailCode(),
+          old_email_code: m.account_oldEmailCode(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -92,7 +121,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -121,24 +150,17 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
     );
   }
 
-  if (pendingQuery.isError) {
+  if (pendingQuery.isError && !pendingQuery.data) {
     return (
       <SettingsSection title={m.account_emailChangeSection()}>
         {currentEmailRow}
         <div aria-hidden="true" className="mx-3.5 h-px bg-line" />
-        <div className="flex flex-col gap-3 p-3.5">
-          <CalloutBanner tone="danger">{formatErrorMessage(pendingQuery.error, m.common_unknownError())}</CalloutBanner>
-          <div className="flex justify-end">
-            <Button
-              variant="secondary"
-              size="xs"
-              loading={pendingQuery.isFetching}
-              onClick={() => void pendingQuery.refetch()}
-            >
-              {m.common_retry()}
-            </Button>
-          </div>
-        </div>
+        <QueryErrorState
+          compact
+          error={pendingQuery.error}
+          onRetry={() => void pendingQuery.refetch()}
+          retrying={pendingQuery.isFetching}
+        />
       </SettingsSection>
     );
   }

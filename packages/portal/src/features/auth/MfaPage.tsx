@@ -9,7 +9,7 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { useMessages } from '#shared/i18n';
@@ -31,6 +31,7 @@ type MfaCodeFormValues = z.infer<typeof mfaCodeSchema>;
  */
 export function MfaPage() {
   const m = useMessages();
+  const { formatError, applyFormError } = usePortalErrorFormatter();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -58,6 +59,7 @@ export function MfaPage() {
     register,
     handleSubmit,
     reset,
+    setError,
     formState: { errors },
   } = useForm<MfaCodeFormValues>({
     resolver: zodResolver(mfaCodeSchema),
@@ -92,7 +94,20 @@ export function MfaPage() {
       }
       toast.error(m.common_unknownError());
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      const result = applyFormError(error, {
+        fields: ['code'] as const,
+        aliases: { totp_code: 'code', recovery_code: 'code' },
+        setError,
+        fieldLabels: {
+          code: m.auth_mfaCodeLabel(),
+          totp_code: m.auth_mfaCodeLabel(),
+          recovery_code: m.auth_mfaCodeLabel(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     } finally {
       setActiveAction(null);
     }
@@ -119,7 +134,7 @@ export function MfaPage() {
       }
       toast.error(m.common_unknownError());
     } catch (error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     } finally {
       setActiveAction(null);
     }

@@ -1,15 +1,18 @@
-import { Button, CalloutBanner, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
+import { Button, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { buildSettingsHref } from '#shared/lib/settingsHash';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 interface PendingOAuthAction {
   readonly kind: 'link' | 'unlink';
@@ -18,6 +21,7 @@ interface PendingOAuthAction {
 
 export function OAuthConnectionsCard() {
   const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
@@ -50,7 +54,8 @@ export function OAuthConnectionsCard() {
     },
     onError(error) {
       setPendingAction(null);
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
   });
 
@@ -64,7 +69,8 @@ export function OAuthConnectionsCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      if (isStepUpCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingAction(null);
@@ -89,22 +95,15 @@ export function OAuthConnectionsCard() {
     );
   }
 
-  if (oauthQuery.isError) {
+  if (oauthQuery.isError && !oauthQuery.data) {
     return (
       <SettingsSection title={m.account_oauthSection()}>
-        <div className="flex flex-col gap-3 p-3.5">
-          <CalloutBanner tone="danger">{formatErrorMessage(oauthQuery.error, m.common_unknownError())}</CalloutBanner>
-          <div className="flex justify-end">
-            <Button
-              variant="secondary"
-              size="xs"
-              loading={oauthQuery.isFetching}
-              onClick={() => void oauthQuery.refetch()}
-            >
-              {m.common_retry()}
-            </Button>
-          </div>
-        </div>
+        <QueryErrorState
+          compact
+          error={oauthQuery.error}
+          onRetry={() => void oauthQuery.refetch()}
+          retrying={oauthQuery.isFetching}
+        />
       </SettingsSection>
     );
   }
@@ -112,6 +111,15 @@ export function OAuthConnectionsCard() {
   if (linked.length === 0 && linkableProviders.length === 0) {
     return (
       <SettingsSection title={m.account_oauthSection()}>
+        {oauthQuery.isError && (
+          <div className="p-3">
+            <InlineRefreshErrorBanner
+              error={oauthQuery.error}
+              onRetry={() => void oauthQuery.refetch()}
+              retrying={oauthQuery.isFetching}
+            />
+          </div>
+        )}
         <SettingsRow>
           <span className="text-[13px] text-ink-3">{m.account_noOAuth()}</span>
         </SettingsRow>
@@ -121,6 +129,15 @@ export function OAuthConnectionsCard() {
 
   return (
     <SettingsSection title={m.account_oauthSection()}>
+      {oauthQuery.isError && (
+        <div className="p-3">
+          <InlineRefreshErrorBanner
+            error={oauthQuery.error}
+            onRetry={() => void oauthQuery.refetch()}
+            retrying={oauthQuery.isFetching}
+          />
+        </div>
+      )}
       {linked.map((identity) => (
         <SettingsRow key={identity.id} label={identity.provider} description={identity.providerEmail || identity.id}>
           <Button

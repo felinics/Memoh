@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { InvitationDeliveryMode } from '@memoh/api-sdk';
+import { InvitationDeliveryMode, isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
   Button,
   CalloutBanner,
@@ -20,11 +20,13 @@ import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { teamClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { useActiveTeamId } from '#shared/session/teamStore';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const createInvitationSchema = z.object({
   email: z.string().trim().pipe(z.email()),
@@ -42,6 +44,7 @@ export interface TeamInvitationsCardProps {
 export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenChange }: TeamInvitationsCardProps) {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError, applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
   const inviteEmailId = useId();
@@ -64,6 +67,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
     register,
     handleSubmit,
     reset,
+    setError,
     formState: { errors },
   } = useForm<CreateInvitationFormValues>({
     resolver: zodResolver(createInvitationSchema),
@@ -99,7 +103,18 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
       }
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      const result = applyFormError(error, {
+        fields: ['email', 'role'] as const,
+        setError,
+        fieldLabels: {
+          email: m.auth_emailLabel(),
+          role: m.team_inviteRoleLabel(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -118,7 +133,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
       }
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingRowAction(null);
@@ -135,7 +150,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingRowAction(null);
@@ -185,73 +200,78 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
               <Skeleton className="h-6 w-20" />
             </div>
           </SettingsRow>
-        ) : invitationsQuery.isError ? (
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">
-              {formatErrorMessage(invitationsQuery.error, m.common_unknownError())}
-            </CalloutBanner>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={invitationsQuery.isFetching}
-                onClick={() => void invitationsQuery.refetch()}
-              >
-                {m.common_retry()}
-              </Button>
-            </div>
-          </div>
-        ) : invitations.length === 0 ? (
-          <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.team_noInvitations()}</span>
-          </SettingsRow>
+        ) : invitationsQuery.isError && (!invitationsQuery.data || isInvalidPageTokenError(invitationsQuery.error)) ? (
+          <QueryErrorState
+            compact
+            error={invitationsQuery.error}
+            onRetry={() => void invitationsQuery.refetch()}
+            retrying={invitationsQuery.isFetching}
+            onResetPage={() => setPageToken('')}
+          />
         ) : (
-          <div
-            aria-busy={invitationsQuery.isFetching || undefined}
-            className={cn('transition-opacity', invitationsQuery.isPlaceholderData && 'opacity-60')}
-          >
-            {invitations.map((inv) => {
-              const resendingThis =
-                resendInvitationMutation.isPending &&
-                pendingRowAction?.id === inv.id &&
-                pendingRowAction.kind === 'resend';
-              const revokingThis =
-                revokeInvitationMutation.isPending &&
-                pendingRowAction?.id === inv.id &&
-                pendingRowAction.kind === 'revoke';
-              return (
-                <SettingsRow
-                  key={inv.id}
-                  stack="sm"
-                  label={inv.email}
-                  description={`${inv.role} · ${inv.status} · ${formatDateTime(inv.expiresAt, locale)}`}
-                >
-                  {canManageTeam && inv.status.toUpperCase() === 'PENDING' && (
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        loading={resendingThis}
-                        disabled={rowBusy}
-                        onClick={() => resendInvitationMutation.mutate(inv.id)}
-                      >
-                        {m.team_resend()}
-                      </Button>
-                      <Button
-                        variant="dangerGhost"
-                        size="xs"
-                        loading={revokingThis}
-                        disabled={rowBusy}
-                        onClick={() => revokeInvitationMutation.mutate(inv.id)}
-                      >
-                        {m.team_revoke()}
-                      </Button>
-                    </div>
-                  )}
-                </SettingsRow>
-              );
-            })}
-          </div>
+          <>
+            {invitationsQuery.isError && (
+              <div className="p-3">
+                <InlineRefreshErrorBanner
+                  error={invitationsQuery.error}
+                  onRetry={() => void invitationsQuery.refetch()}
+                  retrying={invitationsQuery.isFetching}
+                />
+              </div>
+            )}
+            {invitations.length === 0 ? (
+              <SettingsRow>
+                <span className="text-[13px] text-ink-3">{m.team_noInvitations()}</span>
+              </SettingsRow>
+            ) : (
+              <div
+                aria-busy={invitationsQuery.isFetching || undefined}
+                className={cn('transition-opacity', invitationsQuery.isPlaceholderData && 'opacity-60')}
+              >
+                {invitations.map((inv) => {
+                  const resendingThis =
+                    resendInvitationMutation.isPending &&
+                    pendingRowAction?.id === inv.id &&
+                    pendingRowAction.kind === 'resend';
+                  const revokingThis =
+                    revokeInvitationMutation.isPending &&
+                    pendingRowAction?.id === inv.id &&
+                    pendingRowAction.kind === 'revoke';
+                  return (
+                    <SettingsRow
+                      key={inv.id}
+                      stack="sm"
+                      label={inv.email}
+                      description={`${inv.role} · ${inv.status} · ${formatDateTime(inv.expiresAt, locale)}`}
+                    >
+                      {canManageTeam && inv.status.toUpperCase() === 'PENDING' && (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            loading={resendingThis}
+                            disabled={rowBusy}
+                            onClick={() => resendInvitationMutation.mutate(inv.id)}
+                          >
+                            {m.team_resend()}
+                          </Button>
+                          <Button
+                            variant="dangerGhost"
+                            size="xs"
+                            loading={revokingThis}
+                            disabled={rowBusy}
+                            onClick={() => revokeInvitationMutation.mutate(inv.id)}
+                          >
+                            {m.team_revoke()}
+                          </Button>
+                        </div>
+                      )}
+                    </SettingsRow>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </SettingsSection>
 

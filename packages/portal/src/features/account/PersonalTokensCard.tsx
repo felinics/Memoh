@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CredentialKind } from '@memoh/api-sdk';
+import { CredentialKind, isInvalidPageTokenError } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
@@ -24,7 +24,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { credentialClient } from '#shared/api/clients';
-import { formatErrorMessage } from '#shared/api/errors';
+import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { CredentialScopePicker, resolveExpiryOptionLabel, resolveScopeLabel } from '#shared/auth/scopePicker';
@@ -40,6 +40,8 @@ import {
   type PatExpiryOption,
 } from '#shared/lib/credentialScopes';
 import { formatDate, formatDateTime, timestampToDate } from '#shared/lib/format';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const createPatSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -56,6 +58,7 @@ interface PendingPatAction {
 export function PersonalTokensCard() {
   const m = useMessages();
   const { locale } = useLocale();
+  const { formatError, applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const patNameId = useId();
   const patTeamScopeId = useId();
@@ -80,6 +83,7 @@ export function PersonalTokensCard() {
     register,
     handleSubmit,
     reset,
+    setError,
     formState: { errors },
   } = useForm<CreatePatFormValues>({
     resolver: zodResolver(createPatSchema),
@@ -151,7 +155,20 @@ export function PersonalTokensCard() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      const result = applyFormError(error, {
+        fields: ['name', 'expiry'] as const,
+        aliases: { expires_at: 'expiry' },
+        setError,
+        fieldLabels: {
+          name: m.credential_nameLabel(),
+          expiry: m.credential_expirationLabel(),
+          expires_at: m.credential_expirationLabel(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      if (result.summary) {
+        toast.error(result.summary);
+      }
     },
   });
 
@@ -166,7 +183,7 @@ export function PersonalTokensCard() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingRowAction(null);
@@ -183,7 +200,7 @@ export function PersonalTokensCard() {
       toast.success(m.common_saved());
     },
     onError(error) {
-      toast.error(formatErrorMessage(error, m.common_unknownError()));
+      toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
       setPendingRowAction(null);
@@ -280,123 +297,134 @@ export function PersonalTokensCard() {
               <Skeleton className="h-6 w-20" />
             </div>
           </SettingsRow>
-        ) : patsQuery.isError ? (
-          <div className="flex flex-col gap-3 p-3.5">
-            <CalloutBanner tone="danger">{formatErrorMessage(patsQuery.error, m.common_unknownError())}</CalloutBanner>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={patsQuery.isFetching}
-                onClick={() => void patsQuery.refetch()}
-              >
-                {m.common_retry()}
-              </Button>
-            </div>
-          </div>
-        ) : pats.length === 0 ? (
-          <SettingsRow>
-            <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
-          </SettingsRow>
+        ) : patsQuery.isError && (!patsQuery.data || isInvalidPageTokenError(patsQuery.error)) ? (
+          <QueryErrorState
+            compact
+            error={patsQuery.error}
+            onRetry={() => void patsQuery.refetch()}
+            retrying={patsQuery.isFetching}
+            onResetPage={() => setPageToken('')}
+          />
         ) : (
-          <div
-            aria-busy={patsQuery.isFetching || undefined}
-            className={cn('transition-opacity', patsQuery.isPlaceholderData && 'opacity-60')}
-          >
-            {pats.map((pat) => {
-              const isRevoked = Boolean(pat.revokedAt);
-              const expiresDate = timestampToDate(pat.expiresAt);
-              const isExpired = Boolean(!isRevoked && expiresDate && expiresDate.getTime() <= renderedAtMs);
-              const statusTone = isRevoked ? 'neutral' : isExpired ? 'warning' : 'ok';
-              const statusLabel = isRevoked
-                ? m.common_revoked()
-                : isExpired
-                  ? m.credential_expired()
-                  : m.common_active();
-              const expiryText = pat.expiresAt
-                ? m.credential_expiresOn({ date: formatDate(pat.expiresAt, locale) })
-                : m.credential_expiryNever();
-              const scopedTeamName = pat.scopedTeamId
-                ? (teamNamesById.get(pat.scopedTeamId) ?? pat.scopedTeamId)
-                : null;
-              const { visible, overflowCount } = summarizeVisibleScopes(pat.scopes);
-              const rotatingThis =
-                rotatePatMutation.isPending && pendingRowAction?.id === pat.id && pendingRowAction.kind === 'rotate';
-              const revokingThis =
-                revokePatMutation.isPending && pendingRowAction?.id === pat.id && pendingRowAction.kind === 'revoke';
+          <>
+            {patsQuery.isError && (
+              <div className="p-3">
+                <InlineRefreshErrorBanner
+                  error={patsQuery.error}
+                  onRetry={() => void patsQuery.refetch()}
+                  retrying={patsQuery.isFetching}
+                />
+              </div>
+            )}
+            {pats.length === 0 ? (
+              <SettingsRow>
+                <span className="text-[13px] text-ink-3">{m.common_empty()}</span>
+              </SettingsRow>
+            ) : (
+              <div
+                aria-busy={patsQuery.isFetching || undefined}
+                className={cn('transition-opacity', patsQuery.isPlaceholderData && 'opacity-60')}
+              >
+                {pats.map((pat) => {
+                  const isRevoked = Boolean(pat.revokedAt);
+                  const expiresDate = timestampToDate(pat.expiresAt);
+                  const isExpired = Boolean(!isRevoked && expiresDate && expiresDate.getTime() <= renderedAtMs);
+                  const statusTone = isRevoked ? 'neutral' : isExpired ? 'warning' : 'ok';
+                  const statusLabel = isRevoked
+                    ? m.common_revoked()
+                    : isExpired
+                      ? m.credential_expired()
+                      : m.common_active();
+                  const expiryText = pat.expiresAt
+                    ? m.credential_expiresOn({ date: formatDate(pat.expiresAt, locale) })
+                    : m.credential_expiryNever();
+                  const scopedTeamName = pat.scopedTeamId
+                    ? (teamNamesById.get(pat.scopedTeamId) ?? pat.scopedTeamId)
+                    : null;
+                  const { visible, overflowCount } = summarizeVisibleScopes(pat.scopes);
+                  const rotatingThis =
+                    rotatePatMutation.isPending &&
+                    pendingRowAction?.id === pat.id &&
+                    pendingRowAction.kind === 'rotate';
+                  const revokingThis =
+                    revokePatMutation.isPending &&
+                    pendingRowAction?.id === pat.id &&
+                    pendingRowAction.kind === 'revoke';
 
-              return (
-                <SettingsRow
-                  key={pat.id}
-                  align="start"
-                  stack="sm"
-                  label={
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      <span>{pat.name}</span>
-                      <Badge tone={statusTone}>{statusLabel}</Badge>
-                      {scopedTeamName && (
-                        <Badge tone="accent">{m.credential_teamScopeLocked({ team: scopedTeamName })}</Badge>
-                      )}
-                    </span>
-                  }
-                  description={
-                    <span className="flex flex-col gap-1.5">
-                      <span>
-                        {`${pat.tokenPrefix}… · ${formatDateTime(pat.createdAt, locale)} · ${expiryText}`}
-                        {pat.scopes.length > 0
-                          ? ` · ${m.credential_scopeCount({ count: String(pat.scopes.length) })}`
-                          : ''}
-                      </span>
-                      {visible.length > 0 && (
-                        <span className="flex flex-wrap items-center gap-1">
-                          {visible.map((scope) => (
-                            <Badge
-                              key={scope}
-                              tone="neutral"
-                              title={resolveScopeLabel(scope, m) ?? scope}
-                              className="font-mono text-[11px]"
-                            >
-                              {scope}
-                            </Badge>
-                          ))}
-                          {overflowCount > 0 && (
-                            <Badge tone="neutral" title={pat.scopes.join(', ')} className="text-[11px]">
-                              +{overflowCount}
-                            </Badge>
+                  return (
+                    <SettingsRow
+                      key={pat.id}
+                      align="start"
+                      stack="sm"
+                      label={
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <span>{pat.name}</span>
+                          <Badge tone={statusTone}>{statusLabel}</Badge>
+                          {scopedTeamName && (
+                            <Badge tone="accent">{m.credential_teamScopeLocked({ team: scopedTeamName })}</Badge>
                           )}
                         </span>
+                      }
+                      description={
+                        <span className="flex flex-col gap-1.5">
+                          <span>
+                            {`${pat.tokenPrefix}… · ${formatDateTime(pat.createdAt, locale)} · ${expiryText}`}
+                            {pat.scopes.length > 0
+                              ? ` · ${m.credential_scopeCount({ count: String(pat.scopes.length) })}`
+                              : ''}
+                          </span>
+                          {visible.length > 0 && (
+                            <span className="flex flex-wrap items-center gap-1">
+                              {visible.map((scope) => (
+                                <Badge
+                                  key={scope}
+                                  tone="neutral"
+                                  title={resolveScopeLabel(scope, m) ?? scope}
+                                  className="font-mono text-[11px]"
+                                >
+                                  {scope}
+                                </Badge>
+                              ))}
+                              {overflowCount > 0 && (
+                                <Badge tone="neutral" title={pat.scopes.join(', ')} className="text-[11px]">
+                                  +{overflowCount}
+                                </Badge>
+                              )}
+                            </span>
+                          )}
+                        </span>
+                      }
+                    >
+                      {!isRevoked && (
+                        <div className="flex items-center gap-1.5">
+                          {!isExpired && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              loading={rotatingThis}
+                              disabled={rowBusy}
+                              onClick={() => rotatePatMutation.mutate(pat.id)}
+                            >
+                              {m.account_rotate()}
+                            </Button>
+                          )}
+                          <Button
+                            variant="dangerGhost"
+                            size="xs"
+                            loading={revokingThis}
+                            disabled={rowBusy}
+                            onClick={() => revokePatMutation.mutate(pat.id)}
+                          >
+                            {m.account_revoke()}
+                          </Button>
+                        </div>
                       )}
-                    </span>
-                  }
-                >
-                  {!isRevoked && (
-                    <div className="flex items-center gap-1.5">
-                      {!isExpired && (
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          loading={rotatingThis}
-                          disabled={rowBusy}
-                          onClick={() => rotatePatMutation.mutate(pat.id)}
-                        >
-                          {m.account_rotate()}
-                        </Button>
-                      )}
-                      <Button
-                        variant="dangerGhost"
-                        size="xs"
-                        loading={revokingThis}
-                        disabled={rowBusy}
-                        onClick={() => revokePatMutation.mutate(pat.id)}
-                      >
-                        {m.account_revoke()}
-                      </Button>
-                    </div>
-                  )}
-                </SettingsRow>
-              );
-            })}
-          </div>
+                    </SettingsRow>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </SettingsSection>
 
