@@ -20,6 +20,25 @@ export const MEMOH_REPLAY_BLOCK_SELECTORS = Object.freeze([
   "[data-sentry-block]",
 ] as const);
 
+export const MEMOH_REPLAY_UNMASK_SELECTORS = Object.freeze([
+  ".sentry-unmask",
+  "[data-sentry-unmask]",
+] as const);
+
+export const MEMOH_REPLAY_UNBLOCK_SELECTORS = Object.freeze([
+  ".sentry-unblock",
+  "[data-sentry-unblock]",
+  "svg.lucide",
+] as const);
+
+const MEMOH_REPLAY_LOCKED_INPUT_MASK_SELECTORS = Object.freeze([
+  "input",
+  "textarea",
+  "select",
+  "option",
+  "[contenteditable]",
+] as const);
+
 export const MEMOH_REPLAY_PRIVACY_DEFAULTS = Object.freeze({
   maskAllText: true,
   maskAllInputs: true,
@@ -27,6 +46,8 @@ export const MEMOH_REPLAY_PRIVACY_DEFAULTS = Object.freeze({
   networkDetailAllowUrls: Object.freeze([] as readonly string[]),
   networkCaptureBodies: false,
   block: MEMOH_REPLAY_BLOCK_SELECTORS,
+  unmask: MEMOH_REPLAY_UNMASK_SELECTORS,
+  unblock: MEMOH_REPLAY_UNBLOCK_SELECTORS,
 });
 
 interface ReplayEventBufferLike {
@@ -44,9 +65,16 @@ export function createReplayIntegration(
   options?: ErrorTrackingReplayOptions,
 ): ReturnType<typeof replayIntegration> {
   const block = mergeUniqueSelectors(MEMOH_REPLAY_BLOCK_SELECTORS, options?.extraBlockSelectors);
+  const unmask = mergeUniqueSelectors(MEMOH_REPLAY_UNMASK_SELECTORS, options?.extraUnmaskSelectors);
+  const unblock = mergeUniqueSelectors(
+    MEMOH_REPLAY_UNBLOCK_SELECTORS,
+    options?.extraUnblockSelectors,
+  );
+  // Keep form controls permanently masked so an ancestor [data-sentry-unmask] cannot
+  // unmask input, textarea, select, or option values via selector-distance precedence.
+  const mask = mergeUniqueSelectors(MEMOH_REPLAY_LOCKED_INPUT_MASK_SELECTORS, options?.mask);
   const pathRedactors = options?.pathRedactors ? [...options.pathRedactors] : undefined;
   const integration = replayIntegration({
-    ...(options?.mask ? { mask: [...options.mask] } : {}),
     ...(options?.ignore ? { ignore: [...options.ignore] } : {}),
     ...(options?.stickySession !== undefined ? { stickySession: options.stickySession } : {}),
     // Non-negotiable privacy defaults applied last so callers cannot weaken them at runtime.
@@ -55,7 +83,10 @@ export function createReplayIntegration(
     blockAllMedia: true,
     networkDetailAllowUrls: [],
     networkCaptureBodies: false,
+    mask,
     block,
+    unmask,
+    unblock,
     beforeAddRecordingEvent(event) {
       return scrubReplayRecordingEvent(event, { pathRedactors });
     },

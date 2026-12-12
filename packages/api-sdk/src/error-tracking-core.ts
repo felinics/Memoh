@@ -23,11 +23,46 @@ const TRACE_ID_HEX_PATTERN = /^[0-9a-f]{32}$/i;
 const ALL_ZERO_TRACE_ID = /^0{32}$/;
 const BEARER_PATTERN = /Bearer\s+[^\s"'<>]+/gi;
 const QUERY_IN_TEXT_PATTERN = /\?[^\s"'<>#]+/g;
+const URL_FRAGMENT_IN_TEXT_PATTERN = /((?:https?:\/\/|\/|\?)[^\s"'<>#]*)#([^\s"'<>]+)/g;
+const FRAGMENT_PARAMS_IN_TEXT_PATTERN = /#[^\s"'<>?]*=[^\s"'<>?]*/g;
+
+export const SAFE_UI_QUERY_KEYS = Object.freeze([
+  "tab",
+  "subtab",
+  "view",
+  "mode",
+  "range",
+  "window",
+  "period",
+  "status",
+  "kind",
+  "severity",
+  "type",
+  "provider",
+  "sort",
+  "order",
+  "dir",
+  "page",
+  "page_size",
+  "limit",
+  "locale",
+  "lang",
+  "step",
+  "section",
+  "filter",
+  "category",
+  "plane",
+] as const);
+
+const SAFE_UI_QUERY_KEY_SET: ReadonlySet<string> = new Set(SAFE_UI_QUERY_KEYS);
+const SAFE_UI_QUERY_VALUE_PATTERN = /^[a-zA-Z0-9._:-]{1,40}$/;
+const SAFE_QUERY_KEY_PATTERN = /^[a-zA-Z0-9_-]{1,40}$/;
+const SAFE_HASH_ROUTE_PATTERN = /^\/?settings(?:\/[a-z0-9-]{1,32})?$/i;
+const REDACTED_FRAGMENT_PATTERN = /^[a-z0-9_-]{1,12}\[REDACTED\]$/;
 
 const DEFAULT_MAX_BUFFERED_EXCEPTIONS = 20;
 const DEFAULT_MAX_BUFFERED_BREADCRUMBS = 30;
 
-const EMPTY_URL_KEYS: ReadonlySet<string> = new Set();
 const URL_DATA_KEYS = new Set(["url", "from", "to"]);
 const SPAN_URL_DATA_KEYS = new Set(["url", "from", "to", "name", "previous"]);
 
@@ -92,6 +127,8 @@ export interface ErrorTrackerOptions {
 
 export interface ErrorTrackingReplayOptions {
   readonly extraBlockSelectors?: readonly string[];
+  readonly extraUnmaskSelectors?: readonly string[];
+  readonly extraUnblockSelectors?: readonly string[];
   readonly mask?: readonly string[];
   readonly ignore?: readonly string[];
   readonly stickySession?: boolean;
@@ -552,7 +589,7 @@ export function scrubBreadcrumb<T extends ErrorTrackerBreadcrumb>(
     next.message = scrubText(next.message, pathRedactors);
   }
   if (next.data && typeof next.data === "object") {
-    next.data = scrubDataRecord(next.data, pathRedactors, EMPTY_URL_KEYS);
+    next.data = scrubDataRecord(next.data, pathRedactors, URL_DATA_KEYS, scrubBreadcrumbUrl);
   }
   return next;
 }
@@ -561,7 +598,7 @@ export function scrubErrorEvent(
   event: ErrorEvent,
   options?: ScrubErrorEventOptions,
 ): ErrorEvent {
-  scrubCommonEventFields(event, options?.pathRedactors, false);
+  scrubCommonEventFields(event, options?.pathRedactors);
   return event;
 }
 
@@ -570,7 +607,7 @@ export function scrubReplayEvent<T extends Event>(
   options?: ScrubErrorEventOptions,
 ): T {
   const pathRedactors = options?.pathRedactors;
-  scrubCommonEventFields(event, pathRedactors, true);
+  scrubCommonEventFields(event, pathRedactors);
   const record = event as { urls?: unknown };
   if (Array.isArray(record.urls)) {
     record.urls = record.urls.map((entry) =>
@@ -676,7 +713,6 @@ export function scrubReplayRecordingEvent<T extends ReplayRecordingEventLike>(
 function scrubCommonEventFields(
   event: Event,
   pathRedactors: readonly RegExp[] | undefined,
-  stripFragmentsFromUrls: boolean,
 ): void {
   if (event.user) {
     const rawId = event.user.id;
@@ -699,9 +735,7 @@ function scrubCommonEventFields(
     delete event.request.data;
     delete event.request.env;
     if (typeof event.request.url === "string") {
-      event.request.url = stripFragmentsFromUrls
-        ? scrubUrl(event.request.url, pathRedactors)
-        : scrubText(event.request.url, pathRedactors);
+      event.request.url = scrubUrl(event.request.url, pathRedactors);
     }
     if (event.request.query_string !== undefined) {
       event.request.query_string = scrubQueryParams(event.request.query_string, pathRedactors);
@@ -768,6 +802,7 @@ function scrubDataRecord(
   record: Record<string, unknown>,
   pathRedactors: readonly RegExp[] | undefined,
   urlKeys: ReadonlySet<string>,
+  urlScrubber: (raw: string, redactors?: readonly RegExp[]) => string = scrubUrl,
 ): Record<string, unknown> {
   const active = new WeakSet<object>();
   active.add(record);
@@ -779,7 +814,7 @@ function scrubDataRecord(
     if (isSensitiveTagKey(key)) {
       nextData[key] = REDACTED;
     } else if (typeof value === "string" && urlKeys.has(key)) {
-      nextData[key] = scrubUrl(value, pathRedactors);
+      nextData[key] = urlScrubber(value, pathRedactors);
     } else {
       nextData[key] = scrubExtraValue(value, pathRedactors, active, 0);
     }
@@ -1023,17 +1058,59 @@ function scrubUrl(raw: string, pathRedactors?: readonly RegExp[]): string {
   return scrubText(withoutFragment, pathRedactors);
 }
 
+function scrubBreadcrumbUrl(raw: string, pathRedactors?: readonly RegExp[]): string {
+  const hasPathRedactors = Boolean(pathRedactors && pathRedactors.length > 0);
+  const scrubbed = scrubText(raw, pathRedactors);
+  const hashIdx = scrubbed.indexOf("#");
+  if (hashIdx < 0) {
+    return scrubbed;
+  }
+  return `${scrubbed.slice(0, hashIdx)}${scrubUrlFragment(scrubbed.slice(hashIdx + 1), hasPathRedactors)}`;
+}
+
 function scrubText(raw: string, pathRedactors?: readonly RegExp[]): string {
   if (raw === "") {
     return "";
   }
+  const hasPathRedactors = Boolean(pathRedactors && pathRedactors.length > 0);
   let out = raw.replace(BEARER_PATTERN, `Bearer ${REDACTED}`);
   if (pathRedactors && pathRedactors.length > 0) {
     for (const pattern of pathRedactors) {
       out = applyPathRedactor(out, pattern);
     }
   }
+  out = out.replace(
+    URL_FRAGMENT_IN_TEXT_PATTERN,
+    (_match, prefix: string, fragment: string) =>
+      `${prefix}${scrubUrlFragment(fragment, hasPathRedactors)}`,
+  );
+  out = out.replace(
+    FRAGMENT_PARAMS_IN_TEXT_PATTERN,
+    (match) => `#${redactQuerySegment(match.slice(1))}`,
+  );
   return out.replace(QUERY_IN_TEXT_PATTERN, (match) => redactQuerySegment(match));
+}
+
+function scrubUrlFragment(fragment: string, hasPathRedactors: boolean): string {
+  if (fragment === "") {
+    return "";
+  }
+  const qIdx = fragment.indexOf("?");
+  const fragBase = qIdx >= 0 ? fragment.slice(0, qIdx) : fragment;
+  const fragQuery = qIdx >= 0 ? redactQuerySegment(fragment.slice(qIdx)) : "";
+  if (fragBase.includes("=")) {
+    return `#${redactQuerySegment(fragBase)}${fragQuery}`;
+  }
+  if (SAFE_HASH_ROUTE_PATTERN.test(fragBase)) {
+    return `#${fragBase}${fragQuery}`;
+  }
+  if (
+    fragBase === REDACTED ||
+    (hasPathRedactors && REDACTED_FRAGMENT_PATTERN.test(fragBase))
+  ) {
+    return `#${fragBase}${fragQuery}`;
+  }
+  return "";
 }
 
 function applyPathRedactor(raw: string, pattern: RegExp): string {
@@ -1049,13 +1126,36 @@ function scrubQueryParams(
     return redactQuerySegment(scrubText(params, pathRedactors));
   }
   if (Array.isArray(params)) {
-    return params.map(([key]): [string, string] => [key, REDACTED]);
+    return params.map(([key, value]): [string, string] => {
+      const scrubbedValue = scrubQueryParamValue(key, value, pathRedactors);
+      return [scrubQueryParamKey(key, scrubbedValue), scrubbedValue];
+    });
   }
   const out: Record<string, string> = {};
-  for (const key of Object.keys(params)) {
-    out[key] = REDACTED;
+  for (const [key, value] of Object.entries(params)) {
+    const scrubbedValue = scrubQueryParamValue(key, value, pathRedactors);
+    out[scrubQueryParamKey(key, scrubbedValue)] = scrubbedValue;
   }
   return out;
+}
+
+function scrubQueryParamKey(key: string, scrubbedValue: string): string {
+  if (scrubbedValue !== REDACTED || key === REDACTED || SAFE_QUERY_KEY_PATTERN.test(key)) {
+    return key;
+  }
+  return REDACTED;
+}
+
+function scrubQueryParamValue(
+  key: string,
+  value: unknown,
+  pathRedactors?: readonly RegExp[],
+): string {
+  if (typeof value !== "string") {
+    return REDACTED;
+  }
+  const scrubbed = scrubText(value, pathRedactors);
+  return isSafeUiQueryParam(key, scrubbed) ? scrubbed : REDACTED;
 }
 
 function redactQuerySegment(query: string): string {
@@ -1072,13 +1172,25 @@ function redactQuerySegment(query: string): string {
       }
       const eqIdx = part.indexOf("=");
       if (eqIdx < 0) {
-        return part;
+        if (part === REDACTED || SAFE_UI_QUERY_KEY_SET.has(part.toLowerCase())) {
+          return part;
+        }
+        return REDACTED;
       }
       const key = part.slice(0, eqIdx);
-      return `${key}=${REDACTED}`;
+      const value = part.slice(eqIdx + 1);
+      if (isSafeUiQueryParam(key, value)) {
+        return part;
+      }
+      const safeKey = key === REDACTED || SAFE_QUERY_KEY_PATTERN.test(key) ? key : REDACTED;
+      return `${safeKey}=${REDACTED}`;
     })
     .join("&");
   return hasLeadingQuestion ? `?${redacted}` : redacted;
+}
+
+function isSafeUiQueryParam(key: string, value: string): boolean {
+  return SAFE_UI_QUERY_KEY_SET.has(key.toLowerCase()) && SAFE_UI_QUERY_VALUE_PATTERN.test(value);
 }
 
 function isSensitiveTagKey(key: string): boolean {

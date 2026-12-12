@@ -21,6 +21,7 @@ try {
       "--test",
       join(pkgRoot, "scripts", "errors.test.mjs"),
       join(pkgRoot, "scripts", "error-tracking.test.mjs"),
+      join(pkgRoot, "scripts", "error-tracking-browser.test.mjs"),
       join(pkgRoot, "scripts", "exports.test.mjs"),
     ],
     { cwd: pkgRoot, stdio: "inherit" },

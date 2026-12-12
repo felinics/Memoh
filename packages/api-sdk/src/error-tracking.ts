@@ -21,6 +21,7 @@ import {
 } from "@sentry/browser";
 import { MemohApiError } from "./errors.js";
 import {
+  SAFE_UI_QUERY_KEYS,
   createNoopErrorTracker,
   registerClientPathRedactors,
   resolveReplaySampleRate,
@@ -92,7 +93,7 @@ export function createErrorTracker(
       cookies: false,
       httpHeaders: false,
       httpBodies: [],
-      urlQueryParams: false,
+      urlQueryParams: { allow: [...SAFE_UI_QUERY_KEYS] },
       stackFrameVariables: false,
     },
     attachStacktrace: true,

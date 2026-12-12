@@ -10,6 +10,7 @@ import {
   MEMOH_SENTRY_BUNDLE_DEFINES,
   MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS,
   MemohApiError,
+  SAFE_UI_QUERY_KEYS,
   SiteService,
   apiErrorInterceptor,
   createErrorTracker,
@@ -29,6 +30,22 @@ import * as buildOptionsSubpath from "../src/build-options.js";
 
 const TEST_DSN = "https://publickey@sentry.example.invalid/42";
 const VALID_TRACE_ID = "0123456789abcdef0123456789abcdef";
+
+function findSnapshotNodeById(node, id) {
+  if (!node || typeof node !== "object") {
+    return null;
+  }
+  if (node.attributes?.id === id) {
+    return node;
+  }
+  for (const child of node.childNodes ?? []) {
+    const found = findSnapshotNodeById(child, id);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
 
 function createMockTransport() {
   const envelopes = [];
@@ -795,10 +812,9 @@ test("bound Sentry browser client installs curated CORS-safe integrations, links
     assert.equal(event.tags?.app, "web");
     assert.equal(event.request?.headers, undefined);
     assert.equal(event.request?.cookies, undefined);
-    assert.ok(
-      typeof event.request?.url === "string" &&
-        event.request.url.startsWith("https://app.example.test/settings") &&
-        !event.request.url.includes("secret-query-val"),
+    assert.equal(
+      event.request?.url,
+      "https://app.example.test/settings?token=[REDACTED]&tab=security",
       `unexpected request.url: ${event.request?.url}`,
     );
     assert.ok(event.contexts?.culture?.locale, "expected CultureContext locale");
@@ -1161,6 +1177,17 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
   assert.equal(attachCalls, 0);
 
   // 5. Privacy defaults and direct attachReplayIntegration guards.
+  assert.equal(Object.isFrozen(errorTrackingReplaySubpath.MEMOH_REPLAY_UNMASK_SELECTORS), true);
+  assert.equal(Object.isFrozen(errorTrackingReplaySubpath.MEMOH_REPLAY_UNBLOCK_SELECTORS), true);
+  assert.deepEqual(errorTrackingReplaySubpath.MEMOH_REPLAY_UNMASK_SELECTORS, [
+    ".sentry-unmask",
+    "[data-sentry-unmask]",
+  ]);
+  assert.deepEqual(errorTrackingReplaySubpath.MEMOH_REPLAY_UNBLOCK_SELECTORS, [
+    ".sentry-unblock",
+    "[data-sentry-unblock]",
+    "svg.lucide",
+  ]);
   assert.deepEqual(errorTrackingReplaySubpath.MEMOH_REPLAY_PRIVACY_DEFAULTS, {
     maskAllText: true,
     maskAllInputs: true,
@@ -1168,11 +1195,16 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
     networkDetailAllowUrls: [],
     networkCaptureBodies: false,
     block: [".sentry-block", "[data-sentry-block]"],
+    unmask: [".sentry-unmask", "[data-sentry-unmask]"],
+    unblock: [".sentry-unblock", "[data-sentry-unblock]", "svg.lucide"],
   });
   assert.equal(errorTrackingReplaySubpath.attachReplayIntegration({ replayOnErrorSampleRate: 1 }), false);
 
   const replayInst = errorTrackingReplaySubpath.createReplayIntegration({
     extraBlockSelectors: [".secret-box", "[data-sentry-block]"],
+    extraUnmaskSelectors: [".static-heading", " [data-sentry-unmask] ", ""],
+    extraUnblockSelectors: [".brand-mark", "svg.lucide", "  "],
+    mask: [".custom-sensitive", "input"],
   });
   assert.equal(replayInst.name, "Replay");
   assert.equal(replayInst._options?.maskAllText, true);
@@ -1181,6 +1213,25 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
   assert.deepEqual(replayInst._options?.networkDetailAllowUrls, []);
   assert.equal(replayInst._options?.networkCaptureBodies, false);
   assert.deepEqual(replayInst._options?.block, [".sentry-block", "[data-sentry-block]", ".secret-box"]);
+  assert.deepEqual(replayInst._options?.unmask, [
+    ".sentry-unmask",
+    "[data-sentry-unmask]",
+    ".static-heading",
+  ]);
+  assert.deepEqual(replayInst._options?.unblock, [
+    ".sentry-unblock",
+    "[data-sentry-unblock]",
+    "svg.lucide",
+    ".brand-mark",
+  ]);
+  assert.deepEqual(replayInst._options?.mask, [
+    "input",
+    "textarea",
+    "select",
+    "option",
+    "[contenteditable]",
+    ".custom-sensitive",
+  ]);
 });
 
 test("scrubErrorEvent scrubs history and console breadcrumb data without mutating safe RPC fields", () => {
@@ -1282,7 +1333,7 @@ test("scrubBreadcrumb, scrubReplayEvent, and scrubReplayRecordingEvent strip URL
   );
   assert.deepEqual(replayEvt.urls, [
     "https://app.example.test/teams/invites/[REDACTED]?token=[REDACTED]&email=[REDACTED]",
-    "https://app.example.test/settings?tab=[REDACTED]",
+    "https://app.example.test/settings?tab=security",
   ]);
   assert.deepEqual(replayEvt.user, { id: "user-uuid-1" });
   assert.equal(replayEvt.request?.headers, undefined);
@@ -1379,6 +1430,316 @@ test("scrubBreadcrumb, scrubReplayEvent, and scrubReplayRecordingEvent strip URL
     { pathRedactors },
   );
   assert.deepEqual(optionsEvt.data.payload, { maskAllText: true, maskAllInputs: true });
+});
+
+test("allowlists safe low-cardinality UI-state query params across all surfaces while redacting unsafe values and keys", () => {
+  assert.equal(Object.isFrozen(SAFE_UI_QUERY_KEYS), true);
+  assert.deepEqual(SAFE_UI_QUERY_KEYS, [
+    "tab",
+    "subtab",
+    "view",
+    "mode",
+    "range",
+    "window",
+    "period",
+    "status",
+    "kind",
+    "severity",
+    "type",
+    "provider",
+    "sort",
+    "order",
+    "dir",
+    "page",
+    "page_size",
+    "limit",
+    "locale",
+    "lang",
+    "step",
+    "section",
+    "filter",
+    "category",
+    "plane",
+  ]);
+
+  // Every allowlisted key preserves a valid slug/number up to 40 chars.
+  const allSafeQuery = SAFE_UI_QUERY_KEYS.map((key, idx) => `${key}=val_${idx}:v1.0-ok`).join("&");
+  const allSafeScrubbed = scrubErrorEvent({
+    type: undefined,
+    request: {
+      url: `https://app.example.test/workspace?${allSafeQuery}`,
+      query_string: allSafeQuery,
+    },
+  });
+  assert.equal(allSafeScrubbed.request?.url, `https://app.example.test/workspace?${allSafeQuery}`);
+  assert.equal(allSafeScrubbed.request?.query_string, allSafeQuery);
+
+  const exact40 = "a".repeat(40);
+  const over40 = "a".repeat(41);
+  const longToken = "very_long_secret_token_exceeding_forty_characters_12345";
+
+  // Mixed safe UI-state params, unsafe values on safe keys, and non-allowlisted sensitive keys.
+  const mixedQuery =
+    `tab=security&window=7d&status=active&page=2&TAB=overview&Page_Size=25&locale=en-US` +
+    `&section=${exact40}&view=${over40}&filter=${longToken}` +
+    `&kind=alice@example.com&mode=alice%40example.com&period=hello%20world&range=https://evil.test/x&step=foo+bar&dir=` +
+    `&token=abc&code=123&state=ok&email=u&q=bob&search=bob&query=bob&redirect=/x&return_to=/x` +
+    `&cursor=c1&page_token=p1&secret=s1&password=pw&key=k1&signature=sig&chat_id=99&user=bob&custom_param=ok`;
+
+  const expectedQuery =
+    `tab=security&window=7d&status=active&page=2&TAB=overview&Page_Size=25&locale=en-US` +
+    `&section=${exact40}&view=[REDACTED]&filter=[REDACTED]` +
+    `&kind=[REDACTED]&mode=[REDACTED]&period=[REDACTED]&range=[REDACTED]&step=[REDACTED]&dir=[REDACTED]` +
+    `&token=[REDACTED]&code=[REDACTED]&state=[REDACTED]&email=[REDACTED]&q=[REDACTED]&search=[REDACTED]&query=[REDACTED]&redirect=[REDACTED]&return_to=[REDACTED]` +
+    `&cursor=[REDACTED]&page_token=[REDACTED]&secret=[REDACTED]&password=[REDACTED]&key=[REDACTED]&signature=[REDACTED]&chat_id=[REDACTED]&user=[REDACTED]&custom_param=[REDACTED]`;
+
+  const scrubbedErr = scrubErrorEvent({
+    type: undefined,
+    message: `failed on /settings?${mixedQuery}`,
+    exception: {
+      values: [{ type: "Error", value: `GET https://app.example.test/settings?${mixedQuery}` }],
+    },
+    request: {
+      url: `https://app.example.test/settings?${mixedQuery}#raw-fragment-secret`,
+      query_string: mixedQuery,
+    },
+    breadcrumbs: [
+      {
+        category: "navigation",
+        data: {
+          from: `/settings?tab=general&token=secret1`,
+          to: `/settings?${mixedQuery}`,
+        },
+      },
+    ],
+  });
+
+  assert.equal(scrubbedErr.request?.url, `https://app.example.test/settings?${expectedQuery}`);
+  assert.equal(scrubbedErr.request?.query_string, expectedQuery);
+  assert.equal(scrubbedErr.message, `failed on /settings?${expectedQuery}`);
+  assert.equal(
+    scrubbedErr.exception?.values?.[0]?.value,
+    `GET https://app.example.test/settings?${expectedQuery}`,
+  );
+  assert.deepEqual(scrubbedErr.breadcrumbs?.[0]?.data, {
+    from: "/settings?tab=general&token=[REDACTED]",
+    to: `/settings?${expectedQuery}`,
+  });
+
+  // query_string as tuple array and plain record preserves safe UI params and respects pathRedactors.
+  const tupleScrubbed = scrubErrorEvent(
+    {
+      type: undefined,
+      request: {
+        query_string: [
+          ["tab", "security"],
+          ["WINDOW", "7d"],
+          ["status", "alice@example.com"],
+          ["filter", longToken],
+          ["token", "abc"],
+          ["q", "bob"],
+          ["section", "secret_seg_99"],
+        ],
+      },
+    },
+    { pathRedactors: [/secret_seg_\d+/g] },
+  );
+  assert.deepEqual(tupleScrubbed.request?.query_string, [
+    ["tab", "security"],
+    ["WINDOW", "7d"],
+    ["status", "[REDACTED]"],
+    ["filter", "[REDACTED]"],
+    ["token", "[REDACTED]"],
+    ["q", "[REDACTED]"],
+    ["section", "[REDACTED]"],
+  ]);
+
+  const recordScrubbed = scrubErrorEvent(
+    {
+      type: undefined,
+      request: {
+        query_string: {
+          tab: "members",
+          window: "30d",
+          status: "alice@example.com",
+          page: "2",
+          return_to: "/settings",
+          chat_id: "99",
+          section: "secret_seg_42",
+        },
+      },
+    },
+    { pathRedactors: [/secret_seg_\d+/g] },
+  );
+  assert.deepEqual(recordScrubbed.request?.query_string, {
+    tab: "members",
+    window: "30d",
+    status: "[REDACTED]",
+    page: "2",
+    return_to: "[REDACTED]",
+    chat_id: "[REDACTED]",
+    section: "[REDACTED]",
+  });
+
+  // Replay event urls and recording Meta/span/breadcrumb events apply the same allowlist.
+  const replayEvt = scrubReplayEvent({
+    type: "replay_event",
+    urls: [`https://app.example.test/settings?tab=security&window=7d&token=abc&status=alice@example.com#frag`],
+  });
+  assert.deepEqual(replayEvt.urls, [
+    "https://app.example.test/settings?tab=security&window=7d&token=[REDACTED]&status=[REDACTED]",
+  ]);
+
+  const metaEvt = scrubReplayRecordingEvent({
+    type: 4,
+    timestamp: 1000,
+    data: {
+      href: `https://app.example.test/settings?tab=security&page=2&q=bob&view=${longToken}#frag`,
+    },
+  });
+  assert.equal(
+    metaEvt.data.href,
+    "https://app.example.test/settings?tab=security&page=2&q=[REDACTED]&view=[REDACTED]",
+  );
+
+  const spanEvt = scrubReplayRecordingEvent({
+    type: 5,
+    timestamp: 1001,
+    data: {
+      tag: "performanceSpan",
+      payload: {
+        op: "navigation.push",
+        description: "https://app.example.test/settings?tab=security&window=7d&code=123#frag",
+        data: {
+          previous: "https://app.example.test/settings?tab=general&return_to=/x#frag",
+          from: "/settings?tab=general&q=bob",
+          to: "/settings?tab=security&status=active&token=abc",
+        },
+      },
+    },
+  });
+  assert.equal(
+    spanEvt.data.payload.description,
+    "https://app.example.test/settings?tab=security&window=7d&code=[REDACTED]",
+  );
+  assert.deepEqual(spanEvt.data.payload.data, {
+    previous: "https://app.example.test/settings?tab=general&return_to=[REDACTED]",
+    from: "/settings?tab=general&q=[REDACTED]",
+    to: "/settings?tab=security&status=active&token=[REDACTED]",
+  });
+
+  // Fragment key=value params, unsafe bare fragments, bare query tokens, and unsafe query keys.
+  const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0";
+  const fragmentScrubbed = scrubErrorEvent({
+    type: undefined,
+    message: `failed on /cb#tab=alice@example.com&status=${jwt} and #access_token=secret_tok and /settings?tab=security#raw_secret_fragment_999 and Error #404 color #1a2b3c`,
+    exception: {
+      values: [
+        {
+          type: "Error",
+          value: `GET https://app.example.test/page?alice@example.com&my_secret_token&tab=overview&alice@example.com=[Filtered]&${longToken}=1#raw_secret_fragment_999`,
+        },
+      ],
+    },
+    request: {
+      url: `https://app.example.test/page?alice@example.com=[Filtered]&tab=security&${longToken}=[Filtered]#tab=alice@example.com`,
+      query_string: [
+        ["alice@example.com", "[Filtered]"],
+        ["tab", "security"],
+        [longToken, "1"],
+      ],
+    },
+    breadcrumbs: [
+      {
+        category: "navigation",
+        data: {
+          from: `/cb#tab=alice@example.com&status=${jwt}`,
+          to: "/settings?tab=security#raw_secret_fragment_999",
+          url: "#raw_secret_fragment_999",
+        },
+      },
+      {
+        category: "navigation",
+        data: {
+          from: "/#settings/account?tab=security&code=xyz",
+          to: "/#settings/alice@example.com",
+          url: "/#settings/account#raw_secret_fragment_999",
+        },
+      },
+      {
+        category: "navigation",
+        data: {
+          from: "/settings/email-change#mc_ecc_secret_cancel_43210",
+          to: "/cb#tab=security&access_token=secret_tok",
+        },
+      },
+    ],
+  });
+
+  assert.equal(
+    fragmentScrubbed.message,
+    "failed on /cb#tab=[REDACTED]&status=[REDACTED] and #access_token=[REDACTED] and /settings?tab=security and Error #404 color #1a2b3c",
+  );
+  assert.equal(
+    fragmentScrubbed.exception?.values?.[0]?.value,
+    "GET https://app.example.test/page?[REDACTED]&[REDACTED]&tab=overview&[REDACTED]=[REDACTED]&[REDACTED]=[REDACTED]",
+  );
+  assert.equal(
+    fragmentScrubbed.request?.url,
+    "https://app.example.test/page?[REDACTED]=[REDACTED]&tab=security&[REDACTED]=[REDACTED]",
+  );
+  assert.deepEqual(fragmentScrubbed.request?.query_string, [
+    ["[REDACTED]", "[REDACTED]"],
+    ["tab", "security"],
+    ["[REDACTED]", "[REDACTED]"],
+  ]);
+  assert.deepEqual(fragmentScrubbed.breadcrumbs?.[0]?.data, {
+    from: "/cb#tab=[REDACTED]&status=[REDACTED]",
+    to: "/settings?tab=security",
+    url: "",
+  });
+  assert.deepEqual(fragmentScrubbed.breadcrumbs?.[1]?.data, {
+    from: "/#settings/account?tab=security&code=[REDACTED]",
+    to: "/",
+    url: "/",
+  });
+  assert.deepEqual(fragmentScrubbed.breadcrumbs?.[2]?.data, {
+    from: "/settings/email-change",
+    to: "/cb#tab=security&access_token=[REDACTED]",
+  });
+
+  // Bare allowlisted UI key without '=' stays intact while bare non-allowlisted tokens redact.
+  const bareQueryScrubbed = scrubErrorEvent({
+    type: undefined,
+    request: {
+      url: "https://app.example.test/items?tab&my_secret_token&alice@example.com",
+      query_string: {
+        "alice@example.com": "1",
+        tab: "security",
+      },
+    },
+  });
+  assert.equal(
+    bareQueryScrubbed.request?.url,
+    "https://app.example.test/items?tab&[REDACTED]&[REDACTED]",
+  );
+  assert.deepEqual(bareQueryScrubbed.request?.query_string, {
+    "[REDACTED]": "[REDACTED]",
+    tab: "security",
+  });
+
+  const serializedFragments = JSON.stringify(fragmentScrubbed);
+  for (const leaked of [
+    "alice@example.com",
+    jwt,
+    "secret_tok",
+    "raw_secret_fragment_999",
+    "my_secret_token",
+    longToken,
+    "mc_ecc_secret_cancel_43210",
+  ]) {
+    assert.ok(!serializedFragments.includes(leaked), `unexpected secret leaked: ${leaked}`);
+  }
 });
 
 test("createErrorTrackingInterceptor buffers pre-init boot 5xx RPCs and flushes on activation or drops on empty DSN", async () => {
@@ -1500,10 +1861,10 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
 
   const storage = new Map();
   const mockLocation = {
-    href: "https://app.example.test/teams/invites/mc_tinv_secret999?token=qsecret&email=a@b.test#mc_ecc_fragsecret",
+    href: "https://app.example.test/teams/invites/mc_tinv_secret999?tab=security&window=7d&token=qsecret&email=a@b.test#mc_ecc_fragsecret",
     origin: "https://app.example.test",
     pathname: "/teams/invites/mc_tinv_secret999",
-    search: "?token=qsecret&email=a@b.test",
+    search: "?tab=security&window=7d&token=qsecret&email=a@b.test",
     hash: "#mc_ecc_fragsecret",
   };
   class MockNode {
@@ -1686,12 +2047,12 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
         request_id: "req-replay-rpc-1",
       },
     });
-    console.warn("replay console Bearer replay-jwt https://api.test/cb?code=console-code", {
+    console.warn("replay console Bearer replay-jwt https://api.test/cb?tab=security&code=console-code", {
       password: "replay-password",
       ok: "yes",
     });
     mockHistory.pushState({}, "", "/callback?code=prevcode#raw_arbitrary_frag_999");
-    mockHistory.pushState({}, "", "/settings?token=navsecret#mc_ecc_navfrag");
+    mockHistory.pushState({}, "", "/settings?tab=security&window=7d&token=navsecret#mc_ecc_navfrag");
 
     // Backdate simulated session start past minReplayDuration so buffer->session flushes immediately on error.
     const replayContainer = replay1["_replay"];
@@ -1707,6 +2068,7 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
     assert.ok(replayEvents.length >= 1, "expected replay_event envelope to be sent");
     assert.ok(replayRecordings.length >= 1, "expected replay_recording envelope to be sent");
 
+    const serializedErrorEvents = JSON.stringify(mock.events);
     const serializedReplayEvents = JSON.stringify(replayEvents);
     const serializedRecordings = replayRecordings.join("\n");
     for (const leaked of [
@@ -1724,6 +2086,10 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
       "refsecret",
     ]) {
       assert.ok(
+        !serializedErrorEvents.includes(leaked),
+        `secret leaked in error event: ${leaked}`,
+      );
+      assert.ok(
         !serializedReplayEvents.includes(leaked),
         `secret leaked in replay_event: ${leaked}`,
       );
@@ -1736,12 +2102,22 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
     assert.ok(
       replayEvents[0].urls?.some(
         (u) =>
-          u.startsWith("https://app.example.test/teams/invites/[REDACTED]") &&
+          u === "https://app.example.test/teams/invites/[REDACTED]" &&
           !u.includes("mc_tinv_secret999") &&
           !u.includes("qsecret") &&
           !u.includes("#"),
       ),
       `expected scrubbed initial URL in replay_event.urls, got ${JSON.stringify(replayEvents[0].urls)}`,
+    );
+    assert.ok(
+      serializedRecordings.includes(
+        "https://app.example.test/teams/invites/[REDACTED]?tab=security&window=7d&token=[REDACTED]&email=[REDACTED]",
+      ),
+      "expected safe UI query params preserved and secrets redacted in replay_recording Meta href",
+    );
+    assert.ok(
+      serializedRecordings.includes("https://api.test/cb?tab=security&code=[REDACTED]"),
+      "expected safe UI query param preserved and code redacted in replay_recording console breadcrumb",
     );
     assert.ok(
       serializedRecordings.includes("https://app.example.test/teams/invites/[REDACTED]"),
@@ -1791,6 +2167,421 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
     controller1?.teardown();
     await controller2?.tracker.close(0);
     controller2?.teardown();
+    for (const [key, desc] of savedDescriptors.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete globalThis[key];
+      }
+    }
+    if (savedProcessType) {
+      Object.defineProperty(process, "type", savedProcessType);
+    } else {
+      delete process.type;
+    }
+  }
+});
+
+test("browser-mode Replay DOM snapshot unmasks [data-sentry-unmask] and unblocks svg.lucide / [data-sentry-unblock] while protecting dynamic text, nested [data-sentry-mask], inputs, user media, and [data-sentry-block]", async () => {
+  const savedDescriptors = new Map();
+  const globalKeys = [
+    "window",
+    "addEventListener",
+    "removeEventListener",
+    "document",
+    "location",
+    "history",
+    "MutationObserver",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "HTMLFormElement",
+    "HTMLInputElement",
+    "HTMLTextAreaElement",
+    "HTMLSelectElement",
+    "HTMLOptionElement",
+    "CSSStyleDeclaration",
+    "CSSStyleSheet",
+    "sessionStorage",
+  ];
+  for (const key of globalKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  const savedProcessType = Object.getOwnPropertyDescriptor(process, "type");
+
+  const storage = new Map();
+  const mockLocation = {
+    href: "https://app.example.test/settings?tab=security&window=7d&token=domsecret",
+    origin: "https://app.example.test",
+    pathname: "/settings",
+    search: "?tab=security&window=7d&token=domsecret",
+    hash: "",
+  };
+
+  class MockNode {
+    static ELEMENT_NODE = 1;
+    static TEXT_NODE = 3;
+    static DOCUMENT_NODE = 9;
+    static DOCUMENT_TYPE_NODE = 10;
+    ELEMENT_NODE = 1;
+    TEXT_NODE = 3;
+    DOCUMENT_NODE = 9;
+    DOCUMENT_TYPE_NODE = 10;
+    contains() {
+      return false;
+    }
+  }
+  class MockElement extends MockNode {
+    attachShadow() {
+      return null;
+    }
+  }
+
+  function makeEl(tag, attrs = {}, children = []) {
+    const classSet = new Set((attrs.class ?? "").split(/\s+/).filter(Boolean));
+    const el = Object.assign(new MockElement(), {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      nodeName: tag.toUpperCase(),
+      attributes: Object.entries(attrs).map(([name, value]) => ({ name, value: String(value) })),
+      childNodes: [],
+      parentNode: null,
+      parentElement: null,
+      ownerDocument: null,
+      value: attrs.value ?? "",
+      checked: false,
+      classList: {
+        contains: (c) => classSet.has(c),
+        get length() {
+          return classSet.size;
+        },
+      },
+      getAttribute(name) {
+        const found = this.attributes.find((a) => a.name === name);
+        return found ? found.value : null;
+      },
+      hasAttribute(name) {
+        return this.attributes.some((a) => a.name === name);
+      },
+      getBoundingClientRect() {
+        return { width: 32, height: 32 };
+      },
+      matches(selectorList) {
+        return selectorList
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .some((sel) => {
+            if (sel === this.tagName.toLowerCase()) {
+              return true;
+            }
+            if (sel.startsWith(".")) {
+              return classSet.has(sel.slice(1));
+            }
+            if (sel.startsWith("[") && sel.endsWith("]")) {
+              const attrSpec = sel.slice(1, -1);
+              const eqIdx = attrSpec.indexOf("=");
+              if (eqIdx < 0) {
+                return this.hasAttribute(attrSpec);
+              }
+              const attrName = attrSpec.slice(0, eqIdx);
+              const expectedVal = attrSpec.slice(eqIdx + 1).replace(/^["']|["']$/g, "");
+              return this.getAttribute(attrName) === expectedVal;
+            }
+            const dotIdx = sel.indexOf(".");
+            if (dotIdx > 0) {
+              const tagPart = sel.slice(0, dotIdx);
+              const classPart = sel.slice(dotIdx + 1);
+              return this.tagName.toLowerCase() === tagPart && classSet.has(classPart);
+            }
+            return false;
+          });
+      },
+    });
+    for (const child of children) {
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes.push(child);
+    }
+    return el;
+  }
+
+  function makeText(textContent) {
+    return Object.assign(new MockNode(), {
+      nodeType: 3,
+      textContent,
+      parentNode: null,
+      parentElement: null,
+    });
+  }
+
+  const mockBody = makeEl("body", {}, [
+    makeEl("section", { "data-sentry-unmask": "" }, [
+      makeEl("h1", {}, [makeText("Account Settings")]),
+      makeEl("span", { "data-sentry-mask": "" }, [makeText("nested-masked@example.com")]),
+      makeEl("input", { id: "nested-input", type: "text", value: "typed-secret@example.com" }),
+      makeEl("input", {
+        id: "direct-unmask-input",
+        type: "text",
+        "data-sentry-unmask": "",
+        value: "direct-input-secret",
+      }),
+      makeEl("textarea", { id: "nested-textarea", value: "textarea-secret" }, [
+        makeText("textarea-secret"),
+      ]),
+      makeEl("select", { id: "nested-select" }, [
+        makeEl("option", { value: "secret-opt" }, [makeText("Secret Option")]),
+      ]),
+      makeEl("div", { id: "nested-editable", contenteditable: "true" }, [
+        makeText("editable-secret"),
+      ]),
+    ]),
+    makeEl("p", { id: "sibling-dynamic" }, [makeText("sibling-user@example.com")]),
+    makeEl("svg", { id: "icon-lucide", class: "lucide lucide-shield", viewBox: "0 0 24 24" }, [
+      makeEl("path", { d: "M12 2L2 7" }),
+    ]),
+    makeEl("img", {
+      id: "brand-logo",
+      "data-sentry-unblock": "",
+      src: "https://app.example.test/brand-logo.png",
+    }),
+    makeEl("img", {
+      id: "user-avatar",
+      src: "https://app.example.test/private-avatar.png",
+    }),
+    makeEl("svg", { id: "user-svg", class: "custom-chart", viewBox: "0 0 100 100" }, [
+      makeEl("path", { d: "M9 9L88 88" }),
+    ]),
+    makeEl("div", { id: "secret-panel", "data-sentry-block": "" }, [
+      makeEl("svg", { class: "lucide lucide-key", viewBox: "0 0 24 24" }, [
+        makeEl("path", { d: "M4 4L9 9" }),
+      ]),
+      makeEl("span", { "data-sentry-unmask": "" }, [makeText("RECOVERY-CODE-9999")]),
+    ]),
+  ]);
+  const mockHead = makeEl("head");
+  const mockDocEl = makeEl("html", {}, [mockHead, mockBody]);
+  const mockDocument = Object.assign(new MockNode(), {
+    nodeType: 9,
+    documentElement: mockDocEl,
+    childNodes: [mockDocEl],
+    head: mockHead,
+    body: mockBody,
+    location: mockLocation,
+    visibilityState: "visible",
+    compatMode: "CSS1Compat",
+    referrer: "",
+    defaultView: globalThis,
+    readyState: "complete",
+    styleSheets: [],
+    getSelection: () => null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementsByTagName: () => [],
+    createElement: (tag) => {
+      if (String(tag).toLowerCase() === "a") {
+        return {
+          href: "",
+          style: {},
+          setAttribute(name, val) {
+            if (name === "href") {
+              this.href = val ? new URL(String(val), mockLocation.href).href : mockLocation.href;
+            }
+          },
+        };
+      }
+      return { setAttribute() {}, style: {} };
+    },
+  });
+  mockDocEl.ownerDocument = mockDocument;
+
+  for (const [key, value] of Object.entries({
+    window: globalThis,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    document: mockDocument,
+    location: mockLocation,
+    history: { pushState() {}, replaceState() {} },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    },
+    Node: MockNode,
+    Element: MockElement,
+    HTMLElement: class extends MockElement {},
+    HTMLFormElement: class extends MockElement {},
+    HTMLInputElement: class extends MockElement {},
+    HTMLTextAreaElement: class extends MockElement {},
+    HTMLSelectElement: class extends MockElement {},
+    HTMLOptionElement: class extends MockElement {},
+    CSSStyleDeclaration: class {
+      setProperty() {}
+      removeProperty() {
+        return "";
+      }
+    },
+    CSSStyleSheet: class {
+      insertRule() {
+        return 0;
+      }
+      deleteRule() {}
+      replace() {
+        return Promise.resolve(this);
+      }
+      replaceSync() {}
+    },
+    sessionStorage: {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+  })) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  Object.defineProperty(process, "type", { configurable: true, value: "renderer" });
+
+  const replayEvents = [];
+  const replayRecordings = [];
+  const mock = createMockTransport();
+  const baseSend = mock.transport.send;
+  mock.transport.send = async (envelope) => {
+    for (const [itemHeader, payload] of envelope[1]) {
+      if (itemHeader?.type === "replay_event") {
+        replayEvents.push(payload);
+      } else if (itemHeader?.type === "replay_recording") {
+        replayRecordings.push(
+          typeof payload === "string" ? payload : new TextDecoder().decode(payload),
+        );
+      }
+    }
+    return await baseSend(envelope);
+  };
+
+  let controller;
+  try {
+    controller = createLazyErrorTracker(
+      async () => ({ initErrorTrackerFromSiteMeta }),
+      {
+        app: "web",
+        transport: mock.transport,
+        loadReplay: async () => errorTrackingReplaySubpath,
+      },
+    );
+    await controller.initFromSiteMeta({
+      edition: "oss",
+      errorTracking: {
+        dsn: TEST_DSN,
+        environment: "prod",
+        sampleRate: 1.0,
+        replaySessionSampleRate: 1.0,
+        replayOnErrorSampleRate: 0,
+      },
+    });
+
+    const replay = getReplay();
+    assert.ok(replay, "expected Replay integration to activate");
+    if (replay["_replay"]?.session) {
+      replay["_replay"].session.started = Date.now() - 10_000;
+    }
+    await replay.flush();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await controller.tracker.flush(1000);
+
+    assert.ok(replayEvents.length >= 1, "expected replay_event payload");
+    assert.deepEqual(replayEvents[0].urls, [
+      "https://app.example.test/settings?tab=security&window=7d&token=[REDACTED]",
+    ]);
+    assert.ok(replayRecordings.length >= 1, "expected replay_recording payload");
+    const serialized = replayRecordings.join("\n");
+
+    // Parse the FullSnapshot (rrweb type === 2) from the recording payload.
+    const frames = [];
+    for (const chunk of replayRecordings) {
+      for (const line of chunk.split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("[")) {
+          frames.push(...JSON.parse(trimmed));
+        }
+      }
+    }
+    const metaFrame = frames.find((f) => f.type === 4);
+    assert.equal(
+      metaFrame?.data?.href,
+      "https://app.example.test/settings?tab=security&window=7d&token=[REDACTED]",
+    );
+
+    const snapshotFrame = frames.find((f) => f.type === 2);
+    assert.ok(snapshotFrame?.data?.node, "expected rrweb FullSnapshot node tree");
+    const rootNode = snapshotFrame.data.node;
+
+    // 1. Static text inside [data-sentry-unmask] is readable, while sibling dynamic text is masked (*).
+    assert.ok(serialized.includes("Account Settings"), "expected [data-sentry-unmask] text to be readable");
+    const siblingNode = findSnapshotNodeById(rootNode, "sibling-dynamic");
+    assert.equal(siblingNode?.childNodes?.[0]?.textContent, "*".repeat("sibling-user@example.com".length));
+    assert.ok(!serialized.includes("sibling-user@example.com"), "sibling dynamic text leaked");
+
+    // 2. Text inside [data-sentry-mask] nested under [data-sentry-unmask] remains masked (*).
+    assert.ok(
+      serialized.includes("*".repeat("nested-masked@example.com".length)),
+      "expected nested [data-sentry-mask] text to be masked",
+    );
+    assert.ok(!serialized.includes("nested-masked@example.com"), "nested [data-sentry-mask] text leaked");
+
+    // 3. Form inputs inside [data-sentry-unmask] (and even directly tagged) remain masked.
+    const nestedInput = findSnapshotNodeById(rootNode, "nested-input");
+    assert.equal(nestedInput?.attributes?.value, "*".repeat("typed-secret@example.com".length));
+    const directUnmaskInput = findSnapshotNodeById(rootNode, "direct-unmask-input");
+    assert.equal(directUnmaskInput?.attributes?.value, "*".repeat("direct-input-secret".length));
+    const nestedTextarea = findSnapshotNodeById(rootNode, "nested-textarea");
+    assert.equal(nestedTextarea?.attributes?.value, "*".repeat("textarea-secret".length));
+    assert.equal(nestedTextarea?.childNodes?.[0]?.textContent, "*".repeat("textarea-secret".length));
+    const nestedSelect = findSnapshotNodeById(rootNode, "nested-select");
+    assert.equal(nestedSelect?.childNodes?.[0]?.attributes?.value, "*".repeat("secret-opt".length));
+    assert.equal(nestedSelect?.childNodes?.[0]?.childNodes?.[0]?.textContent, "*".repeat("Secret Option".length));
+    const nestedEditable = findSnapshotNodeById(rootNode, "nested-editable");
+    assert.equal(nestedEditable?.childNodes?.[0]?.textContent, "*".repeat("editable-secret".length));
+    for (const leakedInput of [
+      "typed-secret@example.com",
+      "direct-input-secret",
+      "textarea-secret",
+      "secret-opt",
+      "Secret Option",
+      "editable-secret",
+    ]) {
+      assert.ok(!serialized.includes(leakedInput), `form input value leaked: ${leakedInput}`);
+    }
+
+    // 4. svg.lucide and [data-sentry-unblock] <img> are unblocked, while user media and
+    //    svg.lucide nested inside [data-sentry-block] remain blocked.
+    const lucideNode = findSnapshotNodeById(rootNode, "icon-lucide");
+    assert.ok(lucideNode, "expected svg.lucide to be serialized");
+    assert.equal(lucideNode.attributes?.viewBox, "0 0 24 24");
+    assert.equal(lucideNode.attributes?.rr_width, undefined);
+    assert.equal(lucideNode.childNodes?.[0]?.tagName, "path");
+    assert.equal(lucideNode.childNodes?.[0]?.attributes?.d, "M12 2L2 7");
+
+    const brandLogoNode = findSnapshotNodeById(rootNode, "brand-logo");
+    assert.ok(brandLogoNode, "expected [data-sentry-unblock] img to be serialized");
+    assert.equal(brandLogoNode.attributes?.src, "https://app.example.test/brand-logo.png");
+    assert.equal(brandLogoNode.attributes?.rr_width, undefined);
+
+    // Blocked nodes have attributes stripped to { class, rr_width, rr_height } and zero childNodes.
+    assert.ok(!serialized.includes("private-avatar.png"), "user media img src leaked");
+    assert.ok(!serialized.includes("M9 9L88 88"), "non-lucide svg leaked");
+    assert.ok(!serialized.includes("lucide-key"), "svg.lucide inside [data-sentry-block] leaked");
+    assert.ok(!serialized.includes("M4 4L9 9"), "path inside [data-sentry-block] leaked");
+    assert.ok(!serialized.includes("RECOVERY-CODE-9999"), "unmasked text inside [data-sentry-block] leaked");
+    assert.equal(findSnapshotNodeById(rootNode, "user-avatar"), null);
+    assert.equal(findSnapshotNodeById(rootNode, "user-svg"), null);
+    assert.equal(findSnapshotNodeById(rootNode, "secret-panel"), null);
+  } finally {
+    await controller?.tracker.close(0);
+    controller?.teardown();
     for (const [key, desc] of savedDescriptors.entries()) {
       if (desc) {
         Object.defineProperty(globalThis, key, desc);

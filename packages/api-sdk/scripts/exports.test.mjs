@@ -464,8 +464,15 @@ test("OSS error-tracking-core contains zero runtime @sentry/browser value import
     "index.ts must not eagerly export error-tracking-replay",
   );
   assert.equal(typeof customerSdk.createMemohSentryBundleDefines, "function");
+  assert.equal(Array.isArray(customerSdk.SAFE_UI_QUERY_KEYS), true);
+  assert.equal(Object.isFrozen(customerSdk.SAFE_UI_QUERY_KEYS), true);
+  assert.equal(customerSdk.SAFE_UI_QUERY_KEYS.length, 25);
   assert.equal("createReplayIntegration" in customerSdk, false);
   assert.equal("attachReplayIntegration" in customerSdk, false);
+  assert.equal("MEMOH_REPLAY_PRIVACY_DEFAULTS" in customerSdk, false);
+  assert.equal("MEMOH_REPLAY_BLOCK_SELECTORS" in customerSdk, false);
+  assert.equal("MEMOH_REPLAY_UNMASK_SELECTORS" in customerSdk, false);
+  assert.equal("MEMOH_REPLAY_UNBLOCK_SELECTORS" in customerSdk, false);
 });
 
 test("package.json declares ., ./internal, ./build-options, ./error-tracking, and ./error-tracking-replay without ./admin", () => {

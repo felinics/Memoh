@@ -39,6 +39,7 @@ export {
 export {
   MEMOH_SENTRY_BUNDLE_DEFINES,
   MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS,
+  SAFE_UI_QUERY_KEYS,
   createErrorTrackingInterceptor,
   createLazyErrorTracker,
   createMemohSentryBundleDefines,
