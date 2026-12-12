@@ -52,7 +52,7 @@ describe('PortalRuntimeSync', () => {
     cleanup();
   });
 
-  it('passively observes cache updates, syncs principal with teamId, reconciles team switches, and clears principal on sign-out', async () => {
+  it('passively observes siteMeta and me updates, syncs principal with activeTeamId, and clears principal on sign-out', async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -75,14 +75,11 @@ describe('PortalRuntimeSync', () => {
     act(() => {
       qc.setQueryData(portalQueryKeys.siteMeta, meta);
       qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42' } });
-      qc.setQueryData(portalQueryKeys.myTeams, {
-        items: [{ team: { id: 'team_alpha' } }, { team: { id: 'team_beta' } }],
-      });
+      setActiveTeamId('team_alpha', { userId: 'user_42' });
     });
 
     await waitFor(() => {
       expect(mocks.initErrorTracking).toHaveBeenCalledWith(meta);
-      expect(getActiveTeamId()).toBe('team_alpha');
       expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith({
         actorId: 'user_42',
         teamId: 'team_alpha',
@@ -90,28 +87,14 @@ describe('PortalRuntimeSync', () => {
       });
     });
 
-    // Switching to another valid team re-syncs principal teamId immediately.
+    // Switching activeTeamId re-syncs error tracking principal immediately.
     act(() => {
-      setActiveTeamId('team_beta');
+      setActiveTeamId('team_beta', { userId: 'user_42' });
     });
-    expect(getActiveTeamId()).toBe('team_beta');
     await waitFor(() => {
       expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith({
         actorId: 'user_42',
         teamId: 'team_beta',
-        plane: 'customer',
-      });
-    });
-
-    // Switching to an invalid team reconciles back to the first valid team.
-    act(() => {
-      setActiveTeamId('team_deleted');
-    });
-    await waitFor(() => {
-      expect(getActiveTeamId()).toBe('team_alpha');
-      expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith({
-        actorId: 'user_42',
-        teamId: 'team_alpha',
         plane: 'customer',
       });
     });
@@ -125,13 +108,13 @@ describe('PortalRuntimeSync', () => {
     });
   });
 
-  it('clears state and redirects to /login when another tab ends the session, skipping public auth routes', async () => {
+  it('clears state on cross-tab logout (preserving localStorage preference), clears localStorage on account_deleted, and skips public auth paths', async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     const onNavigate = vi.fn<(url: string) => void>();
 
-    setActiveTeamId('team_alpha');
+    setActiveTeamId('team_alpha', { userId: 'user_42', persistPreference: true });
     qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42' } });
     window.history.replaceState(null, '', '/notifications');
 
@@ -160,8 +143,38 @@ describe('PortalRuntimeSync', () => {
 
     await waitFor(() => {
       expect(getActiveTeamId()).toBeNull();
+      expect(readUserLastTeamId('user_42')).toBe('team_alpha');
       expect(qc.getQueryData(portalQueryKeys.me)).toBeUndefined();
       expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith(null);
+      expect(mocks.onLoggedOut).toHaveBeenCalledTimes(1);
+      expect(onNavigate).toHaveBeenCalledWith('/login');
+    });
+
+    // Cross-tab account_deleted clears the deleted user's localStorage last-team record.
+    mocks.onLoggedOut.mockClear();
+    onNavigate.mockClear();
+    writeUserLastTeamId('user_42', 'team_alpha');
+    setActiveTeamId('team_alpha', { userId: 'user_42' });
+    qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42' } });
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGOUT_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_ended',
+            eventId: 'evt-other-tab-delete',
+            senderId: 'other-tab',
+            reason: 'account_deleted',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(getActiveTeamId()).toBeNull();
+      expect(readUserLastTeamId('user_42')).toBeNull();
       expect(mocks.onLoggedOut).toHaveBeenCalledTimes(1);
       expect(onNavigate).toHaveBeenCalledWith('/login');
     });
@@ -190,66 +203,5 @@ describe('PortalRuntimeSync', () => {
     expect(getActiveTeamId()).toBe('team_keep');
     expect(mocks.onLoggedOut).not.toHaveBeenCalled();
     expect(onNavigate).not.toHaveBeenCalled();
-  });
-
-  it('honors server lastTeamId, clears team on zero memberships, flushes on account swap, and preserves per-user preference across logout', async () => {
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    render(
-      <QueryClientProvider client={qc}>
-        <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
-          <PortalRuntimeSync />
-        </PortalLifecycleContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    // Does not reconcile prematurely before siteMeta.capabilities is loaded.
-    act(() => {
-      qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42', lastTeamId: 'team_beta' } });
-      qc.setQueryData(portalQueryKeys.myTeams, {
-        items: [{ team: { id: 'team_alpha', status: 'ACTIVE' } }, { team: { id: 'team_beta', status: 'ACTIVE' } }],
-      });
-    });
-    expect(getActiveTeamId()).toBeNull();
-
-    // Once siteMeta.capabilities arrives, cross-device server preference lands directly on team_beta.
-    act(() => {
-      qc.setQueryData(portalQueryKeys.siteMeta, {
-        edition: 'oss',
-        capabilities: { tenancyMode: TenancyMode.MULTI },
-      });
-    });
-
-    await waitFor(() => {
-      expect(getActiveTeamId()).toBe('team_beta');
-      expect(readUserLastTeamId('user_42')).toBe('team_beta');
-    });
-
-    // Switching to another user in the same tab rejects user_42's tab team and triggers onTeamChanged cleanup.
-    writeUserLastTeamId('user_99', 'team_gamma');
-    act(() => {
-      qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_99', lastTeamId: '' } });
-      qc.setQueryData(portalQueryKeys.myTeams, {
-        items: [{ team: { id: 'team_beta', status: 'ACTIVE' } }, { team: { id: 'team_gamma', status: 'ACTIVE' } }],
-      });
-    });
-
-    await waitFor(() => {
-      expect(getActiveTeamId()).toBe('team_gamma');
-      expect(mocks.onTeamChanged).toHaveBeenCalledWith('team_gamma');
-    });
-
-    // When all memberships vanish, activeTeamId clears to null cleanly.
-    mocks.onTeamChanged.mockClear();
-    act(() => {
-      qc.setQueryData(portalQueryKeys.myTeams, { items: [] });
-    });
-
-    await waitFor(() => {
-      expect(getActiveTeamId()).toBeNull();
-      expect(mocks.onTeamChanged).toHaveBeenCalledWith('');
-    });
   });
 });

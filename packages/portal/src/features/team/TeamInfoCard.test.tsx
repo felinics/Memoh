@@ -203,7 +203,7 @@ describe('TeamInfoCard', () => {
     await waitFor(() => {
       expect(mocks.createTeam).toHaveBeenCalledWith({ displayName: 'New Team' });
     });
-    expect(mocks.switchTeam).toHaveBeenCalledWith('tm_new_1', { persistRemote: false });
+    expect(mocks.switchTeam).toHaveBeenCalledWith('tm_new_1');
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.myTeams });
   });
 

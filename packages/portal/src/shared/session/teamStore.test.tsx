@@ -1,14 +1,12 @@
 import { create } from '@bufbuild/protobuf';
-import { TeamMembershipSchema, TeamMemberSchema, TeamSchema } from '@memoh/api-sdk';
+import { TeamMemberSchema, TeamMembershipSchema, TeamSchema, type TeamMembership } from '@memoh/api-sdk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  LAST_TEAM_STORAGE_KEY,
   TAB_TEAM_STORAGE_KEY,
-  USER_LAST_TEAM_STORAGE_KEY,
   buildHrefWithoutTeamId,
   getActiveTeamId,
   getActiveTeamUserId,
-  getConsumedExplicitHref,
-  markExplicitTeamHrefConsumed,
   readExplicitTeamIdFromSearch,
   readTabTeamRecord,
   readUserLastTeamId,
@@ -22,8 +20,8 @@ import {
 
 function makeMembership(
   id: string,
-  opts: { readonly status?: string; readonly suspended?: boolean; readonly role?: string } = {},
-) {
+  opts: { status?: string; suspended?: boolean; role?: string } = {},
+): TeamMembership {
   return create(TeamMembershipSchema, {
     team: create(TeamSchema, {
       id,
@@ -39,7 +37,7 @@ function makeMembership(
   });
 }
 
-describe('teamStore multi-tab isolation and 4-tier resolution funnel', () => {
+describe('teamStore two-layer storage and workspace resolution', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     window.localStorage.clear();
@@ -54,50 +52,44 @@ describe('teamStore multi-tab isolation and 4-tier resolution funnel', () => {
     setActiveTeamId(null);
   });
 
-  it('stores active tab context in sessionStorage and isolates user preferences by userId in localStorage', () => {
-    setActiveTeamId('tm_a', { userId: 'usr_1', persistPreference: true });
+  it('isolates per-tab active team in sessionStorage and scopes localStorage last-team by userId', () => {
+    setActiveTeamId('tm_alpha', { userId: 'usr_a', persistPreference: true });
 
-    expect(getActiveTeamId()).toBe('tm_a');
-    expect(getActiveTeamUserId()).toBe('usr_1');
-    expect(readTabTeamRecord()).toEqual({ userId: 'usr_1', teamId: 'tm_a' });
-    expect(window.sessionStorage.getItem(TAB_TEAM_STORAGE_KEY)).toContain('tm_a');
-    expect(readUserLastTeamId('usr_1')).toBe('tm_a');
-    expect(readUserLastTeamId('usr_2')).toBeNull();
+    expect(getActiveTeamId()).toBe('tm_alpha');
+    expect(getActiveTeamUserId()).toBe('usr_a');
+    expect(readTabTeamRecord()).toEqual({ userId: 'usr_a', teamId: 'tm_alpha' });
+    expect(window.sessionStorage.getItem(TAB_TEAM_STORAGE_KEY)).toContain('tm_alpha');
+    expect(readUserLastTeamId('usr_a')).toBe('tm_alpha');
+    expect(readUserLastTeamId('usr_b')).toBeNull();
 
-    // Separate user preference on shared device never overwrites usr_1.
-    writeUserLastTeamId('usr_2', 'tm_b');
-    expect(readUserLastTeamId('usr_1')).toBe('tm_a');
-    expect(readUserLastTeamId('usr_2')).toBe('tm_b');
-
-    // Clearing active tab on logout clears sessionStorage without erasing per-user localStorage preferences.
+    // Normal logout clears tab sessionStorage while preserving same-browser localStorage for usr_a.
     setActiveTeamId(null);
+    expect(getActiveTeamId()).toBeNull();
     expect(readTabTeamRecord()).toBeNull();
-    expect(readUserLastTeamId('usr_1')).toBe('tm_a');
-    expect(readUserLastTeamId('usr_2')).toBe('tm_b');
+    expect(readUserLastTeamId('usr_a')).toBe('tm_alpha');
 
-    // Account deletion removes only the deleted user's preference entry.
-    removeUserLastTeamId('usr_1');
-    expect(readUserLastTeamId('usr_1')).toBeNull();
-    expect(readUserLastTeamId('usr_2')).toBe('tm_b');
+    // Another user cannot remove usr_a's stored record; only usr_a's deletion clears it.
+    removeUserLastTeamId('usr_b');
+    expect(readUserLastTeamId('usr_a')).toBe('tm_alpha');
 
-    // LRU cap trims oldest users beyond 16 entries.
-    for (let i = 1; i <= 20; i += 1) {
-      writeUserLastTeamId(`usr_cap_${i}`, `tm_${i}`);
-    }
-    const raw = JSON.parse(window.localStorage.getItem(USER_LAST_TEAM_STORAGE_KEY) ?? '{}') as Record<string, string>;
-    expect(Object.keys(raw)).toHaveLength(16);
-    expect(raw.usr_cap_1).toBeUndefined();
-    expect(raw.usr_cap_20).toBe('tm_20');
+    removeUserLastTeamId('usr_a');
+    expect(readUserLastTeamId('usr_a')).toBeNull();
+    expect(window.localStorage.getItem(LAST_TEAM_STORAGE_KEY)).toBeNull();
+
+    // Writing a new user overwrites the single localStorage slot cleanly.
+    writeUserLastTeamId('usr_b', 'tm_beta');
+    expect(readUserLastTeamId('usr_b')).toBe('tm_beta');
+    expect(readUserLastTeamId('usr_a')).toBeNull();
   });
 
-  it('evaluates resolution priority cleanly and prevents cross-user or single-tenant leakage', () => {
-    const suspended = makeMembership('tm_susp', { status: 'ACTIVE', suspended: true });
+  it('resolves target team across single-tenant lock, ?team_id=, tab state, local preference, and healthy fallback', () => {
+    const healthyA = makeMembership('tm_a');
+    const healthyB = makeMembership('tm_b');
+    const suspended = makeMembership('tm_susp', { suspended: true });
     const pending = makeMembership('tm_pend', { status: 'PENDING_DELETION' });
-    const healthyA = makeMembership('tm_a', { status: 'ACTIVE' });
-    const healthyB = makeMembership('tm_b', { status: 'ACTIVE' });
     const teams = [suspended, pending, healthyA, healthyB];
 
-    // Single-tenant strictly locks to teams[0], ignoring explicit/server/tab/local overrides.
+    // Single-tenant always locks to teams[0] regardless of explicit/local hints.
     expect(
       resolveTargetTeamId({
         userId: 'usr_1',
@@ -106,13 +98,22 @@ describe('teamStore multi-tab isolation and 4-tier resolution funnel', () => {
         currentActiveTeamId: 'tm_b',
         currentOwnerUserId: 'usr_1',
         explicitTeamId: 'tm_b',
-        serverLastTeamId: 'tm_b',
-        tabRecord: { userId: 'usr_1', teamId: 'tm_b' },
         localLastTeamId: 'tm_b',
       }),
     ).toBe('tm_a');
 
-    // Tier 1: explicit deep-link beats current tab and server preference.
+    // Empty memberships always return null.
+    expect(
+      resolveTargetTeamId({
+        userId: 'usr_1',
+        teams: [],
+        multiTenant: true,
+        currentActiveTeamId: 'tm_a',
+        currentOwnerUserId: 'usr_1',
+      }),
+    ).toBeNull();
+
+    // Step 1: Explicit ?team_id= wins over tab state and local preference.
     expect(
       resolveTargetTeamId({
         userId: 'usr_1',
@@ -121,11 +122,23 @@ describe('teamStore multi-tab isolation and 4-tier resolution funnel', () => {
         currentActiveTeamId: 'tm_a',
         currentOwnerUserId: 'usr_1',
         explicitTeamId: 'tm_b',
-        serverLastTeamId: 'tm_a',
+        localLastTeamId: 'tm_a',
       }),
     ).toBe('tm_b');
 
-    // Tier 2 & 3 reject state owned by a different user and fall through to serverLastTeamId.
+    // Step 2: Same-user tab state wins over localStorage (preserves multi-tab isolation).
+    expect(
+      resolveTargetTeamId({
+        userId: 'usr_1',
+        teams,
+        multiTenant: true,
+        currentActiveTeamId: 'tm_a',
+        currentOwnerUserId: 'usr_1',
+        localLastTeamId: 'tm_b',
+      }),
+    ).toBe('tm_a');
+
+    // Cross-user tab state is ignored and falls through to localLastTeamId.
     expect(
       resolveTargetTeamId({
         userId: 'usr_2',
@@ -133,46 +146,18 @@ describe('teamStore multi-tab isolation and 4-tier resolution funnel', () => {
         multiTenant: true,
         currentActiveTeamId: 'tm_a',
         currentOwnerUserId: 'usr_1',
-        tabRecord: { userId: 'usr_1', teamId: 'tm_a' },
-        serverLastTeamId: 'tm_b',
-        localLastTeamId: 'tm_pend',
-      }),
-    ).toBe('tm_b');
-
-    // Tier 4 server preference wins over stale localStorage preference.
-    expect(
-      resolveTargetTeamId({
-        userId: 'usr_1',
-        teams,
-        multiTenant: true,
-        currentActiveTeamId: null,
-        currentOwnerUserId: null,
-        serverLastTeamId: 'tm_b',
-        localLastTeamId: 'tm_a',
-      }),
-    ).toBe('tm_b');
-
-    // Tier 5 localStorage used when server preference is absent or no longer valid.
-    expect(
-      resolveTargetTeamId({
-        userId: 'usr_1',
-        teams,
-        multiTenant: true,
-        currentActiveTeamId: null,
-        currentOwnerUserId: null,
-        serverLastTeamId: 'tm_removed',
         localLastTeamId: 'tm_b',
       }),
     ).toBe('tm_b');
 
-    // Tier 6 deterministic fallback prefers healthy ACTIVE over suspended lifeline over PENDING_DELETION.
+    // Step 4: Deterministic fallback prefers healthy ACTIVE over suspended lifeline over PENDING_DELETION.
     expect(selectDefaultTeamId([pending, suspended, healthyA])).toBe('tm_a');
     expect(selectDefaultTeamId([pending, suspended])).toBe('tm_susp');
     expect(selectDefaultTeamId([pending])).toBe('tm_pend');
     expect(selectDefaultTeamId([])).toBeNull();
   });
 
-  it('parses and strips ?team_id= cleanly via history or router callback and clears consumedExplicitHref', () => {
+  it('parses and strips ?team_id= cleanly without touching other query params or hash', () => {
     expect(readExplicitTeamIdFromSearch('?foo=1&team_id=tm_target&bar=2')).toBe('tm_target');
     expect(readExplicitTeamIdFromSearch('')).toBeNull();
     expect(buildHrefWithoutTeamId('https://app.example/?foo=1&team_id=tm_target#settings/team')).toBe(
@@ -181,13 +166,11 @@ describe('teamStore multi-tab isolation and 4-tier resolution funnel', () => {
     expect(buildHrefWithoutTeamId('https://app.example/?foo=1')).toBeNull();
 
     window.history.replaceState(null, '', '/?foo=1&team_id=tm_target#settings/team');
-    markExplicitTeamHrefConsumed('/?foo=1&team_id=tm_target');
     let delegatedHref: string | null = null;
     stripExplicitTeamIdFromLocation((nextHref) => {
       delegatedHref = nextHref;
     });
     expect(delegatedHref).toBe('/?foo=1#settings/team');
-    expect(getConsumedExplicitHref()).toBeNull();
 
     stripExplicitTeamIdFromLocation();
     expect(window.location.pathname).toBe('/');

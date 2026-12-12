@@ -4,9 +4,7 @@ import {
   Avatar,
   Badge,
   Button,
-  Dialog,
   FieldError,
-  FieldStack,
   Input,
   SectionAction,
   SettingsRow,
@@ -15,7 +13,7 @@ import {
 } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -23,8 +21,7 @@ import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTeamSlugTakenError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { syncMeLastTeamCache, upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
-import { useSwitchTeam } from '#shared/auth/useAuth';
+import { CreateTeamDialog } from '#shared/auth/CreateTeamDialog';
 import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
@@ -39,12 +36,6 @@ function createUpdateTeamSchema(slugFormatError: string) {
 }
 
 type UpdateTeamFormValues = z.infer<ReturnType<typeof createUpdateTeamSchema>>;
-
-const createTeamSchema = z.object({
-  displayName: z.string().trim().min(1).max(120),
-});
-
-type CreateTeamFormValues = z.infer<typeof createTeamSchema>;
 
 export interface TeamInfoCardProps {
   readonly team: Team | undefined;
@@ -71,8 +62,6 @@ export function TeamInfoCard({
   const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTeamId = useActiveTeamId();
-  const switchTeam = useSwitchTeam();
-  const newTeamNameId = useId();
 
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
 
@@ -87,14 +76,8 @@ export function TeamInfoCard({
     },
   });
 
-  const createForm = useForm<CreateTeamFormValues>({
-    resolver: zodResolver(createTeamSchema),
-    defaultValues: { displayName: '' },
-  });
-
   const watchedTeamName = useWatch({ control: updateForm.control, name: 'displayName' }) ?? '';
   const watchedTeamSlug = useWatch({ control: updateForm.control, name: 'slug' }) ?? '';
-  const watchedNewName = useWatch({ control: createForm.control, name: 'displayName' }) ?? '';
 
   const trimmedTeamName = watchedTeamName.trim();
   const normalizedTeamSlug = watchedTeamSlug.trim().toLowerCase();
@@ -135,48 +118,9 @@ export function TeamInfoCard({
     },
   });
 
-  const createTeamMutation = useMutation({
-    mutationFn: (values: CreateTeamFormValues) =>
-      teamClient.createTeam({
-        displayName: values.displayName,
-      }),
-    async onSuccess(resp) {
-      setCreateTeamOpen(false);
-      createForm.reset({ displayName: '' });
-      const membership = resp.membership;
-      const createdId = membership?.team?.id;
-      if (membership && createdId) {
-        await queryClient.cancelQueries({ queryKey: portalQueryKeys.myTeams });
-        upsertMyTeamsCache(queryClient, membership);
-        syncMeLastTeamCache(queryClient, createdId);
-        switchTeam(createdId, { persistRemote: false });
-      }
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
-      toast.success(m.common_saved());
-    },
-    onError(mutationError) {
-      const result = applyFormError(mutationError, {
-        fields: ['displayName'] as const,
-        aliases: { display_name: 'displayName' },
-        setError: createForm.setError,
-        fieldLabels: { display_name: m.team_teamName() },
-        fallback: m.common_unknownError(),
-      });
-      if (result.summary) {
-        toast.error(result.summary);
-      }
-    },
-  });
-
   const teamLabel = (team?.displayName || team?.slug || '').trim();
   const createTeamAction = multiTenant ? (
-    <SectionAction
-      disabled={createTeamMutation.isPending}
-      onClick={() => {
-        createForm.reset({ displayName: '' });
-        setCreateTeamOpen(true);
-      }}
-    >
+    <SectionAction onClick={() => setCreateTeamOpen(true)}>
       <Plus size={13} />
       {m.team_createTeam()}
     </SectionAction>
@@ -289,57 +233,7 @@ export function TeamInfoCard({
         </form>
       )}
 
-      {multiTenant && (
-        <Dialog
-          open={createTeamOpen}
-          onOpenChange={(next) => {
-            if (!createTeamMutation.isPending) setCreateTeamOpen(next);
-          }}
-          title={m.team_createTeamTitle()}
-          closeLabel={m.common_close()}
-          loading={createTeamMutation.isPending}
-        >
-          <form
-            className="flex flex-col gap-3.5"
-            noValidate
-            onSubmit={(event) => void createForm.handleSubmit((values) => createTeamMutation.mutate(values))(event)}
-          >
-            <FieldStack
-              label={m.team_teamName()}
-              htmlFor={newTeamNameId}
-              error={createForm.formState.errors.displayName?.message}
-              required
-            >
-              <Input
-                id={newTeamNameId}
-                placeholder={m.team_teamName()}
-                disabled={createTeamMutation.isPending}
-                aria-invalid={Boolean(createForm.formState.errors.displayName)}
-                {...createForm.register('displayName')}
-              />
-            </FieldStack>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={createTeamMutation.isPending}
-                onClick={() => setCreateTeamOpen(false)}
-              >
-                {m.common_cancel()}
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                loading={createTeamMutation.isPending}
-                disabled={!watchedNewName.trim()}
-              >
-                {m.common_create()}
-              </Button>
-            </div>
-          </form>
-        </Dialog>
-      )}
+      {multiTenant && <CreateTeamDialog open={createTeamOpen} onOpenChange={setCreateTeamOpen} />}
     </>
   );
 }

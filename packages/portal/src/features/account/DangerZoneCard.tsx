@@ -11,7 +11,6 @@ import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { useStepUp } from '#shared/auth/stepUpContext';
-import { cancelPendingLastTeamSync } from '#shared/auth/teamLifecycle';
 import { useMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
@@ -32,7 +31,6 @@ export function DangerZoneCard() {
     async onSuccess() {
       const userId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
       setConfirmOpen(false);
-      cancelPendingLastTeamSync();
       removeUserLastTeamId(userId);
       setActiveTeamId(null);
       clearPendingMfaChallenge();

@@ -1,9 +1,10 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
-import { isTeamAccessRevokedError } from '#shared/api/errors';
-import { portalQueryKeys } from '#shared/api/queryKeys';
+import { Button, EmptyState, SettingsSection } from '@memoh/ui';
+import { Plus, Users } from 'lucide-react';
+import { useState } from 'react';
+import { CreateTeamDialog } from '#shared/auth/CreateTeamDialog';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
-import { useCurrentTeamQuery, useMeQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { useCurrentTeamQuery, useMeQuery, useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { useMessages } from '#shared/i18n';
 import { useActiveTeamId } from '#shared/session/teamStore';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
@@ -14,30 +15,51 @@ import { TeamLifecycleCard } from './TeamLifecycleCard';
 import { TeamMembersCard } from './TeamMembersCard';
 
 export function TeamSection() {
-  const queryClient = useQueryClient();
+  const m = useMessages();
   const meQuery = useMeQuery();
   const siteMetaQuery = useSiteMetaQuery();
-  const currentTeamQuery = useCurrentTeamQuery();
   const activeTeamId = useActiveTeamId();
+  const myTeamsQuery = useMyTeamsQuery({ enabled: Boolean(activeTeamId) });
+  const activeMembership = myTeamsQuery.data?.items.find((entry) => entry.team?.id === activeTeamId);
+  const isPendingDeletion = activeMembership?.team?.status?.toUpperCase() === 'PENDING_DELETION';
+  const currentTeamQuery = useCurrentTeamQuery({ enabled: !isPendingDeletion });
   const [inviteOpen, setInviteOpen] = useState(false);
-  const invalidatedRevokedTeamRef = useRef<string | null>(null);
+  const [createTeamOpen, setCreateTeamOpen] = useState(false);
 
-  useEffect(() => {
-    if (!activeTeamId || !currentTeamQuery.isError) {
-      if (invalidatedRevokedTeamRef.current !== null) {
-        invalidatedRevokedTeamRef.current = null;
-      }
-      return;
-    }
-    if (!isTeamAccessRevokedError(currentTeamQuery.error)) {
-      return;
-    }
-    if (invalidatedRevokedTeamRef.current === activeTeamId) {
-      return;
-    }
-    invalidatedRevokedTeamRef.current = activeTeamId;
-    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
-  }, [activeTeamId, currentTeamQuery.error, currentTeamQuery.isError, queryClient]);
+  const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
+
+  if (!activeTeamId) {
+    return (
+      <>
+        <SettingsSection title={m.team_infoSection()}>
+          <EmptyState
+            icon={<Users size={18} />}
+            title={m.team_noTeamTitle()}
+            description={m.team_noTeamDesc()}
+            action={
+              multiTenant ? (
+                <Button variant="primary" size="sm" onClick={() => setCreateTeamOpen(true)}>
+                  <Plus size={14} aria-hidden="true" />
+                  {m.team_createTeam()}
+                </Button>
+              ) : undefined
+            }
+          />
+        </SettingsSection>
+        {multiTenant && <CreateTeamDialog open={createTeamOpen} onOpenChange={setCreateTeamOpen} />}
+      </>
+    );
+  }
+
+  // PENDING_DELETION teams are excluded from GetCurrentTeam on the server; render the restore card
+  // directly from ListMyTeams so the OWNER can cancel deletion during the grace period.
+  if (isPendingDeletion && activeMembership?.team) {
+    return (
+      <div className="flex flex-col gap-6">
+        <TeamLifecycleCard team={activeMembership.team} myRole={activeMembership.member?.role ?? ''} />
+      </div>
+    );
+  }
 
   if (currentTeamQuery.isError && !currentTeamQuery.data) {
     return (
@@ -54,7 +76,6 @@ export function TeamSection() {
   const myRole = currentTeamQuery.data?.myRole ?? '';
   const myUserId = meQuery.data?.user?.id;
   const canManageTeam = myRole === 'OWNER' || myRole === 'ADMIN';
-  const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
   const teamLoading = Boolean(activeTeamId) && currentTeamQuery.isPending;
   const teamError = currentTeamQuery.isError ? currentTeamQuery.error : null;
 

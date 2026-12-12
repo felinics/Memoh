@@ -1,6 +1,7 @@
 import { MemohApiError } from '@memoh/api-sdk';
 import { onlineManager } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { portalQueryKeys } from '#shared/api/queryKeys';
 import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import { createPortalQueryClient } from './queryClient';
@@ -156,5 +157,63 @@ describe('createPortalQueryClient', () => {
 
     window.dispatchEvent(new Event('online'));
     expect(onlineManager.isOnline()).toBe(true);
+  });
+
+  it('centrally invalidates myTeams on auth.team_required with dedupe, ignoring auth.forbidden and PENDING_DELETION teams', async () => {
+    const qc = createPortalQueryClient();
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+    setActiveTeamId('tm_revoked', { userId: 'usr_1' });
+    qc.setQueryData(portalQueryKeys.myTeams, {
+      items: [{ team: { id: 'tm_revoked', status: 'ACTIVE' } }],
+    });
+
+    const revokedErr = makeApiError({ code: 'auth.team_required', kind: 'permission_denied', status: 403 });
+    await expect(
+      qc.fetchQuery({
+        queryKey: ['support', 'tickets', 'tm_revoked'],
+        queryFn: () => Promise.reject(revokedErr),
+        retry: false,
+      }),
+    ).rejects.toBe(revokedErr);
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.myTeams });
+
+    // Second failure within cooldown for the same team is deduped.
+    await expect(
+      qc.fetchQuery({
+        queryKey: ['billing', 'summary', 'tm_revoked'],
+        queryFn: () => Promise.reject(revokedErr),
+        retry: false,
+      }),
+    ).rejects.toBe(revokedErr);
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+    // Generic role permission denial (auth.forbidden) does not trigger myTeams invalidation.
+    invalidateSpy.mockClear();
+    setActiveTeamId('tm_other', { userId: 'usr_1' });
+    const forbiddenErr = makeApiError({ code: 'auth.forbidden', kind: 'permission_denied', status: 403 });
+    await expect(
+      qc.fetchQuery({
+        queryKey: ['audit', 'events', 'tm_other'],
+        queryFn: () => Promise.reject(forbiddenErr),
+        retry: false,
+      }),
+    ).rejects.toBe(forbiddenErr);
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    // Known PENDING_DELETION team does not loop myTeams invalidation on auth.team_required.
+    setActiveTeamId('tm_pending', { userId: 'usr_1' });
+    qc.setQueryData(portalQueryKeys.myTeams, {
+      items: [{ team: { id: 'tm_pending', status: 'PENDING_DELETION' } }],
+    });
+    await expect(
+      qc.fetchQuery({
+        queryKey: ['team', 'current', 'tm_pending'],
+        queryFn: () => Promise.reject(revokedErr),
+        retry: false,
+      }),
+    ).rejects.toBe(revokedErr);
+    expect(invalidateSpy).not.toHaveBeenCalled();
   });
 });

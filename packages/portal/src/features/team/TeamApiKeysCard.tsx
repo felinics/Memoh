@@ -256,7 +256,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
           ) : undefined
         }
       >
-        {apiKeysQuery.isPending ? (
+        {Boolean(activeTeamId) && apiKeysQuery.isPending ? (
           <SettingsRow>
             <div className="flex w-full items-center justify-between py-1">
               <div className="space-y-1.5">

@@ -846,10 +846,7 @@ export function isTeamSlugTakenError(error: unknown): boolean {
 export function isTeamAccessRevokedError(error: unknown): boolean {
   const parsed = parseApiError(error);
   return (
-    parsed.code === 'auth.team_required' ||
-    parsed.code === 'iam.team_not_found' ||
-    parsed.code === 'iam.team_forbidden' ||
-    parsed.code === 'auth.forbidden'
+    parsed.code === 'auth.team_required' || parsed.code === 'iam.team_not_found' || parsed.code === 'iam.team_forbidden'
   );
 }
 

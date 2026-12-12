@@ -11,10 +11,9 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import {
-  cancelPendingLastTeamSync,
   removeTeamFromMyTeamsCache,
   resetPortalTeamQueries,
-  syncMeLastTeamCache,
+  updateTeamInMyTeamsCache,
 } from '#shared/auth/teamLifecycle';
 import { useSwitchTeam } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
@@ -64,9 +63,12 @@ export function TeamLifecycleCard({
 
   const scheduleDeletionMutation = useMutation({
     mutationFn: () => runWithStepUp(() => teamClient.scheduleTeamDeletion({})),
-    onSuccess() {
+    onSuccess(resp) {
       setDeleteConfirmOpen(false);
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTeam(activeTeamId) });
+      if (resp.team) {
+        updateTeamInMyTeamsCache(queryClient, resp.team);
+      }
+      resetPortalTeamQueries(queryClient);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.common_saved());
     },
@@ -78,7 +80,10 @@ export function TeamLifecycleCard({
 
   const restoreTeamMutation = useMutation({
     mutationFn: () => runWithStepUp(() => teamClient.restoreTeam({})),
-    onSuccess() {
+    onSuccess(resp) {
+      if (resp.team) {
+        updateTeamInMyTeamsCache(queryClient, resp.team);
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTeam(activeTeamId) });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
       toast.success(m.common_saved());
@@ -104,8 +109,6 @@ export function TeamLifecycleCard({
       if (nextTeamId) {
         switchTeam(nextTeamId);
       } else {
-        cancelPendingLastTeamSync();
-        syncMeLastTeamCache(queryClient, '');
         setActiveTeamId(null);
         stripExplicitTeamIdFromLocation(
           router?.navigate

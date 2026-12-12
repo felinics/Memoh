@@ -400,10 +400,13 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(isStepUpRequiredError(new Error('unrelated'))).toBe(false);
   });
 
-  it('treats auth.team_required and team forbidden/not-found errors as revoked team access', () => {
-    for (const code of ['auth.team_required', 'iam.team_not_found', 'iam.team_forbidden', 'auth.forbidden']) {
+  it('treats auth.team_required and team forbidden/not-found errors as revoked team access (excluding generic auth.forbidden)', () => {
+    for (const code of ['auth.team_required', 'iam.team_not_found', 'iam.team_forbidden']) {
       expect(isTeamAccessRevokedError(makeApiError({ code, kind: 'permission_denied', status: 403 }))).toBe(true);
     }
+    expect(
+      isTeamAccessRevokedError(makeApiError({ code: 'auth.forbidden', kind: 'permission_denied', status: 403 })),
+    ).toBe(false);
     expect(isTeamAccessRevokedError(makeApiError({ code: 'internal_error', kind: 'internal', status: 500 }))).toBe(
       false,
     );

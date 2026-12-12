@@ -190,7 +190,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
           ) : undefined
         }
       >
-        {invitationsQuery.isPending ? (
+        {Boolean(activeTeamId) && invitationsQuery.isPending ? (
           <SettingsRow>
             <div className="flex w-full items-center justify-between py-1">
               <div className="space-y-1.5">

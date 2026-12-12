@@ -12,86 +12,31 @@ import {
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import {
-  cancelPendingLastTeamSync,
+  getActiveTeamId,
+  getActiveTeamUserId,
+  readUserLastTeamId,
+  setActiveTeamId,
+  writeUserLastTeamId,
+} from '#shared/session/teamStore';
+import {
   prepareAuthenticatedSession,
   removeTeamFromMyTeamsCache,
   resetPortalTeamQueries,
-  schedulePersistLastTeam,
-  syncMeLastTeamCache,
   upsertMyTeamsCache,
 } from './teamLifecycle';
 
-const mocks = vi.hoisted(() => ({
-  setLastTeam: vi.fn<(req: { teamId: string }, opts?: { signal?: AbortSignal }) => Promise<{ lastTeamId: string }>>(),
-}));
-
-vi.mock('#shared/api/clients', () => ({
-  accountClient: { setLastTeam: mocks.setLastTeam },
-}));
-
-describe('teamLifecycle helpers and serialized SetLastTeam queue', () => {
+describe('teamLifecycle cache and session handoff helpers', () => {
   beforeEach(() => {
-    cancelPendingLastTeamSync();
-    vi.clearAllMocks();
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    setActiveTeamId(null);
   });
 
   afterEach(() => {
-    cancelPendingLastTeamSync();
-  });
-
-  it('serializes rapid A -> B -> C switches with latest-wins coalescing', async () => {
-    let resolveFirst!: (val: { lastTeamId: string }) => void;
-    mocks.setLastTeam
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveFirst = resolve;
-          }),
-      )
-      .mockResolvedValueOnce({ lastTeamId: 'tm_c' });
-
-    schedulePersistLastTeam('tm_a');
-    schedulePersistLastTeam('tm_b');
-    schedulePersistLastTeam('tm_c');
-
-    expect(mocks.setLastTeam).toHaveBeenCalledTimes(1);
-    expect(mocks.setLastTeam).toHaveBeenNthCalledWith(1, { teamId: 'tm_a' }, { signal: expect.any(AbortSignal) });
-
-    resolveFirst({ lastTeamId: 'tm_a' });
-    await vi.waitFor(() => {
-      expect(mocks.setLastTeam).toHaveBeenCalledTimes(2);
-    });
-    // Intermediate tm_b was coalesced; tm_c ran strictly after tm_a completed.
-    expect(mocks.setLastTeam).toHaveBeenNthCalledWith(2, { teamId: 'tm_c' }, { signal: expect.any(AbortSignal) });
-  });
-
-  it('aborts in-flight SetLastTeam on logout and still drains a new user switch queued before the old call settles', async () => {
-    let resolveFirst!: (val: { lastTeamId: string }) => void;
-    let firstSignal: AbortSignal | undefined;
-    mocks.setLastTeam
-      .mockImplementationOnce((_req, opts) => {
-        firstSignal = opts?.signal;
-        return new Promise((resolve) => {
-          resolveFirst = resolve;
-        });
-      })
-      .mockResolvedValueOnce({ lastTeamId: 'tm_user_b' });
-
-    schedulePersistLastTeam('tm_user_a');
-    schedulePersistLastTeam('tm_user_a_2');
-    cancelPendingLastTeamSync();
-    expect(firstSignal?.aborted).toBe(true);
-
-    // User B logs in and switches teams before User A's aborted promise settles.
-    schedulePersistLastTeam('tm_user_b');
-    resolveFirst({ lastTeamId: 'tm_user_a' });
-
-    await vi.waitFor(() => {
-      expect(mocks.setLastTeam).toHaveBeenCalledTimes(2);
-    });
-    expect(mocks.setLastTeam).toHaveBeenNthCalledWith(2, { teamId: 'tm_user_b' }, { signal: expect.any(AbortSignal) });
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    setActiveTeamId(null);
   });
 
   it('evicts stale prior-user queries while preserving siteMeta on prepareAuthenticatedSession', () => {
@@ -101,10 +46,7 @@ describe('teamLifecycle helpers and serialized SetLastTeam queue', () => {
       edition: 'oss',
       capabilities: { tenancyMode: TenancyMode.MULTI },
     });
-    qc.setQueryData(
-      portalQueryKeys.me,
-      create(GetMeResponseSchema, { user: create(UserSchema, { id: 'usr_old', lastTeamId: 'tm_old' }) }),
-    );
+    qc.setQueryData(portalQueryKeys.me, create(GetMeResponseSchema, { user: create(UserSchema, { id: 'usr_old' }) }));
     qc.setQueryData(portalQueryKeys.myTeams, create(ListMyTeamsResponseSchema, { items: [] }));
     qc.setQueryData(portalQueryKeys.currentTeam('tm_old'), { team: { id: 'tm_old' } });
 
@@ -120,10 +62,48 @@ describe('teamLifecycle helpers and serialized SetLastTeam queue', () => {
     expect(qc.getQueryData(portalQueryKeys.myTeams)).toBeUndefined();
     expect(qc.getQueryData(portalQueryKeys.currentTeam('tm_old'))).toBeUndefined();
     expect(getActiveTeamId()).toBe('tm_new');
-    setActiveTeamId(null);
+    expect(readUserLastTeamId('usr_new')).toBe('tm_new');
   });
 
-  it('resets only team-scoped queries and updates myTeams and me caches cleanly', () => {
+  it('preserves same-browser localStorage preference on multi-tenant relogin instead of clobbering with server default', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(portalQueryKeys.siteMeta, {
+      edition: 'oss',
+      capabilities: { tenancyMode: TenancyMode.MULTI },
+    });
+    writeUserLastTeamId('usr_returning', 'tm_remembered');
+
+    prepareAuthenticatedSession(qc, {
+      activeTeamId: 'tm_server_default',
+      userId: 'usr_returning',
+    });
+
+    // Tab activeTeamId is cleared so AuthGuard validates and restores tm_remembered from localStorage.
+    expect(getActiveTeamId()).toBeNull();
+    expect(readUserLastTeamId('usr_returning')).toBe('tm_remembered');
+  });
+
+  it('preserves localStorage relogin memory and defers userId binding when siteMeta is not yet cached (OAuth -> MFA/Signup)', () => {
+    const qc = new QueryClient();
+    writeUserLastTeamId('usr_oauth', 'tm_oauth_prev');
+
+    prepareAuthenticatedSession(qc, {
+      activeTeamId: 'tm_default',
+      userId: 'usr_oauth',
+    });
+    expect(getActiveTeamId()).toBeNull();
+    expect(readUserLastTeamId('usr_oauth')).toBe('tm_oauth_prev');
+
+    // Fresh user without prior localStorage gets immediate activeTeamId with userId=null so AuthGuard binds & persists.
+    prepareAuthenticatedSession(qc, {
+      activeTeamId: 'tm_fresh',
+      userId: 'usr_fresh',
+    });
+    expect(getActiveTeamId()).toBe('tm_fresh');
+    expect(getActiveTeamUserId()).toBeNull();
+  });
+
+  it('resets only team-scoped queries and optimistically updates myTeams cache cleanly', () => {
     const qc = new QueryClient();
     const mA = create(TeamMembershipSchema, {
       team: create(TeamSchema, { id: 'tm_a', slug: 'a', displayName: 'A', status: 'ACTIVE' }),
@@ -135,10 +115,7 @@ describe('teamLifecycle helpers and serialized SetLastTeam queue', () => {
     });
 
     qc.setQueryData(portalQueryKeys.siteMeta, { edition: 'oss' });
-    qc.setQueryData(
-      portalQueryKeys.me,
-      create(GetMeResponseSchema, { user: create(UserSchema, { id: 'usr_1', lastTeamId: 'tm_a' }) }),
-    );
+    qc.setQueryData(portalQueryKeys.me, create(GetMeResponseSchema, { user: create(UserSchema, { id: 'usr_1' }) }));
     qc.setQueryData(portalQueryKeys.myTeams, create(ListMyTeamsResponseSchema, { items: [mA] }));
     qc.setQueryData(portalQueryKeys.unreadCount, { unreadCount: 3 });
     qc.setQueryData(portalQueryKeys.currentTeam('tm_a'), { team: mA.team });
@@ -150,7 +127,6 @@ describe('teamLifecycle helpers and serialized SetLastTeam queue', () => {
     expect(qc.getQueryData(portalQueryKeys.currentTeam('tm_a'))).toBeUndefined();
     expect(qc.getQueryData(portalQueryKeys.teamMembers('tm_a', ''))).toBeUndefined();
     expect(qc.getQueryData(portalQueryKeys.grantableScopes(CredentialKind.TEAM_API_KEY, 'tm_a'))).toBeUndefined();
-    // Account-scoped, site, team-list, notifications, and PAT scopes stay intact.
     expect(qc.getQueryData(portalQueryKeys.siteMeta)).toBeDefined();
     expect(qc.getQueryData(portalQueryKeys.me)).toBeDefined();
     expect(qc.getQueryData(portalQueryKeys.myTeams)).toBeDefined();
@@ -160,12 +136,7 @@ describe('teamLifecycle helpers and serialized SetLastTeam queue', () => {
     ).toBeDefined();
 
     upsertMyTeamsCache(qc, mB);
-    expect(qc.getQueryData<typeof ListMyTeamsResponseSchema>(portalQueryKeys.myTeams)).toBeDefined();
     const remaining = removeTeamFromMyTeamsCache(qc, 'tm_a');
     expect(remaining.map((entry) => entry.team?.id)).toEqual(['tm_b']);
-
-    syncMeLastTeamCache(qc, 'tm_b');
-    const me = qc.getQueryData<ReturnType<typeof create<typeof GetMeResponseSchema>>>(portalQueryKeys.me);
-    expect(me?.user?.lastTeamId).toBe('tm_b');
   });
 });

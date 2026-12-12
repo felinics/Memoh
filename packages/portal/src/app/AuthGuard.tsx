@@ -1,6 +1,6 @@
 import { Spinner } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Navigate, Outlet, useLocation } from '@tanstack/react-router';
+import { Navigate, Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
@@ -10,41 +10,36 @@ import { resetPortalTeamQueries } from '#shared/auth/teamLifecycle';
 import { useMeQuery, useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import {
+  buildHrefWithoutTeamId,
   getActiveTeamId,
   getActiveTeamUserId,
-  getConsumedExplicitHref,
-  markExplicitTeamHrefConsumed,
   readExplicitTeamIdFromSearch,
-  readTabTeamRecord,
   readUserLastTeamId,
   resolveTargetTeamId,
   setActiveTeamId,
   useActiveTeamId,
   useActiveTeamUserId,
-  useConsumedExplicitHref,
 } from '#shared/session/teamStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 export function AuthGuard() {
   const m = useMessages();
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const lifecycle = usePortalLifecycle();
   const siteMetaQuery = useSiteMetaQuery();
 
   const meQuery = useMeQuery();
   const userId = meQuery.data?.user?.id ?? null;
-  const serverLastTeamId = meQuery.data?.user?.lastTeamId ?? null;
   const authenticated = Boolean(userId);
   const teamsQuery = useMyTeamsQuery({ enabled: authenticated });
 
   const activeTeamId = useActiveTeamId();
   const activeTeamUserId = useActiveTeamUserId();
-  const consumedExplicitHref = useConsumedExplicitHref();
 
   const explicitTeamParam = readExplicitTeamIdFromSearch(location.searchStr);
-  const explicitKey = explicitTeamParam ? `${location.pathname}${location.searchStr}` : null;
-  const activeExplicitTeamId = explicitKey && consumedExplicitHref !== explicitKey ? explicitTeamParam : null;
+  const strippedHref = buildHrefWithoutTeamId(location.href);
 
   const readyToReconcile =
     authenticated &&
@@ -67,26 +62,20 @@ export function AuthGuard() {
           multiTenant,
           currentActiveTeamId: activeTeamId,
           currentOwnerUserId: activeTeamUserId,
-          explicitTeamId: activeExplicitTeamId,
-          serverLastTeamId,
-          tabRecord: readTabTeamRecord(),
+          explicitTeamId: explicitTeamParam,
           localLastTeamId: readUserLastTeamId(userId),
         })
       : activeTeamId;
 
   const teamChanged = readyToReconcile && activeTeamId !== resolvedTeamId;
   const ownerNeedsBind = readyToReconcile && resolvedTeamId !== null && Boolean(userId) && activeTeamUserId !== userId;
-  const needsTeamReconcile = teamChanged || ownerNeedsBind;
+  const needsTeamReconcile = teamChanged || ownerNeedsBind || (readyToReconcile && strippedHref !== null);
 
   useEffect(() => {
-    if (!explicitKey && getConsumedExplicitHref() !== null) {
-      markExplicitTeamHrefConsumed(null);
-    }
     if (!readyToReconcile || !teamItems) return;
 
     const liveTeamId = getActiveTeamId();
     const liveOwnerId = getActiveTeamUserId();
-    const liveExplicitTeamId = explicitKey && getConsumedExplicitHref() !== explicitKey ? explicitTeamParam : null;
 
     const liveResolved = resolveTargetTeamId({
       userId,
@@ -94,40 +83,39 @@ export function AuthGuard() {
       multiTenant,
       currentActiveTeamId: liveTeamId,
       currentOwnerUserId: liveOwnerId,
-      explicitTeamId: liveExplicitTeamId,
-      serverLastTeamId,
-      tabRecord: readTabTeamRecord(),
+      explicitTeamId: explicitTeamParam,
       localLastTeamId: readUserLastTeamId(userId),
     });
 
     const liveTeamChanged = liveTeamId !== liveResolved;
     const liveOwnerNeedsBind = liveResolved !== null && Boolean(userId) && liveOwnerId !== userId;
-    if (!liveTeamChanged && !liveOwnerNeedsBind) {
-      if (explicitKey && getConsumedExplicitHref() !== explicitKey) {
-        markExplicitTeamHrefConsumed(explicitKey);
+
+    if (liveTeamChanged || liveOwnerNeedsBind) {
+      const appliedExplicit = Boolean(explicitTeamParam && liveResolved === explicitTeamParam);
+      setActiveTeamId(liveResolved, {
+        userId,
+        persistPreference: Boolean(liveResolved && multiTenant && !appliedExplicit),
+      });
+
+      if (liveTeamChanged && liveTeamId !== null) {
+        resetPortalTeamQueries(queryClient);
+        lifecycle.onTeamChanged?.(liveResolved ?? '');
       }
-      return;
     }
 
-    const appliedExplicit = Boolean(liveExplicitTeamId && liveResolved === liveExplicitTeamId);
-    setActiveTeamId(liveResolved, {
-      userId,
-      persistPreference: Boolean(liveResolved && multiTenant && !appliedExplicit),
-      ...(explicitKey ? { consumedExplicitHref: explicitKey } : {}),
-    });
-
-    if (liveTeamChanged && liveTeamId !== null) {
-      resetPortalTeamQueries(queryClient);
-      lifecycle.onTeamChanged?.(liveResolved ?? '');
+    if (strippedHref !== null) {
+      void navigate({ href: strippedHref, replace: true });
     }
   }, [
-    explicitKey,
+    activeTeamId,
+    activeTeamUserId,
     explicitTeamParam,
     lifecycle,
     multiTenant,
+    navigate,
     queryClient,
     readyToReconcile,
-    serverLastTeamId,
+    strippedHref,
     teamItems,
     userId,
   ]);

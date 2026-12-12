@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveLocale } from '#shared/i18n';
 import { setActiveTeamId } from '#shared/session/teamStore';
+import { TeamApiKeysCard } from './TeamApiKeysCard';
 import { TeamInvitationsCard } from './TeamInvitationsCard';
 import { TeamMembersCard } from './TeamMembersCard';
 import { TeamSection } from './TeamSection';
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   getMe: vi.fn<() => Promise<unknown>>(),
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   getCurrentTeam: vi.fn<() => Promise<unknown>>(),
+  listMyTeams: vi.fn<() => Promise<unknown>>(),
   listTeamMembers: vi.fn<(req: unknown) => Promise<unknown>>(),
   updateTeamMemberRole: vi.fn<(req: unknown) => Promise<unknown>>(),
   removeTeamMember: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -35,6 +37,7 @@ vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
   teamClient: {
     getCurrentTeam: mocks.getCurrentTeam,
+    listMyTeams: mocks.listMyTeams,
     listTeamMembers: mocks.listTeamMembers,
     updateTeamMemberRole: mocks.updateTeamMemberRole,
     removeTeamMember: mocks.removeTeamMember,
@@ -73,6 +76,14 @@ describe('Team loading states', () => {
         authMethods: ['password'],
         features: ['iam.multi_team'],
       },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        {
+          team: { id: ACTIVE_TEAM_ID, slug: 'acme', displayName: 'Acme Corp', status: 'ACTIVE' },
+          member: { teamId: ACTIVE_TEAM_ID, userId: 'usr_owner', role: 'OWNER' },
+        },
+      ],
     });
     mocks.listTeamMembers.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
     mocks.listTeamInvitations.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
@@ -253,5 +264,51 @@ describe('Team loading states', () => {
     expect(onInviteOpenChange).not.toHaveBeenCalledWith(false);
 
     resolveCreate({});
+  });
+
+  it('renders zero-team empty state in TeamSection and zero infinite skeletons in team sub-cards when activeTeamId is null', async () => {
+    setActiveTeamId(null);
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
+    });
+
+    const sectionView = wrap(<TeamSection />);
+    expect(await screen.findByText('No active team')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Create team' })).toBeTruthy();
+    expect(sectionView.container.querySelectorAll('.ui-skeleton').length).toBe(0);
+    expect(screen.queryByText('Members')).toBeNull();
+    expect(screen.queryByText('Pending invitations')).toBeNull();
+    expect(screen.queryByText('Team API keys')).toBeNull();
+    cleanup();
+
+    const cardsView = wrap(
+      <>
+        <TeamMembersCard myUserId="usr_1" myRole="" canManageTeam={false} onOpenInvite={() => undefined} />
+        <TeamInvitationsCard canManageTeam={false} inviteOpen={false} onInviteOpenChange={() => undefined} />
+        <TeamApiKeysCard canManageTeam={false} />
+      </>,
+    );
+    expect(cardsView.container.querySelectorAll('.ui-skeleton').length).toBe(0);
+    expect(mocks.listTeamMembers).not.toHaveBeenCalled();
+    expect(mocks.listTeamInvitations).not.toHaveBeenCalled();
+    expect(mocks.listTeamAPIKeys).not.toHaveBeenCalled();
+  });
+
+  it('renders Restore team card from ListMyTeams without calling GetCurrentTeam for PENDING_DELETION owner', async () => {
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        {
+          team: { id: ACTIVE_TEAM_ID, slug: 'acme', displayName: 'Acme Corp', status: 'PENDING_DELETION' },
+          member: { teamId: ACTIVE_TEAM_ID, userId: 'usr_owner', role: 'OWNER' },
+        },
+      ],
+    });
+
+    wrap(<TeamSection />);
+
+    expect(await screen.findByRole('button', { name: 'Restore team' })).toBeTruthy();
+    expect(screen.queryByText('Members')).toBeNull();
+    expect(screen.queryByText('Pending invitations')).toBeNull();
+    expect(screen.queryByText('Team API keys')).toBeNull();
   });
 });

@@ -1,15 +1,14 @@
 import {
   CredentialKind,
-  type GetMeResponse,
   type GetSiteMetaResponse,
   type ListMyTeamsResponse,
+  type Team,
   type TeamMembership,
 } from '@memoh/api-sdk';
 import type { QueryClient } from '@tanstack/react-query';
-import { accountClient } from '#shared/api/clients';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
-import { setActiveTeamId } from '#shared/session/teamStore';
+import { readUserLastTeamId, setActiveTeamId } from '#shared/session/teamStore';
 
 const TEAM_SCOPED_SUBKEYS = new Set(['current', 'members', 'invitations', 'apiKeys']);
 
@@ -27,25 +26,6 @@ export function resetPortalTeamQueries(queryClient: QueryClient): void {
   };
   void queryClient.cancelQueries({ predicate });
   queryClient.removeQueries({ predicate });
-}
-
-/**
- * Updates the cached GetMe user's lastTeamId in place so subsequent reconciliation reads
- * immediately observe the newly selected team before the next server refetch.
- */
-export function syncMeLastTeamCache(queryClient: QueryClient, teamId: string): void {
-  queryClient.setQueryData<GetMeResponse>(portalQueryKeys.me, (prev) => {
-    if (!prev?.user || prev.user.lastTeamId === teamId) {
-      return prev;
-    }
-    return {
-      ...prev,
-      user: {
-        ...prev.user,
-        lastTeamId: teamId,
-      },
-    };
-  });
 }
 
 /**
@@ -93,60 +73,26 @@ export function removeTeamFromMyTeamsCache(
   return remaining;
 }
 
-let inFlightLastTeam = false;
-let queuedLastTeamId: string | null = null;
-let syncEpoch = 0;
-let activeSyncAbort: AbortController | null = null;
-
 /**
- * Cancels any pending or in-flight remote last-team sync (called on logout, session expiry, or account erasure).
+ * Updates a single Team record inside the cached ListMyTeams response (e.g. after scheduling
+ * deletion or restoring a team) so UI transitions immediately without stale status flashes.
  */
-export function cancelPendingLastTeamSync(): void {
-  syncEpoch += 1;
-  queuedLastTeamId = null;
-  activeSyncAbort?.abort();
-  activeSyncAbort = null;
-}
-
-async function flushLastTeamQueue(epoch: number): Promise<void> {
-  if (inFlightLastTeam) return;
-  inFlightLastTeam = true;
-  try {
-    while (queuedLastTeamId !== null && epoch === syncEpoch) {
-      const nextTeamId = queuedLastTeamId;
-      queuedLastTeamId = null;
-      const controller = new AbortController();
-      activeSyncAbort = controller;
-      try {
-        await accountClient.setLastTeam({ teamId: nextTeamId }, { signal: controller.signal });
-      } catch {
-        // Best-effort preference persistence: local tab and user-keyed storage remain authoritative on transient errors.
-      } finally {
-        if (activeSyncAbort === controller) {
-          activeSyncAbort = null;
-        }
-      }
-    }
-  } finally {
-    inFlightLastTeam = false;
-    activeSyncAbort = null;
-    if (queuedLastTeamId !== null) {
-      void flushLastTeamQueue(syncEpoch);
-    }
-  }
-}
-
-/**
- * Serializes SetLastTeam RPCs with latest-wins coalescing so rapid A -> B -> C switches
- * can never commit out of order on the server.
- */
-export function schedulePersistLastTeam(teamId: string): void {
-  const trimmed = teamId.trim();
-  if (!trimmed) return;
-  queuedLastTeamId = trimmed;
-  if (!inFlightLastTeam) {
-    void flushLastTeamQueue(syncEpoch);
-  }
+export function updateTeamInMyTeamsCache(queryClient: QueryClient, team: Team): void {
+  const targetId = team.id;
+  if (!targetId) return;
+  queryClient.setQueryData<ListMyTeamsResponse>(portalQueryKeys.myTeams, (prev) => {
+    if (!prev) return prev;
+    let changed = false;
+    const items = prev.items.map((entry) => {
+      if (entry.team?.id !== targetId) return entry;
+      changed = true;
+      return {
+        ...entry,
+        team,
+      };
+    });
+    return changed ? { ...prev, items } : prev;
+  });
 }
 
 export interface PrepareAuthenticatedSessionOptions {
@@ -156,22 +102,30 @@ export interface PrepareAuthenticatedSessionOptions {
 }
 
 /**
- * Evicts all previous-session cached queries (preserving public siteMeta), cancels stale last-team syncs,
- * and binds the newly authenticated user's landing team before navigating into protected routes.
+ * Cancels and evicts all previous-session cached queries (preserving public siteMeta) and binds
+ * the newly authenticated user's landing team before navigating into protected routes.
  */
 export function prepareAuthenticatedSession(
   queryClient: QueryClient,
   options: PrepareAuthenticatedSessionOptions,
 ): void {
-  cancelPendingLastTeamSync();
   options.onResetSession?.();
-  queryClient.removeQueries({
-    predicate: (query) => query.queryKey[0] !== 'site',
-  });
+  const nonSitePredicate = (query: { readonly queryKey: readonly unknown[] }) => query.queryKey[0] !== 'site';
+  void queryClient.cancelQueries({ predicate: nonSitePredicate });
+  queryClient.removeQueries({ predicate: nonSitePredicate });
   const capabilities = queryClient.getQueryData<GetSiteMetaResponse>(portalQueryKeys.siteMeta)?.capabilities;
   const multiTenant = capabilities ? isMultiTenantDeployment(capabilities) : false;
+  // Preserve same-browser localStorage preference on multi-tenant relogin (including when siteMeta
+  // is not yet cached after an OAuth redirect to MFA) so AuthGuard restores the remembered team;
+  // single-tenant AuthGuard still unconditionally locks to teams[0].
+  if ((!capabilities || multiTenant) && readUserLastTeamId(options.userId)) {
+    setActiveTeamId(null);
+    return;
+  }
+  // When siteMeta is uncached, leave userId unbound (null) so AuthGuard binds userId and persists
+  // localStorage accurately once siteMeta loads.
   setActiveTeamId(options.activeTeamId || null, {
-    userId: options.userId ?? null,
+    userId: capabilities ? (options.userId ?? null) : null,
     persistPreference: Boolean(options.activeTeamId && multiTenant),
   });
 }

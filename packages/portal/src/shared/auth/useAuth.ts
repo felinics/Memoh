@@ -6,12 +6,7 @@ import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import {
-  cancelPendingLastTeamSync,
-  resetPortalTeamQueries,
-  schedulePersistLastTeam,
-  syncMeLastTeamCache,
-} from '#shared/auth/teamLifecycle';
+import { resetPortalTeamQueries } from '#shared/auth/teamLifecycle';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
@@ -52,12 +47,12 @@ export function useMyTeamsQuery(options?: { readonly enabled?: boolean }) {
   });
 }
 
-export function useCurrentTeamQuery() {
+export function useCurrentTeamQuery(options?: { readonly enabled?: boolean }) {
   const activeTeamId = useActiveTeamId();
   return useQuery({
     queryKey: portalQueryKeys.currentTeam(activeTeamId),
     queryFn: () => teamClient.getCurrentTeam({}),
-    enabled: Boolean(activeTeamId),
+    enabled: Boolean(activeTeamId) && (options?.enabled ?? true),
   });
 }
 
@@ -99,51 +94,37 @@ export interface UseSwitchTeamOptions {
   readonly onTeamChanged?: (teamId: string) => void;
 }
 
-export interface SwitchTeamCallOptions {
-  /** Persist last_team_id to backend AccountService/SetLastTeam; defaults to true in multi-tenant deployments. */
-  readonly persistRemote?: boolean;
-  /** Strip any stale ?team_id= query parameter from the address bar; defaults to true. */
-  readonly stripUrlParam?: boolean;
-}
-
 export function useSwitchTeam(options?: UseSwitchTeamOptions) {
   const qc = useQueryClient();
   const lifecycle = usePortalLifecycle();
   const router = useRouter({ warn: false }) as
     | { navigate?: (opts: { href: string; replace?: boolean }) => Promise<void> }
     | undefined;
-  return (nextTeamId: string, callOptions?: SwitchTeamCallOptions) => {
+  return (nextTeamId: string) => {
     const normalized = nextTeamId.trim();
     if (!normalized) return;
 
     const prevTeamId = getActiveTeamId();
     const userId = qc.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id ?? getActiveTeamUserId();
     const capabilities = qc.getQueryData<GetSiteMetaResponse>(portalQueryKeys.siteMeta)?.capabilities;
-    const multiTenant = capabilities ? isMultiTenantDeployment(capabilities) : true;
+    const multiTenant = Boolean(capabilities && isMultiTenantDeployment(capabilities));
 
     setActiveTeamId(normalized, {
       userId,
       persistPreference: multiTenant,
     });
-    if (callOptions?.stripUrlParam !== false) {
-      stripExplicitTeamIdFromLocation(
-        router?.navigate
-          ? (nextHref) => {
-              void router.navigate?.({ href: nextHref, replace: true });
-            }
-          : undefined,
-      );
-    }
+    stripExplicitTeamIdFromLocation(
+      router?.navigate
+        ? (nextHref) => {
+            void router.navigate?.({ href: nextHref, replace: true });
+          }
+        : undefined,
+    );
 
     if (prevTeamId !== normalized) {
       resetPortalTeamQueries(qc);
       lifecycle.onTeamChanged?.(normalized);
       options?.onTeamChanged?.(normalized);
-    }
-
-    if (callOptions?.persistRemote !== false && multiTenant) {
-      syncMeLastTeamCache(qc, normalized);
-      schedulePersistLastTeam(normalized);
     }
   };
 }
@@ -159,11 +140,7 @@ export function useLogoutMutation(options?: UseLogoutMutationOptions) {
 
   return useMutation({
     mutationFn: () => authClient.logout({}),
-    onMutate() {
-      cancelPendingLastTeamSync();
-    },
     async onSettled() {
-      cancelPendingLastTeamSync();
       setActiveTeamId(null);
       clearPendingMfaChallenge();
       clearPendingSignupReturnTo();

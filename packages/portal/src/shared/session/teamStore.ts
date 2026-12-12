@@ -3,14 +3,12 @@ import { create } from 'zustand';
 
 /** Per-tab active team context stored in window.sessionStorage (isolated across browser tabs). */
 export const TAB_TEAM_STORAGE_KEY = 'memoh:tab-team-id';
-/** User-keyed last-visited team map stored in window.localStorage (isolated across accounts on shared devices). */
-export const USER_LAST_TEAM_STORAGE_KEY = 'memoh:last-team-by-user';
-/** URL query parameter recognized as an explicit deep-link team override. */
+/** Same-browser last-visited team stored in window.localStorage (scoped by userId, preserved across normal logout). */
+export const LAST_TEAM_STORAGE_KEY = 'memoh:last-team';
+/** URL query parameter recognized as an explicit one-shot deep-link team override. */
 export const TEAM_ID_QUERY_PARAM = 'team_id';
 
-const MAX_STORED_USERS = 16;
-
-export interface TabTeamRecord {
+export interface ScopedTeamRecord {
   readonly userId: string | null;
   readonly teamId: string;
 }
@@ -18,10 +16,8 @@ export interface TabTeamRecord {
 export interface SetActiveTeamOptions {
   /** Binds the active team to a specific authenticated user ID; omit to preserve existing owner binding. */
   readonly userId?: string | null;
-  /** Also writes the team ID into the user-keyed localStorage preference map when userId is known. */
+  /** Also persists { userId, teamId } to window.localStorage when userId is known. */
   readonly persistPreference?: boolean;
-  /** Records that the explicit ?team_id= query parameter at this href has been consumed. */
-  readonly consumedExplicitHref?: string | null;
 }
 
 export interface ResolveTargetTeamInput {
@@ -31,8 +27,6 @@ export interface ResolveTargetTeamInput {
   readonly currentActiveTeamId: string | null;
   readonly currentOwnerUserId: string | null;
   readonly explicitTeamId?: string | null;
-  readonly serverLastTeamId?: string | null;
-  readonly tabRecord?: TabTeamRecord | null;
   readonly localLastTeamId?: string | null;
 }
 
@@ -45,10 +39,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function readTabTeamRecord(): TabTeamRecord | null {
-  if (typeof window === 'undefined') return null;
+function readScopedRecord(storage: Storage | undefined, key: string): ScopedTeamRecord | null {
+  if (!storage) return null;
   try {
-    const raw = window.sessionStorage.getItem(TAB_TEAM_STORAGE_KEY);
+    const raw = storage.getItem(key);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!isPlainRecord(parsed)) return null;
@@ -61,80 +55,55 @@ export function readTabTeamRecord(): TabTeamRecord | null {
   }
 }
 
-export function writeTabTeamRecord(record: TabTeamRecord | null): void {
-  if (typeof window === 'undefined') return;
+function writeScopedRecord(storage: Storage | undefined, key: string, record: ScopedTeamRecord | null): void {
+  if (!storage) return;
   try {
     if (record?.teamId) {
-      window.sessionStorage.setItem(
-        TAB_TEAM_STORAGE_KEY,
+      storage.setItem(
+        key,
         JSON.stringify({
           userId: normalizeId(record.userId),
           teamId: record.teamId,
         }),
       );
     } else {
-      window.sessionStorage.removeItem(TAB_TEAM_STORAGE_KEY);
+      storage.removeItem(key);
     }
   } catch {
     // Ignore storage restrictions in private browsing mode.
   }
 }
 
-function readUserLastTeamMap(): Map<string, string> {
-  const result = new Map<string, string>();
-  if (typeof window === 'undefined') return result;
-  try {
-    const raw = window.localStorage.getItem(USER_LAST_TEAM_STORAGE_KEY);
-    if (!raw) return result;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isPlainRecord(parsed)) return result;
-    for (const [key, value] of Object.entries(parsed)) {
-      const uid = normalizeId(key);
-      const tid = typeof value === 'string' ? normalizeId(value) : null;
-      if (uid && tid) {
-        result.set(uid, tid);
-      }
-    }
-  } catch {
-    // Ignore corrupt or restricted localStorage.
-  }
-  return result;
+export function readTabTeamRecord(): ScopedTeamRecord | null {
+  if (typeof window === 'undefined') return null;
+  return readScopedRecord(window.sessionStorage, TAB_TEAM_STORAGE_KEY);
 }
 
-function writeUserLastTeamMap(map: Map<string, string>): void {
+export function writeTabTeamRecord(record: ScopedTeamRecord | null): void {
   if (typeof window === 'undefined') return;
-  try {
-    if (map.size === 0) {
-      window.localStorage.removeItem(USER_LAST_TEAM_STORAGE_KEY);
-      return;
-    }
-    const entries = [...map.entries()].slice(-MAX_STORED_USERS);
-    const out: Record<string, string> = {};
-    for (const [uid, tid] of entries) {
-      out[uid] = tid;
-    }
-    window.localStorage.setItem(USER_LAST_TEAM_STORAGE_KEY, JSON.stringify(out));
-  } catch {
-    // Ignore storage restrictions in private browsing mode.
-  }
+  writeScopedRecord(window.sessionStorage, TAB_TEAM_STORAGE_KEY, record);
 }
 
 export function readUserLastTeamId(userId: string | null | undefined): string | null {
   const uid = normalizeId(userId);
-  if (!uid) return null;
-  return readUserLastTeamMap().get(uid) ?? null;
+  if (!uid || typeof window === 'undefined') return null;
+  const record = readScopedRecord(window.localStorage, LAST_TEAM_STORAGE_KEY);
+  if (!record || record.userId !== uid) return null;
+  return record.teamId;
 }
 
 export function writeUserLastTeamId(userId: string | null | undefined, teamId: string | null): void {
   const uid = normalizeId(userId);
-  if (!uid) return;
+  if (!uid || typeof window === 'undefined') return;
   const tid = normalizeId(teamId);
-  const map = readUserLastTeamMap();
-  map.delete(uid);
   if (tid) {
-    map.set(uid, tid);
+    writeScopedRecord(window.localStorage, LAST_TEAM_STORAGE_KEY, { userId: uid, teamId: tid });
+    return;
   }
-  writeUserLastTeamMap(map);
+  const existing = readScopedRecord(window.localStorage, LAST_TEAM_STORAGE_KEY);
+  if (!existing || existing.userId === uid) {
+    writeScopedRecord(window.localStorage, LAST_TEAM_STORAGE_KEY, null);
+  }
 }
 
 export function removeUserLastTeamId(userId: string | null | undefined): void {
@@ -174,23 +143,16 @@ export function stripExplicitTeamIdFromLocation(replaceHref?: (nextHref: string)
   } catch {
     // Ignore history API restrictions in synthetic test environments.
   }
-  markExplicitTeamHrefConsumed(null);
 }
 
 /**
  * Selects a deterministic landing team matching backend ResolveDefaultMembership priority:
- *  1. preferredTeamId when present in teams
- *  2. first healthy ACTIVE non-suspended team
- *  3. first ACTIVE team (suspended lifeline)
- *  4. first visible team (e.g. owner-restorable PENDING_DELETION)
+ *  1. first healthy ACTIVE non-suspended team
+ *  2. first ACTIVE team (suspended lifeline)
+ *  3. first visible team (e.g. owner-restorable PENDING_DELETION)
  */
-export function selectDefaultTeamId(teams: readonly TeamMembership[], preferredTeamId?: string | null): string | null {
+export function selectDefaultTeamId(teams: readonly TeamMembership[]): string | null {
   if (teams.length === 0) return null;
-
-  const preferred = normalizeId(preferredTeamId);
-  if (preferred && teams.some((entry) => entry.team?.id === preferred)) {
-    return preferred;
-  }
 
   let lifelineId: string | null = null;
   let fallbackId: string | null = null;
@@ -215,10 +177,10 @@ export function selectDefaultTeamId(teams: readonly TeamMembership[], preferredT
 }
 
 /**
- * Evaluates the 4-tier team resolution funnel:
+ * Resolves the target team for the current tab:
  *  - Single-tenant always locks to the sole default workspace.
- *  - Multi-tenant resolves: explicit deep-link -> current tab state (same user) ->
- *    server persisted last_team_id -> user-keyed localStorage -> healthy deterministic fallback.
+ *  - Multi-tenant resolves: explicit ?team_id= deep link -> current tab state (same user) ->
+ *    same-browser localStorage preference (same user) -> healthy deterministic fallback.
  */
 export function resolveTargetTeamId(input: ResolveTargetTeamInput): string | null {
   const { teams, multiTenant } = input;
@@ -236,41 +198,25 @@ export function resolveTargetTeamId(input: ResolveTargetTeamInput): string | nul
 
   const uid = normalizeId(input.userId);
 
-  // Tier 1: Explicit deep-link override (e.g. ?team_id=...).
   const explicit = selectable(input.explicitTeamId);
   if (explicit) return explicit;
 
-  // Tier 2: Current tab in-memory team when unbound (post-login handoff) or owned by this user.
   const ownerMatches = !uid || input.currentOwnerUserId === null || input.currentOwnerUserId === uid;
   if (ownerMatches) {
     const current = selectable(input.currentActiveTeamId);
     if (current) return current;
   }
 
-  // Tier 3: Current tab sessionStorage record belonging to this user.
-  if (input.tabRecord && (!uid || input.tabRecord.userId === null || input.tabRecord.userId === uid)) {
-    const fromTab = selectable(input.tabRecord.teamId);
-    if (fromTab) return fromTab;
-  }
-
-  // Tier 4: Server-persisted cross-device preference (GetMe.user.lastTeamId).
-  const fromServer = selectable(input.serverLastTeamId);
-  if (fromServer) return fromServer;
-
-  // Tier 5: User-keyed localStorage fallback.
   const fromLocal = selectable(input.localLastTeamId);
   if (fromLocal) return fromLocal;
 
-  // Tier 6: Deterministic healthy fallback.
   return selectDefaultTeamId(teams);
 }
 
 export interface TeamStoreState {
   readonly activeTeamId: string | null;
   readonly activeTeamUserId: string | null;
-  readonly consumedExplicitHref: string | null;
   readonly setActiveTeamId: (next: string | null, options?: SetActiveTeamOptions) => void;
-  readonly markExplicitTeamHrefConsumed: (href: string | null) => void;
 }
 
 const initialTabRecord = readTabTeamRecord();
@@ -278,40 +224,23 @@ const initialTabRecord = readTabTeamRecord();
 export const useTeamStore = create<TeamStoreState>((set, get) => ({
   activeTeamId: initialTabRecord?.teamId ?? null,
   activeTeamUserId: initialTabRecord?.userId ?? null,
-  consumedExplicitHref: null,
   setActiveTeamId(next, options) {
     const normalized = normalizeId(next);
     const hasExplicitUser = Boolean(options && 'userId' in options);
     const nextUserId = normalized ? (hasExplicitUser ? normalizeId(options?.userId) : get().activeTeamUserId) : null;
-    const nextConsumedHref =
-      options && 'consumedExplicitHref' in options
-        ? (options.consumedExplicitHref ?? null)
-        : normalized === null
-          ? null
-          : get().consumedExplicitHref;
 
     writeTabTeamRecord(normalized ? { userId: nextUserId, teamId: normalized } : null);
     if (options?.persistPreference && normalized && nextUserId) {
       writeUserLastTeamId(nextUserId, normalized);
     }
 
-    if (
-      get().activeTeamId === normalized &&
-      get().activeTeamUserId === nextUserId &&
-      get().consumedExplicitHref === nextConsumedHref
-    ) {
+    if (get().activeTeamId === normalized && get().activeTeamUserId === nextUserId) {
       return;
     }
     set({
       activeTeamId: normalized,
       activeTeamUserId: nextUserId,
-      consumedExplicitHref: nextConsumedHref,
     });
-  },
-  markExplicitTeamHrefConsumed(href) {
-    const normalized = href ?? null;
-    if (get().consumedExplicitHref === normalized) return;
-    set({ consumedExplicitHref: normalized });
   },
 }));
 
@@ -321,14 +250,6 @@ export function getActiveTeamId(): string | null {
 
 export function getActiveTeamUserId(): string | null {
   return useTeamStore.getState().activeTeamUserId;
-}
-
-export function getConsumedExplicitHref(): string | null {
-  return useTeamStore.getState().consumedExplicitHref;
-}
-
-export function markExplicitTeamHrefConsumed(href: string | null): void {
-  useTeamStore.getState().markExplicitTeamHrefConsumed(href);
 }
 
 export function setActiveTeamId(next: string | null, options?: SetActiveTeamOptions): void {
@@ -341,8 +262,4 @@ export function useActiveTeamId(): string | null {
 
 export function useActiveTeamUserId(): string | null {
   return useTeamStore((state) => state.activeTeamUserId);
-}
-
-export function useConsumedExplicitHref(): string | null {
-  return useTeamStore((state) => state.consumedExplicitHref);
 }

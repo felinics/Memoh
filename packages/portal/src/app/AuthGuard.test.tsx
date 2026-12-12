@@ -10,11 +10,11 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveLocale } from '#shared/i18n';
-import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { getActiveTeamId, readUserLastTeamId, setActiveTeamId, writeUserLastTeamId } from '#shared/session/teamStore';
 import { AuthGuard } from './AuthGuard';
 import { RouteFallback } from './RoutePrimitives';
 import { UserAccountMenu } from './UserAccountMenu';
@@ -163,17 +163,18 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     });
   });
 
-  it('reconciles server lastTeamId and explicit ?team_id= before rendering protected outlet children', async () => {
+  it('reconciles explicit ?team_id= before rendering outlet and strips the one-shot query parameter via router', async () => {
     const observedTeams: (string | null)[] = [];
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
 
+    writeUserLastTeamId('usr_1', 'team_2');
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
     });
     mocks.getMe.mockResolvedValue({
-      user: { id: 'usr_1', email: 'alice@example.com', lastTeamId: 'team_2' },
+      user: { id: 'usr_1', email: 'alice@example.com' },
     });
     mocks.listMyTeams.mockResolvedValue({
       items: [
@@ -193,7 +194,7 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     const homeRoute = createRoute({ getParentRoute: () => authRoute, path: '/', component: ChildProbe });
     const router = createRouter({
       routeTree: rootRoute.addChildren([authRoute.addChildren([homeRoute])]),
-      history: createMemoryHistory({ initialEntries: ['/?team_id=team_3'] }),
+      history: createMemoryHistory({ initialEntries: ['/?team_id=team_3&tab=overview'] }),
     });
 
     render(
@@ -205,5 +206,70 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     expect((await screen.findByTestId('team-probe')).textContent).toBe('team_3');
     // Child component must NEVER have mounted with null or stale team ID.
     expect(observedTeams).toEqual(['team_3']);
+    // One-shot ?team_id= is stripped from router location while preserving other query params and usr_1's local preference.
+    expect(router.state.location.searchStr).toBe('?tab=overview');
+    expect(readUserLastTeamId('usr_1')).toBe('team_2');
+  });
+
+  it('recalls same-browser localStorage preference for matching user and clears activeTeamId on zero teams', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    writeUserLastTeamId('usr_1', 'team_2');
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
+    });
+    mocks.getMe.mockResolvedValue({
+      user: { id: 'usr_1', email: 'alice@example.com' },
+    });
+    mocks.listMyTeams.mockResolvedValueOnce({
+      items: [
+        { team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
+        { team: { id: 'team_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
+      ],
+    });
+
+    renderGuardedRoute();
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(getActiveTeamId()).toBe('team_2');
+
+    // When a user has zero teams, AuthGuard clears activeTeamId to null and still renders the protected route.
+    cleanup();
+    setActiveTeamId('team_2', { userId: 'usr_1' });
+    mocks.listMyTeams.mockResolvedValueOnce({ items: [] });
+
+    renderGuardedRoute();
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(getActiveTeamId()).toBeNull();
+    qc.clear();
+  });
+
+  it('recovers without spinner deadlock when activeTeamId is mutated to null or unknown post-mount', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
+    });
+    mocks.getMe.mockResolvedValue({
+      user: { id: 'usr_1', email: 'alice@example.com' },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [{ team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } }],
+    });
+
+    renderGuardedRoute();
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(getActiveTeamId()).toBe('team_1');
+
+    act(() => {
+      setActiveTeamId(null);
+    });
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(getActiveTeamId()).toBe('team_1');
+
+    act(() => {
+      setActiveTeamId('team_removed', { userId: 'usr_1' });
+    });
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(getActiveTeamId()).toBe('team_1');
   });
 });

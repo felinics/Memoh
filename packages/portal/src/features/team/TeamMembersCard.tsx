@@ -136,7 +136,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
           ) : undefined
         }
       >
-        {membersQuery.isPending ? (
+        {Boolean(activeTeamId) && membersQuery.isPending ? (
           <>
             {[0, 1].map((idx) => (
               <SettingsRow key={idx}>

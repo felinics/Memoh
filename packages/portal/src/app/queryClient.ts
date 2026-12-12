@@ -1,13 +1,13 @@
-import { apiRetryDelay, shouldRetryApiError } from '@memoh/api-sdk';
+import { apiRetryDelay, shouldRetryApiError, type ListMyTeamsResponse } from '@memoh/api-sdk';
 import { MutationCache, QueryCache, QueryClient, onlineManager } from '@tanstack/react-query';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
-import { isUnauthenticatedError } from '#shared/api/errors';
+import { isTeamAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
-import { cancelPendingLastTeamSync } from '#shared/auth/teamLifecycle';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
-import { setActiveTeamId } from '#shared/session/teamStore';
+import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 
 const PUBLIC_AUTH_PREFIXES = ['/login', '/signup', '/teams/invites/', '/settings/email-change'] as const;
 
@@ -55,7 +55,27 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
   ensureOnlineManagerSync();
 
   let redirecting = false;
+  let lastRevokedTeamId: string | null = null;
+  let lastRevokedAt = 0;
   let client: QueryClient;
+
+  function handleTeamAccessRevoked(error: unknown) {
+    if (!isTeamAccessRevokedError(error)) return;
+    const activeTeamId = getActiveTeamId();
+    if (!activeTeamId) return;
+    const teams = client.getQueryData<ListMyTeamsResponse>(portalQueryKeys.myTeams)?.items;
+    const activeMembership = teams?.find((entry) => entry.team?.id === activeTeamId);
+    if (activeMembership?.team?.status?.toUpperCase() === 'PENDING_DELETION') {
+      return;
+    }
+    const now = Date.now();
+    if (lastRevokedTeamId === activeTeamId && now - lastRevokedAt < 5000) {
+      return;
+    }
+    lastRevokedTeamId = activeTeamId;
+    lastRevokedAt = now;
+    void client.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
+  }
 
   function handleUnauthenticated(error: unknown) {
     if (!isUnauthenticatedError(error)) return;
@@ -65,7 +85,8 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     if (redirecting) return;
 
     redirecting = true;
-    cancelPendingLastTeamSync();
+    lastRevokedTeamId = null;
+    lastRevokedAt = 0;
     setActiveTeamId(null);
     clearPendingMfaChallenge();
     clearPendingSignupReturnTo();
@@ -93,6 +114,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     queryCache: new QueryCache({
       onError(error) {
         handleUnauthenticated(error);
+        handleTeamAccessRevoked(error);
       },
     }),
     mutationCache: new MutationCache({

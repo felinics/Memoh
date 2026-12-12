@@ -25,7 +25,7 @@ describe('Portal core Paraglide v3 i18n', () => {
     const ja = getMessages('ja-JP');
 
     const keys = Object.keys(en).toSorted();
-    expect(keys).toHaveLength(523);
+    expect(keys).toHaveLength(527);
     expect(Object.keys(zh).toSorted()).toEqual(keys);
     expect(Object.keys(ja).toSorted()).toEqual(keys);
 

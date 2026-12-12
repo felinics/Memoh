@@ -263,9 +263,9 @@ export {
   type PortalSessionEndedReason,
 } from './shared/session/sessionSync';
 export {
+  LAST_TEAM_STORAGE_KEY,
   TAB_TEAM_STORAGE_KEY,
   TEAM_ID_QUERY_PARAM,
-  USER_LAST_TEAM_STORAGE_KEY,
   getActiveTeamId,
   getActiveTeamUserId,
   setActiveTeamId,

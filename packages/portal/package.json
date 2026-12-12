@@ -16,6 +16,7 @@
     "#shared/api/notificationContext": "./src/shared/api/notificationContext.tsx",
     "#shared/api/scopeContext": "./src/shared/api/scopeContext.tsx",
     "#shared/api/*": "./src/shared/api/*.ts",
+    "#shared/auth/CreateTeamDialog": "./src/shared/auth/CreateTeamDialog.tsx",
     "#shared/auth/*": "./src/shared/auth/*.ts",
     "#shared/lib/*": "./src/shared/lib/*.ts",
     "#shared/session/*": "./src/shared/session/*.ts",
