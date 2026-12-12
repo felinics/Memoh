@@ -59,6 +59,12 @@ const SAFE_UI_QUERY_VALUE_PATTERN = /^[a-zA-Z0-9._:-]{1,40}$/;
 const SAFE_QUERY_KEY_PATTERN = /^[a-zA-Z0-9_-]{1,40}$/;
 const SAFE_HASH_ROUTE_PATTERN = /^\/?settings(?:\/[a-z0-9-]{1,32})?$/i;
 const REDACTED_FRAGMENT_PATTERN = /^[a-z0-9_-]{1,12}\[REDACTED\]$/;
+const MALFORMED_PERCENT_ESCAPE_PATTERN = /%(?![0-9a-fA-F]{2})/;
+const VALID_TUNNEL_HOST_LABEL_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const TUNNEL_DIGITS_ONLY_PATTERN = /^[0-9]+$/;
+const MAX_TUNNEL_HOST_LENGTH = 253;
+const MIN_TUNNEL_PORT = 1;
+const MAX_TUNNEL_PORT = 65535;
 
 const DEFAULT_MAX_BUFFERED_EXCEPTIONS = 20;
 const DEFAULT_MAX_BUFFERED_BREADCRUMBS = 30;
@@ -91,6 +97,7 @@ export interface ErrorTrackingInitConfig {
   readonly sampleRate?: number;
   readonly replaySessionSampleRate?: number;
   readonly replayOnErrorSampleRate?: number;
+  readonly tunnel?: string;
 }
 
 export type ErrorTrackerTransportFactory = NonNullable<BrowserOptions["transport"]>;
@@ -116,6 +123,7 @@ export interface ErrorTrackerOptions {
   readonly sampleRate?: number;
   readonly replaySessionSampleRate?: number;
   readonly replayOnErrorSampleRate?: number;
+  readonly tunnel?: string;
   readonly transport?: ErrorTrackerTransport | ErrorTrackerTransportFactory;
   readonly transportOptions?: Partial<ErrorTrackerTransportOptions>;
   readonly pathRedactors?: readonly RegExp[];
@@ -260,6 +268,62 @@ export function resolveReplaySampleRate(
     return 0;
   }
   return candidate > 1 ? 1 : candidate;
+}
+
+/**
+ * Validates and normalizes an optional Sentry tunnel endpoint.
+ * Accepts either a clean same-origin relative path starting with a single "/"
+ * or an absolute https:// URL without userinfo, query string, fragment,
+ * whitespace, control characters, or backslashes; rejects unsafe values as undefined.
+ */
+export function resolveSafeSentryTunnel(raw: string | null | undefined): string | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+  if (hasWhitespaceOrControl(trimmed)) {
+    return undefined;
+  }
+  if (trimmed.includes("?") || trimmed.includes("#") || trimmed.includes("\\")) {
+    return undefined;
+  }
+  if (MALFORMED_PERCENT_ESCAPE_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("://")) {
+      return undefined;
+    }
+    return trimmed;
+  }
+  if (!/^https:\/\/[^/]/i.test(trimmed)) {
+    return undefined;
+  }
+  const afterScheme = trimmed.slice("https://".length);
+  const slashIdx = afterScheme.indexOf("/");
+  const authority = slashIdx >= 0 ? afterScheme.slice(0, slashIdx) : afterScheme;
+  if (authority.includes("@") || !hasValidTunnelAuthority(authority)) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.hostname.length === 0 ||
+      parsed.username.length > 0 ||
+      parsed.password.length > 0 ||
+      parsed.search.length > 0 ||
+      parsed.hash.length > 0
+    ) {
+      return undefined;
+    }
+    return trimmed;
+  } catch {
+    return undefined;
+  }
 }
 
 export function createNoopErrorTracker(): ErrorTracker {
@@ -1200,6 +1264,60 @@ function isSensitiveTagKey(key: string): boolean {
 
 function isValidOtelTraceId(value: string): boolean {
   return TRACE_ID_HEX_PATTERN.test(value) && !ALL_ZERO_TRACE_ID.test(value);
+}
+
+function hasValidTunnelAuthority(authority: string): boolean {
+  let host = authority;
+  let portStr: string | undefined;
+  if (authority.startsWith("[")) {
+    const closeIdx = authority.indexOf("]");
+    if (closeIdx < 0) {
+      return false;
+    }
+    host = authority.slice(0, closeIdx + 1);
+    const rest = authority.slice(closeIdx + 1);
+    if (rest.length > 0) {
+      if (!rest.startsWith(":")) {
+        return false;
+      }
+      portStr = rest.slice(1);
+    }
+  } else {
+    const colonIdx = authority.indexOf(":");
+    if (colonIdx >= 0) {
+      if (authority.indexOf(":", colonIdx + 1) >= 0) {
+        return false;
+      }
+      host = authority.slice(0, colonIdx);
+      portStr = authority.slice(colonIdx + 1);
+    }
+  }
+  if (portStr !== undefined) {
+    if (!TUNNEL_DIGITS_ONLY_PATTERN.test(portStr)) {
+      return false;
+    }
+    const port = Number(portStr);
+    if (!Number.isInteger(port) || port < MIN_TUNNEL_PORT || port > MAX_TUNNEL_PORT) {
+      return false;
+    }
+  }
+  if (host.startsWith("[")) {
+    return host.length > 2;
+  }
+  if (host.length === 0 || host.length > MAX_TUNNEL_HOST_LENGTH) {
+    return false;
+  }
+  return host.split(".").every((label) => VALID_TUNNEL_HOST_LABEL_PATTERN.test(label));
+}
+
+function hasWhitespaceOrControl(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return /\s/.test(value);
 }
 
 function nonEmpty(value: string | null | undefined): string | undefined {

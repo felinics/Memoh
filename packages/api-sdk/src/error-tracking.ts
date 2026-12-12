@@ -25,6 +25,7 @@ import {
   createNoopErrorTracker,
   registerClientPathRedactors,
   resolveReplaySampleRate,
+  resolveSafeSentryTunnel,
   scrubBreadcrumb,
   scrubErrorEvent,
   scrubReplayEvent,
@@ -80,9 +81,12 @@ export function createErrorTracker(
     options?.replayOnErrorSampleRate,
   );
   const hasReplayRates = replaysSessionSampleRate > 0 || replaysOnErrorSampleRate > 0;
+  const tunnel =
+    resolveSafeSentryTunnel(options?.tunnel) ?? resolveSafeSentryTunnel(config?.tunnel);
 
   const initOptions: BrowserOptions = {
     dsn,
+    ...(tunnel ? { tunnel } : {}),
     environment: nonEmpty(config?.environment) ?? nonEmpty(options?.environment),
     release: resolveRelease(config?.release, options?.release),
     sampleRate: resolveSampleRate(config?.sampleRate, options?.sampleRate),

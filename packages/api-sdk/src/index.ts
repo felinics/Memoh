@@ -46,6 +46,7 @@ export {
   createNoopErrorTracker,
   createReactRootErrorHandlers,
   resolveReplaySampleRate,
+  resolveSafeSentryTunnel,
   scrubBreadcrumb,
   scrubErrorEvent,
   scrubReplayEvent,

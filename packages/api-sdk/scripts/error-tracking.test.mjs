@@ -20,6 +20,7 @@ import {
   createNoopErrorTracker,
   createReactRootErrorHandlers,
   initErrorTrackerFromSiteMeta,
+  resolveSafeSentryTunnel,
   scrubBreadcrumb,
   scrubErrorEvent,
   scrubReplayEvent,
@@ -2593,6 +2594,266 @@ test("browser-mode Replay DOM snapshot unmasks [data-sentry-unmask] and unblocks
       Object.defineProperty(process, "type", savedProcessType);
     } else {
       delete process.type;
+    }
+  }
+});
+
+test("resolveSafeSentryTunnel accepts clean same-origin paths and https URLs and rejects unsafe values", () => {
+  assert.equal(resolveSafeSentryTunnel(undefined), undefined);
+  assert.equal(resolveSafeSentryTunnel(null), undefined);
+  assert.equal(resolveSafeSentryTunnel(""), undefined);
+  assert.equal(resolveSafeSentryTunnel("   \t\n "), undefined);
+
+  assert.equal(resolveSafeSentryTunnel("/"), "/");
+  assert.equal(resolveSafeSentryTunnel("/_/t"), "/_/t");
+  assert.equal(resolveSafeSentryTunnel("  /_/t  "), "/_/t");
+  assert.equal(resolveSafeSentryTunnel("/api/v1/sentry-tunnel"), "/api/v1/sentry-tunnel");
+  assert.equal(resolveSafeSentryTunnel("/api/v1%2Ftunnel"), "/api/v1%2Ftunnel");
+  assert.equal(
+    resolveSafeSentryTunnel("https://tunnel.example.com/envelope"),
+    "https://tunnel.example.com/envelope",
+  );
+  assert.equal(
+    resolveSafeSentryTunnel("  https://tunnel.example.com:8443/t  "),
+    "https://tunnel.example.com:8443/t",
+  );
+  assert.equal(
+    resolveSafeSentryTunnel("https://tunnel.example.com:65535/t"),
+    "https://tunnel.example.com:65535/t",
+  );
+  assert.equal(
+    resolveSafeSentryTunnel("https://127.0.0.1/t"),
+    "https://127.0.0.1/t",
+  );
+  assert.equal(
+    resolveSafeSentryTunnel("https://[2001:db8::1]/t"),
+    "https://[2001:db8::1]/t",
+  );
+  assert.equal(
+    resolveSafeSentryTunnel("https://[2001:db8::1]:8443/t"),
+    "https://[2001:db8::1]:8443/t",
+  );
+  assert.equal(
+    resolveSafeSentryTunnel("https://tunnel.example.com/path/@ok"),
+    "https://tunnel.example.com/path/@ok",
+  );
+
+  for (const unsafe of [
+    "//evil.com/t",
+    "///evil.com/t",
+    "/\\evil.com/t",
+    "/foo://bar",
+    "/_/t?a=1",
+    "/_/t?",
+    "/_/t#frag",
+    "/_/t#",
+    "/_/t bad",
+    "/_/t\x00",
+    "/_/t\nfoo",
+    "/_/t\u00a0foo",
+    "/%ZZ",
+    "/%2",
+    "/%",
+    "tunnel/relative",
+    "http://remote.example/t",
+    "http://localhost:8080/t",
+    "javascript:alert(1)",
+    "data:text/plain,abc",
+    "https://user:pass@t.example/x",
+    "https://user@t.example/x",
+    "https://@t.example/x",
+    "https:///t",
+    "https://:443/t",
+    "https://tunnel.example.com:0/t",
+    "https://tunnel.example.com:65536/t",
+    "https://tunnel.example.com:99999/t",
+    "https://tunnel.example.com:/t",
+    "https://tunnel.example.com:abc/t",
+    "https://evil.com<script>/t",
+    'https://evil"com/t',
+    "https://evil{com}/t",
+    "https://evil|com/t",
+    "https://evil%20com/t",
+    "https://-bad.example/t",
+    "https://foo..bar/t",
+    "https://999.999.999.999/t",
+    "https://[invalid]/t",
+    "https://[2001:db8::1]:99999/t",
+    "https://tunnel.example.com/%ZZ",
+    "https:t.example/x",
+    "https://t.example/x?a=1",
+    "https://t.example/x#frag",
+    "https://t.example\\x",
+    "https://t.example/x y",
+    "https://t.example/\x7f",
+  ]) {
+    assert.equal(resolveSafeSentryTunnel(unsafe), undefined, `expected unsafe tunnel rejected: ${JSON.stringify(unsafe)}`);
+  }
+});
+
+test("createErrorTracker and initErrorTrackerFromSiteMeta route valid tunnels, put dsn in envelope header, override via options.tunnel, and fall back safely when empty or unsafe", async () => {
+  function createCapturingFactory() {
+    let capturedOptions;
+    const envelopes = [];
+    const factory = (transportOptions) => {
+      capturedOptions = transportOptions;
+      return {
+        async send(envelope) {
+          envelopes.push(envelope);
+          return { statusCode: 200 };
+        },
+        async flush() {
+          return true;
+        },
+      };
+    };
+    return {
+      factory,
+      getOptions: () => capturedOptions,
+      envelopes,
+    };
+  }
+
+  // 1. Valid same-origin relative path routes to /_/t with dsn in envelope header and application/x-sentry-envelope.
+  const relCap = createCapturingFactory();
+  const relTracker = initErrorTrackerFromSiteMeta(
+    create(GetSiteMetaResponseSchema, {
+      edition: "oss",
+      errorTracking: create(ErrorTrackingConfigSchema, {
+        dsn: TEST_DSN,
+        environment: "prod",
+        release: "v2.0.0",
+        sampleRate: 1.0,
+        tunnel: "/_/t",
+      }),
+    }),
+    { transport: relCap.factory },
+  );
+  assert.equal(relTracker.enabled, true);
+  assert.equal(relCap.getOptions()?.url, "/_/t");
+  assert.equal(relCap.getOptions()?.headers?.["Content-Type"], "application/x-sentry-envelope");
+  relTracker.captureException(new Error("relative tunnel boom"));
+  await relTracker.flush(1000);
+  assert.ok(relCap.envelopes.length >= 1, "expected envelope sent via relative tunnel");
+  assert.equal(relCap.envelopes[0][0].dsn, TEST_DSN);
+  await relTracker.close(1000);
+
+  // 2. Valid https:// tunnel URL routes to that URL with dsn in envelope header.
+  const httpsCap = createCapturingFactory();
+  const httpsTracker = createErrorTracker(
+    {
+      dsn: TEST_DSN,
+      environment: "prod",
+      sampleRate: 1.0,
+      tunnel: "https://tunnel.example.com/envelope",
+    },
+    { transport: httpsCap.factory },
+  );
+  assert.equal(httpsTracker.enabled, true);
+  assert.equal(httpsCap.getOptions()?.url, "https://tunnel.example.com/envelope");
+  httpsTracker.captureException(new Error("https tunnel boom"));
+  await httpsTracker.flush(1000);
+  assert.ok(httpsCap.envelopes.length >= 1, "expected envelope sent via https tunnel");
+  assert.equal(httpsCap.envelopes[0][0].dsn, TEST_DSN);
+  await httpsTracker.close(1000);
+
+  // 3. options.tunnel overrides config.tunnel.
+  const overrideCap = createCapturingFactory();
+  const overrideTracker = initErrorTrackerFromSiteMeta(
+    {
+      edition: "oss",
+      errorTracking: {
+        dsn: TEST_DSN,
+        environment: "prod",
+        sampleRate: 1.0,
+        tunnel: "/_/from-meta",
+      },
+    },
+    {
+      tunnel: "https://override-tunnel.example.com/ingest",
+      transport: overrideCap.factory,
+    },
+  );
+  assert.equal(overrideTracker.enabled, true);
+  assert.equal(overrideCap.getOptions()?.url, "https://override-tunnel.example.com/ingest");
+  await overrideTracker.close(1000);
+
+  // 4. Empty or omitted tunnel preserves direct DSN ingest.
+  const directCap = createCapturingFactory();
+  const directTracker = createErrorTracker(
+    { dsn: TEST_DSN, environment: "prod", sampleRate: 1.0 },
+    { transport: directCap.factory },
+  );
+  assert.equal(directTracker.enabled, true);
+  assert.ok(
+    directCap.getOptions()?.url?.startsWith("https://sentry.example.invalid/api/42/envelope/"),
+    `expected direct DSN ingest URL, got ${directCap.getOptions()?.url}`,
+  );
+  assert.equal(directCap.getOptions()?.headers?.["Content-Type"], undefined);
+  await directTracker.close(1000);
+
+  // 5. Unsafe tunnel strings are rejected and safely fall back to direct DSN ingest.
+  for (const unsafe of [
+    "//evil.com/t",
+    "http://remote.example/t",
+    "javascript:alert(1)",
+    "https://user:pass@t.example/x",
+    "/_/t?a=1",
+    "/_/t#frag",
+    "/_/t bad",
+  ]) {
+    const unsafeCap = createCapturingFactory();
+    const unsafeTracker = createErrorTracker(
+      { dsn: TEST_DSN, environment: "prod", sampleRate: 1.0, tunnel: unsafe },
+      { transport: unsafeCap.factory },
+    );
+    assert.equal(unsafeTracker.enabled, true);
+    assert.ok(
+      unsafeCap.getOptions()?.url?.startsWith("https://sentry.example.invalid/api/42/envelope/"),
+      `expected direct DSN fallback for unsafe tunnel ${JSON.stringify(unsafe)}, got ${unsafeCap.getOptions()?.url}`,
+    );
+    await unsafeTracker.close(1000);
+  }
+
+  // 6. Default makeFetchTransport routes POST requests to the same-origin tunnel with dsn in the envelope header.
+  const savedFetchDesc = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+  const fetchCalls = [];
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    writable: true,
+    value: async (url, init) => {
+      fetchCalls.push({ url, init });
+      return new Response(null, { status: 200 });
+    },
+  });
+  try {
+    const fetchTracker = createErrorTracker({
+      dsn: TEST_DSN,
+      environment: "prod",
+      sampleRate: 1.0,
+      tunnel: "/_/t",
+    });
+    assert.equal(fetchTracker.enabled, true);
+    fetchTracker.captureException(new Error("makeFetchTransport tunnel boom"));
+    await fetchTracker.flush(1000);
+    await fetchTracker.close(1000);
+
+    assert.ok(fetchCalls.length >= 1, "expected default makeFetchTransport to issue fetch");
+    const firstCall = fetchCalls[0];
+    assert.equal(firstCall.url, "/_/t");
+    assert.equal(firstCall.init?.method, "POST");
+    assert.equal(firstCall.init?.headers?.["Content-Type"], "application/x-sentry-envelope");
+    const rawBody =
+      typeof firstCall.init?.body === "string"
+        ? firstCall.init.body
+        : new TextDecoder().decode(firstCall.init?.body);
+    const headerLine = JSON.parse(rawBody.split("\n")[0]);
+    assert.equal(headerLine.dsn, TEST_DSN);
+  } finally {
+    if (savedFetchDesc) {
+      Object.defineProperty(globalThis, "fetch", savedFetchDesc);
+    } else {
+      delete globalThis.fetch;
     }
   }
 });
