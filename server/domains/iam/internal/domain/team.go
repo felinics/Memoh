@@ -96,18 +96,10 @@ func (t *Team) IsSelectableBy(role public.Role) bool {
 }
 
 // ResolveDefaultMembership selects the user's landing team membership using a deterministic priority order:
-//  1. preferred team if present and selectable
-//  2. first healthy ACTIVE (non-suspended) team
-//  3. first ACTIVE team (suspended lifeline)
-//  4. first restorable PENDING_DELETION team owned by the user
-func ResolveDefaultMembership(preferred *public.TeamID, teams []public.Membership) (public.Membership, bool) {
-	if preferred != nil && !preferred.IsZero() {
-		for _, m := range teams {
-			if m.Team.ID == *preferred && RehydrateTeam(m.Team, nil).IsSelectableBy(m.Member.Role) {
-				return m, true
-			}
-		}
-	}
+//  1. first healthy ACTIVE (non-suspended) team
+//  2. first ACTIVE team (suspended lifeline)
+//  3. first restorable PENDING_DELETION team owned by the user
+func ResolveDefaultMembership(teams []public.Membership) (public.Membership, bool) {
 	var lifeline, restorable *public.Membership
 	for i := range teams {
 		m := &teams[i]

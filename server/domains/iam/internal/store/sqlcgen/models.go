@@ -139,7 +139,6 @@ type IamUser struct {
 	DisplayName          string
 	Status               string
 	Locale               string
-	LastTeamID           *uuid.UUID
 	CredentialsRevokedAt *time.Time
 	CreatedAt            time.Time
 	UpdatedAt            time.Time

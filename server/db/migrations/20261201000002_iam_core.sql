@@ -10,7 +10,6 @@ CREATE TABLE public.iam_users (
     status TEXT NOT NULL DEFAULT 'ACTIVE'
         CHECK (status IN ('ACTIVE', 'SUSPENDED', 'DELETED_TOMBSTONE')),
     locale TEXT NOT NULL DEFAULT 'en-US',
-    last_team_id UUID,
     credentials_revoked_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -42,10 +41,6 @@ CREATE TABLE public.iam_teams (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-ALTER TABLE public.iam_users
-    ADD CONSTRAINT fk_iam_users_last_team
-    FOREIGN KEY (last_team_id) REFERENCES public.iam_teams(id);
 
 CREATE INDEX idx_iam_teams_created
     ON public.iam_teams (created_at DESC, id DESC);
@@ -615,6 +610,5 @@ DROP TABLE IF EXISTS public.iam_team_invitations;
 DROP TABLE IF EXISTS public.iam_otp_challenges;
 DROP POLICY IF EXISTS iam_teams_read ON public.iam_teams;
 DROP TABLE IF EXISTS public.iam_team_members;
-ALTER TABLE public.iam_users DROP CONSTRAINT IF EXISTS fk_iam_users_last_team;
 DROP TABLE IF EXISTS public.iam_teams;
 DROP TABLE IF EXISTS public.iam_users;

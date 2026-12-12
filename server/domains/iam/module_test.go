@@ -98,7 +98,7 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"GetPendingSignup": pubRule, "CompleteSignup": pubRule, "CancelPendingSignup": pubRule,
 	}
 	accountRules := map[string]expectedRule{
-		"GetMe": reqRule(authctx.SelfRead), "UpdateMyProfile": reqRule(""), "SetLastTeam": reqRule(""), "DeleteMyAccount": reqRule(""),
+		"GetMe": reqRule(authctx.SelfRead), "UpdateMyProfile": reqRule(""), "DeleteMyAccount": reqRule(""),
 		"ListSessions": reqRule(""), "RevokeSession": reqRule(""), "RevokeOtherSessions": reqRule(""),
 		"BeginPasskeyRegistration": reqRule(""), "FinishPasskeyRegistration": reqRule(""),
 		"ListPasskeys": reqRule(""), "RenamePasskey": reqRule(""), "DeletePasskey": reqRule(""),

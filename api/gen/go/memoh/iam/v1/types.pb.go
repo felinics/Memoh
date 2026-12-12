@@ -196,7 +196,6 @@ type User struct {
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	Locale        string                 `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`
 	Status        string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
-	LastTeamId    string                 `protobuf:"bytes,7,opt,name=last_team_id,json=lastTeamId,proto3" json:"last_team_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -269,13 +268,6 @@ func (x *User) GetLocale() string {
 func (x *User) GetStatus() string {
 	if x != nil {
 		return x.Status
-	}
-	return ""
-}
-
-func (x *User) GetLastTeamId() string {
-	if x != nil {
-		return x.LastTeamId
 	}
 	return ""
 }
@@ -1541,7 +1533,7 @@ var File_memoh_iam_v1_types_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
-	"\x18memoh/iam/v1/types.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdc\x01\n" +
+	"\x18memoh/iam/v1/types.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xba\x01\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12!\n" +
@@ -1549,9 +1541,7 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x16\n" +
 	"\x06locale\x18\x05 \x01(\tR\x06locale\x12\x16\n" +
-	"\x06status\x18\x06 \x01(\tR\x06status\x12 \n" +
-	"\flast_team_id\x18\a \x01(\tR\n" +
-	"lastTeamId\"\xdb\x02\n" +
+	"\x06status\x18\x06 \x01(\tR\x06status\"\xdb\x02\n" +
 	"\x04Team\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12!\n" +

@@ -217,34 +217,6 @@ func (r *UserRepo) UpdateUserProfile(_ context.Context, _ db.GlobalExec, id publ
 	return u, nil
 }
 
-func (r *UserRepo) UpdateUserLastTeamID(_ context.Context, _ db.GlobalExec, id public.UserID, teamID *public.TeamID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	u, ok := r.users[id]
-	if !ok || u.Status != public.UserActive {
-		return nil
-	}
-	if teamID == nil || teamID.IsZero() {
-		u.LastTeamID = nil
-	} else {
-		u.LastTeamID = new(*teamID)
-	}
-	r.users[id] = u
-	return nil
-}
-
-func (r *UserRepo) ClearUserLastTeamIfNotMember(_ context.Context, _ db.GlobalExec, userID public.UserID, teamID public.TeamID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	u, ok := r.users[userID]
-	if !ok || u.LastTeamID == nil || *u.LastTeamID != teamID {
-		return nil
-	}
-	u.LastTeamID = nil
-	r.users[userID] = u
-	return nil
-}
-
 func (r *UserRepo) UpdateUserStatus(_ context.Context, _ db.GlobalExec, id public.UserID, status public.UserStatus, updatedAt time.Time) (public.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -282,7 +254,6 @@ func (r *UserRepo) TombstoneCustomer(_ context.Context, _ db.GlobalTx, user publ
 	if user.CredentialsRevokedAt == nil || at.After(*user.CredentialsRevokedAt) {
 		user.CredentialsRevokedAt = new(at)
 	}
-	user.LastTeamID = nil
 	r.users[user.ID] = user
 	r.tombstoned = true
 	return nil

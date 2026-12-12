@@ -167,26 +167,6 @@ func (s *Store) UpdateUserProfile(ctx context.Context, exec db.GlobalExec, id pu
 	return toDomainUser(row), nil
 }
 
-// UpdateUserLastTeamID persists the active user's preferred landing team without modifying updated_at.
-func (s *Store) UpdateUserLastTeamID(ctx context.Context, exec db.GlobalExec, id public.UserID, teamID *public.TeamID) error {
-	var rawTeamID *uuid.UUID
-	if teamID != nil && !teamID.IsZero() {
-		rawTeamID = new(teamID.UUID())
-	}
-	return storeError(s.q.UpdateUserLastTeamID(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.UpdateUserLastTeamIDParams{
-		LastTeamID: rawTeamID,
-		ID:         id.UUID(),
-	}), "failed to update user last team")
-}
-
-// ClearUserLastTeamIfNotMember clears last_team_id when it matches teamID and userID no longer belongs to that team.
-func (s *Store) ClearUserLastTeamIfNotMember(ctx context.Context, exec db.GlobalExec, userID public.UserID, teamID public.TeamID) error {
-	return storeError(s.q.ClearUserLastTeamIfNotMember(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.ClearUserLastTeamIfNotMemberParams{
-		UserID: userID.UUID(),
-		TeamID: teamID.UUID(),
-	}), "failed to clear user last team")
-}
-
 // InsertTeam persists a new tenant team in iam_teams inside a team-scoped RLS transaction.
 func (s *Store) InsertTeam(ctx context.Context, tx db.Tx, team public.Team) (public.Team, error) {
 	pgxTx := raw.UnwrapTx(tx)
@@ -379,10 +359,6 @@ func (s *Store) listTeamMembers(ctx context.Context, dbtx sqlcgen.DBTX, teamID p
 }
 
 func toDomainUser(row sqlcgen.IamUser) public.User {
-	var lastTeamID *public.TeamID
-	if row.LastTeamID != nil && *row.LastTeamID != uuid.Nil() {
-		lastTeamID = new(public.TeamIDFromUUID(*row.LastTeamID))
-	}
 	return public.User{
 		ID:                   public.UserIDFromUUID(row.ID),
 		Email:                row.Email,
@@ -390,7 +366,6 @@ func toDomainUser(row sqlcgen.IamUser) public.User {
 		DisplayName:          row.DisplayName,
 		Status:               public.UserStatus(row.Status),
 		Locale:               row.Locale,
-		LastTeamID:           lastTeamID,
 		CredentialsRevokedAt: row.CredentialsRevokedAt,
 		CreatedAt:            row.CreatedAt,
 		UpdatedAt:            row.UpdatedAt,

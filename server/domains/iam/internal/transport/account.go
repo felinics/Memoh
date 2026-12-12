@@ -82,27 +82,6 @@ func (h *AccountHandler) UpdateMyProfile(ctx context.Context, req *iamv1.UpdateM
 	return &iamv1.UpdateMyProfileResponse{User: toProtoUser(out)}, nil
 }
 
-// SetLastTeam persists the authenticated customer's preferred landing team after validating membership.
-func (h *AccountHandler) SetLastTeam(ctx context.Context, req *iamv1.SetLastTeamRequest) (*iamv1.SetLastTeamResponse, error) {
-	userID, err := customerUserPrincipal(ctx)
-	if err != nil {
-		return nil, err
-	}
-	trimmed := strings.TrimSpace(req.GetTeamId())
-	if trimmed == "" {
-		return nil, apperr.FieldError(public.CodeInvalidInput, "team_id is required", "team_id", apperr.ViolationRequired, "team_id is required")
-	}
-	teamID, err := parseTeamIDParam(trimmed)
-	if err != nil {
-		return nil, wrapFieldErrorFrom(err, "team_id", "valid team_id is required")
-	}
-	saved, err := h.identity.SetLastTeam(ctx, userID, teamID)
-	if err != nil {
-		return nil, err
-	}
-	return &iamv1.SetLastTeamResponse{LastTeamId: saved.String()}, nil
-}
-
 // DeleteMyAccount erases the signed-in customer's credentials and clears the browser cookie.
 func (h *AccountHandler) DeleteMyAccount(ctx context.Context, _ *iamv1.DeleteMyAccountRequest) (*iamv1.DeleteMyAccountResponse, error) {
 	actor, err := factorActor(ctx)

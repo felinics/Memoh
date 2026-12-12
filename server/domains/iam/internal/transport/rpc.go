@@ -69,7 +69,6 @@ type AuthFederationService interface {
 type AccountIdentityService interface {
 	GetMe(ctx context.Context, userID public.UserID, sessionID uuid.UUID) (public.User, *time.Time, error)
 	UpdateMyProfile(ctx context.Context, in public.UpdateMyProfileInput) (public.User, error)
-	SetLastTeam(ctx context.Context, userID public.UserID, teamID public.TeamID) (public.TeamID, error)
 	DeleteMyAccount(ctx context.Context, actor public.SessionActor) error
 	ListSessions(ctx context.Context, in public.ListSessionsInput) (public.ListSessionsResult, error)
 	RevokeSession(ctx context.Context, userID public.UserID, id uuid.UUID) error

@@ -24,14 +24,6 @@ message UpdateMyProfileResponse {
   User user = 1;
 }
 
-message SetLastTeamRequest {
-  string team_id = 1;
-}
-
-message SetLastTeamResponse {
-  string last_team_id = 1;
-}
-
 message DeleteMyAccountRequest {}
 
 message DeleteMyAccountResponse {}
@@ -238,13 +230,6 @@ service AccountService {
   }
 
   rpc UpdateMyProfile(UpdateMyProfileRequest) returns (UpdateMyProfileResponse) {
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_ACCOUNT
-    };
-  }
-
-  rpc SetLastTeam(SetLastTeamRequest) returns (SetLastTeamResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_ACCOUNT

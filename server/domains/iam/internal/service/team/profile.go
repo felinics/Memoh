@@ -152,13 +152,7 @@ func (s *Service) createTeamInTx(
 		}
 		var persistErr error
 		out, persistErr = s.PersistNewTeam(ctx, tx, teamAgg, createdEvt)
-		if persistErr != nil {
-			return persistErr
-		}
-		if s.users != nil {
-			return s.users.UpdateUserLastTeamID(ctx, tx, ownerID, &out.Team.ID)
-		}
-		return nil
+		return persistErr
 	})
 	return out, err
 }

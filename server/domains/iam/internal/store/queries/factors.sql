@@ -1,5 +1,5 @@
 -- name: LockCustomer :one
-SELECT id, email, email_normalized, display_name, status, locale, last_team_id, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1 FOR UPDATE;
+SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1 FOR UPDATE;
 
 -- name: LockCustomerSession :one
 SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at

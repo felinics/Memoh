@@ -8,7 +8,6 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
@@ -387,35 +386,33 @@ func TestBeginEmailChangeIndependentRateLimitBuckets(t *testing.T) {
 	_ = apperrtest.RequireError(t, err, apperr.KindRateLimited, public.CodeRateLimited)
 }
 
-func TestSetLastTeamAndLoginDefaultResolution(t *testing.T) {
+func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
 	t.Parallel()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	user := iamtest.NewTestUser(func(u *public.User) { u.Email, u.EmailNormalized = "landing@example.com", "landing@example.com" })
+	otherUser := iamtest.NewTestUser(func(u *public.User) { u.Email, u.EmailNormalized = "owner@example.com", "owner@example.com" })
 
-	now := iamtest.DefaultNow()
-	user := iamtest.NewTestUser(func(u *public.User) {
-		u.Email, u.EmailNormalized = "switcher@example.com", "switcher@example.com"
+	suspendedTeam := iamtest.NewTestTeam(user.ID, func(tm *public.Team) {
+		tm.Slug, tm.DisplayName = "team-suspended", "Suspended Team"
+		tm.SuspendedAt = new(now.Add(-time.Hour))
 	})
-	otherUser := iamtest.NewTestUser(func(u *public.User) {
-		u.Email, u.EmailNormalized = "outsider@example.com", "outsider@example.com"
-	})
-	teamA := iamtest.NewTestTeam(user.ID, func(tm *public.Team) { tm.Slug, tm.DisplayName = "team-a", "Team A" })
-	teamB := iamtest.NewTestTeam(user.ID, func(tm *public.Team) { tm.Slug, tm.DisplayName = "team-b", "Team B" })
-	teamPendingMember := iamtest.NewTestTeam(otherUser.ID, func(tm *public.Team) {
-		tm.Slug, tm.DisplayName = "team-pending", "Pending Team"
+	pendingMemberTeam := iamtest.NewTestTeam(otherUser.ID, func(tm *public.Team) {
+		tm.Slug, tm.DisplayName = "team-pending-member", "Pending Member Team"
 		tm.Status = public.TeamPendingDeletion
 		tm.DeleteAfter = new(now.Add(24 * time.Hour))
 	})
-	teamOther := iamtest.NewTestTeam(otherUser.ID, func(tm *public.Team) { tm.Slug, tm.DisplayName = "team-other", "Other Team" })
+	healthyTeam := iamtest.NewTestTeam(user.ID, func(tm *public.Team) {
+		tm.Slug, tm.DisplayName = "team-healthy", "Healthy Team"
+	})
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user, otherUser)
-	st.Teams.SeedTeam(teamA)
-	st.Teams.SeedTeam(teamB)
-	st.Teams.SeedTeam(teamPendingMember)
-	st.Teams.SeedTeam(teamOther)
-	st.Teams.SeedMember(public.TeamMember{TeamID: teamA.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now.Add(-2 * time.Hour)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: teamB.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-time.Hour)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: teamPendingMember.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-30 * time.Minute)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: teamOther.ID, UserID: otherUser.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Teams.SeedTeam(suspendedTeam)
+	st.Teams.SeedTeam(pendingMemberTeam)
+	st.Teams.SeedTeam(healthyTeam)
+	st.Teams.SeedMember(public.TeamMember{TeamID: suspendedTeam.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now.Add(-3 * time.Hour)})
+	st.Teams.SeedMember(public.TeamMember{TeamID: pendingMemberTeam.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-2 * time.Hour)})
+	st.Teams.SeedMember(public.TeamMember{TeamID: healthyTeam.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-time.Hour)})
 
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	pub := &eventstest.FakePublisher{}
@@ -423,114 +420,34 @@ func TestSetLastTeamAndLoginDefaultResolution(t *testing.T) {
 	settings := shared.CustomerSettings{SessionTTL: 24 * time.Hour}
 	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
-	svc := identity.New(identity.Deps{
-		Users:       st.Users,
-		TeamMembers: st.Teams,
-		SessionRepo: st.Sessions,
-		Sessions:    sessions,
-		Security:    security,
-		Clock:       clock,
-		Settings:    settings,
-	})
 
-	// 1. SetLastTeam rejects non-member team and non-owner PENDING_DELETION team.
-	_, err := svc.SetLastTeam(t.Context(), user.ID, teamOther.ID)
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
-	_, err = svc.SetLastTeam(t.Context(), user.ID, teamPendingMember.ID)
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
-
-	// 2. SetLastTeam persists a valid membership and GetMe + CompleteSessionLogin honor it.
-	saved, err := svc.SetLastTeam(t.Context(), user.ID, teamB.ID)
-	if err != nil || saved != teamB.ID {
-		t.Fatalf("SetLastTeam(teamB) = (%v, %v)", saved, err)
-	}
-	meUser, _, err := svc.GetMe(t.Context(), user.ID, uuid.Nil())
-	if err != nil || meUser.LastTeamID == nil || *meUser.LastTeamID != teamB.ID {
-		t.Fatalf("GetMe after SetLastTeam = (%+v, %v), want LastTeamID=%v", meUser.LastTeamID, err, teamB.ID)
-	}
+	// 1. Login skips suspended and non-owner PENDING_DELETION teams, landing on the healthy ACTIVE team.
 	var loginRes public.LoginResult
-	if loginTxErr := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		var loginErr error
-		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, meUser, public.LoginClient{ClientIP: "198.51.100.1"}, false)
-		return loginErr
-	}); loginTxErr != nil {
-		t.Fatalf("CompleteSessionLogin failed: %v", loginTxErr)
-	}
-	if loginRes.Membership == nil || loginRes.Membership.Team.ID != teamB.ID {
-		t.Fatalf("CompleteSessionLogin landed on %+v, want teamB=%v", loginRes.Membership, teamB.ID)
-	}
-
-	// 3. After removing membership from teamB, GetMe and CompleteSessionLogin hide stale LastTeamID and fall back to teamA.
-	if _, delErr := st.Teams.DeleteTeamMember(t.Context(), db.Tx{}, teamB.ID, user.ID); delErr != nil {
-		t.Fatalf("DeleteTeamMember failed: %v", delErr)
-	}
-	meAfterRemoval, _, err := svc.GetMe(t.Context(), user.ID, uuid.Nil())
-	if err != nil || meAfterRemoval.LastTeamID != nil {
-		t.Fatalf("GetMe after membership removal = (%v, %v), want nil LastTeamID", meAfterRemoval.LastTeamID, err)
-	}
-	storedUser, _ := st.Users.Get(user.ID) // Raw DB still holds stale teamB; login must sanitize and fall back to teamA.
 	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var loginErr error
-		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, storedUser, public.LoginClient{ClientIP: "198.51.100.1"}, false)
+		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1"}, false)
 		return loginErr
 	}); err != nil {
-		t.Fatalf("CompleteSessionLogin after removal failed: %v", err)
+		t.Fatalf("CompleteSessionLogin failed: %v", err)
 	}
-	if loginRes.Membership == nil || loginRes.Membership.Team.ID != teamA.ID || loginRes.User.LastTeamID != nil {
-		t.Fatalf("CompleteSessionLogin fallback = (membership=%+v, lastTeam=%v), want teamA and nil LastTeamID", loginRes.Membership, loginRes.User.LastTeamID)
+	if loginRes.Membership == nil || loginRes.Membership.Team.ID != healthyTeam.ID {
+		t.Fatalf("CompleteSessionLogin landed on %+v, want healthyTeam=%v", loginRes.Membership, healthyTeam.ID)
 	}
-}
-
-func TestSetLastTeamSingleTenantEnforcement(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-	st := iamtest.NewMemStore()
-	globalTx := &dbtest.FakeGlobalTransactor{}
-	user := public.User{ID: public.NewUserID(), Email: "solo@example.com", EmailNormalized: "solo@example.com", Status: public.UserActive, Locale: "en-US", CreatedAt: now}
-	defaultTeam := public.Team{ID: public.NewTeamID(), Slug: "workspace", DisplayName: "Workspace", Status: public.TeamActive, CreatedBy: user.ID, CreatedAt: now}
-	strayTeam := public.Team{ID: public.NewTeamID(), Slug: "stray", DisplayName: "Stray", Status: public.TeamActive, CreatedBy: user.ID, CreatedAt: now}
-	st.Users.Seed(user)
-	st.Teams.SeedTeam(defaultTeam)
-	st.Teams.SeedTeam(strayTeam)
-	st.Teams.SeedMember(public.TeamMember{TeamID: defaultTeam.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
-	st.Teams.SeedMember(public.TeamMember{TeamID: strayTeam.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
-	st.InstanceState.Seed(ports.InstanceState{DefaultTeamID: defaultTeam.ID, InitializedAt: now})
-
-	pub := &eventstest.FakePublisher{}
-	clock := shared.NewClock(func() time.Time { return now })
-	settings := shared.CustomerSettings{
-		TenancyMode: public.TenancyModeSingle,
-		SessionTTL:  24 * time.Hour,
-	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
-	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
-	svc := identity.New(identity.Deps{
-		Users:         st.Users,
-		InstanceState: st.InstanceState,
-		TeamMembers:   st.Teams,
-		SessionRepo:   st.Sessions,
-		Sessions:      sessions,
-		Security:      security,
-		Clock:         clock,
-		Settings:      settings,
-	})
-
-	// Non-default team is rejected even if the user holds an active membership row.
-	_, err := svc.SetLastTeam(t.Context(), user.ID, strayTeam.ID)
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
-
-	// Default team is allowed.
-	saved, err := svc.SetLastTeam(t.Context(), user.ID, defaultTeam.ID)
-	if err != nil || saved != defaultTeam.ID {
-		t.Fatalf("SetLastTeam(defaultTeam) = (%v, %v)", saved, err)
+	if len(loginRes.Teams) != 2 {
+		t.Fatalf("CompleteSessionLogin visible teams len = %d, want 2 (suspended + healthy)", len(loginRes.Teams))
 	}
 
-	// GetMe strips a non-default last_team_id if one exists in storage under single_tenant mode.
-	if setErr := st.Users.UpdateUserLastTeamID(t.Context(), db.GlobalTx{}, user.ID, &strayTeam.ID); setErr != nil {
-		t.Fatalf("UpdateUserLastTeamID failed: %v", setErr)
+	// 2. When no selectable teams remain, login still succeeds with nil Membership and empty Teams.
+	_, _ = st.Teams.DeleteTeamMember(t.Context(), db.Tx{}, suspendedTeam.ID, user.ID)
+	_, _ = st.Teams.DeleteTeamMember(t.Context(), db.Tx{}, healthyTeam.ID, user.ID)
+	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		var loginErr error
+		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1"}, false)
+		return loginErr
+	}); err != nil {
+		t.Fatalf("CompleteSessionLogin with zero selectable teams failed: %v", err)
 	}
-	me, _, err := svc.GetMe(t.Context(), user.ID, uuid.Nil())
-	if err != nil || me.LastTeamID != nil {
-		t.Fatalf("GetMe with non-default last_team_id in single_tenant = (%v, %v), want nil", me.LastTeamID, err)
+	if loginRes.Membership != nil || len(loginRes.Teams) != 0 {
+		t.Fatalf("CompleteSessionLogin zero-team result = (membership=%+v, teams=%d), want (nil, 0)", loginRes.Membership, len(loginRes.Teams))
 	}
 }

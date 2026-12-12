@@ -171,7 +171,6 @@ func (u *User) Tombstone(soleOwnedTeams []public.TeamID, now time.Time) (public.
 	}
 	ts := now.UTC()
 	u.Record.Status = public.UserDeletedTombstone
-	u.Record.LastTeamID = nil
 	u.Record.UpdatedAt = ts
 	return public.UserDeletedV1{
 		UserID:    u.Record.ID.UUID(),

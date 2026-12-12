@@ -2,7 +2,6 @@ package team
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"time"
 	"uuid"
@@ -131,7 +130,7 @@ func (s *Service) RemoveMember(ctx context.Context, in public.TeamMemberInput) e
 	if in.UserID.IsZero() {
 		return domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	err := s.withLockedTeam(ctx, in.TeamActor, func(txCtx context.Context, tx db.Tx, team public.Team) error {
+	return s.withLockedTeam(ctx, in.TeamActor, func(txCtx context.Context, tx db.Tx, team public.Team) error {
 		teamAgg, err := s.loadTeamAggregate(txCtx, tx, team)
 		if err != nil {
 			return err
@@ -144,11 +143,6 @@ func (s *Service) RemoveMember(ctx context.Context, in public.TeamMemberInput) e
 		}
 		return s.RemoveMemberTx(txCtx, tx, in.TeamActor, in.UserID, shared.AuditMemberRemove)
 	})
-	if err != nil {
-		return err
-	}
-	s.clearUserLastTeamAfterRemoval(ctx, in.UserID, in.TeamID)
-	return nil
 }
 
 // LeaveTeam removes the caller's own membership unless they are the last owner.
@@ -159,7 +153,7 @@ func (s *Service) LeaveTeam(ctx context.Context, in public.TeamActor) error {
 	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTeamRead); err != nil {
 		return err
 	}
-	err := s.withLockedTeam(ctx, in, func(txCtx context.Context, tx db.Tx, team public.Team) error {
+	return s.withLockedTeam(ctx, in, func(txCtx context.Context, tx db.Tx, team public.Team) error {
 		teamAgg, err := s.loadTeamAggregate(txCtx, tx, team)
 		if err != nil {
 			return err
@@ -169,31 +163,6 @@ func (s *Service) LeaveTeam(ctx context.Context, in public.TeamActor) error {
 		}
 		return s.RemoveMemberTx(txCtx, tx, in, in.ActorID, shared.AuditMemberLeave)
 	})
-	if err != nil {
-		return err
-	}
-	s.clearUserLastTeamAfterRemoval(ctx, in.ActorID, in.TeamID)
-	return nil
-}
-
-// clearUserLastTeamAfterRemoval clears iam_users.last_team_id outside the team lock transaction
-// to preserve the global iam_users -> iam_teams lock ordering and prevent AB-BA deadlocks.
-func (s *Service) clearUserLastTeamAfterRemoval(ctx context.Context, userID public.UserID, teamID public.TeamID) {
-	if s.users == nil || s.sessions == nil || userID.IsZero() || teamID.IsZero() {
-		return
-	}
-	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		return db.WithActorScope(txCtx, tx, userID.UUID(), func(aCtx context.Context) error {
-			return s.users.ClearUserLastTeamIfNotMember(aCtx, tx, userID, teamID)
-		})
-	})
-	if err != nil {
-		s.logger.DebugContext(ctx, "clear_user_last_team_after_removal_failed",
-			slog.String("user_id", userID.String()),
-			slog.String("team_id", teamID.String()),
-			slog.String("error", err.Error()),
-		)
-	}
 }
 
 // RemoveMemberTx deletes a team membership and emits a team audit event inside tx.
