@@ -13,10 +13,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
-// Supported credential environments and validation bounds.
+// Credential validation bounds and token prefix markers.
 const (
-	CredEnvLive            = public.EnvLive
-	CredEnvTest            = public.EnvTest
 	maxCredentialNameBytes = 128
 	wildcardScope          = "*"
 	teamKeyTokenPrefix     = "mc_tk_"
@@ -33,27 +31,21 @@ type PersonalAccessToken struct {
 	Record public.PersonalAccessToken
 }
 
-// ValidateCredentialMetadata validates credential name, open-set environment format, and optional future expiration.
-func ValidateCredentialMetadata(in public.CreateCredentialInput, now time.Time) (string, string, error) {
-	name, env := strings.TrimSpace(in.Name), strings.TrimSpace(in.Environment)
-	if env == "" {
-		env = CredEnvLive
-	}
+// ValidateCredentialMetadata validates credential name and optional future expiration.
+func ValidateCredentialMetadata(in public.CreateCredentialInput, now time.Time) (string, error) {
+	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		return "", "", FieldError("name", apperr.ViolationRequired, "credential name is required")
+		return "", FieldError("name", apperr.ViolationRequired, "credential name is required")
 	}
 	if len(name) > maxCredentialNameBytes {
-		return "", "", FieldErrorWithParams("name", apperr.ViolationMaxLength, "credential name must be 1 to 128 bytes", map[string]string{
+		return "", FieldErrorWithParams("name", apperr.ViolationMaxLength, "credential name must be 1 to 128 bytes", map[string]string{
 			paramMax: strconv.Itoa(maxCredentialNameBytes),
 		})
 	}
-	if !public.ValidEnvironment(env) {
-		return "", "", FieldError("environment", apperr.ViolationInvalidFormat, "invalid credential environment")
-	}
 	if in.ExpiresAt != nil && !in.ExpiresAt.After(now.UTC()) {
-		return "", "", FieldError("expires_at", apperr.ViolationMustBeAfter, "expires_at must be in the future")
+		return "", FieldError("expires_at", apperr.ViolationMustBeAfter, "expires_at must be in the future")
 	}
-	return name, env, nil
+	return name, nil
 }
 
 // ValidateAllowedEnvironment enforces that a credential environment matches the deployment's active environment.
@@ -133,17 +125,19 @@ func ComputePATExpiry(requested *time.Time, defaultTTL, maxTTL time.Duration, no
 	return requested.UTC(), nil
 }
 
-// NewTeamAPIKey validates metadata/scopes and constructs a TeamAPIKey aggregate.
+// NewTeamAPIKey validates metadata/scopes and constructs a TeamAPIKey aggregate stamped with the active environment.
 func NewTeamAPIKey(
 	id uuid.UUID,
 	teamID public.TeamID,
 	createdBy public.UserID,
 	prefix string,
+	environment string,
 	in public.CreateTeamAPIKeyInput,
 	grantable []authctx.Permission,
 	now time.Time,
 ) (*TeamAPIKey, error) {
-	v := apperr.NewValidator(public.CodeInvalidInput, "key id, team_id, and creator are required")
+	env := strings.TrimSpace(environment)
+	v := apperr.NewValidator(public.CodeInvalidInput, "key id, team_id, creator, and environment are required")
 	if id == uuid.Nil() {
 		v.Add("key_id", apperr.ViolationRequired, "key_id is required")
 	}
@@ -153,10 +147,13 @@ func NewTeamAPIKey(
 	if createdBy.IsZero() {
 		v.Add("created_by_user_id", apperr.ViolationRequired, "created_by_user_id is required")
 	}
+	if !public.ValidEnvironment(env) {
+		v.Add("environment", apperr.ViolationInvalidFormat, "invalid credential environment")
+	}
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	name, env, err := ValidateCredentialMetadata(in.CreateCredentialInput, now)
+	name, err := ValidateCredentialMetadata(in.CreateCredentialInput, now)
 	if err != nil {
 		return nil, err
 	}
@@ -216,27 +213,32 @@ func (k *TeamAPIKey) Rotate(newID uuid.UUID, newPrefix string, graceEnd, now tim
 	}, nil
 }
 
-// NewPersonalAccessToken validates metadata, expiry, and scopes and constructs a PAT aggregate.
+// NewPersonalAccessToken validates metadata, expiry, and scopes and constructs a PAT aggregate stamped with the active environment.
 func NewPersonalAccessToken(
 	id uuid.UUID,
 	userID public.UserID,
 	prefix string,
+	environment string,
 	in public.CreatePersonalAccessTokenInput,
 	grantable []authctx.Permission,
 	defaultTTL, maxTTL time.Duration,
 	now time.Time,
 ) (*PersonalAccessToken, error) {
-	v := apperr.NewValidator(public.CodeInvalidInput, "pat id and user_id are required")
+	env := strings.TrimSpace(environment)
+	v := apperr.NewValidator(public.CodeInvalidInput, "pat id, user_id, and environment are required")
 	if id == uuid.Nil() {
 		v.Add("token_id", apperr.ViolationRequired, "token_id is required")
 	}
 	if userID.IsZero() {
 		v.Add("user_id", apperr.ViolationRequired, "user_id is required")
 	}
+	if !public.ValidEnvironment(env) {
+		v.Add("environment", apperr.ViolationInvalidFormat, "invalid credential environment")
+	}
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	name, env, err := ValidateCredentialMetadata(in.CreateCredentialInput, now)
+	name, err := ValidateCredentialMetadata(in.CreateCredentialInput, now)
 	if err != nil {
 		return nil, err
 	}

@@ -36,6 +36,11 @@ const (
 	// EnvTest is the standard non-production test environment identifier for machine credentials.
 	EnvTest = "test"
 
+	// CredentialKindTeamAPIKey selects team-owned machine API keys.
+	CredentialKindTeamAPIKey CredentialKind = "TEAM_API_KEY" // #nosec G101 -- public credential-kind enum value, not secret material.
+	// CredentialKindPersonalAccessToken selects user-owned personal access tokens.
+	CredentialKindPersonalAccessToken CredentialKind = "PERSONAL_ACCESS_TOKEN"
+
 	teamKeyTokenPrefix = "mc_tk_"
 	patTokenPrefix     = "mc_pat_"
 
@@ -44,14 +49,27 @@ const (
 
 var environmentPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
 
+// CredentialKind selects which machine credential type to evaluate grantable scopes for.
+type CredentialKind string
+
+// GetGrantableScopesInput specifies the caller and target credential type for querying grantable scopes.
+type GetGrantableScopesInput struct {
+	// Kind selects whether to evaluate grantable scopes for a Team API Key or a Personal Access Token.
+	Kind CredentialKind
+	// UserID identifies the authenticated acting user.
+	UserID UserID
+	// TeamID identifies the active team when Kind is CredentialKindTeamAPIKey.
+	TeamID TeamID
+	// ScopedTeamID optionally restricts a Personal Access Token scope evaluation to a single team.
+	ScopedTeamID *TeamID
+}
+
 // CreateCredentialInput contains the caller-selected metadata of a new machine credential.
 type CreateCredentialInput struct {
 	// Name is the human-readable label for the credential.
 	Name string
 	// Scopes lists the authorized permission strings bound to the credential.
 	Scopes []string
-	// Environment identifies the target key environment (such as live or test).
-	Environment string
 	// ExpiresAt optionally bounds the credential lifetime in UTC.
 	ExpiresAt *time.Time
 }
@@ -97,6 +115,11 @@ type IssuedPersonalAccessToken struct {
 	PAT PersonalAccessToken
 	// Token is the raw plaintext secret returned only once upon issuance.
 	Token string `json:"-"`
+}
+
+// Valid reports whether k is a supported machine credential kind.
+func (k CredentialKind) Valid() bool {
+	return k == CredentialKindTeamAPIKey || k == CredentialKindPersonalAccessToken
 }
 
 // ValidEnvironment reports whether env matches the open-set lowercase machine credential environment format.

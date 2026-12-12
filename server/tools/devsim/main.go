@@ -59,7 +59,6 @@ type simOptions struct {
 	continuous  bool
 	rps         float64
 	duration    time.Duration
-	cfgPath     string
 	seedJSON    string
 	stdout      io.Writer
 	stderr      io.Writer
@@ -94,7 +93,7 @@ func parseFlags() simOptions {
 	flag.BoolVar(&opts.continuous, "continuous", false, "run opt-in bounded load against dedicated sim-load tenant")
 	flag.Float64Var(&opts.rps, "rps", defaultLoadRPS, "target requests per second in -continuous mode")
 	flag.DurationVar(&opts.duration, "duration", defaultLoadDuration, "maximum run duration in -continuous mode")
-	flag.StringVar(&opts.cfgPath, "config", defaultOSSConfig, "path to OSS YAML configuration file")
+	_ = flag.String("config", defaultOSSConfig, "path to OSS YAML configuration file")
 	flag.StringVar(&opts.seedJSON, "seed-json", "", "optional path or inline JSON from server/cmd/seed -json (or env DEVSIM_SEED_JSON)")
 	flag.Parse()
 	opts.stdout = os.Stdout

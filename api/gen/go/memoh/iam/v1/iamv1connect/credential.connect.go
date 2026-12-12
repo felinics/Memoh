@@ -24,6 +24,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// CredentialServiceGetGrantableScopesProcedure is the procedure name of the CredentialService's
+	// GetGrantableScopes RPC.
+	CredentialServiceGetGrantableScopesProcedure = "/memoh.iam.v1.CredentialService/GetGrantableScopes"
 	// CredentialServiceCreateTeamAPIKeyProcedure is the procedure name of the CredentialService's
 	// CreateTeamAPIKey RPC.
 	CredentialServiceCreateTeamAPIKeyProcedure = "/memoh.iam.v1.CredentialService/CreateTeamAPIKey"
@@ -51,6 +54,14 @@ const (
 )
 
 var (
+	credentialServiceGetGrantableScopesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("GetGrantableScopes"),
+			Procedure:        CredentialServiceGetGrantableScopesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 	credentialServiceCreateTeamAPIKeySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -113,6 +124,7 @@ var (
 
 // CredentialServiceClient is a client for the memoh.iam.v1.CredentialService service.
 type CredentialServiceClient interface {
+	GetGrantableScopes(context.Context, *v1.GetGrantableScopesRequest) (*v1.GetGrantableScopesResponse, error)
 	CreateTeamAPIKey(context.Context, *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error)
 	ListTeamAPIKeys(context.Context, *v1.ListTeamAPIKeysRequest) (*v1.ListTeamAPIKeysResponse, error)
 	RotateTeamAPIKey(context.Context, *v1.RotateTeamAPIKeyRequest) (*v1.RotateTeamAPIKeyResponse, error)
@@ -131,6 +143,7 @@ func NewCredentialServiceClient(client *connect.Client) CredentialServiceClient 
 
 // CredentialServiceHandler is an implementation of the memoh.iam.v1.CredentialService service.
 type CredentialServiceHandler interface {
+	GetGrantableScopes(context.Context, *v1.GetGrantableScopesRequest) (*v1.GetGrantableScopesResponse, error)
 	CreateTeamAPIKey(context.Context, *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error)
 	ListTeamAPIKeys(context.Context, *v1.ListTeamAPIKeysRequest) (*v1.ListTeamAPIKeysResponse, error)
 	RotateTeamAPIKey(context.Context, *v1.RotateTeamAPIKeyRequest) (*v1.RotateTeamAPIKeyResponse, error)
@@ -146,6 +159,7 @@ type CredentialServiceHandler interface {
 func RegisterCredentialServiceHandler(server *connect.Server, svc CredentialServiceHandler) {
 	adapter := credentialServiceHandler{svc: svc}
 	server.Register(
+		connect.Method{Spec: credentialServiceGetGrantableScopesSpec(), Handler: adapter.getGrantableScopes},
 		connect.Method{Spec: credentialServiceCreateTeamAPIKeySpec(), Handler: adapter.createTeamAPIKey},
 		connect.Method{Spec: credentialServiceListTeamAPIKeysSpec(), Handler: adapter.listTeamAPIKeys},
 		connect.Method{Spec: credentialServiceRotateTeamAPIKeySpec(), Handler: adapter.rotateTeamAPIKey},
@@ -159,6 +173,10 @@ func RegisterCredentialServiceHandler(server *connect.Server, svc CredentialServ
 
 // UnimplementedCredentialServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedCredentialServiceHandler struct{}
+
+func (UnimplementedCredentialServiceHandler) GetGrantableScopes(context.Context, *v1.GetGrantableScopesRequest) (*v1.GetGrantableScopesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.GetGrantableScopes is not implemented")
+}
 
 func (UnimplementedCredentialServiceHandler) CreateTeamAPIKey(context.Context, *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.CreateTeamAPIKey is not implemented")
@@ -194,6 +212,14 @@ func (UnimplementedCredentialServiceHandler) RevokePersonalAccessToken(context.C
 
 type credentialServiceClient struct {
 	client *connect.Client
+}
+
+func (c *credentialServiceClient) GetGrantableScopes(ctx context.Context, req *v1.GetGrantableScopesRequest) (*v1.GetGrantableScopesResponse, error) {
+	var res v1.GetGrantableScopesResponse
+	if err := c.client.CallUnary(ctx, credentialServiceGetGrantableScopesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *credentialServiceClient) CreateTeamAPIKey(ctx context.Context, req *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error) {
@@ -261,6 +287,18 @@ func (c *credentialServiceClient) RevokePersonalAccessToken(ctx context.Context,
 }
 
 type credentialServiceHandler struct{ svc CredentialServiceHandler }
+
+func (h credentialServiceHandler) getGrantableScopes(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetGrantableScopesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetGrantableScopes(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
 
 func (h credentialServiceHandler) createTeamAPIKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.CreateTeamAPIKeyRequest

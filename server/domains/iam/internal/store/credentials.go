@@ -59,60 +59,42 @@ func (s *Store) ListTeamAPIKeys(ctx context.Context, r db.Reader, filter ports.L
 	switch {
 	case filter.CursorTs == nil || filter.CursorID == nil:
 		rows, err := s.q.ListTeamAPIKeysFirst(ctx, conn, sqlcgen.ListTeamAPIKeysFirstParams{
-			TeamID:      filter.TeamID.UUID(),
-			Statuses:    filter.Statuses,
-			Now:         filter.Now,
-			Environment: filter.Environment,
-			QueryLike:   filter.QueryLike,
-			PageLimit:   filter.Limit,
+			TeamID: filter.TeamID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+			QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 		})
-		if err != nil {
-			return nil, storeError(err, "failed to list team API keys")
-		}
-		out := make([]public.TeamAPIKey, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow(row)))
-		}
-		return out, nil
+		return mapTeamAPIKeyRows(rows, err, func(row sqlcgen.ListTeamAPIKeysFirstRow) sqlcgen.CreateTeamAPIKeyRow {
+			return sqlcgen.CreateTeamAPIKeyRow(row)
+		})
 	case filter.Backward:
 		rows, err := s.q.ListTeamAPIKeysAscSeek(ctx, conn, sqlcgen.ListTeamAPIKeysAscSeekParams{
-			TeamID:      filter.TeamID.UUID(),
-			Statuses:    filter.Statuses,
-			Now:         filter.Now,
-			Environment: filter.Environment,
-			QueryLike:   filter.QueryLike,
-			CursorTs:    filter.CursorTs.UTC(),
-			CursorID:    *filter.CursorID,
-			PageLimit:   filter.Limit,
+			TeamID: filter.TeamID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
+			CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
-		if err != nil {
-			return nil, storeError(err, "failed to list team API keys")
-		}
-		out := make([]public.TeamAPIKey, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow(row)))
-		}
-		return out, nil
+		return mapTeamAPIKeyRows(rows, err, func(row sqlcgen.ListTeamAPIKeysAscSeekRow) sqlcgen.CreateTeamAPIKeyRow {
+			return sqlcgen.CreateTeamAPIKeyRow(row)
+		})
 	default:
 		rows, err := s.q.ListTeamAPIKeysDescSeek(ctx, conn, sqlcgen.ListTeamAPIKeysDescSeekParams{
-			TeamID:      filter.TeamID.UUID(),
-			Statuses:    filter.Statuses,
-			Now:         filter.Now,
-			Environment: filter.Environment,
-			QueryLike:   filter.QueryLike,
-			CursorTs:    filter.CursorTs.UTC(),
-			CursorID:    *filter.CursorID,
-			PageLimit:   filter.Limit,
+			TeamID: filter.TeamID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
+			CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
-		if err != nil {
-			return nil, storeError(err, "failed to list team API keys")
-		}
-		out := make([]public.TeamAPIKey, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow(row)))
-		}
-		return out, nil
+		return mapTeamAPIKeyRows(rows, err, func(row sqlcgen.ListTeamAPIKeysDescSeekRow) sqlcgen.CreateTeamAPIKeyRow {
+			return sqlcgen.CreateTeamAPIKeyRow(row)
+		})
 	}
+}
+
+func mapTeamAPIKeyRows[T any](rows []T, err error, convert func(T) sqlcgen.CreateTeamAPIKeyRow) ([]public.TeamAPIKey, error) {
+	if err != nil {
+		return nil, storeError(err, "failed to list team API keys")
+	}
+	out := make([]public.TeamAPIKey, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainTeamAPIKey(convert(row)))
+	}
+	return out, nil
 }
 
 // GetTeamAPIKeyByHash sets the digest scope, resolves one candidate key, and clears the private GUC before returning.
@@ -261,24 +243,21 @@ func (s *Store) ListPATs(ctx context.Context, r db.GlobalReader, filter ports.Li
 	case filter.CursorTs == nil || filter.CursorID == nil:
 		rows, err := s.q.ListPATsFirst(ctx, conn, sqlcgen.ListPATsFirstParams{
 			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			Environment: filter.Environment, ScopedTeamID: filter.ScopedTeamID,
-			QueryLike: filter.QueryLike, PageLimit: filter.Limit,
+			ScopedTeamID: filter.ScopedTeamID, QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 		})
 		return mapPATRows(rows, err, func(row sqlcgen.ListPATsFirstRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
 	case filter.Backward:
 		rows, err := s.q.ListPATsAscSeek(ctx, conn, sqlcgen.ListPATsAscSeekParams{
 			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			Environment: filter.Environment, ScopedTeamID: filter.ScopedTeamID,
-			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
-			CursorID: *filter.CursorID, PageLimit: filter.Limit,
+			ScopedTeamID: filter.ScopedTeamID, QueryLike: filter.QueryLike,
+			CursorTs: filter.CursorTs.UTC(), CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
 		return mapPATRows(rows, err, func(row sqlcgen.ListPATsAscSeekRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
 	default:
 		rows, err := s.q.ListPATsDescSeek(ctx, conn, sqlcgen.ListPATsDescSeekParams{
 			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			Environment: filter.Environment, ScopedTeamID: filter.ScopedTeamID,
-			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
-			CursorID: *filter.CursorID, PageLimit: filter.Limit,
+			ScopedTeamID: filter.ScopedTeamID, QueryLike: filter.QueryLike,
+			CursorTs: filter.CursorTs.UTC(), CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
 		return mapPATRows(rows, err, func(row sqlcgen.ListPATsDescSeekRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
 	}

@@ -120,7 +120,8 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"InspectTeamInvitation": pubRule, "AcceptTeamInvitation": reqRule(""), "DeclineTeamInvitation": reqRule(""),
 	}
 	credentialRules := map[string]expectedRule{
-		"CreateTeamAPIKey": reqRule(public.PermTeamKeyManage), "ListTeamAPIKeys": reqRule(public.PermTeamRead),
+		"GetGrantableScopes": reqRule(authctx.SelfRead),
+		"CreateTeamAPIKey":   reqRule(public.PermTeamKeyManage), "ListTeamAPIKeys": reqRule(public.PermTeamRead),
 		"RotateTeamAPIKey": reqRule(public.PermTeamKeyManage), "RevokeTeamAPIKey": reqRule(public.PermTeamKeyManage),
 		"CreatePersonalAccessToken": reqRule(""), "ListPersonalAccessTokens": reqRule(""),
 		"RotatePersonalAccessToken": reqRule(""), "RevokePersonalAccessToken": reqRule(""),

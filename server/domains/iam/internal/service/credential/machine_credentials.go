@@ -30,20 +30,33 @@ const (
 	procListPersonalAccessTokens = "/memoh.iam.v1.CredentialService/ListPersonalAccessTokens" //nolint:gosec // G101: ConnectRPC procedure path constant, not a credential.
 )
 
-// CreateTeamAPIKey issues a team-owned key with no permissions beyond the issuing member's
-// and restricted to the deployment's active credential environment.
+// GetGrantableScopes returns the deterministically sorted set of permissions the caller
+// is authorized to grant to a new credential of the requested kind.
+func (s *Service) GetGrantableScopes(ctx context.Context, in public.GetGrantableScopesInput) ([]string, error) {
+	switch in.Kind {
+	case public.CredentialKindTeamAPIKey:
+		return s.teamKeyGrantableScopes(ctx, public.TeamActor{TeamID: in.TeamID, ActorID: in.UserID})
+	case public.CredentialKindPersonalAccessToken:
+		return s.patGrantableScopes(ctx, in.UserID, in.ScopedTeamID)
+	default:
+		if strings.TrimSpace(string(in.Kind)) == "" {
+			return nil, domain.FieldError("kind", apperr.ViolationRequired, "kind is required")
+		}
+		return nil, domain.FieldError("kind", apperr.ViolationInvalidEnum, "unsupported credential kind")
+	}
+}
+
+// CreateTeamAPIKey issues a team-owned key with no permissions beyond the issuing member's,
+// authoritatively stamped with the deployment's active credential environment.
 func (s *Service) CreateTeamAPIKey(ctx context.Context, in public.CreateTeamAPIKeyInput) (public.IssuedTeamAPIKey, error) {
 	if s.teamAPIKeys == nil {
 		return public.IssuedTeamAPIKey{}, shared.NotConfigured("team API key store")
 	}
 	now := s.clock.Now()
-	_, env, err := domain.ValidateCredentialMetadata(in.CreateCredentialInput, now)
-	if err != nil {
+	if _, err := domain.ValidateCredentialMetadata(in.CreateCredentialInput, now); err != nil {
 		return public.IssuedTeamAPIKey{}, err
 	}
-	if envErr := domain.ValidateAllowedEnvironment(env, s.policy.ActiveCredentialEnvironment()); envErr != nil {
-		return public.IssuedTeamAPIKey{}, envErr
-	}
+	env := s.policy.ActiveCredentialEnvironment()
 	token, prefix, digest, err := mintCredential(credKindTeamKey, env)
 	if err != nil {
 		return public.IssuedTeamAPIKey{}, err
@@ -57,7 +70,7 @@ func (s *Service) CreateTeamAPIKey(ctx context.Context, in public.CreateTeamAPIK
 		if grantErr != nil {
 			return grantErr
 		}
-		keyAgg, aggErr := domain.NewTeamAPIKey(uuid.NewV7(), in.TeamID, in.ActorID, prefix, in, grantable, now)
+		keyAgg, aggErr := domain.NewTeamAPIKey(uuid.NewV7(), in.TeamID, in.ActorID, prefix, env, in, grantable, now)
 		if aggErr != nil {
 			return aggErr
 		}
@@ -209,11 +222,11 @@ func (s *Service) RevokeTeamAPIKey(ctx context.Context, actor public.TeamActor, 
 	return err
 }
 
-func (s *Service) authorizedTeamKeyGrantable(ctx context.Context, tx db.Tx, actor public.TeamActor) ([]authctx.Permission, error) {
+func (s *Service) authorizedTeamKeyGrantable(ctx context.Context, r db.Reader, actor public.TeamActor) ([]authctx.Permission, error) {
 	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTeamKeyManage); err != nil {
 		return nil, err
 	}
-	member, err := s.teamMembers.GetTeamMember(ctx, tx, actor.TeamID, actor.ActorID)
+	member, err := s.teamMembers.GetTeamMember(ctx, r, actor.TeamID, actor.ActorID)
 	if shared.HasCode(err, public.CodeMemberNotFound) {
 		return nil, domain.TeamForbidden()
 	}
@@ -227,7 +240,62 @@ func (s *Service) authorizedTeamKeyGrantable(ctx context.Context, tx db.Tx, acto
 	return rolePerms, nil
 }
 
-// CreatePersonalAccessToken issues an expiring user-owned token. Scoped tokens require current membership.
+func (s *Service) teamKeyGrantableScopes(ctx context.Context, actor public.TeamActor) ([]string, error) {
+	if err := s.checkTeamActor(actor); err != nil {
+		return nil, err
+	}
+	var grantable []authctx.Permission
+	err := s.tx.WithinTeamRead(ctx, actor.TeamID.UUID(), func(txCtx context.Context, tx db.Reader) error {
+		team, getErr := s.teams.GetTeamByID(txCtx, tx, actor.TeamID)
+		if getErr != nil {
+			return getErr
+		}
+		if !domain.RehydrateTeam(team, nil).IsVisible() {
+			if team.Status == public.TeamDeleted {
+				return domain.TeamNotFound()
+			}
+			return domain.TeamForbidden()
+		}
+		var grantErr error
+		grantable, grantErr = s.authorizedTeamKeyGrantable(txCtx, tx, actor)
+		return grantErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sortedUniqueScopeStrings(grantable), nil
+}
+
+func (s *Service) patGrantableScopes(ctx context.Context, userID public.UserID, scopedTeamID *public.TeamID) ([]string, error) {
+	if userID.IsZero() {
+		return nil, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	if err := s.sessions.WithinGlobalRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
+		_, userErr := s.sessions.ActiveUser(txCtx, r, userID)
+		return userErr
+	}); err != nil {
+		return nil, err
+	}
+	grantable, err := s.patGrantable(ctx, userID, scopedTeamID)
+	if err != nil {
+		return nil, err
+	}
+	return sortedUniqueScopeStrings(grantable), nil
+}
+
+func sortedUniqueScopeStrings(perms []authctx.Permission) []string {
+	out := make([]string, 0, len(perms))
+	for _, p := range perms {
+		if scope := string(p); scope != "" && !slices.Contains(out, scope) {
+			out = append(out, scope)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// CreatePersonalAccessToken issues an expiring user-owned token stamped with the deployment's
+// active credential environment. Scoped tokens require current membership.
 func (s *Service) CreatePersonalAccessToken(ctx context.Context, in public.CreatePersonalAccessTokenInput) (public.IssuedPersonalAccessToken, error) {
 	if s.pats == nil {
 		return public.IssuedPersonalAccessToken{}, shared.NotConfigured("personal access token store")
@@ -236,18 +304,15 @@ func (s *Service) CreatePersonalAccessToken(ctx context.Context, in public.Creat
 		return public.IssuedPersonalAccessToken{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
 	now := s.clock.Now()
-	_, env, err := domain.ValidateCredentialMetadata(in.CreateCredentialInput, now)
+	if _, err := domain.ValidateCredentialMetadata(in.CreateCredentialInput, now); err != nil {
+		return public.IssuedPersonalAccessToken{}, err
+	}
+	grantable, err := s.patGrantable(ctx, in.UserID, in.ScopedTeamID)
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
-	if envErr := domain.ValidateAllowedEnvironment(env, s.policy.ActiveCredentialEnvironment()); envErr != nil {
-		return public.IssuedPersonalAccessToken{}, envErr
-	}
-	grantable, err := s.patGrantable(ctx, in)
-	if err != nil {
-		return public.IssuedPersonalAccessToken{}, err
-	}
-	patAgg, err := domain.NewPersonalAccessToken(uuid.NewV7(), in.UserID, "", in, grantable, s.settings.PATDefaultTTL, s.settings.PATMaxTTL, now)
+	env := s.policy.ActiveCredentialEnvironment()
+	patAgg, err := domain.NewPersonalAccessToken(uuid.NewV7(), in.UserID, "", env, in, grantable, s.settings.PATDefaultTTL, s.settings.PATMaxTTL, now)
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
@@ -292,14 +357,14 @@ func (s *Service) CreatePATTx(ctx context.Context, tx db.GlobalTx, pat public.Pe
 	return public.IssuedPersonalAccessToken{PAT: pat, Token: token}, nil
 }
 
-func (s *Service) patGrantable(ctx context.Context, in public.CreatePersonalAccessTokenInput) ([]authctx.Permission, error) {
+func (s *Service) patGrantable(ctx context.Context, userID public.UserID, scopedTeamID *public.TeamID) ([]authctx.Permission, error) {
 	role := public.RoleOwner
-	if in.ScopedTeamID != nil {
-		if in.ScopedTeamID.IsZero() {
+	if scopedTeamID != nil {
+		if scopedTeamID.IsZero() {
 			return nil, domain.FieldError("scoped_team_id", apperr.ViolationInvalidFormat, "valid scoped_team_id is required")
 		}
 		var err error
-		role, err = s.currentTeamRole(ctx, in.UserID, *in.ScopedTeamID)
+		role, err = s.currentTeamRole(ctx, userID, *scopedTeamID)
 		if err != nil {
 			return nil, err
 		}
@@ -587,23 +652,17 @@ func (s *Service) buildTeamAPIKeyListFilter(in public.ListTeamAPIKeysInput, page
 	if err != nil {
 		return ports.ListTeamAPIKeysFilter{}, "", err
 	}
-	env := strings.TrimSpace(in.Environment)
-	if env != "" && !public.ValidEnvironment(env) {
-		return ports.ListTeamAPIKeysFilter{}, "", domain.FieldError("environment", apperr.ViolationInvalidFormat, "invalid environment filter")
-	}
 	trimmedQuery := strings.TrimSpace(in.Query)
 	digest := pagination.NewFilterHasher().
 		StringSet("statuses", statuses).
-		String("environment", env).
 		String("query", trimmedQuery).
 		Hex()
 	return ports.ListTeamAPIKeysFilter{
-		TeamID:      in.TeamID,
-		Statuses:    statuses,
-		Now:         s.clock.Now(),
-		Environment: env,
-		QueryLike:   pagination.EscapeLike(trimmedQuery),
-		Limit:       pageSize + 1,
+		TeamID:    in.TeamID,
+		Statuses:  statuses,
+		Now:       s.clock.Now(),
+		QueryLike: pagination.EscapeLike(trimmedQuery),
+		Limit:     pageSize + 1,
 	}, digest, nil
 }
 
@@ -611,10 +670,6 @@ func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pa
 	statuses, err := normalizeCredentialStatusFilter(in.Statuses)
 	if err != nil {
 		return ports.ListPATsFilter{}, "", err
-	}
-	env := strings.TrimSpace(in.Environment)
-	if env != "" && !public.ValidEnvironment(env) {
-		return ports.ListPATsFilter{}, "", domain.FieldError("environment", apperr.ViolationInvalidFormat, "invalid environment filter")
 	}
 	var scopedTeam *uuid.UUID
 	if in.ScopedTeamID != nil {
@@ -626,7 +681,6 @@ func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pa
 	trimmedQuery := strings.TrimSpace(in.Query)
 	digest := pagination.NewFilterHasher().
 		StringSet("statuses", statuses).
-		String("environment", env).
 		UUID("scoped_team_id", scopedTeam).
 		String("query", trimmedQuery).
 		Hex()
@@ -634,7 +688,6 @@ func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pa
 		UserID:       in.UserID,
 		Statuses:     statuses,
 		Now:          s.clock.Now(),
-		Environment:  env,
 		ScopedTeamID: scopedTeam,
 		QueryLike:    pagination.EscapeLike(trimmedQuery),
 		Limit:        pageSize + 1,

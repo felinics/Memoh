@@ -334,8 +334,6 @@ type ListTeamAPIKeysInput struct {
 	TeamActor
 	// Statuses optionally filters keys by lifecycle status (for example active, revoked, expired).
 	Statuses []string
-	// Environment optionally filters keys by environment label.
-	Environment string
 	// Query optionally filters keys by name or key prefix substring.
 	Query string
 	// PageSize caps the number of returned rows.
@@ -360,8 +358,6 @@ type ListPersonalAccessTokensInput struct {
 	UserID UserID
 	// Statuses optionally filters tokens by lifecycle status (for example active, revoked, expired).
 	Statuses []string
-	// Environment optionally filters tokens by environment label.
-	Environment string
 	// ScopedTeamID optionally filters tokens restricted to a single team.
 	ScopedTeamID *TeamID
 	// Query optionally filters tokens by name or token prefix substring.

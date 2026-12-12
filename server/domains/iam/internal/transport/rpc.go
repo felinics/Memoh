@@ -130,6 +130,7 @@ type TeamService interface {
 
 // CredentialService is the narrow credential sub-service contract used by CredentialHandler.
 type CredentialService interface {
+	GetGrantableScopes(ctx context.Context, in public.GetGrantableScopesInput) ([]string, error)
 	CreateTeamAPIKey(ctx context.Context, in public.CreateTeamAPIKeyInput) (public.IssuedTeamAPIKey, error)
 	ListTeamAPIKeys(ctx context.Context, in public.ListTeamAPIKeysInput) (public.ListTeamAPIKeysResult, error)
 	RotateTeamAPIKey(ctx context.Context, actor public.TeamActor, in public.RotateCredentialInput) (public.IssuedTeamAPIKey, error)

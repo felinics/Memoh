@@ -100,12 +100,16 @@ func TestInvitationWaitlistEmailChangeAndTickets(t *testing.T) {
 	// Credential rotation grace & revocation
 	var keyInput public.CreateTeamAPIKeyInput
 	keyInput.Name = "ci-key"
-	keyInput.Environment = "live"
 	keyInput.Scopes = []string{string(public.PermTeamRead)}
-	teamKey, err := domain.NewTeamAPIKey(uuid.NewV7(), public.NewTeamID(), uid, "mc_tk_live_abc", keyInput, []authctx.Permission{public.PermTeamRead}, now)
+	teamKey, err := domain.NewTeamAPIKey(uuid.NewV7(), public.NewTeamID(), uid, "mc_tk_live_abc", public.EnvLive, keyInput, []authctx.Permission{public.PermTeamRead}, now)
 	if err != nil {
 		t.Fatalf("NewTeamAPIKey failed: %v", err)
 	}
+	if teamKey.Record.Environment != public.EnvLive {
+		t.Fatalf("NewTeamAPIKey environment = %q, want %q", teamKey.Record.Environment, public.EnvLive)
+	}
+	_, err = domain.NewTeamAPIKey(uuid.NewV7(), public.NewTeamID(), uid, "mc_tk_live_abc", "INVALID!", keyInput, []authctx.Permission{public.PermTeamRead}, now)
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	grace, err := domain.ComputeRotationGrace(nil, 5*time.Minute, 24*time.Hour, now)
 	if err != nil {
 		t.Fatalf("ComputeRotationGrace failed: %v", err)

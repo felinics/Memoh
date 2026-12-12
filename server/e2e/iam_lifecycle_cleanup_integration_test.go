@@ -242,7 +242,7 @@ func (f lifecycleFixture) teamLifecycle(t *testing.T) {
 	_, err := owner.ScheduleTeamDeletion(harness.TeamContext(ctx, team), &iamv1.ScheduleTeamDeletionRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeStepUpRequired)
 	f.emailStepUp(t, owner, email)
-	keyRequest := &iamv1.CreateTeamAPIKeyRequest{Name: "before grace", Scopes: []string{string(iampub.PermTeamRead)}, Environment: iampub.EnvLive}
+	keyRequest := &iamv1.CreateTeamAPIKeyRequest{Name: "before grace", Scopes: []string{string(iampub.PermTeamRead)}}
 	issued, err := owner.CreateTeamAPIKey(harness.TeamContext(ctx, team), keyRequest)
 	key := harness.Must(t, issued, err)
 	invite, err := owner.CreateTeamInvitation(harness.TeamContext(ctx, team), &iamv1.CreateTeamInvitationRequest{Email: "lifecycle-team-invite@example.net", Role: "MEMBER"})

@@ -23,12 +23,61 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// CredentialKind selects which machine credential type to evaluate grantable scopes for.
+type CredentialKind int32
+
+const (
+	CredentialKind_CREDENTIAL_KIND_UNSPECIFIED           CredentialKind = 0
+	CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY          CredentialKind = 1
+	CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN CredentialKind = 2
+)
+
+// Enum value maps for CredentialKind.
+var (
+	CredentialKind_name = map[int32]string{
+		0: "CREDENTIAL_KIND_UNSPECIFIED",
+		1: "CREDENTIAL_KIND_TEAM_API_KEY",
+		2: "CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN",
+	}
+	CredentialKind_value = map[string]int32{
+		"CREDENTIAL_KIND_UNSPECIFIED":           0,
+		"CREDENTIAL_KIND_TEAM_API_KEY":          1,
+		"CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN": 2,
+	}
+)
+
+func (x CredentialKind) Enum() *CredentialKind {
+	p := new(CredentialKind)
+	*p = x
+	return p
+}
+
+func (x CredentialKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CredentialKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_iam_v1_credential_proto_enumTypes[0].Descriptor()
+}
+
+func (CredentialKind) Type() protoreflect.EnumType {
+	return &file_memoh_iam_v1_credential_proto_enumTypes[0]
+}
+
+func (x CredentialKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CredentialKind.Descriptor instead.
+func (CredentialKind) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{0}
+}
+
 type CreateTeamAPIKeyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Scopes        []string               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
-	Environment   string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -75,13 +124,6 @@ func (x *CreateTeamAPIKeyRequest) GetScopes() []string {
 		return x.Scopes
 	}
 	return nil
-}
-
-func (x *CreateTeamAPIKeyRequest) GetEnvironment() string {
-	if x != nil {
-		return x.Environment
-	}
-	return ""
 }
 
 func (x *CreateTeamAPIKeyRequest) GetExpiresAt() *timestamppb.Timestamp {
@@ -147,10 +189,9 @@ func (x *CreateTeamAPIKeyResponse) GetRawKey() string {
 type ListTeamAPIKeysRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Statuses      []string               `protobuf:"bytes,1,rep,name=statuses,proto3" json:"statuses,omitempty"`
-	Environment   string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
-	Query         string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
-	PageSize      int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	Query         string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	PageSize      int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string                 `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -190,13 +231,6 @@ func (x *ListTeamAPIKeysRequest) GetStatuses() []string {
 		return x.Statuses
 	}
 	return nil
-}
-
-func (x *ListTeamAPIKeysRequest) GetEnvironment() string {
-	if x != nil {
-		return x.Environment
-	}
-	return ""
 }
 
 func (x *ListTeamAPIKeysRequest) GetQuery() string {
@@ -470,9 +504,8 @@ type CreatePersonalAccessTokenRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Scopes        []string               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
-	Environment   string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	ScopedTeamId  string                 `protobuf:"bytes,5,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	ScopedTeamId  string                 `protobuf:"bytes,4,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -519,13 +552,6 @@ func (x *CreatePersonalAccessTokenRequest) GetScopes() []string {
 		return x.Scopes
 	}
 	return nil
-}
-
-func (x *CreatePersonalAccessTokenRequest) GetEnvironment() string {
-	if x != nil {
-		return x.Environment
-	}
-	return ""
 }
 
 func (x *CreatePersonalAccessTokenRequest) GetExpiresAt() *timestamppb.Timestamp {
@@ -598,11 +624,10 @@ func (x *CreatePersonalAccessTokenResponse) GetRawToken() string {
 type ListPersonalAccessTokensRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Statuses      []string               `protobuf:"bytes,1,rep,name=statuses,proto3" json:"statuses,omitempty"`
-	Environment   string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
-	ScopedTeamId  string                 `protobuf:"bytes,3,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
-	Query         string                 `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
-	PageSize      int32                  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string                 `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	ScopedTeamId  string                 `protobuf:"bytes,2,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
+	Query         string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	PageSize      int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -642,13 +667,6 @@ func (x *ListPersonalAccessTokensRequest) GetStatuses() []string {
 		return x.Statuses
 	}
 	return nil
-}
-
-func (x *ListPersonalAccessTokensRequest) GetEnvironment() string {
-	if x != nil {
-		return x.Environment
-	}
-	return ""
 }
 
 func (x *ListPersonalAccessTokensRequest) GetScopedTeamId() string {
@@ -925,27 +943,122 @@ func (*RevokePersonalAccessTokenResponse) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{15}
 }
 
+type GetGrantableScopesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Kind  CredentialKind         `protobuf:"varint,1,opt,name=kind,proto3,enum=memoh.iam.v1.CredentialKind" json:"kind,omitempty"`
+	// Optional team ID limiting grantable scope evaluation for PERSONAL_ACCESS_TOKEN; ignored for TEAM_API_KEY.
+	ScopedTeamId  string `protobuf:"bytes,2,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetGrantableScopesRequest) Reset() {
+	*x = GetGrantableScopesRequest{}
+	mi := &file_memoh_iam_v1_credential_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetGrantableScopesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetGrantableScopesRequest) ProtoMessage() {}
+
+func (x *GetGrantableScopesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_credential_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetGrantableScopesRequest.ProtoReflect.Descriptor instead.
+func (*GetGrantableScopesRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *GetGrantableScopesRequest) GetKind() CredentialKind {
+	if x != nil {
+		return x.Kind
+	}
+	return CredentialKind_CREDENTIAL_KIND_UNSPECIFIED
+}
+
+func (x *GetGrantableScopesRequest) GetScopedTeamId() string {
+	if x != nil {
+		return x.ScopedTeamId
+	}
+	return ""
+}
+
+type GetGrantableScopesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Scopes        []string               `protobuf:"bytes,1,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetGrantableScopesResponse) Reset() {
+	*x = GetGrantableScopesResponse{}
+	mi := &file_memoh_iam_v1_credential_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetGrantableScopesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetGrantableScopesResponse) ProtoMessage() {}
+
+func (x *GetGrantableScopesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_credential_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetGrantableScopesResponse.ProtoReflect.Descriptor instead.
+func (*GetGrantableScopesResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *GetGrantableScopesResponse) GetScopes() []string {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
 var File_memoh_iam_v1_credential_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_credential_proto_rawDesc = "" +
 	"\n" +
-	"\x1dmemoh/iam/v1/credential.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\"\xa2\x01\n" +
+	"\x1dmemoh/iam/v1/credential.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\"\x80\x01\n" +
 	"\x17CreateTeamAPIKeyRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x12 \n" +
-	"\venvironment\x18\x03 \x01(\tR\venvironment\x129\n" +
+	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x129\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"_\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"_\n" +
 	"\x18CreateTeamAPIKeyResponse\x12*\n" +
 	"\x03key\x18\x01 \x01(\v2\x18.memoh.iam.v1.TeamAPIKeyR\x03key\x12\x17\n" +
-	"\araw_key\x18\x02 \x01(\tR\x06rawKey\"\xa8\x01\n" +
+	"\araw_key\x18\x02 \x01(\tR\x06rawKey\"\x86\x01\n" +
 	"\x16ListTeamAPIKeysRequest\x12\x1a\n" +
-	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12 \n" +
-	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x14\n" +
-	"\x05query\x18\x03 \x01(\tR\x05query\x12\x1b\n" +
-	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"\x99\x01\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"\x99\x01\n" +
 	"\x17ListTeamAPIKeysResponse\x12.\n" +
 	"\x05items\x18\x01 \x03(\v2\x18.memoh.iam.v1.TeamAPIKeyR\x05items\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12&\n" +
@@ -959,25 +1072,23 @@ const file_memoh_iam_v1_credential_proto_rawDesc = "" +
 	"\araw_key\x18\x02 \x01(\tR\x06rawKey\"0\n" +
 	"\x17RevokeTeamAPIKeyRequest\x12\x15\n" +
 	"\x06key_id\x18\x01 \x01(\tR\x05keyId\"\x1a\n" +
-	"\x18RevokeTeamAPIKeyResponse\"\xd1\x01\n" +
+	"\x18RevokeTeamAPIKeyResponse\"\xaf\x01\n" +
 	" CreatePersonalAccessTokenRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x12 \n" +
-	"\venvironment\x18\x03 \x01(\tR\venvironment\x129\n" +
+	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x129\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12$\n" +
-	"\x0escoped_team_id\x18\x05 \x01(\tR\fscopedTeamId\"y\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12$\n" +
+	"\x0escoped_team_id\x18\x04 \x01(\tR\fscopedTeamId\"y\n" +
 	"!CreatePersonalAccessTokenResponse\x127\n" +
 	"\x05token\x18\x01 \x01(\v2!.memoh.iam.v1.PersonalAccessTokenR\x05token\x12\x1b\n" +
-	"\traw_token\x18\x02 \x01(\tR\brawToken\"\xd7\x01\n" +
+	"\traw_token\x18\x02 \x01(\tR\brawToken\"\xb5\x01\n" +
 	"\x1fListPersonalAccessTokensRequest\x12\x1a\n" +
-	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12 \n" +
-	"\venvironment\x18\x02 \x01(\tR\venvironment\x12$\n" +
-	"\x0escoped_team_id\x18\x03 \x01(\tR\fscopedTeamId\x12\x14\n" +
-	"\x05query\x18\x04 \x01(\tR\x05query\x12\x1b\n" +
-	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12$\n" +
+	"\x0escoped_team_id\x18\x02 \x01(\tR\fscopedTeamId\x12\x14\n" +
+	"\x05query\x18\x03 \x01(\tR\x05query\x12\x1b\n" +
+	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageToken\"\xab\x01\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"\xab\x01\n" +
 	" ListPersonalAccessTokensResponse\x127\n" +
 	"\x05items\x18\x01 \x03(\v2!.memoh.iam.v1.PersonalAccessTokenR\x05items\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12&\n" +
@@ -991,8 +1102,18 @@ const file_memoh_iam_v1_credential_proto_rawDesc = "" +
 	"\traw_token\x18\x02 \x01(\tR\brawToken\"=\n" +
 	" RevokePersonalAccessTokenRequest\x12\x19\n" +
 	"\btoken_id\x18\x01 \x01(\tR\atokenId\"#\n" +
-	"!RevokePersonalAccessTokenResponse2\xc6\b\n" +
-	"\x11CredentialService\x12\x80\x01\n" +
+	"!RevokePersonalAccessTokenResponse\"s\n" +
+	"\x19GetGrantableScopesRequest\x120\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x1c.memoh.iam.v1.CredentialKindR\x04kind\x12$\n" +
+	"\x0escoped_team_id\x18\x02 \x01(\tR\fscopedTeamId\"4\n" +
+	"\x1aGetGrantableScopesResponse\x12\x16\n" +
+	"\x06scopes\x18\x01 \x03(\tR\x06scopes*~\n" +
+	"\x0eCredentialKind\x12\x1f\n" +
+	"\x1bCREDENTIAL_KIND_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cCREDENTIAL_KIND_TEAM_API_KEY\x10\x01\x12)\n" +
+	"%CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN\x10\x022\xce\t\n" +
+	"\x11CredentialService\x12\x85\x01\n" +
+	"\x12GetGrantableScopes\x12'.memoh.iam.v1.GetGrantableScopesRequest\x1a(.memoh.iam.v1.GetGrantableScopesResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12\x80\x01\n" +
 	"\x10CreateTeamAPIKey\x12%.memoh.iam.v1.CreateTeamAPIKeyRequest\x1a&.memoh.iam.v1.CreateTeamAPIKeyResponse\"\x1d\x8a\xb5\x18\x19\b\x02\x10\x02\"\x13iam:team_key:manage\x12|\n" +
 	"\x0fListTeamAPIKeys\x12$.memoh.iam.v1.ListTeamAPIKeysRequest\x1a%.memoh.iam.v1.ListTeamAPIKeysResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\riam:team:read\x90\x02\x01\x12\x80\x01\n" +
 	"\x10RotateTeamAPIKey\x12%.memoh.iam.v1.RotateTeamAPIKeyRequest\x1a&.memoh.iam.v1.RotateTeamAPIKeyResponse\"\x1d\x8a\xb5\x18\x19\b\x02\x10\x02\"\x13iam:team_key:manage\x12\x80\x01\n" +
@@ -1014,58 +1135,65 @@ func file_memoh_iam_v1_credential_proto_rawDescGZIP() []byte {
 	return file_memoh_iam_v1_credential_proto_rawDescData
 }
 
-var file_memoh_iam_v1_credential_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_memoh_iam_v1_credential_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_memoh_iam_v1_credential_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_memoh_iam_v1_credential_proto_goTypes = []any{
-	(*CreateTeamAPIKeyRequest)(nil),           // 0: memoh.iam.v1.CreateTeamAPIKeyRequest
-	(*CreateTeamAPIKeyResponse)(nil),          // 1: memoh.iam.v1.CreateTeamAPIKeyResponse
-	(*ListTeamAPIKeysRequest)(nil),            // 2: memoh.iam.v1.ListTeamAPIKeysRequest
-	(*ListTeamAPIKeysResponse)(nil),           // 3: memoh.iam.v1.ListTeamAPIKeysResponse
-	(*RotateTeamAPIKeyRequest)(nil),           // 4: memoh.iam.v1.RotateTeamAPIKeyRequest
-	(*RotateTeamAPIKeyResponse)(nil),          // 5: memoh.iam.v1.RotateTeamAPIKeyResponse
-	(*RevokeTeamAPIKeyRequest)(nil),           // 6: memoh.iam.v1.RevokeTeamAPIKeyRequest
-	(*RevokeTeamAPIKeyResponse)(nil),          // 7: memoh.iam.v1.RevokeTeamAPIKeyResponse
-	(*CreatePersonalAccessTokenRequest)(nil),  // 8: memoh.iam.v1.CreatePersonalAccessTokenRequest
-	(*CreatePersonalAccessTokenResponse)(nil), // 9: memoh.iam.v1.CreatePersonalAccessTokenResponse
-	(*ListPersonalAccessTokensRequest)(nil),   // 10: memoh.iam.v1.ListPersonalAccessTokensRequest
-	(*ListPersonalAccessTokensResponse)(nil),  // 11: memoh.iam.v1.ListPersonalAccessTokensResponse
-	(*RotatePersonalAccessTokenRequest)(nil),  // 12: memoh.iam.v1.RotatePersonalAccessTokenRequest
-	(*RotatePersonalAccessTokenResponse)(nil), // 13: memoh.iam.v1.RotatePersonalAccessTokenResponse
-	(*RevokePersonalAccessTokenRequest)(nil),  // 14: memoh.iam.v1.RevokePersonalAccessTokenRequest
-	(*RevokePersonalAccessTokenResponse)(nil), // 15: memoh.iam.v1.RevokePersonalAccessTokenResponse
-	(*timestamppb.Timestamp)(nil),             // 16: google.protobuf.Timestamp
-	(*TeamAPIKey)(nil),                        // 17: memoh.iam.v1.TeamAPIKey
-	(*PersonalAccessToken)(nil),               // 18: memoh.iam.v1.PersonalAccessToken
+	(CredentialKind)(0),                       // 0: memoh.iam.v1.CredentialKind
+	(*CreateTeamAPIKeyRequest)(nil),           // 1: memoh.iam.v1.CreateTeamAPIKeyRequest
+	(*CreateTeamAPIKeyResponse)(nil),          // 2: memoh.iam.v1.CreateTeamAPIKeyResponse
+	(*ListTeamAPIKeysRequest)(nil),            // 3: memoh.iam.v1.ListTeamAPIKeysRequest
+	(*ListTeamAPIKeysResponse)(nil),           // 4: memoh.iam.v1.ListTeamAPIKeysResponse
+	(*RotateTeamAPIKeyRequest)(nil),           // 5: memoh.iam.v1.RotateTeamAPIKeyRequest
+	(*RotateTeamAPIKeyResponse)(nil),          // 6: memoh.iam.v1.RotateTeamAPIKeyResponse
+	(*RevokeTeamAPIKeyRequest)(nil),           // 7: memoh.iam.v1.RevokeTeamAPIKeyRequest
+	(*RevokeTeamAPIKeyResponse)(nil),          // 8: memoh.iam.v1.RevokeTeamAPIKeyResponse
+	(*CreatePersonalAccessTokenRequest)(nil),  // 9: memoh.iam.v1.CreatePersonalAccessTokenRequest
+	(*CreatePersonalAccessTokenResponse)(nil), // 10: memoh.iam.v1.CreatePersonalAccessTokenResponse
+	(*ListPersonalAccessTokensRequest)(nil),   // 11: memoh.iam.v1.ListPersonalAccessTokensRequest
+	(*ListPersonalAccessTokensResponse)(nil),  // 12: memoh.iam.v1.ListPersonalAccessTokensResponse
+	(*RotatePersonalAccessTokenRequest)(nil),  // 13: memoh.iam.v1.RotatePersonalAccessTokenRequest
+	(*RotatePersonalAccessTokenResponse)(nil), // 14: memoh.iam.v1.RotatePersonalAccessTokenResponse
+	(*RevokePersonalAccessTokenRequest)(nil),  // 15: memoh.iam.v1.RevokePersonalAccessTokenRequest
+	(*RevokePersonalAccessTokenResponse)(nil), // 16: memoh.iam.v1.RevokePersonalAccessTokenResponse
+	(*GetGrantableScopesRequest)(nil),         // 17: memoh.iam.v1.GetGrantableScopesRequest
+	(*GetGrantableScopesResponse)(nil),        // 18: memoh.iam.v1.GetGrantableScopesResponse
+	(*timestamppb.Timestamp)(nil),             // 19: google.protobuf.Timestamp
+	(*TeamAPIKey)(nil),                        // 20: memoh.iam.v1.TeamAPIKey
+	(*PersonalAccessToken)(nil),               // 21: memoh.iam.v1.PersonalAccessToken
 }
 var file_memoh_iam_v1_credential_proto_depIdxs = []int32{
-	16, // 0: memoh.iam.v1.CreateTeamAPIKeyRequest.expires_at:type_name -> google.protobuf.Timestamp
-	17, // 1: memoh.iam.v1.CreateTeamAPIKeyResponse.key:type_name -> memoh.iam.v1.TeamAPIKey
-	17, // 2: memoh.iam.v1.ListTeamAPIKeysResponse.items:type_name -> memoh.iam.v1.TeamAPIKey
-	17, // 3: memoh.iam.v1.RotateTeamAPIKeyResponse.key:type_name -> memoh.iam.v1.TeamAPIKey
-	16, // 4: memoh.iam.v1.CreatePersonalAccessTokenRequest.expires_at:type_name -> google.protobuf.Timestamp
-	18, // 5: memoh.iam.v1.CreatePersonalAccessTokenResponse.token:type_name -> memoh.iam.v1.PersonalAccessToken
-	18, // 6: memoh.iam.v1.ListPersonalAccessTokensResponse.items:type_name -> memoh.iam.v1.PersonalAccessToken
-	18, // 7: memoh.iam.v1.RotatePersonalAccessTokenResponse.token:type_name -> memoh.iam.v1.PersonalAccessToken
-	0,  // 8: memoh.iam.v1.CredentialService.CreateTeamAPIKey:input_type -> memoh.iam.v1.CreateTeamAPIKeyRequest
-	2,  // 9: memoh.iam.v1.CredentialService.ListTeamAPIKeys:input_type -> memoh.iam.v1.ListTeamAPIKeysRequest
-	4,  // 10: memoh.iam.v1.CredentialService.RotateTeamAPIKey:input_type -> memoh.iam.v1.RotateTeamAPIKeyRequest
-	6,  // 11: memoh.iam.v1.CredentialService.RevokeTeamAPIKey:input_type -> memoh.iam.v1.RevokeTeamAPIKeyRequest
-	8,  // 12: memoh.iam.v1.CredentialService.CreatePersonalAccessToken:input_type -> memoh.iam.v1.CreatePersonalAccessTokenRequest
-	10, // 13: memoh.iam.v1.CredentialService.ListPersonalAccessTokens:input_type -> memoh.iam.v1.ListPersonalAccessTokensRequest
-	12, // 14: memoh.iam.v1.CredentialService.RotatePersonalAccessToken:input_type -> memoh.iam.v1.RotatePersonalAccessTokenRequest
-	14, // 15: memoh.iam.v1.CredentialService.RevokePersonalAccessToken:input_type -> memoh.iam.v1.RevokePersonalAccessTokenRequest
-	1,  // 16: memoh.iam.v1.CredentialService.CreateTeamAPIKey:output_type -> memoh.iam.v1.CreateTeamAPIKeyResponse
-	3,  // 17: memoh.iam.v1.CredentialService.ListTeamAPIKeys:output_type -> memoh.iam.v1.ListTeamAPIKeysResponse
-	5,  // 18: memoh.iam.v1.CredentialService.RotateTeamAPIKey:output_type -> memoh.iam.v1.RotateTeamAPIKeyResponse
-	7,  // 19: memoh.iam.v1.CredentialService.RevokeTeamAPIKey:output_type -> memoh.iam.v1.RevokeTeamAPIKeyResponse
-	9,  // 20: memoh.iam.v1.CredentialService.CreatePersonalAccessToken:output_type -> memoh.iam.v1.CreatePersonalAccessTokenResponse
-	11, // 21: memoh.iam.v1.CredentialService.ListPersonalAccessTokens:output_type -> memoh.iam.v1.ListPersonalAccessTokensResponse
-	13, // 22: memoh.iam.v1.CredentialService.RotatePersonalAccessToken:output_type -> memoh.iam.v1.RotatePersonalAccessTokenResponse
-	15, // 23: memoh.iam.v1.CredentialService.RevokePersonalAccessToken:output_type -> memoh.iam.v1.RevokePersonalAccessTokenResponse
-	16, // [16:24] is the sub-list for method output_type
-	8,  // [8:16] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	19, // 0: memoh.iam.v1.CreateTeamAPIKeyRequest.expires_at:type_name -> google.protobuf.Timestamp
+	20, // 1: memoh.iam.v1.CreateTeamAPIKeyResponse.key:type_name -> memoh.iam.v1.TeamAPIKey
+	20, // 2: memoh.iam.v1.ListTeamAPIKeysResponse.items:type_name -> memoh.iam.v1.TeamAPIKey
+	20, // 3: memoh.iam.v1.RotateTeamAPIKeyResponse.key:type_name -> memoh.iam.v1.TeamAPIKey
+	19, // 4: memoh.iam.v1.CreatePersonalAccessTokenRequest.expires_at:type_name -> google.protobuf.Timestamp
+	21, // 5: memoh.iam.v1.CreatePersonalAccessTokenResponse.token:type_name -> memoh.iam.v1.PersonalAccessToken
+	21, // 6: memoh.iam.v1.ListPersonalAccessTokensResponse.items:type_name -> memoh.iam.v1.PersonalAccessToken
+	21, // 7: memoh.iam.v1.RotatePersonalAccessTokenResponse.token:type_name -> memoh.iam.v1.PersonalAccessToken
+	0,  // 8: memoh.iam.v1.GetGrantableScopesRequest.kind:type_name -> memoh.iam.v1.CredentialKind
+	17, // 9: memoh.iam.v1.CredentialService.GetGrantableScopes:input_type -> memoh.iam.v1.GetGrantableScopesRequest
+	1,  // 10: memoh.iam.v1.CredentialService.CreateTeamAPIKey:input_type -> memoh.iam.v1.CreateTeamAPIKeyRequest
+	3,  // 11: memoh.iam.v1.CredentialService.ListTeamAPIKeys:input_type -> memoh.iam.v1.ListTeamAPIKeysRequest
+	5,  // 12: memoh.iam.v1.CredentialService.RotateTeamAPIKey:input_type -> memoh.iam.v1.RotateTeamAPIKeyRequest
+	7,  // 13: memoh.iam.v1.CredentialService.RevokeTeamAPIKey:input_type -> memoh.iam.v1.RevokeTeamAPIKeyRequest
+	9,  // 14: memoh.iam.v1.CredentialService.CreatePersonalAccessToken:input_type -> memoh.iam.v1.CreatePersonalAccessTokenRequest
+	11, // 15: memoh.iam.v1.CredentialService.ListPersonalAccessTokens:input_type -> memoh.iam.v1.ListPersonalAccessTokensRequest
+	13, // 16: memoh.iam.v1.CredentialService.RotatePersonalAccessToken:input_type -> memoh.iam.v1.RotatePersonalAccessTokenRequest
+	15, // 17: memoh.iam.v1.CredentialService.RevokePersonalAccessToken:input_type -> memoh.iam.v1.RevokePersonalAccessTokenRequest
+	18, // 18: memoh.iam.v1.CredentialService.GetGrantableScopes:output_type -> memoh.iam.v1.GetGrantableScopesResponse
+	2,  // 19: memoh.iam.v1.CredentialService.CreateTeamAPIKey:output_type -> memoh.iam.v1.CreateTeamAPIKeyResponse
+	4,  // 20: memoh.iam.v1.CredentialService.ListTeamAPIKeys:output_type -> memoh.iam.v1.ListTeamAPIKeysResponse
+	6,  // 21: memoh.iam.v1.CredentialService.RotateTeamAPIKey:output_type -> memoh.iam.v1.RotateTeamAPIKeyResponse
+	8,  // 22: memoh.iam.v1.CredentialService.RevokeTeamAPIKey:output_type -> memoh.iam.v1.RevokeTeamAPIKeyResponse
+	10, // 23: memoh.iam.v1.CredentialService.CreatePersonalAccessToken:output_type -> memoh.iam.v1.CreatePersonalAccessTokenResponse
+	12, // 24: memoh.iam.v1.CredentialService.ListPersonalAccessTokens:output_type -> memoh.iam.v1.ListPersonalAccessTokensResponse
+	14, // 25: memoh.iam.v1.CredentialService.RotatePersonalAccessToken:output_type -> memoh.iam.v1.RotatePersonalAccessTokenResponse
+	16, // 26: memoh.iam.v1.CredentialService.RevokePersonalAccessToken:output_type -> memoh.iam.v1.RevokePersonalAccessTokenResponse
+	18, // [18:27] is the sub-list for method output_type
+	9,  // [9:18] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_credential_proto_init() }
@@ -1081,13 +1209,14 @@ func file_memoh_iam_v1_credential_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_v1_credential_proto_rawDesc), len(file_memoh_iam_v1_credential_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   16,
+			NumEnums:      1,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_memoh_iam_v1_credential_proto_goTypes,
 		DependencyIndexes: file_memoh_iam_v1_credential_proto_depIdxs,
+		EnumInfos:         file_memoh_iam_v1_credential_proto_enumTypes,
 		MessageInfos:      file_memoh_iam_v1_credential_proto_msgTypes,
 	}.Build()
 	File_memoh_iam_v1_credential_proto = out.File

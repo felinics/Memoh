@@ -144,17 +144,55 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("ListTeamInvitations failed: resp=%+v in=%+v err=%v", invResp, stub.lastInvitesIn, err)
 	}
 
-	keyResp, err := credClient.ListTeamAPIKeys(ownerCtx(), &iamv1.ListTeamAPIKeysRequest{Statuses: []string{"ACTIVE"}, Environment: "live", Query: "CI", PageSize: 20, PageToken: "tok-3"})
+	keyResp, err := credClient.ListTeamAPIKeys(ownerCtx(), &iamv1.ListTeamAPIKeysRequest{Statuses: []string{"ACTIVE"}, Query: "CI", PageSize: 20, PageToken: "tok-3"})
 	if err != nil || keyResp.GetNextPageToken() != "next-keys" || keyResp.GetPrevPageToken() != "prev-keys" ||
-		stub.lastTeamKeysIn.PageSize != 20 || stub.lastTeamKeysIn.Environment != "live" || stub.lastTeamKeysIn.PageToken != "tok-3" {
+		stub.lastTeamKeysIn.PageSize != 20 || stub.lastTeamKeysIn.Query != "CI" || stub.lastTeamKeysIn.PageToken != "tok-3" {
 		t.Fatalf("ListTeamAPIKeys failed: resp=%+v in=%+v err=%v", keyResp, stub.lastTeamKeysIn, err)
 	}
 
-	patResp, err := credClient.ListPersonalAccessTokens(ownerCtx(), &iamv1.ListPersonalAccessTokensRequest{Statuses: []string{"ACTIVE"}, Environment: "live", ScopedTeamId: parsedTeamID.String(), Query: "CLI", PageSize: 10, PageToken: "tok-4"})
+	patResp, err := credClient.ListPersonalAccessTokens(ownerCtx(), &iamv1.ListPersonalAccessTokensRequest{Statuses: []string{"ACTIVE"}, ScopedTeamId: parsedTeamID.String(), Query: "CLI", PageSize: 10, PageToken: "tok-4"})
 	if err != nil || patResp.GetNextPageToken() != "next-pats" || patResp.GetPrevPageToken() != "prev-pats" ||
 		stub.lastPATsIn.PageSize != 10 || stub.lastPATsIn.ScopedTeamID == nil || *stub.lastPATsIn.ScopedTeamID != parsedTeamID {
 		t.Fatalf("ListPersonalAccessTokens failed: resp=%+v in=%+v err=%v", patResp, stub.lastPATsIn, err)
 	}
+
+	// GetGrantableScopes forwards team-key and PAT queries with Cache-Control: no-store.
+	stub.grantableScopes = []string{"iam:member:read", "iam:team:read"}
+	tkScopeCtx, tkScopeInfo := ownerHeaderCtx()
+	tkScopeResp, err := credClient.GetGrantableScopes(tkScopeCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY})
+	if err != nil || !slices.Equal(tkScopeResp.GetScopes(), stub.grantableScopes) ||
+		stub.lastGrantableIn.Kind != public.CredentialKindTeamAPIKey ||
+		stub.lastGrantableIn.UserID != ownerID ||
+		stub.lastGrantableIn.TeamID != parsedTeamID ||
+		stub.lastGrantableIn.ScopedTeamID != nil ||
+		tkScopeInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("GetGrantableScopes(TEAM_API_KEY) failed: resp=%+v in=%+v err=%v", tkScopeResp, stub.lastGrantableIn, err)
+	}
+
+	stub.grantableScopes = []string{"iam:self:read", "iam:team:read"}
+	patScopeCtx, patScopeInfo := ownerHeaderCtx()
+	patScopeResp, err := credClient.GetGrantableScopes(patScopeCtx, &iamv1.GetGrantableScopesRequest{
+		Kind:         iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN,
+		ScopedTeamId: parsedTeamID.String(),
+	})
+	if err != nil || !slices.Equal(patScopeResp.GetScopes(), stub.grantableScopes) ||
+		stub.lastGrantableIn.Kind != public.CredentialKindPersonalAccessToken ||
+		stub.lastGrantableIn.UserID != ownerID ||
+		stub.lastGrantableIn.ScopedTeamID == nil || *stub.lastGrantableIn.ScopedTeamID != parsedTeamID ||
+		patScopeInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("GetGrantableScopes(PERSONAL_ACCESS_TOKEN) failed: resp=%+v in=%+v err=%v", patScopeResp, stub.lastGrantableIn, err)
+	}
+
+	// GetGrantableScopes rejects UNSPECIFIED/unknown kinds and malformed scoped_team_id.
+	_, err = credClient.GetGrantableScopes(ownerCtx(), &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_UNSPECIFIED})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+	_, err = credClient.GetGrantableScopes(ownerCtx(), &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind(99)})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+	_, err = credClient.GetGrantableScopes(ownerCtx(), &iamv1.GetGrantableScopesRequest{
+		Kind:         iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN,
+		ScopedTeamId: "not-a-team-id",
+	})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 
 	// UpdateTeam updates display_name and slug.
 	newName, newSlug := "Ada Research", "ada-research"
@@ -324,5 +362,76 @@ func TestInternalIAMTransportRoundTrip(t *testing.T) {
 	resAccess, err := internalClient.ResolveAccess(internalCtx, &iamauthzv1.ResolveAccessRequest{BearerToken: "good", TeamId: teamID.String()})
 	if err != nil || !resAccess.GetAllowed() || resAccess.GetTeamId() != teamID.String() {
 		t.Fatalf("ResolveAccess failed: resp=%+v err=%v", resAccess, err)
+	}
+}
+
+func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {
+	t.Parallel()
+
+	userID := public.NewUserID()
+	teamID := public.NewTeamID()
+	stub := &stubTransportService{
+		grantableScopes: []string{"iam:self:read", "iam:team:read"},
+	}
+	h := transport.New(stub.services(nil), transport.Options{})
+
+	noTeamSession := authctxtest.Customer(userID.UUID(), uuid.Nil(), authctx.SelfRead)
+	noTeamSession.SessionID = uuid.NewV7().String()
+	patWithSelfRead := authctxtest.Machine(userID.UUID(), uuid.Nil(), authctx.CredentialPAT, authctx.SelfRead)
+	patNoSelfRead := authctxtest.Machine(userID.UUID(), teamID.UUID(), authctx.CredentialPAT, public.PermTeamRead)
+	teamAPIKey := authctxtest.Machine(uuid.NewV7(), teamID.UUID(), authctx.CredentialTeamAPIKey, public.PermissionsForRole(public.RoleOwner)...)
+
+	srv := rpckittest.NewEdgeServer(
+		t,
+		h.RegisterPublic,
+		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
+		rpckittest.WithHeaderAuth("Authorization", map[string]authctx.AuthContext{
+			"Bearer no-team-session": noTeamSession,
+			"Bearer pat-self":        patWithSelfRead,
+			"Bearer pat-no-self":     patNoSelfRead,
+			"Bearer team-key":        teamAPIKey,
+		}),
+	)
+	credClient := iamv1connect.NewCredentialServiceClient(srv.ConnectClient())
+
+	authCtx := func(tok string) (context.Context, *connect.CallInfo) {
+		ctx, info := connect.NewClientContext(t.Context())
+		info.RequestHeader().Set("Authorization", "Bearer "+tok)
+		return ctx, info
+	}
+
+	// 1. Account-level session without active team succeeds for PERSONAL_ACCESS_TOKEN, fails with auth.team_required for TEAM_API_KEY.
+	patCtx, patInfo := authCtx("no-team-session")
+	resp, err := credClient.GetGrantableScopes(patCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN})
+	if err != nil || !slices.Equal(resp.GetScopes(), stub.grantableScopes) ||
+		stub.lastGrantableIn.UserID != userID || stub.lastGrantableIn.ScopedTeamID != nil ||
+		patInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("GetGrantableScopes(PAT, no-team session) failed: resp=%+v in=%+v err=%v", resp, stub.lastGrantableIn, err)
+	}
+
+	tkCtx, _ := authCtx("no-team-session")
+	_, err = credClient.GetGrantableScopes(tkCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeTeamRequired)
+
+	// 2. PAT with iam:self:read succeeds for PERSONAL_ACCESS_TOKEN; PAT without iam:self:read is rejected with auth.forbidden.
+	patMachCtx, _ := authCtx("pat-self")
+	if _, err = credClient.GetGrantableScopes(patMachCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN}); err != nil {
+		t.Fatalf("GetGrantableScopes(PAT caller with iam:self:read) failed: %v", err)
+	}
+	patNoSelfCtx, _ := authCtx("pat-no-self")
+	_, err = credClient.GetGrantableScopes(patNoSelfCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+
+	// 3. Team API Key caller is rejected at auth boundary and directly in handler defense-in-depth.
+	keyCtx, _ := authCtx("team-key")
+	_, err = credClient.GetGrantableScopes(keyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+
+	directKeyCtx := authctx.WithContext(t.Context(), teamAPIKey)
+	if _, err = h.Credential.GetGrantableScopes(directKeyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY}); err == nil {
+		t.Fatal("expected direct CredentialTeamAPIKey call for TEAM_API_KEY to fail")
+	}
+	if _, err = h.Credential.GetGrantableScopes(directKeyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN}); err == nil {
+		t.Fatal("expected direct CredentialTeamAPIKey call for PERSONAL_ACCESS_TOKEN to fail")
 	}
 }

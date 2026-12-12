@@ -96,7 +96,7 @@ func runSecurityScenario(ctx context.Context, opts simOptions) (securityReport, 
 	if err := runSecurityAuthAndTeamChecks(ctx, clients, &report); err != nil {
 		return report, err
 	}
-	if err := runSecurityEdgeAndHygieneChecks(ctx, clients, opts.cfgPath, &report); err != nil {
+	if err := runSecurityEdgeAndHygieneChecks(ctx, clients, &report); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -131,12 +131,11 @@ func runSecurityAuthAndTeamChecks(
 func runSecurityEdgeAndHygieneChecks(
 	ctx context.Context,
 	c securityClients,
-	cfgPath string,
 	report *securityReport,
 ) error {
 	steps := []func() (stepTrace, error){
 		func() (stepTrace, error) {
-			return stepVerifyNarrowPATDenial(ctx, c, report.TeamID, resolveSimCredEnv(cfgPath))
+			return stepVerifyNarrowPATDenial(ctx, c, report.TeamID)
 		},
 		func() (stepTrace, error) { return stepVerifyCSRFRejected(ctx, c) },
 		func() (stepTrace, error) { return stepVerifyUnregisteredRoute404(ctx, c) },

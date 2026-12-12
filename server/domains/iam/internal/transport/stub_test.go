@@ -46,6 +46,9 @@ type stubTransportService struct {
 	lastInvitesIn          public.ListTeamInvitationsInput
 	lastTeamKeysIn         public.ListTeamAPIKeysInput
 	lastPATsIn             public.ListPersonalAccessTokensInput
+	lastGrantableIn        public.GetGrantableScopesInput
+	grantableScopes        []string
+	grantableErr           error
 	transferCalls          int
 	cancelCalls            int
 	lastCancelToken        string
@@ -338,6 +341,14 @@ func (s *stubTransportService) InspectTeamInvitation(_ context.Context, in publi
 func (s *stubTransportService) DeclineTeamInvitation(_ context.Context, in public.RespondTeamInvitationInput) error {
 	s.declinedToken = in.Token
 	return nil
+}
+
+func (s *stubTransportService) GetGrantableScopes(_ context.Context, in public.GetGrantableScopesInput) ([]string, error) {
+	s.lastGrantableIn = in
+	if s.grantableErr != nil {
+		return nil, s.grantableErr
+	}
+	return s.grantableScopes, nil
 }
 
 func (s *stubTransportService) ListTeamAPIKeys(_ context.Context, in public.ListTeamAPIKeysInput) (public.ListTeamAPIKeysResult, error) {

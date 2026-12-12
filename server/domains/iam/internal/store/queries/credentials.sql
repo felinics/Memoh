@@ -151,7 +151,6 @@ WHERE team_id = sqlc.arg(team_id)
       AND (expires_at IS NULL OR expires_at > sqlc.arg(now)::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > sqlc.arg(now)::timestamptz))
   )
-  AND (sqlc.arg(environment)::text = '' OR environment = sqlc.arg(environment)::text)
   AND (
     sqlc.arg(query_like)::text = ''
     OR lower(name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
@@ -176,7 +175,6 @@ WHERE team_id = sqlc.arg(team_id)
       AND (expires_at IS NULL OR expires_at > sqlc.arg(now)::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > sqlc.arg(now)::timestamptz))
   )
-  AND (sqlc.arg(environment)::text = '' OR environment = sqlc.arg(environment)::text)
   AND (
     sqlc.arg(query_like)::text = ''
     OR lower(name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
@@ -202,7 +200,6 @@ WHERE team_id = sqlc.arg(team_id)
       AND (expires_at IS NULL OR expires_at > sqlc.arg(now)::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > sqlc.arg(now)::timestamptz))
   )
-  AND (sqlc.arg(environment)::text = '' OR environment = sqlc.arg(environment)::text)
   AND (
     sqlc.arg(query_like)::text = ''
     OR lower(name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
@@ -292,7 +289,6 @@ WHERE user_id = sqlc.arg(user_id)
       AND expires_at > sqlc.arg(now)::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > sqlc.arg(now)::timestamptz))
   )
-  AND (sqlc.arg(environment)::text = '' OR environment = sqlc.arg(environment)::text)
   AND (sqlc.narg(scoped_team_id)::uuid IS NULL OR scoped_team_id = sqlc.narg(scoped_team_id)::uuid)
   AND (
     sqlc.arg(query_like)::text = ''
@@ -318,7 +314,6 @@ WHERE user_id = sqlc.arg(user_id)
       AND expires_at > sqlc.arg(now)::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > sqlc.arg(now)::timestamptz))
   )
-  AND (sqlc.arg(environment)::text = '' OR environment = sqlc.arg(environment)::text)
   AND (sqlc.narg(scoped_team_id)::uuid IS NULL OR scoped_team_id = sqlc.narg(scoped_team_id)::uuid)
   AND (
     sqlc.arg(query_like)::text = ''
@@ -345,7 +340,6 @@ WHERE user_id = sqlc.arg(user_id)
       AND expires_at > sqlc.arg(now)::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > sqlc.arg(now)::timestamptz))
   )
-  AND (sqlc.arg(environment)::text = '' OR environment = sqlc.arg(environment)::text)
   AND (sqlc.narg(scoped_team_id)::uuid IS NULL OR scoped_team_id = sqlc.narg(scoped_team_id)::uuid)
   AND (
     sqlc.arg(query_like)::text = ''

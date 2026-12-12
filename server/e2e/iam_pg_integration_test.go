@@ -337,10 +337,16 @@ func assertIAMMachineCredentials(t *testing.T, srv *httptest.Server, mailer *har
 	managerID := harness.LoginWithMailer(t, manager, mailer, managerEmail, "").GetUser().GetId()
 	inviteAndAccept(t, owner, manager, team, managerEmail, string(iampub.RoleAdmin), mailer)
 
-	rawKey, err := owner.CreateTeamAPIKey(harness.TeamContext(ctx, team), &iamv1.CreateTeamAPIKeyRequest{Name: "test key", Scopes: []string{string(iampub.PermTeamRead), string(iampub.PermInvitationManage)}, Environment: "test"})
+	rawKey, err := owner.CreateTeamAPIKey(harness.TeamContext(ctx, team), &iamv1.CreateTeamAPIKeyRequest{Name: "test key", Scopes: []string{string(iampub.PermTeamRead), string(iampub.PermInvitationManage)}})
 	key := harness.Must(t, rawKey, err)
-	rawPAT, err := manager.CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{Name: "test PAT", ScopedTeamId: team, Scopes: []string{string(iampub.PermTeamRead), string(iampub.PermInvitationManage)}, Environment: "test"})
+	if key.GetKey().GetEnvironment() != iampub.EnvTest {
+		t.Fatalf("CreateTeamAPIKey stamped environment %q, want %q", key.GetKey().GetEnvironment(), iampub.EnvTest)
+	}
+	rawPAT, err := manager.CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{Name: "test PAT", ScopedTeamId: team, Scopes: []string{string(iampub.PermTeamRead), string(iampub.PermInvitationManage)}})
 	pat := harness.Must(t, rawPAT, err)
+	if pat.GetToken().GetEnvironment() != iampub.EnvTest {
+		t.Fatalf("CreatePersonalAccessToken stamped environment %q, want %q", pat.GetToken().GetEnvironment(), iampub.EnvTest)
+	}
 	machine := harness.NewPublicClients(srv.Client(), srv.URL)
 	read := func(token, team string) error {
 		got, callErr := machine.GetCurrentTeam(harness.MachineContext(ctx, token, team), &iamv1.GetCurrentTeamRequest{})
@@ -404,7 +410,7 @@ func assertIAMMachineCredentials(t *testing.T, srv *httptest.Server, mailer *har
 		}
 	}
 	memberPAT, err := manager.CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{
-		Name: "member PAT", ScopedTeamId: team, Scopes: []string{string(iampub.PermTeamRead)}, Environment: "test",
+		Name: "member PAT", ScopedTeamId: team, Scopes: []string{string(iampub.PermTeamRead)},
 	})
 	_, err = machine.CreateTeamInvitation(harness.MachineContext(ctx, harness.Must(t, memberPAT, err).GetRawToken(), team), &iamv1.CreateTeamInvitationRequest{Email: "member-pat-invite@example.com", Role: string(iampub.RoleMember)})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "auth.forbidden")

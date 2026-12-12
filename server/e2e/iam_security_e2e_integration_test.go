@@ -362,11 +362,11 @@ func (f securityE2EFixture) testCredentialsCSRFHygieneAndNotifications(t *testin
 
 	// 1. Narrow-scope PAT (iam:team:read only) & cross-team denial.
 	readPATResp, err := userA.CreatePersonalAccessToken(harness.BrowserContext(ctx, userA), &iamv1.CreatePersonalAccessTokenRequest{
-		Name: "narrow-team-read", ScopedTeamId: teamA, Scopes: []string{string(iampub.PermTeamRead)}, Environment: iampub.EnvLive,
+		Name: "narrow-team-read", ScopedTeamId: teamA, Scopes: []string{string(iampub.PermTeamRead)},
 	})
 	readPAT := harness.Must(t, readPATResp, err).GetRawToken()
 	selfPATResp, err := userA.CreatePersonalAccessToken(harness.BrowserContext(ctx, userA), &iamv1.CreatePersonalAccessTokenRequest{
-		Name: "self-and-team-read", ScopedTeamId: teamA, Scopes: []string{string(iampub.PermSelfRead), string(iampub.PermTeamRead)}, Environment: iampub.EnvLive,
+		Name: "self-and-team-read", ScopedTeamId: teamA, Scopes: []string{string(iampub.PermSelfRead), string(iampub.PermTeamRead)},
 	})
 	selfPAT := harness.Must(t, selfPATResp, err).GetRawToken()
 

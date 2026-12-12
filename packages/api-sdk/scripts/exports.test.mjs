@@ -55,8 +55,16 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.ok(customerSdk.TeamService?.method?.inspectTeamInvitation);
   assert.ok(customerSdk.TeamService?.method?.acceptTeamInvitation);
   assert.ok(customerSdk.TeamService?.method?.declineTeamInvitation);
+  assert.ok(customerSdk.CredentialService?.method?.getGrantableScopes);
   assert.ok(customerSdk.CredentialService?.method?.createTeamAPIKey);
   assert.ok(customerSdk.CredentialService?.method?.createPersonalAccessToken);
+  assert.ok(customerSdk.CredentialKind);
+  assert.ok(customerSdk.CredentialKindSchema);
+  assert.ok(customerSdk.GetGrantableScopesRequestSchema);
+  assert.ok(customerSdk.GetGrantableScopesResponseSchema);
+  assert.equal(customerSdk.CredentialKind.UNSPECIFIED, 0);
+  assert.equal(customerSdk.CredentialKind.TEAM_API_KEY, 1);
+  assert.equal(customerSdk.CredentialKind.PERSONAL_ACCESS_TOKEN, 2);
   assert.ok(customerSdk.NotificationService?.method?.getUnreadCount);
   assert.ok(customerSdk.NotificationService?.method?.listInboxItems);
   assert.ok(customerSdk.NotificationService?.method?.markInboxItemRead);

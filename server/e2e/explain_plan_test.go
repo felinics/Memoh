@@ -93,14 +93,13 @@ WHERE team_id = $1
       AND (expires_at IS NULL OR expires_at > $3::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
   AND (
-    $5::text = ''
-    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
-    OR lower(key_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    $4::text = ''
+    OR lower(name) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    OR lower(key_prefix) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
   )
 ORDER BY created_at DESC, id DESC
-LIMIT $6`
+LIMIT $5`
 
 	sqlListTeamInvitationsFirst = `
 SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
@@ -266,15 +265,14 @@ WHERE team_id = $1::uuid
       AND (expires_at IS NULL OR expires_at > $3::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
   AND (
-    $5::text = ''
-    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
-    OR lower(key_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    $4::text = ''
+    OR lower(name) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    OR lower(key_prefix) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
   )
-  AND (created_at, id) < ($6::timestamptz, $7::uuid)
+  AND (created_at, id) < ($5::timestamptz, $6::uuid)
 ORDER BY created_at DESC, id DESC
-LIMIT $8::int`
+LIMIT $7::int`
 
 	sqlListTeamInvitationsDescSeek = `
 SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
@@ -653,7 +651,7 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
 				return harness.ExplainTeamRead(
 					ctx, appPool, fx.targetTeamID, sqlListTeamAPIKeysFirst,
-					fx.targetTeamID, noTags, fx.now, "", "", int32(25),
+					fx.targetTeamID, noTags, fx.now, "", int32(25),
 				)
 			},
 			checkNoSeqScan:           true,

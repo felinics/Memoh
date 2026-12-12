@@ -19,12 +19,10 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	notifv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1/notificationsv1connect"
-	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/cmd/seed/seedlib"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	notifpub "github.com/felinics/memoh/v2/server/domains/notifications/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -34,7 +32,7 @@ import (
 func stepVerifyNarrowPATDenial(
 	ctx context.Context,
 	c securityClients,
-	teamID, credEnv string,
+	teamID string,
 ) (stepTrace, error) {
 	start := time.Now()
 	createCtx, createInfo := connect.NewClientContext(ctx)
@@ -43,7 +41,6 @@ func stepVerifyNarrowPATDenial(
 		Name:         "devsim-sec-narrow-read",
 		ScopedTeamId: teamID,
 		Scopes:       []string{string(iampub.PermTeamRead)},
-		Environment:  credEnv,
 	})
 	if err != nil {
 		return stepTrace{}, fmt.Errorf("security CreatePersonalAccessToken: %w", err)
@@ -348,22 +345,4 @@ func loadSeedJSONCreds(source string) (simSeedCreds, error) {
 		explicit:             true,
 		customerSessionToken: customerToken,
 	}, nil
-}
-
-func resolveSimCredEnv(cfgPath string) string {
-	trimmed := strings.TrimSpace(cfgPath)
-	if trimmed == "" {
-		return iampub.EnvLive
-	}
-	if _, err := os.Stat(trimmed); err != nil {
-		return iampub.EnvLive
-	}
-	loaded, err := config.Load(bootstrap.DefaultAllInOneConfig(), []string{trimmed}, "")
-	if err != nil {
-		return iampub.EnvLive
-	}
-	if env := strings.TrimSpace(loaded.IAM.CredentialEnvironment); iampub.ValidEnvironment(env) {
-		return env
-	}
-	return iampub.EnvLive
 }

@@ -2,10 +2,12 @@ package credential_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/credential"
@@ -158,16 +160,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 		t.Fatal("test PAT should fail fast before DB lookup")
 	}
 
-	// 5. CreatePersonalAccessToken rejects "test" environment on live deployment.
-	_, err = svc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
-		UserID:      userID,
-		Name:        "bad-env",
-		Environment: "test",
-		Scopes:      []string{string(authctx.SelfRead)},
-	})
-	_ = apperrtest.RequireKind(t, err, apperr.KindInvalidInput)
-
-	// 6. NegativeCache sheds repeat invalid PAT DB lookups.
+	// 5. NegativeCache sheds repeat invalid PAT DB lookups.
 	hitsBefore = st.PATs.ResolveHits()
 	_, _ = svc.ResolveCredential(t.Context(), public.CredentialRequest{Token: unknownPAT, Kind: authctx.CredentialPAT})
 	_, _ = svc.ResolveCredential(t.Context(), public.CredentialRequest{Token: unknownPAT, Kind: authctx.CredentialPAT})
@@ -175,7 +168,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 		t.Fatalf("expected 1 DB lookup + 1 negative cache hit, got dbHits=%d negHits=%d", st.PATs.ResolveHits()-hitsBefore, negCache.Hits())
 	}
 
-	// 7. Bidirectional keyset pagination & AAD filter-binding on ListPersonalAccessTokens.
+	// 6. Bidirectional keyset pagination & AAD filter-binding on ListPersonalAccessTokens.
 	p1, err := svc.ListPersonalAccessTokens(t.Context(), public.ListPersonalAccessTokensInput{UserID: userID, PageSize: 1})
 	if err != nil || len(p1.Items) != 1 || p1.NextPageToken == "" || p1.PrevPageToken != "" {
 		t.Fatalf("ListPersonalAccessTokens page1 = (%d items, next=%q, prev=%q, err=%v)", len(p1.Items), p1.NextPageToken, p1.PrevPageToken, err)
@@ -189,10 +182,10 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 		t.Fatalf("ListPersonalAccessTokens prev->page1 = (%+v, err=%v)", backToP1, err)
 	}
 	// Replaying a cursor with changed filters must fail AAD verification with pagination.invalid_page_token.
-	_, err = svc.ListPersonalAccessTokens(t.Context(), public.ListPersonalAccessTokensInput{UserID: userID, Environment: public.EnvLive, PageSize: 1, PageToken: p1.NextPageToken})
+	_, err = svc.ListPersonalAccessTokens(t.Context(), public.ListPersonalAccessTokensInput{UserID: userID, Query: "pat", PageSize: 1, PageToken: p1.NextPageToken})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, pagination.CodeInvalidPageToken)
 
-	// 8. Negative page_size returns 400 (KindInvalidInput / pagination.invalid_page_size) on credential list APIs.
+	// 7. Negative page_size returns 400 (KindInvalidInput / pagination.invalid_page_size) on credential list APIs.
 	_, err = svc.ListPersonalAccessTokens(t.Context(), public.ListPersonalAccessTokensInput{UserID: userID, PageSize: -1})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, pagination.CodeInvalidPageSize)
 	_, err = svc.ListTeamAPIKeys(t.Context(), public.ListTeamAPIKeysInput{TeamID: teamID, ActorID: userID, PageSize: -1})
@@ -523,4 +516,415 @@ func TestCredentialListsAuthenticateBeforeOpeningCursor(t *testing.T) {
 		PageToken: "tampered-cursor",
 	})
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
+}
+
+func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser()
+	team := iamtest.NewTestTeam(user.ID)
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Teams.SeedTeam(team)
+	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
+
+	clock := shared.NewClock(func() time.Time { return now })
+	tx := &dbtest.FakeTeamTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, nil, clock)
+
+	newSvc := func(credEnv string) *credential.Service {
+		return credential.New(credential.Deps{
+			Tx:          tx,
+			GlobalTx:    globalTx,
+			Teams:       st.Teams,
+			TeamMembers: st.Teams,
+			SessionRepo: st.Sessions,
+			TeamAPIKeys: st.TeamAPIKeys,
+			PATs:        st.PATs,
+			Sessions:    sessions,
+			Security:    security,
+			Policy:      shared.NewPolicy(nil, credEnv),
+			Clock:       clock,
+			Settings: shared.CustomerSettings{
+				PATDefaultTTL: 24 * time.Hour,
+				PATMaxTTL:     30 * 24 * time.Hour,
+			},
+		})
+	}
+
+	liveSvc := newSvc(public.EnvLive)
+	testSvc := newSvc(public.EnvTest)
+
+	// 1. Live deployment stamps "live" on both Team API Key and PAT.
+	liveKey, err := liveSvc.CreateTeamAPIKey(t.Context(), public.CreateTeamAPIKeyInput{
+		TeamID:  team.ID,
+		ActorID: user.ID,
+		Name:    "live-key",
+		Scopes:  []string{string(public.PermTeamRead)},
+	})
+	if err != nil {
+		t.Fatalf("live CreateTeamAPIKey failed: %v", err)
+	}
+	if liveKey.Key.Environment != public.EnvLive || !strings.HasPrefix(liveKey.Token, "mc_tk_live_") || domain.MachineCredentialEnvironment(liveKey.Token) != public.EnvLive {
+		t.Fatalf("live TeamAPIKey env mismatch: env=%q prefix=%q token=%q", liveKey.Key.Environment, liveKey.Key.KeyPrefix, liveKey.Token)
+	}
+
+	livePAT, err := liveSvc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
+		UserID: user.ID,
+		Name:   "live-pat",
+		Scopes: []string{string(authctx.SelfRead)},
+	})
+	if err != nil {
+		t.Fatalf("live CreatePersonalAccessToken failed: %v", err)
+	}
+	if livePAT.PAT.Environment != public.EnvLive || !strings.HasPrefix(livePAT.Token, "mc_pat_live_") || domain.MachineCredentialEnvironment(livePAT.Token) != public.EnvLive {
+		t.Fatalf("live PAT env mismatch: env=%q prefix=%q token=%q", livePAT.PAT.Environment, livePAT.PAT.TokenPrefix, livePAT.Token)
+	}
+
+	// 2. Test deployment authoritatively stamps "test" (never hardcoded "live") on both Team API Key and PAT.
+	testKey, err := testSvc.CreateTeamAPIKey(t.Context(), public.CreateTeamAPIKeyInput{
+		TeamID:  team.ID,
+		ActorID: user.ID,
+		Name:    "test-key",
+		Scopes:  []string{string(public.PermTeamRead)},
+	})
+	if err != nil {
+		t.Fatalf("test CreateTeamAPIKey failed: %v", err)
+	}
+	if testKey.Key.Environment != public.EnvTest || !strings.HasPrefix(testKey.Token, "mc_tk_test_") || domain.MachineCredentialEnvironment(testKey.Token) != public.EnvTest {
+		t.Fatalf("test TeamAPIKey env mismatch: env=%q prefix=%q token=%q", testKey.Key.Environment, testKey.Key.KeyPrefix, testKey.Token)
+	}
+
+	testPAT, err := testSvc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
+		UserID: user.ID,
+		Name:   "test-pat",
+		Scopes: []string{string(authctx.SelfRead)},
+	})
+	if err != nil {
+		t.Fatalf("test CreatePersonalAccessToken failed: %v", err)
+	}
+	if testPAT.PAT.Environment != public.EnvTest || !strings.HasPrefix(testPAT.Token, "mc_pat_test_") || domain.MachineCredentialEnvironment(testPAT.Token) != public.EnvTest {
+		t.Fatalf("test PAT env mismatch: env=%q prefix=%q token=%q", testPAT.PAT.Environment, testPAT.PAT.TokenPrefix, testPAT.Token)
+	}
+
+	// Seed resolved rows so any accidental DB lookup during cross-environment resolution would succeed.
+	st.PATs.SeedResolved(crypto.SHA256Sum(livePAT.Token), ports.ResolvedUserCredential{
+		ID: livePAT.PAT.ID, UserID: user.ID, UserStatus: public.UserActive, Scopes: livePAT.PAT.Scopes, ExpiresAt: livePAT.PAT.ExpiresAt,
+	})
+	st.PATs.SeedResolved(crypto.SHA256Sum(testPAT.Token), ports.ResolvedUserCredential{
+		ID: testPAT.PAT.ID, UserID: user.ID, UserStatus: public.UserActive, Scopes: testPAT.PAT.Scopes, ExpiresAt: testPAT.PAT.ExpiresAt,
+	})
+
+	// 3. Zero-IO cross-environment rejection in resolver works in both directions.
+	hitsBefore := st.PATs.ResolveHits()
+	_, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT})
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	_, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: livePAT.Token, Kind: authctx.CredentialPAT})
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	if st.PATs.ResolveHits() != hitsBefore {
+		t.Fatalf("cross-environment PAT resolution hit DB: before=%d after=%d", hitsBefore, st.PATs.ResolveHits())
+	}
+
+	_, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTeamAPIKey})
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	_, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: liveKey.Token, Kind: authctx.CredentialTeamAPIKey})
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+
+	// Matching-environment credentials resolve cleanly.
+	if _, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT}); err != nil {
+		t.Fatalf("testSvc ResolveCredential(testPAT) failed: %v", err)
+	}
+	if _, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTeamAPIKey}); err != nil {
+		t.Fatalf("testSvc ResolveCredential(testKey) failed: %v", err)
+	}
+
+	// 4. Rotating a foreign-environment credential is still refused.
+	_, err = liveSvc.RotateTeamAPIKey(t.Context(), public.TeamActor{TeamID: team.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: testKey.Key.ID})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	_, err = liveSvc.RotatePersonalAccessToken(t.Context(), user.ID, public.RotateCredentialInput{ID: testPAT.PAT.ID})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+}
+
+func TestGetGrantableScopes(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	owner := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "scopes-owner@example.com", "scopes-owner@example.com"
+	})
+	admin := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "scopes-admin@example.com", "scopes-admin@example.com"
+	})
+	member := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "scopes-member@example.com", "scopes-member@example.com"
+	})
+	outsider := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "scopes-outsider@example.com", "scopes-outsider@example.com"
+	})
+	suspendedUser := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "scopes-suspended@example.com", "scopes-suspended@example.com"
+		u.Status = public.UserSuspended
+	})
+
+	activeTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) { tm.Slug = "scopes-active" })
+	suspendedAt := now.Add(-time.Minute)
+	suspendedTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+		tm.Slug = "scopes-suspended"
+		tm.SuspendedAt = &suspendedAt
+	})
+	deleteAfter := now.Add(24 * time.Hour)
+	pendingTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+		tm.Slug = "scopes-pending"
+		tm.Status = public.TeamPendingDeletion
+		tm.DeleteAfter = &deleteAfter
+	})
+	deletedTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+		tm.Slug = "scopes-deleted"
+		tm.Status = public.TeamDeleted
+	})
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(owner, admin, member, outsider, suspendedUser)
+	st.Teams.SeedTeam(activeTeam)
+	st.Teams.SeedTeam(suspendedTeam)
+	st.Teams.SeedTeam(pendingTeam)
+	st.Teams.SeedTeam(deletedTeam)
+	st.Teams.SeedMember(public.TeamMember{TeamID: activeTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Teams.SeedMember(public.TeamMember{TeamID: activeTeam.ID, UserID: admin.ID, Role: public.RoleAdmin, JoinedAt: now})
+	st.Teams.SeedMember(public.TeamMember{TeamID: activeTeam.ID, UserID: member.ID, Role: public.RoleMember, JoinedAt: now})
+	st.Teams.SeedMember(public.TeamMember{TeamID: suspendedTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Teams.SeedMember(public.TeamMember{TeamID: pendingTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Teams.SeedMember(public.TeamMember{TeamID: deletedTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+
+	const (
+		extOwnerPerm   authctx.Permission = "ext:workspace:owner_only"
+		extAdminPerm   authctx.Permission = "ext:workspace:manage"
+		extMemberPerm  authctx.Permission = "ext:workspace:read"
+		extAccountPerm authctx.Permission = "notifications:inbox:read"
+	)
+	contrib := iamspi.FromRolePermissionSet(app.RolePermissionSet{
+		TenantRoles: map[string][]authctx.Permission{
+			string(public.RoleOwner):  {extOwnerPerm, extAdminPerm, extMemberPerm},
+			string(public.RoleAdmin):  {extAdminPerm, extMemberPerm},
+			string(public.RoleMember): {extMemberPerm},
+		},
+		AccountPerms: []authctx.Permission{extAccountPerm},
+	})
+	policy := shared.NewPolicy([]iamspi.PermissionContributor{contrib}, public.EnvLive)
+	clock := shared.NewClock(func() time.Time { return now })
+	tx := &dbtest.FakeTeamTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, nil, clock)
+
+	svc := credential.New(credential.Deps{
+		Tx:          tx,
+		GlobalTx:    globalTx,
+		Teams:       st.Teams,
+		TeamMembers: st.Teams,
+		SessionRepo: st.Sessions,
+		TeamAPIKeys: st.TeamAPIKeys,
+		PATs:        st.PATs,
+		Sessions:    sessions,
+		Security:    security,
+		Policy:      policy,
+		Clock:       clock,
+		Settings: shared.CustomerSettings{
+			PATDefaultTTL: 24 * time.Hour,
+			PATMaxTTL:     30 * 24 * time.Hour,
+		},
+	})
+
+	sortedStrings := func(perms ...authctx.Permission) []string {
+		out := make([]string, 0, len(perms))
+		for _, p := range perms {
+			if s := string(p); !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	// 1. TEAM_API_KEY as OWNER returns RolePermissions(OWNER) (includes SPI ExtraTeamPermissions, excludes AccountPerms).
+	ownerTeamScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind:   public.CredentialKindTeamAPIKey,
+		UserID: owner.ID,
+		TeamID: activeTeam.ID,
+	})
+	if err != nil {
+		t.Fatalf("GetGrantableScopes(TEAM_API_KEY, OWNER) failed: %v", err)
+	}
+	wantOwnerTeamScopes := sortedStrings(policy.RolePermissions(public.RoleOwner)...)
+	if !slices.Equal(ownerTeamScopes, wantOwnerTeamScopes) {
+		t.Fatalf("OWNER TEAM_API_KEY scopes = %v, want %v", ownerTeamScopes, wantOwnerTeamScopes)
+	}
+	if !slices.Contains(ownerTeamScopes, string(extOwnerPerm)) || !slices.Contains(ownerTeamScopes, string(extAdminPerm)) {
+		t.Fatalf("OWNER TEAM_API_KEY missing SPI ExtraTeamPermissions: %v", ownerTeamScopes)
+	}
+	if slices.Contains(ownerTeamScopes, string(authctx.SelfRead)) || slices.Contains(ownerTeamScopes, string(extAccountPerm)) {
+		t.Fatalf("OWNER TEAM_API_KEY leaked AccountPerms: %v", ownerTeamScopes)
+	}
+
+	// 2. TEAM_API_KEY as ADMIN returns RolePermissions(ADMIN) (includes SPI ExtraTeamPermissions, excludes OWNER-only and AccountPerms).
+	adminTeamScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind:   public.CredentialKindTeamAPIKey,
+		UserID: admin.ID,
+		TeamID: activeTeam.ID,
+	})
+	if err != nil {
+		t.Fatalf("GetGrantableScopes(TEAM_API_KEY, ADMIN) failed: %v", err)
+	}
+	wantAdminTeamScopes := sortedStrings(policy.RolePermissions(public.RoleAdmin)...)
+	if !slices.Equal(adminTeamScopes, wantAdminTeamScopes) {
+		t.Fatalf("ADMIN TEAM_API_KEY scopes = %v, want %v", adminTeamScopes, wantAdminTeamScopes)
+	}
+	if slices.Contains(adminTeamScopes, string(public.PermTeamDelete)) || slices.Contains(adminTeamScopes, string(extOwnerPerm)) ||
+		slices.Contains(adminTeamScopes, string(authctx.SelfRead)) || slices.Contains(adminTeamScopes, string(extAccountPerm)) {
+		t.Fatalf("ADMIN TEAM_API_KEY leaked elevated or account scopes: %v", adminTeamScopes)
+	}
+
+	// Verify SSOT parity: every scope returned by GetGrantableScopes is accepted by CreateTeamAPIKey.
+	if _, err = svc.CreateTeamAPIKey(t.Context(), public.CreateTeamAPIKeyInput{
+		TeamID:  activeTeam.ID,
+		ActorID: admin.ID,
+		Name:    "admin-full",
+		Scopes:  adminTeamScopes,
+	}); err != nil {
+		t.Fatalf("CreateTeamAPIKey rejected scopes returned by GetGrantableScopes: %v", err)
+	}
+
+	// 3. TEAM_API_KEY rejects MEMBER (lacks iam:team_key:manage), outsider, suspended/pending/deleted teams, missing team_id, and under-scoped PAT.
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindTeamAPIKey, UserID: member.ID, TeamID: activeTeam.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindTeamAPIKey, UserID: outsider.ID, TeamID: activeTeam.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: suspendedTeam.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: pendingTeam.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: deletedTeam.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeTeamNotFound)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+
+	patCtxNoManage := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialPAT,
+		ActorID: owner.ID.UUID(), TeamID: activeTeam.ID.UUID(),
+		Permissions: []authctx.Permission{authctx.SelfRead, public.PermTeamRead},
+	})
+	_, err = svc.GetGrantableScopes(patCtxNoManage, public.GetGrantableScopesInput{
+		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: activeTeam.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	// 4. PERSONAL_ACCESS_TOKEN unscoped returns RolePermissions(OWNER) U AccountPerms().
+	unscopedPATScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind:   public.CredentialKindPersonalAccessToken,
+		UserID: outsider.ID,
+	})
+	if err != nil {
+		t.Fatalf("GetGrantableScopes(PAT, unscoped) failed: %v", err)
+	}
+	wantUnscopedPAT := sortedStrings(slices.Concat(policy.RolePermissions(public.RoleOwner), policy.AccountPerms())...)
+	if !slices.Equal(unscopedPATScopes, wantUnscopedPAT) {
+		t.Fatalf("unscoped PAT scopes = %v, want %v", unscopedPATScopes, wantUnscopedPAT)
+	}
+	if !slices.Contains(unscopedPATScopes, string(extOwnerPerm)) || !slices.Contains(unscopedPATScopes, string(extAccountPerm)) || !slices.Contains(unscopedPATScopes, string(authctx.SelfRead)) {
+		t.Fatalf("unscoped PAT missing expected owner/account scopes: %v", unscopedPATScopes)
+	}
+
+	// Verify SSOT parity: every unscoped PAT scope is accepted by CreatePersonalAccessToken.
+	if _, err = svc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
+		UserID: outsider.ID,
+		Name:   "pat-unscoped-full",
+		Scopes: unscopedPATScopes,
+	}); err != nil {
+		t.Fatalf("CreatePersonalAccessToken(unscoped) rejected scopes returned by GetGrantableScopes: %v", err)
+	}
+
+	// 5. PERSONAL_ACCESS_TOKEN with scoped_team_id returns RolePermissions(teamRole) U {iam:self:read}, excluding non-self AccountPerms.
+	memberScopedPAT, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind:         public.CredentialKindPersonalAccessToken,
+		UserID:       member.ID,
+		ScopedTeamID: new(activeTeam.ID),
+	})
+	if err != nil {
+		t.Fatalf("GetGrantableScopes(PAT, scoped MEMBER) failed: %v", err)
+	}
+	wantMemberScopedPAT := sortedStrings(append(policy.RolePermissions(public.RoleMember), authctx.SelfRead)...)
+	if !slices.Equal(memberScopedPAT, wantMemberScopedPAT) {
+		t.Fatalf("scoped MEMBER PAT scopes = %v, want %v", memberScopedPAT, wantMemberScopedPAT)
+	}
+	if !slices.Contains(memberScopedPAT, string(authctx.SelfRead)) || !slices.Contains(memberScopedPAT, string(extMemberPerm)) {
+		t.Fatalf("scoped MEMBER PAT missing expected scopes: %v", memberScopedPAT)
+	}
+	if slices.Contains(memberScopedPAT, string(extAccountPerm)) || slices.Contains(memberScopedPAT, string(extAdminPerm)) || slices.Contains(memberScopedPAT, string(public.PermTeamWrite)) {
+		t.Fatalf("scoped MEMBER PAT leaked non-self account or elevated role scopes: %v", memberScopedPAT)
+	}
+
+	// Verify SSOT parity: every team-scoped PAT scope is accepted by CreatePersonalAccessToken.
+	if _, err = svc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
+		UserID:       member.ID,
+		ScopedTeamID: new(activeTeam.ID),
+		Name:         "pat-scoped-member",
+		Scopes:       memberScopedPAT,
+	}); err != nil {
+		t.Fatalf("CreatePersonalAccessToken(scoped) rejected scopes returned by GetGrantableScopes: %v", err)
+	}
+
+	// 6. PERSONAL_ACCESS_TOKEN rejects non-member, suspended team, zero scoped_team_id, and inactive user.
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindPersonalAccessToken, UserID: outsider.ID, ScopedTeamID: new(activeTeam.ID),
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindPersonalAccessToken, UserID: owner.ID, ScopedTeamID: new(suspendedTeam.ID),
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindPersonalAccessToken, UserID: owner.ID, ScopedTeamID: new(public.TeamID),
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+
+	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind: public.CredentialKindPersonalAccessToken, UserID: suspendedUser.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
+
+	// 7. Unspecified or invalid CredentialKind returns CodeInvalidInput field error on kind.
+	for _, badKind := range []public.CredentialKind{"", "BOGUS"} {
+		_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+			Kind:   badKind,
+			UserID: owner.ID,
+			TeamID: activeTeam.ID,
+		})
+		ae := apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+		if len(ae.Violations) == 0 || ae.Violations[0].Field != "kind" {
+			t.Fatalf("kind=%q: expected field violation on kind, got %+v", badKind, ae.Violations)
+		}
+	}
 }

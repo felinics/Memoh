@@ -174,7 +174,7 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 	// Emit real iam.team.audit.v1 domain events for both teams via IAM writes and drain direct DeliverEventJobArgs on workerPool (role_worker).
 	keyCtxA, keyInfoA := connect.NewClientContext(ctx)
 	keyRespA, keyErr := pubIAMClient.CreateTeamAPIKey(customerContext(keyCtxA, teamARes.SessionCookie, pubSrv.URL, teamARes.Team.ID.String()), &iamv1.CreateTeamAPIKeyRequest{
-		Name: "alpha-audit-seed", Scopes: []string{string(iampub.PermTeamRead)}, Environment: iampub.EnvLive,
+		Name: "alpha-audit-seed", Scopes: []string{string(iampub.PermTeamRead)},
 	})
 	if keyErr != nil {
 		t.Fatalf("CreateTeamAPIKey(Team A) failed: %v", keyErr)
@@ -182,7 +182,7 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 	auditTraceIDA := strings.TrimSpace(keyInfoA.ResponseHeader().Get("X-Trace-Id"))
 	keyCtxB, keyInfoB := connect.NewClientContext(ctx)
 	keyRespB, keyErr := pubIAMClient.CreateTeamAPIKey(customerContext(keyCtxB, teamBRes.SessionCookie, pubSrv.URL, teamBRes.Team.ID.String()), &iamv1.CreateTeamAPIKeyRequest{
-		Name: "bravo-audit-seed", Scopes: []string{string(iampub.PermTeamRead)}, Environment: iampub.EnvLive,
+		Name: "bravo-audit-seed", Scopes: []string{string(iampub.PermTeamRead)},
 	})
 	if keyErr != nil {
 		t.Fatalf("CreateTeamAPIKey(Team B) failed: %v", keyErr)

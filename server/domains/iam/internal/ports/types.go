@@ -223,15 +223,14 @@ type ListTeamInvitationsFilter struct {
 
 // ListTeamAPIKeysFilter narrows keyset-paginated team API key queries.
 type ListTeamAPIKeysFilter struct {
-	TeamID      public.TeamID
-	Statuses    []string
-	Now         time.Time
-	Environment string
-	QueryLike   string
-	CursorTs    *time.Time
-	CursorID    *uuid.UUID
-	Backward    bool
-	Limit       int32
+	TeamID    public.TeamID
+	Statuses  []string
+	Now       time.Time
+	QueryLike string
+	CursorTs  *time.Time
+	CursorID  *uuid.UUID
+	Backward  bool
+	Limit     int32
 }
 
 // ListPATsFilter narrows keyset-paginated personal access token queries.
@@ -239,7 +238,6 @@ type ListPATsFilter struct {
 	UserID       public.UserID
 	Statuses     []string
 	Now          time.Time
-	Environment  string
 	ScopedTeamID *uuid.UUID
 	QueryLike    string
 	CursorTs     *time.Time

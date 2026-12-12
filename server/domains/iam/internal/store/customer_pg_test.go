@@ -227,11 +227,10 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 				return fmt.Errorf("ListTeamInvitations failed: %+v (err %w)", invs, err)
 			}
 			keys, err := s.ListTeamAPIKeys(ctx, tx, ports.ListTeamAPIKeysFilter{
-				TeamID:      team,
-				Statuses:    []string{"ACTIVE"},
-				Environment: public.EnvLive,
-				Now:         at,
-				Limit:       10,
+				TeamID:   team,
+				Statuses: []string{"ACTIVE"},
+				Now:      at,
+				Limit:    10,
 			})
 			if err != nil || len(keys) != 1 || keys[0].ID != key.ID {
 				return fmt.Errorf("ListTeamAPIKeys failed: %+v (err %w)", keys, err)
@@ -259,11 +258,10 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		_, err := s.CreatePAT(ctx, pool, pat, patDigest[:])
 		mustSucceed(t, err) // deliberately scoped to a UUID with no corresponding team
 		listedPATs, err := s.ListPATs(ctx, pool, ports.ListPATsFilter{
-			UserID:      owner,
-			Statuses:    []string{"ACTIVE"},
-			Environment: public.EnvLive,
-			Now:         at,
-			Limit:       10,
+			UserID:   owner,
+			Statuses: []string{"ACTIVE"},
+			Now:      at,
+			Limit:    10,
 		})
 		mustSucceed(t, err)
 		if len(listedPATs) != 1 || listedPATs[0].ID != pat.ID {

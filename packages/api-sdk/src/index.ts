@@ -389,10 +389,14 @@ export {
 
 export {
   CredentialService,
+  CredentialKind,
+  CredentialKindSchema,
   CreatePersonalAccessTokenRequestSchema,
   CreatePersonalAccessTokenResponseSchema,
   CreateTeamAPIKeyRequestSchema,
   CreateTeamAPIKeyResponseSchema,
+  GetGrantableScopesRequestSchema,
+  GetGrantableScopesResponseSchema,
   ListPersonalAccessTokensRequestSchema,
   ListPersonalAccessTokensResponseSchema,
   ListTeamAPIKeysRequestSchema,
@@ -409,6 +413,8 @@ export {
   type CreatePersonalAccessTokenResponse,
   type CreateTeamAPIKeyRequest,
   type CreateTeamAPIKeyResponse,
+  type GetGrantableScopesRequest,
+  type GetGrantableScopesResponse,
   type ListPersonalAccessTokensRequest,
   type ListPersonalAccessTokensResponse,
   type ListTeamAPIKeysRequest,

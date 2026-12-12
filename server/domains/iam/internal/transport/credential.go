@@ -7,6 +7,8 @@ import (
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
 var _ iamv1connect.CredentialServiceHandler = (*CredentialHandler)(nil)
@@ -14,6 +16,48 @@ var _ iamv1connect.CredentialServiceHandler = (*CredentialHandler)(nil)
 // CredentialHandler serves customer-plane CredentialService RPCs.
 type CredentialHandler struct {
 	svc CredentialService
+}
+
+// GetGrantableScopes returns the deterministically sorted scopes the caller may grant for the requested credential kind.
+func (h *CredentialHandler) GetGrantableScopes(ctx context.Context, req *iamv1.GetGrantableScopesRequest) (*iamv1.GetGrantableScopesResponse, error) {
+	switch req.GetKind() {
+	case iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY:
+		actor, err := userTeamActor(ctx)
+		if err != nil {
+			return nil, err
+		}
+		scopes, err := h.svc.GetGrantableScopes(ctx, public.GetGrantableScopesInput{
+			Kind:   public.CredentialKindTeamAPIKey,
+			UserID: actor.ActorID,
+			TeamID: actor.TeamID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return noStore(ctx, &iamv1.GetGrantableScopesResponse{Scopes: scopes}), nil
+	case iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN:
+		ac, err := authctx.RequireCustomerActor(ctx)
+		if err != nil {
+			return nil, err
+		}
+		scopedTeam, err := optionalTeamPtr(req.GetScopedTeamId())
+		if err != nil {
+			return nil, err
+		}
+		scopes, err := h.svc.GetGrantableScopes(ctx, public.GetGrantableScopesInput{
+			Kind:         public.CredentialKindPersonalAccessToken,
+			UserID:       public.UserIDFromUUID(ac.ActorID),
+			ScopedTeamID: scopedTeam,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return noStore(ctx, &iamv1.GetGrantableScopesResponse{Scopes: scopes}), nil
+	case iamv1.CredentialKind_CREDENTIAL_KIND_UNSPECIFIED:
+		return nil, apperr.FieldError(public.CodeInvalidInput, "valid credential kind is required", "kind", apperr.ViolationRequired, "kind is required")
+	default:
+		return nil, apperr.FieldError(public.CodeInvalidInput, "unsupported credential kind", "kind", apperr.ViolationInvalidEnum, "unsupported credential kind")
+	}
 }
 
 // CreateTeamAPIKey issues a scoped key for the selected team.
@@ -29,10 +73,9 @@ func (h *CredentialHandler) CreateTeamAPIKey(ctx context.Context, req *iamv1.Cre
 		expiry = &exp
 	}
 	metadata := public.CreateCredentialInput{
-		Name:        req.GetName(),
-		Scopes:      req.GetScopes(),
-		Environment: req.GetEnvironment(),
-		ExpiresAt:   expiry,
+		Name:      req.GetName(),
+		Scopes:    req.GetScopes(),
+		ExpiresAt: expiry,
 	}
 	out, err := h.svc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
 		TeamActor:             actor,
@@ -51,12 +94,11 @@ func (h *CredentialHandler) ListTeamAPIKeys(ctx context.Context, req *iamv1.List
 		return nil, err
 	}
 	out, err := h.svc.ListTeamAPIKeys(ctx, public.ListTeamAPIKeysInput{
-		TeamActor:   actor,
-		Statuses:    req.GetStatuses(),
-		Environment: req.GetEnvironment(),
-		Query:       req.GetQuery(),
-		PageSize:    req.GetPageSize(),
-		PageToken:   req.GetPageToken(),
+		TeamActor: actor,
+		Statuses:  req.GetStatuses(),
+		Query:     req.GetQuery(),
+		PageSize:  req.GetPageSize(),
+		PageToken: req.GetPageToken(),
 	})
 	if err != nil {
 		return nil, err
@@ -114,10 +156,9 @@ func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *
 		return nil, err
 	}
 	metadata := public.CreateCredentialInput{
-		Name:        req.GetName(),
-		Scopes:      req.GetScopes(),
-		Environment: req.GetEnvironment(),
-		ExpiresAt:   expiry,
+		Name:      req.GetName(),
+		Scopes:    req.GetScopes(),
+		ExpiresAt: expiry,
 	}
 	out, err := h.svc.CreatePersonalAccessToken(ctx, public.CreatePersonalAccessTokenInput{
 		UserID:                userActor(ctx),
@@ -139,7 +180,6 @@ func (h *CredentialHandler) ListPersonalAccessTokens(ctx context.Context, req *i
 	out, err := h.svc.ListPersonalAccessTokens(ctx, public.ListPersonalAccessTokensInput{
 		UserID:       userActor(ctx),
 		Statuses:     req.GetStatuses(),
-		Environment:  req.GetEnvironment(),
 		ScopedTeamID: scopedTeam,
 		Query:        req.GetQuery(),
 		PageSize:     req.GetPageSize(),

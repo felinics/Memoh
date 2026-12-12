@@ -533,23 +533,21 @@ WHERE user_id = $1
       AND expires_at > $3::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
-  AND ($5::uuid IS NULL OR scoped_team_id = $5::uuid)
+  AND ($4::uuid IS NULL OR scoped_team_id = $4::uuid)
   AND (
-    $6::text = ''
-    OR lower(name) LIKE '%' || lower($6::text) || '%' ESCAPE '\'
-    OR lower(token_prefix) LIKE '%' || lower($6::text) || '%' ESCAPE '\'
+    $5::text = ''
+    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    OR lower(token_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
   )
-  AND (created_at, id) > ($7::timestamptz, $8::uuid)
+  AND (created_at, id) > ($6::timestamptz, $7::uuid)
 ORDER BY created_at ASC, id ASC
-LIMIT $9
+LIMIT $8
 `
 
 type ListPATsAscSeekParams struct {
 	UserID       uuid.UUID
 	Statuses     []string
 	Now          time.Time
-	Environment  string
 	ScopedTeamID *uuid.UUID
 	QueryLike    string
 	CursorTs     time.Time
@@ -578,7 +576,6 @@ func (q *Queries) ListPATsAscSeek(ctx context.Context, db DBTX, arg ListPATsAscS
 		arg.UserID,
 		arg.Statuses,
 		arg.Now,
-		arg.Environment,
 		arg.ScopedTeamID,
 		arg.QueryLike,
 		arg.CursorTs,
@@ -633,23 +630,21 @@ WHERE user_id = $1
       AND expires_at > $3::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
-  AND ($5::uuid IS NULL OR scoped_team_id = $5::uuid)
+  AND ($4::uuid IS NULL OR scoped_team_id = $4::uuid)
   AND (
-    $6::text = ''
-    OR lower(name) LIKE '%' || lower($6::text) || '%' ESCAPE '\'
-    OR lower(token_prefix) LIKE '%' || lower($6::text) || '%' ESCAPE '\'
+    $5::text = ''
+    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    OR lower(token_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
   )
-  AND (created_at, id) < ($7::timestamptz, $8::uuid)
+  AND (created_at, id) < ($6::timestamptz, $7::uuid)
 ORDER BY created_at DESC, id DESC
-LIMIT $9
+LIMIT $8
 `
 
 type ListPATsDescSeekParams struct {
 	UserID       uuid.UUID
 	Statuses     []string
 	Now          time.Time
-	Environment  string
 	ScopedTeamID *uuid.UUID
 	QueryLike    string
 	CursorTs     time.Time
@@ -678,7 +673,6 @@ func (q *Queries) ListPATsDescSeek(ctx context.Context, db DBTX, arg ListPATsDes
 		arg.UserID,
 		arg.Statuses,
 		arg.Now,
-		arg.Environment,
 		arg.ScopedTeamID,
 		arg.QueryLike,
 		arg.CursorTs,
@@ -733,22 +727,20 @@ WHERE user_id = $1
       AND expires_at > $3::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
-  AND ($5::uuid IS NULL OR scoped_team_id = $5::uuid)
+  AND ($4::uuid IS NULL OR scoped_team_id = $4::uuid)
   AND (
-    $6::text = ''
-    OR lower(name) LIKE '%' || lower($6::text) || '%' ESCAPE '\'
-    OR lower(token_prefix) LIKE '%' || lower($6::text) || '%' ESCAPE '\'
+    $5::text = ''
+    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    OR lower(token_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
   )
 ORDER BY created_at DESC, id DESC
-LIMIT $7
+LIMIT $6
 `
 
 type ListPATsFirstParams struct {
 	UserID       uuid.UUID
 	Statuses     []string
 	Now          time.Time
-	Environment  string
 	ScopedTeamID *uuid.UUID
 	QueryLike    string
 	PageLimit    int32
@@ -775,7 +767,6 @@ func (q *Queries) ListPATsFirst(ctx context.Context, db DBTX, arg ListPATsFirstP
 		arg.UserID,
 		arg.Statuses,
 		arg.Now,
-		arg.Environment,
 		arg.ScopedTeamID,
 		arg.QueryLike,
 		arg.PageLimit,
@@ -828,26 +819,24 @@ WHERE team_id = $1
       AND (expires_at IS NULL OR expires_at > $3::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
   AND (
-    $5::text = ''
-    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
-    OR lower(key_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    $4::text = ''
+    OR lower(name) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    OR lower(key_prefix) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
   )
-  AND (created_at, id) > ($6::timestamptz, $7::uuid)
+  AND (created_at, id) > ($5::timestamptz, $6::uuid)
 ORDER BY created_at ASC, id ASC
-LIMIT $8
+LIMIT $7
 `
 
 type ListTeamAPIKeysAscSeekParams struct {
-	TeamID      uuid.UUID
-	Statuses    []string
-	Now         time.Time
-	Environment string
-	QueryLike   string
-	CursorTs    time.Time
-	CursorID    uuid.UUID
-	PageLimit   int32
+	TeamID    uuid.UUID
+	Statuses  []string
+	Now       time.Time
+	QueryLike string
+	CursorTs  time.Time
+	CursorID  uuid.UUID
+	PageLimit int32
 }
 
 type ListTeamAPIKeysAscSeekRow struct {
@@ -871,7 +860,6 @@ func (q *Queries) ListTeamAPIKeysAscSeek(ctx context.Context, db DBTX, arg ListT
 		arg.TeamID,
 		arg.Statuses,
 		arg.Now,
-		arg.Environment,
 		arg.QueryLike,
 		arg.CursorTs,
 		arg.CursorID,
@@ -925,26 +913,24 @@ WHERE team_id = $1
       AND (expires_at IS NULL OR expires_at > $3::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
   AND (
-    $5::text = ''
-    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
-    OR lower(key_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    $4::text = ''
+    OR lower(name) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    OR lower(key_prefix) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
   )
-  AND (created_at, id) < ($6::timestamptz, $7::uuid)
+  AND (created_at, id) < ($5::timestamptz, $6::uuid)
 ORDER BY created_at DESC, id DESC
-LIMIT $8
+LIMIT $7
 `
 
 type ListTeamAPIKeysDescSeekParams struct {
-	TeamID      uuid.UUID
-	Statuses    []string
-	Now         time.Time
-	Environment string
-	QueryLike   string
-	CursorTs    time.Time
-	CursorID    uuid.UUID
-	PageLimit   int32
+	TeamID    uuid.UUID
+	Statuses  []string
+	Now       time.Time
+	QueryLike string
+	CursorTs  time.Time
+	CursorID  uuid.UUID
+	PageLimit int32
 }
 
 type ListTeamAPIKeysDescSeekRow struct {
@@ -968,7 +954,6 @@ func (q *Queries) ListTeamAPIKeysDescSeek(ctx context.Context, db DBTX, arg List
 		arg.TeamID,
 		arg.Statuses,
 		arg.Now,
-		arg.Environment,
 		arg.QueryLike,
 		arg.CursorTs,
 		arg.CursorID,
@@ -1022,23 +1007,21 @@ WHERE team_id = $1
       AND (expires_at IS NULL OR expires_at > $3::timestamptz)
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::text = '' OR environment = $4::text)
   AND (
-    $5::text = ''
-    OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
-    OR lower(key_prefix) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
+    $4::text = ''
+    OR lower(name) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    OR lower(key_prefix) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
   )
 ORDER BY created_at DESC, id DESC
-LIMIT $6
+LIMIT $5
 `
 
 type ListTeamAPIKeysFirstParams struct {
-	TeamID      uuid.UUID
-	Statuses    []string
-	Now         time.Time
-	Environment string
-	QueryLike   string
-	PageLimit   int32
+	TeamID    uuid.UUID
+	Statuses  []string
+	Now       time.Time
+	QueryLike string
+	PageLimit int32
 }
 
 type ListTeamAPIKeysFirstRow struct {
@@ -1062,7 +1045,6 @@ func (q *Queries) ListTeamAPIKeysFirst(ctx context.Context, db DBTX, arg ListTea
 		arg.TeamID,
 		arg.Statuses,
 		arg.Now,
-		arg.Environment,
 		arg.QueryLike,
 		arg.PageLimit,
 	)

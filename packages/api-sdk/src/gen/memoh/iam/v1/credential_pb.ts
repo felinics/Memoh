@@ -2,8 +2,8 @@
 // @generated from file memoh/iam/v1/credential.proto (package memoh.iam.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_memoh_common_v1_options } from "../../common/v1/options_pb.js";
@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/v1/credential.proto.
  */
 export const file_memoh_iam_v1_credential: GenFile = /*@__PURE__*/
-  fileDesc("Ch1tZW1vaC9pYW0vdjEvY3JlZGVudGlhbC5wcm90bxIMbWVtb2guaWFtLnYxInwKF0NyZWF0ZVRlYW1BUElLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGc2NvcGVzGAIgAygJEhMKC2Vudmlyb25tZW50GAMgASgJEi4KCmV4cGlyZXNfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlIKGENyZWF0ZVRlYW1BUElLZXlSZXNwb25zZRIlCgNrZXkYASABKAsyGC5tZW1vaC5pYW0udjEuVGVhbUFQSUtleRIPCgdyYXdfa2V5GAIgASgJInUKFkxpc3RUZWFtQVBJS2V5c1JlcXVlc3QSEAoIc3RhdHVzZXMYASADKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDQoFcXVlcnkYAyABKAkSEQoJcGFnZV9zaXplGAQgASgFEhIKCnBhZ2VfdG9rZW4YBSABKAkidAoXTGlzdFRlYW1BUElLZXlzUmVzcG9uc2USJwoFaXRlbXMYASADKAsyGC5tZW1vaC5pYW0udjEuVGVhbUFQSUtleRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIlcKF1JvdGF0ZVRlYW1BUElLZXlSZXF1ZXN0Eg4KBmtleV9pZBgBIAEoCRIaCg1ncmFjZV9zZWNvbmRzGAIgASgFSACIAQFCEAoOX2dyYWNlX3NlY29uZHMiUgoYUm90YXRlVGVhbUFQSUtleVJlc3BvbnNlEiUKA2tleRgBIAEoCzIYLm1lbW9oLmlhbS52MS5UZWFtQVBJS2V5Eg8KB3Jhd19rZXkYAiABKAkiKQoXUmV2b2tlVGVhbUFQSUtleVJlcXVlc3QSDgoGa2V5X2lkGAEgASgJIhoKGFJldm9rZVRlYW1BUElLZXlSZXNwb25zZSKdAQogQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIOCgZzY29wZXMYAiADKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSLgoKZXhwaXJlc19hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOc2NvcGVkX3RlYW1faWQYBSABKAkiaAohQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlEjAKBXRva2VuGAEgASgLMiEubWVtb2guaWFtLnYxLlBlcnNvbmFsQWNjZXNzVG9rZW4SEQoJcmF3X3Rva2VuGAIgASgJIpYBCh9MaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXF1ZXN0EhAKCHN0YXR1c2VzGAEgAygJEhMKC2Vudmlyb25tZW50GAIgASgJEhYKDnNjb3BlZF90ZWFtX2lkGAMgASgJEg0KBXF1ZXJ5GAQgASgJEhEKCXBhZ2Vfc2l6ZRgFIAEoBRISCgpwYWdlX3Rva2VuGAYgASgJIoYBCiBMaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXNwb25zZRIwCgVpdGVtcxgBIAMoCzIhLm1lbW9oLmlhbS52MS5QZXJzb25hbEFjY2Vzc1Rva2VuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIXCg9wcmV2X3BhZ2VfdG9rZW4YAyABKAkiYgogUm90YXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QSEAoIdG9rZW5faWQYASABKAkSGgoNZ3JhY2Vfc2Vjb25kcxgCIAEoBUgAiAEBQhAKDl9ncmFjZV9zZWNvbmRzImgKIVJvdGF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZRIwCgV0b2tlbhgBIAEoCzIhLm1lbW9oLmlhbS52MS5QZXJzb25hbEFjY2Vzc1Rva2VuEhEKCXJhd190b2tlbhgCIAEoCSI0CiBSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuUmVxdWVzdBIQCgh0b2tlbl9pZBgBIAEoCSIjCiFSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuUmVzcG9uc2UyxggKEUNyZWRlbnRpYWxTZXJ2aWNlEoABChBDcmVhdGVUZWFtQVBJS2V5EiUubWVtb2guaWFtLnYxLkNyZWF0ZVRlYW1BUElLZXlSZXF1ZXN0GiYubWVtb2guaWFtLnYxLkNyZWF0ZVRlYW1BUElLZXlSZXNwb25zZSIdirUYGQgCEAIiE2lhbTp0ZWFtX2tleTptYW5hZ2USfAoPTGlzdFRlYW1BUElLZXlzEiQubWVtb2guaWFtLnYxLkxpc3RUZWFtQVBJS2V5c1JlcXVlc3QaJS5tZW1vaC5pYW0udjEuTGlzdFRlYW1BUElLZXlzUmVzcG9uc2UiHJACAYq1GBUIAhACGAEiDWlhbTp0ZWFtOnJlYWQSgAEKEFJvdGF0ZVRlYW1BUElLZXkSJS5tZW1vaC5pYW0udjEuUm90YXRlVGVhbUFQSUtleVJlcXVlc3QaJi5tZW1vaC5pYW0udjEuUm90YXRlVGVhbUFQSUtleVJlc3BvbnNlIh2KtRgZCAIQAiITaWFtOnRlYW1fa2V5Om1hbmFnZRKAAQoQUmV2b2tlVGVhbUFQSUtleRIlLm1lbW9oLmlhbS52MS5SZXZva2VUZWFtQVBJS2V5UmVxdWVzdBomLm1lbW9oLmlhbS52MS5SZXZva2VUZWFtQVBJS2V5UmVzcG9uc2UiHYq1GBkIAhACIhNpYW06dGVhbV9rZXk6bWFuYWdlEoYBChlDcmVhdGVQZXJzb25hbEFjY2Vzc1Rva2VuEi4ubWVtb2guaWFtLnYxLkNyZWF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0Gi8ubWVtb2guaWFtLnYxLkNyZWF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZSIIirUYBAgCEAEShgEKGExpc3RQZXJzb25hbEFjY2Vzc1Rva2VucxItLm1lbW9oLmlhbS52MS5MaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXF1ZXN0Gi4ubWVtb2guaWFtLnYxLkxpc3RQZXJzb25hbEFjY2Vzc1Rva2Vuc1Jlc3BvbnNlIguQAgGKtRgECAIQARKGAQoZUm90YXRlUGVyc29uYWxBY2Nlc3NUb2tlbhIuLm1lbW9oLmlhbS52MS5Sb3RhdGVQZXJzb25hbEFjY2Vzc1Rva2VuUmVxdWVzdBovLm1lbW9oLmlhbS52MS5Sb3RhdGVQZXJzb25hbEFjY2Vzc1Rva2VuUmVzcG9uc2UiCIq1GAQIAhABEoYBChlSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuEi4ubWVtb2guaWFtLnYxLlJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0Gi8ubWVtb2guaWFtLnYxLlJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZSIIirUYBAgCEAEaBoq1GAIIAUI8WjpnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvaWFtL3YxO2lhbXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
+  fileDesc("Ch1tZW1vaC9pYW0vdjEvY3JlZGVudGlhbC5wcm90bxIMbWVtb2guaWFtLnYxImcKF0NyZWF0ZVRlYW1BUElLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGc2NvcGVzGAIgAygJEi4KCmV4cGlyZXNfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlIKGENyZWF0ZVRlYW1BUElLZXlSZXNwb25zZRIlCgNrZXkYASABKAsyGC5tZW1vaC5pYW0udjEuVGVhbUFQSUtleRIPCgdyYXdfa2V5GAIgASgJImAKFkxpc3RUZWFtQVBJS2V5c1JlcXVlc3QSEAoIc3RhdHVzZXMYASADKAkSDQoFcXVlcnkYAiABKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkidAoXTGlzdFRlYW1BUElLZXlzUmVzcG9uc2USJwoFaXRlbXMYASADKAsyGC5tZW1vaC5pYW0udjEuVGVhbUFQSUtleRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIlcKF1JvdGF0ZVRlYW1BUElLZXlSZXF1ZXN0Eg4KBmtleV9pZBgBIAEoCRIaCg1ncmFjZV9zZWNvbmRzGAIgASgFSACIAQFCEAoOX2dyYWNlX3NlY29uZHMiUgoYUm90YXRlVGVhbUFQSUtleVJlc3BvbnNlEiUKA2tleRgBIAEoCzIYLm1lbW9oLmlhbS52MS5UZWFtQVBJS2V5Eg8KB3Jhd19rZXkYAiABKAkiKQoXUmV2b2tlVGVhbUFQSUtleVJlcXVlc3QSDgoGa2V5X2lkGAEgASgJIhoKGFJldm9rZVRlYW1BUElLZXlSZXNwb25zZSKIAQogQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIOCgZzY29wZXMYAiADKAkSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOc2NvcGVkX3RlYW1faWQYBCABKAkiaAohQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlEjAKBXRva2VuGAEgASgLMiEubWVtb2guaWFtLnYxLlBlcnNvbmFsQWNjZXNzVG9rZW4SEQoJcmF3X3Rva2VuGAIgASgJIoEBCh9MaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXF1ZXN0EhAKCHN0YXR1c2VzGAEgAygJEhYKDnNjb3BlZF90ZWFtX2lkGAIgASgJEg0KBXF1ZXJ5GAMgASgJEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJIoYBCiBMaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXNwb25zZRIwCgVpdGVtcxgBIAMoCzIhLm1lbW9oLmlhbS52MS5QZXJzb25hbEFjY2Vzc1Rva2VuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIXCg9wcmV2X3BhZ2VfdG9rZW4YAyABKAkiYgogUm90YXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QSEAoIdG9rZW5faWQYASABKAkSGgoNZ3JhY2Vfc2Vjb25kcxgCIAEoBUgAiAEBQhAKDl9ncmFjZV9zZWNvbmRzImgKIVJvdGF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZRIwCgV0b2tlbhgBIAEoCzIhLm1lbW9oLmlhbS52MS5QZXJzb25hbEFjY2Vzc1Rva2VuEhEKCXJhd190b2tlbhgCIAEoCSI0CiBSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuUmVxdWVzdBIQCgh0b2tlbl9pZBgBIAEoCSIjCiFSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuUmVzcG9uc2UiXwoZR2V0R3JhbnRhYmxlU2NvcGVzUmVxdWVzdBIqCgRraW5kGAEgASgOMhwubWVtb2guaWFtLnYxLkNyZWRlbnRpYWxLaW5kEhYKDnNjb3BlZF90ZWFtX2lkGAIgASgJIiwKGkdldEdyYW50YWJsZVNjb3Blc1Jlc3BvbnNlEg4KBnNjb3BlcxgBIAMoCSp+Cg5DcmVkZW50aWFsS2luZBIfChtDUkVERU5USUFMX0tJTkRfVU5TUEVDSUZJRUQQABIgChxDUkVERU5USUFMX0tJTkRfVEVBTV9BUElfS0VZEAESKQolQ1JFREVOVElBTF9LSU5EX1BFUlNPTkFMX0FDQ0VTU19UT0tFThACMs4JChFDcmVkZW50aWFsU2VydmljZRKFAQoSR2V0R3JhbnRhYmxlU2NvcGVzEicubWVtb2guaWFtLnYxLkdldEdyYW50YWJsZVNjb3Blc1JlcXVlc3QaKC5tZW1vaC5pYW0udjEuR2V0R3JhbnRhYmxlU2NvcGVzUmVzcG9uc2UiHJACAYq1GBUIAhABGAEiDWlhbTpzZWxmOnJlYWQSgAEKEENyZWF0ZVRlYW1BUElLZXkSJS5tZW1vaC5pYW0udjEuQ3JlYXRlVGVhbUFQSUtleVJlcXVlc3QaJi5tZW1vaC5pYW0udjEuQ3JlYXRlVGVhbUFQSUtleVJlc3BvbnNlIh2KtRgZCAIQAiITaWFtOnRlYW1fa2V5Om1hbmFnZRJ8Cg9MaXN0VGVhbUFQSUtleXMSJC5tZW1vaC5pYW0udjEuTGlzdFRlYW1BUElLZXlzUmVxdWVzdBolLm1lbW9oLmlhbS52MS5MaXN0VGVhbUFQSUtleXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINaWFtOnRlYW06cmVhZBKAAQoQUm90YXRlVGVhbUFQSUtleRIlLm1lbW9oLmlhbS52MS5Sb3RhdGVUZWFtQVBJS2V5UmVxdWVzdBomLm1lbW9oLmlhbS52MS5Sb3RhdGVUZWFtQVBJS2V5UmVzcG9uc2UiHYq1GBkIAhACIhNpYW06dGVhbV9rZXk6bWFuYWdlEoABChBSZXZva2VUZWFtQVBJS2V5EiUubWVtb2guaWFtLnYxLlJldm9rZVRlYW1BUElLZXlSZXF1ZXN0GiYubWVtb2guaWFtLnYxLlJldm9rZVRlYW1BUElLZXlSZXNwb25zZSIdirUYGQgCEAIiE2lhbTp0ZWFtX2tleTptYW5hZ2UShgEKGUNyZWF0ZVBlcnNvbmFsQWNjZXNzVG9rZW4SLi5tZW1vaC5pYW0udjEuQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QaLy5tZW1vaC5pYW0udjEuQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlIgiKtRgECAIQARKGAQoYTGlzdFBlcnNvbmFsQWNjZXNzVG9rZW5zEi0ubWVtb2guaWFtLnYxLkxpc3RQZXJzb25hbEFjY2Vzc1Rva2Vuc1JlcXVlc3QaLi5tZW1vaC5pYW0udjEuTGlzdFBlcnNvbmFsQWNjZXNzVG9rZW5zUmVzcG9uc2UiC5ACAYq1GAQIAhABEoYBChlSb3RhdGVQZXJzb25hbEFjY2Vzc1Rva2VuEi4ubWVtb2guaWFtLnYxLlJvdGF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0Gi8ubWVtb2guaWFtLnYxLlJvdGF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZSIIirUYBAgCEAEShgEKGVJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW4SLi5tZW1vaC5pYW0udjEuUmV2b2tlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QaLy5tZW1vaC5pYW0udjEuUmV2b2tlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlIgiKtRgECAIQARoGirUYAggBQjxaOmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9pYW0vdjE7aWFtdjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
 
 /**
  * @generated from message memoh.iam.v1.CreateTeamAPIKeyRequest
@@ -32,12 +32,7 @@ export type CreateTeamAPIKeyRequest = Message<"memoh.iam.v1.CreateTeamAPIKeyRequ
   scopes: string[];
 
   /**
-   * @generated from field: string environment = 3;
-   */
-  environment: string;
-
-  /**
-   * @generated from field: google.protobuf.Timestamp expires_at = 4;
+   * @generated from field: google.protobuf.Timestamp expires_at = 3;
    */
   expiresAt?: Timestamp | undefined;
 };
@@ -83,22 +78,17 @@ export type ListTeamAPIKeysRequest = Message<"memoh.iam.v1.ListTeamAPIKeysReques
   statuses: string[];
 
   /**
-   * @generated from field: string environment = 2;
-   */
-  environment: string;
-
-  /**
-   * @generated from field: string query = 3;
+   * @generated from field: string query = 2;
    */
   query: string;
 
   /**
-   * @generated from field: int32 page_size = 4;
+   * @generated from field: int32 page_size = 3;
    */
   pageSize: number;
 
   /**
-   * @generated from field: string page_token = 5;
+   * @generated from field: string page_token = 4;
    */
   pageToken: string;
 };
@@ -230,17 +220,12 @@ export type CreatePersonalAccessTokenRequest = Message<"memoh.iam.v1.CreatePerso
   scopes: string[];
 
   /**
-   * @generated from field: string environment = 3;
-   */
-  environment: string;
-
-  /**
-   * @generated from field: google.protobuf.Timestamp expires_at = 4;
+   * @generated from field: google.protobuf.Timestamp expires_at = 3;
    */
   expiresAt?: Timestamp | undefined;
 
   /**
-   * @generated from field: string scoped_team_id = 5;
+   * @generated from field: string scoped_team_id = 4;
    */
   scopedTeamId: string;
 };
@@ -286,27 +271,22 @@ export type ListPersonalAccessTokensRequest = Message<"memoh.iam.v1.ListPersonal
   statuses: string[];
 
   /**
-   * @generated from field: string environment = 2;
-   */
-  environment: string;
-
-  /**
-   * @generated from field: string scoped_team_id = 3;
+   * @generated from field: string scoped_team_id = 2;
    */
   scopedTeamId: string;
 
   /**
-   * @generated from field: string query = 4;
+   * @generated from field: string query = 3;
    */
   query: string;
 
   /**
-   * @generated from field: int32 page_size = 5;
+   * @generated from field: int32 page_size = 4;
    */
   pageSize: number;
 
   /**
-   * @generated from field: string page_token = 6;
+   * @generated from field: string page_token = 5;
    */
   pageToken: string;
 };
@@ -424,11 +404,88 @@ export const RevokePersonalAccessTokenResponseSchema: GenMessage<RevokePersonalA
   messageDesc(file_memoh_iam_v1_credential, 15);
 
 /**
+ * @generated from message memoh.iam.v1.GetGrantableScopesRequest
+ */
+export type GetGrantableScopesRequest = Message<"memoh.iam.v1.GetGrantableScopesRequest"> & {
+  /**
+   * @generated from field: memoh.iam.v1.CredentialKind kind = 1;
+   */
+  kind: CredentialKind;
+
+  /**
+   * Optional team ID limiting grantable scope evaluation for PERSONAL_ACCESS_TOKEN; ignored for TEAM_API_KEY.
+   *
+   * @generated from field: string scoped_team_id = 2;
+   */
+  scopedTeamId: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.GetGrantableScopesRequest.
+ * Use `create(GetGrantableScopesRequestSchema)` to create a new message.
+ */
+export const GetGrantableScopesRequestSchema: GenMessage<GetGrantableScopesRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_credential, 16);
+
+/**
+ * @generated from message memoh.iam.v1.GetGrantableScopesResponse
+ */
+export type GetGrantableScopesResponse = Message<"memoh.iam.v1.GetGrantableScopesResponse"> & {
+  /**
+   * @generated from field: repeated string scopes = 1;
+   */
+  scopes: string[];
+};
+
+/**
+ * Describes the message memoh.iam.v1.GetGrantableScopesResponse.
+ * Use `create(GetGrantableScopesResponseSchema)` to create a new message.
+ */
+export const GetGrantableScopesResponseSchema: GenMessage<GetGrantableScopesResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_credential, 17);
+
+/**
+ * CredentialKind selects which machine credential type to evaluate grantable scopes for.
+ *
+ * @generated from enum memoh.iam.v1.CredentialKind
+ */
+export enum CredentialKind {
+  /**
+   * @generated from enum value: CREDENTIAL_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CREDENTIAL_KIND_TEAM_API_KEY = 1;
+   */
+  TEAM_API_KEY = 1,
+
+  /**
+   * @generated from enum value: CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN = 2;
+   */
+  PERSONAL_ACCESS_TOKEN = 2,
+}
+
+/**
+ * Describes the enum memoh.iam.v1.CredentialKind.
+ */
+export const CredentialKindSchema: GenEnum<CredentialKind> = /*@__PURE__*/
+  enumDesc(file_memoh_iam_v1_credential, 0);
+
+/**
  * CredentialService exposes team API key and personal access token lifecycle RPCs.
  *
  * @generated from service memoh.iam.v1.CredentialService
  */
 export const CredentialService: GenService<{
+  /**
+   * @generated from rpc memoh.iam.v1.CredentialService.GetGrantableScopes
+   */
+  getGrantableScopes: {
+    methodKind: "unary";
+    input: typeof GetGrantableScopesRequestSchema;
+    output: typeof GetGrantableScopesResponseSchema;
+  },
   /**
    * @generated from rpc memoh.iam.v1.CredentialService.CreateTeamAPIKey
    */
