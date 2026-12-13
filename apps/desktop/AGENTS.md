@@ -109,18 +109,27 @@ behavior. Keep it small and typed in both `src/preload/index.ts` and
 Current Desktop IPC includes:
 
 - `desktop:server-status`
+- `desktop:probe-server`
+- `desktop:connect-server`
 - `desktop:runtime-state`
+- `desktop:runtime-state-changed`
 - `desktop:configure-runtime`
 - `desktop:set-runtime-paused`
 - `desktop:updates:get-info`
 - `desktop:updates:get-state`
 - `desktop:updates:check`
-- `desktop:updates:download`
 - `desktop:updates:install`
+- `desktop:updates:set-auto-update`
 - `desktop:updates:state-changed`
 - `desktop:set-menu-accelerators`
 - `desktop:open-external-url`
-- `desktop:broadcast-invalidate`
+- `desktop:load-remote-icon`
+- `desktop:notify`
+- `desktop:set-badge-count`
+- `desktop:set-tray-bots`
+- `desktop:is-fullscreen`
+- `desktop:fullscreen-changed`
+- `renderer:navigate`
 - `window:close-self`
 - `window:ignore-menu-shortcuts`
 
