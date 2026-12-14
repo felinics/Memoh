@@ -8,7 +8,7 @@ import { DotMatrixBg } from './DotMatrixBg';
 
 export interface AuthShellProps {
   readonly headline: string;
-  readonly subtitle?: string;
+  readonly subtitle?: ReactNode;
   /** Set to false when subtitle interpolates dynamic tenant or user data that must remain masked in Session Replay. */
   readonly unmaskSubtitle?: boolean;
   readonly noticeText?: string | null;
@@ -98,12 +98,16 @@ export function AuthShell({
               {headline}
             </h1>
             {subtitle && (
-              <p
+              <div
                 data-sentry-unmask={unmaskSubtitle ? '' : undefined}
-                className="max-w-[19rem] text-[13.5px] leading-relaxed text-ink-3"
+                className={
+                  typeof subtitle === 'string'
+                    ? 'max-w-[19rem] text-[13.5px] leading-relaxed text-ink-3'
+                    : 'flex w-full justify-center pt-1'
+                }
               >
                 {subtitle}
-              </p>
+              </div>
             )}
           </div>
         </div>

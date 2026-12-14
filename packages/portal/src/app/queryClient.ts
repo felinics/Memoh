@@ -6,7 +6,6 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
-import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 
 const PUBLIC_AUTH_PREFIXES = ['/login', '/signup', '/teams/invites/', '/settings/email-change'] as const;
@@ -89,7 +88,6 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     lastRevokedAt = 0;
     setActiveTeamId(null);
     clearPendingMfaChallenge();
-    clearPendingSignupReturnTo();
     setErrorTrackingPrincipal(null);
     client.clear();
     broadcastPortalSessionEnded('unauthenticated');

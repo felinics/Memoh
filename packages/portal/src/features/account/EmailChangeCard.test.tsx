@@ -243,4 +243,40 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
     expect(screen.getByText('Primary email')).toBeTruthy();
     expect(screen.getAllByText('selfhost-oidc@example.com')).toHaveLength(1);
   });
+
+  it('omits unchanged empty displayName in ProfileCard when updating only locale', async () => {
+    const user = userEvent.setup();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const accountUser = create(UserSchema, {
+      id: 'usr_01950000-0000-7000-8000-000000000002',
+      email: 'no-name@example.com',
+      displayName: '',
+      locale: 'en-US',
+      status: 'ACTIVE',
+    });
+    mocks.updateMyProfile.mockResolvedValueOnce({
+      user: create(UserSchema, {
+        ...accountUser,
+        locale: 'zh-CN',
+      }),
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ProfileCard user={accountUser} />
+      </QueryClientProvider>,
+    );
+
+    const localeSelect = screen.getByRole<HTMLSelectElement>('combobox');
+    await user.selectOptions(localeSelect, 'zh-CN');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(mocks.updateMyProfile).toHaveBeenCalledWith({
+        locale: 'zh-CN',
+      });
+    });
+  });
 });

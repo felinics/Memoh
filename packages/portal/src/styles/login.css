@@ -336,33 +336,78 @@
   box-shadow: var(--login-edge-invalid);
 }
 
-.login-scope .login-notice-link {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.login-scope .login-notice-link:hover {
-  opacity: 0.75;
-}
-
-/* Flat clickwrap checkbox aligned with login controls when unchecked */
-.login-scope .login-checkbox[data-unchecked] {
-  border-color: transparent;
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-field);
-}
-
-.login-scope .login-checkbox[data-unchecked]:not([data-disabled]):hover {
-  box-shadow: inset 0 0 0 1px var(--control-border-hover);
-}
-
 /* Verified read-only identity row floating over dot-matrix backdrop */
 .login-scope .login-readonly-row {
   border: 0;
   border-radius: var(--radius-md);
   background-color: var(--login-control);
   box-shadow: var(--login-edge-field);
+}
+
+/* Centered identity pill for pre-signup email confirmation (distinct from form inputs) */
+.login-scope .login-identity-pill {
+  border: 0;
+  border-radius: 9999px;
+  background-color: var(--login-control);
+  box-shadow: var(--login-edge-field);
+}
+
+.dark .login-scope .login-identity-pill {
+  background-color: var(--login-control);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+/* Structured legal document links aligned with .login-scope flat surfaces */
+.login-scope .login-doc-list {
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--login-control);
+  box-shadow: var(--login-edge-field);
+}
+
+.login-scope .login-doc-row {
+  transition: background-color 100ms ease-out;
+}
+
+.login-scope .login-doc-row + .login-doc-row {
+  border-top: 1px solid var(--line);
+}
+
+.login-scope a.login-doc-row:hover {
+  background-color: var(--hover-soft);
+}
+
+.dark .login-scope a.login-doc-row:hover {
+  background-color: color-mix(in srgb, var(--login-control) 88%, #ffffff);
+}
+
+.login-scope a.login-doc-row:focus-visible {
+  box-shadow: var(--login-edge-focus);
+}
+
+.login-scope .login-doc-arrow {
+  transition:
+    color 100ms ease-out,
+    transform 120ms ease-out;
+}
+
+.login-scope a.login-doc-row:hover .login-doc-arrow {
+  color: var(--ink);
+  transform: translate(1px, -1px);
+}
+
+/* Monochrome consent dialog aligned with .login-scope controls over the login canvas */
+.login-scope.login-dialog-popup {
+  border: 0;
+  border-radius: var(--radius-dialog);
+  background-color: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.dark .login-scope.login-dialog-popup {
+  background-color: var(--dialog);
+  box-shadow: inset 0 0 0 1px var(--menu-border);
 }
 
 /* Delayed 2px top OAuth navigation progress bar (mounted outside .login-scope) */

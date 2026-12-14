@@ -7,7 +7,6 @@ import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { initLocale } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
-import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { removeUserLastTeamId, setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
 import { initThemeMode } from '#shared/theme/colorMode';
 import { isPublicAuthPath } from './queryClient';
@@ -83,7 +82,6 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
       }
       setActiveTeamId(null);
       clearPendingMfaChallenge();
-      clearPendingSignupReturnTo();
       setErrorTrackingPrincipal(null);
       queryClient.clear();
       lifecycle.onLoggedOut?.();

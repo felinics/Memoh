@@ -46,9 +46,7 @@ describe('Portal i18n React hooks & browser persistence', () => {
     render(<LocaleProbe />);
     expect(screen.getByTestId('locale').textContent).toBe('en-US');
     expect(screen.getByTestId('save-label').textContent).toBe('Save');
-    expect(screen.getByTestId('join-label').textContent).toBe(
-      'Review your details to create your account and join Acme.',
-    );
+    expect(screen.getByTestId('join-label').textContent).toBe('Finish creating your account to join Acme.');
 
     fireEvent.click(screen.getByText('to-zh'));
     expect(screen.getByTestId('locale').textContent).toBe('zh-CN');

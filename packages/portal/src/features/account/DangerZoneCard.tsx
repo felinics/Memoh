@@ -14,7 +14,6 @@ import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
-import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import { removeUserLastTeamId, setActiveTeamId } from '#shared/session/teamStore';
 
 export function DangerZoneCard() {
@@ -34,7 +33,6 @@ export function DangerZoneCard() {
       removeUserLastTeamId(userId);
       setActiveTeamId(null);
       clearPendingMfaChallenge();
-      clearPendingSignupReturnTo();
       setErrorTrackingPrincipal(null);
       queryClient.clear();
       broadcastPortalSessionEnded('account_deleted');

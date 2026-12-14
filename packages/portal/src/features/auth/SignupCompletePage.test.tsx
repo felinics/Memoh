@@ -17,7 +17,7 @@ import {
   createRouter,
   useLocation,
 } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -28,7 +28,6 @@ import {
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { getMessages, setActiveLocale, type PortalMessages } from '#shared/i18n';
-import { clearPendingSignupReturnTo, setPendingSignupReturnTo } from '#shared/session/signupSession';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import { SignupCompletePage } from './SignupCompletePage';
 
@@ -147,19 +146,17 @@ describe('SignupCompletePage', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
-    clearPendingSignupReturnTo();
     setActiveTeamId(null);
     vi.clearAllMocks();
     mocks.getSiteMeta.mockResolvedValue({ edition: 'oss' });
   });
 
   afterEach(() => {
-    clearPendingSignupReturnTo();
     setActiveTeamId(null);
     cleanup();
   });
 
-  it('completes OAuth new-team signup with explicit Clickwrap links and navigates to return_to', async () => {
+  it('completes OAuth new-team signup inside AuthShell with structured legal rows and zero extra inputs', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup(),
@@ -170,24 +167,19 @@ describe('SignupCompletePage', () => {
       returnTo: '/notifications',
     });
 
-    const { queryClient, invalidateSpy } = renderSignupComplete();
+    const { container, queryClient, invalidateSpy } = renderSignupComplete();
     queryClient.setQueryData(portalQueryKeys.siteMeta, { edition: 'oss' });
     queryClient.setQueryData(portalQueryKeys.me, { user: { id: 'stale_user' } });
     queryClient.setQueryData(portalQueryKeys.myTeams, { items: [{ team: { id: 'stale_team' } }] });
 
     expect(await screen.findByText('alice@example.com')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(container.querySelector('.login-scope')).toBeTruthy();
+    expect(container.querySelector('.login-doc-list')).toBeTruthy();
     expect(mocks.getSiteMeta).not.toHaveBeenCalled();
-    expect(screen.getByText('Verified')).toBeTruthy();
 
-    const displayNameInput = screen.getByLabelText<HTMLInputElement>('Display name');
-    const teamNameInput = screen.getByLabelText<HTMLInputElement>('Workspace name');
-    expect(displayNameInput.value).toBe('Alice Chen');
-    expect(teamNameInput.value).toBe('Personal');
-
-    const checkbox = screen.getByRole('checkbox', { name: /Terms of Service/i });
-    const submitButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' });
-    expect(checkbox.getAttribute('aria-checked')).toBe('false');
-    expect(submitButton.disabled).toBe(true);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
 
     const tosLink = screen.getByRole('link', { name: 'Terms of Service' });
     const aupLink = screen.getByRole('link', { name: 'Acceptable Use Policy' });
@@ -195,30 +187,22 @@ describe('SignupCompletePage', () => {
     expect(tosLink.getAttribute('href')).toBe('https://example.com/legal/terms');
     expect(tosLink.getAttribute('target')).toBe('_blank');
     expect(tosLink.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(tosLink.className).toContain('login-doc-row');
     expect(aupLink.getAttribute('href')).toBe('https://example.com/legal/aup');
     expect(privacyLink.getAttribute('href')).toBe('https://example.com/legal/privacy');
 
-    // Opening a legal link must never toggle consent.
-    tosLink.addEventListener('click', (event) => event.preventDefault(), { once: true });
-    fireEvent.click(tosLink);
-    expect(checkbox.getAttribute('aria-checked')).toBe('false');
-    expect(submitButton.disabled).toBe(true);
+    const agreeButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Agree & create account' });
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(agreeButton.disabled).toBe(false);
+    expect(tosLink.compareDocumentPosition(agreeButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(agreeButton.compareDocumentPosition(cancelButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    await user.clear(displayNameInput);
-    await user.type(displayNameInput, 'Alice Rivera');
-    await user.clear(teamNameInput);
-    await user.type(teamNameInput, 'Acme Lab');
-
-    await user.click(checkbox);
-    expect(checkbox.getAttribute('aria-checked')).toBe('true');
-    expect(submitButton.disabled).toBe(false);
-
-    await user.click(submitButton);
+    await user.click(agreeButton);
 
     await waitFor(() => {
       expect(mocks.completeSignup).toHaveBeenCalledWith({
-        displayName: 'Alice Rivera',
-        teamDisplayName: 'Acme Lab',
+        displayName: '',
+        teamDisplayName: '',
         locale: 'en-US',
         acceptedAgreements: [
           { type: 'terms_of_service', version: '2026-12-01' },
@@ -236,7 +220,7 @@ describe('SignupCompletePage', () => {
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: portalQueryKeys.siteMeta });
   });
 
-  it('hides workspace name input in team-invite mode and displays invited team context', async () => {
+  it('displays invited workspace context in team-invite mode and submits empty display names', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
@@ -257,15 +241,15 @@ describe('SignupCompletePage', () => {
 
     expect(await screen.findByText('Joining workspace')).toBeTruthy();
     expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Acme Engineering · Member')).toBeTruthy();
-    expect(screen.queryByLabelText('Workspace name')).toBeNull();
+    expect(screen.getByText('Acme Engineering (Member)')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
 
-    await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.click(screen.getByRole('button', { name: 'Agree & create account' }));
 
     await waitFor(() => {
       expect(mocks.completeSignup).toHaveBeenCalledWith(
         expect.objectContaining({
+          displayName: '',
           teamDisplayName: '',
         }),
       );
@@ -273,40 +257,7 @@ describe('SignupCompletePage', () => {
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
-  it('hides workspace name input in single-tenant join-default-team mode', async () => {
-    const user = userEvent.setup();
-    mocks.getPendingSignup.mockResolvedValue({
-      pendingSignup: makePendingSignup({
-        workspaceMode: SignupWorkspaceMode.JOIN_DEFAULT_TEAM,
-        suggestedTeamName: '',
-        returnTo: '/',
-      }),
-    });
-    mocks.completeSignup.mockResolvedValue({
-      outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_default',
-      returnTo: '/',
-    });
-
-    renderSignupComplete();
-
-    expect(await screen.findByLabelText('Display name')).toBeTruthy();
-    expect(screen.queryByLabelText('Workspace name')).toBeNull();
-
-    await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
-
-    await waitFor(() => {
-      expect(mocks.completeSignup).toHaveBeenCalledWith(
-        expect.objectContaining({
-          teamDisplayName: '',
-        }),
-      );
-    });
-    expect(await screen.findByTestId('home-route')).toBeTruthy();
-  });
-
-  it('shows workspace name input and invalidates siteMeta on single-tenant bootstrap completion', async () => {
+  it('invalidates siteMeta on single-tenant bootstrap completion without requiring extra fields', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
@@ -324,8 +275,8 @@ describe('SignupCompletePage', () => {
 
     const { invalidateSpy } = renderSignupComplete();
 
-    const teamInput = await screen.findByLabelText<HTMLInputElement>('Workspace name');
-    expect(teamInput.value).toBe('Main Workspace');
+    expect(await screen.findByText('alice@example.com')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
 
     const submitButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' });
@@ -336,7 +287,8 @@ describe('SignupCompletePage', () => {
     await waitFor(() => {
       expect(mocks.completeSignup).toHaveBeenCalledWith(
         expect.objectContaining({
-          teamDisplayName: 'Main Workspace',
+          displayName: '',
+          teamDisplayName: '',
           acceptedAgreements: [],
         }),
       );
@@ -345,7 +297,7 @@ describe('SignupCompletePage', () => {
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
-  it('supports zero-required-agreements confirmation mode without rendering a checkbox', async () => {
+  it('supports zero-required-agreements confirmation mode cleanly without legal list', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
@@ -359,11 +311,12 @@ describe('SignupCompletePage', () => {
       returnTo: '/',
     });
 
-    renderSignupComplete();
+    const { container } = renderSignupComplete();
 
     expect(await screen.findByText('alice@example.com')).toBeTruthy();
-    expect(screen.getByText('Review your details before creating your account.')).toBeTruthy();
+    expect(container.querySelector('.login-doc-list')).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
 
     const submitButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' });
     expect(submitButton.disabled).toBe(false);
@@ -393,7 +346,6 @@ describe('SignupCompletePage', () => {
     renderSignupComplete({ initialEntry: '/signup/complete?return_to=%2Fnotifications' });
 
     expect(await screen.findByText(/Your signup session has expired/)).toBeTruthy();
-    expect(screen.queryByLabelText('Display name')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
     const loginEcho = await screen.findByTestId('login-route');
@@ -438,7 +390,7 @@ describe('SignupCompletePage', () => {
 
     renderSignupComplete();
 
-    await user.click(await screen.findByRole('button', { name: 'Cancel and return to sign in' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => {
       expect(mocks.cancelPendingSignup).toHaveBeenCalledTimes(1);
@@ -446,7 +398,7 @@ describe('SignupCompletePage', () => {
     expect(await screen.findByTestId('login-route')).toBeTruthy();
   });
 
-  it('recovers from stale legal document versions by unchecking consent, refetching docs, and preserving user edits', async () => {
+  it('recovers from stale legal document versions by refetching docs in-place', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup
       .mockResolvedValueOnce({
@@ -481,15 +433,7 @@ describe('SignupCompletePage', () => {
 
     renderSignupComplete();
 
-    const displayNameInput = await screen.findByLabelText<HTMLInputElement>('Display name');
-    const teamNameInput = screen.getByLabelText<HTMLInputElement>('Workspace name');
-    await user.clear(displayNameInput);
-    await user.type(displayNameInput, 'Edited Alice');
-    await user.clear(teamNameInput);
-    await user.type(teamNameInput, 'Edited Workspace');
-
-    await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.click(await screen.findByRole('button', { name: 'Agree & create account' }));
 
     expect(await screen.findByText(/The required documents have been updated/)).toBeTruthy();
     await waitFor(() => {
@@ -498,21 +442,13 @@ describe('SignupCompletePage', () => {
       );
     });
 
-    // User's edits are preserved while consent is reset to unchecked.
-    expect(screen.getByLabelText<HTMLInputElement>('Display name').value).toBe('Edited Alice');
-    expect(screen.getByLabelText<HTMLInputElement>('Workspace name').value).toBe('Edited Workspace');
-    const refreshedCheckbox = screen.getByRole('checkbox');
-    expect(refreshedCheckbox.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' }).disabled).toBe(true);
-
-    await user.click(refreshedCheckbox);
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.click(screen.getByRole('button', { name: 'Agree & create account' }));
 
     await waitFor(() => {
       expect(mocks.completeSignup).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          displayName: 'Edited Alice',
-          teamDisplayName: 'Edited Workspace',
+          displayName: '',
+          teamDisplayName: '',
           acceptedAgreements: [{ type: 'terms_of_service', version: '2026-12-15' }],
         }),
       );
@@ -520,46 +456,33 @@ describe('SignupCompletePage', () => {
     expect(await screen.findByTestId('notifications-route')).toBeTruthy();
   });
 
-  it('keeps form editable on invalid_input field violation with localized inline error so user can correct and resubmit', async () => {
+  it('surfaces localized invalid_input notice without leaking raw backend English', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({ requiredLegalDocuments: [] }),
     });
-    mocks.completeSignup
-      .mockRejectedValueOnce(
-        makeApiError({
-          code: 'iam.invalid_input',
-          kind: 'invalid_input',
-          status: 400,
-          message: 'raw backend English validation failed',
-          fieldViolations: [
-            {
-              field: 'display_name',
-              code: 'max_length',
-              description: 'raw backend English description',
-              params: { max: '120' },
-            },
-          ],
-        }),
-      )
-      .mockResolvedValueOnce({
-        outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_ok',
-        returnTo: '/',
-      });
+    mocks.completeSignup.mockRejectedValueOnce(
+      makeApiError({
+        code: 'iam.invalid_input',
+        kind: 'invalid_input',
+        status: 400,
+        message: 'raw backend English validation failed',
+        fieldViolations: [
+          {
+            field: 'locale',
+            code: 'invalid_format',
+            description: 'raw backend English description',
+            params: {},
+          },
+        ],
+      }),
+    );
 
     renderSignupComplete();
 
     await user.click(await screen.findByRole('button', { name: 'Create account' }));
-    expect(await screen.findByText('Must be at most 120 characters.')).toBeTruthy();
+    expect(await screen.findByText(/Invalid format/)).toBeTruthy();
     expect(screen.queryByText(/raw backend English/)).toBeNull();
-
-    const displayNameInput = screen.getByLabelText('Display name');
-    await user.clear(displayNameInput);
-    await user.type(displayNameInput, 'Alice');
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
-
-    expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
   it('transitions to terminal error state on concurrent signup (iam.email_taken) and admission denial without leaking raw backend English', async () => {
@@ -601,7 +524,6 @@ describe('SignupCompletePage', () => {
 
   it('sanitizes unsafe return_to values and neutralizes unsafe javascript: legal document URLs', async () => {
     const user = userEvent.setup();
-    setPendingSignupReturnTo('/signup/complete');
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
         returnTo: 'https://evil.example/phish',
@@ -617,23 +539,21 @@ describe('SignupCompletePage', () => {
       returnTo: 'https://evil.example/phish',
     });
 
-    renderSignupComplete();
+    renderSignupComplete({ initialEntry: '/signup/complete?return_to=%2Fsignup%2Fcomplete' });
 
-    // Unsafe URL degrades to non-link span while safe custom document type renders humanized link.
     expect(await screen.findByText('Terms of Service')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Terms of Service' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Community Guidelines' }).getAttribute('href')).toBe(
       'https://example.com/guidelines',
     );
 
-    await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.click(screen.getByRole('button', { name: 'Agree & create account' }));
 
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
   it.each(['zh-CN', 'ja-JP'] as const)(
-    'renders localized consent phrasing and document names in %s',
+    'renders localized structured legal document list and button-bound lead in %s',
     async (targetLocale) => {
       mocks.getPendingSignup.mockResolvedValue({
         pendingSignup: makePendingSignup(),
@@ -644,24 +564,16 @@ describe('SignupCompletePage', () => {
       renderSignupComplete();
 
       expect(await screen.findByText('alice@example.com')).toBeTruthy();
-      expect(screen.getByRole('heading', { name: resolved.auth_signupCompleteTitle() })).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 1, name: resolved.auth_signupCompleteTitle() })).toBeTruthy();
+      expect(screen.getByText(resolved.auth_signupConsentListLead())).toBeTruthy();
       expect(screen.getByRole('link', { name: resolved.auth_legalDocTypes_terms_of_service() })).toBeTruthy();
       expect(screen.getByRole('link', { name: resolved.auth_legalDocTypes_acceptable_use_policy() })).toBeTruthy();
       expect(screen.getByRole('link', { name: resolved.auth_legalDocTypes_privacy_policy() })).toBeTruthy();
-
-      const checkbox = screen.getByRole('checkbox');
-      const labelledBy = checkbox.getAttribute('aria-labelledby');
-      expect(labelledBy).toBeTruthy();
-      const labelEl = labelledBy ? document.getElementById(labelledBy) : null;
-      const sentinel = '__SENTINEL__';
-      const template = resolved.auth_signupConsentTemplate({ documents: sentinel });
-      const [expectedBefore = '', expectedAfter = ''] = template.split(sentinel);
-      expect(labelEl?.textContent?.startsWith(expectedBefore)).toBe(true);
-      expect(labelEl?.textContent?.endsWith(expectedAfter)).toBe(true);
+      expect(screen.getByRole('button', { name: resolved.auth_signupConsentAgreeSubmit() })).toBeTruthy();
     },
   );
 
-  it('keeps dynamic user email and invited team names masked while unmasking static signup chrome', async () => {
+  it('keeps dynamic user email and invited team names masked while unmasking static AuthShell chrome', async () => {
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
         email: 'private-invitee@example.com',
@@ -676,14 +588,14 @@ describe('SignupCompletePage', () => {
     const emailValue = await screen.findByText('private-invitee@example.com');
     const teamMentions = screen.getAllByText(/Secret Holdings Inc/);
     const heading = screen.getByRole('heading', { level: 1 });
-    const submitButton = screen.getByRole('button', { name: 'Create account' });
-    const verifiedBadge = screen.getByText('Verified');
+    const submitButton = screen.getByRole('button', { name: 'Agree & create account' });
+    const leadText = screen.getByText('By clicking "Agree & create account", you agree to:');
 
     expect(heading.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(submitButton.closest('[data-sentry-unmask]')).toBeTruthy();
-    expect(verifiedBadge.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(leadText.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(emailValue.closest('[data-sentry-unmask]')).toBeNull();
-    expect(teamMentions.length).toBeGreaterThanOrEqual(2);
+    expect(teamMentions.length).toBeGreaterThanOrEqual(1);
     for (const el of teamMentions) {
       expect(el.closest('[data-sentry-unmask]')).toBeNull();
     }

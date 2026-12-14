@@ -9,7 +9,6 @@ import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { resetPortalTeamQueries } from '#shared/auth/teamLifecycle';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
-import { clearPendingSignupReturnTo } from '#shared/session/signupSession';
 import {
   getActiveTeamId,
   getActiveTeamUserId,
@@ -143,7 +142,6 @@ export function useLogoutMutation(options?: UseLogoutMutationOptions) {
     async onSettled() {
       setActiveTeamId(null);
       clearPendingMfaChallenge();
-      clearPendingSignupReturnTo();
       setErrorTrackingPrincipal(null);
       qc.clear();
       broadcastPortalSessionEnded('logout');

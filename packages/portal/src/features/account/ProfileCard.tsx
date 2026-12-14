@@ -64,11 +64,16 @@ export function ProfileCard({
   });
 
   const updateProfileMutation = useMutation({
-    mutationFn: (values: ProfileFormValues) =>
-      accountClient.updateMyProfile({
-        displayName: values.displayName,
+    mutationFn: (values: ProfileFormValues) => {
+      const initialDisplayName = (user?.displayName ?? '').trim();
+      const payload: { displayName?: string; locale?: string } = {
         locale: values.locale,
-      }),
+      };
+      if (values.displayName !== initialDisplayName) {
+        payload.displayName = values.displayName;
+      }
+      return accountClient.updateMyProfile(payload);
+    },
     onSuccess(resp) {
       if (resp.user?.locale) {
         setLocale(normalizeLocale(resp.user.locale));

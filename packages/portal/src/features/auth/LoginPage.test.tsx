@@ -1,4 +1,12 @@
-import { AuthOutcome, MemohApiError, TenancyMode } from '@memoh/api-sdk';
+import { create } from '@bufbuild/protobuf';
+import {
+  AuthOutcome,
+  LegalDocumentSchema,
+  MemohApiError,
+  PendingSignupSchema,
+  SignupWorkspaceMode,
+  TenancyMode,
+} from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Outlet,
@@ -30,6 +38,9 @@ const mocks = vi.hoisted(() => ({
   verifyEmailOTP: vi.fn<(req: unknown) => Promise<unknown>>(),
   beginPasskeyLogin: vi.fn<() => Promise<unknown>>(),
   finishPasskeyLogin: vi.fn<(req: unknown) => Promise<unknown>>(),
+  getPendingSignup: vi.fn<() => Promise<unknown>>(),
+  completeSignup: vi.fn<(req: unknown) => Promise<unknown>>(),
+  cancelPendingSignup: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -43,6 +54,9 @@ vi.mock('#shared/api/clients', () => ({
     verifyEmailOTP: mocks.verifyEmailOTP,
     beginPasskeyLogin: mocks.beginPasskeyLogin,
     finishPasskeyLogin: mocks.finishPasskeyLogin,
+    getPendingSignup: mocks.getPendingSignup,
+    completeSignup: mocks.completeSignup,
+    cancelPendingSignup: mocks.cancelPendingSignup,
   },
 }));
 
@@ -156,10 +170,11 @@ describe('LoginPage', () => {
     renderLoginPage();
 
     expect(await screen.findByRole('heading', { name: 'Set up your Memoh instance' })).toBeTruthy();
+    expect(screen.queryByPlaceholderText('How we should address you')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
 
     fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'owner@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123!' } });
-    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Instance Owner' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create owner account' }));
 
     await waitFor(() => {
@@ -167,7 +182,8 @@ describe('LoginPage', () => {
         expect.objectContaining({
           email: 'owner@example.com',
           password: 'StrongPass123!',
-          displayName: 'Instance Owner',
+          displayName: '',
+          teamDisplayName: '',
         }),
       );
     });
@@ -653,7 +669,7 @@ describe('LoginPage', () => {
     expect(screen.queryByLabelText('Password')).toBeNull();
   });
 
-  it('routes OTP AUTH_OUTCOME_SIGNUP_REQUIRED to /signup/complete preserving safe return_to', async () => {
+  it('opens an inline consent dialog on OTP AUTH_OUTCOME_SIGNUP_REQUIRED and completes signup to return_to', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'hosted',
@@ -674,6 +690,32 @@ describe('LoginPage', () => {
     });
     mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_signup_1' });
     mocks.verifyEmailOTP.mockResolvedValue({ outcome: AuthOutcome.SIGNUP_REQUIRED });
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: create(PendingSignupSchema, {
+        email: 'newuser@example.com',
+        authMethod: 'EMAIL_OTP',
+        workspaceMode: SignupWorkspaceMode.CREATE_PERSONAL,
+        locale: 'en-US',
+        returnTo: '/',
+        requiredLegalDocuments: [
+          create(LegalDocumentSchema, {
+            type: 'terms_of_service',
+            version: '2026-12-01',
+            url: 'https://example.com/legal/terms',
+          }),
+          create(LegalDocumentSchema, {
+            type: 'privacy_policy',
+            version: '2026-12-01',
+            url: 'https://example.com/legal/privacy',
+          }),
+        ],
+      }),
+    });
+    mocks.completeSignup.mockResolvedValue({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_otp_new',
+      returnTo: '/',
+    });
 
     renderLoginPage({ initialEntry: '/login?return_to=%2Fnotifications' });
 
@@ -686,11 +728,34 @@ describe('LoginPage', () => {
     await user.paste('654321');
     await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
-    const routeEcho = await screen.findByTestId('signup-complete-route');
-    expect(routeEcho.textContent).toBe('/signup/complete?return_to=%2Fnotifications');
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.className).toContain('login-scope');
+    expect(dialog.className).toContain('login-dialog-popup');
+    expect(await within(dialog).findByText('newuser@example.com')).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
+      'https://example.com/legal/terms',
+    );
+    expect(within(dialog).queryByRole('textbox')).toBeNull();
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByTestId('signup-complete-route')).toBeNull();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
+
+    await waitFor(() => {
+      expect(mocks.completeSignup).toHaveBeenCalledWith({
+        displayName: '',
+        teamDisplayName: '',
+        locale: 'en-US',
+        acceptedAgreements: [
+          { type: 'terms_of_service', version: '2026-12-01' },
+          { type: 'privacy_policy', version: '2026-12-01' },
+        ],
+      });
+    });
+    expect(await screen.findByTestId('notifications-route')).toBeTruthy();
   });
 
-  it('enforces explicit Clickwrap consent in password registration mode and handles stale agreement recovery', async () => {
+  it('opens a consent dialog on password registration submit and handles stale agreement recovery', async () => {
     mocks.getSiteMeta
       .mockResolvedValueOnce({
         edition: 'oss',
@@ -758,34 +823,44 @@ describe('LoginPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: "Don't have an account? Sign up" }));
 
+    expect(screen.queryByPlaceholderText('How we should address you')).toBeNull();
+    expect(screen.queryByLabelText('Signup invite code')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+
     fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'pw@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123!' } });
 
     const submitButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' });
-    const checkbox = screen.getByRole('checkbox', { name: /Terms of Service/i });
-    expect(submitButton.disabled).toBe(true);
-    expect(checkbox.getAttribute('aria-checked')).toBe('false');
-
-    fireEvent.click(checkbox);
     expect(submitButton.disabled).toBe(false);
     fireEvent.click(submitButton);
 
-    expect(await screen.findByText(/The required documents have been updated/)).toBeTruthy();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.className).toContain('login-scope');
+    expect(dialog.className).toContain('login-dialog-popup');
+    expect(mocks.registerWithPassword).not.toHaveBeenCalled();
+    expect(within(dialog).getByText('pw@example.com')).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
+      'https://example.com/legal/terms',
+    );
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
+
+    expect(await within(dialog).findByText(/The required documents have been updated/)).toBeTruthy();
     await waitFor(() => {
-      expect(screen.getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
+      expect(within(dialog).getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
         'https://example.com/legal/terms-v2',
       );
     });
-    expect(screen.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create account' }).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
 
     await waitFor(() => {
       expect(mocks.registerWithPassword).toHaveBeenLastCalledWith(
         expect.objectContaining({
           email: 'pw@example.com',
+          displayName: '',
+          teamDisplayName: '',
           acceptedAgreements: [
             { type: 'terms_of_service', version: '2026-12-15' },
             { type: 'privacy_policy', version: '2026-12-15' },
@@ -794,6 +869,66 @@ describe('LoginPage', () => {
       );
     });
     expect(await screen.findByTestId('home-route')).toBeTruthy();
+  });
+
+  it('closes the password consent dialog and shows inline password errors on server invalid_input', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: true,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: true,
+        authMethods: ['password'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+        requireSignupConfirmation: true,
+        requiredLegalDocuments: [
+          { type: 'terms_of_service', version: '2026-12-01', url: 'https://example.com/legal/terms' },
+        ],
+      },
+    });
+    mocks.registerWithPassword.mockRejectedValueOnce(
+      new MemohApiError({
+        code: 'iam.invalid_input',
+        kind: 'invalid_input',
+        status: 400,
+        message: 'password too short',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [
+          {
+            field: 'password',
+            code: 'min_length',
+            description: 'password must be at least 12 characters',
+            params: { min: '12' },
+          },
+        ],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    renderLoginPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: "Don't have an account? Sign up" }));
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'pw@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'short' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('12');
   });
 
   it('spins only the clicked Send code button during OTP send and disables sibling inputs', async () => {
