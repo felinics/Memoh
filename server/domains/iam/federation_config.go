@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/oauthprov"
 	"github.com/felinics/memoh/v2/server/kernel/config"
@@ -14,8 +15,9 @@ import (
 )
 
 const (
-	defaultGoogleIssuerURL = "https://accounts.google.com"
-	defaultGitHubAuthURL   = "https://github.com/login/oauth/authorize"
+	defaultGoogleIssuerURL   = "https://accounts.google.com"
+	defaultGitHubAuthURL     = "https://github.com/login/oauth/authorize"
+	maxOAuthDisplayNameRunes = 64
 	//nolint:gosec // G101: public GitHub OAuth endpoint URL, not a credential.
 	defaultGitHubTokenURL   = "https://github.com/login/oauth/access_token"
 	defaultGitHubAPIBaseURL = "https://api.github.com"
@@ -32,6 +34,7 @@ type CustomerOAuthConfig struct {
 // CustomerOIDCConfig configures a generic OpenID Connect identity provider for customer sign-in.
 type CustomerOIDCConfig struct {
 	Enabled                 bool          `json:"enabled" doc:"Whether generic customer OIDC sign-in is enabled"`
+	DisplayName             string        `json:"display_name,omitzero" doc:"Optional display label shown for the generic customer OIDC provider on sign-in and account views (defaults to OIDC)"`
 	IssuerURL               string        `json:"issuer_url,omitzero" doc:"OpenID Connect issuer base URL supporting /.well-known/openid-configuration discovery"`
 	ClientID                string        `json:"client_id,omitzero" doc:"OIDC client identifier registered with the external identity provider"`
 	ClientSecret            config.Secret `json:"client_secret,omitzero" doc:"OIDC client secret used during authorization code exchange"`
@@ -96,6 +99,7 @@ func (c Config) withFederationDefaults() Config {
 	c.PublicBaseURL = strings.TrimSuffix(c.PublicBaseURL, "/")
 	c.FrontendBaseURL = strings.TrimSuffix(c.FrontendBaseURL, "/")
 	c.OAuth.GitHub.APIBaseURL = strings.TrimSuffix(c.OAuth.GitHub.APIBaseURL, "/")
+	c.OAuth.OIDC.DisplayName = strings.TrimSpace(c.OAuth.OIDC.DisplayName)
 	return c
 }
 
@@ -158,6 +162,9 @@ func (c Config) validateOAuthProviders(opts ValidateOptions) error {
 			return err
 		}
 	}
+	if err := validateCustomerOIDCDisplayName(co.DisplayName); err != nil {
+		return err
+	}
 	if err := validateCustomerOIDCScopes(co); err != nil {
 		return err
 	}
@@ -165,6 +172,22 @@ func (c Config) validateOAuthProviders(opts ValidateOptions) error {
 		return err
 	}
 	return validateAppleConfig(a, opts.AllowPrivateHTTP)
+}
+
+func validateCustomerOIDCDisplayName(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(trimmed) > maxOAuthDisplayNameRunes {
+		return fmt.Errorf("iam: customer OIDC display_name must be at most %d characters", maxOAuthDisplayNameRunes)
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return errors.New("iam: customer OIDC display_name must not contain control characters")
+		}
+	}
+	return nil
 }
 
 func validateCustomerOIDCScopes(co CustomerOIDCConfig) error {

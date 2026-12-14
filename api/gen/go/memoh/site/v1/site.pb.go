@@ -145,6 +145,7 @@ type SiteCapabilities struct {
 	NeedsInitialSetup         bool                   `protobuf:"varint,7,opt,name=needs_initial_setup,json=needsInitialSetup,proto3" json:"needs_initial_setup,omitempty"`
 	RequireSignupConfirmation bool                   `protobuf:"varint,8,opt,name=require_signup_confirmation,json=requireSignupConfirmation,proto3" json:"require_signup_confirmation,omitempty"`
 	RequiredLegalDocuments    []*LegalDocument       `protobuf:"bytes,9,rep,name=required_legal_documents,json=requiredLegalDocuments,proto3" json:"required_legal_documents,omitempty"`
+	OauthProviderDisplayNames map[string]string      `protobuf:"bytes,10,rep,name=oauth_provider_display_names,json=oauthProviderDisplayNames,proto3" json:"oauth_provider_display_names,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
@@ -238,6 +239,13 @@ func (x *SiteCapabilities) GetRequireSignupConfirmation() bool {
 func (x *SiteCapabilities) GetRequiredLegalDocuments() []*LegalDocument {
 	if x != nil {
 		return x.RequiredLegalDocuments
+	}
+	return nil
+}
+
+func (x *SiteCapabilities) GetOauthProviderDisplayNames() map[string]string {
+	if x != nil {
+		return x.OauthProviderDisplayNames
 	}
 	return nil
 }
@@ -465,7 +473,7 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\rLegalDocument\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x10\n" +
-	"\x03url\x18\x03 \x01(\tR\x03url\"\xdd\x03\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\xac\x05\n" +
 	"\x10SiteCapabilities\x12\x1f\n" +
 	"\vopen_signup\x18\x01 \x01(\bR\n" +
 	"openSignup\x12)\n" +
@@ -476,7 +484,12 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\ftenancy_mode\x18\x06 \x01(\x0e2\x1a.memoh.site.v1.TenancyModeR\vtenancyMode\x12.\n" +
 	"\x13needs_initial_setup\x18\a \x01(\bR\x11needsInitialSetup\x12>\n" +
 	"\x1brequire_signup_confirmation\x18\b \x01(\bR\x19requireSignupConfirmation\x12V\n" +
-	"\x18required_legal_documents\x18\t \x03(\v2\x1c.memoh.site.v1.LegalDocumentR\x16requiredLegalDocuments\"\x97\x02\n" +
+	"\x18required_legal_documents\x18\t \x03(\v2\x1c.memoh.site.v1.LegalDocumentR\x16requiredLegalDocuments\x12\x7f\n" +
+	"\x1coauth_provider_display_names\x18\n" +
+	" \x03(\v2>.memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntryR\x19oauthProviderDisplayNames\x1aL\n" +
+	"\x1eOauthProviderDisplayNamesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x97\x02\n" +
 	"\x13ErrorTrackingConfig\x12\x10\n" +
 	"\x03dsn\x18\x01 \x01(\tR\x03dsn\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x18\n" +
@@ -514,7 +527,7 @@ func file_memoh_site_v1_site_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_site_v1_site_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_memoh_site_v1_site_proto_goTypes = []any{
 	(TenancyMode)(0),            // 0: memoh.site.v1.TenancyMode
 	(*LegalDocument)(nil),       // 1: memoh.site.v1.LegalDocument
@@ -522,19 +535,21 @@ var file_memoh_site_v1_site_proto_goTypes = []any{
 	(*ErrorTrackingConfig)(nil), // 3: memoh.site.v1.ErrorTrackingConfig
 	(*GetSiteMetaRequest)(nil),  // 4: memoh.site.v1.GetSiteMetaRequest
 	(*GetSiteMetaResponse)(nil), // 5: memoh.site.v1.GetSiteMetaResponse
+	nil,                         // 6: memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
 }
 var file_memoh_site_v1_site_proto_depIdxs = []int32{
 	0, // 0: memoh.site.v1.SiteCapabilities.tenancy_mode:type_name -> memoh.site.v1.TenancyMode
 	1, // 1: memoh.site.v1.SiteCapabilities.required_legal_documents:type_name -> memoh.site.v1.LegalDocument
-	2, // 2: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
-	3, // 3: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
-	4, // 4: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
-	5, // 5: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
-	5, // [5:6] is the sub-list for method output_type
-	4, // [4:5] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	6, // 2: memoh.site.v1.SiteCapabilities.oauth_provider_display_names:type_name -> memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
+	2, // 3: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
+	3, // 4: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
+	4, // 5: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
+	5, // 6: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
+	6, // [6:7] is the sub-list for method output_type
+	5, // [5:6] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_memoh_site_v1_site_proto_init() }
@@ -548,7 +563,7 @@ func file_memoh_site_v1_site_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_site_v1_site_proto_rawDesc), len(file_memoh_site_v1_site_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

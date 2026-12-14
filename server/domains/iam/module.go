@@ -419,6 +419,15 @@ func (m *Module) RegisteredOAuthProviders() []string {
 	return m.providers.Names(iamspi.IdentityPlaneCustomer)
 }
 
+// CustomerOAuthProviderDisplayNames returns optional custom display labels declared by
+// registered customer-plane external identity providers, keyed by normalized provider name.
+func (m *Module) CustomerOAuthProviderDisplayNames() map[string]string {
+	if m == nil || m.providers == nil {
+		return nil
+	}
+	return m.providers.DisplayNames(iamspi.IdentityPlaneCustomer)
+}
+
 // CustomerAuthMethods returns the deterministic list of customer sign-in methods
 // advertised by this IAM module (optional email_otp when an outbound mailer, job enqueuer, and otp_pepper are wired,
 // optional password, optional passkey, and oauth_<provider> for every registered customer-plane IdentityProvider).

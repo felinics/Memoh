@@ -218,6 +218,33 @@ describe('Account and InvitePage loading states', () => {
     });
   });
 
+  it('displays server-configured oauthProviderDisplayNames for linked, linkable, and unlink dialog in OAuthConnectionsCard', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password', 'oauth_oidc', 'oauth_corp_sso'],
+        oauthProviderDisplayNames: {
+          oidc: 'Authelia',
+          corp_sso: 'Acme Corp',
+        },
+        features: [],
+      },
+    });
+    mocks.listOAuthIdentities.mockResolvedValue({
+      items: [{ id: 'id_oidc', provider: 'oidc', providerEmail: 'alice@authelia.local' }],
+    });
+
+    wrap(<OAuthConnectionsCard />);
+
+    expect(await screen.findByText('Authelia')).toBeTruthy();
+    expect(screen.getByText('Acme Corp')).toBeTruthy();
+    expect(screen.getByText('Not connected')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Unlink' }));
+    expect(await screen.findByText('Unlink Authelia?')).toBeTruthy();
+  });
+
   it('waits for meQuery on InvitePage so signed-in users never flash the Sign in CTA', async () => {
     mocks.inspectTeamInvitation.mockResolvedValue({
       teamName: 'Acme Corp',

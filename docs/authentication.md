@@ -17,6 +17,7 @@ Clients query `memoh.site.v1.SiteService/GetSiteMeta` to inspect active sign-in 
 | `allow_team_invite_signup` | `bool` | Mirrors `iam.admission.allow_team_invite_signup`. When `true`, a valid pending team invitation lets a new user sign up while `open_signup` is `false`. |
 | `needs_initial_setup` | `bool` | Returns `true` on an uninitialized single-tenant instance waiting for its first owner. Turns `false` permanently after setup, and is always `false` in `multi_tenant` mode. |
 | `auth_methods` | `repeated string` | Active customer sign-in methods: `"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, and `"oauth_oidc"`. Omits `"email_otp"` when no outbound mailer is configured. |
+| `oauth_provider_display_names` | `map<string, string>` | Optional custom display labels declared by configured OAuth or OIDC providers, keyed by provider name (such as `"oidc"`). Omitted when empty. |
 | `features` | `repeated string` | Sorted runtime feature tags contributed via `server/kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_team`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
 | `require_signup_confirmation` | `bool` | Mirrors `iam.signup.require_signup_confirmation`. When `true`, new OAuth, OIDC, and Email OTP signups pause for explicit confirmation before account creation. |
 | `required_legal_documents` | `repeated LegalDocument` | Lists active legal documents (`type`, `version`, and `url`) that new accounts must accept during signup. |
@@ -205,6 +206,7 @@ iam:
   oauth:
     oidc:
       enabled: true
+      display_name: "Authelia" # Optional; defaults to "OIDC"
       issuer_url: "https://idp.example.com/realms/main"
       client_id: "memoh-web"
       # Inject client_secret via MEMOH_IAM__OAUTH__OIDC__CLIENT_SECRET_FILE
@@ -225,6 +227,8 @@ iam:
       key_id: "your_apple_key_id"
       # Inject private_key_pem via MEMOH_IAM__OAUTH__APPLE__PRIVATE_KEY_PEM_FILE
 ```
+
+Set `iam.oauth.oidc.display_name` (or `MEMOH_IAM__OAUTH__OIDC__DISPLAY_NAME`) to customize the generic OIDC label on sign-in and account views. When omitted, clients display `OIDC`. Memoh trims non-empty values, enforces at most 64 characters with no control characters, and advertises them in `SiteCapabilities.oauth_provider_display_names` under `"oidc"`.
 
 Keep two OAuth security behaviors in mind:
 

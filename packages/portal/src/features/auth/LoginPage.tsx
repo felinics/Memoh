@@ -1109,6 +1109,7 @@ export function LoginPage({
 
           <OAuthProviderButtons
             providers={authCaps.oauthProviders}
+            providerDisplayNames={authCaps.oauthProviderDisplayNames}
             returnTo={returnTo}
             inviteToken={inviteTokenFromQuery}
             signupInviteCode=""
@@ -1136,6 +1137,7 @@ export function LoginPage({
         <div className="flex w-full flex-col gap-3">
           <OAuthProviderButtons
             providers={authCaps.oauthProviders}
+            providerDisplayNames={authCaps.oauthProviderDisplayNames}
             returnTo={returnTo}
             inviteToken={inviteTokenFromQuery}
             signupInviteCode={sharedInviteCode.trim()}

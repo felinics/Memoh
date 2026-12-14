@@ -44,6 +44,8 @@ type Capabilities struct {
 	RequireSignupConfirmation bool
 	// RequiredLegalDocuments lists server-required legal agreements that prospective users must explicitly accept during signup.
 	RequiredLegalDocuments []LegalDocument
+	// OAuthProviderDisplayNames maps normalized OAuth/OIDC provider names (for example "oidc") to optional custom UI labels.
+	OAuthProviderDisplayNames map[string]string
 }
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.

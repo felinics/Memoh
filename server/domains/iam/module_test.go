@@ -1,6 +1,7 @@
 package iam_test
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -349,8 +350,74 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	if got := nilMod.CustomerAuthMethods(); len(got) != 0 {
 		t.Fatalf("(*Module)(nil).CustomerAuthMethods() = %v, want empty", got)
 	}
+	if got := nilMod.CustomerOAuthProviderDisplayNames(); got != nil {
+		t.Fatalf("(*Module)(nil).CustomerOAuthProviderDisplayNames() = %v, want nil", got)
+	}
 	if got := nilMod.SiteFeatures(); len(got) != 0 {
 		t.Fatalf("(*Module)(nil).SiteFeatures() = %v, want empty", got)
+	}
+}
+
+func TestModuleCustomerOAuthProviderDisplayNames(t *testing.T) {
+	t.Parallel()
+
+	// Default module without custom display names returns nil.
+	defaultMod := iam.New(iam.DefaultConfig(), iam.Dependencies{})
+	if got := defaultMod.CustomerOAuthProviderDisplayNames(); got != nil {
+		t.Fatalf("default CustomerOAuthProviderDisplayNames() = %v, want nil", got)
+	}
+
+	// Disabled OIDC with a configured display_name is not registered and must not be advertised.
+	disabledCfg := iam.DefaultConfig()
+	disabledCfg.OAuth.OIDC.Enabled = false
+	disabledCfg.OAuth.OIDC.DisplayName = "Authelia"
+	disabledMod := iam.New(disabledCfg, iam.Dependencies{})
+	if got := disabledMod.CustomerOAuthProviderDisplayNames(); got != nil {
+		t.Fatalf("disabled OIDC CustomerOAuthProviderDisplayNames() = %v, want nil", got)
+	}
+
+	// Enabled OIDC with trimmed DisplayName combines with SPI extension provider display names.
+	cfg := iam.DefaultConfig()
+	cfg.OAuth.Google.Enabled = true
+	cfg.OAuth.Google.ClientID = "google-cid"
+	cfg.OAuth.Google.ClientSecret = config.NewSecret("google-secret")
+	cfg.OAuth.OIDC = iam.CustomerOIDCConfig{
+		Enabled:      true,
+		DisplayName:  "  Authelia  ",
+		IssuerURL:    "https://idp.example.com/realms/main",
+		ClientID:     "memoh-web",
+		ClientSecret: config.NewSecret("oidc-secret"),
+	}
+	mod := iam.New(cfg, iam.Dependencies{
+		Extension: iamspi.Extension{
+			IdentityProviders: []iamspi.IdentityProvider{
+				&iamtest.StubIdentityProvider{
+					ProviderName:        "corp_sso",
+					ProviderDisplayName: "  Acme SSO  ",
+					IdentityPlane:       iamspi.IdentityPlaneCustomer,
+				},
+				&iamtest.StubIdentityProvider{
+					ProviderName:        "partner_idp",
+					ProviderDisplayName: "   ",
+					IdentityPlane:       iamspi.IdentityPlaneCustomer,
+				},
+			},
+		},
+	})
+	want := map[string]string{
+		"oidc":     "Authelia",
+		"corp_sso": "Acme SSO",
+	}
+	if got := mod.CustomerOAuthProviderDisplayNames(); !maps.Equal(got, want) {
+		t.Fatalf("CustomerOAuthProviderDisplayNames() = %v, want %v", got, want)
+	}
+
+	// Enabled OIDC with blank DisplayName and no extension display names returns nil.
+	blankOIDCCfg := cfg
+	blankOIDCCfg.OAuth.OIDC.DisplayName = "   "
+	blankMod := iam.New(blankOIDCCfg, iam.Dependencies{})
+	if got := blankMod.CustomerOAuthProviderDisplayNames(); got != nil {
+		t.Fatalf("blank OIDC display_name CustomerOAuthProviderDisplayNames() = %v, want nil", got)
 	}
 }
 

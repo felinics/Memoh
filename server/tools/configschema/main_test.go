@@ -93,8 +93,8 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if localPW := doc.Defs["IamLocalPasswordConfig"].Properties["enabled"]; localPW == nil || localPW.Type != "boolean" {
 		t.Fatalf("expected IAM local_password.enabled boolean, got %+v", localPW)
 	}
-	if oidcProps := doc.Defs["IamCustomerOIDCConfig"].Properties; oidcProps["display_name"] != nil {
-		t.Fatalf("unwired iam.oauth.oidc.display_name must not appear in OSS config schema, got %+v", oidcProps["display_name"])
+	if oidcDisplayName := doc.Defs["IamCustomerOIDCConfig"].Properties["display_name"]; oidcDisplayName == nil || oidcDisplayName.Type != "string" || oidcDisplayName.WriteOnly {
+		t.Fatalf("expected non-secret iam.oauth.oidc.display_name string in OSS config schema, got %+v", oidcDisplayName)
 	}
 	notifProps := doc.Defs["NotificationsConfig"].Properties
 	wantNotifKeys := []string{

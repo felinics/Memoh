@@ -1,14 +1,16 @@
 import { Button, cn } from '@memoh/ui';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { formatOAuthProviderName } from '#shared/auth/labels';
 import { buildOAuthStartUrl } from '#shared/auth/oauth';
-import { useLocale, useMessages, type PortalMessages } from '#shared/i18n';
+import { useLocale, useMessages } from '#shared/i18n';
 import { OAuthProviderIcon } from '#shared/ui/OAuthProviderIcon';
 
 const TOPBAR_SHOW_DELAY_MS = 1000;
 
 export interface OAuthProviderButtonsProps {
   readonly providers: readonly string[];
+  readonly providerDisplayNames?: ReadonlyMap<string, string>;
   readonly returnTo: string;
   readonly inviteToken: string;
   readonly signupInviteCode: string;
@@ -16,25 +18,9 @@ export interface OAuthProviderButtonsProps {
   readonly onNavigate?: (url: string) => void;
 }
 
-function providerLabel(provider: string, m: PortalMessages): string {
-  switch (provider.trim().toLowerCase()) {
-    case 'google':
-      return m.auth_continueWithGoogle();
-    case 'github':
-      return m.auth_continueWithGitHub();
-    case 'microsoft':
-      return m.auth_continueWithMicrosoft();
-    case 'apple':
-      return m.auth_continueWithApple();
-    case 'oidc':
-      return m.auth_continueWithOidc();
-    default:
-      return `${m.auth_continueWithOidc()} (${provider})`;
-  }
-}
-
 export function OAuthProviderButtons({
   providers,
+  providerDisplayNames,
   returnTo,
   inviteToken,
   signupInviteCode,
@@ -118,7 +104,11 @@ export function OAuthProviderButtons({
                 isActive && 'login-oauth-btn--active',
               )}
             >
-              <span className="login-oauth-label">{providerLabel(provider, m)}</span>
+              <span className="login-oauth-label">
+                {m.auth_continueWithProvider({
+                  provider: formatOAuthProviderName(provider, m, providerDisplayNames),
+                })}
+              </span>
             </Button>
           );
         })}

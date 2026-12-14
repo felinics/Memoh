@@ -44,17 +44,18 @@ type FakeWebAuthnProvider struct {
 
 // StubIdentityProvider is a configurable iamspi.IdentityProvider fake for customer and staff OAuth tests.
 type StubIdentityProvider struct {
-	ProviderName     string
-	IdentityPlane    iamspi.IdentityPlane
-	Method           string
-	CrossSitePost    bool
-	AuthEmail        bool
-	AutoLink         bool
-	Origins          []string
-	HintsFn          func(params map[string]string) map[string]string
-	AuthURLFn        func(ctx context.Context, state, codeChallenge, nonce string) (string, error)
-	ExchangeIdentity iamspi.ExternalAuthIdentity
-	ExchangeErr      error
+	ProviderName        string
+	ProviderDisplayName string
+	IdentityPlane       iamspi.IdentityPlane
+	Method              string
+	CrossSitePost       bool
+	AuthEmail           bool
+	AutoLink            bool
+	Origins             []string
+	HintsFn             func(params map[string]string) map[string]string
+	AuthURLFn           func(ctx context.Context, state, codeChallenge, nonce string) (string, error)
+	ExchangeIdentity    iamspi.ExternalAuthIdentity
+	ExchangeErr         error
 }
 
 // FakeOutboundMailJobArgs is a test-only jobs.JobArgs returned by FakeOutboundMailer.
@@ -172,6 +173,7 @@ func (f *FakeWebAuthnProvider) beginOutputs() (string, []byte, error) {
 }
 
 func (p *StubIdentityProvider) Name() string                { return p.ProviderName }
+func (p *StubIdentityProvider) DisplayName() string         { return p.ProviderDisplayName }
 func (p *StubIdentityProvider) Plane() iamspi.IdentityPlane { return p.IdentityPlane }
 
 func (p *StubIdentityProvider) CallbackMethod() string {

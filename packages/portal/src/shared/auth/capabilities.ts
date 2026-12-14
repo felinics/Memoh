@@ -18,6 +18,7 @@ export interface ParsedAuthCapabilities {
   readonly supportsEmailOtp: boolean;
   readonly supportsPasskey: boolean;
   readonly oauthProviders: readonly string[];
+  readonly oauthProviderDisplayNames: ReadonlyMap<string, string>;
   readonly hasAnyMethod: boolean;
   readonly needsInitialSetup: boolean;
   readonly openSignup: boolean;
@@ -25,6 +26,21 @@ export interface ParsedAuthCapabilities {
   readonly allowTeamInviteSignup: boolean;
   readonly requireSignupConfirmation: boolean;
   readonly requiredLegalDocuments: readonly SiteLegalDocument[];
+}
+
+function parseOAuthProviderDisplayNames(
+  raw: Readonly<Record<string, string>> | undefined,
+): ReadonlyMap<string, string> {
+  const displayNames = new Map<string, string>();
+  if (!raw) return displayNames;
+  for (const [key, value] of Object.entries(raw)) {
+    const normalizedKey = key.trim().toLowerCase();
+    const normalizedValue = value.trim();
+    if (normalizedKey.length > 0 && normalizedValue.length > 0) {
+      displayNames.set(normalizedKey, normalizedValue);
+    }
+  }
+  return displayNames;
 }
 
 /**
@@ -42,12 +58,14 @@ export function parseAuthCapabilities(
     .filter((method) => method.startsWith(AUTH_METHOD_OAUTH_PREFIX))
     .map((method) => method.slice(AUTH_METHOD_OAUTH_PREFIX.length).trim().toLowerCase())
     .filter((name) => name.length > 0);
+  const oauthProviderDisplayNames = parseOAuthProviderDisplayNames(capabilities?.oauthProviderDisplayNames);
 
   return {
     supportsPassword,
     supportsEmailOtp,
     supportsPasskey,
     oauthProviders,
+    oauthProviderDisplayNames,
     hasAnyMethod: supportsPassword || supportsEmailOtp || supportsPasskey || oauthProviders.length > 0,
     needsInitialSetup: Boolean(capabilities?.needsInitialSetup),
     openSignup: Boolean(capabilities?.openSignup),

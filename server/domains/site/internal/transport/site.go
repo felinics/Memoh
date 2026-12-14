@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -62,6 +63,7 @@ func (h *Handler) GetSiteMeta(
 			NeedsInitialSetup:         meta.Capabilities.NeedsInitialSetup,
 			RequireSignupConfirmation: meta.Capabilities.RequireSignupConfirmation,
 			RequiredLegalDocuments:    toProtoLegalDocuments(meta.Capabilities.RequiredLegalDocuments),
+			OauthProviderDisplayNames: maps.Clone(meta.Capabilities.OAuthProviderDisplayNames),
 		},
 		DefaultLocale:    meta.DefaultLocale,
 		SupportedLocales: slices.Clone(meta.SupportedLocales),

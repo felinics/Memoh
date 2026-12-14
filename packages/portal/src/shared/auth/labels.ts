@@ -19,8 +19,17 @@ function humanizeWireToken(raw: string): string {
   return cleaned.replaceAll(/\b[a-z]/g, (ch) => ch.toUpperCase());
 }
 
-export function formatOAuthProviderName(provider: string, m: PortalMessages): string {
-  switch (provider.trim().toLowerCase()) {
+export function formatOAuthProviderName(
+  provider: string,
+  m: PortalMessages,
+  displayNames?: ReadonlyMap<string, string>,
+): string {
+  const normalized = provider.trim().toLowerCase();
+  const customDisplayName = displayNames?.get(normalized)?.trim();
+  if (customDisplayName) {
+    return customDisplayName;
+  }
+  switch (normalized) {
     case 'google':
       return 'Google';
     case 'github':
@@ -73,13 +82,17 @@ export function formatEditionLabel(edition: string, m: PortalMessages): string {
   return humanizeWireToken(normalized);
 }
 
-export function formatAuthMethodLabel(method: string, m: PortalMessages): string {
+export function formatAuthMethodLabel(
+  method: string,
+  m: PortalMessages,
+  displayNames?: ReadonlyMap<string, string>,
+): string {
   const normalized = method.trim().toLowerCase();
   if (normalized === AUTH_METHOD_PASSWORD) return m.about_authMethodPassword();
   if (normalized === AUTH_METHOD_EMAIL_OTP) return m.about_authMethodEmailOtp();
   if (normalized === AUTH_METHOD_PASSKEY) return m.about_authMethodPasskey();
   if (normalized.startsWith(AUTH_METHOD_OAUTH_PREFIX)) {
-    return formatOAuthProviderName(normalized.slice(AUTH_METHOD_OAUTH_PREFIX.length), m);
+    return formatOAuthProviderName(normalized.slice(AUTH_METHOD_OAUTH_PREFIX.length), m, displayNames);
   }
   return humanizeWireToken(normalized) || method;
 }

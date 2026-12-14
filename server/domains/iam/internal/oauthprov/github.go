@@ -68,7 +68,8 @@ func NewGitHub(cfg GitHubConfig) *GitHubProvider {
 	}
 }
 
-func (p *GitHubProvider) Name() string { return githubProviderName }
+func (p *GitHubProvider) Name() string        { return githubProviderName }
+func (p *GitHubProvider) DisplayName() string { return "" }
 
 func (p *GitHubProvider) Plane() iamspi.IdentityPlane { return iamspi.IdentityPlaneCustomer }
 

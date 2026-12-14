@@ -4,18 +4,23 @@ package site
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
-// DefaultEdition is the standalone open-source edition identifier advertised by DefaultConfig.
-const DefaultEdition = "oss"
+const (
+	// DefaultEdition is the standalone open-source edition identifier advertised by DefaultConfig.
+	DefaultEdition           = "oss"
+	maxOAuthDisplayNameRunes = 64
+)
 
 // Config configures static deployment metadata served by SiteService.GetSiteMeta.
 type Config struct {
@@ -43,6 +48,8 @@ type Config struct {
 	RequireSignupConfirmation bool `json:"require_signup_confirmation,omitzero"`
 	// RequiredLegalDocuments lists server-required legal agreements advertised during signup.
 	RequiredLegalDocuments []sitepub.LegalDocument `json:"required_legal_documents,omitzero"`
+	// OAuthProviderDisplayNames maps normalized OAuth/OIDC provider names to optional custom UI display labels.
+	OAuthProviderDisplayNames map[string]string `json:"oauth_provider_display_names,omitzero"`
 	// ErrorTracking configures optional public client-side error tracking settings.
 	ErrorTracking *sitepub.ErrorTrackingConfig `json:"error_tracking,omitempty"`
 }
@@ -74,6 +81,7 @@ func (c Config) Validate() error {
 	if c.TenancyMode != "" && !c.TenancyMode.Valid() {
 		errs = append(errs, fmt.Errorf("site: invalid tenancy_mode %q", c.TenancyMode))
 	}
+	errs = append(errs, validateOAuthProviderDisplayNames(c.OAuthProviderDisplayNames)...)
 	if c.ErrorTracking != nil {
 		if !isValidSampleRate(c.ErrorTracking.SampleRate) {
 			errs = append(errs, errors.New("site: error_tracking.sample_rate must be between 0 and 1"))
@@ -91,6 +99,24 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
+func validateOAuthProviderDisplayNames(names map[string]string) []error {
+	var errs []error
+	for _, rawKey := range slices.Sorted(maps.Keys(names)) {
+		key := strings.TrimSpace(rawKey)
+		if key == "" || hasWhitespaceOrControl(key) {
+			errs = append(errs, fmt.Errorf("site: invalid oauth_provider_display_names key %q", rawKey))
+		}
+		label := strings.TrimSpace(names[rawKey])
+		if utf8.RuneCountInString(label) > maxOAuthDisplayNameRunes {
+			errs = append(errs, fmt.Errorf("site: oauth_provider_display_names[%q] must be at most %d characters", rawKey, maxOAuthDisplayNameRunes))
+		}
+		if hasControlChar(label) {
+			errs = append(errs, fmt.Errorf("site: oauth_provider_display_names[%q] must not contain control characters", rawKey))
+		}
+	}
+	return errs
+}
+
 func isValidSampleRate(rate float64) bool {
 	return !math.IsNaN(rate) && !math.IsInf(rate, 0) && rate >= 0 && rate <= 1
 }
@@ -98,6 +124,15 @@ func isValidSampleRate(rate float64) bool {
 func hasWhitespaceOrControl(s string) bool {
 	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
 			return true
 		}
 	}

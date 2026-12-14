@@ -22,6 +22,7 @@ describe('site capabilities helpers', () => {
     expect(fromUndefined.supportsEmailOtp).toBe(false);
     expect(fromUndefined.supportsPasskey).toBe(false);
     expect(fromUndefined.oauthProviders).toEqual([]);
+    expect(fromUndefined.oauthProviderDisplayNames.size).toBe(0);
     expect(fromUndefined.requireSignupConfirmation).toBe(false);
     expect(fromUndefined.requiredLegalDocuments).toEqual([]);
 
@@ -30,6 +31,7 @@ describe('site capabilities helpers', () => {
     expect(parsedEmpty.hasAnyMethod).toBe(false);
     expect(parsedEmpty.supportsPassword).toBe(false);
     expect(parsedEmpty.supportsEmailOtp).toBe(false);
+    expect(parsedEmpty.oauthProviderDisplayNames.size).toBe(0);
     expect(parsedEmpty.requireSignupConfirmation).toBe(false);
     expect(parsedEmpty.requiredLegalDocuments).toEqual([]);
   });
@@ -66,6 +68,29 @@ describe('site capabilities helpers', () => {
 
     const withoutWebAuthn = parseAuthCapabilities(caps, false);
     expect(withoutWebAuthn.supportsPasskey).toBe(false);
+  });
+
+  it('parses and normalizes oauthProviderDisplayNames into a prototype-safe Map', () => {
+    const caps = create(SiteCapabilitiesSchema, {
+      authMethods: ['oauth_oidc', 'oauth_github', 'oauth_corp_sso'],
+      oauthProviderDisplayNames: {
+        ' OIDC ': '  Authelia  ',
+        GitHub: 'Corporate GitHub',
+        corp_sso: 'Acme Corp',
+        empty_value: '   ',
+        '   ': 'Ignored Key',
+      },
+    });
+
+    const parsed = parseAuthCapabilities(caps, false);
+    expect(parsed.oauthProviderDisplayNames.size).toBe(3);
+    expect(parsed.oauthProviderDisplayNames.get('oidc')).toBe('Authelia');
+    expect(parsed.oauthProviderDisplayNames.get('github')).toBe('Corporate GitHub');
+    expect(parsed.oauthProviderDisplayNames.get('corp_sso')).toBe('Acme Corp');
+    expect(parsed.oauthProviderDisplayNames.has('empty_value')).toBe(false);
+    expect(parsed.oauthProviderDisplayNames.has('')).toBe(false);
+    expect(parsed.oauthProviderDisplayNames.get('toString')).toBeUndefined();
+    expect(parsed.oauthProviderDisplayNames.get('constructor')).toBeUndefined();
   });
 
   it('evaluates feature gates and tenancy modes', () => {

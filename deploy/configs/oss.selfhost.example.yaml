@@ -26,10 +26,11 @@ iam:
     allow_team_invite_signup: true
   local_password:
     enabled: true
-  # Optional generic OIDC SSO (Keycloak, Authelia, Pocket ID, Zitadel, etc.):
+  # Optional generic OIDC provider (Keycloak, Authelia, Pocket ID, Zitadel, etc.):
   # oauth:
   #   oidc:
   #     enabled: true
+  #     display_name: "Authelia" # Optional label shown on sign-in and account views (defaults to "OIDC")
   #     issuer_url: "https://idp.example.com/realms/main"
   #     client_id: "memoh"
   #     # Provide client_secret via MEMOH_IAM__OAUTH__OIDC__CLIENT_SECRET

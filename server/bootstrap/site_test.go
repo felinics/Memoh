@@ -2,6 +2,7 @@ package bootstrap_test
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,8 +26,9 @@ type siteFeatureStub struct {
 }
 
 type siteIdentityProviderStub struct {
-	name  string
-	plane iamspi.IdentityPlane
+	name        string
+	displayName string
+	plane       iamspi.IdentityPlane
 }
 
 type waitlistAdmissionHookStub struct{}
@@ -36,6 +38,7 @@ func (s siteFeatureStub) SiteFeatures() []string {
 }
 
 func (p siteIdentityProviderStub) Name() string                { return p.name }
+func (p siteIdentityProviderStub) DisplayName() string         { return p.displayName }
 func (p siteIdentityProviderStub) Plane() iamspi.IdentityPlane { return p.plane }
 func (p siteIdentityProviderStub) CallbackMethod() string      { return http.MethodGet }
 func (p siteIdentityProviderStub) AllowsCrossSitePost() bool   { return false }
@@ -188,6 +191,7 @@ func TestBuildSiteConfigReflectsAdmissionAndWebAuthnConfig(t *testing.T) {
 		RPOrigins:     []string{"https://app.memoh.example"},
 	}
 	cfg.IAM.OAuth.OIDC.Enabled = true
+	cfg.IAM.OAuth.OIDC.DisplayName = "  Authelia  "
 	meta := bootstrap.BuildSiteConfig(cfg)
 	if meta.OpenSignup || meta.WaitlistEnabled || !meta.AllowTeamInviteSignup {
 		t.Fatalf("unexpected admission switches in BuildSiteConfig: open=%v waitlist=%v team_invite=%v",
@@ -200,6 +204,9 @@ func TestBuildSiteConfigReflectsAdmissionAndWebAuthnConfig(t *testing.T) {
 		if !slices.Contains(meta.AuthMethods, want) {
 			t.Fatalf("expected %q in AuthMethods, got %v", want, meta.AuthMethods)
 		}
+	}
+	if wantNames := map[string]string{"oidc": "Authelia"}; !maps.Equal(meta.OAuthProviderDisplayNames, wantNames) {
+		t.Fatalf("OAuthProviderDisplayNames = %v, want %v", meta.OAuthProviderDisplayNames, wantNames)
 	}
 
 	cfg.IAM.Admission = iam.AdmissionConfig{
@@ -216,6 +223,9 @@ func TestBuildSiteConfigReflectsAdmissionAndWebAuthnConfig(t *testing.T) {
 	}
 	if len(disabledMeta.AuthMethods) != 0 {
 		t.Fatalf("expected empty AuthMethods when all auth methods are disabled, got %v", disabledMeta.AuthMethods)
+	}
+	if disabledMeta.OAuthProviderDisplayNames != nil {
+		t.Fatalf("expected nil OAuthProviderDisplayNames when OIDC is disabled, got %v", disabledMeta.OAuthProviderDisplayNames)
 	}
 }
 
@@ -318,6 +328,71 @@ func TestSiteMetaReflectsCustomSPIIdentityProvidersFromIAMRegistry(t *testing.T)
 	}
 	if slices.Contains(resp.GetCapabilities().GetAuthMethods(), "email_otp") {
 		t.Fatal("GetSiteMeta must never fabricate email_otp when no mailer is configured")
+	}
+	if got := resp.GetCapabilities().GetOauthProviderDisplayNames(); len(got) != 0 {
+		t.Fatalf("expected empty OauthProviderDisplayNames when no provider declares one, got %v", got)
+	}
+}
+
+func TestSiteMetaAdvertisesOIDCAndCustomSPIProviderDisplayNames(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.IAM.LocalPassword.Enabled = false
+	cfg.IAM.OAuth.Google.Enabled = true
+	cfg.IAM.OAuth.Google.ClientID = "google-client-id"
+	cfg.IAM.OAuth.Google.ClientSecret = config.NewSecret("google-client-secret")
+	cfg.IAM.OAuth.OIDC = iam.CustomerOIDCConfig{
+		Enabled:      true,
+		DisplayName:  "  Authelia  ",
+		IssuerURL:    "https://auth.example.com",
+		ClientID:     "memoh-web",
+		ClientSecret: config.NewSecret("oidc-client-secret"),
+	}
+
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
+		IAM: iamspi.Extension{
+			IdentityProviders: []iamspi.IdentityProvider{
+				siteIdentityProviderStub{
+					name:        "corp_sso",
+					displayName: "  Acme SSO  ",
+					plane:       iamspi.IdentityPlaneCustomer,
+				},
+				siteIdentityProviderStub{
+					name:  "plain_idp",
+					plane: iamspi.IdentityPlaneCustomer,
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
+		asm.PublicRouter,
+		cfg.Edge,
+		bootstrap.NewPublicAuthenticator(cfg, nil),
+		nil,
+	))
+	pubSrv.Start()
+
+	siteClient := sitev1connect.NewSiteServiceClient(rpckit.NewClient(pubSrv.Client(), pubSrv.URL))
+	resp, err := siteClient.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	if err != nil {
+		t.Fatalf("GetSiteMeta: %v", err)
+	}
+	wantMethods := []string{"oauth_corp_sso", "oauth_google", "oauth_oidc", "oauth_plain_idp"}
+	if got := resp.GetCapabilities().GetAuthMethods(); !slices.Equal(got, wantMethods) {
+		t.Fatalf("GetSiteMeta AuthMethods = %v, want %v", got, wantMethods)
+	}
+	wantDisplayNames := map[string]string{
+		"oidc":     "Authelia",
+		"corp_sso": "Acme SSO",
+	}
+	if got := resp.GetCapabilities().GetOauthProviderDisplayNames(); !maps.Equal(got, wantDisplayNames) {
+		t.Fatalf("GetSiteMeta OauthProviderDisplayNames = %v, want %v", got, wantDisplayNames)
 	}
 }
 

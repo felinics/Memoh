@@ -52,6 +52,8 @@ type ExternalAuthIdentity struct {
 type IdentityProvider interface {
 	// Name returns the stable lowercase provider identifier (for example google, github, apple, or oidc).
 	Name() string
+	// DisplayName returns an optional human-readable provider label for client UI, or empty to use the client's default label.
+	DisplayName() string
 	// Plane returns the authentication plane served by this provider.
 	Plane() IdentityPlane
 	// CallbackMethod returns the HTTP method expected on the OAuth callback endpoint (GET or POST).
@@ -173,6 +175,24 @@ func (r *IdentityProviderRegistry) Names(plane IdentityPlane) []string {
 		names = append(names, normalizeProviderName(p.Name()))
 	}
 	return names
+}
+
+// DisplayNames returns a normalized map of custom display labels declared by providers on plane.
+// Providers with an empty display name are omitted; returns nil when none declare a custom label.
+func (r *IdentityProviderRegistry) DisplayNames(plane IdentityPlane) map[string]string {
+	providers := r.List(plane)
+	var out map[string]string
+	for _, p := range providers {
+		label := strings.TrimSpace(p.DisplayName())
+		if label == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(providers))
+		}
+		out[normalizeProviderName(p.Name())] = label
+	}
+	return out
 }
 
 // AllowedAuthorizeOrigins returns the deduplicated, sorted union of authorize origins

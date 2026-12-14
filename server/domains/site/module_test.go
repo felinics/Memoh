@@ -3,6 +3,7 @@ package site_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
@@ -23,6 +24,9 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	capDesc := (&sitev1.SiteCapabilities{}).ProtoReflect().Descriptor()
 	if capDesc.Fields().ByName("features") == nil {
 		t.Fatal("expected memoh.site.v1.SiteCapabilities.features field")
+	}
+	if capDesc.Fields().ByName("oauth_provider_display_names") == nil {
+		t.Fatal("expected memoh.site.v1.SiteCapabilities.oauth_provider_display_names field")
 	}
 	if capDesc.Fields().ByName("billing_enabled") != nil {
 		t.Fatal("memoh.site.v1.SiteCapabilities must not define legacy billing_enabled field")
@@ -203,5 +207,70 @@ func TestSiteModulePreservesEmptyAuthMethodsAndExposesTenancyAdmissionSetup(t *t
 	setupErr = errors.New("db unavailable")
 	if _, callErr := mod.GetSiteMeta(t.Context()); !errors.Is(callErr, setupErr) {
 		t.Fatalf("GetSiteMeta error = %v, want %v", callErr, setupErr)
+	}
+}
+
+func TestSiteModuleOAuthProviderDisplayNamesNormalizationCloningAndRPC(t *testing.T) {
+	t.Parallel()
+
+	inputNames := map[string]string{
+		"  OIDC  ": "  Authelia  ",
+		"Corp_SSO": "Acme SSO",
+		"google":   "   ",
+		"   ":      "Ignored Empty Key",
+	}
+	cfg := site.DefaultConfig()
+	cfg.AuthMethods = []string{"oauth_corp_sso", "oauth_google", "oauth_oidc"}
+	cfg.OAuthProviderDisplayNames = inputNames
+
+	mod := site.New(cfg, site.Dependencies{})
+	t.Cleanup(func() { _ = mod.Close() })
+
+	// Mutating the caller's map after site.New must not affect stored module metadata.
+	inputNames["  OIDC  "] = "Mutated"
+	inputNames["extra"] = "Injected"
+
+	want := map[string]string{
+		"oidc":     "Authelia",
+		"corp_sso": "Acme SSO",
+	}
+	direct1, err := mod.GetSiteMeta(t.Context())
+	if err != nil {
+		t.Fatalf("GetSiteMeta failed: %v", err)
+	}
+	if !maps.Equal(direct1.Capabilities.OAuthProviderDisplayNames, want) {
+		t.Fatalf("direct OAuthProviderDisplayNames = %v, want %v", direct1.Capabilities.OAuthProviderDisplayNames, want)
+	}
+
+	// Mutating a returned snapshot must not leak into subsequent calls (deep clone).
+	direct1.Capabilities.OAuthProviderDisplayNames["oidc"] = "Tampered"
+	direct2, err := mod.GetSiteMeta(t.Context())
+	if err != nil {
+		t.Fatalf("second GetSiteMeta failed: %v", err)
+	}
+	if !maps.Equal(direct2.Capabilities.OAuthProviderDisplayNames, want) {
+		t.Fatalf("second direct OAuthProviderDisplayNames = %v, want %v", direct2.Capabilities.OAuthProviderDisplayNames, want)
+	}
+
+	// ConnectRPC response exposes the normalized map.
+	srv := rpckittest.NewEdgeServer(t, mod.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER))
+	cli := sitev1connect.NewSiteServiceClient(srv.ConnectClient())
+	resp, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	msg := rpckittest.Must(t, resp, err)
+	if !maps.Equal(msg.GetCapabilities().GetOauthProviderDisplayNames(), want) {
+		t.Fatalf("RPC OauthProviderDisplayNames = %v, want %v", msg.GetCapabilities().GetOauthProviderDisplayNames(), want)
+	}
+
+	// Blank-only map normalizes to nil/empty.
+	emptyCfg := site.DefaultConfig()
+	emptyCfg.OAuthProviderDisplayNames = map[string]string{"oidc": "   "}
+	emptyMod := site.New(emptyCfg, site.Dependencies{})
+	t.Cleanup(func() { _ = emptyMod.Close() })
+	emptyMeta, err := emptyMod.GetSiteMeta(t.Context())
+	if err != nil {
+		t.Fatalf("emptyMod.GetSiteMeta failed: %v", err)
+	}
+	if emptyMeta.Capabilities.OAuthProviderDisplayNames != nil {
+		t.Fatalf("expected nil OAuthProviderDisplayNames when all entries are blank, got %v", emptyMeta.Capabilities.OAuthProviderDisplayNames)
 	}
 }

@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
@@ -245,6 +246,7 @@ func AssembleWorkersWithExtension(deps InfraDeps, ext Extension) (*WorkerAssembl
 func BuildSiteConfig(cfg APIConfig) site.Config {
 	matcher := BuildLocaleMatcher(cfg.I18N)
 	var methods []string
+	var displayNames map[string]string
 	if cfg.IAM.LocalPassword.Enabled {
 		methods = append(methods, "password")
 	}
@@ -262,6 +264,9 @@ func BuildSiteConfig(cfg APIConfig) site.Config {
 	}
 	if cfg.IAM.OAuth.OIDC.Enabled {
 		methods = append(methods, "oauth_oidc")
+		if label := strings.TrimSpace(cfg.IAM.OAuth.OIDC.DisplayName); label != "" {
+			displayNames = map[string]string{"oidc": label}
+		}
 	}
 	return site.Config{
 		Edition:                   site.DefaultEdition,
@@ -275,6 +280,7 @@ func BuildSiteConfig(cfg APIConfig) site.Config {
 		TenancyMode:               toSiteTenancyMode(cfg.IAM.Tenancy.Mode),
 		RequireSignupConfirmation: cfg.IAM.Signup.RequireSignupConfirmation,
 		RequiredLegalDocuments:    toSiteLegalDocuments(cfg.IAM.Signup.LegalDocuments()),
+		OAuthProviderDisplayNames: displayNames,
 		ErrorTracking:             resolveSiteErrorTracking(cfg),
 	}
 }

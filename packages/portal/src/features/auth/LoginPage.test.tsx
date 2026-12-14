@@ -306,7 +306,7 @@ describe('LoginPage', () => {
       onOAuthNavigate,
     });
 
-    const oidcButton = await screen.findByRole('button', { name: 'Continue with SSO / OIDC' });
+    const oidcButton = await screen.findByRole('button', { name: 'Continue with OIDC' });
     expect(screen.queryByLabelText('Password')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send code' })).toBeNull();
 
@@ -314,6 +314,119 @@ describe('LoginPage', () => {
     expect(onOAuthNavigate).toHaveBeenCalledWith(
       '/auth/v1/oauth/oidc/start?return_to=%2Fnotifications&invite_token=inv_99&locale=en-US',
     );
+  });
+
+  it('renders custom OIDC display name from oauthProviderDisplayNames', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_oidc'],
+        oauthProviderDisplayNames: { oidc: 'Authelia' },
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+
+    const onOAuthNavigate = vi.fn<(url: string) => void>();
+    renderLoginPage({ onOAuthNavigate });
+
+    const autheliaButton = await screen.findByRole('button', { name: 'Continue with Authelia' });
+    fireEvent.click(autheliaButton);
+    expect(onOAuthNavigate).toHaveBeenCalledWith('/auth/v1/oauth/oidc/start?locale=en-US');
+  });
+
+  it('renders custom SPI OAuth provider with humanized fallback and display name override', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_corp_sso'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage();
+    expect(await screen.findByRole('button', { name: 'Continue with Corp Sso' })).toBeTruthy();
+
+    cleanup();
+
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_corp_sso'],
+        oauthProviderDisplayNames: { corp_sso: 'Acme Corp' },
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage();
+    expect(await screen.findByRole('button', { name: 'Continue with Acme Corp' })).toBeTruthy();
+  });
+
+  it('renders localized zh-CN OAuth button copy for default OIDC and custom display name', async () => {
+    setActiveLocale('zh-CN');
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'zh-CN',
+      supportedLocales: ['en-US', 'zh-CN', 'ja-JP'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_oidc'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage();
+    expect(await screen.findByRole('button', { name: '\u4f7f\u7528 OIDC \u7ee7\u7eed' })).toBeTruthy();
+
+    cleanup();
+
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'zh-CN',
+      supportedLocales: ['en-US', 'zh-CN', 'ja-JP'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_oidc'],
+        oauthProviderDisplayNames: { oidc: 'Authelia' },
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage();
+    expect(await screen.findByRole('button', { name: '\u4f7f\u7528 Authelia \u7ee7\u7eed' })).toBeTruthy();
   });
 
   it('renders OTP-only flow with invite code toggle and neutral extraAuthViews via matchAuthOutcome', async () => {

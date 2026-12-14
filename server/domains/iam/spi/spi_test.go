@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ import (
 
 type stubIdentityProvider struct {
 	name            string
+	displayName     string
 	plane           iamspi.IdentityPlane
 	callbackMethod  string
 	crossSitePost   bool
@@ -46,6 +48,7 @@ type stubSignupAdmissionHook struct {
 }
 
 func (p stubIdentityProvider) Name() string                      { return p.name }
+func (p stubIdentityProvider) DisplayName() string               { return p.displayName }
 func (p stubIdentityProvider) Plane() iamspi.IdentityPlane       { return p.plane }
 func (p stubIdentityProvider) CallbackMethod() string            { return p.callbackMethod }
 func (p stubIdentityProvider) AllowsCrossSitePost() bool         { return p.crossSitePost }
@@ -288,6 +291,46 @@ func TestIdentityProviderRegistryAndExtensionMerge(t *testing.T) {
 	rawPrepare, err := json.Marshal(iamspi.TeamSignupPrepareInput{SignupInviteCode: "secret-code"})
 	if err != nil || strings.Contains(string(rawPrepare), "secret-code") {
 		t.Fatalf("TeamSignupPrepareInput leaked SignupInviteCode: %s (%v)", rawPrepare, err)
+	}
+}
+
+func TestIdentityProviderRegistryDisplayNames(t *testing.T) {
+	t.Parallel()
+
+	var nilReg *iamspi.IdentityProviderRegistry
+	if got := nilReg.DisplayNames(iamspi.IdentityPlaneCustomer); got != nil {
+		t.Fatalf("nil registry DisplayNames = %v, want nil", got)
+	}
+
+	plainOnly, err := iamspi.NewIdentityProviderRegistry(
+		stubIdentityProvider{name: "google", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "github", displayName: "   ", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+	)
+	if err != nil {
+		t.Fatalf("NewIdentityProviderRegistry(plainOnly) failed: %v", err)
+	}
+	if got := plainOnly.DisplayNames(iamspi.IdentityPlaneCustomer); got != nil {
+		t.Fatalf("DisplayNames without custom labels = %v, want nil", got)
+	}
+
+	reg, err := iamspi.NewIdentityProviderRegistry(
+		stubIdentityProvider{name: "OIDC", displayName: "  Authelia  ", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "Corp_SSO", displayName: "Acme Identity", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "google", displayName: "", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "github", displayName: "   ", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+	)
+	if err != nil {
+		t.Fatalf("NewIdentityProviderRegistry failed: %v", err)
+	}
+	want := map[string]string{
+		"oidc":     "Authelia",
+		"corp_sso": "Acme Identity",
+	}
+	if got := reg.DisplayNames(iamspi.IdentityPlaneCustomer); !maps.Equal(got, want) {
+		t.Fatalf("DisplayNames(CUSTOMER) = %v, want %v", got, want)
+	}
+	if got := reg.DisplayNames(iamspi.IdentityPlane("OTHER")); got != nil {
+		t.Fatalf("DisplayNames(OTHER) = %v, want nil", got)
 	}
 }
 

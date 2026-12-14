@@ -29,6 +29,7 @@ var _ iamspi.IdentityProvider = (*OIDCProvider)(nil)
 // (used for Google, generic customer OIDC, and host-injected OIDC providers).
 type OIDCConfig struct {
 	Name                    string
+	DisplayName             string
 	Plane                   iamspi.IdentityPlane
 	Issuer                  string
 	ClientID                string
@@ -46,6 +47,7 @@ type OIDCConfig struct {
 // OIDCProvider implements iamspi.IdentityProvider for any standard OIDC issuer.
 type OIDCProvider struct {
 	providerBase
+	displayName        string
 	plane              iamspi.IdentityPlane
 	issuer             string
 	clientID           string
@@ -78,6 +80,7 @@ func NewOIDC(cfg OIDCConfig) *OIDCProvider {
 	}
 	return &OIDCProvider{
 		providerBase:       newProviderBase(cfg.Name, cfg.CommonOptions),
+		displayName:        strings.TrimSpace(cfg.DisplayName),
 		plane:              plane,
 		issuer:             strings.TrimSpace(cfg.Issuer),
 		clientID:           strings.TrimSpace(cfg.ClientID),
@@ -93,6 +96,7 @@ func NewOIDC(cfg OIDCConfig) *OIDCProvider {
 }
 
 func (p *OIDCProvider) Name() string                { return p.name }
+func (p *OIDCProvider) DisplayName() string         { return p.displayName }
 func (p *OIDCProvider) Plane() iamspi.IdentityPlane { return p.plane }
 func (p *OIDCProvider) CallbackMethod() string      { return http.MethodGet }
 func (p *OIDCProvider) AllowsCrossSitePost() bool   { return false }

@@ -133,7 +133,9 @@ export function OAuthConnectionsCard() {
     );
   }
 
-  const unlinkProviderName = unlinkTargetProvider ? formatOAuthProviderName(unlinkTargetProvider, m) : '';
+  const unlinkProviderName = unlinkTargetProvider
+    ? formatOAuthProviderName(unlinkTargetProvider, m, authCaps.oauthProviderDisplayNames)
+    : '';
 
   return (
     <>
@@ -151,7 +153,7 @@ export function OAuthConnectionsCard() {
           <SettingsRow
             key={identity.id}
             leading={<OAuthProviderIcon provider={identity.provider} />}
-            label={formatOAuthProviderName(identity.provider, m)}
+            label={formatOAuthProviderName(identity.provider, m, authCaps.oauthProviderDisplayNames)}
             description={identity.providerEmail || identity.id}
           >
             <Button
@@ -174,7 +176,7 @@ export function OAuthConnectionsCard() {
           <SettingsRow
             key={`link:${provider}`}
             leading={<OAuthProviderIcon provider={provider} />}
-            label={formatOAuthProviderName(provider, m)}
+            label={formatOAuthProviderName(provider, m, authCaps.oauthProviderDisplayNames)}
             description={<span data-sentry-unmask="">{m.account_oauthNotConnected()}</span>}
           >
             <Button

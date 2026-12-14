@@ -517,6 +517,10 @@
           "type": "string",
           "writeOnly": true
         },
+        "display_name": {
+          "description": "Optional display label shown for the generic customer OIDC provider on sign-in and account views (defaults to OIDC)",
+          "type": "string"
+        },
         "enabled": {
           "description": "Whether generic customer OIDC sign-in is enabled",
           "type": "boolean"

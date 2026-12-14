@@ -31,6 +31,7 @@ message SiteCapabilities {
   bool needs_initial_setup = 7;
   bool require_signup_confirmation = 8;
   repeated LegalDocument required_legal_documents = 9;
+  map<string, string> oauth_provider_display_names = 10;
 }
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.

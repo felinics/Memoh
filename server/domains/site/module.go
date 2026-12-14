@@ -2,6 +2,7 @@ package site
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -78,6 +79,7 @@ func New(cfg Config, deps Dependencies) *Module {
 			TenancyMode:               cfg.TenancyMode,
 			RequireSignupConfirmation: cfg.RequireSignupConfirmation,
 			RequiredLegalDocuments:    slices.Clone(cfg.RequiredLegalDocuments),
+			OAuthProviderDisplayNames: maps.Clone(cfg.OAuthProviderDisplayNames),
 		},
 		ErrorTracking: cfg.ErrorTracking,
 	}

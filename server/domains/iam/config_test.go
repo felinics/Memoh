@@ -173,6 +173,7 @@ func TestConfigValidate(t *testing.T) {
 	customOIDC := cfg
 	customOIDC.OAuth.OIDC = iam.CustomerOIDCConfig{
 		Enabled:                 true,
+		DisplayName:             "  Authelia  ",
 		IssuerURL:               "https://idp.example.com/oauth2/default",
 		ClientID:                "memoh-customer",
 		ClientSecret:            config.NewSecret("super-secret-client-value"),
@@ -180,7 +181,39 @@ func TestConfigValidate(t *testing.T) {
 		AllowedSigningAlgs:      []string{"RS384", "ES384"},
 	}
 	if err := customOIDC.Validate(); err != nil {
-		t.Fatalf("expected customer OIDC with custom authorize origin and signing algs to validate: %v", err)
+		t.Fatalf("expected customer OIDC with custom display_name, authorize origin, and signing algs to validate: %v", err)
+	}
+
+	// Customer OIDC display_name permits empty/whitespace-only and up to 64 Unicode runes after trimming.
+	for _, validDisplayName := range []string{
+		"",
+		"   ",
+		"Acme SSO",
+		"  " + strings.Repeat("e", 64) + "  ",
+		strings.Repeat("\u00e9", 64),
+	} {
+		okName := customOIDC
+		okName.OAuth.OIDC.DisplayName = validDisplayName
+		if err := okName.Validate(); err != nil {
+			t.Errorf("expected customer OIDC display_name %q to pass validation: %v", validDisplayName, err)
+		}
+	}
+
+	// Customer OIDC display_name rejects >64 runes and control characters.
+	for _, invalidDisplayName := range []string{
+		strings.Repeat("a", 65),
+		strings.Repeat("\u00e9", 65),
+		"Auth\nelia",
+		"Auth\relia",
+		"Auth\telia",
+		"Auth\x00elia",
+		"Auth\x7felia",
+	} {
+		badName := customOIDC
+		badName.OAuth.OIDC.DisplayName = invalidDisplayName
+		if err := badName.Validate(); err == nil {
+			t.Errorf("expected customer OIDC display_name %q to fail validation", invalidDisplayName)
+		}
 	}
 
 	badOrigin := customOIDC

@@ -1,6 +1,7 @@
 import { TenancyMode } from '@memoh/api-sdk';
 import { Badge, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import memohLogoUrl from '#assets/memoh-logo.svg';
+import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { formatAuthMethodLabel, formatEditionLabel } from '#shared/auth/labels';
 import { useSiteFeatureFormatter } from '#shared/auth/siteFeatureContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
@@ -28,6 +29,7 @@ export function AboutSection() {
   const siteMetaQuery = useSiteMetaQuery();
   const meta = siteMetaQuery.data;
   const capabilities = meta?.capabilities;
+  const authCaps = parseAuthCapabilities(capabilities, false);
 
   const tenancyLabel =
     capabilities?.tenancyMode === TenancyMode.SINGLE
@@ -83,7 +85,7 @@ export function AboutSection() {
                 {(capabilities?.authMethods ?? []).length > 0 ? (
                   capabilities?.authMethods.map((method) => (
                     <Badge key={method} tone="neutral">
-                      {formatAuthMethodLabel(method, m)}
+                      {formatAuthMethodLabel(method, m, authCaps.oauthProviderDisplayNames)}
                     </Badge>
                   ))
                 ) : (

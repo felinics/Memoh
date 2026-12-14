@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/site"
@@ -136,5 +137,41 @@ func TestConfigValidateStandaloneAndErrors(t *testing.T) {
 	badTenancy.TenancyMode = "invalid_tenancy"
 	if err := badTenancy.Validate(); err == nil {
 		t.Fatal("expected Validate to reject invalid TenancyMode")
+	}
+
+	// Valid OAuthProviderDisplayNames accepts trimmed keys/values up to 64 Unicode runes and blank values.
+	validDisplayNames := cfg
+	validDisplayNames.OAuthProviderDisplayNames = map[string]string{
+		"  oidc  ": "  Authelia  ",
+		"corp_sso": strings.Repeat("\u00e9", 64),
+		"github":   "   ",
+	}
+	if err := validDisplayNames.Validate(); err != nil {
+		t.Fatalf("Validate with valid OAuthProviderDisplayNames failed: %v", err)
+	}
+
+	// Invalid OAuthProviderDisplayNames keys (empty, internal whitespace, control chars) fail validation.
+	for _, badKey := range []string{"", "   ", "corp sso", "oidc\x00", "oidc\t1"} {
+		badKeyCfg := cfg
+		badKeyCfg.OAuthProviderDisplayNames = map[string]string{badKey: "Authelia"}
+		if err := badKeyCfg.Validate(); err == nil {
+			t.Errorf("expected Validate to reject OAuthProviderDisplayNames key %q", badKey)
+		}
+	}
+
+	// Invalid OAuthProviderDisplayNames values (>64 runes or control chars) fail validation.
+	for _, badVal := range []string{
+		strings.Repeat("a", 65),
+		strings.Repeat("\u00e9", 65),
+		"Auth\nelia",
+		"Auth\relia",
+		"Auth\telia",
+		"Auth\x00elia",
+	} {
+		badValCfg := cfg
+		badValCfg.OAuthProviderDisplayNames = map[string]string{"oidc": badVal}
+		if err := badValCfg.Validate(); err == nil {
+			t.Errorf("expected Validate to reject OAuthProviderDisplayNames value %q", badVal)
+		}
 	}
 }

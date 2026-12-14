@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,6 +26,7 @@ func NormalizeMeta(in sitepub.Meta) sitepub.Meta {
 			NeedsInitialSetup:         in.Capabilities.NeedsInitialSetup,
 			RequireSignupConfirmation: in.Capabilities.RequireSignupConfirmation,
 			RequiredLegalDocuments:    normalizeLegalDocuments(in.Capabilities.RequiredLegalDocuments),
+			OAuthProviderDisplayNames: normalizeOAuthProviderDisplayNames(in.Capabilities.OAuthProviderDisplayNames),
 		},
 	}
 	if in.ErrorTracking != nil {
@@ -69,6 +71,7 @@ func CloneMeta(m sitepub.Meta) sitepub.Meta {
 			NeedsInitialSetup:         m.Capabilities.NeedsInitialSetup,
 			RequireSignupConfirmation: m.Capabilities.RequireSignupConfirmation,
 			RequiredLegalDocuments:    slices.Clone(m.Capabilities.RequiredLegalDocuments),
+			OAuthProviderDisplayNames: maps.Clone(m.Capabilities.OAuthProviderDisplayNames),
 		},
 	}
 	if m.ErrorTracking != nil {
@@ -126,6 +129,25 @@ func normalizeLegalDocuments(docs []sitepub.LegalDocument) []sitepub.LegalDocume
 			Version: version,
 			URL:     docURL,
 		})
+	}
+	return out
+}
+
+func normalizeOAuthProviderDisplayNames(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	var out map[string]string
+	for _, rawKey := range slices.Sorted(maps.Keys(in)) {
+		key := strings.ToLower(strings.TrimSpace(rawKey))
+		label := strings.TrimSpace(in[rawKey])
+		if key == "" || label == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(in))
+		}
+		out[key] = label
 	}
 	return out
 }

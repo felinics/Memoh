@@ -102,7 +102,7 @@ func registerBuiltInProviders(reg *iamspi.IdentityProviderRegistry, cfg Config, 
 	}
 	if co := cfg.OAuth.OIDC; co.Enabled {
 		register(oauthprov.NewOIDC(oauthprov.OIDCConfig{
-			Name: providerOIDC, Plane: iamspi.IdentityPlaneCustomer, Issuer: co.IssuerURL,
+			Name: providerOIDC, DisplayName: co.DisplayName, Plane: iamspi.IdentityPlaneCustomer, Issuer: co.IssuerURL,
 			ClientID: co.ClientID, ClientSecret: co.ClientSecret,
 			RedirectURL: cfg.PublicBaseURL + transport.CustomerOAuthPath + "/" + providerOIDC + oauthCallbackSuffix,
 			Scopes:      co.Scopes, AuthoritativeEmail: true, AllowsAutoLink: true,

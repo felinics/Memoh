@@ -625,6 +625,7 @@ func buildSiteModule(
 	var needsInitialSetup func(context.Context) (bool, error)
 	if iamMod != nil {
 		siteCfg.AuthMethods = iamMod.CustomerAuthMethods()
+		siteCfg.OAuthProviderDisplayNames = iamMod.CustomerOAuthProviderDisplayNames()
 		if mode := toSiteTenancyMode(iamMod.TenancyMode()); mode.Valid() {
 			siteCfg.TenancyMode = mode
 		}
