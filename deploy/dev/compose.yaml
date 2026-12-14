@@ -102,7 +102,7 @@ services:
       retries: 15
 
   mock-oidc:
-    image: ghcr.io/dexidp/dex:v2.46.0-alpine
+    image: ghcr.io/dexidp/dex:v2.46.1-alpine
     restart: unless-stopped
     environment:
       DEV_MOCK_OIDC_PORT: ${DEV_MOCK_OIDC_PORT:-18095}
