@@ -200,6 +200,7 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
   const prevPageToken = inboxQuery.data?.prevPageToken ?? '';
   const preferences = preferencesQuery.data?.preferences ?? [];
   const hasUnread = items.some((item) => !item.readAt);
+  const hasEditablePreferences = preferences.some((cat) => cat.optOutPolicy !== OptOutPolicy.REQUIRED);
   const inboxBusy = markReadMutation.isPending || deleteItemMutation.isPending || markAllReadMutation.isPending;
   const prefsBusy = updatePrefMutation.isPending || resetPrefsMutation.isPending;
 
@@ -218,7 +219,7 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
           <SectionAction
             data-sentry-unmask=""
             loading={resetPrefsMutation.isPending}
-            disabled={prefsBusy}
+            disabled={prefsBusy || !hasEditablePreferences}
             leadingIcon={<RotateCcw size={13} />}
             onClick={() => resetPrefsMutation.mutate()}
           >
@@ -456,6 +457,7 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
                               <Switch
                                 checked={ch.enabled}
                                 disabled={required || prefsBusy}
+                                ariaLabel={`${formatCategory(cat.category)} · ${formatChannel(ch.channel)}`}
                                 onCheckedChange={(enabled) =>
                                   updatePrefMutation.mutate({
                                     category: cat.category,

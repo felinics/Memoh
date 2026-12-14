@@ -332,8 +332,19 @@ describe('NotificationsPanel localized categories and channels', () => {
     expect(screen.queryByText('push_mobile')).toBeNull();
     expect(screen.queryByText('TEAM')).toBeNull();
 
-    // Toggling the configurable TEAM / in_app switch must still submit raw wire codes.
+    // Mandatory switches must visibly present disabled state and ignore clicks.
     const switches = screen.getAllByRole('switch');
+    const mandatorySwitch = switches[0];
+    expect(mandatorySwitch?.hasAttribute('data-disabled')).toBe(true);
+    expect(mandatorySwitch?.getAttribute('aria-disabled')).toBe('true');
+    expect(mandatorySwitch?.className).toContain('cursor-not-allowed');
+    expect(mandatorySwitch?.className).toContain('opacity-45');
+    if (mandatorySwitch) {
+      fireEvent.click(mandatorySwitch);
+    }
+    expect(mocks.updatePreferences).not.toHaveBeenCalled();
+
+    // Toggling the configurable TEAM / in_app switch must still submit raw wire codes.
     const teamInAppSwitch = switches[2];
     expect(teamInAppSwitch).toBeTruthy();
     if (teamInAppSwitch) {

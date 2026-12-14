@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Avatar } from './Avatar';
+import { Checkbox } from './Checkbox';
 import { FieldStack } from './FieldStack';
 import { Input } from './Input';
 import { InputOTP } from './InputOTP';
@@ -11,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './Popover';
 import { SecretInput } from './SecretInput';
 import { Separator } from './Separator';
 import { Skeleton } from './Skeleton';
+import { Switch } from './Switch';
 import { SegmentedTabs } from './Tabs';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './Tooltip';
 import { DEFAULT_UI_LABELS, UiLabelsProvider } from './ui-labels';
@@ -269,6 +271,66 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(darkTab.getAttribute('aria-selected')).toBe('true');
       expect(lightTab.hasAttribute('data-active')).toBe(false);
       expect(lightTab.getAttribute('aria-selected')).toBe('false');
+    });
+
+    it('renders explicit disabled visuals and blocks clicks when disabled', async () => {
+      const user = userEvent.setup();
+      const onValueChange = vi.fn<(value: 'a' | 'b') => void>();
+      render(
+        <SegmentedTabs
+          value="a"
+          disabled
+          onValueChange={onValueChange}
+          items={[
+            { value: 'a', label: 'Tab A' },
+            { value: 'b', label: 'Tab B' },
+          ]}
+        />,
+      );
+
+      const tabB = screen.getByRole('tab', { name: 'Tab B' });
+      expect(tabB.hasAttribute('data-disabled')).toBe(true);
+      expect(tabB.className).toContain('cursor-not-allowed');
+      expect(tabB.className).toContain('opacity-45');
+
+      await user.click(tabB);
+      expect(onValueChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Switch and Checkbox disabled affordances', () => {
+    it('applies data-disabled cursor and opacity classes to Switch and blocks toggling', async () => {
+      const user = userEvent.setup();
+      const onCheckedChange = vi.fn<(checked: boolean) => void>();
+      render(<Switch checked disabled ariaLabel="Required alerts" onCheckedChange={onCheckedChange} />);
+
+      const sw = screen.getByRole('switch', { name: 'Required alerts' });
+      expect(sw.hasAttribute('data-disabled')).toBe(true);
+      expect(sw.getAttribute('aria-disabled')).toBe('true');
+      expect(sw.className).toContain('data-[disabled]:cursor-not-allowed');
+      expect(sw.className).toContain('data-[disabled]:opacity-45');
+      expect(sw.className).toContain('cursor-not-allowed');
+      expect(sw.className).not.toContain('cursor-pointer');
+
+      await user.click(sw);
+      expect(onCheckedChange).not.toHaveBeenCalled();
+    });
+
+    it('applies data-disabled cursor and opacity classes to Checkbox and blocks toggling', async () => {
+      const user = userEvent.setup();
+      const onCheckedChange = vi.fn<(checked: boolean) => void>();
+      render(<Checkbox checked disabled ariaLabel="Locked scope" onCheckedChange={onCheckedChange} />);
+
+      const cb = screen.getByRole('checkbox', { name: 'Locked scope' });
+      expect(cb.hasAttribute('data-disabled')).toBe(true);
+      expect(cb.getAttribute('aria-disabled')).toBe('true');
+      expect(cb.className).toContain('data-[disabled]:cursor-not-allowed');
+      expect(cb.className).toContain('data-[disabled]:opacity-45');
+      expect(cb.className).toContain('cursor-not-allowed');
+      expect(cb.className).not.toContain('cursor-pointer');
+
+      await user.click(cb);
+      expect(onCheckedChange).not.toHaveBeenCalled();
     });
   });
 });

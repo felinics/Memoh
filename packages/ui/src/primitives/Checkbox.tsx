@@ -33,10 +33,11 @@ export function Checkbox({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       className={cn(
-        'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-45',
+        'inline-flex size-4 shrink-0 items-center justify-center rounded-[var(--radius-xs)] border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-45 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45 aria-[disabled=true]:cursor-not-allowed aria-[disabled=true]:opacity-45',
+        disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
         checked
           ? 'border-accent bg-accent text-accent-ink'
-          : 'border-control-border bg-control text-transparent hover:border-control-border-hover',
+          : cn('border-control-border bg-control text-transparent', !disabled && 'hover:border-control-border-hover'),
         className,
       )}
     >

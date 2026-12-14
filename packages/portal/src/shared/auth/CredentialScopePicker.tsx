@@ -1,4 +1,4 @@
-import { Button, Checkbox, FieldError, Skeleton } from '@memoh/ui';
+import { Button, Checkbox, FieldError, Skeleton, cn } from '@memoh/ui';
 import { useId } from 'react';
 import { useScopeLabels } from '#shared/api/scopeContext';
 import {
@@ -191,7 +191,10 @@ export function CredentialScopePicker({
                       <label
                         htmlFor={checkboxId}
                         data-sentry-unmask=""
-                        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 select-none"
+                        className={cn(
+                          'flex min-w-0 flex-1 flex-col gap-0.5 select-none',
+                          disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
+                        )}
                       >
                         {label ? (
                           <>

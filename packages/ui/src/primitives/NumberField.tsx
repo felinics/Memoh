@@ -77,7 +77,7 @@ export function NumberField({
 }: NumberFieldProps) {
   const isInvalid = invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== 'false');
   const stepButtonClass = cn(
-    'grid shrink-0 cursor-pointer place-items-center rounded-lg text-ink-3 outline-none hover:bg-hover hover:text-ink active:bg-press disabled:pointer-events-none disabled:opacity-35',
+    'grid shrink-0 cursor-pointer place-items-center rounded-lg text-ink-3 outline-none hover:bg-hover hover:text-ink active:bg-press disabled:pointer-events-none disabled:opacity-35 data-[disabled]:pointer-events-none data-[disabled]:opacity-35',
     STEPPER_SIZE_CLASS[size],
   );
 

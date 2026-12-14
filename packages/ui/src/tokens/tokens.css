@@ -676,6 +676,13 @@
     cursor: pointer;
   }
 
+  [role='checkbox'][data-disabled],
+  [role='radio'][data-disabled],
+  [role='tab'][data-disabled],
+  [role='switch'][data-disabled] {
+    cursor: not-allowed;
+  }
+
   @media (width < 48rem) {
     :root {
       --phone-bar-height: 52px;

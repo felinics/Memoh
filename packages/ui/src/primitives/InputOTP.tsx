@@ -120,7 +120,7 @@ export function InputOTPSlot({ invalid = false, className, ref, ...rest }: Input
       aria-invalid={invalid || undefined}
       data-slot="input-otp-slot"
       className={cn(
-        'h-11 w-10 rounded-[var(--radius-control)] border border-control-border bg-control text-center font-mono text-[16px] font-medium text-ink tabular-nums outline-none hover:border-control-border-hover focus:border-control-border-focus focus:ring-2 focus:ring-accent/25 disabled:pointer-events-none disabled:opacity-45',
+        'h-11 w-10 rounded-[var(--radius-control)] border border-control-border bg-control text-center font-mono text-[16px] font-medium text-ink tabular-nums outline-none hover:border-control-border-hover focus:border-control-border-focus focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-45 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45',
         invalid && 'border-danger focus:border-danger focus:ring-danger/25',
         className,
       )}
