@@ -67,7 +67,7 @@ We welcome thoughtful contributions regardless of whether you used AI coding too
 
 - **100% Author Comprehension & Accountability**: You must read, understand, and verify every line you submit, and be able to answer review questions about design tradeoffs, edge cases, and failure modes. Do not submit unreviewed or unverified AI-generated dump PRs; maintainers may close PRs whose author cannot explain or stand behind the diff.
 - **Plain-Text PR Disclosure**: Disclose tool usage in the PR description using the plain-text `AI Assistance` field (`None`, `Partial (<tool>)`, or `Agent-authored (<tool>)`)—do not use checkboxes.
-- **Commit Attribution Boundary**: Never attribute AI tools in `Co-authored-by:` or `Signed-off-by:` Git trailers. If you record tool provenance in a commit message, use `Assisted-by: <tool>/<model>` only.
+- **Commit Attribution Boundary**: Never add AI tool or model attribution trailers (`Co-authored-by:`, `Assisted-by:`, etc.) or forged `Signed-off-by:` trailers to Git commit messages; keep any AI usage disclosure in the PR description field above.
 - **No Verification Theater**: Never bypass linters or test failures with bare `//nolint`, `//nolint:all`, unreasoned `eslint-disable`/`@ts-ignore`, or non-`-short` `t.Skip(`; CI rejects unreasoned escape hatches on added lines.
 
 ## Pull Request Expectations

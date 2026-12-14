@@ -25,7 +25,7 @@ Standalone open-source module (`github.com/felinics/memoh/v2`) for individuals a
 ## Agent Execution Guardrails
 
 1. **3-Strike Stop & Escalate**: If the same gate or test fails 3 consecutive fix attempts, stop and report the root cause to a human. Never add bare `//nolint`, `//nolint:all`, unreasoned `eslint-disable`/`@ts-ignore`, non-`-short` bare `t.Skip(`, weaken assertions, or loosen `server/policy/` checks to turn CI green.
-2. **Commit & PR Hygiene**: Never write AI `Co-authored-by:` trailers or forge `Signed-off-by:`; use `Assisted-by: <tool>/<model>` only when recording tool provenance. PR titles and commit messages must use English Conventional Commits `<type>(<scope>):` prefixes (no `wip:`); commit summaries and PR bodies default to Chinese for Chinese-session and internal work (external community PRs and commits in either Chinese or English are accepted), and PR descriptions must keep zero template `- [ ]` checkboxes.
+2. **Commit & PR Hygiene**: Never write `Co-authored-by: <AI>`, `Assisted-by:`, or any other AI tool/model attribution trailers in Git commit messages, and never forge `Signed-off-by:`. PR titles and commit messages must use English Conventional Commits `<type>(<scope>):` prefixes (no `wip:`); commit summaries and PR bodies default to Chinese for Chinese-session and internal work (external community PRs and commits in either Chinese or English are accepted), and PR descriptions must keep zero template `- [ ]` checkboxes.
 3. **Maker-Checker Adversarial Review**: Before human review on migrations/RLS, auth/crypto, kernel boundaries, or CI/policy files, run a fresh-context adversarial review with only `git diff` and module contracts (no author rationale).
 
 ## Verification & Dev Commands (`mise`)
