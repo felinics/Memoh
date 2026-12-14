@@ -62,9 +62,9 @@ func TestWithinAuditedGlobalTxWithOptsForwardsTxOptionsAndPreservesAtomicity(t *
 		Reason:     "ticket #401",
 	}
 
-	// 1. Atomic TxAdminAuditor path forwards db.IsoSerializable on a pure db.GlobalTransactor and commits atomically.
+	// 1. Atomic AdminAuditor path forwards db.IsoSerializable on a pure db.GlobalTransactor and commits atomically.
 	gtx := &optsCapturingGlobalTransactor{inner: &dbtest.FakeGlobalTransactor{}}
-	aud := &authctxtest.FakeTxAdminAuditor{}
+	aud := &authctxtest.FakeAdminAuditor{}
 	isoOpts := &db.TxOptions{IsoLevel: db.IsoSerializable, MaxRetries: 5}
 
 	var fnRan bool
@@ -108,19 +108,7 @@ func TestWithinAuditedGlobalTxWithOptsForwardsTxOptionsAndPreservesAtomicity(t *
 			gtx.rolledBack, failRecs)
 	}
 
-	// 4. Legacy non-TxAdminAuditor fallback also forwards opts to WithinGlobalTx.
-	legacyGtx := &optsCapturingGlobalTransactor{inner: &dbtest.FakeGlobalTransactor{}}
-	legacyAud := &authctxtest.FakeAdminAuditor{}
-	if err := authctx.WithinAuditedGlobalTxWithOpts(staffCtx, legacyAud, legacyGtx, isoOpts, validIn, func(context.Context, db.GlobalTx) error {
-		return nil
-	}); err != nil {
-		t.Fatalf("legacy WithinAuditedGlobalTxWithOpts failed: %v", err)
-	}
-	if legacyAud.ScopeCalls() != 1 || len(legacyGtx.seenOpts) != 1 || legacyGtx.seenOpts[0] == nil || legacyGtx.seenOpts[0].IsoLevel != db.IsoSerializable {
-		t.Fatalf("expected legacy fallback to forward IsoSerializable, got scope=%d opts=%+v", legacyAud.ScopeCalls(), legacyGtx.seenOpts)
-	}
-
-	// 5. WithinAuditedGlobalTx delegates with nil opts.
+	// 4. WithinAuditedGlobalTx delegates with nil opts.
 	nilOptsGtx := &optsCapturingGlobalTransactor{inner: &dbtest.FakeGlobalTransactor{}}
 	if err := authctx.WithinAuditedGlobalTx(staffCtx, aud, nilOptsGtx, validIn, func(context.Context, db.GlobalTx) error {
 		return nil
@@ -165,7 +153,7 @@ func TestStaffAuditCommitObserverFiresOnceAfterRetryAndNeverOnCommitFailure(t *t
 
 	// 1. Retried commit invokes RecordStaffAuditGlobalTx twice, but RecordStaffAuditCommitted strictly once after commit.
 	retrying := &retryingGlobalTransactor{failCommitAttempts: 1}
-	obs := &authctxtest.FakeTxAdminAuditor{}
+	obs := &authctxtest.FakeAdminAuditor{}
 	if err := authctx.WithinAuditedGlobalTx(staffCtx, obs, retrying, validIn, func(context.Context, db.GlobalTx) error {
 		return nil
 	}); err != nil {
@@ -180,7 +168,7 @@ func TestStaffAuditCommitObserverFiresOnceAfterRetryAndNeverOnCommitFailure(t *t
 	// 2. Terminal commit failure invokes RecordStaffAuditCommitted zero times.
 	commitErr := errors.New("serialization failure exhausted")
 	failing := &retryingGlobalTransactor{failCommitAttempts: 1, commitErr: commitErr}
-	obsFail := &authctxtest.FakeTxAdminAuditor{}
+	obsFail := &authctxtest.FakeAdminAuditor{}
 	if err := authctx.WithinAuditedGlobalTx(staffCtx, obsFail, failing, validIn, func(context.Context, db.GlobalTx) error {
 		return nil
 	}); !errors.Is(err, commitErr) {
@@ -209,28 +197,6 @@ func TestAuditReasonAndInputViolations(t *testing.T) {
 	_ = apperrtest.RequireViolation(t, missingErr, "action", apperr.ViolationRequired)
 	_ = apperrtest.RequireViolation(t, missingErr, "target_type", apperr.ViolationRequired)
 	_ = apperrtest.RequireViolation(t, missingErr, "target_id", apperr.ViolationRequired)
-}
-
-func TestIsDurableAdminAuditor(t *testing.T) {
-	t.Parallel()
-
-	if authctx.IsDurableAdminAuditor(nil) {
-		t.Fatal("nil auditor must not be durable")
-	}
-	if authctx.IsDurableAdminAuditor(authctx.NewDefaultAdminAuditor()) {
-		t.Fatal("default admin auditor must not be durable")
-	}
-	if authctx.IsDurableAdminAuditor(&authctxtest.FakeAdminAuditor{}) {
-		t.Fatal("legacy FakeAdminAuditor must not report durable")
-	}
-	txAud := &authctxtest.FakeTxAdminAuditor{}
-	if !authctx.IsDurableAdminAuditor(txAud) {
-		t.Fatal("FakeTxAdminAuditor must report durable by default")
-	}
-	txAud.NotDurable = true
-	if authctx.IsDurableAdminAuditor(txAud) {
-		t.Fatal("FakeTxAdminAuditor{NotDurable: true} must report non-durable")
-	}
 }
 
 func TestResolveTeamAuditActorAndEnrichMetadata(t *testing.T) {

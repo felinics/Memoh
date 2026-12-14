@@ -16,13 +16,10 @@ import (
 
 var (
 	_ authctx.AdminAuditor             = (*FakeAdminAuditor)(nil)
-	_ authctx.AdminAuditor             = (*FakeTxAdminAuditor)(nil)
-	_ authctx.TxAdminAuditor           = (*FakeTxAdminAuditor)(nil)
-	_ authctx.StaffAuditCommitObserver = (*FakeTxAdminAuditor)(nil)
-	_ authctx.DurableAdminAuditor      = (*FakeTxAdminAuditor)(nil)
+	_ authctx.StaffAuditCommitObserver = (*FakeAdminAuditor)(nil)
 )
 
-// FailureRecord captures a best-effort failure audit notification recorded by FakeTxAdminAuditor.
+// FailureRecord captures a best-effort failure audit notification recorded by FakeAdminAuditor.
 type FailureRecord struct {
 	// Input is the cloned AdminAuditInput passed to RecordStaffAuditFailureBestEffort.
 	Input authctx.AdminAuditInput
@@ -32,26 +29,9 @@ type FailureRecord struct {
 	CauseMessage string
 }
 
-// FakeAdminAuditor is a thread-safe in-memory fake implementing only authctx.AdminAuditor.
-// It intentionally does not implement authctx.TxAdminAuditor so tests can exercise legacy
-// non-transactional audit fallback paths cleanly.
+// FakeAdminAuditor is a thread-safe in-memory fake implementing authctx.AdminAuditor
+// and authctx.StaffAuditCommitObserver.
 type FakeAdminAuditor struct {
-	mu sync.Mutex
-
-	// ScopeErr causes WithAdminAuditScope to fail immediately before invoking fn when non-nil.
-	ScopeErr error
-	// RequireReason enforces authctx.RequireAuditReason validation on AdminAuditInput.Reason before invoking fn.
-	RequireReason bool
-	// ReceiptID optionally fixes the EventID stamped onto the AdminAuditReceipt attached to ctx.
-	// When zero, a fresh UUIDv7 is generated per call.
-	ReceiptID uuid.UUID
-
-	scopeInputs []authctx.AdminAuditInput
-}
-
-// FakeTxAdminAuditor is a thread-safe in-memory fake implementing authctx.AdminAuditor,
-// authctx.TxAdminAuditor, and authctx.StaffAuditCommitObserver.
-type FakeTxAdminAuditor struct {
 	mu sync.Mutex
 
 	// ScopeErr causes WithAdminAuditScope to fail immediately before invoking fn when non-nil.
@@ -156,58 +136,6 @@ func (f *FakeAdminAuditor) WithAdminAuditScope(
 	f.mu.Lock()
 	scopeErr := f.ScopeErr
 	requireReason := f.RequireReason
-	receiptID := f.ReceiptID
-	if requireReason {
-		if _, err := authctx.RequireAuditReason(in.Reason); err != nil {
-			f.mu.Unlock()
-			return err
-		}
-	}
-	f.scopeInputs = append(f.scopeInputs, cloneAuditInput(in))
-	f.mu.Unlock()
-
-	if scopeErr != nil {
-		return scopeErr
-	}
-
-	scopedCtx := authctx.WithAdminAuditReceipt(ctx, buildReceipt(ctx, in.Action, receiptID, true))
-	return fn(scopedCtx)
-}
-
-// ScopeCalls returns the number of recorded WithAdminAuditScope invocations.
-func (f *FakeAdminAuditor) ScopeCalls() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.scopeInputs)
-}
-
-// Inputs returns a defensive copy of all AdminAuditInput values recorded by WithAdminAuditScope.
-func (f *FakeAdminAuditor) Inputs() []authctx.AdminAuditInput {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return cloneAuditInputs(f.scopeInputs)
-}
-
-// Reset clears all recorded scope invocations while preserving configured options.
-func (f *FakeAdminAuditor) Reset() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.scopeInputs = nil
-}
-
-// WithAdminAuditScope records in, attaches a generated AdminAuditReceipt onto ctx, and invokes fn.
-func (f *FakeTxAdminAuditor) WithAdminAuditScope(
-	ctx context.Context,
-	in authctx.AdminAuditInput,
-	fn func(context.Context) error,
-) error {
-	if fn == nil {
-		return apperr.New(apperr.KindInternal, authctx.CodeInvalidAuditScope, "audit scope callback is required")
-	}
-
-	f.mu.Lock()
-	scopeErr := f.ScopeErr
-	requireReason := f.RequireReason
 	notDurable := f.NotDurable
 	receiptID := f.ReceiptID
 	if requireReason {
@@ -228,7 +156,7 @@ func (f *FakeTxAdminAuditor) WithAdminAuditScope(
 }
 
 // RecordStaffAuditGlobalTx records in and returns a generated AdminAuditReceipt (or TxErr when configured).
-func (f *FakeTxAdminAuditor) RecordStaffAuditGlobalTx(
+func (f *FakeAdminAuditor) RecordStaffAuditGlobalTx(
 	ctx context.Context,
 	_ db.GlobalTx,
 	in authctx.AdminAuditInput,
@@ -255,7 +183,7 @@ func (f *FakeTxAdminAuditor) RecordStaffAuditGlobalTx(
 }
 
 // RecordStaffAuditFailureBestEffort captures a failed staff operation notification and invokes OnFailure when set.
-func (f *FakeTxAdminAuditor) RecordStaffAuditFailureBestEffort(
+func (f *FakeAdminAuditor) RecordStaffAuditFailureBestEffort(
 	ctx context.Context,
 	in authctx.AdminAuditInput,
 	cause error,
@@ -280,63 +208,56 @@ func (f *FakeTxAdminAuditor) RecordStaffAuditFailureBestEffort(
 }
 
 // RecordStaffAuditCommitted records a post-commit staff audit receipt notification.
-func (f *FakeTxAdminAuditor) RecordStaffAuditCommitted(_ context.Context, receipt authctx.AdminAuditReceipt) {
+func (f *FakeAdminAuditor) RecordStaffAuditCommitted(_ context.Context, receipt authctx.AdminAuditReceipt) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.committed = append(f.committed, receipt)
 }
 
-// DurableAuditor implements authctx.DurableAdminAuditor, reporting !f.NotDurable.
-func (f *FakeTxAdminAuditor) DurableAuditor() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return !f.NotDurable
-}
-
 // ScopeCalls returns the number of recorded WithAdminAuditScope invocations.
-func (f *FakeTxAdminAuditor) ScopeCalls() int {
+func (f *FakeAdminAuditor) ScopeCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.scopeInputs)
 }
 
 // TxCalls returns the number of recorded RecordStaffAuditGlobalTx invocations.
-func (f *FakeTxAdminAuditor) TxCalls() int {
+func (f *FakeAdminAuditor) TxCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.txInputs)
 }
 
 // FailureCalls returns the number of recorded RecordStaffAuditFailureBestEffort invocations.
-func (f *FakeTxAdminAuditor) FailureCalls() int {
+func (f *FakeAdminAuditor) FailureCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.failures)
 }
 
 // CommitCalls returns the number of recorded RecordStaffAuditCommitted invocations.
-func (f *FakeTxAdminAuditor) CommitCalls() int {
+func (f *FakeAdminAuditor) CommitCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.committed)
 }
 
 // ScopeInputs returns a defensive copy of all AdminAuditInput values recorded by WithAdminAuditScope.
-func (f *FakeTxAdminAuditor) ScopeInputs() []authctx.AdminAuditInput {
+func (f *FakeAdminAuditor) ScopeInputs() []authctx.AdminAuditInput {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return cloneAuditInputs(f.scopeInputs)
 }
 
 // TxInputs returns a defensive copy of all AdminAuditInput values recorded by RecordStaffAuditGlobalTx.
-func (f *FakeTxAdminAuditor) TxInputs() []authctx.AdminAuditInput {
+func (f *FakeAdminAuditor) TxInputs() []authctx.AdminAuditInput {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return cloneAuditInputs(f.txInputs)
 }
 
 // FailureInputs returns a defensive copy of all AdminAuditInput values recorded by RecordStaffAuditFailureBestEffort.
-func (f *FakeTxAdminAuditor) FailureInputs() []authctx.AdminAuditInput {
+func (f *FakeAdminAuditor) FailureInputs() []authctx.AdminAuditInput {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.failures) == 0 {
@@ -350,7 +271,7 @@ func (f *FakeTxAdminAuditor) FailureInputs() []authctx.AdminAuditInput {
 }
 
 // FailureRecords returns a defensive copy of all failure records captured by RecordStaffAuditFailureBestEffort.
-func (f *FakeTxAdminAuditor) FailureRecords() []FailureRecord {
+func (f *FakeAdminAuditor) FailureRecords() []FailureRecord {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.failures) == 0 {
@@ -368,7 +289,7 @@ func (f *FakeTxAdminAuditor) FailureRecords() []FailureRecord {
 }
 
 // Committed returns the EventID values of all receipts recorded by RecordStaffAuditCommitted in order.
-func (f *FakeTxAdminAuditor) Committed() []uuid.UUID {
+func (f *FakeAdminAuditor) Committed() []uuid.UUID {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.committed) == 0 {
@@ -382,14 +303,14 @@ func (f *FakeTxAdminAuditor) Committed() []uuid.UUID {
 }
 
 // CommittedReceipts returns a defensive copy of all receipts recorded by RecordStaffAuditCommitted.
-func (f *FakeTxAdminAuditor) CommittedReceipts() []authctx.AdminAuditReceipt {
+func (f *FakeAdminAuditor) CommittedReceipts() []authctx.AdminAuditReceipt {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.committed)
 }
 
 // Reset clears all recorded scope, transaction, failure, and commit history while preserving configured options.
-func (f *FakeTxAdminAuditor) Reset() {
+func (f *FakeAdminAuditor) Reset() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.scopeInputs = nil

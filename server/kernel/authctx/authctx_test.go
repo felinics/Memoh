@@ -238,10 +238,6 @@ func TestDefaultAdminAuditorTxContractAndDurableFlag(t *testing.T) {
 	t.Parallel()
 
 	auditor := authctx.NewDefaultAdminAuditor()
-	txAud, ok := auditor.(authctx.TxAdminAuditor)
-	if !ok {
-		t.Fatal("expected NewDefaultAdminAuditor() to implement TxAdminAuditor")
-	}
 
 	staffID := uuid.NewV7()
 	staffCtx := authctxtest.WithStaff(t.Context(), staffID, "OPS")
@@ -255,37 +251,37 @@ func TestDefaultAdminAuditorTxContractAndDurableFlag(t *testing.T) {
 	}
 
 	// Non-staff, missing targets, short reason, and NUL bytes all fail closed.
-	_, err := txAud.RecordStaffAuditGlobalTx(custCtx, db.GlobalTx{}, validIn)
+	_, err := auditor.RecordStaffAuditGlobalTx(custCtx, db.GlobalTx{}, validIn)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeStaffOnly)
 
-	_, err = txAud.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, authctx.AdminAuditInput{
+	_, err = auditor.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, authctx.AdminAuditInput{
 		Action: "", TargetType: "FLAG", TargetID: "flag.a", Reason: "ticket #101",
 	})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidAuditReason)
 
-	_, err = txAud.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, authctx.AdminAuditInput{
+	_, err = auditor.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, authctx.AdminAuditInput{
 		Action: "ops.flag.upsert", TargetType: "FLAG", TargetID: "flag.a", Reason: "no",
 	})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidAuditReason)
 
-	_, err = txAud.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, authctx.AdminAuditInput{
+	_, err = auditor.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, authctx.AdminAuditInput{
 		Action: "ops.flag.upsert", TargetType: "FLAG", TargetID: "flag\x00a", Reason: "ticket #101",
 	})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidAuditReason)
 
-	receipt, err := txAud.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, validIn)
+	receipt, err := auditor.RecordStaffAuditGlobalTx(staffCtx, db.GlobalTx{}, validIn)
 	if err != nil {
 		t.Fatalf("RecordStaffAuditGlobalTx unexpected error: %v", err)
 	}
 	if receipt.EventID == uuid.Nil() || receipt.StaffID != staffID || receipt.Action != validIn.Action || receipt.Durable {
-		t.Fatalf("unexpected default TxAdminAuditor receipt: %+v", receipt)
+		t.Fatalf("unexpected default AdminAuditor receipt: %+v", receipt)
 	}
 
 	// Failure best-effort on defaultAdminAuditor is a safe no-op.
-	txAud.RecordStaffAuditFailureBestEffort(staffCtx, validIn, errors.New("boom"))
+	auditor.RecordStaffAuditFailureBestEffort(staffCtx, validIn, errors.New("boom"))
 }
 
-func TestWithinAuditedGlobalTxAtomicityPreValidationAndFallback(t *testing.T) {
+func TestWithinAuditedGlobalTxAtomicityAndPreValidation(t *testing.T) {
 	t.Parallel()
 
 	staffCtx := authctxtest.WithStaff(t.Context(), uuid.Nil(), "OPS")
@@ -299,7 +295,7 @@ func TestWithinAuditedGlobalTxAtomicityPreValidationAndFallback(t *testing.T) {
 
 	// 1. Missing callback, auditor, or writer fail closed without touching DB.
 	txw := &recordingTxTransactor{FakeTransactor: dbtest.NewFakeTransactor()}
-	aud := &authctxtest.FakeTxAdminAuditor{}
+	aud := &authctxtest.FakeAdminAuditor{}
 	_ = apperrtest.RequireCode(t, authctx.WithinAuditedGlobalTx(staffCtx, aud, txw, validIn, nil), authctx.CodeInvalidAuditScope)
 	_ = apperrtest.RequireCode(t, authctx.WithinAuditedGlobalTx(staffCtx, nil, txw, validIn, func(context.Context, db.GlobalTx) error { return nil }), authctx.CodeInvalidAuditScope)
 	_ = apperrtest.RequireCode(t, authctx.WithinAuditedGlobalTx(staffCtx, aud, nil, validIn, func(context.Context, db.GlobalTx) error { return nil }), authctx.CodeInvalidAuditScope)
@@ -400,24 +396,9 @@ func TestWithinAuditedGlobalTxAtomicityPreValidationAndFallback(t *testing.T) {
 	if attempt != 2 || aud.FailureCalls() != 1 {
 		t.Fatalf("expected 2 attempts and unchanged failureCalls=1, got attempt=%d failCalls=%d", attempt, aud.FailureCalls())
 	}
-
-	// 7. Non-TxAdminAuditor falls back to WithAdminAuditScope wrapping WithinGlobalTx.
-	legacyAud := &authctxtest.FakeAdminAuditor{}
-	legacyTxw := dbtest.NewFakeTransactor()
-	var legacyReceiptOK bool
-	if err := authctx.WithinAuditedGlobalTx(staffCtx, legacyAud, legacyTxw, validIn, func(txCtx context.Context, _ db.GlobalTx) error {
-		_, legacyReceiptOK = authctx.AdminAuditReceiptFromContext(txCtx)
-		return nil
-	}); err != nil {
-		t.Fatalf("legacy fallback WithinAuditedGlobalTx failed: %v", err)
-	}
-	if legacyAud.ScopeCalls() != 1 || legacyTxw.GlobalCalls != 1 || !legacyReceiptOK {
-		t.Fatalf("unexpected legacy fallback state: scope=%d global=%d receipt=%v",
-			legacyAud.ScopeCalls(), legacyTxw.GlobalCalls, legacyReceiptOK)
-	}
 }
 
-func TestWithinAuditedTeamTxAtomicityPreValidationAndFallback(t *testing.T) {
+func TestWithinAuditedTeamTxAtomicityAndPreValidation(t *testing.T) {
 	t.Parallel()
 
 	staffCtx := authctxtest.WithStaff(t.Context(), uuid.Nil(), "OPS")
@@ -431,7 +412,7 @@ func TestWithinAuditedTeamTxAtomicityPreValidationAndFallback(t *testing.T) {
 	}
 
 	txw := &recordingTxTransactor{FakeTransactor: dbtest.NewFakeTransactor()}
-	aud := &authctxtest.FakeTxAdminAuditor{}
+	aud := &authctxtest.FakeAdminAuditor{}
 
 	// 1. Pre-validation rejects missing deps, bad audit input, and nil teamID before opening any tx.
 	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTeamTx(staffCtx, aud, txw, teamID, validIn, nil), authctx.CodeInvalidAuditScope)
@@ -486,23 +467,6 @@ func TestWithinAuditedTeamTxAtomicityPreValidationAndFallback(t *testing.T) {
 	teamFailRecs := aud.FailureRecords()
 	if txw.rolledBack != 2 || len(teamFailRecs) != 1 || !errors.Is(teamFailRecs[0].Cause, bizErr) {
 		t.Fatalf("unexpected team tx failure state: rolledBack=%d failRecs=%+v", txw.rolledBack, teamFailRecs)
-	}
-
-	// 5. Non-TxAdminAuditor fallback rejects nil teamID before audit scope and delegates to WithinTeamTx on valid teamID.
-	legacyAud := &authctxtest.FakeAdminAuditor{}
-	legacyTxw := dbtest.NewFakeTransactor()
-	if err := authctx.WithinAuditedTeamTx(staffCtx, legacyAud, legacyTxw, uuid.Nil(), validIn, func(context.Context, db.Tx) error {
-		return nil
-	}); !errors.Is(err, db.ErrInvalidTeamID) || legacyAud.ScopeCalls() != 0 {
-		t.Fatalf("expected ErrInvalidTeamID before legacy scope, got err=%v scopeCalls=%d", err, legacyAud.ScopeCalls())
-	}
-	if err := authctx.WithinAuditedTeamTx(staffCtx, legacyAud, legacyTxw, teamID, validIn, func(context.Context, db.Tx) error {
-		return nil
-	}); err != nil {
-		t.Fatalf("legacy WithinAuditedTeamTx fallback failed: %v", err)
-	}
-	if legacyAud.ScopeCalls() != 1 || len(legacyTxw.WriteCalls) != 1 || legacyTxw.WriteCalls[0].TeamID != teamID {
-		t.Fatalf("unexpected legacy team fallback state: scope=%d writeCalls=%+v", legacyAud.ScopeCalls(), legacyTxw.WriteCalls)
 	}
 }
 

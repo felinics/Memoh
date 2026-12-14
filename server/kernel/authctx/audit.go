@@ -28,8 +28,7 @@ const (
 )
 
 var (
-	_ TxAdminAuditor      = defaultAdminAuditor{}
-	_ DurableAdminAuditor = defaultAdminAuditor{}
+	_ AdminAuditor = defaultAdminAuditor{}
 
 	// staffProvenanceKeys lists the metadata keys owned exclusively by EnrichStaffAuditMetadata.
 	staffProvenanceKeys = [...]string{
@@ -74,36 +73,23 @@ type AdminAuditReceipt struct {
 	Durable bool
 }
 
-// AdminAuditor enforces staff-plane authorization and reason validation (and durable persistence when backed by an audit overlay)
-// before high-sensitivity staff reads/exports or staff mutations execute.
+// AdminAuditor enforces staff-plane authorization, reason validation, and same-transaction staff audit persistence
+// (when backed by a durable audit overlay) before high-sensitivity staff reads/exports or staff mutations execute.
 type AdminAuditor interface {
 	// WithAdminAuditScope validates authorization and justification, records an audit event, and invokes fn with the scoped context.
 	WithAdminAuditScope(ctx context.Context, in AdminAuditInput, fn func(context.Context) error) error
-}
-
-// TxAdminAuditor extends AdminAuditor with same-transaction staff audit persistence so
-// database mutations and their staff audit records commit or roll back atomically.
-type TxAdminAuditor interface {
-	AdminAuditor
 	// RecordStaffAuditGlobalTx validates and records a succeeded staff audit event inside tx.
 	RecordStaffAuditGlobalTx(ctx context.Context, tx db.GlobalTx, in AdminAuditInput) (AdminAuditReceipt, error)
 	// RecordStaffAuditFailureBestEffort records a failed staff operation attempt outside a rolled-back transaction.
 	RecordStaffAuditFailureBestEffort(ctx context.Context, in AdminAuditInput, cause error)
 }
 
-// StaffAuditCommitObserver is an optional hook implemented by TxAdminAuditor providers to emit committed
+// StaffAuditCommitObserver is an optional hook implemented by AdminAuditor providers to emit committed
 // success metrics and WideEvent receipt attributes strictly once after the enclosing transaction commits,
 // preventing duplicate counts across PostgreSQL 40001/40P01 commit retries or rolled-back attempts.
 type StaffAuditCommitObserver interface {
 	// RecordStaffAuditCommitted records post-commit observability for a durably committed staff audit receipt.
 	RecordStaffAuditCommitted(ctx context.Context, receipt AdminAuditReceipt)
-}
-
-// DurableAdminAuditor is an optional capability interface implemented by AdminAuditor providers
-// backed by a persistent staff audit store.
-type DurableAdminAuditor interface {
-	// DurableAuditor reports whether this auditor durably persists staff audit events.
-	DurableAuditor() bool
 }
 
 // TeamAuditActor describes the resolved acting principal for a team-visible audit event.
@@ -127,21 +113,11 @@ type (
 	defaultAdminAuditor  struct{}
 )
 
-// NewDefaultAdminAuditor returns a stateless AdminAuditor (also implementing TxAdminAuditor with Durable=false)
+// NewDefaultAdminAuditor returns a stateless AdminAuditor with Durable=false receipts
 // for self-hosted deployments without a persistent staff audit table.
 // It enforces PlaneStaff identity, valid target metadata, and RequireAuditReason before invoking fn.
 func NewDefaultAdminAuditor() AdminAuditor {
 	return defaultAdminAuditor{}
-}
-
-// IsDurableAdminAuditor reports whether auditor implements DurableAdminAuditor and
-// confirms that staff audit events are durably persisted.
-func IsDurableAdminAuditor(auditor AdminAuditor) bool {
-	if auditor == nil {
-		return false
-	}
-	durable, ok := auditor.(DurableAdminAuditor)
-	return ok && durable.DurableAuditor()
 }
 
 // ResolveTeamAuditActor resolves the canonical team audit actor from ctx, distinguishing
@@ -333,9 +309,8 @@ func RequireAuditReason(reason string) (string, error) {
 	return trimmed, nil
 }
 
-// WithinAuditedGlobalTx executes fn and persists the staff audit event inside a single global transaction
-// when auditor implements TxAdminAuditor, ensuring mutations and staff audit records commit or roll back atomically.
-// When auditor does not implement TxAdminAuditor, it falls back to auditor.WithAdminAuditScope wrapping writer.WithinGlobalTx.
+// WithinAuditedGlobalTx executes fn and persists the staff audit event inside a single global transaction,
+// ensuring mutations and staff audit records commit or roll back atomically.
 func WithinAuditedGlobalTx(
 	ctx context.Context,
 	auditor AdminAuditor,
@@ -347,9 +322,8 @@ func WithinAuditedGlobalTx(
 }
 
 // WithinAuditedGlobalTxWithOpts executes fn and persists the staff audit event inside a single global transaction
-// configured with opts (for example &db.TxOptions{IsoLevel: db.IsoSerializable}) when auditor implements TxAdminAuditor,
+// configured with opts (for example &db.TxOptions{IsoLevel: db.IsoSerializable}),
 // ensuring mutations and staff audit records commit or roll back atomically.
-// When auditor does not implement TxAdminAuditor, it falls back to auditor.WithAdminAuditScope wrapping writer.WithinGlobalTx with opts.
 func WithinAuditedGlobalTxWithOpts(
 	ctx context.Context,
 	auditor AdminAuditor,
@@ -361,21 +335,14 @@ func WithinAuditedGlobalTxWithOpts(
 	if err := checkAuditedTxDeps(auditor, writer == nil, fn == nil); err != nil {
 		return err
 	}
-	txAud, ok := auditor.(TxAdminAuditor)
-	if !ok {
-		return auditor.WithAdminAuditScope(ctx, in, func(scopedCtx context.Context) error {
-			return writer.WithinGlobalTx(scopedCtx, opts, fn)
-		})
-	}
 	if _, _, err := validateStaffAuditInput(ctx, in); err != nil {
 		return err
 	}
-	return runAuditedGlobalTx(ctx, txAud, writer, opts, in, fn)
+	return runAuditedGlobalTx(ctx, auditor, writer, opts, in, fn)
 }
 
 // WithinAuditedTeamTx executes fn inside a team-scoped RLS block and persists the staff audit event inside the same
-// outer global transaction when auditor implements TxAdminAuditor, committing or rolling back both atomically.
-// When auditor does not implement TxAdminAuditor, it falls back to auditor.WithAdminAuditScope wrapping writer.WithinTeamTx.
+// outer global transaction, committing or rolling back both atomically.
 func WithinAuditedTeamTx(
 	ctx context.Context,
 	auditor AdminAuditor,
@@ -387,22 +354,13 @@ func WithinAuditedTeamTx(
 	if err := checkAuditedTxDeps(auditor, writer == nil, fn == nil); err != nil {
 		return err
 	}
-	txAud, ok := auditor.(TxAdminAuditor)
-	if !ok {
-		if teamID == uuid.Nil() {
-			return db.ErrInvalidTeamID
-		}
-		return auditor.WithAdminAuditScope(ctx, in, func(scopedCtx context.Context) error {
-			return writer.WithinTeamTx(scopedCtx, teamID, nil, fn)
-		})
-	}
 	if _, _, err := validateStaffAuditInput(ctx, in); err != nil {
 		return err
 	}
 	if teamID == uuid.Nil() {
 		return db.ErrInvalidTeamID
 	}
-	return runAuditedGlobalTx(ctx, txAud, writer, nil, in, func(txCtx context.Context, g db.GlobalTx) error {
+	return runAuditedGlobalTx(ctx, auditor, writer, nil, in, func(txCtx context.Context, g db.GlobalTx) error {
 		return db.WithTeamScope(txCtx, g, teamID, fn)
 	})
 }
@@ -442,10 +400,6 @@ func (defaultAdminAuditor) RecordStaffAuditGlobalTx(ctx context.Context, _ db.Gl
 func (defaultAdminAuditor) RecordStaffAuditFailureBestEffort(context.Context, AdminAuditInput, error) {
 }
 
-func (defaultAdminAuditor) DurableAuditor() bool {
-	return false
-}
-
 func checkAuditedTxDeps(auditor AdminAuditor, writerNil, fnNil bool) error {
 	if fnNil {
 		return apperr.New(apperr.KindInternal, CodeInvalidAuditScope, "audit scope callback is required")
@@ -461,7 +415,7 @@ func checkAuditedTxDeps(auditor AdminAuditor, writerNil, fnNil bool) error {
 
 func runAuditedGlobalTx(
 	ctx context.Context,
-	txAud TxAdminAuditor,
+	auditor AdminAuditor,
 	writer db.GlobalTransactor,
 	opts *db.TxOptions,
 	in AdminAuditInput,
@@ -481,7 +435,7 @@ func runAuditedGlobalTx(
 			fnErr = err
 			return err
 		}
-		rec, auditErr := txAud.RecordStaffAuditGlobalTx(txCtx, g, in)
+		rec, auditErr := auditor.RecordStaffAuditGlobalTx(txCtx, g, in)
 		if auditErr != nil {
 			return auditErr
 		}
@@ -490,11 +444,11 @@ func runAuditedGlobalTx(
 	})
 	if txErr != nil {
 		if fnFailed && fnErr != nil {
-			txAud.RecordStaffAuditFailureBestEffort(ctx, in, fnErr)
+			auditor.RecordStaffAuditFailureBestEffort(ctx, in, fnErr)
 		}
 		return txErr
 	}
-	if obs, ok := txAud.(StaffAuditCommitObserver); ok {
+	if obs, ok := auditor.(StaffAuditCommitObserver); ok {
 		obs.RecordStaffAuditCommitted(ctx, receipt)
 	}
 	return nil

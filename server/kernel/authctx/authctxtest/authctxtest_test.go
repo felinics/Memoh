@@ -83,115 +83,26 @@ func TestPrincipalAndContextBuilders(t *testing.T) {
 	_ = apperrtest.RequireCode(t, authctx.AuthorizeTeam(machCtx, false, "iam:team:read"), authctx.CodeCustomerOnly)
 }
 
-func TestFakeAdminAuditorIsLegacyOnlyAndRecordsCalls(t *testing.T) {
+func TestFakeAdminAuditorContractsAndLifecycle(t *testing.T) {
 	t.Parallel()
-
-	aud := &authctxtest.FakeAdminAuditor{}
-	if _, ok := any(aud).(authctx.TxAdminAuditor); ok {
-		t.Fatal("FakeAdminAuditor must NOT implement authctx.TxAdminAuditor")
-	}
-	if _, ok := any(aud).(authctx.StaffAuditCommitObserver); ok {
-		t.Fatal("FakeAdminAuditor must NOT implement authctx.StaffAuditCommitObserver")
-	}
-	if _, ok := any(aud).(authctx.DurableAdminAuditor); ok {
-		t.Fatal("FakeAdminAuditor must NOT implement authctx.DurableAdminAuditor")
-	}
 
 	staffID := uuid.NewV7()
 	staffCtx := authctxtest.WithStaff(t.Context(), staffID, "ADMIN", authctx.StaffWrite)
 	teamID := uuid.NewV7()
 	meta := map[string]any{"k": "v1"}
-	in := authctx.AdminAuditInput{
+	validIn := authctx.AdminAuditInput{
 		TargetTeamID: &teamID,
-		Action:       "iam.staff.team.update",
-		TargetType:   "TEAM",
-		TargetID:     teamID.String(),
-		Reason:       "ticket #10",
+		Action:       "iam.staff.setting.update",
+		TargetType:   "SETTING",
+		TargetID:     "setting-1",
+		Reason:       "ticket #42",
 		Metadata:     meta,
 	}
 
-	// Nil callback fails closed.
-	_ = apperrtest.RequireError(t, aud.WithAdminAuditScope(staffCtx, in, nil), apperr.KindInternal, authctx.CodeInvalidAuditScope)
-
-	// Happy path attaches receipt and defensively clones input.
-	fixedID := uuid.NewV7()
-	aud.ReceiptID = fixedID
-	var gotReceipt authctx.AdminAuditReceipt
-	if err := aud.WithAdminAuditScope(staffCtx, in, func(scopedCtx context.Context) error {
-		var ok bool
-		gotReceipt, ok = authctx.AdminAuditReceiptFromContext(scopedCtx)
-		if !ok {
-			t.Fatal("expected AdminAuditReceipt in scoped context")
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("WithAdminAuditScope failed: %v", err)
-	}
-	if gotReceipt.EventID != fixedID || gotReceipt.StaffID != staffID || gotReceipt.Action != in.Action || !gotReceipt.Durable {
-		t.Fatalf("unexpected receipt: %+v", gotReceipt)
-	}
-
-	// Mutating caller metadata after call must not alter recorded snapshot.
-	meta["k"] = "mutated"
-	if aud.ScopeCalls() != 1 {
-		t.Fatalf("ScopeCalls = %d, want 1", aud.ScopeCalls())
-	}
-	inputs := aud.Inputs()
-	if len(inputs) != 1 || inputs[0].Metadata["k"] != "v1" {
-		t.Fatalf("recorded input not cloned defensively: %+v", inputs)
-	}
-
-	// RequireReason enforces RequireAuditReason before recording or invoking fn.
-	aud.RequireReason = true
-	badIn := in
-	badIn.Reason = "no"
-	_ = apperrtest.RequireError(t, aud.WithAdminAuditScope(staffCtx, badIn, func(context.Context) error {
-		t.Fatal("fn must not run on invalid reason")
-		return nil
-	}), apperr.KindInvalidInput, authctx.CodeInvalidAuditReason)
-	if aud.ScopeCalls() != 1 {
-		t.Fatalf("invalid reason must not increment ScopeCalls, got %d", aud.ScopeCalls())
-	}
-
-	// ScopeErr fails before invoking fn while recording the attempted call.
-	boom := errors.New("scope denied")
-	aud.ScopeErr = boom
-	if err := aud.WithAdminAuditScope(staffCtx, in, func(context.Context) error {
-		t.Fatal("fn must not run when ScopeErr is set")
-		return nil
-	}); !errors.Is(err, boom) {
-		t.Fatalf("err = %v, want boom", err)
-	}
-	if aud.ScopeCalls() != 2 {
-		t.Fatalf("ScopeCalls = %d, want 2", aud.ScopeCalls())
-	}
-
-	// Reset clears recorded history but keeps configured options.
-	aud.Reset()
-	if aud.ScopeCalls() != 0 || len(aud.Inputs()) != 0 {
-		t.Fatalf("expected empty state after Reset, calls=%d inputs=%v", aud.ScopeCalls(), aud.Inputs())
-	}
-	if !aud.RequireReason || !errors.Is(aud.ScopeErr, boom) {
-		t.Fatal("Reset must preserve configured options")
-	}
-}
-
-func TestFakeTxAdminAuditorContractsAndLifecycle(t *testing.T) {
-	t.Parallel()
-
-	staffID := uuid.NewV7()
-	staffCtx := authctxtest.WithStaff(t.Context(), staffID, "ADMIN", authctx.StaffWrite)
-	validIn := authctx.AdminAuditInput{
-		Action:     "iam.staff.setting.update",
-		TargetType: "SETTING",
-		TargetID:   "setting-1",
-		Reason:     "ticket #42",
-	}
-
-	aud := &authctxtest.FakeTxAdminAuditor{RequireReason: true}
+	aud := &authctxtest.FakeAdminAuditor{RequireReason: true}
 	txw := dbtest.NewFakeTransactor()
 
-	// 1. Atomic happy path records TxInput and post-commit receipt once.
+	// 1. Atomic happy path records TxInput defensively and post-commit receipt once.
 	fixedID := uuid.NewV7()
 	aud.ReceiptID = fixedID
 	if err := authctx.WithinAuditedGlobalTx(staffCtx, aud, txw, validIn, func(context.Context, db.GlobalTx) error {
@@ -199,6 +110,7 @@ func TestFakeTxAdminAuditorContractsAndLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("WithinAuditedGlobalTx failed: %v", err)
 	}
+	meta["k"] = "mutated"
 	if aud.TxCalls() != 1 || aud.CommitCalls() != 1 || aud.FailureCalls() != 0 || aud.ScopeCalls() != 0 {
 		t.Fatalf("unexpected counts: scope=%d tx=%d fail=%d commit=%d",
 			aud.ScopeCalls(), aud.TxCalls(), aud.FailureCalls(), aud.CommitCalls())
@@ -210,18 +122,12 @@ func TestFakeTxAdminAuditorContractsAndLifecycle(t *testing.T) {
 	if len(receipts) != 1 || !receipts[0].Durable || receipts[0].StaffID != staffID || receipts[0].Action != validIn.Action {
 		t.Fatalf("unexpected committed receipts: %+v", receipts)
 	}
-	if txInputs := aud.TxInputs(); len(txInputs) != 1 || txInputs[0].Action != validIn.Action {
-		t.Fatalf("unexpected TxInputs: %+v", txInputs)
+	if txInputs := aud.TxInputs(); len(txInputs) != 1 || txInputs[0].Action != validIn.Action || txInputs[0].Metadata["k"] != "v1" {
+		t.Fatalf("unexpected TxInputs (must clone defensively): %+v", txInputs)
 	}
 
-	// 2. NotDurable sets Durable=false on receipts and DurableAuditor()=false.
-	if !authctx.IsDurableAdminAuditor(aud) {
-		t.Fatal("expected FakeTxAdminAuditor to report DurableAuditor()=true by default")
-	}
+	// 2. NotDurable sets Durable=false on generated receipts.
 	aud.NotDurable = true
-	if authctx.IsDurableAdminAuditor(aud) {
-		t.Fatal("expected FakeTxAdminAuditor{NotDurable: true} to report DurableAuditor()=false")
-	}
 	aud.ReceiptID = uuid.Nil()
 	rec, err := aud.RecordStaffAuditGlobalTx(staffCtx, dbtest.FakeGlobalTx(), validIn)
 	if err != nil {
@@ -232,7 +138,8 @@ func TestFakeTxAdminAuditorContractsAndLifecycle(t *testing.T) {
 	}
 	aud.NotDurable = false
 
-	// 3. RequireReason rejects invalid reason in both Scope and GlobalTx paths.
+	// 3. Nil callback fails closed; RequireReason rejects invalid reason in both Scope and GlobalTx paths.
+	_ = apperrtest.RequireError(t, aud.WithAdminAuditScope(staffCtx, validIn, nil), apperr.KindInternal, authctx.CodeInvalidAuditScope)
 	badIn := validIn
 	badIn.Reason = "x"
 	_, err = aud.RecordStaffAuditGlobalTx(staffCtx, dbtest.FakeGlobalTx(), badIn)
@@ -298,7 +205,7 @@ func TestFakeTxAdminAuditorContractsAndLifecycle(t *testing.T) {
 	}
 	aud.ScopeErr = nil
 
-	// 7. Reset clears all captured history cleanly.
+	// 7. Reset clears all captured history cleanly while preserving configured options.
 	aud.Reset()
 	if aud.ScopeCalls() != 0 || aud.TxCalls() != 0 || aud.FailureCalls() != 0 || aud.CommitCalls() != 0 {
 		t.Fatalf("expected zero counts after Reset: scope=%d tx=%d fail=%d commit=%d",
@@ -308,9 +215,12 @@ func TestFakeTxAdminAuditorContractsAndLifecycle(t *testing.T) {
 		len(aud.FailureRecords()) != 0 || len(aud.Committed()) != 0 || len(aud.CommittedReceipts()) != 0 {
 		t.Fatal("expected all snapshots empty after Reset")
 	}
+	if !aud.RequireReason {
+		t.Fatal("Reset must preserve configured options")
+	}
 }
 
-func TestFakeAuditorsConcurrentRaceSafety(t *testing.T) {
+func TestFakeAdminAuditorConcurrentRaceSafety(t *testing.T) {
 	t.Parallel()
 
 	staffCtx := authctxtest.WithStaff(t.Context(), uuid.NewV7(), "ADMIN", authctx.StaffWrite)
@@ -321,8 +231,7 @@ func TestFakeAuditorsConcurrentRaceSafety(t *testing.T) {
 		Reason:     "parallel race test",
 	}
 
-	legacy := &authctxtest.FakeAdminAuditor{RequireReason: true}
-	txAud := &authctxtest.FakeTxAdminAuditor{RequireReason: true}
+	aud := &authctxtest.FakeAdminAuditor{RequireReason: true}
 
 	const workers = 16
 	var wg sync.WaitGroup
@@ -330,30 +239,24 @@ func TestFakeAuditorsConcurrentRaceSafety(t *testing.T) {
 	for range workers {
 		go func() {
 			defer wg.Done()
-			_ = legacy.WithAdminAuditScope(staffCtx, in, func(context.Context) error { return nil })
-			_ = legacy.ScopeCalls()
-			_ = legacy.Inputs()
-
-			_ = txAud.WithAdminAuditScope(staffCtx, in, func(context.Context) error { return nil })
-			rec, _ := txAud.RecordStaffAuditGlobalTx(staffCtx, dbtest.FakeGlobalTx(), in)
-			txAud.RecordStaffAuditCommitted(staffCtx, rec)
-			txAud.RecordStaffAuditFailureBestEffort(staffCtx, in, errors.New("concurrent err"))
-			_ = txAud.ScopeCalls()
-			_ = txAud.TxCalls()
-			_ = txAud.FailureCalls()
-			_ = txAud.CommitCalls()
-			_ = txAud.TxInputs()
-			_ = txAud.FailureRecords()
-			_ = txAud.Committed()
+			_ = aud.WithAdminAuditScope(staffCtx, in, func(context.Context) error { return nil })
+			rec, _ := aud.RecordStaffAuditGlobalTx(staffCtx, dbtest.FakeGlobalTx(), in)
+			aud.RecordStaffAuditCommitted(staffCtx, rec)
+			aud.RecordStaffAuditFailureBestEffort(staffCtx, in, errors.New("concurrent err"))
+			_ = aud.ScopeCalls()
+			_ = aud.TxCalls()
+			_ = aud.FailureCalls()
+			_ = aud.CommitCalls()
+			_ = aud.ScopeInputs()
+			_ = aud.TxInputs()
+			_ = aud.FailureRecords()
+			_ = aud.Committed()
 		}()
 	}
 	wg.Wait()
 
-	if legacy.ScopeCalls() != workers {
-		t.Fatalf("legacy.ScopeCalls = %d, want %d", legacy.ScopeCalls(), workers)
-	}
-	if txAud.ScopeCalls() != workers || txAud.TxCalls() != workers || txAud.FailureCalls() != workers || txAud.CommitCalls() != workers {
-		t.Fatalf("txAud counts mismatch: scope=%d tx=%d fail=%d commit=%d",
-			txAud.ScopeCalls(), txAud.TxCalls(), txAud.FailureCalls(), txAud.CommitCalls())
+	if aud.ScopeCalls() != workers || aud.TxCalls() != workers || aud.FailureCalls() != workers || aud.CommitCalls() != workers {
+		t.Fatalf("aud counts mismatch: scope=%d tx=%d fail=%d commit=%d",
+			aud.ScopeCalls(), aud.TxCalls(), aud.FailureCalls(), aud.CommitCalls())
 	}
 }
