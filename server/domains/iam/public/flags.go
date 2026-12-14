@@ -8,6 +8,7 @@ const (
 )
 
 // KillSwitchDefinitions returns all compile-time registered IAM operational kill-switch definitions.
+// Default descriptions remain empty so runtime storage holds only operator custom overrides and UIs localize by key.
 func KillSwitchDefinitions() []flags.KillSwitchDefinition {
 	return []flags.KillSwitchDefinition{
 		{
@@ -15,7 +16,6 @@ func KillSwitchDefinitions() []flags.KillSwitchDefinition {
 			DefaultActive:   false,
 			AllowExemptions: false,
 			ClientVisible:   true,
-			Description:     "Emergency kill switch pausing new team creation.",
 		},
 	}
 }

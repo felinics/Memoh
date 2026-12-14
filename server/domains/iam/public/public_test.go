@@ -252,3 +252,18 @@ func TestTeamInvitationHelpersAndTeamSuspension(t *testing.T) {
 		t.Fatal("Team with SuspendedAt reported IsSuspended() = false")
 	}
 }
+
+func TestKillSwitchDefinitionsLeaveDefaultDescriptionEmpty(t *testing.T) {
+	t.Parallel()
+
+	defs := iampub.KillSwitchDefinitions()
+	if len(defs) != 1 {
+		t.Fatalf("len(KillSwitchDefinitions()) = %d, want 1", len(defs))
+	}
+	if defs[0].Key != iampub.FlagTeamCreationPaused {
+		t.Fatalf("defs[0].Key = %q, want %q", defs[0].Key, iampub.FlagTeamCreationPaused)
+	}
+	if defs[0].Description != "" {
+		t.Fatalf("defs[0].Description = %q, want empty default description", defs[0].Description)
+	}
+}
