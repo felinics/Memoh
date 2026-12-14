@@ -197,7 +197,7 @@ func (s *Service) matchTOTPCode(factor ports.TOTPFactor, code string, now time.T
 	if factor.UserID.IsZero() || len(code) != domain.TOTPCodeDigits {
 		return 0, false, nil
 	}
-	secret, err := domain.DecryptTOTPSecret(s.settings.TOTPKeyring, factor.UserID, factor.SecretCiphertext, s.settings.ExposeLegacyTOTPKeys()...)
+	secret, err := domain.DecryptTOTPSecret(s.settings.TOTPKeyring, factor.UserID, factor.SecretCiphertext)
 	if err != nil {
 		return 0, false, err
 	}

@@ -244,12 +244,11 @@ func TestTOTPEnrollmentUsesKeyringAndSurvivesKeyRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	buildSvc := func(kr *kcrypto.Keyring, legacy ...config.Secret) *factor.Service {
+	buildSvc := func(kr *kcrypto.Keyring) *factor.Service {
 		settings := shared.CustomerSettings{
 			OTPPepper:         config.NewSecret("super-secret-pepper-for-tests-123456"),
 			TOTPIssuer:        "Memoh",
 			TOTPKeyring:       kr,
-			LegacyTOTPKeys:    legacy,
 			StepUpWindow:      5 * time.Minute,
 			FirstFactorWindow: 15 * time.Minute,
 		}
@@ -262,7 +261,7 @@ func TestTOTPEnrollmentUsesKeyringAndSurvivesKeyRotation(t *testing.T) {
 	}
 
 	// Enroll under v1 keyring.
-	enrollSvc := buildSvc(krV1, config.NewSecret(keyV1))
+	enrollSvc := buildSvc(krV1)
 	enrolled, err := enrollSvc.BeginTOTPEnrollment(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID})
 	if err != nil {
 		t.Fatalf("BeginTOTPEnrollment failed: %v", err)
@@ -278,7 +277,7 @@ func TestTOTPEnrollmentUsesKeyringAndSurvivesKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("totp.GenerateCode: %v", err)
 	}
-	rotatedSvc := buildSvc(krV2, config.NewSecret(keyV2), config.NewSecret(keyV1))
+	rotatedSvc := buildSvc(krV2)
 	// Before TOTP is verified and with Mailer == nil, email-only BeginStepUp fails cleanly with CodeEmailDeliveryUnavailable.
 	_, stepUpErr := rotatedSvc.BeginStepUp(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, "198.51.100.1")
 	_ = apperrtest.RequireError(t, stepUpErr, apperr.KindPrecondition, public.CodeEmailDeliveryUnavailable)

@@ -30,7 +30,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
-	"github.com/felinics/memoh/v2/server/kernel/config"
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -319,7 +318,6 @@ func initWebAuthn(cfg WebAuthnConfig, challengeTTLMinutes int) ports.WebAuthnPro
 }
 
 func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSettings) {
-	totpKeyring, legacyTOTPKeys := buildTOTPKeyring(cfg)
 	cust := shared.CustomerSettings{
 		PublicBaseURL:             cfg.PublicBaseURL,
 		TenancyMode:               cfg.Tenancy.Mode,
@@ -345,8 +343,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		PATMaxRotationGrace:       time.Duration(cfg.PATMaxRotationGraceHours) * time.Hour,
 		TOTPIssuer:                cfg.TOTPIssuer,
 		TOTPEncryptionKey:         cfg.TOTPEncryptionKey,
-		TOTPKeyring:               totpKeyring,
-		LegacyTOTPKeys:            legacyTOTPKeys,
+		TOTPKeyring:               buildTOTPKeyring(cfg),
 		StepUpWindow:              time.Duration(cfg.StepUpWindowMinutes) * time.Minute,
 		DefaultPersonalTeamName:   cfg.DefaultPersonalTeamName,
 		DefaultPasskeyNickname:    cfg.DefaultPasskeyNickname,
@@ -369,10 +366,10 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 	return cust, rates
 }
 
-func buildTOTPKeyring(cfg Config) (*kcrypto.Keyring, []config.Secret) {
+func buildTOTPKeyring(cfg Config) *kcrypto.Keyring {
 	secret := cfg.TOTPEncryptionKey.ExposeSecret()
 	if strings.TrimSpace(secret) == "" {
-		return nil, nil
+		return nil
 	}
 	if len(strings.TrimSpace(secret)) < minTOTPEncryptionKeyLen {
 		panic("iam: totp_encryption_key must be at least 32 characters")
@@ -381,22 +378,19 @@ func buildTOTPKeyring(cfg Config) (*kcrypto.Keyring, []config.Secret) {
 	if kid == "" {
 		kid = defaultTOTPKeyID
 	}
-	legacy := make([]config.Secret, 0, 1+len(cfg.PreviousTOTPKeys))
-	legacy = append(legacy, cfg.TOTPEncryptionKey)
 	var prev map[string]string
 	if len(cfg.PreviousTOTPKeys) > 0 {
 		prev = make(map[string]string, len(cfg.PreviousTOTPKeys))
 		for _, prevKID := range slices.Sorted(maps.Keys(cfg.PreviousTOTPKeys)) {
 			prevSecret := cfg.PreviousTOTPKeys[prevKID]
 			prev[strings.TrimSpace(prevKID)] = prevSecret.ExposeSecret()
-			legacy = append(legacy, prevSecret)
 		}
 	}
 	kr, err := kcrypto.NewKeyringFromSecret(kid, secret, prev)
 	if err != nil {
 		panic(fmt.Sprintf("iam: build TOTP keyring: %v", err))
 	}
-	return kr, legacy
+	return kr
 }
 
 // CredentialResolver returns the public listener's inbound credential authenticator.

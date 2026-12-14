@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/sha512"
 	"encoding/json/v2"
 	"testing"
 	"time"
@@ -20,7 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
-func TestTOTPCryptoKeyringRotationAndLegacyFallback(t *testing.T) {
+func TestTOTPCryptoKeyringRotationAndEnvelopeOnly(t *testing.T) {
 	t.Parallel()
 
 	keyV1 := "0123456789abcdef0123456789abcdef-secret-v1"
@@ -36,12 +34,12 @@ func TestTOTPCryptoKeyringRotationAndLegacyFallback(t *testing.T) {
 		t.Fatalf("NewKeyringFromSecret(v1): %v", err)
 	}
 
-	// Nil keyring fails closed on encrypt and decrypt without legacy keys.
+	// Nil keyring fails closed on encrypt and decrypt.
 	if _, encErr := domain.EncryptTOTPSecret(nil, userID, secret); encErr == nil {
 		t.Fatal("expected nil keyring EncryptTOTPSecret to fail")
 	}
 	if _, decErr := domain.DecryptTOTPSecret(nil, userID, []byte("anything")); decErr == nil {
-		t.Fatal("expected nil keyring DecryptTOTPSecret without legacy keys to fail")
+		t.Fatal("expected nil keyring DecryptTOTPSecret to fail")
 	}
 
 	// 1. Keyring round-trip emits versioned SealedEnvelope JSON.
@@ -84,41 +82,19 @@ func TestTOTPCryptoKeyringRotationAndLegacyFallback(t *testing.T) {
 		t.Fatalf("DecryptTOTPSecret(v2) = (%q, %v), want %q", decV2, decErr, secret)
 	}
 
-	// Dropping v1 from previous keys rejects v1 envelopes without falling through to legacy decrypt.
+	// Dropping v1 from previous keys rejects v1 envelopes.
 	krV2Only, err := crypto.NewKeyringFromSecret("v2", keyV2, nil)
 	if err != nil {
 		t.Fatalf("NewKeyringFromSecret(v2-only): %v", err)
 	}
-	if _, decErr := domain.DecryptTOTPSecret(krV2Only, userID, ctV1, keyV2, keyV1); decErr == nil {
+	if _, decErr := domain.DecryptTOTPSecret(krV2Only, userID, ctV1); decErr == nil {
 		t.Fatal("expected retired v1 SealedEnvelope to fail decryption when v1 is removed from keyring")
 	}
 
-	// 3. Read-only legacy raw-ciphertext compatibility (both pre-keyring HKDF-SHA-384 and legacy SHA-256)
-	// remains functional even after rotating primary key to v2!
+	// 3. Raw non-envelope ciphertexts and malformed envelopes must be rejected cleanly.
 	idBytes := userID.UUID()
-	legacyHKDFDerived, err := hkdf.Key(sha512.New384, []byte(keyV1), nil, "memoh.iam.totp.v1", 32)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hkdfBlock, err := aes.NewCipher(legacyHKDFDerived)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hkdfGCM, err := cipher.NewGCMWithRandomNonce(hkdfBlock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// #nosec G407 -- cipher.NewGCMWithRandomNonce generates a fresh random nonce internally when nonce is nil.
-	legacyHKDFCT := hkdfGCM.Seal(nil, nil, []byte(secret), idBytes[:])
-	if legacyOut, decErr := domain.DecryptTOTPSecret(krV2, userID, legacyHKDFCT, keyV2, keyV1); decErr != nil || legacyOut != secret {
-		t.Fatalf("legacy HKDF raw ciphertext decrypt failed: err=%v got=%q want=%q", decErr, legacyOut, secret)
-	}
-	if _, decErr := domain.DecryptTOTPSecret(krV2, public.NewUserID(), legacyHKDFCT, keyV2, keyV1); decErr == nil {
-		t.Fatal("expected wrong user AAD to fail legacy HKDF decryption")
-	}
-
-	legacySum := sha256.Sum256([]byte(keyV1))
-	block, err := aes.NewCipher(legacySum[:])
+	rawKey := sha256.Sum256([]byte(keyV1))
+	block, err := aes.NewCipher(rawKey[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,12 +106,22 @@ func TestTOTPCryptoKeyringRotationAndLegacyFallback(t *testing.T) {
 	if _, randErr := rand.Read(nonce); randErr != nil {
 		t.Fatal(randErr)
 	}
-	legacySHA256CT := gcm.Seal(nonce, nonce, []byte(secret), idBytes[:])
-	if legacyOut, decErr := domain.DecryptTOTPSecret(krV2, userID, legacySHA256CT, keyV2, keyV1); decErr != nil || legacyOut != secret {
-		t.Fatalf("legacy SHA-256 raw ciphertext decrypt failed: err=%v got=%q want=%q", decErr, legacyOut, secret)
-	}
-	if _, decErr := domain.DecryptTOTPSecret(krV2, public.NewUserID(), legacySHA256CT, keyV2, keyV1); decErr == nil {
-		t.Fatal("expected wrong user AAD to fail legacy SHA-256 decryption")
+	rawGCMCT := gcm.Seal(nonce, nonce, []byte(secret), idBytes[:])
+
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{name: "empty", raw: nil},
+		{name: "raw_aes_gcm_ciphertext", raw: rawGCMCT},
+		{name: "arbitrary_bytes", raw: []byte("raw-ciphertext-bytes")},
+		{name: "empty_json_object", raw: []byte("{}")},
+		{name: "null_json", raw: []byte("null")},
+		{name: "malformed_json", raw: []byte("{not-json")},
+	} {
+		if _, decErr := domain.DecryptTOTPSecret(krV2, userID, tc.raw); decErr == nil {
+			t.Fatalf("expected non-envelope ciphertext %q to fail decryption", tc.name)
+		}
 	}
 
 	// TOTP step generation and matching + recovery code HMAC.

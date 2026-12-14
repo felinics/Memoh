@@ -1,12 +1,9 @@
 package domain
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/sha512"
 	"encoding/base32"
 	"encoding/json/v2"
 	"slices"
@@ -23,8 +20,6 @@ import (
 )
 
 const (
-	// MinTOTPEncryptionKeyBytes is the minimum secret length accepted for TOTP secret encryption.
-	MinTOTPEncryptionKeyBytes = 32
 	// TOTPPeriodSeconds is the RFC 6238 TOTP time-step duration.
 	TOTPPeriodSeconds = 30
 	// TOTPCodeDigits is the expected length of a 6-digit TOTP code.
@@ -33,11 +28,9 @@ const (
 	DefaultRecoveryCodeCount = 10
 
 	totpKeyringPurpose         = "iam.totp.secret"
-	legacyTOTPHKDFInfo         = "memoh.iam.totp.v1"
 	recoveryPepperHKDFSalt     = "memoh.iam.recovery_codes.salt.v1"
 	recoveryPepperHKDFInfo     = "memoh.iam.recovery_code_pepper.v1"
 	recoveryPepperDerivedBytes = 32
-	totpAES256KeyBytes         = 32
 	recoveryCodeAlphabet       = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	recoveryCodeEntropyBytes   = 10
 	recoveryCodeLen            = 16
@@ -84,95 +77,26 @@ func EncryptTOTPSecret(keyring *crypto.Keyring, userID public.UserID, plaintextS
 	return raw, nil
 }
 
-// DecryptTOTPSecret decrypts a TOTP secret sealed by EncryptTOTPSecret using keyring,
-// falling back to read-only legacy raw-ciphertext decryption across legacyKeys so
-// pre-keyring database rows remain readable during zero-downtime key rotation.
-func DecryptTOTPSecret(keyring *crypto.Keyring, userID public.UserID, ciphertext []byte, legacyKeys ...string) (string, error) {
-	if keyring == nil && len(legacyKeys) == 0 {
+// DecryptTOTPSecret decrypts a versioned SealedEnvelope TOTP secret sealed by EncryptTOTPSecret using keyring.
+func DecryptTOTPSecret(keyring *crypto.Keyring, userID public.UserID, ciphertext []byte) (string, error) {
+	if keyring == nil {
 		return "", apperr.New(apperr.KindInternal, public.CodeStoreFailed, "TOTP encryption key is not configured")
 	}
 	if len(ciphertext) == 0 {
 		return "", apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid encrypted TOTP secret")
 	}
-	if env, ok := unmarshalTOTPSealedEnvelope(ciphertext); ok {
-		if keyring == nil {
-			return "", apperr.New(apperr.KindInternal, public.CodeStoreFailed, "TOTP encryption key is not configured")
-		}
-		pt, decErr := keyring.Decrypt(totpKeyringPurpose, env, userID.UUID().String())
-		if decErr != nil {
-			return "", apperr.Wrap(decErr, apperr.KindInternal, public.CodeStoreFailed, "failed to decrypt TOTP secret")
-		}
-		return string(pt), nil
-	}
-	return decryptLegacyTOTPSecret(userID, ciphertext, legacyKeys)
-}
-
-func unmarshalTOTPSealedEnvelope(ciphertext []byte) (crypto.SealedEnvelope, bool) {
-	if len(ciphertext) == 0 || ciphertext[0] != '{' {
-		return crypto.SealedEnvelope{}, false
-	}
 	var env crypto.SealedEnvelope
-	if err := json.Unmarshal(ciphertext, &env); err != nil || env.IsZero() {
-		return crypto.SealedEnvelope{}, false
+	if err := json.Unmarshal(ciphertext, &env); err != nil {
+		return "", apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "invalid encrypted TOTP secret")
 	}
-	return env, true
-}
-
-func decryptLegacyTOTPSecret(userID public.UserID, ciphertext []byte, legacyKeys []string) (string, error) {
-	id := userID.UUID()
-	for _, keyMaterial := range legacyKeys {
-		if len(keyMaterial) < MinTOTPEncryptionKeyBytes {
-			continue
-		}
-		if pt, ok := decryptLegacyTOTPHKDF(keyMaterial, id[:], ciphertext); ok {
-			return pt, nil
-		}
-		if pt, ok := decryptLegacyTOTPSHA256(keyMaterial, id[:], ciphertext); ok {
-			return pt, nil
-		}
+	if env.IsZero() {
+		return "", apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid encrypted TOTP secret")
 	}
-	return "", apperr.New(apperr.KindInternal, public.CodeStoreFailed, "failed to decrypt TOTP secret")
-}
-
-func decryptLegacyTOTPHKDF(keyMaterial string, aad, ciphertext []byte) (string, bool) {
-	derived, err := hkdf.Key(sha512.New384, []byte(keyMaterial), nil, legacyTOTPHKDFInfo, totpAES256KeyBytes)
-	if err != nil {
-		return "", false
+	pt, decErr := keyring.Decrypt(totpKeyringPurpose, env, userID.UUID().String())
+	if decErr != nil {
+		return "", apperr.Wrap(decErr, apperr.KindInternal, public.CodeStoreFailed, "failed to decrypt TOTP secret")
 	}
-	block, err := aes.NewCipher(derived)
-	if err != nil {
-		return "", false
-	}
-	gcm, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil || len(ciphertext) < gcm.NonceSize()+gcm.Overhead() {
-		return "", false
-	}
-	pt, err := gcm.Open(nil, nil, ciphertext, aad)
-	if err != nil {
-		return "", false
-	}
-	return string(pt), true
-}
-
-func decryptLegacyTOTPSHA256(keyMaterial string, aad, ciphertext []byte) (string, bool) {
-	key := sha256.Sum256([]byte(keyMaterial))
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return "", false
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", false
-	}
-	n := gcm.NonceSize()
-	if len(ciphertext) < n+gcm.Overhead() {
-		return "", false
-	}
-	pt, err := gcm.Open(nil, ciphertext[:n], ciphertext[n:], aad)
-	if err != nil {
-		return "", false
-	}
-	return string(pt), true
+	return string(pt), nil
 }
 
 // MatchTOTPStep validates code against secret at now (+/- 1 step window) and returns the matched step counter.
