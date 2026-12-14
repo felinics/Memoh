@@ -92,7 +92,7 @@ export const useChatStore = defineStore('chat', () => {
     normalizeTarget: normalizedChatViewTarget,
     isFocusedTarget: isFocusedChatTarget,
     chatView, transcriptForTarget, sessionTranscript, transcriptForTurn,
-    messages, loadingMessages, loadingOlder, hasMoreOlder, hasLoadedOlder,
+    messages, loadingMessages, loadingOlder, hasMoreOlder, olderLoadFailed, hasLoadedOlder,
     clearHistoryView, prepareForInitialization, markHistoryEmpty,
     refreshCurrentSession, resyncRuntimeTranscript, retryInitialSessionLoad, loadInitialMessages, fetchSessionWindow,
     loadOlderMessages, findMessageIdByExternalId, locateMessageByExternalId,
@@ -600,7 +600,7 @@ export const useChatStore = defineStore('chat', () => {
     pendingExternalAgentMatchesInput,
     sessionId, hasExplicitSessionSelection, currentBotId, bots,
     activeChatTarget, isSessionStreaming,
-    loadingChats, loadingMessages, loadingOlder, hasMoreOlder,
+    loadingChats, loadingMessages, loadingOlder, hasMoreOlder, olderLoadFailed,
     // Exposed for tests only — do not branch on this in components. The
     // leading underscore reflects the test-only contract at the call site.
     _hasLoadedOlder: hasLoadedOlder,
