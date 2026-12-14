@@ -224,9 +224,9 @@ func TestFakeGlobalTransactorAndFakeTransactorOptsAndHooks(t *testing.T) {
 		if err := f.WithinGlobalRead(t.Context(), readOpts, func(context.Context, db.GlobalReader) error { return nil }); err != nil {
 			t.Fatalf("WithinGlobalRead failed: %v", err)
 		}
-		if f.GlobalReadCalls != 1 || f.LastGlobalReadOpts != readOpts || f.LastReadOpts != readOpts {
-			t.Fatalf("unexpected global read state: calls=%d lastGlobal=%v lastLegacy=%v",
-				f.GlobalReadCalls, f.LastGlobalReadOpts, f.LastReadOpts)
+		if f.GlobalReadCalls != 1 || f.LastGlobalReadOpts != readOpts {
+			t.Fatalf("unexpected global read state: calls=%d lastGlobal=%v",
+				f.GlobalReadCalls, f.LastGlobalReadOpts)
 		}
 	})
 
@@ -260,8 +260,8 @@ func TestFakeGlobalTransactorAndFakeTransactorOptsAndHooks(t *testing.T) {
 		if err := ft.WithinGlobalRead(t.Context(), readOpts, func(context.Context, db.GlobalReader) error { return nil }); err != nil {
 			t.Fatalf("WithinGlobalRead failed: %v", err)
 		}
-		if ft.LastGlobalReadOpts != readOpts || ft.LastReadOpts != readOpts {
-			t.Fatalf("unexpected FakeTransactor read opts: global=%v legacy=%v", ft.LastGlobalReadOpts, ft.LastReadOpts)
+		if ft.LastGlobalReadOpts != readOpts {
+			t.Fatalf("unexpected FakeTransactor read opts: global=%v", ft.LastGlobalReadOpts)
 		}
 
 		// Verify concurrent global transactions are race-free.

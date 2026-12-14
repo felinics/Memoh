@@ -44,8 +44,6 @@ type FakeGlobalTransactor struct {
 	LastGlobalTxOpts *db.TxOptions
 	// LastGlobalReadOpts records the most recent TxOptions passed to WithinGlobalRead.
 	LastGlobalReadOpts *db.TxOptions
-	// LastReadOpts records the most recent TxOptions passed to WithinGlobalRead (mirrors LastGlobalReadOpts).
-	LastReadOpts *db.TxOptions
 	// Committed counts WithinGlobalTx invocations that completed without error.
 	Committed int
 	// RolledBack counts WithinGlobalTx invocations that returned an error.
@@ -83,8 +81,6 @@ type FakeTransactor struct {
 	LastGlobalTxOpts *db.TxOptions
 	// LastGlobalReadOpts records the most recent TxOptions passed to WithinGlobalRead.
 	LastGlobalReadOpts *db.TxOptions
-	// LastReadOpts records the most recent TxOptions passed to WithinGlobalRead (mirrors LastGlobalReadOpts).
-	LastReadOpts *db.TxOptions
 	// Committed counts WithinGlobalTx invocations that completed without error.
 	Committed int
 	// RolledBack counts WithinGlobalTx invocations that returned an error.
@@ -133,7 +129,6 @@ type fakeGlobalState struct {
 	readCalls    *int
 	lastTxOpts   **db.TxOptions
 	lastReadOpts **db.TxOptions
-	legacyRead   **db.TxOptions
 	committed    *int
 	rolledBack   *int
 	injectErr    *error
@@ -347,7 +342,6 @@ func (f *FakeGlobalTransactor) globalState() fakeGlobalState {
 		readCalls:    &f.GlobalReadCalls,
 		lastTxOpts:   &f.LastGlobalTxOpts,
 		lastReadOpts: &f.LastGlobalReadOpts,
-		legacyRead:   &f.LastReadOpts,
 		committed:    &f.Committed,
 		rolledBack:   &f.RolledBack,
 		injectErr:    &f.InjectError,
@@ -380,7 +374,6 @@ func (f *FakeTransactor) globalState() fakeGlobalState {
 		readCalls:    &f.GlobalReadCalls,
 		lastTxOpts:   &f.LastGlobalTxOpts,
 		lastReadOpts: &f.LastGlobalReadOpts,
-		legacyRead:   &f.LastReadOpts,
 		committed:    &f.Committed,
 		rolledBack:   &f.RolledBack,
 		injectErr:    &f.InjectError,
@@ -499,7 +492,6 @@ func (s fakeGlobalState) runRead(
 	s.mu.Lock()
 	*s.readCalls++
 	*s.lastReadOpts = opts
-	*s.legacyRead = opts
 	injErr := *s.injectErr
 	s.mu.Unlock()
 
