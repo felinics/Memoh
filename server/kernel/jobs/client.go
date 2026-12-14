@@ -33,14 +33,15 @@ const (
 	traceStateHeader          = "tracestate"
 	requestIDMetadataKey      = "request_id"
 	riverMigrateUnlockTimeout = 10 * time.Second
-	migratorPoolMaxConns      = int32(2)
+	txRollbackTimeout         = 5 * time.Second
+	migratorPoolMaxConns      = int32(1)
 	migratorPoolName          = "migrator"
 )
 
 var pgIdentifierRegex = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 // MigrateOptions configures target PostgreSQL schema, advisory lock namespace, and optional
-// least-privilege role grants for MigrateSchema and MigrateWithConfig.
+// least-privilege role grants for MigrateWithConfig.
 type MigrateOptions struct {
 	// Schema names the target PostgreSQL schema for River tables (defaults to "public" when empty).
 	Schema string
@@ -69,22 +70,29 @@ type validatedMigrateOptions struct {
 	hasGrants     bool
 }
 
-// MigrateSchema applies River's internal schema migrations using migratorPool
-// and optionally grants least-privilege table/sequence access to the configured roles.
-func MigrateSchema(ctx context.Context, migratorPool *pgxpool.Pool, opts MigrateOptions) error {
-	if migratorPool == nil {
-		return errors.New("jobs: MigrateSchema requires a non-nil migratorPool")
+// MigrateWithConfig validates cfg and opts, acquires a PostgreSQL session advisory lock on a
+// dedicated connection, lazily opens a single-connection migrator pool (MaxConns=1, MinConns=0,
+// PoolName="migrator", DisablePoolStats=true) strictly for River schema migrations, applies
+// optional least-privilege role grants on the lock session, and closes all connections before returning.
+func MigrateWithConfig(ctx context.Context, cfg db.MigrateConfig, opts MigrateOptions) error {
+	if err := cfg.Validate(); err != nil {
+		return err
 	}
 	vOpts, err := validateMigrateOptions(opts)
 	if err != nil {
 		return err
 	}
-
-	lockConn, err := migratorPool.Acquire(ctx)
+	migPool, err := db.Open(ctx, buildMigratorPoolConfig(cfg))
 	if err != nil {
-		return fmt.Errorf("jobs: acquire river migration lock conn: %w", err)
+		return fmt.Errorf("jobs: open migrator pool: %w", err)
 	}
-	defer lockConn.Release()
+	defer migPool.Close()
+
+	lockConn, err := openMigrationLockConn(ctx, migPool.RawPool())
+	if err != nil {
+		return err
+	}
+	defer closeMigrationLockConn(ctx, lockConn)
 
 	lockID, err := acquireMigrationAdvisoryLock(ctx, lockConn, vOpts.lockKey)
 	if err != nil {
@@ -95,37 +103,13 @@ func MigrateSchema(ctx context.Context, migratorPool *pgxpool.Pool, opts Migrate
 	if schemaErr := ensureMigrationSchemaExists(ctx, lockConn, vOpts.schema); schemaErr != nil {
 		return schemaErr
 	}
-
-	migrator, err := rivermigrate.New(riverpgxv5.New(migratorPool), &rivermigrate.Config{
-		Schema: vOpts.schema,
-	})
-	if err != nil {
-		return fmt.Errorf("jobs: create river migrator: %w", err)
-	}
-	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		return fmt.Errorf("jobs: migrate river schema %q: %w", vOpts.schema, err)
+	if err := runRiverMigrations(ctx, migPool, vOpts.schema); err != nil {
+		return err
 	}
 	if !vOpts.hasGrants {
 		return nil
 	}
-	return applyRiverRoleGrants(ctx, migratorPool, vOpts)
-}
-
-// MigrateWithConfig validates cfg and opts, opens a short-lived migrator pool (MaxConns=2, MinConns=0,
-// PoolName="migrator", DisablePoolStats=true), runs MigrateSchema, and closes the pool before returning.
-func MigrateWithConfig(ctx context.Context, cfg db.MigrateConfig, opts MigrateOptions) error {
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
-	if _, err := validateMigrateOptions(opts); err != nil {
-		return err
-	}
-	migPool, err := db.Open(ctx, buildMigratorPoolConfig(cfg))
-	if err != nil {
-		return fmt.Errorf("jobs: open migrator pool: %w", err)
-	}
-	defer migPool.Close()
-	return MigrateSchema(ctx, migPool.RawPool(), opts)
+	return applyRiverRoleGrants(ctx, lockConn, vOpts)
 }
 
 // Start syncs durable periodic schedules (when registered), begins background River polling,
@@ -282,7 +266,10 @@ func (c *Client) WaitUntilIdle(ctx context.Context, timeout time.Duration) error
 		select {
 		case <-waitCtx.Done():
 			return fmt.Errorf("jobs: WaitUntilIdle timed out: %w", waitCtx.Err())
-		case <-subCh:
+		case _, ok := <-subCh:
+			if !ok {
+				subCh = nil
+			}
 		case <-ticker.C:
 		}
 	}
@@ -460,7 +447,39 @@ func dedupeRoleLists(lists ...[]string) []string {
 	return out
 }
 
-func acquireMigrationAdvisoryLock(ctx context.Context, conn *pgxpool.Conn, lockKey string) (int64, error) {
+// openMigrationLockConn dials a dedicated short-lived session from migratorPool's validated
+// ConnConfig so waiting migrators hold only this lock session and never open or starve migratorPool.
+func openMigrationLockConn(ctx context.Context, migratorPool *pgxpool.Pool) (*pgx.Conn, error) {
+	poolCfg := migratorPool.Config()
+	if poolCfg == nil || poolCfg.ConnConfig == nil {
+		return nil, errors.New("jobs: migratorPool has nil config")
+	}
+	connCfg := poolCfg.ConnConfig.Copy()
+	if poolCfg.BeforeConnect != nil {
+		if err := poolCfg.BeforeConnect(ctx, connCfg); err != nil {
+			return nil, fmt.Errorf("jobs: prepare river migration lock conn: %w", err)
+		}
+	}
+	conn, err := pgx.ConnectConfig(ctx, connCfg)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: connect river migration lock conn: %w", err)
+	}
+	if poolCfg.AfterConnect != nil {
+		if err := poolCfg.AfterConnect(ctx, conn); err != nil {
+			closeMigrationLockConn(ctx, conn)
+			return nil, fmt.Errorf("jobs: initialize river migration lock conn: %w", err)
+		}
+	}
+	return conn, nil
+}
+
+func closeMigrationLockConn(ctx context.Context, conn *pgx.Conn) {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), riverMigrateUnlockTimeout)
+	defer cancel()
+	_ = conn.Close(closeCtx)
+}
+
+func acquireMigrationAdvisoryLock(ctx context.Context, conn *pgx.Conn, lockKey string) (int64, error) {
 	var lockID int64
 	if err := conn.QueryRow(ctx, "SELECT hashtextextended($1, 0)", lockKey).Scan(&lockID); err != nil {
 		return 0, fmt.Errorf("jobs: compute river migration lock key: %w", err)
@@ -471,14 +490,14 @@ func acquireMigrationAdvisoryLock(ctx context.Context, conn *pgxpool.Conn, lockK
 	return lockID, nil
 }
 
-func releaseMigrationAdvisoryLock(ctx context.Context, conn *pgxpool.Conn, lockID int64) {
+func releaseMigrationAdvisoryLock(ctx context.Context, conn *pgx.Conn, lockID int64) {
 	unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), riverMigrateUnlockTimeout)
 	defer cancel()
-	// Best-effort explicit unlock; pool teardown also releases session advisory locks on disconnect.
+	// Best-effort explicit unlock; closing the dedicated connection also releases session advisory locks.
 	_, _ = conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", lockID)
 }
 
-func ensureMigrationSchemaExists(ctx context.Context, conn *pgxpool.Conn, schema string) error {
+func ensureMigrationSchemaExists(ctx context.Context, conn *pgx.Conn, schema string) error {
 	if schema == defaultSchemaName {
 		return nil
 	}
@@ -496,12 +515,35 @@ func ensureMigrationSchemaExists(ctx context.Context, conn *pgxpool.Conn, schema
 	return nil
 }
 
-func applyRiverRoleGrants(ctx context.Context, pool *pgxpool.Pool, opts validatedMigrateOptions) error {
-	tx, err := pool.Begin(ctx)
+func runRiverMigrations(ctx context.Context, migPool *db.Pool, schema string) error {
+	// Close the single-connection River migration pool before releasing the advisory lock
+	// so waiting migrators never overlap with idle pool connections.
+	defer migPool.Close()
+
+	migrator, err := rivermigrate.New(riverpgxv5.New(migPool.RawPool()), &rivermigrate.Config{
+		Schema: schema,
+	})
+	if err != nil {
+		return fmt.Errorf("jobs: create river migrator: %w", err)
+	}
+	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
+		return fmt.Errorf("jobs: migrate river schema %q: %w", schema, err)
+	}
+	return nil
+}
+
+func rollbackTx(ctx context.Context, tx pgx.Tx) {
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txRollbackTimeout)
+	defer cancel()
+	_ = tx.Rollback(rbCtx)
+}
+
+func applyRiverRoleGrants(ctx context.Context, conn *pgx.Conn, opts validatedMigrateOptions) error {
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("jobs: begin river grant tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer rollbackTx(ctx, tx)
 
 	existingRoles, err := queryExistingPGRoles(ctx, tx, opts.allRoles)
 	if err != nil {

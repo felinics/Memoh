@@ -856,7 +856,7 @@ func TestMigrateWithConfigValidationAndPoolConfig(t *testing.T) {
 	}
 
 	poolCfg := buildMigratorPoolConfig(cfg)
-	if poolCfg.MaxConns != 2 || poolCfg.MinConns != 0 || poolCfg.PoolName != "migrator" || !poolCfg.DisablePoolStats {
+	if poolCfg.MaxConns != 1 || poolCfg.MinConns != 0 || poolCfg.PoolName != "migrator" || !poolCfg.DisablePoolStats {
 		t.Fatalf("unexpected migrator pool bounds: max=%d min=%d name=%q disableStats=%v",
 			poolCfg.MaxConns, poolCfg.MinConns, poolCfg.PoolName, poolCfg.DisablePoolStats)
 	}

@@ -878,7 +878,7 @@ func (s *periodicScheduler) Sync(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("jobs: begin periodic schedule sync tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(syncCtx)) }()
+	defer rollbackTx(syncCtx, tx)
 
 	now := s.nowFn().UTC()
 	for _, id := range s.sortedIDs {
@@ -1062,7 +1062,7 @@ func (s *periodicScheduler) tickOnce(ctx context.Context) (int, bool, error) {
 	if err != nil {
 		return 0, false, fmt.Errorf("jobs: begin periodic tick tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(txCtx)) }()
+	defer rollbackTx(txCtx, tx)
 
 	now := s.nowFn().UTC()
 	claimed, err := queryClaimedSchedules(txCtx, tx, s.queries.claimDueOrTriggered, s.sortedIDs, now)

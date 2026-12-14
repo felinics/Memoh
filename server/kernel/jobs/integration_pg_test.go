@@ -16,11 +16,11 @@ import (
 
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/attribute"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
+	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
@@ -186,29 +186,32 @@ func TestMultiSchemaIsolationAndLeastPrivilegeRolesPostgres18(t *testing.T) {
 	td := cluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
-	// 1. Concurrent/repeated MigrateSchema on agent_core is idempotent under advisory locking.
-	migPool, err := pgxpool.New(ctx, td.Migrator)
-	if err != nil {
-		t.Fatalf("open migrator pool: %v", err)
-	}
-	t.Cleanup(migPool.Close)
-	var migWG sync.WaitGroup
-	migErrs := make([]error, 4)
-	for i := range 4 {
-		migWG.Go(func() {
-			migErrs[i] = MigrateSchema(ctx, migPool, MigrateOptions{
-				Schema:        agentSchema,
-				LockNamespace: "test.migrate.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant"},
-				ReadOnlyRoles: []string{"role_admin_ro"},
+	// 1. Concurrent/repeated MigrateWithConfig is idempotent and deadlock-free under PostgreSQL
+	// advisory locking on both an already-migrated schema and a fresh unmigrated schema.
+	const freshConcurrentSchema = "fresh_concurrent_jobs"
+	migCfg := db.DefaultMigrateConfig()
+	migCfg.DSN = config.NewSecret(td.Migrator)
+	for _, targetSchema := range []string{agentSchema, freshConcurrentSchema} {
+		migCtx, migCancel := context.WithTimeout(ctx, 15*time.Second)
+		var migWG sync.WaitGroup
+		migErrs := make([]error, 4)
+		for i := range 4 {
+			migWG.Go(func() {
+				migErrs[i] = MigrateWithConfig(migCtx, migCfg, MigrateOptions{
+					Schema:        targetSchema,
+					LockNamespace: "test.migrate.river",
+					WorkerRoles:   []string{"role_worker"},
+					EnqueuerRoles: []string{"role_app_tenant"},
+					ReadOnlyRoles: []string{"role_admin_ro"},
+				})
 			})
-		})
-	}
-	migWG.Wait()
-	for i, mErr := range migErrs {
-		if mErr != nil {
-			t.Fatalf("concurrent MigrateSchema[%d] failed: %v", i, mErr)
+		}
+		migWG.Wait()
+		migCancel()
+		for i, mErr := range migErrs {
+			if mErr != nil {
+				t.Fatalf("concurrent MigrateWithConfig(%s)[%d] failed: %v", targetSchema, i, mErr)
+			}
 		}
 	}
 
@@ -709,8 +712,9 @@ func TestClientRuntimeControlsSnoozeBackoffDiscardAndPanicStackPostgres18(t *tes
 	// 2. Enqueue scoped, snooze, custom backoff, cancel-discard, error-discard, and panic-discard jobs.
 	teamID := uuid.NewV7().String()
 	userID := uuid.NewV7().String()
-	if _, iErr := client.Insert(ctx, pgScopedJobArgs{Key: "s1", TeamID: teamID, UserID: userID}, nil); iErr != nil {
-		t.Fatalf("Insert scoped: %v", iErr)
+	scopedRes, err := client.Insert(ctx, pgScopedJobArgs{Key: "s1", TeamID: teamID, UserID: userID}, nil)
+	if err != nil {
+		t.Fatalf("Insert scoped: %v", err)
 	}
 	snoozeRes, err := client.Insert(ctx, pgSnoozeJobArgs{Key: "sn1"}, nil)
 	if err != nil {
@@ -744,12 +748,14 @@ func TestClientRuntimeControlsSnoozeBackoffDiscardAndPanicStackPostgres18(t *tes
 
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
+		scInfo, scErr := client.GetJob(ctx, scopedRes.JobID)
 		pInfo, pErr := client.GetJob(ctx, panicRes.JobID)
 		bInfo, bErr := client.GetJob(ctx, backoffRes.JobID)
 		snInfo, snErr := client.GetJob(ctx, snoozeRes.JobID)
 		cInfo, cErr := client.GetJob(ctx, cancelRes.JobID)
 		eInfo, eErr := client.GetJob(ctx, errDiscardRes.JobID)
-		if pErr == nil && bErr == nil && snErr == nil && cErr == nil && eErr == nil &&
+		if scErr == nil && pErr == nil && bErr == nil && snErr == nil && cErr == nil && eErr == nil &&
+			scInfo.State == JobStateCompleted &&
 			pInfo.State == JobStateDiscarded &&
 			bInfo.State == JobStateRetryable &&
 			snInfo.State == JobStateCompleted &&
