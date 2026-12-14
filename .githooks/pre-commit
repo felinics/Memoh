@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Ensure mise-managed tools (gitleaks, gofmt, golangci-lint) are reachable from GUI/IDE Git clients.
-for dir in "${MISE_DATA_DIR:-${HOME}/.local/share/mise}/shims" "${HOME}/.local/bin" "/opt/homebrew/bin"; do
+# Ensure mise-managed tools (gitleaks, golangci-lint) take precedence over global installs, including from GUI/IDE Git clients.
+for dir in "/opt/homebrew/bin" "${HOME}/.local/bin" "${MISE_DATA_DIR:-${HOME}/.local/share/mise}/shims"; do
   if [ -d "${dir}" ]; then
     case ":${PATH}:" in
       *":${dir}:"*) ;;
@@ -15,16 +15,83 @@ export PATH
 repo_root="$(git rev-parse --show-toplevel)"
 cd "${repo_root}"
 
-# 1. Block accidentally force-added local override or private key files.
-staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
-if [ -n "${staged_files}" ]; then
-  forbidden="$(printf '%s\n' "${staged_files}" | grep -E '(^|/)(mise\.local\.toml|\.env\.local|\.worktree\.env)$|\.local\.yaml$|\.(pem|key)$' || true)"
-  if [ -n "${forbidden}" ]; then
-    echo "pre-commit: refusing to commit local override or secret file(s):" >&2
-    printf '%s\n' "${forbidden}" | sed 's/^/  /' >&2
-    echo "Unstage them with: git reset HEAD <file>" >&2
-    exit 1
+is_forbidden_local_file() {
+  case "$1" in
+    mise.local.toml|*/mise.local.toml|.env.local|*/.env.local|.worktree.env|*/.worktree.env|*.local.yaml|*.pem|*.key)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+check_go_format() {
+  local fmt_out=""
+  local rc=0
+  if command -v mise >/dev/null 2>&1; then
+    fmt_out="$(GOWORK=off mise exec -- golangci-lint fmt -d "$@")" || rc=$?
+    if [ "${rc}" -ne 0 ] || [ -n "${fmt_out}" ]; then
+      [ -n "${fmt_out}" ] && printf '%s\n' "${fmt_out}" >&2
+      echo "pre-commit: Go formatting drift detected (gofumpt/gci); run 'mise run fmt'" >&2
+      return 1
+    fi
+  elif command -v golangci-lint >/dev/null 2>&1; then
+    fmt_out="$(GOWORK=off golangci-lint fmt -d "$@")" || rc=$?
+    if [ "${rc}" -ne 0 ] || [ -n "${fmt_out}" ]; then
+      [ -n "${fmt_out}" ] && printf '%s\n' "${fmt_out}" >&2
+      echo "pre-commit: Go formatting drift detected (gofumpt/gci); run 'mise run fmt'" >&2
+      return 1
+    fi
+  else
+    fmt_out="$(gofmt -l "$@")"
+    if [ -n "${fmt_out}" ]; then
+      echo "pre-commit: unformatted Go file(s) detected:" >&2
+      printf '%s\n' "${fmt_out}" | sed 's/^/  /' >&2
+      echo "Format them with: gofmt -w <file>" >&2
+      return 1
+    fi
   fi
+}
+
+forbidden_files=()
+staged_go=()
+has_go_change=0
+has_any_staged=0
+
+while IFS= read -r -d '' file; do
+  [ -z "${file}" ] && continue
+  has_any_staged=1
+
+  if [ -e "${file}" ] || [ -L "${file}" ]; then
+    if is_forbidden_local_file "${file}"; then
+      forbidden_files+=("${file}")
+    fi
+  fi
+
+  case "${file}" in
+    .golangci.yml|go.mod|go.sum)
+      has_go_change=1
+      ;;
+    *.go)
+      has_go_change=1
+      if [ -f "${file}" ]; then
+        staged_go+=("${file}")
+      fi
+      ;;
+  esac
+done < <(git diff --no-renames --cached --name-only -z)
+
+if [ "${has_any_staged}" -eq 0 ]; then
+  exit 0
+fi
+
+# 1. Block accidentally force-added local override or private key files.
+if [ "${#forbidden_files[@]}" -gt 0 ]; then
+  echo "pre-commit: refusing to commit local override or secret file(s):" >&2
+  printf '  %s\n' "${forbidden_files[@]}" >&2
+  echo "Unstage them with: git reset HEAD <file>" >&2
+  exit 1
 fi
 
 # 2. Scan staged diff for leaked secrets when gitleaks is installed.
@@ -36,28 +103,13 @@ if command -v gitleaks >/dev/null 2>&1; then
   gitleaks "${gitleaks_args[@]}"
 fi
 
-# 3. Fast formatting & incremental diff linter ONLY when Go files changed (added, modified, or deleted).
-has_go_change=0
-staged_go=()
-while IFS= read -r -d '' file; do
-  has_go_change=1
-  if [ -f "${file}" ]; then
-    staged_go+=("${file}")
-  fi
-done < <(git diff --cached --name-only -z -- '*.go')
-
+# 3. Formatting (gofumpt/gci aligned with CI fmt:check) & package-level golangci-lint ONLY when Go files or configs changed.
 if [ "${#staged_go[@]}" -gt 0 ]; then
-  unformatted="$(gofmt -l "${staged_go[@]}")"
-  if [ -n "${unformatted}" ]; then
-    echo "pre-commit: unformatted Go file(s) detected:" >&2
-    printf '%s\n' "${unformatted}" | sed 's/^/  /' >&2
-    echo "Format them with: gofmt -w <file>" >&2
-    exit 1
-  fi
+  check_go_format "${staged_go[@]}"
 fi
 
 if [ "${has_go_change}" -eq 1 ]; then
   if command -v mise >/dev/null 2>&1 && mise task info lint:diff >/dev/null 2>&1; then
-    GOWORK=off BASE_REV=HEAD mise run lint:diff
+    GOWORK=off STAGED_ONLY=1 BASE_REV=HEAD mise run lint:diff
   fi
 fi

@@ -33,7 +33,7 @@ Standalone open-source module (`github.com/felinics/memoh/v2`) for individuals a
 ### L0 — Fast Inner Loop (No Docker)
 ```sh
 mise run test:fast     # -short -race unit, boundary policy & offline bootstrap tests
-mise run lint:diff     # incremental golangci-lint v2 on changed lines
+mise run lint:diff     # package-level golangci-lint v2 on changed Go packages
 mise run fmt           # gofumpt/gci (golangci-lint fmt) + buf format -w
 ```
 
