@@ -9,6 +9,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
@@ -54,20 +55,20 @@ type Options struct {
 
 type unconfiguredEnqueuer struct{}
 
-func (unconfiguredEnqueuer) Insert(context.Context, kerneljobs.JobArgs, *kerneljobs.InsertOpts) error {
-	return errTeamPurgeSweeperEnqueuerUnconfigured
+func (unconfiguredEnqueuer) Insert(context.Context, kerneljobs.JobArgs, *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
+	return kerneljobs.InsertResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
 }
 
-func (unconfiguredEnqueuer) InsertTx(context.Context, db.WriteTx, kerneljobs.JobArgs, *kerneljobs.InsertOpts) error {
-	return errTeamPurgeSweeperEnqueuerUnconfigured
+func (unconfiguredEnqueuer) InsertTx(context.Context, db.WriteTx, kerneljobs.JobArgs, *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
+	return kerneljobs.InsertResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
 }
 
 func (unconfiguredEnqueuer) InsertMany(context.Context, []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
 	return kerneljobs.BatchResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
 }
 
-func (unconfiguredEnqueuer) InsertManyTx(context.Context, db.WriteTx, []kerneljobs.BatchItem) error {
-	return errTeamPurgeSweeperEnqueuerUnconfigured
+func (unconfiguredEnqueuer) InsertManyTx(context.Context, db.WriteTx, []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
+	return kerneljobs.BatchResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
 }
 
 // Register mounts IAM's team purge task on the default queue, its Type 3 periodic recovery sweeper
@@ -76,7 +77,7 @@ func Register(reg *kerneljobs.Registry, purger TeamPurger, cleaner OperationalCl
 	if reg == nil {
 		return
 	}
-	kerneljobs.RegisterStandardQueues(reg)
+	app.RegisterStandardQueues(reg)
 	if purger != nil {
 		kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.TeamPurgeJobArgs]{
 			Timeout: defaultPurgeTimeout,
@@ -111,6 +112,7 @@ func Register(reg *kerneljobs.Registry, purger TeamPurger, cleaner OperationalCl
 	}
 	kerneljobs.RegisterPeriodicCleanup(reg, kerneljobs.CleanupSpec{
 		ID:          ports.CleanupJobID,
+		Queue:       app.QueueMaintenance,
 		Interval:    interval,
 		Timeout:     timeout,
 		BatchLimit:  batchLimit,
@@ -148,6 +150,7 @@ func BuildTeamPurgeSweeperSpec(
 	}
 	return kerneljobs.FanoutSpec[ports.TeamPurgeCursor, public.TeamID, ports.TeamPurgeJobArgs]{
 		ID:       ports.TeamPurgeSweeperID,
+		Queue:    app.QueueScheduler,
 		Interval: interval,
 		Timeout:  timeout,
 		PageSize: pageSize,

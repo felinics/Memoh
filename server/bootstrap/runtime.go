@@ -12,6 +12,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
@@ -67,12 +68,18 @@ func NewHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger) HTTPServe
 }
 
 // RunMigrations executes Goose SQL migrations (unified primary OLTP schema)
-// and River queue schema migrations using isolated MigrateConfig credentials.
+// and River queue schema migrations using default OSS role grants and isolated MigrateConfig credentials.
 func RunMigrations(ctx context.Context, mainMig db.MigrateConfig) error {
+	return RunMigrationsWithRiverOptions(ctx, mainMig, app.RiverMigrateOptions())
+}
+
+// RunMigrationsWithRiverOptions executes Goose SQL migrations (unified primary OLTP schema)
+// and River queue schema migrations with explicit River migration options (e.g. isolated worker-only grants).
+func RunMigrationsWithRiverOptions(ctx context.Context, mainMig db.MigrateConfig, riverOpts jobs.MigrateOptions) error {
 	if err := db.MigrateUp(ctx, mainMig, migrations.FS, "."); err != nil {
 		return fmt.Errorf("migrate primary sql: %w", err)
 	}
-	if err := jobs.MigrateWithConfig(ctx, mainMig); err != nil {
+	if err := jobs.MigrateWithConfig(ctx, mainMig, riverOpts); err != nil {
 		return fmt.Errorf("migrate river schema: %w", err)
 	}
 	return nil

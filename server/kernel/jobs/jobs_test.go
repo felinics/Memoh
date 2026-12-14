@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/kernel/config"
@@ -25,9 +26,20 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
 )
 
+const testDomainEventsQueue = "domain_events"
+
 type (
 	sampleJobArgs struct {
 		EventID string `json:"event_id"`
+	}
+
+	scopedSampleJobArgs struct {
+		TeamID string `json:"team_id"`
+		UserID string `json:"user_id"`
+	}
+
+	panicDiscardArgs struct {
+		Label string `json:"label"`
 	}
 
 	stubSQLStateError struct {
@@ -42,7 +54,7 @@ func (sampleJobArgs) Kind() string { return "test.traced_job" }
 
 func (sampleJobArgs) InsertPolicy() InsertOpts {
 	return InsertOpts{
-		Queue:       QueueDomainEvents,
+		Queue:       testDomainEventsQueue,
 		MaxAttempts: 5,
 		Tags:        []string{"traced"},
 		Unique: &UniqueOpts{
@@ -54,14 +66,41 @@ func (sampleJobArgs) InsertPolicy() InsertOpts {
 	}
 }
 
+func (scopedSampleJobArgs) Kind() string { return "test.scoped_job" }
+
+func (scopedSampleJobArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{Queue: testDomainEventsQueue, MaxAttempts: 3}
+}
+
+func (a scopedSampleJobArgs) LogScope() (string, string) {
+	return a.TeamID, a.UserID
+}
+
+func (panicDiscardArgs) Kind() string { return "test.panic_discard" }
+
+func (panicDiscardArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{Queue: QueueDefault, MaxAttempts: 2}
+}
+
+//go:noinline
+func triggerBusinessPanicForStackTest() {
+	panic("business boom for stack preservation")
+}
+
 func TestWorkerConfigValidateAndRiverWiring(t *testing.T) {
 	t.Parallel()
 
 	reg := NewRegistry()
-	if got := reg.Queues()[QueueDomainEvents]; got != 12 {
-		t.Fatalf("default domain_events queue workers = %d, want 12", got)
+	if len(reg.Queues()) != 0 {
+		t.Fatalf("NewRegistry() must start with 0 queues, got %v", reg.Queues())
 	}
-	qCustom := reg.DefineQueue("custom_events", 6)
+	reg.DefineQueue(QueueDefault, 24)
+	reg.DefineQueue(testDomainEventsQueue, 12)
+	qCustom := reg.DefineQueueWithConfig("custom_events", QueueConfig{
+		MaxWorkers:        6,
+		FetchPollInterval: 100 * time.Millisecond,
+		FetchCooldown:     20 * time.Millisecond,
+	})
 	RegisterTask(reg, TaskSpec[sampleJobArgs]{
 		Timeout:  30 * time.Second,
 		Recovery: Recovery{Kind: RecoveryDisposable, Reason: "unit test traced job"},
@@ -75,20 +114,37 @@ func TestWorkerConfigValidateAndRiverWiring(t *testing.T) {
 	if cfg.CompletedJobRetentionPeriod != defaultCompletedJobRetentionPeriod {
 		t.Fatalf("DefaultWorkerConfig CompletedJobRetentionPeriod = %v, want %v", cfg.CompletedJobRetentionPeriod, defaultCompletedJobRetentionPeriod)
 	}
-	cfg.DefaultQueueWorkers = 24
-	cfg.QueueWorkers = map[string]int{QueueDomainEvents: 32}
+	cfg.Schema = "custom_river"
+	cfg.LeaderElectionDisabled = true
+	cfg.FetchOnlyKnownKinds = true
+	cfg.QueueWorkers = map[string]int{testDomainEventsQueue: 32}
+	cfg.QueuePolling = map[string]QueuePollingConfig{
+		testDomainEventsQueue: {
+			FetchPollInterval: 75 * time.Millisecond,
+			FetchCooldown:     10 * time.Millisecond,
+		},
+	}
 	cfg.FetchPollInterval = 500 * time.Millisecond
 	cfg.FetchCooldown = 150 * time.Millisecond
 	cfg.JobTimeout = 2 * time.Minute
 	cfg.RescueStuckJobsAfter = 5 * time.Minute
 	cfg.DrainTimeout = 25 * time.Second
+	cfg.CancelledJobRetentionPeriod = 12 * time.Hour
+	cfg.DiscardedJobRetentionPeriod = 48 * time.Hour
 
-	riverCfg, err := buildRiverConfig(reg, cfg)
+	riverCfg, periodicSchema, err := buildRiverConfigWithSchemas(reg, cfg)
 	if err != nil {
-		t.Fatalf("buildRiverConfig failed: %v", err)
+		t.Fatalf("buildRiverConfigWithSchemas failed: %v", err)
+	}
+	if periodicSchema != defaultSchemaName {
+		t.Fatalf("periodicSchema with 0 periodic entries = %q, want %q", periodicSchema, defaultSchemaName)
 	}
 	if !riverCfg.PollOnly {
 		t.Fatal("expected PollOnly=true for transaction-pooling compatibility")
+	}
+	if riverCfg.Schema != "custom_river" || !riverCfg.LeaderElectionDisabled || !riverCfg.FetchOnlyKnownKinds {
+		t.Fatalf("unexpected River isolation flags: schema=%q leaderDisabled=%v fetchKnown=%v",
+			riverCfg.Schema, riverCfg.LeaderElectionDisabled, riverCfg.FetchOnlyKnownKinds)
 	}
 	if len(riverCfg.Middleware) != 1 {
 		t.Fatalf("expected 1 OTel worker middleware in riverCfg.Middleware, got %d", len(riverCfg.Middleware))
@@ -96,25 +152,21 @@ func TestWorkerConfigValidateAndRiverWiring(t *testing.T) {
 	if riverCfg.Queues[QueueDefault].MaxWorkers != 24 {
 		t.Fatalf("default queue MaxWorkers = %d, want 24", riverCfg.Queues[QueueDefault].MaxWorkers)
 	}
-	if riverCfg.Queues[QueueScheduler].MaxWorkers != defaultSchedulerQueueWorkers {
-		t.Fatalf("scheduler queue MaxWorkers = %d, want %d", riverCfg.Queues[QueueScheduler].MaxWorkers, defaultSchedulerQueueWorkers)
+	if qc := riverCfg.Queues["custom_events"]; qc.MaxWorkers != 6 || qc.FetchPollInterval != 100*time.Millisecond || qc.FetchCooldown != 20*time.Millisecond {
+		t.Fatalf("unexpected custom_events QueueConfig: %+v", qc)
 	}
-	if riverCfg.Queues[QueueMaintenance].MaxWorkers != defaultMaintenanceQueueWorkers {
-		t.Fatalf("maintenance queue MaxWorkers = %d, want %d", riverCfg.Queues[QueueMaintenance].MaxWorkers, defaultMaintenanceQueueWorkers)
-	}
-	if riverCfg.Queues["custom_events"].MaxWorkers != 6 {
-		t.Fatalf("custom_events MaxWorkers = %d, want 6", riverCfg.Queues["custom_events"].MaxWorkers)
-	}
-	if riverCfg.Queues[QueueDomainEvents].MaxWorkers != 32 {
-		t.Fatalf("overridden domain_events MaxWorkers = %d, want 32", riverCfg.Queues[QueueDomainEvents].MaxWorkers)
+	if qc := riverCfg.Queues[testDomainEventsQueue]; qc.MaxWorkers != 32 || qc.FetchPollInterval != 75*time.Millisecond || qc.FetchCooldown != 10*time.Millisecond {
+		t.Fatalf("unexpected domain_events overridden QueueConfig: %+v", qc)
 	}
 	if riverCfg.FetchPollInterval != 500*time.Millisecond ||
 		riverCfg.FetchCooldown != 150*time.Millisecond ||
 		riverCfg.JobTimeout != 2*time.Minute ||
 		riverCfg.RescueStuckJobsAfter != 5*time.Minute ||
 		riverCfg.SoftStopTimeout != 25*time.Second ||
-		riverCfg.CompletedJobRetentionPeriod != defaultCompletedJobRetentionPeriod {
-		t.Fatalf("unexpected river.Config timing fields: %+v", riverCfg)
+		riverCfg.CompletedJobRetentionPeriod != defaultCompletedJobRetentionPeriod ||
+		riverCfg.CancelledJobRetentionPeriod != 12*time.Hour ||
+		riverCfg.DiscardedJobRetentionPeriod != 48*time.Hour {
+		t.Fatalf("unexpected river.Config timing/retention fields: %+v", riverCfg)
 	}
 
 	// Zero retention defaults to 24h; -1 disables pruning; other negative values are rejected.
@@ -125,27 +177,131 @@ func TestWorkerConfigValidateAndRiverWiring(t *testing.T) {
 	}
 	disabledRetention := cfg
 	disabledRetention.CompletedJobRetentionPeriod = -1
-	if disCfg, dErr := buildRiverConfig(reg, disabledRetention); dErr != nil || disCfg.CompletedJobRetentionPeriod != -1 {
-		t.Fatalf("-1 CompletedJobRetentionPeriod = (%+v, %v), want -1", disCfg, dErr)
-	}
-	badRetention := cfg
-	badRetention.CompletedJobRetentionPeriod = -5 * time.Second
-	if err := badRetention.Validate(); err == nil {
-		t.Fatal("expected Validate to reject negative completed_job_retention_period != -1")
-	}
-
-	// Rescue must not restart a job within its execution window.
-	badRescue := cfg
-	badRescue.RescueStuckJobsAfter = badRescue.JobTimeout
-	if err := badRescue.Validate(); err == nil {
-		t.Fatal("expected Validate to fail when rescue_stuck_jobs_after <= job_timeout")
+	disabledRetention.CancelledJobRetentionPeriod = -1
+	disabledRetention.DiscardedJobRetentionPeriod = -1
+	if disCfg, dErr := buildRiverConfig(reg, disabledRetention); dErr != nil ||
+		disCfg.CompletedJobRetentionPeriod != -1 ||
+		disCfg.CancelledJobRetentionPeriod != -1 ||
+		disCfg.DiscardedJobRetentionPeriod != -1 {
+		t.Fatalf("-1 retention values = (%+v, %v), want all -1", disCfg, dErr)
 	}
 
-	// Unregistered queue override must fail fast.
-	badOverride := cfg
-	badOverride.QueueWorkers = map[string]int{"typo_queue": 4}
-	if _, err := buildRiverConfig(reg, badOverride); err == nil {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*WorkerConfig)
+	}{
+		{"negative_completed_retention", func(c *WorkerConfig) { c.CompletedJobRetentionPeriod = -5 * time.Second }},
+		{"negative_cancelled_retention", func(c *WorkerConfig) { c.CancelledJobRetentionPeriod = -2 * time.Second }},
+		{"negative_discarded_retention", func(c *WorkerConfig) { c.DiscardedJobRetentionPeriod = -2 * time.Second }},
+		{"rescue_lte_timeout", func(c *WorkerConfig) { c.RescueStuckJobsAfter = c.JobTimeout }},
+		{"invalid_schema", func(c *WorkerConfig) { c.Schema = "Bad-Schema!" }},
+		{"invalid_periodic_schema", func(c *WorkerConfig) { c.PeriodicSchema = "123invalid" }},
+		{"negative_queue_poll_interval", func(c *WorkerConfig) {
+			c.QueuePolling = map[string]QueuePollingConfig{QueueDefault: {FetchPollInterval: -time.Second}}
+		}},
+		{"negative_queue_poll_cooldown", func(c *WorkerConfig) {
+			c.QueuePolling = map[string]QueuePollingConfig{QueueDefault: {FetchCooldown: -time.Millisecond}}
+		}},
+	} {
+		bad := cfg
+		tc.mutate(&bad)
+		if err := bad.Validate(); err == nil {
+			t.Fatalf("%s: expected Validate to fail", tc.name)
+		}
+	}
+
+	// Unregistered queue overrides must fail fast.
+	badWorkers := cfg
+	badWorkers.QueueWorkers = map[string]int{"typo_queue": 4}
+	if _, err := buildRiverConfig(reg, badWorkers); err == nil {
 		t.Fatal("expected buildRiverConfig to reject unregistered queue in queue_workers")
+	}
+	badPolling := cfg
+	badPolling.QueuePolling = map[string]QueuePollingConfig{"typo_queue": {FetchPollInterval: time.Second}}
+	if _, err := buildRiverConfig(reg, badPolling); err == nil {
+		t.Fatal("expected buildRiverConfig to reject unregistered queue in queue_polling")
+	}
+}
+
+func TestRegistryDefineQueueIfAbsentPreservesExistingConfigAndReturnsValidHandle(t *testing.T) {
+	t.Parallel()
+
+	reg := NewRegistry()
+
+	// 1. Absent queue is inserted and returns valid handle.
+	qDefault := reg.DefineQueueIfAbsent(QueueDefault, 8)
+	if qDefault.IsZero() || qDefault.Name() != QueueDefault {
+		t.Fatalf("DefineQueueIfAbsent(absent) handle = %+v, want non-zero %q", qDefault, QueueDefault)
+	}
+	if got := reg.QueueConfigs()[QueueDefault]; got.MaxWorkers != 8 {
+		t.Fatalf("QueueConfigs()[default] = %+v, want MaxWorkers=8", got)
+	}
+
+	// 2. Pre-existing custom QueueConfig is preserved and still returns valid non-zero handle.
+	customCfg := QueueConfig{
+		MaxWorkers:        16,
+		FetchPollInterval: 50 * time.Millisecond,
+		FetchCooldown:     5 * time.Millisecond,
+	}
+	qCustom := reg.DefineQueueWithConfig("priority", customCfg)
+	if qCustom.IsZero() || qCustom.Name() != "priority" {
+		t.Fatalf("DefineQueueWithConfig handle = %+v", qCustom)
+	}
+	qAgain := reg.DefineQueueIfAbsent("priority", 2)
+	if qAgain.IsZero() || qAgain.Name() != "priority" {
+		t.Fatalf("DefineQueueIfAbsent(existing) handle = %+v, want non-zero %q", qAgain, "priority")
+	}
+	qAgainCfg := reg.DefineQueueWithConfigIfAbsent("priority", QueueConfig{MaxWorkers: 1, FetchPollInterval: time.Second})
+	if qAgainCfg.IsZero() || qAgainCfg.Name() != "priority" {
+		t.Fatalf("DefineQueueWithConfigIfAbsent(existing) handle = %+v, want non-zero %q", qAgainCfg, "priority")
+	}
+	if got := reg.QueueConfigs()["priority"]; got != customCfg {
+		t.Fatalf("existing QueueConfig was overwritten: got %+v, want preserved %+v", got, customCfg)
+	}
+
+	// 3. Blank name records registration error and returns zero handle.
+	qBlank := reg.DefineQueueIfAbsent("   ", 4)
+	if !qBlank.IsZero() {
+		t.Fatalf("expected zero handle for blank queue name, got %+v", qBlank)
+	}
+	if err := reg.Validate(10 * time.Minute); err == nil || !strings.Contains(err.Error(), "queue name must not be empty") {
+		t.Fatalf("expected blank queue validation error, got: %v", err)
+	}
+}
+
+func TestBuildRiverConfigPeriodicSchemaFailFast(t *testing.T) {
+	t.Parallel()
+
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 4)
+	RegisterPeriodicTicker(reg, TickerSpec{
+		ID:       "test.schema_ticker",
+		Interval: time.Minute,
+		Timeout:  10 * time.Second,
+		Run:      func(context.Context, time.Time) error { return nil },
+	})
+
+	// 1. Default/public schema allows empty PeriodicSchema (defaults to "public").
+	pubCfg := DefaultWorkerConfig()
+	_, pSchema, err := buildRiverConfigWithSchemas(reg, pubCfg)
+	if err != nil || pSchema != defaultSchemaName {
+		t.Fatalf("public schema periodic config = (%q, %v), want (public, nil)", pSchema, err)
+	}
+
+	// 2. Non-public Schema with registered periodic jobs and empty PeriodicSchema MUST fail fast.
+	isoMissing := DefaultWorkerConfig()
+	isoMissing.Schema = "isolated_river"
+	if _, missingErr := buildRiverConfig(reg, isoMissing); missingErr == nil || !strings.Contains(missingErr.Error(), "periodic_schema") {
+		t.Fatalf("expected fail-fast periodic_schema error for non-public Schema with periodic jobs, got: %v", missingErr)
+	}
+
+	// 3. Explicit PeriodicSchema succeeds and preserves decoupled schema pairing.
+	isoExplicit := DefaultWorkerConfig()
+	isoExplicit.Schema = "isolated_river"
+	isoExplicit.PeriodicSchema = "public"
+	rCfg, pSchema, err := buildRiverConfigWithSchemas(reg, isoExplicit)
+	if err != nil || rCfg.Schema != "isolated_river" || pSchema != "public" {
+		t.Fatalf("explicit periodic_schema = (river=%v periodic=%q err=%v), want (isolated_river, public, nil)", rCfg, pSchema, err)
 	}
 }
 
@@ -154,7 +310,7 @@ func TestOTelWorkerMiddlewareLinksMetadataTraceAndRecordsMetricsAndErrors(t *tes
 	prov.InstallGlobal(t)
 
 	reg := NewRegistry()
-	reg.DefineQueue(QueueDomainEvents, 4)
+	reg.DefineQueue(testDomainEventsQueue, 4)
 	RegisterTask(reg, TaskSpec[sampleJobArgs]{
 		Timeout:  30 * time.Second,
 		Recovery: Recovery{Kind: RecoveryDisposable, Reason: "unit test OTel worker middleware"},
@@ -173,8 +329,6 @@ func TestOTelWorkerMiddlewareLinksMetadataTraceAndRecordsMetricsAndErrors(t *tes
 		t.Fatalf("expected rivertype.WorkerMiddleware, got %T", riverCfg.Middleware[0])
 	}
 
-	// Capture an upstream producer traceparent + tracestate + request_id automatically into River Metadata (never EncodedArgs)
-	// and apply InsertPolicy() automatically with ZERO registry attached to Client.
 	wantReqID := telemetry.NewRequestID().String()
 	prodCtx, prodSpan := prov.TracerProvider.Tracer("producer").Start(telemetry.WithRequestID(t.Context(), wantReqID), "publish_event")
 	tsState, err := trace.ParseTraceState("vendor=val1")
@@ -193,7 +347,7 @@ func TestOTelWorkerMiddlewareLinksMetadataTraceAndRecordsMetricsAndErrors(t *tes
 	if !strings.Contains(string(rOpts.Metadata), `"request_id":"`+wantReqID+`"`) {
 		t.Fatalf("expected request_id %q in River Metadata, got %s", wantReqID, rOpts.Metadata)
 	}
-	if rOpts.Queue != QueueDomainEvents || rOpts.MaxAttempts != 5 || len(rOpts.Tags) != 1 || rOpts.Tags[0] != "traced" || !rOpts.UniqueOpts.ByArgs || rOpts.UniqueOpts.ByPeriod != time.Minute || !rOpts.UniqueOpts.ByQueue || len(rOpts.UniqueOpts.ByState) != 4 {
+	if rOpts.Queue != testDomainEventsQueue || rOpts.MaxAttempts != 5 || len(rOpts.Tags) != 1 || rOpts.Tags[0] != "traced" || !rOpts.UniqueOpts.ByArgs || rOpts.UniqueOpts.ByPeriod != time.Minute || !rOpts.UniqueOpts.ByQueue || len(rOpts.UniqueOpts.ByState) != 4 {
 		t.Fatalf("expected InsertPolicy defaults propagated into river.InsertOpts without registry, got %+v", rOpts)
 	}
 
@@ -204,12 +358,11 @@ func TestOTelWorkerMiddlewareLinksMetadataTraceAndRecordsMetricsAndErrors(t *tes
 	jobRow := &rivertype.JobRow{
 		ID:          42,
 		Kind:        "test.traced_job",
-		Queue:       QueueDomainEvents,
+		Queue:       testDomainEventsQueue,
 		EncodedArgs: encodedArgs,
 		Metadata:    rOpts.Metadata,
 	}
 
-	// The worker starts a separate trace linked to both the producer (via Metadata) and the ambient span.
 	ambientCtx, ambientSpan := prov.TracerProvider.Tracer("worker_runner").Start(t.Context(), "ambient_poll")
 	ambientTraceID := ambientSpan.SpanContext().TraceID()
 
@@ -280,7 +433,7 @@ func TestOTelWorkerMiddlewareLinksMetadataTraceAndRecordsMetricsAndErrors(t *tes
 		attrs[kv.Key] = kv.Value.AsString()
 	}
 	if attrs["messaging.system.name"] != "river" ||
-		attrs["messaging.destination.name"] != QueueDomainEvents ||
+		attrs["messaging.destination.name"] != testDomainEventsQueue ||
 		attrs["messaging.operation.name"] != "process" ||
 		attrs[telemetry.AttrRequestID] != wantReqID {
 		t.Fatalf("unexpected messaging attributes: %v", attrs)
@@ -395,6 +548,156 @@ func TestOTelWorkerMiddlewareOutcomesAndPanicRecovery(t *testing.T) {
 	assertRiverJobExecutedLogs(t, logBuf.String())
 }
 
+func TestFinalAttemptPanicOnDiscardAndOriginalStackPreservation(t *testing.T) {
+	t.Parallel()
+
+	prov := telemetrytest.NewProviders(t)
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+
+	var (
+		discardCalls   int
+		discardLabel   string
+		discardErrText string
+		discardHasDL   bool
+		panicInDiscard bool
+	)
+	RegisterTask(reg, TaskSpec[panicDiscardArgs]{
+		Timeout:  30 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(context.Context, Job[panicDiscardArgs]) error {
+			triggerBusinessPanicForStackTest()
+			return nil
+		},
+		OnDiscard: func(ctx context.Context, job Job[panicDiscardArgs], lastErr error) error {
+			discardCalls++
+			discardLabel = job.Args.Label
+			discardErrText = lastErr.Error()
+			_, discardHasDL = ctx.Deadline()
+			if panicInDiscard {
+				panic("on_discard nested panic")
+			}
+			return nil
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.MeterProvider = prov.MeterProvider
+	cfg.TracerProvider = prov.TracerProvider
+	riverCfg, err := buildRiverConfig(reg, cfg)
+	if err != nil {
+		t.Fatalf("buildRiverConfig failed: %v", err)
+	}
+	mw, ok := riverCfg.Middleware[0].(rivertype.WorkerMiddleware)
+	if !ok {
+		t.Fatalf("expected rivertype.WorkerMiddleware, got %T", riverCfg.Middleware[0])
+	}
+
+	// 1. Real River worker path: taskWorker.Work unwinds directly through otelWorkerMiddleware,
+	// preserving the original triggerBusinessPanicForStackTest frame in the OTel exception stacktrace!
+	w := &taskWorker[panicDiscardArgs]{
+		timeout:     30 * time.Second,
+		maxAttempts: 2,
+		handle: func(context.Context, Job[panicDiscardArgs]) error {
+			triggerBusinessPanicForStackTest()
+			return nil
+		},
+	}
+	encoded, err := json.Marshal(panicDiscardArgs{Label: "final-order"})
+	if err != nil {
+		t.Fatalf("marshal panic args: %v", err)
+	}
+	finalRow := &rivertype.JobRow{
+		ID:          88,
+		Kind:        panicDiscardArgs{}.Kind(),
+		Queue:       QueueDefault,
+		Attempt:     2,
+		MaxAttempts: 2,
+		EncodedArgs: encoded,
+	}
+	rjob := &river.Job[panicDiscardArgs]{
+		JobRow: finalRow,
+		Args:   panicDiscardArgs{Label: "final-order"},
+	}
+
+	var rec any
+	func() {
+		defer func() { rec = recover() }()
+		_ = mw.Work(t.Context(), finalRow, func(innerCtx context.Context) error {
+			return w.Work(innerCtx, rjob)
+		})
+	}()
+	if rec != "business boom for stack preservation" {
+		t.Fatalf("recovered panic = %v, want original panic value", rec)
+	}
+
+	spans := prov.Spans()
+	if len(spans) != 1 || len(spans[0].Events) == 0 {
+		t.Fatalf("expected 1 panicked span with exception event, got %+v", spans)
+	}
+	var stackTrace string
+	for _, ev := range spans[0].Events {
+		for _, kv := range ev.Attributes {
+			if kv.Key == semconv.ExceptionStacktraceKey {
+				stackTrace = kv.Value.AsString()
+			}
+		}
+	}
+	if !strings.Contains(stackTrace, "triggerBusinessPanicForStackTest") {
+		t.Fatalf("expected original business panic frame in OTel exception stacktrace, got:\n%s", stackTrace)
+	}
+
+	// 2. riverErrorHandler.HandlePanic skips non-final attempt and invokes OnDiscard on final attempt.
+	nonFinalRow := *finalRow
+	nonFinalRow.Attempt = 1
+	_ = riverCfg.ErrorHandler.HandlePanic(t.Context(), &nonFinalRow, rec, stackTrace)
+	if discardCalls != 0 {
+		t.Fatalf("non-final attempt HandlePanic must not call OnDiscard, got %d", discardCalls)
+	}
+	_ = riverCfg.ErrorHandler.HandlePanic(t.Context(), finalRow, rec, stackTrace)
+	if discardCalls != 1 || discardLabel != "final-order" || !discardHasDL || !strings.Contains(discardErrText, "business boom") {
+		t.Fatalf("unexpected HandlePanic OnDiscard state: calls=%d label=%q hasDL=%v err=%q",
+			discardCalls, discardLabel, discardHasDL, discardErrText)
+	}
+
+	// 3. In-memory Registry.Execute invokes OnDiscard on final-attempt panic and preserves original panic even if OnDiscard panics.
+	panicInDiscard = true
+	var memRec any
+	func() {
+		defer func() { memRec = recover() }()
+		_ = reg.Execute(t.Context(), panicDiscardArgs{Label: "in-mem"}, ExecMeta{ID: 99, Attempt: 2, MaxAttempts: 2})
+	}()
+	if memRec != "business boom for stack preservation" {
+		t.Fatalf("in-memory panic masked by OnDiscard panic: got %v", memRec)
+	}
+	if discardCalls != 2 || discardLabel != "in-mem" {
+		t.Fatalf("expected in-memory final-attempt panic to invoke OnDiscard: calls=%d label=%q", discardCalls, discardLabel)
+	}
+}
+
+func TestTaskSpecNextRetryBridge(t *testing.T) {
+	t.Parallel()
+
+	fixedRetryAt := time.Date(2026, 12, 20, 12, 34, 56, 0, time.UTC)
+	wCustom := &taskWorker[sampleJobArgs]{
+		nextRetry: func(job Job[sampleJobArgs]) time.Time {
+			return fixedRetryAt.Add(time.Duration(job.Attempt) * time.Minute)
+		},
+	}
+	wDefault := &taskWorker[sampleJobArgs]{}
+
+	rjob := &river.Job[sampleJobArgs]{
+		JobRow: &rivertype.JobRow{ID: 12, Kind: sampleJobArgs{}.Kind(), Queue: testDomainEventsQueue, Attempt: 2, MaxAttempts: 5},
+		Args:   sampleJobArgs{EventID: "e1"},
+	}
+	if got := wCustom.NextRetry(rjob); !got.Equal(fixedRetryAt.Add(2 * time.Minute)) {
+		t.Fatalf("wCustom.NextRetry = %v, want %v", got, fixedRetryAt.Add(2*time.Minute))
+	}
+	if got := wDefault.NextRetry(rjob); !got.IsZero() {
+		t.Fatalf("wDefault.NextRetry = %v, want zero time.Time", got)
+	}
+}
+
 func assertRiverJobExecutedLogs(t *testing.T, raw string) {
 	t.Helper()
 	type jobLog struct {
@@ -478,13 +781,11 @@ func TestControlFlowHelpers(t *testing.T) {
 func TestMergeTaskInsertOptsPolicyAndOverrides(t *testing.T) {
 	t.Parallel()
 
-	// Base policy comes straight from JobArgs.InsertPolicy() with zero Registry.
 	base := mergeTaskInsertOpts(sampleJobArgs{}, nil)
-	if base.Queue != QueueDomainEvents || base.MaxAttempts != 5 || len(base.Tags) != 1 || base.Tags[0] != "traced" || base.Unique == nil || !base.Unique.ByArgs {
+	if base.Queue != testDomainEventsQueue || base.MaxAttempts != 5 || len(base.Tags) != 1 || base.Tags[0] != "traced" || base.Unique == nil || !base.Unique.ByArgs {
 		t.Fatalf("unexpected base InsertPolicy merge: %+v", base)
 	}
 
-	// Non-zero caller overrides take precedence while preserving unspecified policy fields.
 	sched := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	over := mergeTaskInsertOpts(sampleJobArgs{}, &InsertOpts{
 		Queue:       "override_q",
@@ -509,7 +810,7 @@ func TestMigrateWithConfigValidationAndPoolConfig(t *testing.T) {
 	t.Parallel()
 
 	invalidCfg := db.DefaultMigrateConfig()
-	if err := MigrateWithConfig(t.Context(), invalidCfg); err == nil {
+	if err := MigrateWithConfig(t.Context(), invalidCfg, MigrateOptions{}); err == nil {
 		t.Fatal("expected MigrateWithConfig to reject empty DSN")
 	}
 
@@ -519,6 +820,40 @@ func TestMigrateWithConfigValidationAndPoolConfig(t *testing.T) {
 	cfg.LockTimeout = 9 * time.Second
 	cfg.StatementTimeout = 2 * time.Minute
 	cfg.TLSAllowTLS12 = true
+
+	// Invalid schema or role identifiers must fail fast before opening any DB pool.
+	for _, badOpts := range []MigrateOptions{
+		{Schema: "Bad-Schema"},
+		{WorkerRoles: []string{"role_ok", "bad role!"}},
+		{EnqueuerRoles: []string{"123_starts_digit"}},
+		{ReadOnlyRoles: []string{""}},
+	} {
+		if err := MigrateWithConfig(t.Context(), cfg, badOpts); err == nil {
+			t.Fatalf("expected MigrateWithConfig to reject invalid MigrateOptions %+v", badOpts)
+		}
+	}
+
+	// Default schema + lock namespace resolution.
+	vDefault, err := validateMigrateOptions(MigrateOptions{})
+	if err != nil {
+		t.Fatalf("validateMigrateOptions(empty): %v", err)
+	}
+	if vDefault.schema != defaultSchemaName || vDefault.lockKey != "river.migrate.public" || vDefault.hasGrants {
+		t.Fatalf("unexpected default validatedMigrateOptions: %+v", vDefault)
+	}
+	vCustom, err := validateMigrateOptions(MigrateOptions{
+		Schema:        "billing_jobs",
+		LockNamespace: "memoh.migrate.river",
+		WorkerRoles:   []string{"role_worker"},
+		EnqueuerRoles: []string{"role_app_tenant"},
+		ReadOnlyRoles: []string{"role_admin_ro"},
+	})
+	if err != nil {
+		t.Fatalf("validateMigrateOptions(custom): %v", err)
+	}
+	if vCustom.schema != "billing_jobs" || vCustom.lockKey != "memoh.migrate.river.billing_jobs" || !vCustom.hasGrants || len(vCustom.allRoles) != 3 {
+		t.Fatalf("unexpected custom validatedMigrateOptions: %+v", vCustom)
+	}
 
 	poolCfg := buildMigratorPoolConfig(cfg)
 	if poolCfg.MaxConns != 2 || poolCfg.MinConns != 0 || poolCfg.PoolName != "migrator" || !poolCfg.DisablePoolStats {
@@ -544,7 +879,7 @@ func TestBuildRiverConfigInheritsRegistryLoggerAndLogsSQLState(t *testing.T) {
 	var logBuf bytes.Buffer
 	reg := NewRegistry()
 	reg.SetLogger(telemetry.NewLogger(&logBuf, slog.LevelInfo))
-	reg.DefineQueue(QueueDomainEvents, 2)
+	reg.DefineQueue(testDomainEventsQueue, 2)
 	RegisterTask(reg, TaskSpec[sampleJobArgs]{
 		Timeout:  5 * time.Second,
 		Recovery: Recovery{Kind: RecoveryDisposable, Reason: "unit test inherited logger"},
@@ -565,7 +900,7 @@ func TestBuildRiverConfigInheritsRegistryLoggerAndLogsSQLState(t *testing.T) {
 	}
 
 	lockErr := stubSQLStateError{code: "55P03"}
-	jobRow := &rivertype.JobRow{ID: 77, Kind: "k.lock", Queue: QueueDomainEvents, Attempt: 1, MaxAttempts: 3}
+	jobRow := &rivertype.JobRow{ID: 77, Kind: "k.lock", Queue: testDomainEventsQueue, Attempt: 1, MaxAttempts: 3}
 	if workErr := mw.Work(t.Context(), jobRow, func(context.Context) error { return lockErr }); !errors.Is(workErr, lockErr) {
 		t.Fatalf("Work err = %v, want %v", workErr, lockErr)
 	}
@@ -588,7 +923,7 @@ func TestBuildRiverConfigInheritsRegistryLoggerAndLogsSQLState(t *testing.T) {
 	}
 }
 
-func TestOTelWorkerMiddlewareExtractsJobScopeTeamAndUserID(t *testing.T) {
+func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRawJSON(t *testing.T) {
 	t.Parallel()
 
 	prov := telemetrytest.NewProviders(t)
@@ -601,6 +936,12 @@ func TestOTelWorkerMiddlewareExtractsJobScopeTeamAndUserID(t *testing.T) {
 	teamC := uuid.NewV7()
 	userC := uuid.NewV7()
 
+	scopedWorker := &taskWorker[scopedSampleJobArgs]{
+		timeout:     10 * time.Second,
+		maxAttempts: 3,
+		handle:      func(context.Context, Job[scopedSampleJobArgs]) error { return nil },
+	}
+
 	cases := []struct {
 		name       string
 		job        *rivertype.JobRow
@@ -609,29 +950,34 @@ func TestOTelWorkerMiddlewareExtractsJobScopeTeamAndUserID(t *testing.T) {
 		wantUserID string
 	}{
 		{
-			name: "encoded_team_id",
+			name: "raw_encoded_args_json_is_never_peeked",
 			job: &rivertype.JobRow{
 				ID:          101,
-				Kind:        "k.team_args",
-				Queue:       QueueDomainEvents,
+				Kind:        "k.unscoped_raw_json",
+				Queue:       testDomainEventsQueue,
 				Attempt:     1,
 				MaxAttempts: 3,
-				EncodedArgs: []byte(`{"team_id":"` + teamA.String() + `"}`),
+				EncodedArgs: []byte(`{"team_id":"` + teamA.String() + `","scope_team_id":"` + teamA.String() + `","user_id":"` + userB.String() + `"}`),
 			},
 			work:       func(context.Context) error { return nil },
-			wantTeamID: teamA.String(),
+			wantTeamID: "",
+			wantUserID: "",
 		},
 		{
-			name: "encoded_scope_team_and_recipient_user",
+			name: "scoped_job_args_populates_team_and_user_via_task_worker",
 			job: &rivertype.JobRow{
 				ID:          102,
-				Kind:        "k.email_args",
-				Queue:       QueueDomainEvents,
+				Kind:        "test.scoped_job",
+				Queue:       testDomainEventsQueue,
 				Attempt:     1,
 				MaxAttempts: 3,
-				EncodedArgs: []byte(`{"scope_team_id":"` + teamB.String() + `","recipient_user_id":"` + userB.String() + `"}`),
 			},
-			work:       func(context.Context) error { return nil },
+			work: func(ctx context.Context) error {
+				return scopedWorker.Work(ctx, &river.Job[scopedSampleJobArgs]{
+					JobRow: &rivertype.JobRow{ID: 102, Kind: "test.scoped_job", Queue: testDomainEventsQueue, Attempt: 1, MaxAttempts: 3},
+					Args:   scopedSampleJobArgs{TeamID: teamB.String(), UserID: userB.String()},
+				})
+			},
 			wantTeamID: teamB.String(),
 			wantUserID: userB.String(),
 		},
@@ -640,10 +986,9 @@ func TestOTelWorkerMiddlewareExtractsJobScopeTeamAndUserID(t *testing.T) {
 			job: &rivertype.JobRow{
 				ID:          103,
 				Kind:        "k.webhook_tags",
-				Queue:       QueueDomainEvents,
+				Queue:       testDomainEventsQueue,
 				Attempt:     1,
 				MaxAttempts: 3,
-				EncodedArgs: []byte(`{"inbox_id":"` + uuid.NewV7().String() + `"}`),
 			},
 			work: func(ctx context.Context) error {
 				telemetry.SetDiagnosticTags(ctx, map[string]string{
@@ -660,14 +1005,14 @@ func TestOTelWorkerMiddlewareExtractsJobScopeTeamAndUserID(t *testing.T) {
 			job: &rivertype.JobRow{
 				ID:          104,
 				Kind:        "k.invalid_ids",
-				Queue:       QueueDomainEvents,
+				Queue:       testDomainEventsQueue,
 				Attempt:     1,
 				MaxAttempts: 3,
-				EncodedArgs: []byte(`{"team_id":"00000000-0000-0000-0000-000000000000","user_id":"not-a-uuid"}`),
 			},
 			work: func(ctx context.Context) error {
 				telemetry.SetDiagnosticTags(ctx, map[string]string{
-					"team_id": "tm_not_raw_uuid",
+					"team_id": "00000000-0000-0000-0000-000000000000",
+					"user_id": "not-a-uuid",
 				})
 				return nil
 			},

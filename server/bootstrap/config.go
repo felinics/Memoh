@@ -11,8 +11,10 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	"github.com/felinics/memoh/v2/server/domains/notifications"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/httpclient"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
@@ -85,6 +87,7 @@ type WorkerProcessConfig struct {
 	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
+	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
 	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
 	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
@@ -106,6 +109,7 @@ type AllInOneConfig struct {
 	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
+	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
 	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
 	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
@@ -152,6 +156,7 @@ func DefaultWorkerProcessConfig() WorkerProcessConfig {
 		Redis:         redisCfg,
 		Storage:       storage.DefaultConfig(),
 		Worker:        jobs.DefaultWorkerConfig(),
+		Events:        events.DefaultConfig(),
 		I18N:          i18n.DefaultConfig(),
 		IAM:           iam.DefaultConfig(),
 		Notifications: notifications.DefaultConfig(),
@@ -177,6 +182,7 @@ func DefaultAllInOneConfig() AllInOneConfig {
 		Redis:         api.Redis,
 		Storage:       api.Storage,
 		Worker:        jobs.DefaultWorkerConfig(),
+		Events:        events.DefaultConfig(),
 		I18N:          api.I18N,
 		IAM:           api.IAM,
 		Notifications: api.Notifications,
@@ -309,6 +315,7 @@ func (c WorkerProcessConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
 		c.Storage.ValidateEnvWithTransport(isDev, allowPrivate),
 		c.Worker.Validate(),
+		c.Events.Validate(),
 		validateWorkerPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.Worker, opts.ExtraWorkerQueues),
 		i18nCfg.Validate(),
 		resolved.IAM.ValidateWithOptions(iam.ValidateOptions{
@@ -364,6 +371,7 @@ func (c AllInOneConfig) ToWorkerProcessConfig() WorkerProcessConfig {
 		Redis:         c.Redis,
 		Storage:       c.Storage,
 		Worker:        c.Worker,
+		Events:        c.Events,
 		I18N:          c.I18N,
 		IAM:           c.IAM,
 		Notifications: c.Notifications,
@@ -409,6 +417,7 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.ToAPIConfig().ValidateWithOptions(opts),
 		effMigrator.Validate(),
 		c.Worker.Validate(),
+		c.Events.Validate(),
 	}
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "worker_db", c.WorkerDB)...)
 	workerPoolLabel := "worker_db.max_conns"
@@ -494,7 +503,7 @@ func validateInternalRPCSecret(env string, isDev bool, secret config.Secret) err
 // EffectiveWorkerConcurrency computes total effective River worker slots across standard platform queues,
 // optional host-registered domain queues, DefaultQueueWorkers, and explicit QueueWorkers overrides.
 func EffectiveWorkerConcurrency(workerCfg jobs.WorkerConfig, extraQueues map[string]int) int {
-	queues := jobs.NewRegistry().Queues()
+	queues := app.StandardQueueCapacities()
 	if workerCfg.DefaultQueueWorkers >= 1 {
 		queues[jobs.QueueDefault] = workerCfg.DefaultQueueWorkers
 	}

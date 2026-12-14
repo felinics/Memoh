@@ -30,6 +30,8 @@ var _ jobs.Enqueuer = (*FakeEnqueuer)(nil)
 
 // Enqueued records a job captured by FakeEnqueuer.
 type Enqueued struct {
+	// ID is the synthetic job identifier assigned when the job was accepted.
+	ID int64
 	// Args holds the captured job arguments.
 	Args jobs.JobArgs
 	// Opts holds optional insertion overrides.
@@ -44,7 +46,7 @@ type uniqueArgField struct {
 // FakeEnqueuer implements jobs.Enqueuer in memory with optional UniqueOpts deduplication tracking.
 type FakeEnqueuer struct {
 	mu          sync.Mutex
-	seenUnique  map[string]bool
+	seenUnique  map[string]int64
 	drainCursor int
 	nextJobID   int64
 	// Registry optionally binds a jobs.Registry reference for callers migrating from registry-backed defaults.
@@ -63,7 +65,7 @@ type FakeEnqueuer struct {
 	InsertTxCalls int
 }
 
-// FanoutContract supplies hooks to verify all mandatory Type 3 fanout scanner invariants.
+// FanoutContract supplies hooks to verify all mandatory fanout scanner invariants.
 type FanoutContract[Cursor, Item any, TargetArgs jobs.JobArgs] struct {
 	// BuildSpec constructs the FanoutSpec under test with the provided enqueuer, pageSize, and maxEmit.
 	BuildSpec func(enq jobs.Enqueuer, pageSize, maxEmit int) jobs.FanoutSpec[Cursor, Item, TargetArgs]
@@ -75,7 +77,7 @@ type FanoutContract[Cursor, Item any, TargetArgs jobs.JobArgs] struct {
 	MaxEmit int
 }
 
-// CleanupContract supplies hooks to verify all mandatory Type 2 periodic cleanup invariants.
+// CleanupContract supplies hooks to verify all mandatory periodic cleanup invariants.
 type CleanupContract struct {
 	// BuildSpec constructs the CleanupSpec under test with the provided batchLimit and maxBatches.
 	BuildSpec func(batchLimit, maxBatches int) jobs.CleanupSpec
@@ -95,6 +97,10 @@ type drainEntry struct {
 	attempt     int
 	maxAttempts int
 	queue       string
+	tags        []string
+	createdAt   time.Time
+	scheduledAt time.Time
+	errors      []jobs.AttemptError
 }
 
 // NewFakeEnqueuer constructs a FakeEnqueuer optionally bound to reg for TaskSpec defaults.
@@ -104,8 +110,8 @@ func NewFakeEnqueuer(reg *jobs.Registry) *FakeEnqueuer {
 
 // Drain deterministically executes all enqueued jobs in q in FIFO order via reg's in-memory executors,
 // including cascading jobs enqueued during Handle or OnDiscard, retrying transient failures up to
-// MaxAttempts, re-queuing Snooze without consuming attempts, honoring OnDiscard on Cancel or exhaustion,
-// and failing fast if maxSteps is exceeded.
+// MaxAttempts (honoring TaskSpec.NextRetry timestamps), re-queuing Snooze without consuming attempts,
+// honoring OnDiscard on Cancel or exhaustion, and failing fast if maxSteps is exceeded.
 func Drain(ctx context.Context, reg *jobs.Registry, q *FakeEnqueuer, maxSteps int) (int, error) {
 	if err := validateDrainArgs(reg, q, maxSteps); err != nil {
 		return 0, err
@@ -130,7 +136,7 @@ func Drain(ctx context.Context, reg *jobs.Registry, q *FakeEnqueuer, maxSteps in
 
 		runErr := runDrainStep(ctx, reg, &entry)
 		pending = appendPendingDrainEntries(pending, q)
-		pending, terminalErrs = handleDrainOutcome(pending, terminalErrs, entry, runErr)
+		pending, terminalErrs = handleDrainOutcome(reg, pending, terminalErrs, entry, runErr)
 	}
 	return executed, errors.Join(terminalErrs...)
 }
@@ -202,30 +208,28 @@ func AssertCleanupContract(t *testing.T, contract CleanupContract) {
 }
 
 // Insert records a single job in memory outside a transaction, applying UniqueOpts deduplication when configured.
-func (f *FakeEnqueuer) Insert(_ context.Context, args jobs.JobArgs, opts *jobs.InsertOpts) error {
+func (f *FakeEnqueuer) Insert(_ context.Context, args jobs.JobArgs, opts *jobs.InsertOpts) (jobs.InsertResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.InsertCalls++
 	if f.Err != nil {
-		return f.Err
+		return jobs.InsertResult{}, f.Err
 	}
-	_ = f.appendLocked(args, opts)
-	return nil
+	return f.appendLocked(args, opts), nil
 }
 
 // InsertTx records args and opts in memory without touching PostgreSQL.
-func (f *FakeEnqueuer) InsertTx(_ context.Context, _ db.WriteTx, args jobs.JobArgs, opts *jobs.InsertOpts) error {
+func (f *FakeEnqueuer) InsertTx(_ context.Context, _ db.WriteTx, args jobs.JobArgs, opts *jobs.InsertOpts) (jobs.InsertResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.InsertTxCalls++
 	if err := f.txErrLocked(); err != nil {
-		return err
+		return jobs.InsertResult{}, err
 	}
-	_ = f.appendLocked(args, opts)
-	return nil
+	return f.appendLocked(args, opts), nil
 }
 
-// InsertMany records a batch of items in memory and reports newly inserted vs deduplicated counts.
+// InsertMany records a batch of items in memory and reports per-item and aggregate insert counts.
 func (f *FakeEnqueuer) InsertMany(_ context.Context, items []jobs.BatchItem) (jobs.BatchResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -237,15 +241,14 @@ func (f *FakeEnqueuer) InsertMany(_ context.Context, items []jobs.BatchItem) (jo
 }
 
 // InsertManyTx records a batch of items in memory without touching PostgreSQL.
-func (f *FakeEnqueuer) InsertManyTx(_ context.Context, _ db.WriteTx, items []jobs.BatchItem) error {
+func (f *FakeEnqueuer) InsertManyTx(_ context.Context, _ db.WriteTx, items []jobs.BatchItem) (jobs.BatchResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.InsertTxCalls++
 	if err := f.txErrLocked(); err != nil {
-		return err
+		return jobs.BatchResult{}, err
 	}
-	_ = f.appendManyLocked(items)
-	return nil
+	return f.appendManyLocked(items), nil
 }
 
 // Enqueued returns a thread-safe snapshot of all accepted jobs in enqueue order.
@@ -274,30 +277,40 @@ func (f *FakeEnqueuer) txErrLocked() error {
 }
 
 func (f *FakeEnqueuer) appendManyLocked(items []jobs.BatchItem) jobs.BatchResult {
-	var res jobs.BatchResult
-	for _, item := range items {
-		if f.appendLocked(item.Args, item.Opts) {
-			res.Inserted++
-		} else {
+	res := jobs.BatchResult{
+		Results: make([]jobs.InsertResult, len(items)),
+	}
+	for i, item := range items {
+		ir := f.appendLocked(item.Args, item.Opts)
+		res.Results[i] = ir
+		if ir.Deduplicated {
 			res.Deduplicated++
+		} else {
+			res.Inserted++
 		}
 	}
 	return res
 }
 
-func (f *FakeEnqueuer) appendLocked(args jobs.JobArgs, opts *jobs.InsertOpts) bool {
+func (f *FakeEnqueuer) appendLocked(args jobs.JobArgs, opts *jobs.InsertOpts) jobs.InsertResult {
 	effectiveOpts := f.resolveEffectiveOpts(args, opts)
 	if key, isUnique := f.buildUniqueKey(args, effectiveOpts); isUnique {
 		if f.seenUnique == nil {
-			f.seenUnique = make(map[string]bool)
+			f.seenUnique = make(map[string]int64)
 		}
-		if f.seenUnique[key] {
-			return false
+		if existingID, dup := f.seenUnique[key]; dup {
+			return jobs.InsertResult{JobID: existingID, Deduplicated: true}
 		}
-		f.seenUnique[key] = true
+		f.nextJobID++
+		id := f.nextJobID
+		f.seenUnique[key] = id
+		f.Items = append(f.Items, Enqueued{ID: id, Args: args, Opts: opts})
+		return jobs.InsertResult{JobID: id}
 	}
-	f.Items = append(f.Items, Enqueued{Args: args, Opts: opts})
-	return true
+	f.nextJobID++
+	id := f.nextJobID
+	f.Items = append(f.Items, Enqueued{ID: id, Args: args, Opts: opts})
+	return jobs.InsertResult{JobID: id}
 }
 
 func (f *FakeEnqueuer) resolveEffectiveOpts(args jobs.JobArgs, opts *jobs.InsertOpts) *jobs.InsertOpts {
@@ -405,7 +418,10 @@ func marshalUniqueArgFields(fields []uniqueArgField) []byte {
 		if i > 0 {
 			sb.WriteByte(',')
 		}
-		kBytes, _ := json.Marshal(f.key)
+		kBytes, err := json.Marshal(f.key)
+		if err != nil {
+			kBytes = []byte(strconv.Quote(f.key))
+		}
 		vBytes, err := json.Marshal(f.val)
 		if err != nil {
 			vBytes = []byte(fmt.Sprint(f.val))
@@ -503,12 +519,17 @@ func validateDrainArgs(reg *jobs.Registry, q *FakeEnqueuer, maxSteps int) error 
 
 func appendPendingDrainEntries(pending []drainEntry, q *FakeEnqueuer) []drainEntry {
 	for _, item := range q.takePending() {
-		pending = append(pending, buildDrainEntry(q.allocID(), item))
+		id := item.ID
+		if id <= 0 {
+			id = q.allocID()
+		}
+		pending = append(pending, buildDrainEntry(id, item))
 	}
 	return pending
 }
 
 func handleDrainOutcome(
+	reg *jobs.Registry,
 	pending []drainEntry,
 	terminalErrs []error,
 	entry drainEntry,
@@ -520,8 +541,25 @@ func handleDrainOutcome(
 	if jobs.IsSnooze(runErr) {
 		return append(pending, entry), terminalErrs
 	}
+	entry.errors = append(entry.errors, jobs.AttemptError{
+		At:      time.Now().UTC(),
+		Attempt: entry.attempt,
+		Error:   runErr.Error(),
+	})
 	if jobs.IsCancel(runErr) || entry.attempt >= entry.maxAttempts {
 		return pending, append(terminalErrs, runErr)
+	}
+	if nextAt, ok := reg.NextRetry(entry.item.Args, jobs.ExecMeta{
+		ID:          entry.id,
+		Attempt:     entry.attempt,
+		MaxAttempts: entry.maxAttempts,
+		Queue:       entry.queue,
+		CreatedAt:   entry.createdAt,
+		ScheduledAt: entry.scheduledAt,
+		Tags:        slices.Clone(entry.tags),
+		Errors:      slices.Clone(entry.errors),
+	}); ok && !nextAt.IsZero() {
+		entry.scheduledAt = nextAt.UTC()
 	}
 	return append(pending, entry), terminalErrs
 }
@@ -533,12 +571,21 @@ func buildDrainEntry(id int64, item Enqueued) drainEntry {
 	}
 	maxAttempts := defaults.MaxAttempts
 	queue := defaults.Queue
+	tags := slices.Clone(defaults.Tags)
+	now := time.Now().UTC()
+	schedAt := now
 	if item.Opts != nil {
 		if item.Opts.MaxAttempts > 0 {
 			maxAttempts = item.Opts.MaxAttempts
 		}
 		if item.Opts.Queue != "" {
 			queue = item.Opts.Queue
+		}
+		if len(item.Opts.Tags) > 0 {
+			tags = slices.Clone(item.Opts.Tags)
+		}
+		if !item.Opts.ScheduledAt.IsZero() {
+			schedAt = item.Opts.ScheduledAt.UTC()
 		}
 	}
 	if maxAttempts <= 0 {
@@ -549,28 +596,40 @@ func buildDrainEntry(id int64, item Enqueued) drainEntry {
 		item:        item,
 		maxAttempts: maxAttempts,
 		queue:       queue,
+		tags:        tags,
+		createdAt:   now,
+		scheduledAt: schedAt,
 	}
 }
 
 func runDrainStep(ctx context.Context, reg *jobs.Registry, entry *drainEntry) error {
-	now := time.Now().UTC()
-	schedAt := now
-	if entry.item.Opts != nil && !entry.item.Opts.ScheduledAt.IsZero() {
-		schedAt = entry.item.Opts.ScheduledAt
-	}
+	attemptedAt := time.Now().UTC()
 	nextAttempt := entry.attempt + 1
 	err := reg.Execute(ctx, entry.item.Args, jobs.ExecMeta{
 		ID:          entry.id,
 		Attempt:     nextAttempt,
 		MaxAttempts: entry.maxAttempts,
 		Queue:       entry.queue,
-		CreatedAt:   now,
-		ScheduledAt: schedAt,
+		CreatedAt:   entry.createdAt,
+		ScheduledAt: entry.scheduledAt,
+		AttemptedAt: &attemptedAt,
+		Tags:        slices.Clone(entry.tags),
+		Errors:      slices.Clone(entry.errors),
 	})
 	if !jobs.IsSnooze(err) {
 		entry.attempt = nextAttempt
 	}
 	return err
+}
+
+func ensureContractQueue(reg *jobs.Registry, name string) {
+	qName := strings.TrimSpace(name)
+	if qName == "" {
+		qName = jobs.QueueDefault
+	}
+	if _, exists := reg.Queues()[qName]; !exists {
+		reg.DefineQueue(qName, 4)
+	}
 }
 
 func registerContractFanout[Cursor, Item any, TargetArgs jobs.JobArgs](
@@ -581,13 +640,10 @@ func registerContractFanout[Cursor, Item any, TargetArgs jobs.JobArgs](
 	t.Helper()
 	reg := jobs.NewRegistry()
 	var zeroTarget TargetArgs
-	if qName := strings.TrimSpace(zeroTarget.InsertPolicy().Queue); qName != "" {
-		if _, exists := reg.Queues()[qName]; !exists {
-			reg.DefineQueue(qName, 4)
-		}
-	}
+	ensureContractQueue(reg, zeroTarget.InsertPolicy().Queue)
 	enq := NewFakeEnqueuer(reg)
 	spec := contract.BuildSpec(enq, pageSize, maxEmit)
+	ensureContractQueue(reg, spec.Queue)
 	pageCalls := 0
 	origScan := spec.ScanPage
 	spec.ScanPage = func(ctx context.Context, now time.Time, cursor Cursor, limit int) ([]Item, Cursor, bool, error) {
@@ -679,6 +735,7 @@ func registerContractCleanup(
 	t.Helper()
 	reg := jobs.NewRegistry()
 	spec := contract.BuildSpec(batchLimit, maxBatches)
+	ensureContractQueue(reg, spec.Queue)
 	calls := 0
 	origDelete := spec.DeleteBatch
 	spec.DeleteBatch = func(ctx context.Context, now time.Time, limit int) (int64, error) {

@@ -17,6 +17,8 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
 // Supported failure-recovery strategies declared via TaskSpec.Recovery.
@@ -51,22 +53,27 @@ type TaskSpec[T JobArgs] struct {
 	Recovery Recovery
 	// Handle executes a single job attempt.
 	Handle func(ctx context.Context, job Job[T]) error
-	// OnDiscard executes once with a detached 5s context when Handle returns Cancel(err) or exhausts MaxAttempts.
+	// OnDiscard executes once with a detached 5s context when Handle returns Cancel(err),
+	// exhausts MaxAttempts, or panics on its final attempt.
 	OnDiscard func(ctx context.Context, job Job[T], lastErr error) error
+	// NextRetry optionally overrides the retry backoff timestamp for failed attempts.
+	// Returning a zero time.Time defers to River's default retry schedule.
+	NextRetry func(job Job[T]) time.Time
 }
 
 // Registry tracks typed queues, guarded task workers, and periodic job primitives for validation and wiring.
 type Registry struct {
 	mu               sync.RWMutex
 	workers          *river.Workers
-	queues           map[string]int
-	explicitQueues   map[string]bool
+	queues           map[string]QueueConfig
 	kinds            []string
 	kindSet          map[string]bool
 	taskSpecs        []taskRecord
 	taskDefaults     map[string]InsertOpts
 	executors        map[string]func(ctx context.Context, args JobArgs, meta ExecMeta) error
-	periodicJobs     []*river.PeriodicJob
+	retryCalculators map[string]func(args JobArgs, meta ExecMeta) (time.Time, error)
+	panicDiscarders  map[string]func(ctx context.Context, row *rivertype.JobRow, panicVal any)
+	periodicEntries  []periodicScheduleEntry
 	periodicRecords  []periodicRecord
 	periodicIDSet    map[string]bool
 	periodicRunners  map[string]func(ctx context.Context) error
@@ -77,6 +84,7 @@ type Registry struct {
 	cleanupWired     bool
 	tickerWired      bool
 	fanoutMetrics    *fanoutMetricsRecorder
+	periodicMetrics  *periodicMetricsRecorder
 	logger           atomic.Pointer[slog.Logger]
 	registrationErrs []error
 }
@@ -100,7 +108,7 @@ type periodicRecord struct {
 
 type periodicExecEntry struct {
 	timeout time.Duration
-	run     func(ctx context.Context) error
+	run     func(ctx context.Context, logicalRunAt *time.Time) error
 }
 
 type taskWorker[T JobArgs] struct {
@@ -109,55 +117,33 @@ type taskWorker[T JobArgs] struct {
 	maxAttempts int
 	handle      func(ctx context.Context, job Job[T]) error
 	onDiscard   func(ctx context.Context, job Job[T], lastErr error) error
+	nextRetry   func(job Job[T]) time.Time
 }
 
-// NewRegistry creates a worker Registry pre-seeded with the standard platform queues
-// (default, scheduler, maintenance, domain_events).
+// NewRegistry creates an empty worker Registry with zero pre-seeded queues.
+// Callers declare queues explicitly via DefineQueue or DefineQueueWithConfig.
 func NewRegistry() *Registry {
-	reg := &Registry{
-		workers:         river.NewWorkers(),
-		queues:          make(map[string]int, 4),
-		explicitQueues:  make(map[string]bool, 4),
-		kindSet:         make(map[string]bool),
-		taskDefaults:    make(map[string]InsertOpts),
-		executors:       make(map[string]func(ctx context.Context, args JobArgs, meta ExecMeta) error),
-		periodicIDSet:   make(map[string]bool),
-		periodicRunners: make(map[string]func(ctx context.Context) error),
-		fanoutRunners:   make(map[string]periodicExecEntry),
-		cleanupRunners:  make(map[string]periodicExecEntry),
-		tickerRunners:   make(map[string]periodicExecEntry),
-		fanoutMetrics:   newFanoutMetricsRecorder(),
-	}
-	reg.queues[QueueDefault] = defaultWorkerQueueWorkers
-	reg.queues[QueueScheduler] = defaultSchedulerQueueWorkers
-	reg.queues[QueueMaintenance] = defaultMaintenanceQueueWorkers
-	reg.queues[QueueDomainEvents] = defaultDomainEventsQueueWorkers
-	return reg
-}
-
-// RegisterStandardQueues ensures the standard platform queues (default, scheduler, maintenance, domain_events)
-// are declared on reg and returns their strongly-typed Queue handles.
-func RegisterStandardQueues(reg *Registry) StandardQueues {
-	if reg == nil {
-		return StandardQueues{}
-	}
-	reg.mu.Lock()
-	defer reg.mu.Unlock()
-	ensureStandardQueueLocked(reg, QueueDefault, defaultWorkerQueueWorkers)
-	ensureStandardQueueLocked(reg, QueueScheduler, defaultSchedulerQueueWorkers)
-	ensureStandardQueueLocked(reg, QueueMaintenance, defaultMaintenanceQueueWorkers)
-	ensureStandardQueueLocked(reg, QueueDomainEvents, defaultDomainEventsQueueWorkers)
-	return StandardQueues{
-		Default:      Queue{name: QueueDefault},
-		Scheduler:    Queue{name: QueueScheduler},
-		Maintenance:  Queue{name: QueueMaintenance},
-		DomainEvents: Queue{name: QueueDomainEvents},
+	return &Registry{
+		workers:          river.NewWorkers(),
+		queues:           make(map[string]QueueConfig),
+		kindSet:          make(map[string]bool),
+		taskDefaults:     make(map[string]InsertOpts),
+		executors:        make(map[string]func(ctx context.Context, args JobArgs, meta ExecMeta) error),
+		retryCalculators: make(map[string]func(args JobArgs, meta ExecMeta) (time.Time, error)),
+		panicDiscarders:  make(map[string]func(ctx context.Context, row *rivertype.JobRow, panicVal any)),
+		periodicIDSet:    make(map[string]bool),
+		periodicRunners:  make(map[string]func(ctx context.Context) error),
+		fanoutRunners:    make(map[string]periodicExecEntry),
+		cleanupRunners:   make(map[string]periodicExecEntry),
+		tickerRunners:    make(map[string]periodicExecEntry),
+		fanoutMetrics:    newFanoutMetricsRecorder(),
+		periodicMetrics:  newPeriodicMetricsRecorder(),
 	}
 }
 
 // RegisterTask registers a strongly-typed background task worker with policy derived from
 // T.InsertPolicy(), mandatory Recovery declaration, reflection-time secret/opaque field validation,
-// automatic OnDiscard invocation, and an in-memory executor for jobstest.Drain.
+// automatic OnDiscard invocation, optional custom NextRetry backoff, and an in-memory executor for jobstest.Drain.
 func RegisterTask[T JobArgs](reg *Registry, spec TaskSpec[T]) {
 	if reg == nil {
 		return
@@ -199,6 +185,7 @@ func RegisterTask[T JobArgs](reg *Registry, spec TaskSpec[T]) {
 		maxAttempts: maxAttempts,
 		handle:      spec.Handle,
 		onDiscard:   spec.OnDiscard,
+		nextRetry:   spec.NextRetry,
 	}
 	if err := river.AddWorkerSafely(reg.workers, w); err != nil {
 		reg.registrationErrs = append(reg.registrationErrs, fmt.Errorf("jobs: register worker %q: %w", kind, err))
@@ -212,17 +199,23 @@ func RegisterTask[T JobArgs](reg *Registry, spec TaskSpec[T]) {
 		Tags:        slices.Clone(policy.Tags),
 		Unique:      cloneUniqueOpts(policy.Unique),
 	}
-	reg.executors[kind] = func(ctx context.Context, args JobArgs, meta ExecMeta) error {
-		typed, err := coerceJobArgs[T](args)
-		if err != nil {
-			return err
-		}
-		return w.execute(ctx, buildInMemoryJob(typed, meta, queueName, maxAttempts))
-	}
+	registerTaskHooks(reg, kind, queueName, maxAttempts, w, spec)
 }
 
 // DefineQueue declares a named queue with a bounded max worker concurrency and returns its typed Queue handle.
 func (r *Registry) DefineQueue(name string, maxWorkers int) Queue {
+	return r.DefineQueueWithConfig(name, QueueConfig{MaxWorkers: maxWorkers})
+}
+
+// DefineQueueIfAbsent declares a named queue with maxWorkers only if not already registered,
+// preserving any existing QueueConfig and always returning the valid Queue handle for non-empty names.
+func (r *Registry) DefineQueueIfAbsent(name string, maxWorkers int) Queue {
+	return r.DefineQueueWithConfigIfAbsent(name, QueueConfig{MaxWorkers: maxWorkers})
+}
+
+// DefineQueueWithConfig declares a named queue with worker concurrency and optional per-queue
+// polling overrides, returning its typed Queue handle.
+func (r *Registry) DefineQueueWithConfig(name string, cfg QueueConfig) Queue {
 	trimmed := strings.TrimSpace(name)
 	if r == nil {
 		return Queue{name: trimmed}
@@ -233,8 +226,26 @@ func (r *Registry) DefineQueue(name string, maxWorkers int) Queue {
 		r.registrationErrs = append(r.registrationErrs, errors.New("jobs: queue name must not be empty"))
 		return Queue{}
 	}
-	r.queues[trimmed] = maxWorkers
-	r.explicitQueues[trimmed] = true
+	r.queues[trimmed] = cfg
+	return Queue{name: trimmed}
+}
+
+// DefineQueueWithConfigIfAbsent declares a named queue with cfg only if not already registered,
+// preserving any existing QueueConfig and always returning the valid Queue handle for non-empty names.
+func (r *Registry) DefineQueueWithConfigIfAbsent(name string, cfg QueueConfig) Queue {
+	trimmed := strings.TrimSpace(name)
+	if r == nil {
+		return Queue{name: trimmed}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if trimmed == "" {
+		r.registrationErrs = append(r.registrationErrs, errors.New("jobs: queue name must not be empty"))
+		return Queue{}
+	}
+	if _, exists := r.queues[trimmed]; !exists {
+		r.queues[trimmed] = cfg
+	}
 	return Queue{name: trimmed}
 }
 
@@ -255,6 +266,20 @@ func (r *Registry) Validate(rescueStuckJobsAfter time.Duration) error {
 
 // Queues returns a copy of registered queue names and concurrency caps.
 func (r *Registry) Queues() map[string]int {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]int, len(r.queues))
+	for name, qc := range r.queues {
+		out[name] = qc.MaxWorkers
+	}
+	return out
+}
+
+// QueueConfigs returns a copy of all registered queue configurations including per-queue polling overrides.
+func (r *Registry) QueueConfigs() map[string]QueueConfig {
 	if r == nil {
 		return nil
 	}
@@ -290,7 +315,7 @@ func (r *Registry) PeriodicIDs() []string {
 	return out
 }
 
-// TaskDefaults returns the registered InsertPolicy defaults (Queue, Priority, MaxAttempts, Tags, Unique) for kind, if registered.
+// TaskDefaults returns the registered InsertPolicy defaults for kind, if registered.
 func (r *Registry) TaskDefaults(kind string) (InsertOpts, bool) {
 	if r == nil {
 		return InsertOpts{}, false
@@ -324,6 +349,25 @@ func (r *Registry) Execute(ctx context.Context, args JobArgs, meta ExecMeta) err
 	return fn(ctx, args, meta)
 }
 
+// NextRetry evaluates the registered TaskSpec.NextRetry hook for args in memory (used by jobstest.Drain).
+// Reports ok=false when no custom NextRetry callback is registered for args.Kind().
+func (r *Registry) NextRetry(args JobArgs, meta ExecMeta) (time.Time, bool) {
+	if r == nil || args == nil {
+		return time.Time{}, false
+	}
+	r.mu.RLock()
+	fn, ok := r.retryCalculators[args.Kind()]
+	r.mu.RUnlock()
+	if !ok {
+		return time.Time{}, false
+	}
+	ts, err := fn(args, meta)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return ts, true
+}
+
 // RunPeriodic executes a registered fanout scanner, periodic cleanup, or periodic ticker by ID directly in memory.
 func (r *Registry) RunPeriodic(ctx context.Context, id string) error {
 	if r == nil {
@@ -338,12 +382,13 @@ func (r *Registry) RunPeriodic(ctx context.Context, id string) error {
 	return fn(ctx)
 }
 
-// SetMeterProvider configures the OTel MeterProvider used by fanout scanner metrics recorded through r.
+// SetMeterProvider configures the OTel MeterProvider used by fanout, cleanup, and periodic metrics recorded through r.
 func (r *Registry) SetMeterProvider(mp metric.MeterProvider) {
 	if r == nil || mp == nil {
 		return
 	}
 	r.fanoutMetrics.setMeterProvider(mp)
+	r.periodicMetrics.setMeterProvider(mp)
 }
 
 // SetLogger configures the structured logger used by periodic fanout and cleanup budget warnings on r.
@@ -361,14 +406,42 @@ func (r *Registry) currentLogger() *slog.Logger {
 	return r.logger.Load()
 }
 
+func (r *Registry) snapshotPeriodicEntries() []periodicScheduleEntry {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.periodicEntries)
+}
+
+func (r *Registry) invokePanicDiscard(ctx context.Context, row *rivertype.JobRow, panicVal any) {
+	if r == nil || row == nil {
+		return
+	}
+	r.mu.RLock()
+	fn, ok := r.panicDiscarders[row.Kind]
+	r.mu.RUnlock()
+	if !ok {
+		return
+	}
+	fn(ctx, row, panicVal)
+}
+
 func (r *Registry) validateQueuesLocked() []error {
 	var errs []error
-	for qName, maxW := range r.queues {
+	for qName, qc := range r.queues {
 		if strings.TrimSpace(qName) == "" {
 			errs = append(errs, errors.New("jobs: registered queue name must not be empty"))
 		}
-		if maxW <= 0 {
-			errs = append(errs, fmt.Errorf("jobs: queue %q must have maxWorkers > 0 (got %d)", qName, maxW))
+		if qc.MaxWorkers <= 0 {
+			errs = append(errs, fmt.Errorf("jobs: queue %q must have maxWorkers > 0 (got %d)", qName, qc.MaxWorkers))
+		}
+		if qc.FetchPollInterval < 0 {
+			errs = append(errs, fmt.Errorf("jobs: queue %q fetch_poll_interval must not be negative (got %s)", qName, qc.FetchPollInterval))
+		}
+		if qc.FetchCooldown < 0 {
+			errs = append(errs, fmt.Errorf("jobs: queue %q fetch_cooldown must not be negative (got %s)", qName, qc.FetchCooldown))
 		}
 	}
 	return errs
@@ -439,7 +512,7 @@ func (r *Registry) validateQueueAndTimeoutLocked(
 	var errs []error
 	if queue == "" {
 		errs = append(errs, fmt.Errorf("jobs: %s %q must reference a declared Queue", label, name))
-	} else if maxW, ok := r.queues[queue]; !ok || maxW <= 0 {
+	} else if qc, ok := r.queues[queue]; !ok || qc.MaxWorkers <= 0 {
 		errs = append(errs, fmt.Errorf("jobs: %s %q references undeclared or zero-worker queue %q", label, name, queue))
 	}
 	if timeout <= 0 {
@@ -455,18 +528,21 @@ func (w *taskWorker[T]) Timeout(*river.Job[T]) time.Duration {
 	return w.timeout
 }
 
-// Work converts the River job row into a facade Job[T] and runs Handle plus automatic OnDiscard handling.
-func (w *taskWorker[T]) Work(ctx context.Context, rjob *river.Job[T]) error {
-	job := Job[T]{
-		ID:          rjob.ID,
-		Args:        rjob.Args,
-		Attempt:     rjob.Attempt,
-		MaxAttempts: rjob.MaxAttempts,
-		Queue:       rjob.Queue,
-		CreatedAt:   rjob.CreatedAt,
-		ScheduledAt: rjob.ScheduledAt,
+// NextRetry delegates to TaskSpec.NextRetry when configured, or returns zero time.Time{}
+// to defer to River's default exponential retry schedule.
+func (w *taskWorker[T]) NextRetry(rjob *river.Job[T]) time.Time {
+	if w.nextRetry == nil || rjob == nil {
+		return time.Time{}
 	}
-	return w.execute(ctx, job)
+	return w.nextRetry(jobFromRiver(rjob))
+}
+
+// Work converts the River job row into a facade Job[T], populates ScopedJobArgs diagnostic
+// tags, and runs Handle plus automatic OnDiscard handling without intercepting panics so
+// original panic stack frames remain intact for telemetry and River JobExecutor.
+func (w *taskWorker[T]) Work(ctx context.Context, rjob *river.Job[T]) error {
+	applyScopedJobArgsTags(ctx, rjob.Args)
+	return w.execute(ctx, jobFromRiver(rjob))
 }
 
 func (w *taskWorker[T]) execute(ctx context.Context, job Job[T]) error {
@@ -487,9 +563,121 @@ func (w *taskWorker[T]) execute(ctx context.Context, job Job[T]) error {
 	return err
 }
 
-func ensureStandardQueueLocked(reg *Registry, name string, defaultWorkers int) {
-	if _, exists := reg.queues[name]; !exists {
-		reg.queues[name] = defaultWorkers
+func registerTaskHooks[T JobArgs](
+	reg *Registry,
+	kind, queueName string,
+	maxAttempts int,
+	w *taskWorker[T],
+	spec TaskSpec[T],
+) {
+	reg.executors[kind] = func(ctx context.Context, args JobArgs, meta ExecMeta) error {
+		typed, err := coerceJobArgs[T](args)
+		if err != nil {
+			return err
+		}
+		job := buildInMemoryJob(typed, meta, queueName, maxAttempts)
+		return executeInMemoryTask(ctx, w, job)
+	}
+	if spec.NextRetry != nil {
+		reg.retryCalculators[kind] = func(args JobArgs, meta ExecMeta) (time.Time, error) {
+			typed, err := coerceJobArgs[T](args)
+			if err != nil {
+				return time.Time{}, err
+			}
+			return spec.NextRetry(buildInMemoryJob(typed, meta, queueName, maxAttempts)), nil
+		}
+	}
+	if spec.OnDiscard != nil {
+		onDiscard := spec.OnDiscard
+		reg.panicDiscarders[kind] = func(ctx context.Context, row *rivertype.JobRow, panicVal any) {
+			var args T
+			if len(row.EncodedArgs) > 0 {
+				if err := json.Unmarshal(row.EncodedArgs, &args); err != nil {
+					return
+				}
+			}
+			runOnDiscardOnPanic(ctx, jobFromRow(row, args), panicVal, onDiscard)
+		}
+	}
+}
+
+func executeInMemoryTask[T JobArgs](ctx context.Context, w *taskWorker[T], job Job[T]) error {
+	applyScopedJobArgsTags(ctx, job.Args)
+	if w.onDiscard == nil || job.MaxAttempts <= 0 || job.Attempt < job.MaxAttempts {
+		return w.execute(ctx, job)
+	}
+	// In-memory Execute has no River JobExecutor to call riverErrorHandler.HandlePanic,
+	// so invoke OnDiscard on final-attempt panic here while preserving untouched unwinding in River Work.
+	returned := false
+	defer func() {
+		if returned {
+			return
+		}
+		rec := recover()
+		runOnDiscardOnPanic(ctx, job, rec, w.onDiscard)
+		panic(rec)
+	}()
+	err := w.execute(ctx, job)
+	returned = true
+	return err
+}
+
+func runOnDiscardOnPanic[T JobArgs](
+	ctx context.Context,
+	job Job[T],
+	panicVal any,
+	onDiscard func(ctx context.Context, job Job[T], lastErr error) error,
+) {
+	discardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultDiscardTimeout)
+	defer cancel()
+	defer func() {
+		// Prevent a panicking OnDiscard callback from masking the original handler panic.
+		_ = recover()
+	}()
+	var panicErr error
+	if recErr, ok := panicVal.(error); ok {
+		panicErr = fmt.Errorf("jobs: task %s panicked: %w", job.Args.Kind(), recErr)
+	} else {
+		panicErr = fmt.Errorf("jobs: task %s panicked: %v", job.Args.Kind(), panicVal)
+	}
+	_ = onDiscard(discardCtx, job, panicErr)
+}
+
+func applyScopedJobArgsTags[T JobArgs](ctx context.Context, args T) {
+	scoped, ok := any(args).(ScopedJobArgs)
+	if !ok {
+		return
+	}
+	teamID, userID := scoped.LogScope()
+	tags := make(map[string]string, 2)
+	if trimmed := strings.TrimSpace(teamID); trimmed != "" {
+		tags["team_id"] = trimmed
+	}
+	if trimmed := strings.TrimSpace(userID); trimmed != "" {
+		tags["user_id"] = trimmed
+	}
+	if len(tags) > 0 {
+		telemetry.SetDiagnosticTags(ctx, tags)
+	}
+}
+
+func jobFromRiver[T JobArgs](rjob *river.Job[T]) Job[T] {
+	return jobFromRow(rjob.JobRow, rjob.Args)
+}
+
+func jobFromRow[T JobArgs](row *rivertype.JobRow, args T) Job[T] {
+	return Job[T]{
+		ID:          row.ID,
+		Args:        args,
+		Attempt:     row.Attempt,
+		MaxAttempts: row.MaxAttempts,
+		Queue:       row.Queue,
+		CreatedAt:   row.CreatedAt,
+		ScheduledAt: row.ScheduledAt,
+		AttemptedAt: normalizeOptionalUTC(row.AttemptedAt),
+		Tags:        slices.Clone(row.Tags),
+		Metadata:    slices.Clone(row.Metadata),
+		Errors:      convertAttemptErrors(row.Errors),
 	}
 }
 
@@ -535,6 +723,10 @@ func buildInMemoryJob[T JobArgs](args T, meta ExecMeta, defaultQueue string, def
 		Queue:       queue,
 		CreatedAt:   createdAt,
 		ScheduledAt: scheduledAt,
+		AttemptedAt: normalizeOptionalUTC(meta.AttemptedAt),
+		Tags:        slices.Clone(meta.Tags),
+		Metadata:    slices.Clone(meta.Metadata),
+		Errors:      slices.Clone(meta.Errors),
 	}
 }
 
@@ -543,22 +735,35 @@ func coerceJobArgs[T JobArgs](args JobArgs) (T, error) {
 		return typed, nil
 	}
 	var out T
-	raw, err := json.Marshal(args)
+	rawBytes, err := json.Marshal(args)
 	if err != nil {
 		return out, fmt.Errorf("jobs: marshal args for %q: %w", args.Kind(), err)
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := json.Unmarshal(rawBytes, &out); err != nil {
 		return out, fmt.Errorf("jobs: unmarshal args for %q: %w", args.Kind(), err)
 	}
 	return out, nil
 }
 
 func buildRiverConfig(reg *Registry, cfg WorkerConfig) (*river.Config, error) {
+	riverCfg, _, err := buildRiverConfigWithSchemas(reg, cfg)
+	return riverCfg, err
+}
+
+func buildRiverConfigWithSchemas(reg *Registry, cfg WorkerConfig) (*river.Config, string, error) {
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := reg.Validate(cfg.RescueStuckJobsAfter); err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	riverSchema, err := validateSchemaName(cfg.Schema)
+	if err != nil {
+		return nil, "", err
+	}
+	periodicSchema, err := resolveWorkerPeriodicSchema(reg, cfg, riverSchema)
+	if err != nil {
+		return nil, "", err
 	}
 	if cfg.MeterProvider != nil {
 		reg.SetMeterProvider(cfg.MeterProvider)
@@ -570,24 +775,9 @@ func buildRiverConfig(reg *Registry, cfg WorkerConfig) (*river.Config, error) {
 		workerLogger = reg.currentLogger()
 	}
 
-	reg.mu.RLock()
-	qCfg := make(map[string]river.QueueConfig, len(reg.queues))
-	for name, maxW := range reg.queues {
-		workers := maxW
-		if name == QueueDefault && !reg.explicitQueues[QueueDefault] {
-			workers = cfg.DefaultQueueWorkers
-		}
-		qCfg[name] = river.QueueConfig{MaxWorkers: workers}
-	}
-	workersBundle := reg.workers
-	periodics := slices.Clone(reg.periodicJobs)
-	reg.mu.RUnlock()
-
-	for name, overrideW := range cfg.QueueWorkers {
-		if _, ok := qCfg[name]; !ok {
-			return nil, fmt.Errorf("jobs: queue_workers configures unregistered queue %q", name)
-		}
-		qCfg[name] = river.QueueConfig{MaxWorkers: overrideW}
+	qCfg, workersBundle, err := buildRiverQueueConfigs(reg, cfg)
+	if err != nil {
+		return nil, "", err
 	}
 
 	completedRetention := cfg.CompletedJobRetentionPeriod
@@ -596,11 +786,13 @@ func buildRiverConfig(reg *Registry, cfg WorkerConfig) (*river.Config, error) {
 	}
 
 	return &river.Config{
+		Schema:                      riverSchema,
+		LeaderElectionDisabled:      cfg.LeaderElectionDisabled,
+		FetchOnlyKnownKinds:         cfg.FetchOnlyKnownKinds,
 		Queues:                      qCfg,
 		Workers:                     workersBundle,
-		PeriodicJobs:                periodics,
 		Middleware:                  []rivertype.Middleware{newOTelWorkerMiddleware(cfg.MeterProvider, cfg.TracerProvider, workerLogger)},
-		ErrorHandler:                &riverErrorHandler{},
+		ErrorHandler:                &riverErrorHandler{reg: reg},
 		PollOnly:                    true, // Avoids session-pinned LISTEN/NOTIFY; compatible with cloud-managed transaction pooling.
 		FetchPollInterval:           cfg.FetchPollInterval,
 		FetchCooldown:               cfg.FetchCooldown,
@@ -608,5 +800,59 @@ func buildRiverConfig(reg *Registry, cfg WorkerConfig) (*river.Config, error) {
 		RescueStuckJobsAfter:        cfg.RescueStuckJobsAfter,
 		SoftStopTimeout:             cfg.DrainTimeout,
 		CompletedJobRetentionPeriod: completedRetention,
-	}, nil
+		CancelledJobRetentionPeriod: cfg.CancelledJobRetentionPeriod,
+		DiscardedJobRetentionPeriod: cfg.DiscardedJobRetentionPeriod,
+	}, periodicSchema, nil
+}
+
+func resolveWorkerPeriodicSchema(reg *Registry, cfg WorkerConfig, riverSchema string) (string, error) {
+	entries := reg.snapshotPeriodicEntries()
+	if len(entries) == 0 {
+		return defaultSchemaName, nil
+	}
+	trimmedPeriodic := strings.TrimSpace(cfg.PeriodicSchema)
+	if riverSchema != defaultSchemaName && trimmedPeriodic == "" {
+		return "", fmt.Errorf(
+			"jobs: periodic_schema must be explicitly configured when schema %q is non-public and periodic jobs are registered",
+			riverSchema,
+		)
+	}
+	return validateSchemaName(trimmedPeriodic)
+}
+
+func buildRiverQueueConfigs(reg *Registry, cfg WorkerConfig) (map[string]river.QueueConfig, *river.Workers, error) {
+	reg.mu.RLock()
+	qCfg := make(map[string]river.QueueConfig, len(reg.queues))
+	for name, qc := range reg.queues {
+		qCfg[name] = river.QueueConfig{
+			MaxWorkers:        qc.MaxWorkers,
+			FetchPollInterval: qc.FetchPollInterval,
+			FetchCooldown:     qc.FetchCooldown,
+		}
+	}
+	workersBundle := reg.workers
+	reg.mu.RUnlock()
+
+	for name, overrideW := range cfg.QueueWorkers {
+		existing, ok := qCfg[name]
+		if !ok {
+			return nil, nil, fmt.Errorf("jobs: queue_workers configures unregistered queue %q", name)
+		}
+		existing.MaxWorkers = overrideW
+		qCfg[name] = existing
+	}
+	for name, polling := range cfg.QueuePolling {
+		existing, ok := qCfg[name]
+		if !ok {
+			return nil, nil, fmt.Errorf("jobs: queue_polling configures unregistered queue %q", name)
+		}
+		if polling.FetchPollInterval > 0 {
+			existing.FetchPollInterval = polling.FetchPollInterval
+		}
+		if polling.FetchCooldown > 0 {
+			existing.FetchCooldown = polling.FetchCooldown
+		}
+		qCfg[name] = existing
+	}
+	return qCfg, workersBundle, nil
 }

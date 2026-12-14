@@ -1,6 +1,10 @@
 package notifications
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/felinics/memoh/v2/server/kernel/app"
+)
 
 func TestInboxCleanupSpecDefaultsRunOnStartTrue(t *testing.T) {
 	t.Parallel()
@@ -9,6 +13,9 @@ func TestInboxCleanupSpecDefaultsRunOnStartTrue(t *testing.T) {
 	spec := mod.inboxCleanupSpec()
 	if spec.ID != PeriodicInboxPurgeID {
 		t.Fatalf("spec.ID = %q, want %q", spec.ID, PeriodicInboxPurgeID)
+	}
+	if spec.Queue != app.QueueMaintenance {
+		t.Fatalf("spec.Queue = %q, want %q", spec.Queue, app.QueueMaintenance)
 	}
 	if spec.RunOnStart != nil {
 		t.Fatalf("spec.RunOnStart = %v, want nil (defaults to true)", spec.RunOnStart)

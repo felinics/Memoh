@@ -39,6 +39,8 @@ const (
 )
 
 var (
+	_ jobs.ScopedJobArgs = DeliverEventJobArgs{}
+
 	// ErrPublisherNotConfigured indicates TxPublisher was constructed without a jobs.Enqueuer or SubscriberRegistry.
 	ErrPublisherNotConfigured = errors.New("events: publisher requires non-nil enqueuer and subscriber registry")
 	// ErrPayloadTooLarge indicates the serialized domain event payload exceeds MaxPayloadBytes.
@@ -187,6 +189,14 @@ func (DeliverEventJobArgs) InsertPolicy() jobs.InsertOpts {
 	}
 }
 
+// LogScope exposes the non-zero tenant team identifier for worker trace attributes and structured logs.
+func (a DeliverEventJobArgs) LogScope() (string, string) {
+	if a.TeamID == uuid.Nil() {
+		return "", ""
+	}
+	return a.TeamID.String(), ""
+}
+
 // PublishTx validates the team-scoped thin event and batch-enqueues per-subscriber delivery jobs
 // in the same ACID transaction (zero DB writes when no subscribers match evt.Type).
 func (p *TxPublisher) PublishTx(ctx context.Context, tx db.Tx, evt Envelope) error {
@@ -198,7 +208,7 @@ func (p *TxPublisher) PublishTx(ctx context.Context, tx db.Tx, evt Envelope) err
 		return err
 	}
 	if len(items) > 0 {
-		if err := p.enqueuer.InsertManyTx(ctx, tx, items); err != nil {
+		if _, err := p.enqueuer.InsertManyTx(ctx, tx, items); err != nil {
 			return fmt.Errorf("events: enqueue deliveries (%s): %w", prepared.Type, err)
 		}
 	}
@@ -217,7 +227,7 @@ func (p *TxPublisher) PublishGlobalTx(ctx context.Context, tx db.GlobalTx, evt E
 		return err
 	}
 	if len(items) > 0 {
-		if err := p.enqueuer.InsertManyTx(ctx, tx, items); err != nil {
+		if _, err := p.enqueuer.InsertManyTx(ctx, tx, items); err != nil {
 			return fmt.Errorf("events: enqueue global deliveries (%s): %w", prepared.Type, err)
 		}
 	}

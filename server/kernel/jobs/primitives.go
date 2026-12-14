@@ -21,11 +21,12 @@ const (
 	cronMaxYears   = 4
 )
 
-// TickerSpec configures a controlled periodic ticker on the isolated scheduler queue
-// (for CAS dynamic schedule polling or fixed daily UTC summaries).
+// TickerSpec configures a controlled periodic ticker (for dynamic schedule polling or UTC cron summaries).
 type TickerSpec struct {
 	// ID uniquely identifies this periodic ticker across the Registry.
 	ID string
+	// Queue names the target River queue for scheduled and manual runs (defaults to QueueDefault when empty).
+	Queue string
 	// Interval sets a fixed periodic cadence (and serves as UniqueOpts.ByPeriod when Schedule/Next are also set).
 	Interval time.Duration
 	// Schedule optionally configures a 5-field UTC cron expression (e.g. "0 8 * * *" for daily 08:00 UTC).
@@ -34,17 +35,22 @@ type TickerSpec struct {
 	Next func(time.Time) time.Time
 	// Timeout bounds a single ticker execution (must be positive and < RescueStuckJobsAfter).
 	Timeout time.Duration
-	// RunOnStart controls whether an immediate run is scheduled on leader start.
+	// RunOnStart controls whether an immediate run is scheduled on initial registration.
 	RunOnStart bool
+	// MissedRunPolicy controls overdue recovery (defaults to MissedRunSkip; MissedRunCatchUp replays missed logical timestamps).
+	MissedRunPolicy MissedRunPolicy
+	// MaxCatchUpPerTick bounds how many overdue logical runs MissedRunCatchUp enqueues per tick (defaults to 10 when 0).
+	MaxCatchUpPerTick int
 	// Now optionally overrides the clock passed to Run (defaults to time.Now().UTC).
 	Now func() time.Time
-	// Run executes one periodic tick at now.
+	// Run executes one periodic tick at now (or the missed logical timestamp under MissedRunCatchUp).
 	Run func(ctx context.Context, now time.Time) error
 }
 
 type (
 	periodicTickerJobArgs struct {
-		TickerID string `json:"ticker_id"`
+		TickerID     string     `json:"ticker_id"`
+		LogicalRunAt *time.Time `json:"logical_run_at,omitzero"`
 	}
 
 	tickerDispatcherWorker struct {
@@ -68,57 +74,151 @@ type (
 	}
 )
 
-// RegisterPeriodicTicker registers a controlled periodic ticker on the scheduler queue with
-// bounded Timeout, unique ID enforcement, and deduplication (ByArgs + ByPeriod when Timeout < Interval
+// RegisterPeriodicTicker registers a controlled periodic ticker on spec.Queue (or QueueDefault when empty)
+// with bounded Timeout, unique ID enforcement, and deduplication (ByArgs + ByPeriod when Timeout < Interval
 // or Schedule/Next is set; active-state ByArgs uniqueness without ByPeriod when an Interval ticker has Timeout >= Interval).
 func RegisterPeriodicTicker(reg *Registry, spec TickerSpec) {
 	if reg == nil {
 		return
 	}
 	id := strings.TrimSpace(spec.ID)
+	queueName := resolvePeriodicQueue(spec.Queue)
 
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
 
-	sched, uniqueOpts, errs := resolveTickerSchedule(id, spec)
+	sched, scheduleSpec, interval, uniqueOpts, errs := resolveTickerSchedule(id, spec)
 	if len(errs) > 0 {
 		reg.registrationErrs = append(reg.registrationErrs, errs...)
 	}
+	policy, maxCatchUp := reg.validatePeriodicPolicyLocked("periodic ticker", id, spec.MissedRunPolicy, spec.MaxCatchUpPerTick)
 	if spec.Run == nil {
 		reg.registrationErrs = append(reg.registrationErrs, fmt.Errorf("jobs: periodic ticker %q must provide a non-nil Run", id))
 	}
-	if !reg.claimPeriodicIDLocked(id, QueueScheduler, spec.Timeout, "") {
+	if !reg.claimPeriodicIDLocked(id, queueName, spec.Timeout, "") {
 		return
 	}
-	reg.ensureTickerDispatcherLocked()
+	ensurePeriodicDispatcherLocked(
+		reg,
+		&reg.tickerWired,
+		periodicTickerJobKind,
+		"periodic ticker",
+		&tickerDispatcherWorker{reg: reg},
+		reg.tickerRunners,
+		func(a periodicTickerJobArgs) (string, *time.Time) { return a.TickerID, a.LogicalRunAt },
+	)
 
-	runFn := func(ctx context.Context) error {
-		return executePeriodicTicker(ctx, id, spec)
+	runFn := func(ctx context.Context, logicalRunAt *time.Time) error {
+		return observePeriodicRun(ctx, reg.periodicMetrics, id, PeriodicKindTicker, func() error {
+			return executePeriodicTicker(ctx, id, spec, logicalRunAt)
+		})
 	}
 	reg.tickerRunners[id] = periodicExecEntry{timeout: spec.Timeout, run: runFn}
-	reg.periodicRunners[id] = runFn
+	reg.periodicRunners[id] = func(ctx context.Context) error { return runFn(ctx, nil) }
 
 	if sched == nil {
 		return
 	}
-	pj := river.NewPeriodicJob(
-		sched,
-		func() (river.JobArgs, *river.InsertOpts) {
-			return periodicTickerJobArgs{TickerID: id}, &river.InsertOpts{
-				Queue:       QueueScheduler,
+	reg.periodicEntries = append(reg.periodicEntries, buildTickerScheduleEntry(
+		id, queueName, scheduleSpec, interval, sched, uniqueOpts, policy, maxCatchUp, spec.RunOnStart,
+	))
+}
+
+func buildTickerScheduleEntry(
+	id, queueName, scheduleSpec string,
+	interval time.Duration,
+	sched river.PeriodicSchedule,
+	uniqueOpts river.UniqueOpts,
+	policy MissedRunPolicy,
+	maxCatchUp int,
+	runOnStart bool,
+) periodicScheduleEntry {
+	return periodicScheduleEntry{
+		id:              id,
+		kind:            PeriodicKindTicker,
+		queue:           queueName,
+		scheduleSpec:    scheduleSpec,
+		interval:        interval,
+		schedule:        sched,
+		missedRunPolicy: policy,
+		maxCatchUp:      maxCatchUp,
+		runOnStart:      runOnStart,
+		buildScheduled: func(logicalRunAt *time.Time) (JobArgs, *river.InsertOpts) {
+			return periodicTickerJobArgs{TickerID: id, LogicalRunAt: logicalRunAt}, &river.InsertOpts{
+				Queue:       queueName,
 				MaxAttempts: periodicMaxAttempts,
 				UniqueOpts:  cloneRiverUniqueOpts(uniqueOpts),
 			}
 		},
-		&river.PeriodicJobOpts{ID: id, RunOnStart: spec.RunOnStart},
-	)
-	reg.periodicJobs = append(reg.periodicJobs, pj)
+		buildManual: func() (JobArgs, *river.InsertOpts) {
+			return periodicTickerJobArgs{TickerID: id}, &river.InsertOpts{
+				Queue:       queueName,
+				MaxAttempts: periodicMaxAttempts,
+				UniqueOpts:  activeStateUniqueOpts(),
+			}
+		},
+	}
+}
+
+func resolvePeriodicQueue(rawQueue string) string {
+	if trimmed := strings.TrimSpace(rawQueue); trimmed != "" {
+		return trimmed
+	}
+	return QueueDefault
+}
+
+func ensurePeriodicDispatcherLocked[T JobArgs](
+	reg *Registry,
+	wired *bool,
+	kind, label string,
+	worker river.Worker[T],
+	runners map[string]periodicExecEntry,
+	extract func(T) (string, *time.Time),
+) {
+	if *wired {
+		return
+	}
+	*wired = true
+	if !reg.kindSet[kind] {
+		reg.kindSet[kind] = true
+		reg.kinds = append(reg.kinds, kind)
+	}
+	if err := river.AddWorkerSafely(reg.workers, worker); err != nil {
+		reg.registrationErrs = append(reg.registrationErrs, fmt.Errorf("jobs: wire %s dispatcher: %w", label, err))
+		return
+	}
+	reg.executors[kind] = func(ctx context.Context, args JobArgs, _ ExecMeta) error {
+		typed, err := coerceJobArgs[T](args)
+		if err != nil {
+			return err
+		}
+		targetID, logicalRunAt := extract(typed)
+		reg.mu.RLock()
+		entry, ok := runners[strings.TrimSpace(targetID)]
+		reg.mu.RUnlock()
+		if !ok {
+			return fmt.Errorf("jobs: unknown %s %q", label, targetID)
+		}
+		return entry.run(ctx, logicalRunAt)
+	}
+}
+
+func (r *Registry) validatePeriodicPolicyLocked(label, id string, rawPolicy MissedRunPolicy, rawMaxCatchUp int) (MissedRunPolicy, int) {
+	policy, policyErr := normalizeMissedRunPolicy(rawPolicy)
+	if policyErr != nil {
+		r.registrationErrs = append(r.registrationErrs, fmt.Errorf("jobs: %s %q: %w", label, id, policyErr))
+	}
+	maxCatchUp, catchUpErr := normalizeMaxCatchUp(policy, rawMaxCatchUp)
+	if catchUpErr != nil {
+		r.registrationErrs = append(r.registrationErrs, fmt.Errorf("jobs: %s %q: %w", label, id, catchUpErr))
+	}
+	return policy, maxCatchUp
 }
 
 func (periodicTickerJobArgs) Kind() string { return periodicTickerJobKind }
 
 func (periodicTickerJobArgs) InsertPolicy() InsertOpts {
-	return InsertOpts{Queue: QueueScheduler, MaxAttempts: periodicMaxAttempts}
+	return InsertOpts{Queue: QueueDefault, MaxAttempts: periodicMaxAttempts}
 }
 
 func (w *tickerDispatcherWorker) Timeout(job *river.Job[periodicTickerJobArgs]) time.Duration {
@@ -138,7 +238,7 @@ func (w *tickerDispatcherWorker) Work(ctx context.Context, job *river.Job[period
 	if !ok {
 		return Cancel(fmt.Errorf("jobs: unknown periodic ticker %q", job.Args.TickerID))
 	}
-	return entry.run(ctx)
+	return entry.run(ctx, job.Args.LogicalRunAt)
 }
 
 func (r *Registry) claimPeriodicIDLocked(id, queue string, timeout time.Duration, targetKind string) bool {
@@ -160,44 +260,21 @@ func (r *Registry) claimPeriodicIDLocked(id, queue string, timeout time.Duration
 	return true
 }
 
-func (r *Registry) ensureTickerDispatcherLocked() {
-	if r.tickerWired {
-		return
-	}
-	r.tickerWired = true
-	if !r.kindSet[periodicTickerJobKind] {
-		r.kindSet[periodicTickerJobKind] = true
-		r.kinds = append(r.kinds, periodicTickerJobKind)
-	}
-	w := &tickerDispatcherWorker{reg: r}
-	if err := river.AddWorkerSafely(r.workers, w); err != nil {
-		r.registrationErrs = append(r.registrationErrs, fmt.Errorf("jobs: wire ticker dispatcher: %w", err))
-		return
-	}
-	r.executors[periodicTickerJobKind] = func(ctx context.Context, args JobArgs, _ ExecMeta) error {
-		typed, err := coerceJobArgs[periodicTickerJobArgs](args)
-		if err != nil {
-			return err
-		}
-		return r.RunPeriodic(ctx, typed.TickerID)
-	}
-}
-
-func resolveTickerSchedule(id string, spec TickerSpec) (river.PeriodicSchedule, river.UniqueOpts, []error) {
+func resolveTickerSchedule(id string, spec TickerSpec) (river.PeriodicSchedule, string, time.Duration, river.UniqueOpts, []error) {
 	trimmedCron := strings.TrimSpace(spec.Schedule)
 	if trimmedCron != "" && spec.Next != nil {
-		return nil, river.UniqueOpts{}, []error{fmt.Errorf("jobs: periodic ticker %q cannot set both Schedule and Next", id)}
+		return nil, "", 0, river.UniqueOpts{}, []error{fmt.Errorf("jobs: periodic ticker %q cannot set both Schedule and Next", id)}
 	}
 	if trimmedCron != "" {
 		cronSched, err := parseCronSchedule(trimmedCron)
 		if err != nil {
-			return nil, river.UniqueOpts{}, []error{fmt.Errorf("jobs: periodic ticker %q invalid Schedule %q: %w", id, trimmedCron, err)}
+			return nil, "", 0, river.UniqueOpts{}, []error{fmt.Errorf("jobs: periodic ticker %q invalid Schedule %q: %w", id, trimmedCron, err)}
 		}
 		period := spec.Interval
 		if period <= 0 {
 			period = deriveScheduleUniquePeriod(cronSched)
 		}
-		return cronSched, river.UniqueOpts{ByArgs: true, ByPeriod: period}, nil
+		return cronSched, formatCronScheduleSpec(trimmedCron), 0, river.UniqueOpts{ByArgs: true, ByPeriod: period}, nil
 	}
 	if spec.Next != nil {
 		sched := funcSchedule{next: spec.Next}
@@ -205,12 +282,12 @@ func resolveTickerSchedule(id string, spec TickerSpec) (river.PeriodicSchedule, 
 		if period <= 0 {
 			period = deriveScheduleUniquePeriod(sched)
 		}
-		return sched, river.UniqueOpts{ByArgs: true, ByPeriod: period}, nil
+		return sched, scheduleSpecCustom, 0, river.UniqueOpts{ByArgs: true, ByPeriod: period}, nil
 	}
 	if spec.Interval <= 0 {
-		return nil, river.UniqueOpts{}, []error{fmt.Errorf("jobs: periodic ticker %q must set positive Interval, Schedule, or Next", id)}
+		return nil, "", 0, river.UniqueOpts{}, []error{fmt.Errorf("jobs: periodic ticker %q must set positive Interval, Schedule, or Next", id)}
 	}
-	return river.PeriodicInterval(spec.Interval), periodicUniqueOpts(spec.Timeout, spec.Interval), nil
+	return river.PeriodicInterval(spec.Interval), formatIntervalScheduleSpec(spec.Interval), spec.Interval, periodicUniqueOpts(spec.Timeout, spec.Interval), nil
 }
 
 func deriveScheduleUniquePeriod(sched river.PeriodicSchedule) time.Duration {
@@ -254,21 +331,14 @@ func cloneRiverUniqueOpts(u river.UniqueOpts) river.UniqueOpts {
 	return u
 }
 
-func executePeriodicTicker(ctx context.Context, id string, spec TickerSpec) error {
+func executePeriodicTicker(ctx context.Context, id string, spec TickerSpec, logicalRunAt *time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("jobs: periodic ticker %q stopped: %w", id, err)
 	}
-	if err := spec.Run(ctx, resolveClock(spec.Now)); err != nil {
+	if err := spec.Run(ctx, resolveExecutionClock(spec.Now, logicalRunAt)); err != nil {
 		return fmt.Errorf("jobs: periodic ticker %q: %w", id, err)
 	}
 	return nil
-}
-
-func resolveClock(nowFn func() time.Time) time.Time {
-	if nowFn != nil {
-		return nowFn().UTC()
-	}
-	return time.Now().UTC()
 }
 
 func (s funcSchedule) Next(current time.Time) time.Time {

@@ -29,11 +29,13 @@ const (
 	minFanoutMaxScanned     = 1000
 )
 
-// FanoutSpec configures a Type 3 state-driven periodic scanner that keyset-paginates
-// candidate rows on the isolated scheduler queue and batch-emits single-item target jobs.
+// FanoutSpec configures a state-driven periodic scanner that keyset-paginates
+// candidate rows and batch-emits single-item target jobs.
 type FanoutSpec[Cursor, Item any, TargetArgs JobArgs] struct {
 	// ID uniquely identifies this periodic scanner across the Registry.
 	ID string
+	// Queue names the target River queue for scheduled and manual runs (defaults to QueueDefault when empty).
+	Queue string
 	// Interval sets the periodic cadence (and UniqueOpts.ByPeriod when Timeout < Interval).
 	Interval time.Duration
 	// Timeout bounds a single scanner execution (must be positive and < RescueStuckJobsAfter).
@@ -43,8 +45,12 @@ type FanoutSpec[Cursor, Item any, TargetArgs JobArgs] struct {
 	// MaxEmit caps total newly emitted target jobs in a single run (must be positive);
 	// total scanned items are additionally capped at max(MaxEmit*10, 1000).
 	MaxEmit int
-	// RunOnStart controls whether an immediate run is scheduled on leader start (defaults to true when nil).
+	// RunOnStart controls whether an immediate run is scheduled on initial registration (defaults to true when nil).
 	RunOnStart *bool
+	// MissedRunPolicy controls overdue recovery (defaults to MissedRunSkip; MissedRunCatchUp replays missed logical timestamps).
+	MissedRunPolicy MissedRunPolicy
+	// MaxCatchUpPerTick bounds how many overdue logical runs MissedRunCatchUp enqueues per tick (defaults to 10 when 0).
+	MaxCatchUpPerTick int
 	// Enqueuer is used to batch-emit target jobs via InsertMany.
 	Enqueuer Enqueuer
 	// Now optionally overrides the clock passed to ScanPage (defaults to time.Now().UTC).
@@ -57,7 +63,8 @@ type FanoutSpec[Cursor, Item any, TargetArgs JobArgs] struct {
 
 type (
 	fanoutScanJobArgs struct {
-		ScannerID string `json:"scanner_id"`
+		ScannerID    string     `json:"scanner_id"`
+		LogicalRunAt *time.Time `json:"logical_run_at,omitzero"`
 	}
 
 	fanoutDispatcherWorker struct {
@@ -83,8 +90,8 @@ type (
 	}
 )
 
-// RegisterFanoutScanner registers a Type 3 periodic fanout scanner on the scheduler queue with
-// automatic deduplication (ByArgs + ByPeriod when Timeout < Interval, or active-state ByArgs uniqueness
+// RegisterFanoutScanner registers a periodic fanout scanner on spec.Queue (or QueueDefault when empty)
+// with automatic deduplication (ByArgs + ByPeriod when Timeout < Interval, or active-state ByArgs uniqueness
 // without ByPeriod when Timeout >= Interval), keyset pagination, MaxEmit budget capping,
 // OTel fanout metrics, and startup validation that TargetArgs has a registered task worker.
 func RegisterFanoutScanner[Cursor, Item any, TargetArgs JobArgs](
@@ -95,6 +102,7 @@ func RegisterFanoutScanner[Cursor, Item any, TargetArgs JobArgs](
 		return
 	}
 	id := strings.TrimSpace(spec.ID)
+	queueName := resolvePeriodicQueue(spec.Queue)
 	var zeroTarget TargetArgs
 	targetKind := strings.TrimSpace(zeroTarget.Kind())
 
@@ -104,39 +112,68 @@ func RegisterFanoutScanner[Cursor, Item any, TargetArgs JobArgs](
 	if errs := validateFanoutRegistration(id, targetKind, spec); len(errs) > 0 {
 		reg.registrationErrs = append(reg.registrationErrs, errs...)
 	}
-	if !reg.claimPeriodicIDLocked(id, QueueScheduler, spec.Timeout, targetKind) {
+	policy, maxCatchUp := reg.validatePeriodicPolicyLocked("fanout scanner", id, spec.MissedRunPolicy, spec.MaxCatchUpPerTick)
+	if !reg.claimPeriodicIDLocked(id, queueName, spec.Timeout, targetKind) {
 		return
 	}
-	reg.ensureFanoutDispatcherLocked()
+	ensurePeriodicDispatcherLocked(
+		reg,
+		&reg.fanoutWired,
+		fanoutScanJobKind,
+		"fanout scanner",
+		&fanoutDispatcherWorker{reg: reg},
+		reg.fanoutRunners,
+		func(a fanoutScanJobArgs) (string, *time.Time) { return a.ScannerID, a.LogicalRunAt },
+	)
 
-	runFn := func(ctx context.Context) error {
-		return executeFanoutScan(ctx, id, spec, reg.fanoutMetrics, reg.currentLogger())
+	runFn := func(ctx context.Context, logicalRunAt *time.Time) error {
+		return observePeriodicRun(ctx, reg.periodicMetrics, id, PeriodicKindFanout, func() error {
+			return executeFanoutScan(ctx, id, spec, logicalRunAt, reg.fanoutMetrics, reg.currentLogger())
+		})
 	}
 	reg.fanoutRunners[id] = periodicExecEntry{timeout: spec.Timeout, run: runFn}
-	reg.periodicRunners[id] = runFn
+	reg.periodicRunners[id] = func(ctx context.Context) error { return runFn(ctx, nil) }
 
 	if spec.Interval <= 0 {
 		return
 	}
-	runOnStart := true
-	if spec.RunOnStart != nil {
-		runOnStart = *spec.RunOnStart
-	}
-	period := spec.Interval
-	timeout := spec.Timeout
-	pj := river.NewPeriodicJob(
-		river.PeriodicInterval(period),
-		func() (river.JobArgs, *river.InsertOpts) {
-			return fanoutScanJobArgs{ScannerID: id}, fanoutInsertOpts(timeout, period)
-		},
-		&river.PeriodicJobOpts{ID: id, RunOnStart: runOnStart},
-	)
-	reg.periodicJobs = append(reg.periodicJobs, pj)
+	runOnStart := spec.RunOnStart == nil || *spec.RunOnStart
+	reg.periodicEntries = append(reg.periodicEntries, buildFanoutScheduleEntry(id, queueName, spec.Timeout, spec.Interval, policy, maxCatchUp, runOnStart))
 }
 
-func fanoutInsertOpts(timeout, period time.Duration) *river.InsertOpts {
+func buildFanoutScheduleEntry(
+	id, queueName string,
+	timeout, period time.Duration,
+	policy MissedRunPolicy,
+	maxCatchUp int,
+	runOnStart bool,
+) periodicScheduleEntry {
+	return periodicScheduleEntry{
+		id:              id,
+		kind:            PeriodicKindFanout,
+		queue:           queueName,
+		scheduleSpec:    formatIntervalScheduleSpec(period),
+		interval:        period,
+		schedule:        river.PeriodicInterval(period),
+		missedRunPolicy: policy,
+		maxCatchUp:      maxCatchUp,
+		runOnStart:      runOnStart,
+		buildScheduled: func(logicalRunAt *time.Time) (JobArgs, *river.InsertOpts) {
+			return fanoutScanJobArgs{ScannerID: id, LogicalRunAt: logicalRunAt}, fanoutInsertOpts(queueName, timeout, period)
+		},
+		buildManual: func() (JobArgs, *river.InsertOpts) {
+			return fanoutScanJobArgs{ScannerID: id}, &river.InsertOpts{
+				Queue:       queueName,
+				MaxAttempts: periodicMaxAttempts,
+				UniqueOpts:  activeStateUniqueOpts(),
+			}
+		},
+	}
+}
+
+func fanoutInsertOpts(queueName string, timeout, period time.Duration) *river.InsertOpts {
 	return &river.InsertOpts{
-		Queue:       QueueScheduler,
+		Queue:       queueName,
 		MaxAttempts: periodicMaxAttempts,
 		UniqueOpts:  periodicUniqueOpts(timeout, period),
 	}
@@ -145,7 +182,7 @@ func fanoutInsertOpts(timeout, period time.Duration) *river.InsertOpts {
 func (fanoutScanJobArgs) Kind() string { return fanoutScanJobKind }
 
 func (fanoutScanJobArgs) InsertPolicy() InsertOpts {
-	return InsertOpts{Queue: QueueScheduler, MaxAttempts: periodicMaxAttempts}
+	return InsertOpts{Queue: QueueDefault, MaxAttempts: periodicMaxAttempts}
 }
 
 func (w *fanoutDispatcherWorker) Timeout(job *river.Job[fanoutScanJobArgs]) time.Duration {
@@ -165,30 +202,7 @@ func (w *fanoutDispatcherWorker) Work(ctx context.Context, job *river.Job[fanout
 	if !ok {
 		return Cancel(fmt.Errorf("jobs: unknown fanout scanner %q", job.Args.ScannerID))
 	}
-	return entry.run(ctx)
-}
-
-func (r *Registry) ensureFanoutDispatcherLocked() {
-	if r.fanoutWired {
-		return
-	}
-	r.fanoutWired = true
-	if !r.kindSet[fanoutScanJobKind] {
-		r.kindSet[fanoutScanJobKind] = true
-		r.kinds = append(r.kinds, fanoutScanJobKind)
-	}
-	w := &fanoutDispatcherWorker{reg: r}
-	if err := river.AddWorkerSafely(r.workers, w); err != nil {
-		r.registrationErrs = append(r.registrationErrs, fmt.Errorf("jobs: wire fanout dispatcher: %w", err))
-		return
-	}
-	r.executors[fanoutScanJobKind] = func(ctx context.Context, args JobArgs, _ ExecMeta) error {
-		typed, err := coerceJobArgs[fanoutScanJobArgs](args)
-		if err != nil {
-			return err
-		}
-		return r.RunPeriodic(ctx, typed.ScannerID)
-	}
+	return entry.run(ctx, job.Args.LogicalRunAt)
 }
 
 func validateFanoutRegistration[Cursor, Item any, TargetArgs JobArgs](
@@ -224,10 +238,11 @@ func executeFanoutScan[Cursor, Item any, TargetArgs JobArgs](
 	ctx context.Context,
 	id string,
 	spec FanoutSpec[Cursor, Item, TargetArgs],
+	logicalRunAt *time.Time,
 	metrics *fanoutMetricsRecorder,
 	logger *slog.Logger,
 ) error {
-	now := resolveClock(spec.Now)
+	now := resolveExecutionClock(spec.Now, logicalRunAt)
 	maxScanned := max(spec.MaxEmit*fanoutMaxScanMultiplier, minFanoutMaxScanned)
 	var (
 		cursor Cursor

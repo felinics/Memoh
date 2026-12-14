@@ -212,6 +212,7 @@ func TestRegisterTaskReflectionGuard(t *testing.T) {
 	t.Run("accepts_sealed_and_properly_tagged_opaque_fields", func(t *testing.T) {
 		t.Parallel()
 		reg := NewRegistry()
+		reg.DefineQueue(QueueDefault, 4)
 		RegisterTask(reg, TaskSpec[safeSealedJobArgs]{
 			Timeout:  30 * time.Second,
 			Recovery: Recovery{Kind: RecoveryDisposable, Reason: "test sealed job"},
@@ -232,6 +233,7 @@ func TestRegisterTaskReflectionGuard(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			reg := NewRegistry()
+			reg.DefineQueue(QueueDefault, 4)
 			register(reg)
 			err := reg.Validate(10 * time.Minute)
 			if err == nil {

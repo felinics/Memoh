@@ -80,11 +80,12 @@ func TestRegisterRetentionCleanupSpecDefaultsAndOverrides(t *testing.T) {
 	fixedNow := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	customSpec := retentionCleanupSpec(
 		nil,
+		WithRetentionQueue("maintenance"),
 		WithRetentionWindow(30*24*time.Hour),
 		WithRetentionInterval(12*time.Hour),
 		WithRetentionClock(func() time.Time { return fixedNow }),
 	)
-	if customSpec.ID != PeriodicPurgeInboxID || customSpec.RunOnStart != nil ||
+	if customSpec.ID != PeriodicPurgeInboxID || customSpec.Queue != "maintenance" || customSpec.RunOnStart != nil ||
 		customSpec.Interval != 12*time.Hour || customSpec.Timeout != defaultRetentionTimeout ||
 		customSpec.BatchLimit != 2000 || customSpec.MaxBatches != 25 {
 		t.Fatalf("unexpected custom cleanup spec parameters: %+v", customSpec)
@@ -94,8 +95,8 @@ func TestRegisterRetentionCleanupSpecDefaultsAndOverrides(t *testing.T) {
 	RegisterRetentionCleanup(nil, nil)
 
 	reg := jobs.NewRegistry()
-	jobs.RegisterStandardQueues(reg)
-	RegisterRetentionCleanup(reg, nil, WithRetentionWindow(30*24*time.Hour))
+	reg.DefineQueue("maintenance", 2)
+	RegisterRetentionCleanup(reg, nil, WithRetentionQueue("maintenance"), WithRetentionWindow(30*24*time.Hour))
 
 	if err := reg.Validate(5 * time.Minute); err != nil {
 		t.Fatalf("registry validate: %v", err)
@@ -162,7 +163,7 @@ func TestPurgeEventInboxBatchSQLArgsZeroRowsLimitDefaultAndErrors(t *testing.T) 
 	periodicTx := &fakeRetentionTx{rowsPerCall: []int64{3}}
 	periodicTr := &fakeRetentionTransactor{tx: periodicTx}
 	reg := jobs.NewRegistry()
-	jobs.RegisterStandardQueues(reg)
+	reg.DefineQueue(jobs.QueueDefault, 2)
 	RegisterRetentionCleanup(
 		reg,
 		periodicTr,

@@ -30,6 +30,7 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		"diagnostics",
 		"edge",
 		"env",
+		"events",
 		"i18n",
 		"iam",
 		"internal_rpc",
@@ -66,6 +67,12 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	}
 	if rpcProps := doc.Defs["RpckitServerConfig"].Properties; rpcProps["enabled"] == nil || rpcProps["enabled"].Type != "boolean" {
 		t.Fatalf("expected RpckitServerConfig enabled property, got %+v", rpcProps)
+	}
+	if eventsProps := doc.Defs["EventsConfig"].Properties; eventsProps["deliver_timeout"] == nil || eventsProps["deliver_timeout"].Type != "string" {
+		t.Fatalf("expected EventsConfig deliver_timeout duration string property, got %+v", eventsProps)
+	}
+	if workerProps := doc.Defs["JobsWorkerConfig"].Properties; workerProps["event_deliver_timeout"] != nil {
+		t.Fatalf("removed worker.event_deliver_timeout must not appear in OSS config schema, got %+v", workerProps["event_deliver_timeout"])
 	}
 
 	iam := doc.Defs["IamConfig"].Properties

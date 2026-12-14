@@ -74,7 +74,7 @@ func (s *Service) scheduleTeamDeletionTx(ctx context.Context, actor public.TeamA
 				return updErr
 			}
 			jobArgs := ports.TeamPurgeJobArgs{TeamID: actor.TeamID.UUID()}
-			if insErr := s.jobs.InsertTx(txCtx, tx, jobArgs, &jobs.InsertOpts{ScheduledAt: *team.DeleteAfter}); insErr != nil {
+			if _, insErr := s.jobs.InsertTx(txCtx, tx, jobArgs, &jobs.InsertOpts{ScheduledAt: *team.DeleteAfter}); insErr != nil {
 				return insErr
 			}
 			if pubErr := s.events.PublishTx(txCtx, tx, events.Envelope{

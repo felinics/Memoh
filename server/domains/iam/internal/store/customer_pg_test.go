@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -29,7 +30,7 @@ func migrateStoreOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
 	if err := db.MigrateUp(ctx, cfg, migrations.FS, "."); err != nil {
 		return err
 	}
-	return jobs.MigrateWithConfig(ctx, cfg)
+	return jobs.MigrateWithConfig(ctx, cfg, app.RiverMigrateOptions())
 }
 
 func openRolePool(t *testing.T, dsn string) *db.Pool {

@@ -286,13 +286,14 @@ func (m *Module) RegisterWorkers(reg *kerneljobs.Registry) {
 	if reg == nil || m == nil || m.events == nil {
 		return
 	}
-	kerneljobs.RegisterStandardQueues(reg)
+	app.RegisterStandardQueues(reg)
 	kerneljobs.RegisterPeriodicCleanup(reg, m.inboxCleanupSpec())
 }
 
 func (m *Module) inboxCleanupSpec() kerneljobs.CleanupSpec {
 	return kerneljobs.CleanupSpec{
 		ID:          PeriodicInboxPurgeID,
+		Queue:       app.QueueMaintenance,
 		Interval:    m.cfg.CleanupInterval,
 		Timeout:     m.cfg.CleanupTimeout,
 		BatchLimit:  m.cfg.CleanupBatchLimit,

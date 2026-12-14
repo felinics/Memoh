@@ -20,6 +20,8 @@ const (
 	DefaultDeliverTimeout = 30 * time.Second
 	// DefaultDeliverMaxAttempts is the default retry attempt budget for domain event subscriber deliveries.
 	DefaultDeliverMaxAttempts = 12
+	// DefaultDeliverQueueWorkers is the default River worker capacity for the domain_events queue.
+	DefaultDeliverQueueWorkers = 12
 
 	metricEventsDiscarded = "events.deliver.discarded"
 )
@@ -97,7 +99,7 @@ func NewDeliverWorker(transactor db.Transactor, subscribers *SubscriberRegistry,
 }
 
 // RegisterDeliverTask constructs a DeliverWorker and registers its guarded jobs.TaskSpec on reg.
-// When queue is zero, standard platform queues (including domain_events) are ensured automatically.
+// When queue is zero, DefaultQueue (domain_events) is defined automatically if absent.
 func RegisterDeliverTask(
 	reg *jobs.Registry,
 	queue jobs.Queue,
@@ -132,7 +134,7 @@ func (w *DeliverWorker) Register(reg *jobs.Registry, queue jobs.Queue) {
 		return
 	}
 	if queue.IsZero() {
-		jobs.RegisterStandardQueues(reg)
+		reg.DefineQueueIfAbsent(DefaultQueue, DefaultDeliverQueueWorkers)
 	}
 	jobs.RegisterTask(reg, w.TaskSpec())
 }

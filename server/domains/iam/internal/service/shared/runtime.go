@@ -272,9 +272,9 @@ func (m *OutboundMailer) insertItemsTx(ctx context.Context, tx db.WriteTx, opera
 	}
 	var err error
 	if len(items) == 1 {
-		err = m.jobs.InsertTx(ctx, tx, items[0].Args, items[0].Opts)
+		_, err = m.jobs.InsertTx(ctx, tx, items[0].Args, items[0].Opts)
 	} else {
-		err = m.jobs.InsertManyTx(ctx, tx, items)
+		_, err = m.jobs.InsertManyTx(ctx, tx, items)
 	}
 	if err != nil {
 		m.logger.ErrorContext(ctx, "outbound_mail_enqueue_failed",

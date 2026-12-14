@@ -29,7 +29,7 @@ import (
 )
 
 // DomainEventsQueue aliases the canonical River queue consuming transactional CloudEvents delivery jobs.
-const DomainEventsQueue = events.DefaultQueue
+const DomainEventsQueue = app.QueueDomainEvents
 
 // IAMPort exposes cross-domain IAM lookup and SPI contracts safe for overlay modules constructed before IAM finishes wiring.
 type IAMPort interface {
@@ -62,6 +62,7 @@ type InfraDeps struct {
 	Env             string
 	Security        *SecurityConfig
 	Worker          *jobs.WorkerConfig
+	Events          *events.Config
 	I18N            *i18n.Config
 	IAM             *iam.Config
 	Notifications   *notifications.Config

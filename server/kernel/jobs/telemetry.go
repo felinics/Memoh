@@ -62,7 +62,9 @@ type otelWorkerMiddleware struct {
 	outcomeCounter metric.Int64Counter
 }
 
-type riverErrorHandler struct{}
+type riverErrorHandler struct {
+	reg *Registry
+}
 
 type jobAttemptResult struct {
 	durSeconds    float64
@@ -83,13 +85,6 @@ type sqlStateError interface {
 type jobLogScope struct {
 	teamID string
 	userID string
-}
-
-type jobEncodedScope struct {
-	TeamID          string `json:"team_id"`
-	ScopeTeamID     string `json:"scope_team_id"`
-	UserID          string `json:"user_id"`
-	RecipientUserID string `json:"recipient_user_id"`
 }
 
 func newOTelWorkerMiddleware(mp metric.MeterProvider, tp trace.TracerProvider, logger *slog.Logger) *otelWorkerMiddleware {
@@ -215,7 +210,7 @@ func (m *otelWorkerMiddleware) finishAttempt(
 		}
 		recordJobSpanError(span, res.err, res.panicPCs)
 	}
-	scope := extractJobLogScope(job, res.tags)
+	scope := extractJobLogScope(res.tags)
 	if scope.teamID != "" && span != nil && span.IsRecording() {
 		span.SetAttributes(attribute.String(telemetry.AttrTenantID, scope.teamID))
 	}
@@ -320,8 +315,15 @@ func (*riverErrorHandler) HandleError(ctx context.Context, job *rivertype.JobRow
 	return nil
 }
 
-func (*riverErrorHandler) HandlePanic(context.Context, *rivertype.JobRow, any, string) *river.ErrorHandlerResult {
-	// Middleware already captures panics with live PCs and linked consumer SpanContext before re-panicking.
+// HandlePanic invokes a task's OnDiscard callback when a job panics on its final attempt,
+// keeping the original business panic unwinding untouched through otelWorkerMiddleware and River JobExecutor.
+func (h *riverErrorHandler) HandlePanic(ctx context.Context, job *rivertype.JobRow, panicVal any, _ string) *river.ErrorHandlerResult {
+	if h == nil || h.reg == nil || job == nil {
+		return nil
+	}
+	if job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts {
+		h.reg.invokePanicDiscard(ctx, job, panicVal)
+	}
 	return nil
 }
 
@@ -393,21 +395,13 @@ func extractSQLState(err error) string {
 	return ""
 }
 
-func extractJobLogScope(job *rivertype.JobRow, tags map[string]string) jobLogScope {
-	var parsed jobEncodedScope
-	if job != nil && len(job.EncodedArgs) > 0 {
-		_ = json.Unmarshal(job.EncodedArgs, &parsed)
-	}
+func extractJobLogScope(tags map[string]string) jobLogScope {
 	return jobLogScope{
 		teamID: firstNonNilUUID(
-			parsed.TeamID,
-			parsed.ScopeTeamID,
 			tags["team_id"],
 			tags[telemetry.AttrTenantID],
 		),
 		userID: firstNonNilUUID(
-			parsed.UserID,
-			parsed.RecipientUserID,
 			tags["user_id"],
 		),
 	}

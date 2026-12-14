@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -41,12 +42,22 @@ var ErrRetentionNotConfigured = errors.New("events: retention cleanup requires a
 type RetentionOption func(*retentionConfig)
 
 type retentionConfig struct {
+	queue      string
 	retention  time.Duration
 	interval   time.Duration
 	timeout    time.Duration
 	batchLimit int
 	maxBatches int
 	now        func() time.Time
+}
+
+// WithRetentionQueue overrides the River queue on which periodic sys_event_inbox retention cleanup executes.
+func WithRetentionQueue(queue string) RetentionOption {
+	return func(c *retentionConfig) {
+		if trimmed := strings.TrimSpace(queue); trimmed != "" {
+			c.queue = trimmed
+		}
+	}
 }
 
 // WithRetentionWindow overrides how long processed sys_event_inbox rows are retained.
@@ -76,8 +87,8 @@ func WithRetentionClock(nowFn func() time.Time) RetentionOption {
 	}
 }
 
-// RegisterRetentionCleanup registers a bounded Type 2 periodic cleanup job on the maintenance queue
-// to prune aged sys_event_inbox rows so the idempotency table does not grow unboundedly.
+// RegisterRetentionCleanup registers a bounded Type 2 periodic cleanup job to prune aged sys_event_inbox rows
+// so the idempotency table does not grow unboundedly.
 // RunOnStart defaults to true (deduplicated per interval bucket via River UniqueOpts) so frequent worker
 // restarts never starve retention pruning.
 func RegisterRetentionCleanup(reg *jobs.Registry, transactor db.Transactor, opts ...RetentionOption) {
@@ -122,6 +133,7 @@ func retentionCleanupSpec(transactor db.Transactor, opts ...RetentionOption) job
 	}
 	return jobs.CleanupSpec{
 		ID:         PeriodicPurgeInboxID,
+		Queue:      cfg.queue,
 		Interval:   cfg.interval,
 		Timeout:    cfg.timeout,
 		BatchLimit: cfg.batchLimit,

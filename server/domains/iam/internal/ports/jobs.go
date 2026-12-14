@@ -19,7 +19,10 @@ const (
 	CleanupJobID = "iam.cleanup"
 )
 
-var _ jobs.JobArgs = TeamPurgeJobArgs{}
+var (
+	_ jobs.JobArgs       = TeamPurgeJobArgs{}
+	_ jobs.ScopedJobArgs = TeamPurgeJobArgs{}
+)
 
 // TeamPurgeCursor tracks the keyset pagination cursor (delete_after, id) when scanning expired teams.
 type TeamPurgeCursor struct {
@@ -41,6 +44,14 @@ type TeamPurgeJobArgs struct {
 // Kind returns the stable job kind identifier for TeamPurgeJobArgs.
 func (TeamPurgeJobArgs) Kind() string {
 	return TeamPurgeJobKind
+}
+
+// LogScope exposes the non-zero tenant team identifier for worker trace attributes and structured logs.
+func (a TeamPurgeJobArgs) LogScope() (string, string) {
+	if a.TeamID == uuid.Nil() {
+		return "", ""
+	}
+	return a.TeamID.String(), ""
 }
 
 // InsertPolicy returns the canonical River queue, attempt budget, and active-state uniqueness policy for TeamPurgeJobArgs.

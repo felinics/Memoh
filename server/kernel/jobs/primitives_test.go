@@ -43,7 +43,8 @@ type (
 
 	inMemBatchEnqueuer struct {
 		items  []BatchItem
-		seen   map[string]bool
+		seen   map[string]int64
+		nextID int64
 		failAt int
 		calls  int
 	}
@@ -75,9 +76,14 @@ func (unregisteredTargetArgs) InsertPolicy() InsertOpts {
 	return InsertOpts{Queue: QueueDefault, MaxAttempts: 3}
 }
 
-func (e *inMemBatchEnqueuer) Insert(context.Context, JobArgs, *InsertOpts) error { return nil }
-func (e *inMemBatchEnqueuer) InsertTx(context.Context, db.WriteTx, JobArgs, *InsertOpts) error {
-	return nil
+func (e *inMemBatchEnqueuer) Insert(context.Context, JobArgs, *InsertOpts) (InsertResult, error) {
+	e.nextID++
+	return InsertResult{JobID: e.nextID}, nil
+}
+
+func (e *inMemBatchEnqueuer) InsertTx(context.Context, db.WriteTx, JobArgs, *InsertOpts) (InsertResult, error) {
+	e.nextID++
+	return InsertResult{JobID: e.nextID}, nil
 }
 
 func (e *inMemBatchEnqueuer) InsertMany(_ context.Context, items []BatchItem) (BatchResult, error) {
@@ -86,28 +92,34 @@ func (e *inMemBatchEnqueuer) InsertMany(_ context.Context, items []BatchItem) (B
 		return BatchResult{}, errors.New("synthetic batch insert error")
 	}
 	if e.seen == nil {
-		e.seen = make(map[string]bool)
+		e.seen = make(map[string]int64)
 	}
-	var res BatchResult
-	for _, it := range items {
-		raw, err := json.Marshal(it.Args)
+	res := BatchResult{Results: make([]InsertResult, len(items))}
+	for i, it := range items {
+		rawBytes, err := json.Marshal(it.Args)
 		if err != nil {
 			return BatchResult{}, err
 		}
-		key := it.Args.Kind() + "|" + string(raw)
-		if it.Opts != nil && it.Opts.Unique != nil && it.Opts.Unique.ByArgs && e.seen[key] {
-			res.Deduplicated++
-			continue
+		key := it.Args.Kind() + "|" + string(rawBytes)
+		if it.Opts != nil && it.Opts.Unique != nil && it.Opts.Unique.ByArgs {
+			if existingID, dup := e.seen[key]; dup {
+				res.Deduplicated++
+				res.Results[i] = InsertResult{JobID: existingID, Deduplicated: true}
+				continue
+			}
 		}
-		e.seen[key] = true
+		e.nextID++
+		id := e.nextID
+		e.seen[key] = id
 		e.items = append(e.items, it)
 		res.Inserted++
+		res.Results[i] = InsertResult{JobID: id}
 	}
 	return res, nil
 }
 
-func (e *inMemBatchEnqueuer) InsertManyTx(context.Context, db.WriteTx, []BatchItem) error {
-	return nil
+func (e *inMemBatchEnqueuer) InsertManyTx(ctx context.Context, _ db.WriteTx, items []BatchItem) (BatchResult, error) {
+	return e.InsertMany(ctx, items)
 }
 
 func TestRegisterTaskOnDiscardSemantics(t *testing.T) {
@@ -163,7 +175,7 @@ func TestRegisterTaskOnDiscardSemantics(t *testing.T) {
 		t.Fatalf("OnDiscard called on Snooze: %d", discardCalls)
 	}
 
-	// 3. Cancel on attempt 1 MUST trigger OnDiscard with detached non-canceled 5s context even if parent ctx is canceled!
+	// 3. Cancel on attempt 1 MUST trigger OnDiscard with detached non-canceled 5s context even if parent ctx is canceled.
 	canceledCtx, cancelParent := context.WithCancel(t.Context())
 	cancelParent()
 	permErr := errors.New("invalid tax id")
@@ -177,7 +189,7 @@ func TestRegisterTaskOnDiscardSemantics(t *testing.T) {
 			discardCalls, discardCtxOK, discardHasDL, discardJobID, discardLastErr)
 	}
 
-	// 4. Exhausted attempts (Attempt >= MaxAttempts) MUST trigger OnDiscard even on expired ctx!
+	// 4. Exhausted attempts (Attempt >= MaxAttempts) MUST trigger OnDiscard even on expired ctx.
 	exhaustErr := errors.New("downstream unreachable")
 	handlerErr = exhaustErr
 	err = reg.Execute(canceledCtx, workItemArgs{ItemID: "3"}, ExecMeta{ID: 30, Attempt: 3, MaxAttempts: 3})
@@ -199,6 +211,7 @@ func TestFanoutScannerPaginationBudgetAndOTelMetrics(t *testing.T) {
 	reg := NewRegistry()
 	reg.SetMeterProvider(prov.MeterProvider)
 	reg.SetLogger(telemetry.NewLogger(&logBuf, slog.LevelInfo))
+	reg.DefineQueue(QueueDefault, 2)
 	q := reg.DefineQueue("work_exec", 4)
 	RegisterTask(reg, TaskSpec[workItemArgs]{
 		Timeout:  30 * time.Second,
@@ -258,9 +271,6 @@ func TestFanoutScannerPaginationBudgetAndOTelMetrics(t *testing.T) {
 		t.Fatalf("emitted count after dedup run #3 = %d, want 6", len(enq.items))
 	}
 
-	// Run 1: scanned=5 emitted=5 dedup=0 budgetHit=1
-	// Run 2: scanned=6 emitted=1 dedup=5 budgetHit=0
-	// Run 3: scanned=6 emitted=0 dedup=6 budgetHit=0
 	scannerAttr := attribute.String(attrScannerID, "test.scan_items")
 	scanned := prov.CounterInt64(t, "jobs.fanout.scanned", scannerAttr)
 	emitted := prov.CounterInt64(t, "jobs.fanout.emitted", scannerAttr)
@@ -280,6 +290,7 @@ func TestFanoutScannerMaxEmitCountsEmittedAndCapsMaxScanned(t *testing.T) {
 	t.Run("deduplicated_head_does_not_starve_tail", func(t *testing.T) {
 		t.Parallel()
 		reg := NewRegistry()
+		reg.DefineQueue("custom_sched", 2)
 		reg.DefineQueue("work_exec", 4)
 		RegisterTask(reg, TaskSpec[workItemArgs]{
 			Timeout:  30 * time.Second,
@@ -288,7 +299,6 @@ func TestFanoutScannerMaxEmitCountsEmittedAndCapsMaxScanned(t *testing.T) {
 		})
 
 		enq := &inMemBatchEnqueuer{}
-		// Pre-seed 8 deduplicated items at the front, followed by 4 fresh items.
 		allItems := []string{"d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "n1", "n2", "n3", "n4"}
 		for _, dup := range allItems[:8] {
 			_, _ = enq.InsertMany(t.Context(), []BatchItem{{
@@ -300,6 +310,7 @@ func TestFanoutScannerMaxEmitCountsEmittedAndCapsMaxScanned(t *testing.T) {
 
 		RegisterFanoutScanner(reg, FanoutSpec[int, string, workItemArgs]{
 			ID:       "test.head_of_line",
+			Queue:    "custom_sched",
 			Interval: time.Minute,
 			Timeout:  20 * time.Second,
 			PageSize: 3,
@@ -319,10 +330,13 @@ func TestFanoutScannerMaxEmitCountsEmittedAndCapsMaxScanned(t *testing.T) {
 		if err := reg.Validate(10 * time.Minute); err != nil {
 			t.Fatalf("Validate failed: %v", err)
 		}
+		entries := reg.snapshotPeriodicEntries()
+		if len(entries) != 1 || entries[0].queue != "custom_sched" {
+			t.Fatalf("expected custom_sched queue on fanout periodic entry, got %+v", entries)
+		}
 		if err := reg.RunPeriodic(t.Context(), "test.head_of_line"); err != nil {
 			t.Fatalf("RunPeriodic failed: %v", err)
 		}
-		// Must have scanned past all 8 deduplicated items and emitted exactly MaxEmit=3 new items (n1, n2, n3).
 		if gotNew := len(enq.items) - initialCount; gotNew != 3 {
 			t.Fatalf("newly emitted = %d, want exact MaxEmit 3", gotNew)
 		}
@@ -331,6 +345,7 @@ func TestFanoutScannerMaxEmitCountsEmittedAndCapsMaxScanned(t *testing.T) {
 	t.Run("all_skipped_rows_stop_at_max_scanned_safety_cap", func(t *testing.T) {
 		t.Parallel()
 		reg := NewRegistry()
+		reg.DefineQueue(QueueDefault, 2)
 		reg.DefineQueue("work_exec", 4)
 		RegisterTask(reg, TaskSpec[workItemArgs]{
 			Timeout:  30 * time.Second,
@@ -377,11 +392,14 @@ func TestPeriodicCleanupAndTickerPrimitives(t *testing.T) {
 	t.Parallel()
 
 	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+	reg.DefineQueue("custom_maint", 2)
 
 	remaining := int64(7)
 	var cleanupCalls int
 	RegisterPeriodicCleanup(reg, CleanupSpec{
 		ID:         "test.cleanup_expired",
+		Queue:      "custom_maint",
 		Interval:   5 * time.Minute,
 		Timeout:    45 * time.Second,
 		BatchLimit: 3,
@@ -415,6 +433,10 @@ func TestPeriodicCleanupAndTickerPrimitives(t *testing.T) {
 	}
 	if !slices.Equal(reg.PeriodicIDs(), []string{"test.cleanup_expired", "test.daily_summary"}) {
 		t.Fatalf("PeriodicIDs() = %v", reg.PeriodicIDs())
+	}
+	entries := reg.snapshotPeriodicEntries()
+	if entries[0].queue != "custom_maint" || entries[1].queue != QueueDefault {
+		t.Fatalf("unexpected periodic queues: cleanup=%q ticker=%q", entries[0].queue, entries[1].queue)
 	}
 
 	if err := reg.RunPeriodic(t.Context(), "test.cleanup_expired"); err != nil {
@@ -472,8 +494,6 @@ func TestCronScheduleParsingAndNext(t *testing.T) {
 		t.Fatalf("daily derived ByPeriod = %v, want 1m", period)
 	}
 
-	// Irregular cron "0 9,15,16 * * *" must derive 1m ByPeriod (never 6h from second-first)
-	// so 15:00 UTC and 16:00 UTC never collide inside the same multi-hour UTC bucket.
 	irregular, err := parseCronSchedule("0 9,15,16 * * *")
 	if err != nil {
 		t.Fatalf("parse irregular cron: %v", err)
@@ -495,27 +515,26 @@ func TestCronScheduleParsingAndNext(t *testing.T) {
 	if t15.Truncate(irregPeriod).Equal(t16.Truncate(irregPeriod)) {
 		t.Fatalf("irregular cron 15:00 and 16:00 collided in same %v UTC bucket", irregPeriod)
 	}
-	_, cronUnique, errs := resolveTickerSchedule("test.irregular_cron", TickerSpec{
+	_, cronSpec, cronIntv, cronUnique, errs := resolveTickerSchedule("test.irregular_cron", TickerSpec{
 		Schedule: "0 9,15,16 * * *",
 		Timeout:  2 * time.Minute,
 	})
-	if len(errs) != 0 || !cronUnique.ByArgs || cronUnique.ByPeriod != time.Minute || len(cronUnique.ByState) != 0 {
-		t.Fatalf("irregular cron resolveTickerSchedule = (%+v, %v), want ByArgs=true ByPeriod=1m ByState=nil", cronUnique, errs)
+	if len(errs) != 0 || cronSpec != "cron 0 9,15,16 * * *" || cronIntv != 0 || !cronUnique.ByArgs || cronUnique.ByPeriod != time.Minute || len(cronUnique.ByState) != 0 {
+		t.Fatalf("irregular cron resolveTickerSchedule = (%q, %v, %+v, %v), want cron spec + ByArgs=true ByPeriod=1m ByState=nil", cronSpec, cronIntv, cronUnique, errs)
 	}
-	_, explicitUnique, errs := resolveTickerSchedule("test.explicit_cron_period", TickerSpec{
+	_, explicitSpec, explicitIntv, explicitUnique, errs := resolveTickerSchedule("test.explicit_cron_period", TickerSpec{
 		Schedule: "0 8 * * *",
 		Interval: 30 * time.Minute,
 		Timeout:  2 * time.Minute,
 	})
-	if len(errs) != 0 || !explicitUnique.ByArgs || explicitUnique.ByPeriod != 30*time.Minute || len(explicitUnique.ByState) != 0 {
-		t.Fatalf("explicit cron Interval override = (%+v, %v), want ByArgs=true ByPeriod=30m ByState=nil", explicitUnique, errs)
+	if len(errs) != 0 || explicitSpec != "cron 0 8 * * *" || explicitIntv != 0 || !explicitUnique.ByArgs || explicitUnique.ByPeriod != 30*time.Minute || len(explicitUnique.ByState) != 0 {
+		t.Fatalf("explicit cron Interval override = (%q, %v, %+v, %v), want ByArgs=true ByPeriod=30m ByState=nil", explicitSpec, explicitIntv, explicitUnique, errs)
 	}
 
 	weekday, err := parseCronSchedule("30 9 * * 1-5")
 	if err != nil {
 		t.Fatalf("parse weekday cron: %v", err)
 	}
-	// 2026-06-12 is Friday -> next after Friday 09:30 must skip Sat/Sun to Monday 2026-06-15 09:30.
 	gotMon := weekday.Next(time.Date(2026, 6, 12, 9, 30, 0, 0, time.UTC))
 	wantMon := time.Date(2026, 6, 15, 9, 30, 0, 0, time.UTC)
 	if !gotMon.Equal(wantMon) {
@@ -559,71 +578,64 @@ func TestPeriodicUniqueOptsOverlapPrevention(t *testing.T) {
 		}
 	}
 
-	// 1. Interval-based periodic tickers without Schedule/Next:
-	//    - Timeout < Interval keeps ByArgs + ByPeriod.
-	//    - Timeout == Interval and Timeout > Interval switch to active-state uniqueness with zero ByPeriod.
-	_, tickerFast, errs := resolveTickerSchedule("ticker.fast", TickerSpec{
+	_, fastSpec, fastIntv, tickerFast, errs := resolveTickerSchedule("ticker.fast", TickerSpec{
 		Interval: time.Minute,
 		Timeout:  20 * time.Second,
 	})
-	if len(errs) != 0 {
-		t.Fatalf("resolveTickerSchedule(fast) errs = %v", errs)
+	if len(errs) != 0 || fastSpec != "every 1m0s" || fastIntv != time.Minute {
+		t.Fatalf("resolveTickerSchedule(fast) = (%q, %v, %v)", fastSpec, fastIntv, errs)
 	}
 	assertPeriodMode(t, "ticker(timeout<interval)", tickerFast, time.Minute)
 
-	_, tickerEqual, errs := resolveTickerSchedule("ticker.equal", TickerSpec{
+	_, eqSpec, eqIntv, tickerEqual, errs := resolveTickerSchedule("ticker.equal", TickerSpec{
 		Interval: 10 * time.Second,
 		Timeout:  10 * time.Second,
 	})
-	if len(errs) != 0 {
-		t.Fatalf("resolveTickerSchedule(equal) errs = %v", errs)
+	if len(errs) != 0 || eqSpec == "" || eqIntv != 10*time.Second {
+		t.Fatalf("resolveTickerSchedule(equal) = (%q, %v, %v)", eqSpec, eqIntv, errs)
 	}
 	assertActiveMode(t, "ticker(timeout==interval)", tickerEqual)
 
-	_, tickerSlow, errs := resolveTickerSchedule("ticker.slow", TickerSpec{
+	_, slowSpec, slowIntv, tickerSlow, errs := resolveTickerSchedule("ticker.slow", TickerSpec{
 		Interval: 10 * time.Second,
 		Timeout:  2 * time.Minute,
 	})
-	if len(errs) != 0 {
-		t.Fatalf("resolveTickerSchedule(slow) errs = %v", errs)
+	if len(errs) != 0 || slowSpec == "" || slowIntv != 10*time.Second {
+		t.Fatalf("resolveTickerSchedule(slow) = (%q, %v, %v)", slowSpec, slowIntv, errs)
 	}
 	assertActiveMode(t, "ticker(timeout>interval)", tickerSlow)
 
-	// Custom Next schedule keeps ByPeriod even when Timeout >= derived period.
-	_, nextTicker, errs := resolveTickerSchedule("ticker.next", TickerSpec{
+	_, nextSpec, nextIntv, nextTicker, errs := resolveTickerSchedule("ticker.next", TickerSpec{
 		Next:    func(cur time.Time) time.Time { return cur.Add(2 * time.Minute) },
 		Timeout: 3 * time.Minute,
 	})
-	if len(errs) != 0 {
-		t.Fatalf("resolveTickerSchedule(next) errs = %v", errs)
+	if len(errs) != 0 || nextSpec != scheduleSpecCustom || nextIntv != 0 {
+		t.Fatalf("resolveTickerSchedule(next) = (%q, %v, %v)", nextSpec, nextIntv, errs)
 	}
 	assertPeriodMode(t, "ticker(custom Next)", nextTicker, 2*time.Minute)
 
-	// 2. Fanout scanner InsertOpts:
-	fanoutFast := fanoutInsertOpts(30*time.Second, 5*time.Minute)
-	if fanoutFast.Queue != QueueScheduler || fanoutFast.MaxAttempts != periodicMaxAttempts {
+	fanoutFast := fanoutInsertOpts("scheduler", 30*time.Second, 5*time.Minute)
+	if fanoutFast.Queue != "scheduler" || fanoutFast.MaxAttempts != periodicMaxAttempts {
 		t.Fatalf("fanoutFast unexpected queue/attempts: %+v", fanoutFast)
 	}
 	assertPeriodMode(t, "fanout(timeout<interval)", fanoutFast.UniqueOpts, 5*time.Minute)
 
-	fanoutSlow := fanoutInsertOpts(2*time.Minute, 10*time.Second)
+	fanoutSlow := fanoutInsertOpts("scheduler", 2*time.Minute, 10*time.Second)
 	assertActiveMode(t, "fanout(timeout>interval)", fanoutSlow.UniqueOpts)
-	fanoutEq := fanoutInsertOpts(time.Minute, time.Minute)
+	fanoutEq := fanoutInsertOpts("scheduler", time.Minute, time.Minute)
 	assertActiveMode(t, "fanout(timeout==interval)", fanoutEq.UniqueOpts)
 
-	// 3. Periodic cleanup InsertOpts:
-	cleanupFast := cleanupInsertOpts(2*time.Minute, time.Hour)
-	if cleanupFast.Queue != QueueMaintenance || cleanupFast.MaxAttempts != periodicMaxAttempts {
+	cleanupFast := cleanupInsertOpts("maintenance", 2*time.Minute, time.Hour)
+	if cleanupFast.Queue != "maintenance" || cleanupFast.MaxAttempts != periodicMaxAttempts {
 		t.Fatalf("cleanupFast unexpected queue/attempts: %+v", cleanupFast)
 	}
 	assertPeriodMode(t, "cleanup(timeout<interval)", cleanupFast.UniqueOpts, time.Hour)
 
-	cleanupSlow := cleanupInsertOpts(2*time.Minute, 30*time.Second)
+	cleanupSlow := cleanupInsertOpts("maintenance", 2*time.Minute, 30*time.Second)
 	assertActiveMode(t, "cleanup(timeout>interval)", cleanupSlow.UniqueOpts)
-	cleanupEq := cleanupInsertOpts(2*time.Minute, 2*time.Minute)
+	cleanupEq := cleanupInsertOpts("maintenance", 2*time.Minute, 2*time.Minute)
 	assertActiveMode(t, "cleanup(timeout==interval)", cleanupEq.UniqueOpts)
 
-	// 4. cloneRiverUniqueOpts returns an independent ByState slice.
 	cloned := cloneRiverUniqueOpts(tickerSlow)
 	cloned.ByState[0] = rivertype.JobStateCompleted
 	if tickerSlow.ByState[0] != rivertype.JobStateAvailable {
@@ -639,9 +651,9 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 		reg := NewRegistry()
 		reg.DefineQueue("zero_q", 0)
 		RegisterTask(reg, TaskSpec[zeroPolicyArgs]{
-			Timeout:  10 * time.Minute, // == rescueStuckJobsAfter -> rejected
-			Recovery: Recovery{},       // missing Recovery.Kind -> rejected
-			Handle:   nil,              // nil -> rejected
+			Timeout:  10 * time.Minute,
+			Recovery: Recovery{},
+			Handle:   nil,
 		})
 		err := reg.Validate(10 * time.Minute)
 		if err == nil {
@@ -653,7 +665,6 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 			}
 		}
 
-		// Undeclared queue and empty queue in InsertPolicy() must both be rejected.
 		regQueue := NewRegistry()
 		RegisterTask(regQueue, TaskSpec[undeclaredQueueArgs]{
 			Timeout:  30 * time.Second,
@@ -674,7 +685,6 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 	t.Run("recovery_policy_validation", func(t *testing.T) {
 		t.Parallel()
 
-		// Missing ScannerID for RecoverySweeper.
 		reg1 := NewRegistry()
 		reg1.DefineQueue("work_exec", 4)
 		RegisterTask(reg1, TaskSpec[workItemArgs]{
@@ -686,7 +696,6 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 			t.Fatalf("expected missing ScannerID error, got: %v", err)
 		}
 
-		// Unregistered ScannerID for RecoverySweeper.
 		reg2 := NewRegistry()
 		reg2.DefineQueue("work_exec", 4)
 		RegisterTask(reg2, TaskSpec[workItemArgs]{
@@ -698,7 +707,6 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 			t.Fatalf("expected unregistered ScannerID error, got: %v", err)
 		}
 
-		// RecoveryOnDiscard without OnDiscard callback.
 		reg3 := NewRegistry()
 		reg3.DefineQueue("work_exec", 4)
 		RegisterTask(reg3, TaskSpec[workItemArgs]{
@@ -710,7 +718,6 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 			t.Fatalf("expected missing OnDiscard error, got: %v", err)
 		}
 
-		// RecoveryDisposable without Reason.
 		reg4 := NewRegistry()
 		reg4.DefineQueue("work_exec", 4)
 		RegisterTask(reg4, TaskSpec[workItemArgs]{
@@ -726,19 +733,18 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 	t.Run("duplicate_kind_and_duplicate_periodic_id_and_unregistered_fanout_target", func(t *testing.T) {
 		t.Parallel()
 		reg := NewRegistry()
+		reg.DefineQueue(QueueDefault, 2)
 		reg.DefineQueue("work_exec", 4)
 		RegisterTask(reg, TaskSpec[workItemArgs]{
 			Timeout:  30 * time.Second,
 			Recovery: Recovery{Kind: RecoveryDisposable, Reason: "unit test work item"},
 			Handle:   func(context.Context, Job[workItemArgs]) error { return nil },
 		})
-		// Duplicate kind
 		RegisterTask(reg, TaskSpec[workItemArgs]{
 			Timeout:  30 * time.Second,
 			Recovery: Recovery{Kind: RecoveryDisposable, Reason: "duplicate"},
 			Handle:   func(context.Context, Job[workItemArgs]) error { return nil },
 		})
-		// Fanout referencing unregistered target kind
 		RegisterFanoutScanner(reg, FanoutSpec[int, int, unregisteredTargetArgs]{
 			ID:       "dup.id",
 			Interval: time.Minute,
@@ -749,7 +755,6 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 			ScanPage: func(context.Context, time.Time, int, int) ([]int, int, bool, error) { return nil, 0, false, nil },
 			BuildJob: func(int) (unregisteredTargetArgs, *InsertOpts) { return unregisteredTargetArgs{}, nil },
 		})
-		// Duplicate periodic ID + invalid cleanup budgets
 		RegisterPeriodicCleanup(reg, CleanupSpec{
 			ID:          "dup.id",
 			Interval:    time.Minute,
@@ -758,7 +763,6 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 			MaxBatches:  0,
 			DeleteBatch: func(context.Context, time.Time, int) (int64, error) { return 0, nil },
 		})
-		// Invalid ticker cron
 		RegisterPeriodicTicker(reg, TickerSpec{
 			ID:       "bad.ticker",
 			Schedule: "not a cron",

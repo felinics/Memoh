@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -23,88 +24,100 @@ import (
 )
 
 const (
+	defaultSchemaName         = "public"
+	defaultMigrateLockNS      = "river.migrate"
+	riverMigrationTableName   = "river_migration"
+	riverJobTableName         = "river_job"
+	riverJobIDSeqName         = "river_job_id_seq"
 	traceParentHeader         = "traceparent"
 	traceStateHeader          = "tracestate"
 	requestIDMetadataKey      = "request_id"
 	riverMigrateUnlockTimeout = 10 * time.Second
 	migratorPoolMaxConns      = int32(2)
 	migratorPoolName          = "migrator"
-
-	riverRoleGrantsSQL = `
-DO $$
-DECLARE
-    tbl RECORD;
-    seq RECORD;
-    rw_role TEXT;
-BEGIN
-    FOR tbl IN
-        SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'river_%'
-    LOOP
-        FOREACH rw_role IN ARRAY ARRAY['role_app_tenant', 'role_admin_rw', 'role_worker']
-        LOOP
-            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rw_role) THEN
-                EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO %I', tbl.tablename, rw_role);
-            END IF;
-        END LOOP;
-        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_admin_ro') THEN
-            EXECUTE format('GRANT SELECT ON TABLE public.%I TO role_admin_ro', tbl.tablename);
-        END IF;
-    END LOOP;
-
-    FOR seq IN
-        SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' AND sequencename LIKE 'river_%'
-    LOOP
-        FOREACH rw_role IN ARRAY ARRAY['role_app_tenant', 'role_admin_rw', 'role_worker']
-        LOOP
-            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rw_role) THEN
-                EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE public.%I TO %I', seq.sequencename, rw_role);
-            END IF;
-        END LOOP;
-    END LOOP;
-END
-$$;`
 )
 
+var pgIdentifierRegex = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+// MigrateOptions configures target PostgreSQL schema, advisory lock namespace, and optional
+// least-privilege role grants for MigrateSchema and MigrateWithConfig.
+type MigrateOptions struct {
+	// Schema names the target PostgreSQL schema for River tables (defaults to "public" when empty).
+	Schema string
+	// LockNamespace prefixes the advisory lock key "<LockNamespace>.<Schema>"
+	// (defaults to "river.migrate" when empty).
+	LockNamespace string
+	// WorkerRoles lists non-superuser worker roles granted SELECT/INSERT/UPDATE/DELETE
+	// on runtime river_* tables (excluding river_migration, which receives SELECT only)
+	// and USAGE/SELECT on all river_* sequences.
+	WorkerRoles []string
+	// EnqueuerRoles lists non-superuser enqueue/control roles granted SELECT/INSERT/UPDATE
+	// on river_job and USAGE/SELECT on river_job_id_seq, plus SELECT-only on river_migration.
+	// EnqueuerRoles receive NO DELETE privileges and NO access to river_leader, river_queue, or river_client.
+	EnqueuerRoles []string
+	// ReadOnlyRoles lists non-superuser read-only roles granted SELECT on all river_* tables.
+	ReadOnlyRoles []string
+}
+
+type validatedMigrateOptions struct {
+	schema        string
+	lockKey       string
+	workerRoles   []string
+	enqueuerRoles []string
+	readOnlyRoles []string
+	allRoles      []string
+	hasGrants     bool
+}
+
 // MigrateSchema applies River's internal schema migrations using migratorPool
-// and grants least-privilege River table/sequence access to non-superuser runtime roles.
-func MigrateSchema(ctx context.Context, migratorPool *pgxpool.Pool) error {
+// and optionally grants least-privilege table/sequence access to the configured roles.
+func MigrateSchema(ctx context.Context, migratorPool *pgxpool.Pool, opts MigrateOptions) error {
+	if migratorPool == nil {
+		return errors.New("jobs: MigrateSchema requires a non-nil migratorPool")
+	}
+	vOpts, err := validateMigrateOptions(opts)
+	if err != nil {
+		return err
+	}
+
 	lockConn, err := migratorPool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("jobs: acquire river migration lock conn: %w", err)
 	}
 	defer lockConn.Release()
 
-	var lockID int64
-	if qErr := lockConn.QueryRow(ctx, "SELECT hashtextextended('memoh.migrate.river', 0)").Scan(&lockID); qErr != nil {
-		return fmt.Errorf("jobs: compute river migration lock key: %w", qErr)
+	lockID, err := acquireMigrationAdvisoryLock(ctx, lockConn, vOpts.lockKey)
+	if err != nil {
+		return err
 	}
-	if _, execErr := lockConn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockID); execErr != nil {
-		return fmt.Errorf("jobs: acquire river migration advisory lock: %w", execErr)
-	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), riverMigrateUnlockTimeout)
-		defer cancel()
-		// Best-effort explicit unlock; migratorPool teardown also releases session advisory locks on disconnect.
-		_, _ = lockConn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", lockID)
-	}()
+	defer releaseMigrationAdvisoryLock(ctx, lockConn, lockID)
 
-	migrator, err := rivermigrate.New(riverpgxv5.New(migratorPool), nil)
+	if schemaErr := ensureMigrationSchemaExists(ctx, lockConn, vOpts.schema); schemaErr != nil {
+		return schemaErr
+	}
+
+	migrator, err := rivermigrate.New(riverpgxv5.New(migratorPool), &rivermigrate.Config{
+		Schema: vOpts.schema,
+	})
 	if err != nil {
 		return fmt.Errorf("jobs: create river migrator: %w", err)
 	}
 	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		return fmt.Errorf("jobs: migrate river schema: %w", err)
+		return fmt.Errorf("jobs: migrate river schema %q: %w", vOpts.schema, err)
 	}
-	if _, err := migratorPool.Exec(ctx, riverRoleGrantsSQL); err != nil {
-		return fmt.Errorf("jobs: grant river runtime privileges: %w", err)
+	if !vOpts.hasGrants {
+		return nil
 	}
-	return nil
+	return applyRiverRoleGrants(ctx, migratorPool, vOpts)
 }
 
-// MigrateWithConfig validates cfg, opens a short-lived migrator pool (MaxConns=2, MinConns=0,
+// MigrateWithConfig validates cfg and opts, opens a short-lived migrator pool (MaxConns=2, MinConns=0,
 // PoolName="migrator", DisablePoolStats=true), runs MigrateSchema, and closes the pool before returning.
-func MigrateWithConfig(ctx context.Context, cfg db.MigrateConfig) error {
+func MigrateWithConfig(ctx context.Context, cfg db.MigrateConfig, opts MigrateOptions) error {
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if _, err := validateMigrateOptions(opts); err != nil {
 		return err
 	}
 	migPool, err := db.Open(ctx, buildMigratorPoolConfig(cfg))
@@ -112,48 +125,96 @@ func MigrateWithConfig(ctx context.Context, cfg db.MigrateConfig) error {
 		return fmt.Errorf("jobs: open migrator pool: %w", err)
 	}
 	defer migPool.Close()
-	return MigrateSchema(ctx, migPool.RawPool())
+	return MigrateSchema(ctx, migPool.RawPool(), opts)
 }
 
-// Start begins background River polling.
+// Start syncs durable periodic schedules (when registered), begins background River polling,
+// and starts the PostgreSQL-backed periodic schedule dispatch loop.
 func (c *Client) Start(ctx context.Context) error {
-	return c.river.Start(ctx)
-}
-
-// Stop drains in-flight jobs within the configured DrainTimeout using context.WithoutCancel
-// so SIGTERM does not abort graceful drain prematurely.
-func (c *Client) Stop(ctx context.Context) error {
-	if _, hasDeadline := ctx.Deadline(); hasDeadline && ctx.Err() == nil {
-		return c.river.Stop(ctx)
+	if c == nil || c.river == nil {
+		return errors.New("jobs: Start requires a non-nil client")
 	}
-	budget := c.drainTimeout
-	if budget <= 0 {
-		budget = DefaultWorkerConfig().DrainTimeout
+	if c.scheduler != nil {
+		if err := c.scheduler.Sync(ctx); err != nil {
+			return err
+		}
 	}
-	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
-	defer cancel()
-	return c.river.Stop(drainCtx)
-}
-
-// Insert enqueues a single River job outside an explicit caller transaction.
-func (c *Client) Insert(ctx context.Context, args JobArgs, opts *InsertOpts) error {
-	if args == nil {
-		return errors.New("jobs: Insert: args must not be nil")
+	if err := c.river.Start(ctx); err != nil {
+		return err
 	}
-	rOpts := c.buildRiverInsertOpts(ctx, args, opts)
-	if _, err := c.river.Insert(ctx, args, rOpts); err != nil {
-		return fmt.Errorf("jobs: Insert (%s): %w", args.Kind(), err)
+	if c.scheduler != nil {
+		c.scheduler.StartLoop(ctx)
 	}
 	return nil
 }
 
+// Stop halts durable periodic dispatch first and then drains in-flight jobs within the configured
+// DrainTimeout using context.WithoutCancel so SIGTERM does not abort graceful drain prematurely.
+func (c *Client) Stop(ctx context.Context) error {
+	if c == nil || c.river == nil {
+		return errors.New("jobs: Stop requires a non-nil client")
+	}
+	if c.scheduler != nil {
+		c.scheduler.Stop()
+	}
+	stopCtx, cancel := c.stopContext(ctx)
+	defer cancel()
+	return c.river.Stop(stopCtx)
+}
+
+// StopAndCancel halts durable periodic dispatch first and then cancels all in-flight River job
+// contexts immediately while waiting up to DrainTimeout for workers to exit.
+func (c *Client) StopAndCancel(ctx context.Context) error {
+	if c == nil || c.river == nil {
+		return errors.New("jobs: StopAndCancel requires a non-nil client")
+	}
+	if c.scheduler != nil {
+		c.scheduler.Stop()
+	}
+	stopCtx, cancel := c.stopContext(ctx)
+	defer cancel()
+	return c.river.StopAndCancel(stopCtx)
+}
+
+// Stopped returns a channel closed once the underlying River client has completely stopped.
+func (c *Client) Stopped() <-chan struct{} {
+	if c == nil || c.river == nil {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	return c.river.Stopped()
+}
+
+// Insert enqueues a single River job outside an explicit caller transaction.
+func (c *Client) Insert(ctx context.Context, args JobArgs, opts *InsertOpts) (InsertResult, error) {
+	if c == nil || c.river == nil {
+		return InsertResult{}, errors.New("jobs: Insert requires a non-nil client")
+	}
+	if args == nil {
+		return InsertResult{}, errors.New("jobs: Insert: args must not be nil")
+	}
+	rOpts := c.buildRiverInsertOpts(ctx, args, opts)
+	res, err := c.river.Insert(ctx, args, rOpts)
+	if err != nil {
+		return InsertResult{}, fmt.Errorf("jobs: Insert (%s): %w", args.Kind(), err)
+	}
+	return insertResultFromRiver(res), nil
+}
+
 // InsertTx enqueues a River job inside the caller's active read-write transaction (db.Tx or db.GlobalTx).
-func (c *Client) InsertTx(ctx context.Context, tx db.WriteTx, args JobArgs, opts *InsertOpts) error {
+func (c *Client) InsertTx(ctx context.Context, tx db.WriteTx, args JobArgs, opts *InsertOpts) (InsertResult, error) {
+	if c == nil || c.river == nil {
+		return InsertResult{}, errors.New("jobs: InsertTx requires a non-nil client")
+	}
 	return c.insertPgxTx(ctx, raw.UnwrapWriteTx(tx), "InsertTx", args, opts)
 }
 
-// InsertMany enqueues a batch of jobs outside an explicit caller transaction and reports inserted vs deduplicated counts.
+// InsertMany enqueues a batch of jobs outside an explicit caller transaction and reports per-item results.
 func (c *Client) InsertMany(ctx context.Context, items []BatchItem) (BatchResult, error) {
+	if c == nil || c.river == nil {
+		return BatchResult{}, errors.New("jobs: InsertMany requires a non-nil client")
+	}
 	if len(items) == 0 {
 		return BatchResult{}, nil
 	}
@@ -165,24 +226,23 @@ func (c *Client) InsertMany(ctx context.Context, items []BatchItem) (BatchResult
 	if err != nil {
 		return BatchResult{}, fmt.Errorf("jobs: InsertMany (%d items): %w", len(items), err)
 	}
-	var out BatchResult
-	for _, res := range results {
-		if res != nil && res.UniqueSkippedAsDuplicate {
-			out.Deduplicated++
-		} else {
-			out.Inserted++
-		}
-	}
-	return out, nil
+	return batchResultFromRiver(results), nil
 }
 
 // InsertManyTx enqueues a batch of River jobs inside the caller's active read-write transaction (db.Tx or db.GlobalTx).
-func (c *Client) InsertManyTx(ctx context.Context, tx db.WriteTx, items []BatchItem) error {
+func (c *Client) InsertManyTx(ctx context.Context, tx db.WriteTx, items []BatchItem) (BatchResult, error) {
+	if c == nil || c.river == nil {
+		return BatchResult{}, errors.New("jobs: InsertManyTx requires a non-nil client")
+	}
 	if len(items) == 0 {
-		return nil
+		return BatchResult{}, nil
 	}
 	if len(items) == 1 {
-		return c.InsertTx(ctx, tx, items[0].Args, items[0].Opts)
+		res, err := c.InsertTx(ctx, tx, items[0].Args, items[0].Opts)
+		if err != nil {
+			return BatchResult{}, err
+		}
+		return singleBatchResult(res), nil
 	}
 	return c.insertManyPgxTx(ctx, raw.UnwrapWriteTx(tx), "InsertManyTx", items)
 }
@@ -228,17 +288,6 @@ func (c *Client) WaitUntilIdle(ctx context.Context, timeout time.Duration) error
 	}
 }
 
-// RetryJob marks a non-running job immediately available for retry via River's official JobRetry API.
-func (c *Client) RetryJob(ctx context.Context, jobID int64) error {
-	if c == nil || c.river == nil {
-		return errors.New("jobs: RetryJob requires a non-nil client")
-	}
-	if _, err := c.river.JobRetry(ctx, jobID); err != nil {
-		return fmt.Errorf("jobs: RetryJob (%d): %w", jobID, err)
-	}
-	return nil
-}
-
 // JobIDsByKind lists job IDs matching kind and optional states via River's official JobList API.
 func (c *Client) JobIDsByKind(ctx context.Context, kind string, states ...JobState) ([]int64, error) {
 	if c == nil || c.river == nil {
@@ -266,6 +315,17 @@ func (c *Client) JobIDsByKind(ctx context.Context, kind string, states ...JobSta
 	return ids, nil
 }
 
+func (c *Client) stopContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, hasDeadline := ctx.Deadline(); hasDeadline && ctx.Err() == nil {
+		return ctx, func() {}
+	}
+	budget := c.drainTimeout
+	if budget <= 0 {
+		budget = DefaultWorkerConfig().DrainTimeout
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), budget)
+}
+
 func (c *Client) hasActiveJobs(ctx context.Context) (bool, error) {
 	params := river.NewJobListParams().
 		States(rivertype.JobStateAvailable, rivertype.JobStateRunning).
@@ -277,26 +337,28 @@ func (c *Client) hasActiveJobs(ctx context.Context) (bool, error) {
 	return len(res.Jobs) > 0, nil
 }
 
-func (c *Client) insertPgxTx(ctx context.Context, pgxTx pgx.Tx, method string, args JobArgs, opts *InsertOpts) error {
+func (c *Client) insertPgxTx(ctx context.Context, pgxTx pgx.Tx, method string, args JobArgs, opts *InsertOpts) (InsertResult, error) {
 	if args == nil {
-		return fmt.Errorf("jobs: %s: args must not be nil", method)
+		return InsertResult{}, fmt.Errorf("jobs: %s: args must not be nil", method)
 	}
 	rOpts := c.buildRiverInsertOpts(ctx, args, opts)
-	if _, err := c.river.InsertTx(ctx, pgxTx, args, rOpts); err != nil {
-		return fmt.Errorf("jobs: %s (%s): %w", method, args.Kind(), err)
+	res, err := c.river.InsertTx(ctx, pgxTx, args, rOpts)
+	if err != nil {
+		return InsertResult{}, fmt.Errorf("jobs: %s (%s): %w", method, args.Kind(), err)
 	}
-	return nil
+	return insertResultFromRiver(res), nil
 }
 
-func (c *Client) insertManyPgxTx(ctx context.Context, pgxTx pgx.Tx, method string, items []BatchItem) error {
+func (c *Client) insertManyPgxTx(ctx context.Context, pgxTx pgx.Tx, method string, items []BatchItem) (BatchResult, error) {
 	params, err := c.buildRiverInsertManyParams(ctx, items)
 	if err != nil {
-		return fmt.Errorf("jobs: %s: %w", method, err)
+		return BatchResult{}, fmt.Errorf("jobs: %s: %w", method, err)
 	}
-	if _, err := c.river.InsertManyTx(ctx, pgxTx, params); err != nil {
-		return fmt.Errorf("jobs: %s (%d items): %w", method, len(items), err)
+	results, err := c.river.InsertManyTx(ctx, pgxTx, params)
+	if err != nil {
+		return BatchResult{}, fmt.Errorf("jobs: %s (%d items): %w", method, len(items), err)
 	}
-	return nil
+	return batchResultFromRiver(results), nil
 }
 
 func (c *Client) buildRiverInsertManyParams(ctx context.Context, items []BatchItem) ([]river.InsertManyParams, error) {
@@ -318,6 +380,350 @@ func (c *Client) buildRiverInsertManyParams(ctx context.Context, items []BatchIt
 func (*Client) buildRiverInsertOpts(ctx context.Context, args JobArgs, opts *InsertOpts) *river.InsertOpts {
 	merged := mergeTaskInsertOpts(args, opts)
 	return toRiverInsertOpts(merged, traceMetadataFromContext(ctx))
+}
+
+func validateSchemaName(schema string) (string, error) {
+	trimmed := strings.TrimSpace(schema)
+	if trimmed == "" {
+		return defaultSchemaName, nil
+	}
+	if !pgIdentifierRegex.MatchString(trimmed) {
+		return "", fmt.Errorf("jobs: invalid PostgreSQL schema name %q", schema)
+	}
+	return trimmed, nil
+}
+
+func validateMigrateOptions(opts MigrateOptions) (validatedMigrateOptions, error) {
+	schema, err := validateSchemaName(opts.Schema)
+	if err != nil {
+		return validatedMigrateOptions{}, err
+	}
+	lockNS := strings.TrimSpace(opts.LockNamespace)
+	if lockNS == "" {
+		lockNS = defaultMigrateLockNS
+	}
+	workerRoles, err := validateRoleList("worker_role", opts.WorkerRoles)
+	if err != nil {
+		return validatedMigrateOptions{}, err
+	}
+	enqueuerRoles, err := validateRoleList("enqueuer_role", opts.EnqueuerRoles)
+	if err != nil {
+		return validatedMigrateOptions{}, err
+	}
+	readOnlyRoles, err := validateRoleList("read_only_role", opts.ReadOnlyRoles)
+	if err != nil {
+		return validatedMigrateOptions{}, err
+	}
+	allRoles := dedupeRoleLists(workerRoles, enqueuerRoles, readOnlyRoles)
+	return validatedMigrateOptions{
+		schema:        schema,
+		lockKey:       lockNS + "." + schema,
+		workerRoles:   workerRoles,
+		enqueuerRoles: enqueuerRoles,
+		readOnlyRoles: readOnlyRoles,
+		allRoles:      allRoles,
+		hasGrants:     len(allRoles) > 0,
+	}, nil
+}
+
+func validateRoleList(label string, roles []string) ([]string, error) {
+	if len(roles) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(roles))
+	seen := make(map[string]bool, len(roles))
+	for _, rawRole := range roles {
+		trimmed := strings.TrimSpace(rawRole)
+		if !pgIdentifierRegex.MatchString(trimmed) {
+			return nil, fmt.Errorf("jobs: invalid PostgreSQL %s name %q", label, rawRole)
+		}
+		if seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	return out, nil
+}
+
+func dedupeRoleLists(lists ...[]string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, list := range lists {
+		for _, r := range list {
+			if !seen[r] {
+				seen[r] = true
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+func acquireMigrationAdvisoryLock(ctx context.Context, conn *pgxpool.Conn, lockKey string) (int64, error) {
+	var lockID int64
+	if err := conn.QueryRow(ctx, "SELECT hashtextextended($1, 0)", lockKey).Scan(&lockID); err != nil {
+		return 0, fmt.Errorf("jobs: compute river migration lock key: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockID); err != nil {
+		return 0, fmt.Errorf("jobs: acquire river migration advisory lock: %w", err)
+	}
+	return lockID, nil
+}
+
+func releaseMigrationAdvisoryLock(ctx context.Context, conn *pgxpool.Conn, lockID int64) {
+	unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), riverMigrateUnlockTimeout)
+	defer cancel()
+	// Best-effort explicit unlock; pool teardown also releases session advisory locks on disconnect.
+	_, _ = conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", lockID)
+}
+
+func ensureMigrationSchemaExists(ctx context.Context, conn *pgxpool.Conn, schema string) error {
+	if schema == defaultSchemaName {
+		return nil
+	}
+	var exists bool
+	if err := conn.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = $1)", schema).Scan(&exists); err != nil {
+		return fmt.Errorf("jobs: check schema %q existence: %w", schema, err)
+	}
+	if exists {
+		return nil
+	}
+	ddl := "CREATE SCHEMA IF NOT EXISTS " + pgx.Identifier{schema}.Sanitize()
+	if _, err := conn.Exec(ctx, ddl); err != nil {
+		return fmt.Errorf("jobs: create river schema %q: %w", schema, err)
+	}
+	return nil
+}
+
+func applyRiverRoleGrants(ctx context.Context, pool *pgxpool.Pool, opts validatedMigrateOptions) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("jobs: begin river grant tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	existingRoles, err := queryExistingPGRoles(ctx, tx, opts.allRoles)
+	if err != nil {
+		return err
+	}
+	if len(existingRoles) == 0 {
+		return nil
+	}
+
+	workerRoles := filterExistingRoles(opts.workerRoles, existingRoles)
+	enqueuerRoles := filterExistingRoles(opts.enqueuerRoles, existingRoles)
+	readOnlyRoles := filterExistingRoles(opts.readOnlyRoles, existingRoles)
+	allExisting := filterExistingRoles(opts.allRoles, existingRoles)
+
+	if err := grantSchemaUsageIfNonPublic(ctx, tx, opts.schema, allExisting); err != nil {
+		return err
+	}
+	if err := grantRiverTables(ctx, tx, opts.schema, workerRoles, enqueuerRoles, readOnlyRoles, allExisting); err != nil {
+		return err
+	}
+	if err := grantRiverSequences(ctx, tx, opts.schema, workerRoles, enqueuerRoles); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("jobs: commit river runtime grants: %w", err)
+	}
+	return nil
+}
+
+func queryExistingPGRoles(ctx context.Context, tx pgx.Tx, roles []string) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, "SELECT rolname FROM pg_roles WHERE rolname = ANY($1::text[])", roles)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: query pg_roles: %w", err)
+	}
+	defer rows.Close()
+
+	existing := make(map[string]bool, len(roles))
+	for rows.Next() {
+		var name string
+		if scanErr := rows.Scan(&name); scanErr != nil {
+			return nil, fmt.Errorf("jobs: scan pg_roles: %w", scanErr)
+		}
+		existing[name] = true
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, fmt.Errorf("jobs: iterate pg_roles: %w", rowsErr)
+	}
+	return existing, nil
+}
+
+func filterExistingRoles(roles []string, existing map[string]bool) []string {
+	out := make([]string, 0, len(roles))
+	for _, r := range roles {
+		if existing[r] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func grantSchemaUsageIfNonPublic(ctx context.Context, tx pgx.Tx, schema string, roles []string) error {
+	if schema == defaultSchemaName || len(roles) == 0 {
+		return nil
+	}
+	stmt := "GRANT USAGE ON SCHEMA " + pgx.Identifier{schema}.Sanitize() + " TO " + sanitizeRoleList(roles)
+	if _, err := tx.Exec(ctx, stmt); err != nil {
+		return fmt.Errorf("jobs: grant schema %q usage: %w", schema, err)
+	}
+	return nil
+}
+
+func grantRiverTables(
+	ctx context.Context,
+	tx pgx.Tx,
+	schema string,
+	workerRoles, enqueuerRoles, readOnlyRoles, allRoles []string,
+) error {
+	tables, err := querySchemaObjectNames(
+		ctx,
+		tx,
+		`SELECT tablename FROM pg_tables WHERE schemaname = $1 AND tablename LIKE 'river\_%' ESCAPE '\' ORDER BY tablename`,
+		schema,
+	)
+	if err != nil {
+		return fmt.Errorf("jobs: list river tables in schema %q: %w", schema, err)
+	}
+	for _, tbl := range tables {
+		if err := grantSingleRiverTable(ctx, tx, schema, tbl, workerRoles, enqueuerRoles, readOnlyRoles, allRoles); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func grantSingleRiverTable(
+	ctx context.Context,
+	tx pgx.Tx,
+	schema, tbl string,
+	workerRoles, enqueuerRoles, readOnlyRoles, allRoles []string,
+) error {
+	qual := pgx.Identifier{schema, tbl}.Sanitize()
+	if tbl == riverMigrationTableName {
+		return execGrantStmt(ctx, tx, "GRANT SELECT ON TABLE "+qual+" TO "+sanitizeRoleList(allRoles), tbl)
+	}
+	if len(workerRoles) > 0 {
+		if err := execGrantStmt(ctx, tx, "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "+qual+" TO "+sanitizeRoleList(workerRoles), tbl); err != nil {
+			return err
+		}
+	}
+	if tbl == riverJobTableName && len(enqueuerRoles) > 0 {
+		if err := execGrantStmt(ctx, tx, "GRANT SELECT, INSERT, UPDATE ON TABLE "+qual+" TO "+sanitizeRoleList(enqueuerRoles), tbl); err != nil {
+			return err
+		}
+	}
+	if len(readOnlyRoles) > 0 {
+		if err := execGrantStmt(ctx, tx, "GRANT SELECT ON TABLE "+qual+" TO "+sanitizeRoleList(readOnlyRoles), tbl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func grantRiverSequences(ctx context.Context, tx pgx.Tx, schema string, workerRoles, enqueuerRoles []string) error {
+	if len(workerRoles) == 0 && len(enqueuerRoles) == 0 {
+		return nil
+	}
+	seqs, err := querySchemaObjectNames(
+		ctx,
+		tx,
+		`SELECT sequencename FROM pg_sequences WHERE schemaname = $1 AND sequencename LIKE 'river\_%' ESCAPE '\' ORDER BY sequencename`,
+		schema,
+	)
+	if err != nil {
+		return fmt.Errorf("jobs: list river sequences in schema %q: %w", schema, err)
+	}
+	for _, seq := range seqs {
+		qual := pgx.Identifier{schema, seq}.Sanitize()
+		if len(workerRoles) > 0 {
+			if err := execGrantStmt(ctx, tx, "GRANT USAGE, SELECT ON SEQUENCE "+qual+" TO "+sanitizeRoleList(workerRoles), seq); err != nil {
+				return err
+			}
+		}
+		if seq == riverJobIDSeqName && len(enqueuerRoles) > 0 {
+			if err := execGrantStmt(ctx, tx, "GRANT USAGE, SELECT ON SEQUENCE "+qual+" TO "+sanitizeRoleList(enqueuerRoles), seq); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func querySchemaObjectNames(ctx context.Context, tx pgx.Tx, query, schema string) ([]string, error) {
+	rows, err := tx.Query(ctx, query, schema)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var names []string
+	for rows.Next() {
+		var name string
+		if scanErr := rows.Scan(&name); scanErr != nil {
+			return nil, scanErr
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+func execGrantStmt(ctx context.Context, tx pgx.Tx, stmt, obj string) error {
+	if _, err := tx.Exec(ctx, stmt); err != nil {
+		return fmt.Errorf("jobs: grant river runtime privileges on %q: %w", obj, err)
+	}
+	return nil
+}
+
+func sanitizeRoleList(roles []string) string {
+	parts := make([]string, len(roles))
+	for i, r := range roles {
+		parts[i] = pgx.Identifier{r}.Sanitize()
+	}
+	return strings.Join(parts, ", ")
+}
+
+func insertResultFromRiver(res *rivertype.JobInsertResult) InsertResult {
+	if res == nil {
+		return InsertResult{}
+	}
+	var id int64
+	if res.Job != nil {
+		id = res.Job.ID
+	}
+	return InsertResult{
+		JobID:        id,
+		Deduplicated: res.UniqueSkippedAsDuplicate,
+	}
+}
+
+func batchResultFromRiver(results []*rivertype.JobInsertResult) BatchResult {
+	out := BatchResult{
+		Results: make([]InsertResult, len(results)),
+	}
+	for i, res := range results {
+		ir := insertResultFromRiver(res)
+		out.Results[i] = ir
+		if ir.Deduplicated {
+			out.Deduplicated++
+		} else {
+			out.Inserted++
+		}
+	}
+	return out
+}
+
+func singleBatchResult(res InsertResult) BatchResult {
+	out := BatchResult{Results: []InsertResult{res}}
+	if res.Deduplicated {
+		out.Deduplicated = 1
+	} else {
+		out.Inserted = 1
+	}
+	return out
 }
 
 func mergeTaskInsertOpts(args JobArgs, opts *InsertOpts) *InsertOpts {

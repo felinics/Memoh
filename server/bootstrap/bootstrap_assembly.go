@@ -554,7 +554,7 @@ func newCoreWorkerRegistry(deps InfraDeps, subscribers *events.SubscriberRegistr
 	if deps.MeterProvider != nil {
 		workers.SetMeterProvider(deps.MeterProvider)
 	}
-	stdQueues := jobs.RegisterStandardQueues(workers)
+	stdQueues := app.RegisterStandardQueues(workers)
 
 	wCfg := jobs.DefaultWorkerConfig()
 	if deps.Worker != nil {
@@ -562,9 +562,9 @@ func newCoreWorkerRegistry(deps InfraDeps, subscribers *events.SubscriberRegistr
 	}
 	configureSubscriberQueues(workers, subscribers, wCfg)
 
-	deliverTimeout := wCfg.EventDeliverTimeout
-	if deliverTimeout <= 0 {
-		deliverTimeout = events.DefaultDeliverTimeout
+	deliverTimeout := events.DefaultDeliverTimeout
+	if deps.Events != nil && deps.Events.DeliverTimeout > 0 {
+		deliverTimeout = deps.Events.DeliverTimeout
 	}
 	var transactor db.Transactor
 	if deps.WorkerPool != nil {
@@ -581,7 +581,12 @@ func newCoreWorkerRegistry(deps InfraDeps, subscribers *events.SubscriberRegistr
 		events.WithDeliverLogger(deps.Logger),
 		events.WithDeliverMeterProvider(deps.MeterProvider),
 	)
-	events.RegisterRetentionCleanup(workers, transactor, events.WithRetentionClock(deps.Now))
+	events.RegisterRetentionCleanup(
+		workers,
+		transactor,
+		events.WithRetentionQueue(app.QueueMaintenance),
+		events.WithRetentionClock(deps.Now),
+	)
 	return workers
 }
 

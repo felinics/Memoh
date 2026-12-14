@@ -14,6 +14,7 @@ import (
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -222,7 +223,7 @@ func TestMemoryMailerSealsAndCapturesAllIAMMailTypesThroughRiver(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	mailer := NewMemoryMailer()
 	reg := jobs.NewRegistry()
-	jobs.RegisterStandardQueues(reg)
+	app.RegisterStandardQueues(reg)
 	mailer.RegisterWorker(reg)
 	if err := reg.Validate(5 * time.Minute); err != nil {
 		t.Fatalf("reg.Validate: %v", err)

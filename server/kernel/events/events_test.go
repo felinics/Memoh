@@ -426,3 +426,29 @@ func TestDeliverWorkerOnDiscardLogsAndRecordsMetric(t *testing.T) {
 		t.Fatalf("events.deliver.discarded = %d, want 1", discardedCount)
 	}
 }
+
+func TestConfigValidateAndDeliverEventJobArgsLogScope(t *testing.T) {
+	t.Parallel()
+
+	def := events.DefaultConfig()
+	if def.DeliverTimeout != events.DefaultDeliverTimeout {
+		t.Fatalf("DefaultConfig().DeliverTimeout = %v, want %v", def.DeliverTimeout, events.DefaultDeliverTimeout)
+	}
+	if err := def.Validate(); err != nil {
+		t.Fatalf("DefaultConfig().Validate() failed: %v", err)
+	}
+	if err := (events.Config{}).Validate(); err != nil {
+		t.Fatalf("zero Config.Validate() failed: %v", err)
+	}
+	if err := (events.Config{DeliverTimeout: -time.Second}).Validate(); err == nil {
+		t.Fatal("expected negative DeliverTimeout to fail Validate()")
+	}
+
+	teamID := uuid.NewV7()
+	if gotTeam, gotUser := (events.DeliverEventJobArgs{TeamID: teamID}).LogScope(); gotTeam != teamID.String() || gotUser != "" {
+		t.Fatalf("DeliverEventJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTeam, gotUser, teamID.String())
+	}
+	if gotTeam, gotUser := (events.DeliverEventJobArgs{}).LogScope(); gotTeam != "" || gotUser != "" {
+		t.Fatalf("global DeliverEventJobArgs.LogScope() = (%q, %q), want (\"\", \"\")", gotTeam, gotUser)
+	}
+}

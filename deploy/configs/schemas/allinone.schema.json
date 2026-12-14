@@ -24,6 +24,10 @@
       "description": "Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test",
       "type": "string"
     },
+    "events": {
+      "description": "Transactional domain event delivery settings",
+      "$ref": "#/$defs/EventsConfig"
+    },
     "i18n": {
       "description": "Platform BCP 47 locale negotiation and default fallback configuration",
       "$ref": "#/$defs/I18nConfig"
@@ -163,6 +167,16 @@
         },
         "tls_allow_tls12": {
           "type": "boolean"
+        }
+      }
+    },
+    "EventsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deliver_timeout": {
+          "description": "Per-attempt timeout for domain event subscriber delivery jobs (defaults to 30s)",
+          "type": "string"
         }
       }
     },
@@ -797,10 +811,28 @@
         }
       }
     },
+    "JobsQueuePollingConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fetch_cooldown": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "fetch_poll_interval": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        }
+      }
+    },
     "JobsWorkerConfig": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "cancelled_job_retention_period": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
         "completed_job_retention_period": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string"
@@ -808,17 +840,20 @@
         "default_queue_workers": {
           "type": "integer"
         },
-        "drain_timeout": {
+        "discarded_job_retention_period": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string"
         },
-        "event_deliver_timeout": {
+        "drain_timeout": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string"
         },
         "fetch_cooldown": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string"
+        },
+        "fetch_only_known_kinds": {
+          "type": "boolean"
         },
         "fetch_poll_interval": {
           "description": "Go duration string (e.g. 5s, 250ms)",
@@ -828,6 +863,18 @@
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string"
         },
+        "leader_election_disabled": {
+          "type": "boolean"
+        },
+        "periodic_schema": {
+          "type": "string"
+        },
+        "queue_polling": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JobsQueuePollingConfig"
+          }
+        },
         "queue_workers": {
           "type": "object",
           "additionalProperties": {
@@ -836,6 +883,9 @@
         },
         "rescue_stuck_jobs_after": {
           "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "schema": {
           "type": "string"
         }
       }

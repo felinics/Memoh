@@ -28,6 +28,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -571,7 +572,7 @@ func migrateIAMOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
 	if err := db.MigrateUp(ctx, cfg, migrations.FS, "."); err != nil {
 		return err
 	}
-	return jobs.MigrateWithConfig(ctx, cfg)
+	return jobs.MigrateWithConfig(ctx, cfg, app.RiverMigrateOptions())
 }
 
 func openLifecyclePool(t *testing.T, dsn string, maxConns int32) *db.Pool {

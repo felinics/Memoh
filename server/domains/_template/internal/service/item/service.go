@@ -228,7 +228,7 @@ func (s *Service) emitItemCreatedEffects(txCtx context.Context, tx db.Tx, saved 
 		}
 	}
 	if s.jobs != nil {
-		if err := s.jobs.InsertTx(txCtx, tx, ports.SyncItemJobArgs{
+		if _, err := s.jobs.InsertTx(txCtx, tx, ports.SyncItemJobArgs{
 			TeamID: saved.TeamID,
 			ItemID: saved.ID.UUID(),
 		}, &jobs.InsertOpts{Queue: ports.QueueName}); err != nil {

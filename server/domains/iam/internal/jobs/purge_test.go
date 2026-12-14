@@ -10,6 +10,7 @@ import (
 	iamjobs "github.com/felinics/memoh/v2/server/domains/iam/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 )
@@ -155,10 +156,20 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 		t.Fatalf("purged teams = %v, want [%s]", purger.purged, overdueTeam)
 	}
 
-	// Execute direct team purge task in-memory.
+	// Execute direct team purge task in-memory and verify ScopedJobArgs LogScope.
 	directTeam := public.NewTeamID()
-	if err := reg.Execute(t.Context(), ports.TeamPurgeJobArgs{TeamID: directTeam.UUID()}, kerneljobs.ExecMeta{}); err != nil {
+	purgeArgs := ports.TeamPurgeJobArgs{TeamID: directTeam.UUID()}
+	if gotTeam, gotUser := purgeArgs.LogScope(); gotTeam != directTeam.UUID().String() || gotUser != "" {
+		t.Fatalf("TeamPurgeJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTeam, gotUser, directTeam.UUID().String())
+	}
+	if gotTeam, gotUser := (ports.TeamPurgeJobArgs{}).LogScope(); gotTeam != "" || gotUser != "" {
+		t.Fatalf("zero TeamPurgeJobArgs.LogScope() = (%q, %q), want (\"\", \"\")", gotTeam, gotUser)
+	}
+	if err := reg.Execute(t.Context(), purgeArgs, kerneljobs.ExecMeta{}); err != nil {
 		t.Fatalf("Execute(TeamPurgeJobArgs) failed: %v", err)
+	}
+	if spec := iamjobs.BuildTeamPurgeSweeperSpec(purger, iamjobs.Options{}); spec.Queue != app.QueueScheduler {
+		t.Fatalf("BuildTeamPurgeSweeperSpec().Queue = %q, want %q", spec.Queue, app.QueueScheduler)
 	}
 	if len(purger.purged) != 2 || purger.purged[1] != directTeam {
 		t.Fatalf("purged teams = %v, want second entry %s", purger.purged, directTeam)

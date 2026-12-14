@@ -20,17 +20,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-// Standard platform River queue names.
-const (
-	// QueueDefault is the general-purpose fallback River queue.
-	QueueDefault = river.QueueDefault
-	// QueueScheduler is the isolated queue for lightweight read-only fanout scanners and periodic tickers.
-	QueueScheduler = "scheduler"
-	// QueueMaintenance is the isolated low-priority queue for bounded batch cleanup tasks.
-	QueueMaintenance = "maintenance"
-	// QueueDomainEvents is the dedicated queue for transactional domain event subscriber deliveries.
-	QueueDomainEvents = "domain_events"
-)
+// QueueDefault is the River default fallback queue name.
+const QueueDefault = river.QueueDefault
 
 // Supported River job lifecycle states for UniqueOpts.ByState and job queries.
 const (
@@ -56,12 +47,8 @@ const (
 	defaultWorkerFetchPollInterval     = 250 * time.Millisecond
 	defaultWorkerFetchCooldown         = 15 * time.Millisecond
 	defaultWorkerJobTimeout            = 5 * time.Minute
-	defaultWorkerEventDeliverTimeout   = 30 * time.Second
 	defaultWorkerRescueStuckJobsAfter  = 10 * time.Minute
 	defaultWorkerQueueWorkers          = 8
-	defaultSchedulerQueueWorkers       = 2
-	defaultMaintenanceQueueWorkers     = 2
-	defaultDomainEventsQueueWorkers    = 12
 	defaultWorkerDrainTimeout          = 15 * time.Second
 	defaultCompletedJobRetentionPeriod = 24 * time.Hour
 	defaultDiscardTimeout              = 5 * time.Second
@@ -79,38 +66,59 @@ type Queue struct {
 	name string
 }
 
-// StandardQueues holds strongly-typed Queue handles for the standard platform queues.
-type StandardQueues struct {
-	// Default is the general-purpose fallback queue.
-	Default Queue
-	// Scheduler is the isolated queue for fanout scanners and periodic tickers.
-	Scheduler Queue
-	// Maintenance is the isolated low-priority queue for bounded batch cleanup tasks.
-	Maintenance Queue
-	// DomainEvents is the queue for transactional domain event subscriber deliveries.
-	DomainEvents Queue
+// QueueConfig configures worker concurrency and optional per-queue polling overrides for a registered queue.
+type QueueConfig struct {
+	// MaxWorkers bounds concurrent job executions on this queue (must be >= 1).
+	MaxWorkers int
+	// FetchPollInterval optionally overrides WorkerConfig.FetchPollInterval for this queue when positive.
+	FetchPollInterval time.Duration
+	// FetchCooldown optionally overrides WorkerConfig.FetchCooldown for this queue when positive.
+	FetchCooldown time.Duration
 }
 
-// WorkerConfig configures PollOnly River worker polling, timeouts, and queue concurrency.
+// QueuePollingConfig overrides per-queue PollOnly fetch cadence via WorkerConfig.QueuePolling.
+type QueuePollingConfig struct {
+	// FetchPollInterval optionally overrides WorkerConfig.FetchPollInterval for this queue when positive.
+	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero"`
+	// FetchCooldown optionally overrides WorkerConfig.FetchCooldown for this queue when positive.
+	FetchCooldown time.Duration `json:"fetch_cooldown,omitzero"`
+}
+
+// WorkerConfig configures PollOnly River worker polling, timeouts, schema targeting,
+// retention, and per-queue concurrency/polling overrides.
 type WorkerConfig struct {
+	// Schema targets the PostgreSQL schema containing River tables (defaults to "public" when empty).
+	Schema string `json:"schema,omitzero"`
+	// PeriodicSchema targets the PostgreSQL schema containing sys_periodic_schedules.
+	// Defaults to "public" when Schema is empty or "public"; must be explicitly set when
+	// Schema is non-public and periodic jobs are registered on the worker Registry.
+	PeriodicSchema string `json:"periodic_schema,omitzero"`
+	// LeaderElectionDisabled disables River leader election and maintenance services on this worker client.
+	LeaderElectionDisabled bool `json:"leader_election_disabled,omitzero"`
+	// FetchOnlyKnownKinds restricts job fetching to kinds registered on the worker Registry.
+	FetchOnlyKnownKinds bool `json:"fetch_only_known_kinds,omitzero"`
 	// FetchPollInterval sets how often PollOnly workers poll PostgreSQL for available jobs.
 	FetchPollInterval time.Duration `json:"fetch_poll_interval"`
 	// FetchCooldown sets the minimum delay between consecutive fetch cycles.
 	FetchCooldown time.Duration `json:"fetch_cooldown"`
 	// JobTimeout bounds execution duration for each background job attempt.
 	JobTimeout time.Duration `json:"job_timeout"`
-	// EventDeliverTimeout bounds domain event subscriber delivery attempts when positive.
-	EventDeliverTimeout time.Duration `json:"event_deliver_timeout"`
 	// RescueStuckJobsAfter defines when crashed jobs become eligible for rescue (must exceed JobTimeout).
 	RescueStuckJobsAfter time.Duration `json:"rescue_stuck_jobs_after"`
-	// DefaultQueueWorkers sets worker concurrency for queues without an explicit override.
+	// DefaultQueueWorkers sets the baseline worker concurrency for bootstrap queue assembly.
 	DefaultQueueWorkers int `json:"default_queue_workers"`
 	// QueueWorkers maps registered queue names to explicit worker concurrency overrides.
 	QueueWorkers map[string]int `json:"queue_workers,omitzero"`
+	// QueuePolling maps registered queue names to per-queue PollOnly fetch interval/cooldown overrides.
+	QueuePolling map[string]QueuePollingConfig `json:"queue_polling,omitzero"`
 	// DrainTimeout bounds graceful worker shutdown while draining active jobs.
 	DrainTimeout time.Duration `json:"drain_timeout"`
 	// CompletedJobRetentionPeriod sets how long River retains completed jobs before pruning (defaults to 24h; -1 disables pruning).
 	CompletedJobRetentionPeriod time.Duration `json:"completed_job_retention_period,omitzero"`
+	// CancelledJobRetentionPeriod sets how long River retains cancelled jobs before pruning (0 uses River default 24h; -1 disables pruning).
+	CancelledJobRetentionPeriod time.Duration `json:"cancelled_job_retention_period,omitzero"`
+	// DiscardedJobRetentionPeriod sets how long River retains discarded jobs before pruning (0 uses River default 7d; -1 disables pruning).
+	DiscardedJobRetentionPeriod time.Duration `json:"discarded_job_retention_period,omitzero"`
 	// MeterProvider optionally overrides the OTel MeterProvider used by worker middleware and fanout metrics.
 	MeterProvider metric.MeterProvider `json:"-"`
 	// TracerProvider optionally overrides the OTel TracerProvider used by worker middleware.
@@ -127,6 +135,15 @@ type JobArgs interface {
 	// InsertPolicy returns the job type's canonical River insertion policy (Queue, MaxAttempts,
 	// and optional Unique, Priority, or Tags).
 	InsertPolicy() InsertOpts
+}
+
+// ScopedJobArgs may optionally be implemented by JobArgs types to expose structured
+// team and user identifiers for job execution logs and trace attributes without
+// inspecting raw encoded JSON payloads.
+type ScopedJobArgs interface {
+	// LogScope returns optional team and user identifiers recorded on job WideEvents
+	// and consumer span attributes.
+	LogScope() (teamID, userID string)
 }
 
 // UniqueOpts configures River job deduplication behavior without importing River.
@@ -157,6 +174,18 @@ type InsertOpts struct {
 	Unique *UniqueOpts
 }
 
+// AttemptError records a single failed or panicked execution attempt on a job.
+type AttemptError struct {
+	// At is when the attempt error occurred.
+	At time.Time `json:"at"`
+	// Attempt is the 1-based attempt number that failed.
+	Attempt int `json:"attempt"`
+	// Error is the stringified error or panic value.
+	Error string `json:"error"`
+	// Trace holds the stack trace captured when the attempt panicked, if any.
+	Trace string `json:"trace"`
+}
+
 // Job represents a single typed background job attempt delivered to a task handler.
 type Job[T JobArgs] struct {
 	// ID is the unique River job identifier.
@@ -173,6 +202,22 @@ type Job[T JobArgs] struct {
 	CreatedAt time.Time
 	// ScheduledAt is when the job became eligible to run.
 	ScheduledAt time.Time
+	// AttemptedAt is when this execution attempt began, if available.
+	AttemptedAt *time.Time
+	// Tags holds River filter tags attached to the job.
+	Tags []string
+	// Metadata holds the job's raw JSON metadata object.
+	Metadata []byte
+	// Errors records errors from prior failed attempts in chronological order.
+	Errors []AttemptError
+}
+
+// InsertResult reports the River job identifier and whether insertion was deduplicated.
+type InsertResult struct {
+	// JobID is the River job ID (either newly inserted or the existing duplicate job).
+	JobID int64
+	// Deduplicated reports whether insertion was skipped due to UniqueOpts deduplication.
+	Deduplicated bool
 }
 
 // BatchItem pairs JobArgs with optional InsertOpts for batch job insertion.
@@ -183,24 +228,26 @@ type BatchItem struct {
 	Opts *InsertOpts
 }
 
-// BatchResult summarizes how many jobs in a non-transactional batch were newly inserted vs deduplicated.
+// BatchResult summarizes per-item outcomes and aggregate counts for a batch job insertion.
 type BatchResult struct {
 	// Inserted is the number of newly enqueued jobs.
 	Inserted int
 	// Deduplicated is the number of jobs skipped due to UniqueOpts deduplication.
 	Deduplicated int
+	// Results holds per-item InsertResult entries matching the input BatchItem order.
+	Results []InsertResult
 }
 
 // Enqueuer is the minimal port domain services and fanout scanners use to enqueue background jobs.
 type Enqueuer interface {
 	// Insert enqueues a single job outside an explicit caller transaction.
-	Insert(ctx context.Context, args JobArgs, opts *InsertOpts) error
+	Insert(ctx context.Context, args JobArgs, opts *InsertOpts) (InsertResult, error)
 	// InsertTx enqueues a single job inside an active read-write transaction (db.Tx or db.GlobalTx).
-	InsertTx(ctx context.Context, tx db.WriteTx, args JobArgs, opts *InsertOpts) error
-	// InsertMany enqueues a batch of jobs outside an explicit caller transaction and reports inserted vs deduplicated counts.
+	InsertTx(ctx context.Context, tx db.WriteTx, args JobArgs, opts *InsertOpts) (InsertResult, error)
+	// InsertMany enqueues a batch of jobs outside an explicit caller transaction and reports per-item results.
 	InsertMany(ctx context.Context, items []BatchItem) (BatchResult, error)
 	// InsertManyTx enqueues a batch of jobs inside an active read-write transaction (db.Tx or db.GlobalTx).
-	InsertManyTx(ctx context.Context, tx db.WriteTx, items []BatchItem) error
+	InsertManyTx(ctx context.Context, tx db.WriteTx, items []BatchItem) (BatchResult, error)
 }
 
 // ExecMeta carries synthetic job metadata when invoking a registered task directly in memory (e.g. jobstest.Drain).
@@ -217,15 +264,30 @@ type ExecMeta struct {
 	CreatedAt time.Time
 	// ScheduledAt is the scheduled timestamp.
 	ScheduledAt time.Time
+	// AttemptedAt is the optional attempt start timestamp.
+	AttemptedAt *time.Time
+	// Tags holds optional filter tags attached to the synthetic job.
+	Tags []string
+	// Metadata holds optional JSON metadata for the synthetic job.
+	Metadata []byte
+	// Errors holds prior attempt errors in chronological order.
+	Errors []AttemptError
 }
 
-// ClientOption customizes Client construction.
-type ClientOption func(*Client)
+type clientOptions struct {
+	schema string
+}
 
-// Client wraps a *river.Client[pgx.Tx] bound to the primary OLTP database pool.
+// ClientOption customizes insert-only Client construction in NewEnqueuer.
+type ClientOption func(*clientOptions)
+
+// Client wraps a *river.Client[pgx.Tx] bound to the primary OLTP database pool
+// along with the optional PostgreSQL-backed durable periodic scheduler.
 type Client struct {
 	river        *river.Client[pgx.Tx]
+	scheduler    *periodicScheduler
 	drainTimeout time.Duration
+	schema       string
 }
 
 // DefaultWorkerConfig returns production-hardened River polling, rescue, retention, and drain defaults.
@@ -234,11 +296,18 @@ func DefaultWorkerConfig() WorkerConfig {
 		FetchPollInterval:           defaultWorkerFetchPollInterval,
 		FetchCooldown:               defaultWorkerFetchCooldown,
 		JobTimeout:                  defaultWorkerJobTimeout,
-		EventDeliverTimeout:         defaultWorkerEventDeliverTimeout,
 		RescueStuckJobsAfter:        defaultWorkerRescueStuckJobsAfter,
 		DefaultQueueWorkers:         defaultWorkerQueueWorkers,
 		DrainTimeout:                defaultWorkerDrainTimeout,
 		CompletedJobRetentionPeriod: defaultCompletedJobRetentionPeriod,
+	}
+}
+
+// WithSchema configures the PostgreSQL schema containing River tables for NewEnqueuer.
+// Defaults to "public" when empty.
+func WithSchema(schema string) ClientOption {
+	return func(o *clientOptions) {
+		o.schema = schema
 	}
 }
 
@@ -278,27 +347,39 @@ func IsCancel(err error) bool {
 
 // NewEnqueuer creates a lightweight insert-only River job Enqueuer bound to pool.
 func NewEnqueuer(pool *db.Pool, opts ...ClientOption) (*Client, error) {
-	return newInsertOnlyClient(pool, opts...)
-}
-
-func newInsertOnlyClient(pool *db.Pool, opts ...ClientOption) (*Client, error) {
-	rc, err := river.NewClient(riverpgxv5.New(pool.RawPool()), &river.Config{})
+	if pool == nil {
+		return nil, errors.New("jobs: NewEnqueuer requires a non-nil pool")
+	}
+	var co clientOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&co)
+		}
+	}
+	schema, err := validateSchemaName(co.schema)
+	if err != nil {
+		return nil, err
+	}
+	rc, err := river.NewClient(riverpgxv5.New(pool.RawPool()), &river.Config{
+		Schema: schema,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("jobs: new insert-only river client: %w", err)
 	}
-	c := &Client{river: rc, drainTimeout: DefaultWorkerConfig().DrainTimeout}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(c)
-		}
-	}
-	return c, nil
+	return &Client{
+		river:        rc,
+		drainTimeout: DefaultWorkerConfig().DrainTimeout,
+		schema:       schema,
+	}, nil
 }
 
 // NewWorkerClient creates a PollOnly River worker client with startup Registry validation,
 // all WorkerConfig fields, and OpenTelemetry consumer tracing/metrics middleware wired.
 func NewWorkerClient(pool *db.Pool, reg *Registry, cfg WorkerConfig) (*Client, error) {
-	riverCfg, err := buildRiverConfig(reg, cfg)
+	if pool == nil {
+		return nil, errors.New("jobs: NewWorkerClient requires a non-nil pool")
+	}
+	riverCfg, periodicSchema, err := buildRiverConfigWithSchemas(reg, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +389,9 @@ func NewWorkerClient(pool *db.Pool, reg *Registry, cfg WorkerConfig) (*Client, e
 	}
 	return &Client{
 		river:        rc,
+		scheduler:    newPeriodicScheduler(pool, rc, periodicSchema, riverCfg.Schema, reg.snapshotPeriodicEntries(), reg.periodicMetrics, cfg.Logger, nil),
 		drainTimeout: cfg.DrainTimeout,
+		schema:       riverCfg.Schema,
 	}, nil
 }
 
@@ -322,8 +405,27 @@ func (q Queue) IsZero() bool {
 	return strings.TrimSpace(q.name) == ""
 }
 
-// Validate rejects rescue windows that could restart a job before its execution timeout.
+// Validate rejects invalid schema names, rescue windows, retention durations,
+// and per-queue concurrency or polling overrides.
 func (c WorkerConfig) Validate() error {
+	var errs []error
+	if _, err := validateSchemaName(c.Schema); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := validateSchemaName(c.PeriodicSchema); err != nil {
+		errs = append(errs, fmt.Errorf("jobs: periodic_schema: %w", err))
+	}
+	errs = append(errs, validateWorkerTiming(c)...)
+	if c.DefaultQueueWorkers < 1 {
+		errs = append(errs, errors.New("jobs: default_queue_workers must be >= 1"))
+	}
+	errs = append(errs, validateQueueWorkerOverrides(c.QueueWorkers)...)
+	errs = append(errs, validateQueuePollingOverrides(c.QueuePolling)...)
+	errs = append(errs, validateRetentionDurations(c)...)
+	return errors.Join(errs...)
+}
+
+func validateWorkerTiming(c WorkerConfig) []error {
 	var errs []error
 	if c.FetchPollInterval <= 0 {
 		errs = append(errs, errors.New("jobs: fetch_poll_interval must be positive"))
@@ -334,25 +436,29 @@ func (c WorkerConfig) Validate() error {
 	if c.JobTimeout <= 0 {
 		errs = append(errs, errors.New("jobs: job_timeout must be positive"))
 	}
-	if c.EventDeliverTimeout < 0 {
-		errs = append(errs, errors.New("jobs: event_deliver_timeout must not be negative"))
-	}
 	if c.RescueStuckJobsAfter <= 0 {
 		errs = append(errs, errors.New("jobs: rescue_stuck_jobs_after must be positive"))
 	} else if c.JobTimeout > 0 && c.RescueStuckJobsAfter <= c.JobTimeout {
 		errs = append(errs, errors.New("jobs: rescue_stuck_jobs_after must be greater than job_timeout"))
 	}
-	if c.DefaultQueueWorkers < 1 {
-		errs = append(errs, errors.New("jobs: default_queue_workers must be >= 1"))
-	}
-	errs = append(errs, validateQueueWorkerOverrides(c.QueueWorkers)...)
 	if c.DrainTimeout <= 0 {
 		errs = append(errs, errors.New("jobs: drain_timeout must be positive"))
 	}
+	return errs
+}
+
+func validateRetentionDurations(c WorkerConfig) []error {
+	var errs []error
 	if c.CompletedJobRetentionPeriod < 0 && c.CompletedJobRetentionPeriod != -1 {
 		errs = append(errs, errors.New("jobs: completed_job_retention_period must be >= 0 or -1"))
 	}
-	return errors.Join(errs...)
+	if c.CancelledJobRetentionPeriod < 0 && c.CancelledJobRetentionPeriod != -1 {
+		errs = append(errs, errors.New("jobs: cancelled_job_retention_period must be >= 0 or -1"))
+	}
+	if c.DiscardedJobRetentionPeriod < 0 && c.DiscardedJobRetentionPeriod != -1 {
+		errs = append(errs, errors.New("jobs: discarded_job_retention_period must be >= 0 or -1"))
+	}
+	return errs
 }
 
 func validateQueueWorkerOverrides(overrides map[string]int) []error {
@@ -364,6 +470,23 @@ func validateQueueWorkerOverrides(overrides map[string]int) []error {
 		}
 		if workers < 1 {
 			errs = append(errs, fmt.Errorf("jobs: queue_workers[%q] must be >= 1", qName))
+		}
+	}
+	return errs
+}
+
+func validateQueuePollingOverrides(overrides map[string]QueuePollingConfig) []error {
+	var errs []error
+	for qName, cfg := range overrides {
+		if strings.TrimSpace(qName) == "" {
+			errs = append(errs, errors.New("jobs: queue_polling key must not be empty"))
+			continue
+		}
+		if cfg.FetchPollInterval < 0 {
+			errs = append(errs, fmt.Errorf("jobs: queue_polling[%q].fetch_poll_interval must not be negative", qName))
+		}
+		if cfg.FetchCooldown < 0 {
+			errs = append(errs, fmt.Errorf("jobs: queue_polling[%q].fetch_cooldown must not be negative", qName))
 		}
 	}
 	return errs

@@ -12,6 +12,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -486,8 +487,8 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 		custom := def
 		custom.DefaultQueueWorkers = 16
 		custom.QueueWorkers = map[string]int{
-			jobs.QueueDomainEvents: 20,
-			jobs.QueueScheduler:    4,
+			app.QueueDomainEvents: 20,
+			app.QueueScheduler:    4,
 		}
 		if got := EffectiveWorkerConcurrency(custom, nil); got != 42 {
 			t.Fatalf("EffectiveWorkerConcurrency(custom, nil) = %d, want 42", got)
@@ -526,7 +527,7 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 
 		// QueueWorkers override domain_events=32 -> 44 workers -> ceil(44 * 0.6) = 27.
 		scaled := base
-		scaled.Worker.QueueWorkers = map[string]int{jobs.QueueDomainEvents: 32}
+		scaled.Worker.QueueWorkers = map[string]int{app.QueueDomainEvents: 32}
 		scaled.DB.MaxConns = 26
 		if err := scaled.Validate(); err == nil ||
 			!strings.Contains(err.Error(), "minimum 27") ||
@@ -616,6 +617,28 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 		single.DB.MaxConns = 46
 		if err := single.ValidateWithOptions(extra); err != nil {
 			t.Fatalf("expected single-DSN non-dev AllInOneConfig with 62 slots and db.max_conns=46 to pass, got %v", err)
+		}
+	})
+
+	t.Run("events_deliver_timeout_validation_and_projection", func(t *testing.T) {
+		t.Parallel()
+
+		all := loadHardenedNonDevAllInOneConfig(t)
+		all.Events.DeliverTimeout = 45 * time.Second
+		if got := all.ToWorkerProcessConfig().Events.DeliverTimeout; got != 45*time.Second {
+			t.Fatalf("ToWorkerProcessConfig().Events.DeliverTimeout = %v, want 45s", got)
+		}
+
+		badAll := all
+		badAll.Events.DeliverTimeout = -time.Second
+		if err := badAll.Validate(); err == nil || !strings.Contains(err.Error(), "deliver_timeout") {
+			t.Fatalf("expected negative AllInOneConfig.Events.DeliverTimeout to fail validation, got %v", err)
+		}
+
+		badWorker := all.ToWorkerProcessConfig()
+		badWorker.Events.DeliverTimeout = -time.Second
+		if err := badWorker.Validate(); err == nil || !strings.Contains(err.Error(), "deliver_timeout") {
+			t.Fatalf("expected negative WorkerProcessConfig.Events.DeliverTimeout to fail validation, got %v", err)
 		}
 	})
 }
