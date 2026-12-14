@@ -77,6 +77,7 @@ export function createTranscriptController({
   const loadingOlder = ref(false)
   const hasMoreOlder = ref(true)
   const hasLoadedOlder = ref(false)
+  const olderLoadFailed = ref(false)
   let onRefreshApplied: RefreshAppliedHook = () => {}
   let refreshPromise: {
     key: string
@@ -119,11 +120,19 @@ export function createTranscriptController({
     markUserInputDecision,
   } = createTranscriptDecisions(messages)
   const transcriptQueries = createTranscriptQueries(messages)
+  const { findMessageIdByExternalId, oldestSettledMessageId } = transcriptQueries
 
   const PAGE_SIZE = 30
 
   function isCurrentHistoryContext(botId: string, targetSessionId: string, generation: number): boolean {
     return generation === historyGeneration && isActiveSessionTarget(botId, targetSessionId)
+  }
+
+  function resetOlderState(hasMore: boolean) {
+    hasMoreOlder.value = hasMore
+    hasLoadedOlder.value = false
+    olderLoadFailed.value = false
+    loadingOlder.value = false
   }
 
   function clearHistoryView(options: { hasMoreOlder?: boolean } = {}) {
@@ -132,10 +141,8 @@ export function createTranscriptController({
     loadingOlderVersion += 1
     refreshPromise = null
     replaceMessages([], undefined, { preserveLive: false })
-    hasMoreOlder.value = options.hasMoreOlder === true
-    hasLoadedOlder.value = false
     loadingMessages.value = false
-    loadingOlder.value = false
+    resetOlderState(options.hasMoreOlder === true)
   }
 
   function prepareForInitialization() {
@@ -144,6 +151,7 @@ export function createTranscriptController({
     loadingOlderVersion += 1
     refreshPromise = null
     hasLoadedOlder.value = false
+    olderLoadFailed.value = false
     loadingMessages.value = false
     loadingOlder.value = false
   }
@@ -151,6 +159,7 @@ export function createTranscriptController({
   function markHistoryEmpty() {
     hasMoreOlder.value = false
     hasLoadedOlder.value = false
+    olderLoadFailed.value = false
   }
 
   function replaceHistoryView(items: UITurn[], targetSessionId: string) {
@@ -158,9 +167,7 @@ export function createTranscriptController({
     loadingOlderVersion += 1
     refreshPromise = null
     replaceMessages(items, targetSessionId, { preserveLive: false })
-    hasMoreOlder.value = true
-    hasLoadedOlder.value = false
-    loadingOlder.value = false
+    resetOlderState(true)
   }
 
   function applyFetchedHistory(
@@ -174,6 +181,7 @@ export function createTranscriptController({
       // The API pages raw DB rows but returns merged UI turns, so a short
       // page is not proof that history ended. Only pagination can settle it.
       hasMoreOlder.value = true
+      olderLoadFailed.value = false
     }
     onRefreshApplied(targetSessionId, messages[messages.length - 1]?.timestamp, refreshToken)
   }
@@ -254,22 +262,11 @@ export function createTranscriptController({
     return fetchMessages(botId, targetSessionId, { limit: PAGE_SIZE })
   }
 
-  // The oldest turn the database has actually returned. `settled` is that
-  // signal exactly: it is set only by the history normalizer, so it marks a
-  // turn the server can address by id. turnPosition is deliberately NOT the
-  // test — live runtime turns now carry a position too, and paging from one
-  // would hand the server a render identity as a cursor.
-  function oldestSettledTurn(): ChatMessage | undefined {
-    return messages.find(turn => turn.settled === true)
-  }
-
   async function loadOlderMessages(): Promise<number> {
     const bid = (currentBotId.value ?? '').trim()
     const sid = (sessionId.value ?? '').trim()
     if (!bid || !sid || loadingOlder.value || !hasMoreOlder.value) return 0
-    const first = oldestSettledTurn()
-    if (!first) return 0
-    const firstId = messageIdentityId(first)
+    const firstId = oldestSettledMessageId.value
     if (!firstId) return 0
 
     const generation = historyGeneration
@@ -282,6 +279,7 @@ export function createTranscriptController({
         const turns = await fetchMessages(bid, sid, { limit: PAGE_SIZE, beforeMessageId: cursor })
         if (!isCurrentHistoryContext(bid, sid, generation)) return 0
         if (turns.length === 0) {
+          olderLoadFailed.value = false
           hasMoreOlder.value = false
           return 0
         }
@@ -291,35 +289,29 @@ export function createTranscriptController({
         const older = normalized.filter(turn => !existingIds.has(turn.id))
         if (older.length > 0) {
           prependToView(...older)
+          olderLoadFailed.value = false
           hasLoadedOlder.value = true
           return older.length
         }
 
         const earliest = normalized[0] ? messageIdentityId(normalized[0]) : ''
         if (!earliest || earliest === cursor) {
+          olderLoadFailed.value = false
           hasMoreOlder.value = false
           return 0
         }
         cursor = earliest
       }
+      olderLoadFailed.value = false
       hasMoreOlder.value = false
       return 0
     } catch (error) {
+      if (isCurrentHistoryContext(bid, sid, generation)) olderLoadFailed.value = true
       console.error('Failed to load older messages:', error)
       return 0
     } finally {
       if (version === loadingOlderVersion) loadingOlder.value = false
     }
-  }
-
-  function findMessageIdByExternalId(externalMessageId: string): string | null {
-    const target = externalMessageId.trim()
-    if (!target) return null
-    const found = messages.find(message =>
-      (message.role === 'user' || message.role === 'assistant')
-      && message.externalMessageId === target,
-    )
-    return found?.id ?? null
   }
 
   async function locateMessageByExternalId(externalMessageId: string): Promise<string | null> {
@@ -338,6 +330,7 @@ export function createTranscriptController({
       mergeMessages(result.items, sid)
       hasMoreOlder.value = true
       hasLoadedOlder.value = true
+      olderLoadFailed.value = false
       return result.target_id.trim() || null
     } catch (error) {
       console.error('Failed to locate message:', error)
@@ -657,6 +650,7 @@ export function createTranscriptController({
     loadingOlder,
     hasMoreOlder,
     hasLoadedOlder,
+    olderLoadFailed,
     setRefreshAppliedHook,
     normalizeUIMessage,
     normalizeTurn,
@@ -671,7 +665,6 @@ export function createTranscriptController({
     loadInitialMessages,
     fetchSessionWindow,
     loadOlderMessages,
-    findMessageIdByExternalId,
     locateMessageByExternalId,
     isActiveSessionTarget,
     appendTurnToSession,

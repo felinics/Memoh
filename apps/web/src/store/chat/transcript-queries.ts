@@ -1,3 +1,4 @@
+import { computed } from 'vue'
 import { messageIdentityId } from '../chat-list.normalize'
 import type { ChatAssistantTurn, ChatMessage, ChatUserTurn } from './types'
 
@@ -46,10 +47,36 @@ export function createTranscriptQueries(messages: ChatMessage[]) {
     return Boolean(latest && messageIdentityId(latest) === messageIdentityId(turn))
   }
 
+  // The oldest turn the database has actually returned. `settled` is that
+  // signal exactly: it is set only by the history normalizer, so it marks a
+  // turn the server can address by id. turnPosition is deliberately NOT the
+  // test — live runtime turns now carry a position too, and paging from one
+  // would hand the server a render identity as a cursor.
+  function oldestSettledTurn(): ChatMessage | undefined {
+    return messages.find(turn => turn.settled === true)
+  }
+
+  const oldestSettledMessageId = computed<string | null>(() => {
+    const first = oldestSettledTurn()
+    return first ? messageIdentityId(first) || null : null
+  })
+
+  function findMessageIdByExternalId(externalMessageId: string): string | null {
+    const target = externalMessageId.trim()
+    if (!target) return null
+    const found = messages.find(message =>
+      (message.role === 'user' || message.role === 'assistant')
+      && message.externalMessageId === target,
+    )
+    return found?.id ?? null
+  }
+
   return {
     latestOptimisticUserText,
     hasTurn: (turn: ChatMessage) => messages.includes(turn),
     findTurnByTurnId,
+    findMessageIdByExternalId,
+    oldestSettledMessageId,
     isLatestVisibleUserTurn,
     isLatestVisibleAssistantTurn,
   }
