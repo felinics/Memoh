@@ -85,6 +85,45 @@ func TestHistoryProviderGetMessagesDefaultsToCurrentSession(t *testing.T) {
 	}
 }
 
+// OpenAI Responses runs function tools in strict mode by default: every
+// property is sent on each call, optional ones with their minimum value. A
+// plain get_messages arrives with ref "", offset 0, max_bytes 1 and limit 0,
+// and a ref read arrives with limit 0, so neither may be read as a conflict.
+func TestHistoryProviderGetMessagesAcceptsStrictModeFilledOptionals(t *testing.T) {
+	t.Parallel()
+
+	t.Run("listing", func(t *testing.T) {
+		t.Parallel()
+		msg := historyTestMessage(t, "msg-1", "session-current", "user", "hello", time.Date(2026, 6, 14, 9, 0, 0, 0, time.UTC))
+		reader := &fakeHistoryMessageReader{latestMessages: []messagepkg.Message{msg}}
+		got, err := NewHistoryProvider(nil, nil, reader, nil, ToolOutputLimit{}).execGetMessages(context.Background(),
+			SessionContext{BotID: "bot-1", SessionID: "session-current"},
+			getMessagesArgs{Limit: intPtr(0), MaxBytes: intPtr(1), Offset: intPtr(0)})
+		if err != nil {
+			t.Fatalf("execGetMessages() error = %v, want strict-mode minimums treated as omitted", err)
+		}
+		messages := asMapSlice(t, got.(map[string]any)["messages"])
+		if len(messages) != 1 || messages[0]["id"] != "msg-1" {
+			t.Fatalf("messages = %#v, want the latest message", messages)
+		}
+	})
+
+	t.Run("ref read", func(t *testing.T) {
+		t.Parallel()
+		reader := &fakeHistoryMessageReader{exactMessage: historyToolRow(t, historyToolResultPart("exec", "hello wörld"))}
+		got, err := NewHistoryProvider(nil, nil, reader, nil, ToolOutputLimit{}).execGetMessages(context.Background(),
+			SessionContext{BotID: "bot-1", SessionID: "session-current"},
+			getMessagesArgs{Limit: intPtr(0), MaxBytes: intPtr(1), Offset: intPtr(0), Ref: historyRefMessageID + ":0"})
+		if err != nil {
+			t.Fatalf("execGetMessages() error = %v, want a zero limit not to conflict with ref", err)
+		}
+		page := got.(map[string]any)
+		if page["content"] != "h" || page["next_offset"] != 1 {
+			t.Fatalf("page = %v, want the first byte and next_offset 1", page)
+		}
+	})
+}
+
 func TestHistoryProviderGetMessagesRejectsMissingSessionScope(t *testing.T) {
 	t.Parallel()
 
