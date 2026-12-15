@@ -18,7 +18,7 @@ default dev target is `http://localhost:18080`.
 
 | Category | Technology |
 |----------|-----------|
-| Shell | Electron 34 |
+| Shell | Electron 42 |
 | Bundler | electron-vite 4 |
 | Renderer | Vue 3 + Vite 8 + Tailwind CSS 4 |
 | Packager | electron-builder 26 |
