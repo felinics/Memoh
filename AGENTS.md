@@ -50,7 +50,7 @@ Infrastructure dependencies:
 - **Icons**: lucide-vue-next + `@memohai/icon` (brand/provider icons)
 - **i18n**: vue-i18n
 - **Markdown**: markstream-vue + Shiki + Mermaid + KaTeX
-- **Desktop**: Electron 34 + [electron-vite](https://electron-vite.github.io/) 4 native client, reusing `@memohai/web` modules while managing the desktop renderer, tray behavior, menus, and preload IPC
+- **Desktop**: Electron 42 + [electron-vite](https://electron-vite.github.io/) 4 native client, reusing `@memohai/web` modules while managing the desktop renderer, tray behavior, menus, and preload IPC
 - **Package Manager**: pnpm monorepo
 
 ### Tooling
@@ -68,7 +68,7 @@ Top-level layout — see `docs/codebase-map.md` for the full annotated tree, con
 - `cmd/` — Go entry points (`agent`, `channel`, `bridge`, `mcp`, …)
 - `internal/` — Go backend domain packages (`agent`, `channel`, `chat`, `workspace`, …)
 - `apps/` — `web` (Vue 3 management UI) and `desktop` (Electron native client)
-- `packages/` — shared TypeScript libraries (`ui`, `sdk`, `icons`, `config`)
+- `packages/` — shared TypeScript libraries (`ui` submodule, `sdk`, `icons`, `config`) and the `runtime` remote-runtime CLI (`@memohai/runtime`)
 - `db/postgres/` — migrations + sqlc queries; `conf/` — config templates; `docker/` — production Docker; `devenv/` — dev environment; `docs/` — reference docs
 
 ## Development Guide
