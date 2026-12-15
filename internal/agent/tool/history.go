@@ -210,7 +210,11 @@ func (p *HistoryProvider) execGetMessages(ctx context.Context, sess SessionConte
 	if strings.TrimSpace(args.Ref) != "" {
 		return p.execGetToolResult(ctx, sess, args)
 	}
-	if args.Offset != nil || args.MaxBytes != nil {
+	// Offset and max_bytes only page a tool result and need a ref. Providers
+	// that run function tools in strict mode (OpenAI Responses) send every
+	// optional property with its minimum value, so an ordinary call arrives
+	// with offset 0 and max_bytes 1; reject only values that ask to page.
+	if (args.Offset != nil && *args.Offset != 0) || (args.MaxBytes != nil && *args.MaxBytes > 1) {
 		return nil, errors.New("offset and max_bytes page a tool result and require ref")
 	}
 
@@ -292,7 +296,9 @@ func (p *HistoryProvider) execGetMessages(ctx context.Context, sess SessionConte
 // JSON document. A ref names the row and the part's position in the replayed
 // message, and resolves only inside the current session.
 func (p *HistoryProvider) execGetToolResult(ctx context.Context, sess SessionContext, args getMessagesArgs) (any, error) {
-	if strings.TrimSpace(args.MessageID) != "" || strings.TrimSpace(args.Before) != "" || args.Limit != nil {
+	// A strict-mode provider sends limit 0 for an omitted optional, so only a
+	// positive limit is a request to list messages that conflicts with a ref.
+	if strings.TrimSpace(args.MessageID) != "" || strings.TrimSpace(args.Before) != "" || (args.Limit != nil && *args.Limit > 0) {
 		return nil, errors.New("ref cannot be combined with message_id, before, or limit; page with offset and max_bytes")
 	}
 	sessionID := strings.TrimSpace(sess.SessionID)
