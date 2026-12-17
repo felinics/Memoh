@@ -17,11 +17,12 @@ import {
   createRouter,
   useLocation,
 } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMISSION_DENIED_CODE, LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
 import { getMessages, setActiveLocale } from '#shared/i18n';
 import {
   LoginPage,
@@ -34,7 +35,7 @@ const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   loginWithPassword: vi.fn<(req: unknown) => Promise<unknown>>(),
   registerWithPassword: vi.fn<(req: unknown) => Promise<unknown>>(),
-  sendEmailOTP: vi.fn<(req: unknown) => Promise<unknown>>(),
+  sendEmailOTP: vi.fn<(req: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>>(),
   verifyEmailOTP: vi.fn<(req: unknown) => Promise<unknown>>(),
   beginPasskeyLogin: vi.fn<() => Promise<unknown>>(),
   finishPasskeyLogin: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -92,10 +93,13 @@ function renderLoginPage(options?: {
   readonly initialEntry?: string;
   readonly loginProps?: LoginPageProps;
   readonly onOAuthNavigate?: (url: string) => void;
+  readonly queryClient?: QueryClient;
 }) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const qc =
+    options?.queryClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
 
   const rootRoute = createRootRoute({
     component: () => <Outlet />,
@@ -128,18 +132,19 @@ function renderLoginPage(options?: {
     }),
   });
 
-  return render(
+  const rendered = render(
     <QueryClientProvider client={qc}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return { ...rendered, router };
 }
 
 describe('LoginPage', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   afterEach(() => {
@@ -286,15 +291,15 @@ describe('LoginPage', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(zh.auth_validationInvalidEmail());
 
-    // Switch to OTP tab, send code, then click Edit to return to Step 1 email input.
+    // Switch to OTP tab, send code, then click Back to return to Step 1 email input.
     fireEvent.click(screen.getByRole('tab', { name: zh.auth_tabOtp() }));
     fireEvent.change(screen.getByLabelText(zh.auth_emailLabel()), { target: { value: 'alice@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: zh.auth_sendOtp() }));
 
-    expect(await screen.findByRole('button', { name: zh.auth_verifyOtp() })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: zh.auth_otpCodeTitle() })).toBeTruthy();
     expect(screen.getByText('alice@example.com')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: zh.common_edit() }));
+    fireEvent.click(screen.getByRole('button', { name: zh.common_back() }));
     const editableInput = await screen.findByLabelText<HTMLInputElement>(zh.auth_emailLabel());
     expect(editableInput.value).toBe('alice@example.com');
   });
@@ -484,12 +489,15 @@ describe('LoginPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
 
     await waitFor(() => {
-      expect(mocks.sendEmailOTP).toHaveBeenCalledWith({
-        email: 'bob@example.com',
-        locale: 'en-US',
-        teamInvitationToken: '',
-        signupInviteCode: 'BETA-2026',
-      });
+      expect(mocks.sendEmailOTP).toHaveBeenCalledWith(
+        {
+          email: 'bob@example.com',
+          locale: 'en-US',
+          teamInvitationToken: '',
+          signupInviteCode: 'BETA-2026',
+        },
+        { signal: expect.any(AbortSignal) },
+      );
     });
 
     const otpGroup = await screen.findByLabelText('Verification code');
@@ -497,7 +505,6 @@ describe('LoginPage', () => {
     expect(otpSlots).toHaveLength(6);
     await user.click(otpSlots[0]);
     await user.paste('123456');
-    await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
     expect(await screen.findByTestId('alternate-auth-view')).toBeTruthy();
     expect(screen.getByText('Access request form for bob@example.com')).toBeTruthy();
@@ -726,7 +733,6 @@ describe('LoginPage', () => {
     const otpSlots = within(otpGroup).getAllByRole('textbox');
     await user.click(otpSlots[0]);
     await user.paste('654321');
-    await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
     const dialog = await screen.findByRole('dialog');
     expect(dialog.className).toContain('login-scope');
@@ -968,11 +974,11 @@ describe('LoginPage', () => {
 
     resolveOtp({ challengeId: 'chal_1' });
 
-    const verifyBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Verify & sign in' });
-    expect(verifyBtn.getAttribute('data-loading')).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Enter the code' })).toBeTruthy();
+    expect(screen.getByLabelText('Verification code')).toBeTruthy();
   });
 
-  it('unmasks static login chrome and unblocks the brand logo while keeping password inputs blocked', async () => {
+  it('unmasks static login chrome and unblocks the interactive hero bots while keeping password inputs blocked', async () => {
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
       cellId: 'local',
@@ -992,7 +998,8 @@ describe('LoginPage', () => {
     const heading = screen.getByRole('heading', { level: 1 });
     const passwordTab = screen.getByRole('tab', { name: 'Password' });
     const otpTab = screen.getByRole('tab', { name: 'Email code' });
-    const logoImg = container.querySelector('img');
+    const botsContainer = container.querySelector('.login-bots');
+    const botSvgs = botsContainer?.querySelectorAll('svg') ?? [];
     const emailInput = screen.getByLabelText('Email address');
     const passwordInput = screen.getByLabelText('Password');
 
@@ -1000,7 +1007,11 @@ describe('LoginPage', () => {
     expect(signInButton.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(passwordTab.querySelector('[data-sentry-unmask]')).toBeTruthy();
     expect(otpTab.querySelector('[data-sentry-unmask]')).toBeTruthy();
-    expect(logoImg?.hasAttribute('data-sentry-unblock')).toBe(true);
+    expect(botsContainer?.hasAttribute('data-sentry-unblock')).toBe(true);
+    expect(botSvgs).toHaveLength(3);
+    for (const svg of botSvgs) {
+      expect(svg.hasAttribute('data-sentry-unblock')).toBe(true);
+    }
     expect(emailInput.closest('[data-sentry-unmask]')).toBeNull();
     expect(passwordInput.closest('[data-sentry-unmask]')).toBeNull();
     expect(passwordInput.closest('[data-sentry-block]')).toBeTruthy();
@@ -1012,13 +1023,13 @@ describe('LoginPage', () => {
     fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'private-otp@example.com' } });
     fireEvent.click(sendCodeButton);
 
-    const verifyButton = await screen.findByRole('button', { name: 'Verify & sign in' });
-    const editButton = screen.getByRole('button', { name: 'Edit' });
+    const codeHeading = await screen.findByRole('heading', { name: 'Enter the code' });
+    const backButton = screen.getByRole('button', { name: 'Back' });
     const otpEmailDisplay = screen.getByText('private-otp@example.com');
     const otpGroup = screen.getByLabelText('Verification code');
 
-    expect(verifyButton.closest('[data-sentry-unmask]')).toBeTruthy();
-    expect(editButton.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(codeHeading.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(backButton.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(otpEmailDisplay.closest('[data-sentry-unmask]')).toBeNull();
     expect(otpGroup.closest('[data-sentry-block]')).toBeTruthy();
   });
@@ -1053,7 +1064,6 @@ describe('LoginPage', () => {
     const otpSlots = within(otpGroup).getAllByRole('textbox');
     await user.click(otpSlots[0]);
     await user.paste('654321');
-    await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
     const inviteInput = await screen.findByLabelText<HTMLInputElement>('Signup invite code');
     expect(inviteInput).toBeTruthy();
@@ -1116,7 +1126,6 @@ describe('LoginPage', () => {
       const otpSlots = within(otpGroup).getAllByRole('textbox');
       await user.click(otpSlots[0]);
       await user.paste('123456');
-      await user.click(screen.getByRole('button', { name: 'Verify & sign in' }));
 
       await waitFor(() => {
         expect(toastErrorSpy).toHaveBeenCalledWith(
@@ -1130,4 +1139,370 @@ describe('LoginPage', () => {
       toastErrorSpy.mockRestore();
     }
   });
+
+  it('disables mobile text rewriting on auth inputs and sets keyboard hints', async () => {
+    mocks.getSiteMeta.mockResolvedValue(passwordAndOtpSiteMeta());
+
+    renderLoginPage();
+
+    const emailInput = await screen.findByLabelText<HTMLInputElement>('Email address');
+    expect(emailInput.getAttribute('inputmode')).toBe('email');
+    expect(emailInput.getAttribute('autocapitalize')).toBe('none');
+    expect(emailInput.getAttribute('autocorrect')).toBe('off');
+    expect(emailInput.getAttribute('spellcheck')).toBe('false');
+    expect(emailInput.getAttribute('enterkeyhint')).toBe('next');
+
+    const passwordInput = screen.getByLabelText<HTMLInputElement>('Password');
+    expect(passwordInput.getAttribute('autocapitalize')).toBe('none');
+    expect(passwordInput.getAttribute('spellcheck')).toBe('false');
+    expect(passwordInput.getAttribute('enterkeyhint')).toBe('go');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Email code' }));
+    const otpEmailInput = screen.getByLabelText<HTMLInputElement>('Email address');
+    expect(otpEmailInput.getAttribute('inputmode')).toBe('email');
+    expect(otpEmailInput.getAttribute('enterkeyhint')).toBe('send');
+  });
+
+  it('keeps the login form usable with an inline retry banner when a site config refresh fails', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mocks.getSiteMeta.mockResolvedValueOnce(passwordAndOtpSiteMeta());
+
+    renderLoginPage({ queryClient: qc });
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+
+    mocks.getSiteMeta.mockRejectedValueOnce(new Error('network unavailable'));
+    await act(async () => {
+      await qc.refetchQueries({ queryKey: portalQueryKeys.siteMeta });
+    });
+
+    expect(await screen.findByText(/Unable to load site configuration/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.getByLabelText('Email address')).toBeTruthy();
+
+    mocks.getSiteMeta.mockResolvedValueOnce(passwordAndOtpSiteMeta());
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Unable to load site configuration/)).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('lets the user leave the email-code tab while a code send is pending and drops its late result', async () => {
+    mocks.getSiteMeta.mockResolvedValue(passwordAndOtpSiteMeta());
+    let resolveOtp!: (val: unknown) => void;
+    mocks.sendEmailOTP.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOtp = resolve;
+        }),
+    );
+
+    renderLoginPage();
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Email code' }));
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'otp@example.com' } });
+    const sendBtn = screen.getByRole('button', { name: 'Send code' });
+    fireEvent.click(sendBtn);
+    await waitFor(() => {
+      expect(sendBtn.getAttribute('data-loading')).toBe('true');
+    });
+
+    const passwordTab = screen.getByRole<HTMLButtonElement>('tab', { name: 'Password' });
+    expect(passwordTab.disabled).toBe(false);
+    fireEvent.click(passwordTab);
+
+    const signInBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Sign in' });
+    expect(screen.getByLabelText<HTMLInputElement>('Email address').disabled).toBe(false);
+    const callOptions = mocks.sendEmailOTP.mock.calls[0]?.[1];
+    expect(callOptions?.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      resolveOtp({ challengeId: 'chal_late' });
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Email code' }));
+    expect(screen.queryByRole('heading', { name: 'Enter the code' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send code' })).toBeTruthy();
+    expect(signInBtn).toBeTruthy();
+  });
+
+  it('allows Back while a code resend is pending and ignores the late resend result', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.getSiteMeta.mockResolvedValue(otpOnlySiteMeta());
+      mocks.sendEmailOTP.mockResolvedValueOnce({ challengeId: 'chal_first' });
+      let resolveResend!: (val: unknown) => void;
+      mocks.sendEmailOTP.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveResend = resolve;
+          }),
+      );
+
+      renderLoginPage();
+
+      fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'resend@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+      expect(await screen.findByRole('heading', { name: 'Enter the code' })).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+      });
+      fireEvent.click(await screen.findByRole('button', { name: 'Resend code' }));
+      await waitFor(() => {
+        expect(mocks.sendEmailOTP).toHaveBeenCalledTimes(2);
+      });
+
+      const backBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Back' });
+      expect(backBtn.disabled).toBe(false);
+      fireEvent.click(backBtn);
+
+      const emailInput = await screen.findByLabelText<HTMLInputElement>('Email address');
+      expect(emailInput.value).toBe('resend@example.com');
+      expect(emailInput.disabled).toBe(false);
+
+      await act(async () => {
+        resolveResend({ challengeId: 'chal_late_resend' });
+        await Promise.resolve();
+      });
+      expect(screen.queryByRole('heading', { name: 'Enter the code' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-verifies on 6-digit OTP entry and renders an invalid code inline under the input instead of a toast', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getSiteMeta.mockResolvedValue(otpOnlySiteMeta());
+      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_bad_code' });
+      mocks.verifyEmailOTP.mockRejectedValueOnce(
+        new MemohApiError({
+          code: 'iam.otp_invalid',
+          kind: 'unauthenticated',
+          status: 401,
+          message: 'invalid or expired verification challenge',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      renderLoginPage();
+
+      fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'code@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+      const otpGroup = await screen.findByLabelText('Verification code');
+      const otpSlots = within(otpGroup).getAllByRole<HTMLInputElement>('textbox');
+      await user.click(otpSlots[0]);
+      await user.paste('000000');
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBe(getMessages('en-US').error_code_iam_otp_invalid());
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+
+      // Slots clear on failed attempt so the user can enter a fresh code immediately.
+      await waitFor(() => {
+        expect(otpSlots[0]?.value).toBe('');
+      });
+
+      await user.type(otpSlots[0], '1');
+      await waitFor(() => {
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('shows method-chooser-first stage with Google promoted to primary pill and supports Back during pending OTP send', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'us-east-1',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: true,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: true,
+        authMethods: ['oauth_github', 'oauth_google', 'email_otp', 'password'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+    let resolveOtp!: (val: unknown) => void;
+    mocks.sendEmailOTP.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOtp = resolve;
+        }),
+    );
+
+    renderLoginPage();
+
+    const googleBtn = await screen.findByRole('button', { name: 'Continue with Google' });
+    const githubBtn = screen.getByRole('button', { name: 'Continue with GitHub' });
+    const emailBtn = screen.getByRole('button', { name: 'Continue with email' });
+
+    // Google is promoted to the solid primary pill and ordered ahead of other OAuth providers.
+    expect(googleBtn.className).toContain('login-primary-btn');
+    expect(githubBtn.className).toContain('login-oauth-btn');
+    expect(Boolean(googleBtn.compareDocumentPosition(githubBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(screen.queryByLabelText('Email address')).toBeNull();
+
+    // Enter email stage via method chooser.
+    fireEvent.click(emailBtn);
+    expect(await screen.findByLabelText('Email address')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Email code' }));
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'chooser@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    await waitFor(() => {
+      expect(mocks.sendEmailOTP).toHaveBeenCalledTimes(1);
+    });
+
+    // Back stays enabled while send_otp is pending and returns cleanly to the method chooser.
+    const backBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Back' });
+    expect(backBtn.disabled).toBe(false);
+    fireEvent.click(backBtn);
+
+    expect(await screen.findByRole('button', { name: 'Continue with email' })).toBeTruthy();
+    const callOptions = mocks.sendEmailOTP.mock.calls[0]?.[1];
+    expect(callOptions?.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      resolveOtp({ challengeId: 'chal_aborted_method_back' });
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('heading', { name: 'Enter the code' })).toBeNull();
+  });
+
+  it('pops history only once when PendingSignupDialog returns INVITE_REQUIRED from OTP code step', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'us-east-1',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_google', 'email_otp'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+    mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_pending_inv' });
+    mocks.verifyEmailOTP.mockResolvedValue({ outcome: AuthOutcome.SIGNUP_REQUIRED });
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: create(PendingSignupSchema, {
+        email: 'invited@example.com',
+        workspaceMode: SignupWorkspaceMode.CREATE_PERSONAL,
+        returnTo: '/',
+        requiredLegalDocuments: [],
+      }),
+    });
+    mocks.completeSignup.mockResolvedValue({ outcome: AuthOutcome.INVITE_REQUIRED });
+
+    const { router } = renderLoginPage();
+    const backSpy = vi.spyOn(router.history, 'back');
+
+    // Method chooser -> email form -> OTP code step -> PendingSignupDialog -> INVITE_REQUIRED.
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue with email' }));
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'invited@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const otpSlots = within(otpGroup).getAllByRole('textbox');
+    await user.click(otpSlots[0]);
+    await user.paste('654321');
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByLabelText('Signup invite code')).toBeTruthy();
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe('/login');
+  });
+
+  it('allows OAuth users landing on ?outcome=INVITE_REQUIRED to return to the method chooser with their invite code', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'us-east-1',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_google', 'email_otp'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+    const onOAuthNavigate = vi.fn<(url: string) => void>();
+
+    const { router } = renderLoginPage({
+      initialEntry: '/login?outcome=INVITE_REQUIRED',
+      onOAuthNavigate,
+    });
+    const backSpy = vi.spyOn(router.history, 'back');
+
+    const inviteInput = await screen.findByLabelText('Signup invite code');
+    fireEvent.change(inviteInput, { target: { value: 'INV-77' } });
+
+    const backBtn = screen.getByRole('button', { name: 'Back' });
+    fireEvent.click(backBtn);
+
+    const googleBtn = await screen.findByRole('button', { name: 'Continue with Google' });
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe('/login');
+
+    fireEvent.click(googleBtn);
+    expect(onOAuthNavigate).toHaveBeenCalledWith('/auth/v1/oauth/google/start?signup_invite_code=INV-77&locale=en-US');
+  });
 });
+
+function passwordAndOtpSiteMeta() {
+  return {
+    edition: 'oss',
+    cellId: 'local',
+    defaultLocale: 'en-US',
+    supportedLocales: ['en-US'],
+    capabilities: {
+      tenancyMode: TenancyMode.SINGLE,
+      authMethods: ['password', 'email_otp'],
+      openSignup: false,
+    },
+  };
+}
+
+function otpOnlySiteMeta() {
+  return {
+    edition: 'hosted',
+    cellId: 'us-east-1',
+    defaultLocale: 'en-US',
+    supportedLocales: ['en-US'],
+    capabilities: {
+      openSignup: false,
+      waitlistEnabled: false,
+      allowTeamInviteSignup: false,
+      authMethods: ['email_otp'],
+      features: [],
+      tenancyMode: TenancyMode.MULTI,
+      needsInitialSetup: false,
+    },
+  };
+}

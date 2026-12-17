@@ -1,0 +1,170 @@
+import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setActiveLocale } from '#shared/i18n';
+import { InvitePage } from './InvitePage';
+
+const mocks = vi.hoisted(() => ({
+  getMe: vi.fn<() => Promise<unknown>>(),
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  inspectTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
+  acceptTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
+  declineTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
+}));
+
+vi.mock('#shared/api/clients', () => ({
+  accountClient: { getMe: mocks.getMe },
+  siteClient: { getSiteMeta: mocks.getSiteMeta },
+  teamClient: {
+    inspectTeamInvitation: mocks.inspectTeamInvitation,
+    acceptTeamInvitation: mocks.acceptTeamInvitation,
+    declineTeamInvitation: mocks.declineTeamInvitation,
+  },
+}));
+
+function apiError(overrides: Partial<ConstructorParameters<typeof MemohApiError>[0]>): MemohApiError {
+  return new MemohApiError({
+    kind: 'internal',
+    code: 'internal_error',
+    status: 500,
+    message: 'Unexpected failure',
+    retryable: false,
+    retryAfterMs: null,
+    requestId: null,
+    traceId: null,
+    fieldViolations: [],
+    metadata: {},
+    cause: undefined,
+    ...overrides,
+  });
+}
+
+const unauthenticated = () =>
+  apiError({ kind: 'unauthenticated', code: 'auth.unauthenticated', status: 401, message: 'Session expired' });
+
+function renderInvitePage() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const inviteRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/teams/invites/$token',
+    component: InvitePage,
+  });
+  const homeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: () => <div data-testid="home-route">Home</div>,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([inviteRoute, homeRoute]),
+    history: createMemoryHistory({ initialEntries: ['/teams/invites/tok_123'] }),
+  });
+
+  return render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+describe('InvitePage session resolution', () => {
+  beforeEach(() => {
+    setActiveLocale('en-US');
+    vi.clearAllMocks();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'] },
+    });
+    mocks.inspectTeamInvitation.mockResolvedValue({
+      teamName: 'Acme Corp',
+      teamSlug: 'acme',
+      role: 'MEMBER',
+      status: 'PENDING',
+      maskedEmail: 'a***@example.com',
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('shows the sign-in prompt only when the profile request is rejected with 401', async () => {
+    mocks.getMe.mockRejectedValueOnce(unauthenticated());
+
+    renderInvitePage();
+
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('offers a retry instead of a sign-in prompt when the profile request fails transiently', async () => {
+    mocks.getMe
+      .mockRejectedValueOnce(apiError({ kind: 'network', code: 'client.network_error', status: 0, retryable: true }))
+      .mockResolvedValueOnce({ user: { id: 'usr_1', email: 'alice@example.com' } });
+
+    renderInvitePage();
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
+
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: 'Accept invitation' })).toBeTruthy();
+    expect(mocks.getMe).toHaveBeenCalledTimes(2);
+  });
+
+  it('swaps the actions for the sign-in prompt without a toast when accepting hits an expired session', async () => {
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getMe
+        .mockResolvedValueOnce({ user: { id: 'usr_1', email: 'alice@example.com' } })
+        .mockRejectedValueOnce(unauthenticated());
+      mocks.acceptTeamInvitation.mockRejectedValueOnce(unauthenticated());
+
+      renderInvitePage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Accept invitation' }));
+
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
+      await waitFor(() => {
+        expect(mocks.getMe).toHaveBeenCalledTimes(2);
+      });
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('keeps a localized toast for non-session accept failures', async () => {
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'alice@example.com' } });
+      mocks.acceptTeamInvitation.mockRejectedValueOnce(apiError({}));
+
+      renderInvitePage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Accept invitation' }));
+
+      await waitFor(() => {
+        expect(toastErrorSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(screen.getByRole('button', { name: 'Accept invitation' })).toBeTruthy();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+});

@@ -2,7 +2,7 @@ import type { SiteCapabilities } from '@memoh/api-sdk';
 import { Badge, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, Tooltip, cn } from '@memoh/ui';
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { Check, ChevronsUpDown, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import {
@@ -51,6 +51,45 @@ export interface AppShellFrameProps {
   readonly onLoggedOut?: () => void;
 }
 
+const noop = () => undefined;
+
+/**
+ * Gives the mobile navigation drawer modal keyboard semantics: focus moves into the drawer while it is
+ * open, Escape dismisses it, and focus returns to the element that opened it once it closes, so keyboard
+ * and screen-reader focus never stays behind the scrim.
+ */
+function useModalDrawer(open: boolean, panel: RefObject<HTMLElement | null>, onDismiss: () => void) {
+  useLayoutEffect(() => {
+    const drawer = panel.current;
+    if (!open || !drawer) return noop;
+    const opener = document.activeElement;
+    drawer.focus({ preventScroll: true });
+    return () => {
+      // The main column drops `inert` in this same commit; wait for it before restoring focus there.
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (active && active !== document.body && !drawer.contains(active)) return;
+        if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      });
+    };
+  }, [open, panel]);
+
+  const dismiss = useEffectEvent(onDismiss);
+  useEffect(() => {
+    const drawer = panel.current;
+    if (!open || !drawer) return noop;
+    // A native listener on the drawer only sees keys pressed inside its DOM subtree; portaled popups
+    // (menus, confirm dialogs) opened from the drawer keep handling their own Escape.
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.stopPropagation();
+      dismiss();
+    }
+    drawer.addEventListener('keydown', onKeyDown);
+    return () => drawer.removeEventListener('keydown', onKeyDown);
+  }, [open, panel]);
+}
+
 export function AppShellFrame({
   topBanners,
   userMenuItems,
@@ -73,6 +112,8 @@ export function AppShellFrame({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
   const mobileOpen = mobileNavPath === location.pathname;
+  const mobileDrawerRef = useRef<HTMLDialogElement>(null);
+  useModalDrawer(mobileOpen, mobileDrawerRef, () => setMobileNavPath(null));
 
   const activeTeamName = activeMembership?.team?.displayName || activeMembership?.team?.slug || m.nav_noTeam();
   const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
@@ -210,26 +251,33 @@ export function AppShellFrame({
         {/* Reserved workspace/sessions rail region for upcoming conversation and bot modules. */}
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-workspace-rail" />
 
-        <div className={cn('flex shrink-0 items-center px-2.5 py-2.5', isNarrow ? 'justify-center' : 'justify-start')}>
-          <UserAccountMenu
-            user={meQuery.data?.user}
-            teams={teams}
-            activeTeamId={activeTeamId}
-            capabilities={capabilities}
-            unreadBadge={unreadBadge}
-            collapsed={isNarrow}
-            extraMenuItems={renderedUserMenuItems}
-            onSwitchTeam={switchTeam}
-            onOpenSettings={openSettings}
-            onLogout={async () => {
-              try {
-                await logoutMutation.mutateAsync();
-              } catch {
-                // Cleanup and redirect are handled in useLogoutMutation.onSettled.
-              }
-            }}
-            loggingOut={logoutMutation.isPending}
+        <div className="relative shrink-0 bg-rail p-2.5">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 -top-4 h-4 bg-[linear-gradient(to_top,var(--rail),transparent)]"
           />
+          <div className={cn('flex min-w-0 items-center gap-2', isNarrow && 'justify-center')}>
+            <UserAccountMenu
+              user={meQuery.data?.user}
+              teams={teams}
+              activeTeamId={activeTeamId}
+              capabilities={capabilities}
+              unreadBadge={unreadBadge}
+              collapsed={isNarrow}
+              touch={isMobileDrawer}
+              extraMenuItems={renderedUserMenuItems}
+              onSwitchTeam={switchTeam}
+              onOpenSettings={openSettings}
+              onLogout={async () => {
+                try {
+                  await logoutMutation.mutateAsync();
+                } catch {
+                  // Cleanup and redirect are handled in useLogoutMutation.onSettled.
+                }
+              }}
+              loggingOut={logoutMutation.isPending}
+            />
+          </div>
         </div>
       </div>
     );
@@ -249,13 +297,25 @@ export function AppShellFrame({
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex md:hidden">
           <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavPath(null)} aria-hidden="true" />
-          <aside className="relative z-50 h-full w-[272px] max-w-[85vw] border-r border-line shadow-[var(--modal-shadow)]">
+          {/*
+            Rendered as an open non-modal <dialog> (not showModal) because the drawer's menus portal to
+            <body>, which a native modal dialog would make inert; modality comes from aria-modal, the
+            inert main column, and the focus/Escape handling in useModalDrawer.
+          */}
+          <dialog
+            ref={mobileDrawerRef}
+            open
+            aria-modal="true"
+            aria-label={m.nav_navigation()}
+            tabIndex={-1}
+            className="relative inset-auto z-50 m-0 h-full max-h-none w-[272px] max-w-[85vw] border-r border-line bg-rail p-0 text-sidebar-ink shadow-[var(--modal-shadow)] outline-none"
+          >
             {sidebarContent(true)}
-          </aside>
+          </dialog>
         </div>
       )}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" inert={mobileOpen || undefined}>
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 md:hidden">
           <IconButton label={m.nav_expandSidebar()} size="sm" onClick={() => setMobileNavPath(location.pathname)}>
             <MenuIcon size={17} />

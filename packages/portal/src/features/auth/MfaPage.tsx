@@ -4,7 +4,7 @@ import { Button, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Fingerprint } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -17,7 +17,9 @@ import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
-import { AuthShell } from './AuthShell';
+import { AuthShell, prefersReducedMotion } from './AuthShell';
+
+const EXIT_DURATION_MS = 175;
 
 function createMfaCodeSchema(requiredMessage: string) {
   return z.object({
@@ -57,7 +59,21 @@ export function MfaPage() {
 
   const [useRecovery, setUseRecovery] = useState(false);
   const [activeAction, setActiveAction] = useState<'code' | 'passkey' | null>(null);
-  const busy = activeAction !== null;
+  const [exiting, setExiting] = useState(false);
+  const busy = activeAction !== null || exiting;
+  const exitTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const requiredMessage = m.error_violation_required();
   const mfaCodeSchema = useMemo(() => createMfaCodeSchema(requiredMessage), [requiredMessage]);
@@ -83,6 +99,18 @@ export function MfaPage() {
       userId,
       onResetSession: lifecycle.onLoggedOut,
     });
+    if (prefersReducedMotion()) {
+      await navigate({ href: returnTo, replace: true });
+      return;
+    }
+    setExiting(true);
+    await new Promise<void>((resolve) => {
+      exitTimerRef.current = window.setTimeout(() => {
+        exitTimerRef.current = null;
+        resolve();
+      }, EXIT_DURATION_MS);
+    });
+    if (!mountedRef.current) return;
     await navigate({ href: returnTo, replace: true });
   }
 
@@ -149,7 +177,7 @@ export function MfaPage() {
   }
 
   return (
-    <AuthShell headline={m.auth_mfaTitle()} subtitle={m.auth_mfaSubtitle()}>
+    <AuthShell headline={m.auth_mfaTitle()} subtitle={m.auth_mfaSubtitle()} exiting={exiting}>
       <div className="flex w-full flex-col gap-3">
         {canUsePasskey && (
           <Button
@@ -158,10 +186,10 @@ export function MfaPage() {
             size="md"
             data-sentry-unmask=""
             loading={activeAction === 'passkey'}
-            leadingIcon={<Fingerprint size={17} aria-hidden="true" />}
+            leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
             disabled={busy}
             onClick={() => void handlePasskeyMfa()}
-            className={canUseTotp ? 'login-oauth-btn w-full' : 'login-primary-btn w-full'}
+            className={canUseTotp ? 'login-oauth-btn w-full gap-2.5' : 'login-primary-btn w-full gap-2.5'}
           >
             {canUseTotp ? (
               <span className="login-oauth-label">{m.auth_mfaPasskeyButton()}</span>
@@ -194,6 +222,10 @@ export function MfaPage() {
                   type="text"
                   autoFocus={!canUsePasskey}
                   autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="go"
                   placeholder={m.auth_mfaCodePlaceholder()}
                   aria-label={m.auth_mfaCodeLabel()}
                   aria-invalid={Boolean(errors.code)}
@@ -204,14 +236,13 @@ export function MfaPage() {
               </FieldStack>
             ) : (
               <FieldStack error={errors.code?.message}>
-                <div className="flex justify-center">
+                <div className="w-full">
                   <Controller
                     control={control}
                     name="code"
                     render={({ field }) => (
                       <InputOTP
                         maxLength={6}
-                        separatorAfter={3}
                         value={field.value}
                         onValueChange={field.onChange}
                         aria-label={m.auth_mfaCodeLabel()}

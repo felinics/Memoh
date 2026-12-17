@@ -1,10 +1,7 @@
-import { CalloutBanner, IconButton, cn } from '@memoh/ui';
-import { Moon, Sun } from 'lucide-react';
-import type { ReactNode } from 'react';
-import memohLogoUrl from '#assets/memoh-logo.svg';
-import { SUPPORTED_LOCALES, useLocale, useMessages } from '#shared/i18n';
-import { useThemeMode } from '#shared/theme/colorMode';
-import { DotMatrixBg } from './DotMatrixBg';
+import { CalloutBanner, cn } from '@memoh/ui';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useSystemThemeFollow, useThemeMode } from '#shared/theme/colorMode';
+import { Avatar3D } from './Avatar3D';
 
 export interface AuthShellProps {
   readonly headline: string;
@@ -13,66 +10,51 @@ export interface AuthShellProps {
   readonly unmaskSubtitle?: boolean;
   readonly noticeText?: string | null;
   readonly noticeTone?: 'info' | 'warning' | 'danger' | 'ok';
+  /** Key passed to the animated flow container so stage transitions fade in cleanly. */
+  readonly flowKey?: string;
+  /** True during the brief post-authentication exit animation (bots show happy eyes). */
+  readonly exiting?: boolean;
+  /** True while a page-leaving redirect or initial boot fetch is in progress. */
+  readonly busy?: boolean;
   readonly children: ReactNode;
 }
 
-const CENTER_CLARITY_VEIL_STYLE = {
-  background:
-    'radial-gradient(ellipse 22rem 18rem at 50% 48%, color-mix(in srgb, var(--page) 34%, transparent) 0%, color-mix(in srgb, var(--page) 14%, transparent) 52%, transparent 100%)',
-} as const;
+const LOGIN_BOTS = [
+  { shape: 'star', color: 'amber', eyes: 'dot', mouth: 'smile', hw: 'none', size: 55 },
+  { shape: 'memoh', color: 'teal', eyes: 'tilt', mouth: 'memoh', hw: 'ant-memoh', size: 79 },
+  { shape: 'ghost', color: 'purple', eyes: 'oval', mouth: 'cat', hw: 'cat-ears', size: 56 },
+] as const;
 
-export function AuthBackdrop() {
-  return (
-    <>
-      <DotMatrixBg className="fixed inset-0" />
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0" style={CENTER_CLARITY_VEIL_STYLE} />
-    </>
-  );
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export function AuthTopBar() {
-  const m = useMessages();
-  const { locale, setLocale } = useLocale();
-  const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
-
-  const resolvedDark =
-    themeMode === 'dark' ||
-    (themeMode === 'system' &&
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches);
-
-  function toggleTheme() {
-    setThemeMode(resolvedDark ? 'light' : 'dark');
-  }
+function LoginBots({ complete }: { readonly complete: boolean }) {
+  const { resolvedDark } = useThemeMode();
+  const reducedMotion = prefersReducedMotion();
 
   return (
-    <div className="fixed top-4 right-4 z-20 flex items-center gap-1 rounded-[var(--radius-control)] border border-line/80 bg-page/75 p-0.5 backdrop-blur-sm">
-      <div className="inline-flex items-center">
-        {SUPPORTED_LOCALES.map((item) => (
-          <button
-            key={item.code}
-            type="button"
-            data-sentry-unmask=""
-            onClick={() => setLocale(item.code)}
-            className={cn(
-              'h-7 cursor-pointer rounded-[calc(var(--radius-control)-2px)] px-2 text-[12px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-              locale === item.code ? 'bg-selected/90 font-medium text-ink' : 'text-ink-3 hover:text-ink',
-            )}
-          >
-            {item.shortLabel}
-          </button>
-        ))}
-      </div>
-      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-line" />
-      <IconButton
-        label={resolvedDark ? m.appearance_themeLight() : m.appearance_themeDark()}
-        size="sm"
-        onClick={toggleTheme}
-        className="size-7 rounded-[calc(var(--radius-control)-2px)]"
-      >
-        {resolvedDark ? <Sun size={14} strokeWidth={1.75} /> : <Moon size={14} strokeWidth={1.75} />}
-      </IconButton>
+    <div
+      aria-hidden="true"
+      data-sentry-unblock=""
+      className="login-bots mb-[17px] flex items-center justify-center gap-1"
+    >
+      {LOGIN_BOTS.map(({ size, ...bot }) => (
+        <Avatar3D
+          key={bot.shape}
+          config={{ ...bot, eyes: complete ? 'happy' : bot.eyes, face: 'none' }}
+          size={size}
+          seedKey={bot.shape}
+          isDark={resolvedDark}
+          follow={!complete}
+          gazeScope="window"
+          clickToPoke
+          reducedMotion={reducedMotion}
+        />
+      ))}
     </div>
   );
 }
@@ -83,42 +65,76 @@ export function AuthShell({
   unmaskSubtitle = true,
   noticeText,
   noticeTone = 'warning',
+  flowKey,
+  exiting = false,
+  busy = false,
   children,
 }: AuthShellProps) {
+  useSystemThemeFollow();
+
+  // Text inputs can match :focus-visible even after a pointer click; track Tab vs pointer so
+  // keyboard users still get a crisp focus border while mouse clicks stay calm.
+  const [keyboardFocus, setKeyboardFocus] = useState(true);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') setKeyboardFocus(true);
+    };
+    const onPointerDown = () => setKeyboardFocus(false);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, []);
+
   return (
-    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-page px-6 pt-16 pb-10 text-ink">
-      <AuthBackdrop />
-      <AuthTopBar />
-
-      <section className="login-scope relative z-10 flex w-full max-w-[22rem] flex-col items-center gap-5 sm:-translate-y-4">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <img src={memohLogoUrl} alt="" aria-hidden="true" data-sentry-unblock="" className="size-14 select-none" />
-          <div className="flex flex-col items-center gap-2">
-            <h1 data-sentry-unmask="" className="login-headline">
-              {headline}
-            </h1>
-            {subtitle && (
-              <div
-                data-sentry-unmask={unmaskSubtitle ? '' : undefined}
-                className={
-                  typeof subtitle === 'string'
-                    ? 'max-w-[19rem] text-[13.5px] leading-relaxed text-ink-3'
-                    : 'flex w-full justify-center pt-1'
-                }
-              >
-                {subtitle}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {noticeText && (
-          <CalloutBanner tone={noticeTone} className="w-full">
-            <span data-sentry-unmask="">{noticeText}</span>
-          </CalloutBanner>
+    <main
+      aria-busy={busy || exiting || undefined}
+      className={cn(
+        'relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-surface px-6 pt-[calc(var(--safe-top,0px)+54px)] pb-[calc(var(--safe-bottom,0px)+56px)] text-ink dark:bg-page',
+        exiting && 'cursor-not-allowed',
+      )}
+    >
+      <section
+        data-keyboard-focus={keyboardFocus || undefined}
+        className={cn(
+          'login-scope relative w-full max-w-[340px] motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
+          exiting ? 'scale-[0.88] opacity-0' : 'scale-100 opacity-100',
         )}
+      >
+        <LoginBots complete={exiting} />
 
-        {children}
+        <h1
+          data-sentry-unmask=""
+          className={cn('login-headline text-center', subtitle ? 'mb-2' : 'mb-[25px] dark:mb-[34px]')}
+        >
+          {headline}
+        </h1>
+
+        <div key={flowKey} className="login-flow flex min-h-[130px] w-full flex-col dark:min-h-[198px]">
+          {subtitle && (
+            <div
+              data-sentry-unmask={unmaskSubtitle ? '' : undefined}
+              className={cn(
+                'mb-5',
+                typeof subtitle === 'string'
+                  ? 'text-center text-[14px] leading-relaxed text-ink-2'
+                  : 'flex w-full justify-center',
+              )}
+            >
+              {subtitle}
+            </div>
+          )}
+
+          {noticeText && (
+            <CalloutBanner tone={noticeTone} className="mb-4 w-full">
+              <span data-sentry-unmask="">{noticeText}</span>
+            </CalloutBanner>
+          )}
+
+          {children}
+        </div>
       </section>
     </main>
   );

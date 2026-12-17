@@ -10,7 +10,7 @@ import {
   createRouter,
   useLocation,
 } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Sparkles } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -333,5 +333,82 @@ describe('AppShellFrame workspace skeleton, composition slots, and lifecycle hoo
     await user.click(settingsItem);
     const teamNavBtn = await screen.findByRole('button', { name: 'Team & Members' });
     expect(teamNavBtn.querySelector('[data-sentry-unmask]')).toBeTruthy();
+  });
+
+  it('renders the sidebar account entry as a flat rail row and a round tooltip trigger when collapsed', async () => {
+    const user = userEvent.setup();
+    renderAppShellFrame({ initialEntry: '/notifications' });
+
+    const trigger = await screen.findByRole('button', { name: 'Alice' });
+    expect(trigger.className).toContain('h-[34px]');
+    expect(trigger.className).not.toMatch(/rounded-full|capsule/);
+    await waitFor(() => expect(trigger.textContent).toContain('3'));
+    expect(trigger.querySelector('[data-slot="unread-indicator"]')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    const collapsedTrigger = screen.getByRole('button', { name: 'Alice' });
+    expect(collapsedTrigger.className).toContain('size-9');
+    expect(collapsedTrigger.className).toContain('rounded-full');
+    expect(collapsedTrigger.textContent).not.toContain('Alice');
+    expect(screen.queryByText('Alice')).toBeNull();
+
+    // The avatar-only trigger names the account in a side tooltip on hover.
+    await user.hover(collapsedTrigger);
+    expect(await screen.findByText('Alice', undefined, { timeout: 2000 })).toBeTruthy();
+
+    await user.click(collapsedTrigger);
+    expect(await screen.findByRole('menuitem', { name: /Settings/ })).toBeTruthy();
+  });
+
+  it('opens the mobile navigation drawer as a focused modal dialog, inerts the page, and restores focus on Escape', async () => {
+    const user = userEvent.setup();
+    const { container } = renderAppShellFrame({ initialEntry: '/notifications' });
+
+    await screen.findByTestId('pathname');
+    const opener = screen.getByRole('button', { name: 'Expand sidebar' });
+    const mainColumn = container.querySelector('main')?.parentElement;
+    expect(mainColumn?.hasAttribute('inert')).toBe(false);
+
+    await user.click(opener);
+    const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
+    expect(drawer.getAttribute('aria-modal')).toBe('true');
+    expect(drawer.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(drawer);
+    expect(mainColumn?.hasAttribute('inert')).toBe(true);
+
+    // The drawer keeps a 44px touch-height account row.
+    const drawerTrigger = within(drawer).getByRole('button', { name: 'Alice' });
+    expect(drawerTrigger.className).toContain('h-11');
+
+    // Escape inside a portaled account menu only dismisses that menu, not the drawer behind it.
+    await user.click(drawerTrigger);
+    await screen.findByRole('menuitem', { name: /Settings/ });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: /Settings/ })).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'Navigation' })).toBeTruthy();
+
+    drawer.focus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+      expect(mainColumn?.hasAttribute('inert')).toBe(false);
+      expect(document.activeElement).toBe(opener);
+    });
+  });
+
+  it('restores focus to the opener when the mobile drawer is dismissed with its close button', async () => {
+    const user = userEvent.setup();
+    renderAppShellFrame({ initialEntry: '/notifications' });
+
+    await screen.findByTestId('pathname');
+    const opener = screen.getByRole('button', { name: 'Expand sidebar' });
+    await user.click(opener);
+    const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
+
+    await user.click(within(drawer).getByRole('button', { name: 'Close' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
   });
 });

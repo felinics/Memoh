@@ -205,7 +205,7 @@ function LoginConsentDialogShell({
       disablePointerDismissal={loading}
     >
       <DialogPortal>
-        <DialogBackdrop className="fixed inset-0 z-50 bg-page/75 backdrop-blur-[4px] transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+        <DialogBackdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[4px] transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
         <DialogPopup className="login-scope login-dialog-popup fixed top-1/2 left-1/2 z-50 flex w-[calc(100vw-2rem)] max-w-[23rem] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-4 p-6 text-ink outline-none transition-all duration-150 data-[starting-style]:scale-96 data-[starting-style]:opacity-0 data-[ending-style]:scale-96 data-[ending-style]:opacity-0">
           <div className="flex w-full flex-col items-center gap-1.5 text-center">
             <DialogTitle className="text-[19px] leading-snug font-semibold tracking-[-0.3px] text-ink">

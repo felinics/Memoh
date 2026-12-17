@@ -74,7 +74,7 @@ describe('OAuth provider and auth method labels', () => {
       '\u4f7f\u7528 OIDC \u7ee7\u7eed',
     );
     expect(ja.auth_continueWithProvider({ provider: formatOAuthProviderName('oidc', ja) })).toBe(
-      'OIDC \u3067\u7d9a\u884c',
+      'OIDC \u3067\u7d9a\u3051\u308b',
     );
 
     const customNames = new Map<string, string>([['oidc', 'Authelia']]);
@@ -85,7 +85,7 @@ describe('OAuth provider and auth method labels', () => {
       '\u4f7f\u7528 Authelia \u7ee7\u7eed',
     );
     expect(ja.auth_continueWithProvider({ provider: formatOAuthProviderName('oidc', ja, customNames) })).toBe(
-      'Authelia \u3067\u7d9a\u884c',
+      'Authelia \u3067\u7d9a\u3051\u308b',
     );
   });
 });

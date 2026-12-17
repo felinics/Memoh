@@ -93,14 +93,21 @@ function readLastReloadAt(storage: ChunkReloadStorage | null, key: string): numb
   }
 }
 
-function writeLastReloadAt(storage: ChunkReloadStorage | null, key: string, ts: number): void {
+/**
+ * Persists the reload guard timestamp and reports whether the next document will observe it.
+ * Private browsing modes and full quotas can make `setItem` throw or silently drop the value;
+ * reloading in that state would loop forever because the cooldown is never seen again.
+ */
+function persistReloadGuard(storage: ChunkReloadStorage | null, key: string, ts: number): boolean {
   if (!storage) {
-    return;
+    return false;
   }
+  const stamp = String(ts);
   try {
-    storage.setItem(key, String(ts));
+    storage.setItem(key, stamp);
+    return storage.getItem(key) === stamp;
   } catch {
-    // Ignore storage restrictions in private browsing modes.
+    return false;
   }
 }
 
@@ -126,13 +133,17 @@ export function installChunkReloadHandler(options?: InstallChunkReloadOptions): 
     if (last > 0 && current - last < cooldownMs) {
       return;
     }
+    // Without a durable guard, leave the event untouched so the route error boundary can
+    // show its update prompt instead of reloading in a loop.
+    if (!persistReloadGuard(storage, storageKey, current)) {
+      return;
+    }
     if (typeof event === "object" && event !== null && "preventDefault" in event) {
       const prevent = (event as { preventDefault?: unknown }).preventDefault;
       if (typeof prevent === "function") {
         prevent.call(event);
       }
     }
-    writeLastReloadAt(storage, storageKey, current);
     reload();
   };
 

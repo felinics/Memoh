@@ -1,10 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AuthOutcome } from '@memoh/api-sdk';
+import { AuthOutcome, parseApiError } from '@memoh/api-sdk';
 import { Button, CalloutBanner, FieldStack, Input, InputOTP, SecretInput, SegmentedTabs, Spinner } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLocation, useNavigate } from '@tanstack/react-router';
-import { Fingerprint } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
+import { Fingerprint, Mail } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -20,8 +20,9 @@ import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { AuthShell } from './AuthShell';
+import { AuthShell, prefersReducedMotion } from './AuthShell';
 import { OAuthProviderButtons } from './OAuthProviderButtons';
 import { PendingSignupDialog, SignupConsentDialog, type SignupDialogNotice } from './SignupConsentDialog';
 import { toAcceptedAgreements, type LegalDocumentDescriptor } from './legalDocuments';
@@ -71,6 +72,22 @@ function createRegisterSchema(messages: { readonly invalidEmail: string; readonl
 }
 
 type RegisterValues = z.infer<ReturnType<typeof createRegisterSchema>>;
+
+/** Credentials and codes must reach the server exactly as typed, so suppress mobile text rewriting. */
+const RAW_TEXT_INPUT_PROPS = {
+  autoCapitalize: 'none',
+  autoCorrect: 'off',
+  spellCheck: false,
+} as const;
+
+const EMAIL_INPUT_PROPS = {
+  ...RAW_TEXT_INPUT_PROPS,
+  inputMode: 'email',
+} as const;
+
+/** Error codes describing the submitted email code itself; rendered under the code input. */
+const OTP_CODE_ERROR_CODES: ReadonlySet<string> = new Set(['iam.otp_invalid', 'iam.otp_challenge_not_found']);
+const EXIT_DURATION_MS = 175;
 type RegisterSubmitStatus = 'completed' | 'legal_updated' | 'error';
 
 interface AuthOutcomePayload {
@@ -141,11 +158,13 @@ function PasswordLoginForm({
           type="email"
           autoComplete="email"
           autoFocus
+          enterKeyHint="next"
           placeholder={m.auth_emailPlaceholder()}
           aria-label={m.auth_emailLabel()}
           aria-invalid={Boolean(errors.email)}
           disabled={busy}
           className="login-input"
+          {...EMAIL_INPUT_PROPS}
           {...emailField}
         />
       </FieldStack>
@@ -153,6 +172,8 @@ function PasswordLoginForm({
         <div data-sentry-block="" className="w-full">
           <SecretInput
             autoComplete="current-password"
+            enterKeyHint="go"
+            {...RAW_TEXT_INPUT_PROPS}
             placeholder={m.auth_passwordPlaceholder()}
             aria-label={m.auth_passwordLabel()}
             aria-invalid={Boolean(errors.password)}
@@ -187,7 +208,7 @@ interface OtpLoginFormProps {
   readonly busy: boolean;
   readonly sendingOtp: boolean;
   readonly verifyingOtp: boolean;
-  readonly otpChallengeId: string;
+  readonly isCodeStep: boolean;
   readonly otpCooldown: number;
   readonly onEmailChange: (email: string) => void;
   readonly onInviteCodeChange: (code: string) => void;
@@ -200,7 +221,7 @@ interface OtpLoginFormProps {
   readonly onVerifyOtp: (
     values: OtpLoginValues,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }
 
 function OtpLoginForm({
@@ -213,7 +234,7 @@ function OtpLoginForm({
   busy,
   sendingOtp,
   verifyingOtp,
-  otpChallengeId,
+  isCodeStep,
   otpCooldown,
   onEmailChange,
   onInviteCodeChange,
@@ -222,6 +243,7 @@ function OtpLoginForm({
   onVerifyOtp,
 }: OtpLoginFormProps) {
   const m = useMessages();
+  const codeContainerRef = useRef<HTMLDivElement>(null);
   const invalidEmailError = m.auth_validationInvalidEmail();
   const otpLengthError = m.auth_validationOtpLength();
   const otpLoginSchema = useMemo(
@@ -253,14 +275,19 @@ function OtpLoginForm({
   });
 
   useEffect(() => {
-    if (!otpChallengeId) {
+    if (!isCodeStep) {
       setValue('otpCode', '');
       clearErrors('otpCode');
     }
-  }, [clearErrors, otpChallengeId, setValue]);
+  }, [clearErrors, isCodeStep, setValue]);
+
+  useEffect(() => {
+    if (isCodeStep && !busy) {
+      codeContainerRef.current?.querySelector('input')?.focus();
+    }
+  }, [busy, isCodeStep]);
 
   const watchedEmail = useWatch({ control, name: 'email' }) ?? '';
-  const watchedOtpCode = useWatch({ control, name: 'otpCode' }) ?? '';
 
   const emailField = register('email', {
     onChange(event: { readonly target: { readonly value: string } }) {
@@ -276,13 +303,24 @@ function OtpLoginForm({
   async function handleRequestCode() {
     const valid = await trigger('email');
     if (!valid) return;
+    clearErrors('otpCode');
+    setValue('otpCode', '');
     const values = getValues();
     await onSendOtp(values.email.trim(), values.inviteCode.trim(), setError);
   }
 
-  function handleEditEmail() {
-    if (busy) return;
+  async function submitVerify(values: OtpLoginValues) {
+    const ok = await onVerifyOtp(values, setError);
+    if (!ok) {
+      setValue('otpCode', '', { shouldValidate: false });
+    }
+  }
+
+  function handleBackFromCode() {
+    // A pending resend must not trap the user on the code step; the parent drops its result.
+    if (busy && !sendingOtp) return;
     setValue('otpCode', '');
+    clearErrors('otpCode');
     onResetOtpChallenge();
   }
 
@@ -291,80 +329,81 @@ function OtpLoginForm({
       className="flex w-full flex-col gap-2.5"
       noValidate
       onSubmit={(event) => {
-        if (!otpChallengeId) {
+        if (!isCodeStep) {
           event.preventDefault();
           void handleRequestCode();
           return;
         }
-        void handleSubmit((values) => onVerifyOtp(values, setError))(event);
+        void handleSubmit(submitVerify)(event);
       }}
     >
-      {otpChallengeId ? (
-        <>
-          <div className="login-readonly-row flex h-9 w-full items-center justify-between gap-2 px-3">
-            <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink select-text">
-              {watchedEmail.trim()}
-            </span>
+      {isCodeStep ? (
+        <div className="w-full text-center">
+          <p className="mb-5 text-[13px] leading-[18px] break-all text-ink-3 select-text">{watchedEmail.trim()}</p>
+
+          <div ref={codeContainerRef} data-sentry-block="" className="w-full">
+            <Controller
+              control={control}
+              name="otpCode"
+              render={({ field }) => (
+                <InputOTP
+                  maxLength={6}
+                  value={field.value}
+                  onValueChange={(nextValue) => {
+                    if (errors.otpCode) {
+                      clearErrors('otpCode');
+                    }
+                    field.onChange(nextValue);
+                  }}
+                  onComplete={(completed) => {
+                    if (busy) return;
+                    const current = getValues();
+                    void submitVerify({
+                      email: current.email.trim(),
+                      inviteCode: current.inviteCode.trim(),
+                      otpCode: completed,
+                    });
+                  }}
+                  aria-label={m.auth_otpCodeLabel()}
+                  aria-describedby="login-code-error"
+                  invalid={Boolean(errors.otpCode)}
+                  disabled={busy}
+                />
+              )}
+            />
+          </div>
+
+          <div
+            id="login-code-error"
+            role={errors.otpCode?.message ? 'alert' : undefined}
+            className="text-[13px] text-danger not-empty:mt-2"
+          >
+            {errors.otpCode?.message}
+          </div>
+
+          <div className="mt-1 flex items-center justify-between">
             <button
               type="button"
               data-sentry-unmask=""
-              disabled={busy}
-              onClick={handleEditEmail}
-              className="login-quiet-btn shrink-0 cursor-pointer text-[13px]"
+              disabled={busy && !sendingOtp}
+              onClick={handleBackFromCode}
+              className="login-quiet-btn inline-flex cursor-pointer items-center justify-start"
             >
-              {m.common_edit()}
+              {m.common_back()}
             </button>
-          </div>
-
-          <FieldStack
-            label={<span data-sentry-unmask="">{m.auth_otpCodeLabel()}</span>}
-            error={errors.otpCode?.message}
-            className="pt-1"
-          >
-            <div data-sentry-block="" className="flex justify-center">
-              <Controller
-                control={control}
-                name="otpCode"
-                render={({ field }) => (
-                  <InputOTP
-                    maxLength={6}
-                    separatorAfter={3}
-                    value={field.value}
-                    onValueChange={field.onChange}
-                    aria-label={m.auth_otpCodeLabel()}
-                    aria-invalid={Boolean(errors.otpCode)}
-                    disabled={busy}
-                  />
-                )}
-              />
-            </div>
-          </FieldStack>
-
-          <Button
-            type="submit"
-            variant="primary"
-            size="md"
-            data-sentry-unmask=""
-            loading={verifyingOtp}
-            disabled={busy || watchedOtpCode.trim().length < 6}
-            className="login-primary-btn mt-1 w-full"
-          >
-            {m.auth_verifyOtp()}
-          </Button>
-
-          <div className="mt-0.5 flex items-center justify-center">
+            {verifyingOtp && <Spinner size="sm" />}
             <button
               type="button"
               data-sentry-unmask=""
               disabled={busy || otpCooldown > 0}
               onClick={() => void handleRequestCode()}
-              className="login-quiet-btn inline-flex cursor-pointer items-center gap-1.5 text-[13px]"
+              className="login-quiet-btn inline-flex cursor-pointer items-center justify-end gap-1.5 tabular-nums"
             >
               {sendingOtp && <Spinner className="size-3" />}
               {otpCooldown > 0 ? m.auth_resendOtpIn({ seconds: String(otpCooldown) }) : m.auth_resendOtp()}
             </button>
           </div>
-        </>
+        </div>
       ) : (
         <>
           <FieldStack error={errors.email?.message}>
@@ -372,11 +411,13 @@ function OtpLoginForm({
               type="email"
               autoComplete="email"
               autoFocus
+              enterKeyHint={showInviteCodeInput ? 'next' : 'send'}
               placeholder={m.auth_emailPlaceholder()}
               aria-label={m.auth_emailLabel()}
               aria-invalid={Boolean(errors.email)}
               disabled={busy}
               className="login-input"
+              {...EMAIL_INPUT_PROPS}
               {...emailField}
             />
           </FieldStack>
@@ -385,11 +426,13 @@ function OtpLoginForm({
             <FieldStack error={errors.inviteCode?.message}>
               <Input
                 type="text"
+                enterKeyHint="send"
                 placeholder={m.auth_inviteCodePlaceholder()}
                 aria-label={m.auth_inviteCodeLabel()}
                 aria-invalid={Boolean(errors.inviteCode)}
                 disabled={busy}
                 className="login-input"
+                {...RAW_TEXT_INPUT_PROPS}
                 {...inviteCodeField}
               />
             </FieldStack>
@@ -546,11 +589,13 @@ function RegisterForm({
             type="email"
             autoComplete="email"
             autoFocus={isInitialSetup}
+            enterKeyHint="next"
             placeholder={m.auth_emailPlaceholder()}
             aria-label={m.auth_emailLabel()}
             aria-invalid={Boolean(errors.email)}
             disabled={busy}
             className="login-input"
+            {...EMAIL_INPUT_PROPS}
             {...emailField}
           />
         </FieldStack>
@@ -558,6 +603,8 @@ function RegisterForm({
           <div data-sentry-block="" className="w-full">
             <SecretInput
               autoComplete="new-password"
+              enterKeyHint={!isInitialSetup && showInviteCodeInput ? 'next' : 'go'}
+              {...RAW_TEXT_INPUT_PROPS}
               placeholder={m.auth_passwordPlaceholder()}
               aria-label={m.auth_passwordLabel()}
               aria-invalid={Boolean(errors.password)}
@@ -572,11 +619,13 @@ function RegisterForm({
             <FieldStack error={errors.inviteCode?.message}>
               <Input
                 type="text"
+                enterKeyHint="go"
                 placeholder={m.auth_inviteCodePlaceholder()}
                 aria-label={m.auth_inviteCodeLabel()}
                 aria-invalid={Boolean(errors.inviteCode)}
                 disabled={busy}
                 className="login-input"
+                {...RAW_TEXT_INPUT_PROPS}
                 {...inviteCodeField}
               />
             </FieldStack>
@@ -671,6 +720,14 @@ export interface LoginPageProps {
   readonly matchAuthError?: (error: unknown) => LoginAlternateViewMatch | null;
 }
 
+function readLoginStage(state: unknown): 'form' | 'code' | undefined {
+  if (!state || typeof state !== 'object' || !('loginStage' in state)) {
+    return undefined;
+  }
+  const stage: unknown = state.loginStage;
+  return stage === 'form' || stage === 'code' ? stage : undefined;
+}
+
 const EMPTY_EXTRA_AUTH_VIEWS: readonly LoginAlternateView[] = [];
 
 export function LoginPage({
@@ -684,9 +741,19 @@ export function LoginPage({
   const { formatError, applyFormError } = usePortalErrorFormatter();
   const location = useLocation();
   const navigate = useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const lifecycle = usePortalLifecycle();
   const siteMetaQuery = useSiteMetaQuery();
+
+  // Keep only the navigation stage in history; a reload never restores a code step without its challenge.
+  const loginStage = useRouterState({
+    select: ({ location: { state } }) => readLoginStage(state),
+  });
+
+  function pushStage(stage: 'form' | 'code') {
+    router.history.push(router.history.location.href, { loginStage: stage });
+  }
 
   const searchParams = new URLSearchParams(location.searchStr);
   const returnTo = sanitizeReturnTo(searchParams.get('return_to'));
@@ -711,7 +778,35 @@ export function LoginPage({
 
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
-  const busy = activeAction !== null;
+  const [exiting, setExiting] = useState(false);
+  const busy = activeAction !== null || exiting;
+  const pendingOtpSendRef = useRef<AbortController | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  /** Detaches an in-flight email-code request so its late result cannot pull the user back. */
+  const cancelPendingOtpSend = useCallback(() => {
+    const pending = pendingOtpSendRef.current;
+    if (!pending) return;
+    pendingOtpSendRef.current = null;
+    pending.abort();
+    setActiveAction((current) => (current === 'send_otp' ? null : current));
+  }, [setActiveAction]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pendingOtpSendRef.current?.abort();
+      pendingOtpSendRef.current = null;
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => router.history.subscribe(() => cancelPendingOtpSend()), [cancelPendingOtpSend, router]);
 
   useEffect(() => {
     if (otpCooldown <= 0) return undefined;
@@ -754,6 +849,8 @@ export function LoginPage({
     if (!match) return false;
     const targetView = extraAuthViews.find((view) => view.id === match.viewId);
     if (targetView) {
+      cancelPendingOtpSend();
+      setOtpChallengeId('');
       setRuntimeNotice(match.noticeText ?? null);
       setAlternateViewState({ mode: 'selected', viewId: targetView.id });
       return true;
@@ -794,7 +891,27 @@ export function LoginPage({
       userId,
       onResetSession: lifecycle.onLoggedOut,
     });
+    if (prefersReducedMotion()) {
+      await navigate({ href: returnTo, replace: true });
+      return;
+    }
+    setExiting(true);
+    await new Promise<void>((resolve) => {
+      exitTimerRef.current = window.setTimeout(() => {
+        exitTimerRef.current = null;
+        resolve();
+      }, EXIT_DURATION_MS);
+    });
+    if (!mountedRef.current) return;
     await navigate({ href: returnTo, replace: true });
+  }
+
+  function exitCodeStep() {
+    cancelPendingOtpSend();
+    setOtpChallengeId('');
+    if (readLoginStage(router.history.location.state) === 'code') {
+      router.history.back();
+    }
   }
 
   async function handleOutcome(resp: AuthOutcomePayload) {
@@ -826,7 +943,7 @@ export function LoginPage({
       case AuthOutcome.INVITE_REQUIRED:
         setRuntimeNotice(m.auth_inviteRequiredNotice());
         setShowInviteCodeInput(true);
-        setOtpChallengeId('');
+        exitCodeStep();
         if (authCaps.supportsPassword && effectiveLoginTab === 'password') {
           setViewMode('register');
         }
@@ -873,25 +990,41 @@ export function LoginPage({
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
   ) {
     if (!emailValue || busy || otpCooldown > 0) return;
+    const controller = new AbortController();
+    pendingOtpSendRef.current = controller;
     setActiveAction('send_otp');
     setRuntimeNotice(null);
     setSharedEmail(emailValue);
     setSharedInviteCode(inviteCodeValue);
     try {
-      const resp = await authClient.sendEmailOTP({
-        email: emailValue,
-        locale,
-        teamInvitationToken: inviteTokenFromQuery,
-        signupInviteCode: inviteCodeValue,
-      });
+      const resp = await authClient.sendEmailOTP(
+        {
+          email: emailValue,
+          locale,
+          teamInvitationToken: inviteTokenFromQuery,
+          signupInviteCode: inviteCodeValue,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      if (pendingOtpSendRef.current === controller) {
+        pendingOtpSendRef.current = null;
+        setActiveAction(null);
+      }
+      const alreadyOnCodeStep = Boolean(otpChallengeId) && loginStage === 'code';
       setOtpChallengeId(resp.challengeId);
       setOtpCooldown(60);
+      if (!alreadyOnCodeStep) {
+        pushStage('code');
+      }
       toast.success(m.auth_otpSent());
     } catch (error) {
+      if (controller.signal.aborted) return;
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
         return;
       }
-      const mountedFields: readonly ('email' | 'inviteCode')[] = otpChallengeId
+      const isCurrentlyCodeStep = Boolean(otpChallengeId) && loginStage === 'code';
+      const mountedFields: readonly ('email' | 'inviteCode')[] = isCurrentlyCodeStep
         ? []
         : showInviteCodeInput
           ? ['email', 'inviteCode']
@@ -911,12 +1044,18 @@ export function LoginPage({
         toast.error(result.summary);
       }
     } finally {
-      setActiveAction(null);
+      if (pendingOtpSendRef.current === controller) {
+        pendingOtpSendRef.current = null;
+        setActiveAction(null);
+      }
     }
   }
 
-  async function handleVerifyOtp(values: OtpLoginValues, setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>) {
-    if (!otpChallengeId || busy) return;
+  async function handleVerifyOtp(
+    values: OtpLoginValues,
+    setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
+  ): Promise<boolean> {
+    if (!otpChallengeId || busy) return false;
     setActiveAction('verify_otp');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
@@ -932,9 +1071,10 @@ export function LoginPage({
         signupInviteCode: values.inviteCode,
       });
       await handleOutcome(resp);
+      return true;
     } catch (error) {
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
-        return;
+        return false;
       }
       const result = applyFormError(error, {
         fields: ['otpCode'] as const,
@@ -953,8 +1093,13 @@ export function LoginPage({
         fallback: m.common_unknownError(),
       });
       if (result.summary) {
-        toast.error(result.summary);
+        if (OTP_CODE_ERROR_CODES.has(parseApiError(error).code)) {
+          setError('otpCode', { type: 'server', message: result.summary }, { shouldFocus: true });
+        } else {
+          toast.error(result.summary);
+        }
       }
+      return false;
     } finally {
       setActiveAction(null);
     }
@@ -1040,7 +1185,7 @@ export function LoginPage({
 
   if (siteMetaQuery.isPending) {
     return (
-      <AuthShell headline={m.auth_welcomeTitle()} subtitle={m.auth_welcomeSubtitle()}>
+      <AuthShell headline={m.auth_welcomeTitle()} busy>
         <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
           <Spinner />
           <span data-sentry-unmask="">{m.common_loading()}</span>
@@ -1049,9 +1194,9 @@ export function LoginPage({
     );
   }
 
-  if (siteMetaQuery.isError) {
+  if (siteMetaQuery.isError && !siteMetaQuery.data) {
     return (
-      <AuthShell headline={m.auth_welcomeTitle()} subtitle={m.auth_welcomeSubtitle()}>
+      <AuthShell headline={m.auth_welcomeTitle()}>
         <QueryErrorState
           error={siteMetaQuery.error}
           fallback={m.auth_siteMetaLoadError()}
@@ -1063,41 +1208,124 @@ export function LoginPage({
     );
   }
 
+  function handleBackFromAlternateView() {
+    setOtpChallengeId('');
+    if (readLoginStage(router.history.location.state) === 'code') {
+      router.history.back();
+    }
+    setRuntimeNotice(null);
+    setAlternateViewState({ mode: 'closed' });
+    setViewMode('login');
+  }
+
   if (activeAlternateView) {
     return (
-      <AuthShell headline={activeAlternateView.title} subtitle={activeAlternateView.subtitle} noticeText={noticeText}>
+      <AuthShell
+        headline={activeAlternateView.title}
+        subtitle={activeAlternateView.subtitle}
+        noticeText={noticeText}
+        flowKey={`alt:${activeAlternateView.id}`}
+      >
         {activeAlternateView.render({
           email: sharedEmail,
           onEmailChange: setSharedEmail,
           noticeText,
-          onBackToLogin: () => {
-            setRuntimeNotice(null);
-            setAlternateViewState({ mode: 'closed' });
-            setViewMode('login');
-          },
+          onBackToLogin: handleBackFromAlternateView,
         })}
       </AuthShell>
     );
   }
 
+  const hasPrimaryForm = authCaps.supportsPassword || authCaps.supportsEmailOtp;
+  const hasOAuth = authCaps.oauthProviders.length > 0;
+  const isCodeStep =
+    !isInitialSetup &&
+    viewMode === 'login' &&
+    effectiveLoginTab === 'otp' &&
+    authCaps.supportsEmailOtp &&
+    Boolean(otpChallengeId) &&
+    loginStage === 'code';
+  const canChooseMethods = hasOAuth && hasPrimaryForm;
+  const showMethods =
+    canChooseMethods &&
+    !isInitialSetup &&
+    viewMode === 'login' &&
+    !isCodeStep &&
+    !showInviteCodeInput &&
+    loginStage !== 'form';
+
   const headline = isInitialSetup
     ? m.auth_initialSetupTitle()
     : viewMode === 'register'
       ? m.auth_registerTitle()
-      : m.auth_welcomeTitle();
+      : isCodeStep
+        ? m.auth_otpCodeTitle()
+        : m.auth_welcomeTitle();
 
   const subtitle = isInitialSetup
     ? m.auth_initialSetupSubtitle()
     : viewMode === 'register'
       ? m.auth_registerSubtitle()
-      : m.auth_welcomeSubtitle();
+      : undefined;
 
-  const hasPrimaryForm = authCaps.supportsPassword || authCaps.supportsEmailOtp;
-  const hasOAuth = authCaps.oauthProviders.length > 0;
+  const flowKey = isInitialSetup
+    ? 'setup'
+    : viewMode === 'register'
+      ? 'register'
+      : isCodeStep
+        ? 'code'
+        : showMethods
+          ? 'methods'
+          : 'form';
+
+  const footerLinks = (canSelfRegisterPassword || extraAuthViews.length > 0) && (
+    <div className="mt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 text-[13px]">
+      {canSelfRegisterPassword && (
+        <button
+          type="button"
+          data-sentry-unmask=""
+          disabled={busy}
+          className="login-quiet-btn cursor-pointer"
+          onClick={() => {
+            cancelPendingOtpSend();
+            setRuntimeNotice(null);
+            setViewMode('register');
+          }}
+        >
+          {m.auth_switchToRegister()}
+        </button>
+      )}
+      {extraAuthViews.map((altView) => (
+        <button
+          key={altView.id}
+          type="button"
+          data-sentry-unmask=""
+          disabled={busy}
+          className="login-quiet-btn cursor-pointer"
+          onClick={() => {
+            cancelPendingOtpSend();
+            setRuntimeNotice(null);
+            setAlternateViewState({ mode: 'selected', viewId: altView.id });
+          }}
+        >
+          {altView.triggerLabel}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <>
-      <AuthShell headline={headline} subtitle={subtitle} noticeText={noticeText}>
+      <AuthShell headline={headline} subtitle={subtitle} noticeText={noticeText} flowKey={flowKey} exiting={exiting}>
+        {siteMetaQuery.isError && (
+          <InlineRefreshErrorBanner
+            error={siteMetaQuery.error}
+            fallback={m.auth_siteMetaLoadError()}
+            onRetry={() => void siteMetaQuery.refetch()}
+            retrying={siteMetaQuery.isFetching}
+            className="mb-3 w-full"
+          />
+        )}
         {!authCaps.hasAnyMethod ? (
           <CalloutBanner tone="warning" className="w-full">
             <span data-sentry-unmask="">{m.auth_noAuthMethodsNotice()}</span>
@@ -1139,6 +1367,7 @@ export function LoginPage({
               inviteToken={inviteTokenFromQuery}
               signupInviteCode=""
               disabled={busy}
+              promoteGooglePrimary={false}
               onNavigate={onOAuthNavigate}
             />
           </div>
@@ -1162,8 +1391,8 @@ export function LoginPage({
               setViewMode('login');
             }}
           />
-        ) : (
-          <div className="flex w-full flex-col gap-3">
+        ) : showMethods ? (
+          <div className="flex w-full flex-col gap-2.5">
             <OAuthProviderButtons
               providers={authCaps.oauthProviders}
               providerDisplayNames={authCaps.oauthProviderDisplayNames}
@@ -1171,25 +1400,87 @@ export function LoginPage({
               inviteToken={inviteTokenFromQuery}
               signupInviteCode={sharedInviteCode.trim()}
               disabled={busy}
+              promoteGooglePrimary
               onNavigate={onOAuthNavigate}
             />
 
-            {hasOAuth && (hasPrimaryForm || authCaps.supportsPasskey) && (
-              <div className="my-0.5 flex items-center gap-3">
-                <span className="login-divider h-px flex-1" />
-                <span data-sentry-unmask="" className="text-[12px] font-medium text-ink-3 opacity-75">
-                  {m.common_or()}
-                </span>
-                <span className="login-divider h-px flex-1" />
-              </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              data-sentry-unmask=""
+              leadingIcon={<Mail size={18} aria-hidden="true" />}
+              disabled={busy}
+              onClick={() => {
+                setRuntimeNotice(null);
+                pushStage('form');
+              }}
+              className="login-oauth-btn w-full gap-2.5"
+            >
+              <span className="login-oauth-label">{m.auth_continueWithEmail()}</span>
+            </Button>
+
+            {authCaps.supportsPasskey && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                data-sentry-unmask=""
+                loading={activeAction === 'passkey'}
+                leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
+                disabled={busy}
+                onClick={() => void handlePasskeyLogin()}
+                className="login-oauth-btn w-full gap-2.5"
+              >
+                <span className="login-oauth-label">{m.auth_signInWithPasskey()}</span>
+              </Button>
+            )}
+
+            {footerLinks}
+          </div>
+        ) : isCodeStep ? (
+          <OtpLoginForm
+            defaultEmail={sharedEmail}
+            defaultInviteCode={sharedInviteCode}
+            openSignup={authCaps.openSignup}
+            inviteTokenFromQuery={inviteTokenFromQuery}
+            showInviteCodeInput={showInviteCodeInput}
+            onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
+            busy={busy}
+            sendingOtp={activeAction === 'send_otp'}
+            verifyingOtp={activeAction === 'verify_otp'}
+            isCodeStep
+            otpCooldown={otpCooldown}
+            onEmailChange={setSharedEmail}
+            onInviteCodeChange={setSharedInviteCode}
+            onResetOtpChallenge={exitCodeStep}
+            onSendOtp={handleSendOtp}
+            onVerifyOtp={handleVerifyOtp}
+          />
+        ) : (
+          <div className="flex w-full flex-col gap-3">
+            {!hasPrimaryForm && (
+              <OAuthProviderButtons
+                providers={authCaps.oauthProviders}
+                providerDisplayNames={authCaps.oauthProviderDisplayNames}
+                returnTo={returnTo}
+                inviteToken={inviteTokenFromQuery}
+                signupInviteCode={sharedInviteCode.trim()}
+                disabled={busy}
+                promoteGooglePrimary
+                onNavigate={onOAuthNavigate}
+              />
             )}
 
             {authCaps.supportsPassword && authCaps.supportsEmailOtp && (
               <div className="login-tabs-root">
                 <SegmentedTabs<LoginTab>
                   value={loginTab}
-                  disabled={busy}
-                  onValueChange={setLoginTab}
+                  disabled={busy && activeAction !== 'send_otp'}
+                  onValueChange={(tab) => {
+                    cancelPendingOtpSend();
+                    setLoginTab(tab);
+                  }}
                   className="login-tabs"
                   items={[
                     { value: 'password', label: <span data-sentry-unmask="">{m.auth_tabPassword()}</span> },
@@ -1220,14 +1511,35 @@ export function LoginPage({
                 busy={busy}
                 sendingOtp={activeAction === 'send_otp'}
                 verifyingOtp={activeAction === 'verify_otp'}
-                otpChallengeId={otpChallengeId}
+                isCodeStep={false}
                 otpCooldown={otpCooldown}
                 onEmailChange={setSharedEmail}
                 onInviteCodeChange={setSharedInviteCode}
-                onResetOtpChallenge={() => setOtpChallengeId('')}
+                onResetOtpChallenge={exitCodeStep}
                 onSendOtp={handleSendOtp}
                 onVerifyOtp={handleVerifyOtp}
               />
+            )}
+
+            {canChooseMethods && (loginStage === 'form' || showInviteCodeInput) && (
+              <div className="text-center">
+                <button
+                  type="button"
+                  data-sentry-unmask=""
+                  disabled={busy && activeAction !== 'send_otp'}
+                  onClick={() => {
+                    cancelPendingOtpSend();
+                    setRuntimeNotice(null);
+                    setShowInviteCodeInput(false);
+                    if (loginStage === 'form') {
+                      router.history.back();
+                    }
+                  }}
+                  className="login-quiet-btn cursor-pointer"
+                >
+                  {m.common_back()}
+                </button>
+              </div>
             )}
 
             {!hasOAuth && hasPrimaryForm && authCaps.supportsPasskey && (
@@ -1240,55 +1552,23 @@ export function LoginPage({
               </div>
             )}
 
-            {authCaps.supportsPasskey && (
+            {!canChooseMethods && authCaps.supportsPasskey && (
               <Button
                 type="button"
                 variant="secondary"
                 size="md"
                 data-sentry-unmask=""
                 loading={activeAction === 'passkey'}
-                leadingIcon={<Fingerprint size={17} aria-hidden="true" />}
+                leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
                 disabled={busy}
                 onClick={() => void handlePasskeyLogin()}
-                className="login-oauth-btn h-[38px] w-full rounded-[var(--radius-md)]"
+                className="login-oauth-btn w-full gap-2.5"
               >
                 <span className="login-oauth-label">{m.auth_signInWithPasskey()}</span>
               </Button>
             )}
 
-            {(canSelfRegisterPassword || extraAuthViews.length > 0) && (
-              <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[13px]">
-                {canSelfRegisterPassword && (
-                  <button
-                    type="button"
-                    data-sentry-unmask=""
-                    disabled={busy}
-                    className="login-quiet-btn cursor-pointer"
-                    onClick={() => {
-                      setRuntimeNotice(null);
-                      setViewMode('register');
-                    }}
-                  >
-                    {m.auth_switchToRegister()}
-                  </button>
-                )}
-                {extraAuthViews.map((altView) => (
-                  <button
-                    key={altView.id}
-                    type="button"
-                    data-sentry-unmask=""
-                    disabled={busy}
-                    className="login-quiet-btn cursor-pointer"
-                    onClick={() => {
-                      setRuntimeNotice(null);
-                      setAlternateViewState({ mode: 'selected', viewId: altView.id });
-                    }}
-                  >
-                    {altView.triggerLabel}
-                  </button>
-                ))}
-              </div>
-            )}
+            {footerLinks}
           </div>
         )}
       </AuthShell>
@@ -1301,11 +1581,13 @@ export function LoginPage({
         dismissLabel={m.auth_backToLogin()}
         onDismiss={() => {
           setPendingSignupOpen(false);
-          setOtpChallengeId('');
+          exitCodeStep();
         }}
         onNonAuthOutcome={async (outcome) => {
           setPendingSignupOpen(false);
-          setOtpChallengeId('');
+          if (outcome !== AuthOutcome.INVITE_REQUIRED) {
+            exitCodeStep();
+          }
           await handleOutcome({ outcome });
         }}
       />

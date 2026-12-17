@@ -9,6 +9,9 @@ import {
   MenuItem,
   MenuSeparator,
   MenuTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
 } from '@memoh/ui';
 import { ArrowUpRight, Bell, BookText, Check, Info, LogOut, Settings, User as UserIcon } from 'lucide-react';
@@ -24,7 +27,10 @@ export interface UserAccountMenuProps {
   readonly activeTeamId: string | null;
   readonly capabilities: SiteCapabilities | undefined;
   readonly unreadBadge?: string | null;
+  /** Renders a round avatar-only trigger (with a side tooltip) for the narrow desktop rail. */
   readonly collapsed?: boolean;
+  /** Uses a 44px touch-height row, e.g. inside the mobile navigation drawer. */
+  readonly touch?: boolean;
   /** Optional host-composed menu items rendered directly above Notifications. */
   readonly extraMenuItems?: ReactNode;
   readonly onSwitchTeam: (teamId: string) => void;
@@ -40,6 +46,7 @@ export function UserAccountMenu({
   capabilities,
   unreadBadge = null,
   collapsed = false,
+  touch = false,
   extraMenuItems,
   onSwitchTeam,
   onOpenSettings,
@@ -47,6 +54,7 @@ export function UserAccountMenu({
   loggingOut = false,
 }: UserAccountMenuProps) {
   const m = useMessages();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [logoutPending, setLogoutPending] = useState(false);
   const isLoggingOut = loggingOut || logoutPending;
@@ -68,52 +76,70 @@ export function UserAccountMenu({
   const displayName = identityName || m.nav_account();
   const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
 
+  // The sidebar trigger is a flat rail row (not a raised pill) so it reads as part of the navigation list.
+  const largeAvatar = collapsed || touch;
+  const triggerButton = (
+    <button
+      type="button"
+      aria-label={displayName}
+      className={cn(
+        'relative shrink-0 cursor-pointer outline-none select-none focus-visible:ring-2 focus-visible:ring-accent',
+        collapsed
+          ? 'inline-flex size-9 items-center justify-center rounded-full hover:bg-rail-hover enabled:active:bg-press data-[popup-open]:bg-rail-selected'
+          : cn(
+              'inline-flex min-w-0 flex-1 items-center text-left leading-5 font-normal text-sidebar-ink hover:bg-rail-selected enabled:active:bg-ink/15 data-[popup-open]:bg-press',
+              touch
+                ? 'h-11 gap-2.5 rounded-[10px] px-2 text-[15px]'
+                : 'h-[34px] gap-[7px] rounded-[9px] px-[7px] text-[14px]',
+            ),
+      )}
+    >
+      <span className="relative inline-flex shrink-0">
+        <Avatar
+          name={identityName || undefined}
+          fallback={
+            identityName ? undefined : (
+              <UserIcon size={largeAvatar ? 14 : 12} strokeWidth={1.75} className="text-ink-2" aria-hidden="true" />
+            )
+          }
+          size="xs"
+          className={cn('bg-ink/10 text-ink', largeAvatar ? 'size-7 text-[12px]' : 'size-5 text-[11px]')}
+        />
+        {unreadBadge && (
+          <span
+            aria-hidden="true"
+            data-slot="unread-indicator"
+            className={cn(
+              'absolute rounded-full bg-accent',
+              largeAvatar
+                ? '-top-0.5 -right-0.5 size-2.5 ring-2 ring-rail'
+                : '-top-px -right-px size-2 ring-1 ring-rail',
+            )}
+          />
+        )}
+      </span>
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{displayName}</span>}
+      {!collapsed && unreadBadge && (
+        <Badge tone="accent" className="shrink-0 text-[10.5px]">
+          {unreadBadge}
+        </Badge>
+      )}
+    </button>
+  );
+
   return (
     <>
-      <Menu>
-        <MenuTrigger
-          render={
-            <button
-              type="button"
-              aria-label={displayName}
-              className={cn(
-                collapsed
-                  ? 'relative grid size-9 shrink-0 cursor-pointer place-items-center rounded-full outline-none select-none hover:bg-hover focus-visible:bg-hover'
-                  : 'relative inline-flex h-9 max-w-full shrink-0 cursor-pointer items-center gap-2 rounded-full bg-capsule py-0 pr-3.5 pl-0 text-[13.5px] font-medium text-ink ring-1 ring-inset ring-card-border shadow-[var(--capsule-shadow)] outline-none select-none transition-colors duration-150 hover:bg-selected focus-visible:ring-2 focus-visible:ring-accent',
-              )}
-            >
-              <span className="relative inline-flex shrink-0">
-                <Avatar
-                  name={identityName || undefined}
-                  fallback={
-                    identityName ? undefined : (
-                      <UserIcon size={14} strokeWidth={1.75} className="text-ink-2" aria-hidden="true" />
-                    )
-                  }
-                  size={collapsed ? 'sm' : 'md'}
-                  className={cn(
-                    collapsed ? 'size-7 text-[11px] ring-1 ring-inset ring-selected-ring' : 'size-9 text-ink',
-                  )}
-                />
-                {unreadBadge && (
-                  <span
-                    aria-hidden="true"
-                    data-slot="unread-indicator"
-                    className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-accent ring-2 ring-rail"
-                  />
-                )}
-              </span>
-              {!collapsed && <span className="min-w-0 truncate leading-none">{displayName}</span>}
-              {!collapsed && unreadBadge && (
-                <Badge tone="accent" className="ml-0.5 text-[10.5px]">
-                  {unreadBadge}
-                </Badge>
-              )}
-            </button>
-          }
-        />
+      <Menu open={menuOpen} onOpenChange={(next) => setMenuOpen(next)}>
+        {collapsed ? (
+          <Tooltip disabled={menuOpen}>
+            <MenuTrigger render={<TooltipTrigger render={triggerButton} />} />
+            <TooltipContent side="right">{displayName}</TooltipContent>
+          </Tooltip>
+        ) : (
+          <MenuTrigger render={triggerButton} />
+        )}
 
-        <MenuContent side="top" align="start" sideOffset={8} className="w-60">
+        <MenuContent side="top" align="start" sideOffset={6} className="w-[max(14rem,calc(var(--anchor-width)+16px))]">
           <div className="flex items-center gap-2.5 px-2.5 py-2">
             <Avatar
               name={identityName || undefined}

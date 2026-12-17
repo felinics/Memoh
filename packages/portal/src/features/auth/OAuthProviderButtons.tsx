@@ -15,6 +15,8 @@ export interface OAuthProviderButtonsProps {
   readonly inviteToken: string;
   readonly signupInviteCode: string;
   readonly disabled?: boolean;
+  /** Promote Google to the solid primary pill button when present alongside other methods. */
+  readonly promoteGooglePrimary?: boolean;
   readonly onNavigate?: (url: string) => void;
 }
 
@@ -25,6 +27,7 @@ export function OAuthProviderButtons({
   inviteToken,
   signupInviteCode,
   disabled = false,
+  promoteGooglePrimary = true,
   onNavigate,
 }: OAuthProviderButtonsProps) {
   const m = useMessages();
@@ -56,6 +59,11 @@ export function OAuthProviderButtons({
 
   if (providers.length === 0) return null;
 
+  const orderedProviders =
+    promoteGooglePrimary && providers.includes('google')
+      ? ['google', ...providers.filter((provider) => provider !== 'google')]
+      : providers;
+
   function startOAuth(provider: string) {
     if (disabled || activeProvider) return;
     setTopbarVisible(false);
@@ -85,14 +93,15 @@ export function OAuthProviderButtons({
           document.body,
         )}
 
-      <div className="flex w-full flex-col gap-2">
-        {providers.map((provider) => {
+      <div className="flex w-full flex-col gap-2.5">
+        {orderedProviders.map((provider) => {
           const isActive = activeProvider === provider;
+          const isPrimary = promoteGooglePrimary && provider === 'google';
           return (
             <Button
               key={provider}
               type="button"
-              variant="secondary"
+              variant={isPrimary ? 'primary' : 'secondary'}
               size="md"
               data-sentry-unmask=""
               loading={isActive}
@@ -100,11 +109,12 @@ export function OAuthProviderButtons({
               disabled={disabled || activeProvider !== null}
               onClick={() => startOAuth(provider)}
               className={cn(
-                'login-oauth-btn h-[38px] w-full rounded-[var(--radius-md)]',
+                'w-full gap-2.5',
+                isPrimary ? 'login-primary-btn' : 'login-oauth-btn',
                 isActive && 'login-oauth-btn--active',
               )}
             >
-              <span className="login-oauth-label">
+              <span className={isPrimary ? undefined : 'login-oauth-label'}>
                 {m.auth_continueWithProvider({
                   provider: formatOAuthProviderName(provider, m, providerDisplayNames),
                 })}

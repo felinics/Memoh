@@ -1,5 +1,5 @@
 import { MemohApiError } from '@memoh/api-sdk';
-import { onlineManager } from '@tanstack/react-query';
+import { MutationObserver, onlineManager } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
@@ -92,13 +92,13 @@ describe('createPortalQueryClient', () => {
     },
   );
 
-  it('configures online networkMode, refetchOnReconnect, SDK retry policy, and Retry-After backoff', () => {
+  it('configures online query networkMode, always-on mutations, refetchOnReconnect, SDK retry policy, and Retry-After backoff', () => {
     const qc = createPortalQueryClient();
     const defaults = qc.getDefaultOptions();
 
     expect(defaults.queries?.networkMode).toBe('online');
     expect(defaults.queries?.refetchOnReconnect).toBe(true);
-    expect(defaults.mutations?.networkMode).toBe('online');
+    expect(defaults.mutations?.networkMode).toBe('always');
     expect(defaults.mutations?.retry).toBe(false);
 
     const retry = defaults.queries?.retry;
@@ -147,6 +147,29 @@ describe('createPortalQueryClient', () => {
     expect(retryDelayFn(0, shortRateLimit)).toBe(3000);
     expect(retryDelayFn(0, retryableNetwork)).toBe(1000);
     expect(retryDelayFn(1, retryableNetwork)).toBe(2000);
+  });
+
+  it('fails mutations fast while offline instead of pausing them for a silent replay on reconnect', async () => {
+    const qc = createPortalQueryClient();
+    onlineManager.setOnline(false);
+    const networkErr = makeApiError({ kind: 'network', code: 'client.network_error', status: 0, retryable: true });
+    const mutationFn = vi.fn<() => Promise<never>>(() => Promise.reject(networkErr));
+    const observer = new MutationObserver(qc, { mutationFn });
+
+    const outcome = await Promise.race([
+      observer.mutate().then(
+        () => 'resolved',
+        (error: unknown) => error,
+      ),
+      new Promise((resolve) => {
+        window.setTimeout(() => resolve('paused'), 200);
+      }),
+    ]);
+
+    expect(outcome).toBe(networkErr);
+    expect(mutationFn).toHaveBeenCalledTimes(1);
+    expect(observer.getCurrentResult().isPaused).toBe(false);
+    expect(observer.getCurrentResult().isError).toBe(true);
   });
 
   it('synchronizes browser offline and online events into TanStack Query onlineManager', () => {

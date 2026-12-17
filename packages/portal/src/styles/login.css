@@ -1,37 +1,20 @@
-/* Scoped cardless login control language aligned with the monochrome dot-matrix backdrop. */
+/* Scoped auth control language over the flat bg-surface / dark:bg-page canvas. */
 
 .login-scope {
-  --login-control: #ffffff;
-  --login-edge-field: inset 0 0 0 1px var(--control-border);
-  --login-edge-btn: inset 0 0 0 1px rgba(0, 0, 0, 0.09);
-  --login-edge-focus: inset 0 0 0 1px var(--control-border-focus);
-  --login-edge-invalid: inset 0 0 0 1px var(--danger);
-  --login-primary: #131313;
-  --login-primary-ink: #ffffff;
-  --login-primary-hover: color-mix(in srgb, var(--login-primary) 82%, #ffffff);
-  --login-primary-active: color-mix(in srgb, var(--login-primary) 72%, #ffffff);
-  --login-primary-disabled: color-mix(in srgb, var(--login-primary) 58%, var(--page));
-  --login-outline-hover-opacity: 0.78;
+  --login-control: var(--surface);
+  --login-edge: var(--control-border-hover);
+  --login-focus: var(--control-border-focus);
 }
 
 .dark .login-scope {
-  --login-control: #242424;
-  --login-edge-field: none;
-  --login-edge-btn: none;
-  --login-edge-focus: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
-  --login-edge-invalid: inset 0 0 0 1px var(--danger);
-  --login-primary: #f5f5f5;
-  --login-primary-ink: #111111;
-  --login-primary-hover: color-mix(in srgb, var(--login-primary) 88%, var(--page));
-  --login-primary-active: color-mix(in srgb, var(--login-primary) 80%, var(--page));
-  --login-primary-disabled: color-mix(in srgb, var(--login-primary) 72%, var(--page));
-  --login-outline-hover-opacity: 0.82;
+  --login-edge: transparent;
+  --login-focus: var(--line-strong);
 }
 
 .login-scope .login-headline {
-  font-size: 24px;
-  line-height: 29.6px;
-  letter-spacing: -0.4px;
+  font-size: 26px;
+  line-height: 1.3;
+  letter-spacing: -0.6px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -41,7 +24,147 @@
   opacity: 0.6;
 }
 
-/* Flat full-width 2-tab track over the dot-matrix canvas */
+/* Interactive 3-bot hero group */
+.login-bots svg:first-child {
+  margin-right: -4px;
+  transform: translateY(9px) rotate(-13deg);
+}
+
+.login-bots svg:last-child {
+  margin-left: -6px;
+  transform: translateY(8px) rotate(11deg);
+}
+
+/* Stage fade transition */
+@media (prefers-reduced-motion: no-preference) {
+  .login-flow {
+    animation: login-enter 120ms ease-out;
+  }
+}
+
+@keyframes login-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 44px pill inputs and buttons */
+.login-scope :is(.login-input, .login-secret-input, .login-primary-btn, .login-oauth-btn) {
+  height: 44px;
+  border-radius: 9999px;
+  font-size: 14px;
+}
+
+.login-scope :is(.login-input, .login-secret-input, .login-textarea, .login-oauth-btn, [data-slot='input-otp-slot']) {
+  background: var(--login-control);
+  border: 1px solid var(--login-edge);
+  box-shadow: none;
+  transition: border-color 120ms ease-out;
+}
+
+:root:not(.dark) .login-scope :is(.login-input, .login-secret-input, .login-textarea) {
+  --login-control: var(--hover-soft);
+}
+
+.login-scope :is(.login-input, .login-secret-input) {
+  --login-edge: transparent;
+  padding-inline: 18px;
+  caret-color: var(--ink);
+  transition: none;
+}
+
+.login-scope .login-secret-input {
+  padding-inline-end: 12px;
+}
+
+.login-scope .login-textarea {
+  --login-edge: transparent;
+  border-radius: 18px;
+  padding: 12px 18px;
+  font-size: 14px;
+  caret-color: var(--ink);
+  transition: none;
+}
+
+.dark
+  .login-scope
+  :is(.login-input:read-write:enabled, .login-textarea:read-write:enabled, .login-secret-input:has(input:enabled)):is(
+    :hover,
+    :focus-within
+  ) {
+  --login-control: var(--raised);
+}
+
+.login-scope[data-keyboard-focus] :is(.login-input:focus, .login-textarea:focus, .login-secret-input:has(input:focus)) {
+  border-color: var(--ink-3);
+}
+
+.login-scope .login-input[aria-invalid='true'],
+.login-scope .login-input[aria-invalid='true']:hover,
+.login-scope .login-input[aria-invalid='true']:focus,
+.login-scope .login-textarea[aria-invalid='true'],
+.login-scope .login-textarea[aria-invalid='true']:hover,
+.login-scope .login-textarea[aria-invalid='true']:focus,
+.login-scope .login-secret-input:has(input[aria-invalid='true']),
+.login-scope .login-secret-input:has(input[aria-invalid='true']):hover,
+.login-scope .login-secret-input:has(input[aria-invalid='true']):focus-within {
+  border-color: var(--danger);
+}
+
+.login-scope :is(.login-input, .login-secret-input input):-webkit-autofill,
+.login-scope :is(.login-input, .login-secret-input input):-webkit-autofill:hover,
+.login-scope :is(.login-input, .login-secret-input input):-webkit-autofill:focus,
+.login-scope :is(.login-input, .login-secret-input input):-webkit-autofill:active {
+  box-shadow: inset 0 0 0 1000px var(--login-control);
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+/* Pill primary & secondary OAuth / method buttons */
+.login-scope .login-primary-btn {
+  position: relative;
+  user-select: none;
+}
+
+:root:not(.dark) .login-scope .login-primary-btn:disabled:not([data-loading='true']) {
+  background-color: var(--hover-soft);
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.login-scope .login-primary-btn[data-loading='true'] {
+  opacity: 1;
+}
+
+.login-scope .login-oauth-btn {
+  position: relative;
+  color: var(--ink);
+  user-select: none;
+}
+
+:root:not(.dark) .login-scope .login-oauth-btn {
+  --login-edge: var(--control-border);
+}
+
+:root:not(.dark) .login-scope .login-oauth-btn:not(:disabled):hover {
+  background: var(--hover-soft);
+}
+
+.dark .login-scope .login-oauth-btn:not(:disabled):hover,
+.login-scope .login-primary-btn:not(:disabled):hover {
+  opacity: 0.8;
+}
+
+.login-scope .login-oauth-btn--active {
+  opacity: 1;
+}
+
+.login-scope .login-oauth-label {
+  font-weight: 500;
+}
+
+/* Pill segmented tabs when both password and email-code modes are enabled */
 .login-scope .login-tabs-root {
   width: 100%;
 }
@@ -56,254 +179,37 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 9999px;
   padding: 3px;
-  background-color: color-mix(in srgb, var(--page) 35%, var(--segment-track));
-  box-shadow: var(--login-edge-field);
+  background-color: var(--hover-soft);
 }
 
 .dark .login-scope .login-tabs {
-  background-color: rgba(255, 255, 255, 0.06);
-  box-shadow: none;
+  background-color: var(--surface);
 }
 
 .login-scope .login-tabs [role='tab'] {
-  height: 1.875rem;
-  border-radius: calc(var(--radius-md) - 2px);
+  height: 34px;
+  border-radius: 9999px;
 }
 
 .login-scope .login-tabs [role='tab'][data-active] {
-  background-color: var(--login-control);
+  background-color: var(--surface);
   color: var(--ink);
-  box-shadow: var(--login-edge-btn);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .dark .login-scope .login-tabs [role='tab'][data-active] {
-  background-color: var(--login-control);
+  background-color: var(--raised);
   box-shadow: none;
 }
 
-/* Flat solid inputs floating over the dot-matrix backdrop */
-.login-scope .login-input,
-.login-scope .login-secret-input {
-  height: 2.25rem;
-  border: 0;
-  border-radius: var(--radius-md);
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-field);
-  transition: box-shadow 80ms ease-out;
-}
-
-.login-scope .login-textarea {
-  border: 0;
-  border-radius: var(--radius-md);
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-field);
-  transition: box-shadow 80ms ease-out;
-}
-
-.login-scope .login-input:hover,
-.login-scope .login-textarea:hover,
-.login-scope .login-secret-input:hover {
-  border-color: transparent;
-  box-shadow: var(--login-edge-field);
-}
-
-.login-scope .login-input:focus,
-.login-scope .login-textarea:focus,
-.login-scope .login-secret-input:focus-within {
-  border-color: transparent;
-  box-shadow: var(--login-edge-focus);
-}
-
-.login-scope .login-input[aria-invalid='true'],
-.login-scope .login-input[aria-invalid='true']:hover,
-.login-scope .login-input[aria-invalid='true']:focus,
-.login-scope .login-textarea[aria-invalid='true'],
-.login-scope .login-textarea[aria-invalid='true']:hover,
-.login-scope .login-textarea[aria-invalid='true']:focus,
-.login-scope .login-secret-input:has(input[aria-invalid='true']),
-.login-scope .login-secret-input:has(input[aria-invalid='true']):hover,
-.login-scope .login-secret-input:has(input[aria-invalid='true']):focus-within {
-  border-color: transparent;
-  box-shadow: var(--login-edge-invalid);
-}
-
-.login-scope .login-input:disabled,
-.login-scope .login-textarea:disabled,
-.login-scope .login-secret-input:has(input:disabled) {
-  background-color: color-mix(in srgb, var(--page) 55%, var(--login-control));
-  opacity: 1;
-  cursor: not-allowed;
-}
-
-.login-scope .login-input::placeholder,
-.login-scope .login-textarea::placeholder,
-.login-scope .login-secret-input input::placeholder {
-  font-weight: 450;
-}
-
-/* Override native Chrome/Safari autofill paint in light and dark modes */
-.login-scope .login-input:-webkit-autofill,
-.login-scope .login-input:-webkit-autofill:hover,
-.login-scope .login-input:-webkit-autofill:active {
-  box-shadow:
-    var(--login-edge-field),
-    0 0 0px 1000px var(--login-control) inset;
-  -webkit-text-fill-color: var(--ink);
-  caret-color: var(--ink);
-  transition: background-color 99999s ease-in-out 0s;
-}
-
-.login-scope .login-input:-webkit-autofill:focus {
-  box-shadow:
-    var(--login-edge-focus),
-    0 0 0px 1000px var(--login-control) inset;
-  -webkit-text-fill-color: var(--ink);
-  caret-color: var(--ink);
-  transition: background-color 99999s ease-in-out 0s;
-}
-
-.login-scope .login-input[aria-invalid='true']:-webkit-autofill,
-.login-scope .login-input[aria-invalid='true']:-webkit-autofill:hover,
-.login-scope .login-input[aria-invalid='true']:-webkit-autofill:focus,
-.login-scope .login-input[aria-invalid='true']:-webkit-autofill:active {
-  box-shadow:
-    var(--login-edge-invalid),
-    0 0 0px 1000px var(--login-control) inset;
-  -webkit-text-fill-color: var(--ink);
-  caret-color: var(--ink);
-  transition: background-color 99999s ease-in-out 0s;
-}
-
-.dark .login-scope .login-input:-webkit-autofill,
-.dark .login-scope .login-input:-webkit-autofill:hover,
-.dark .login-scope .login-input:-webkit-autofill:active {
-  box-shadow: 0 0 0px 1000px var(--login-control) inset;
-  -webkit-text-fill-color: var(--ink);
-  caret-color: var(--ink);
-}
-
-.dark .login-scope .login-input:-webkit-autofill:focus {
-  box-shadow:
-    var(--login-edge-focus),
-    0 0 0px 1000px var(--login-control) inset;
-  -webkit-text-fill-color: var(--ink);
-  caret-color: var(--ink);
-}
-
-.dark .login-scope .login-input[aria-invalid='true']:-webkit-autofill,
-.dark .login-scope .login-input[aria-invalid='true']:-webkit-autofill:hover,
-.dark .login-scope .login-input[aria-invalid='true']:-webkit-autofill:focus,
-.dark .login-scope .login-input[aria-invalid='true']:-webkit-autofill:active {
-  box-shadow:
-    var(--login-edge-invalid),
-    0 0 0px 1000px var(--login-control) inset;
-  -webkit-text-fill-color: var(--ink);
-  caret-color: var(--ink);
-}
-
-.login-scope .login-secret-input input:-webkit-autofill,
-.login-scope .login-secret-input input:-webkit-autofill:hover,
-.login-scope .login-secret-input input:-webkit-autofill:focus,
-.login-scope .login-secret-input input:-webkit-autofill:active {
-  box-shadow: 0 0 0px 1000px var(--login-control) inset;
-  -webkit-text-fill-color: var(--ink);
-  caret-color: var(--ink);
-  transition: background-color 99999s ease-in-out 0s;
-}
-
-/* OAuth & passkey buttons: 38px tall, crisp hover opacity revealing dot matrix subtly */
-.login-scope .login-oauth-btn {
-  position: relative;
-  height: 2.375rem;
-  border: 0;
-  border-radius: var(--radius-md);
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-btn);
-  color: var(--ink);
-  user-select: none;
-  transition: opacity 10ms ease-out;
-}
-
-.login-scope .login-oauth-btn:not(:disabled):hover,
-.login-scope .login-oauth-btn:not(:disabled):active {
-  background-color: var(--login-control);
-  opacity: var(--login-outline-hover-opacity);
-}
-
-.login-scope .login-oauth-label {
-  color: #141414;
-  font-weight: 560;
-}
-
-.dark .login-scope .login-oauth-label {
-  color: #fafafa;
-}
-
-.login-scope .login-oauth-btn::after,
-.login-scope .login-primary-btn::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: inherit;
-  background-color: var(--page);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 200ms ease-out;
-}
-
-.login-scope .login-oauth-btn:disabled:not(.login-oauth-btn--active)::after,
-.login-scope .login-primary-btn:disabled:not([data-loading='true'])::after {
-  opacity: 0.32;
-}
-
-.login-scope .login-oauth-btn:disabled,
-.login-scope .login-primary-btn:disabled {
-  opacity: 1;
-  pointer-events: auto;
-  cursor: not-allowed;
-}
-
-.login-scope .login-oauth-btn--active {
-  opacity: 1;
-}
-
-.login-scope .login-oauth-btn--active::after {
-  opacity: 0;
-}
-
-/* Charcoal primary submit button with ::after disabled veil */
-.login-scope .login-primary-btn {
-  position: relative;
-  height: 2.375rem;
-  border-radius: var(--radius-md);
-  background-color: var(--login-primary);
-  color: var(--login-primary-ink);
-  user-select: none;
-  transition: background-color 10ms ease-out;
-}
-
-.login-scope .login-primary-btn:not(:disabled):hover {
-  background-color: var(--login-primary-hover);
-  opacity: 1;
-  filter: none;
-}
-
-.login-scope .login-primary-btn:not(:disabled):active {
-  background-color: var(--login-primary-active);
-  opacity: 1;
-  filter: none;
-}
-
-.login-scope .login-primary-btn:disabled:not([data-loading='true']) {
-  background-color: var(--login-primary-disabled);
-}
-
-/* Quiet text actions (Edit, Back, Resend, Switch mode) */
+/* Quiet text actions (Back, Resend, Switch mode) with 44px touch target */
 .login-scope .login-quiet-btn {
+  min-height: 44px;
+  min-width: 44px;
   color: var(--ink-3);
+  font-size: 13px;
   transition: color 100ms ease-out;
 }
 
@@ -317,53 +223,78 @@
   cursor: not-allowed;
 }
 
-/* OTP slots match flat login controls on dot-matrix canvas */
-.login-scope [data-slot='input-otp-slot'] {
-  border: 0;
-  border-radius: var(--radius-md);
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-field);
-  transition: box-shadow 80ms ease-out;
+/* Stretched 52px OTP slots with clean mid-gap */
+.login-scope [data-slot='input-otp'],
+.login-scope [data-slot='input-otp-group'] {
+  width: 100%;
 }
 
-.login-scope [data-slot='input-otp-slot']:focus {
-  box-shadow: var(--login-edge-focus);
+.login-scope [data-slot='input-otp-slot'] {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 52px;
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+}
+
+.login-scope [data-slot='input-otp-slot']:nth-child(3):not(:last-child) {
+  margin-inline-end: 12px;
+}
+
+.login-scope [data-slot='input-otp-slot']:focus,
+.login-scope [data-slot='input-otp-slot']:focus-within {
+  border-color: var(--login-focus);
+  box-shadow: none;
 }
 
 .login-scope [data-slot='input-otp-slot'][aria-invalid='true'],
 .login-scope [data-slot='input-otp-slot'][aria-invalid='true']:hover,
 .login-scope [data-slot='input-otp-slot'][aria-invalid='true']:focus {
-  box-shadow: var(--login-edge-invalid);
+  border-color: var(--danger);
+  box-shadow: none;
 }
 
-/* Verified read-only identity row floating over dot-matrix backdrop */
-.login-scope .login-readonly-row {
-  border: 0;
-  border-radius: var(--radius-md);
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-field);
+/* Mobile Safari zooms the viewport when a focused control renders below 16px. */
+@media (max-width: 767px) {
+  .login-scope :is(.login-input, .login-textarea, .login-secret-input input) {
+    font-size: 16px;
+  }
 }
 
-/* Centered identity pill for pre-signup email confirmation (distinct from form inputs) */
+/* Forced-colors mode drops subtle border/shadow focus cues, so restore a system-colored outline. */
+@media (forced-colors: active) {
+  .login-scope :is(input:focus, textarea:focus, .login-secret-input:focus-within) {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
+/* Centered identity pill for pre-signup email confirmation */
 .login-scope .login-identity-pill {
-  border: 0;
   border-radius: 9999px;
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-field);
+  background-color: var(--hover-soft);
+  border: 1px solid transparent;
 }
 
 .dark .login-scope .login-identity-pill {
-  background-color: var(--login-control);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  background-color: var(--surface);
+  border-color: var(--line);
 }
 
-/* Structured legal document links aligned with .login-scope flat surfaces */
+/* Structured legal document links harmonized with pill auth surfaces */
 .login-scope .login-doc-list {
   overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-md);
-  background-color: var(--login-control);
-  box-shadow: var(--login-edge-field);
+  border-radius: 16px;
+  background-color: var(--hover-soft);
+  border: 1px solid transparent;
+}
+
+.dark .login-scope .login-doc-list {
+  background-color: var(--surface);
+  border-color: var(--line);
 }
 
 .login-scope .login-doc-row {
@@ -375,15 +306,15 @@
 }
 
 .login-scope a.login-doc-row:hover {
-  background-color: var(--hover-soft);
+  background-color: var(--hover);
 }
 
 .dark .login-scope a.login-doc-row:hover {
-  background-color: color-mix(in srgb, var(--login-control) 88%, #ffffff);
+  background-color: var(--raised);
 }
 
 .login-scope a.login-doc-row:focus-visible {
-  box-shadow: var(--login-edge-focus);
+  box-shadow: inset 0 0 0 1px var(--login-focus);
 }
 
 .login-scope .login-doc-arrow {
@@ -397,17 +328,16 @@
   transform: translate(1px, -1px);
 }
 
-/* Monochrome consent dialog aligned with .login-scope controls over the login canvas */
+/* Consent dialog aligned with .login-scope controls */
 .login-scope.login-dialog-popup {
-  border: 0;
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-dialog);
-  background-color: var(--page);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background-color: var(--surface);
 }
 
 .dark .login-scope.login-dialog-popup {
   background-color: var(--dialog);
-  box-shadow: inset 0 0 0 1px var(--menu-border);
+  border-color: var(--menu-border);
 }
 
 /* Delayed 2px top OAuth navigation progress bar (mounted outside .login-scope) */

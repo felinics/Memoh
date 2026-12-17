@@ -7,6 +7,7 @@ import { Checkbox } from './Checkbox';
 import { FieldStack } from './FieldStack';
 import { Input } from './Input';
 import { InputOTP } from './InputOTP';
+import { Menu, MenuContent, MenuItem } from './Menu';
 import { NumberField } from './NumberField';
 import { Popover, PopoverContent, PopoverTrigger } from './Popover';
 import { SecretInput } from './SecretInput';
@@ -331,6 +332,33 @@ describe('Stage 2 @memoh/ui primitives', () => {
 
       await user.click(cb);
       expect(onCheckedChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('MenuItem press feedback', () => {
+    it('adds an enabled-only press background, using the danger tint for danger items', async () => {
+      render(
+        <Menu open>
+          <MenuContent>
+            <MenuItem>Rename</MenuItem>
+            <MenuItem danger>Delete</MenuItem>
+            <MenuItem disabled>Archive</MenuItem>
+          </MenuContent>
+        </Menu>,
+      );
+
+      const rename = await screen.findByRole('menuitem', { name: 'Rename' });
+      expect(rename.className).toContain('[&:active:not([data-disabled])]:bg-press');
+      expect(rename.className).not.toContain('bg-danger/15');
+
+      const remove = screen.getByRole('menuitem', { name: 'Delete' });
+      expect(remove.className).toContain('[&:active:not([data-disabled])]:bg-danger/15');
+      expect(remove.className).not.toContain(':bg-press');
+
+      const archive = screen.getByRole('menuitem', { name: 'Archive' });
+      expect(archive.hasAttribute('data-disabled')).toBe(true);
+      expect(archive.className).toContain('data-[disabled]:pointer-events-none');
+      expect(archive.className).toContain('data-[disabled]:opacity-40');
     });
   });
 });

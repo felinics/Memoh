@@ -85,8 +85,6 @@
   --color-danger-ink: var(--danger-ink);
 
   --color-composer: var(--composer);
-  --color-capsule: var(--capsule);
-  --color-capsule-hover: var(--capsule-hover);
   --color-avatar-bg: var(--avatar-bg);
   --color-bot-avatar: var(--bot-avatar);
 
@@ -213,8 +211,6 @@
     --control-hover: #ffffff;
     --raised: #ffffff;
     --composer: #ffffff;
-    --capsule: #ffffff;
-    --capsule-hover: #f5f5f5;
     --avatar-bg: #f0f0f0;
 
     /* Opaque neutral interactive states */
@@ -308,7 +304,6 @@
 
     /* Zero shadows across all light-mode surfaces */
     --composer-shadow: none;
-    --capsule-shadow: none;
     --menu-shadow: none;
     --modal-shadow: none;
     --dialog-shadow: none;
@@ -336,8 +331,6 @@
     --control-hover: rgb(255 255 255 / 0.08);
     --raised: #2a2a2a;
     --composer: #212121;
-    --capsule: #212121;
-    --capsule-hover: #2a2a2a;
     --avatar-bg: #2a2a2a;
 
     --hover-soft: rgb(255 255 255 / 0.04);
@@ -415,7 +408,6 @@
     --tooltip-ring: rgb(255 255 255 / 0.14);
 
     --composer-shadow: none;
-    --capsule-shadow: none;
     --tooltip-shadow: 0 0 0 1px var(--tooltip-ring), 0 4px 12px rgb(0 0 0 / 0.25);
     --secondary-btn-bg: var(--raised);
     --secondary-btn-hover: color-mix(in srgb, var(--raised) 94%, white);
@@ -1321,4 +1313,9 @@
   [contenteditable='true'] {
     font-size: max(1rem, 1em);
   }
+}
+
+/* Stylesheet load sentinel read by boot recovery before mounting the app. */
+:root {
+  --memoh-styles-loaded: 1;
 }

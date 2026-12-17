@@ -17,7 +17,6 @@ import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { AuthBackdrop, AuthTopBar } from './AuthShell';
 
 function createDeviceCodeSchema(requiredMessage: string) {
   return z.object({
@@ -105,9 +104,7 @@ export function DevicePage() {
   const details = inspectQuery.data;
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-page px-4 pt-16 pb-10 text-ink">
-      <AuthBackdrop />
-      <AuthTopBar />
+    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-page px-4 py-10 text-ink">
       <SurfaceCard className="relative z-10 w-full max-w-[440px] rounded-[var(--radius-card)] p-6">
         <div className="mb-6 flex items-start gap-3">
           <img
@@ -150,6 +147,10 @@ export function DevicePage() {
                 id={codeFieldId}
                 type="text"
                 autoFocus
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
                 placeholder={m.auth_deviceCodePlaceholder()}
                 aria-invalid={Boolean(errors.code)}
                 className="text-center font-mono tracking-widest uppercase"

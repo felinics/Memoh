@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS, createMemohSentryBundleDefines } from '@memoh/api-sdk/build-options';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
@@ -7,6 +8,7 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import { type Plugin, defineConfig, loadEnv } from 'vite';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
+const PORTAL_PARAGLIDE_DIR = resolve(import.meta.dirname, '../../packages/portal/src/paraglide');
 
 function parsePort(raw: string | undefined, fallback: number): number {
   const parsed = Number(raw);
@@ -53,6 +55,43 @@ function redirectLoopbackIPToLocalhost(port: number): Plugin {
   };
 }
 
+function verifyTranslationsPlugin(outdirs: readonly string[]): Plugin {
+  return {
+    name: 'memoh:verify-translations',
+    apply: 'build',
+    // Paraglide can emit empty modules when an inlang plugin fails to load.
+    async generateBundle() {
+      await Promise.all(
+        outdirs.map(async (outdir) => {
+          const runtime: unknown = await import(pathToFileURL(resolve(outdir, 'runtime.js')).href);
+          const locales =
+            typeof runtime === 'object' && runtime !== null && 'locales' in runtime ? runtime.locales : undefined;
+          if (!Array.isArray(locales) || locales.length === 0) {
+            throw new Error(`Paraglide runtime exported no locales in ${outdir}. Check the inlang plugins.`);
+          }
+          await Promise.all(
+            locales.map(async (locale) => {
+              if (typeof locale !== 'string' || locale.length === 0) {
+                throw new Error(`Paraglide runtime exported an invalid locale in ${outdir}.`);
+              }
+              const messages: unknown = await import(pathToFileURL(resolve(outdir, 'messages', `${locale}.js`)).href);
+              if (
+                typeof messages !== 'object' ||
+                messages === null ||
+                !Object.values(messages).some((value) => typeof value === 'function')
+              ) {
+                throw new Error(
+                  `Paraglide generated no translations for ${locale} in ${outdir}. Check the inlang plugins.`,
+                );
+              }
+            }),
+          );
+        }),
+      );
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const ports = readWorktreePorts(env);
@@ -65,6 +104,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       redirectLoopbackIPToLocalhost(ports.webPort),
+      verifyTranslationsPlugin([PORTAL_PARAGLIDE_DIR]),
       react(),
       babel({ presets: [reactCompilerPreset()] }),
       tailwindcss(),

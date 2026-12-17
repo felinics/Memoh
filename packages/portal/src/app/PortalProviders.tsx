@@ -159,13 +159,57 @@ export function PortalProviders({
   );
 }
 
-export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root {
+const BOOT_SPLASH_ID = 'boot-splash';
+const BOOT_SPLASH_DETAIL_ID = 'boot-splash-detail';
+const STYLES_LOADED_VAR = '--memoh-styles-loaded';
+
+function getBootSplash(): HTMLElement | null {
+  return typeof document === 'undefined' ? null : document.getElementById(BOOT_SPLASH_ID);
+}
+
+function hasLoadedMainStylesheet(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return true;
+  return window.getComputedStyle(document.documentElement).getPropertyValue(STYLES_LOADED_VAR).trim().length > 0;
+}
+
+function showBootFailure(splash: HTMLElement, detail: string): void {
+  if (splash.classList.contains('is-failed')) return;
+  const detailEl = splash.querySelector(`#${BOOT_SPLASH_DETAIL_ID}`);
+  if (detailEl) {
+    detailEl.textContent = detail;
+  }
+  splash.classList.add('is-failed');
+}
+
+function dismissBootSplash(splash: HTMLElement): void {
+  if (splash.classList.contains('is-failed')) return;
+  splash.remove();
+}
+
+export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root | null {
   initThemeMode();
   initLocale();
+
+  const bootSplash = getBootSplash();
+  if (bootSplash) {
+    // Abort React mount when the early head listener already flagged an entry asset failure or when
+    // the main stylesheet failed silently (e.g. a fallback HTML page served with HTTP 200).
+    if (bootSplash.classList.contains('is-failed')) {
+      return null;
+    }
+    if (!hasLoadedMainStylesheet()) {
+      showBootFailure(bootSplash, 'Failed to load the main stylesheet');
+      return null;
+    }
+  }
+
   uninstallChunkReloadHandler?.();
   uninstallChunkReloadHandler = installChunkReloadHandler();
   const errorHandlers = createReactRootErrorHandlers(portalErrorTracker);
   const root = createRoot(container, errorHandlers);
   root.render(<StrictMode>{node}</StrictMode>);
+  if (bootSplash) {
+    dismissBootSplash(bootSplash);
+  }
   return root;
 }

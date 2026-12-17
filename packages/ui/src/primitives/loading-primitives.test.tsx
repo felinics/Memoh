@@ -87,6 +87,28 @@ describe('Loading and mutation-lock primitives', () => {
       fireEvent.click(loadingButton);
       expect(onClick).toHaveBeenCalledTimes(1);
     });
+
+    it('keeps press and open-popup feedback alongside the disabled affordances', () => {
+      render(
+        <IconButton label="More" disabled>
+          <span>icon</span>
+        </IconButton>,
+      );
+
+      const button = screen.getByRole('button', { name: 'More' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      for (const token of [
+        'enabled:active:bg-press',
+        'data-[popup-open]:bg-hover',
+        'data-[popup-open]:text-ink',
+        'disabled:pointer-events-none',
+        'disabled:opacity-45',
+        'data-[disabled]:pointer-events-none',
+        'data-[disabled]:opacity-45',
+      ]) {
+        expect(button.className.split(/\s+/)).toContain(token);
+      }
+    });
   });
 
   describe('CursorPagination', () => {

@@ -6,17 +6,18 @@ import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { isTransientLoadError } from '#shared/api/errors';
+import { isTransientLoadError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { formatInvitationStatusLabel, formatTeamRoleLabel } from '#shared/auth/labels';
 import { upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
 import { useMeQuery, useSiteMetaQuery, useSwitchTeam } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
+import { useSystemThemeFollow } from '#shared/theme/colorMode';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { AuthBackdrop, AuthTopBar } from './AuthShell';
 
 export function InvitePage() {
+  useSystemThemeFollow();
   const params = useParams({ strict: false });
   const token = typeof params.token === 'string' ? params.token : '';
   const m = useMessages();
@@ -35,7 +36,20 @@ export function InvitePage() {
 
   const meQuery = useMeQuery();
   useSiteMetaQuery();
-  const isSignedIn = Boolean(meQuery.data?.user?.id);
+  // Only a confirmed 401 means "signed out"; network and server failures must not masquerade as a
+  // missing session, otherwise a signed-in invitee is pushed into a pointless login round-trip.
+  const sessionRejected = meQuery.isError && isUnauthenticatedError(meQuery.error);
+  const isSignedIn = Boolean(meQuery.data?.user?.id) && !sessionRejected;
+  const profileLoadFailed = !isSignedIn && meQuery.isError && !sessionRejected;
+
+  function handleActionError(error: unknown) {
+    if (isUnauthenticatedError(error)) {
+      // The session ended while the page was open; re-resolve it so the sign-in prompt replaces the actions.
+      void meQuery.refetch();
+      return;
+    }
+    toast.error(formatError(error, m.common_unknownError()));
+  }
 
   const acceptMutation = useMutation({
     mutationFn: () => teamClient.acceptTeamInvitation({ token }),
@@ -51,9 +65,7 @@ export function InvitePage() {
       toast.success(m.auth_inviteAccepted());
       await navigate({ to: '/', replace: true });
     },
-    onError(error) {
-      toast.error(formatError(error, m.common_unknownError()));
-    },
+    onError: handleActionError,
   });
 
   const declineMutation = useMutation({
@@ -62,9 +74,7 @@ export function InvitePage() {
       toast.success(m.auth_inviteDeclined());
       await navigate({ to: '/', replace: true });
     },
-    onError(error) {
-      toast.error(formatError(error, m.common_unknownError()));
-    },
+    onError: handleActionError,
   });
 
   const invite = inspectQuery.data;
@@ -72,9 +82,7 @@ export function InvitePage() {
   const loginHref = `/login?return_to=${encodeURIComponent(invitePath)}&invite_token=${encodeURIComponent(token)}`;
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-page px-4 pt-16 pb-10 text-ink">
-      <AuthBackdrop />
-      <AuthTopBar />
+    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-surface px-4 py-10 text-ink dark:bg-page">
       <SurfaceCard className="relative z-10 w-full max-w-[420px] rounded-[var(--radius-card)] p-6">
         <div className="mb-6 flex items-center gap-3">
           <img
@@ -143,6 +151,14 @@ export function InvitePage() {
 
             {meQuery.isPending ? (
               <Skeleton className="h-9 w-full" />
+            ) : profileLoadFailed ? (
+              <QueryErrorState
+                compact
+                error={meQuery.error}
+                fallback={m.common_unknownError()}
+                onRetry={() => void meQuery.refetch()}
+                retrying={meQuery.isFetching}
+              />
             ) : isSignedIn ? (
               <div className="flex items-center gap-2.5">
                 <Button

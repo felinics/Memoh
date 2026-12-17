@@ -74,7 +74,9 @@ export function MenuItem({
       onClick={onClick}
       className={cn(
         'flex min-h-8 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-item)] px-2.5 py-1.5 text-left text-[13.5px] outline-none select-none data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-40',
-        danger ? 'text-danger data-[highlighted]:bg-danger/10' : 'text-ink',
+        danger
+          ? 'text-danger data-[highlighted]:bg-danger/10 [&:active:not([data-disabled])]:bg-danger/15'
+          : 'text-ink [&:active:not([data-disabled])]:bg-press',
         className,
       )}
     >

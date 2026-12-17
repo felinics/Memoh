@@ -130,7 +130,11 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
         retryDelay: (attempt, error) => apiRetryDelay(attempt, error),
       },
       mutations: {
-        networkMode: 'online',
+        // Mutations are user-initiated writes with no automatic retry. Pausing them while the browser
+        // reports offline would leave buttons spinning with no feedback and then silently replay a
+        // possibly non-idempotent write on reconnect, so they always fire and surface the network
+        // error immediately for an explicit retry. Queries keep the pause-and-replay behavior above.
+        networkMode: 'always',
         retry: false,
       },
     },

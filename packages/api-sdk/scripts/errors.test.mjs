@@ -683,3 +683,56 @@ test("isChunkLoadError and installChunkReloadHandler detect stale chunks and gua
   uninstall();
   assert.equal(listeners.size, 0);
 });
+
+test("installChunkReloadHandler does not reload when the guard timestamp cannot be persisted", () => {
+  const scenarios = [
+    {
+      name: "setItem throws",
+      storage: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error("QuotaExceededError");
+        },
+      },
+    },
+    {
+      name: "setItem silently drops the value",
+      storage: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+    },
+    { name: "storage unavailable", storage: null },
+  ];
+
+  for (const scenario of scenarios) {
+    let listener;
+    let reloads = 0;
+    let prevented = 0;
+    const uninstall = installChunkReloadHandler({
+      target: {
+        addEventListener(_type, fn) {
+          listener = fn;
+        },
+        removeEventListener() {},
+      },
+      storage: scenario.storage,
+      now: () => 1_000,
+      reload: () => {
+        reloads += 1;
+      },
+    });
+
+    for (let i = 0; i < 3; i += 1) {
+      listener({
+        preventDefault() {
+          prevented += 1;
+        },
+      });
+    }
+
+    assert.equal(reloads, 0, `${scenario.name}: reload must not run without a durable guard`);
+    assert.equal(prevented, 0, `${scenario.name}: the error must propagate to the route error prompt`);
+    uninstall();
+  }
+});
