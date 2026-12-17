@@ -3,8 +3,65 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 )
+
+func writeTableIndexSection(sb *strings.Builder, tables []*TableSchema) {
+	sb.WriteString("## Table Index\n\n")
+	sb.WriteString("| Table | RLS | Columns | Indexes |\n")
+	sb.WriteString("| --- | --- | --- | --- |\n")
+
+	seen := make(map[string]int, len(tables))
+	for _, tbl := range tables {
+		qname := tbl.QualifiedName()
+		anchor := uniqueHeadingAnchor(githubHeadingAnchor(qname), seen)
+		fmt.Fprintf(sb, "| [`%s`](#%s) | `%s` | %d | %d |\n",
+			escapeMarkdownCell(qname),
+			anchor,
+			formatRLSState(tbl),
+			len(tbl.Columns),
+			len(tbl.Indexes),
+		)
+	}
+	sb.WriteString("\n")
+}
+
+func formatRLSState(tbl *TableSchema) string {
+	switch {
+	case tbl.RLSEnabled && tbl.RLSForced:
+		return "ENABLED, FORCED"
+	case tbl.RLSEnabled:
+		return "ENABLED"
+	default:
+		return "DISABLED"
+	}
+}
+
+func githubHeadingAnchor(raw string) string {
+	text := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "`", "")))
+	var sb strings.Builder
+	sb.Grow(len(text))
+	for _, r := range text {
+		switch {
+		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsNumber(r), r == '-', r == '_':
+			sb.WriteRune(r)
+		case r == ' ':
+			sb.WriteByte('-')
+		}
+	}
+	return sb.String()
+}
+
+func uniqueHeadingAnchor(base string, seen map[string]int) string {
+	count := seen[base]
+	seen[base] = count + 1
+	if count == 0 {
+		return base
+	}
+	return base + "-" + strconv.Itoa(count)
+}
 
 func writeTableDictionarySection(sb *strings.Builder, tbl *TableSchema) {
 	fmt.Fprintf(sb, "### `%s`\n\n", tbl.QualifiedName())
@@ -18,14 +75,7 @@ func writeTableDictionarySection(sb *strings.Builder, tbl *TableSchema) {
 }
 
 func writeTableMetaBullets(sb *strings.Builder, tbl *TableSchema) {
-	rlsState := "DISABLED"
-	switch {
-	case tbl.RLSEnabled && tbl.RLSForced:
-		rlsState = "ENABLED, FORCED"
-	case tbl.RLSEnabled:
-		rlsState = "ENABLED"
-	}
-	fmt.Fprintf(sb, "- **Row-Level Security:** `%s`\n", rlsState)
+	fmt.Fprintf(sb, "- **Row-Level Security:** `%s`\n", formatRLSState(tbl))
 
 	if tbl.PartitionBy != "" || len(tbl.Partitions) > 0 {
 		partLine := tbl.PartitionBy

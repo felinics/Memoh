@@ -223,6 +223,8 @@ func renderDomainDoc(
 		return []byte(sb.String())
 	}
 
+	writeTableIndexSection(&sb, tables)
+
 	clusters := resolveClusters(tables, specs)
 	if len(clusters) == 1 && len(specs) == 0 {
 		sb.WriteString("## Entity-Relationship Diagram\n\n")

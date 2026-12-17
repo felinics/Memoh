@@ -16,6 +16,9 @@ var (
 	reMermaidEntityStart = regexp.MustCompile(`^    ([a-z_][a-z0-9_]*) \{$`)
 	reMermaidAttrLine    = regexp.MustCompile(`^        ([a-z][a-z0-9_]*) ([a-z_][a-z0-9_]*)(?: ((?:PK|FK|UK)(?:,(?:PK|FK|UK))*))?(?: "([^"\r\n]*)")?$`)
 	reMermaidRelLine     = regexp.MustCompile(`^    ([a-z_][a-z0-9_]*) (\|\||\|o|\}o|\}\|)--(\|\||o\||o\{|\|\{) ([a-z_][a-z0-9_]*) : "([^"\r\n]+)"$`)
+	reTOCRow             = regexp.MustCompile("^\\| \\[`([^`]+)`\\]\\(#([^)]+)\\) \\| `([^`]+)` \\| ([0-9]+) \\| ([0-9]+) \\|$")
+	reDictTableHeading   = regexp.MustCompile("^### `([^`]+)`$")
+	reDictRLSBullet      = regexp.MustCompile("^- \\*\\*Row-Level Security:\\*\\* `([^`]+)`$")
 )
 
 func TestSyntheticSchemaEvolutionAndFallbackSlicing(t *testing.T) {
@@ -494,6 +497,121 @@ ALTER TABLE iam_schedule_slots DROP CONSTRAINT iam_schedule_slots_note_nn;
 	}
 }
 
+func TestTableIndexTOCAndAnchors(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	migDir := filepath.Join(tmp, "migrations")
+	outDoc := filepath.Join(tmp, "schema.gen.md")
+	emptyDoc := filepath.Join(tmp, "empty.gen.md")
+
+	// Declare tables intentionally out of alphabetical order to verify deterministic sorting.
+	writeTestFiles(t, migDir, map[string]string{
+		"001_toc.sql": `-- +goose Up
+CREATE SCHEMA IF NOT EXISTS demo;
+
+CREATE TABLE demo.app_zeta (
+    id UUID PRIMARY KEY,
+    team_id UUID NOT NULL,
+    legacy_col TEXT
+);
+ALTER TABLE demo.app_zeta ENABLE ROW LEVEL SECURITY;
+ALTER TABLE demo.app_zeta FORCE ROW LEVEL SECURITY;
+CREATE INDEX idx_app_zeta_team ON demo.app_zeta (team_id);
+CREATE INDEX idx_app_zeta_drop ON demo.app_zeta (legacy_col);
+
+CREATE TABLE demo.app_alpha (
+    id UUID PRIMARY KEY,
+    name TEXT NOT NULL
+);
+ALTER TABLE demo.app_alpha ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE demo.app_middle (
+    created_at TIMESTAMPTZ NOT NULL,
+    id UUID NOT NULL,
+    PRIMARY KEY (created_at, id)
+) PARTITION BY RANGE (created_at);
+CREATE TABLE demo.app_middle_default PARTITION OF demo.app_middle DEFAULT;
+`,
+		"002_alter.sql": `-- +goose Up
+ALTER TABLE demo.app_zeta DROP COLUMN legacy_col;
+DROP INDEX demo.idx_app_zeta_drop;
+CREATE UNIQUE INDEX uq_app_alpha_name ON demo.app_alpha (name);
+`,
+	})
+
+	cfg := Config{
+		MigrationsDir: migDir,
+		Target: &Target{
+			Schema: "demo",
+			Prefix: "app_",
+			Title:  "Demo Schema",
+			Out:    outDoc,
+		},
+	}
+	if err := Run(cfg); err != nil {
+		t.Fatalf("Run demo target failed: %v", err)
+	}
+	raw, err := os.ReadFile(outDoc)
+	if err != nil {
+		t.Fatalf("read %s: %v", outDoc, err)
+	}
+	doc := string(raw)
+	assertValidGeneratedDoc(t, outDoc, doc)
+
+	wantTOC := strings.Join([]string{
+		"## Table Index",
+		"",
+		"| Table | RLS | Columns | Indexes |",
+		"| --- | --- | --- | --- |",
+		"| [`demo.app_alpha`](#demoapp_alpha) | `ENABLED` | 2 | 1 |",
+		"| [`demo.app_middle`](#demoapp_middle) | `DISABLED` | 2 | 0 |",
+		"| [`demo.app_zeta`](#demoapp_zeta) | `ENABLED, FORCED` | 2 | 1 |",
+	}, "\n")
+	if !strings.Contains(doc, wantTOC) {
+		t.Fatalf("expected deterministic TOC block:\n%s\n\ngot doc:\n%s", wantTOC, doc)
+	}
+	if strings.Contains(doc, "demo.app_middle_default") {
+		t.Errorf("partition child must not appear as a separate TOC row:\n%s", doc)
+	}
+
+	// Verify empty target omits the Table Index section.
+	emptyCfg := Config{
+		MigrationsDir: migDir,
+		Target: &Target{
+			Schema: "demo",
+			Prefix: "none_",
+			Title:  "Empty Schema",
+			Out:    emptyDoc,
+		},
+	}
+	if runErr := Run(emptyCfg); runErr != nil {
+		t.Fatalf("Run empty target failed: %v", runErr)
+	}
+	emptyRaw, readErr := os.ReadFile(emptyDoc)
+	if readErr != nil {
+		t.Fatalf("read %s: %v", emptyDoc, readErr)
+	}
+	if strings.Contains(string(emptyRaw), "## Table Index") {
+		t.Errorf("empty doc must not include Table Index:\n%s", string(emptyRaw))
+	}
+
+	// Verify GitHub heading anchor normalization rules.
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: "`public.iam_users`", want: "publiciam_users"},
+		{in: "extra.ext_plans", want: "extraext_plans"},
+		{in: "Table Index", want: "table-index"},
+		{in: "Upper.Case_Name 1", want: "uppercase_name-1"},
+	} {
+		if got := githubHeadingAnchor(tc.in); got != tc.want {
+			t.Errorf("githubHeadingAnchor(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func assertValidGeneratedDoc(t *testing.T, relPath, content string) int {
 	t.Helper()
 
@@ -502,7 +620,94 @@ func assertValidGeneratedDoc(t *testing.T, relPath, content string) int {
 	}
 
 	assertValidMarkdownTables(t, relPath, content)
+	assertValidTableIndexTOC(t, relPath, content)
 	return assertValidMermaidERDiagrams(t, relPath, content)
+}
+
+func assertValidTableIndexTOC(t *testing.T, relPath, content string) {
+	t.Helper()
+
+	if strings.Contains(content, "_No tables defined._") {
+		if strings.Contains(content, "## Table Index") {
+			t.Fatalf("%s: empty schema doc must not contain Table Index", relPath)
+		}
+		return
+	}
+
+	tocPos := strings.Index(content, "## Table Index\n")
+	erdPos := strings.Index(content, "## Entity-Relationship Diagram")
+	dictPos := strings.Index(content, "## Table Dictionary\n")
+	if tocPos < 0 || erdPos < 0 || dictPos < 0 {
+		t.Fatalf("%s: missing expected sections (toc=%d, erd=%d, dict=%d)", relPath, tocPos, erdPos, dictPos)
+	}
+	if tocPos >= erdPos || erdPos >= dictPos {
+		t.Fatalf("%s: expected Table Index before ERD and Table Dictionary (toc=%d, erd=%d, dict=%d)", relPath, tocPos, erdPos, dictPos)
+	}
+
+	type tocEntry struct {
+		table  string
+		anchor string
+		rls    string
+	}
+	var tocEntries []tocEntry
+	inTOC := false
+	for line := range strings.SplitSeq(content[tocPos:erdPos], "\n") {
+		if line == "| --- | --- | --- | --- |" {
+			inTOC = true
+			continue
+		}
+		if !inTOC {
+			continue
+		}
+		if !strings.HasPrefix(line, "|") {
+			break
+		}
+		m := reTOCRow.FindStringSubmatch(line)
+		if m == nil {
+			t.Fatalf("%s: malformed Table Index row: %q", relPath, line)
+		}
+		tocEntries = append(tocEntries, tocEntry{table: m[1], anchor: m[2], rls: m[3]})
+	}
+
+	type dictEntry struct {
+		table  string
+		anchor string
+		rls    string
+	}
+	var dictEntries []dictEntry
+	seenAnchors := make(map[string]int)
+	for line := range strings.SplitSeq(content[dictPos:], "\n") {
+		if m := reDictTableHeading.FindStringSubmatch(line); m != nil {
+			dictEntries = append(dictEntries, dictEntry{
+				table:  m[1],
+				anchor: uniqueHeadingAnchor(githubHeadingAnchor(m[1]), seenAnchors),
+			})
+			continue
+		}
+		if len(dictEntries) > 0 && dictEntries[len(dictEntries)-1].rls == "" {
+			if m := reDictRLSBullet.FindStringSubmatch(line); m != nil {
+				dictEntries[len(dictEntries)-1].rls = m[1]
+			}
+		}
+	}
+
+	if len(tocEntries) == 0 {
+		t.Fatalf("%s: Table Index contains 0 entries", relPath)
+	}
+	if len(tocEntries) != len(dictEntries) {
+		t.Fatalf("%s: Table Index count (%d) != Table Dictionary count (%d)", relPath, len(tocEntries), len(dictEntries))
+	}
+	for i := range tocEntries {
+		if tocEntries[i].table != dictEntries[i].table {
+			t.Errorf("%s: TOC row %d table = %q, want %q", relPath, i, tocEntries[i].table, dictEntries[i].table)
+		}
+		if tocEntries[i].anchor != dictEntries[i].anchor {
+			t.Errorf("%s: TOC row %d anchor = #%s, want #%s", relPath, i, tocEntries[i].anchor, dictEntries[i].anchor)
+		}
+		if tocEntries[i].rls != dictEntries[i].rls {
+			t.Errorf("%s: TOC row %d RLS = %q, want %q", relPath, i, tocEntries[i].rls, dictEntries[i].rls)
+		}
+	}
 }
 
 func assertValidMermaidERDiagrams(t *testing.T, relPath, content string) int {

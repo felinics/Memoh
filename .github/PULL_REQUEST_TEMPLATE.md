@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- Briefly describe the problem and what changed. Link related issues (e.g. Closes #123). -->
+<!-- Describe only the final net change against main and link related issues (e.g. Closes #123). Do not narrate splitting history or earlier drafts (put draft/review context in PR comments). -->
 
 ## AI Assistance & Ownership
 
@@ -10,12 +10,15 @@ By submitting this PR, you confirm you understand every line changed and take fu
 
 ## Review Map
 
-<!-- Highlight the main decision files to review first and any migration/RLS/config/API impact. -->
-- **Start here**: `<path/to/key_file>`
+<!-- List key decision files in reading order, one file path per line (do not join multiple paths inline with commas). Note any migration/RLS/config/API impact; delete inapplicable lines. -->
+- **Start here**:
+  1. `<path/to/key_file>` — <decision or invariant to check>
+  2. `<path/to/key_file>` — <decision or invariant to check>
 
 ## Verification
 
-<!-- List exact commands run locally (e.g. mise run check) and observed outcomes. Include EXPLAIN output when SQL/RLS changed. -->
+<!-- List exact commands run locally (one per line) and observed outcomes. Put long EXPLAIN/logs in <details> blocks. -->
 - **Verified at**: `<7-char HEAD SHA>`
-- **Executed**: `<commands + observed results>`
+- **Executed**:
+  - `<command>` — <observed outcome>
 - **Uncovered scope**: `<none | exact uncovered scope>`

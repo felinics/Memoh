@@ -1,1 +1,1 @@
-See [AGENTS.md](./AGENTS.md) for all repository architecture rules, boundaries, and commands.
+See [AGENTS.md](./AGENTS.md) for standalone module topology, guardrails, verification anchors, and task-to-truth routing.
