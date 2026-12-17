@@ -34,13 +34,19 @@ apps/desktop/
 ├── package.json
 ├── scripts/
 │   ├── build.mjs                  # env + signing + electron-vite + electron-builder
+│   ├── build-env.mjs              # build env resolution
 │   └── build-icons.mjs            # checked-in app/tray icon generator
 ├── src/
 │   ├── main/index.ts              # Electron main process and IPC handlers
 │   ├── main/remote-runtime.ts     # safeStorage-backed Remote Runtime lifecycle
+│   ├── main/updates.ts            # auto-update state machine
+│   ├── main/renderer-trust.ts     # trusted-renderer checks for IPC
+│   ├── main/external-links.ts     # external URL handling
+│   ├── main/window-*.ts           # window chrome, navigation, shortcuts, commands
 │   ├── preload/index.ts           # typed renderer bridge
 │   ├── preload/global.d.ts        # renderer API typings
 │   ├── shared/remote-runtime.ts   # narrow structured-clone state/config types
+│   ├── shared/{updates,attention,keyboard-commands,server-connection}.ts
 │   └── renderer/
 │       ├── src/main.ts            # Vue renderer bootstrap
 │       ├── src/chat/App.vue       # persistent shell root
