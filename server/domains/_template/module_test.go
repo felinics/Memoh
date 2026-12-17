@@ -79,8 +79,8 @@ func TestModuleContractPlanesAuthAndLifecycle(t *testing.T) {
 	}
 
 	subs := subReg.SubscribersFor(public.EventItemCreatedV1)
-	if len(subs) != 1 || subs[0].HandleTx == nil {
-		t.Fatalf("expected 1 HandleTx subscriber for %s, got %+v", public.EventItemCreatedV1, subs)
+	if len(subs) != 1 || subs[0].Mode() != events.HandlerModeTx {
+		t.Fatalf("expected 1 TxHandler subscriber for %s, got %+v", public.EventItemCreatedV1, subs)
 	}
 
 	if features := mod.SiteFeatures(); len(features) != 1 || features[0] == "" {

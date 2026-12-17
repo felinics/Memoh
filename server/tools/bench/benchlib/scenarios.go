@@ -47,7 +47,7 @@ type S1Workload struct {
 }
 
 // S4Workload executes authenticated TeamService.UpdateTeam writes enqueuing River
-// DeliverEventJobArgs on the live PollOnly worker.
+// OutboxEventJobArgs on the live PollOnly worker.
 type S4Workload struct {
 	seed       OSSTenantSeed
 	zipf       *Zipfian
@@ -188,7 +188,7 @@ func NewS4Workload(baseURL string, httpClient *http.Client, seed OSSTenantSeed, 
 	}, nil
 }
 
-// Execute issues one authenticated UpdateTeam RPC enqueuing River DeliverEventJobArgs.
+// Execute issues one authenticated UpdateTeam RPC enqueuing River OutboxEventJobArgs.
 func (w *S4Workload) Execute(ctx context.Context, item WorkItem) OpResult {
 	tenant := w.seed.Tenants[w.zipf.Intn(item.RNG)]
 	displayName := fmt.Sprintf("Bench Team %s #%d", tenant.Slug, item.Seq)
@@ -264,7 +264,7 @@ func RunS4(
 		return res, err
 	}
 	if !steadyStart.IsZero() && tc != nil {
-		lag, lagErr := tc.QueryRiverQueueLag(ctx, steadyStart, events.DeliverEventJobKind)
+		lag, lagErr := tc.QueryEventDeliveryLag(ctx, steadyStart, events.OutboxEventJobKind, events.DeliverEventJobKind)
 		if lagErr == nil && lag.Count > 0 {
 			res.QueueLag = &lag
 		}

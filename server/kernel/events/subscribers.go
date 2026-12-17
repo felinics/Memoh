@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"slices"
@@ -36,16 +37,33 @@ const (
 	outcomeProcessed         = "processed"
 	outcomeDeduplicated      = "deduplicated"
 	outcomeFailed            = "failed"
+	inboxTableName           = "sys_event_inbox"
 	inboxClaimTimeout        = 5 * time.Second
+)
+
+// Supported sealed subscriber handler modes.
+const (
+	// HandlerModeUnspecified indicates no Handler was configured on a Subscriber.
+	HandlerModeUnspecified HandlerMode = iota
+	// HandlerModeTx executes inside a tenant-scoped ACID transaction paired with sys_event_inbox claim.
+	HandlerModeTx
+	// HandlerModeGlobalTx executes inside a global ACID transaction paired with sys_event_inbox claim.
+	HandlerModeGlobalTx
+	// HandlerModeEffect executes non-transactional side effects guarded by sys_event_inbox checks and recording.
+	HandlerModeEffect
 )
 
 // Sentinel errors returned during domain event subscriber delivery.
 var (
 	// ErrSubscriberNotFound indicates no subscriber is registered for the given consumer and event type.
+	// It is intentionally retryable so rolling upgrades tolerate transient N / N+1 subscriber skew.
 	ErrSubscriberNotFound = errors.New("events: subscriber not registered for event type")
 )
 
-// StoredEvent represents an immutable CloudEvents delivery envelope decoded from DeliverEventJobArgs.
+// HandlerMode classifies the sealed execution mode of a Subscriber's Handler.
+type HandlerMode uint8
+
+// StoredEvent represents an immutable CloudEvents v1.0 delivery envelope.
 type StoredEvent struct {
 	// ID uniquely identifies the published domain event.
 	ID uuid.UUID
@@ -53,7 +71,9 @@ type StoredEvent struct {
 	Source string
 	// Type is the versioned CloudEvents event type.
 	Type string
-	// TeamID scopes the event to a tenant team, or uuid.Nil() for global events.
+	// Scope explicitly classifies the event as tenant-scoped or global.
+	Scope Scope
+	// TeamID scopes the event to a tenant team when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
 	TeamID uuid.UUID
 	// Subject identifies the primary entity within the event source.
 	Subject string
@@ -61,39 +81,50 @@ type StoredEvent struct {
 	OccurredAt time.Time
 	// TraceParent carries the W3C traceparent context for span linking.
 	TraceParent string
+	// TraceState carries the optional W3C tracestate context for distributed trace propagation.
+	TraceState string
 	// RequestID carries the originating req_ request correlation identifier.
 	RequestID string
-	// Payload holds the raw JSON-encoded event data.
+	// Payload holds the raw JSON-encoded thin event data (bounded by MaxPayloadBytes).
 	Payload []byte
 }
 
+// Handler is the sealed sum type defining how a Subscriber executes against sys_event_inbox.
+// Construct values exclusively via TxHandler, GlobalTxHandler, or EffectHandler.
+type Handler interface {
+	isEventHandler()
+}
+
+type txHandler func(ctx context.Context, tx db.Tx, evt StoredEvent) error
+
+type globalTxHandler func(ctx context.Context, tx db.GlobalTx, evt StoredEvent) error
+
+type effectHandler func(ctx context.Context, evt StoredEvent) error
+
 // Subscriber binds a named idempotent consumer to one or more versioned domain event types.
-// Exactly one of HandleTx (team-scoped ACID Inbox), HandleGlobalTx (global ACID Inbox),
-// or HandleEffect (non-tx external side effect) must be set.
 type Subscriber struct {
 	// Name uniquely identifies the idempotent consumer in sys_event_inbox.
 	Name string
 	// EventTypes lists the versioned CloudEvents types consumed by this subscriber.
 	EventTypes []string
-	// Queue optionally overrides the River queue name (defaults to DefaultQueue).
-	Queue string
-	// HandleTx executes team-scoped side effects inside the same ACID transaction as inbox claim.
-	HandleTx func(ctx context.Context, tx db.Tx, evt StoredEvent) error
-	// HandleGlobalTx executes global side effects inside the same ACID transaction as inbox claim.
-	HandleGlobalTx func(ctx context.Context, tx db.GlobalTx, evt StoredEvent) error
-	// HandleEffect executes non-transactional external side effects guarded by sys_event_inbox.
-	HandleEffect func(ctx context.Context, evt StoredEvent) error
+	// Handler defines the sealed execution mode (TxHandler, GlobalTxHandler, or EffectHandler).
+	Handler Handler
+	// Timeout optionally overrides the per-delivery execution timeout when positive.
+	Timeout time.Duration
+	// MaxAttempts optionally overrides the delivery retry budget when positive.
+	MaxAttempts int
 }
 
-// SubscriberRegistryOption customizes SubscriberRegistry telemetry providers.
+// SubscriberRegistryOption customizes SubscriberRegistry telemetry providers and PostgreSQL inbox schema.
 type SubscriberRegistryOption func(*SubscriberRegistry)
 
-// DispatchOption customizes OpenTelemetry providers used by DispatchSubscriber.
-type DispatchOption func(*subscriberTelemetryConfig)
+// DispatchOption customizes OpenTelemetry providers and PostgreSQL inbox schema used by DispatchSubscriber.
+type DispatchOption func(*dispatchConfig)
 
-type subscriberTelemetryConfig struct {
+type dispatchConfig struct {
 	meterProvider  metric.MeterProvider
 	tracerProvider trace.TracerProvider
+	inboxSchema    string
 }
 
 type subscriberTelemetry struct {
@@ -108,7 +139,118 @@ type SubscriberRegistry struct {
 	subscribers []Subscriber
 	byType      map[string][]Subscriber
 	byPair      map[string]Subscriber
+	inboxSchema string
 	telemetry   subscriberTelemetry
+}
+
+// Validate enforces CloudEvents identity, scope/team alignment, 4 KiB payload ceiling, and JSON syntax invariants.
+func (e StoredEvent) Validate() error {
+	if e.ID == uuid.Nil() {
+		return fmt.Errorf("%w: non-nil event_id is required", ErrInvalidEvent)
+	}
+	if err := validateEventTypeAndScope(e.Type, e.Scope, e.TeamID); err != nil {
+		return err
+	}
+	if len(e.Payload) > MaxPayloadBytes {
+		return fmt.Errorf("%w (%s: %d > %d bytes)", ErrPayloadTooLarge, e.Type, len(e.Payload), MaxPayloadBytes)
+	}
+	if len(e.Payload) > 0 && !jsontext.Value(e.Payload).IsValid() {
+		return fmt.Errorf("%w: payload for %q is not valid JSON", ErrInvalidEvent, e.Type)
+	}
+	return nil
+}
+
+func (txHandler) isEventHandler() {}
+
+func (globalTxHandler) isEventHandler() {}
+
+func (effectHandler) isEventHandler() {}
+
+// TxHandler constructs a Handler executing tenant-scoped side effects inside the same local ACID
+// transaction as sys_event_inbox deduplication. Returns nil when fn is nil.
+func TxHandler(fn func(ctx context.Context, tx db.Tx, evt StoredEvent) error) Handler {
+	if fn == nil {
+		return nil
+	}
+	return txHandler(fn)
+}
+
+// GlobalTxHandler constructs a Handler executing global side effects inside the same local ACID
+// transaction as sys_event_inbox deduplication. Returns nil when fn is nil.
+func GlobalTxHandler(fn func(ctx context.Context, tx db.GlobalTx, evt StoredEvent) error) Handler {
+	if fn == nil {
+		return nil
+	}
+	return globalTxHandler(fn)
+}
+
+// EffectHandler constructs a Handler executing non-transactional external side effects guarded by
+// sys_event_inbox pre-check and post-execution claim. Returns nil when fn is nil.
+func EffectHandler(fn func(ctx context.Context, evt StoredEvent) error) Handler {
+	if fn == nil {
+		return nil
+	}
+	return effectHandler(fn)
+}
+
+// String returns a human-readable label for m.
+func (m HandlerMode) String() string {
+	switch m {
+	case HandlerModeTx:
+		return "tx"
+	case HandlerModeGlobalTx:
+		return "global_tx"
+	case HandlerModeEffect:
+		return "effect"
+	case HandlerModeUnspecified:
+		return "unspecified"
+	default:
+		return "unspecified"
+	}
+}
+
+// Mode returns the sealed HandlerMode configured on s.
+func (s Subscriber) Mode() HandlerMode {
+	switch s.Handler.(type) {
+	case txHandler:
+		return HandlerModeTx
+	case globalTxHandler:
+		return HandlerModeGlobalTx
+	case effectHandler:
+		return HandlerModeEffect
+	default:
+		return HandlerModeUnspecified
+	}
+}
+
+// InvokeTx directly invokes a TxHandler subscriber inside a caller-managed db.Tx.
+// Production deliveries always execute via DispatchSubscriber or DeliverWorker to enforce sys_event_inbox idempotency.
+func (s Subscriber) InvokeTx(ctx context.Context, tx db.Tx, evt StoredEvent) error {
+	fn, ok := s.Handler.(txHandler)
+	if !ok {
+		return fmt.Errorf("events: subscriber %q handler mode is %s, not tx", s.Name, s.Mode())
+	}
+	return fn(ctx, tx, evt)
+}
+
+// InvokeGlobalTx directly invokes a GlobalTxHandler subscriber inside a caller-managed db.GlobalTx.
+// Production deliveries always execute via DispatchSubscriber or DeliverWorker to enforce sys_event_inbox idempotency.
+func (s Subscriber) InvokeGlobalTx(ctx context.Context, tx db.GlobalTx, evt StoredEvent) error {
+	fn, ok := s.Handler.(globalTxHandler)
+	if !ok {
+		return fmt.Errorf("events: subscriber %q handler mode is %s, not global_tx", s.Name, s.Mode())
+	}
+	return fn(ctx, tx, evt)
+}
+
+// InvokeEffect directly invokes an EffectHandler subscriber outside any DB transaction.
+// Production deliveries always execute via DispatchSubscriber or DeliverWorker to enforce sys_event_inbox idempotency.
+func (s Subscriber) InvokeEffect(ctx context.Context, evt StoredEvent) error {
+	fn, ok := s.Handler.(effectHandler)
+	if !ok {
+		return fmt.Errorf("events: subscriber %q handler mode is %s, not effect", s.Name, s.Mode())
+	}
+	return fn(ctx, evt)
 }
 
 // WithSubscriberMeterProvider overrides the OTel MeterProvider used by SubscriberRegistry delivery.
@@ -129,9 +271,21 @@ func WithSubscriberTracerProvider(tp trace.TracerProvider) SubscriberRegistryOpt
 	}
 }
 
+// WithInboxSchema configures the PostgreSQL schema containing sys_event_inbox for SubscriberRegistry
+// (defaults to "public" when empty). Panics on invalid SQL identifiers during startup construction.
+func WithInboxSchema(schema string) SubscriberRegistryOption {
+	validated, err := validateSchemaName(schema)
+	if err != nil {
+		panic(err.Error())
+	}
+	return func(r *SubscriberRegistry) {
+		r.inboxSchema = validated
+	}
+}
+
 // WithDispatchMeterProvider overrides the OTel MeterProvider used by DispatchSubscriber.
 func WithDispatchMeterProvider(mp metric.MeterProvider) DispatchOption {
-	return func(cfg *subscriberTelemetryConfig) {
+	return func(cfg *dispatchConfig) {
 		if mp != nil {
 			cfg.meterProvider = mp
 		}
@@ -140,19 +294,27 @@ func WithDispatchMeterProvider(mp metric.MeterProvider) DispatchOption {
 
 // WithDispatchTracerProvider overrides the OTel TracerProvider used by DispatchSubscriber.
 func WithDispatchTracerProvider(tp trace.TracerProvider) DispatchOption {
-	return func(cfg *subscriberTelemetryConfig) {
+	return func(cfg *dispatchConfig) {
 		if tp != nil {
 			cfg.tracerProvider = tp
 		}
 	}
 }
 
-// NewSubscriberRegistry constructs an empty SubscriberRegistry.
+// WithDispatchInboxSchema overrides the PostgreSQL schema containing sys_event_inbox for DispatchSubscriber.
+func WithDispatchInboxSchema(schema string) DispatchOption {
+	return func(cfg *dispatchConfig) {
+		cfg.inboxSchema = schema
+	}
+}
+
+// NewSubscriberRegistry constructs an empty SubscriberRegistry targeting the "public" inbox schema by default.
 func NewSubscriberRegistry(opts ...SubscriberRegistryOption) *SubscriberRegistry {
 	reg := &SubscriberRegistry{
-		byType:    make(map[string][]Subscriber),
-		byPair:    make(map[string]Subscriber),
-		telemetry: newSubscriberTelemetry(otel.GetMeterProvider(), otel.GetTracerProvider(), subscriberTelemetry{}),
+		byType:      make(map[string][]Subscriber),
+		byPair:      make(map[string]Subscriber),
+		inboxSchema: defaultInboxSchema,
+		telemetry:   newSubscriberTelemetry(otel.GetMeterProvider(), otel.GetTracerProvider(), subscriberTelemetry{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -162,10 +324,18 @@ func NewSubscriberRegistry(opts ...SubscriberRegistryOption) *SubscriberRegistry
 	return reg
 }
 
+// InboxSchema returns the validated PostgreSQL schema name targeted by r for sys_event_inbox queries.
+func (r *SubscriberRegistry) InboxSchema() string {
+	if r == nil || r.inboxSchema == "" {
+		return defaultInboxSchema
+	}
+	return r.inboxSchema
+}
+
 // DispatchSubscriber executes sub at most once per (sub.Name, evt.ID) via sys_event_inbox:
-//   - HandleTx claims sys_event_inbox and executes inside a single ACID WithinTeamTx.
-//   - HandleGlobalTx claims sys_event_inbox and executes inside a single ACID WithinGlobalTx for global events.
-//   - HandleEffect checks sys_event_inbox before executing outside any DB tx, then records sys_event_inbox.
+//   - TxHandler claims sys_event_inbox and executes inside a single ACID WithinTeamTx.
+//   - GlobalTxHandler claims sys_event_inbox and executes inside a single ACID WithinGlobalTx.
+//   - EffectHandler checks sys_event_inbox before executing outside any DB tx, then records sys_event_inbox.
 func DispatchSubscriber(
 	ctx context.Context,
 	transactor db.Transactor,
@@ -173,11 +343,15 @@ func DispatchSubscriber(
 	evt StoredEvent,
 	opts ...DispatchOption,
 ) (bool, error) {
-	var cfg subscriberTelemetryConfig
+	cfg := dispatchConfig{inboxSchema: defaultInboxSchema}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
+	}
+	schema, err := validateSchemaName(cfg.inboxSchema)
+	if err != nil {
+		return false, err
 	}
 	mp := cfg.meterProvider
 	if mp == nil {
@@ -188,7 +362,7 @@ func DispatchSubscriber(
 		tp = otel.GetTracerProvider()
 	}
 	tel := newSubscriberTelemetry(mp, tp, subscriberTelemetry{})
-	return dispatchSubscriberWithTelemetry(ctx, transactor, sub, evt, tel)
+	return dispatchSubscriberWithTelemetry(ctx, transactor, sub, evt, tel, schema)
 }
 
 func dispatchSubscriberWithTelemetry(
@@ -197,14 +371,17 @@ func dispatchSubscriberWithTelemetry(
 	sub Subscriber,
 	evt StoredEvent,
 	tel subscriberTelemetry,
+	inboxSchema string,
 ) (bool, error) {
 	if transactor == nil {
 		return false, errors.New("events: Transactor is required to dispatch subscriber")
 	}
 	name := strings.TrimSpace(sub.Name)
-	setCount := subscriberHandlerCount(sub)
-	if name == "" || setCount != 1 {
-		return false, errors.New("events: valid Subscriber Name and exactly one of HandleTx, HandleGlobalTx, or HandleEffect are required")
+	if name == "" || sub.Mode() == HandlerModeUnspecified {
+		return false, errors.New("events: valid Subscriber Name and sealed Handler are required")
+	}
+	if err := evt.Validate(); err != nil {
+		return false, Terminal(err)
 	}
 
 	if evt.RequestID != "" && telemetry.RequestIDFromContext(ctx) == "" {
@@ -233,7 +410,7 @@ func dispatchSubscriberWithTelemetry(
 	})
 
 	start := time.Now()
-	executed, err := dispatchByHandlerMode(spanCtx, transactor, name, sub, evt)
+	executed, err := dispatchByHandlerMode(spanCtx, transactor, name, sub, evt, inboxSchema)
 	outcome := classifyInboxOutcome(executed, err)
 	span.SetAttributes(attribute.String(attrSpanOutcome, outcome))
 	if err != nil {
@@ -250,20 +427,24 @@ func dispatchByHandlerMode(
 	name string,
 	sub Subscriber,
 	evt StoredEvent,
+	inboxSchema string,
 ) (bool, error) {
-	if sub.HandleTx != nil {
-		if evt.TeamID == uuid.Nil() {
-			return false, fmt.Errorf("events: subscriber %q requires non-nil TeamID for HandleTx", name)
+	switch h := sub.Handler.(type) {
+	case txHandler:
+		if evt.Scope != ScopeTenant || evt.TeamID == uuid.Nil() {
+			return false, Terminal(fmt.Errorf("%w: subscriber %q requires ScopeTenant with non-nil TeamID for TxHandler", ErrInvalidScope, name))
 		}
-		return dispatchSubscriberTx(ctx, transactor, name, sub.HandleTx, evt)
-	}
-	if sub.HandleGlobalTx != nil {
-		if evt.TeamID != uuid.Nil() {
-			return false, fmt.Errorf("events: subscriber %q HandleGlobalTx cannot process team-scoped event %s", name, evt.ID)
+		return dispatchSubscriberTx(ctx, transactor, inboxSchema, name, h, evt)
+	case globalTxHandler:
+		if evt.Scope != ScopeGlobal || evt.TeamID != uuid.Nil() {
+			return false, Terminal(fmt.Errorf("%w: subscriber %q GlobalTxHandler cannot process non-global event %s", ErrInvalidScope, name, evt.ID))
 		}
-		return dispatchSubscriberGlobalTx(ctx, transactor, name, sub.HandleGlobalTx, evt)
+		return dispatchSubscriberGlobalTx(ctx, transactor, inboxSchema, name, h, evt)
+	case effectHandler:
+		return dispatchSubscriberEffect(ctx, transactor, inboxSchema, name, h, evt)
+	default:
+		return false, Terminal(fmt.Errorf("events: subscriber %q has unsupported handler mode", name))
 	}
-	return dispatchSubscriberEffect(ctx, transactor, name, sub.HandleEffect, evt)
 }
 
 func classifyInboxOutcome(executed bool, err error) string {
@@ -292,7 +473,7 @@ func DeliverSubscriberEvent(
 		return false, errors.New("events: Transactor is required to deliver subscriber event")
 	}
 	if args.EventID == uuid.Nil() {
-		return false, errors.New("events: non-nil eventID is required")
+		return false, Terminal(fmt.Errorf("%w: non-nil event_id is required", ErrInvalidEvent))
 	}
 	if reg == nil {
 		return false, ErrSubscriberNotFound
@@ -302,30 +483,28 @@ func DeliverSubscriberEvent(
 		return false, fmt.Errorf("%w: (%q, %q)", ErrSubscriberNotFound, args.ConsumerName, args.EventType)
 	}
 
-	evt := StoredEvent{
-		ID:          args.EventID,
-		Source:      args.Source,
-		Type:        args.EventType,
-		TeamID:      args.TeamID,
-		Subject:     args.Subject,
-		OccurredAt:  args.OccurredAt,
-		TraceParent: strings.TrimSpace(args.TraceParent),
-		RequestID:   captureRequestID(ctx, args.RequestID),
-		Payload:     slices.Clone(args.Payload),
+	evt, err := storedEventFromDeliverArgs(ctx, args)
+	if err != nil {
+		return false, Terminal(err)
 	}
-	return dispatchSubscriberWithTelemetry(ctx, transactor, sub, evt, reg.telemetry)
+	return dispatchSubscriberWithTelemetry(ctx, transactor, sub, evt, reg.telemetry, reg.InboxSchema())
 }
 
-// Register validates and registers sub, panicking on blank consumer names, invalid handler combinations
-// (zero or multiple of HandleTx, HandleGlobalTx, HandleEffect set), empty event type lists, or duplicate (Name, EventType) pairs.
+// Register validates and registers sub, panicking on blank consumer names, nil handlers,
+// negative timeouts or retry counts, empty event type lists, or duplicate (Name, EventType) pairs.
 func (r *SubscriberRegistry) Register(sub Subscriber) {
 	name := strings.TrimSpace(sub.Name)
 	if name == "" {
 		panic("events: subscriber Name must not be empty")
 	}
-	setCount := subscriberHandlerCount(sub)
-	if setCount != 1 {
-		panic(fmt.Sprintf("events: subscriber %q must set exactly one of HandleTx, HandleGlobalTx, or HandleEffect (got %d)", name, setCount))
+	if sub.Mode() == HandlerModeUnspecified {
+		panic(fmt.Sprintf("events: subscriber %q must set a non-nil Handler via TxHandler, GlobalTxHandler, or EffectHandler", name))
+	}
+	if sub.Timeout < 0 {
+		panic(fmt.Sprintf("events: subscriber %q Timeout must not be negative", name))
+	}
+	if sub.MaxAttempts < 0 {
+		panic(fmt.Sprintf("events: subscriber %q MaxAttempts must not be negative", name))
 	}
 	if len(sub.EventTypes) == 0 {
 		panic(fmt.Sprintf("events: subscriber %q must declare at least one EventType", name))
@@ -340,18 +519,12 @@ func (r *SubscriberRegistry) Register(sub Subscriber) {
 		normalizedTypes = append(normalizedTypes, trimmed)
 	}
 
-	queue := strings.TrimSpace(sub.Queue)
-	if queue == "" {
-		queue = DefaultQueue
-	}
-
 	cleanSub := Subscriber{
-		Name:           name,
-		EventTypes:     normalizedTypes,
-		Queue:          queue,
-		HandleTx:       sub.HandleTx,
-		HandleGlobalTx: sub.HandleGlobalTx,
-		HandleEffect:   sub.HandleEffect,
+		Name:        name,
+		EventTypes:  normalizedTypes,
+		Handler:     sub.Handler,
+		Timeout:     sub.Timeout,
+		MaxAttempts: sub.MaxAttempts,
 	}
 
 	r.mu.Lock()
@@ -394,29 +567,6 @@ func (r *SubscriberRegistry) SubscribersFor(eventType string) []Subscriber {
 	return slices.Clone(r.byType[strings.TrimSpace(eventType)])
 }
 
-// Queues returns the sorted unique River queue names declared across all registered subscribers.
-func (r *SubscriberRegistry) Queues() []string {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	seen := make(map[string]bool, len(r.subscribers))
-	var out []string
-	for _, sub := range r.subscribers {
-		q := strings.TrimSpace(sub.Queue)
-		if q == "" {
-			q = DefaultQueue
-		}
-		if !seen[q] {
-			seen[q] = true
-			out = append(out, q)
-		}
-	}
-	r.mu.RUnlock()
-	slices.Sort(out)
-	return out
-}
-
 // Count returns the total number of registered Subscriber definitions.
 func (r *SubscriberRegistry) Count() int {
 	if r == nil {
@@ -427,33 +577,100 @@ func (r *SubscriberRegistry) Count() int {
 	return len(r.subscribers)
 }
 
+func (r *SubscriberRegistry) maxTimeout(txOnly bool) time.Duration {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var maxDur time.Duration
+	for _, sub := range r.subscribers {
+		if txOnly && sub.Mode() == HandlerModeEffect {
+			continue
+		}
+		if sub.Timeout > maxDur {
+			maxDur = sub.Timeout
+		}
+	}
+	return maxDur
+}
+
 func subscriberPairKey(name, eventType string) string {
 	return name + "\x00" + eventType
 }
 
-func subscriberHandlerCount(sub Subscriber) int {
-	setCount := 0
-	if sub.HandleTx != nil {
-		setCount++
+func storedEventFromDeliverArgs(ctx context.Context, args DeliverEventJobArgs) (StoredEvent, error) {
+	payload, err := compactJSONPayload(args.Payload)
+	if err != nil {
+		return StoredEvent{}, fmt.Errorf("%w: payload for %q is not valid JSON: %w", ErrInvalidEvent, args.EventType, err)
 	}
-	if sub.HandleGlobalTx != nil {
-		setCount++
-	}
-	if sub.HandleEffect != nil {
-		setCount++
-	}
-	return setCount
+	return StoredEvent{
+		ID:          args.EventID,
+		Source:      args.Source,
+		Type:        args.EventType,
+		Scope:       args.Scope,
+		TeamID:      args.TeamID,
+		Subject:     args.Subject,
+		OccurredAt:  args.OccurredAt,
+		TraceParent: strings.TrimSpace(args.TraceParent),
+		TraceState:  strings.TrimSpace(args.TraceState),
+		RequestID:   captureRequestID(ctx, args.RequestID),
+		Payload:     payload,
+	}, nil
 }
 
-func claimEventInbox(ctx context.Context, dbtx raw.DBTX, name string, eventID uuid.UUID) (bool, error) {
-	tag, execErr := dbtx.Exec(
-		ctx,
-		`INSERT INTO public.sys_event_inbox (consumer_name, event_id)
+func storedEventFromOutboxArgs(ctx context.Context, args OutboxEventJobArgs) (StoredEvent, error) {
+	payload, err := compactJSONPayload(args.Payload)
+	if err != nil {
+		return StoredEvent{}, fmt.Errorf("%w: payload for %q is not valid JSON: %w", ErrInvalidEvent, args.EventType, err)
+	}
+	return StoredEvent{
+		ID:          args.EventID,
+		Source:      args.Source,
+		Type:        args.EventType,
+		Scope:       args.Scope,
+		TeamID:      args.TeamID,
+		Subject:     args.Subject,
+		OccurredAt:  args.OccurredAt,
+		TraceParent: strings.TrimSpace(args.TraceParent),
+		TraceState:  strings.TrimSpace(args.TraceState),
+		RequestID:   captureRequestID(ctx, args.RequestID),
+		Payload:     payload,
+	}, nil
+}
+
+func storedEventFromPeerArgs(ctx context.Context, args PeerDeliverJobArgs) (StoredEvent, error) {
+	payload, err := compactJSONPayload(args.Payload)
+	if err != nil {
+		return StoredEvent{}, fmt.Errorf("%w: payload for %q is not valid JSON: %w", ErrInvalidEvent, args.EventType, err)
+	}
+	return StoredEvent{
+		ID:          args.EventID,
+		Source:      args.Source,
+		Type:        args.EventType,
+		Scope:       args.Scope,
+		TeamID:      args.TeamID,
+		Subject:     args.Subject,
+		OccurredAt:  args.OccurredAt,
+		TraceParent: strings.TrimSpace(args.TraceParent),
+		TraceState:  strings.TrimSpace(args.TraceState),
+		RequestID:   captureRequestID(ctx, args.RequestID),
+		Payload:     payload,
+	}, nil
+}
+
+func inboxTableRef(schema string) string {
+	return pgx.Identifier{schema, inboxTableName}.Sanitize()
+}
+
+func claimEventInbox(ctx context.Context, dbtx raw.DBTX, schema, name string, eventID uuid.UUID) (bool, error) {
+	query := fmt.Sprintf(
+		`INSERT INTO %s (consumer_name, event_id)
 		 VALUES ($1, $2)
 		 ON CONFLICT (consumer_name, event_id) DO NOTHING`,
-		name,
-		eventID,
+		inboxTableRef(schema),
 	)
+	tag, execErr := dbtx.Exec(ctx, query, name, eventID)
 	if execErr != nil {
 		return false, fmt.Errorf("events: claim sys_event_inbox (%s, %s): %w", name, eventID, execErr)
 	}
@@ -463,13 +680,13 @@ func claimEventInbox(ctx context.Context, dbtx raw.DBTX, name string, eventID uu
 func dispatchSubscriberTx(
 	ctx context.Context,
 	transactor db.TeamTransactor,
-	name string,
+	inboxSchema, name string,
 	handleTx func(ctx context.Context, tx db.Tx, evt StoredEvent) error,
 	evt StoredEvent,
 ) (bool, error) {
 	executed := false
 	err := transactor.WithinTeamTx(ctx, evt.TeamID, nil, func(txCtx context.Context, tx db.Tx) error {
-		claimed, claimErr := claimEventInbox(txCtx, raw.UnwrapTx(tx), name, evt.ID)
+		claimed, claimErr := claimEventInbox(txCtx, raw.UnwrapTx(tx), inboxSchema, name, evt.ID)
 		if claimErr != nil || !claimed {
 			executed = false
 			return claimErr
@@ -489,13 +706,13 @@ func dispatchSubscriberTx(
 func dispatchSubscriberGlobalTx(
 	ctx context.Context,
 	transactor db.GlobalTransactor,
-	name string,
+	inboxSchema, name string,
 	handleGlobalTx func(ctx context.Context, tx db.GlobalTx, evt StoredEvent) error,
 	evt StoredEvent,
 ) (bool, error) {
 	executed := false
 	err := transactor.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		claimed, claimErr := claimEventInbox(txCtx, raw.UnwrapGlobalTx(tx), name, evt.ID)
+		claimed, claimErr := claimEventInbox(txCtx, raw.UnwrapGlobalTx(tx), inboxSchema, name, evt.ID)
 		if claimErr != nil || !claimed {
 			executed = false
 			return claimErr
@@ -515,11 +732,11 @@ func dispatchSubscriberGlobalTx(
 func dispatchSubscriberEffect(
 	ctx context.Context,
 	transactor db.Transactor,
-	name string,
+	inboxSchema, name string,
 	handleEffect func(ctx context.Context, evt StoredEvent) error,
 	evt StoredEvent,
 ) (bool, error) {
-	alreadyProcessed, err := isInboxClaimed(ctx, transactor, name, evt)
+	alreadyProcessed, err := isInboxClaimed(ctx, transactor, inboxSchema, name, evt)
 	if err != nil || alreadyProcessed {
 		return false, err
 	}
@@ -529,21 +746,20 @@ func dispatchSubscriberEffect(
 	// Detach from late job-deadline cancellation so a succeeded external effect still records its inbox claim.
 	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboxClaimTimeout)
 	defer cancel()
-	if err := recordInboxClaim(claimCtx, transactor, name, evt); err != nil {
+	if err := recordInboxClaim(claimCtx, transactor, inboxSchema, name, evt); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func isInboxClaimed(ctx context.Context, transactor db.Transactor, name string, evt StoredEvent) (bool, error) {
+func isInboxClaimed(ctx context.Context, transactor db.Transactor, inboxSchema, name string, evt StoredEvent) (bool, error) {
+	query := fmt.Sprintf(
+		`SELECT 1 FROM %s WHERE consumer_name = $1 AND event_id = $2`,
+		inboxTableRef(inboxSchema),
+	)
 	checkInbox := func(txCtx context.Context, dbtx raw.DBTX) (bool, error) {
 		var marker int
-		scanErr := dbtx.QueryRow(
-			txCtx,
-			`SELECT 1 FROM public.sys_event_inbox WHERE consumer_name = $1 AND event_id = $2`,
-			name,
-			evt.ID,
-		).Scan(&marker)
+		scanErr := dbtx.QueryRow(txCtx, query, name, evt.ID).Scan(&marker)
 		if scanErr != nil {
 			if errors.Is(scanErr, pgx.ErrNoRows) {
 				return false, nil
@@ -554,7 +770,7 @@ func isInboxClaimed(ctx context.Context, transactor db.Transactor, name string, 
 	}
 
 	var alreadyProcessed bool
-	if evt.TeamID == uuid.Nil() {
+	if evt.Scope == ScopeGlobal {
 		err := transactor.WithinGlobalRead(ctx, nil, func(txCtx context.Context, r db.GlobalReader) error {
 			var checkErr error
 			alreadyProcessed, checkErr = checkInbox(txCtx, raw.UnwrapGlobalReader(r))
@@ -570,15 +786,15 @@ func isInboxClaimed(ctx context.Context, transactor db.Transactor, name string, 
 	return alreadyProcessed, err
 }
 
-func recordInboxClaim(ctx context.Context, transactor db.Transactor, name string, evt StoredEvent) error {
-	if evt.TeamID == uuid.Nil() {
+func recordInboxClaim(ctx context.Context, transactor db.Transactor, inboxSchema, name string, evt StoredEvent) error {
+	if evt.Scope == ScopeGlobal {
 		return transactor.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-			_, recErr := claimEventInbox(txCtx, raw.UnwrapGlobalTx(tx), name, evt.ID)
+			_, recErr := claimEventInbox(txCtx, raw.UnwrapGlobalTx(tx), inboxSchema, name, evt.ID)
 			return recErr
 		})
 	}
 	return transactor.WithinTeamTx(ctx, evt.TeamID, nil, func(txCtx context.Context, tx db.Tx) error {
-		_, recErr := claimEventInbox(txCtx, raw.UnwrapTx(tx), name, evt.ID)
+		_, recErr := claimEventInbox(txCtx, raw.UnwrapTx(tx), inboxSchema, name, evt.ID)
 		return recErr
 	})
 }

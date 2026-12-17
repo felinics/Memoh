@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1"

@@ -43,7 +43,7 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{
 		PublicPerIP: 30, PublicPerEmail: 5, AuthAction: 10, Invite: 30,
 	})
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	// Nil mailer enables explicit MANUAL_LINK invitations.
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 

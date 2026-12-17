@@ -63,7 +63,7 @@ func TestUnifiedPasskeyMFARecoveryDeferredOAuthLinkAndRateLimit(t *testing.T) {
 		SessionTTL:         time.Hour,
 		FactorChallengeTTL: 5 * time.Minute,
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
@@ -174,7 +174,7 @@ func TestFinishPasskeyRegistrationRecordsCOSEAlgorithmMetric(t *testing.T) {
 		FirstFactorWindow:  15 * time.Minute,
 		FactorChallengeTTL: 5 * time.Minute,
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, rec, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, rec, clock)
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
 
@@ -252,7 +252,7 @@ func TestTOTPEnrollmentUsesKeyringAndSurvivesKeyRotation(t *testing.T) {
 			StepUpWindow:      5 * time.Minute,
 			FirstFactorWindow: 15 * time.Minute,
 		}
-		security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+		security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 		sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 		return factor.New(factor.Deps{
 			Passkeys: st.Passkeys, MFA: st.MFA, SessionRepo: st.Sessions,
@@ -322,7 +322,7 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 		SessionTTL:         time.Hour,
 		FactorChallengeTTL: 5 * time.Minute,
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 100, AuthAction: 100})
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
@@ -467,7 +467,7 @@ func TestMFAChallengePreservesTicketOnWrongMethodProbe(t *testing.T) {
 		SessionTTL:         time.Hour,
 		FactorChallengeTTL: 5 * time.Minute,
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(redistest.NewFakeRateLimiter(true), nil, shared.RateLimitSettings{PublicPerIP: 100, AuthAction: 100})
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
@@ -592,7 +592,7 @@ func TestPasskeyRegistrationAndStepUpRejectCrossSessionWithoutBurningChallenge(t
 		FirstFactorWindow:  15 * time.Minute,
 		FactorChallengeTTL: 5 * time.Minute,
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
 
@@ -687,7 +687,7 @@ func TestVerifyMFAChallengeDoesNotBurnRecoveryCodeBeforeTicketConsume(t *testing
 		SessionTTL:         time.Hour,
 		FactorChallengeTTL: 5 * time.Minute,
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(redistest.NewFakeRateLimiter(true), nil, shared.RateLimitSettings{PublicPerIP: 100, AuthAction: 100})
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
@@ -798,7 +798,7 @@ func TestPasskeyRegistrationEnforcesPerUserCap(t *testing.T) {
 		FirstFactorWindow:  15 * time.Minute,
 		FactorChallengeTTL: 5 * time.Minute,
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
 

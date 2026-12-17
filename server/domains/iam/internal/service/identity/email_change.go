@@ -39,7 +39,7 @@ func (s *Service) BeginEmailChange(ctx context.Context, actor public.SessionActo
 		s.mailer.LogUnavailable(ctx, "begin_email_change", slog.String("user_id", actor.UserID.String()))
 		return public.EmailChange{}, shared.EmailDeliveryUnavailable("email change")
 	}
-	if s.emailChanges == nil || s.settings.OTPPepper.IsEmpty() || s.globalEvents == nil {
+	if s.emailChanges == nil || s.settings.OTPPepper.IsEmpty() || s.events == nil {
 		return public.EmailChange{}, shared.NotConfigured("email change")
 	}
 	email, err := domain.NormalizeIdentityEmail(rawEmail)
@@ -96,9 +96,9 @@ func (s *Service) beginEmailChangeTx(
 	}
 	if found {
 		// Zero-PII SecurityAlertV1: recipient resolved by UserID downstream.
-		return out, s.globalEvents.PublishGlobalTx(txCtx, tx, events.Envelope{
+		return out, s.events.PublishTx(txCtx, tx, events.Envelope{
 			ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventSecurityAlertV1,
-			Subject: owner.ID.UUID().String(), Time: now,
+			Scope: events.ScopeGlobal, Subject: owner.ID.UUID().String(), Time: now,
 			Data: public.SecurityAlertV1{
 				AlertID:    out.RequestID,
 				UserID:     owner.ID.UUID(),

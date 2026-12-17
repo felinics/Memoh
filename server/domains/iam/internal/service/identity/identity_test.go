@@ -52,7 +52,7 @@ func TestIdentityGDPRErasureNoDeadlockAndCancelRateLimit(t *testing.T) {
 		StepUpWindow: 5 * time.Minute,
 	}
 	admission := iamtest.NewFakeSignupAdmissionHook()
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
@@ -70,7 +70,6 @@ func TestIdentityGDPRErasureNoDeadlockAndCancelRateLimit(t *testing.T) {
 		EmailChanges:    st.EmailChanges,
 		Maintenance:     st.Maintenance,
 		Events:          pub,
-		GlobalEvents:    pub,
 		SignupAdmission: admission,
 		TeamSvc:         teamSvc,
 		Sessions:        sessions,
@@ -171,7 +170,7 @@ func TestCancelEmailChangeBumpsCredentialsRevokedAt(t *testing.T) {
 	settings := shared.CustomerSettings{
 		Admission: public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true},
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
@@ -244,7 +243,7 @@ func TestListSessionsKeysetPagination(t *testing.T) {
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return now })
 	settings := shared.CustomerSettings{}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
 	svc := identity.New(identity.Deps{
 		Users:        st.Users,
@@ -333,7 +332,7 @@ func TestBeginEmailChangeIndependentRateLimitBuckets(t *testing.T) {
 		StepUpWindow:  5 * time.Minute,
 	}
 	mailer := shared.NewOutboundMailer(&iamtest.FakeOutboundMailer{}, enq, nil)
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{
 		PublicPerIP:    3,
 		PublicPerEmail: 2,
@@ -342,7 +341,7 @@ func TestBeginEmailChangeIndependentRateLimitBuckets(t *testing.T) {
 	svc := identity.New(identity.Deps{
 		Users:        st.Users,
 		EmailChanges: st.EmailChanges,
-		GlobalEvents: pub,
+		Events:       pub,
 		Sessions:     sessions,
 		Security:     security,
 		Mailer:       mailer,
@@ -418,7 +417,7 @@ func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return now })
 	settings := shared.CustomerSettings{SessionTTL: 24 * time.Hour}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
 
 	// 1. Login skips suspended and non-owner PENDING_DELETION teams, landing on the healthy ACTIVE team.

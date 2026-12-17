@@ -236,9 +236,9 @@ func ossBenchEventExtension() bootstrap.Extension {
 			reg.Register(events.Subscriber{
 				Name:       ossBenchEventSinkName,
 				EventTypes: []string{iampub.EventTeamAuditRecordedV1},
-				HandleEffect: func(context.Context, events.StoredEvent) error {
+				Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error {
 					return nil
-				},
+				}),
 			})
 		},
 	}

@@ -287,6 +287,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "NotificationsService",
     "StaffService",
     "AuthzService",
+    "EventIngressService",
     "AdminIAMService",
     "AdminAccountService",
     "AdminAuthService",
@@ -314,6 +315,14 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "SubmitWaitlistResponseSchema",
     "ResolveAccessRequestSchema",
     "ResolveAccessResponseSchema",
+    "GetTeamLifecycleStateRequestSchema",
+    "GetTeamLifecycleStateResponseSchema",
+    "GetUserLifecycleStateRequestSchema",
+    "GetUserLifecycleStateResponseSchema",
+    "DeliverRequestSchema",
+    "DeliverResponseSchema",
+    "EventScope",
+    "EventScopeSchema",
   ]) {
     assert.equal(forbidden in customerSdk, false, `customer barrel must not expose ${forbidden}`);
   }
@@ -339,10 +348,10 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     ],
   );
 
-  // Strict message/schema plane isolation: zero .admin. or .authz. descriptors in customer barrel.
+  // Strict message/schema plane isolation: zero .admin., .authz., or .ingress. descriptors in customer barrel.
   const leakedSchemas = exportedKeys
     .filter((k) => /Schema$/.test(k))
-    .filter((k) => /\.(admin|authz)\./.test(customerSdk[k]?.typeName ?? ""));
+    .filter((k) => /\.(admin|authz|ingress)\./.test(customerSdk[k]?.typeName ?? ""));
   assert.deepEqual(leakedSchemas, []);
 
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "template")), false);
@@ -351,11 +360,27 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "notifications", "admin")), false);
 });
 
-test("./internal subpath exposes AuthzService without customer/admin services", () => {
+test("./internal subpath exposes AuthzService and EventIngressService without customer/admin services", () => {
   assert.ok(internalSdk.AuthzService?.method?.resolveAccess);
+  assert.ok(internalSdk.AuthzService?.method?.getTeamLifecycleState);
+  assert.ok(internalSdk.AuthzService?.method?.getUserLifecycleState);
   assert.equal(internalSdk.AuthzService.typeName, "memoh.iam.authz.v1.AuthzService");
   assert.ok(internalSdk.ResolveAccessRequestSchema);
   assert.ok(internalSdk.ResolveAccessResponseSchema);
+  assert.ok(internalSdk.GetTeamLifecycleStateRequestSchema);
+  assert.ok(internalSdk.GetTeamLifecycleStateResponseSchema);
+  assert.ok(internalSdk.GetUserLifecycleStateRequestSchema);
+  assert.ok(internalSdk.GetUserLifecycleStateResponseSchema);
+
+  assert.ok(internalSdk.EventIngressService?.method?.deliver);
+  assert.equal(internalSdk.EventIngressService.typeName, "memoh.events.ingress.v1.EventIngressService");
+  assert.ok(internalSdk.DeliverRequestSchema);
+  assert.ok(internalSdk.DeliverResponseSchema);
+  assert.ok(internalSdk.EventScope);
+  assert.ok(internalSdk.EventScopeSchema);
+  assert.equal(internalSdk.EventScope.UNSPECIFIED, 0);
+  assert.equal(internalSdk.EventScope.TENANT, 1);
+  assert.equal(internalSdk.EventScope.GLOBAL, 2);
 
   for (const forbidden of [
     "SiteService",
@@ -377,7 +402,7 @@ test("./internal subpath exposes AuthzService without customer/admin services", 
     assert.equal(forbidden in internalSdk, false, `./internal must not expose ${forbidden}`);
   }
   const exportedServices = Object.keys(internalSdk).filter((k) => /Service$/.test(k)).sort();
-  assert.deepEqual(exportedServices, ["AuthzService"]);
+  assert.deepEqual(exportedServices, ["AuthzService", "EventIngressService"]);
 });
 
 test("100% export coverage across all generated memoh/* proto files by plane", () => {
@@ -399,7 +424,7 @@ test("100% export coverage across all generated memoh/* proto files by plane", (
     let targetSrc;
     let planeLabel;
 
-    if (rel.includes("/authz/v1/")) {
+    if (rel.includes("/authz/v1/") || rel.startsWith("events/ingress/v1/")) {
       targetBarrel = internalSdk;
       targetSrc = internalSrc;
       planeLabel = "./internal";

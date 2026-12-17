@@ -10,6 +10,7 @@ import (
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -214,11 +215,290 @@ func (x *ResolveAccessResponse) GetCacheTtlSeconds() int32 {
 	return 0
 }
 
+type GetTeamLifecycleStateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Team identifier (TypeID tm_... or raw UUID).
+	TeamId        string `protobuf:"bytes,1,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTeamLifecycleStateRequest) Reset() {
+	*x = GetTeamLifecycleStateRequest{}
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTeamLifecycleStateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTeamLifecycleStateRequest) ProtoMessage() {}
+
+func (x *GetTeamLifecycleStateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTeamLifecycleStateRequest.ProtoReflect.Descriptor instead.
+func (*GetTeamLifecycleStateRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_authz_v1_authz_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetTeamLifecycleStateRequest) GetTeamId() string {
+	if x != nil {
+		return x.TeamId
+	}
+	return ""
+}
+
+type GetTeamLifecycleStateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when a team record exists for team_id.
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// Canonical team TypeID ("tm_...").
+	TeamId string `protobuf:"bytes,2,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	// Team lifecycle status ("ACTIVE", "PENDING_DELETION", or "DELETED"), or empty when not found.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// True when the team is currently under administrative suspension.
+	Suspended bool `protobuf:"varint,4,opt,name=suspended,proto3" json:"suspended,omitempty"`
+	// UTC timestamp when the team was suspended, if currently suspended.
+	SuspendedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=suspended_at,json=suspendedAt,proto3,oneof" json:"suspended_at,omitempty"`
+	// UTC hard-deletion deadline when status is PENDING_DELETION.
+	DeleteAfter *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=delete_after,json=deleteAfter,proto3,oneof" json:"delete_after,omitempty"`
+	// Server UTC timestamp at which the lifecycle snapshot was evaluated.
+	ResolvedAt    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=resolved_at,json=resolvedAt,proto3" json:"resolved_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTeamLifecycleStateResponse) Reset() {
+	*x = GetTeamLifecycleStateResponse{}
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTeamLifecycleStateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTeamLifecycleStateResponse) ProtoMessage() {}
+
+func (x *GetTeamLifecycleStateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTeamLifecycleStateResponse.ProtoReflect.Descriptor instead.
+func (*GetTeamLifecycleStateResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_authz_v1_authz_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetTeamLifecycleStateResponse) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *GetTeamLifecycleStateResponse) GetTeamId() string {
+	if x != nil {
+		return x.TeamId
+	}
+	return ""
+}
+
+func (x *GetTeamLifecycleStateResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *GetTeamLifecycleStateResponse) GetSuspended() bool {
+	if x != nil {
+		return x.Suspended
+	}
+	return false
+}
+
+func (x *GetTeamLifecycleStateResponse) GetSuspendedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SuspendedAt
+	}
+	return nil
+}
+
+func (x *GetTeamLifecycleStateResponse) GetDeleteAfter() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DeleteAfter
+	}
+	return nil
+}
+
+func (x *GetTeamLifecycleStateResponse) GetResolvedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ResolvedAt
+	}
+	return nil
+}
+
+type GetUserLifecycleStateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// User identifier (TypeID usr_... or raw UUID).
+	UserId        string `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetUserLifecycleStateRequest) Reset() {
+	*x = GetUserLifecycleStateRequest{}
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetUserLifecycleStateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetUserLifecycleStateRequest) ProtoMessage() {}
+
+func (x *GetUserLifecycleStateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetUserLifecycleStateRequest.ProtoReflect.Descriptor instead.
+func (*GetUserLifecycleStateRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_authz_v1_authz_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *GetUserLifecycleStateRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+type GetUserLifecycleStateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when a user record exists for user_id.
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// Canonical user TypeID ("usr_...").
+	UserId string `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// User lifecycle status ("ACTIVE", "SUSPENDED", or "DELETED_TOMBSTONE"), or empty when not found.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// True when the user account is suspended.
+	Suspended bool `protobuf:"varint,4,opt,name=suspended,proto3" json:"suspended,omitempty"`
+	// UTC timestamp associated with suspension when suspended is true.
+	SuspendedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=suspended_at,json=suspendedAt,proto3,oneof" json:"suspended_at,omitempty"`
+	// Server UTC timestamp at which the lifecycle snapshot was evaluated.
+	ResolvedAt    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=resolved_at,json=resolvedAt,proto3" json:"resolved_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetUserLifecycleStateResponse) Reset() {
+	*x = GetUserLifecycleStateResponse{}
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetUserLifecycleStateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetUserLifecycleStateResponse) ProtoMessage() {}
+
+func (x *GetUserLifecycleStateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_authz_v1_authz_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetUserLifecycleStateResponse.ProtoReflect.Descriptor instead.
+func (*GetUserLifecycleStateResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_authz_v1_authz_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *GetUserLifecycleStateResponse) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *GetUserLifecycleStateResponse) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *GetUserLifecycleStateResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *GetUserLifecycleStateResponse) GetSuspended() bool {
+	if x != nil {
+		return x.Suspended
+	}
+	return false
+}
+
+func (x *GetUserLifecycleStateResponse) GetSuspendedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SuspendedAt
+	}
+	return nil
+}
+
+func (x *GetUserLifecycleStateResponse) GetResolvedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ResolvedAt
+	}
+	return nil
+}
+
 var File_memoh_iam_authz_v1_authz_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_authz_v1_authz_proto_rawDesc = "" +
 	"\n" +
-	"\x1ememoh/iam/authz/v1/authz.proto\x12\x12memoh.iam.authz.v1\x1a\x1dmemoh/common/v1/options.proto\"\xae\x01\n" +
+	"\x1ememoh/iam/authz/v1/authz.proto\x12\x12memoh.iam.authz.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"\xae\x01\n" +
 	"\x14ResolveAccessRequest\x12!\n" +
 	"\fbearer_token\x18\x01 \x01(\tR\vbearerToken\x12'\n" +
 	"\x0fcredential_kind\x18\x02 \x01(\tR\x0ecredentialKind\x12\x17\n" +
@@ -238,9 +518,35 @@ const file_memoh_iam_authz_v1_authz_proto_rawDesc = "" +
 	"teamStatus\x12 \n" +
 	"\vpermissions\x18\n" +
 	" \x03(\tR\vpermissions\x12*\n" +
-	"\x11cache_ttl_seconds\x18\v \x01(\x05R\x0fcacheTtlSeconds2\x87\x01\n" +
+	"\x11cache_ttl_seconds\x18\v \x01(\x05R\x0fcacheTtlSeconds\"7\n" +
+	"\x1cGetTeamLifecycleStateRequest\x12\x17\n" +
+	"\ateam_id\x18\x01 \x01(\tR\x06teamId\"\xeb\x02\n" +
+	"\x1dGetTeamLifecycleStateResponse\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12\x17\n" +
+	"\ateam_id\x18\x02 \x01(\tR\x06teamId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x1c\n" +
+	"\tsuspended\x18\x04 \x01(\bR\tsuspended\x12B\n" +
+	"\fsuspended_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampH\x00R\vsuspendedAt\x88\x01\x01\x12B\n" +
+	"\fdelete_after\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampH\x01R\vdeleteAfter\x88\x01\x01\x12;\n" +
+	"\vresolved_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"resolvedAtB\x0f\n" +
+	"\r_suspended_atB\x0f\n" +
+	"\r_delete_after\"7\n" +
+	"\x1cGetUserLifecycleStateRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\"\x96\x02\n" +
+	"\x1dGetUserLifecycleStateResponse\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x1c\n" +
+	"\tsuspended\x18\x04 \x01(\bR\tsuspended\x12B\n" +
+	"\fsuspended_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampH\x00R\vsuspendedAt\x88\x01\x01\x12;\n" +
+	"\vresolved_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"resolvedAtB\x0f\n" +
+	"\r_suspended_at2\x9b\x03\n" +
 	"\fAuthzService\x12o\n" +
-	"\rResolveAccess\x12(.memoh.iam.authz.v1.ResolveAccessRequest\x1a).memoh.iam.authz.v1.ResolveAccessResponse\"\t\x8a\xb5\x18\x02\b\x02\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x03BGZEgithub.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1;iamauthzv1b\x06proto3"
+	"\rResolveAccess\x12(.memoh.iam.authz.v1.ResolveAccessRequest\x1a).memoh.iam.authz.v1.ResolveAccessResponse\"\t\x8a\xb5\x18\x02\b\x02\x90\x02\x01\x12\x87\x01\n" +
+	"\x15GetTeamLifecycleState\x120.memoh.iam.authz.v1.GetTeamLifecycleStateRequest\x1a1.memoh.iam.authz.v1.GetTeamLifecycleStateResponse\"\t\x8a\xb5\x18\x02\b\x02\x90\x02\x01\x12\x87\x01\n" +
+	"\x15GetUserLifecycleState\x120.memoh.iam.authz.v1.GetUserLifecycleStateRequest\x1a1.memoh.iam.authz.v1.GetUserLifecycleStateResponse\"\t\x8a\xb5\x18\x02\b\x02\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x03BGZEgithub.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1;iamauthzv1b\x06proto3"
 
 var (
 	file_memoh_iam_authz_v1_authz_proto_rawDescOnce sync.Once
@@ -254,19 +560,33 @@ func file_memoh_iam_authz_v1_authz_proto_rawDescGZIP() []byte {
 	return file_memoh_iam_authz_v1_authz_proto_rawDescData
 }
 
-var file_memoh_iam_authz_v1_authz_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_memoh_iam_authz_v1_authz_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_memoh_iam_authz_v1_authz_proto_goTypes = []any{
-	(*ResolveAccessRequest)(nil),  // 0: memoh.iam.authz.v1.ResolveAccessRequest
-	(*ResolveAccessResponse)(nil), // 1: memoh.iam.authz.v1.ResolveAccessResponse
+	(*ResolveAccessRequest)(nil),          // 0: memoh.iam.authz.v1.ResolveAccessRequest
+	(*ResolveAccessResponse)(nil),         // 1: memoh.iam.authz.v1.ResolveAccessResponse
+	(*GetTeamLifecycleStateRequest)(nil),  // 2: memoh.iam.authz.v1.GetTeamLifecycleStateRequest
+	(*GetTeamLifecycleStateResponse)(nil), // 3: memoh.iam.authz.v1.GetTeamLifecycleStateResponse
+	(*GetUserLifecycleStateRequest)(nil),  // 4: memoh.iam.authz.v1.GetUserLifecycleStateRequest
+	(*GetUserLifecycleStateResponse)(nil), // 5: memoh.iam.authz.v1.GetUserLifecycleStateResponse
+	(*timestamppb.Timestamp)(nil),         // 6: google.protobuf.Timestamp
 }
 var file_memoh_iam_authz_v1_authz_proto_depIdxs = []int32{
-	0, // 0: memoh.iam.authz.v1.AuthzService.ResolveAccess:input_type -> memoh.iam.authz.v1.ResolveAccessRequest
-	1, // 1: memoh.iam.authz.v1.AuthzService.ResolveAccess:output_type -> memoh.iam.authz.v1.ResolveAccessResponse
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	6, // 0: memoh.iam.authz.v1.GetTeamLifecycleStateResponse.suspended_at:type_name -> google.protobuf.Timestamp
+	6, // 1: memoh.iam.authz.v1.GetTeamLifecycleStateResponse.delete_after:type_name -> google.protobuf.Timestamp
+	6, // 2: memoh.iam.authz.v1.GetTeamLifecycleStateResponse.resolved_at:type_name -> google.protobuf.Timestamp
+	6, // 3: memoh.iam.authz.v1.GetUserLifecycleStateResponse.suspended_at:type_name -> google.protobuf.Timestamp
+	6, // 4: memoh.iam.authz.v1.GetUserLifecycleStateResponse.resolved_at:type_name -> google.protobuf.Timestamp
+	0, // 5: memoh.iam.authz.v1.AuthzService.ResolveAccess:input_type -> memoh.iam.authz.v1.ResolveAccessRequest
+	2, // 6: memoh.iam.authz.v1.AuthzService.GetTeamLifecycleState:input_type -> memoh.iam.authz.v1.GetTeamLifecycleStateRequest
+	4, // 7: memoh.iam.authz.v1.AuthzService.GetUserLifecycleState:input_type -> memoh.iam.authz.v1.GetUserLifecycleStateRequest
+	1, // 8: memoh.iam.authz.v1.AuthzService.ResolveAccess:output_type -> memoh.iam.authz.v1.ResolveAccessResponse
+	3, // 9: memoh.iam.authz.v1.AuthzService.GetTeamLifecycleState:output_type -> memoh.iam.authz.v1.GetTeamLifecycleStateResponse
+	5, // 10: memoh.iam.authz.v1.AuthzService.GetUserLifecycleState:output_type -> memoh.iam.authz.v1.GetUserLifecycleStateResponse
+	8, // [8:11] is the sub-list for method output_type
+	5, // [5:8] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_authz_v1_authz_proto_init() }
@@ -274,13 +594,15 @@ func file_memoh_iam_authz_v1_authz_proto_init() {
 	if File_memoh_iam_authz_v1_authz_proto != nil {
 		return
 	}
+	file_memoh_iam_authz_v1_authz_proto_msgTypes[3].OneofWrappers = []any{}
+	file_memoh_iam_authz_v1_authz_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_authz_v1_authz_proto_rawDesc), len(file_memoh_iam_authz_v1_authz_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

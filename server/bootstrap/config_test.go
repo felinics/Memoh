@@ -15,7 +15,9 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -478,7 +480,7 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 	t.Run("effective_worker_concurrency", func(t *testing.T) {
 		t.Parallel()
 
-		// Standard OSS queues: default(8) + scheduler(2) + maintenance(2) + domain_events(12) = 24.
+		// Standard OSS queues: default(8) + scheduler(2) + maintenance(2) + event_relay(4) + domain_events(8) = 24.
 		def := jobs.DefaultWorkerConfig()
 		if got := EffectiveWorkerConcurrency(def, nil); got != 24 {
 			t.Fatalf("EffectiveWorkerConcurrency(default, nil) = %d, want 24", got)
@@ -490,8 +492,9 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 			app.QueueDomainEvents: 20,
 			app.QueueScheduler:    4,
 		}
-		if got := EffectiveWorkerConcurrency(custom, nil); got != 42 {
-			t.Fatalf("EffectiveWorkerConcurrency(custom, nil) = %d, want 42", got)
+		// default(16) + scheduler(4) + maintenance(2) + event_relay(4) + domain_events(20) = 46.
+		if got := EffectiveWorkerConcurrency(custom, nil); got != 46 {
+			t.Fatalf("EffectiveWorkerConcurrency(custom, nil) = %d, want 46", got)
 		}
 
 		extra := map[string]int{
@@ -525,9 +528,9 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 			t.Fatalf("expected WorkerProcessConfig db.max_conns=14 to fail headroom check, got %v", err)
 		}
 
-		// QueueWorkers override domain_events=32 -> 44 workers -> ceil(44 * 0.6) = 27.
+		// QueueWorkers override domain_events=28 -> 44 workers -> ceil(44 * 0.6) = 27.
 		scaled := base
-		scaled.Worker.QueueWorkers = map[string]int{app.QueueDomainEvents: 32}
+		scaled.Worker.QueueWorkers = map[string]int{app.QueueDomainEvents: 28}
 		scaled.DB.MaxConns = 26
 		if err := scaled.Validate(); err == nil ||
 			!strings.Contains(err.Error(), "minimum 27") ||
@@ -639,6 +642,129 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 		badWorker.Events.DeliverTimeout = -time.Second
 		if err := badWorker.Validate(); err == nil || !strings.Contains(err.Error(), "deliver_timeout") {
 			t.Fatalf("expected negative WorkerProcessConfig.Events.DeliverTimeout to fail validation, got %v", err)
+		}
+	})
+
+	t.Run("events_non_dev_secret_and_strict_tls_hygiene", func(t *testing.T) {
+		t.Parallel()
+
+		makeValidEventsCfg := func() events.Config {
+			cliCfg := rpckit.DefaultClientConfig("https://agent-core.memoh.example:19090")
+			cliCfg.SharedSecret = config.NewSecret("prod-peer-internal-secret-2026-strong")
+			return events.Config{
+				PeerName: "control-plane",
+				Peers: []events.OutboundPeerConfig{{
+					Name:              "agent-core",
+					Client:            cliCfg,
+					PeerToken:         config.NewSecret("prod-outbound-peer-token-2026-strong"),
+					EventTypePrefixes: []string{"iam.team."},
+				}},
+				IngressPeers: []events.IngressPeerPolicy{{
+					Name:                "agent-core",
+					SharedSecret:        config.NewSecret("prod-ingress-peer-token-2026-strong"),
+					AllowedSources:      []string{"agent-core"},
+					AllowedTypePrefixes: []string{"agentcore."},
+				}},
+			}
+		}
+
+		// Valid hardened production events config passes across AllInOne, API, and Worker configs.
+		validAll := loadHardenedNonDevAllInOneConfig(t)
+		validAll.Events = makeValidEventsCfg()
+		if err := validAll.Validate(); err != nil {
+			t.Fatalf("valid non-dev AllInOneConfig.Events failed: %v", err)
+		}
+		if err := validAll.ToAPIConfig().Validate(); err != nil {
+			t.Fatalf("valid non-dev APIConfig.Events failed: %v", err)
+		}
+		if err := validAll.ToWorkerProcessConfig().Validate(); err != nil {
+			t.Fatalf("valid non-dev WorkerProcessConfig.Events failed: %v", err)
+		}
+
+		// Empty client.shared_secret fails validation across all configs.
+		emptySecret := loadHardenedNonDevAllInOneConfig(t)
+		emptySecret.Events = makeValidEventsCfg()
+		emptySecret.Events.Peers[0].Client.SharedSecret = config.Secret{}
+		if err := emptySecret.Validate(); err == nil || !strings.Contains(err.Error(), "shared_secret") {
+			t.Fatalf("expected empty peers[0].client.shared_secret to fail AllInOneConfig, got %v", err)
+		}
+		if err := emptySecret.ToWorkerProcessConfig().Validate(); err == nil || !strings.Contains(err.Error(), "shared_secret") {
+			t.Fatalf("expected empty peers[0].client.shared_secret to fail WorkerProcessConfig, got %v", err)
+		}
+
+		// Weak/dev secrets in non-dev fail across API, Worker, and AllInOne configs.
+		badCases := []struct {
+			name    string
+			mutate  func(*events.Config)
+			wantSub string
+		}{
+			{
+				name: "default_dev_internal_secret_on_peer_client",
+				mutate: func(e *events.Config) {
+					e.Peers[0].Client.SharedSecret = config.NewSecret(DevInternalRPCSharedSecret)
+				},
+				wantSub: "events.peers[0].client.shared_secret",
+			},
+			{
+				name: "weak_dev_peer_token",
+				mutate: func(e *events.Config) {
+					e.Peers[0].PeerToken = config.NewSecret("dev-peer-token")
+				},
+				wantSub: "events.peers[0].peer_token",
+			},
+			{
+				name: "weak_dev_ingress_secret",
+				mutate: func(e *events.Config) {
+					e.IngressPeers[0].SharedSecret = config.NewSecret("dev-ingress-secret")
+				},
+				wantSub: "events.ingress_peers[0].shared_secret",
+			},
+			{
+				name: "plain_http_peer_url_under_strict_tls",
+				mutate: func(e *events.Config) {
+					e.Peers[0].Client.BaseURL = "http://agent-core.memoh.example:19090"
+				},
+				wantSub: "events.peers[0].client.base_url",
+			},
+			{
+				name: "loopback_peer_url_under_strict_tls",
+				mutate: func(e *events.Config) {
+					e.Peers[0].Client.BaseURL = "https://127.0.0.1:19090"
+				},
+				wantSub: "events.peers[0].client.base_url",
+			},
+		}
+		for _, tc := range badCases {
+			cfg := loadHardenedNonDevAllInOneConfig(t)
+			ev := makeValidEventsCfg()
+			tc.mutate(&ev)
+			cfg.Events = ev
+
+			if err := cfg.ToAPIConfig().Validate(); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("%s: APIConfig.Validate() = %v, want substring %q", tc.name, err, tc.wantSub)
+			}
+			if err := cfg.ToWorkerProcessConfig().Validate(); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("%s: WorkerProcessConfig.Validate() = %v, want substring %q", tc.name, err, tc.wantSub)
+			}
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("%s: AllInOneConfig.Validate() = %v, want substring %q", tc.name, err, tc.wantSub)
+			}
+		}
+
+		// private_network relaxes strictTLS URL check on peer base_url while still rejecting weak dev secrets.
+		priv := loadHardenedNonDevAllInOneConfig(t)
+		priv.Security.TransportMode = TransportModePrivateNetwork
+		priv.Events = makeValidEventsCfg()
+		priv.Events.Peers[0].Client.BaseURL = "http://10.0.1.25:19090"
+		if err := priv.ToAPIConfig().Validate(); err != nil {
+			t.Fatalf("private_network non-dev HTTP peer URL should pass APIConfig.Validate(): %v", err)
+		}
+		if err := priv.ToWorkerProcessConfig().Validate(); err != nil {
+			t.Fatalf("private_network non-dev HTTP peer URL should pass WorkerProcessConfig.Validate(): %v", err)
+		}
+		priv.Events.Peers[0].Client.SharedSecret = config.NewSecret("dev-secret")
+		if err := priv.ToWorkerProcessConfig().Validate(); err == nil || !strings.Contains(err.Error(), "events.peers[0].client.shared_secret") {
+			t.Fatalf("private_network non-dev weak peer secret must still fail, got %v", err)
 		}
 	})
 }

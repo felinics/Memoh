@@ -213,6 +213,7 @@ func (s *Service) emitItemCreatedEffects(txCtx context.Context, tx db.Tx, saved 
 			ID:      uuid.NewV7(),
 			Source:  public.EventSource,
 			Type:    public.EventItemCreatedV1,
+			Scope:   events.ScopeTenant,
 			TeamID:  saved.TeamID,
 			Subject: saved.ID.String(),
 			Time:    saved.CreatedAt,

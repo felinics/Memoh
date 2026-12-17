@@ -81,6 +81,7 @@ func TestRegisterRetentionCleanupSpecDefaultsAndOverrides(t *testing.T) {
 	customSpec := retentionCleanupSpec(
 		nil,
 		WithRetentionQueue("maintenance"),
+		WithRetentionInboxSchema("agent_core"),
 		WithRetentionWindow(30*24*time.Hour),
 		WithRetentionInterval(12*time.Hour),
 		WithRetentionClock(func() time.Time { return fixedNow }),
@@ -107,7 +108,7 @@ func TestRegisterRetentionCleanupSpecDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
-func TestPurgeEventInboxBatchSQLArgsZeroRowsLimitDefaultAndErrors(t *testing.T) {
+func TestPurgeEventInboxBatchSQLArgsZeroRowsLimitDefaultAndCustomSchema(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -140,7 +141,7 @@ func TestPurgeEventInboxBatchSQLArgsZeroRowsLimitDefaultAndErrors(t *testing.T) 
 	}
 	wantLimits := []int{defaultRetentionBatchLimit, defaultRetentionBatchLimit, 250}
 	for i, c := range inboxTx.calls {
-		if !strings.Contains(c.sql, "DELETE FROM public.sys_event_inbox") || !strings.Contains(c.sql, "processed_at < $1") {
+		if !strings.Contains(c.sql, `DELETE FROM "public"."sys_event_inbox"`) || !strings.Contains(c.sql, "processed_at < $1") {
 			t.Fatalf("inbox call[%d] unexpected SQL: %s", i, c.sql)
 		}
 		gotTS, okTS := c.args[0].(time.Time)
@@ -150,14 +151,28 @@ func TestPurgeEventInboxBatchSQLArgsZeroRowsLimitDefaultAndErrors(t *testing.T) 
 		}
 	}
 
-	// 2. SQL execution errors propagate cleanly.
+	// 2. Custom inbox schema targeting and invalid schema rejection.
+	customTx := &fakeRetentionTx{rowsPerCall: []int64{4}}
+	customTr := &fakeRetentionTransactor{tx: customTx}
+	nCustom, err := PurgeEventInboxBatchInSchema(ctx, customTr, "agent_core", wantUTC, 50)
+	if err != nil || nCustom != 4 {
+		t.Fatalf("PurgeEventInboxBatchInSchema(agent_core) = (%d, %v), want (4, nil)", nCustom, err)
+	}
+	if !strings.Contains(customTx.calls[0].sql, `DELETE FROM "agent_core"."sys_event_inbox"`) {
+		t.Fatalf("custom schema SQL = %s, want agent_core.sys_event_inbox", customTx.calls[0].sql)
+	}
+	if _, err := PurgeEventInboxBatchInSchema(ctx, customTr, "bad;schema", wantUTC, 50); err == nil {
+		t.Fatal("expected invalid schema identifier to fail PurgeEventInboxBatchInSchema")
+	}
+
+	// 3. SQL execution errors propagate cleanly.
 	boom := errors.New("simulated pg error")
 	errTr := &fakeRetentionTransactor{tx: &fakeRetentionTx{err: boom}}
 	if _, err := PurgeEventInboxBatch(ctx, errTr, wantUTC, 10); !errors.Is(err, boom) {
 		t.Fatalf("PurgeEventInboxBatch error = %v, want %v", err, boom)
 	}
 
-	// 3. Registered periodic cleanup executes via RunPeriodic with computed cutoff (now - retention).
+	// 4. Registered periodic cleanup executes via RunPeriodic with computed cutoff (now - retention).
 	fixedNow := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	window := 30 * 24 * time.Hour
 	periodicTx := &fakeRetentionTx{rowsPerCall: []int64{3}}
@@ -167,6 +182,7 @@ func TestPurgeEventInboxBatchSQLArgsZeroRowsLimitDefaultAndErrors(t *testing.T) 
 	RegisterRetentionCleanup(
 		reg,
 		periodicTr,
+		WithRetentionInboxSchema("agent_core"),
 		WithRetentionWindow(window),
 		WithRetentionClock(func() time.Time { return fixedNow }),
 	)
@@ -175,6 +191,9 @@ func TestPurgeEventInboxBatchSQLArgsZeroRowsLimitDefaultAndErrors(t *testing.T) 
 	}
 	if len(periodicTx.calls) != 1 {
 		t.Fatalf("periodic cleanup exec calls = %d, want 1", len(periodicTx.calls))
+	}
+	if !strings.Contains(periodicTx.calls[0].sql, `DELETE FROM "agent_core"."sys_event_inbox"`) {
+		t.Fatalf("periodic custom schema SQL = %s, want agent_core.sys_event_inbox", periodicTx.calls[0].sql)
 	}
 	wantCutoff := fixedNow.Add(-window)
 	gotCutoff, _ := periodicTx.calls[0].args[0].(time.Time)

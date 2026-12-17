@@ -1,6 +1,7 @@
 package public
 
 import (
+	"context"
 	"time"
 	"uuid"
 
@@ -60,6 +61,48 @@ type RotatedSession struct {
 	Token string `json:"-"`
 	// ExpiresAt records when the rotated session expires in UTC.
 	ExpiresAt time.Time
+}
+
+// TeamLifecycleState carries a minimal, secret-free team lifecycle snapshot for internal reconciliation.
+type TeamLifecycleState struct {
+	// Found reports whether a team record exists for TeamID.
+	Found bool
+	// TeamID is the canonical typed identifier of the queried team.
+	TeamID TeamID
+	// Status records the team lifecycle state (ACTIVE, PENDING_DELETION, or DELETED), or empty when not found.
+	Status TeamStatus
+	// Suspended reports whether the team is currently under administrative suspension.
+	Suspended bool
+	// SuspendedAt records when the team was suspended in UTC, if currently suspended.
+	SuspendedAt *time.Time
+	// DeleteAfter records the hard-deletion deadline in UTC when Status is PENDING_DELETION.
+	DeleteAfter *time.Time
+	// ResolvedAt records the server UTC timestamp at which the snapshot was evaluated.
+	ResolvedAt time.Time
+}
+
+// UserLifecycleState carries a minimal, secret-free user lifecycle snapshot for internal reconciliation.
+type UserLifecycleState struct {
+	// Found reports whether a user record exists for UserID.
+	Found bool
+	// UserID is the canonical typed identifier of the queried user.
+	UserID UserID
+	// Status records the user lifecycle state (ACTIVE, SUSPENDED, or DELETED_TOMBSTONE), or empty when not found.
+	Status UserStatus
+	// Suspended reports whether the user account is suspended.
+	Suspended bool
+	// SuspendedAt records the suspension timestamp in UTC when Suspended is true.
+	SuspendedAt *time.Time
+	// ResolvedAt records the server UTC timestamp at which the snapshot was evaluated.
+	ResolvedAt time.Time
+}
+
+// LifecycleReader exposes headless read-only team and user lifecycle snapshots for out-of-process or background reconciliation.
+type LifecycleReader interface {
+	// GetTeamLifecycleState returns the authoritative lifecycle snapshot for teamID.
+	GetTeamLifecycleState(ctx context.Context, teamID TeamID) (TeamLifecycleState, error)
+	// GetUserLifecycleState returns the authoritative lifecycle snapshot for userID.
+	GetUserLifecycleState(ctx context.Context, userID UserID) (UserLifecycleState, error)
 }
 
 // IsEmailChangeCancelTokenShape validates the checksummed structure of an email change cancel token.

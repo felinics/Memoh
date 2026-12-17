@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package memoh.iam.authz.v1;
 
+import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1;iamauthzv1";
@@ -27,12 +28,66 @@ message ResolveAccessResponse {
   int32 cache_ttl_seconds = 11;
 }
 
-// AuthzService exposes :19090 H2C bearer verification and team-scope resolution for trusted data-plane gateways.
+message GetTeamLifecycleStateRequest {
+  // Team identifier (TypeID tm_... or raw UUID).
+  string team_id = 1;
+}
+
+message GetTeamLifecycleStateResponse {
+  // True when a team record exists for team_id.
+  bool found = 1;
+  // Canonical team TypeID ("tm_...").
+  string team_id = 2;
+  // Team lifecycle status ("ACTIVE", "PENDING_DELETION", or "DELETED"), or empty when not found.
+  string status = 3;
+  // True when the team is currently under administrative suspension.
+  bool suspended = 4;
+  // UTC timestamp when the team was suspended, if currently suspended.
+  optional google.protobuf.Timestamp suspended_at = 5;
+  // UTC hard-deletion deadline when status is PENDING_DELETION.
+  optional google.protobuf.Timestamp delete_after = 6;
+  // Server UTC timestamp at which the lifecycle snapshot was evaluated.
+  google.protobuf.Timestamp resolved_at = 7;
+}
+
+message GetUserLifecycleStateRequest {
+  // User identifier (TypeID usr_... or raw UUID).
+  string user_id = 1;
+}
+
+message GetUserLifecycleStateResponse {
+  // True when a user record exists for user_id.
+  bool found = 1;
+  // Canonical user TypeID ("usr_...").
+  string user_id = 2;
+  // User lifecycle status ("ACTIVE", "SUSPENDED", or "DELETED_TOMBSTONE"), or empty when not found.
+  string status = 3;
+  // True when the user account is suspended.
+  bool suspended = 4;
+  // UTC timestamp associated with suspension when suspended is true.
+  optional google.protobuf.Timestamp suspended_at = 5;
+  // Server UTC timestamp at which the lifecycle snapshot was evaluated.
+  google.protobuf.Timestamp resolved_at = 6;
+}
+
+// AuthzService exposes :19090 H2C bearer verification and headless lifecycle snapshots for trusted internal workloads.
 service AuthzService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
 
   // ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
   rpc ResolveAccess(ResolveAccessRequest) returns (ResolveAccessResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  // GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
+  rpc GetTeamLifecycleState(GetTeamLifecycleStateRequest) returns (GetTeamLifecycleStateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  // GetUserLifecycleState reads authoritative user lifecycle status without requiring a customer bearer credential.
+  rpc GetUserLifecycleState(GetUserLifecycleStateRequest) returns (GetUserLifecycleStateResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
   }

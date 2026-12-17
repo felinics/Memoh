@@ -362,7 +362,7 @@ func TestTeamScopedPATRejectsAndStripsNonSelfAccountPermissions(t *testing.T) {
 	tx := &dbtest.FakeTeamTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
-	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 	svc := credential.New(credential.Deps{
 		Tx:          tx,
 		GlobalTx:    globalTx,
@@ -534,7 +534,7 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testin
 	tx := &dbtest.FakeTeamTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
-	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 
 	newSvc := func(credEnv string) *credential.Service {
 		return credential.New(credential.Deps{
@@ -719,7 +719,7 @@ func TestGetGrantableScopes(t *testing.T) {
 	tx := &dbtest.FakeTeamTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
-	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 
 	svc := credential.New(credential.Deps{
 		Tx:          tx,

@@ -230,7 +230,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	cfg.OTPPepper = config.NewSecret(uuid.NewV4().String())
 	mail := &lifecycleMailRecorder{}
 	jobEnq := &jobstest.FakeEnqueuer{}
-	pub := events.NewTxPublisher(jobEnq, events.NewSubscriberRegistry())
+	pub := events.NewTxPublisher(jobEnq)
 	admission := iamtest.NewFakeSignupAdmissionHook()
 
 	mod := iam.New(cfg, iam.Dependencies{

@@ -249,7 +249,7 @@ func (s *Service) transferOwnershipTx(txCtx context.Context, tx db.Tx, in public
 		if s.events != nil {
 			if pubErr := s.events.PublishTx(txCtx, tx, events.Envelope{
 				ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamOwnershipTransferredV1,
-				TeamID: in.TeamID.UUID(), Subject: in.TeamID.String(), Time: evt.TransferredAt,
+				Scope: events.ScopeTenant, TeamID: in.TeamID.UUID(), Subject: in.TeamID.String(), Time: evt.TransferredAt,
 				Data: evt,
 			}); pubErr != nil {
 				return pubErr
@@ -302,7 +302,7 @@ func (s *Service) persistAddedMember(ctx context.Context, tx db.Tx, in public.Te
 	}
 	return member, s.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamMemberAddedV1,
-		TeamID: member.TeamID.UUID(), Subject: member.UserID.String(), Time: evt.JoinedAt,
+		Scope: events.ScopeTenant, TeamID: member.TeamID.UUID(), Subject: member.UserID.String(), Time: evt.JoinedAt,
 		Data: evt,
 	})
 }

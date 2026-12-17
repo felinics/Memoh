@@ -33,8 +33,10 @@ const (
 	serviceNameAuthz      = "AuthzService"
 )
 
-// AuthIdentityService is the narrow identity sub-service contract used by AuthHandler.
+// AuthIdentityService is the narrow identity sub-service contract used by AuthHandler
+// and internal lifecycle reconciliation reads on AuthzHandler.
 type AuthIdentityService interface {
+	public.LifecycleReader
 	SendEmailOTP(ctx context.Context, in public.SendEmailOTPInput, acceptLang string) (public.SendEmailOTPResult, error)
 	VerifyEmailOTP(ctx context.Context, in public.VerifyEmailOTPInput) (public.LoginResult, error)
 	RegisterWithPassword(ctx context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error)
@@ -198,7 +200,7 @@ func New(svcs Services, opts Options) *Handlers {
 		Account:    &AccountHandler{identity: svcs.AccountIdentity, factor: svcs.AccountFactor, federation: svcs.AccountFederation, options: opts},
 		Team:       &TeamHandler{svc: svcs.Team},
 		Credential: &CredentialHandler{svc: svcs.Credential},
-		Authz:      &AuthzHandler{svc: svcs.Authz},
+		Authz:      &AuthzHandler{svc: svcs.Authz, lifecycle: svcs.AuthIdentity},
 		oauth:      &customerOAuthRoutes{federation: svcs.AuthFederation, providers: svcs.Providers, options: opts},
 		options:    opts,
 		providers:  svcs.Providers,

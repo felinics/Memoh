@@ -88,7 +88,7 @@ func newSignupHarness(
 		PublicPerIP: 100, PublicPerEmail: 20, AuthAction: 20, Invite: 30,
 	})
 	mailer := shared.NewOutboundMailer(nil, enq, nil)
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, mailer, rates, clock, settings)
 
 	teamSvc := team.New(team.Deps{
@@ -106,7 +106,7 @@ func newSignupHarness(
 		InstanceState: st.InstanceState, Teams: st.Teams, TeamMembers: st.Teams,
 		SessionRepo: st.Sessions, OTP: st.OTP, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
 		EmailChanges: st.EmailChanges, Maintenance: st.Maintenance,
-		Events: pub, GlobalEvents: pub, SignupAdmission: admission,
+		Events: pub, SignupAdmission: admission,
 		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
 		Mailer: mailer, Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})

@@ -1,0 +1,99 @@
+package identity
+
+import (
+	"context"
+	"time"
+
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+
+// GetTeamLifecycleState reads authoritative team lifecycle status inside a single-team
+// forced-RLS read transaction without exposing secrets or requiring a customer bearer token.
+func (s *Service) GetTeamLifecycleState(ctx context.Context, teamID public.TeamID) (public.TeamLifecycleState, error) {
+	if teamID.IsZero() {
+		return public.TeamLifecycleState{}, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+	}
+	if s.tx == nil || s.teams == nil {
+		return public.TeamLifecycleState{}, shared.NotConfigured("team repository")
+	}
+	now := s.clock.Now().UTC()
+	var team public.Team
+	err := db.SingleTeamRead(ctx, s.tx, teamID.UUID(), func(rCtx context.Context, r db.Reader) error {
+		var readErr error
+		team, readErr = s.teams.GetTeamByID(rCtx, r, teamID)
+		return readErr
+	})
+	if err != nil {
+		if shared.HasCode(err, public.CodeTeamNotFound) {
+			return public.TeamLifecycleState{
+				Found:      false,
+				TeamID:     teamID,
+				ResolvedAt: now,
+			}, nil
+		}
+		return public.TeamLifecycleState{}, err
+	}
+	return public.TeamLifecycleState{
+		Found:       true,
+		TeamID:      team.ID,
+		Status:      team.Status,
+		Suspended:   team.IsSuspended(),
+		SuspendedAt: cloneUTCTimePtr(team.SuspendedAt),
+		DeleteAfter: cloneUTCTimePtr(team.DeleteAfter),
+		ResolvedAt:  now,
+	}, nil
+}
+
+// GetUserLifecycleState reads authoritative user lifecycle status from public.iam_users
+// without querying credential/secret tables or requiring a customer bearer token.
+func (s *Service) GetUserLifecycleState(ctx context.Context, userID public.UserID) (public.UserLifecycleState, error) {
+	if userID.IsZero() {
+		return public.UserLifecycleState{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	if (s.globalRead == nil && s.sessions == nil) || s.users == nil {
+		return public.UserLifecycleState{}, shared.NotConfigured("user repository")
+	}
+	now := s.clock.Now().UTC()
+	var user public.User
+	err := s.readGlobal(ctx, func(rCtx context.Context, r db.GlobalReader) error {
+		var readErr error
+		user, readErr = s.users.GetUserByID(rCtx, r, userID)
+		return readErr
+	})
+	if err != nil {
+		if shared.HasCode(err, public.CodeUserNotFound) {
+			return public.UserLifecycleState{
+				Found:      false,
+				UserID:     userID,
+				ResolvedAt: now,
+			}, nil
+		}
+		return public.UserLifecycleState{}, err
+	}
+	suspended := user.Status == public.UserSuspended
+	var suspendedAt *time.Time
+	if suspended && !user.UpdatedAt.IsZero() {
+		t := user.UpdatedAt.UTC()
+		suspendedAt = &t
+	}
+	return public.UserLifecycleState{
+		Found:       true,
+		UserID:      user.ID,
+		Status:      user.Status,
+		Suspended:   suspended,
+		SuspendedAt: suspendedAt,
+		ResolvedAt:  now,
+	}, nil
+}
+
+func cloneUTCTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}

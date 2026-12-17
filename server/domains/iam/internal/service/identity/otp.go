@@ -722,7 +722,7 @@ func (s *Service) provisionInTeam(ctx context.Context, tx db.Tx, in VerifiedSign
 	}
 	if pubErr := s.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventUserCreatedV1,
-		TeamID: teamID.UUID(), Subject: user.ID.String(), Time: now,
+		Scope: events.ScopeGlobal, TeamID: uuid.Nil(), Subject: user.ID.String(), Time: now,
 		Data: userCreatedEvt,
 	}); pubErr != nil {
 		return public.LoginResult{}, pubErr

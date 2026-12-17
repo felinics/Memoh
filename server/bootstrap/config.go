@@ -70,6 +70,7 @@ type APIConfig struct {
 	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
 	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
+	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery, inbox schema, peer relay, and :19090 ingress allowlist settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
 	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
 	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
@@ -133,6 +134,7 @@ func DefaultAPIConfig() APIConfig {
 		DB:            db.DefaultPoolConfig(),
 		Redis:         redisCfg,
 		Storage:       storage.DefaultConfig(),
+		Events:        events.DefaultConfig(),
 		I18N:          i18n.DefaultConfig(),
 		IAM:           iam.DefaultConfig(),
 		Notifications: notifications.DefaultConfig(),
@@ -256,6 +258,7 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
 		c.Storage.ValidateEnvWithTransport(isDev, allowPrivate),
+		c.Events.Validate(),
 		i18nCfg.Validate(),
 		resolved.IAM.ValidateWithOptions(iam.ValidateOptions{
 			IsDev:            isDev,
@@ -329,6 +332,7 @@ func (c WorkerProcessConfig) ValidateWithOptions(opts ValidateOptions) error {
 		if strictTLS {
 			errs = append(errs, validateNonDevIAMURLs(c.Env, &resolved.IAM)...)
 		}
+		errs = append(errs, validateNonDevEventsConfig(c.Env, strictTLS, c.Events)...)
 		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "db.dsn", c.DB.DSN)...)
 	}
 	return errors.Join(errs...)
@@ -348,6 +352,7 @@ func (c AllInOneConfig) ToAPIConfig() APIConfig {
 		DB:            c.DB,
 		Redis:         c.Redis,
 		Storage:       c.Storage,
+		Events:        c.Events,
 		I18N:          c.I18N,
 		IAM:           c.IAM,
 		Notifications: c.Notifications,
@@ -417,7 +422,6 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.ToAPIConfig().ValidateWithOptions(opts),
 		effMigrator.Validate(),
 		c.Worker.Validate(),
-		c.Events.Validate(),
 	}
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "worker_db", c.WorkerDB)...)
 	workerPoolLabel := "worker_db.max_conns"
@@ -458,8 +462,43 @@ func validateAPINonDevRules(c APIConfig, resolvedIAM *iam.Config, isDev, strictT
 	if strictTLS {
 		errs = append(errs, validateNonDevIAMURLs(c.Env, resolvedIAM)...)
 	}
+	errs = append(errs, validateNonDevEventsConfig(c.Env, strictTLS, c.Events)...)
 	errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "db.dsn", c.DB.DSN)...)
 	return errs
+}
+
+func validateNonDevEventsConfig(env string, strictTLS bool, cfg events.Config) []error {
+	var errs []error
+	for i, peer := range cfg.Peers {
+		if err := validateNonDevEventSecret(env, fmt.Sprintf("events.peers[%d].client.shared_secret", i), peer.Client.SharedSecret); err != nil {
+			errs = append(errs, err)
+		}
+		if err := validateNonDevEventSecret(env, fmt.Sprintf("events.peers[%d].peer_token", i), peer.PeerToken); err != nil {
+			errs = append(errs, err)
+		}
+		if strictTLS {
+			if err := ValidateNonDevURL(env, fmt.Sprintf("events.peers[%d].client.base_url", i), peer.Client.BaseURL); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	for i, pol := range cfg.IngressPeers {
+		if err := validateNonDevEventSecret(env, fmt.Sprintf("events.ingress_peers[%d].shared_secret", i), pol.SharedSecret); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
+func validateNonDevEventSecret(env, label string, secret config.Secret) error {
+	if secret.IsEmpty() {
+		return nil
+	}
+	raw := secret.ExposeSecret()
+	if raw == DevInternalRPCSharedSecret || config.IsWeakDevSecret(raw) {
+		return fmt.Errorf("%s must not use a dev or placeholder secret in %q environment", label, env)
+	}
+	return nil
 }
 
 func validateEnabledListenerAddrs(c APIConfig) error {

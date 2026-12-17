@@ -50,9 +50,9 @@ func TestIAMLifecycleCleanupPostgres18(t *testing.T) {
 			reg.Register(events.Subscriber{
 				Name:       "test.oss_lifecycle_audit_capture",
 				EventTypes: []string{iampub.EventTeamAuditRecordedV1},
-				HandleTx: func(_ context.Context, _ db.Tx, _ events.StoredEvent) error {
+				Handler: events.TxHandler(func(_ context.Context, _ db.Tx, _ events.StoredEvent) error {
 					return nil
-				},
+				}),
 			})
 		}),
 	)
@@ -186,7 +186,7 @@ func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
 	assertBrowserSession(t, f.pg, owner, "AAL1", true)
 	collision, _ := f.beginChange(t, owner, takenEmail, true)
 	admin := f.adminRO.RawPool()
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'=$1 AND args->>'subject'=$2 AND args->'payload'->>'alert_kind'=$3`, iampub.EventSecurityAlertV1, takenUserID, string(iampub.SecurityAlertEmailChangeCollision)), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind'=$4`, events.OutboxEventJobKind, iampub.EventSecurityAlertV1, takenUserID, string(iampub.SecurityAlertEmailChangeCollision)), 1)
 	eventuallyCount(t, admin, `SELECT count(*) FROM notif_inbox_items WHERE recipient_user_id=$1 AND category='SECURITY'`, 1, takenUserID)
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 OR new_email_normalized=$2`, collision.GetRequestId(), takenEmail), 0)
 	_, err := owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: collision.GetRequestId(), NewEmailCode: "123456"})
@@ -271,7 +271,7 @@ func (f lifecycleFixture) teamLifecycle(t *testing.T) {
 	_, err = other.RestoreTeam(harness.TeamContext(ctx, team), &iamv1.RestoreTeamRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
 	admin := f.adminRO.RawPool()
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'team_id'=$1 AND args->>'event_type'='iam.team.deleted.v1'`, teamID.String()), 0)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'team_id'=$2 AND args->>'event_type'='iam.team.deleted.v1'`, events.OutboxEventJobKind, teamID.String()), 0)
 	restored, err := owner.RestoreTeam(harness.TeamContext(ctx, team), &iamv1.RestoreTeamRequest{})
 	if got := harness.Must(t, restored, err).GetTeam(); got.GetStatus() != string(iampub.TeamActive) || got.GetDeleteAfter() != nil {
 		t.Fatal("restore did not reactivate the team and clear its deadline")
@@ -300,7 +300,7 @@ func (f lifecycleFixture) teamLifecycle(t *testing.T) {
 		t.Fatalf("ParseTeamInvitationUUID(%q): %v", invitation.GetId(), err)
 	}
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations WHERE id=$1 AND status='REVOKED'`, invitationUUID), 1)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'team_id'=$1 AND args->>'event_type'='iam.team.deleted.v1'`, teamID.String()), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'team_id'=$2 AND args->>'event_type'='iam.team.deleted.v1'`, events.OutboxEventJobKind, teamID.String()), 1)
 	keyHash := crypto.SHA256Sum(key.GetRawKey())
 	f.assertLocatorAbsent(t, authctx.CredentialTeamAPIKey, keyHash[:])
 }
@@ -364,7 +364,7 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 	}
 	admin := f.adminRO.RawPool()
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM "iam_team_members" WHERE user_id=$1`, userID), 2)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'='iam.team.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$1`, userID), 0)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.team.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$2`, events.OutboxEventJobKind, userID), 0)
 	inviteAndAccept(t, owner, other, team, otherEmail, "MEMBER", f.mailer)
 	transfer, err := owner.TransferTeamOwnership(harness.TeamContext(ctx, team), &iamv1.TransferTeamOwnershipRequest{UserId: otherLogin.GetUser().GetId()})
 	harness.Must(t, transfer, err)
@@ -385,10 +385,23 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 	f.assertLocatorAbsent(t, authctx.CredentialPAT, patDigest[:])
 	f.assertErasedAccount(t, userID, email, name, change.GetRequestId())
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM "iam_team_members" WHERE user_id=$1`, userID), 0)
-	eventuallyCount(t, admin, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'='iam.team.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$1`, 2, userID)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.team.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$2`, events.OutboxEventJobKind, userID), 2)
+	eventuallyCount(
+		t,
+		admin,
+		`SELECT count(*) FROM public.river_job j
+		 JOIN public.sys_event_inbox i ON i.event_id::text = j.args->>'event_id' AND i.consumer_name = $1
+		 WHERE j.kind = $2
+		   AND j.state = 'completed'
+		   AND j.args->>'event_type' = 'iam.team.audit.v1'
+		   AND j.args->'payload'->>'action' = 'iam.member.removed_on_account_delete'
+		   AND j.args->'payload'->>'actor_id' = $3`,
+		2,
+		"test.oss_lifecycle_audit_capture", events.OutboxEventJobKind, userID,
+	)
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_teams WHERE id=$1 AND created_by=$2 AND status='ACTIVE'`, teamID, userID), 1)
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations WHERE email_normalized=$1`, email), 0)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'='iam.user.deleted.v1' AND args->>'subject'=$1 AND args->'payload'->>'user_id'=$1`, userID), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.user.deleted.v1' AND args->>'subject'=$2 AND args->'payload'->>'user_id'=$2`, events.OutboxEventJobKind, userID), 1)
 	reregistered := harness.LoginWithMailer(t, harness.NewBrowser(t, f.server), f.mailer, email, "")
 	if customerUserUUID(t, reregistered.GetUser()) == userID {
 		t.Fatal("the erased email must be available without resurrecting the tombstone")

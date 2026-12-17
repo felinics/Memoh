@@ -39,7 +39,6 @@ type Deps struct {
 	EmailChanges     ports.EmailChangeRepository
 	Maintenance      ports.MaintenanceRepository
 	Events           events.Publisher
-	GlobalEvents     events.GlobalPublisher
 	SignupAdmission  iamspi.SignupAdmissionHook
 	Middlewares      iamspi.TeamAdmissionMiddlewares
 	TeamSvc          *team.Service
@@ -75,7 +74,6 @@ type Service struct {
 	emailChanges        ports.EmailChangeRepository
 	maintenance         ports.MaintenanceRepository
 	events              events.Publisher
-	globalEvents        events.GlobalPublisher
 	signupAdmission     iamspi.SignupAdmissionHook
 	middlewares         iamspi.TeamAdmissionMiddlewares
 	teamSvc             *team.Service
@@ -122,7 +120,6 @@ func New(d Deps) *Service {
 		emailChanges:     d.EmailChanges,
 		maintenance:      d.Maintenance,
 		events:           d.Events,
-		globalEvents:     d.GlobalEvents,
 		signupAdmission:  d.SignupAdmission,
 		middlewares:      d.Middlewares,
 		teamSvc:          d.TeamSvc,

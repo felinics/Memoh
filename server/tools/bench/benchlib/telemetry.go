@@ -62,6 +62,18 @@ WHERE state = 'completed'
   AND finalized_at IS NOT NULL
   AND created_at >= $1
   AND (cardinality($2::text[]) = 0 OR kind = ANY($2::text[]))`
+	eventDeliveryLagQuerySQL = `
+SELECT EXTRACT(EPOCH FROM (COALESCE(d.finalized_at, o.finalized_at) - o.created_at)) * 1000000000.0
+FROM public.river_job o
+LEFT JOIN public.river_job d
+  ON d.kind = $3
+ AND d.created_at >= $1
+ AND d.args->>'event_id' = o.args->>'event_id'
+WHERE o.kind = $2
+  AND o.state = 'completed'
+  AND o.finalized_at IS NOT NULL
+  AND o.created_at >= $1
+  AND (d.id IS NULL OR (d.state = 'completed' AND d.finalized_at IS NOT NULL))`
 )
 
 // ConfigFingerprint captures immutable environment, Go runtime, PostgreSQL 18 durability,
@@ -487,16 +499,38 @@ func (tc *TelemetryCollector) QueryRiverQueueLag(ctx context.Context, since time
 	}
 	defer rows.Close()
 
+	return scanLagHistogram(rows, "river queue lag")
+}
+
+// QueryEventDeliveryLag computes an HdrHistogram summary of end-to-end event delivery lag from outbox
+// creation to completion for events published at or after since, covering both 1-hop inline execution on
+// outboxKind and 2-hop fan-out completion on deliverKind.
+func (tc *TelemetryCollector) QueryEventDeliveryLag(
+	ctx context.Context,
+	since time.Time,
+	outboxKind string,
+	deliverKind string,
+) (LatencySummary, error) {
+	rows, err := tc.pool.Query(ctx, eventDeliveryLagQuerySQL, since.UTC(), outboxKind, deliverKind)
+	if err != nil {
+		return LatencySummary{}, fmt.Errorf("benchlib: query event delivery lag: %w", err)
+	}
+	defer rows.Close()
+
+	return scanLagHistogram(rows, "event delivery lag")
+}
+
+func scanLagHistogram(rows pgx.Rows, label string) (LatencySummary, error) {
 	hist := NewHdrHistogram()
 	for rows.Next() {
 		var lagNS float64
 		if scanErr := rows.Scan(&lagNS); scanErr != nil {
-			return LatencySummary{}, fmt.Errorf("benchlib: scan river queue lag: %w", scanErr)
+			return LatencySummary{}, fmt.Errorf("benchlib: scan %s: %w", label, scanErr)
 		}
 		hist.RecordValue(max(int64(lagNS), 0))
 	}
 	if err := rows.Err(); err != nil {
-		return LatencySummary{}, fmt.Errorf("benchlib: iterate river queue lag: %w", err)
+		return LatencySummary{}, fmt.Errorf("benchlib: iterate %s: %w", label, err)
 	}
 	return hist.Summary(), nil
 }

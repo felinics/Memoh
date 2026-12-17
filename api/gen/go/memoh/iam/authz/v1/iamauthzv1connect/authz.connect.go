@@ -26,6 +26,12 @@ const (
 const (
 	// AuthzServiceResolveAccessProcedure is the procedure name of the AuthzService's ResolveAccess RPC.
 	AuthzServiceResolveAccessProcedure = "/memoh.iam.authz.v1.AuthzService/ResolveAccess"
+	// AuthzServiceGetTeamLifecycleStateProcedure is the procedure name of the AuthzService's
+	// GetTeamLifecycleState RPC.
+	AuthzServiceGetTeamLifecycleStateProcedure = "/memoh.iam.authz.v1.AuthzService/GetTeamLifecycleState"
+	// AuthzServiceGetUserLifecycleStateProcedure is the procedure name of the AuthzService's
+	// GetUserLifecycleState RPC.
+	AuthzServiceGetUserLifecycleStateProcedure = "/memoh.iam.authz.v1.AuthzService/GetUserLifecycleState"
 )
 
 var (
@@ -37,12 +43,32 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	authzServiceGetTeamLifecycleStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_iam_authz_v1_authz_proto.Services().ByName("AuthzService").Methods().ByName("GetTeamLifecycleState"),
+			Procedure:        AuthzServiceGetTeamLifecycleStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	authzServiceGetUserLifecycleStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_iam_authz_v1_authz_proto.Services().ByName("AuthzService").Methods().ByName("GetUserLifecycleState"),
+			Procedure:        AuthzServiceGetUserLifecycleStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // AuthzServiceClient is a client for the memoh.iam.authz.v1.AuthzService service.
 type AuthzServiceClient interface {
 	// ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
 	ResolveAccess(context.Context, *v1.ResolveAccessRequest) (*v1.ResolveAccessResponse, error)
+	// GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
+	GetTeamLifecycleState(context.Context, *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error)
+	// GetUserLifecycleState reads authoritative user lifecycle status without requiring a customer bearer credential.
+	GetUserLifecycleState(context.Context, *v1.GetUserLifecycleStateRequest) (*v1.GetUserLifecycleStateResponse, error)
 }
 
 // NewAuthzServiceClient constructs a client for the memoh.iam.authz.v1.AuthzService service.
@@ -55,6 +81,10 @@ func NewAuthzServiceClient(client *connect.Client) AuthzServiceClient {
 type AuthzServiceHandler interface {
 	// ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
 	ResolveAccess(context.Context, *v1.ResolveAccessRequest) (*v1.ResolveAccessResponse, error)
+	// GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
+	GetTeamLifecycleState(context.Context, *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error)
+	// GetUserLifecycleState reads authoritative user lifecycle status without requiring a customer bearer credential.
+	GetUserLifecycleState(context.Context, *v1.GetUserLifecycleStateRequest) (*v1.GetUserLifecycleStateResponse, error)
 }
 
 // RegisterAuthzServiceHandler registers svc as the memoh.iam.authz.v1.AuthzService implementation
@@ -63,6 +93,8 @@ func RegisterAuthzServiceHandler(server *connect.Server, svc AuthzServiceHandler
 	adapter := authzServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: authzServiceResolveAccessSpec(), Handler: adapter.resolveAccess},
+		connect.Method{Spec: authzServiceGetTeamLifecycleStateSpec(), Handler: adapter.getTeamLifecycleState},
+		connect.Method{Spec: authzServiceGetUserLifecycleStateSpec(), Handler: adapter.getUserLifecycleState},
 	)
 }
 
@@ -71,6 +103,14 @@ type UnimplementedAuthzServiceHandler struct{}
 
 func (UnimplementedAuthzServiceHandler) ResolveAccess(context.Context, *v1.ResolveAccessRequest) (*v1.ResolveAccessResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.authz.v1.AuthzService.ResolveAccess is not implemented")
+}
+
+func (UnimplementedAuthzServiceHandler) GetTeamLifecycleState(context.Context, *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.authz.v1.AuthzService.GetTeamLifecycleState is not implemented")
+}
+
+func (UnimplementedAuthzServiceHandler) GetUserLifecycleState(context.Context, *v1.GetUserLifecycleStateRequest) (*v1.GetUserLifecycleStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.authz.v1.AuthzService.GetUserLifecycleState is not implemented")
 }
 
 type authzServiceClient struct {
@@ -85,6 +125,22 @@ func (c *authzServiceClient) ResolveAccess(ctx context.Context, req *v1.ResolveA
 	return &res, nil
 }
 
+func (c *authzServiceClient) GetTeamLifecycleState(ctx context.Context, req *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error) {
+	var res v1.GetTeamLifecycleStateResponse
+	if err := c.client.CallUnary(ctx, authzServiceGetTeamLifecycleStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *authzServiceClient) GetUserLifecycleState(ctx context.Context, req *v1.GetUserLifecycleStateRequest) (*v1.GetUserLifecycleStateResponse, error) {
+	var res v1.GetUserLifecycleStateResponse
+	if err := c.client.CallUnary(ctx, authzServiceGetUserLifecycleStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type authzServiceHandler struct{ svc AuthzServiceHandler }
 
 func (h authzServiceHandler) resolveAccess(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -93,6 +149,30 @@ func (h authzServiceHandler) resolveAccess(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.ResolveAccess(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authzServiceHandler) getTeamLifecycleState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetTeamLifecycleStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetTeamLifecycleState(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authzServiceHandler) getUserLifecycleState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetUserLifecycleStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetUserLifecycleState(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -21,15 +22,15 @@ const (
 	defaultRetentionBatchLimit = 2000
 	defaultRetentionMaxBatches = 25
 
-	sqlDeleteExpiredEventInboxBatch = `
+	tmplDeleteExpiredEventInboxBatch = `
 WITH doomed AS (
     SELECT consumer_name, event_id
-    FROM public.sys_event_inbox
+    FROM %s
     WHERE processed_at < $1
     ORDER BY processed_at ASC
     LIMIT $2
 )
-DELETE FROM public.sys_event_inbox AS i
+DELETE FROM %s AS i
 USING doomed AS d
 WHERE i.consumer_name = d.consumer_name
   AND i.event_id = d.event_id`
@@ -42,13 +43,14 @@ var ErrRetentionNotConfigured = errors.New("events: retention cleanup requires a
 type RetentionOption func(*retentionConfig)
 
 type retentionConfig struct {
-	queue      string
-	retention  time.Duration
-	interval   time.Duration
-	timeout    time.Duration
-	batchLimit int
-	maxBatches int
-	now        func() time.Time
+	queue       string
+	inboxSchema string
+	retention   time.Duration
+	interval    time.Duration
+	timeout     time.Duration
+	batchLimit  int
+	maxBatches  int
+	now         func() time.Time
 }
 
 // WithRetentionQueue overrides the River queue on which periodic sys_event_inbox retention cleanup executes.
@@ -57,6 +59,18 @@ func WithRetentionQueue(queue string) RetentionOption {
 		if trimmed := strings.TrimSpace(queue); trimmed != "" {
 			c.queue = trimmed
 		}
+	}
+}
+
+// WithRetentionInboxSchema overrides the PostgreSQL schema containing sys_event_inbox for retention cleanup.
+// Panics on invalid SQL identifiers during startup configuration.
+func WithRetentionInboxSchema(schema string) RetentionOption {
+	validated, err := validateSchemaName(schema)
+	if err != nil {
+		panic(err.Error())
+	}
+	return func(c *retentionConfig) {
+		c.inboxSchema = validated
 	}
 }
 
@@ -98,17 +112,35 @@ func RegisterRetentionCleanup(reg *jobs.Registry, transactor db.Transactor, opts
 	jobs.RegisterPeriodicCleanup(reg, retentionCleanupSpec(transactor, opts...))
 }
 
-// PurgeEventInboxBatch deletes up to limit rows from sys_event_inbox with processed_at strictly before cutoff.
+// PurgeEventInboxBatch deletes up to limit rows from public.sys_event_inbox with processed_at strictly before cutoff.
 func PurgeEventInboxBatch(ctx context.Context, transactor db.Transactor, cutoff time.Time, limit int) (int64, error) {
+	return PurgeEventInboxBatchInSchema(ctx, transactor, defaultInboxSchema, cutoff, limit)
+}
+
+// PurgeEventInboxBatchInSchema deletes up to limit rows from <schema>.sys_event_inbox with processed_at strictly before cutoff.
+func PurgeEventInboxBatchInSchema(
+	ctx context.Context,
+	transactor db.Transactor,
+	schema string,
+	cutoff time.Time,
+	limit int,
+) (int64, error) {
 	if transactor == nil {
 		return 0, ErrRetentionNotConfigured
+	}
+	validSchema, err := validateSchemaName(schema)
+	if err != nil {
+		return 0, err
 	}
 	if limit <= 0 {
 		limit = defaultRetentionBatchLimit
 	}
+	tableRef := inboxTableRef(validSchema)
+	query := fmt.Sprintf(tmplDeleteExpiredEventInboxBatch, tableRef, tableRef)
+
 	var deleted int64
-	err := transactor.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		tag, execErr := raw.UnwrapGlobalTx(tx).Exec(txCtx, sqlDeleteExpiredEventInboxBatch, cutoff.UTC(), limit)
+	err = transactor.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		tag, execErr := raw.UnwrapGlobalTx(tx).Exec(txCtx, query, cutoff.UTC(), limit)
 		if execErr != nil {
 			return execErr
 		}
@@ -120,11 +152,12 @@ func PurgeEventInboxBatch(ctx context.Context, transactor db.Transactor, cutoff 
 
 func retentionCleanupSpec(transactor db.Transactor, opts ...RetentionOption) jobs.CleanupSpec {
 	cfg := retentionConfig{
-		retention:  defaultRetentionWindow,
-		interval:   defaultRetentionInterval,
-		timeout:    defaultRetentionTimeout,
-		batchLimit: defaultRetentionBatchLimit,
-		maxBatches: defaultRetentionMaxBatches,
+		inboxSchema: defaultInboxSchema,
+		retention:   defaultRetentionWindow,
+		interval:    defaultRetentionInterval,
+		timeout:     defaultRetentionTimeout,
+		batchLimit:  defaultRetentionBatchLimit,
+		maxBatches:  defaultRetentionMaxBatches,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -140,7 +173,7 @@ func retentionCleanupSpec(transactor db.Transactor, opts ...RetentionOption) job
 		MaxBatches: cfg.maxBatches,
 		Now:        cfg.now,
 		DeleteBatch: func(ctx context.Context, now time.Time, limit int) (int64, error) {
-			return PurgeEventInboxBatch(ctx, transactor, now.UTC().Add(-cfg.retention), limit)
+			return PurgeEventInboxBatchInSchema(ctx, transactor, cfg.inboxSchema, now.UTC().Add(-cfg.retention), limit)
 		},
 	}
 }

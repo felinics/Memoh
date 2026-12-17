@@ -24,9 +24,12 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/grpcreflect/v2"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	eventsingressv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1/eventsingressv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1/iamauthzv1connect"
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
@@ -49,6 +52,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
+	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 	"github.com/felinics/memoh/v2/server/kernel/storage"
@@ -128,45 +132,61 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		}
 	}
 
-	// Verify River queue and consumer registration (zero orphan queues).
-	queues := asm.Workers.Queues()
-	if maxW, ok := queues[bootstrap.DomainEventsQueue]; !ok || maxW <= 0 {
-		t.Fatalf("expected queue %q registered on Workers, got %v", bootstrap.DomainEventsQueue, queues)
+	// Verify River queue and consumer registration on worker assembly (zero orphan queues; API assembly does not register workers).
+	workerAsm, err := bootstrap.AssembleWorkers(bootstrap.InfraDeps{})
+	if err != nil {
+		t.Fatalf("AssembleWorkers: %v", err)
 	}
-	if !slices.Contains(asm.Workers.Kinds(), (events.DeliverEventJobArgs{}).Kind()) {
-		t.Fatalf("expected worker kind %q registered on Workers, got %v", (events.DeliverEventJobArgs{}).Kind(), asm.Workers.Kinds())
+	t.Cleanup(func() { _ = workerAsm.Close() })
+	queues := workerAsm.Registry.Queues()
+	if maxW, ok := queues[bootstrap.EventRelayQueue]; !ok || maxW != events.DefaultRelayQueueWorkers {
+		t.Fatalf("expected queue %q=%d registered on WorkerAssembly, got %v", bootstrap.EventRelayQueue, events.DefaultRelayQueueWorkers, queues)
 	}
-	if slices.Contains(asm.Workers.Kinds(), "kernel.domain_event_fanout") {
-		t.Fatalf("did not expect obsolete kernel.domain_event_fanout worker on Workers, got %v", asm.Workers.Kinds())
+	if maxW, ok := queues[bootstrap.DomainEventsQueue]; !ok || maxW != events.DefaultDeliverQueueWorkers {
+		t.Fatalf("expected queue %q=%d registered on WorkerAssembly, got %v", bootstrap.DomainEventsQueue, events.DefaultDeliverQueueWorkers, queues)
+	}
+	for _, wantKind := range []string{
+		(events.OutboxEventJobArgs{}).Kind(),
+		(events.DeliverEventJobArgs{}).Kind(),
+		(events.PeerDeliverJobArgs{}).Kind(),
+	} {
+		if !slices.Contains(workerAsm.Registry.Kinds(), wantKind) {
+			t.Fatalf("expected worker kind %q registered on WorkerAssembly, got %v", wantKind, workerAsm.Registry.Kinds())
+		}
+	}
+	if slices.Contains(workerAsm.Registry.Kinds(), "kernel.domain_event_fanout") {
+		t.Fatalf("did not expect obsolete kernel.domain_event_fanout worker on WorkerAssembly, got %v", workerAsm.Registry.Kinds())
+	}
+	if workerAsm.EventSubscribers == nil {
+		t.Fatal("expected non-nil EventSubscribers on WorkerAssembly")
 	}
 	if asm.Notifications == nil || asm.Notifications.InAppWriter() == nil || asm.Notifications.PreferenceReader() == nil {
 		t.Fatal("expected non-nil Notifications module, InAppWriter, and PreferenceReader on Assembly")
 	}
 
-	// Verify custom subscriber queues declared via Extension.RegisterEventSubscribers are auto-registered on Workers.
-	customAsm, err := bootstrap.AssembleWithExtension(
-		bootstrap.DefaultAPIConfig(),
+	// Verify custom event subscribers declared via Extension.RegisterEventSubscribers register cleanly on WorkerAssembly.
+	customWA, err := bootstrap.AssembleWorkersWithExtension(
 		bootstrap.InfraDeps{},
 		bootstrap.Extension{
 			RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
 				reg.Register(events.Subscriber{
-					Name:         "ext.webhook_notifier",
-					EventTypes:   []string{iampub.EventTeamCreatedV1},
-					Queue:        "webhook_events",
-					HandleEffect: func(_ context.Context, _ events.StoredEvent) error { return nil },
+					Name:       "ext.webhook_notifier",
+					EventTypes: []string{iampub.EventTeamCreatedV1},
+					Handler:    events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error { return nil }),
 				})
 			},
 		},
 	)
 	if err != nil {
-		t.Fatalf("AssembleWithExtension(custom subscriber): %v", err)
+		t.Fatalf("AssembleWorkersWithExtension(custom subscriber): %v", err)
 	}
-	if maxW, ok := customAsm.Workers.Queues()["webhook_events"]; !ok || maxW <= 0 {
-		t.Fatalf("expected custom subscriber queue webhook_events registered on Workers, got %v", customAsm.Workers.Queues())
+	t.Cleanup(func() { _ = customWA.Close() })
+	if _, ok := customWA.EventSubscribers.Lookup("ext.webhook_notifier", iampub.EventTeamCreatedV1); !ok {
+		t.Fatal("expected custom subscriber ext.webhook_notifier registered on WorkerAssembly")
 	}
 
-	if asm.IAM == nil || asm.EventSubscribers == nil || asm.Container == nil {
-		t.Fatal("expected non-nil IAM, EventSubscribers, and Container on OSS Assembly")
+	if asm.IAM == nil || asm.Container == nil {
+		t.Fatal("expected non-nil IAM and Container on OSS Assembly")
 	}
 
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
@@ -736,12 +756,44 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 
 	for _, want := range []string{
 		"base.flags", "overlay.flags",
-		"base.events", "overlay.events",
-		"base.workers", "overlay.workers",
 		"base.public", "overlay.public",
 	} {
 		if !slices.Contains(hookOrder, want) {
-			t.Errorf("expected merged extension hook %q to run, got %v", want, hookOrder)
+			t.Errorf("expected merged extension hook %q to run on API assembly, got %v", want, hookOrder)
+		}
+	}
+	for _, forbidden := range []string{"base.events", "overlay.events", "base.workers", "overlay.workers"} {
+		if slices.Contains(hookOrder, forbidden) {
+			t.Errorf("API assembly must not invoke worker-only hook %q, got %v", forbidden, hookOrder)
+		}
+	}
+
+	var workerHooks []string
+	wa, err := bootstrap.AssembleWorkersWithExtension(bootstrap.InfraDeps{}, bootstrap.Extension{
+		RegisterEventSubscribers: func(*events.SubscriberRegistry) {
+			workerHooks = append(workerHooks, "base.events")
+		},
+		ExtraWorkers: func(*jobs.Registry) {
+			workerHooks = append(workerHooks, "base.workers")
+		},
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
+			return bootstrap.Extension{
+				RegisterEventSubscribers: func(*events.SubscriberRegistry) {
+					workerHooks = append(workerHooks, "overlay.events")
+				},
+				ExtraWorkers: func(*jobs.Registry) {
+					workerHooks = append(workerHooks, "overlay.workers")
+				},
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWorkersWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = wa.Close() })
+	for _, want := range []string{"base.events", "overlay.events", "base.workers", "overlay.workers"} {
+		if !slices.Contains(workerHooks, want) {
+			t.Errorf("expected merged extension hook %q to run on WorkerAssembly, got %v", want, workerHooks)
 		}
 	}
 
@@ -1060,6 +1112,11 @@ func TestBootstrapInternalSiteAndNotificationRoutes(t *testing.T) {
 		t.Errorf("internal rule ResolveAccess = (%+v, ok=%v), want PLANE_INTERNAL AUTH_REQUIREMENT_REQUIRED", intRule, ok)
 	}
 
+	ingressRule, ok := asm.InternalRegistrar.RuleForProcedure(eventsingressv1connect.EventIngressServiceDeliverProcedure)
+	if !ok || ingressRule.Plane != commonv1.Plane_PLANE_INTERNAL || ingressRule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
+		t.Errorf("internal rule EventIngressService.Deliver = (%+v, ok=%v), want PLANE_INTERNAL AUTH_REQUIREMENT_REQUIRED", ingressRule, ok)
+	}
+
 	notifRule, ok := asm.PublicRegistrar.RuleForProcedure(notificationsv1connect.NotificationServiceGetPreferencesProcedure)
 	if !ok || notifRule.Plane != commonv1.Plane_PLANE_CUSTOMER || notifRule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
 		t.Errorf("public rule GetPreferences = (%+v, ok=%v), want PLANE_CUSTOMER AUTH_REQUIREMENT_REQUIRED", notifRule, ok)
@@ -1145,7 +1202,8 @@ func TestNewHTTPServersReflectionAndPprofConfigDriven(t *testing.T) {
 		wantService protoreflect.FullName
 	}{
 		{name: "public", router: onAsm.PublicRouter, wantService: "memoh.site.v1.SiteService"},
-		{name: "internal", router: onAsm.InternalRouter, wantService: "memoh.iam.authz.v1.AuthzService"},
+		{name: "internal_authz", router: onAsm.InternalRouter, wantService: "memoh.iam.authz.v1.AuthzService"},
+		{name: "internal_events_ingress", router: onAsm.InternalRouter, wantService: "memoh.events.ingress.v1.EventIngressService"},
 	}
 	for _, tc := range checks {
 		srv := httptest.NewTestServer(t, tc.router)
@@ -1591,5 +1649,89 @@ func TestAssembleWorkersMergesSharedFlagRegistryAndConfigLocks(t *testing.T) {
 	}
 	if _, ok := asm.BreakerRegistry.Lookup(workerOnlyCB.Key); !ok {
 		t.Fatalf("expected worker-only circuit breaker %q merged into shared BreakerRegistry", workerOnlyCB.Key)
+	}
+}
+
+func TestInternalEventIngressMountFailClosedAndEnqueuesLocalOnly(t *testing.T) {
+	t.Parallel()
+
+	const sharedSecret = "test-internal-event-ingress-secret-32chars"
+	fakeEnq := jobstest.NewFakeEnqueuer(jobs.NewRegistry())
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "local"
+	cfg.InternalRPC.Enabled = true
+	cfg.InternalRPC.SharedSecret = config.NewSecret(sharedSecret)
+	cfg.Events.IngressPeers = []events.IngressPeerPolicy{
+		{
+			Name:                "runtime-peer",
+			AllowedSources:      []string{"runtime-control"},
+			AllowedTypePrefixes: []string{"runtime."},
+		},
+	}
+
+	asm, err := bootstrap.Assemble(cfg, bootstrap.InfraDeps{
+		Enqueuer: fakeEnq,
+	})
+	if err != nil {
+		t.Fatalf("Assemble(internal ingress): %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	srv := httptest.NewTestServer(t, asm.InternalRouter)
+	srv.Start()
+	cli := eventsingressv1connect.NewEventIngressServiceClient(
+		rpckit.NewClient(srv.Client(), srv.URL),
+	)
+
+	intCtx, cancelInt := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelInt()
+
+	// Unlisted peer fails closed with PermissionDenied without enqueueing.
+	badCtx, badInfo := connect.NewClientContext(intCtx)
+	badInfo.RequestHeader().Set("X-Memoh-Internal-Token", sharedSecret)
+	badInfo.RequestHeader().Set(events.HeaderEventPeer, "rogue-peer")
+	if _, err := cli.Deliver(badCtx, &eventsingressv1.DeliverRequest{
+		SpecVersion: "1.0",
+		EventId:     uuid.NewV7().String(),
+		Source:      "runtime-control",
+		EventType:   "runtime.started.v1",
+		Scope:       eventsingressv1.EventScope_EVENT_SCOPE_GLOBAL,
+		OccurredAt:  timestamppb.Now(),
+		PayloadJson: []byte(`{}`),
+	}); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("unlisted peer error = %v, want PermissionDenied", err)
+	}
+	if len(fakeEnq.Items) != 0 {
+		t.Fatalf("unlisted peer enqueued %d jobs, want 0", len(fakeEnq.Items))
+	}
+
+	// Authorized peer enqueues exactly 1 LocalOnly OutboxEventJobArgs into the outbox.
+	okCtx, okInfo := connect.NewClientContext(intCtx)
+	okInfo.RequestHeader().Set("X-Memoh-Internal-Token", sharedSecret)
+	okInfo.RequestHeader().Set(events.HeaderEventPeer, "runtime-peer")
+	evID := uuid.NewV7().String()
+	if _, err := cli.Deliver(okCtx, &eventsingressv1.DeliverRequest{
+		SpecVersion:     "1.0",
+		EventId:         evID,
+		Source:          "runtime-control",
+		EventType:       "runtime.started.v1",
+		Scope:           eventsingressv1.EventScope_EVENT_SCOPE_GLOBAL,
+		OccurredAt:      timestamppb.Now(),
+		DataContentType: "application/json",
+		PayloadJson:     []byte(`{"ok":true}`),
+	}); err != nil {
+		t.Fatalf("authorized peer Deliver failed: %v", err)
+	}
+
+	if len(fakeEnq.Items) != 1 {
+		t.Fatalf("enqueued job count = %d, want 1", len(fakeEnq.Items))
+	}
+	args, ok := fakeEnq.Items[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("enqueued args type = %T, want OutboxEventJobArgs", fakeEnq.Items[0].Args)
+	}
+	if !args.LocalOnly || args.EventID.String() != evID || args.Scope != events.ScopeGlobal {
+		t.Fatalf("unexpected enqueued OutboxEventJobArgs: %+v", args)
 	}
 }

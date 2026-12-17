@@ -24,6 +24,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
@@ -296,13 +297,13 @@ func (f federationFixture) testGitHub(t *testing.T) {
 	admin := f.adminRO.RawPool()
 	harness.AssertCount(t, admin.QueryRow(
 		t.Context(),
-		`SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'=$1 AND args->>'subject'=$2 AND args->'payload'->>'alert_kind' IN ($3, $4)`,
-		iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertOAuthLinked), string(iampub.SecurityAlertOAuthUnlinked),
+		`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind' IN ($4, $5)`,
+		events.OutboxEventJobKind, iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertOAuthLinked), string(iampub.SecurityAlertOAuthUnlinked),
 	), 2)
 	harness.AssertCount(t, admin.QueryRow(
 		t.Context(),
-		`SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'=$1 AND args->>'subject'=$2 AND (args->'payload')::text LIKE '%' || $3 || '%'`,
-		iampub.EventSecurityAlertV1, uid, email,
+		`SELECT count(*) FROM public.river_job WHERE kind IN ($1, $2) AND args->>'event_type'=$3 AND args->>'subject'=$4 AND (args->'payload')::text LIKE '%' || $5 || '%'`,
+		events.OutboxEventJobKind, events.DeliverEventJobKind, iampub.EventSecurityAlertV1, uid, email,
 	), 0)
 	eventuallyCount(t, admin, `SELECT count(*) FROM notif_inbox_items WHERE recipient_user_id=$1 AND category='SECURITY'`, 2, uid)
 	link = f.beginLink(t, owner, request)

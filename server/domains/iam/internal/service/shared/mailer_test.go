@@ -149,7 +149,7 @@ func TestOutboundMailerTransactionalBatchEnqueueAndSecurityAlertWithoutMailer(t 
 	// SecurityRecorder.EmitFactorAlert emits pure SecurityAlertV1 without requiring any Mailer.
 	st := iamtest.NewMemStore()
 	pub := &eventstest.FakePublisher{}
-	rec := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, shared.NewClock(func() time.Time { return now }))
+	rec := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, shared.NewClock(func() time.Time { return now }))
 	user := iamtest.NewTestUser()
 	globalTx := dbtest.FakeGlobalTx()
 	if err := rec.EmitFactorAlert(t.Context(), globalTx, user, shared.AuditTOTPEnable, shared.AuditTargetTOTPFactor, user.ID.UUID(), public.SecurityAlertTOTPEnabled, "", "", now); err != nil {

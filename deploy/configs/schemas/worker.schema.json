@@ -136,6 +136,87 @@
         "deliver_timeout": {
           "description": "Per-attempt timeout for domain event subscriber delivery jobs (defaults to 30s)",
           "type": "string"
+        },
+        "inbox_schema": {
+          "description": "PostgreSQL schema containing sys_event_inbox (defaults to public)",
+          "type": "string"
+        },
+        "ingress_peers": {
+          "description": "Fail-closed authority allowlists for remote peers pushing to EventIngressService",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventsIngressPeerPolicy"
+          }
+        },
+        "peer_name": {
+          "description": "Local producer peer identity sent via X-Memoh-Event-Peer on outbound peer deliveries",
+          "type": "string"
+        },
+        "peers": {
+          "description": "Configured remote EventIngressService peers for cross-process event relay",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventsOutboundPeerConfig"
+          }
+        }
+      }
+    },
+    "EventsIngressPeerPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_sources": {
+          "description": "Exact CloudEvents source identifiers this peer is allowed to assert",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_type_prefixes": {
+          "description": "CloudEvents event type prefixes this peer is allowed to publish",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "Unique remote peer identifier matched against X-Memoh-Event-Peer",
+          "type": "string"
+        },
+        "shared_secret": {
+          "description": "Optional dedicated per-peer secret verified via X-Memoh-Event-Peer-Token",
+          "type": "string",
+          "writeOnly": true
+        }
+      }
+    },
+    "EventsOutboundPeerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "description": "Internal ConnectRPC client settings targeting the peer's EventIngressService",
+          "$ref": "#/$defs/RpckitClientConfig"
+        },
+        "event_type_prefixes": {
+          "description": "Non-empty CloudEvents event type prefixes routed to this peer",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_attempts": {
+          "description": "Optional maximum River delivery attempts for this peer (defaults to 12)",
+          "type": "integer"
+        },
+        "name": {
+          "description": "Unique target peer name used for delivery isolation and diagnostics",
+          "type": "string"
+        },
+        "peer_token": {
+          "description": "Optional dedicated per-peer secret sent via X-Memoh-Event-Peer-Token",
+          "type": "string",
+          "writeOnly": true
         }
       }
     },
@@ -963,6 +1044,26 @@
         "write_timeout": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string"
+        }
+      }
+    },
+    "RpckitClientConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "type": "string"
+        },
+        "default_call_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string"
+        },
+        "http": {
+          "$ref": "#/$defs/HttpclientConfig"
+        },
+        "shared_secret": {
+          "type": "string",
+          "writeOnly": true
         }
       }
     },

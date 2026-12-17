@@ -265,19 +265,19 @@ func (m *Module) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
 		return
 	}
 	reg.Register(events.Subscriber{
-		Name:           subUserErasure,
-		EventTypes:     []string{iampub.EventUserDeletedV1},
-		HandleGlobalTx: m.events.HandleUserDeletedTx,
+		Name:       subUserErasure,
+		EventTypes: []string{iampub.EventUserDeletedV1},
+		Handler:    events.GlobalTxHandler(m.events.HandleUserDeletedTx),
 	})
 	reg.Register(events.Subscriber{
-		Name:         subSecurityAlert,
-		EventTypes:   []string{iampub.EventSecurityAlertV1},
-		HandleEffect: m.events.HandleSecurityAlert,
+		Name:       subSecurityAlert,
+		EventTypes: []string{iampub.EventSecurityAlertV1},
+		Handler:    events.EffectHandler(m.events.HandleSecurityAlert),
 	})
 	reg.Register(events.Subscriber{
-		Name:         subTeamCleanup,
-		EventTypes:   []string{iampub.EventTeamDeletedV1},
-		HandleEffect: m.events.HandleTeamDeleted,
+		Name:       subTeamCleanup,
+		EventTypes: []string{iampub.EventTeamDeletedV1},
+		Handler:    events.EffectHandler(m.events.HandleTeamDeleted),
 	})
 }
 

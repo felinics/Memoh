@@ -101,7 +101,7 @@ func TestSingleTxSPIMiddlewareAndPATScopeEnforcementAndPagination(t *testing.T) 
 		TeamDeletionGrace: 7 * 24 * time.Hour,
 		Admission:         public.AdmissionPolicy{AllowTeamInviteSignup: true},
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(redistest.NewFakeRateLimiter(true), nil, shared.RateLimitSettings{Invite: 10})
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
@@ -290,7 +290,7 @@ func TestInvitationDedupResendGetCurrentTeamRoleAndNegativeLimit(t *testing.T) {
 		InvitationTTL: 24 * time.Hour,
 		Admission:     public.AdmissionPolicy{AllowTeamInviteSignup: true},
 	}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(redistest.NewFakeRateLimiter(true), nil, shared.RateLimitSettings{Invite: 20})
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
@@ -567,7 +567,7 @@ func TestCreateInvitationEnforcesAllowTeamInviteSignupPolicy(t *testing.T) {
 		},
 	}
 	admission := iamtest.NewFakeSignupAdmissionHook()
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(redistest.NewFakeRateLimiter(true), nil, shared.RateLimitSettings{Invite: 20})
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
@@ -646,7 +646,7 @@ func TestUpdateTeamAuditEmitsMachineActorForPATAndCustomerForSession(t *testing.
 	clock := shared.NewClock(func() time.Time { return now })
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{MaxTeamsPerUser: 5}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, nil, nil, clock, settings)
 	svc := team.New(team.Deps{
 		Tx: dbtest.NewFakeTransactor(), Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams,
@@ -731,7 +731,7 @@ func TestListMyTeamsKeysetPaginationAndVisibility(t *testing.T) {
 	clock := shared.NewClock(func() time.Time { return curTime })
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{MaxTeamsPerUser: 10}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, nil, nil, clock, settings)
 	svc := team.New(team.Deps{
 		Tx: dbtest.NewFakeTransactor(), Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams,
@@ -822,7 +822,7 @@ func TestTeamListsAuthenticateBeforeOpeningCursor(t *testing.T) {
 	clock := shared.NewClock(func() time.Time { return now })
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{MaxTeamsPerUser: 10}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, nil, nil, clock, settings)
 	svc := team.New(team.Deps{
 		Tx: dbtest.NewFakeTransactor(), Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams,
@@ -879,7 +879,7 @@ func TestCreateTeamAutoSlugGenerationAndCollisionRetry(t *testing.T) {
 	clock := shared.NewClock(func() time.Time { return now })
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{MaxTeamsPerUser: 10}
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, nil, nil, clock, settings)
 	svc := team.New(team.Deps{
 		Tx: dbtest.NewFakeTransactor(), Users: st.Users, Teams: repo, TeamMembers: st.Teams,

@@ -51,17 +51,17 @@ var (
 	_ public.TeamReader           = (*Module)(nil)
 	_ public.DirectoryReader      = (*Module)(nil)
 	_ public.EmailDirectoryReader = (*Module)(nil)
+	_ public.LifecycleReader      = (*Module)(nil)
 )
 
 type resolvedInfra struct {
-	teamTx       db.TeamTransactor
-	globalTx     db.GlobalTransactor
-	globalRead   db.GlobalReader
-	globalExec   db.GlobalExec
-	sysReader    db.SystemReadRunner
-	limiter      redis.RateLimiter
-	negCache     NegativeCache
-	globalEvents events.GlobalPublisher
+	teamTx     db.TeamTransactor
+	globalTx   db.GlobalTransactor
+	globalRead db.GlobalReader
+	globalExec db.GlobalExec
+	sysReader  db.SystemReadRunner
+	limiter    redis.RateLimiter
+	negCache   NegativeCache
 }
 
 type serviceWiringDeps struct {
@@ -102,11 +102,8 @@ type Dependencies struct {
 	SystemReader db.SystemReadRunner
 	// GlobalReader optionally supplies a cross-tenant read-only PostgreSQL handle when SystemReader is nil.
 	GlobalReader db.GlobalReader
-	// Events publishes team-scoped transactional CloudEvents inside db.Tx.
+	// Events publishes transactional CloudEvents (both tenant-scoped and global) inside any write transaction.
 	Events events.Publisher
-	// GlobalEvents publishes global transactional CloudEvents inside db.GlobalTx.
-	// When nil, automatically resolved by type-asserting Events.(events.GlobalPublisher).
-	GlobalEvents events.GlobalPublisher
 	// Jobs enqueues transactional River background jobs via kernel/jobs.
 	Jobs jobs.Enqueuer
 	// Flags evaluates runtime feature flags (such as emergency kill switches).
@@ -167,7 +164,7 @@ func New(cfg Config, deps Dependencies) *Module {
 	custSettings, rateSettings := buildSettings(cfg)
 	rates := shared.NewRateGuard(infra.limiter, rec, rateSettings)
 	mailer := shared.NewOutboundMailer(deps.Extension.Mailer, deps.Jobs, deps.Logger)
-	security := shared.NewSecurityRecorder(repos.SecurityEvents, deps.Events, infra.globalEvents, deps.LocaleMatcher, rec, clock)
+	security := shared.NewSecurityRecorder(repos.SecurityEvents, deps.Events, deps.LocaleMatcher, rec, clock)
 	sessions := shared.NewSessionHelper(infra.globalTx, repos, security, mailer, rates, clock, custSettings)
 	providers, fedSettings, transportOpts := buildFederationWiring(
 		cfg, deps.Extension.IdentityProviders, deps.MeterProvider, deps.TracerProvider, deps.Logger, deps.Now,
@@ -220,10 +217,9 @@ func New(cfg Config, deps Dependencies) *Module {
 
 func resolveInfra(deps Dependencies) resolvedInfra {
 	out := resolvedInfra{
-		sysReader:    deps.SystemReader,
-		limiter:      deps.Limiter,
-		negCache:     deps.NegativeCache,
-		globalEvents: deps.GlobalEvents,
+		sysReader: deps.SystemReader,
+		limiter:   deps.Limiter,
+		negCache:  deps.NegativeCache,
 	}
 	if deps.Pool != nil {
 		out.teamTx = deps.Pool
@@ -236,9 +232,6 @@ func resolveInfra(deps Dependencies) resolvedInfra {
 	}
 	if out.negCache == nil {
 		out.negCache = store.NewLocalNegativeCache()
-	}
-	if out.globalEvents == nil && deps.Events != nil {
-		out.globalEvents, _ = deps.Events.(events.GlobalPublisher)
 	}
 	return out
 }
@@ -275,7 +268,7 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
 		SessionRepo: w.repos.Sessions, OTP: w.repos.OTP, OAuth: w.repos.OAuth, Ceremonies: ceremonies,
 		EmailChanges: w.repos.EmailChanges, Maintenance: w.repos.Maintenance,
-		Events: w.deps.Events, GlobalEvents: w.infra.globalEvents, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TeamMiddlewares,
+		Events: w.deps.Events, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TeamMiddlewares,
 		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
@@ -613,6 +606,22 @@ func (m *Module) SearchTeamsAdmin(ctx context.Context, query string, limit int32
 // ListTeamsBySlugsGlobal batch-fetches non-deleted teams matching slugs on the cross-tenant read handle.
 func (m *Module) ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]public.Team, error) {
 	return m.directorySvc.ListTeamsBySlugsGlobal(ctx, slugs)
+}
+
+// GetTeamLifecycleState returns the authoritative secret-free lifecycle snapshot for teamID.
+func (m *Module) GetTeamLifecycleState(ctx context.Context, teamID public.TeamID) (public.TeamLifecycleState, error) {
+	if m == nil || m.identitySvc == nil {
+		return public.TeamLifecycleState{}, shared.NotConfigured("identity service")
+	}
+	return m.identitySvc.GetTeamLifecycleState(ctx, teamID)
+}
+
+// GetUserLifecycleState returns the authoritative secret-free lifecycle snapshot for userID.
+func (m *Module) GetUserLifecycleState(ctx context.Context, userID public.UserID) (public.UserLifecycleState, error) {
+	if m == nil || m.identitySvc == nil {
+		return public.UserLifecycleState{}, shared.NotConfigured("identity service")
+	}
+	return m.identitySvc.GetUserLifecycleState(ctx, userID)
 }
 
 // RegisterPublic mounts customer-plane memoh.iam.v1 AuthService, AccountService, TeamService, and CredentialService procedures.

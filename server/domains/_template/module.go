@@ -122,7 +122,7 @@ func (m *Module) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
 	reg.Register(events.Subscriber{
 		Name:       subItemCreated,
 		EventTypes: []string{public.EventItemCreatedV1},
-		HandleTx:   m.itemSvc.HandleItemCreatedTx,
+		Handler:    events.TxHandler(m.itemSvc.HandleItemCreatedTx),
 	})
 }
 

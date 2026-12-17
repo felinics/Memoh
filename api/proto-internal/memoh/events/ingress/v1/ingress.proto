@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package memoh.events.ingress.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1;eventsingressv1";
+
+// EventScope explicitly distinguishes tenant-scoped domain events from global platform events.
+enum EventScope {
+  EVENT_SCOPE_UNSPECIFIED = 0;
+  EVENT_SCOPE_TENANT = 1;
+  EVENT_SCOPE_GLOBAL = 2;
+}
+
+// DeliverRequest carries a CloudEvents v1.0 domain event pushed across process boundaries.
+message DeliverRequest {
+  string spec_version = 1;
+  string event_id = 2;
+  string source = 3;
+  string event_type = 4;
+  EventScope scope = 5;
+  string team_id = 6;
+  string subject = 7;
+  google.protobuf.Timestamp occurred_at = 8;
+  string trace_parent = 9;
+  string trace_state = 10;
+  string request_id = 11;
+  string data_content_type = 12;
+  bytes payload_json = 13;
+}
+
+// DeliverResponse acknowledges idempotent ingestion into the receiver's transactional queue.
+message DeliverResponse {
+  bool deduplicated = 1;
+}
+
+// EventIngressService exposes :19090 H2C cross-process CloudEvents ingestion for trusted internal peers.
+service EventIngressService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
+
+  // Deliver validates peer authority and CloudEvents invariants, then idempotently enqueues the event for local relay.
+  rpc Deliver(DeliverRequest) returns (DeliverResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+}

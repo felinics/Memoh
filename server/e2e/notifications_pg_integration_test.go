@@ -201,17 +201,13 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 	// -------------------------------------------------------------------------
 	// 3. Domain Events over River: iam.security.alert.v1 -> inbox & iam.user.deleted.v1 -> erasure
 	// -------------------------------------------------------------------------
-	globalPub, ok := asm.Publisher.(events.GlobalPublisher)
-	if !ok {
-		t.Fatalf("expected GlobalPublisher, got %T", asm.Publisher)
-	}
-
 	alertID := uuid.NewV7()
 	if pubErr := pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		return globalPub.PublishGlobalTx(txCtx, tx, events.Envelope{
+		return asm.Publisher.PublishTx(txCtx, tx, events.Envelope{
 			ID:      uuid.NewV7(),
 			Source:  "domains/iam",
 			Type:    iampub.EventSecurityAlertV1,
+			Scope:   events.ScopeGlobal,
 			Subject: carol.User.ID.String(),
 			Data: iampub.SecurityAlertV1{
 				AlertID:    alertID,
@@ -286,10 +282,11 @@ VALUES ($1, $2, $3, 'SYSTEM', 'INFO', 'en-US', 'Retired Snapshot Title', 'Retire
 	}
 
 	if pubErr := pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		return globalPub.PublishGlobalTx(txCtx, tx, events.Envelope{
+		return asm.Publisher.PublishTx(txCtx, tx, events.Envelope{
 			ID:      uuid.NewV7(),
 			Source:  "domains/iam",
 			Type:    iampub.EventUserDeletedV1,
+			Scope:   events.ScopeGlobal,
 			Subject: dave.User.ID.String(),
 			Data:    iampub.UserDeletedV1{UserID: daveUUID},
 		})
@@ -354,6 +351,7 @@ func assertTeamDeletedCleanupAndRetentionPurge(t *testing.T, app *harness.OSSApp
 			ID:      uuid.NewV7(),
 			Source:  iampub.EventSource,
 			Type:    iampub.EventTeamDeletedV1,
+			Scope:   events.ScopeTenant,
 			TeamID:  doomedTeamUUID,
 			Subject: doomed.Team.ID.String(),
 			Data: iampub.TeamDeletedV1{

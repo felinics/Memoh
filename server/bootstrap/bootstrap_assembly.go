@@ -43,6 +43,7 @@ type coreConfigs struct {
 	i18n                i18n.Config
 	env                 string
 	requireCursorSealer bool
+	includeWorkers      bool
 }
 
 type coreInfra struct {
@@ -101,8 +102,6 @@ func buildAssembly(core coreAssembly, planes assemblyPlanes, siteMod *site.Modul
 		InternalRouter:    planes.internalRouter,
 		PublicRegistrar:   planes.publicReg,
 		InternalRegistrar: planes.internalReg,
-		Workers:           core.workers,
-		EventSubscribers:  core.subscribers,
 		Publisher:         core.publisher,
 		FlagRegistry:      core.flagRegistry,
 		FlagStore:         core.flagStore,
@@ -168,9 +167,20 @@ func applyRegistrarMaxBodyBytes(reg *rpckit.ServiceRegistrar, maxBodyBytes int64
 	reg.UseHTTPOptions(connecthttp.WithReadMaxBytes(int(maxBodyBytes)))
 }
 
-func mountAssemblyPlanes(cfg APIConfig, container *app.Container, ext Extension, planes assemblyPlanes) {
+func mountAssemblyPlanes(cfg APIConfig, deps InfraDeps, container *app.Container, ext Extension, planes assemblyPlanes) {
 	container.MountPublic(planes.publicReg, planes.publicRouter)
 	if cfg.InternalRPC.Enabled {
+		ingressPeers := cfg.Events.IngressPeers
+		if len(ingressPeers) == 0 && deps.Events != nil {
+			ingressPeers = deps.Events.IngressPeers
+		}
+		container.Add(events.NewIngressHandler(
+			deps.Enqueuer,
+			ingressPeers,
+			events.WithIngressClock(deps.Now),
+			events.WithIngressLogger(deps.Logger),
+			events.WithIngressMeterProvider(deps.MeterProvider),
+		))
 		container.MountInternal(planes.internalReg, planes.internalRouter)
 	}
 	mountExtraRoutes(ext, planes.publicReg, planes.publicRouter, planes.internalReg, planes.internalRouter)
@@ -204,7 +214,7 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 		}
 	}
 	infra := resolveCoreInfra(deps)
-	eventSubscribers, publisher := initCoreEvents(deps)
+	publisher := initCoreEventPublisher(deps)
 	flagReg, ownsFlagReg, flagStore, flagEval := initCoreFlags(deps)
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
@@ -231,7 +241,18 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	if err != nil {
 		return coreAssembly{}, Extension{}, err
 	}
-	workers := wireSubscribersAndWorkers(deps, eventSubscribers, container, resolvedExt)
+	var (
+		eventSubscribers *events.SubscriberRegistry
+		workers          *jobs.Registry
+	)
+	if cfgs.includeWorkers {
+		var wireErr error
+		eventSubscribers, workers, wireErr = wireSubscribersAndWorkers(deps, container, resolvedExt)
+		if wireErr != nil {
+			_ = container.Close()
+			return coreAssembly{}, Extension{}, wireErr
+		}
+	}
 	return coreAssembly{
 		container: container, subscribers: eventSubscribers, publisher: publisher, flags: flagEval,
 		flagStore: flagStore, flagRegistry: flagReg, breakerRegistry: breakerReg, localeMatcher: localeMatcher,
@@ -309,19 +330,15 @@ func resolveCoreInfra(deps InfraDeps) coreInfra {
 	return out
 }
 
-func initCoreEvents(deps InfraDeps) (*events.SubscriberRegistry, events.Publisher) {
-	subscribers := events.NewSubscriberRegistry(
-		events.WithSubscriberMeterProvider(deps.MeterProvider),
-		events.WithSubscriberTracerProvider(deps.TracerProvider),
-	)
+func initCoreEventPublisher(deps InfraDeps) events.Publisher {
 	if deps.Pool == nil && deps.WorkerPool == nil && deps.Enqueuer == nil {
-		return subscribers, nil
+		return nil
 	}
 	pubOpts := []events.PublisherOption{events.WithPublisherMeterProvider(deps.MeterProvider)}
 	if deps.Now != nil {
 		pubOpts = append(pubOpts, events.WithPublisherClock(deps.Now))
 	}
-	return subscribers, events.NewTxPublisher(deps.Enqueuer, subscribers, pubOpts...)
+	return events.NewTxPublisher(deps.Enqueuer, pubOpts...)
 }
 
 func initCoreFlags(deps InfraDeps) (*flags.Registry, bool, *flags.Store, flags.Evaluator) {
@@ -529,24 +546,39 @@ func validateResilienceLinks(flagReg *flags.Registry, breakerReg *circuitbreaker
 
 func wireSubscribersAndWorkers(
 	deps InfraDeps,
-	eventSubscribers *events.SubscriberRegistry,
 	container *app.Container,
 	ext Extension,
-) *jobs.Registry {
+) (*events.SubscriberRegistry, *jobs.Registry, error) {
+	eventsCfg := events.DefaultConfig()
+	if deps.Events != nil {
+		eventsCfg = deps.Events.Resolve()
+	}
+	eventSubscribers := events.NewSubscriberRegistry(
+		events.WithSubscriberMeterProvider(deps.MeterProvider),
+		events.WithSubscriberTracerProvider(deps.TracerProvider),
+		events.WithInboxSchema(eventsCfg.InboxSchema),
+	)
 	container.RegisterEventSubscribers(eventSubscribers)
 	if ext.RegisterEventSubscribers != nil {
 		ext.RegisterEventSubscribers(eventSubscribers)
 	}
 
-	workers := newCoreWorkerRegistry(deps, eventSubscribers)
+	workers, err := newCoreWorkerRegistry(deps, eventsCfg, eventSubscribers)
+	if err != nil {
+		return nil, nil, err
+	}
 	container.RegisterWorkers(workers)
 	if ext.ExtraWorkers != nil {
 		ext.ExtraWorkers(workers)
 	}
-	return workers
+	return eventSubscribers, workers, nil
 }
 
-func newCoreWorkerRegistry(deps InfraDeps, subscribers *events.SubscriberRegistry) *jobs.Registry {
+func newCoreWorkerRegistry(
+	deps InfraDeps,
+	eventsCfg events.Config,
+	subscribers *events.SubscriberRegistry,
+) (*jobs.Registry, error) {
 	workers := jobs.NewRegistry()
 	if deps.Logger != nil {
 		workers.SetLogger(deps.Logger)
@@ -555,16 +587,25 @@ func newCoreWorkerRegistry(deps InfraDeps, subscribers *events.SubscriberRegistr
 		workers.SetMeterProvider(deps.MeterProvider)
 	}
 	stdQueues := app.RegisterStandardQueues(workers)
-
-	wCfg := jobs.DefaultWorkerConfig()
-	if deps.Worker != nil {
-		wCfg = *deps.Worker
+	peerTransports, err := buildEventPeerTransports(deps, eventsCfg)
+	if err != nil {
+		return nil, err
 	}
-	configureSubscriberQueues(workers, subscribers, wCfg)
+	registerCoreEventWorkers(workers, stdQueues, deps, eventsCfg, subscribers, peerTransports)
+	return workers, nil
+}
 
-	deliverTimeout := events.DefaultDeliverTimeout
-	if deps.Events != nil && deps.Events.DeliverTimeout > 0 {
-		deliverTimeout = deps.Events.DeliverTimeout
+func registerCoreEventWorkers(
+	workers *jobs.Registry,
+	stdQueues app.StandardQueues,
+	deps InfraDeps,
+	eventsCfg events.Config,
+	subscribers *events.SubscriberRegistry,
+	peerTransports map[string]events.EventTransport,
+) {
+	deliverTimeout := eventsCfg.DeliverTimeout
+	if deliverTimeout <= 0 {
+		deliverTimeout = events.DefaultDeliverTimeout
 	}
 	var transactor db.Transactor
 	if deps.WorkerPool != nil {
@@ -572,44 +613,48 @@ func newCoreWorkerRegistry(deps InfraDeps, subscribers *events.SubscriberRegistr
 	} else if deps.Pool != nil {
 		transactor = deps.Pool
 	}
+	events.RegisterRelayTask(
+		workers, stdQueues.EventRelay, transactor, deps.Enqueuer, subscribers,
+		events.WithRelayTimeout(deliverTimeout), events.WithRelayLogger(deps.Logger),
+		events.WithRelayMeterProvider(deps.MeterProvider), events.WithRelayPeers(eventsCfg.Peers),
+	)
 	events.RegisterDeliverTask(
-		workers,
-		stdQueues.DomainEvents,
-		transactor,
-		subscribers,
-		events.WithDeliverTimeout(deliverTimeout),
-		events.WithDeliverLogger(deps.Logger),
+		workers, stdQueues.DomainEvents, transactor, subscribers,
+		events.WithDeliverTimeout(deliverTimeout), events.WithDeliverLogger(deps.Logger),
 		events.WithDeliverMeterProvider(deps.MeterProvider),
 	)
+	events.RegisterPeerDeliverTask(
+		workers, stdQueues.DomainEvents, peerTransports,
+		events.WithPeerDeliverTimeout(deliverTimeout), events.WithPeerDeliverLogger(deps.Logger),
+		events.WithPeerDeliverMeterProvider(deps.MeterProvider),
+	)
 	events.RegisterRetentionCleanup(
-		workers,
-		transactor,
-		events.WithRetentionQueue(app.QueueMaintenance),
+		workers, transactor,
+		events.WithRetentionQueue(app.QueueMaintenance), events.WithRetentionInboxSchema(eventsCfg.InboxSchema),
 		events.WithRetentionClock(deps.Now),
 	)
-	return workers
 }
 
-func configureSubscriberQueues(workers *jobs.Registry, subscribers *events.SubscriberRegistry, wCfg jobs.WorkerConfig) {
-	defaultWorkers := wCfg.DefaultQueueWorkers
-	if defaultWorkers < 1 {
-		defaultWorkers = jobs.DefaultWorkerConfig().DefaultQueueWorkers
+func buildEventPeerTransports(deps InfraDeps, eventsCfg events.Config) (map[string]events.EventTransport, error) {
+	if len(eventsCfg.Peers) == 0 {
+		return map[string]events.EventTransport{}, nil
 	}
-	if explicit, ok := wCfg.QueueWorkers[DomainEventsQueue]; ok && explicit >= 1 {
-		workers.DefineQueue(DomainEventsQueue, explicit)
+	var otelOpts []otelconnect.Option
+	if deps.MeterProvider != nil {
+		otelOpts = append(otelOpts, otelconnect.WithMeterProvider(deps.MeterProvider))
 	}
-	existingQueues := workers.Queues()
-	for _, q := range subscribers.Queues() {
-		if _, exists := existingQueues[q]; exists {
-			continue
-		}
-		qWorkers := defaultWorkers
-		if explicit, ok := wCfg.QueueWorkers[q]; ok && explicit >= 1 {
-			qWorkers = explicit
-		}
-		workers.DefineQueue(q, qWorkers)
-		existingQueues[q] = qWorkers
+	if deps.TracerProvider != nil {
+		otelOpts = append(otelOpts, otelconnect.WithTracerProvider(deps.TracerProvider))
 	}
+	peerTransports, err := events.NewPeerTransports(
+		eventsCfg.PeerName,
+		eventsCfg.Peers,
+		events.WithConnectOTelOptions(otelOpts...),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: build outbound event peer transports: %w", err)
+	}
+	return peerTransports, nil
 }
 
 func buildSiteModule(

@@ -21,6 +21,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 	"github.com/felinics/memoh/v2/server/kernel/events"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
@@ -31,8 +32,9 @@ type fakeInboxMarkerRow struct {
 
 type inboxPgxStub struct {
 	pgx.Tx
-	inbox map[string]bool
-	state map[uuid.UUID]string
+	inbox   map[string]bool
+	state   map[uuid.UUID]string
+	lastSQL string
 }
 
 type stubTransactor struct {
@@ -63,7 +65,8 @@ func newInboxPgxStub() *inboxPgxStub {
 }
 
 func (s *inboxPgxStub) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, "FROM public.sys_event_inbox") {
+	s.lastSQL = sql
+	if strings.Contains(sql, `"sys_event_inbox"`) && strings.Contains(sql, "SELECT 1 FROM") {
 		consumer, _ := args[0].(string)
 		eventID, _ := args[1].(uuid.UUID)
 		key := consumer + "|" + eventID.String()
@@ -73,8 +76,9 @@ func (s *inboxPgxStub) QueryRow(_ context.Context, sql string, args ...any) pgx.
 }
 
 func (s *inboxPgxStub) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	s.lastSQL = sql
 	switch {
-	case strings.Contains(sql, "INSERT INTO public.sys_event_inbox"):
+	case strings.Contains(sql, `"sys_event_inbox"`) && strings.Contains(sql, "INSERT INTO"):
 		consumer, _ := args[0].(string)
 		eventID, _ := args[1].(uuid.UUID)
 		key := consumer + "|" + eventID.String()
@@ -200,49 +204,47 @@ func (t *stubTransactor) WithinGlobalTx(
 	return nil
 }
 
-func TestSubscriberRegistryValidationLookupAndQueues(t *testing.T) {
+func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	t.Parallel()
 
-	reg := events.NewSubscriberRegistry()
+	reg := events.NewSubscriberRegistry(events.WithInboxSchema("agent_core"))
 	if reg.Count() != 0 {
 		t.Fatalf("initial Count() = %d, want 0", reg.Count())
+	}
+	if reg.InboxSchema() != "agent_core" {
+		t.Fatalf("InboxSchema() = %q, want agent_core", reg.InboxSchema())
 	}
 
 	var order []string
 	reg.Register(events.Subscriber{
 		Name:       "alpha.consumer",
 		EventTypes: []string{"iam.team.created.v1", "iam.team.deleted.v1"},
-		HandleTx: func(_ context.Context, _ db.Tx, _ events.StoredEvent) error {
+		Timeout:    15 * time.Second,
+		Handler: events.TxHandler(func(_ context.Context, _ db.Tx, _ events.StoredEvent) error {
 			order = append(order, "alpha")
 			return nil
-		},
+		}),
 	})
 	reg.Register(events.Subscriber{
-		Name:       "bravo.consumer",
-		EventTypes: []string{"iam.team.created.v1"},
-		Queue:      "outbound_webhooks",
-		HandleEffect: func(_ context.Context, _ events.StoredEvent) error {
+		Name:        "bravo.consumer",
+		EventTypes:  []string{"iam.team.created.v1"},
+		MaxAttempts: 5,
+		Handler: events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error {
 			order = append(order, "bravo")
 			return nil
-		},
+		}),
 	})
 
 	if reg.Count() != 2 {
 		t.Fatalf("Count() = %d, want 2", reg.Count())
 	}
 
-	queues := reg.Queues()
-	wantQueues := []string{events.DefaultQueue, "outbound_webhooks"}
-	if !slices.Equal(queues, wantQueues) {
-		t.Fatalf("Queues() = %v, want %v", queues, wantQueues)
-	}
-
 	alphaSub, ok := reg.Lookup("alpha.consumer", "iam.team.deleted.v1")
-	if !ok || alphaSub.Name != "alpha.consumer" || alphaSub.Queue != events.DefaultQueue || alphaSub.HandleTx == nil {
+	if !ok || alphaSub.Name != "alpha.consumer" || alphaSub.Mode() != events.HandlerModeTx || alphaSub.Timeout != 15*time.Second {
 		t.Fatalf("unexpected Lookup(alpha.consumer, iam.team.deleted.v1): sub=%+v ok=%v", alphaSub, ok)
 	}
 	bravoSub, ok := reg.Lookup("bravo.consumer", "iam.team.created.v1")
-	if !ok || bravoSub.Queue != "outbound_webhooks" || bravoSub.HandleEffect == nil {
+	if !ok || bravoSub.Mode() != events.HandlerModeEffect || bravoSub.MaxAttempts != 5 {
 		t.Fatalf("unexpected Lookup(bravo.consumer, iam.team.created.v1): sub=%+v ok=%v", bravoSub, ok)
 	}
 	if _, found := reg.Lookup("bravo.consumer", "iam.team.deleted.v1"); found {
@@ -253,48 +255,91 @@ func TestSubscriberRegistryValidationLookupAndQueues(t *testing.T) {
 	if len(createdSubs) != 2 || createdSubs[0].Name != "alpha.consumer" || createdSubs[1].Name != "bravo.consumer" {
 		t.Fatalf("unexpected SubscribersFor(iam.team.created.v1): %+v", createdSubs)
 	}
-	if err := createdSubs[0].HandleTx(t.Context(), raw.NewFakeTx(), events.StoredEvent{}); err != nil {
-		t.Fatalf("unexpected HandleTx error: %v", err)
+	if err := createdSubs[0].InvokeTx(t.Context(), raw.NewFakeTx(), events.StoredEvent{}); err != nil {
+		t.Fatalf("unexpected InvokeTx error: %v", err)
 	}
-	if err := createdSubs[1].HandleEffect(t.Context(), events.StoredEvent{}); err != nil {
-		t.Fatalf("unexpected HandleEffect error: %v", err)
+	if err := createdSubs[1].InvokeEffect(t.Context(), events.StoredEvent{}); err != nil {
+		t.Fatalf("unexpected InvokeEffect error: %v", err)
 	}
 	if !slices.Equal(order, []string{"alpha", "bravo"}) {
 		t.Fatalf("unexpected execution order: %v", order)
 	}
 
+	// Custom inbox schema propagates into SQL queries on DeliverSubscriberEvent.
+	stub := newInboxPgxStub()
+	runner := &stubTransactor{pgxStub: stub}
+	teamID := uuid.NewV7()
+	if ran, err := events.DeliverSubscriberEvent(t.Context(), runner, reg, events.DeliverEventJobArgs{
+		ConsumerName: "alpha.consumer",
+		EventID:      uuid.NewV7(),
+		Source:       "domains/iam",
+		EventType:    "iam.team.created.v1",
+		Scope:        events.ScopeTenant,
+		TeamID:       teamID,
+		Payload:      []byte(`{}`),
+	}); err != nil || !ran {
+		t.Fatalf("DeliverSubscriberEvent(custom inbox schema) = (%v, %v), want (true, nil)", ran, err)
+	}
+	if !strings.Contains(stub.lastSQL, `"agent_core"."sys_event_inbox"`) {
+		t.Fatalf("expected custom inbox schema SQL, got: %s", stub.lastSQL)
+	}
+
+	// Unregister removes consumer cleanly.
+	reg.Unregister("bravo.consumer")
+	if reg.Count() != 1 {
+		t.Fatalf("Count() after Unregister = %d, want 1", reg.Count())
+	}
+
+	assertPanics(t, "invalid inbox schema", func() {
+		_ = events.NewSubscriberRegistry(events.WithInboxSchema("bad;schema"))
+	})
 	assertPanics(t, "empty name", func() {
 		reg.Register(events.Subscriber{
-			Name:         "  ",
-			EventTypes:   []string{"iam.team.created.v1"},
-			HandleEffect: func(context.Context, events.StoredEvent) error { return nil },
+			Name:       "  ",
+			EventTypes: []string{"iam.team.created.v1"},
+			Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
 	})
-	assertPanics(t, "both handlers nil", func() {
+	assertPanics(t, "nil handler", func() {
 		reg.Register(events.Subscriber{
 			Name:       "charlie.consumer",
 			EventTypes: []string{"iam.team.created.v1"},
 		})
 	})
-	assertPanics(t, "both handlers non-nil", func() {
+	assertPanics(t, "nil func passed to constructor", func() {
 		reg.Register(events.Subscriber{
-			Name:         "charlie.consumer",
-			EventTypes:   []string{"iam.team.created.v1"},
-			HandleTx:     func(context.Context, db.Tx, events.StoredEvent) error { return nil },
-			HandleEffect: func(context.Context, events.StoredEvent) error { return nil },
+			Name:       "charlie.consumer",
+			EventTypes: []string{"iam.team.created.v1"},
+			Handler:    events.TxHandler(nil),
+		})
+	})
+	assertPanics(t, "negative timeout", func() {
+		reg.Register(events.Subscriber{
+			Name:       "charlie.consumer",
+			EventTypes: []string{"iam.team.created.v1"},
+			Timeout:    -time.Second,
+			Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+		})
+	})
+	assertPanics(t, "negative max attempts", func() {
+		reg.Register(events.Subscriber{
+			Name:        "charlie.consumer",
+			EventTypes:  []string{"iam.team.created.v1"},
+			MaxAttempts: -1,
+			Handler:     events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
 	})
 	assertPanics(t, "empty event types", func() {
 		reg.Register(events.Subscriber{
-			Name:         "charlie.consumer",
-			HandleEffect: func(context.Context, events.StoredEvent) error { return nil },
+			Name:    "charlie.consumer",
+			Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
 	})
 	assertPanics(t, "duplicate (Name, EventType)", func() {
 		reg.Register(events.Subscriber{
-			Name:         "alpha.consumer",
-			EventTypes:   []string{"iam.team.created.v1"},
-			HandleEffect: func(context.Context, events.StoredEvent) error { return nil },
+			Name:       "alpha.consumer",
+			EventTypes: []string{"iam.team.created.v1"},
+			Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
 	})
 }
@@ -309,7 +354,7 @@ func assertPanics(t *testing.T, label string, fn func()) {
 	fn()
 }
 
-func TestDispatchSubscriberHandleTxSingleTxAtomicityAndIdempotency(t *testing.T) {
+func TestDispatchSubscriberTxHandlerSingleTxAtomicityAndIdempotency(t *testing.T) {
 	t.Parallel()
 
 	teamID := uuid.NewV7()
@@ -318,10 +363,12 @@ func TestDispatchSubscriberHandleTxSingleTxAtomicityAndIdempotency(t *testing.T)
 		ID:          eventID,
 		Source:      "domains/iam",
 		Type:        "iam.team.created.v1",
+		Scope:       events.ScopeTenant,
 		TeamID:      teamID,
 		Subject:     teamID.String(),
 		OccurredAt:  time.Now().UTC(),
 		TraceParent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+		TraceState:  "vendor=v1",
 		Payload:     []byte(`{"slug":"acme"}`),
 	}
 	stub := newInboxPgxStub()
@@ -331,9 +378,9 @@ func TestDispatchSubscriberHandleTxSingleTxAtomicityAndIdempotency(t *testing.T)
 	sub := events.Subscriber{
 		Name:       "projection.team_created",
 		EventTypes: []string{"iam.team.created.v1"},
-		HandleTx: func(txCtx context.Context, tx db.Tx, got events.StoredEvent) error {
+		Handler: events.TxHandler(func(txCtx context.Context, tx db.Tx, got events.StoredEvent) error {
 			if !runner.inActiveTx {
-				t.Fatal("expected HandleTx to execute inside active WithinTeamTx")
+				t.Fatal("expected TxHandler to execute inside active WithinTeamTx")
 			}
 			pgxTx := raw.UnwrapTx(tx)
 			if _, err := pgxTx.Exec(txCtx, `INSERT INTO test_projection VALUES ($1, $2)`, got.TeamID, "provisioned"); err != nil {
@@ -344,10 +391,10 @@ func TestDispatchSubscriberHandleTxSingleTxAtomicityAndIdempotency(t *testing.T)
 				return errors.New("simulated downstream write failure")
 			}
 			return nil
-		},
+		}),
 	}
 
-	// Attempt 1: HandleTx mutates test_projection on the shared tx and then errors -> BOTH test_projection AND sys_event_inbox roll back!
+	// Attempt 1: TxHandler mutates test_projection on the shared tx and then errors -> BOTH roll back!
 	executed, err := events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err == nil || executed {
 		t.Fatalf("expected first DispatchSubscriber to fail and roll back, got executed=%v err=%v", executed, err)
@@ -363,20 +410,20 @@ func TestDispatchSubscriberHandleTxSingleTxAtomicityAndIdempotency(t *testing.T)
 		t.Fatalf("expected retry DispatchSubscriber to commit, got executed=%v err=%v", executed, err)
 	}
 	if runner.writeCount-prevWrites != 1 {
-		t.Fatalf("expected single WithinTeamTx for HandleTx commit, got %d", runner.writeCount-prevWrites)
+		t.Fatalf("expected single WithinTeamTx for TxHandler commit, got %d", runner.writeCount-prevWrites)
 	}
 	if stub.state[teamID] != "provisioned" || !stub.inbox["projection.team_created|"+eventID.String()] {
 		t.Fatalf("expected committed state and inbox row, got state=%v inbox=%v", stub.state, stub.inbox)
 	}
 
-	// Attempt 3 (duplicate delivery): ON CONFLICT DO NOTHING skips HandleTx and returns executed=false.
+	// Attempt 3 (duplicate delivery): ON CONFLICT DO NOTHING skips TxHandler and returns executed=false.
 	executed, err = events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err != nil || executed {
 		t.Fatalf("expected duplicate DispatchSubscriber to be a no-op, got executed=%v err=%v", executed, err)
 	}
 }
 
-func TestDispatchSubscriberHandleEffectRunsOutsideTxAndRetriesBeforeCommit(t *testing.T) {
+func TestDispatchSubscriberEffectHandlerRunsOutsideTxAndRetriesBeforeCommit(t *testing.T) {
 	t.Parallel()
 
 	teamID := uuid.NewV7()
@@ -385,6 +432,7 @@ func TestDispatchSubscriberHandleEffectRunsOutsideTxAndRetriesBeforeCommit(t *te
 		ID:         eventID,
 		Source:     "domains/iam",
 		Type:       "iam.team.created.v1",
+		Scope:      events.ScopeTenant,
 		TeamID:     teamID,
 		Subject:    teamID.String(),
 		OccurredAt: time.Now().UTC(),
@@ -398,9 +446,9 @@ func TestDispatchSubscriberHandleEffectRunsOutsideTxAndRetriesBeforeCommit(t *te
 	sub := events.Subscriber{
 		Name:       "effect.outbound_webhook",
 		EventTypes: []string{"iam.team.created.v1"},
-		HandleEffect: func(_ context.Context, _ events.StoredEvent) error {
+		Handler: events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error {
 			if runner.inActiveTx {
-				t.Fatal("HandleEffect must never execute inside an open DB transaction")
+				t.Fatal("EffectHandler must never execute inside an open DB transaction")
 			}
 			calls++
 			if failFirst {
@@ -408,13 +456,13 @@ func TestDispatchSubscriberHandleEffectRunsOutsideTxAndRetriesBeforeCommit(t *te
 				return errors.New("transient HTTP 503")
 			}
 			return nil
-		},
+		}),
 	}
 
 	// Attempt 1: effect fails outside DB tx -> sys_event_inbox remains empty so retry will re-execute.
 	executed, err := events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err == nil || executed {
-		t.Fatalf("expected first HandleEffect dispatch to fail, got executed=%v err=%v", executed, err)
+		t.Fatalf("expected first EffectHandler dispatch to fail, got executed=%v err=%v", executed, err)
 	}
 	if len(stub.inbox) != 0 || calls != 1 {
 		t.Fatalf("expected empty inbox after failed effect, got inbox=%v calls=%d", stub.inbox, calls)
@@ -423,22 +471,23 @@ func TestDispatchSubscriberHandleEffectRunsOutsideTxAndRetriesBeforeCommit(t *te
 	// Attempt 2: effect succeeds outside DB tx -> short WithinTeamTx records sys_event_inbox.
 	executed, err = events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err != nil || !executed || calls != 2 {
-		t.Fatalf("expected retry HandleEffect to succeed, got executed=%v calls=%d err=%v", executed, calls, err)
+		t.Fatalf("expected retry EffectHandler to succeed, got executed=%v calls=%d err=%v", executed, calls, err)
 	}
 
-	// Attempt 3: WithinTeamRead detects existing sys_event_inbox row -> skips HandleEffect completely.
+	// Attempt 3: WithinTeamRead detects existing sys_event_inbox row -> skips EffectHandler completely.
 	executed, err = events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err != nil || executed || calls != 2 {
-		t.Fatalf("expected duplicate HandleEffect to be skipped, got executed=%v calls=%d err=%v", executed, calls, err)
+		t.Fatalf("expected duplicate EffectHandler to be skipped, got executed=%v calls=%d err=%v", executed, calls, err)
 	}
 }
 
-func TestDirectInTxPublishAndInlinePayloadDeliverSubscriberEvent(t *testing.T) {
+func TestOutboxRelayFanoutAndIsolatedSubscriberRetries(t *testing.T) {
 	t.Parallel()
 
 	teamID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	traceParent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	traceState := "tenant=acme"
 	stub := newInboxPgxStub()
 	runner := &stubTransactor{pgxStub: stub}
 	enq := &jobstest.FakeEnqueuer{}
@@ -449,13 +498,14 @@ func TestDirectInTxPublishAndInlinePayloadDeliverSubscriberEvent(t *testing.T) {
 	failBravoOnce := true
 
 	wantReqID := telemetry.NewRequestID().String()
-	var alphaTraceParent, alphaEventReqID, alphaCtxReqID string
+	var alphaTraceParent, alphaTraceState, alphaEventReqID, alphaCtxReqID string
 	reg.Register(events.Subscriber{
 		Name:       "sub.alpha_tx",
 		EventTypes: []string{"iam.team.created.v1"},
-		HandleTx: func(txCtx context.Context, tx db.Tx, got events.StoredEvent) error {
+		Handler: events.TxHandler(func(txCtx context.Context, tx db.Tx, got events.StoredEvent) error {
 			callsAlpha++
 			alphaTraceParent = got.TraceParent
+			alphaTraceState = got.TraceState
 			alphaEventReqID = got.RequestID
 			alphaCtxReqID = telemetry.RequestIDFromContext(txCtx)
 			if string(got.Payload) != `{"slug":"acme"}` {
@@ -463,13 +513,12 @@ func TestDirectInTxPublishAndInlinePayloadDeliverSubscriberEvent(t *testing.T) {
 			}
 			_, err := raw.UnwrapTx(tx).Exec(txCtx, `INSERT INTO test_projection VALUES ($1, $2)`, got.TeamID, "alpha_ok")
 			return err
-		},
+		}),
 	})
 	reg.Register(events.Subscriber{
 		Name:       "sub.bravo_tx",
 		EventTypes: []string{"iam.team.created.v1"},
-		Queue:      "webhook_events",
-		HandleTx: func(_ context.Context, _ db.Tx, got events.StoredEvent) error {
+		Handler: events.TxHandler(func(_ context.Context, _ db.Tx, got events.StoredEvent) error {
 			callsBravo++
 			if string(got.Payload) != `{"slug":"acme"}` {
 				t.Fatalf("bravo payload = %q, want %q", got.Payload, `{"slug":"acme"}`)
@@ -479,39 +528,53 @@ func TestDirectInTxPublishAndInlinePayloadDeliverSubscriberEvent(t *testing.T) {
 				return errors.New("webhook timeout")
 			}
 			return nil
-		},
+		}),
 	})
 
-	pub := events.NewTxPublisher(enq, reg)
+	pub := events.NewTxPublisher(enq)
 	if err := pub.PublishTx(telemetry.WithRequestID(t.Context(), wantReqID), raw.NewTx(stub), events.Envelope{
 		ID:          eventID,
 		Source:      "domains/iam",
 		Type:        "iam.team.created.v1",
+		Scope:       events.ScopeTenant,
 		TeamID:      teamID,
 		Subject:     teamID.String(),
 		TraceParent: traceParent,
+		TraceState:  traceState,
 		Data:        map[string]string{"slug": "acme"},
 	}); err != nil {
 		t.Fatalf("PublishTx failed: %v", err)
 	}
-	if len(enq.Items) != 2 {
-		t.Fatalf("expected 2 enqueued DeliverEventJobArgs, got %d", len(enq.Items))
+	if len(enq.Items) != 1 {
+		t.Fatalf("expected 1 OutboxEventJobArgs from PublishTx, got %d", len(enq.Items))
+	}
+	outboxArgs, ok := enq.Items[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("expected OutboxEventJobArgs, got %T", enq.Items[0].Args)
 	}
 
-	jobAlpha, okA := enq.Items[0].Args.(events.DeliverEventJobArgs)
-	jobBravo, okB := enq.Items[1].Args.(events.DeliverEventJobArgs)
+	// Relay fans out 2 isolated DeliverEventJobArgs onto DefaultQueue.
+	relayW := events.NewRelayWorker(runner, enq, reg)
+	if err := relayW.Handle(t.Context(), jobs.Job[events.OutboxEventJobArgs]{Args: outboxArgs}); err != nil {
+		t.Fatalf("RelayWorker.Handle failed: %v", err)
+	}
+	if len(enq.Items) != 3 {
+		t.Fatalf("expected 1 outbox + 2 fanned-out DeliverEventJobArgs, got %d", len(enq.Items))
+	}
+
+	jobAlpha, okA := enq.Items[1].Args.(events.DeliverEventJobArgs)
+	jobBravo, okB := enq.Items[2].Args.(events.DeliverEventJobArgs)
 	if !okA || !okB {
-		t.Fatalf("expected DeliverEventJobArgs items, got %T and %T", enq.Items[0].Args, enq.Items[1].Args)
+		t.Fatalf("expected DeliverEventJobArgs items, got %T and %T", enq.Items[1].Args, enq.Items[2].Args)
 	}
-	if jobAlpha.ConsumerName != "sub.alpha_tx" || enq.Items[0].Opts.Queue != events.DefaultQueue || jobAlpha.TraceParent != traceParent || jobAlpha.RequestID != wantReqID {
-		t.Fatalf("unexpected alpha job: args=%+v opts=%+v", jobAlpha, enq.Items[0].Opts)
+	if jobAlpha.ConsumerName != "sub.alpha_tx" || enq.Items[1].Opts.Queue != events.DefaultQueue || jobAlpha.TraceParent != traceParent || jobAlpha.TraceState != traceState || jobAlpha.RequestID != wantReqID {
+		t.Fatalf("unexpected alpha job: args=%+v opts=%+v", jobAlpha, enq.Items[1].Opts)
 	}
-	if jobBravo.ConsumerName != "sub.bravo_tx" || enq.Items[1].Opts.Queue != "webhook_events" {
-		t.Fatalf("unexpected bravo job: args=%+v opts=%+v", jobBravo, enq.Items[1].Opts)
+	if jobBravo.ConsumerName != "sub.bravo_tx" || enq.Items[2].Opts.Queue != events.DefaultQueue {
+		t.Fatalf("unexpected bravo job: args=%+v opts=%+v", jobBravo, enq.Items[2].Opts)
 	}
 
-	// Delivery reads directly from DeliverEventJobArgs with zero pre-read queries,
-	// AND preserves original publisher TraceParent + RequestID even when the consumer runs under a distinct active span.
+	// Delivery preserves original publisher TraceParent + TraceState + RequestID even under a distinct worker span.
 	consumerTP := sdktrace.NewTracerProvider()
 	t.Cleanup(func() { _ = consumerTP.Shutdown(context.WithoutCancel(t.Context())) })
 	consumerCtx, consumerSpan := consumerTP.Tracer("worker").Start(t.Context(), "river.work/deliver")
@@ -520,8 +583,8 @@ func TestDirectInTxPublishAndInlinePayloadDeliverSubscriberEvent(t *testing.T) {
 	if err != nil || !ranAlpha {
 		t.Fatalf("DeliverSubscriberEvent(alpha) failed: ran=%v err=%v", ranAlpha, err)
 	}
-	if alphaTraceParent != traceParent {
-		t.Fatalf("inline delivery overwrote publisher TraceParent: got %q, want %q", alphaTraceParent, traceParent)
+	if alphaTraceParent != traceParent || alphaTraceState != traceState {
+		t.Fatalf("inline delivery overwrote publisher trace context: got (%q, %q), want (%q, %q)", alphaTraceParent, alphaTraceState, traceParent, traceState)
 	}
 	if alphaEventReqID != wantReqID || alphaCtxReqID != wantReqID {
 		t.Fatalf("inline delivery RequestID mismatch: evt=%q ctx=%q, want %q", alphaEventReqID, alphaCtxReqID, wantReqID)
@@ -554,7 +617,7 @@ func TestDirectInTxPublishAndInlinePayloadDeliverSubscriberEvent(t *testing.T) {
 	}
 }
 
-func TestGlobalEventPublishAndHandleGlobalTx(t *testing.T) {
+func TestGlobalEventPublishAndGlobalTxHandler(t *testing.T) {
 	t.Parallel()
 
 	eventID := uuid.NewV7()
@@ -570,9 +633,9 @@ func TestGlobalEventPublishAndHandleGlobalTx(t *testing.T) {
 	reg.Register(events.Subscriber{
 		Name:       "global.cleanup",
 		EventTypes: []string{"iam.user.deleted.v1"},
-		HandleGlobalTx: func(ctx context.Context, tx db.GlobalTx, evt events.StoredEvent) error {
+		Handler: events.GlobalTxHandler(func(ctx context.Context, tx db.GlobalTx, evt events.StoredEvent) error {
 			globalTxCalls++
-			if evt.TeamID != uuid.Nil() || evt.ID != eventID {
+			if evt.Scope != events.ScopeGlobal || evt.TeamID != uuid.Nil() || evt.ID != eventID {
 				t.Fatalf("unexpected global event: %+v", evt)
 			}
 			_, execErr := raw.UnwrapGlobalTx(tx).Exec(ctx, `INSERT INTO test_projection VALUES ($1, $2)`, uuid.Nil(), "wiped")
@@ -584,63 +647,74 @@ func TestGlobalEventPublishAndHandleGlobalTx(t *testing.T) {
 				return errors.New("transient global tx failure")
 			}
 			return nil
-		},
+		}),
 	})
 	reg.Register(events.Subscriber{
 		Name:       "global.audit_hook",
 		EventTypes: []string{"iam.user.deleted.v1"},
-		Queue:      "global_effects",
-		HandleEffect: func(_ context.Context, evt events.StoredEvent) error {
+		Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
 			effectCalls++
-			if evt.TeamID != uuid.Nil() || evt.ID != eventID {
+			if evt.Scope != events.ScopeGlobal || evt.TeamID != uuid.Nil() || evt.ID != eventID {
 				t.Fatalf("unexpected global effect event: %+v", evt)
 			}
 			return nil
-		},
+		}),
 	})
 
-	// PublishGlobalTx must directly batch-enqueue 2 DeliverEventJobArgs with TeamID == uuid.Nil().
-	pub := events.NewTxPublisher(enq, reg)
-	if err := pub.PublishGlobalTx(t.Context(), raw.NewGlobalTx(stub), events.Envelope{
+	pub := events.NewTxPublisher(enq)
+	if err := pub.PublishTx(t.Context(), raw.NewGlobalTx(stub), events.Envelope{
 		ID:      eventID,
 		Source:  "domains/iam",
 		Type:    "iam.user.deleted.v1",
+		Scope:   events.ScopeGlobal,
 		Subject: userID.String(),
 		Data:    map[string]string{"user_id": userID.String()},
 	}); err != nil {
-		t.Fatalf("PublishGlobalTx failed: %v", err)
+		t.Fatalf("PublishTx(global) failed: %v", err)
 	}
-	if len(enq.Items) != 2 {
-		t.Fatalf("expected 2 enqueued DeliverEventJobArgs, got %d", len(enq.Items))
-	}
-	deliver0, ok0 := enq.Items[0].Args.(events.DeliverEventJobArgs)
-	deliver1, ok1 := enq.Items[1].Args.(events.DeliverEventJobArgs)
-	if !ok0 || !ok1 || deliver0.TeamID != uuid.Nil() || len(deliver0.Payload) == 0 {
-		t.Fatalf("unexpected global DeliverEventJobArgs: %+v, %+v", enq.Items[0].Args, enq.Items[1].Args)
+	if len(enq.Items) != 1 {
+		t.Fatalf("expected 1 OutboxEventJobArgs, got %d", len(enq.Items))
 	}
 
-	// First HandleGlobalTx fails and rolls back sys_event_inbox + projection.
+	outboxArgs, ok := enq.Items[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("enq.Items[0].Args = %T, want OutboxEventJobArgs", enq.Items[0].Args)
+	}
+	relayW := events.NewRelayWorker(runner, enq, reg)
+	if err := relayW.Handle(t.Context(), jobs.Job[events.OutboxEventJobArgs]{Args: outboxArgs}); err != nil {
+		t.Fatalf("RelayWorker.Handle(global) failed: %v", err)
+	}
+	if len(enq.Items) != 3 {
+		t.Fatalf("expected 1 outbox + 2 DeliverEventJobArgs, got %d", len(enq.Items))
+	}
+	deliver0, ok0 := enq.Items[1].Args.(events.DeliverEventJobArgs)
+	deliver1, ok1 := enq.Items[2].Args.(events.DeliverEventJobArgs)
+	if !ok0 || !ok1 {
+		t.Fatalf("unexpected fanout args: %T, %T", enq.Items[1].Args, enq.Items[2].Args)
+	}
+
+	// First GlobalTxHandler fails and rolls back sys_event_inbox + projection.
 	ran, err := events.DeliverSubscriberEvent(t.Context(), runner, reg, deliver0)
 	if err == nil || ran || stub.state[uuid.Nil()] != "" {
-		t.Fatalf("expected rollback on first global HandleGlobalTx, got ran=%v err=%v state=%v", ran, err, stub.state)
+		t.Fatalf("expected rollback on first GlobalTxHandler, got ran=%v err=%v state=%v", ran, err, stub.state)
 	}
 	// Retry succeeds atomically; duplicate delivery is idempotent no-op.
 	if ran, err = events.DeliverSubscriberEvent(t.Context(), runner, reg, deliver0); err != nil || !ran || stub.state[uuid.Nil()] != "wiped" {
-		t.Fatalf("retry global HandleGlobalTx failed: ran=%v err=%v state=%v", ran, err, stub.state)
+		t.Fatalf("retry GlobalTxHandler failed: ran=%v err=%v state=%v", ran, err, stub.state)
 	}
 	if ran, err = events.DeliverSubscriberEvent(t.Context(), runner, reg, deliver0); err != nil || ran || globalTxCalls != 2 {
-		t.Fatalf("duplicate global HandleGlobalTx should be no-op: ran=%v calls=%d err=%v", ran, globalTxCalls, err)
+		t.Fatalf("duplicate GlobalTxHandler should be no-op: ran=%v calls=%d err=%v", ran, globalTxCalls, err)
 	}
 	if runner.readCount != 0 {
-		t.Fatalf("expected global HandleGlobalTx delivery to skip pre-read queries, got readCount=%d", runner.readCount)
+		t.Fatalf("expected GlobalTxHandler delivery to skip pre-read queries, got readCount=%d", runner.readCount)
 	}
 
-	// Global HandleEffect runs once and is idempotent on replay.
+	// Global EffectHandler runs once and is idempotent on replay.
 	if ran, err = events.DeliverSubscriberEvent(t.Context(), runner, reg, deliver1); err != nil || !ran || effectCalls != 1 {
-		t.Fatalf("first global HandleEffect failed: ran=%v calls=%d err=%v", ran, effectCalls, err)
+		t.Fatalf("first global EffectHandler failed: ran=%v calls=%d err=%v", ran, effectCalls, err)
 	}
 	if ran, err = events.DeliverSubscriberEvent(t.Context(), runner, reg, deliver1); err != nil || ran || effectCalls != 1 {
-		t.Fatalf("duplicate global HandleEffect should be no-op: ran=%v calls=%d err=%v", ran, effectCalls, err)
+		t.Fatalf("duplicate global EffectHandler should be no-op: ran=%v calls=%d err=%v", ran, effectCalls, err)
 	}
 }
 
@@ -668,22 +742,23 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 	)
 	attempts := 0
 	reg.Register(events.Subscriber{
-		Name:       "billing.sync",
+		Name:       "orders.sync",
 		EventTypes: []string{"iam.team.created.v1"},
-		HandleTx: func(context.Context, db.Tx, events.StoredEvent) error {
+		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
 			attempts++
 			if attempts == 1 {
 				return errors.New("transient projection failure")
 			}
 			return nil
-		},
+		}),
 	})
 
-	pub := events.NewTxPublisher(enq, reg, events.WithPublisherMeterProvider(mp))
+	pub := events.NewTxPublisher(enq, events.WithPublisherMeterProvider(mp))
 	if err := pub.PublishTx(t.Context(), raw.NewTx(stub), events.Envelope{
 		ID:      eventID,
 		Source:  "domains/iam",
 		Type:    "iam.team.created.v1",
+		Scope:   events.ScopeTenant,
 		TeamID:  teamID,
 		Subject: teamID.String(),
 		Data:    map[string]string{"slug": "acme"},
@@ -691,11 +766,25 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 		t.Fatalf("PublishTx failed: %v", err)
 	}
 	if len(enq.Items) != 1 {
-		t.Fatalf("expected 1 enqueued delivery job, got %d", len(enq.Items))
+		t.Fatalf("expected 1 enqueued outbox job, got %d", len(enq.Items))
 	}
-	deliverArgs, ok := enq.Items[0].Args.(events.DeliverEventJobArgs)
+	outboxArgs, ok := enq.Items[0].Args.(events.OutboxEventJobArgs)
 	if !ok {
-		t.Fatalf("expected DeliverEventJobArgs, got %T", enq.Items[0].Args)
+		t.Fatalf("enq.Items[0].Args = %T, want OutboxEventJobArgs", enq.Items[0].Args)
+	}
+	deliverArgs := events.DeliverEventJobArgs{
+		ConsumerName: "orders.sync",
+		EventID:      outboxArgs.EventID,
+		Source:       outboxArgs.Source,
+		EventType:    outboxArgs.EventType,
+		Scope:        outboxArgs.Scope,
+		TeamID:       outboxArgs.TeamID,
+		Subject:      outboxArgs.Subject,
+		OccurredAt:   outboxArgs.OccurredAt,
+		TraceParent:  outboxArgs.TraceParent,
+		TraceState:   outboxArgs.TraceState,
+		RequestID:    outboxArgs.RequestID,
+		Payload:      outboxArgs.Payload,
 	}
 
 	parentCtx, parentSpan := tp.Tracer("worker").Start(t.Context(), "river.work/kernel.domain_event_deliver")
@@ -704,7 +793,7 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 	if ran, err := events.DeliverSubscriberEvent(diagCtx, runner, reg, deliverArgs); err == nil || ran {
 		t.Fatalf("expected first delivery to fail, got ran=%v err=%v", ran, err)
 	}
-	if tags := diagBag.Snapshot(); tags["events.consumer"] != "billing.sync" || tags["events.type"] != "iam.team.created.v1" || tags["events.id"] != eventID.String() {
+	if tags := diagBag.Snapshot(); tags["events.consumer"] != "orders.sync" || tags["events.type"] != "iam.team.created.v1" || tags["events.id"] != eventID.String() {
 		t.Fatalf("expected DiagnosticTags populated on failed subscriber delivery, got %+v", tags)
 	}
 	// 2. processed
@@ -722,10 +811,10 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 	var sawErrorSpan bool
 	var sawEventIDAttr bool
 	for _, sp := range spans {
-		if sp.Name == "events.consume/billing.sync" {
+		if sp.Name == "events.consume/orders.sync" {
 			childConsumeSpans++
 			if sp.Parent.SpanID() != parentSpan.SpanContext().SpanID() {
-				t.Fatalf("expected events.consume/billing.sync to be child of parent span, got parent=%s", sp.Parent.SpanID())
+				t.Fatalf("expected events.consume/orders.sync to be child of parent span, got parent=%s", sp.Parent.SpanID())
 			}
 			if sp.Status.Code == codes.Error {
 				sawErrorSpan = true
@@ -738,7 +827,7 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 		}
 	}
 	if childConsumeSpans != 3 || !sawErrorSpan || !sawEventIDAttr {
-		t.Fatalf("expected 3 events.consume/billing.sync child spans with error=%v eventIDAttr=%v, got count=%d", sawErrorSpan, sawEventIDAttr, childConsumeSpans)
+		t.Fatalf("expected 3 events.consume/orders.sync child spans with error=%v eventIDAttr=%v, got count=%d", sawErrorSpan, sawEventIDAttr, childConsumeSpans)
 	}
 
 	var rm metricdata.ResourceMetrics
@@ -790,21 +879,22 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 	if publishedCount != 1 || durationCount != 3 {
 		t.Fatalf("publishedCount=%d durationCount=%d, want 1 and 3", publishedCount, durationCount)
 	}
-	for _, wantKey := range []string{"billing.sync/failed", "billing.sync/processed", "billing.sync/deduplicated"} {
+	for _, wantKey := range []string{"orders.sync/failed", "orders.sync/processed", "orders.sync/deduplicated"} {
 		if outcomes[wantKey] != 1 {
 			t.Fatalf("expected inbox outcome[%s]=1, got %+v", wantKey, outcomes)
 		}
 	}
 }
 
-func TestDispatchSubscriberHandleEffectNilTransactorAndCancelRace(t *testing.T) {
+func TestDispatchSubscriberEffectHandlerNilTransactorAndCancelRace(t *testing.T) {
 	t.Parallel()
 
-	// 1. Nil Transactor returns an error cleanly without running HandleEffect.
+	// 1. Nil Transactor returns an error cleanly without running EffectHandler.
 	globalEvt := events.StoredEvent{
 		ID:         uuid.NewV7(),
 		Source:     "domains/iam",
 		Type:       "iam.user.deleted.v1",
+		Scope:      events.ScopeGlobal,
 		TeamID:     uuid.Nil(),
 		Subject:    "usr_1",
 		OccurredAt: time.Now().UTC(),
@@ -813,28 +903,30 @@ func TestDispatchSubscriberHandleEffectNilTransactorAndCancelRace(t *testing.T) 
 	globalSub := events.Subscriber{
 		Name:       "effect.global_cleanup",
 		EventTypes: []string{"iam.user.deleted.v1"},
-		HandleEffect: func(context.Context, events.StoredEvent) error {
-			t.Fatal("HandleEffect must not run when Transactor is nil")
+		Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error {
+			t.Fatal("EffectHandler must not run when Transactor is nil")
 			return nil
-		},
+		}),
 	}
 	if ran, err := events.DispatchSubscriber(t.Context(), nil, globalSub, globalEvt); err == nil || ran {
 		t.Fatalf("expected error for nil Transactor, got ran=%v err=%v", ran, err)
 	}
 
-	// 2. Late context cancellation right after HandleEffect succeeds must still persist sys_event_inbox
-	//    under a detached bounded context for both team-scoped and global events.
+	// 2. Late context cancellation right after EffectHandler succeeds must still persist sys_event_inbox
+	//    under a detached bounded context for both tenant-scoped and global events.
 	for _, tc := range []struct {
 		name   string
+		scope  events.Scope
 		teamID uuid.UUID
 	}{
-		{name: "team_scoped", teamID: uuid.NewV7()},
-		{name: "global", teamID: uuid.Nil()},
+		{name: "team_scoped", scope: events.ScopeTenant, teamID: uuid.NewV7()},
+		{name: "global", scope: events.ScopeGlobal, teamID: uuid.Nil()},
 	} {
 		evt := events.StoredEvent{
 			ID:         uuid.NewV7(),
 			Source:     "domains/iam",
 			Type:       "iam.team.created.v1",
+			Scope:      tc.scope,
 			TeamID:     tc.teamID,
 			Subject:    "sub",
 			OccurredAt: time.Now().UTC(),
@@ -848,11 +940,11 @@ func TestDispatchSubscriberHandleEffectNilTransactorAndCancelRace(t *testing.T) 
 		sub := events.Subscriber{
 			Name:       "effect.cancel_race_" + tc.name,
 			EventTypes: []string{"iam.team.created.v1"},
-			HandleEffect: func(context.Context, events.StoredEvent) error {
+			Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error {
 				calls++
 				cancel()
 				return nil
-			},
+			}),
 		}
 
 		ran, err := events.DispatchSubscriber(ctx, runner, sub, evt)
@@ -866,7 +958,7 @@ func TestDispatchSubscriberHandleEffectNilTransactorAndCancelRace(t *testing.T) 
 			t.Fatalf("%s: expected sys_event_inbox row to be persisted, got %v", tc.name, stub.inbox)
 		}
 
-		// Replay must deduplicate without re-executing HandleEffect.
+		// Replay must deduplicate without re-executing EffectHandler.
 		ran, err = events.DispatchSubscriber(t.Context(), runner, sub, evt)
 		if err != nil || ran || calls != 1 {
 			t.Fatalf("%s: expected replay after detached claim to deduplicate, got ran=%v calls=%d err=%v", tc.name, ran, calls, err)

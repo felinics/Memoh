@@ -4,6 +4,8 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_memoh_common_v1_options } from "../../../common/v1/options_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -11,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/authz/v1/authz.proto.
  */
 export const file_memoh_iam_authz_v1_authz: GenFile = /*@__PURE__*/
-  fileDesc("Ch5tZW1vaC9pYW0vYXV0aHovdjEvYXV0aHoucHJvdG8SEm1lbW9oLmlhbS5hdXRoei52MSJ0ChRSZXNvbHZlQWNjZXNzUmVxdWVzdBIUCgxiZWFyZXJfdG9rZW4YASABKAkSFwoPY3JlZGVudGlhbF9raW5kGAIgASgJEg8KB3RlYW1faWQYAyABKAkSHAoUcmVxdWlyZWRfcGVybWlzc2lvbnMYBCADKAki8wEKFVJlc29sdmVBY2Nlc3NSZXNwb25zZRINCgV2YWxpZBgBIAEoCBIPCgdhbGxvd2VkGAIgASgIEg0KBXBsYW5lGAMgASgJEhcKD2NyZWRlbnRpYWxfa2luZBgEIAEoCRIVCg1jcmVkZW50aWFsX2lkGAUgASgJEhAKCGFjdG9yX2lkGAYgASgJEg8KB3RlYW1faWQYByABKAkSEwoLdXNlcl9zdGF0dXMYCCABKAkSEwoLdGVhbV9zdGF0dXMYCSABKAkSEwoLcGVybWlzc2lvbnMYCiADKAkSGQoRY2FjaGVfdHRsX3NlY29uZHMYCyABKAUyhwEKDEF1dGh6U2VydmljZRJvCg1SZXNvbHZlQWNjZXNzEigubWVtb2guaWFtLmF1dGh6LnYxLlJlc29sdmVBY2Nlc3NSZXF1ZXN0GikubWVtb2guaWFtLmF1dGh6LnYxLlJlc29sdmVBY2Nlc3NSZXNwb25zZSIJkAIBirUYAggCGgaKtRgCCANCR1pFZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2lhbS9hdXRoei92MTtpYW1hdXRoenYxYgZwcm90bzM", [file_memoh_common_v1_options]);
+  fileDesc("Ch5tZW1vaC9pYW0vYXV0aHovdjEvYXV0aHoucHJvdG8SEm1lbW9oLmlhbS5hdXRoei52MSJ0ChRSZXNvbHZlQWNjZXNzUmVxdWVzdBIUCgxiZWFyZXJfdG9rZW4YASABKAkSFwoPY3JlZGVudGlhbF9raW5kGAIgASgJEg8KB3RlYW1faWQYAyABKAkSHAoUcmVxdWlyZWRfcGVybWlzc2lvbnMYBCADKAki8wEKFVJlc29sdmVBY2Nlc3NSZXNwb25zZRINCgV2YWxpZBgBIAEoCBIPCgdhbGxvd2VkGAIgASgIEg0KBXBsYW5lGAMgASgJEhcKD2NyZWRlbnRpYWxfa2luZBgEIAEoCRIVCg1jcmVkZW50aWFsX2lkGAUgASgJEhAKCGFjdG9yX2lkGAYgASgJEg8KB3RlYW1faWQYByABKAkSEwoLdXNlcl9zdGF0dXMYCCABKAkSEwoLdGVhbV9zdGF0dXMYCSABKAkSEwoLcGVybWlzc2lvbnMYCiADKAkSGQoRY2FjaGVfdHRsX3NlY29uZHMYCyABKAUiLwocR2V0VGVhbUxpZmVjeWNsZVN0YXRlUmVxdWVzdBIPCgd0ZWFtX2lkGAEgASgJIqMCCh1HZXRUZWFtTGlmZWN5Y2xlU3RhdGVSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIPCgd0ZWFtX2lkGAIgASgJEg4KBnN0YXR1cxgDIAEoCRIRCglzdXNwZW5kZWQYBCABKAgSNQoMc3VzcGVuZGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgAiAEBEjUKDGRlbGV0ZV9hZnRlchgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAYgBARIvCgtyZXNvbHZlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCDwoNX3N1c3BlbmRlZF9hdEIPCg1fZGVsZXRlX2FmdGVyIi8KHEdldFVzZXJMaWZlY3ljbGVTdGF0ZVJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCSLbAQodR2V0VXNlckxpZmVjeWNsZVN0YXRlUmVzcG9uc2USDQoFZm91bmQYASABKAgSDwoHdXNlcl9pZBgCIAEoCRIOCgZzdGF0dXMYAyABKAkSEQoJc3VzcGVuZGVkGAQgASgIEjUKDHN1c3BlbmRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAIgBARIvCgtyZXNvbHZlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCDwoNX3N1c3BlbmRlZF9hdDKbAwoMQXV0aHpTZXJ2aWNlEm8KDVJlc29sdmVBY2Nlc3MSKC5tZW1vaC5pYW0uYXV0aHoudjEuUmVzb2x2ZUFjY2Vzc1JlcXVlc3QaKS5tZW1vaC5pYW0uYXV0aHoudjEuUmVzb2x2ZUFjY2Vzc1Jlc3BvbnNlIgmQAgGKtRgCCAIShwEKFUdldFRlYW1MaWZlY3ljbGVTdGF0ZRIwLm1lbW9oLmlhbS5hdXRoei52MS5HZXRUZWFtTGlmZWN5Y2xlU3RhdGVSZXF1ZXN0GjEubWVtb2guaWFtLmF1dGh6LnYxLkdldFRlYW1MaWZlY3ljbGVTdGF0ZVJlc3BvbnNlIgmQAgGKtRgCCAIShwEKFUdldFVzZXJMaWZlY3ljbGVTdGF0ZRIwLm1lbW9oLmlhbS5hdXRoei52MS5HZXRVc2VyTGlmZWN5Y2xlU3RhdGVSZXF1ZXN0GjEubWVtb2guaWFtLmF1dGh6LnYxLkdldFVzZXJMaWZlY3ljbGVTdGF0ZVJlc3BvbnNlIgmQAgGKtRgCCAIaBoq1GAIIA0JHWkVnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvaWFtL2F1dGh6L3YxO2lhbWF1dGh6djFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
 
 /**
  * @generated from message memoh.iam.authz.v1.ResolveAccessRequest
@@ -113,7 +115,160 @@ export const ResolveAccessResponseSchema: GenMessage<ResolveAccessResponse> = /*
   messageDesc(file_memoh_iam_authz_v1_authz, 1);
 
 /**
- * AuthzService exposes :19090 H2C bearer verification and team-scope resolution for trusted data-plane gateways.
+ * @generated from message memoh.iam.authz.v1.GetTeamLifecycleStateRequest
+ */
+export type GetTeamLifecycleStateRequest = Message<"memoh.iam.authz.v1.GetTeamLifecycleStateRequest"> & {
+  /**
+   * Team identifier (TypeID tm_... or raw UUID).
+   *
+   * @generated from field: string team_id = 1;
+   */
+  teamId: string;
+};
+
+/**
+ * Describes the message memoh.iam.authz.v1.GetTeamLifecycleStateRequest.
+ * Use `create(GetTeamLifecycleStateRequestSchema)` to create a new message.
+ */
+export const GetTeamLifecycleStateRequestSchema: GenMessage<GetTeamLifecycleStateRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_authz_v1_authz, 2);
+
+/**
+ * @generated from message memoh.iam.authz.v1.GetTeamLifecycleStateResponse
+ */
+export type GetTeamLifecycleStateResponse = Message<"memoh.iam.authz.v1.GetTeamLifecycleStateResponse"> & {
+  /**
+   * True when a team record exists for team_id.
+   *
+   * @generated from field: bool found = 1;
+   */
+  found: boolean;
+
+  /**
+   * Canonical team TypeID ("tm_...").
+   *
+   * @generated from field: string team_id = 2;
+   */
+  teamId: string;
+
+  /**
+   * Team lifecycle status ("ACTIVE", "PENDING_DELETION", or "DELETED"), or empty when not found.
+   *
+   * @generated from field: string status = 3;
+   */
+  status: string;
+
+  /**
+   * True when the team is currently under administrative suspension.
+   *
+   * @generated from field: bool suspended = 4;
+   */
+  suspended: boolean;
+
+  /**
+   * UTC timestamp when the team was suspended, if currently suspended.
+   *
+   * @generated from field: optional google.protobuf.Timestamp suspended_at = 5;
+   */
+  suspendedAt?: Timestamp | undefined;
+
+  /**
+   * UTC hard-deletion deadline when status is PENDING_DELETION.
+   *
+   * @generated from field: optional google.protobuf.Timestamp delete_after = 6;
+   */
+  deleteAfter?: Timestamp | undefined;
+
+  /**
+   * Server UTC timestamp at which the lifecycle snapshot was evaluated.
+   *
+   * @generated from field: google.protobuf.Timestamp resolved_at = 7;
+   */
+  resolvedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.authz.v1.GetTeamLifecycleStateResponse.
+ * Use `create(GetTeamLifecycleStateResponseSchema)` to create a new message.
+ */
+export const GetTeamLifecycleStateResponseSchema: GenMessage<GetTeamLifecycleStateResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_authz_v1_authz, 3);
+
+/**
+ * @generated from message memoh.iam.authz.v1.GetUserLifecycleStateRequest
+ */
+export type GetUserLifecycleStateRequest = Message<"memoh.iam.authz.v1.GetUserLifecycleStateRequest"> & {
+  /**
+   * User identifier (TypeID usr_... or raw UUID).
+   *
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+};
+
+/**
+ * Describes the message memoh.iam.authz.v1.GetUserLifecycleStateRequest.
+ * Use `create(GetUserLifecycleStateRequestSchema)` to create a new message.
+ */
+export const GetUserLifecycleStateRequestSchema: GenMessage<GetUserLifecycleStateRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_authz_v1_authz, 4);
+
+/**
+ * @generated from message memoh.iam.authz.v1.GetUserLifecycleStateResponse
+ */
+export type GetUserLifecycleStateResponse = Message<"memoh.iam.authz.v1.GetUserLifecycleStateResponse"> & {
+  /**
+   * True when a user record exists for user_id.
+   *
+   * @generated from field: bool found = 1;
+   */
+  found: boolean;
+
+  /**
+   * Canonical user TypeID ("usr_...").
+   *
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * User lifecycle status ("ACTIVE", "SUSPENDED", or "DELETED_TOMBSTONE"), or empty when not found.
+   *
+   * @generated from field: string status = 3;
+   */
+  status: string;
+
+  /**
+   * True when the user account is suspended.
+   *
+   * @generated from field: bool suspended = 4;
+   */
+  suspended: boolean;
+
+  /**
+   * UTC timestamp associated with suspension when suspended is true.
+   *
+   * @generated from field: optional google.protobuf.Timestamp suspended_at = 5;
+   */
+  suspendedAt?: Timestamp | undefined;
+
+  /**
+   * Server UTC timestamp at which the lifecycle snapshot was evaluated.
+   *
+   * @generated from field: google.protobuf.Timestamp resolved_at = 6;
+   */
+  resolvedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.authz.v1.GetUserLifecycleStateResponse.
+ * Use `create(GetUserLifecycleStateResponseSchema)` to create a new message.
+ */
+export const GetUserLifecycleStateResponseSchema: GenMessage<GetUserLifecycleStateResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_authz_v1_authz, 5);
+
+/**
+ * AuthzService exposes :19090 H2C bearer verification and headless lifecycle snapshots for trusted internal workloads.
  *
  * @generated from service memoh.iam.authz.v1.AuthzService
  */
@@ -127,6 +282,26 @@ export const AuthzService: GenService<{
     methodKind: "unary";
     input: typeof ResolveAccessRequestSchema;
     output: typeof ResolveAccessResponseSchema;
+  },
+  /**
+   * GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
+   *
+   * @generated from rpc memoh.iam.authz.v1.AuthzService.GetTeamLifecycleState
+   */
+  getTeamLifecycleState: {
+    methodKind: "unary";
+    input: typeof GetTeamLifecycleStateRequestSchema;
+    output: typeof GetTeamLifecycleStateResponseSchema;
+  },
+  /**
+   * GetUserLifecycleState reads authoritative user lifecycle status without requiring a customer bearer credential.
+   *
+   * @generated from rpc memoh.iam.authz.v1.AuthzService.GetUserLifecycleState
+   */
+  getUserLifecycleState: {
+    methodKind: "unary";
+    input: typeof GetUserLifecycleStateRequestSchema;
+    output: typeof GetUserLifecycleStateResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_iam_authz_v1_authz, 0);

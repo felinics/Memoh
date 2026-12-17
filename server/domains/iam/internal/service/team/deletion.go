@@ -79,7 +79,7 @@ func (s *Service) scheduleTeamDeletionTx(ctx context.Context, actor public.TeamA
 			}
 			if pubErr := s.events.PublishTx(txCtx, tx, events.Envelope{
 				ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamDeletionScheduledV1,
-				TeamID: actor.TeamID.UUID(), Subject: actor.TeamID.String(), Time: evt.ScheduledAt,
+				Scope: events.ScopeTenant, TeamID: actor.TeamID.UUID(), Subject: actor.TeamID.String(), Time: evt.ScheduledAt,
 				Data: evt,
 			}); pubErr != nil {
 				return pubErr
@@ -131,7 +131,7 @@ func (s *Service) RestoreTeam(ctx context.Context, actor public.TeamActor) (publ
 		}
 		if err := s.events.PublishTx(txCtx, tx, events.Envelope{
 			ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamRestoredV1,
-			TeamID: actor.TeamID.UUID(), Subject: actor.TeamID.String(), Time: evt.RestoredAt,
+			Scope: events.ScopeTenant, TeamID: actor.TeamID.UUID(), Subject: actor.TeamID.String(), Time: evt.RestoredAt,
 			Data: evt,
 		}); err != nil {
 			return err
@@ -268,7 +268,7 @@ func (s *Service) PersistTeamDeletion(ctx context.Context, tx db.Tx, team public
 	if s.events != nil {
 		err = s.events.PublishTx(ctx, tx, events.Envelope{
 			ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamDeletedV1,
-			TeamID: team.ID.UUID(), Subject: team.ID.String(), Time: evt.DeletedAt,
+			Scope: events.ScopeTenant, TeamID: team.ID.UUID(), Subject: team.ID.String(), Time: evt.DeletedAt,
 			Data: evt,
 		})
 	}

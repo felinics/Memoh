@@ -73,7 +73,7 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{
 		PublicPerIP: 100, PublicPerEmail: 20, AuthAction: 20, Invite: 30,
 	})
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
 	teamSvc := team.New(team.Deps{
@@ -91,7 +91,7 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 		Tx: tx, Users: st.Users, Passwords: st.Passwords, InstanceState: st.InstanceState,
 		Teams: st.Teams, TeamMembers: st.Teams, SessionRepo: st.Sessions,
 		OTP: st.OTP, EmailChanges: st.EmailChanges, Maintenance: st.Maintenance,
-		Events: pub, GlobalEvents: pub, SignupAdmission: admission,
+		Events: pub, SignupAdmission: admission,
 		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
 		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})

@@ -170,7 +170,7 @@ func (s *Service) PersistNewTeam(ctx context.Context, tx db.Tx, teamAgg *domain.
 	if s.events != nil {
 		if err := s.events.PublishTx(ctx, tx, events.Envelope{
 			ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamCreatedV1,
-			TeamID: team.ID.UUID(), Subject: team.ID.String(), Time: evt.CreatedAt,
+			Scope: events.ScopeTenant, TeamID: team.ID.UUID(), Subject: team.ID.String(), Time: evt.CreatedAt,
 			Data: evt,
 		}); err != nil {
 			return public.Membership{}, err

@@ -13,7 +13,9 @@ const (
 	QueueScheduler = "scheduler"
 	// QueueMaintenance is the isolated low-priority queue for bounded batch cleanup tasks.
 	QueueMaintenance = "maintenance"
-	// QueueDomainEvents is the dedicated queue for transactional domain event subscriber deliveries.
+	// QueueEventRelay is the fast-polling queue for 1-to-1 transactional domain event outbox relay jobs.
+	QueueEventRelay = events.QueueEventRelay
+	// QueueDomainEvents is the dedicated queue for isolated per-subscriber and per-peer domain event deliveries.
 	QueueDomainEvents = events.DefaultQueue
 
 	// DefaultQueueWorkers is the default worker capacity for QueueDefault.
@@ -22,6 +24,8 @@ const (
 	DefaultSchedulerQueueWorkers = 2
 	// DefaultMaintenanceQueueWorkers is the default worker capacity for QueueMaintenance.
 	DefaultMaintenanceQueueWorkers = 2
+	// DefaultEventRelayQueueWorkers is the default worker capacity for QueueEventRelay.
+	DefaultEventRelayQueueWorkers = events.DefaultRelayQueueWorkers
 	// DefaultDomainEventsQueueWorkers is the default worker capacity for QueueDomainEvents.
 	DefaultDomainEventsQueueWorkers = events.DefaultDeliverQueueWorkers
 
@@ -43,7 +47,9 @@ type StandardQueues struct {
 	Scheduler jobs.Queue
 	// Maintenance is the isolated low-priority queue for bounded batch cleanup tasks.
 	Maintenance jobs.Queue
-	// DomainEvents is the queue for transactional domain event subscriber deliveries.
+	// EventRelay is the fast-polling queue for canonical single-job transactional outbox relay.
+	EventRelay jobs.Queue
+	// DomainEvents is the queue for isolated per-subscriber and per-peer domain event deliveries.
 	DomainEvents jobs.Queue
 }
 
@@ -53,21 +59,27 @@ func StandardQueueCapacities() map[string]int {
 		QueueDefault:      DefaultQueueWorkers,
 		QueueScheduler:    DefaultSchedulerQueueWorkers,
 		QueueMaintenance:  DefaultMaintenanceQueueWorkers,
+		QueueEventRelay:   DefaultEventRelayQueueWorkers,
 		QueueDomainEvents: DefaultDomainEventsQueueWorkers,
 	}
 }
 
 // RegisterStandardQueues idempotently ensures the standard application queues
-// (default, scheduler, maintenance, domain_events) exist on reg without overwriting
+// (default, scheduler, maintenance, event_relay, domain_events) exist on reg without overwriting
 // already-defined capacities or per-queue polling configs, and returns their valid Queue handles.
 func RegisterStandardQueues(reg *jobs.Registry) StandardQueues {
 	if reg == nil {
 		return StandardQueues{}
 	}
 	return StandardQueues{
-		Default:      reg.DefineQueueIfAbsent(QueueDefault, DefaultQueueWorkers),
-		Scheduler:    reg.DefineQueueIfAbsent(QueueScheduler, DefaultSchedulerQueueWorkers),
-		Maintenance:  reg.DefineQueueIfAbsent(QueueMaintenance, DefaultMaintenanceQueueWorkers),
+		Default:     reg.DefineQueueIfAbsent(QueueDefault, DefaultQueueWorkers),
+		Scheduler:   reg.DefineQueueIfAbsent(QueueScheduler, DefaultSchedulerQueueWorkers),
+		Maintenance: reg.DefineQueueIfAbsent(QueueMaintenance, DefaultMaintenanceQueueWorkers),
+		EventRelay: reg.DefineQueueWithConfigIfAbsent(QueueEventRelay, jobs.QueueConfig{
+			MaxWorkers:        DefaultEventRelayQueueWorkers,
+			FetchPollInterval: events.DefaultRelayFetchPollInterval,
+			FetchCooldown:     events.DefaultRelayFetchCooldown,
+		}),
 		DomainEvents: reg.DefineQueueIfAbsent(QueueDomainEvents, DefaultDomainEventsQueueWorkers),
 	}
 }

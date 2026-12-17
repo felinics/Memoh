@@ -61,7 +61,7 @@ func TestPolymorphicOAuthDeferredMFALinkExchangeErrorsAndDeviceRateLimit(t *test
 	}
 
 	policy := shared.NewPolicy(nil, public.EnvLive)
-	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
 	custSettings := shared.CustomerSettings{FactorChallengeTTL: 5 * time.Minute, SessionTTL: time.Hour}
 	sessions := shared.NewSessionHelper(customerTx, st.Repositories(), security, nil, rates, clock, custSettings)
@@ -189,7 +189,7 @@ func TestTeamScopedDeviceAuthRejectsNonSelfAccountPermissions(t *testing.T) {
 		AccountPerms: []authctx.Permission{"notifications:inbox:write", "announcements:dismiss"},
 	})
 	policy := shared.NewPolicy([]iamspi.PermissionContributor{contrib}, public.EnvLive)
-	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 100, AuthAction: 100})
 	custSettings := shared.CustomerSettings{FactorChallengeTTL: 5 * time.Minute, SessionTTL: time.Hour}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, custSettings)
@@ -271,7 +271,7 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 		{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
 	}
 	policy := shared.NewPolicy(nil, public.EnvLive)
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 20})
 	custSettings := shared.CustomerSettings{
 		TenancyMode:               public.TenancyModeMulti,
@@ -295,7 +295,7 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 	identitySvc := identity.New(identity.Deps{
 		Tx: tx, Users: st.Users, LegalAcceptances: st.LegalAcceptances, Teams: st.Teams, TeamMembers: st.Teams,
 		SessionRepo: st.Sessions, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
-		Events: pub, GlobalEvents: pub, TeamSvc: teamSvc, FactorSvc: factorSvc,
+		Events: pub, TeamSvc: teamSvc, FactorSvc: factorSvc,
 		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, Settings: custSettings,
 	})
 	fedSvc := federation.New(federation.Deps{

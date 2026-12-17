@@ -1,19 +1,20 @@
-// Package eventstest provides an in-memory events.Publisher fake for unit testing domain services.
+// Package eventstest provides an in-memory events.Publisher fake, an in-memory EventTransport,
+// and a parameterized transport contract suite for certifying EventTransport implementations.
 package eventstest
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
 
-var (
-	_ events.Publisher       = (*FakePublisher)(nil)
-	_ events.GlobalPublisher = (*FakePublisher)(nil)
-)
+var _ events.Publisher = (*FakePublisher)(nil)
 
 // FakePublisher captures published domain events in memory without touching PostgreSQL.
 type FakePublisher struct {
@@ -21,20 +22,25 @@ type FakePublisher struct {
 	// Events stores captured CloudEvents envelopes in publication order.
 	// Concurrent readers should prefer Snapshot or Len.
 	Events []events.Envelope
-	// Err optionally injects an error returned by PublishTx (and by PublishGlobalTx when GlobalErr is nil).
+	// Err optionally injects an error returned by PublishTx.
 	Err error
-	// GlobalErr optionally injects an error returned by PublishGlobalTx (overrides Err for global events).
-	GlobalErr error
 }
 
-// PublishTx captures active W3C traceparent onto evt (if unset) and appends evt to f.Events in memory.
-func (f *FakePublisher) PublishTx(ctx context.Context, _ db.Tx, evt events.Envelope) error {
-	return f.record(ctx, evt, false)
-}
-
-// PublishGlobalTx captures active W3C traceparent onto evt (if unset) and appends global events in memory.
-func (f *FakePublisher) PublishGlobalTx(ctx context.Context, _ db.GlobalTx, evt events.Envelope) error {
-	return f.record(ctx, evt, true)
+// PublishTx validates scope/team invariants, captures active W3C trace context onto evt (if unset),
+// and appends evt to f.Events in memory.
+func (f *FakePublisher) PublishTx(ctx context.Context, _ db.WriteTx, evt events.Envelope) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return f.Err
+	}
+	if err := validateFakeEnvelopeScope(evt); err != nil {
+		return err
+	}
+	evt.TraceParent = events.CaptureTraceParent(ctx, evt.TraceParent)
+	evt.TraceState = events.CaptureTraceState(ctx, evt.TraceState)
+	f.Events = append(f.Events, evt)
+	return nil
 }
 
 // Snapshot returns a concurrency-safe copy of all captured CloudEvents envelopes in publication order.
@@ -51,23 +57,31 @@ func (f *FakePublisher) Len() int {
 	return len(f.Events)
 }
 
-// Reset clears all captured CloudEvents envelopes without altering Err or GlobalErr.
+// Reset clears all captured CloudEvents envelopes without altering Err.
 func (f *FakePublisher) Reset() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Events = nil
 }
 
-func (f *FakePublisher) record(ctx context.Context, evt events.Envelope, isGlobal bool) error {
-	evt.TraceParent = events.CaptureTraceParent(ctx, evt.TraceParent)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if isGlobal && f.GlobalErr != nil {
-		return f.GlobalErr
+func validateFakeEnvelopeScope(evt events.Envelope) error {
+	if strings.TrimSpace(evt.Type) == "" {
+		return fmt.Errorf("%w: event type is required", events.ErrInvalidEvent)
 	}
-	if f.Err != nil {
-		return f.Err
+	switch evt.Scope {
+	case events.ScopeTenant:
+		if evt.TeamID == uuid.Nil() {
+			return fmt.Errorf("%w: tenant-scoped event %q requires non-nil team_id", events.ErrInvalidScope, evt.Type)
+		}
+		return nil
+	case events.ScopeGlobal:
+		if evt.TeamID != uuid.Nil() {
+			return fmt.Errorf("%w: global event %q cannot carry a non-nil team_id", events.ErrInvalidScope, evt.Type)
+		}
+		return nil
+	case events.ScopeUnspecified:
+		return fmt.Errorf("%w: event %q requires explicit ScopeTenant or ScopeGlobal", events.ErrInvalidScope, evt.Type)
+	default:
+		return fmt.Errorf("%w: event %q has unsupported scope %d", events.ErrInvalidScope, evt.Type, evt.Scope)
 	}
-	f.Events = append(f.Events, evt)
-	return nil
 }

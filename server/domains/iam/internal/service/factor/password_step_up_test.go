@@ -54,7 +54,7 @@ func TestPasswordStepUpFallbackStrongFactorPrecedenceAndZeroSMTPTOPT(t *testing.
 	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{
 		PublicPerIP: 30, PublicPerEmail: 5, AuthAction: 10, Invite: 30,
 	})
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
 	user := public.User{
@@ -195,7 +195,7 @@ func TestVerifyStepUpRejectsEmptyProofAndStrongMFAInvalidatesOtherSessionAAL1Ste
 	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{
 		PublicPerIP: 30, PublicPerEmail: 5, AuthAction: 10, Invite: 30,
 	})
-	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, pub, nil, nil, clock)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
 	user := public.User{

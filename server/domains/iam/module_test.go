@@ -128,7 +128,9 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"RotatePersonalAccessToken": reqRule(""), "RevokePersonalAccessToken": reqRule(""),
 	}
 	internalRules := map[string]expectedRule{
-		"ResolveAccess": reqRule(""),
+		"ResolveAccess":         reqRule(""),
+		"GetTeamLifecycleState": reqRule(""),
+		"GetUserLifecycleState": reqRule(""),
 	}
 
 	wantPublicTotal := len(authRules) + len(accountRules) + len(teamRules) + len(credentialRules)

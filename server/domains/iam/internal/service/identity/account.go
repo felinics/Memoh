@@ -112,7 +112,7 @@ func (s *Service) UpdateMyProfile(ctx context.Context, in public.UpdateMyProfile
 // DeleteMyAccount erases personal data while retaining the opaque user UUID for historical references.
 // Expedites PENDING_DELETION sole-owned teams and detaches SUSPENDED sole-owned teams so GDPR erasure is never deadlocked.
 func (s *Service) DeleteMyAccount(ctx context.Context, actor public.SessionActor) error {
-	if s.users == nil || s.teams == nil || s.teamMembers == nil || s.globalEvents == nil {
+	if s.users == nil || s.teams == nil || s.teamMembers == nil || s.events == nil {
 		return shared.NotConfigured("account erasure ports")
 	}
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
@@ -141,8 +141,8 @@ func (s *Service) DeleteMyAccount(ctx context.Context, actor public.SessionActor
 		if err := s.users.TombstoneCustomer(txCtx, tx, userAgg.Record, now); err != nil {
 			return err
 		}
-		if err := s.globalEvents.PublishGlobalTx(txCtx, tx, events.Envelope{
-			Source: public.EventSource, Type: public.EventUserDeletedV1, Subject: user.ID.UUID().String(), Time: now,
+		if err := s.events.PublishTx(txCtx, tx, events.Envelope{
+			Source: public.EventSource, Type: public.EventUserDeletedV1, Scope: events.ScopeGlobal, Subject: user.ID.UUID().String(), Time: now,
 			Data: evt,
 		}); err != nil {
 			return err

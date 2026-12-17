@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -20,7 +23,10 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	eventsingressv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1/eventsingressv1connect"
 	iamauthzv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1/iamauthzv1connect"
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
@@ -29,6 +35,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -116,12 +123,12 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 			reg.Register(events.Subscriber{
 				Name:       "test.oss_audit_capture",
 				EventTypes: []string{iampub.EventTeamAuditRecordedV1},
-				HandleTx: func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+				Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
 					mu.Lock()
 					deliveredEvents = append(deliveredEvents, evt)
 					mu.Unlock()
 					return nil
-				},
+				}),
 			})
 		},
 	}
@@ -136,6 +143,25 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AssembleWithExtension: %v", err)
 	}
+	t.Cleanup(func() { _ = asm.Close() })
+	workerEnqueuer, err := jobs.NewEnqueuer(workerPool)
+	if err != nil {
+		t.Fatalf("NewEnqueuer(workerPool): %v", err)
+	}
+	workerAsm, err := bootstrap.AssembleWorkersWithExtension(bootstrap.InfraDeps{
+		Pool:            workerPool,
+		WorkerPool:      workerPool,
+		SystemReader:    workerPool,
+		Limiter:         redistest.NewFakeRateLimiter(true),
+		Enqueuer:        workerEnqueuer,
+		BreakerRegistry: asm.BreakerRegistry,
+		IAM:             &cfg.IAM,
+		Notifications:   &cfg.Notifications,
+	}, ext)
+	if err != nil {
+		t.Fatalf("AssembleWorkersWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = workerAsm.Close() })
 
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
@@ -163,16 +189,24 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 
 	assertWorkerNoInheritAndWithinSystemRead(t, cfg.IAM, pool, workerPool)
 
-	// CreateTeam publishes iam.team.created.v1, which has 0 OSS subscribers: PublishTx performs zero DB writes and enqueues 0 river_job rows.
-	var zeroSubJobs int
-	if err := pool.RawPool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind LIKE 'kernel.domain_event%'`).Scan(&zeroSubJobs); err != nil {
-		t.Fatalf("query river_job after 0-subscriber CreateTeam: %v", err)
+	// CreateTeam publishes iam.team.created.v1 via the 1-to-1 subscriber-agnostic outbox:
+	// PublishTx enqueues 1 canonical OutboxEventJobArgs per event and 0 direct DeliverEventJobArgs.
+	var deliverJobsBeforeRelay int
+	if err := pool.RawPool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1`, events.DeliverEventJobKind).Scan(&deliverJobsBeforeRelay); err != nil {
+		t.Fatalf("query river_job after CreateTeam: %v", err)
 	}
-	if zeroSubJobs != 0 {
-		t.Fatalf("expected 0 River domain event jobs for 0-subscriber CreateTeam, got %d", zeroSubJobs)
+	if deliverJobsBeforeRelay != 0 {
+		t.Fatalf("expected 0 direct DeliverEventJobArgs before relay, got %d", deliverJobsBeforeRelay)
+	}
+	var outboxJobs int
+	if err := pool.RawPool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1`, events.OutboxEventJobKind).Scan(&outboxJobs); err != nil {
+		t.Fatalf("query outbox river_job after CreateTeam: %v", err)
+	}
+	if outboxJobs < 2 {
+		t.Fatalf("expected >=2 canonical OutboxEventJobArgs from 2 CreateTeam calls, got %d", outboxJobs)
 	}
 
-	// Emit real iam.team.audit.v1 domain events for both teams via IAM writes and drain direct DeliverEventJobArgs on workerPool (role_worker).
+	// Emit real iam.team.audit.v1 domain events for both teams via IAM writes and drain via workerPool (role_worker).
 	keyCtxA, keyInfoA := connect.NewClientContext(ctx)
 	keyRespA, keyErr := pubIAMClient.CreateTeamAPIKey(customerContext(keyCtxA, teamARes.SessionCookie, pubSrv.URL, teamARes.Team.ID.String()), &iamv1.CreateTeamAPIKeyRequest{
 		Name: "alpha-audit-seed", Scopes: []string{string(iampub.PermTeamRead)},
@@ -190,7 +224,7 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 	}
 	auditTraceIDB := strings.TrimSpace(keyInfoB.ResponseHeader().Get("X-Trace-Id"))
 
-	assertRiverDomainEventsDrainCleanly(t, workerPool, asm.Workers)
+	assertRiverDomainEventsDrainCleanly(t, workerPool, workerAsm.Registry)
 
 	mu.Lock()
 	gotDelivered := len(deliveredEvents)
@@ -616,30 +650,32 @@ func assertRiverDomainEventsDrainCleanly(
 	if err != nil {
 		t.Fatalf("NewWorkerClient(workerPool): %v", err)
 	}
-	if err := workerClient.Start(ctx); err != nil {
-		t.Fatalf("workerClient.Start: %v", err)
+	if startErr := workerClient.Start(ctx); startErr != nil {
+		t.Fatalf("workerClient.Start: %v", startErr)
 	}
 	defer func() { _ = workerClient.Stop(ctx) }()
 
-	harness.Eventually(t, "direct domain event deliver drain", func() bool {
-		var fanoutTotal, deliverDone, deliverPending int
+	harness.Eventually(t, "event relay outbox drain", func() bool {
+		var fanoutTotal, relayDone, relayPending, deliverPending int
 		qErr := workerPool.RawPool().QueryRow(
 			ctx,
 			`SELECT
 			   count(*) FILTER (WHERE kind = 'kernel.domain_event_fanout'),
 			   count(*) FILTER (WHERE queue = $1 AND kind = $2 AND state = 'completed'),
-			   count(*) FILTER (WHERE kind = $2 AND state NOT IN ('completed', 'discarded', 'cancelled'))
+			   count(*) FILTER (WHERE kind = $2 AND state NOT IN ('completed', 'discarded', 'cancelled')),
+			   count(*) FILTER (WHERE kind = $3 AND state NOT IN ('completed', 'discarded', 'cancelled'))
 			 FROM river_job`,
-			bootstrap.DomainEventsQueue,
-			(events.DeliverEventJobArgs{}).Kind(),
-		).Scan(&fanoutTotal, &deliverDone, &deliverPending)
+			bootstrap.EventRelayQueue,
+			events.OutboxEventJobKind,
+			events.DeliverEventJobKind,
+		).Scan(&fanoutTotal, &relayDone, &relayPending, &deliverPending)
 		if qErr != nil {
 			t.Fatalf("query river_job completion: %v", qErr)
 		}
 		if fanoutTotal != 0 {
 			t.Fatalf("expected 0 obsolete kernel.domain_event_fanout jobs, got %d", fanoutTotal)
 		}
-		return deliverDone >= 2 && deliverPending == 0
+		return relayDone >= 4 && relayPending == 0 && deliverPending == 0
 	})
 }
 
@@ -661,7 +697,7 @@ func assertEndToEndOTelSpansAndRiverLinks(
 		  WHERE kind = $1
 		    AND coalesce(args->>'traceparent', '') <> ''
 		    AND coalesce(metadata->>'traceparent', '') <> ''`,
-		events.DeliverEventJobKind,
+		events.OutboxEventJobKind,
 	)
 	if err != nil {
 		t.Fatalf("query river_job traceparent: %v", err)
@@ -693,7 +729,7 @@ func assertEndToEndOTelSpansAndRiverLinks(
 		t.Fatalf("iterate river_job traceparents: %v", err)
 	}
 	if len(traceParents) < 2 {
-		t.Fatalf("expected >=2 river_job %s rows with args and metadata W3C traceparent populated, got %v", events.DeliverEventJobKind, traceParents)
+		t.Fatalf("expected >=2 river_job %s rows with args and metadata W3C traceparent populated, got %v", events.OutboxEventJobKind, traceParents)
 	}
 	if !sawArgsTraceA || !sawArgsTraceB || !sawMetaTraceA || !sawMetaTraceB {
 		t.Fatalf("expected river_job args/metadata traceparent to contain CreateTeamAPIKey traces %q and %q (args=%v/%v meta=%v/%v)",
@@ -736,7 +772,7 @@ func assertEndToEndOTelSpansAndRiverLinks(
 			hasTeamTxSpan = true
 		case sp.Name == "river.work/kernel.domain_event_fanout":
 			fanoutSpanCnt++
-		case sp.Name == "river.work/kernel.domain_event_deliver":
+		case sp.Name == "river.work/kernel.event_relay":
 			consumerSpanCnt++
 			if sp.SpanKind != trace.SpanKindConsumer {
 				t.Errorf("expected SpanKindConsumer on %s, got %v", sp.Name, sp.SpanKind)
@@ -762,7 +798,7 @@ func assertEndToEndOTelSpansAndRiverLinks(
 		t.Errorf("expected 0 obsolete River consumer spans 'river.work/kernel.domain_event_fanout', got %d", fanoutSpanCnt)
 	}
 	if consumerSpanCnt < 2 {
-		t.Errorf("expected >=2 River consumer spans 'river.work/kernel.domain_event_deliver', got %d", consumerSpanCnt)
+		t.Errorf("expected >=2 River consumer spans 'river.work/kernel.event_relay', got %d", consumerSpanCnt)
 	}
 	if !linkedTraceIDs[traceIDA] || !linkedTraceIDs[traceIDB] {
 		t.Errorf("expected River consumer spans to link back to CreateTeamAPIKey traces %q and %q, got linked traces %v", traceIDA, traceIDB, linkedTraceIDs)
@@ -778,11 +814,6 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 	t.Helper()
 	ctx := t.Context()
 
-	globalPub, ok := publisher.(events.GlobalPublisher)
-	if !ok {
-		t.Fatalf("expected asm.Publisher to implement events.GlobalPublisher, got %T", publisher)
-	}
-
 	// 1. Bare role_app_tenant connection outside WithinTeam* must see 0 tenant rows under fail-closed FORCE RLS.
 	for _, check := range []struct{ table, sql string }{
 		{"iam_teams", "SELECT count(*) FROM iam_teams"},
@@ -797,33 +828,40 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 		}
 	}
 
-	// 2. PublishGlobalTx with 0 matching subscribers writes 0 rows into public.river_job.
+	// 2. PublishTx with ScopeGlobal writes 1 canonical OutboxEventJobArgs row into public.river_job (0 DeliverEventJobArgs),
+	//    and RelayWorker with 0 matching subscribers completes it as a no-op.
 	unsubEventID := uuid.NewV7()
 	if err := pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		return globalPub.PublishGlobalTx(txCtx, tx, events.Envelope{
+		return publisher.PublishTx(txCtx, tx, events.Envelope{
 			ID:      unsubEventID,
 			Source:  "domains/widgets",
 			Type:    "widgets.global_unsubscribed.v1",
+			Scope:   events.ScopeGlobal,
 			Subject: "unsubscribed-1",
 			Data:    map[string]string{"tier": "standard"},
 		})
 	}); err != nil {
-		t.Fatalf("WithinGlobalTx 0-subscriber PublishGlobalTx failed: %v", err)
+		t.Fatalf("WithinGlobalTx 0-subscriber PublishTx failed: %v", err)
 	}
-	var unsubJobs int
+	var unsubOutboxJobs, unsubDeliverJobs int
 	if err := pool.RawPool().QueryRow(
 		ctx,
-		`SELECT count(*) FROM public.river_job WHERE kind = $1 AND args->>'event_id' = $2`,
+		`SELECT
+		   count(*) FILTER (WHERE kind = $1),
+		   count(*) FILTER (WHERE kind = $2)
+		 FROM public.river_job
+		 WHERE args->>'event_id' = $3`,
+		events.OutboxEventJobKind,
 		events.DeliverEventJobKind,
 		unsubEventID.String(),
-	).Scan(&unsubJobs); err != nil {
+	).Scan(&unsubOutboxJobs, &unsubDeliverJobs); err != nil {
 		t.Fatalf("query river_job for 0-subscriber global event: %v", err)
 	}
-	if unsubJobs != 0 {
-		t.Fatalf("expected 0 river_job rows for 0-subscriber PublishGlobalTx, got %d", unsubJobs)
+	if unsubOutboxJobs != 1 || unsubDeliverJobs != 0 {
+		t.Fatalf("expected (1 outbox, 0 deliver) river_job rows for 0-subscriber PublishTx, got (%d, %d)", unsubOutboxJobs, unsubDeliverJobs)
 	}
 
-	// 3. PublishGlobalTx with a registered global subscriber atomically enqueues DeliverEventJobArgs into river_job
+	// 3. PublishTx atomically enqueues 1 OutboxEventJobArgs into river_job
 	//    and rolls back cleanly if the surrounding transaction aborts.
 	const globalEventType = "widgets.global_reconcile.v1"
 	const globalConsumer = "test.widgets_global_reconcile"
@@ -837,23 +875,24 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 	globalReg.Register(events.Subscriber{
 		Name:       globalConsumer,
 		EventTypes: []string{globalEventType},
-		HandleGlobalTx: func(_ context.Context, _ db.GlobalTx, evt events.StoredEvent) error {
+		Handler: events.GlobalTxHandler(func(_ context.Context, _ db.GlobalTx, evt events.StoredEvent) error {
 			mu.Lock()
 			handledCalls++
 			handledEvents = append(handledEvents, evt)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	})
-	subscribedPub := events.NewTxPublisher(enqueuer, globalReg)
+	subscribedPub := events.NewTxPublisher(enqueuer)
 
 	rolledBackID := uuid.NewV7()
 	sentinelRollbackErr := errors.New("intentional global tx rollback")
 	if err := pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		if pubErr := subscribedPub.PublishGlobalTx(txCtx, tx, events.Envelope{
+		if pubErr := subscribedPub.PublishTx(txCtx, tx, events.Envelope{
 			ID:      rolledBackID,
 			Source:  "domains/widgets",
 			Type:    globalEventType,
+			Scope:   events.ScopeGlobal,
 			Subject: "rollback-1",
 			Data:    map[string]string{"tier": "aborted"},
 		}); pubErr != nil {
@@ -867,58 +906,73 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 	if err := pool.RawPool().QueryRow(
 		ctx,
 		`SELECT count(*) FROM public.river_job WHERE kind = $1 AND args->>'event_id' = $2`,
-		events.DeliverEventJobKind,
+		events.OutboxEventJobKind,
 		rolledBackID.String(),
 	).Scan(&rolledBackJobs); err != nil {
-		t.Fatalf("query river_job after rolled-back PublishGlobalTx: %v", err)
+		t.Fatalf("query river_job after rolled-back PublishTx: %v", err)
 	}
 	if rolledBackJobs != 0 {
-		t.Fatalf("expected 0 river_job rows after rolled-back PublishGlobalTx, got %d", rolledBackJobs)
+		t.Fatalf("expected 0 river_job rows after rolled-back PublishTx, got %d", rolledBackJobs)
 	}
 
 	globalEventID := uuid.NewV7()
 	if err := pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		return subscribedPub.PublishGlobalTx(txCtx, tx, events.Envelope{
+		return subscribedPub.PublishTx(txCtx, tx, events.Envelope{
 			ID:      globalEventID,
 			Source:  "domains/widgets",
 			Type:    globalEventType,
+			Scope:   events.ScopeGlobal,
 			Subject: "reconcile-1",
 			Data:    map[string]string{"tier": "standard"},
 		})
 	}); err != nil {
-		t.Fatalf("WithinGlobalTx subscribed PublishGlobalTx failed: %v", err)
+		t.Fatalf("WithinGlobalTx subscribed PublishTx failed: %v", err)
 	}
 
 	var rawArgs []byte
 	if err := pool.RawPool().QueryRow(
 		ctx,
 		`SELECT args FROM public.river_job WHERE kind = $1 AND args->>'event_id' = $2`,
-		events.DeliverEventJobKind,
+		events.OutboxEventJobKind,
 		globalEventID.String(),
 	).Scan(&rawArgs); err != nil {
-		t.Fatalf("load DeliverEventJobArgs from river_job: %v", err)
+		t.Fatalf("load OutboxEventJobArgs from river_job: %v", err)
 	}
-	var deliverArgs events.DeliverEventJobArgs
-	if err := json.Unmarshal(rawArgs, &deliverArgs); err != nil {
-		t.Fatalf("unmarshal DeliverEventJobArgs: %v", err)
+	var outboxArgs events.OutboxEventJobArgs
+	if err := json.Unmarshal(rawArgs, &outboxArgs); err != nil {
+		t.Fatalf("unmarshal OutboxEventJobArgs: %v", err)
 	}
-	if deliverArgs.ConsumerName != globalConsumer ||
-		deliverArgs.EventID != globalEventID ||
-		deliverArgs.EventType != globalEventType ||
-		deliverArgs.TeamID != uuid.Nil() ||
-		deliverArgs.Subject != "reconcile-1" ||
-		len(deliverArgs.Payload) == 0 {
-		t.Fatalf("unexpected DeliverEventJobArgs persisted in river_job: %+v", deliverArgs)
+	if outboxArgs.EventID != globalEventID ||
+		outboxArgs.EventType != globalEventType ||
+		outboxArgs.Scope != events.ScopeGlobal ||
+		outboxArgs.TeamID != uuid.Nil() ||
+		outboxArgs.Subject != "reconcile-1" ||
+		len(outboxArgs.Payload) == 0 {
+		t.Fatalf("unexpected OutboxEventJobArgs persisted in river_job: %+v", outboxArgs)
 	}
 
-	// 4. DeliverSubscriberEvent executes HandleGlobalTx idempotently via public.sys_event_inbox.
+	// 4. DeliverSubscriberEvent executes GlobalTxHandler idempotently via public.sys_event_inbox.
+	deliverArgs := events.DeliverEventJobArgs{
+		ConsumerName: globalConsumer,
+		EventID:      outboxArgs.EventID,
+		Source:       outboxArgs.Source,
+		EventType:    outboxArgs.EventType,
+		Scope:        outboxArgs.Scope,
+		TeamID:       outboxArgs.TeamID,
+		Subject:      outboxArgs.Subject,
+		OccurredAt:   outboxArgs.OccurredAt,
+		TraceParent:  outboxArgs.TraceParent,
+		TraceState:   outboxArgs.TraceState,
+		RequestID:    outboxArgs.RequestID,
+		Payload:      outboxArgs.Payload,
+	}
 	ranFirst, err := events.DeliverSubscriberEvent(ctx, pool, globalReg, deliverArgs)
 	if err != nil || !ranFirst {
-		t.Fatalf("first DeliverSubscriberEvent(HandleGlobalTx) = (%v, %v), want (true, nil)", ranFirst, err)
+		t.Fatalf("first DeliverSubscriberEvent(GlobalTxHandler) = (%v, %v), want (true, nil)", ranFirst, err)
 	}
 	ranSecond, err := events.DeliverSubscriberEvent(ctx, pool, globalReg, deliverArgs)
 	if err != nil || ranSecond {
-		t.Fatalf("duplicate DeliverSubscriberEvent(HandleGlobalTx) = (%v, %v), want (false, nil)", ranSecond, err)
+		t.Fatalf("duplicate DeliverSubscriberEvent(GlobalTxHandler) = (%v, %v), want (false, nil)", ranSecond, err)
 	}
 	mu.Lock()
 	gotCalls := handledCalls
@@ -1084,5 +1138,561 @@ func assertHostAdminLifelineAndInternalAccess(
 	}
 	if _, delSecErr := pool.RawPool().Exec(ctx, `UPDATE iam_auth_security_events SET reason = 'tampered' WHERE id = $1`, secID); delSecErr == nil {
 		t.Fatal("expected UPDATE on iam_auth_security_events to be blocked by immutability trigger")
+	}
+}
+
+func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
+	ctx := t.Context()
+
+	stack := harness.StartEmpty(t)
+	if err := bootstrap.RunMigrationsWithRiverOptions(ctx, stack.Migrator, app.IsolatedWorkerRiverMigrateOptions()); err != nil {
+		t.Fatalf("RunMigrationsWithRiverOptions(IsolatedWorkerRiverMigrateOptions): %v", err)
+	}
+
+	pools := stack.DB.OpenRolePools(t)
+	appPool := pools.App
+	workerPool := pools.Worker
+	adminROPool := pools.AdminRO
+
+	// Verify role_app_tenant least-privilege EnqueuerRoles grant cannot DELETE from public.river_job.
+	if _, delErr := appPool.RawPool().Exec(ctx, `DELETE FROM public.river_job WHERE id = -1`); delErr == nil {
+		t.Fatal("expected role_app_tenant DELETE on public.river_job to fail under IsolatedWorkerRiverMigrateOptions")
+	} else if pgErr, ok := errors.AsType[*pgconn.PgError](delErr); !ok || pgErr.Code != "42501" {
+		t.Fatalf("expected SQLSTATE 42501 for role_app_tenant DELETE on river_job, got %v", delErr)
+	}
+
+	internalSecret := config.NewSecret(bootstrap.DevInternalRPCSharedSecret)
+	agentPeerSecret := config.NewSecret("e2e-agent-peer-secret-2026")
+	partnerPeerSecret := config.NewSecret("e2e-partner-peer-secret-2026")
+
+	cfg := stack.API
+	cfg.Env = "test"
+	cfg.Edge.AllowLocalPlainHTTP = true
+	cfg.InternalRPC.Enabled = true
+	cfg.InternalRPC.SharedSecret = internalSecret
+	cfg.IAM.LocalPassword.Enabled = true
+	cfg.IAM.OTPPepper = config.NewSecret("dev-otp-pepper-16chars-minimum")
+	cfg.Events.IngressPeers = []events.IngressPeerPolicy{
+		{
+			Name:                "agent-core",
+			SharedSecret:        agentPeerSecret,
+			AllowedSources:      []string{"agent-core"},
+			AllowedTypePrefixes: []string{"agentcore."},
+		},
+		{
+			Name:                "partner-core",
+			SharedSecret:        partnerPeerSecret,
+			AllowedSources:      []string{"partner-core"},
+			AllowedTypePrefixes: []string{"partner."},
+		},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("APIConfig.Validate failed: %v", err)
+	}
+
+	// Wire API assembly strictly on role_app_tenant (appPool + jobs.NewEnqueuer(appPool)).
+	appEnqueuer, err := jobs.NewEnqueuer(appPool)
+	if err != nil {
+		t.Fatalf("NewEnqueuer(appPool): %v", err)
+	}
+	apiAsm, err := bootstrap.Assemble(cfg, bootstrap.InfraDeps{
+		Pool:     appPool,
+		Limiter:  redistest.NewFakeRateLimiter(true),
+		Enqueuer: appEnqueuer,
+	})
+	if err != nil {
+		t.Fatalf("bootstrap.Assemble(appPool): %v", err)
+	}
+	t.Cleanup(func() { _ = apiAsm.Close() })
+
+	internalSrv := httptest.NewTestServer(t, apiAsm.InternalRouter)
+	internalSrv.Start()
+
+	// Configure an outbound peer loop detector on WorkerAssembly matching the same event prefix.
+	// Ingress events arrive with LocalOnly=true, so RelayWorker MUST NEVER forward them back out.
+	var outboundLoopHits atomic.Int64
+	loopDetectorSrv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		outboundLoopHits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	loopDetectorSrv.Start()
+
+	loopClientCfg := rpckit.DefaultClientConfig(loopDetectorSrv.URL)
+	loopClientCfg.SharedSecret = internalSecret
+	workerEventsCfg := events.DefaultConfig()
+	workerEventsCfg.PeerName = "control-plane"
+	workerEventsCfg.Peers = []events.OutboundPeerConfig{
+		{
+			Name:              "agent-core",
+			Client:            loopClientCfg,
+			PeerToken:         agentPeerSecret,
+			EventTypePrefixes: []string{"agentcore."},
+		},
+	}
+	if valErr := workerEventsCfg.Validate(); valErr != nil {
+		t.Fatalf("workerEventsCfg.Validate: %v", valErr)
+	}
+
+	const (
+		txConsumer             = "test.e2e_ingress_tx_consumer"
+		effectConsumer         = "test.e2e_ingress_effect_consumer"
+		boundaryTxConsumer     = "test.e2e_boundary_4096_tx_consumer"
+		boundaryEffectConsumer = "test.e2e_boundary_4096_effect_consumer"
+		multiKeyTxConsumer     = "test.e2e_publish_multikey_tx_consumer"
+	)
+	var (
+		subMu                sync.Mutex
+		txEvents             []events.StoredEvent
+		effectEvents         []events.StoredEvent
+		boundaryTxEvents     []events.StoredEvent
+		boundaryEffectEvents []events.StoredEvent
+		multiKeyEvents       []events.StoredEvent
+		workerExt            bootstrap.Extension
+	)
+	workerExt.RegisterEventSubscribers = func(reg *events.SubscriberRegistry) {
+		reg.Register(events.Subscriber{
+			Name:       txConsumer,
+			EventTypes: []string{"agentcore.run.completed.v1"},
+			Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+				subMu.Lock()
+				txEvents = append(txEvents, evt)
+				subMu.Unlock()
+				return nil
+			}),
+		})
+		reg.Register(events.Subscriber{
+			Name:       effectConsumer,
+			EventTypes: []string{"agentcore.run.completed.v1"},
+			Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
+				subMu.Lock()
+				effectEvents = append(effectEvents, evt)
+				subMu.Unlock()
+				return nil
+			}),
+		})
+		reg.Register(events.Subscriber{
+			Name:       boundaryTxConsumer,
+			EventTypes: []string{"agentcore.boundary.4096.v1"},
+			Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+				subMu.Lock()
+				boundaryTxEvents = append(boundaryTxEvents, evt)
+				subMu.Unlock()
+				return nil
+			}),
+		})
+		reg.Register(events.Subscriber{
+			Name:       boundaryEffectConsumer,
+			EventTypes: []string{"agentcore.boundary.4096.v1"},
+			Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
+				subMu.Lock()
+				boundaryEffectEvents = append(boundaryEffectEvents, evt)
+				subMu.Unlock()
+				return nil
+			}),
+		})
+		reg.Register(events.Subscriber{
+			Name:       multiKeyTxConsumer,
+			EventTypes: []string{"widgets.multikey.v1"},
+			Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+				subMu.Lock()
+				multiKeyEvents = append(multiKeyEvents, evt)
+				subMu.Unlock()
+				return nil
+			}),
+		})
+	}
+
+	workerEnqueuer, err := jobs.NewEnqueuer(workerPool)
+	if err != nil {
+		t.Fatalf("NewEnqueuer(workerPool): %v", err)
+	}
+	workerAsm, err := bootstrap.AssembleWorkersWithExtension(bootstrap.InfraDeps{
+		Pool:          workerPool,
+		WorkerPool:    workerPool,
+		SystemReader:  workerPool,
+		Limiter:       redistest.NewFakeRateLimiter(true),
+		Enqueuer:      workerEnqueuer,
+		Events:        &workerEventsCfg,
+		IAM:           &cfg.IAM,
+		Notifications: &cfg.Notifications,
+	}, workerExt)
+	if err != nil {
+		t.Fatalf("AssembleWorkersWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = workerAsm.Close() })
+
+	workerCfg := jobs.DefaultWorkerConfig()
+	workerCfg.DrainTimeout = 5 * time.Second
+	workerClient, err := jobs.NewWorkerClient(workerPool, workerAsm.Registry, workerCfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient(workerPool): %v", err)
+	}
+	if startErr := workerClient.Start(ctx); startErr != nil {
+		t.Fatalf("workerClient.Start: %v", startErr)
+	}
+	defer func() { _ = workerClient.Stop(context.WithoutCancel(ctx)) }()
+
+	cliCfg := rpckit.DefaultClientConfig(internalSrv.URL)
+	cliCfg.SharedSecret = internalSecret
+	agentTransport, err := events.NewConnectTransport(
+		"agent-core",
+		events.OutboundPeerConfig{
+			Name:              "control-plane",
+			Client:            cliCfg,
+			PeerToken:         agentPeerSecret,
+			EventTypePrefixes: []string{"agentcore."},
+		},
+		events.WithConnectHTTPClient(internalSrv.Client()),
+	)
+	if err != nil {
+		t.Fatalf("NewConnectTransport: %v", err)
+	}
+	rawIngressClient := eventsingressv1connect.NewEventIngressServiceClient(
+		rpckit.NewClientWithInterceptors(
+			internalSrv.Client(),
+			internalSrv.URL,
+			[]connect.ClientInterceptor{rpckit.NewClientInterceptor(cliCfg)},
+		),
+	)
+
+	// (3) Spoofed iam.user.deleted.v1 from agent-core fails closed with PermissionDenied and 0 river_job rows.
+	spoofErr := agentTransport.Publish(ctx, events.StoredEvent{
+		ID:         uuid.NewV7(),
+		Source:     "agent-core",
+		Type:       iampub.EventUserDeletedV1,
+		Scope:      events.ScopeGlobal,
+		OccurredAt: time.Now().UTC(),
+		Payload:    []byte(`{"user_id":"spoof"}`),
+	})
+	if !events.IsTerminal(spoofErr) || connect.CodeOf(spoofErr) != connect.CodePermissionDenied {
+		t.Fatalf("spoofed iam.user.deleted.v1 err = %v (code=%v), want Terminal PermissionDenied", spoofErr, connect.CodeOf(spoofErr))
+	}
+	var spoofJobs int
+	if scanErr := adminROPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.river_job`).Scan(&spoofJobs); scanErr != nil {
+		t.Fatalf("query river_job count after spoof rejection: %v", scanErr)
+	}
+	if spoofJobs != 0 {
+		t.Fatalf("expected 0 river_job rows after spoofed ingress rejection, got %d", spoofJobs)
+	}
+
+	// (1) Authorized ConnectTransport.Publish -> :19090 Deliver (role_app_tenant real PG UniqueOpts insert)
+	//     -> role_worker RelayWorker -> DeliverWorker -> sys_event_inbox with ZERO outbound re-relay loop.
+	teamID := uuid.NewV7()
+	eventID := uuid.NewV7()
+	occurredAt := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
+	validEvt := events.StoredEvent{
+		ID:         eventID,
+		Source:     "agent-core",
+		Type:       "agentcore.run.completed.v1",
+		Scope:      events.ScopeTenant,
+		TeamID:     teamID,
+		Subject:    "run_e2e_1",
+		OccurredAt: occurredAt,
+		Payload:    []byte(`{"run_id":"run_e2e_1"}`),
+	}
+	if pubErr := agentTransport.Publish(ctx, validEvt); pubErr != nil {
+		t.Fatalf("authorized ConnectTransport.Publish failed: %v", pubErr)
+	}
+
+	harness.Eventually(t, "6-role ingress event delivery to sys_event_inbox", func() bool {
+		var relayDone, deliverDone, pendingJobs, peerJobs, inboxRows int
+		if qErr := adminROPool.RawPool().QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE kind = $1 AND state = 'completed' AND args->>'event_id' = $4),
+			  count(*) FILTER (WHERE kind = $2 AND state = 'completed' AND args->>'event_id' = $4),
+			  count(*) FILTER (WHERE state NOT IN ('completed', 'discarded', 'cancelled')),
+			  count(*) FILTER (WHERE kind = $3),
+			  (SELECT count(*) FROM public.sys_event_inbox WHERE event_id = $5)
+			FROM public.river_job`,
+			events.OutboxEventJobKind,
+			events.DeliverEventJobKind,
+			events.PeerDeliverJobKind,
+			eventID.String(),
+			eventID,
+		).Scan(&relayDone, &deliverDone, &pendingJobs, &peerJobs, &inboxRows); qErr != nil {
+			t.Fatalf("query ingress delivery progress: %v", qErr)
+		}
+		if peerJobs != 0 {
+			t.Fatalf("expected 0 PeerDeliverJobKind jobs for LocalOnly ingress event, got %d", peerJobs)
+		}
+		return relayDone == 1 && deliverDone == 2 && pendingJobs == 0 && inboxRows == 2
+	})
+
+	subMu.Lock()
+	gotTxLen := len(txEvents)
+	gotEffectLen := len(effectEvents)
+	subMu.Unlock()
+	if gotTxLen != 1 || gotEffectLen != 1 {
+		t.Fatalf("expected each subscriber to execute exactly once, got tx=%d effect=%d", gotTxLen, gotEffectLen)
+	}
+	if hits := outboundLoopHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 outbound re-relay loop HTTP requests, got %d", hits)
+	}
+
+	// (2) Duplicate Deliver with the same (source, event_id) returns Deduplicated=true without double execution.
+	dupCtx, dupInfo := connect.NewClientContext(ctx)
+	dupInfo.RequestHeader().Set(events.HeaderEventPeer, "agent-core")
+	dupInfo.RequestHeader().Set(events.HeaderEventPeerAuth, agentPeerSecret.ExposeSecret())
+	dupResp, err := rawIngressClient.Deliver(dupCtx, &eventsingressv1.DeliverRequest{
+		SpecVersion:     events.CloudEventsSpecVersion,
+		EventId:         eventID.String(),
+		Source:          "agent-core",
+		EventType:       "agentcore.run.completed.v1",
+		Scope:           eventsingressv1.EventScope_EVENT_SCOPE_TENANT,
+		TeamId:          teamID.String(),
+		Subject:         "run_e2e_1",
+		OccurredAt:      timestamppb.New(occurredAt),
+		DataContentType: events.CloudEventsDataContentType,
+		PayloadJson:     []byte(`{"run_id":"run_e2e_1"}`),
+	})
+	if err != nil {
+		t.Fatalf("duplicate Deliver RPC failed: %v", err)
+	}
+	if !dupResp.GetDeduplicated() {
+		t.Fatal("expected duplicate Deliver RPC to return Deduplicated=true")
+	}
+
+	// CloudEvents v1.0 (source, id) identity: a different authorized peer/source with the same event_id does NOT collide.
+	otherCtx, otherInfo := connect.NewClientContext(ctx)
+	otherInfo.RequestHeader().Set(events.HeaderEventPeer, "partner-core")
+	otherInfo.RequestHeader().Set(events.HeaderEventPeerAuth, partnerPeerSecret.ExposeSecret())
+	otherResp, err := rawIngressClient.Deliver(otherCtx, &eventsingressv1.DeliverRequest{
+		SpecVersion:     events.CloudEventsSpecVersion,
+		EventId:         eventID.String(),
+		Source:          "partner-core",
+		EventType:       "partner.sync.completed.v1",
+		Scope:           eventsingressv1.EventScope_EVENT_SCOPE_GLOBAL,
+		OccurredAt:      timestamppb.New(occurredAt),
+		DataContentType: events.CloudEventsDataContentType,
+		PayloadJson:     []byte(`{"ok":true}`),
+	})
+	if err != nil {
+		t.Fatalf("distinct-source Deliver RPC failed: %v", err)
+	}
+	if otherResp.GetDeduplicated() {
+		t.Fatal("expected distinct-source Deliver with same event_id to return Deduplicated=false")
+	}
+
+	// Confirm duplicate delivery did not double-execute subscribers or enqueue extra agent-core outbox jobs.
+	subMu.Lock()
+	afterDupTxLen := len(txEvents)
+	afterDupEffectLen := len(effectEvents)
+	subMu.Unlock()
+	if afterDupTxLen != 1 || afterDupEffectLen != 1 {
+		t.Fatalf("duplicate Deliver double-executed subscribers: tx=%d effect=%d", afterDupTxLen, afterDupEffectLen)
+	}
+	var agentOutboxJobs int
+	if qErr := adminROPool.RawPool().QueryRow(ctx, `
+		SELECT count(*)
+		  FROM public.river_job
+		 WHERE kind = $1
+		   AND args->>'source' = 'agent-core'
+		   AND args->>'event_id' = $2`,
+		events.OutboxEventJobKind,
+		eventID.String(),
+	).Scan(&agentOutboxJobs); qErr != nil {
+		t.Fatalf("query agent-core outbox job count: %v", qErr)
+	}
+	if agentOutboxJobs != 1 {
+		t.Fatalf("expected 1 agent-core outbox job after duplicate Deliver, got %d", agentOutboxJobs)
+	}
+	if hits := outboundLoopHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 outbound re-relay loop hits after duplicate Deliver, got %d", hits)
+	}
+
+	// (4) Untrimmed source/event_type whitespace bypass attempts fail closed with PermissionDenied and 0 river_job rows.
+	var jobsBeforeWhitespace int
+	if qErr := adminROPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.river_job`).Scan(&jobsBeforeWhitespace); qErr != nil {
+		t.Fatalf("query river_job count before whitespace checks: %v", qErr)
+	}
+	for _, ws := range []struct {
+		source    string
+		eventType string
+	}{
+		{source: "agent-core", eventType: " agentcore.run.completed.v1"},
+		{source: "agent-core", eventType: "agentcore.run.completed.v1 "},
+		{source: " agent-core ", eventType: "agentcore.run.completed.v1"},
+	} {
+		wsCtx, wsInfo := connect.NewClientContext(ctx)
+		wsInfo.RequestHeader().Set(events.HeaderEventPeer, "agent-core")
+		wsInfo.RequestHeader().Set(events.HeaderEventPeerAuth, agentPeerSecret.ExposeSecret())
+		_, wsErr := rawIngressClient.Deliver(wsCtx, &eventsingressv1.DeliverRequest{
+			SpecVersion:     events.CloudEventsSpecVersion,
+			EventId:         uuid.NewV7().String(),
+			Source:          ws.source,
+			EventType:       ws.eventType,
+			Scope:           eventsingressv1.EventScope_EVENT_SCOPE_GLOBAL,
+			DataContentType: events.CloudEventsDataContentType,
+			PayloadJson:     []byte(`{"ok":true}`),
+		})
+		if connect.CodeOf(wsErr) != connect.CodePermissionDenied {
+			t.Fatalf("whitespace Deliver(%q, %q) code = %v (err=%v), want PermissionDenied", ws.source, ws.eventType, connect.CodeOf(wsErr), wsErr)
+		}
+	}
+	var jobsAfterWhitespace int
+	if qErr := adminROPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.river_job`).Scan(&jobsAfterWhitespace); qErr != nil {
+		t.Fatalf("query river_job count after whitespace checks: %v", qErr)
+	}
+	if jobsAfterWhitespace != jobsBeforeWhitespace {
+		t.Fatalf("whitespace Deliver enqueued %d river_job rows, want 0", jobsAfterWhitespace-jobsBeforeWhitespace)
+	}
+
+	// (5a) Exact 4096-byte compact JSON payload through :19090 Deliver -> PG18 river_job (jsonb expands to 4097 B)
+	//      -> RelayWorker -> DeliverWorker -> sys_event_inbox must succeed with 0 cancelled jobs.
+	exactEventID := uuid.NewV7()
+	exactPayload := []byte(`{"p":"` + strings.Repeat("a", events.MaxPayloadBytes-8) + `"}`)
+	if len(exactPayload) != events.MaxPayloadBytes {
+		t.Fatalf("exactPayload len = %d, want %d", len(exactPayload), events.MaxPayloadBytes)
+	}
+	exactCtx, exactInfo := connect.NewClientContext(ctx)
+	exactInfo.RequestHeader().Set(events.HeaderEventPeer, "agent-core")
+	exactInfo.RequestHeader().Set(events.HeaderEventPeerAuth, agentPeerSecret.ExposeSecret())
+	exactResp, err := rawIngressClient.Deliver(exactCtx, &eventsingressv1.DeliverRequest{
+		SpecVersion:     events.CloudEventsSpecVersion,
+		EventId:         exactEventID.String(),
+		Source:          "agent-core",
+		EventType:       "agentcore.boundary.4096.v1",
+		Scope:           eventsingressv1.EventScope_EVENT_SCOPE_TENANT,
+		TeamId:          teamID.String(),
+		Subject:         "boundary_4096",
+		OccurredAt:      timestamppb.New(occurredAt),
+		DataContentType: events.CloudEventsDataContentType,
+		PayloadJson:     exactPayload,
+	})
+	if err != nil {
+		t.Fatalf("exact 4096-byte Deliver RPC failed: %v", err)
+	}
+	if exactResp.GetDeduplicated() {
+		t.Fatal("expected exact 4096-byte Deliver RPC to return Deduplicated=false")
+	}
+
+	harness.Eventually(t, "exact 4096-byte ingress event delivery through PG18 jsonb", func() bool {
+		var relayDone, deliverDone, failedJobs, inboxRows int
+		if qErr := adminROPool.RawPool().QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE kind = $1 AND state = 'completed' AND args->>'event_id' = $3),
+			  count(*) FILTER (WHERE kind = $2 AND state = 'completed' AND args->>'event_id' = $3),
+			  count(*) FILTER (WHERE state IN ('cancelled', 'discarded') AND args->>'event_id' = $3),
+			  (SELECT count(*) FROM public.sys_event_inbox WHERE event_id = $4)
+			FROM public.river_job`,
+			events.OutboxEventJobKind,
+			events.DeliverEventJobKind,
+			exactEventID.String(),
+			exactEventID,
+		).Scan(&relayDone, &deliverDone, &failedJobs, &inboxRows); qErr != nil {
+			t.Fatalf("query exact 4096-byte delivery progress: %v", qErr)
+		}
+		if failedJobs != 0 {
+			t.Fatalf("exact 4096-byte event had %d cancelled/discarded river jobs, want 0", failedJobs)
+		}
+		return relayDone == 1 && deliverDone == 2 && inboxRows == 2
+	})
+
+	var exactJSONBTextLen int
+	if qErr := adminROPool.RawPool().QueryRow(ctx, `
+		SELECT octet_length((args->'payload')::text)
+		  FROM public.river_job
+		 WHERE kind = $1
+		   AND args->>'event_id' = $2`,
+		events.OutboxEventJobKind,
+		exactEventID.String(),
+	).Scan(&exactJSONBTextLen); qErr != nil {
+		t.Fatalf("query exact 4096-byte jsonb payload length: %v", qErr)
+	}
+	if exactJSONBTextLen <= events.MaxPayloadBytes {
+		t.Fatalf("expected PG18 jsonb to expand exact 4096-byte payload past %d bytes, got %d", events.MaxPayloadBytes, exactJSONBTextLen)
+	}
+	subMu.Lock()
+	gotBoundaryTx := append([]events.StoredEvent(nil), boundaryTxEvents...)
+	gotBoundaryEffect := append([]events.StoredEvent(nil), boundaryEffectEvents...)
+	subMu.Unlock()
+	if len(gotBoundaryTx) != 1 || len(gotBoundaryEffect) != 1 {
+		t.Fatalf("expected exact 4096-byte subscribers to run once each, got tx=%d effect=%d", len(gotBoundaryTx), len(gotBoundaryEffect))
+	}
+	if string(gotBoundaryTx[0].Payload) != string(exactPayload) || string(gotBoundaryEffect[0].Payload) != string(exactPayload) {
+		t.Fatalf("exact 4096-byte delivered payloads mismatch: txLen=%d effectLen=%d want=%d", len(gotBoundaryTx[0].Payload), len(gotBoundaryEffect[0].Payload), len(exactPayload))
+	}
+	if hits := outboundLoopHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 outbound re-relay loop hits after exact 4096-byte Deliver, got %d", hits)
+	}
+
+	// (5b) Multi-key compact JSON payload (~3901 B compact, > 4200 B after PG18 jsonb canonicalization)
+	//      through PublishTx -> PG18 river_job (jsonb) -> RelayWorker -> subscriber sys_event_inbox must succeed.
+	multiKeyData := make(map[string]string, 195)
+	for i := range 195 {
+		multiKeyData[fmt.Sprintf("k%03d", i)] = "0123456789"
+	}
+	multiKeyCompactBytes, err := json.Marshal(multiKeyData)
+	if err != nil {
+		t.Fatalf("json.Marshal(multiKeyData): %v", err)
+	}
+	if len(multiKeyCompactBytes) > events.MaxPayloadBytes {
+		t.Fatalf("multiKeyCompactBytes len = %d, want <= %d", len(multiKeyCompactBytes), events.MaxPayloadBytes)
+	}
+
+	multiKeyEventID := uuid.NewV7()
+	if txErr := appPool.WithinTeamTx(ctx, teamID, nil, func(txCtx context.Context, tx db.Tx) error {
+		return apiAsm.Publisher.PublishTx(txCtx, tx, events.Envelope{
+			ID:      multiKeyEventID,
+			Source:  "domains/widgets",
+			Type:    "widgets.multikey.v1",
+			Scope:   events.ScopeTenant,
+			TeamID:  teamID,
+			Subject: "multikey_boundary",
+			Data:    multiKeyData,
+		})
+	}); txErr != nil {
+		t.Fatalf("PublishTx(multi-key boundary) failed: %v", txErr)
+	}
+
+	harness.Eventually(t, "multi-key PublishTx event delivery through PG18 jsonb", func() bool {
+		var relayDone, failedJobs, inboxRows int
+		if qErr := adminROPool.RawPool().QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE kind = $1 AND state = 'completed' AND args->>'event_id' = $2),
+			  count(*) FILTER (WHERE state IN ('cancelled', 'discarded') AND args->>'event_id' = $2),
+			  (SELECT count(*) FROM public.sys_event_inbox WHERE event_id = $3)
+			FROM public.river_job`,
+			events.OutboxEventJobKind,
+			multiKeyEventID.String(),
+			multiKeyEventID,
+		).Scan(&relayDone, &failedJobs, &inboxRows); qErr != nil {
+			t.Fatalf("query multi-key delivery progress: %v", qErr)
+		}
+		if failedJobs != 0 {
+			t.Fatalf("multi-key PublishTx event had %d cancelled/discarded river jobs, want 0", failedJobs)
+		}
+		return relayDone == 1 && inboxRows == 1
+	})
+
+	var multiKeyJSONBTextLen int
+	if qErr := adminROPool.RawPool().QueryRow(ctx, `
+		SELECT octet_length((args->'payload')::text)
+		  FROM public.river_job
+		 WHERE kind = $1
+		   AND args->>'event_id' = $2`,
+		events.OutboxEventJobKind,
+		multiKeyEventID.String(),
+	).Scan(&multiKeyJSONBTextLen); qErr != nil {
+		t.Fatalf("query multi-key jsonb payload length: %v", qErr)
+	}
+	if multiKeyJSONBTextLen <= events.MaxPayloadBytes {
+		t.Fatalf("expected PG18 jsonb to expand multi-key payload past %d bytes, got %d", events.MaxPayloadBytes, multiKeyJSONBTextLen)
+	}
+	subMu.Lock()
+	gotMultiKey := append([]events.StoredEvent(nil), multiKeyEvents...)
+	subMu.Unlock()
+	if len(gotMultiKey) != 1 {
+		t.Fatalf("expected multi-key subscriber to run once, got %d", len(gotMultiKey))
+	}
+	if len(gotMultiKey[0].Payload) > events.MaxPayloadBytes {
+		t.Fatalf("multi-key delivered payload len = %d, want <= %d", len(gotMultiKey[0].Payload), events.MaxPayloadBytes)
+	}
+	var decodedMultiKey map[string]string
+	if unmarshalErr := json.Unmarshal(gotMultiKey[0].Payload, &decodedMultiKey); unmarshalErr != nil {
+		t.Fatalf("json.Unmarshal(delivered multi-key payload): %v", unmarshalErr)
+	}
+	if len(decodedMultiKey) != len(multiKeyData) || decodedMultiKey["k000"] != "0123456789" || decodedMultiKey["k194"] != "0123456789" {
+		t.Fatalf("decoded multi-key payload mismatch: len=%d k000=%q k194=%q", len(decodedMultiKey), decodedMultiKey["k000"], decodedMultiKey["k194"])
 	}
 }

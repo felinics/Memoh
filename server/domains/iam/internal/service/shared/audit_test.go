@@ -24,7 +24,7 @@ func TestSecurityRecorderPopulatesRequestAndTraceIDs(t *testing.T) {
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	secRepo := iamtest.NewSecurityEventRepo()
 	pub := &eventstest.FakePublisher{}
-	rec := shared.NewSecurityRecorder(secRepo, pub, pub, nil, nil, shared.NewClock(func() time.Time { return now }))
+	rec := shared.NewSecurityRecorder(secRepo, pub, nil, nil, shared.NewClock(func() time.Time { return now }))
 
 	reqID := telemetry.NewRequestID().String()
 	traceID, err := trace.TraceIDFromHex("0123456789abcdef0123456789abcdef")
@@ -107,7 +107,7 @@ func TestRecordTeamAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	pub := &eventstest.FakePublisher{}
-	rec := shared.NewSecurityRecorder(iamtest.NewSecurityEventRepo(), pub, pub, nil, nil, shared.NewClock(func() time.Time { return now }))
+	rec := shared.NewSecurityRecorder(iamtest.NewSecurityEventRepo(), pub, nil, nil, shared.NewClock(func() time.Time { return now }))
 
 	teamID := public.NewTeamID()
 	userID := public.NewUserID()

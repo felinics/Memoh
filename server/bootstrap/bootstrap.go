@@ -29,8 +29,13 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
-// DomainEventsQueue aliases the canonical River queue consuming transactional CloudEvents delivery jobs.
-const DomainEventsQueue = app.QueueDomainEvents
+// Standard domain event River queue aliases.
+const (
+	// EventRelayQueue aliases the fast-polling River queue consuming 1-to-1 transactional outbox relay jobs.
+	EventRelayQueue = app.QueueEventRelay
+	// DomainEventsQueue aliases the canonical River queue consuming isolated domain event delivery jobs.
+	DomainEventsQueue = app.QueueDomainEvents
+)
 
 // IAMPort exposes cross-domain IAM lookup and SPI contracts safe for overlay modules constructed before IAM finishes wiring.
 type IAMPort interface {
@@ -121,15 +126,13 @@ type Extension struct {
 }
 
 // Assembly holds the explicitly wired app.Container, HTTP routers, ConnectRPC service registrars,
-// worker/event registries, feature flags, and core OSS domain modules.
+// feature flags, transactional event publisher, and core OSS domain modules for API processes.
 type Assembly struct {
 	Container         *app.Container
 	PublicRouter      *httpkit.Router
 	InternalRouter    *httpkit.Router
 	PublicRegistrar   *rpckit.ServiceRegistrar
 	InternalRegistrar *rpckit.ServiceRegistrar
-	Workers           *jobs.Registry
-	EventSubscribers  *events.SubscriberRegistry
 	Publisher         events.Publisher
 	FlagRegistry      *flags.Registry
 	FlagStore         *flags.Store
@@ -143,11 +146,12 @@ type Assembly struct {
 	tracerProvider    trace.TracerProvider
 }
 
-// WorkerAssembly holds the unified River worker registry and the underlying module container
-// so worker entrypoints can release container-owned resources cleanly on shutdown.
+// WorkerAssembly holds the unified River worker registry, registered domain event subscribers,
+// and the underlying module container so worker entrypoints release container-owned resources cleanly on shutdown.
 type WorkerAssembly struct {
-	Registry  *jobs.Registry
-	container *app.Container
+	Registry         *jobs.Registry
+	EventSubscribers *events.SubscriberRegistry
+	container        *app.Container
 }
 
 // Assemble constructs all OSS core domain modules, app.Container, ConnectRPC registrars, HTTP routers,
@@ -176,6 +180,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		i18n:                resolvedCfg.I18N,
 		env:                 resolvedCfg.Env,
 		requireCursorSealer: deps.Pool != nil,
+		includeWorkers:      false,
 	}, deps, ext)
 	if err != nil {
 		return nil, err
@@ -188,7 +193,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	siteMod := buildSiteModule(resolvedCfg, core.iam, core.localeMatcher, core.container, resolvedExt, deps.Pool != nil, deps.MeterProvider)
 	core.container.Add(siteMod)
 
-	mountAssemblyPlanes(resolvedCfg, core.container, resolvedExt, planes)
+	mountAssemblyPlanes(resolvedCfg, deps, core.container, resolvedExt, planes)
 
 	return buildAssembly(core, planes, siteMod, deps), nil
 }
@@ -227,18 +232,20 @@ func AssembleWorkersWithExtension(deps InfraDeps, ext Extension) (*WorkerAssembl
 		logDerivedSecurityKeys(deps.Logger, "worker", derivedKeys)
 	}
 	core, _, err := assembleCore(coreConfigs{
-		security:      secCfg,
-		notifications: notifCfg,
-		iam:           iamCfg,
-		i18n:          i18nCfg,
-		env:           deps.Env,
+		security:       secCfg,
+		notifications:  notifCfg,
+		iam:            iamCfg,
+		i18n:           i18nCfg,
+		env:            deps.Env,
+		includeWorkers: true,
 	}, deps, ext)
 	if err != nil {
 		return nil, err
 	}
 	return &WorkerAssembly{
-		Registry:  core.workers,
-		container: core.container,
+		Registry:         core.workers,
+		EventSubscribers: core.subscribers,
+		container:        core.container,
 	}, nil
 }
 

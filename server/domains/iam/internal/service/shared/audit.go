@@ -86,19 +86,17 @@ const (
 
 // SecurityRecorder persists append-only auth security events and emits zero-PII security alerts.
 type SecurityRecorder struct {
-	eventsRepo   ports.SecurityEventRepository
-	events       events.Publisher
-	globalEvents events.GlobalPublisher
-	locale       *i18n.Matcher
-	metrics      *metrics.Recorder
-	clock        Clock
+	eventsRepo ports.SecurityEventRepository
+	events     events.Publisher
+	locale     *i18n.Matcher
+	metrics    *metrics.Recorder
+	clock      Clock
 }
 
 // NewSecurityRecorder constructs a SecurityRecorder.
 func NewSecurityRecorder(
 	eventsRepo ports.SecurityEventRepository,
-	teamEvents events.Publisher,
-	globalEvents events.GlobalPublisher,
+	eventPub events.Publisher,
 	locale *i18n.Matcher,
 	rec *metrics.Recorder,
 	clock Clock,
@@ -107,12 +105,11 @@ func NewSecurityRecorder(
 		locale = i18n.DefaultMatcher()
 	}
 	return &SecurityRecorder{
-		eventsRepo:   eventsRepo,
-		events:       teamEvents,
-		globalEvents: globalEvents,
-		locale:       locale,
-		metrics:      rec,
-		clock:        clock,
+		eventsRepo: eventsRepo,
+		events:     eventPub,
+		locale:     locale,
+		metrics:    rec,
+		clock:      clock,
 	}
 }
 
@@ -146,7 +143,7 @@ func (r *SecurityRecorder) RecordTeamAudit(ctx context.Context, tx db.Tx, team p
 	enrichedMeta := authctx.EnrichTeamAuditMetadata(metadata, resolved, public.FormatUserID)
 	return r.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamAuditRecordedV1,
-		TeamID: team.UUID(), Subject: team.String(), Time: now,
+		Scope: events.ScopeTenant, TeamID: team.UUID(), Subject: team.String(), Time: now,
 		Data: public.TeamAuditRecordedV1{
 			TeamID: team.UUID(), ActorType: resolved.ActorType, ActorID: resolved.ActorID,
 			Action: action, TargetType: targetType, TargetID: targetID, Metadata: enrichedMeta,
@@ -176,7 +173,7 @@ func (r *SecurityRecorder) EmitFactorAlert(
 	provider, newEmailMasked string,
 	now time.Time,
 ) error {
-	if r == nil || r.globalEvents == nil {
+	if r == nil || r.events == nil {
 		return NotConfigured("security alert event publisher")
 	}
 	eventID := uuid.NewV7()
@@ -186,9 +183,9 @@ func (r *SecurityRecorder) EmitFactorAlert(
 	}); err != nil {
 		return err
 	}
-	return r.globalEvents.PublishGlobalTx(ctx, tx, events.Envelope{
+	return r.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventSecurityAlertV1,
-		Subject: user.ID.UUID().String(), Time: now,
+		Scope: events.ScopeGlobal, Subject: user.ID.UUID().String(), Time: now,
 		Data: public.SecurityAlertV1{
 			AlertID:        eventID,
 			UserID:         user.ID.UUID(),

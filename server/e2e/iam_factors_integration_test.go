@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
@@ -71,7 +72,7 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 	assertBrowserSession(t, pg, owner, "AAL2", true)
 	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE action='iam.passkey.register' AND target_id=$1`, key.GetId()), 1)
 	admin := adminRO.RawPool()
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'=$1 AND args->>'subject'=$2 AND args->'payload'->>'alert_kind'=$3`, iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertPasskeyAdded)), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind'=$4`, events.OutboxEventJobKind, iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertPasskeyAdded)), 1)
 	eventuallyCount(t, admin, `SELECT count(*) FROM notif_inbox_items WHERE recipient_user_id=$1 AND category='SECURITY'`, 1, uid)
 	_, err = owner.FinishPasskeyRegistration(harness.BrowserContext(ctx, owner), register)
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodePasskeyInvalid)
@@ -116,7 +117,7 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 
 	deleted, err := other.DeletePasskey(harness.BrowserContext(ctx, other), deleteKey)
 	harness.Must(t, deleted, err)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind='kernel.domain_event_deliver' AND args->>'event_type'=$1 AND args->>'subject'=$2 AND args->'payload'->>'alert_kind'=$3`, iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertPasskeyRemoved)), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind'=$4`, events.OutboxEventJobKind, iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertPasskeyRemoved)), 1)
 	eventuallyCount(t, admin, `SELECT count(*) FROM notif_inbox_items WHERE recipient_user_id=$1 AND category='SECURITY'`, 3, uid)
 	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE action='iam.passkey.delete' AND target_id=$1`, deviceKey.GetId()), 1)
 

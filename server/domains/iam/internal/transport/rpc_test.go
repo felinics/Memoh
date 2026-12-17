@@ -363,6 +363,25 @@ func TestInternalIAMTransportRoundTrip(t *testing.T) {
 	if err != nil || !resAccess.GetAllowed() || resAccess.GetTeamId() != teamID.String() {
 		t.Fatalf("ResolveAccess failed: resp=%+v err=%v", resAccess, err)
 	}
+
+	teamState, err := internalClient.GetTeamLifecycleState(internalCtx, &iamauthzv1.GetTeamLifecycleStateRequest{TeamId: teamID.String()})
+	if err != nil || !teamState.GetFound() || teamState.GetTeamId() != teamID.String() ||
+		teamState.GetStatus() != string(public.TeamPendingDeletion) || teamState.GetSuspended() ||
+		teamState.GetDeleteAfter() == nil || teamState.GetResolvedAt() == nil {
+		t.Fatalf("GetTeamLifecycleState failed: resp=%+v err=%v", teamState, err)
+	}
+	_, err = internalClient.GetTeamLifecycleState(internalCtx, &iamauthzv1.GetTeamLifecycleStateRequest{TeamId: ""})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+
+	userID := public.NewUserID()
+	userState, err := internalClient.GetUserLifecycleState(internalCtx, &iamauthzv1.GetUserLifecycleStateRequest{UserId: userID.String()})
+	if err != nil || !userState.GetFound() || userState.GetUserId() != userID.String() ||
+		userState.GetStatus() != string(public.UserSuspended) || !userState.GetSuspended() ||
+		userState.GetSuspendedAt() == nil || userState.GetResolvedAt() == nil {
+		t.Fatalf("GetUserLifecycleState failed: resp=%+v err=%v", userState, err)
+	}
+	_, err = internalClient.GetUserLifecycleState(internalCtx, &iamauthzv1.GetUserLifecycleStateRequest{UserId: "not-a-user-id"})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 }
 
 func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {

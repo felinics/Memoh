@@ -385,6 +385,32 @@ func (s *stubTransportService) ResolveAccess(_ context.Context, in ports.Resolve
 	}, nil
 }
 
+func (s *stubTransportService) GetTeamLifecycleState(_ context.Context, teamID public.TeamID) (public.TeamLifecycleState, error) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	delAfter := now.Add(7 * 24 * time.Hour)
+	return public.TeamLifecycleState{
+		Found:       true,
+		TeamID:      teamID,
+		Status:      public.TeamPendingDeletion,
+		Suspended:   false,
+		DeleteAfter: &delAfter,
+		ResolvedAt:  now,
+	}, nil
+}
+
+func (s *stubTransportService) GetUserLifecycleState(_ context.Context, userID public.UserID) (public.UserLifecycleState, error) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	suspAt := now.Add(-time.Hour)
+	return public.UserLifecycleState{
+		Found:       true,
+		UserID:      userID,
+		Status:      public.UserSuspended,
+		Suspended:   true,
+		SuspendedAt: &suspAt,
+		ResolvedAt:  now,
+	}, nil
+}
+
 func (s *stubTransportService) services(providers *iamspi.IdentityProviderRegistry) transport.Services {
 	return transport.Services{
 		AuthIdentity:      s,
