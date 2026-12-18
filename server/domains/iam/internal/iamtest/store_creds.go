@@ -476,6 +476,22 @@ func (r *PATRepo) RevokePAT(_ context.Context, _ db.GlobalExec, userID public.Us
 	return nil, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
 }
 
+func (r *PATRepo) RevokeAllPATs(_ context.Context, _ db.GlobalExec, userID public.UserID, at time.Time) ([][]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var revoked [][]byte
+	for i, p := range r.list {
+		if p.UserID == userID && p.RevokedAt == nil {
+			p.RevokedAt = &at
+			r.list[i] = p
+			if digest := r.digests[p.ID]; len(digest) > 0 {
+				revoked = append(revoked, append([]byte(nil), digest...))
+			}
+		}
+	}
+	return revoked, nil
+}
+
 func (r *PATRepo) TouchPAT(context.Context, db.GlobalExec, public.UserID, uuid.UUID, time.Time, time.Time) (bool, error) {
 	return false, nil
 }

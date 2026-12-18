@@ -450,3 +450,89 @@ func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
 		t.Fatalf("CompleteSessionLogin zero-team result = (membership=%+v, teams=%d), want (nil, 0)", loginRes.Membership, len(loginRes.Teams))
 	}
 }
+
+func TestRevokeOtherSessionsRejectsSuspendedUserAndStaleCallerSession(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "revoke-others@example.com", "revoke-others@example.com"
+	})
+	other := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "revoke-other-user@example.com", "revoke-other-user@example.com"
+	})
+	s1 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-2 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	s2 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	sRevoked := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-3 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+		s.RevokedAt = new(now.Add(-time.Second))
+	})
+	sExpired := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-2 * time.Hour)
+		s.ExpiresAt = now.Add(-time.Second)
+	})
+	sForeign := iamtest.NewTestSession(other.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user, other)
+	st.Sessions.Seed(s1, s2, sRevoked, sExpired, sForeign)
+
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	clock := shared.NewClock(func() time.Time { return now })
+	security := shared.NewSecurityRecorder(st.SecurityEvents, &eventstest.FakePublisher{}, nil, nil, clock)
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, shared.CustomerSettings{})
+	svc := identity.New(identity.Deps{
+		Users:       st.Users,
+		SessionRepo: st.Sessions,
+		Sessions:    sessions,
+		Security:    security,
+		Clock:       clock,
+	})
+
+	// 1. Revoked, expired, unknown, and foreign caller sessions fail closed without revoking s2 or bumping watermark.
+	for _, badSessID := range []uuid.UUID{sRevoked.ID, sExpired.ID, sForeign.ID, uuid.NewV4()} {
+		err := svc.RevokeOtherSessions(t.Context(), user.ID, badSessID)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+	}
+	gotS2, err := st.Sessions.GetSessionByID(t.Context(), nil, user.ID, s2.ID)
+	if err != nil || gotS2.RevokedAt != nil {
+		t.Fatalf("expected s2 untouched after stale RevokeOtherSessions attempts, got (%+v, %v)", gotS2, err)
+	}
+	if u, _ := st.Users.Get(user.ID); u.CredentialsRevokedAt != nil {
+		t.Fatalf("expected credentials_revoked_at untouched after stale attempts, got %v", u.CredentialsRevokedAt)
+	}
+
+	// 2. Suspended user fails closed even with a live session row.
+	suspended := user
+	suspended.Status = public.UserSuspended
+	st.Users.Seed(suspended)
+	err = svc.RevokeOtherSessions(t.Context(), user.ID, s1.ID)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
+	if gotS2, _ = st.Sessions.GetSessionByID(t.Context(), nil, user.ID, s2.ID); gotS2.RevokedAt != nil {
+		t.Fatalf("expected s2 untouched while user is suspended, got %+v", gotS2)
+	}
+
+	// 3. Active user + live caller session revokes s2, keeps s1 active, and bumps credentials_revoked_at.
+	st.Users.Seed(user)
+	if err = svc.RevokeOtherSessions(t.Context(), user.ID, s1.ID); err != nil {
+		t.Fatalf("RevokeOtherSessions(active, live) failed: %v", err)
+	}
+	gotS1, _ := st.Sessions.GetSessionByID(t.Context(), nil, user.ID, s1.ID)
+	gotS2, _ = st.Sessions.GetSessionByID(t.Context(), nil, user.ID, s2.ID)
+	if gotS1.RevokedAt != nil || gotS2.RevokedAt == nil {
+		t.Fatalf("expected s1 live and s2 revoked, got s1.RevokedAt=%v s2.RevokedAt=%v", gotS1.RevokedAt, gotS2.RevokedAt)
+	}
+	if u, _ := st.Users.Get(user.ID); u.CredentialsRevokedAt == nil || !u.CredentialsRevokedAt.Equal(now) {
+		t.Fatalf("expected credentials_revoked_at=%v, got %v", now, u.CredentialsRevokedAt)
+	}
+}

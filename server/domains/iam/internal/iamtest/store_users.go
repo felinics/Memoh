@@ -248,6 +248,10 @@ func (r *UserRepo) LockCustomer(ctx context.Context, _ db.WriteTx, id public.Use
 	return r.GetUserByID(ctx, nil, id)
 }
 
+func (r *UserRepo) LockCustomerForShare(ctx context.Context, _ db.WriteTx, id public.UserID) (public.User, error) {
+	return r.GetUserByID(ctx, nil, id)
+}
+
 func (r *UserRepo) TombstoneCustomer(_ context.Context, _ db.GlobalTx, user public.User, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

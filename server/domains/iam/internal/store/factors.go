@@ -27,6 +27,12 @@ func (s *Store) LockCustomer(ctx context.Context, tx db.WriteTx, id public.UserI
 	return toDomainUser(row), notFoundOrStoreError(err, public.CodeUserNotFound, "user not found", "failed to lock user")
 }
 
+// LockCustomerForShare acquires a shared row lock on a customer so concurrent status transitions wait until commit.
+func (s *Store) LockCustomerForShare(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error) {
+	row, err := s.q.LockCustomerForShare(ctx, raw.UnwrapWriteTx(tx), id.UUID())
+	return toDomainUser(row), notFoundOrStoreError(err, public.CodeUserNotFound, "user not found", "failed to share-lock user")
+}
+
 // LockCustomerSession reads assurance and revocation under a session row lock.
 func (s *Store) LockCustomerSession(ctx context.Context, tx db.GlobalTx, id uuid.UUID) (public.Session, error) {
 	row, err := s.q.LockCustomerSession(ctx, raw.UnwrapGlobalTx(tx), id)

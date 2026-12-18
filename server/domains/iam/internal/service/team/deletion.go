@@ -48,7 +48,7 @@ func (s *Service) ScheduleTeamDeletion(ctx context.Context, actor public.TeamAct
 
 func (s *Service) scheduleTeamDeletionTx(ctx context.Context, actor public.TeamActor) (public.Team, error) {
 	var team public.Team
-	err := s.withSteppedUpTeamTx(ctx, actor, nil, func(txCtx context.Context, tx db.Tx) error {
+	err := s.withSteppedUpTeamTx(ctx, actor, func(txCtx context.Context, tx db.Tx) error {
 		if lockErr := s.teams.LockTeamLifecycle(txCtx, tx, actor.TeamID); lockErr != nil {
 			return lockErr
 		}
@@ -109,7 +109,7 @@ func (s *Service) RestoreTeam(ctx context.Context, actor public.TeamActor) (publ
 		return public.Team{}, domain.TeamForbidden()
 	}
 	var out public.Team
-	err := s.withSteppedUpTeamTx(ctx, actor, nil, func(txCtx context.Context, tx db.Tx) error {
+	err := s.withSteppedUpTeamTx(ctx, actor, func(txCtx context.Context, tx db.Tx) error {
 		team, getErr := s.teams.GetTeamForUpdate(txCtx, tx, actor.TeamID)
 		if getErr != nil {
 			return getErr
@@ -294,7 +294,6 @@ func (s *Service) checkTeamDeletion(ctx context.Context, actor public.TeamActor)
 func (s *Service) withSteppedUpTeamTx(
 	ctx context.Context,
 	actor public.TeamActor,
-	preLock func(context.Context, db.WriteTx) error,
 	fn func(context.Context, db.Tx) error,
 ) error {
 	sessionID, needsStepUp, err := s.resolveSteppedUpSession(ctx, actor)
@@ -302,14 +301,9 @@ func (s *Service) withSteppedUpTeamTx(
 		return err
 	}
 	if !needsStepUp {
-		return s.runTeamTxWithPreLock(ctx, actor.TeamID, preLock, fn)
+		return s.tx.WithinTeamTx(ctx, actor.TeamID.UUID(), nil, fn)
 	}
 	return s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		if preLock != nil {
-			if lockErr := preLock(txCtx, tx); lockErr != nil {
-				return lockErr
-			}
-		}
 		if stepErr := s.verifyActiveSessionStepUp(txCtx, tx, actor.ActorID, sessionID); stepErr != nil {
 			return stepErr
 		}
@@ -335,27 +329,25 @@ func (s *Service) resolveSteppedUpSession(ctx context.Context, actor public.Team
 	return id, true, nil
 }
 
-func (s *Service) runTeamTxWithPreLock(
-	ctx context.Context,
-	teamID public.TeamID,
-	preLock func(context.Context, db.WriteTx) error,
-	fn func(context.Context, db.Tx) error,
-) error {
-	return s.tx.WithinTeamTx(ctx, teamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-		if preLock != nil {
-			if err := preLock(txCtx, tx); err != nil {
-				return err
-			}
-		}
-		return fn(txCtx, tx)
-	})
-}
-
 func (s *Service) verifyActiveSessionStepUp(ctx context.Context, tx db.GlobalTx, actorID public.UserID, sessionID uuid.UUID) error {
 	user, err := s.sessions.LockActiveCustomer(ctx, tx, actorID)
 	if err != nil {
 		return err
 	}
+	return s.verifyLockedSessionStepUp(ctx, tx, user, sessionID)
+}
+
+func (s *Service) verifyLockedActorStepUp(ctx context.Context, tx db.GlobalTx, user public.User, lockErr error, sessionID uuid.UUID) error {
+	if shared.HasCode(lockErr, public.CodeUserNotFound) || (lockErr == nil && user.Status != public.UserActive) {
+		return apperr.New(apperr.KindUnauthenticated, public.CodeUserInactive, "account is not active")
+	}
+	if lockErr != nil {
+		return lockErr
+	}
+	return s.verifyLockedSessionStepUp(ctx, tx, user, sessionID)
+}
+
+func (s *Service) verifyLockedSessionStepUp(ctx context.Context, tx db.GlobalTx, user public.User, sessionID uuid.UUID) error {
 	session, err := s.sessions.LockLiveSession(ctx, tx, sessionID)
 	if err != nil {
 		return err

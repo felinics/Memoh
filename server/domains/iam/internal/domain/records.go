@@ -95,6 +95,7 @@ type DeviceAuthorizationRecord struct {
 	Scopes           []string
 	ScopedTeamID     *public.TeamID
 	ApprovedBy       *uuid.UUID
+	ApprovedAt       *time.Time
 	Interval         int32
 	LastPolledAt     *time.Time
 	ExpiresAt        time.Time

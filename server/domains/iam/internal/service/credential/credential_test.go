@@ -1,6 +1,7 @@
 package credential_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -926,5 +927,171 @@ func TestGetGrantableScopes(t *testing.T) {
 		if len(ae.Violations) == 0 || ae.Violations[0].Field != "kind" {
 			t.Fatalf("kind=%q: expected field violation on kind, got %+v", badKind, ae.Violations)
 		}
+	}
+}
+
+func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser()
+	other := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "other-sess@example.com", "other-sess@example.com"
+	})
+	team := iamtest.NewTestTeam(user.ID)
+
+	liveSess := public.Session{
+		ID:        uuid.NewV4(),
+		UserID:    user.ID,
+		CreatedAt: now.Add(-time.Minute),
+		ExpiresAt: now.Add(time.Hour),
+	}
+	revokedSess := public.Session{
+		ID:        uuid.NewV4(),
+		UserID:    user.ID,
+		CreatedAt: now.Add(-time.Minute),
+		ExpiresAt: now.Add(time.Hour),
+		RevokedAt: new(now.Add(-time.Second)),
+	}
+	expiredSess := public.Session{
+		ID:        uuid.NewV4(),
+		UserID:    user.ID,
+		CreatedAt: now.Add(-2 * time.Hour),
+		ExpiresAt: now.Add(-time.Second),
+	}
+	otherSess := public.Session{
+		ID:        uuid.NewV4(),
+		UserID:    other.ID,
+		CreatedAt: now.Add(-time.Minute),
+		ExpiresAt: now.Add(time.Hour),
+	}
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user, other)
+	st.Teams.SeedTeam(team)
+	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Sessions.Seed(liveSess, revokedSess, expiredSess, otherSess)
+
+	clock := shared.NewClock(func() time.Time { return now })
+	tx := &dbtest.FakeTeamTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
+	svc := credential.New(credential.Deps{
+		Tx:          tx,
+		GlobalTx:    globalTx,
+		Teams:       st.Teams,
+		TeamMembers: st.Teams,
+		SessionRepo: st.Sessions,
+		TeamAPIKeys: st.TeamAPIKeys,
+		PATs:        st.PATs,
+		Sessions:    sessions,
+		Security:    security,
+		Policy:      shared.NewPolicy(nil, public.EnvLive),
+		Clock:       clock,
+		Settings: shared.CustomerSettings{
+			PATDefaultTTL: 24 * time.Hour,
+			PATMaxTTL:     30 * 24 * time.Hour,
+		},
+	})
+
+	sessCtx := func(sessionID string) context.Context {
+		return authctx.WithContext(t.Context(), authctx.AuthContext{
+			Plane:          authctx.PlaneCustomer,
+			CredentialKind: authctx.CredentialSession,
+			ActorID:        user.ID.UUID(),
+			TeamID:         team.ID.UUID(),
+			SessionID:      sessionID,
+			Permissions:    public.PermissionsForRole(public.RoleOwner),
+		})
+	}
+
+	// Seed a PAT and a Team API key using the live session.
+	pat, err := svc.CreatePersonalAccessToken(sessCtx(liveSess.ID.String()), public.CreatePersonalAccessTokenInput{
+		UserID:    user.ID,
+		SessionID: liveSess.ID,
+		Name:      "live-pat",
+		Scopes:    []string{string(authctx.SelfRead)},
+	})
+	if err != nil {
+		t.Fatalf("CreatePersonalAccessToken with live session failed: %v", err)
+	}
+	teamKey, err := svc.CreateTeamAPIKey(sessCtx(liveSess.ID.String()), public.CreateTeamAPIKeyInput{
+		TeamID:    team.ID,
+		ActorID:   user.ID,
+		SessionID: liveSess.ID,
+		Name:      "live-key",
+		Scopes:    []string{string(public.PermTeamRead)},
+	})
+	if err != nil {
+		t.Fatalf("CreateTeamAPIKey with live session failed: %v", err)
+	}
+
+	// Revoked, expired, foreign-user, and empty interactive sessions must all be rejected in-tx.
+	badCases := []struct {
+		name      string
+		ctxSessID string
+		explicit  uuid.UUID
+	}{
+		{name: "revoked_session", ctxSessID: revokedSess.ID.String(), explicit: revokedSess.ID},
+		{name: "expired_session", ctxSessID: expiredSess.ID.String(), explicit: expiredSess.ID},
+		{name: "foreign_session", ctxSessID: otherSess.ID.String(), explicit: otherSess.ID},
+		{name: "missing_session_id", ctxSessID: "", explicit: uuid.Nil()},
+	}
+	for _, tc := range badCases {
+		ctx := sessCtx(tc.ctxSessID)
+		_, err = svc.CreatePersonalAccessToken(ctx, public.CreatePersonalAccessTokenInput{
+			UserID:    user.ID,
+			SessionID: tc.explicit,
+			Name:      "blocked-pat",
+			Scopes:    []string{string(authctx.SelfRead)},
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+
+		_, err = svc.RotatePersonalAccessToken(ctx, user.ID, public.RotateCredentialInput{ID: pat.PAT.ID, SessionID: tc.explicit})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+
+		err = svc.RevokePersonalAccessToken(ctx, user.ID, pat.PAT.ID)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+
+		_, err = svc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
+			TeamID:    team.ID,
+			ActorID:   user.ID,
+			SessionID: tc.explicit,
+			Name:      "blocked-key",
+			Scopes:    []string{string(public.PermTeamRead)},
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+
+		_, err = svc.RotateTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: teamKey.Key.ID, SessionID: tc.explicit})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+
+		err = svc.RevokeTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, teamKey.Key.ID)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+	}
+
+	// Non-session callers (PAT or direct Go service calls) must still lock and verify the actor is ACTIVE
+	// before entering team scope.
+	suspended := user
+	suspended.Status = public.UserSuspended
+	st.Users.Seed(suspended)
+	patCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialPAT,
+		ActorID:        user.ID.UUID(),
+		TeamID:         team.ID.UUID(),
+		Permissions:    public.PermissionsForRole(public.RoleOwner),
+	})
+	for _, ctx := range []context.Context{patCtx, t.Context()} {
+		_, err = svc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
+			TeamID: team.ID, ActorID: user.ID, Name: "suspended-direct-key", Scopes: []string{string(public.PermTeamRead)},
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeUserInactive)
+
+		_, err = svc.RotateTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: teamKey.Key.ID})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeUserInactive)
+
+		err = svc.RevokeTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, teamKey.Key.ID)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeUserInactive)
 	}
 }

@@ -120,6 +120,13 @@ func (s *Store) GetPendingDeviceAuthorization(ctx context.Context, tx db.GlobalT
 	return toDeviceAuthorization(v), notFoundOrStoreError(err, public.CodeDeviceNotPending, "device authorization is not pending", "failed to read pending device authorization")
 }
 
+// GetDeviceAuthorizationByHash reads a device authorization without locking so callers can acquire
+// the approver's user row lock before locking the device authorization row.
+func (s *Store) GetDeviceAuthorizationByHash(ctx context.Context, tx db.GlobalTx, hash []byte) (domain.DeviceAuthorizationRecord, error) {
+	v, err := s.q.GetDeviceAuthorizationByHash(ctx, raw.UnwrapGlobalTx(tx), hash)
+	return toDeviceAuthorization(v), notFoundOrStoreError(err, public.CodeDeviceExpiredToken, "invalid or expired device code", "failed to load device authorization")
+}
+
 // LockDeviceAuthorization serializes polling and redemption of a device code.
 func (s *Store) LockDeviceAuthorization(ctx context.Context, tx db.GlobalTx, hash []byte) (domain.DeviceAuthorizationRecord, error) {
 	v, err := s.q.LockDeviceAuthorizationByHash(ctx, raw.UnwrapGlobalTx(tx), hash)
@@ -136,7 +143,7 @@ func optionalTeamUUID(id *public.TeamID) *uuid.UUID {
 func toDeviceAuthorization(v sqlcgen.IamDeviceAuthorization) domain.DeviceAuthorizationRecord {
 	out := domain.DeviceAuthorizationRecord{
 		ID: v.ID, ClientName: v.ClientName, Status: v.Status, Scopes: v.RequestedScopes,
-		ApprovedBy: v.ApprovedByUserID, Interval: v.PollIntervalSeconds, LastPolledAt: v.LastPolledAt, ExpiresAt: v.ExpiresAt,
+		ApprovedBy: v.ApprovedByUserID, ApprovedAt: v.ApprovedAt, Interval: v.PollIntervalSeconds, LastPolledAt: v.LastPolledAt, ExpiresAt: v.ExpiresAt,
 	}
 	if v.ScopedTeamID != nil {
 		out.ScopedTeamID = new(public.TeamIDFromUUID(*v.ScopedTeamID))
@@ -154,6 +161,12 @@ func (s *Store) ApproveDeviceAuthorization(ctx context.Context, tx db.GlobalTx, 
 // DenyDeviceAuthorization records a refusal on a locked pending grant.
 func (s *Store) DenyDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID) error {
 	return storeError(s.q.DenyDeviceAuthorization(ctx, raw.UnwrapGlobalTx(tx), id), "failed to deny device authorization")
+}
+
+// CancelApprovedDeviceAuthorizationsByApprover marks every unexchanged APPROVED grant approved by userID as DENIED.
+func (s *Store) CancelApprovedDeviceAuthorizationsByApprover(ctx context.Context, tx db.GlobalTx, userID public.UserID) (int64, error) {
+	n, err := s.q.CancelApprovedDeviceAuthorizationsByApprover(ctx, raw.UnwrapGlobalTx(tx), new(userID.UUID()))
+	return n, storeError(err, "failed to cancel approved device authorizations")
 }
 
 // RecordDevicePoll persists the polling timestamp and optional slow-down interval increment.

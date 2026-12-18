@@ -407,6 +407,11 @@ UPDATE public.iam_personal_access_tokens SET revoked_at = sqlc.arg(at)::timestam
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL
 RETURNING token_sha256;
 
+-- name: RevokeAllUserPATs :many
+UPDATE public.iam_personal_access_tokens SET revoked_at = sqlc.arg(at)::timestamptz
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL
+RETURNING token_sha256;
+
 -- name: TouchPAT :execrows
 UPDATE public.iam_personal_access_tokens SET last_used_at = sqlc.arg(at)::timestamptz
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL

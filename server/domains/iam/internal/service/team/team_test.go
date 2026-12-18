@@ -307,7 +307,19 @@ func TestInvitationDedupResendGetCurrentTeamRoleAndNegativeLimit(t *testing.T) {
 	teamID := created.Team.ID
 
 	// 1. GetCurrentTeam resolves caller's role for session/PAT and empty role for Team API key.
-	ownerCtx := authctxtest.WithCustomer(t.Context(), owner.ID.UUID(), teamID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
+	ownerSess := iamtest.NewTestSession(owner.ID, func(s *public.Session) {
+		s.CreatedAt = now
+		s.ExpiresAt = now.Add(24 * time.Hour)
+	})
+	st.Sessions.Seed(ownerSess)
+	ownerCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        owner.ID.UUID(),
+		TeamID:         teamID.UUID(),
+		SessionID:      ownerSess.ID.String(),
+		Permissions:    public.PermissionsForRole(public.RoleOwner),
+	})
 	gotTeam, gotRole, err := svc.GetCurrentTeam(ownerCtx, teamID)
 	if err != nil || gotTeam.ID != teamID || gotRole != public.RoleOwner {
 		t.Fatalf("GetCurrentTeam(session) = (%+v, %q, %v), want OWNER", gotTeam, gotRole, err)
@@ -581,7 +593,19 @@ func TestCreateInvitationEnforcesAllowTeamInviteSignupPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam failed: %v", err)
 	}
-	ownerCtx := authctxtest.WithCustomer(t.Context(), owner.ID.UUID(), created.Team.ID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
+	ownerSess := iamtest.NewTestSession(owner.ID, func(s *public.Session) {
+		s.CreatedAt = now
+		s.ExpiresAt = now.Add(24 * time.Hour)
+	})
+	st.Sessions.Seed(ownerSess)
+	ownerCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        owner.ID.UUID(),
+		TeamID:         created.Team.ID.UUID(),
+		SessionID:      ownerSess.ID.String(),
+		Permissions:    public.PermissionsForRole(public.RoleOwner),
+	})
 
 	// 1. Unregistered email rejected with CodeTeamInviteSignupDisabled when open_signup=false && allow_team_invite_signup=false.
 	_, err = svc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{
@@ -945,5 +969,186 @@ func TestCreateTeamAutoSlugGenerationAndCollisionRetry(t *testing.T) {
 	_ = apperrtest.RequireError(t, err, apperr.KindConflict, public.CodeTeamSlugTaken)
 	if len(repo.seenSlugs) != 1 || repo.seenSlugs[0] != "taken-explicit" {
 		t.Fatalf("expected exactly 1 attempt for explicit slug, saw %v", repo.seenSlugs)
+	}
+}
+
+func TestTransferOwnershipEnforcesMaxTeamsPerUserQuota(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ownerA := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized, u.DisplayName = "owner-a@example.com", "owner-a@example.com", "Owner A"
+	})
+	ownerB := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized, u.DisplayName = "owner-b@example.com", "owner-b@example.com", "Owner B"
+	})
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(ownerA, ownerB)
+
+	clock := shared.NewClock(func() time.Time { return now })
+	pub := &eventstest.FakePublisher{}
+	policy := shared.NewPolicy(nil, public.EnvLive)
+	settings := shared.CustomerSettings{MaxTeamsPerUser: 1}
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, nil, nil, clock, settings)
+	svc := team.New(team.Deps{
+		Tx: dbtest.NewFakeTransactor(), Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams,
+		Invitations: st.Invitations, Events: pub, Sessions: sessions, Security: security,
+		Policy: policy, CursorSealer: iamtest.NewTestCursorSealer(), Clock: clock, Settings: settings,
+	})
+
+	teamA, err := svc.CreateTeam(t.Context(), public.CreateTeamInput{OwnerID: ownerA.ID, Slug: "quota-team-a", DisplayName: "Quota Team A"})
+	if err != nil {
+		t.Fatalf("CreateTeam A: %v", err)
+	}
+	if _, err = svc.CreateTeam(t.Context(), public.CreateTeamInput{OwnerID: ownerB.ID, Slug: "quota-team-b", DisplayName: "Quota Team B"}); err != nil {
+		t.Fatalf("CreateTeam B: %v", err)
+	}
+	st.Teams.SeedMember(public.TeamMember{
+		TeamID:   teamA.Team.ID,
+		UserID:   ownerB.ID,
+		Role:     public.RoleAdmin,
+		JoinedAt: now,
+	})
+
+	// ownerB already owns 1 active team (MaxTeamsPerUser=1), so TransferOwnership must be rejected.
+	_, err = svc.TransferOwnership(t.Context(), public.TeamMemberInput{
+		TeamID:  teamA.Team.ID,
+		ActorID: ownerA.ID,
+		UserID:  ownerB.ID,
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+
+	// Roles must remain unchanged.
+	memA, err := st.Teams.GetTeamMember(t.Context(), nil, teamA.Team.ID, ownerA.ID)
+	if err != nil || memA.Role != public.RoleOwner {
+		t.Fatalf("expected ownerA to remain OWNER, got (%+v, %v)", memA, err)
+	}
+	memB, err := st.Teams.GetTeamMember(t.Context(), nil, teamA.Team.ID, ownerB.ID)
+	if err != nil || memB.Role != public.RoleAdmin {
+		t.Fatalf("expected ownerB to remain ADMIN, got (%+v, %v)", memB, err)
+	}
+}
+
+func TestInvitationMutationsRejectSuspendedActorAndRevokedOrExpiredSession(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	owner := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized, u.DisplayName = "inv-owner@example.com", "inv-owner@example.com", "Invite Owner"
+	})
+	other := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized, u.DisplayName = "inv-other@example.com", "inv-other@example.com", "Other User"
+	})
+	liveSess := iamtest.NewTestSession(owner.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	revokedSess := iamtest.NewTestSession(owner.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+		s.RevokedAt = new(now.Add(-time.Second))
+	})
+	expiredSess := iamtest.NewTestSession(owner.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-2 * time.Hour)
+		s.ExpiresAt = now.Add(-time.Second)
+	})
+	otherSess := iamtest.NewTestSession(other.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(owner, other)
+	st.Sessions.Seed(liveSess, revokedSess, expiredSess, otherSess)
+
+	clock := shared.NewClock(func() time.Time { return now })
+	pub := &eventstest.FakePublisher{}
+	policy := shared.NewPolicy(nil, public.EnvLive)
+	settings := shared.CustomerSettings{
+		InvitationTTL: 24 * time.Hour,
+		Admission:     public.AdmissionPolicy{AllowTeamInviteSignup: true},
+	}
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(redistest.NewFakeRateLimiter(true), nil, shared.RateLimitSettings{Invite: 50})
+	sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, nil, rates, clock, settings)
+	svc := team.New(team.Deps{
+		Tx: dbtest.NewFakeTransactor(), Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams,
+		Invitations: st.Invitations, Events: pub, Sessions: sessions, Security: security,
+		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
+	})
+
+	createdTeam, err := svc.CreateTeam(t.Context(), public.CreateTeamInput{
+		OwnerID: owner.ID, Slug: "inv-guard-team", DisplayName: "Invite Guard Team",
+	})
+	if err != nil {
+		t.Fatalf("CreateTeam failed: %v", err)
+	}
+	teamID := createdTeam.Team.ID
+
+	sessCtx := func(sessionID string) context.Context {
+		return authctx.WithContext(t.Context(), authctx.AuthContext{
+			Plane:          authctx.PlaneCustomer,
+			CredentialKind: authctx.CredentialSession,
+			ActorID:        owner.ID.UUID(),
+			TeamID:         teamID.UUID(),
+			SessionID:      sessionID,
+			Permissions:    public.PermissionsForRole(public.RoleOwner),
+		})
+	}
+
+	// Seed one pending invitation using the live session.
+	issued, err := svc.CreateInvitation(sessCtx(liveSess.ID.String()), public.CreateTeamInvitationInput{
+		TeamID: teamID, ActorID: owner.ID, Email: "pending-guest@example.com", Role: public.RoleMember,
+	})
+	if err != nil {
+		t.Fatalf("CreateInvitation(live session) failed: %v", err)
+	}
+
+	// 1. Revoked, expired, foreign, and missing browser sessions must fail closed on CreateInvitation & ResendInvitation.
+	for _, tc := range []struct {
+		name   string
+		sessID string
+	}{
+		{name: "revoked", sessID: revokedSess.ID.String()},
+		{name: "expired", sessID: expiredSess.ID.String()},
+		{name: "foreign", sessID: otherSess.ID.String()},
+		{name: "missing", sessID: ""},
+	} {
+		ctx := sessCtx(tc.sessID)
+		_, err = svc.CreateInvitation(ctx, public.CreateTeamInvitationInput{
+			TeamID: teamID, ActorID: owner.ID, Email: tc.name + "@example.com", Role: public.RoleMember,
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+
+		_, err = svc.ResendInvitation(ctx, public.ResendTeamInvitationInput{
+			TeamID: teamID, ActorID: owner.ID, InvitationID: issued.Invitation.ID,
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
+	}
+
+	// 2. Suspended actor must fail closed on CreateInvitation & ResendInvitation for both session and PAT/direct callers.
+	suspended := owner
+	suspended.Status = public.UserSuspended
+	st.Users.Seed(suspended)
+
+	patCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialPAT,
+		ActorID:        owner.ID.UUID(),
+		TeamID:         teamID.UUID(),
+		Permissions:    public.PermissionsForRole(public.RoleOwner),
+	})
+	for _, ctx := range []context.Context{sessCtx(liveSess.ID.String()), patCtx, t.Context()} {
+		_, err = svc.CreateInvitation(ctx, public.CreateTeamInvitationInput{
+			TeamID: teamID, ActorID: owner.ID, Email: "after-suspend@example.com", Role: public.RoleMember,
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
+
+		_, err = svc.ResendInvitation(ctx, public.ResendTeamInvitationInput{
+			TeamID: teamID, ActorID: owner.ID, InvitationID: issued.Invitation.ID,
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
 	}
 }

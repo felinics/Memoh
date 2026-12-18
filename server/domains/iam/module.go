@@ -283,8 +283,8 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	dirSvc := directory.New(directory.Deps{
 		SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader, GlobalTx: w.infra.globalTx,
 		Users: w.repos.Users, Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
-		TeamAPIKeys: w.repos.TeamAPIKeys, SessionRepo: w.repos.Sessions,
-		NegCache: w.infra.negCache, Security: w.security,
+		TeamAPIKeys: w.repos.TeamAPIKeys, PATs: w.repos.PATs, DeviceAuth: w.repos.DeviceAuth,
+		SessionRepo: w.repos.Sessions, NegCache: w.infra.negCache, Security: w.security,
 	})
 	return wiredServices{
 		team: teamSvc, factor: factorSvc, credential: credSvc,

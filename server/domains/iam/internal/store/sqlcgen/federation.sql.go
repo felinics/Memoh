@@ -38,6 +38,21 @@ func (q *Queries) ApproveDeviceAuthorization(ctx context.Context, db DBTX, arg A
 	return err
 }
 
+const cancelApprovedDeviceAuthorizationsByApprover = `-- name: CancelApprovedDeviceAuthorizationsByApprover :execrows
+UPDATE public.iam_device_authorizations
+SET status = 'DENIED'
+WHERE approved_by_user_id = $1
+  AND status = 'APPROVED'
+`
+
+func (q *Queries) CancelApprovedDeviceAuthorizationsByApprover(ctx context.Context, db DBTX, approvedByUserID *uuid.UUID) (int64, error) {
+	result, err := db.Exec(ctx, cancelApprovedDeviceAuthorizationsByApprover, approvedByUserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeDeviceAuthorization = `-- name: ConsumeDeviceAuthorization :exec
 UPDATE public.iam_device_authorizations SET status = 'CONSUMED', consumed_at = $2 WHERE id = $1
 `
@@ -192,6 +207,32 @@ func (q *Queries) FindOAuthIdentity(ctx context.Context, db DBTX, arg FindOAuthI
 		&i.EmailVerified,
 		&i.CreatedAt,
 		&i.LastUsedAt,
+	)
+	return i, err
+}
+
+const getDeviceAuthorizationByHash = `-- name: GetDeviceAuthorizationByHash :one
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1
+`
+
+func (q *Queries) GetDeviceAuthorizationByHash(ctx context.Context, db DBTX, deviceCodeSha256 []byte) (IamDeviceAuthorization, error) {
+	row := db.QueryRow(ctx, getDeviceAuthorizationByHash, deviceCodeSha256)
+	var i IamDeviceAuthorization
+	err := row.Scan(
+		&i.ID,
+		&i.DeviceCodeSha256,
+		&i.UserCodeNormalized,
+		&i.ClientName,
+		&i.RequestedScopes,
+		&i.ScopedTeamID,
+		&i.Status,
+		&i.ApprovedByUserID,
+		&i.PollIntervalSeconds,
+		&i.LastPolledAt,
+		&i.ApprovedAt,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.CreatedAt,
 	)
 	return i, err
 }

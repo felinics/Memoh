@@ -151,8 +151,10 @@ func (d *DeviceAuthorization) Approve(approver public.UserID, scopedTeam *public
 		return err
 	}
 	uid := approver.UUID()
+	approvedAt := now.UTC()
 	d.Record.Status = DeviceStatusApproved
 	d.Record.ApprovedBy = &uid
+	d.Record.ApprovedAt = &approvedAt
 	d.Record.ScopedTeamID = scopedTeam
 	return nil
 }

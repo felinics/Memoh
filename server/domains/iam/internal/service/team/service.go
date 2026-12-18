@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
@@ -178,6 +179,40 @@ func (s *Service) withLockedTeam(ctx context.Context, in public.TeamActor, fn fu
 			return err
 		}
 		return fn(txCtx, tx, team)
+	})
+}
+
+// withLockedActorTeam share-locks the acting customer (and locks any interactive browser
+// session) before acquiring the team row lock FOR UPDATE, preserving the canonical
+// iam_users -> iam_sessions -> iam_teams lock order and preventing suspended actors or
+// revoked sessions from committing invitation mutations.
+func (s *Service) withLockedActorTeam(
+	ctx context.Context,
+	in public.TeamActor,
+	fn func(context.Context, db.Tx, public.User, public.Team) error,
+) error {
+	if err := s.checkTeamActor(in); err != nil {
+		return err
+	}
+	sessionID, hasSession, err := shared.ResolveCallerSession(ctx, in.ActorID, uuid.Nil())
+	if err != nil {
+		return err
+	}
+	return s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		actor, activeErr := s.sessions.ActiveUserForShare(txCtx, tx, in.ActorID)
+		if activeErr != nil {
+			return activeErr
+		}
+		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, in.ActorID, sessionID, hasSession); sessErr != nil {
+			return sessErr
+		}
+		return db.WithTeamScope(txCtx, tx, in.TeamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
+			team, lockErr := s.lockTeam(teamCtx, teamTx, in.TeamID)
+			if lockErr != nil {
+				return lockErr
+			}
+			return fn(teamCtx, teamTx, actor, team)
+		})
 	})
 }
 

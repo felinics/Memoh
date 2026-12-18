@@ -5,6 +5,7 @@ package directory
 import (
 	"context"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -42,6 +43,8 @@ type Deps struct {
 	Teams        ports.TeamCoreRepository
 	TeamMembers  ports.TeamMemberRepository
 	TeamAPIKeys  ports.TeamAPIKeyRepository
+	PATs         ports.PATRepository
+	DeviceAuth   ports.DeviceAuthRepository
 	SessionRepo  ports.SessionRepository
 	NegCache     public.NegativeCache
 	Security     *shared.SecurityRecorder
@@ -55,6 +58,8 @@ type Service struct {
 	teams       ports.TeamCoreRepository
 	teamMembers ports.TeamMemberRepository
 	teamAPIKeys ports.TeamAPIKeyRepository
+	pats        ports.PATRepository
+	deviceAuth  ports.DeviceAuthRepository
 	sessionRepo ports.SessionRepository
 	negCache    public.NegativeCache
 	security    *shared.SecurityRecorder
@@ -69,6 +74,8 @@ func New(d Deps) *Service {
 		teams:       d.Teams,
 		teamMembers: d.TeamMembers,
 		teamAPIKeys: d.TeamAPIKeys,
+		pats:        d.PATs,
+		deviceAuth:  d.DeviceAuth,
 		sessionRepo: d.SessionRepo,
 		negCache:    d.NegCache,
 		security:    d.Security,
@@ -227,30 +234,37 @@ func (s *Service) SearchTeamsAdmin(ctx context.Context, query string, limit int3
 
 // SuspendUserTx implements iamspi.HostAdminAdapter.
 func (s *Service) SuspendUserTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, now time.Time) (public.User, int32, error) {
-	if s.users == nil || s.sessionRepo == nil {
-		return public.User{}, 0, shared.NotConfigured("user and session repositories")
+	if s.users == nil || s.sessionRepo == nil || s.pats == nil || s.deviceAuth == nil {
+		return public.User{}, 0, shared.NotConfigured("user, session, PAT, and device authorization repositories")
 	}
 	if userID.IsZero() {
 		return public.User{}, 0, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
+	ts := now.UTC()
 	user, err := s.users.LockCustomer(ctx, tx, userID)
 	if err != nil {
 		return public.User{}, 0, err
 	}
 	agg := domain.RehydrateUser(user, domain.EnrolledFactors{})
-	if suspErr := agg.Suspend(now.UTC()); suspErr != nil {
+	if suspErr := agg.Suspend(ts); suspErr != nil {
 		return public.User{}, 0, suspErr
 	}
-	updated, err := s.users.UpdateUserStatus(ctx, tx, userID, agg.Record.Status, now.UTC())
+	updated, err := s.users.UpdateUserStatus(ctx, tx, userID, agg.Record.Status, ts)
 	if err != nil {
 		return public.User{}, 0, err
 	}
-	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, now.UTC()); bumpErr != nil {
+	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, ts); bumpErr != nil {
 		return public.User{}, 0, bumpErr
 	}
-	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), now.UTC())
+	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), ts)
 	if err != nil {
 		return public.User{}, 0, err
+	}
+	if _, patErr := s.pats.RevokeAllPATs(ctx, tx, userID, ts); patErr != nil {
+		return public.User{}, 0, patErr
+	}
+	if _, devErr := s.deviceAuth.CancelApprovedDeviceAuthorizationsByApprover(ctx, tx, userID); devErr != nil {
+		return public.User{}, 0, devErr
 	}
 	return updated, clampCountInt32(len(digests)), nil
 }
@@ -276,21 +290,25 @@ func (s *Service) UnsuspendUserTx(ctx context.Context, tx db.GlobalTx, userID pu
 
 // RevokeUserSessionsTx implements iamspi.HostAdminAdapter.
 func (s *Service) RevokeUserSessionsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, now time.Time) (int32, error) {
-	if s.users == nil || s.sessionRepo == nil {
-		return 0, shared.NotConfigured("user and session repositories")
+	if s.users == nil || s.sessionRepo == nil || s.deviceAuth == nil {
+		return 0, shared.NotConfigured("user, session, and device authorization repositories")
 	}
 	if userID.IsZero() {
 		return 0, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
+	ts := now.UTC()
 	if _, err := s.users.LockCustomer(ctx, tx, userID); err != nil {
 		return 0, err
 	}
-	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, now.UTC()); bumpErr != nil {
+	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, ts); bumpErr != nil {
 		return 0, bumpErr
 	}
-	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), now.UTC())
+	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), ts)
 	if err != nil {
 		return 0, err
+	}
+	if _, devErr := s.deviceAuth.CancelApprovedDeviceAuthorizationsByApprover(ctx, tx, userID); devErr != nil {
+		return 0, devErr
 	}
 	return clampCountInt32(len(digests)), nil
 }
@@ -330,14 +348,24 @@ func (s *Service) SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID publ
 
 // UnsuspendTeamTx implements iamspi.HostAdminAdapter.
 func (s *Service) UnsuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID public.TeamID, now time.Time) (public.Team, error) {
-	if s.teams == nil || s.teamMembers == nil {
-		return public.Team{}, shared.NotConfigured("team and member repositories")
+	if s.users == nil || s.teams == nil || s.teamMembers == nil {
+		return public.Team{}, shared.NotConfigured("user, team, and member repositories")
 	}
 	if teamID.IsZero() {
 		return public.Team{}, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
 	}
 	var updated public.Team
 	err := db.WithTeamScope(ctx, tx, teamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
+		// Acquire owner user share locks in deterministic UUID order before locking iam_teams
+		// so concurrent user suspension and account erasure serialize without AB-BA deadlocks.
+		initialMembers, memErr := s.teamMembers.ListTeamMembers(teamCtx, teamTx, teamID)
+		if memErr != nil {
+			return memErr
+		}
+		lockedOwnerStatus, lockErr := s.shareLockTeamOwners(teamCtx, teamTx, initialMembers)
+		if lockErr != nil {
+			return lockErr
+		}
 		team, loadErr := s.teams.GetTeamForUpdate(teamCtx, teamTx, teamID)
 		if loadErr != nil {
 			return loadErr
@@ -345,6 +373,16 @@ func (s *Service) UnsuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID pu
 		members, memErr := s.teamMembers.ListTeamMembers(teamCtx, teamTx, teamID)
 		if memErr != nil {
 			return memErr
+		}
+		for i := range members {
+			if members[i].Role != public.RoleOwner {
+				continue
+			}
+			if status, locked := lockedOwnerStatus[members[i].UserID]; locked {
+				members[i].UserStatus = status
+			} else {
+				members[i].UserStatus = public.UserSuspended
+			}
 		}
 		agg := domain.RehydrateTeam(team, members)
 		if unsuspErr := agg.Unsuspend(now.UTC()); unsuspErr != nil {
@@ -393,6 +431,34 @@ func (s *Service) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in 
 		Reason:           in.Reason,
 		Metadata:         in.Metadata,
 	})
+}
+
+func (s *Service) shareLockTeamOwners(
+	ctx context.Context,
+	tx db.WriteTx,
+	members []public.TeamMember,
+) (map[public.UserID]public.UserStatus, error) {
+	ownerIDs := make([]public.UserID, 0, len(members))
+	for _, m := range members {
+		if m.Role == public.RoleOwner && !m.UserID.IsZero() && !slices.Contains(ownerIDs, m.UserID) {
+			ownerIDs = append(ownerIDs, m.UserID)
+		}
+	}
+	slices.SortFunc(ownerIDs, func(a, b public.UserID) int {
+		return strings.Compare(a.String(), b.String())
+	})
+	statuses := make(map[public.UserID]public.UserStatus, len(ownerIDs))
+	for _, ownerID := range ownerIDs {
+		user, err := s.users.LockCustomerForShare(ctx, tx, ownerID)
+		if shared.HasCode(err, public.CodeUserNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		statuses[ownerID] = user.Status
+	}
+	return statuses, nil
 }
 
 func (s *Service) withinUserDirectoryRead(ctx context.Context, fn func(context.Context, db.GlobalReader) error) error {

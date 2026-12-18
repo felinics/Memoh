@@ -80,6 +80,8 @@ type CreateTeamAPIKeyInput struct {
 	TeamActor
 	// CreateCredentialInput carries the requested key metadata.
 	CreateCredentialInput
+	// SessionID optionally identifies the caller's interactive browser session to lock inside the transaction.
+	SessionID uuid.UUID
 }
 
 // CreatePersonalAccessTokenInput creates a credential owned by the authenticated user.
@@ -90,6 +92,8 @@ type CreatePersonalAccessTokenInput struct {
 	CreateCredentialInput
 	// ScopedTeamID optionally restricts the PAT to a single team.
 	ScopedTeamID *TeamID
+	// SessionID optionally identifies the caller's interactive browser session to lock inside the transaction.
+	SessionID uuid.UUID
 }
 
 // RotateCredentialInput identifies a predecessor and its desired overlap window.
@@ -99,6 +103,8 @@ type RotateCredentialInput struct {
 	ID uuid.UUID
 	// Grace optionally configures the overlap window during which the predecessor stays valid.
 	Grace *time.Duration
+	// SessionID optionally identifies the caller's interactive browser session to lock inside the transaction.
+	SessionID uuid.UUID
 }
 
 // IssuedTeamAPIKey returns the plaintext once, at creation or rotation.

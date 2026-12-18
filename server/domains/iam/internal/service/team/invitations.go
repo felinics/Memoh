@@ -50,9 +50,9 @@ func (s *Service) CreateInvitation(ctx context.Context, in public.CreateTeamInvi
 		return public.IssuedTeamInvitation{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate invitation token")
 	}
 	var out public.IssuedTeamInvitation
-	err = s.withLockedTeam(ctx, in.TeamActor, func(txCtx context.Context, tx db.Tx, team public.Team) error {
+	err = s.withLockedActorTeam(ctx, in.TeamActor, func(txCtx context.Context, tx db.Tx, inviter public.User, team public.Team) error {
 		var txErr error
-		out, txErr = s.createInvitationTx(txCtx, tx, in, team, invAgg.Record, token, digest[:])
+		out, txErr = s.createInvitationTx(txCtx, tx, in, inviter, team, invAgg.Record, token, digest[:])
 		return txErr
 	})
 	if err != nil {
@@ -65,16 +65,13 @@ func (s *Service) createInvitationTx(
 	ctx context.Context,
 	tx db.Tx,
 	in public.CreateTeamInvitationInput,
+	inviter public.User,
 	team public.Team,
 	record public.TeamInvitation,
 	token string,
 	digest []byte,
 ) (public.IssuedTeamInvitation, error) {
 	if err := s.RequireMemberPermission(ctx, tx, in.TeamActor, public.PermInvitationManage); err != nil {
-		return public.IssuedTeamInvitation{}, err
-	}
-	inviter, err := s.sessions.ActiveUser(ctx, tx, in.ActorID)
-	if err != nil {
 		return public.IssuedTeamInvitation{}, err
 	}
 	if admErr := s.enforceTeamInviteAdmissionTx(ctx, tx, record.EmailNormalized); admErr != nil {
@@ -226,9 +223,9 @@ func (s *Service) ResendInvitation(ctx context.Context, in public.ResendTeamInvi
 		return public.IssuedTeamInvitation{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate invitation token")
 	}
 	var out public.IssuedTeamInvitation
-	err = s.withLockedTeam(ctx, in.TeamActor, func(txCtx context.Context, tx db.Tx, team public.Team) error {
+	err = s.withLockedActorTeam(ctx, in.TeamActor, func(txCtx context.Context, tx db.Tx, inviter public.User, team public.Team) error {
 		var txErr error
-		out, txErr = s.resendInvitationTx(txCtx, tx, in, team, token, digest[:])
+		out, txErr = s.resendInvitationTx(txCtx, tx, in, inviter, team, token, digest[:])
 		return txErr
 	})
 	if err != nil {
@@ -465,15 +462,12 @@ func (s *Service) resendInvitationTx(
 	ctx context.Context,
 	tx db.Tx,
 	in public.ResendTeamInvitationInput,
+	inviter public.User,
 	team public.Team,
 	token string,
 	digest []byte,
 ) (public.IssuedTeamInvitation, error) {
 	if err := s.RequireMemberPermission(ctx, tx, in.TeamActor, public.PermInvitationManage); err != nil {
-		return public.IssuedTeamInvitation{}, err
-	}
-	inviter, err := s.sessions.ActiveUser(ctx, tx, in.ActorID)
-	if err != nil {
 		return public.IssuedTeamInvitation{}, err
 	}
 	existing, err := s.invitations.GetTeamInvitationByIDForUpdate(ctx, tx, in.TeamID, in.InvitationID)

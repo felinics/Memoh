@@ -1567,6 +1567,37 @@ func (q *Queries) RevokeAllTeamAPIKeys(ctx context.Context, db DBTX, arg RevokeA
 	return items, nil
 }
 
+const revokeAllUserPATs = `-- name: RevokeAllUserPATs :many
+UPDATE public.iam_personal_access_tokens SET revoked_at = $1::timestamptz
+WHERE user_id = $2 AND revoked_at IS NULL
+RETURNING token_sha256
+`
+
+type RevokeAllUserPATsParams struct {
+	At     time.Time
+	UserID uuid.UUID
+}
+
+func (q *Queries) RevokeAllUserPATs(ctx context.Context, db DBTX, arg RevokeAllUserPATsParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, revokeAllUserPATs, arg.At, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var token_sha256 []byte
+		if err := rows.Scan(&token_sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, token_sha256)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokePAT = `-- name: RevokePAT :one
 UPDATE public.iam_personal_access_tokens SET revoked_at = $1::timestamptz
 WHERE id = $2 AND user_id = $3 AND revoked_at IS NULL

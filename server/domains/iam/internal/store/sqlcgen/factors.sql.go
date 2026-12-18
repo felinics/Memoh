@@ -347,6 +347,27 @@ func (q *Queries) LockCustomer(ctx context.Context, db DBTX, id uuid.UUID) (IamU
 	return i, err
 }
 
+const lockCustomerForShare = `-- name: LockCustomerForShare :one
+SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1 FOR SHARE
+`
+
+func (q *Queries) LockCustomerForShare(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
+	row := db.QueryRow(ctx, lockCustomerForShare, id)
+	var i IamUser
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.EmailNormalized,
+		&i.DisplayName,
+		&i.Status,
+		&i.Locale,
+		&i.CredentialsRevokedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const lockCustomerSession = `-- name: LockCustomerSession :one
 SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions WHERE id = $1 FOR UPDATE

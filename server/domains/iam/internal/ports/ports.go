@@ -23,6 +23,7 @@ type UserCoreRepository interface {
 	UpdateUserStatus(ctx context.Context, exec db.GlobalExec, id public.UserID, status public.UserStatus, updatedAt time.Time) (public.User, error)
 	BumpUserCredentialsRevokedAt(ctx context.Context, tx db.WriteTx, userID public.UserID, at time.Time) error
 	LockCustomer(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error)
+	LockCustomerForShare(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error)
 	TombstoneCustomer(ctx context.Context, tx db.GlobalTx, user public.User, at time.Time) error
 	EraseCustomerCredentials(ctx context.Context, tx db.GlobalTx, userID public.UserID) (ErasedCredentials, error)
 }
@@ -164,6 +165,7 @@ type PATRepository interface {
 	GetPATForUpdate(ctx context.Context, tx db.GlobalTx, userID public.UserID, id uuid.UUID) (public.PersonalAccessToken, error)
 	RotatePAT(ctx context.Context, tx db.GlobalTx, userID public.UserID, id uuid.UUID, rot CredentialRotation) (public.PersonalAccessToken, []byte, error)
 	RevokePAT(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, at time.Time) ([]byte, error)
+	RevokeAllPATs(ctx context.Context, exec db.GlobalExec, userID public.UserID, at time.Time) ([][]byte, error)
 	TouchPAT(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, at, cutoff time.Time) (bool, error)
 }
 
@@ -202,9 +204,11 @@ type OAuthRepository interface {
 type DeviceAuthRepository interface {
 	CreateDeviceAuthorization(ctx context.Context, tx db.GlobalTx, dev domain.DeviceAuthorizationRecord) error
 	GetPendingDeviceAuthorization(ctx context.Context, tx db.GlobalTx, userCode string, lock bool, now time.Time) (domain.DeviceAuthorizationRecord, error)
+	GetDeviceAuthorizationByHash(ctx context.Context, tx db.GlobalTx, digest []byte) (domain.DeviceAuthorizationRecord, error)
 	LockDeviceAuthorization(ctx context.Context, tx db.GlobalTx, digest []byte) (domain.DeviceAuthorizationRecord, error)
 	ApproveDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID, userID public.UserID, teamID *public.TeamID, now time.Time) error
 	DenyDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID) error
+	CancelApprovedDeviceAuthorizationsByApprover(ctx context.Context, tx db.GlobalTx, userID public.UserID) (int64, error)
 	RecordDevicePoll(ctx context.Context, tx db.GlobalTx, id uuid.UUID, at time.Time, intervalDelta int32) error
 	ConsumeDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID, at time.Time) error
 }

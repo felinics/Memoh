@@ -62,7 +62,7 @@ func (h *CredentialHandler) GetGrantableScopes(ctx context.Context, req *iamv1.G
 
 // CreateTeamAPIKey issues a scoped key for the selected team.
 func (h *CredentialHandler) CreateTeamAPIKey(ctx context.Context, req *iamv1.CreateTeamAPIKeyRequest) (*iamv1.CreateTeamAPIKeyResponse, error) {
-	actor, err := keyMutationActor(ctx)
+	actor, sessionID, err := keyMutationSessionActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +80,7 @@ func (h *CredentialHandler) CreateTeamAPIKey(ctx context.Context, req *iamv1.Cre
 	out, err := h.svc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
 		TeamActor:             actor,
 		CreateCredentialInput: metadata,
+		SessionID:             sessionID,
 	})
 	if err != nil {
 		return nil, err
@@ -112,7 +113,7 @@ func (h *CredentialHandler) ListTeamAPIKeys(ctx context.Context, req *iamv1.List
 
 // RotateTeamAPIKey issues a successor credential for a key in the selected team.
 func (h *CredentialHandler) RotateTeamAPIKey(ctx context.Context, req *iamv1.RotateTeamAPIKeyRequest) (*iamv1.RotateTeamAPIKeyResponse, error) {
-	actor, err := keyMutationActor(ctx)
+	actor, sessionID, err := keyMutationSessionActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +121,7 @@ func (h *CredentialHandler) RotateTeamAPIKey(ctx context.Context, req *iamv1.Rot
 	if err != nil {
 		return nil, err
 	}
+	rotation.SessionID = sessionID
 	out, err := h.svc.RotateTeamAPIKey(ctx, actor, rotation)
 	if err != nil {
 		return nil, err
@@ -129,7 +131,7 @@ func (h *CredentialHandler) RotateTeamAPIKey(ctx context.Context, req *iamv1.Rot
 
 // RevokeTeamAPIKey disables a key in the selected team.
 func (h *CredentialHandler) RevokeTeamAPIKey(ctx context.Context, req *iamv1.RevokeTeamAPIKeyRequest) (*iamv1.RevokeTeamAPIKeyResponse, error) {
-	actor, err := keyMutationActor(ctx)
+	actor, _, err := keyMutationSessionActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +147,10 @@ func (h *CredentialHandler) RevokeTeamAPIKey(ctx context.Context, req *iamv1.Rev
 
 // CreatePersonalAccessToken issues an expiring token for the current user.
 func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *iamv1.CreatePersonalAccessTokenRequest) (*iamv1.CreatePersonalAccessTokenResponse, error) {
+	userID, sessionID, err := sessionActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var expiry *time.Time
 	if exp, ok, expErr := optionalExpiry(req.GetExpiresAt()); expErr != nil {
 		return nil, expErr
@@ -161,9 +167,10 @@ func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *
 		ExpiresAt: expiry,
 	}
 	out, err := h.svc.CreatePersonalAccessToken(ctx, public.CreatePersonalAccessTokenInput{
-		UserID:                userActor(ctx),
+		UserID:                userID,
 		ScopedTeamID:          scopedTeam,
 		CreateCredentialInput: metadata,
+		SessionID:             sessionID,
 	})
 	if err != nil {
 		return nil, err
@@ -197,11 +204,16 @@ func (h *CredentialHandler) ListPersonalAccessTokens(ctx context.Context, req *i
 
 // RotatePersonalAccessToken issues a successor for a token owned by the current user.
 func (h *CredentialHandler) RotatePersonalAccessToken(ctx context.Context, req *iamv1.RotatePersonalAccessTokenRequest) (*iamv1.RotatePersonalAccessTokenResponse, error) {
+	userID, sessionID, err := sessionActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rotation, err := rotationInput(req.GetTokenId(), "token_id", req.GraceSeconds != nil, req.GetGraceSeconds())
 	if err != nil {
 		return nil, err
 	}
-	out, err := h.svc.RotatePersonalAccessToken(ctx, userActor(ctx), rotation)
+	rotation.SessionID = sessionID
+	out, err := h.svc.RotatePersonalAccessToken(ctx, userID, rotation)
 	if err != nil {
 		return nil, err
 	}
@@ -210,11 +222,15 @@ func (h *CredentialHandler) RotatePersonalAccessToken(ctx context.Context, req *
 
 // RevokePersonalAccessToken disables a token owned by the current user.
 func (h *CredentialHandler) RevokePersonalAccessToken(ctx context.Context, req *iamv1.RevokePersonalAccessTokenRequest) (*iamv1.RevokePersonalAccessTokenResponse, error) {
+	userID, _, err := sessionActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	id, err := parseID(req.GetTokenId(), "token_id")
 	if err != nil {
 		return nil, err
 	}
-	if err := h.svc.RevokePersonalAccessToken(ctx, userActor(ctx), id); err != nil {
+	if err := h.svc.RevokePersonalAccessToken(ctx, userID, id); err != nil {
 		return nil, err
 	}
 	return &iamv1.RevokePersonalAccessTokenResponse{}, nil

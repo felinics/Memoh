@@ -513,8 +513,22 @@ func mountIAMTestServer(
 		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
 		rpckittest.WithTLS(),
 		rpckittest.WithAuthenticator(httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
-			cookie, err := r.Cookie(sessionCookieName)
-			if errors.Is(err, http.ErrNoCookie) || strings.TrimSpace(cookie.Value) == "" {
+			var (
+				token string
+				kind  authctx.CredentialKind
+			)
+			if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(authz, "Bearer ") {
+				token = strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+				kind = authctx.CredentialPAT
+			} else {
+				cookie, err := r.Cookie(sessionCookieName)
+				if errors.Is(err, http.ErrNoCookie) || strings.TrimSpace(cookie.Value) == "" {
+					return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
+				}
+				token = cookie.Value
+				kind = authctx.CredentialSession
+			}
+			if token == "" {
 				return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
 			}
 			var (
@@ -529,8 +543,8 @@ func mountIAMTestServer(
 				teamID, teamSupplied = parsed.UUID(), true
 			}
 			return mod.CredentialResolver().ResolveCredential(r.Context(), public.CredentialRequest{
-				Token:        cookie.Value,
-				Kind:         authctx.CredentialSession,
+				Token:        token,
+				Kind:         kind,
 				TeamID:       teamID,
 				TeamSupplied: teamSupplied,
 			})
@@ -637,6 +651,15 @@ func extractCookieToken(headers *connect.Header, name string) string {
 
 func teamCtx(ctx context.Context, teamID string) context.Context {
 	out, info := connect.NewClientContext(ctx)
+	if teamID != "" {
+		info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
+	}
+	return out
+}
+
+func patTeamCtx(ctx context.Context, rawPAT, teamID string) context.Context {
+	out, info := connect.NewClientContext(ctx)
+	info.RequestHeader().Set("Authorization", "Bearer "+rawPAT)
 	if teamID != "" {
 		info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
 	}

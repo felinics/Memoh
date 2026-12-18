@@ -62,7 +62,7 @@ func (s *Service) CreateTeamAPIKey(ctx context.Context, in public.CreateTeamAPIK
 		return public.IssuedTeamAPIKey{}, err
 	}
 	var key public.TeamAPIKey
-	err = s.withLockedTeam(ctx, in.TeamActor, func(txCtx context.Context, tx db.Tx, team public.Team) error {
+	err = s.withLockedTeamForMutation(ctx, in.TeamActor, in.SessionID, func(txCtx context.Context, tx db.Tx, team public.Team) error {
 		if team.Status != public.TeamActive || team.IsSuspended() {
 			return domain.TeamForbidden()
 		}
@@ -153,7 +153,7 @@ func (s *Service) RotateTeamAPIKey(ctx context.Context, actor public.TeamActor, 
 	var key public.TeamAPIKey
 	var oldDigest []byte
 	var token string
-	err = s.withLockedTeam(ctx, actor, func(txCtx context.Context, tx db.Tx, team public.Team) error {
+	err = s.withLockedTeamForMutation(ctx, actor, in.SessionID, func(txCtx context.Context, tx db.Tx, team public.Team) error {
 		if team.Status != public.TeamActive || team.IsSuspended() {
 			return domain.TeamForbidden()
 		}
@@ -205,7 +205,7 @@ func (s *Service) RevokeTeamAPIKey(ctx context.Context, actor public.TeamActor, 
 		return domain.FieldError("key_id", apperr.ViolationRequired, "key_id is required")
 	}
 	var digest []byte
-	err := s.withLockedTeam(ctx, actor, func(txCtx context.Context, tx db.Tx, _ public.Team) error {
+	err := s.withLockedTeamForMutation(ctx, actor, uuid.Nil(), func(txCtx context.Context, tx db.Tx, _ public.Team) error {
 		if err := s.requireMemberPermission(txCtx, tx, actor, public.PermTeamKeyManage); err != nil {
 			return err
 		}
@@ -316,10 +316,17 @@ func (s *Service) CreatePersonalAccessToken(ctx context.Context, in public.Creat
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
+	sessionID, hasSession, err := shared.ResolveCallerSession(ctx, in.UserID, in.SessionID)
+	if err != nil {
+		return public.IssuedPersonalAccessToken{}, err
+	}
 	var issued public.IssuedPersonalAccessToken
 	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		if _, activeErr := s.sessions.ActiveUserForWrite(txCtx, tx, in.UserID); activeErr != nil {
 			return activeErr
+		}
+		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, in.UserID, sessionID, hasSession); sessErr != nil {
+			return sessErr
 		}
 		var createErr error
 		issued, createErr = s.CreatePATTx(txCtx, tx, patAgg.Record)
@@ -459,12 +466,19 @@ func (s *Service) RotatePersonalAccessToken(ctx context.Context, user public.Use
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
+	sessionID, hasSession, err := shared.ResolveCallerSession(ctx, user, in.SessionID)
+	if err != nil {
+		return public.IssuedPersonalAccessToken{}, err
+	}
 	var pat public.PersonalAccessToken
 	var oldDigest []byte
 	var token string
 	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		if _, activeErr := s.sessions.ActiveUserForWrite(txCtx, tx, user); activeErr != nil {
 			return activeErr
+		}
+		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, user, sessionID, hasSession); sessErr != nil {
+			return sessErr
 		}
 		old, getErr := s.pats.GetPATForUpdate(txCtx, tx, user, in.ID)
 		if getErr != nil {
@@ -509,16 +523,23 @@ func (s *Service) RevokePersonalAccessToken(ctx context.Context, user public.Use
 	if id == uuid.Nil() {
 		return domain.FieldError("token_id", apperr.ViolationRequired, "token_id is required")
 	}
+	sessionID, hasSession, err := shared.ResolveCallerSession(ctx, user, uuid.Nil())
+	if err != nil {
+		return err
+	}
 	var digest []byte
-	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		if _, err := s.sessions.ActiveUser(txCtx, tx, user); err != nil {
-			return err
+	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		if _, activeErr := s.sessions.ActiveUserForWrite(txCtx, tx, user); activeErr != nil {
+			return activeErr
+		}
+		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, user, sessionID, hasSession); sessErr != nil {
+			return sessErr
 		}
 		now := s.clock.Now()
-		var err error
-		digest, err = s.pats.RevokePAT(txCtx, tx, user, id, now)
-		if err != nil {
-			return err
+		var revErr error
+		digest, revErr = s.pats.RevokePAT(txCtx, tx, user, id, now)
+		if revErr != nil {
+			return revErr
 		}
 		return s.recordPAT(txCtx, tx, user, id, shared.AuditPATRevoke, now)
 	})
@@ -548,19 +569,39 @@ func (s *Service) checkTeamActor(in public.TeamActor) error {
 	return nil
 }
 
-func (s *Service) withLockedTeam(ctx context.Context, in public.TeamActor, fn func(context.Context, db.Tx, public.Team) error) error {
+func (s *Service) withLockedTeamForMutation(
+	ctx context.Context,
+	in public.TeamActor,
+	explicitSessionID uuid.UUID,
+	fn func(context.Context, db.Tx, public.Team) error,
+) error {
 	if err := s.checkTeamActor(in); err != nil {
 		return err
 	}
-	return s.tx.WithinTeamTx(ctx, in.TeamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-		team, err := s.teams.GetTeamForUpdate(txCtx, tx, in.TeamID)
-		if err != nil {
-			return err
+	sessionID, hasSession, err := shared.ResolveCallerSession(ctx, in.ActorID, explicitSessionID)
+	if err != nil {
+		return err
+	}
+	// Always lock the active customer row (and interactive browser session when present)
+	// before team scope so foreign-key checks on iam_team_api_keys.created_by_user_id and
+	// concurrent logout/revocation preserve the canonical iam_users -> iam_sessions -> iam_teams lock order.
+	return s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		if _, activeErr := s.sessions.LockActiveCustomer(txCtx, tx, in.ActorID); activeErr != nil {
+			return activeErr
 		}
-		if !domain.RehydrateTeam(team, nil).IsVisible() {
-			return domain.TeamNotFound()
+		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, in.ActorID, sessionID, hasSession); sessErr != nil {
+			return sessErr
 		}
-		return fn(txCtx, tx, team)
+		return db.WithTeamScope(txCtx, tx, in.TeamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
+			team, lockErr := s.teams.GetTeamForUpdate(teamCtx, teamTx, in.TeamID)
+			if lockErr != nil {
+				return lockErr
+			}
+			if !domain.RehydrateTeam(team, nil).IsVisible() {
+				return domain.TeamNotFound()
+			}
+			return fn(teamCtx, teamTx, team)
+		})
 	})
 }
 

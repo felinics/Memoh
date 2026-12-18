@@ -13,7 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
-	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
@@ -76,8 +76,21 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})
 
+	ownerSess := iamtest.NewTestSession(owner.ID, func(s *public.Session) {
+		s.CreatedAt = now
+		s.ExpiresAt = now.Add(24 * time.Hour)
+	})
+	st.Sessions.Seed(ownerSess)
+
 	ctx := t.Context()
-	ownerCtx := authctxtest.WithCustomer(ctx, owner.ID.UUID(), defaultTeamID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
+	ownerCtx := authctx.WithContext(ctx, authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        owner.ID.UUID(),
+		TeamID:         defaultTeamID.UUID(),
+		SessionID:      ownerSess.ID.String(),
+		Permissions:    public.PermissionsForRole(public.RoleOwner),
+	})
 
 	// 1. All 4 multi-tenant mutations fail cleanly with CodeSingleTenantMode at service entry.
 	_, err := svc.CreateTeam(ownerCtx, public.CreateTeamInput{OwnerID: owner.ID, Slug: "second", DisplayName: "Second"})

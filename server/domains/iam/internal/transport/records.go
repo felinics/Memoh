@@ -421,12 +421,20 @@ func browserTeamActor(ctx context.Context) (public.TeamActor, error) {
 	return teamActor(ctx)
 }
 
-func keyMutationActor(ctx context.Context) (public.TeamActor, error) {
+func keyMutationSessionActor(ctx context.Context) (public.TeamActor, uuid.UUID, error) {
 	ac, _ := authctx.FromContext(ctx)
 	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
-		return public.TeamActor{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "browser session required to manage team keys")
+		return public.TeamActor{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "browser session required to manage team keys")
 	}
-	return teamActor(ctx)
+	id, err := uuid.Parse(ac.SessionID)
+	if err != nil || id == uuid.Nil() || ac.ActorID == uuid.Nil() {
+		return public.TeamActor{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
+	}
+	actor, err := teamActor(ctx)
+	if err != nil {
+		return public.TeamActor{}, uuid.Nil(), err
+	}
+	return actor, id, nil
 }
 
 func parseID(raw, field string) (uuid.UUID, error) {

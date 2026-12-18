@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/federation"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
@@ -24,6 +26,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
 
@@ -354,5 +357,104 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 	acceptances := st.LegalAcceptances.All()
 	if len(acceptances) != 1 || acceptances[0].SignupMethod != "OAUTH" {
 		t.Fatalf("expected OAUTH legal acceptance, got %+v", acceptances)
+	}
+}
+
+func TestPollDeviceTokenRejectsGrantsApprovedAtOrBeforeCredentialsRevokedAt(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	curTime := now
+	user := iamtest.NewTestUser()
+	sess := public.Session{
+		ID:        uuid.NewV4(),
+		UserID:    user.ID,
+		CreatedAt: now.Add(-time.Minute),
+		ExpiresAt: now.Add(time.Hour),
+	}
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Sessions.Seed(sess)
+
+	tx := &dbtest.FakeTeamTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return curTime })
+	policy := shared.NewPolicy(nil, public.EnvLive)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{PublicPerIP: 100})
+	custSettings := shared.CustomerSettings{
+		PATDefaultTTL: 24 * time.Hour,
+		PATMaxTTL:     30 * 24 * time.Hour,
+	}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, custSettings)
+	credSvc := credential.New(credential.Deps{
+		Tx:          tx,
+		GlobalTx:    globalTx,
+		Teams:       st.Teams,
+		TeamMembers: st.Teams,
+		SessionRepo: st.Sessions,
+		TeamAPIKeys: st.TeamAPIKeys,
+		PATs:        st.PATs,
+		Sessions:    sessions,
+		Security:    security,
+		Policy:      policy,
+		Clock:       clock,
+		Settings:    custSettings,
+	})
+	fedSvc := federation.New(federation.Deps{
+		Users:            st.Users,
+		Teams:            st.Teams,
+		TeamMembers:      st.Teams,
+		DeviceAuth:       st.DeviceAuth,
+		CredSvc:          credSvc,
+		Sessions:         sessions,
+		Security:         security,
+		Rates:            rates,
+		Policy:           policy,
+		Clock:            clock,
+		CustomerSettings: custSettings,
+		Settings: shared.FederationSettings{
+			DeviceLifetime:     10 * time.Minute,
+			DevicePollInterval: 5,
+		},
+	})
+
+	start, err := fedSvc.StartDeviceAuthorization(t.Context(), public.DeviceStartInput{
+		ClientName: "memoh-cli",
+		Scopes:     []string{string(authctx.SelfRead)},
+		ClientIP:   "203.0.113.10",
+	})
+	if err != nil {
+		t.Fatalf("StartDeviceAuthorization: %v", err)
+	}
+	if err = fedSvc.ApproveDeviceAuthorization(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, start.UserCode, nil, "203.0.113.10"); err != nil {
+		t.Fatalf("ApproveDeviceAuthorization: %v", err)
+	}
+
+	// Revocation watermark at or after approval timestamp blocks redemption even if the grant row is still APPROVED.
+	if err = st.Users.BumpUserCredentialsRevokedAt(t.Context(), nil, user.ID, curTime); err != nil {
+		t.Fatalf("BumpUserCredentialsRevokedAt: %v", err)
+	}
+	_, err = fedSvc.PollDeviceToken(t.Context(), start.DeviceCode, "203.0.113.10")
+	_ = apperrtest.RequireCode(t, err, public.CodeDeviceExpiredToken)
+
+	// A fresh grant approved strictly AFTER CredentialsRevokedAt still redeems cleanly.
+	curTime = curTime.Add(time.Second)
+	start2, err := fedSvc.StartDeviceAuthorization(t.Context(), public.DeviceStartInput{
+		ClientName: "memoh-cli",
+		Scopes:     []string{string(authctx.SelfRead)},
+		ClientIP:   "203.0.113.10",
+	})
+	if err != nil {
+		t.Fatalf("second StartDeviceAuthorization: %v", err)
+	}
+	if err = fedSvc.ApproveDeviceAuthorization(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, start2.UserCode, nil, "203.0.113.10"); err != nil {
+		t.Fatalf("second ApproveDeviceAuthorization: %v", err)
+	}
+	issued, err := fedSvc.PollDeviceToken(t.Context(), start2.DeviceCode, "203.0.113.10")
+	if err != nil || issued.Token == "" {
+		t.Fatalf("expected post-revocation device grant to redeem, got issued=%+v err=%v", issued, err)
 	}
 }

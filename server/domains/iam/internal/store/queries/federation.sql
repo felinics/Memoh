@@ -41,6 +41,9 @@ WHERE user_code_normalized = sqlc.arg(user_code_normalized)
   AND expires_at > sqlc.arg(now)::timestamptz
 FOR UPDATE;
 
+-- name: GetDeviceAuthorizationByHash :one
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1;
+
 -- name: LockDeviceAuthorizationByHash :one
 SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1 FOR UPDATE;
 
@@ -54,6 +57,12 @@ WHERE id = sqlc.arg(id);
 
 -- name: DenyDeviceAuthorization :exec
 UPDATE public.iam_device_authorizations SET status = 'DENIED' WHERE id = $1;
+
+-- name: CancelApprovedDeviceAuthorizationsByApprover :execrows
+UPDATE public.iam_device_authorizations
+SET status = 'DENIED'
+WHERE approved_by_user_id = sqlc.arg(approved_by_user_id)
+  AND status = 'APPROVED';
 
 -- name: RecordDevicePoll :exec
 UPDATE public.iam_device_authorizations

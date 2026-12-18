@@ -154,14 +154,8 @@ func (s *Service) revokeSessionScope(
 	at time.Time,
 ) (string, bool, error) {
 	if others {
-		_, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, id, at)
-		if err != nil {
+		if err := s.revokeOtherSessionsTx(ctx, tx, userID, id, at); err != nil {
 			return "", false, err
-		}
-		if s.users != nil {
-			if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, at); bumpErr != nil {
-				return "", false, bumpErr
-			}
 		}
 		return shared.AuditSessionRevokeOthers, false, nil
 	}
@@ -177,4 +171,22 @@ func (s *Service) revokeSessionScope(
 		action = shared.AuditSessionLogout
 	}
 	return action, false, nil
+}
+
+// revokeOtherSessionsTx locks the customer row before any session row to preserve the canonical
+// iam_users -> iam_sessions lock order and reject concurrent suspension or caller logout.
+func (s *Service) revokeOtherSessionsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, currentID uuid.UUID, at time.Time) error {
+	if _, err := s.sessions.ActiveUserForWrite(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := s.sessions.VerifyCallerSessionTx(ctx, tx, userID, currentID, true); err != nil {
+		return err
+	}
+	if _, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, currentID, at); err != nil {
+		return err
+	}
+	if s.users == nil {
+		return nil
+	}
+	return s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, at)
 }

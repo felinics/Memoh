@@ -16,7 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
-	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -163,7 +163,14 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 	}
 
 	// 5. Owner creates a MANUAL_LINK invitation; invitee registers with password and joins default_team_id as MEMBER.
-	ownerCtx := authctxtest.WithCustomer(ctx, first.User.ID.UUID(), defaultTeamID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
+	ownerCtx := authctx.WithContext(ctx, authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        first.User.ID.UUID(),
+		TeamID:         defaultTeamID.UUID(),
+		SessionID:      first.Session.ID.String(),
+		Permissions:    public.PermissionsForRole(public.RoleOwner),
+	})
 	issued, err := h.teamSvc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{
 		TeamID:  defaultTeamID,
 		ActorID: first.User.ID,
@@ -543,7 +550,14 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 			}
 		}
 
-		ownerCtx := authctxtest.WithCustomer(ctx, owner.User.ID.UUID(), owner.Membership.Team.ID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
+		ownerCtx := authctx.WithContext(ctx, authctx.AuthContext{
+			Plane:          authctx.PlaneCustomer,
+			CredentialKind: authctx.CredentialSession,
+			ActorID:        owner.User.ID.UUID(),
+			TeamID:         owner.Membership.Team.ID.UUID(),
+			SessionID:      owner.Session.ID.String(),
+			Permissions:    public.PermissionsForRole(public.RoleOwner),
+		})
 
 		// A valid pending invitation issued for a DIFFERENT email must also fail closed as INVITE_REQUIRED.
 		otherIssued, err := h.teamSvc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{

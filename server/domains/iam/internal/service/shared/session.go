@@ -10,6 +10,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
@@ -144,6 +145,21 @@ func (h *SessionHelper) ActiveUserForWrite(ctx context.Context, tx db.WriteTx, i
 	return user, err
 }
 
+// ActiveUserForShare share-locks userID FOR SHARE and verifies it is ACTIVE.
+func (h *SessionHelper) ActiveUserForShare(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error) {
+	if h == nil || h.users == nil {
+		return public.User{}, NotConfigured("user repository")
+	}
+	user, err := h.users.LockCustomerForShare(ctx, tx, id)
+	if err != nil {
+		return public.User{}, err
+	}
+	if actErr := domain.RehydrateUser(user, domain.EnrolledFactors{}).RequireActive(); actErr != nil {
+		return public.User{}, actErr
+	}
+	return user, nil
+}
+
 // LockActiveCustomer locks userID FOR UPDATE and returns CodeUserInactive if missing or inactive.
 func (h *SessionHelper) LockActiveCustomer(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error) {
 	if h == nil || h.users == nil {
@@ -181,6 +197,41 @@ func (h *SessionHelper) LockLiveSession(ctx context.Context, tx db.GlobalTx, id 
 		return public.Session{}, apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
 	}
 	return session, nil
+}
+
+// ResolveCallerSession resolves an interactive customer browser session ID from explicitSessionID or ctx.
+// Non-session callers (such as personal access tokens or direct service calls) return (uuid.Nil(), false, nil).
+func ResolveCallerSession(ctx context.Context, userID public.UserID, explicitSessionID uuid.UUID) (uuid.UUID, bool, error) {
+	if explicitSessionID != uuid.Nil() {
+		return explicitSessionID, true, nil
+	}
+	ac, ok := authctx.FromContext(ctx)
+	if !ok || ac.CredentialKind != authctx.CredentialSession {
+		return uuid.Nil(), false, nil
+	}
+	if ac.Plane != authctx.PlaneCustomer || ac.ActorID != userID.UUID() || ac.SessionID == "" {
+		return uuid.Nil(), false, apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
+	}
+	id, err := uuid.Parse(ac.SessionID)
+	if err != nil || id == uuid.Nil() {
+		return uuid.Nil(), false, apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
+	}
+	return id, true, nil
+}
+
+// VerifyCallerSessionTx locks and verifies the caller's live browser session when hasSession is true.
+func (h *SessionHelper) VerifyCallerSessionTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, sessionID uuid.UUID, hasSession bool) error {
+	if !hasSession {
+		return nil
+	}
+	session, err := h.LockLiveSession(ctx, tx, sessionID)
+	if err != nil {
+		return err
+	}
+	if session.UserID != userID {
+		return apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
+	}
+	return nil
 }
 
 // AuthenticatedFactorTx locks the customer and their live browser session in a single global transaction.

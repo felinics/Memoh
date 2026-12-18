@@ -507,6 +507,10 @@ func (r *DeviceAuthRepo) GetPendingDeviceAuthorization(_ context.Context, _ db.G
 	return domain.DeviceAuthorizationRecord{}, apperr.New(apperr.KindNotFound, public.CodeDeviceExpiredToken, errMsgNotFound)
 }
 
+func (r *DeviceAuthRepo) GetDeviceAuthorizationByHash(ctx context.Context, tx db.GlobalTx, digest []byte) (domain.DeviceAuthorizationRecord, error) {
+	return r.LockDeviceAuthorization(ctx, tx, digest)
+}
+
 func (r *DeviceAuthRepo) LockDeviceAuthorization(_ context.Context, _ db.GlobalTx, digest []byte) (domain.DeviceAuthorizationRecord, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -518,12 +522,13 @@ func (r *DeviceAuthRepo) LockDeviceAuthorization(_ context.Context, _ db.GlobalT
 	return domain.DeviceAuthorizationRecord{}, apperr.New(apperr.KindNotFound, public.CodeDeviceExpiredToken, errMsgNotFound)
 }
 
-func (r *DeviceAuthRepo) ApproveDeviceAuthorization(_ context.Context, _ db.GlobalTx, id uuid.UUID, userID public.UserID, teamID *public.TeamID, _ time.Time) error {
+func (r *DeviceAuthRepo) ApproveDeviceAuthorization(_ context.Context, _ db.GlobalTx, id uuid.UUID, userID public.UserID, teamID *public.TeamID, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if dev, ok := r.items[id]; ok {
 		dev.Status = domain.DeviceStatusApproved
 		dev.ApprovedBy = new(userID.UUID())
+		dev.ApprovedAt = new(at.UTC())
 		dev.ScopedTeamID = teamID
 		r.items[id] = dev
 	}
@@ -538,6 +543,21 @@ func (r *DeviceAuthRepo) DenyDeviceAuthorization(_ context.Context, _ db.GlobalT
 		r.items[id] = dev
 	}
 	return nil
+}
+
+func (r *DeviceAuthRepo) CancelApprovedDeviceAuthorizationsByApprover(_ context.Context, _ db.GlobalTx, userID public.UserID) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	uid := userID.UUID()
+	var n int64
+	for id, dev := range r.items {
+		if dev.Status == domain.DeviceStatusApproved && dev.ApprovedBy != nil && *dev.ApprovedBy == uid {
+			dev.Status = domain.DeviceStatusDenied
+			r.items[id] = dev
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (r *DeviceAuthRepo) RecordDevicePoll(_ context.Context, _ db.GlobalTx, id uuid.UUID, at time.Time, intervalDelta int32) error {

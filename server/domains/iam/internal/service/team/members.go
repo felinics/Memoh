@@ -184,26 +184,89 @@ func (s *Service) TransferOwnership(ctx context.Context, in public.TeamMemberInp
 	if err := s.checkTeamActor(in.TeamActor); err != nil {
 		return public.TeamMember{}, err
 	}
+	if s.users == nil || s.sessions == nil {
+		return public.TeamMember{}, shared.NotConfigured("user and session repositories")
+	}
 	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTeamTransfer); err != nil {
 		return public.TeamMember{}, err
 	}
 
-	var owner public.TeamMember
-	preLock := func(txCtx context.Context, tx db.WriteTx) error {
-		return s.lockTeamOwnerPair(txCtx, tx, in.ActorID, in.UserID)
+	sessionID, needsStepUp, err := s.resolveSteppedUpSession(ctx, in.TeamActor)
+	if err != nil {
+		return public.TeamMember{}, err
 	}
-	err := s.withSteppedUpTeamTx(ctx, in.TeamActor, preLock, func(txCtx context.Context, tx db.Tx) error {
-		var txErr error
-		owner, txErr = s.transferOwnershipTx(txCtx, tx, in)
-		return txErr
-	})
+
+	var owner public.TeamMember
+	if needsStepUp {
+		err = s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+			actorUser, actorErr, targetUser, targetErr, lockErr := s.lockTransferParticipants(txCtx, tx, in.ActorID, in.UserID)
+			if lockErr != nil {
+				return lockErr
+			}
+			if stepErr := s.verifyLockedActorStepUp(txCtx, tx, actorUser, actorErr, sessionID); stepErr != nil {
+				return stepErr
+			}
+			return db.WithTeamScope(txCtx, tx, in.TeamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
+				var txErr error
+				owner, txErr = s.transferOwnershipTx(teamCtx, teamTx, in, targetUser, targetErr)
+				return txErr
+			})
+		})
+	} else {
+		err = s.tx.WithinTeamTx(ctx, in.TeamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+			_, _, targetUser, targetErr, lockErr := s.lockTransferParticipants(txCtx, tx, in.ActorID, in.UserID)
+			if lockErr != nil {
+				return lockErr
+			}
+			var txErr error
+			owner, txErr = s.transferOwnershipTx(txCtx, tx, in, targetUser, targetErr)
+			return txErr
+		})
+	}
 	if err != nil {
 		return public.TeamMember{}, err
 	}
 	return owner, nil
 }
 
-func (s *Service) transferOwnershipTx(txCtx context.Context, tx db.Tx, in public.TeamMemberInput) (public.TeamMember, error) {
+// lockTransferParticipants acquires the owner-pair advisory lock and both iam_users row locks
+// in deterministic UUID order BEFORE any session or team lock to prevent AB-BA deadlocks with
+// account erasure, invitation acceptance, and opposite-direction transfers.
+func (s *Service) lockTransferParticipants(
+	ctx context.Context,
+	tx db.WriteTx,
+	actorID, targetID public.UserID,
+) (public.User, error, public.User, error, error) {
+	if err := s.lockTeamOwnerPair(ctx, tx, actorID, targetID); err != nil {
+		return public.User{}, nil, public.User{}, nil, err
+	}
+	first, second := actorID, targetID
+	swapped := false
+	if targetID.String() < actorID.String() {
+		first, second = targetID, actorID
+		swapped = true
+	}
+	u1, err1 := s.users.LockCustomer(ctx, tx, first)
+	if err1 != nil && !shared.HasCode(err1, public.CodeUserNotFound) {
+		return public.User{}, nil, public.User{}, nil, err1
+	}
+	u2, err2 := s.users.LockCustomer(ctx, tx, second)
+	if err2 != nil && !shared.HasCode(err2, public.CodeUserNotFound) {
+		return public.User{}, nil, public.User{}, nil, err2
+	}
+	if swapped {
+		return u2, err2, u1, err1, nil
+	}
+	return u1, err1, u2, err2, nil
+}
+
+func (s *Service) transferOwnershipTx(
+	txCtx context.Context,
+	tx db.Tx,
+	in public.TeamMemberInput,
+	targetUser public.User,
+	targetErr error,
+) (public.TeamMember, error) {
 	if lockErr := s.teams.LockTeamLifecycle(txCtx, tx, in.TeamID); lockErr != nil {
 		return public.TeamMember{}, lockErr
 	}
@@ -218,46 +281,79 @@ func (s *Service) transferOwnershipTx(txCtx context.Context, tx db.Tx, in public
 	if permErr := s.requireMemberPermissionOnAgg(txCtx, teamAgg, in.ActorID, public.PermTeamTransfer); permErr != nil {
 		return public.TeamMember{}, permErr
 	}
-	if _, activeErr := s.sessions.ActiveUserForWrite(txCtx, tx, in.UserID); activeErr != nil {
+	if targetErr != nil {
+		return public.TeamMember{}, targetErr
+	}
+	if activeErr := domain.RehydrateUser(targetUser, domain.EnrolledFactors{}).RequireActive(); activeErr != nil {
 		return public.TeamMember{}, activeErr
 	}
 	demoted, promoted, evt, err := teamAgg.TransferOwnership(in.ActorID, in.UserID, s.clock.Now())
 	if err != nil {
 		return public.TeamMember{}, err
 	}
-	var toOwnerTeamIDs []public.TeamID
-	if listErr := db.WithActorScope(txCtx, tx, in.UserID.UUID(), func(aCtx context.Context) error {
-		var qErr error
-		toOwnerTeamIDs, qErr = s.teamMembers.ListOwnedActiveTeamIDsInTx(aCtx, tx, in.UserID, s.policy.OwnerRoles())
-		return qErr
-	}); listErr != nil {
-		return public.TeamMember{}, listErr
+	toOwnerTeamIDs, err := s.enforceTransferOwnershipQuotaTx(txCtx, tx, in.UserID)
+	if err != nil {
+		return public.TeamMember{}, err
 	}
 	var owner public.TeamMember
 	err = s.middlewares.RunTransferOwnership(txCtx, tx, in.TeamID, in.ActorID, in.UserID, toOwnerTeamIDs, func(mwCtx context.Context) error {
 		if ctxErr := mwCtx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		var updErr error
-		owner, updErr = s.teamMembers.UpdateTeamMemberRole(txCtx, tx, in.TeamID, promoted.UserID, promoted.Role)
-		if updErr != nil {
-			return updErr
-		}
-		if _, demoteErr := s.teamMembers.UpdateTeamMemberRole(txCtx, tx, in.TeamID, demoted.UserID, demoted.Role); demoteErr != nil {
-			return demoteErr
-		}
-		if s.events != nil {
-			if pubErr := s.events.PublishTx(txCtx, tx, events.Envelope{
-				ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamOwnershipTransferredV1,
-				Scope: events.ScopeTenant, TeamID: in.TeamID.UUID(), Subject: in.TeamID.String(), Time: evt.TransferredAt,
-				Data: evt,
-			}); pubErr != nil {
-				return pubErr
-			}
-		}
-		return s.security.RecordTeamAudit(txCtx, tx, in.TeamID, in.ActorID, shared.AuditTeamTransferOwnership, shared.AuditTargetUser, in.UserID.String(), nil)
+		var persistErr error
+		owner, persistErr = s.persistOwnershipTransferTx(txCtx, tx, in, demoted, promoted, evt)
+		return persistErr
 	})
 	return owner, err
+}
+
+func (s *Service) enforceTransferOwnershipQuotaTx(
+	txCtx context.Context,
+	tx db.Tx,
+	newOwnerID public.UserID,
+) ([]public.TeamID, error) {
+	var toOwnerTeamIDs []public.TeamID
+	if listErr := db.WithActorScope(txCtx, tx, newOwnerID.UUID(), func(aCtx context.Context) error {
+		var qErr error
+		toOwnerTeamIDs, qErr = s.teamMembers.ListOwnedActiveTeamIDsInTx(aCtx, tx, newOwnerID, s.policy.OwnerRoles())
+		return qErr
+	}); listErr != nil {
+		return nil, listErr
+	}
+	if s.settings.MaxTeamsPerUser > 0 && len(toOwnerTeamIDs) >= s.settings.MaxTeamsPerUser {
+		return nil, apperr.New(apperr.KindPermissionDenied, public.CodeTeamForbidden, "maximum owned teams limit reached")
+	}
+	return toOwnerTeamIDs, nil
+}
+
+func (s *Service) persistOwnershipTransferTx(
+	txCtx context.Context,
+	tx db.Tx,
+	in public.TeamMemberInput,
+	demoted public.TeamMember,
+	promoted public.TeamMember,
+	evt public.TeamOwnershipTransferredV1,
+) (public.TeamMember, error) {
+	owner, updErr := s.teamMembers.UpdateTeamMemberRole(txCtx, tx, in.TeamID, promoted.UserID, promoted.Role)
+	if updErr != nil {
+		return public.TeamMember{}, updErr
+	}
+	if _, demoteErr := s.teamMembers.UpdateTeamMemberRole(txCtx, tx, in.TeamID, demoted.UserID, demoted.Role); demoteErr != nil {
+		return public.TeamMember{}, demoteErr
+	}
+	if s.events != nil {
+		if pubErr := s.events.PublishTx(txCtx, tx, events.Envelope{
+			ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamOwnershipTransferredV1,
+			Scope: events.ScopeTenant, TeamID: in.TeamID.UUID(), Subject: in.TeamID.String(), Time: evt.TransferredAt,
+			Data: evt,
+		}); pubErr != nil {
+			return public.TeamMember{}, pubErr
+		}
+	}
+	if auditErr := s.security.RecordTeamAudit(txCtx, tx, in.TeamID, in.ActorID, shared.AuditTeamTransferOwnership, shared.AuditTargetUser, in.UserID.String(), nil); auditErr != nil {
+		return public.TeamMember{}, auditErr
+	}
+	return owner, nil
 }
 
 // AddMemberToExistingTeamTx adds userID to an existing ACTIVE team inside an already-scoped team tx.

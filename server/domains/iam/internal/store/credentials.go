@@ -374,6 +374,15 @@ func (s *Store) RevokePAT(ctx context.Context, exec db.GlobalExec, userID public
 	return digest, keyError(err, "failed to revoke personal access token")
 }
 
+// RevokeAllPATs revokes every active personal access token owned by userID and returns their digests.
+func (s *Store) RevokeAllPATs(ctx context.Context, exec db.GlobalExec, userID public.UserID, at time.Time) ([][]byte, error) {
+	digests, err := s.q.RevokeAllUserPATs(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.RevokeAllUserPATsParams{
+		UserID: userID.UUID(),
+		At:     at,
+	})
+	return digests, storeError(err, "failed to revoke user personal access tokens")
+}
+
 // TouchPAT advances last_used_at only for an owned, live token, subject to cutoff.
 func (s *Store) TouchPAT(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, at, cutoff time.Time) (bool, error) {
 	n, err := s.q.TouchPAT(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.TouchPATParams{

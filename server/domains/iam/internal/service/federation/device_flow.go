@@ -3,6 +3,7 @@ package federation
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"math/big"
 	"slices"
 	"strings"
@@ -30,7 +31,10 @@ const (
 	rateLimitDevicePollCode      = "iam:device.poll:code"
 	devicePollRateWindow         = time.Minute
 	maxDeviceCodeCollisionTrials = 5
+	maxDevicePollLockAttempts    = 2
 )
+
+var errRetryDevicePoll = errors.New("retry device poll after concurrent approval")
 
 // StartDeviceAuthorization allocates a pending RFC 8628 CLI device grant with validated non-staff scopes.
 func (s *Service) StartDeviceAuthorization(ctx context.Context, in public.DeviceStartInput) (public.DeviceStart, error) {
@@ -199,11 +203,23 @@ func (s *Service) PollDeviceToken(ctx context.Context, rawDeviceCode, clientIP s
 		issued  public.IssuedPersonalAccessToken
 		pollErr error
 		action  domain.PollAction
+		txErr   error
 	)
-	txErr := s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		issued, pollErr, action = public.IssuedPersonalAccessToken{}, nil, 0
-		return s.pollDeviceTokenTx(txCtx, tx, digest[:], &issued, &pollErr, &action)
-	})
+	for range maxDevicePollLockAttempts {
+		txErr = s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+			issued, pollErr, action = public.IssuedPersonalAccessToken{}, nil, 0
+			return s.pollDeviceTokenTx(txCtx, tx, digest[:], &issued, &pollErr, &action)
+		})
+		if errors.Is(txErr, errRetryDevicePoll) {
+			continue
+		}
+		break
+	}
+	if errors.Is(txErr, errRetryDevicePoll) {
+		action = domain.PollActionPending
+		pollErr = apperr.FieldError(public.CodeDeviceAuthorizationPending, "device authorization is pending", "device_code", apperr.ViolationNotAllowed, "device authorization is pending")
+		txErr = nil
+	}
 	if txErr != nil {
 		s.metrics.RecordDevicePollAttempt(ctx, action, txErr)
 		return public.IssuedPersonalAccessToken{}, txErr
@@ -228,6 +244,10 @@ func (s *Service) pollDeviceTokenTx(
 		return shared.NotConfigured("device auth repository")
 	}
 	now := s.clock.Now()
+	lockedApproverID, lockedApprover, approverLockErr, probeErr := s.probeApprovedCustomerLockTx(txCtx, tx, digest, now)
+	if probeErr != nil {
+		return probeErr
+	}
 	rec, lockErr := s.deviceAuth.LockDeviceAuthorization(txCtx, tx, digest)
 	if lockErr != nil {
 		return lockErr
@@ -243,7 +263,7 @@ func (s *Service) pollDeviceTokenTx(
 		*pollErr = outcome.Err
 		return nil
 	case domain.PollActionApproved:
-		pat, err := s.redeemApprovedDeviceTx(txCtx, tx, agg, rec, now)
+		pat, err := s.redeemLockedApprovedDeviceTx(txCtx, tx, agg, rec, lockedApproverID, lockedApprover, approverLockErr, now)
 		if err != nil {
 			return err
 		}
@@ -254,20 +274,66 @@ func (s *Service) pollDeviceTokenTx(
 	}
 }
 
+func (s *Service) probeApprovedCustomerLockTx(
+	txCtx context.Context,
+	tx db.GlobalTx,
+	digest []byte,
+	now time.Time,
+) (public.UserID, public.User, error, error) {
+	// Probe unlocked first so an approved grant acquires iam_users BEFORE iam_device_authorizations,
+	// matching account erasure and user revocation lock ordering.
+	probe, probeErr := s.deviceAuth.GetDeviceAuthorizationByHash(txCtx, tx, digest)
+	if probeErr != nil {
+		return public.UserID{}, public.User{}, nil, probeErr
+	}
+	if probe.Status != domain.DeviceStatusApproved || !probe.ExpiresAt.After(now.UTC()) || probe.ApprovedBy == nil || *probe.ApprovedBy == uuid.Nil() {
+		return public.UserID{}, public.User{}, nil, nil
+	}
+	approverID := public.UserIDFromUUID(*probe.ApprovedBy)
+	lockedApprover, approverLockErr := s.sessions.LockActiveCustomer(txCtx, tx, approverID)
+	if approverLockErr != nil && !shared.HasCode(approverLockErr, public.CodeUserInactive) {
+		return public.UserID{}, public.User{}, nil, approverLockErr
+	}
+	return approverID, lockedApprover, approverLockErr, nil
+}
+
+func (s *Service) redeemLockedApprovedDeviceTx(
+	txCtx context.Context,
+	tx db.GlobalTx,
+	agg *domain.DeviceAuthorization,
+	rec domain.DeviceAuthorizationRecord,
+	lockedApproverID public.UserID,
+	lockedApprover public.User,
+	approverLockErr error,
+	now time.Time,
+) (public.IssuedPersonalAccessToken, error) {
+	if rec.ApprovedBy == nil || *rec.ApprovedBy == uuid.Nil() {
+		return public.IssuedPersonalAccessToken{}, domain.DeviceExpired("device_code")
+	}
+	if public.UserIDFromUUID(*rec.ApprovedBy) != lockedApproverID {
+		return public.IssuedPersonalAccessToken{}, errRetryDevicePoll
+	}
+	if approverLockErr != nil {
+		return public.IssuedPersonalAccessToken{}, approverLockErr
+	}
+	return s.redeemApprovedDeviceTx(txCtx, tx, agg, rec, lockedApprover, now)
+}
+
 func (s *Service) redeemApprovedDeviceTx(
 	txCtx context.Context,
 	tx db.GlobalTx,
 	agg *domain.DeviceAuthorization,
 	rec domain.DeviceAuthorizationRecord,
+	approver public.User,
 	now time.Time,
 ) (public.IssuedPersonalAccessToken, error) {
 	if err := agg.Consume(now); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
-	approverID := public.UserIDFromUUID(*rec.ApprovedBy)
-	if _, activeErr := s.sessions.LockActiveCustomer(txCtx, tx, approverID); activeErr != nil {
-		return public.IssuedPersonalAccessToken{}, activeErr
+	if approver.CredentialsRevokedAt != nil && (rec.ApprovedAt == nil || !rec.ApprovedAt.After(*approver.CredentialsRevokedAt)) {
+		return public.IssuedPersonalAccessToken{}, domain.DeviceExpired("device_code")
 	}
+	approverID := approver.ID
 	if rec.ScopedTeamID != nil {
 		if err := s.verifyApproverTeamScopes(txCtx, tx, approverID, *rec.ScopedTeamID, rec.Scopes); err != nil {
 			return public.IssuedPersonalAccessToken{}, err
