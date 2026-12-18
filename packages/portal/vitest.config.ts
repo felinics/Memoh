@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
@@ -5,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     passWithNoTests: false,
+    maxWorkers: process.env.CI ? Math.max(2, availableParallelism() - 1) : undefined,
     projects: [
       {
         extends: true,
