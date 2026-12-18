@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"uuid"
 
@@ -91,6 +92,9 @@ var (
 	// ErrTerminal marks an event delivery failure as permanently non-retryable.
 	// Workers immediately cancel jobs returning a terminal error (invoking OnDiscard) without retrying.
 	ErrTerminal = errors.New("events: terminal delivery error")
+	// ErrRelayTopologySkew indicates a RelayWorker lacks one or more subscribers or peers expected by the
+	// publishing topology after exhausting its rolling-upgrade snooze window.
+	ErrRelayTopologySkew = errors.New("events: relay worker missing expected subscribers or peers")
 )
 
 // Scope explicitly classifies whether a domain event is tenant-scoped or global.
@@ -152,6 +156,14 @@ type OutboxEventJobArgs struct {
 	RequestID string `json:"request_id,omitzero"`
 	// LocalOnly marks events ingested from a remote peer so RelayWorker delivers only locally and never re-relays to peers.
 	LocalOnly bool `json:"local_only,omitzero" river:"unique"`
+	// ExpectedConsumers optionally stamps the sorted local subscriber names expected by the publishing
+	// topology for EventType. When non-empty, RelayWorker verifies every named subscriber is locally
+	// registered before completing or inlining the job, snoozing under rolling-upgrade skew instead
+	// of silently dropping events for newly introduced subscribers.
+	ExpectedConsumers []string `json:"expected_consumers,omitzero"`
+	// ExpectedPeers optionally stamps the sorted outbound peer names expected by the publishing topology
+	// for non-LocalOnly events so older workers snooze instead of silently omitting newly configured peers.
+	ExpectedPeers []string `json:"expected_peers,omitzero"`
 	// Payload carries the thin zero-PII JSON event bytes bounded by MaxPayloadBytes.
 	Payload jsontext.Value `json:"payload,omitempty" jobs:"opaque" reason:"zero-PII thin CloudEvent payload bounded to 4 KiB"`
 }
@@ -221,6 +233,11 @@ type Publisher interface {
 // PublisherOption customizes TxPublisher construction.
 type PublisherOption func(*TxPublisher)
 
+type publishTopology struct {
+	subscribers *SubscriberRegistry
+	peers       []OutboundPeerConfig
+}
+
 // TxPublisher uses River's transactional queue as a subscriber-agnostic 1-to-1 outbox,
 // atomically enqueuing exactly one OutboxEventJobArgs per published event on the caller's active DB transaction.
 type TxPublisher struct {
@@ -228,6 +245,7 @@ type TxPublisher struct {
 	meterProvider    metric.MeterProvider
 	publishedCounter metric.Int64Counter
 	now              func() time.Time
+	topology         atomic.Pointer[publishTopology]
 }
 
 // Error returns the wrapped underlying error text.
@@ -325,6 +343,14 @@ func WithPublisherClock(now func() time.Time) PublisherOption {
 	}
 }
 
+// WithPublisherTopology binds the publisher's subscriber registry and outbound peer routing rules so
+// each published OutboxEventJobArgs stamps the expected consumer and peer names for rolling-upgrade skew protection.
+func WithPublisherTopology(subscribers *SubscriberRegistry, peers []OutboundPeerConfig) PublisherOption {
+	return func(p *TxPublisher) {
+		p.SetTopology(subscribers, peers)
+	}
+}
+
 // NewTxPublisher constructs a subscriber-agnostic transactional Publisher backed by River's outbox queue.
 func NewTxPublisher(enqueuer jobs.Enqueuer, opts ...PublisherOption) *TxPublisher {
 	p := &TxPublisher{
@@ -351,6 +377,29 @@ func NewTxPublisher(enqueuer jobs.Enqueuer, opts ...PublisherOption) *TxPublishe
 		p.publishedCounter = cnt
 	}
 	return p
+}
+
+// SetTopology updates the subscriber registry and outbound peer routing rules consulted by PublishTx
+// when stamping ExpectedConsumers and ExpectedPeers onto OutboxEventJobArgs.
+func (p *TxPublisher) SetTopology(subscribers *SubscriberRegistry, peers []OutboundPeerConfig) {
+	if p == nil {
+		return
+	}
+	if subscribers == nil && len(peers) == 0 {
+		p.topology.Store(nil)
+		return
+	}
+	var resolvedPeers []OutboundPeerConfig
+	if len(peers) > 0 {
+		resolvedPeers = make([]OutboundPeerConfig, len(peers))
+		for i, peer := range peers {
+			resolvedPeers[i] = peer.resolve()
+		}
+	}
+	p.topology.Store(&publishTopology{
+		subscribers: subscribers,
+		peers:       resolvedPeers,
+	})
 }
 
 // CaptureTraceParent returns explicit if non-empty, or extracts the active W3C traceparent from ctx.
@@ -469,20 +518,69 @@ func (p *TxPublisher) prepareOutboxJob(ctx context.Context, evt Envelope) (Envel
 		return evt, OutboxEventJobArgs{}, fmt.Errorf("%w (%s: %d > %d bytes)", ErrPayloadTooLarge, evt.Type, len(payload), MaxPayloadBytes)
 	}
 
+	expectedConsumers, expectedPeers := p.expectedTargetsFor(evt.Type)
+
 	return evt, OutboxEventJobArgs{
-		EventID:     evt.ID,
-		Source:      evt.Source,
-		EventType:   evt.Type,
-		Scope:       evt.Scope,
-		TeamID:      evt.TeamID,
-		Subject:     evt.Subject,
-		OccurredAt:  evt.Time,
-		TraceParent: evt.TraceParent,
-		TraceState:  evt.TraceState,
-		RequestID:   evt.RequestID,
-		LocalOnly:   false,
-		Payload:     jsontext.Value(payload),
+		EventID:           evt.ID,
+		Source:            evt.Source,
+		EventType:         evt.Type,
+		Scope:             evt.Scope,
+		TeamID:            evt.TeamID,
+		Subject:           evt.Subject,
+		OccurredAt:        evt.Time,
+		TraceParent:       evt.TraceParent,
+		TraceState:        evt.TraceState,
+		RequestID:         evt.RequestID,
+		LocalOnly:         false,
+		ExpectedConsumers: expectedConsumers,
+		ExpectedPeers:     expectedPeers,
+		Payload:           jsontext.Value(payload),
 	}, nil
+}
+
+func (p *TxPublisher) expectedTargetsFor(eventType string) ([]string, []string) {
+	if p == nil {
+		return nil, nil
+	}
+	topo := p.topology.Load()
+	if topo == nil {
+		return nil, nil
+	}
+	consumers := expectedConsumersFor(topo.subscribers, eventType)
+	var peers []string
+	for _, peer := range topo.peers {
+		if peer.MatchesType(eventType) {
+			if name := strings.TrimSpace(peer.Name); name != "" {
+				peers = append(peers, name)
+			}
+		}
+	}
+	if len(peers) > 0 {
+		slices.Sort(peers)
+		peers = slices.Compact(peers)
+	}
+	return consumers, peers
+}
+
+func expectedConsumersFor(reg *SubscriberRegistry, eventType string) []string {
+	if reg == nil {
+		return nil
+	}
+	subs := reg.SubscribersFor(eventType)
+	if len(subs) == 0 {
+		return nil
+	}
+	consumers := make([]string, 0, len(subs))
+	for _, sub := range subs {
+		if name := strings.TrimSpace(sub.Name); name != "" {
+			consumers = append(consumers, name)
+		}
+	}
+	if len(consumers) == 0 {
+		return nil
+	}
+	slices.Sort(consumers)
+	return slices.Compact(consumers)
 }
 
 func (p *TxPublisher) recordPublished(ctx context.Context, evt Envelope) {

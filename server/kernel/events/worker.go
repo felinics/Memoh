@@ -3,11 +3,13 @@ package events
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -25,9 +27,11 @@ const (
 	// DefaultDeliverMaxAttempts is the default retry attempt budget for domain event relay and delivery jobs.
 	DefaultDeliverMaxAttempts = 12
 
-	metricEventsDiscarded = "events.deliver.discarded"
-	relayConsumerTag      = "kernel.event_relay"
-	peerConsumerPrefix    = "peer:"
+	metricEventsDiscarded   = "events.deliver.discarded"
+	relayConsumerTag        = "kernel.event_relay"
+	peerConsumerPrefix      = "peer:"
+	defaultRelaySkewSnooze  = 5 * time.Second
+	defaultMaxRelaySkewSnoz = 120
 )
 
 // Sentinel errors returned by event workers.
@@ -61,6 +65,8 @@ type RelayWorker struct {
 	subscribers      *SubscriberRegistry
 	peers            []OutboundPeerConfig
 	timeout          time.Duration
+	skewSnoozeDelay  time.Duration
+	maxSkewSnoozes   int
 	logger           *slog.Logger
 	meterProvider    metric.MeterProvider
 	discardedCounter metric.Int64Counter
@@ -127,6 +133,19 @@ func WithRelayPeers(peers []OutboundPeerConfig) RelayWorkerOption {
 	}
 }
 
+// WithRelaySkewSnooze overrides the snooze interval and maximum snooze count applied when RelayWorker
+// encounters an OutboxEventJobArgs whose expected consumers or peers are not yet registered locally.
+func WithRelaySkewSnooze(delay time.Duration, maxSnoozes int) RelayWorkerOption {
+	return func(w *RelayWorker) {
+		if delay > 0 {
+			w.skewSnoozeDelay = delay
+		}
+		if maxSnoozes >= 0 {
+			w.maxSkewSnoozes = maxSnoozes
+		}
+	}
+}
+
 // NewRelayWorker constructs a worker that relays canonical OutboxEventJobArgs to local subscribers and remote peers.
 func NewRelayWorker(
 	transactor db.Transactor,
@@ -135,10 +154,12 @@ func NewRelayWorker(
 	opts ...RelayWorkerOption,
 ) *RelayWorker {
 	w := &RelayWorker{
-		transactor:  transactor,
-		enqueuer:    enqueuer,
-		subscribers: subscribers,
-		timeout:     DefaultDeliverTimeout,
+		transactor:      transactor,
+		enqueuer:        enqueuer,
+		subscribers:     subscribers,
+		timeout:         DefaultDeliverTimeout,
+		skewSnoozeDelay: defaultRelaySkewSnooze,
+		maxSkewSnoozes:  defaultMaxRelaySkewSnoz,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -219,6 +240,9 @@ func (w *RelayWorker) Handle(ctx context.Context, job jobs.Job[OutboxEventJobArg
 	if !job.Args.LocalOnly {
 		matchingPeers = w.matchingPeers(evt.Type)
 	}
+	if missingConsumers, missingPeers := findMissingRelayTargets(job.Args, localSubs, matchingPeers); len(missingConsumers) > 0 || len(missingPeers) > 0 {
+		return w.handleTopologySkew(ctx, job, evt.Payload, localSubs, matchingPeers, missingConsumers, missingPeers)
+	}
 
 	if len(localSubs) == 0 && len(matchingPeers) == 0 {
 		return nil
@@ -273,6 +297,102 @@ func (w *RelayWorker) OnDiscard(ctx context.Context, job jobs.Job[OutboxEventJob
 		w.logger.LogAttrs(ctx, slog.LevelError, "domain_event_relay_discarded", attrs...)
 	}
 	return nil
+}
+
+func (w *RelayWorker) handleTopologySkew(
+	ctx context.Context,
+	job jobs.Job[OutboxEventJobArgs],
+	payload []byte,
+	localSubs []Subscriber,
+	matchingPeers []OutboundPeerConfig,
+	missingConsumers, missingPeers []string,
+) error {
+	snoozes := parseRiverSnoozeCount(job.Metadata)
+	if w.logger != nil {
+		w.logger.WarnContext(ctx, "domain_event_relay_topology_skew",
+			slog.String("event_id", job.Args.EventID.String()),
+			slog.String("event_type", job.Args.EventType),
+			slog.String("missing_consumers", strings.Join(missingConsumers, ",")),
+			slog.String("missing_peers", strings.Join(missingPeers, ",")),
+			slog.Int("local_targets", len(localSubs)),
+			slog.Int("peer_targets", len(matchingPeers)),
+			slog.Int("snoozes", snoozes),
+			slog.Int("max_snoozes", w.maxSkewSnoozes),
+		)
+	}
+	if snoozes < w.maxSkewSnoozes {
+		delay := w.skewSnoozeDelay
+		if delay <= 0 {
+			delay = defaultRelaySkewSnooze
+		}
+		return jobs.Snooze(delay)
+	}
+	// Once the rollout snooze grace window is exhausted, idempotently fan out all currently
+	// registered local subscribers and outbound peers before returning ErrRelayTopologySkew so
+	// intentional subscriber/peer removal or a cluster rollback never starves live targets.
+	if len(localSubs) > 0 || len(matchingPeers) > 0 {
+		if w.enqueuer == nil {
+			return ErrRelayWorkerNotConfigured
+		}
+		items := buildRelayFanoutItems(job.Args, payload, localSubs, matchingPeers)
+		if _, err := w.enqueuer.InsertMany(ctx, items); err != nil {
+			return fmt.Errorf("events: fanout partial relay deliveries under topology skew (%s): %w", job.Args.EventType, err)
+		}
+	}
+	return fmt.Errorf("%w: event_type=%s missing_consumers=%v missing_peers=%v", ErrRelayTopologySkew, job.Args.EventType, missingConsumers, missingPeers)
+}
+
+func findMissingRelayTargets(
+	args OutboxEventJobArgs,
+	localSubs []Subscriber,
+	matchingPeers []OutboundPeerConfig,
+) ([]string, []string) {
+	var missingConsumers []string
+	if len(args.ExpectedConsumers) > 0 {
+		present := make(map[string]struct{}, len(localSubs))
+		for _, sub := range localSubs {
+			present[sub.Name] = struct{}{}
+		}
+		for _, want := range args.ExpectedConsumers {
+			name := strings.TrimSpace(want)
+			if name == "" {
+				continue
+			}
+			if _, ok := present[name]; !ok {
+				missingConsumers = append(missingConsumers, name)
+			}
+		}
+	}
+	var missingPeers []string
+	if !args.LocalOnly && len(args.ExpectedPeers) > 0 {
+		present := make(map[string]struct{}, len(matchingPeers))
+		for _, peer := range matchingPeers {
+			present[peer.Name] = struct{}{}
+		}
+		for _, want := range args.ExpectedPeers {
+			name := strings.TrimSpace(want)
+			if name == "" {
+				continue
+			}
+			if _, ok := present[name]; !ok {
+				missingPeers = append(missingPeers, name)
+			}
+		}
+	}
+	return missingConsumers, missingPeers
+}
+
+func parseRiverSnoozeCount(rawMeta []byte) int {
+	if len(rawMeta) == 0 {
+		return 0
+	}
+	var meta struct {
+		Snoozes int `json:"snoozes"`
+	}
+	if err := json.Unmarshal(rawMeta, &meta); err != nil || meta.Snoozes < 0 {
+		return 0
+	}
+	return meta.Snoozes
 }
 
 func (w *RelayWorker) matchingPeers(eventType string) []OutboundPeerConfig {

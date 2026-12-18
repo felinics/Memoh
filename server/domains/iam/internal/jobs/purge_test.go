@@ -127,8 +127,11 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 	if defaults.Queue != kerneljobs.QueueDefault || defaults.MaxAttempts != ports.TeamPurgeMaxAttempts {
 		t.Fatalf("TaskDefaults = %+v, want queue=%q maxAttempts=%d", defaults, kerneljobs.QueueDefault, ports.TeamPurgeMaxAttempts)
 	}
-	if defaults.Unique == nil || !defaults.Unique.ByArgs || !defaults.Unique.ByQueue {
-		t.Fatalf("expected TeamPurgeJobArgs InsertPolicy Unique{ByArgs, ByQueue}, got %+v", defaults.Unique)
+	if defaults.Unique == nil || !defaults.Unique.ByArgs || !defaults.Unique.ByQueue || defaults.Unique.ByPeriod != ports.TeamPurgeUniquePeriod {
+		t.Fatalf("expected TeamPurgeJobArgs InsertPolicy Unique{ByArgs, ByQueue, ByPeriod=%s}, got %+v", ports.TeamPurgeUniquePeriod, defaults.Unique)
+	}
+	if !slices.Contains(defaults.Unique.ByState, kerneljobs.JobStateDiscarded) || !slices.Contains(defaults.Unique.ByState, kerneljobs.JobStateCancelled) {
+		t.Fatalf("expected TeamPurgeJobArgs Unique.ByState to include Discarded and Cancelled, got %v", defaults.Unique.ByState)
 	}
 
 	// Execute Type 3 periodic sweeper and drain resulting purge tasks in-memory.

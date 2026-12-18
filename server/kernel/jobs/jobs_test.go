@@ -1083,5 +1083,171 @@ func decodeJobScopeLogs(t *testing.T, raw string) map[string]struct {
 			}{JobKind: rec.JobKind, TeamID: rec.TeamID, UserID: rec.UserID}
 		}
 	}
+	if len(out) == 0 {
+		return out
+	}
 	return out
+}
+
+func TestFinalAttemptErrorOnDiscardRoutedThroughErrorHandler(t *testing.T) {
+	t.Parallel()
+
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+
+	var (
+		discardCalls   int
+		discardLabel   string
+		discardLastErr error
+	)
+	RegisterTask(reg, TaskSpec[panicDiscardArgs]{
+		Timeout:  30 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(context.Context, Job[panicDiscardArgs]) error {
+			return context.Canceled
+		},
+		OnDiscard: func(ctx context.Context, job Job[panicDiscardArgs], lastErr error) error {
+			if ctx.Err() != nil {
+				t.Errorf("OnDiscard must receive detached non-canceled context, got %v", ctx.Err())
+			}
+			discardCalls++
+			discardLabel = job.Args.Label
+			discardLastErr = lastErr
+			return nil
+		},
+	})
+
+	riverCfg, err := buildRiverConfig(reg, DefaultWorkerConfig())
+	if err != nil {
+		t.Fatalf("buildRiverConfig: %v", err)
+	}
+
+	encoded, err := json.Marshal(panicDiscardArgs{Label: "soft-stop-guard"})
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	finalRow := &rivertype.JobRow{
+		ID:          42,
+		Kind:        panicDiscardArgs{}.Kind(),
+		Queue:       QueueDefault,
+		Attempt:     2,
+		MaxAttempts: 2,
+		EncodedArgs: encoded,
+	}
+
+	// 1. taskWorker.Work MUST NOT fire OnDiscard on non-cancel final-attempt errors (including context.Canceled),
+	//    leaving final-attempt discard invocation to riverErrorHandler.HandleError which River skips on soft-stop.
+	w := &taskWorker[panicDiscardArgs]{
+		timeout:     30 * time.Second,
+		maxAttempts: 2,
+		handle:      func(context.Context, Job[panicDiscardArgs]) error { return context.Canceled },
+		onDiscard: func(context.Context, Job[panicDiscardArgs], error) error {
+			discardCalls++
+			return nil
+		},
+	}
+	workErr := w.Work(t.Context(), &river.Job[panicDiscardArgs]{
+		JobRow: finalRow,
+		Args:   panicDiscardArgs{Label: "soft-stop-guard"},
+	})
+	if !errors.Is(workErr, context.Canceled) {
+		t.Fatalf("Work err = %v, want context.Canceled", workErr)
+	}
+	if discardCalls != 0 {
+		t.Fatalf("taskWorker.Work fired OnDiscard prematurely on non-cancel error: calls=%d", discardCalls)
+	}
+
+	// 2. riverErrorHandler.HandleError skips non-final attempt and invokes OnDiscard once on final attempt.
+	nonFinalRow := *finalRow
+	nonFinalRow.Attempt = 1
+	_ = riverCfg.ErrorHandler.HandleError(t.Context(), &nonFinalRow, errors.New("transient"))
+	if discardCalls != 0 {
+		t.Fatalf("HandleError must not call OnDiscard on non-final attempt: calls=%d", discardCalls)
+	}
+
+	finalErr := errors.New("permanent upstream failure")
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_ = riverCfg.ErrorHandler.HandleError(canceledCtx, finalRow, finalErr)
+	if discardCalls != 1 || discardLabel != "soft-stop-guard" || !errors.Is(discardLastErr, finalErr) {
+		t.Fatalf("HandleError final attempt OnDiscard = (calls=%d, label=%q, err=%v)", discardCalls, discardLabel, discardLastErr)
+	}
+
+	// 3. Ordinary Snooze without remote cancellation must NOT invoke OnDiscard.
+	var snoozeDiscardCalls int
+	var snoozeDiscardErr error
+	wSnooze := &taskWorker[panicDiscardArgs]{
+		timeout:     30 * time.Second,
+		maxAttempts: 2,
+		handle: func(context.Context, Job[panicDiscardArgs]) error {
+			return Snooze(time.Minute)
+		},
+		onDiscard: func(ctx context.Context, _ Job[panicDiscardArgs], lastErr error) error {
+			if ctx.Err() != nil {
+				t.Errorf("OnDiscard must receive detached non-canceled context, got %v", ctx.Err())
+			}
+			snoozeDiscardCalls++
+			snoozeDiscardErr = lastErr
+			return nil
+		},
+	}
+	if err := wSnooze.Work(t.Context(), &river.Job[panicDiscardArgs]{
+		JobRow: &nonFinalRow,
+		Args:   panicDiscardArgs{Label: "ordinary-snooze"},
+	}); !IsSnooze(err) {
+		t.Fatalf("ordinary snooze Work err = %v, want Snooze", err)
+	}
+	if snoozeDiscardCalls != 0 {
+		t.Fatalf("ordinary snooze must not invoke OnDiscard: calls=%d", snoozeDiscardCalls)
+	}
+
+	// 4. Remote cancellation where Handle returns Snooze MUST invoke OnDiscard with ErrJobCancelledRemotely
+	//    because River overwrites any non-nil error with ErrJobCancelledRemotely and skips HandleError.
+	remoteCtx, cancelRemote := context.WithCancelCause(t.Context())
+	cancelRemote(rivertype.ErrJobCancelledRemotely)
+	_ = wSnooze.Work(remoteCtx, &river.Job[panicDiscardArgs]{
+		JobRow: &nonFinalRow,
+		Args:   panicDiscardArgs{Label: "remote-cancel-snooze"},
+	})
+	if snoozeDiscardCalls != 1 || !errors.Is(snoozeDiscardErr, rivertype.ErrJobCancelledRemotely) {
+		t.Fatalf("remote-cancel + snooze OnDiscard = (calls=%d, err=%v), want (1, ErrJobCancelledRemotely)", snoozeDiscardCalls, snoozeDiscardErr)
+	}
+}
+
+func TestDiscardReconcilerLeaseCoversFullBatchAndMetadataHelpers(t *testing.T) {
+	t.Parallel()
+
+	worstCaseBatch := time.Duration(defaultDiscardReconcileBatchSize) * (defaultDiscardTimeout + discardMetadataUpdateTimeout)
+	if defaultDiscardReconcileLease < worstCaseBatch {
+		t.Fatalf("defaultDiscardReconcileLease (%s) must be >= batchSize*(defaultDiscardTimeout+discardMetadataUpdateTimeout) (%s)",
+			defaultDiscardReconcileLease, worstCaseBatch)
+	}
+
+	if hasDiscardReconcileMetadata(nil) || hasDiscardReconcileMetadata([]byte(`{}`)) || hasDiscardReconcileMetadata([]byte(`{"request_id":"req_1"}`)) {
+		t.Fatal("expected hasDiscardReconcileMetadata = false when no discard keys are present")
+	}
+	for _, key := range []string{
+		metadataKeyOnDiscardDone,
+		metadataKeyOnDiscardPending,
+		metadataKeyOnDiscardAt,
+		metadataKeyOnDiscardAttempts,
+		metadataKeyOnDiscardLeaseUntil,
+	} {
+		raw := []byte(`{"` + key + `":true}`)
+		if !hasDiscardReconcileMetadata(raw) {
+			t.Fatalf("expected hasDiscardReconcileMetadata(%s) = true", raw)
+		}
+	}
+
+	gotRemoteErr := extractLastAttemptError(nil, []byte(`{"cancel_attempted_at":"2026-12-18T00:00:00Z"}`))
+	if !errors.Is(gotRemoteErr, rivertype.ErrJobCancelledRemotely) {
+		t.Fatalf("extractLastAttemptError(nil, cancel_attempted_at) = %v, want ErrJobCancelledRemotely", gotRemoteErr)
+	}
+	gotExplicitErr := extractLastAttemptError(
+		[]rivertype.AttemptError{{Attempt: 1, Error: "upstream timeout"}},
+		[]byte(`{"cancel_attempted_at":"2026-12-18T00:00:00Z"}`),
+	)
+	if gotExplicitErr == nil || gotExplicitErr.Error() != "upstream timeout" {
+		t.Fatalf("extractLastAttemptError with attempt error = %v, want upstream timeout", gotExplicitErr)
+	}
 }

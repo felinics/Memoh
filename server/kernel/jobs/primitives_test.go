@@ -41,6 +41,22 @@ type (
 		ID string `json:"id"`
 	}
 
+	sweeperNoUniqueArgs struct {
+		ID string `json:"id"`
+	}
+
+	sweeperNoPeriodArgs struct {
+		ID string `json:"id"`
+	}
+
+	sweeperNoDiscardedArgs struct {
+		ID string `json:"id"`
+	}
+
+	sweeperNoCancelledArgs struct {
+		ID string `json:"id"`
+	}
+
 	inMemBatchEnqueuer struct {
 		items  []BatchItem
 		seen   map[string]int64
@@ -55,9 +71,21 @@ func (zeroPolicyArgs) Kind() string         { return "test.zero_policy" }
 func (undeclaredQueueArgs) Kind() string    { return "test.undeclared_queue" }
 func (emptyQueueArgs) Kind() string         { return "test.empty_queue" }
 func (unregisteredTargetArgs) Kind() string { return "test.unregistered_target" }
+func (sweeperNoUniqueArgs) Kind() string    { return "test.sweeper_no_unique" }
+func (sweeperNoPeriodArgs) Kind() string    { return "test.sweeper_no_period" }
+func (sweeperNoDiscardedArgs) Kind() string { return "test.sweeper_no_discarded" }
+func (sweeperNoCancelledArgs) Kind() string { return "test.sweeper_no_cancelled" }
 
 func (workItemArgs) InsertPolicy() InsertOpts {
-	return InsertOpts{Queue: "work_exec", MaxAttempts: 3}
+	return InsertOpts{
+		Queue:       "work_exec",
+		MaxAttempts: 3,
+		Unique: &UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: time.Hour,
+			ByState:  SweeperCooldownUniqueStates(),
+		},
+	}
 }
 
 func (zeroPolicyArgs) InsertPolicy() InsertOpts {
@@ -74,6 +102,42 @@ func (emptyQueueArgs) InsertPolicy() InsertOpts {
 
 func (unregisteredTargetArgs) InsertPolicy() InsertOpts {
 	return InsertOpts{Queue: QueueDefault, MaxAttempts: 3}
+}
+
+func (sweeperNoUniqueArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{Queue: "work_exec", MaxAttempts: 3}
+}
+
+func (sweeperNoPeriodArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{
+		Queue:       "work_exec",
+		MaxAttempts: 3,
+		Unique:      &UniqueOpts{ByArgs: true, ByState: SweeperCooldownUniqueStates()},
+	}
+}
+
+func (sweeperNoDiscardedArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{
+		Queue:       "work_exec",
+		MaxAttempts: 3,
+		Unique: &UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: time.Hour,
+			ByState:  []JobState{JobStateAvailable, JobStateRunning, JobStateRetryable, JobStateCancelled},
+		},
+	}
+}
+
+func (sweeperNoCancelledArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{
+		Queue:       "work_exec",
+		MaxAttempts: 3,
+		Unique: &UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: time.Hour,
+			ByState:  []JobState{JobStateAvailable, JobStateRunning, JobStateRetryable, JobStateDiscarded},
+		},
+	}
 }
 
 func (e *inMemBatchEnqueuer) Insert(context.Context, JobArgs, *InsertOpts) (InsertResult, error) {
@@ -727,6 +791,75 @@ func TestRegistryValidateCatchesMisconfigurations(t *testing.T) {
 		})
 		if err := reg4.Validate(10 * time.Minute); err == nil || !strings.Contains(err.Error(), "Recovery.Reason") {
 			t.Fatalf("expected missing Reason error, got: %v", err)
+		}
+
+		// RecoverySweeper tasks must enforce ByArgs + ByPeriod > 0 + Discarded & Cancelled cooldown states.
+		for _, tc := range []struct {
+			name    string
+			wire    func(*Registry)
+			wantSub string
+		}{
+			{
+				name: "missing_unique",
+				wire: func(r *Registry) {
+					RegisterTask(r, TaskSpec[sweeperNoUniqueArgs]{
+						Timeout:  30 * time.Second,
+						Recovery: Recovery{Kind: RecoverySweeper, ScannerID: "test.sweeper"},
+						Handle:   func(context.Context, Job[sweeperNoUniqueArgs]) error { return nil },
+					})
+				},
+				wantSub: "ByArgs=true and ByPeriod > 0",
+			},
+			{
+				name: "missing_period",
+				wire: func(r *Registry) {
+					RegisterTask(r, TaskSpec[sweeperNoPeriodArgs]{
+						Timeout:  30 * time.Second,
+						Recovery: Recovery{Kind: RecoverySweeper, ScannerID: "test.sweeper"},
+						Handle:   func(context.Context, Job[sweeperNoPeriodArgs]) error { return nil },
+					})
+				},
+				wantSub: "ByArgs=true and ByPeriod > 0",
+			},
+			{
+				name: "missing_discarded_state",
+				wire: func(r *Registry) {
+					RegisterTask(r, TaskSpec[sweeperNoDiscardedArgs]{
+						Timeout:  30 * time.Second,
+						Recovery: Recovery{Kind: RecoverySweeper, ScannerID: "test.sweeper"},
+						Handle:   func(context.Context, Job[sweeperNoDiscardedArgs]) error { return nil },
+					})
+				},
+				wantSub: "JobStateDiscarded and JobStateCancelled",
+			},
+			{
+				name: "missing_cancelled_state",
+				wire: func(r *Registry) {
+					RegisterTask(r, TaskSpec[sweeperNoCancelledArgs]{
+						Timeout:  30 * time.Second,
+						Recovery: Recovery{Kind: RecoverySweeper, ScannerID: "test.sweeper"},
+						Handle:   func(context.Context, Job[sweeperNoCancelledArgs]) error { return nil },
+					})
+				},
+				wantSub: "JobStateDiscarded and JobStateCancelled",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := NewRegistry()
+				r.DefineQueue(QueueDefault, 2)
+				r.DefineQueue("work_exec", 4)
+				RegisterPeriodicTicker(r, TickerSpec{
+					ID:       "test.sweeper",
+					Interval: time.Minute,
+					Timeout:  10 * time.Second,
+					Run:      func(context.Context, time.Time) error { return nil },
+				})
+				tc.wire(r)
+				if err := r.Validate(10 * time.Minute); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+					t.Fatalf("Validate err = %v, want substring %q", err, tc.wantSub)
+				}
+			})
 		}
 	})
 

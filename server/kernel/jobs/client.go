@@ -129,11 +129,24 @@ func (c *Client) Start(ctx context.Context) error {
 	if c.scheduler != nil {
 		c.scheduler.StartLoop(ctx)
 	}
+	if c.reconciler != nil {
+		c.reconciler.StartLoop(ctx)
+	}
 	return nil
 }
 
-// Stop halts durable periodic dispatch first and then drains in-flight jobs within the configured
-// DrainTimeout using context.WithoutCancel so SIGTERM does not abort graceful drain prematurely.
+// ReconcileDiscardedOnce runs one bounded pass reconciling discarded or rescued-cancelled jobs
+// whose OnDiscard callback was bypassed (for example by River JobRescuer after worker crash)
+// or previously failed transiently.
+func (c *Client) ReconcileDiscardedOnce(ctx context.Context) (int, error) {
+	if c == nil || c.reconciler == nil {
+		return 0, nil
+	}
+	return c.reconciler.ReconcileOnce(ctx)
+}
+
+// Stop halts durable periodic dispatch and discard reconciliation first and then drains in-flight jobs
+// within the configured DrainTimeout using context.WithoutCancel so SIGTERM does not abort graceful drain prematurely.
 func (c *Client) Stop(ctx context.Context) error {
 	if c == nil || c.river == nil {
 		return errors.New("jobs: Stop requires a non-nil client")
@@ -141,19 +154,25 @@ func (c *Client) Stop(ctx context.Context) error {
 	if c.scheduler != nil {
 		c.scheduler.Stop()
 	}
+	if c.reconciler != nil {
+		c.reconciler.Stop()
+	}
 	stopCtx, cancel := c.stopContext(ctx)
 	defer cancel()
 	return c.river.Stop(stopCtx)
 }
 
-// StopAndCancel halts durable periodic dispatch first and then cancels all in-flight River job
-// contexts immediately while waiting up to DrainTimeout for workers to exit.
+// StopAndCancel halts durable periodic dispatch and discard reconciliation first and then cancels all
+// in-flight River job contexts immediately while waiting up to DrainTimeout for workers to exit.
 func (c *Client) StopAndCancel(ctx context.Context) error {
 	if c == nil || c.river == nil {
 		return errors.New("jobs: StopAndCancel requires a non-nil client")
 	}
 	if c.scheduler != nil {
 		c.scheduler.Stop()
+	}
+	if c.reconciler != nil {
+		c.reconciler.Stop()
 	}
 	stopCtx, cancel := c.stopContext(ctx)
 	defer cancel()

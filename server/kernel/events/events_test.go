@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1018,6 +1019,248 @@ func TestWorkerHydrationCompactsJSONBExpandedPayloadsAndStillEnforcesCompactCeil
 			t.Fatalf("PeerDeliverWorker oversized err = %v, want Cancel(Terminal(ErrPayloadTooLarge))", peerErr)
 		}
 	})
+}
+
+func TestRelayWorkerRollingUpgradeSkewSnoozesInsteadOfDropping(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	teamID := uuid.NewV7()
+
+	// vN topology knows only txSub on existing.v1 and has zero subscribers on brand_new.v1.
+	regV1 := events.NewSubscriberRegistry()
+	var v1InlineCalls int
+	regV1.Register(events.Subscriber{
+		Name:       "sub.tx",
+		EventTypes: []string{"iam.team.created.v1"},
+		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
+			v1InlineCalls++
+			return nil
+		}),
+	})
+
+	// vN+1 topology adds sub.eff to iam.team.created.v1 and introduces workspace.brand_new.v1 + peer-b.
+	regV2 := events.NewSubscriberRegistry()
+	regV2.Register(events.Subscriber{
+		Name:       "sub.tx",
+		EventTypes: []string{"iam.team.created.v1"},
+		Handler:    events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error { return nil }),
+	})
+	regV2.Register(events.Subscriber{
+		Name:       "sub.eff",
+		EventTypes: []string{"iam.team.created.v1", "workspace.brand_new.v1"},
+		Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+	})
+	peerV2 := events.OutboundPeerConfig{
+		Name:              "peer-b",
+		Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19090"},
+		EventTypePrefixes: []string{"iam.team.created.v1"},
+	}
+
+	// 1. vN+1 producer stamps ExpectedConsumers + ExpectedPeers on OutboxEventJobArgs.
+	enqPub := &jobstest.FakeEnqueuer{}
+	pubV2 := events.NewTxPublisher(enqPub, events.WithPublisherTopology(regV2, []events.OutboundPeerConfig{peerV2}))
+	txStub := raw.NewTx(&recordingPgxTx{})
+	if err := pubV2.PublishTx(ctx, txStub, events.Envelope{
+		Source: "memoh.iam",
+		Type:   "iam.team.created.v1",
+		Scope:  events.ScopeTenant,
+		TeamID: teamID,
+		Data:   map[string]string{"k": "v"},
+	}); err != nil {
+		t.Fatalf("PublishTx(existing): %v", err)
+	}
+	if err := pubV2.PublishTx(ctx, txStub, events.Envelope{
+		Source: "memoh.workspace",
+		Type:   "workspace.brand_new.v1",
+		Scope:  events.ScopeTenant,
+		TeamID: teamID,
+		Data:   map[string]string{"k": "v"},
+	}); err != nil {
+		t.Fatalf("PublishTx(brand_new): %v", err)
+	}
+	existingArgs, ok := enqPub.Items[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("item[0].Args type = %T, want events.OutboxEventJobArgs", enqPub.Items[0].Args)
+	}
+	brandNewArgs, ok := enqPub.Items[1].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("item[1].Args type = %T, want events.OutboxEventJobArgs", enqPub.Items[1].Args)
+	}
+	if !slices.Equal(existingArgs.ExpectedConsumers, []string{"sub.eff", "sub.tx"}) || !slices.Equal(existingArgs.ExpectedPeers, []string{"peer-b"}) {
+		t.Fatalf("existingArgs expected targets = (consumers=%v, peers=%v)", existingArgs.ExpectedConsumers, existingArgs.ExpectedPeers)
+	}
+	if !slices.Equal(brandNewArgs.ExpectedConsumers, []string{"sub.eff"}) || len(brandNewArgs.ExpectedPeers) != 0 {
+		t.Fatalf("brandNewArgs expected targets = (consumers=%v, peers=%v)", brandNewArgs.ExpectedConsumers, brandNewArgs.ExpectedPeers)
+	}
+
+	// 2. Old vN RelayWorker MUST snooze on BOTH brand-new event (0 targets) AND existing event (missing sub.eff & peer-b)
+	//    without inlining sub.tx or completing the outbox job!
+	runner := &stubTransactor{pgxStub: newInboxPgxStub()}
+	v1FanoutEnq := &jobstest.FakeEnqueuer{}
+	relayV1 := events.NewRelayWorker(runner, v1FanoutEnq, regV1, events.WithRelaySkewSnooze(2*time.Second, 3))
+
+	if err := relayV1.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{Args: brandNewArgs}); !jobs.IsSnooze(err) {
+		t.Fatalf("vN RelayWorker on brand-new event err = %v, want jobs.Snooze", err)
+	}
+	if err := relayV1.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{Args: existingArgs}); !jobs.IsSnooze(err) {
+		t.Fatalf("vN RelayWorker on missing new subscriber err = %v, want jobs.Snooze", err)
+	}
+	if v1InlineCalls != 0 || len(v1FanoutEnq.Items) != 0 {
+		t.Fatalf("vN RelayWorker must not inline or partially fanout under skew: inline=%d fanout=%d", v1InlineCalls, len(v1FanoutEnq.Items))
+	}
+
+	// 3. Exhausting maxSkewSnoozes transitions cleanly to retryable ErrRelayTopologySkew so misconfigurations surface via OnDiscard.
+	exhaustErr := relayV1.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{
+		Args:     brandNewArgs,
+		Metadata: []byte(`{"snoozes":3}`),
+	})
+	if jobs.IsSnooze(exhaustErr) || !errors.Is(exhaustErr, events.ErrRelayTopologySkew) {
+		t.Fatalf("post-snooze-cap err = %v, want ErrRelayTopologySkew", exhaustErr)
+	}
+
+	// 4. LocalOnly events ignore ExpectedPeers while still enforcing ExpectedConsumers.
+	localOnlyArgs := existingArgs
+	localOnlyArgs.LocalOnly = true
+	v2NoPeersEnq := &jobstest.FakeEnqueuer{}
+	relayV2NoPeers := events.NewRelayWorker(runner, v2NoPeersEnq, regV2)
+	if err := relayV2NoPeers.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{Args: localOnlyArgs}); err != nil {
+		t.Fatalf("LocalOnly RelayWorker with matching local consumers err = %v, want nil", err)
+	}
+	if len(v2NoPeersEnq.Items) != 2 {
+		t.Fatalf("LocalOnly fanout items = %d, want 2 local consumers", len(v2NoPeersEnq.Items))
+	}
+
+	// 5. Reverse rolling skew (vN API -> vN+1 Worker): subset ExpectedConsumers passes immediately and fans out ALL vN+1 targets.
+	enqPubV1 := &jobstest.FakeEnqueuer{}
+	pubV1 := events.NewTxPublisher(enqPubV1, events.WithPublisherTopology(regV1, nil))
+	if err := pubV1.PublishTx(ctx, txStub, events.Envelope{
+		Source: "memoh.iam",
+		Type:   "iam.team.created.v1",
+		Scope:  events.ScopeTenant,
+		TeamID: teamID,
+		Data:   map[string]string{"k": "v"},
+	}); err != nil {
+		t.Fatalf("PublishTx(v1): %v", err)
+	}
+	v2FanoutEnq := &jobstest.FakeEnqueuer{}
+	relayV2 := events.NewRelayWorker(runner, v2FanoutEnq, regV2, events.WithRelayPeers([]events.OutboundPeerConfig{peerV2}))
+	v1OutboxArgs, ok := enqPubV1.Items[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("enqPubV1 item[0].Args type = %T, want events.OutboxEventJobArgs", enqPubV1.Items[0].Args)
+	}
+	if err := relayV2.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{Args: v1OutboxArgs}); err != nil {
+		t.Fatalf("vN+1 RelayWorker on vN producer event err = %v, want nil", err)
+	}
+	if len(v2FanoutEnq.Items) != 3 {
+		t.Fatalf("vN+1 RelayWorker fanout items = %d, want 3 (2 local + 1 peer)", len(v2FanoutEnq.Items))
+	}
+}
+
+func TestRelayWorkerTopologySkewRemovalAndRollbackFansOutLiveTargets(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	teamID := uuid.NewV7()
+	runner := &stubTransactor{pgxStub: newInboxPgxStub()}
+
+	var inlineCalls int
+	regLiveOnly := events.NewSubscriberRegistry()
+	regLiveOnly.Register(events.Subscriber{
+		Name:       "sub.live",
+		EventTypes: []string{"iam.team.created.v1"},
+		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
+			inlineCalls++
+			return nil
+		}),
+	})
+	peerLive := events.OutboundPeerConfig{
+		Name:              "peer-live",
+		Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19090"},
+		EventTypePrefixes: []string{"iam.team."},
+	}
+
+	// Event stamped by older topology (before sub.removed / peer-removed were decommissioned) OR
+	// by newer topology right before rolling back to regLiveOnly.
+	outboxArgs := events.OutboxEventJobArgs{
+		EventID:           uuid.NewV7(),
+		Source:            "memoh.iam",
+		EventType:         "iam.team.created.v1",
+		Scope:             events.ScopeTenant,
+		TeamID:            teamID,
+		OccurredAt:        time.Now().UTC(),
+		ExpectedConsumers: []string{"sub.live", "sub.removed"},
+		ExpectedPeers:     []string{"peer-live", "peer-removed"},
+		Payload:           []byte(`{"k":"v"}`),
+	}
+
+	fanoutEnq := &jobstest.FakeEnqueuer{}
+	relay := events.NewRelayWorker(
+		runner,
+		fanoutEnq,
+		regLiveOnly,
+		events.WithRelayPeers([]events.OutboundPeerConfig{peerLive}),
+		events.WithRelaySkewSnooze(2*time.Second, 3),
+	)
+
+	// 1. Before snooze budget exhausts: snooze without fanning out or inlining.
+	if err := relay.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{
+		Args:     outboxArgs,
+		Metadata: []byte(`{"snoozes":2}`),
+	}); !jobs.IsSnooze(err) {
+		t.Fatalf("below maxSkewSnoozes err = %v, want jobs.Snooze", err)
+	}
+	if len(fanoutEnq.Items) != 0 || inlineCalls != 0 {
+		t.Fatalf("expected 0 fanout items and 0 inline calls while snoozing, got fanout=%d inline=%d", len(fanoutEnq.Items), inlineCalls)
+	}
+
+	// 2. Once snoozes >= maxSkewSnoozes: idempotently fan out ALL currently live targets (sub.live + peer-live)
+	//    with Unique.ByArgs before returning ErrRelayTopologySkew so removal/rollback never drops live targets.
+	exhaustErr := relay.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{
+		Args:     outboxArgs,
+		Metadata: []byte(`{"snoozes":3}`),
+	})
+	if jobs.IsSnooze(exhaustErr) || !errors.Is(exhaustErr, events.ErrRelayTopologySkew) {
+		t.Fatalf("exhausted skew err = %v, want ErrRelayTopologySkew", exhaustErr)
+	}
+	if inlineCalls != 0 {
+		t.Fatalf("skew exhaustion should fan out via InsertMany instead of inlining, got inlineCalls=%d", inlineCalls)
+	}
+	if len(fanoutEnq.Items) != 2 {
+		t.Fatalf("exhausted skew fanout items = %d, want 2 (1 live subscriber + 1 live peer)", len(fanoutEnq.Items))
+	}
+	delivArgs, ok := fanoutEnq.Items[0].Args.(events.DeliverEventJobArgs)
+	if !ok || delivArgs.ConsumerName != "sub.live" || fanoutEnq.Items[0].Opts == nil || fanoutEnq.Items[0].Opts.Unique == nil || !fanoutEnq.Items[0].Opts.Unique.ByArgs {
+		t.Fatalf("unexpected live subscriber fanout item[0]: %+v", fanoutEnq.Items[0])
+	}
+	peerArgs, ok := fanoutEnq.Items[1].Args.(events.PeerDeliverJobArgs)
+	if !ok || peerArgs.PeerName != "peer-live" || fanoutEnq.Items[1].Opts == nil || fanoutEnq.Items[1].Opts.Unique == nil || !fanoutEnq.Items[1].Opts.Unique.ByArgs {
+		t.Fatalf("unexpected live peer fanout item[1]: %+v", fanoutEnq.Items[1])
+	}
+
+	// 3. LocalOnly event with removed subscriber fans out only live local subscribers (no peers) and returns ErrRelayTopologySkew.
+	localEnq := &jobstest.FakeEnqueuer{}
+	localRelay := events.NewRelayWorker(
+		runner,
+		localEnq,
+		regLiveOnly,
+		events.WithRelayPeers([]events.OutboundPeerConfig{peerLive}),
+		events.WithRelaySkewSnooze(2*time.Second, 2),
+	)
+	localArgs := outboxArgs
+	localArgs.LocalOnly = true
+	if err := localRelay.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{
+		Args:     localArgs,
+		Metadata: []byte(`{"snoozes":2}`),
+	}); !errors.Is(err, events.ErrRelayTopologySkew) {
+		t.Fatalf("LocalOnly exhausted skew err = %v, want ErrRelayTopologySkew", err)
+	}
+	if len(localEnq.Items) != 1 {
+		t.Fatalf("LocalOnly exhausted skew fanout items = %d, want 1 live subscriber", len(localEnq.Items))
+	}
+	if got, ok := localEnq.Items[0].Args.(events.DeliverEventJobArgs); !ok || got.ConsumerName != "sub.live" {
+		t.Fatalf("unexpected LocalOnly fanout item: %+v", localEnq.Items[0])
+	}
 }
 
 func (s *stubPeerTransport) Publish(ctx context.Context, evt events.StoredEvent) error {

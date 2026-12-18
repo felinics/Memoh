@@ -282,12 +282,29 @@ type clientOptions struct {
 type ClientOption func(*clientOptions)
 
 // Client wraps a *river.Client[pgx.Tx] bound to the primary OLTP database pool
-// along with the optional PostgreSQL-backed durable periodic scheduler.
+// along with the optional PostgreSQL-backed durable periodic scheduler and discard reconciler.
 type Client struct {
+	pool         *db.Pool
 	river        *river.Client[pgx.Tx]
 	scheduler    *periodicScheduler
+	reconciler   *discardReconciler
 	drainTimeout time.Duration
 	schema       string
+}
+
+// SweeperCooldownUniqueStates returns the canonical River uniqueness states for RecoverySweeper tasks:
+// all active states plus JobStateDiscarded and JobStateCancelled (excluding JobStateCompleted) so
+// poison-pill failures enter a bounded ByPeriod cooldown instead of re-enqueuing on every sweeper tick.
+func SweeperCooldownUniqueStates() []JobState {
+	return []JobState{
+		JobStateAvailable,
+		JobStatePending,
+		JobStateRunning,
+		JobStateRetryable,
+		JobStateScheduled,
+		JobStateDiscarded,
+		JobStateCancelled,
+	}
 }
 
 // DefaultWorkerConfig returns production-hardened River polling, rescue, retention, and drain defaults.
@@ -367,6 +384,7 @@ func NewEnqueuer(pool *db.Pool, opts ...ClientOption) (*Client, error) {
 		return nil, fmt.Errorf("jobs: new insert-only river client: %w", err)
 	}
 	return &Client{
+		pool:         pool,
 		river:        rc,
 		drainTimeout: DefaultWorkerConfig().DrainTimeout,
 		schema:       schema,
@@ -379,7 +397,7 @@ func NewWorkerClient(pool *db.Pool, reg *Registry, cfg WorkerConfig) (*Client, e
 	if pool == nil {
 		return nil, errors.New("jobs: NewWorkerClient requires a non-nil pool")
 	}
-	riverCfg, periodicSchema, err := buildRiverConfigWithSchemas(reg, cfg)
+	riverCfg, periodicSchema, err := buildRiverConfigForWorker(pool, reg, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -387,9 +405,15 @@ func NewWorkerClient(pool *db.Pool, reg *Registry, cfg WorkerConfig) (*Client, e
 	if err != nil {
 		return nil, fmt.Errorf("jobs: new worker river client: %w", err)
 	}
+	workerLogger := cfg.Logger
+	if workerLogger == nil && reg != nil {
+		workerLogger = reg.currentLogger()
+	}
 	return &Client{
+		pool:         pool,
 		river:        rc,
-		scheduler:    newPeriodicScheduler(pool, rc, periodicSchema, riverCfg.Schema, reg.snapshotPeriodicEntries(), reg.periodicMetrics, cfg.Logger, nil),
+		scheduler:    newPeriodicScheduler(pool, rc, periodicSchema, riverCfg.Schema, reg.snapshotPeriodicEntries(), reg.periodicMetrics, workerLogger, nil),
+		reconciler:   newDiscardReconciler(pool, reg, riverCfg.Schema, resolveDiscardLookback(cfg.DiscardedJobRetentionPeriod), workerLogger, nil),
 		drainTimeout: cfg.DrainTimeout,
 		schema:       riverCfg.Schema,
 	}, nil

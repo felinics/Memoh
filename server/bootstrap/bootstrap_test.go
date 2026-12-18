@@ -48,6 +48,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
@@ -1670,8 +1671,21 @@ func TestInternalEventIngressMountFailClosedAndEnqueuesLocalOnly(t *testing.T) {
 		},
 	}
 
-	asm, err := bootstrap.Assemble(cfg, bootstrap.InfraDeps{
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
 		Enqueuer: fakeEnq,
+	}, bootstrap.Extension{
+		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
+			reg.Register(events.Subscriber{
+				Name:       "ext.runtime.zeta",
+				EventTypes: []string{"runtime.started.v1"},
+				Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+			})
+			reg.Register(events.Subscriber{
+				Name:       "ext.runtime.alpha",
+				EventTypes: []string{"runtime.started.v1"},
+				Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+			})
+		},
 	})
 	if err != nil {
 		t.Fatalf("Assemble(internal ingress): %v", err)
@@ -1733,5 +1747,115 @@ func TestInternalEventIngressMountFailClosedAndEnqueuesLocalOnly(t *testing.T) {
 	}
 	if !args.LocalOnly || args.EventID.String() != evID || args.Scope != events.ScopeGlobal {
 		t.Fatalf("unexpected enqueued OutboxEventJobArgs: %+v", args)
+	}
+	if !slices.Equal(args.ExpectedConsumers, []string{"ext.runtime.alpha", "ext.runtime.zeta"}) {
+		t.Fatalf("ingress ExpectedConsumers = %v, want sorted [ext.runtime.alpha ext.runtime.zeta]", args.ExpectedConsumers)
+	}
+}
+
+func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "local"
+	cfg.Events.Peers = []events.OutboundPeerConfig{
+		{
+			Name:              "cfg-peer",
+			Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19090"},
+			EventTypePrefixes: []string{"iam.team."},
+		},
+	}
+
+	fakeEnq := &jobstest.FakeEnqueuer{}
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
+		Enqueuer: fakeEnq,
+	}, bootstrap.Extension{
+		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
+			reg.Register(events.Subscriber{
+				Name:       "ext.base.team_sub",
+				EventTypes: []string{"iam.team.created.v1"},
+				Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+			})
+		},
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
+			return bootstrap.Extension{
+				RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
+					reg.Register(events.Subscriber{
+						Name:       "ext.overlay.team_sub",
+						EventTypes: []string{"iam.team.created.v1"},
+						Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+					})
+				},
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	teamID := uuid.NewV7()
+	if pubErr := (&dbtest.FakeTeamTransactor{}).WithinTeamTx(t.Context(), teamID, nil, func(txCtx context.Context, tx db.Tx) error {
+		return asm.Publisher.PublishTx(txCtx, tx, events.Envelope{
+			Source: "memoh.iam",
+			Type:   "iam.team.created.v1",
+			Scope:  events.ScopeTenant,
+			TeamID: teamID,
+			Data:   map[string]string{"team_id": teamID.String()},
+		})
+	}); pubErr != nil {
+		t.Fatalf("PublishTx(cfg.Events): %v", pubErr)
+	}
+	if len(fakeEnq.Items) != 1 {
+		t.Fatalf("enqueued count = %d, want 1", len(fakeEnq.Items))
+	}
+	args, ok := fakeEnq.Items[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("enqueued args type = %T, want OutboxEventJobArgs", fakeEnq.Items[0].Args)
+	}
+	if !slices.Contains(args.ExpectedConsumers, "ext.base.team_sub") || !slices.Contains(args.ExpectedConsumers, "ext.overlay.team_sub") {
+		t.Fatalf("ExpectedConsumers = %v, want ext.base.team_sub and ext.overlay.team_sub included", args.ExpectedConsumers)
+	}
+	if !slices.Equal(args.ExpectedPeers, []string{"cfg-peer"}) {
+		t.Fatalf("ExpectedPeers = %v, want [cfg-peer]", args.ExpectedPeers)
+	}
+
+	// Explicit deps.Events overrides APIConfig.Events when provided.
+	overrideEnq := &jobstest.FakeEnqueuer{}
+	overrideEvents := events.Config{
+		Peers: []events.OutboundPeerConfig{
+			{
+				Name:              "deps-peer",
+				Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19091"},
+				EventTypePrefixes: []string{"iam.team."},
+			},
+		},
+	}
+	asmOverride, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
+		Enqueuer: overrideEnq,
+		Events:   &overrideEvents,
+	}, bootstrap.Extension{})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension(override): %v", err)
+	}
+	t.Cleanup(func() { _ = asmOverride.Close() })
+
+	if pubErr := (&dbtest.FakeTeamTransactor{}).WithinTeamTx(t.Context(), teamID, nil, func(txCtx context.Context, tx db.Tx) error {
+		return asmOverride.Publisher.PublishTx(txCtx, tx, events.Envelope{
+			Source: "memoh.iam",
+			Type:   "iam.team.created.v1",
+			Scope:  events.ScopeTenant,
+			TeamID: teamID,
+			Data:   map[string]string{"team_id": teamID.String()},
+		})
+	}); pubErr != nil {
+		t.Fatalf("PublishTx(deps.Events): %v", pubErr)
+	}
+	overrideArgs, ok := overrideEnq.Items[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("override args type = %T, want OutboxEventJobArgs", overrideEnq.Items[0].Args)
+	}
+	if !slices.Equal(overrideArgs.ExpectedPeers, []string{"deps-peer"}) {
+		t.Fatalf("override ExpectedPeers = %v, want [deps-peer]", overrideArgs.ExpectedPeers)
 	}
 }

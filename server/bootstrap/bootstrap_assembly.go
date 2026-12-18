@@ -39,6 +39,7 @@ import (
 type coreConfigs struct {
 	security            SecurityConfig
 	notifications       notifications.Config
+	events              events.Config
 	iam                 iam.Config
 	i18n                i18n.Config
 	env                 string
@@ -55,6 +56,7 @@ type coreInfra struct {
 type coreAssembly struct {
 	container       *app.Container
 	subscribers     *events.SubscriberRegistry
+	topoSubscribers *events.SubscriberRegistry
 	publisher       events.Publisher
 	flags           flags.Evaluator
 	flagStore       *flags.Store
@@ -167,7 +169,14 @@ func applyRegistrarMaxBodyBytes(reg *rpckit.ServiceRegistrar, maxBodyBytes int64
 	reg.UseHTTPOptions(connecthttp.WithReadMaxBytes(int(maxBodyBytes)))
 }
 
-func mountAssemblyPlanes(cfg APIConfig, deps InfraDeps, container *app.Container, ext Extension, planes assemblyPlanes) {
+func mountAssemblyPlanes(
+	cfg APIConfig,
+	deps InfraDeps,
+	container *app.Container,
+	topoSubs *events.SubscriberRegistry,
+	ext Extension,
+	planes assemblyPlanes,
+) {
 	container.MountPublic(planes.publicReg, planes.publicRouter)
 	if cfg.InternalRPC.Enabled {
 		ingressPeers := cfg.Events.IngressPeers
@@ -177,6 +186,7 @@ func mountAssemblyPlanes(cfg APIConfig, deps InfraDeps, container *app.Container
 		container.Add(events.NewIngressHandler(
 			deps.Enqueuer,
 			ingressPeers,
+			events.WithIngressTopology(topoSubs),
 			events.WithIngressClock(deps.Now),
 			events.WithIngressLogger(deps.Logger),
 			events.WithIngressMeterProvider(deps.MeterProvider),
@@ -253,11 +263,40 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 			return coreAssembly{}, Extension{}, wireErr
 		}
 	}
+	topoSubs := bindPublisherTopology(publisher, cfgs.events, deps, container, resolvedExt, eventSubscribers)
 	return coreAssembly{
-		container: container, subscribers: eventSubscribers, publisher: publisher, flags: flagEval,
+		container: container, subscribers: eventSubscribers, topoSubscribers: topoSubs, publisher: publisher, flags: flagEval,
 		flagStore: flagStore, flagRegistry: flagReg, breakerRegistry: breakerReg, localeMatcher: localeMatcher,
 		cursorSealer: cursorSealer, notifications: notifMod, iam: iamMod, workers: workers,
 	}, resolvedExt, nil
+}
+
+func bindPublisherTopology(
+	publisher events.Publisher,
+	cfgEvents events.Config,
+	deps InfraDeps,
+	container *app.Container,
+	resolvedExt Extension,
+	eventSubscribers *events.SubscriberRegistry,
+) *events.SubscriberRegistry {
+	txPub, ok := publisher.(*events.TxPublisher)
+	if !ok || txPub == nil {
+		return eventSubscribers
+	}
+	eventsCfg := cfgEvents.Resolve()
+	if deps.Events != nil {
+		eventsCfg = deps.Events.Resolve()
+	}
+	topoSubs := eventSubscribers
+	if topoSubs == nil {
+		topoSubs = events.NewSubscriberRegistry()
+		container.RegisterEventSubscribers(topoSubs)
+		if resolvedExt.RegisterEventSubscribers != nil {
+			resolvedExt.RegisterEventSubscribers(topoSubs)
+		}
+	}
+	txPub.SetTopology(topoSubs, eventsCfg.Peers)
+	return topoSubs
 }
 
 func assembleCoreContainer(

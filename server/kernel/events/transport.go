@@ -104,6 +104,7 @@ type IngressOption func(*IngressHandler)
 type IngressHandler struct {
 	enqueuer        jobs.Enqueuer
 	policies        map[string]IngressPeerPolicy
+	subscribers     *SubscriberRegistry
 	now             func() time.Time
 	logger          *slog.Logger
 	meterProvider   metric.MeterProvider
@@ -276,6 +277,16 @@ func WithIngressMeterProvider(mp metric.MeterProvider) IngressOption {
 	}
 }
 
+// WithIngressTopology binds a local SubscriberRegistry so IngressHandler stamps sorted
+// ExpectedConsumers onto enqueued LocalOnly OutboxEventJobArgs for rolling-upgrade skew protection.
+func WithIngressTopology(subscribers *SubscriberRegistry) IngressOption {
+	return func(h *IngressHandler) {
+		if subscribers != nil {
+			h.subscribers = subscribers
+		}
+	}
+}
+
 // NewIngressHandler constructs a fail-closed EventIngressService handler backed by enqueuer.
 // Passing an empty policies slice rejects every inbound peer with PermissionDenied.
 func NewIngressHandler(enqueuer jobs.Enqueuer, policies []IngressPeerPolicy, opts ...IngressOption) *IngressHandler {
@@ -424,18 +435,19 @@ func (h *IngressHandler) parseDeliverRequest(
 	}
 
 	return OutboxEventJobArgs{
-		EventID:     eventID,
-		Source:      source,
-		EventType:   eventType,
-		Scope:       scope,
-		TeamID:      teamID,
-		Subject:     strings.TrimSpace(req.GetSubject()),
-		OccurredAt:  occurredAt,
-		TraceParent: CaptureTraceParent(ctx, req.GetTraceParent()),
-		TraceState:  CaptureTraceState(ctx, req.GetTraceState()),
-		RequestID:   captureRequestID(ctx, req.GetRequestId()),
-		LocalOnly:   true,
-		Payload:     payload,
+		EventID:           eventID,
+		Source:            source,
+		EventType:         eventType,
+		Scope:             scope,
+		TeamID:            teamID,
+		Subject:           strings.TrimSpace(req.GetSubject()),
+		OccurredAt:        occurredAt,
+		TraceParent:       CaptureTraceParent(ctx, req.GetTraceParent()),
+		TraceState:        CaptureTraceState(ctx, req.GetTraceState()),
+		RequestID:         captureRequestID(ctx, req.GetRequestId()),
+		LocalOnly:         true,
+		ExpectedConsumers: expectedConsumersFor(h.subscribers, eventType),
+		Payload:           payload,
 	}, nil
 }
 

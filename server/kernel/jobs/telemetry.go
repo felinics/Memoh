@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -63,7 +64,9 @@ type otelWorkerMiddleware struct {
 }
 
 type riverErrorHandler struct {
-	reg *Registry
+	reg         *Registry
+	pool        *db.Pool
+	riverSchema string
 }
 
 type jobAttemptResult struct {
@@ -297,21 +300,28 @@ func (m *otelWorkerMiddleware) ensureInstruments() {
 	})
 }
 
-func (*riverErrorHandler) HandleError(ctx context.Context, job *rivertype.JobRow, err error) *river.ErrorHandlerResult {
-	if job == nil || !isPreMiddlewareRiverError(err) {
+func (h *riverErrorHandler) HandleError(ctx context.Context, job *rivertype.JobRow, err error) *river.ErrorHandlerResult {
+	if job == nil {
 		return nil
 	}
-	_, reqID := extractJobMetadata(ctx, job.Metadata)
-	telemetry.CaptureJobError(ctx, telemetry.JobErrorReport{
-		JobID:       job.ID,
-		JobKind:     job.Kind,
-		Queue:       job.Queue,
-		Attempt:     job.Attempt,
-		MaxAttempts: job.MaxAttempts,
-		WillRetry:   job.MaxAttempts > 0 && job.Attempt < job.MaxAttempts,
-		Err:         err,
-		RequestID:   reqID,
-	})
+	if isPreMiddlewareRiverError(err) {
+		_, reqID := extractJobMetadata(ctx, job.Metadata)
+		telemetry.CaptureJobError(ctx, telemetry.JobErrorReport{
+			JobID:       job.ID,
+			JobKind:     job.Kind,
+			Queue:       job.Queue,
+			Attempt:     job.Attempt,
+			MaxAttempts: job.MaxAttempts,
+			WillRetry:   job.MaxAttempts > 0 && job.Attempt < job.MaxAttempts,
+			Err:         err,
+			RequestID:   reqID,
+		})
+	}
+	if h != nil && h.reg != nil && !IsSnooze(err) && !IsCancel(err) && job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts {
+		if handled, discardErr := h.reg.invokeErrorDiscard(ctx, job, err); handled {
+			h.recordDiscardOutcome(ctx, job, discardErr)
+		}
+	}
 	return nil
 }
 
@@ -322,9 +332,30 @@ func (h *riverErrorHandler) HandlePanic(ctx context.Context, job *rivertype.JobR
 		return nil
 	}
 	if job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts {
-		h.reg.invokePanicDiscard(ctx, job, panicVal)
+		if handled, discardErr := h.reg.invokePanicDiscard(ctx, job, panicVal); handled {
+			h.recordDiscardOutcome(ctx, job, discardErr)
+		}
 	}
 	return nil
+}
+
+func (h *riverErrorHandler) recordDiscardOutcome(ctx context.Context, job *rivertype.JobRow, discardErr error) {
+	logger := h.reg.currentLogger()
+	if discardErr != nil && logger != nil {
+		logger.ErrorContext(context.WithoutCancel(ctx), "jobs_on_discard_failed",
+			slog.String("job_kind", job.Kind),
+			slog.Int64("job_id", job.ID),
+			slog.Int("attempt", job.Attempt),
+			slog.String("error", discardErr.Error()),
+		)
+	}
+	if markErr := markRiverJobDiscardMetadata(ctx, h.pool, h.riverSchema, job.ID, discardErr); markErr != nil && logger != nil {
+		logger.WarnContext(context.WithoutCancel(ctx), "jobs_on_discard_metadata_mark_failed",
+			slog.String("job_kind", job.Kind),
+			slog.Int64("job_id", job.ID),
+			slog.String("error", markErr.Error()),
+		)
+	}
 }
 
 func extractJobMetadata(ctx context.Context, rawMetadata []byte) (trace.SpanContext, string) {

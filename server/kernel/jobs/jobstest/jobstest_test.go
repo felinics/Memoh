@@ -82,7 +82,11 @@ func (scanTargetArgs) InsertPolicy() jobs.InsertOpts {
 	return jobs.InsertOpts{
 		Queue:       "contract_exec",
 		MaxAttempts: 3,
-		Unique:      &jobs.UniqueOpts{ByArgs: true},
+		Unique: &jobs.UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: time.Hour,
+			ByState:  jobs.SweeperCooldownUniqueStates(),
+		},
 	}
 }
 

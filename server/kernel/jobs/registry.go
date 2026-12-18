@@ -18,6 +18,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -72,7 +73,8 @@ type Registry struct {
 	taskDefaults     map[string]InsertOpts
 	executors        map[string]func(ctx context.Context, args JobArgs, meta ExecMeta) error
 	retryCalculators map[string]func(args JobArgs, meta ExecMeta) (time.Time, error)
-	panicDiscarders  map[string]func(ctx context.Context, row *rivertype.JobRow, panicVal any)
+	errorDiscarders  map[string]func(ctx context.Context, row *rivertype.JobRow, lastErr error) error
+	panicDiscarders  map[string]func(ctx context.Context, row *rivertype.JobRow, panicVal any) error
 	periodicEntries  []periodicScheduleEntry
 	periodicRecords  []periodicRecord
 	periodicIDSet    map[string]bool
@@ -130,7 +132,8 @@ func NewRegistry() *Registry {
 		taskDefaults:     make(map[string]InsertOpts),
 		executors:        make(map[string]func(ctx context.Context, args JobArgs, meta ExecMeta) error),
 		retryCalculators: make(map[string]func(args JobArgs, meta ExecMeta) (time.Time, error)),
-		panicDiscarders:  make(map[string]func(ctx context.Context, row *rivertype.JobRow, panicVal any)),
+		errorDiscarders:  make(map[string]func(ctx context.Context, row *rivertype.JobRow, lastErr error) error),
+		panicDiscarders:  make(map[string]func(ctx context.Context, row *rivertype.JobRow, panicVal any) error),
 		periodicIDSet:    make(map[string]bool),
 		periodicRunners:  make(map[string]func(ctx context.Context) error),
 		fanoutRunners:    make(map[string]periodicExecEntry),
@@ -415,17 +418,47 @@ func (r *Registry) snapshotPeriodicEntries() []periodicScheduleEntry {
 	return slices.Clone(r.periodicEntries)
 }
 
-func (r *Registry) invokePanicDiscard(ctx context.Context, row *rivertype.JobRow, panicVal any) {
+func (r *Registry) discardKinds() []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if len(r.errorDiscarders) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.errorDiscarders))
+	for kind := range r.errorDiscarders {
+		out = append(out, kind)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (r *Registry) invokeErrorDiscard(ctx context.Context, row *rivertype.JobRow, lastErr error) (bool, error) {
 	if r == nil || row == nil {
-		return
+		return false, nil
+	}
+	r.mu.RLock()
+	fn, ok := r.errorDiscarders[row.Kind]
+	r.mu.RUnlock()
+	if !ok {
+		return false, nil
+	}
+	return true, fn(ctx, row, lastErr)
+}
+
+func (r *Registry) invokePanicDiscard(ctx context.Context, row *rivertype.JobRow, panicVal any) (bool, error) {
+	if r == nil || row == nil {
+		return false, nil
 	}
 	r.mu.RLock()
 	fn, ok := r.panicDiscarders[row.Kind]
 	r.mu.RUnlock()
 	if !ok {
-		return
+		return false, nil
 	}
-	fn(ctx, row, panicVal)
+	return true, fn(ctx, row, panicVal)
 }
 
 func (r *Registry) validateQueuesLocked() []error {
@@ -472,10 +505,12 @@ func (r *Registry) validateTaskRecoveryLocked(rec taskRecord) []error {
 		if scannerID == "" {
 			return []error{fmt.Errorf("jobs: task %q with RecoverySweeper must set non-empty Recovery.ScannerID", rec.kind)}
 		}
+		var errs []error
 		if !r.periodicIDSet[scannerID] {
-			return []error{fmt.Errorf("jobs: task %q Recovery.ScannerID %q is not a registered periodic job", rec.kind, scannerID)}
+			errs = append(errs, fmt.Errorf("jobs: task %q Recovery.ScannerID %q is not a registered periodic job", rec.kind, scannerID))
 		}
-		return nil
+		errs = append(errs, validateSweeperCooldownUnique(rec.kind, r.taskDefaults[rec.kind].Unique)...)
+		return errs
 	case RecoveryOnDiscard:
 		if !rec.hasDiscard {
 			return []error{fmt.Errorf("jobs: task %q with RecoveryOnDiscard must provide a non-nil OnDiscard handler", rec.kind)}
@@ -538,14 +573,67 @@ func (w *taskWorker[T]) NextRetry(rjob *river.Job[T]) time.Time {
 }
 
 // Work converts the River job row into a facade Job[T], populates ScopedJobArgs diagnostic
-// tags, and runs Handle plus automatic OnDiscard handling without intercepting panics so
-// original panic stack frames remain intact for telemetry and River JobExecutor.
+// tags, and runs Handle. Explicit Cancel(err) and remote cancellations trigger OnDiscard here
+// because River skips ErrorHandler.HandleError for cancelled jobs; non-cancel final-attempt
+// errors defer OnDiscard to riverErrorHandler.HandleError so River soft-stop interruptions never
+// fire OnDiscard prematurely while preserving original panic unwinding.
 func (w *taskWorker[T]) Work(ctx context.Context, rjob *river.Job[T]) error {
 	applyScopedJobArgsTags(ctx, rjob.Args)
-	return w.execute(ctx, jobFromRiver(rjob))
+	return w.executeRiver(ctx, jobFromRiver(rjob))
 }
 
-func (w *taskWorker[T]) execute(ctx context.Context, job Job[T]) error {
+func (w *taskWorker[T]) executeRiver(ctx context.Context, job Job[T]) error {
+	if w.handle == nil {
+		return errors.New("jobs: task handler must not be nil")
+	}
+	err := w.invokeRiverHandle(ctx, job)
+	if err == nil {
+		return nil
+	}
+	isCancel := IsCancel(err)
+	isRemoteCancel := !isCancel && errors.Is(context.Cause(ctx), rivertype.ErrJobCancelledRemotely)
+	if IsSnooze(err) && !isRemoteCancel {
+		return err
+	}
+	if w.onDiscard != nil && (isCancel || isRemoteCancel) {
+		causeErr := err
+		if isRemoteCancel {
+			causeErr = context.Cause(ctx)
+		}
+		discardErr := runOnDiscardError(ctx, job, causeErr, w.onDiscard)
+		if discardErr == nil {
+			_ = river.MetadataSet(ctx, metadataKeyOnDiscardDone, true)
+			return err
+		}
+		_ = river.MetadataSet(ctx, metadataKeyOnDiscardPending, true)
+		return errors.Join(err, fmt.Errorf("jobs: on_discard (%s): %w", job.Args.Kind(), discardErr))
+	}
+	// Pre-stage pending metadata before River's retried JobSetStateDiscarded commits so a
+	// transient DB outage during HandleError still leaves the discarded row reconcilable.
+	if w.onDiscard != nil && job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts {
+		_ = river.MetadataSet(ctx, metadataKeyOnDiscardPending, true)
+	}
+	return err
+}
+
+func (w *taskWorker[T]) invokeRiverHandle(ctx context.Context, job Job[T]) error {
+	if w.onDiscard == nil || job.MaxAttempts <= 0 || job.Attempt < job.MaxAttempts {
+		return w.handle(ctx, job)
+	}
+	// Pre-stage pending metadata before a final-attempt panic unwinds so River's retried
+	// JobSetStateDiscarded persists the marker even if HandlePanic hits a transient DB outage.
+	completed := false
+	defer func() {
+		if !completed {
+			_ = river.MetadataSet(ctx, metadataKeyOnDiscardPending, true)
+		}
+	}()
+	err := w.handle(ctx, job)
+	completed = true
+	return err
+}
+
+func (w *taskWorker[T]) executeInMemory(ctx context.Context, job Job[T]) error {
 	if w.handle == nil {
 		return errors.New("jobs: task handler must not be nil")
 	}
@@ -554,9 +642,7 @@ func (w *taskWorker[T]) execute(ctx context.Context, job Job[T]) error {
 		return err
 	}
 	if w.onDiscard != nil && shouldTriggerDiscard(err, job.Attempt, job.MaxAttempts) {
-		discardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultDiscardTimeout)
-		defer cancel()
-		if discardErr := w.onDiscard(discardCtx, job, err); discardErr != nil {
+		if discardErr := runOnDiscardError(ctx, job, err, w.onDiscard); discardErr != nil {
 			return errors.Join(err, fmt.Errorf("jobs: on_discard (%s): %w", job.Args.Kind(), discardErr))
 		}
 	}
@@ -589,22 +675,38 @@ func registerTaskHooks[T JobArgs](
 	}
 	if spec.OnDiscard != nil {
 		onDiscard := spec.OnDiscard
-		reg.panicDiscarders[kind] = func(ctx context.Context, row *rivertype.JobRow, panicVal any) {
-			var args T
-			if len(row.EncodedArgs) > 0 {
-				if err := json.Unmarshal(row.EncodedArgs, &args); err != nil {
-					return
-				}
+		reg.errorDiscarders[kind] = func(ctx context.Context, row *rivertype.JobRow, lastErr error) error {
+			args, err := decodeDiscardJobArgs[T](kind, "on_discard", row.EncodedArgs)
+			if err != nil {
+				return err
 			}
-			runOnDiscardOnPanic(ctx, jobFromRow(row, args), panicVal, onDiscard)
+			return runOnDiscardError(ctx, jobFromRow(row, args), lastErr, onDiscard)
+		}
+		reg.panicDiscarders[kind] = func(ctx context.Context, row *rivertype.JobRow, panicVal any) error {
+			args, err := decodeDiscardJobArgs[T](kind, "panic on_discard", row.EncodedArgs)
+			if err != nil {
+				return err
+			}
+			return runOnDiscardOnPanic(ctx, jobFromRow(row, args), panicVal, onDiscard)
 		}
 	}
+}
+
+func decodeDiscardJobArgs[T JobArgs](kind, stage string, encoded []byte) (T, error) {
+	var args T
+	if len(encoded) == 0 {
+		return args, nil
+	}
+	if err := json.Unmarshal(encoded, &args); err != nil {
+		return args, fmt.Errorf("jobs: decode args for %s (%s): %w", stage, kind, err)
+	}
+	return args, nil
 }
 
 func executeInMemoryTask[T JobArgs](ctx context.Context, w *taskWorker[T], job Job[T]) error {
 	applyScopedJobArgsTags(ctx, job.Args)
 	if w.onDiscard == nil || job.MaxAttempts <= 0 || job.Attempt < job.MaxAttempts {
-		return w.execute(ctx, job)
+		return w.executeInMemory(ctx, job)
 	}
 	// In-memory Execute has no River JobExecutor to call riverErrorHandler.HandlePanic,
 	// so invoke OnDiscard on final-attempt panic here while preserving untouched unwinding in River Work.
@@ -614,12 +716,23 @@ func executeInMemoryTask[T JobArgs](ctx context.Context, w *taskWorker[T], job J
 			return
 		}
 		rec := recover()
-		runOnDiscardOnPanic(ctx, job, rec, w.onDiscard)
+		_ = runOnDiscardOnPanic(ctx, job, rec, w.onDiscard)
 		panic(rec)
 	}()
-	err := w.execute(ctx, job)
+	err := w.executeInMemory(ctx, job)
 	returned = true
 	return err
+}
+
+func runOnDiscardError[T JobArgs](
+	ctx context.Context,
+	job Job[T],
+	lastErr error,
+	onDiscard func(ctx context.Context, job Job[T], lastErr error) error,
+) error {
+	discardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultDiscardTimeout)
+	defer cancel()
+	return onDiscard(discardCtx, job, lastErr)
 }
 
 func runOnDiscardOnPanic[T JobArgs](
@@ -627,12 +740,14 @@ func runOnDiscardOnPanic[T JobArgs](
 	job Job[T],
 	panicVal any,
 	onDiscard func(ctx context.Context, job Job[T], lastErr error) error,
-) {
+) (retErr error) {
 	discardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultDiscardTimeout)
 	defer cancel()
 	defer func() {
 		// Prevent a panicking OnDiscard callback from masking the original handler panic.
-		_ = recover()
+		if nested := recover(); nested != nil {
+			retErr = fmt.Errorf("jobs: on_discard panicked (%s): %v", job.Args.Kind(), nested)
+		}
 	}()
 	var panicErr error
 	if recErr, ok := panicVal.(error); ok {
@@ -640,7 +755,23 @@ func runOnDiscardOnPanic[T JobArgs](
 	} else {
 		panicErr = fmt.Errorf("jobs: task %s panicked: %v", job.Args.Kind(), panicVal)
 	}
-	_ = onDiscard(discardCtx, job, panicErr)
+	return onDiscard(discardCtx, job, panicErr)
+}
+
+func validateSweeperCooldownUnique(kind string, u *UniqueOpts) []error {
+	if u == nil || !u.ByArgs || u.ByPeriod <= 0 {
+		return []error{fmt.Errorf(
+			"jobs: task %q with RecoverySweeper must configure InsertPolicy().Unique with ByArgs=true and ByPeriod > 0",
+			kind,
+		)}
+	}
+	if !slices.Contains(u.ByState, JobStateDiscarded) || !slices.Contains(u.ByState, JobStateCancelled) {
+		return []error{fmt.Errorf(
+			"jobs: task %q with RecoverySweeper must include JobStateDiscarded and JobStateCancelled in InsertPolicy().Unique.ByState",
+			kind,
+		)}
+	}
+	return nil
 }
 
 func applyScopedJobArgsTags[T JobArgs](ctx context.Context, args T) {
@@ -746,11 +877,15 @@ func coerceJobArgs[T JobArgs](args JobArgs) (T, error) {
 }
 
 func buildRiverConfig(reg *Registry, cfg WorkerConfig) (*river.Config, error) {
-	riverCfg, _, err := buildRiverConfigWithSchemas(reg, cfg)
+	riverCfg, _, err := buildRiverConfigForWorker(nil, reg, cfg)
 	return riverCfg, err
 }
 
 func buildRiverConfigWithSchemas(reg *Registry, cfg WorkerConfig) (*river.Config, string, error) {
+	return buildRiverConfigForWorker(nil, reg, cfg)
+}
+
+func buildRiverConfigForWorker(pool *db.Pool, reg *Registry, cfg WorkerConfig) (*river.Config, string, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, "", err
 	}
@@ -792,7 +927,7 @@ func buildRiverConfigWithSchemas(reg *Registry, cfg WorkerConfig) (*river.Config
 		Queues:                      qCfg,
 		Workers:                     workersBundle,
 		Middleware:                  []rivertype.Middleware{newOTelWorkerMiddleware(cfg.MeterProvider, cfg.TracerProvider, workerLogger)},
-		ErrorHandler:                &riverErrorHandler{reg: reg},
+		ErrorHandler:                &riverErrorHandler{reg: reg, pool: pool, riverSchema: riverSchema},
 		PollOnly:                    true, // Avoids session-pinned LISTEN/NOTIFY; compatible with cloud-managed transaction pooling.
 		FetchPollInterval:           cfg.FetchPollInterval,
 		FetchCooldown:               cfg.FetchCooldown,

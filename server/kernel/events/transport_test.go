@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -635,5 +636,95 @@ func TestConnectIngressRejectsUntrimmedSourceAndEventTypeAndCompactsPayload(t *t
 	}
 	if string(outbox.Payload) != `{"a":1,"b":[2,3]}` {
 		t.Fatalf("enqueued OutboxEventJobArgs.Payload = %q, want canonical compact JSON %q", string(outbox.Payload), `{"a":1,"b":[2,3]}`)
+	}
+}
+
+func TestIngressHandlerTopologyStampsExpectedConsumersForSkewProtection(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	internalSecret := config.NewSecret("test-internal-shared-secret")
+	peerSecret := config.NewSecret("test-peer-agent-secret")
+
+	regV2 := events.NewSubscriberRegistry()
+	regV2.Register(events.Subscriber{
+		Name:       "sub.z",
+		EventTypes: []string{"agentcore.run.completed.v1"},
+		Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+	})
+	regV2.Register(events.Subscriber{
+		Name:       "sub.a",
+		EventTypes: []string{"agentcore.run.completed.v1"},
+		Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+	})
+
+	enq := &jobstest.FakeEnqueuer{}
+	handler := events.NewIngressHandler(
+		enq,
+		[]events.IngressPeerPolicy{{
+			Name:                "agentcore",
+			SharedSecret:        peerSecret,
+			AllowedSources:      []string{"memoh.agentcore"},
+			AllowedTypePrefixes: []string{"agentcore."},
+		}},
+		events.WithIngressTopology(regV2),
+	)
+
+	router := httpkit.NewRouter()
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret))
+	reg.Use(rpckit.NewAuthInterceptor(reg))
+	events.MountIngressService(reg, router, handler)
+
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	cliCfg := rpckit.DefaultClientConfig(srv.URL)
+	cliCfg.SharedSecret = internalSecret
+	rawClient := eventsingressv1connect.NewEventIngressServiceClient(
+		rpckit.NewClientWithInterceptors(srv.Client(), srv.URL, []connect.ClientInterceptor{rpckit.NewClientInterceptor(cliCfg)}),
+	)
+
+	callCtx, info := connect.NewClientContext(ctx)
+	info.RequestHeader().Set(events.HeaderEventPeer, "agentcore")
+	info.RequestHeader().Set(events.HeaderEventPeerAuth, peerSecret.ExposeSecret())
+	if _, err := rawClient.Deliver(callCtx, &eventsingressv1.DeliverRequest{
+		SpecVersion: events.CloudEventsSpecVersion,
+		EventId:     uuid.NewV7().String(),
+		Source:      "memoh.agentcore",
+		EventType:   "agentcore.run.completed.v1",
+		Scope:       eventsingressv1.EventScope_EVENT_SCOPE_GLOBAL,
+		PayloadJson: []byte(`{"ok":true}`),
+	}); err != nil {
+		t.Fatalf("Deliver failed: %v", err)
+	}
+
+	if len(enq.Enqueued()) != 1 {
+		t.Fatalf("enqueued count = %d, want 1", len(enq.Enqueued()))
+	}
+	outbox, ok := enq.Enqueued()[0].Args.(events.OutboxEventJobArgs)
+	if !ok {
+		t.Fatalf("enqueued args = %T, want OutboxEventJobArgs", enq.Enqueued()[0].Args)
+	}
+	if !outbox.LocalOnly {
+		t.Fatal("expected ingress OutboxEventJobArgs.LocalOnly = true")
+	}
+	if !slices.Equal(outbox.ExpectedConsumers, []string{"sub.a", "sub.z"}) {
+		t.Fatalf("ExpectedConsumers = %v, want sorted [sub.a sub.z]", outbox.ExpectedConsumers)
+	}
+
+	// An older vN RelayWorker missing sub.z MUST snooze instead of completing and dropping sub.z.
+	regV1 := events.NewSubscriberRegistry()
+	regV1.Register(events.Subscriber{
+		Name:       "sub.a",
+		EventTypes: []string{"agentcore.run.completed.v1"},
+		Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+	})
+	v1Enq := &jobstest.FakeEnqueuer{}
+	relayV1 := events.NewRelayWorker(nil, v1Enq, regV1, events.WithRelaySkewSnooze(2*time.Second, 3))
+	if err := relayV1.Handle(ctx, jobs.Job[events.OutboxEventJobArgs]{Args: outbox}); !jobs.IsSnooze(err) {
+		t.Fatalf("older RelayWorker on ingress skewed event err = %v, want jobs.Snooze", err)
+	}
+	if len(v1Enq.Items) != 0 {
+		t.Fatalf("older RelayWorker must not partially fan out before skew snooze budget expires, got %d items", len(v1Enq.Items))
 	}
 }

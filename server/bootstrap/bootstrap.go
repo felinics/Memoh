@@ -176,6 +176,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	core, resolvedExt, err := assembleCore(coreConfigs{
 		security:            resolvedCfg.Security,
 		notifications:       resolvedCfg.Notifications,
+		events:              resolvedCfg.Events,
 		iam:                 resolvedCfg.IAM,
 		i18n:                resolvedCfg.I18N,
 		env:                 resolvedCfg.Env,
@@ -193,7 +194,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	siteMod := buildSiteModule(resolvedCfg, core.iam, core.localeMatcher, core.container, resolvedExt, deps.Pool != nil, deps.MeterProvider)
 	core.container.Add(siteMod)
 
-	mountAssemblyPlanes(resolvedCfg, deps, core.container, resolvedExt, planes)
+	mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, resolvedExt, planes)
 
 	return buildAssembly(core, planes, siteMod, deps), nil
 }

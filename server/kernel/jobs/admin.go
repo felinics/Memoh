@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -120,26 +121,47 @@ func (c *Client) CancelJobTx(ctx context.Context, tx db.WriteTx, jobID int64) (J
 	return jobInfoFromRow(row), nil
 }
 
-// RetryJob marks a non-running job immediately available for retry, returning ErrJobNotFound if absent.
+// RetryJob marks a non-running job immediately available for retry, clearing any prior discard
+// reconciliation metadata atomically, and returning ErrJobNotFound if absent.
 func (c *Client) RetryJob(ctx context.Context, jobID int64) (JobInfo, error) {
 	if c == nil || c.river == nil {
 		return JobInfo{}, errors.New("jobs: RetryJob requires a non-nil client")
 	}
-	row, err := c.river.JobRetry(ctx, jobID)
+	if c.pool == nil {
+		row, err := c.river.JobRetry(ctx, jobID)
+		if err != nil {
+			return JobInfo{}, mapJobErr("RetryJob", jobID, err)
+		}
+		return jobInfoFromRow(row), nil
+	}
+	tx, err := c.pool.RawPool().Begin(ctx)
 	if err != nil {
-		return JobInfo{}, mapJobErr("RetryJob", jobID, err)
+		return JobInfo{}, fmt.Errorf("jobs: RetryJob (%d): begin tx: %w", jobID, err)
+	}
+	defer rollbackTx(ctx, tx)
+	row, err := c.retryJobPgxTx(ctx, tx, "RetryJob", jobID)
+	if err != nil {
+		return JobInfo{}, err
+	}
+	if commitErr := tx.Commit(ctx); commitErr != nil {
+		return JobInfo{}, fmt.Errorf("jobs: RetryJob (%d): commit tx: %w", jobID, commitErr)
 	}
 	return jobInfoFromRow(row), nil
 }
 
-// RetryJobTx marks a non-running job immediately available for retry inside tx, returning ErrJobNotFound if absent.
+// RetryJobTx marks a non-running job immediately available for retry inside tx, clearing any prior
+// discard reconciliation metadata atomically, and returning ErrJobNotFound if absent.
 func (c *Client) RetryJobTx(ctx context.Context, tx db.WriteTx, jobID int64) (JobInfo, error) {
 	if c == nil || c.river == nil {
 		return JobInfo{}, errors.New("jobs: RetryJobTx requires a non-nil client")
 	}
-	row, err := c.river.JobRetryTx(ctx, raw.UnwrapWriteTx(tx), jobID)
+	pgxTx := raw.UnwrapWriteTx(tx)
+	if pgxTx == nil {
+		return JobInfo{}, errors.New("jobs: RetryJobTx requires a non-nil tx")
+	}
+	row, err := c.retryJobPgxTx(ctx, pgxTx, "RetryJobTx", jobID)
 	if err != nil {
-		return JobInfo{}, mapJobErr("RetryJobTx", jobID, err)
+		return JobInfo{}, err
 	}
 	return jobInfoFromRow(row), nil
 }
@@ -207,6 +229,27 @@ func (c *Client) ListQueues(ctx context.Context, limit int) ([]QueueInfo, error)
 		out[i] = queueInfoFromRiver(q)
 	}
 	return out, nil
+}
+
+func (c *Client) retryJobPgxTx(ctx context.Context, tx pgx.Tx, op string, jobID int64) (*rivertype.JobRow, error) {
+	row, err := c.river.JobRetryTx(ctx, tx, jobID)
+	if err != nil {
+		return nil, mapJobErr(op, jobID, err)
+	}
+	if row.State != rivertype.JobStateAvailable || !hasDiscardReconcileMetadata(row.Metadata) {
+		return row, nil
+	}
+	schema := strings.TrimSpace(c.schema)
+	if schema == "" {
+		schema = defaultSchemaName
+	}
+	jobTable := pgx.Identifier{schema, riverJobTableName}.Sanitize()
+	var updatedMeta []byte
+	if scanErr := tx.QueryRow(ctx, fmt.Sprintf(tmplClearOnDiscardMetadata, jobTable), row.ID).Scan(&updatedMeta); scanErr != nil {
+		return nil, fmt.Errorf("jobs: %s (%d): clear discard metadata: %w", op, jobID, scanErr)
+	}
+	row.Metadata = updatedMeta
+	return row, nil
 }
 
 func mapJobErr(op string, jobID int64, err error) error {

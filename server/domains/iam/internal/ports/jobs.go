@@ -15,6 +15,8 @@ const (
 	TeamPurgeSweeperID = "iam.team_purge_sweeper"
 	// TeamPurgeMaxAttempts is the retry budget for deferred team deletion purge jobs.
 	TeamPurgeMaxAttempts = 4
+	// TeamPurgeUniquePeriod bounds poison-pill re-enqueue cooldown for the team purge recovery sweeper.
+	TeamPurgeUniquePeriod = time.Hour
 	// CleanupJobID is the periodic cleanup task identifier for expired IAM operational state.
 	CleanupJobID = "iam.cleanup"
 )
@@ -54,21 +56,16 @@ func (a TeamPurgeJobArgs) LogScope() (string, string) {
 	return a.TeamID.String(), ""
 }
 
-// InsertPolicy returns the canonical River queue, attempt budget, and active-state uniqueness policy for TeamPurgeJobArgs.
+// InsertPolicy returns the canonical River queue, attempt budget, and poison-pill cooldown uniqueness policy for TeamPurgeJobArgs.
 func (TeamPurgeJobArgs) InsertPolicy() jobs.InsertOpts {
 	return jobs.InsertOpts{
 		Queue:       jobs.QueueDefault,
 		MaxAttempts: TeamPurgeMaxAttempts,
 		Unique: &jobs.UniqueOpts{
-			ByArgs:  true,
-			ByQueue: true,
-			ByState: []jobs.JobState{
-				jobs.JobStateAvailable,
-				jobs.JobStatePending,
-				jobs.JobStateRunning,
-				jobs.JobStateRetryable,
-				jobs.JobStateScheduled,
-			},
+			ByArgs:   true,
+			ByPeriod: TeamPurgeUniquePeriod,
+			ByQueue:  true,
+			ByState:  jobs.SweeperCooldownUniqueStates(),
 		},
 	}
 }

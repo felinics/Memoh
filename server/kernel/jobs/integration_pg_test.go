@@ -16,6 +16,9 @@ import (
 
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/attribute"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
@@ -62,6 +65,14 @@ type (
 		Tag string `json:"tag"`
 	}
 
+	pgSoftStopDiscardArgs struct {
+		Key string `json:"key"`
+	}
+
+	pgReconcileDiscardArgs struct {
+		Key string `json:"key"`
+	}
+
 	syncLogBuffer struct {
 		mu  sync.Mutex
 		buf bytes.Buffer
@@ -80,14 +91,16 @@ func (b *syncLogBuffer) String() string {
 	return b.buf.String()
 }
 
-func (pgScopedJobArgs) Kind() string     { return "test.pg_scoped" }
-func (pgUniqueJobArgs) Kind() string     { return "test.pg_unique" }
-func (pgPoisonPillArgs) Kind() string    { return "test.pg_poison_pill" }
-func (pgBackoffJobArgs) Kind() string    { return "test.pg_backoff" }
-func (pgSnoozeJobArgs) Kind() string     { return "test.pg_snooze" }
-func (pgCancelDiscardArgs) Kind() string { return "test.pg_cancel_discard" }
-func (pgErrorDiscardArgs) Kind() string  { return "test.pg_error_discard" }
-func (pgPanicJobArgs) Kind() string      { return "test.pg_panic" }
+func (pgScopedJobArgs) Kind() string        { return "test.pg_scoped" }
+func (pgUniqueJobArgs) Kind() string        { return "test.pg_unique" }
+func (pgPoisonPillArgs) Kind() string       { return "test.pg_poison_pill" }
+func (pgBackoffJobArgs) Kind() string       { return "test.pg_backoff" }
+func (pgSnoozeJobArgs) Kind() string        { return "test.pg_snooze" }
+func (pgCancelDiscardArgs) Kind() string    { return "test.pg_cancel_discard" }
+func (pgErrorDiscardArgs) Kind() string     { return "test.pg_error_discard" }
+func (pgPanicJobArgs) Kind() string         { return "test.pg_panic" }
+func (pgSoftStopDiscardArgs) Kind() string  { return "test.pg_soft_stop_discard" }
+func (pgReconcileDiscardArgs) Kind() string { return "test.pg_reconcile_discard" }
 
 func (pgScopedJobArgs) InsertPolicy() InsertOpts {
 	return InsertOpts{Queue: QueueDefault, MaxAttempts: 2}
@@ -101,7 +114,11 @@ func (pgUniqueJobArgs) InsertPolicy() InsertOpts {
 	return InsertOpts{
 		Queue:       QueueDefault,
 		MaxAttempts: 3,
-		Unique:      &UniqueOpts{ByArgs: true},
+		Unique: &UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: time.Hour,
+			ByState:  SweeperCooldownUniqueStates(),
+		},
 	}
 }
 
@@ -141,6 +158,14 @@ func (pgErrorDiscardArgs) InsertPolicy() InsertOpts {
 }
 
 func (pgPanicJobArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{Queue: QueueDefault, MaxAttempts: 2}
+}
+
+func (pgSoftStopDiscardArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{Queue: QueueDefault, MaxAttempts: 1}
+}
+
+func (pgReconcileDiscardArgs) InsertPolicy() InsertOpts {
 	return InsertOpts{Queue: QueueDefault, MaxAttempts: 2}
 }
 
@@ -1145,5 +1170,1210 @@ func TestMultiWorkerPeriodicContentionFanoutRescanAndRunLoopPanicSurvivalPostgre
 	}
 	if rec.LastEnqueuedJobID == nil || rec.LastJobState != JobStateCompleted {
 		t.Fatalf("expected completed River job enrichment from %s.river_job, got: %+v", isolatedRiver, rec)
+	}
+}
+
+func startJobsTemplateCluster(t *testing.T) *dbtest.TemplateCluster {
+	t.Helper()
+	return dbtest.StartCluster(t, dbtest.ClusterSpec{
+		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
+			if err := db.MigrateUp(migCtx, cfg, migrations.FS, "."); err != nil {
+				return err
+			}
+			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
+				LockNamespace: "test.kernel.river",
+				WorkerRoles:   []string{"role_worker"},
+				EnqueuerRoles: []string{"role_app_tenant"},
+				ReadOnlyRoles: []string{"role_admin_ro"},
+			})
+		},
+	})
+}
+
+func TestSoftStopDoesNotTriggerOnDiscardPrematurely(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	ctx := t.Context()
+	cluster := startJobsTemplateCluster(t)
+	td := cluster.NewDatabase(t)
+	pools := td.OpenRolePools(t)
+
+	var (
+		discardCalls atomic.Int32
+		startedOnce  sync.Once
+		startedCh    = make(chan struct{})
+	)
+	reg1 := NewRegistry()
+	reg1.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg1, TaskSpec[pgSoftStopDiscardArgs]{
+		Timeout:  30 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(jobCtx context.Context, _ Job[pgSoftStopDiscardArgs]) error {
+			startedOnce.Do(func() { close(startedCh) })
+			<-jobCtx.Done()
+			return jobCtx.Err()
+		},
+		OnDiscard: func(context.Context, Job[pgSoftStopDiscardArgs], error) error {
+			discardCalls.Add(1)
+			return nil
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.FetchPollInterval = 25 * time.Millisecond
+	cfg.FetchCooldown = 10 * time.Millisecond
+	cfg.DrainTimeout = 5 * time.Second
+	cfg.LeaderElectionDisabled = true
+
+	c1, err := NewWorkerClient(pools.Worker, reg1, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient(c1): %v", err)
+	}
+	res, err := c1.Insert(ctx, pgSoftStopDiscardArgs{Key: "soft-stop-1"}, nil)
+	if err != nil {
+		t.Fatalf("Insert: %v", err)
+	}
+	if startErr := c1.Start(ctx); startErr != nil {
+		t.Fatalf("c1.Start: %v", startErr)
+	}
+
+	select {
+	case <-startedCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for job attempt 1 to start")
+	}
+
+	// StopAndCancel injects River's soft-stop ErrStop cause on the final attempt (attempt 1 of 1).
+	stopCtx, cancelStop := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelStop()
+	if stopErr := c1.StopAndCancel(stopCtx); stopErr != nil {
+		t.Fatalf("c1.StopAndCancel: %v", stopErr)
+	}
+
+	if got := discardCalls.Load(); got != 0 {
+		t.Fatalf("OnDiscard invoked %d times during soft-stop, want 0", got)
+	}
+	gotJob, err := c1.GetJob(ctx, res.JobID)
+	if err != nil {
+		t.Fatalf("GetJob after soft-stop: %v", err)
+	}
+	if gotJob.State != JobStateAvailable || gotJob.Attempt != 0 {
+		t.Fatalf("job after soft-stop = (state=%s, attempt=%d), want (available, 0)", gotJob.State, gotJob.Attempt)
+	}
+
+	// Second worker picks up the interrupted job and fails genuinely -> OnDiscard runs exactly once.
+	reg2 := NewRegistry()
+	reg2.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg2, TaskSpec[pgSoftStopDiscardArgs]{
+		Timeout:  30 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(context.Context, Job[pgSoftStopDiscardArgs]) error {
+			return errors.New("genuine final failure")
+		},
+		OnDiscard: func(context.Context, Job[pgSoftStopDiscardArgs], error) error {
+			discardCalls.Add(1)
+			return nil
+		},
+	})
+	c2, err := NewWorkerClient(pools.Worker, reg2, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient(c2): %v", err)
+	}
+	if startErr := c2.Start(ctx); startErr != nil {
+		t.Fatalf("c2.Start: %v", startErr)
+	}
+	defer func() {
+		stop2, cancel2 := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel2()
+		_ = c2.Stop(stop2)
+	}()
+	if idleErr := c2.WaitUntilIdle(ctx, 10*time.Second); idleErr != nil {
+		t.Fatalf("c2.WaitUntilIdle: %v", idleErr)
+	}
+
+	if got := discardCalls.Load(); got != 1 {
+		t.Fatalf("OnDiscard count after genuine discard = %d, want 1", got)
+	}
+	finalJob, err := c2.GetJob(ctx, res.JobID)
+	if err != nil {
+		t.Fatalf("GetJob after genuine discard: %v", err)
+	}
+	if finalJob.State != JobStateDiscarded {
+		t.Fatalf("final job state = %s, want discarded", finalJob.State)
+	}
+	var doneMarked bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT metadata ? 'memoh_on_discard_done' FROM public.river_job WHERE id = $1`,
+		res.JobID,
+	).Scan(&doneMarked); err != nil || !doneMarked {
+		t.Fatalf("expected memoh_on_discard_done metadata flag after normal OnDiscard, got (%v, %v)", doneMarked, err)
+	}
+	if extraReconciled, recErr := c2.ReconcileDiscardedOnce(ctx); recErr != nil || extraReconciled != 0 {
+		t.Fatalf("ReconcileDiscardedOnce after completed OnDiscard = (%d, %v), want (0, nil)", extraReconciled, recErr)
+	}
+}
+
+func TestDiscardReconcilerHealsRescuerDiscardedAndExplainIndex(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	ctx := t.Context()
+	cluster := startJobsTemplateCluster(t)
+	td := cluster.NewDatabase(t)
+	pools := td.OpenRolePools(t)
+
+	var (
+		mu             sync.Mutex
+		discardedKeys  []string
+		discardErrMsgs []string
+		failFirstKey   = "transient-discard"
+		transientFails atomic.Int32
+		barrierArmed   atomic.Bool
+		barrierEntered = make(chan struct{}, 2)
+		barrierRelease = make(chan struct{})
+	)
+
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg, TaskSpec[pgReconcileDiscardArgs]{
+		Timeout:  15 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(context.Context, Job[pgReconcileDiscardArgs]) error {
+			return errors.New("handler fail")
+		},
+		OnDiscard: func(_ context.Context, job Job[pgReconcileDiscardArgs], lastErr error) error {
+			if job.Args.Key == "concurrent-rescued" && barrierArmed.Load() {
+				barrierEntered <- struct{}{}
+				<-barrierRelease
+			}
+			if job.Args.Key == failFirstKey && transientFails.Add(1) == 1 {
+				return errors.New("transient on_discard db error")
+			}
+			mu.Lock()
+			discardedKeys = append(discardedKeys, job.Args.Key)
+			if lastErr != nil {
+				discardErrMsgs = append(discardErrMsgs, lastErr.Error())
+			}
+			mu.Unlock()
+			return nil
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.FetchPollInterval = 25 * time.Millisecond
+	cfg.FetchCooldown = 10 * time.Millisecond
+	cfg.DrainTimeout = 5 * time.Second
+	cfg.LeaderElectionDisabled = true
+
+	client, err := NewWorkerClient(pools.Worker, reg, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient: %v", err)
+	}
+
+	// 1. Simulate River JobRescuer directly SQL-discarding an OOM-killed final-attempt job without invoking OnDiscard.
+	rescuedRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "oom-rescued"}, nil)
+	if err != nil {
+		t.Fatalf("Insert(oom-rescued): %v", err)
+	}
+	if _, execErr := pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job
+		 SET state = 'discarded',
+		     attempt = max_attempts,
+		     finalized_at = now(),
+		     errors = ARRAY[jsonb_build_object('at', now(), 'attempt', max_attempts, 'error', $2::text, 'trace', '')]
+		 WHERE id = $1`,
+		rescuedRes.JobID,
+		riverRescuerErrorMessage,
+	); execErr != nil {
+		t.Fatalf("simulate JobRescuer discard: %v", execErr)
+	}
+
+	// 2. Simulate a legacy pre-upgrade normal discarded job (no JobRescuer message, no pending flag) -> MUST be skipped.
+	legacyRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "legacy-already-handled"}, nil)
+	if err != nil {
+		t.Fatalf("Insert(legacy): %v", err)
+	}
+	if _, execErr := pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job
+		 SET state = 'discarded',
+		     attempt = max_attempts,
+		     finalized_at = now(),
+		     errors = ARRAY[jsonb_build_object('at', now(), 'attempt', max_attempts, 'error', 'old business error', 'trace', '')]
+		 WHERE id = $1`,
+		legacyRes.JobID,
+	); execErr != nil {
+		t.Fatalf("simulate legacy discard: %v", execErr)
+	}
+
+	// 3. ReconcileDiscardedOnce heals ONLY the JobRescuer-discarded row and is strictly idempotent on re-run.
+	reconciled, err := client.ReconcileDiscardedOnce(ctx)
+	if err != nil || reconciled != 1 {
+		t.Fatalf("ReconcileDiscardedOnce #1 = (%d, %v), want (1, nil)", reconciled, err)
+	}
+	reconciledAgain, err := client.ReconcileDiscardedOnce(ctx)
+	if err != nil || reconciledAgain != 0 {
+		t.Fatalf("ReconcileDiscardedOnce #2 = (%d, %v), want (0, nil)", reconciledAgain, err)
+	}
+	mu.Lock()
+	if !slices.Equal(discardedKeys, []string{"oom-rescued"}) {
+		t.Fatalf("discardedKeys = %v, want [oom-rescued]", discardedKeys)
+	}
+	if len(discardErrMsgs) != 1 || discardErrMsgs[0] != riverRescuerErrorMessage {
+		t.Fatalf("discardErrMsgs = %v, want [%q]", discardErrMsgs, riverRescuerErrorMessage)
+	}
+	mu.Unlock()
+
+	// 4. Transient OnDiscard failure during HandleError stamps memoh_on_discard_pending and is healed by ReconcileDiscardedOnce.
+	pendingRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: failFirstKey}, &InsertOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatalf("Insert(transient-discard): %v", err)
+	}
+	if startErr := client.Start(ctx); startErr != nil {
+		t.Fatalf("client.Start: %v", startErr)
+	}
+	if idleErr := client.WaitUntilIdle(ctx, 10*time.Second); idleErr != nil {
+		t.Fatalf("client.WaitUntilIdle: %v", idleErr)
+	}
+	stopCtx, cancelStop := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelStop()
+	if stopErr := client.Stop(stopCtx); stopErr != nil {
+		t.Fatalf("client.Stop: %v", stopErr)
+	}
+
+	var hasPending bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT metadata ? 'memoh_on_discard_pending' FROM public.river_job WHERE id = $1`,
+		pendingRes.JobID,
+	).Scan(&hasPending); err != nil || !hasPending {
+		t.Fatalf("expected memoh_on_discard_pending after transient OnDiscard failure, got (%v, %v)", hasPending, err)
+	}
+	healedPending, err := client.ReconcileDiscardedOnce(ctx)
+	if err != nil || healedPending != 1 {
+		t.Fatalf("ReconcileDiscardedOnce(pending) = (%d, %v), want (1, nil)", healedPending, err)
+	}
+	var pendingCleared, doneNow bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT NOT (metadata ? 'memoh_on_discard_pending'), metadata ? 'memoh_on_discard_done' FROM public.river_job WHERE id = $1`,
+		pendingRes.JobID,
+	).Scan(&pendingCleared, &doneNow); err != nil || !pendingCleared || !doneNow {
+		t.Fatalf("expected pending cleared and done marked, got (%v, %v, %v)", pendingCleared, doneNow, err)
+	}
+
+	// 5. Concurrent two-worker ReconcileDiscardedOnce barrier test: FOR UPDATE SKIP LOCKED + lease prevents double-claim.
+	concRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "concurrent-rescued"}, nil)
+	if err != nil {
+		t.Fatalf("Insert(concurrent-rescued): %v", err)
+	}
+	if _, err = pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job
+		 SET state = 'discarded',
+		     attempt = max_attempts,
+		     finalized_at = now(),
+		     errors = ARRAY[jsonb_build_object('at', now(), 'attempt', max_attempts, 'error', $2::text, 'trace', '')]
+		 WHERE id = $1`,
+		concRes.JobID,
+		riverRescuerErrorMessage,
+	); err != nil {
+		t.Fatalf("simulate concurrent JobRescuer discard: %v", err)
+	}
+
+	barrierArmed.Store(true)
+	var wg sync.WaitGroup
+	var c1Count, c2Count int
+	var c1Err, c2Err error
+	wg.Go(func() {
+		c1Count, c1Err = client.ReconcileDiscardedOnce(ctx)
+	})
+	select {
+	case <-barrierEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for worker 1 to enter OnDiscard")
+	}
+	// While worker 1 is mid-OnDiscard (outside the claim tx), worker 2 runs ReconcileDiscardedOnce -> must claim 0!
+	c2Count, c2Err = client.ReconcileDiscardedOnce(ctx)
+	close(barrierRelease)
+	wg.Wait()
+	if c1Err != nil || c2Err != nil || c1Count != 1 || c2Count != 0 {
+		t.Fatalf("concurrent ReconcileDiscardedOnce = ((%d,%v), (%d,%v)), want ((1,nil), (0,nil))", c1Count, c1Err, c2Count, c2Err)
+	}
+
+	// 6. Real PG18 EXPLAIN as role_worker over 1,600+ mixed river_job rows verifying river_job_state_and_finalized_at_index
+	//    and zero Seq Scan on river_job.
+	if _, err = pools.Worker.RawPool().Exec(
+		ctx,
+		`INSERT INTO public.river_job (state, attempt, max_attempts, kind, queue, priority, args, metadata, created_at, scheduled_at, finalized_at)
+		 SELECT
+		     CASE WHEN g <= 1550 THEN 'completed'::public.river_job_state ELSE 'available'::public.river_job_state END,
+		     1, 3, 'test.noise', 'default', 1, '{}'::jsonb, '{}'::jsonb,
+		     now() - interval '2 hours', now() - interval '2 hours',
+		     CASE WHEN g <= 1550 THEN now() - interval '1 hour' ELSE NULL END
+		 FROM generate_series(1, 1600) AS g`,
+	); err != nil {
+		t.Fatalf("seed river_job rows for EXPLAIN: %v", err)
+	}
+	migConn, err := pgx.Connect(ctx, td.Migrator)
+	if err != nil {
+		t.Fatalf("connect migrator for VACUUM ANALYZE: %v", err)
+	}
+	if _, err = migConn.Exec(ctx, `VACUUM ANALYZE public.river_job`); err != nil {
+		_ = migConn.Close(ctx)
+		t.Fatalf("VACUUM ANALYZE public.river_job: %v", err)
+	}
+	_ = migConn.Close(ctx)
+
+	now := time.Now().UTC()
+	var planLines []string
+	planTx, err := pools.Worker.RawPool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin EXPLAIN tx: %v", err)
+	}
+	defer func() { _ = planTx.Rollback(context.WithoutCancel(ctx)) }()
+	planRows, err := planTx.Query(
+		ctx,
+		"EXPLAIN (FORMAT TEXT) "+client.reconciler.claimSQL,
+		now.Add(-defaultDiscardReconcileLookback),
+		client.reconciler.kinds,
+		riverRescuerErrorMessage,
+		defaultDiscardReconcileMaxAttempts,
+		now,
+		defaultDiscardReconcileBatchSize,
+		now.Add(defaultDiscardReconcileLease).Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		t.Fatalf("EXPLAIN discardReconciler claimSQL: %v", err)
+	}
+	for planRows.Next() {
+		var line string
+		if scanErr := planRows.Scan(&line); scanErr != nil {
+			planRows.Close()
+			t.Fatalf("scan EXPLAIN line: %v", scanErr)
+		}
+		planLines = append(planLines, line)
+	}
+	planRows.Close()
+	plan := strings.Join(planLines, "\n")
+	if strings.Contains(plan, "Seq Scan on river_job") {
+		t.Fatalf("expected index scan on river_job_state_and_finalized_at_index, got Seq Scan:\n%s", plan)
+	}
+	if !strings.Contains(plan, "river_job_state_and_finalized_at_index") {
+		t.Fatalf("expected river_job_state_and_finalized_at_index in EXPLAIN plan:\n%s", plan)
+	}
+}
+
+func TestHandleErrorMetadataDropStillReconcilesAndRemoteCancelSnoozePG18(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	ctx := t.Context()
+	cluster := startJobsTemplateCluster(t)
+	td := cluster.NewDatabase(t)
+	pools := td.OpenRolePools(t)
+
+	// 1. Simulate a transient DB drop during HandleError (pool=nil so HandleError cannot write
+	//    memoh_on_discard_pending directly, AND OnDiscard returns an error): executeRiver's
+	//    pre-staged metadata update MUST still be persisted atomically by River JobSetStateDiscarded
+	//    so ReconcileDiscardedOnce heals the job cleanly once DB recovers.
+	var (
+		failOnce       atomic.Int32
+		healedCalls    atomic.Int32
+		snoozeStarted  = make(chan struct{})
+		snoozeOnce     sync.Once
+		remoteDiscards atomic.Int32
+		remoteErrMu    sync.Mutex
+		remoteErr      error
+	)
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg, TaskSpec[pgReconcileDiscardArgs]{
+		Timeout:  15 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(jobCtx context.Context, job Job[pgReconcileDiscardArgs]) error {
+			if job.Args.Key == "remote-cancel-snooze" {
+				snoozeOnce.Do(func() { close(snoozeStarted) })
+				<-jobCtx.Done()
+				return Snooze(time.Minute)
+			}
+			return errors.New("business failure on final attempt")
+		},
+		OnDiscard: func(_ context.Context, job Job[pgReconcileDiscardArgs], lastErr error) error {
+			if job.Args.Key == "remote-cancel-snooze" {
+				remoteErrMu.Lock()
+				remoteErr = lastErr
+				remoteErrMu.Unlock()
+				remoteDiscards.Add(1)
+				return nil
+			}
+			if failOnce.Add(1) == 1 {
+				return errors.New("transient pg drop during HandleError")
+			}
+			healedCalls.Add(1)
+			return nil
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.FetchPollInterval = 25 * time.Millisecond
+	cfg.FetchCooldown = 10 * time.Millisecond
+	cfg.DrainTimeout = 5 * time.Second
+	cfg.LeaderElectionDisabled = true
+
+	// Build a River worker whose riverErrorHandler has pool == nil to emulate failed direct DB metadata write during HandleError.
+	noPoolRiverCfg, _, err := buildRiverConfigForWorker(nil, reg, cfg)
+	if err != nil {
+		t.Fatalf("buildRiverConfigForWorker(nil): %v", err)
+	}
+	rawClient, err := river.NewClient(riverpgxv5.New(pools.Worker.RawPool()), noPoolRiverCfg)
+	if err != nil {
+		t.Fatalf("river.NewClient: %v", err)
+	}
+	blipClient := &Client{river: rawClient}
+	blipRes, err := blipClient.Insert(ctx, pgReconcileDiscardArgs{Key: "handle-error-db-blip"}, &InsertOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatalf("Insert(handle-error-db-blip): %v", err)
+	}
+	if err = blipClient.Start(ctx); err != nil {
+		t.Fatalf("blipClient.Start: %v", err)
+	}
+	if err = blipClient.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("blipClient.WaitUntilIdle: %v", err)
+	}
+
+	var hasPending, hasDone bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT metadata ? 'memoh_on_discard_pending', metadata ? 'memoh_on_discard_done' FROM public.river_job WHERE id = $1`,
+		blipRes.JobID,
+	).Scan(&hasPending, &hasDone); err != nil {
+		t.Fatalf("query metadata after HandleError DB blip: %v", err)
+	}
+	if !hasPending || hasDone {
+		t.Fatalf("metadata after HandleError DB blip = (pending=%v, done=%v), want (true, false)", hasPending, hasDone)
+	}
+
+	// 2. Remote cancellation while Handle returns Snooze MUST still invoke OnDiscard and mark memoh_on_discard_done.
+	snoozeRes, err := blipClient.Insert(ctx, pgReconcileDiscardArgs{Key: "remote-cancel-snooze"}, &InsertOpts{MaxAttempts: 3})
+	if err != nil {
+		t.Fatalf("Insert(remote-cancel-snooze): %v", err)
+	}
+	select {
+	case <-snoozeStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for remote-cancel-snooze job to start")
+	}
+	if _, err = rawClient.JobCancel(ctx, snoozeRes.JobID); err != nil {
+		t.Fatalf("JobCancel(remote-cancel-snooze): %v", err)
+	}
+	if err = blipClient.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("blipClient.WaitUntilIdle(remote-cancel): %v", err)
+	}
+	stopBlip, cancelBlip := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelBlip()
+	if err = blipClient.Stop(stopBlip); err != nil {
+		t.Fatalf("blipClient.Stop: %v", err)
+	}
+
+	remoteErrMu.Lock()
+	gotRemoteErr := remoteErr
+	remoteErrMu.Unlock()
+	if remoteDiscards.Load() != 1 || !errors.Is(gotRemoteErr, rivertype.ErrJobCancelledRemotely) {
+		t.Fatalf("remote-cancel + snooze OnDiscard = (calls=%d, err=%v), want (1, ErrJobCancelledRemotely)", remoteDiscards.Load(), gotRemoteErr)
+	}
+	var cancelState string
+	var cancelDone bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT state::text, metadata ? 'memoh_on_discard_done' FROM public.river_job WHERE id = $1`,
+		snoozeRes.JobID,
+	).Scan(&cancelState, &cancelDone); err != nil {
+		t.Fatalf("query remote-cancelled job: %v", err)
+	}
+	if cancelState != string(JobStateCancelled) || !cancelDone {
+		t.Fatalf("remote-cancelled job = (state=%q, done=%v), want (cancelled, true)", cancelState, cancelDone)
+	}
+
+	// 3. Reconciler backed by live pool heals ONLY the DB-blip job and leaves remote-cancelled job untouched.
+	liveClient, err := NewWorkerClient(pools.Worker, reg, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient(live): %v", err)
+	}
+	healed, err := liveClient.ReconcileDiscardedOnce(ctx)
+	if err != nil || healed != 1 {
+		t.Fatalf("ReconcileDiscardedOnce = (%d, %v), want (1, nil)", healed, err)
+	}
+	if healedCalls.Load() != 1 {
+		t.Fatalf("healedCalls = %d, want 1", healedCalls.Load())
+	}
+	if remoteDiscards.Load() != 1 {
+		t.Fatalf("remoteDiscards re-ran unexpectedly: %d", remoteDiscards.Load())
+	}
+}
+
+func TestRecoverySweeperPoisonPillCooldownPG18(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	ctx := t.Context()
+	cluster := startJobsTemplateCluster(t)
+	td := cluster.NewDatabase(t)
+	pools := td.OpenRolePools(t)
+
+	enq, err := NewEnqueuer(pools.Worker)
+	if err != nil {
+		t.Fatalf("NewEnqueuer: %v", err)
+	}
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg, TaskSpec[pgUniqueJobArgs]{
+		Timeout:  15 * time.Second,
+		Recovery: Recovery{Kind: RecoverySweeper, ScannerID: "test.poison_sweeper"},
+		Handle: func(_ context.Context, job Job[pgUniqueJobArgs]) error {
+			if job.Args.Key == "cancel-pill" {
+				return Cancel(errors.New("permanent poison pill"))
+			}
+			return errors.New("always fails")
+		},
+	})
+	RegisterFanoutScanner(reg, FanoutSpec[int, string, pgUniqueJobArgs]{
+		ID:       "test.poison_sweeper",
+		Interval: time.Minute,
+		Timeout:  15 * time.Second,
+		PageSize: 10,
+		MaxEmit:  10,
+		Enqueuer: enq,
+		ScanPage: func(_ context.Context, _ time.Time, cursor, _ int) ([]string, int, bool, error) {
+			if cursor > 0 {
+				return nil, cursor, false, nil
+			}
+			return []string{"discard-pill", "cancel-pill"}, 2, false, nil
+		},
+		BuildJob: func(item string) (pgUniqueJobArgs, *InsertOpts) {
+			return pgUniqueJobArgs{Key: item}, &InsertOpts{MaxAttempts: 1}
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.FetchPollInterval = 25 * time.Millisecond
+	cfg.FetchCooldown = 10 * time.Millisecond
+	cfg.DrainTimeout = 5 * time.Second
+	cfg.LeaderElectionDisabled = true
+
+	client, err := NewWorkerClient(pools.Worker, reg, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient: %v", err)
+	}
+	if err = client.Start(ctx); err != nil {
+		t.Fatalf("client.Start: %v", err)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = client.Stop(stopCtx)
+	}()
+
+	// Pass 1 emits both poison pills -> one exhausts into discarded, one cancels into cancelled.
+	if err = reg.RunPeriodic(ctx, "test.poison_sweeper"); err != nil {
+		t.Fatalf("RunPeriodic #1: %v", err)
+	}
+	if err = client.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("WaitUntilIdle #1: %v", err)
+	}
+
+	// Pass 2 & 3 within the same ByPeriod bucket MUST deduplicate both discarded and cancelled pills!
+	if err = reg.RunPeriodic(ctx, "test.poison_sweeper"); err != nil {
+		t.Fatalf("RunPeriodic #2: %v", err)
+	}
+	if err = reg.RunPeriodic(ctx, "test.poison_sweeper"); err != nil {
+		t.Fatalf("RunPeriodic #3: %v", err)
+	}
+
+	var totalRows int
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT count(*) FROM public.river_job WHERE kind = $1`,
+		pgUniqueJobArgs{}.Kind(),
+	).Scan(&totalRows); err != nil {
+		t.Fatalf("count river_job rows: %v", err)
+	}
+	if totalRows != 2 {
+		t.Fatalf("poison-pill sweeper inserted %d total rows across 3 scans, want exact 2 (deduplicated)", totalRows)
+	}
+}
+
+func TestFinalAttemptPanicDBOutageStillReconcilesPG18(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	ctx := t.Context()
+	cluster := startJobsTemplateCluster(t)
+	td := cluster.NewDatabase(t)
+	pools := td.OpenRolePools(t)
+
+	var (
+		panicFailOnce atomic.Int32
+		healedCalls   atomic.Int32
+		nonFinalRuns  atomic.Int32
+		nonFinalDisc  atomic.Int32
+	)
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg, TaskSpec[pgReconcileDiscardArgs]{
+		Timeout:  15 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(_ context.Context, job Job[pgReconcileDiscardArgs]) error {
+			if job.Args.Key == "non-final-panic" {
+				if nonFinalRuns.Add(1) == 1 {
+					panic("transient panic on attempt 1")
+				}
+				return nil
+			}
+			panic("boom on final attempt")
+		},
+		NextRetry: func(Job[pgReconcileDiscardArgs]) time.Time {
+			return time.Now().UTC().Add(10 * time.Millisecond)
+		},
+		OnDiscard: func(_ context.Context, job Job[pgReconcileDiscardArgs], _ error) error {
+			if job.Args.Key == "non-final-panic" {
+				nonFinalDisc.Add(1)
+				return nil
+			}
+			if panicFailOnce.Add(1) == 1 {
+				return errors.New("transient pg outage during HandlePanic")
+			}
+			healedCalls.Add(1)
+			return nil
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.FetchPollInterval = 25 * time.Millisecond
+	cfg.FetchCooldown = 10 * time.Millisecond
+	cfg.DrainTimeout = 5 * time.Second
+	cfg.LeaderElectionDisabled = true
+
+	// Build a worker whose riverErrorHandler has pool == nil to simulate a PG outage during
+	// HandlePanic where both OnDiscard and markRiverJobDiscardMetadata fail, while River's
+	// BatchCompleter subsequently commits JobSetStateDiscarded with executeRiver's defer-staged metadata.
+	noPoolRiverCfg, _, err := buildRiverConfigForWorker(nil, reg, cfg)
+	if err != nil {
+		t.Fatalf("buildRiverConfigForWorker(nil): %v", err)
+	}
+	rawClient, err := river.NewClient(riverpgxv5.New(pools.Worker.RawPool()), noPoolRiverCfg)
+	if err != nil {
+		t.Fatalf("river.NewClient: %v", err)
+	}
+	blipClient := &Client{pool: pools.Worker, river: rawClient, schema: defaultSchemaName}
+
+	finalRes, err := blipClient.Insert(ctx, pgReconcileDiscardArgs{Key: "final-attempt-panic"}, &InsertOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatalf("Insert(final-attempt-panic): %v", err)
+	}
+	nonFinalRes, err := blipClient.Insert(ctx, pgReconcileDiscardArgs{Key: "non-final-panic"}, &InsertOpts{MaxAttempts: 2})
+	if err != nil {
+		t.Fatalf("Insert(non-final-panic): %v", err)
+	}
+	if err = blipClient.Start(ctx); err != nil {
+		t.Fatalf("blipClient.Start: %v", err)
+	}
+	if err = blipClient.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("blipClient.WaitUntilIdle #1: %v", err)
+	}
+	// Wake retryable non-final-panic job so attempt 2 completes deterministically.
+	if _, execErr := pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job SET state = 'available', scheduled_at = now() WHERE id = $1 AND state = 'retryable'`,
+		nonFinalRes.JobID,
+	); execErr != nil {
+		t.Fatalf("wake non-final-panic attempt 2: %v", execErr)
+	}
+	if err = blipClient.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("blipClient.WaitUntilIdle #2: %v", err)
+	}
+	stopBlip, cancelBlip := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelBlip()
+	if err = blipClient.Stop(stopBlip); err != nil {
+		t.Fatalf("blipClient.Stop: %v", err)
+	}
+
+	var finalState string
+	var hasPending, hasDone bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT state::text, metadata ? 'memoh_on_discard_pending', metadata ? 'memoh_on_discard_done'
+		 FROM public.river_job WHERE id = $1`,
+		finalRes.JobID,
+	).Scan(&finalState, &hasPending, &hasDone); err != nil {
+		t.Fatalf("query final-attempt-panic row: %v", err)
+	}
+	if finalState != string(JobStateDiscarded) || !hasPending || hasDone {
+		t.Fatalf("final-attempt-panic row = (state=%q, pending=%v, done=%v), want (discarded, true, false)",
+			finalState, hasPending, hasDone)
+	}
+
+	var nonFinalState string
+	var nonFinalPending bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT state::text, metadata ? 'memoh_on_discard_pending' FROM public.river_job WHERE id = $1`,
+		nonFinalRes.JobID,
+	).Scan(&nonFinalState, &nonFinalPending); err != nil {
+		t.Fatalf("query non-final-panic row: %v", err)
+	}
+	if nonFinalState != string(JobStateCompleted) || nonFinalPending || nonFinalDisc.Load() != 0 {
+		t.Fatalf("non-final-panic = (state=%q, pending=%v, discards=%d), want (completed, false, 0)",
+			nonFinalState, nonFinalPending, nonFinalDisc.Load())
+	}
+
+	liveClient, err := NewWorkerClient(pools.Worker, reg, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient(live): %v", err)
+	}
+	healed, err := liveClient.ReconcileDiscardedOnce(ctx)
+	if err != nil || healed != 1 {
+		t.Fatalf("ReconcileDiscardedOnce = (%d, %v), want (1, nil)", healed, err)
+	}
+	if healedCalls.Load() != 1 {
+		t.Fatalf("healedCalls = %d, want 1", healedCalls.Load())
+	}
+	if again, recErr := liveClient.ReconcileDiscardedOnce(ctx); recErr != nil || again != 0 {
+		t.Fatalf("second ReconcileDiscardedOnce = (%d, %v), want (0, nil)", again, recErr)
+	}
+}
+
+func TestRemoteCancelRaceNonRunningAndRetryJobClearsMetadataPG18(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	ctx := t.Context()
+	cluster := startJobsTemplateCluster(t)
+	td := cluster.NewDatabase(t)
+	pools := td.OpenRolePools(t)
+
+	var (
+		mu             sync.Mutex
+		discardedByKey = make(map[string]int)
+		discardErrByID = make(map[int64]error)
+		raceStarted    = make(chan struct{})
+		raceOnce       sync.Once
+		raceRelease    = make(chan struct{})
+	)
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg, TaskSpec[pgReconcileDiscardArgs]{
+		Timeout:  15 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(_ context.Context, job Job[pgReconcileDiscardArgs]) error {
+			if job.Args.Key == "poll-race-snooze" {
+				raceOnce.Do(func() { close(raceStarted) })
+				<-raceRelease
+				return Snooze(time.Minute)
+			}
+			return errors.New("always fails")
+		},
+		OnDiscard: func(_ context.Context, job Job[pgReconcileDiscardArgs], lastErr error) error {
+			mu.Lock()
+			discardedByKey[job.Args.Key]++
+			discardErrByID[job.ID] = lastErr
+			mu.Unlock()
+			return nil
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.FetchPollInterval = 25 * time.Millisecond
+	cfg.FetchCooldown = 10 * time.Millisecond
+	cfg.DrainTimeout = 5 * time.Second
+	cfg.LeaderElectionDisabled = true
+
+	client, err := NewWorkerClient(pools.Worker, reg, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient: %v", err)
+	}
+
+	// 1. Non-running CancelJob transitions scheduled -> cancelled with metadata.cancel_attempted_at
+	//    and empty errors; ReconcileDiscardedOnce MUST heal OnDiscard with ErrJobCancelledRemotely.
+	nonRunRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "non-running-cancel"}, &InsertOpts{
+		ScheduledAt: time.Now().UTC().Add(time.Hour),
+		MaxAttempts: 3,
+	})
+	if err != nil {
+		t.Fatalf("Insert(non-running-cancel): %v", err)
+	}
+	cancelledInfo, err := client.CancelJob(ctx, nonRunRes.JobID)
+	if err != nil || cancelledInfo.State != JobStateCancelled {
+		t.Fatalf("CancelJob(non-running) = (%+v, %v), want cancelled", cancelledInfo, err)
+	}
+
+	healedNonRun, err := client.ReconcileDiscardedOnce(ctx)
+	if err != nil || healedNonRun != 1 {
+		t.Fatalf("ReconcileDiscardedOnce(non-running cancel) = (%d, %v), want (1, nil)", healedNonRun, err)
+	}
+	mu.Lock()
+	nonRunCount := discardedByKey["non-running-cancel"]
+	nonRunErr := discardErrByID[nonRunRes.JobID]
+	mu.Unlock()
+	if nonRunCount != 1 || !errors.Is(nonRunErr, rivertype.ErrJobCancelledRemotely) {
+		t.Fatalf("non-running cancel OnDiscard = (count=%d, err=%v), want (1, ErrJobCancelledRemotely)", nonRunCount, nonRunErr)
+	}
+
+	// 2. Running-job CancelJob racing ahead of PollOnly cancel poll while Handle returns Snooze:
+	//    stamping cancel_attempted_at directly in PG mirrors JobCancel on a running row before
+	//    the PollOnly cancel poller cancels ctx; River's JobSetStateIfRunningMany overrides
+	//    scheduled -> cancelled without calling HandleError or setting memoh_on_discard_pending.
+	raceRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "poll-race-snooze"}, &InsertOpts{MaxAttempts: 3})
+	if err != nil {
+		t.Fatalf("Insert(poll-race-snooze): %v", err)
+	}
+	if err = client.Start(ctx); err != nil {
+		t.Fatalf("client.Start: %v", err)
+	}
+	select {
+	case <-raceStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for poll-race-snooze job to start")
+	}
+	if _, execErr := pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job
+		 SET metadata = metadata || jsonb_build_object('cancel_attempted_at', $2::text)
+		 WHERE id = $1 AND state = 'running'`,
+		raceRes.JobID,
+		time.Now().UTC().Format(time.RFC3339Nano),
+	); execErr != nil {
+		t.Fatalf("stamp cancel_attempted_at on running row: %v", execErr)
+	}
+	close(raceRelease)
+	if err = client.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("client.WaitUntilIdle(race): %v", err)
+	}
+	stopRace, cancelRace := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelRace()
+	if err = client.Stop(stopRace); err != nil {
+		t.Fatalf("client.Stop(race): %v", err)
+	}
+
+	var raceState string
+	var raceHasCancelAt, raceHasDone bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT state::text, metadata ? 'cancel_attempted_at', metadata ? 'memoh_on_discard_done'
+		 FROM public.river_job WHERE id = $1`,
+		raceRes.JobID,
+	).Scan(&raceState, &raceHasCancelAt, &raceHasDone); err != nil {
+		t.Fatalf("query poll-race-snooze row: %v", err)
+	}
+	if raceState != string(JobStateCancelled) || !raceHasCancelAt || raceHasDone {
+		t.Fatalf("poll-race-snooze before reconcile = (state=%q, cancelAt=%v, done=%v), want (cancelled, true, false)",
+			raceState, raceHasCancelAt, raceHasDone)
+	}
+
+	healedRace, err := client.ReconcileDiscardedOnce(ctx)
+	if err != nil || healedRace != 1 {
+		t.Fatalf("ReconcileDiscardedOnce(poll-race-snooze) = (%d, %v), want (1, nil)", healedRace, err)
+	}
+	mu.Lock()
+	raceCount := discardedByKey["poll-race-snooze"]
+	raceErr := discardErrByID[raceRes.JobID]
+	mu.Unlock()
+	if raceCount != 1 || !errors.Is(raceErr, rivertype.ErrJobCancelledRemotely) {
+		t.Fatalf("poll-race-snooze OnDiscard = (count=%d, err=%v), want (1, ErrJobCancelledRemotely)", raceCount, raceErr)
+	}
+
+	// 3. Client.RetryJob on a previously reconciled job MUST strip all memoh_on_discard_* metadata
+	//    atomically so a subsequent discard runs OnDiscard cleanly again.
+	retryRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "retry-clears-meta"}, &InsertOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatalf("Insert(retry-clears-meta): %v", err)
+	}
+	if err = client.Start(ctx); err != nil {
+		t.Fatalf("client.Start(retry1): %v", err)
+	}
+	if err = client.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("WaitUntilIdle(retry1): %v", err)
+	}
+	stopRetry1, cancelRetry1 := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelRetry1()
+	if err = client.Stop(stopRetry1); err != nil {
+		t.Fatalf("client.Stop(retry1): %v", err)
+	}
+
+	retriedInfo, err := client.RetryJob(ctx, retryRes.JobID)
+	if err != nil || retriedInfo.State != JobStateAvailable {
+		t.Fatalf("RetryJob = (%+v, %v), want available", retriedInfo, err)
+	}
+	if hasDiscardReconcileMetadata(retriedInfo.Metadata) {
+		t.Fatalf("RetryJob returned stale discard metadata: %s", string(retriedInfo.Metadata))
+	}
+	var stillHasDiscardMeta bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT metadata ?| ARRAY['memoh_on_discard_done','memoh_on_discard_pending','memoh_on_discard_at','memoh_on_discard_attempts','memoh_on_discard_lease_until']
+		 FROM public.river_job WHERE id = $1`,
+		retryRes.JobID,
+	).Scan(&stillHasDiscardMeta); err != nil || stillHasDiscardMeta {
+		t.Fatalf("expected all discard metadata cleared after RetryJob, got (%v, %v)", stillHasDiscardMeta, err)
+	}
+
+	// Simulate the retried job being rescued directly by JobRescuer -> reconciler MUST heal it again!
+	if _, execErr := pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job
+		 SET state = 'discarded',
+		     attempt = max_attempts,
+		     finalized_at = now(),
+		     errors = array_append(errors, jsonb_build_object('at', now(), 'attempt', max_attempts, 'error', $2::text, 'trace', ''))
+		 WHERE id = $1`,
+		retryRes.JobID,
+		riverRescuerErrorMessage,
+	); execErr != nil {
+		t.Fatalf("simulate JobRescuer on retried job: %v", execErr)
+	}
+	healedRetried, err := client.ReconcileDiscardedOnce(ctx)
+	if err != nil || healedRetried != 1 {
+		t.Fatalf("ReconcileDiscardedOnce(after RetryJob) = (%d, %v), want (1, nil)", healedRetried, err)
+	}
+	mu.Lock()
+	retryDiscardCount := discardedByKey["retry-clears-meta"]
+	mu.Unlock()
+	if retryDiscardCount != 2 {
+		t.Fatalf("retry-clears-meta OnDiscard count = %d, want 2 (initial discard + post-RetryJob discard)", retryDiscardCount)
+	}
+
+	// 4. RetryJobTx also clears discard metadata atomically inside a caller transaction.
+	if txErr := pools.Worker.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		txRetried, rErr := client.RetryJobTx(txCtx, tx, retryRes.JobID)
+		if rErr != nil {
+			return rErr
+		}
+		if txRetried.State != JobStateAvailable {
+			return fmt.Errorf("RetryJobTx state = %s, want available", txRetried.State)
+		}
+		if hasDiscardReconcileMetadata(txRetried.Metadata) {
+			return fmt.Errorf("RetryJobTx left stale discard metadata: %s", string(txRetried.Metadata))
+		}
+		return nil
+	}); txErr != nil {
+		t.Fatalf("RetryJobTx metadata cleanup failed: %v", txErr)
+	}
+}
+
+func TestRetryJobRacingDiscardReconcilerFencesMarkDoneAndEPQPG18(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	ctx := t.Context()
+	cluster := startJobsTemplateCluster(t)
+	td := cluster.NewDatabase(t)
+	pools := td.OpenRolePools(t)
+
+	var (
+		discardCalls atomic.Int32
+		barrierArmed atomic.Bool
+		enteredCh    = make(chan struct{}, 1)
+		releaseCh    = make(chan struct{})
+	)
+	reg := NewRegistry()
+	reg.DefineQueue(QueueDefault, 2)
+	RegisterTask(reg, TaskSpec[pgReconcileDiscardArgs]{
+		Timeout:  15 * time.Second,
+		Recovery: Recovery{Kind: RecoveryOnDiscard},
+		Handle: func(context.Context, Job[pgReconcileDiscardArgs]) error {
+			return errors.New("handler fail")
+		},
+		OnDiscard: func(context.Context, Job[pgReconcileDiscardArgs], error) error {
+			discardCalls.Add(1)
+			if barrierArmed.CompareAndSwap(true, false) {
+				enteredCh <- struct{}{}
+				<-releaseCh
+			}
+			return nil
+		},
+	})
+
+	cfg := DefaultWorkerConfig()
+	cfg.FetchPollInterval = 25 * time.Millisecond
+	cfg.FetchCooldown = 10 * time.Millisecond
+	cfg.DrainTimeout = 5 * time.Second
+	cfg.LeaderElectionDisabled = true
+
+	client, err := NewWorkerClient(pools.Worker, reg, cfg)
+	if err != nil {
+		t.Fatalf("NewWorkerClient: %v", err)
+	}
+
+	// 1. Seed a JobRescuer-discarded job and pause discardReconciler mid-OnDiscard while
+	//    Client.RetryJob transitions the job back to available and strips memoh_on_discard_*.
+	//    Stale markDone MUST be fenced (0 rows affected) so memoh_on_discard_done is NEVER
+	//    stamped onto the live retried job, and a subsequent discard MUST still reconcile.
+	res, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "retry-markdone-race"}, &InsertOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatalf("Insert: %v", err)
+	}
+	if _, execErr := pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job
+		 SET state = 'discarded',
+		     attempt = max_attempts,
+		     finalized_at = now() - interval '1 second',
+		     errors = ARRAY[jsonb_build_object('at', now(), 'attempt', max_attempts, 'error', $2::text, 'trace', '')]
+		 WHERE id = $1`,
+		res.JobID,
+		riverRescuerErrorMessage,
+	); execErr != nil {
+		t.Fatalf("seed JobRescuer discard #1: %v", execErr)
+	}
+
+	barrierArmed.Store(true)
+	var (
+		wg        sync.WaitGroup
+		raceCount int
+		raceErr   error
+	)
+	wg.Go(func() {
+		raceCount, raceErr = client.ReconcileDiscardedOnce(ctx)
+	})
+	select {
+	case <-enteredCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for reconciler to enter OnDiscard")
+	}
+
+	retried, err := client.RetryJob(ctx, res.JobID)
+	if err != nil || retried.State != JobStateAvailable {
+		close(releaseCh)
+		wg.Wait()
+		t.Fatalf("RetryJob during in-flight OnDiscard = (%+v, %v), want available", retried, err)
+	}
+	if hasDiscardReconcileMetadata(retried.Metadata) {
+		close(releaseCh)
+		wg.Wait()
+		t.Fatalf("RetryJob left discard metadata: %s", string(retried.Metadata))
+	}
+
+	close(releaseCh)
+	wg.Wait()
+	if raceErr != nil || raceCount != 0 {
+		t.Fatalf("fenced ReconcileDiscardedOnce = (%d, %v), want (0, nil)", raceCount, raceErr)
+	}
+
+	var liveState string
+	var liveHasDiscardMeta bool
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT state::text,
+		        metadata ?| ARRAY['memoh_on_discard_done','memoh_on_discard_pending','memoh_on_discard_at','memoh_on_discard_attempts','memoh_on_discard_lease_until']
+		 FROM public.river_job WHERE id = $1`,
+		res.JobID,
+	).Scan(&liveState, &liveHasDiscardMeta); err != nil {
+		t.Fatalf("query retried row after stale markDone: %v", err)
+	}
+	if liveState != string(JobStateAvailable) || liveHasDiscardMeta {
+		t.Fatalf("stale markDone clobbered live retried row: state=%q hasDiscardMeta=%v", liveState, liveHasDiscardMeta)
+	}
+
+	// Simulate the retried lifecycle discarding again via JobRescuer -> reconciler MUST heal it cleanly.
+	if _, execErr := pools.Worker.RawPool().Exec(
+		ctx,
+		`UPDATE public.river_job
+		 SET state = 'discarded',
+		     attempt = max_attempts,
+		     finalized_at = now(),
+		     errors = array_append(errors, jsonb_build_object('at', now(), 'attempt', max_attempts, 'error', $2::text, 'trace', ''))
+		 WHERE id = $1`,
+		res.JobID,
+		riverRescuerErrorMessage,
+	); execErr != nil {
+		t.Fatalf("seed JobRescuer discard #2: %v", execErr)
+	}
+	// A stale lease token must also be fenced (0 rows affected) before the real reconciler claims and marks done.
+	var discard2FinalizedAt time.Time
+	if err = pools.Worker.RawPool().QueryRow(
+		ctx,
+		`SELECT finalized_at FROM public.river_job WHERE id = $1`,
+		res.JobID,
+	).Scan(&discard2FinalizedAt); err != nil {
+		t.Fatalf("read discard #2 finalized_at: %v", err)
+	}
+	staleMarked, staleErr := client.reconciler.markDone(ctx, res.JobID, &discard2FinalizedAt, "2020-01-01T00:00:00Z")
+	if staleErr != nil || staleMarked {
+		t.Fatalf("markDone with stale lease = (%v, %v), want (false, nil)", staleMarked, staleErr)
+	}
+	healedSecond, err := client.ReconcileDiscardedOnce(ctx)
+	if err != nil || healedSecond != 1 {
+		t.Fatalf("ReconcileDiscardedOnce after retried discard = (%d, %v), want (1, nil)", healedSecond, err)
+	}
+	if got := discardCalls.Load(); got != 2 {
+		t.Fatalf("total OnDiscard calls across initial + retried discard = %d, want 2", got)
+	}
+
+	// 2. Verify PG18 EXPLAIN plan on claimSQL keeps river_job_state_and_finalized_at_index (zero Seq Scan)
+	//    AND retains state/finalized_at EPQ re-check filters inside the LockRows scan on river_job.
+	if _, err = pools.Worker.RawPool().Exec(
+		ctx,
+		`INSERT INTO public.river_job (state, attempt, max_attempts, kind, queue, priority, args, metadata, created_at, scheduled_at, finalized_at)
+		 SELECT
+		     CASE WHEN g <= 1550 THEN 'completed'::public.river_job_state ELSE 'available'::public.river_job_state END,
+		     1, 3, 'test.noise', 'default', 1, '{}'::jsonb, '{}'::jsonb,
+		     now() - interval '2 hours', now() - interval '2 hours',
+		     CASE WHEN g <= 1550 THEN now() - interval '1 hour' ELSE NULL END
+		 FROM generate_series(1, 1600) AS g`,
+	); err != nil {
+		t.Fatalf("seed noise rows for EPQ EXPLAIN: %v", err)
+	}
+	migConn, err := pgx.Connect(ctx, td.Migrator)
+	if err != nil {
+		t.Fatalf("connect migrator for VACUUM ANALYZE: %v", err)
+	}
+	if _, err = migConn.Exec(ctx, `VACUUM ANALYZE public.river_job`); err != nil {
+		_ = migConn.Close(ctx)
+		t.Fatalf("VACUUM ANALYZE public.river_job: %v", err)
+	}
+	_ = migConn.Close(ctx)
+
+	now := time.Now().UTC()
+	planTx, err := pools.Worker.RawPool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin EXPLAIN tx: %v", err)
+	}
+	defer func() { _ = planTx.Rollback(context.WithoutCancel(ctx)) }()
+	planRows, err := planTx.Query(
+		ctx,
+		"EXPLAIN (FORMAT TEXT) "+client.reconciler.claimSQL,
+		now.Add(-defaultDiscardReconcileLookback),
+		client.reconciler.kinds,
+		riverRescuerErrorMessage,
+		defaultDiscardReconcileMaxAttempts,
+		now,
+		defaultDiscardReconcileBatchSize,
+		now.Add(defaultDiscardReconcileLease).Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		t.Fatalf("EXPLAIN claimSQL: %v", err)
+	}
+	var planLines []string
+	for planRows.Next() {
+		var line string
+		if scanErr := planRows.Scan(&line); scanErr != nil {
+			planRows.Close()
+			t.Fatalf("scan EXPLAIN line: %v", scanErr)
+		}
+		planLines = append(planLines, line)
+	}
+	planRows.Close()
+	plan := strings.Join(planLines, "\n")
+	if strings.Contains(plan, "Seq Scan on river_job") {
+		t.Fatalf("expected index scan on river_job, got Seq Scan:\n%s", plan)
+	}
+	if !strings.Contains(plan, "river_job_state_and_finalized_at_index") {
+		t.Fatalf("expected river_job_state_and_finalized_at_index in EXPLAIN:\n%s", plan)
+	}
+	if !strings.Contains(plan, "LockRows") || !strings.Contains(plan, "finalized_at IS NOT NULL") || !strings.Contains(plan, "{discarded,cancelled}") {
+		t.Fatalf("expected LockRows EPQ re-check predicates (finalized_at IS NOT NULL + state IN discarded/cancelled) in EXPLAIN:\n%s", plan)
 	}
 }
