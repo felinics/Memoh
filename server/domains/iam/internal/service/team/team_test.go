@@ -1152,3 +1152,60 @@ func TestInvitationMutationsRejectSuspendedActorAndRevokedOrExpiredSession(t *te
 		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
 	}
 }
+
+func TestIsTeamPendingDeletionOrDeletedTx(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	st := iamtest.NewMemStore()
+	suspendedAt := now.Add(-time.Hour)
+	deleteAfter := now.Add(7 * 24 * time.Hour)
+
+	activeID := public.NewTeamID()
+	suspendedID := public.NewTeamID()
+	pendingDelID := public.NewTeamID()
+	activeWithDeadlineID := public.NewTeamID()
+	deletedID := public.NewTeamID()
+	missingID := public.NewTeamID()
+
+	st.Teams.SeedTeam(public.Team{ID: activeID, Slug: "active-team", Status: public.TeamActive})
+	st.Teams.SeedTeam(public.Team{ID: suspendedID, Slug: "suspended-team", Status: public.TeamActive, SuspendedAt: &suspendedAt})
+	st.Teams.SeedTeam(public.Team{ID: pendingDelID, Slug: "pending-del-team", Status: public.TeamPendingDeletion, DeleteAfter: &deleteAfter})
+	st.Teams.SeedTeam(public.Team{ID: activeWithDeadlineID, Slug: "deadline-team", Status: public.TeamActive, DeleteAfter: &deleteAfter})
+	st.Teams.SeedTeam(public.Team{ID: deletedID, Slug: "deleted-team", Status: public.TeamDeleted})
+
+	svc := team.New(team.Deps{
+		Tx:    dbtest.NewFakeTransactor(),
+		Teams: st.Teams,
+		Clock: shared.NewClock(func() time.Time { return now }),
+	})
+
+	cases := []struct {
+		name        string
+		teamID      public.TeamID
+		wantActive  bool
+		wantDeleted bool
+	}{
+		{name: "active", teamID: activeID, wantActive: true, wantDeleted: false},
+		{name: "active_reversibly_suspended", teamID: suspendedID, wantActive: false, wantDeleted: false},
+		{name: "pending_deletion", teamID: pendingDelID, wantActive: false, wantDeleted: true},
+		{name: "active_with_delete_after", teamID: activeWithDeadlineID, wantActive: false, wantDeleted: true},
+		{name: "deleted", teamID: deletedID, wantActive: false, wantDeleted: true},
+		{name: "missing", teamID: missingID, wantActive: false, wantDeleted: true},
+	}
+
+	reader := dbtest.FakeTx()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotActive, err := svc.IsTeamActiveTx(t.Context(), reader, tc.teamID)
+			if err != nil || gotActive != tc.wantActive {
+				t.Fatalf("IsTeamActiveTx(%s) = (%v, %v), want (%v, nil)", tc.name, gotActive, err, tc.wantActive)
+			}
+			gotDeleted, err := svc.IsTeamPendingDeletionOrDeletedTx(t.Context(), reader, tc.teamID)
+			if err != nil || gotDeleted != tc.wantDeleted {
+				t.Fatalf("IsTeamPendingDeletionOrDeletedTx(%s) = (%v, %v), want (%v, nil)", tc.name, gotDeleted, err, tc.wantDeleted)
+			}
+		})
+	}
+}

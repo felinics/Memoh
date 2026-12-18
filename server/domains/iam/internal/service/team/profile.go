@@ -370,6 +370,27 @@ func (s *Service) IsTeamActiveTx(ctx context.Context, r db.Reader, teamID public
 	return team.Status == public.TeamActive && !team.IsSuspended() && team.DeleteAfter == nil, nil
 }
 
+// IsTeamPendingDeletionOrDeletedTx reads teamID on a peer domain's already-scoped team transaction
+// reader r (e.g. immediately after acquiring the team lifecycle advisory lock) and reports whether
+// the team is missing, PENDING_DELETION, DELETED, or has a scheduled deletion timestamp.
+// Reversible administrative suspension on an ACTIVE team returns false.
+func (s *Service) IsTeamPendingDeletionOrDeletedTx(ctx context.Context, r db.Reader, teamID public.TeamID) (bool, error) {
+	if teamID.IsZero() {
+		return false, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+	}
+	if s.teams == nil {
+		return false, shared.NotConfigured("team repository")
+	}
+	team, err := s.teams.GetTeamByID(ctx, r, teamID)
+	if err != nil {
+		if shared.HasCode(err, public.CodeTeamNotFound) {
+			return true, nil
+		}
+		return false, err
+	}
+	return team.Status == public.TeamPendingDeletion || team.Status == public.TeamDeleted || team.DeleteAfter != nil, nil
+}
+
 // ListOwnedActiveTeams returns all non-deleted teams owned by ownerUserID using actor-scoped RLS.
 func (s *Service) ListOwnedActiveTeams(ctx context.Context, ownerUserID public.UserID) ([]public.Team, error) {
 	if ownerUserID.IsZero() {

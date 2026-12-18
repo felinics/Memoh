@@ -26,11 +26,14 @@ type TransferOwnershipMiddleware func(ctx context.Context, scope db.ScopedReader
 type DeleteTeamMiddleware func(ctx context.Context, r db.Reader, teamID iampub.TeamID, actorUserID iampub.UserID, next func(context.Context) error) error
 
 // TeamActiveChecker verifies inside a peer domain's active team-scoped transaction (after acquiring
-// the shared team lifecycle advisory lock) whether teamID is still ACTIVE and not scheduled for deletion,
+// the shared team lifecycle advisory lock) whether teamID is active or pending deletion/deleted,
 // avoiding nested transactions or same-pool connection checkouts.
 type TeamActiveChecker interface {
-	// IsTeamActiveTx reports whether teamID exists, is ACTIVE, and has no scheduled deletion timestamp on r.
+	// IsTeamActiveTx reports whether teamID exists, is ACTIVE, is not suspended, and has no scheduled deletion timestamp on r.
 	IsTeamActiveTx(ctx context.Context, r db.Reader, teamID iampub.TeamID) (bool, error)
+	// IsTeamPendingDeletionOrDeletedTx reports whether teamID is missing, PENDING_DELETION, DELETED, or has a scheduled deletion timestamp on r.
+	// Reversible administrative suspension on an ACTIVE team returns false.
+	IsTeamPendingDeletionOrDeletedTx(ctx context.Context, r db.Reader, teamID iampub.TeamID) (bool, error)
 }
 
 // TeamAdmissionMiddlewares groups optional same-transaction read-only admission guards injected into IAM.

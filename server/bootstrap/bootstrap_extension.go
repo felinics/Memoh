@@ -113,6 +113,13 @@ func (r *liveIAMPort) IsTeamActiveTx(ctx context.Context, reader db.Reader, team
 	return r.mod.TeamActiveChecker().IsTeamActiveTx(ctx, reader, teamID)
 }
 
+func (r *liveIAMPort) IsTeamPendingDeletionOrDeletedTx(ctx context.Context, reader db.Reader, teamID iampub.TeamID) (bool, error) {
+	if r.mod == nil {
+		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.TeamActiveChecker().IsTeamPendingDeletionOrDeletedTx(ctx, reader, teamID)
+}
+
 func (r *liveIAMPort) HostAdminAdapter() iamspi.HostAdminAdapter {
 	return r
 }
