@@ -31,7 +31,7 @@ services:
       retries: 15
 
   mailpit:
-    image: axllent/mailpit:v1.34.1
+    image: axllent/mailpit:v1.35.0
     restart: unless-stopped
     ports:
       - "${DEV_MAILPIT_SMTP_PORT:-11025}:1025"
@@ -130,7 +130,7 @@ services:
       retries: 15
 
   otel-lgtm:
-    image: grafana/otel-lgtm:0.42.0
+    image: grafana/otel-lgtm:0.43.0
     profiles: ["obs"]
     restart: unless-stopped
     ports:
