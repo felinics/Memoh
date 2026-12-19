@@ -317,4 +317,97 @@ describe('MfaPage', () => {
     const loginRoute = await screen.findByTestId('login-route');
     expect(loginRoute.textContent).toBe('/login?error=iam.mfa_expired');
   });
+
+  it('renders Passkey-first UI without TOTP inputs for passkey+recovery_code accounts and toggles cleanly to recovery code', async () => {
+    mocks.verifyMFAChallenge.mockResolvedValue({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_4',
+    });
+
+    const { container } = renderMfaPage('/login/mfa?methods=passkey,recovery_code');
+
+    expect(await screen.findByRole('button', { name: 'Verify with Passkey' })).toBeTruthy();
+    expect(screen.queryByLabelText('Verification code')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Verify' })).toBeNull();
+    expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('initial');
+
+    // Bottom action row follows Back-left / secondary-right order matching OTP verification.
+    const backBtn = screen.getByRole('button', { name: 'Back' });
+    const recoveryToggle = screen.getByRole('button', { name: 'Use recovery code instead' });
+    expect(Boolean(backBtn.compareDocumentPosition(recoveryToggle) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(backBtn.parentElement?.className).toContain('justify-between');
+
+    fireEvent.click(recoveryToggle);
+    expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('forward');
+    expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+
+    const recoveryInput = screen.getByLabelText<HTMLInputElement>('Verification code');
+    expect(recoveryInput.placeholder).toBe('e.g. XXXX-XXXX-XXXX-XXXX');
+    expect(recoveryInput.closest('[data-sentry-block]')).toBeTruthy();
+
+    // Toggling back returns to Passkey-only view.
+    fireEvent.click(screen.getByRole('button', { name: 'Use passkey instead' }));
+    expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('back');
+    expect(screen.getByRole('button', { name: 'Verify with Passkey' })).toBeTruthy();
+    expect(screen.queryByLabelText('Verification code')).toBeNull();
+
+    // Toggle to recovery code and submit.
+    fireEvent.click(screen.getByRole('button', { name: 'Use recovery code instead' }));
+    fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: 'ABCD-EFGH-JKLM-NPQR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() => {
+      expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
+        mfaTicket: '',
+        totpCode: '',
+        recoveryCode: 'ABCD-EFGH-JKLM-NPQR',
+      });
+    });
+    expect(await screen.findByTestId('home-route')).toBeTruthy();
+  });
+
+  it('falls back directly to recovery code input for passkey+recovery_code when browser lacks WebAuthn', async () => {
+    mocks.supportsWebAuthn.mockReturnValue(false);
+    mocks.verifyMFAChallenge.mockResolvedValue({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_5',
+    });
+
+    renderMfaPage('/login/mfa?methods=passkey,recovery_code');
+
+    const recoveryInput = await screen.findByLabelText<HTMLInputElement>('Verification code');
+    expect(recoveryInput.placeholder).toBe('e.g. XXXX-XXXX-XXXX-XXXX');
+    expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use recovery code instead' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use passkey instead' })).toBeNull();
+
+    fireEvent.change(recoveryInput, { target: { value: 'FALL-BACK-1234-5678' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() => {
+      expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
+        mfaTicket: '',
+        totpCode: '',
+        recoveryCode: 'FALL-BACK-1234-5678',
+      });
+    });
+    expect(await screen.findByTestId('home-route')).toBeTruthy();
+  });
+
+  it('shows unavailable browser notice for passkey-only challenge when WebAuthn is unsupported', async () => {
+    mocks.supportsWebAuthn.mockReturnValue(false);
+
+    renderMfaPage('/login/mfa?methods=passkey');
+
+    expect(
+      await screen.findByText(
+        "Passkey verification isn't available in this browser. Sign in again using a browser that supports passkeys.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+    expect(screen.queryByLabelText('Verification code')).toBeNull();
+    const backBtn = screen.getByRole('button', { name: 'Back' });
+    expect(backBtn).toBeTruthy();
+    expect(backBtn.parentElement?.className).toContain('justify-center');
+  });
 });

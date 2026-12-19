@@ -176,8 +176,9 @@ export function SessionsCard() {
                       </span>
                     }
                     description={
-                      <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span>{session.ipMasked || '—'}</span>
+                        <span aria-hidden="true">·</span>
                         <span>{formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}</span>
                       </span>
                     }

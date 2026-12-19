@@ -290,6 +290,37 @@ describe('Loading and mutation-lock primitives', () => {
       expect(screen.getByRole('dialog')).toBeTruthy();
     });
 
+    it('hides corner close button and blocks Escape, DialogClose, and backdrop dismissal when dismissible is false', async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+
+      render(
+        <Dialog open dismissible={false} onOpenChange={onOpenChange} title="Save recovery codes">
+          <div>Mandatory acknowledgement body</div>
+          <DialogClose>Dismiss</DialogClose>
+        </Dialog>,
+      );
+
+      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+      const header = document.querySelector('[data-slot="dialog-header"]');
+      expect(header?.className).not.toContain('pr-7');
+
+      await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toBeTruthy();
+
+      const backdrop = document.querySelector('[role="presentation"]');
+      expect(backdrop).toBeTruthy();
+      if (backdrop) {
+        await user.click(backdrop);
+      }
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
     it('wraps popup in scrollable Dialog.Viewport with short-viewport fallback and top-4 close alignment', () => {
       render(
         <Dialog open onOpenChange={() => {}} title="Long form dialog" description="Details">

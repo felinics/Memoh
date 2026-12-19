@@ -47,6 +47,8 @@ export interface DialogProps {
   /** Mobile (`< 768px`) layout presentation: `'center'` (default) or `'sheet'` bottom sheet. */
   readonly mobilePresentation?: DialogMobilePresentation;
   readonly closeLabel?: string;
+  /** When false, hides the corner close button and blocks backdrop/Escape dismissal (for mandatory confirmation dialogs). Defaults to `true`. */
+  readonly dismissible?: boolean;
   readonly loading?: boolean;
   readonly finalFocus?: BaseDialog.Popup.Props['finalFocus'];
   readonly className?: string;
@@ -62,6 +64,7 @@ export function Dialog({
   maxWidthClassName,
   mobilePresentation = 'center',
   closeLabel,
+  dismissible = true,
   loading = false,
   finalFocus = returnFocusOnKeyboard,
   className,
@@ -69,9 +72,10 @@ export function Dialog({
 }: DialogProps) {
   const labels = useUiLabels();
   const resolvedCloseLabel = closeLabel ?? labels.close;
+  const closeBlocked = loading || !dismissible;
 
   const handleOpenChange: NonNullable<BaseDialog.Root.Props['onOpenChange']> = (nextOpen, eventDetails) => {
-    if (!nextOpen && loading) {
+    if (!nextOpen && closeBlocked) {
       eventDetails.cancel();
       return;
     }
@@ -79,7 +83,7 @@ export function Dialog({
   };
 
   return (
-    <BaseDialog.Root open={open} onOpenChange={handleOpenChange} disablePointerDismissal={loading}>
+    <BaseDialog.Root open={open} onOpenChange={handleOpenChange} disablePointerDismissal={closeBlocked}>
       <BaseDialog.Portal>
         <BaseDialog.Backdrop forceRender className="ui-dialog-backdrop fixed inset-0 z-50 bg-scrim" />
         <BaseDialog.Viewport
@@ -105,7 +109,7 @@ export function Dialog({
               className,
             )}
           >
-            <div data-slot="dialog-header" className="mb-4 flex shrink-0 flex-col gap-1.5 pr-7">
+            <div data-slot="dialog-header" className={cn('mb-4 flex shrink-0 flex-col gap-1.5', dismissible && 'pr-7')}>
               <BaseDialog.Title className="text-[15.5px] leading-snug font-medium text-ink max-md:text-[16px] max-md:font-semibold">
                 {title}
               </BaseDialog.Title>
@@ -115,17 +119,19 @@ export function Dialog({
                 </BaseDialog.Description>
               )}
             </div>
-            <IconButton
-              label={resolvedCloseLabel}
-              size="sm"
-              disabled={loading}
-              onClick={() => {
-                if (!loading) onOpenChange(false);
-              }}
-              className="absolute top-4 right-3.5 z-10 max-md:top-3 max-md:right-3 max-md:size-8"
-            >
-              <X className="size-4" strokeWidth={1.65} aria-hidden="true" />
-            </IconButton>
+            {dismissible && (
+              <IconButton
+                label={resolvedCloseLabel}
+                size="sm"
+                disabled={loading}
+                onClick={() => {
+                  if (!loading) onOpenChange(false);
+                }}
+                className="absolute top-4 right-3.5 z-10 max-md:top-3 max-md:right-3 max-md:size-8"
+              >
+                <X className="size-4" strokeWidth={1.65} aria-hidden="true" />
+              </IconButton>
+            )}
             {children}
           </BaseDialog.Popup>
         </BaseDialog.Viewport>

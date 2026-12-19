@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AuthOutcome, parseApiError } from '@memoh/api-sdk';
-import { Button, FieldStack, Input, InputOTP } from '@memoh/ui';
+import { Button, CalloutBanner, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Fingerprint } from 'lucide-react';
@@ -69,8 +69,11 @@ export function MfaPage() {
     .filter(Boolean);
   const methods = queryMethods.length > 0 ? queryMethods : (pending?.methods ?? []);
 
-  const canUsePasskey = supportsWebAuthn() && (methods.length === 0 || methods.includes('passkey'));
-  const canUseTotp = methods.length === 0 || methods.includes('totp') || methods.includes('recovery_code');
+  const hasExplicitMethods = methods.length > 0;
+  const supportsPasskeyMethod = !hasExplicitMethods || methods.includes('passkey');
+  const canUsePasskey = supportsWebAuthn() && supportsPasskeyMethod;
+  const canUseTotp = !hasExplicitMethods || methods.includes('totp');
+  const canUseRecovery = !hasExplicitMethods || methods.includes('recovery_code');
 
   const [useRecovery, setUseRecovery] = useState(false);
   const [activeAction, setActiveAction] = useState<'code' | 'passkey' | null>(null);
@@ -80,7 +83,14 @@ export function MfaPage() {
   const mountedRef = useRef(true);
   const invalidAttemptsRef = useRef(0);
 
-  const flowKey = useRecovery ? 'mfa-recovery' : 'mfa-totp';
+  const effectiveRecoveryMode = canUseRecovery && (useRecovery || (!canUseTotp && !canUsePasskey));
+  const showPasskeyButton = canUsePasskey && (canUseTotp || !effectiveRecoveryMode);
+  const showCodeForm = canUseTotp || effectiveRecoveryMode;
+  const showDivider = showPasskeyButton && showCodeForm;
+  const canToggleMode = canUseRecovery && (canUseTotp || canUsePasskey);
+  const noAvailableMethod = !showPasskeyButton && !showCodeForm;
+
+  const flowKey = effectiveRecoveryMode ? 'mfa-recovery' : canUseTotp ? 'mfa-totp' : 'mfa-passkey';
   const [flowTrack, setFlowTrack] = useState<{ readonly key: string; readonly direction: AuthFlowDirection }>({
     key: flowKey,
     direction: 'initial',
@@ -212,7 +222,7 @@ export function MfaPage() {
   }
 
   async function onSubmitCode(values: MfaCodeFormValues) {
-    await submitMfaCode(values.code, useRecovery);
+    await submitMfaCode(values.code, effectiveRecoveryMode);
   }
 
   async function handlePasskeyMfa() {
@@ -262,19 +272,25 @@ export function MfaPage() {
       exiting={exiting}
     >
       <div className="flex w-full flex-col gap-3">
-        {canUsePasskey && (
+        {noAvailableMethod && (
+          <CalloutBanner tone="warning">
+            <span data-sentry-unmask="">{m.auth_mfaUnavailableNotice()}</span>
+          </CalloutBanner>
+        )}
+
+        {showPasskeyButton && (
           <Button
             type="button"
-            variant={canUseTotp ? 'secondary' : 'primary'}
+            variant={showCodeForm ? 'secondary' : 'primary'}
             size="md"
             data-sentry-unmask=""
             loading={activeAction === 'passkey'}
             leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
             disabled={busy}
             onClick={() => void handlePasskeyMfa()}
-            className={canUseTotp ? 'login-oauth-btn w-full gap-2.5' : 'login-primary-btn w-full gap-2.5'}
+            className={showCodeForm ? 'login-oauth-btn w-full gap-2.5' : 'login-primary-btn w-full gap-2.5'}
           >
-            {canUseTotp ? (
+            {showCodeForm ? (
               <span className="login-oauth-label">{m.auth_mfaPasskeyButton()}</span>
             ) : (
               m.auth_mfaPasskeyButton()
@@ -282,7 +298,7 @@ export function MfaPage() {
           </Button>
         )}
 
-        {canUsePasskey && canUseTotp && (
+        {showDivider && (
           <div className="my-0.5 flex items-center gap-3">
             <span className="login-divider h-px flex-1" />
             <span data-sentry-unmask="" className="text-[12px] font-medium text-ink-3 opacity-75">
@@ -292,24 +308,24 @@ export function MfaPage() {
           </div>
         )}
 
-        {canUseTotp && (
+        {showCodeForm && (
           <form
             data-sentry-block=""
             className="flex w-full flex-col gap-3"
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitCode)(event)}
           >
-            {useRecovery ? (
+            {effectiveRecoveryMode ? (
               <FieldStack error={errors.code?.message}>
                 <Input
                   type="text"
-                  autoFocus={!canUsePasskey}
+                  autoFocus={!showPasskeyButton}
                   autoComplete="one-time-code"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
                   enterKeyHint="go"
-                  placeholder={m.auth_mfaCodePlaceholder()}
+                  placeholder={m.auth_mfaRecoveryPlaceholder()}
                   aria-label={m.auth_mfaCodeLabel()}
                   aria-invalid={Boolean(errors.code)}
                   disabled={busy}
@@ -348,7 +364,7 @@ export function MfaPage() {
               variant="primary"
               size="md"
               loading={activeAction === 'code'}
-              disabled={busy || (useRecovery ? !watchedCode.trim() : watchedCode.trim().length < 6)}
+              disabled={busy || (effectiveRecoveryMode ? !watchedCode.trim() : watchedCode.trim().length < 6)}
               className="login-primary-btn mt-1 w-full"
             >
               {m.auth_mfaVerify()}
@@ -356,28 +372,22 @@ export function MfaPage() {
           </form>
         )}
 
-        <div className="mt-1 flex items-center justify-between text-[13px]">
-          {canUseTotp ? (
-            <button
-              type="button"
-              data-sentry-unmask=""
-              disabled={busy}
-              className="login-quiet-btn cursor-pointer"
-              onClick={() => {
-                setUseRecovery((prev) => !prev);
-                reset({ code: '' });
-              }}
-            >
-              {useRecovery ? m.auth_mfaTotpToggle() : m.auth_mfaRecoveryToggle()}
-            </button>
-          ) : (
-            <span />
-          )}
+        <div
+          className={
+            canToggleMode
+              ? 'mt-1 flex items-center justify-between text-[13px]'
+              : 'mt-1 flex items-center justify-center text-[13px]'
+          }
+        >
           <button
             type="button"
             data-sentry-unmask=""
             disabled={busy}
-            className="login-quiet-btn cursor-pointer"
+            className={
+              canToggleMode
+                ? 'login-quiet-btn inline-flex cursor-pointer items-center justify-start'
+                : 'login-quiet-btn inline-flex cursor-pointer items-center justify-center'
+            }
             onClick={() => {
               clearPendingMfaChallenge();
               void navigate({
@@ -388,6 +398,24 @@ export function MfaPage() {
           >
             {m.common_back()}
           </button>
+          {canToggleMode && (
+            <button
+              type="button"
+              data-sentry-unmask=""
+              disabled={busy}
+              className="login-quiet-btn inline-flex cursor-pointer items-center justify-end"
+              onClick={() => {
+                setUseRecovery((prev) => !prev);
+                reset({ code: '' });
+              }}
+            >
+              {useRecovery
+                ? canUseTotp
+                  ? m.auth_mfaTotpToggle()
+                  : m.auth_mfaPasskeyToggle()
+                : m.auth_mfaRecoveryToggle()}
+            </button>
+          )}
         </div>
       </div>
     </AuthShell>

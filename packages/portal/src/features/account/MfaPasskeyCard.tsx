@@ -9,6 +9,7 @@ import {
   DialogBody,
   DialogFooter,
   FieldStack,
+  IconButton,
   Input,
   InputOTP,
   SectionAction,
@@ -17,7 +18,7 @@ import {
   Skeleton,
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Download, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Fingerprint, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
@@ -76,6 +77,7 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
     supportsWebAuthn() && hasSiteFeature(siteMetaQuery.data?.capabilities, FEATURE_IAM_PASSKEY);
 
   const [totpDialogOpen, setTotpDialogOpen] = useState(false);
+  const [dismissedAutoSetup, setDismissedAutoSetup] = useState(false);
   const [totpSecret, setTotpSecret] = useState('');
   const [totpUri, setTotpUri] = useState('');
   const [totpCode, setTotpCode] = useState('');
@@ -107,8 +109,6 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
       setTotpUri(resp.otpauthUri);
       setTotpCode('');
       setShowManualKey(false);
-      setRecoveryCodes(null);
-      setSavedConfirmed(false);
       setTotpDialogOpen(true);
     },
     onError(error) {
@@ -120,9 +120,17 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
   const confirmTotpMutation = useMutation({
     mutationFn: (code: string) => runWithStepUp(() => accountClient.confirmTOTPEnrollment({ code: code.trim() })),
     onSuccess(resp) {
-      setRecoveryCodes([...resp.recoveryCodes]);
-      setSavedConfirmed(false);
+      setDismissedAutoSetup(true);
+      setTotpDialogOpen(false);
+      setTotpSecret('');
+      setTotpUri('');
       setTotpCode('');
+      setShowManualKey(false);
+      onSetupModalDismiss?.();
+      if (resp.recoveryCodes.length > 0) {
+        setRecoveryCodes([...resp.recoveryCodes]);
+        setSavedConfirmed(false);
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
       toast.success(m.common_saved());
     },
@@ -149,9 +157,10 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
     mutationFn: () => runWithStepUp(() => accountClient.regenerateRecoveryCodes({})),
     onSuccess(resp) {
       setRegenConfirmOpen(false);
-      setRecoveryCodes([...resp.recoveryCodes]);
-      setSavedConfirmed(false);
-      setTotpDialogOpen(true);
+      if (resp.recoveryCodes.length > 0) {
+        setRecoveryCodes([...resp.recoveryCodes]);
+        setSavedConfirmed(false);
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
     },
     onError(error) {
@@ -170,9 +179,13 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
         credentialCreationResponseJson: attestationJson,
       });
     },
-    onSuccess() {
+    onSuccess(resp) {
       setPasskeyDialogOpen(false);
       setPasskeyNickname('');
+      if (resp.recoveryCodes.length > 0) {
+        setRecoveryCodes([...resp.recoveryCodes]);
+        setSavedConfirmed(false);
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
       toast.success(m.common_saved());
@@ -205,10 +218,22 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
 
   const mfa = mfaQuery.data;
   const passkeys = passkeysQuery.data?.items ?? [];
-  const totpRowBusy = beginTotpMutation.isPending || disableTotpMutation.isPending || regenRecoveryMutation.isPending;
+  const hasStrongFactor = Boolean(mfa?.totpEnabled || (mfa?.passkeyCount ?? 0) > 0);
+  const showFirstPasskeyNotice = Boolean(mfa && !hasStrongFactor);
+  const recoveryCodesRemaining = mfa?.recoveryCodesRemaining ?? 0;
+  const totpRowBusy = beginTotpMutation.isPending || disableTotpMutation.isPending;
   const passkeyRowBusy = deletePasskeyMutation.isPending || registerPasskeyMutation.isPending;
+  if (!autoOpenSetup && dismissedAutoSetup) {
+    setDismissedAutoSetup(false);
+  }
   const deepLinkSetupEligible = Boolean(
-    autoOpenSetup && !mfaQuery.isPending && !mfaQuery.isError && mfa && !mfa.totpEnabled,
+    autoOpenSetup &&
+    !dismissedAutoSetup &&
+    recoveryCodes === null &&
+    !mfaQuery.isPending &&
+    !mfaQuery.isError &&
+    mfa &&
+    !mfa.totpEnabled,
   );
   const effectiveTotpDialogOpen = totpDialogOpen || deepLinkSetupEligible;
 
@@ -220,11 +245,11 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
   }, [autoOpenSetup, mfa?.totpEnabled, mfaQuery.isError, mfaQuery.isPending, onSetupModalDismiss]);
 
   function handleTotpDialogOpenChange(nextOpen: boolean) {
-    if (!nextOpen && recoveryCodes && !savedConfirmed) {
-      return;
-    }
     if (!nextOpen && (confirmTotpMutation.isPending || beginTotpMutation.isPending)) {
       return;
+    }
+    if (!nextOpen) {
+      setDismissedAutoSetup(true);
     }
     setTotpDialogOpen(nextOpen);
     if (!nextOpen) {
@@ -232,14 +257,135 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
       setTotpUri('');
       setTotpCode('');
       setShowManualKey(false);
-      setRecoveryCodes(null);
-      setSavedConfirmed(false);
       onSetupModalDismiss?.();
     }
   }
 
+  function handleRecoveryDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen && !savedConfirmed) {
+      return;
+    }
+    if (!nextOpen) {
+      setRecoveryCodes(null);
+      setSavedConfirmed(false);
+    }
+  }
+
+  const showPasskeysHeaderAction =
+    passkeyFeatureEnabled &&
+    !passkeysQuery.isPending &&
+    !(passkeysQuery.isError && !passkeysQuery.data) &&
+    passkeys.length > 0;
+
   return (
     <>
+      <DeepLinkAnchor id="account.security.passkeys">
+        <SettingsSection
+          title={m.account_passkeysSection()}
+          action={
+            showPasskeysHeaderAction ? (
+              <SectionAction
+                data-sentry-unmask=""
+                disabled={passkeyRowBusy}
+                onClick={() => {
+                  setPasskeyNickname('');
+                  setPasskeyDialogOpen(true);
+                }}
+              >
+                <Plus size={13} aria-hidden="true" />
+                <span>{m.account_addPasskey()}</span>
+              </SectionAction>
+            ) : undefined
+          }
+        >
+          {passkeysQuery.isPending ? (
+            <SettingsRow>
+              <div className="flex w-full items-center justify-between py-1">
+                <div className="space-y-1.5">
+                  <Skeleton className="h-4 w-36" />
+                  <Skeleton className="h-3 w-44" />
+                </div>
+                <Skeleton className="h-7 w-24" />
+              </div>
+            </SettingsRow>
+          ) : passkeysQuery.isError && !passkeysQuery.data ? (
+            <QueryErrorState
+              compact
+              error={passkeysQuery.error}
+              onRetry={() => void passkeysQuery.refetch()}
+              retrying={passkeysQuery.isFetching}
+            />
+          ) : (
+            <>
+              {passkeysQuery.isError && (
+                <div className="p-3">
+                  <InlineRefreshErrorBanner
+                    error={passkeysQuery.error}
+                    onRetry={() => void passkeysQuery.refetch()}
+                    retrying={passkeysQuery.isFetching}
+                  />
+                </div>
+              )}
+              {passkeys.length === 0 ? (
+                <SettingsRow
+                  stack="sm"
+                  leading={<Fingerprint size={16} className="text-ink-3" aria-hidden="true" />}
+                  label={<span data-sentry-unmask="">{m.account_noPasskeys()}</span>}
+                  description={<span data-sentry-unmask="">{m.account_passkeysDesc()}</span>}
+                >
+                  {passkeyFeatureEnabled && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-sentry-unmask=""
+                      disabled={passkeyRowBusy}
+                      onClick={() => {
+                        setPasskeyNickname('');
+                        setPasskeyDialogOpen(true);
+                      }}
+                    >
+                      {m.account_addPasskey()}
+                    </Button>
+                  )}
+                </SettingsRow>
+              ) : (
+                passkeys.map((pk) => {
+                  const deletingThis = deletePasskeyMutation.isPending && pendingDeletePasskeyId === pk.id;
+                  return (
+                    <SettingsRow
+                      key={pk.id}
+                      leading={<Fingerprint size={16} className="text-ink-2" aria-hidden="true" />}
+                      label={
+                        <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="truncate">{pk.nickname || pk.id}</span>
+                          {pk.backupState && (
+                            <Badge tone="neutral" data-sentry-unmask="">
+                              {m.account_passkeySynced()}
+                            </Badge>
+                          )}
+                        </span>
+                      }
+                      description={formatDateTime(pk.lastUsedAt ?? pk.createdAt, locale)}
+                    >
+                      <IconButton
+                        size="sm"
+                        label={m.common_delete()}
+                        loading={deletingThis}
+                        disabled={passkeyRowBusy}
+                        className="hover:bg-danger/10 hover:text-danger"
+                        onClick={() => setDeleteTargetPasskeyId(pk.id)}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </IconButton>
+                    </SettingsRow>
+                  );
+                })
+              )}
+            </>
+          )}
+        </SettingsSection>
+      </DeepLinkAnchor>
+
       <DeepLinkAnchor id="account.security.mfa">
         <SettingsSection title={m.account_mfaSection()}>
           {mfaQuery.isPending ? (
@@ -271,43 +417,30 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
                 </div>
               )}
               <SettingsRow
-                leading={<ShieldCheck size={16} className="text-ink-2" />}
-                label={<span data-sentry-unmask="">{m.account_totpStatus()}</span>}
-                description={
-                  mfa?.totpEnabled ? (
-                    mfa.recoveryCodesRemaining === 1 ? (
-                      m.account_totpEnabledStatusOne()
-                    ) : (
-                      m.account_totpEnabledStatus({ count: String(mfa.recoveryCodesRemaining) })
-                    )
-                  ) : (
-                    <span data-sentry-unmask="">{m.common_disabled()}</span>
-                  )
+                leading={<ShieldCheck size={16} className="text-ink-2" aria-hidden="true" />}
+                label={
+                  <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+                    <span data-sentry-unmask="">{m.account_totpStatus()}</span>
+                    {mfa?.totpEnabled && (
+                      <Badge tone="ok" data-sentry-unmask="">
+                        {m.common_enabled()}
+                      </Badge>
+                    )}
+                  </span>
                 }
+                description={!mfa?.totpEnabled ? <span data-sentry-unmask="">{m.common_disabled()}</span> : undefined}
               >
                 {mfa?.totpEnabled ? (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-sentry-unmask=""
-                      loading={regenRecoveryMutation.isPending}
-                      disabled={totpRowBusy}
-                      onClick={() => setRegenConfirmOpen(true)}
-                    >
-                      {m.account_regenerateRecoveryCodes()}
-                    </Button>
-                    <Button
-                      variant="dangerGhost"
-                      size="sm"
-                      data-sentry-unmask=""
-                      loading={disableTotpMutation.isPending}
-                      disabled={totpRowBusy}
-                      onClick={() => setDisableConfirmOpen(true)}
-                    >
-                      {m.account_disableTotp()}
-                    </Button>
-                  </div>
+                  <Button
+                    variant="dangerGhost"
+                    size="sm"
+                    data-sentry-unmask=""
+                    loading={disableTotpMutation.isPending}
+                    disabled={totpRowBusy}
+                    onClick={() => setDisableConfirmOpen(true)}
+                  >
+                    {m.account_disableTotp()}
+                  </Button>
                 ) : (
                   <Button
                     variant="secondary"
@@ -321,91 +454,42 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
                   </Button>
                 )}
               </SettingsRow>
-            </>
-          )}
-        </SettingsSection>
-      </DeepLinkAnchor>
-
-      <DeepLinkAnchor id="account.security.passkeys">
-        <SettingsSection
-          title={m.account_passkeysSection()}
-          action={
-            passkeyFeatureEnabled ? (
-              <SectionAction
-                data-sentry-unmask=""
-                disabled={passkeyRowBusy}
-                onClick={() => {
-                  setPasskeyNickname('');
-                  setPasskeyDialogOpen(true);
-                }}
-              >
-                <Plus size={13} />
-                {m.account_addPasskey()}
-              </SectionAction>
-            ) : undefined
-          }
-        >
-          {passkeysQuery.isPending ? (
-            <SettingsRow>
-              <div className="flex w-full items-center justify-between py-1">
-                <Skeleton className="h-4 w-40" />
-                <Skeleton className="h-6 w-14" />
-              </div>
-            </SettingsRow>
-          ) : passkeysQuery.isError && !passkeysQuery.data ? (
-            <QueryErrorState
-              compact
-              error={passkeysQuery.error}
-              onRetry={() => void passkeysQuery.refetch()}
-              retrying={passkeysQuery.isFetching}
-            />
-          ) : (
-            <>
-              {passkeysQuery.isError && (
-                <div className="p-3">
-                  <InlineRefreshErrorBanner
-                    error={passkeysQuery.error}
-                    onRetry={() => void passkeysQuery.refetch()}
-                    retrying={passkeysQuery.isFetching}
-                  />
-                </div>
-              )}
-              {passkeys.length === 0 ? (
-                <SettingsRow>
-                  <span data-sentry-unmask="" className="text-[13px] text-ink-3">
-                    {m.account_noPasskeys()}
-                  </span>
-                </SettingsRow>
-              ) : (
-                passkeys.map((pk) => {
-                  const deletingThis = deletePasskeyMutation.isPending && pendingDeletePasskeyId === pk.id;
-                  return (
-                    <SettingsRow
-                      key={pk.id}
-                      leading={<KeyRound size={15} className="text-ink-2" />}
-                      label={pk.nickname || pk.id}
-                      description={formatDateTime(pk.lastUsedAt ?? pk.createdAt, locale)}
+              {hasStrongFactor && (
+                <SettingsRow
+                  leading={<KeyRound size={16} className="text-ink-2" aria-hidden="true" />}
+                  label={<span data-sentry-unmask="">{m.account_recoveryCodesLabel()}</span>}
+                  description={
+                    recoveryCodesRemaining === 0
+                      ? m.account_recoveryCodesNone()
+                      : recoveryCodesRemaining === 1
+                        ? m.account_recoveryCodesRemainingOne()
+                        : m.account_recoveryCodesRemaining({ count: String(recoveryCodesRemaining) })
+                  }
+                >
+                  {recoveryCodesRemaining > 0 ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-sentry-unmask=""
+                      loading={regenRecoveryMutation.isPending}
+                      disabled={regenRecoveryMutation.isPending}
+                      onClick={() => setRegenConfirmOpen(true)}
                     >
-                      <div className="flex items-center gap-2">
-                        {pk.backupState && (
-                          <Badge tone="neutral" data-sentry-unmask="">
-                            {m.account_passkeySynced()}
-                          </Badge>
-                        )}
-                        <Button
-                          variant="dangerGhost"
-                          size="sm"
-                          aria-label={m.common_delete()}
-                          loading={deletingThis}
-                          disabled={passkeyRowBusy}
-                          onClick={() => setDeleteTargetPasskeyId(pk.id)}
-                        >
-                          {!deletingThis && <Trash2 size={13} />}
-                        </Button>
-                      </div>
-                    </SettingsRow>
-                  );
-                })
+                      {m.account_regenerateRecoveryCodes()}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-sentry-unmask=""
+                      loading={regenRecoveryMutation.isPending}
+                      disabled={regenRecoveryMutation.isPending}
+                      onClick={() => regenRecoveryMutation.mutate()}
+                    >
+                      {m.account_generateRecoveryCodes()}
+                    </Button>
+                  )}
+                </SettingsRow>
               )}
             </>
           )}
@@ -415,75 +499,15 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
       <Dialog
         open={effectiveTotpDialogOpen}
         onOpenChange={handleTotpDialogOpenChange}
-        title={
-          <span data-sentry-unmask="">{recoveryCodes ? m.account_recoveryCodesTitle() : m.account_enableTotp()}</span>
-        }
+        title={<span data-sentry-unmask="">{m.account_enableTotp()}</span>}
         description={
-          recoveryCodes || (!totpUri && !totpSecret) ? undefined : (
-            <span data-sentry-unmask="">{m.account_totpScanDesc()}</span>
-          )
+          !totpUri && !totpSecret ? undefined : <span data-sentry-unmask="">{m.account_totpScanDesc()}</span>
         }
         mobilePresentation="sheet"
         closeLabel={m.common_close()}
         loading={confirmTotpMutation.isPending || beginTotpMutation.isPending}
       >
-        {recoveryCodes ? (
-          <>
-            <DialogBody className="flex flex-col gap-3.5">
-              <CalloutBanner tone="warning">
-                <span data-sentry-unmask="">{m.account_recoveryCodesNotice()}</span>
-              </CalloutBanner>
-              <div
-                data-sentry-block=""
-                className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text"
-              >
-                {recoveryCodes.map((code) => (
-                  <span key={code} className="truncate">
-                    {code}
-                  </span>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <CopyButton
-                  value={recoveryCodes.join('\n')}
-                  copyLabel={m.common_copy()}
-                  copiedLabel={m.common_copied()}
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  data-sentry-unmask=""
-                  onClick={() => downloadRecoveryCodesFile(recoveryCodes)}
-                >
-                  <Download size={13} aria-hidden="true" />
-                  {m.account_totpDownloadCodes()}
-                </Button>
-              </div>
-              <div className="flex items-center gap-2 pt-0.5">
-                <Checkbox id={savedConfirmId} checked={savedConfirmed} onCheckedChange={setSavedConfirmed} />
-                <label
-                  htmlFor={savedConfirmId}
-                  data-sentry-unmask=""
-                  className="cursor-pointer text-[12.5px] text-ink-2 select-none"
-                >
-                  {m.account_totpSavedConfirm()}
-                </label>
-              </div>
-            </DialogBody>
-            <DialogFooter>
-              <Button
-                variant="primary"
-                size="sm"
-                data-sentry-unmask=""
-                disabled={!savedConfirmed}
-                onClick={() => handleTotpDialogOpenChange(false)}
-              >
-                {m.common_close()}
-              </Button>
-            </DialogFooter>
-          </>
-        ) : !totpUri && !totpSecret ? (
+        {!totpUri && !totpSecret ? (
           <>
             <DialogBody>
               <p data-sentry-unmask="" className="text-[13.5px] leading-relaxed text-ink-2">
@@ -595,6 +619,72 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
         )}
       </Dialog>
 
+      <Dialog
+        open={recoveryCodes !== null}
+        onOpenChange={handleRecoveryDialogOpenChange}
+        title={<span data-sentry-unmask="">{m.account_recoveryCodesTitle()}</span>}
+        mobilePresentation="sheet"
+        dismissible={false}
+      >
+        {recoveryCodes && (
+          <>
+            <DialogBody className="flex flex-col gap-3.5">
+              <CalloutBanner tone="warning">
+                <span data-sentry-unmask="">{m.account_recoveryCodesNotice()}</span>
+              </CalloutBanner>
+              <div
+                data-sentry-block=""
+                className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text"
+              >
+                {recoveryCodes.map((code) => (
+                  <span key={code} className="truncate">
+                    {code}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <CopyButton
+                  value={recoveryCodes.join('\n')}
+                  copyLabel={m.common_copy()}
+                  copiedLabel={m.common_copied()}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-sentry-unmask=""
+                  onClick={() => downloadRecoveryCodesFile(recoveryCodes)}
+                >
+                  <Download size={13} aria-hidden="true" />
+                  {m.account_totpDownloadCodes()}
+                </Button>
+              </div>
+              <div className="flex items-center gap-2 pt-0.5">
+                <Checkbox id={savedConfirmId} checked={savedConfirmed} onCheckedChange={setSavedConfirmed} />
+                <label
+                  htmlFor={savedConfirmId}
+                  data-sentry-unmask=""
+                  className="cursor-pointer text-[12.5px] text-ink-2 select-none"
+                >
+                  {m.account_totpSavedConfirm()}
+                </label>
+              </div>
+            </DialogBody>
+            <DialogFooter>
+              <Button
+                variant="primary"
+                size="sm"
+                data-sentry-unmask=""
+                disabled={!savedConfirmed}
+                onClick={() => handleRecoveryDialogOpenChange(false)}
+              >
+                {m.common_close()}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </Dialog>
+
       <AlertDialog
         open={disableConfirmOpen}
         onOpenChange={(next) => {
@@ -659,6 +749,11 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
           }}
         >
           <DialogBody className="flex flex-col gap-3.5">
+            {showFirstPasskeyNotice && (
+              <CalloutBanner tone="info">
+                <span data-sentry-unmask="">{m.account_passkeyFirstFactorNotice()}</span>
+              </CalloutBanner>
+            )}
             <FieldStack
               label={<span data-sentry-unmask="">{m.account_passkeyNickname()}</span>}
               htmlFor={passkeyNicknameId}
