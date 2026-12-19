@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
@@ -503,6 +504,18 @@ volumes:
 		if rep1.Counts.Teams != 1 || rep1.URLs.InternalRPC != "" {
 			t.Fatalf("unexpected novice single-tenant seed report: %+v", rep1)
 		}
+		// Single-tenant mode must attach every ACTIVE user to the default team (no orphan active accounts).
+		adminRO := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 2)
+		var orphanActive int
+		if err := adminRO.RawPool().QueryRow(t.Context(), `
+			SELECT count(*) FROM public.iam_users u
+			WHERE u.status = 'ACTIVE'
+			  AND NOT EXISTS (SELECT 1 FROM public.iam_team_members m WHERE m.user_id = u.id)`).Scan(&orphanActive); err != nil {
+			t.Fatalf("query single-tenant orphan active users: %v", err)
+		}
+		if orphanActive != 0 {
+			t.Fatalf("single-tenant mode left %d ACTIVE users outside default team", orphanActive)
+		}
 
 		verifyLiveNoviceSeededCredentials(t, testDB, cfgPath, rep1)
 	})
@@ -577,20 +590,24 @@ func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seed
 		t.Fatalf("expected JIT customer %s to remain unseeded in DB, found %d", seedlib.JITCustomerEmail, jitCount)
 	}
 
-	// Verify team lifecycle diversity across anchor + extra teams.
-	var activeTeams, suspTeams, deletingTeams int
+	// Verify team lifecycle diversity across anchor + extra teams (ACTIVE, SUSPENDED, PENDING_DELETION, DELETED).
+	var activeTeams, suspTeams, deletingTeams, deletedTeams int
 	if err := adminRO.RawPool().QueryRow(ctx, `
 		SELECT
 			count(*) FILTER (WHERE status = 'ACTIVE' AND suspended_at IS NULL),
 			count(*) FILTER (WHERE status = 'ACTIVE' AND suspended_at IS NOT NULL),
-			count(*) FILTER (WHERE status = 'PENDING_DELETION')
+			count(*) FILTER (WHERE status = 'PENDING_DELETION'),
+			count(*) FILTER (WHERE status = 'DELETED')
 		FROM public.iam_teams`,
-	).Scan(&activeTeams, &suspTeams, &deletingTeams); err != nil {
+	).Scan(&activeTeams, &suspTeams, &deletingTeams, &deletedTeams); err != nil {
 		t.Fatalf("query iam_teams statuses: %v", err)
 	}
-	if activeTeams <= 0 || suspTeams <= 0 || deletingTeams <= 0 || activeTeams+suspTeams+deletingTeams != rep.Counts.Teams {
-		t.Fatalf("insufficient team status diversity: active=%d suspended=%d pending_deletion=%d total=%d", activeTeams, suspTeams, deletingTeams, rep.Counts.Teams)
+	if activeTeams <= 0 || suspTeams <= 0 || deletingTeams <= 0 || deletedTeams <= 0 || activeTeams+suspTeams+deletingTeams+deletedTeams != rep.Counts.Teams {
+		t.Fatalf("insufficient team status diversity: active=%d suspended=%d pending_deletion=%d deleted=%d total=%d",
+			activeTeams, suspTeams, deletingTeams, deletedTeams, rep.Counts.Teams)
 	}
+
+	verifyOSSSeedInvariantsInDB(t, testDB)
 
 	// Verify extra teams are NOT hollow: multiple teams have >= 2 members and multiple teams have API keys.
 	var multiMemberTeams, keyTeams int
@@ -713,6 +730,25 @@ func verifyLiveSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase, rep 
 	}
 	if len(inboxResp.GetItems()) != 10 || inboxResp.GetNextPageToken() == "" {
 		t.Fatalf("expected paginated seeded inbox items for founder, got count=%d next=%q", len(inboxResp.GetItems()), inboxResp.GetNextPageToken())
+	}
+
+	// Verify read-time localized template re-rendering produces Japanese copy for templated security alerts.
+	jaInbox, err := notifClient.ListInboxItems(withHeaders(
+		"Cookie", rep.Credentials.CustomerSessionCookie,
+		"Accept-Language", "ja-JP",
+	), &notifv1.ListInboxItemsRequest{PageSize: 20})
+	if err != nil {
+		t.Fatalf("Customer Session Cookie ListInboxItems(ja-JP) failed: %v", err)
+	}
+	foundLocalized := false
+	for _, it := range jaInbox.GetItems() {
+		if it.GetCategory() == "SECURITY" && it.GetLocale() == "ja-JP" && !strings.Contains(it.GetTitle(), "Security alert") {
+			foundLocalized = true
+			break
+		}
+	}
+	if !foundLocalized {
+		t.Fatalf("expected templated security alert inbox item to re-render in ja-JP, got %+v", jaInbox.GetItems())
 	}
 
 	prefResp, err := notifClient.GetPreferences(withHeaders("Cookie", rep.Credentials.CustomerSessionCookie), &notifv1.GetPreferencesRequest{})
@@ -967,6 +1003,131 @@ iam:
     open_signup: true
 `
 	return writeTempYAML(t, "oss-test.yaml", yamlBody)
+}
+
+func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
+	t.Helper()
+	ctx := t.Context()
+	adminRO := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 2).RawPool()
+	// Credential metadata tables without role_admin_ro grants (and without FORCE RLS) are checked via migrator.
+	migRO := testDB.OpenRolePool(t, dbtest.RoleMigrator, 2).RawPool()
+
+	type invCheck struct {
+		name  string
+		pool  *pgxpool.Pool
+		query string
+	}
+	checks := []invCheck{
+		{
+			"sole_owner_per_team", adminRO,
+			`SELECT count(*) FROM (
+				SELECT team_id FROM public.iam_team_members WHERE role = 'OWNER' GROUP BY team_id HAVING count(*) <> 1
+			) s`,
+		},
+		{
+			"no_active_api_keys_on_suspended_or_deleted_teams", adminRO,
+			`SELECT count(*) FROM public.iam_team_api_keys k
+			 JOIN public.iam_teams t ON t.id = k.team_id
+			 WHERE (t.suspended_at IS NOT NULL OR t.status = 'DELETED') AND k.revoked_at IS NULL`,
+		},
+		{
+			"suspended_and_tombstoned_users_have_revocation_watermark_and_gdpr_redaction", adminRO,
+			`SELECT count(*) FROM public.iam_users
+			 WHERE (status IN ('SUSPENDED', 'DELETED_TOMBSTONE') AND credentials_revoked_at IS NULL)
+			    OR (status = 'DELETED_TOMBSTONE' AND (email NOT LIKE 'deleted+%@tombstone.invalid' OR display_name <> 'Deleted User'))`,
+		},
+		{
+			"team_scoped_pats_never_hold_account_inbox_scopes", migRO,
+			`SELECT count(*) FROM public.iam_personal_access_tokens
+			 WHERE scoped_team_id IS NOT NULL
+			   AND (scopes && ARRAY['notifications:inbox:read', 'notifications:inbox:write'])`,
+		},
+		{
+			"pat_ttl_within_365_days_and_after_user_creation", migRO,
+			`SELECT count(*) FROM public.iam_personal_access_tokens p
+			 JOIN public.iam_users u ON u.id = p.user_id
+			 WHERE p.created_at < u.created_at
+			    OR p.expires_at - p.created_at > interval '365 days'
+			    OR (p.revoked_at IS NOT NULL AND p.revoked_at <= p.created_at)`,
+		},
+		{
+			"sessions_aal2_requires_totp_and_step_up_and_masked_ip", migRO,
+			`SELECT count(*) FROM public.iam_sessions s
+			 JOIN public.iam_users u ON u.id = s.user_id
+			 WHERE s.ip_masked <> '127.0.0.0/24'
+			    OR s.created_at < u.created_at
+			    OR s.last_seen_at < s.created_at
+			    OR (s.revoked_at IS NOT NULL AND s.revoked_at < s.created_at)
+			    OR (s.aal = 'AAL2' AND (s.step_up_verified_at IS NULL OR NOT EXISTS (SELECT 1 FROM public.iam_totp_factors f WHERE f.user_id = s.user_id AND f.verified_at IS NOT NULL)))`,
+		},
+		{
+			"invitations_valid_lifecycle_and_timestamps", adminRO,
+			`SELECT count(*) FROM public.iam_team_invitations i
+			 JOIN public.iam_teams t ON t.id = i.team_id
+			 WHERE i.created_at < t.created_at
+			    OR i.expires_at <= i.created_at
+			    OR i.updated_at < i.created_at
+			    OR (i.status = 'ACCEPTED' AND (i.accepted_by_user_id IS NULL OR i.accepted_at IS NULL))
+			    OR (t.status = 'DELETED' AND i.status = 'PENDING')`,
+		},
+		{
+			"members_joined_after_team_and_user_created", adminRO,
+			`SELECT count(*) FROM public.iam_team_members m
+			 JOIN public.iam_teams t ON t.id = m.team_id
+			 JOIN public.iam_users u ON u.id = m.user_id
+			 WHERE m.joined_at < t.created_at OR m.joined_at < u.created_at`,
+		},
+		{
+			"security_events_clean_ip_metadata_and_timing", adminRO,
+			`SELECT count(*) FROM public.iam_auth_security_events e
+			 LEFT JOIN public.iam_users u ON u.id = e.actor_id
+			 WHERE e.ip_masked <> '127.0.0.0/24'
+			    OR e.context_team_id IS NOT NULL
+			    OR e.metadata <> '{}'::jsonb
+			    OR (u.id IS NOT NULL AND e.occurred_at < u.created_at)`,
+		},
+		{
+			"inbox_valid_action_paths_and_timing", adminRO,
+			`SELECT count(*) FROM public.notif_inbox_items i
+			 JOIN public.iam_users u ON u.id = i.recipient_user_id
+			 WHERE i.created_at < u.created_at
+			    OR (i.read_at IS NOT NULL AND (i.read_at <= i.created_at OR i.read_at > now() + interval '1 second'))
+			    OR i.action_path IN ('/settings/security', '/settings/tokens', '/status', '/teams/memoh-dev', '/teams/memoh-dev/members')`,
+		},
+		{
+			"has_expired_and_valid_rotated_pats", migRO,
+			`SELECT CASE WHEN
+				(SELECT count(*) FROM public.iam_personal_access_tokens WHERE revoked_at IS NULL AND expires_at < now()) > 0
+				AND (SELECT count(*) FROM public.iam_personal_access_tokens s
+					 JOIN public.iam_personal_access_tokens p ON p.id = s.rotated_from_id
+					 WHERE p.grace_ends_at IS NOT NULL AND p.rotated_from_id IS NULL
+					   AND s.grace_ends_at IS NULL AND s.created_at > p.created_at) > 0
+				AND (SELECT count(*) FROM public.iam_personal_access_tokens WHERE rotated_from_id IS NOT NULL AND grace_ends_at IS NOT NULL) = 0
+			 THEN 0 ELSE 1 END`,
+		},
+		{
+			"has_expired_and_valid_rotated_team_keys_and_templated_inbox", adminRO,
+			`SELECT CASE WHEN
+				(SELECT count(*) FROM public.iam_team_api_keys WHERE revoked_at IS NULL AND expires_at < now()) > 0
+				AND (SELECT count(*) FROM public.iam_team_api_keys s
+					 JOIN public.iam_team_api_keys p ON p.id = s.rotated_from_id
+					 WHERE p.grace_ends_at IS NOT NULL AND p.rotated_from_id IS NULL
+					   AND s.grace_ends_at IS NULL AND s.created_at > p.created_at) > 0
+				AND (SELECT count(*) FROM public.iam_team_api_keys WHERE rotated_from_id IS NOT NULL AND grace_ends_at IS NOT NULL) = 0
+				AND (SELECT count(*) FROM public.notif_inbox_items WHERE template_id = 'inbox.security_alert.v1') > 0
+			 THEN 0 ELSE 1 END`,
+		},
+	}
+
+	for _, chk := range checks {
+		var violations int
+		if err := chk.pool.QueryRow(ctx, chk.query).Scan(&violations); err != nil {
+			t.Fatalf("invariant check %s query failed: %v", chk.name, err)
+		}
+		if violations != 0 {
+			t.Errorf("OSS seed invariant %s violated: count=%d", chk.name, violations)
+		}
+	}
 }
 
 func writeTempYAML(t *testing.T, name, content string) string {

@@ -246,9 +246,9 @@ func TestDexLocalSubjectAndRenderOIDC(t *testing.T) {
 	if len(customers) != 6 {
 		t.Fatalf("PlanNamedCustomers(rich) len = %d, want 6", len(customers))
 	}
-	users := BuildCustomerDexUsers(customers, true)
-	if len(users) != 7 || users[len(users)-1].Email != JITCustomerEmail {
-		t.Fatalf("unexpected BuildCustomerDexUsers: len=%d last=%+v", len(users), users[len(users)-1])
+	users := BuildCustomerDexUsers(customers, true, SuspendedCustomerDexUser(spec.Seed))
+	if len(users) != 8 || users[len(users)-2].Email != SuspendedEmail || users[len(users)-1].Email != JITCustomerEmail {
+		t.Fatalf("unexpected BuildCustomerDexUsers: len=%d tail=%+v", len(users), users[len(users)-2:])
 	}
 
 	raw, err := RenderDexConfig(DexConfigSpec{
@@ -262,7 +262,7 @@ func TestDexLocalSubjectAndRenderOIDC(t *testing.T) {
 	if unmarshalErr := yaml.Unmarshal(raw, &parsed); unmarshalErr != nil {
 		t.Fatalf("unmarshal rendered dex yaml: %v", unmarshalErr)
 	}
-	if parsed.Issuer != DefaultOIDCIssuerTemplate || !parsed.EnablePasswordDB || len(parsed.StaticPasswords) != 7 || len(parsed.StaticClients) != 1 {
+	if parsed.Issuer != DefaultOIDCIssuerTemplate || !parsed.EnablePasswordDB || len(parsed.StaticPasswords) != 8 || len(parsed.StaticClients) != 1 {
 		t.Fatalf("unexpected parsed dex yaml: %+v", parsed)
 	}
 
@@ -345,5 +345,35 @@ func TestProfileAndFormattingHelpers(t *testing.T) {
 	want := "\n=== Title ===\nLine 1\n\n--- Sec ---\nLine 2\n=============\n"
 	if buf.String() != want {
 		t.Fatalf("WriteCheatSheet mismatch:\ngot:\n%q\nwant:\n%q", buf.String(), want)
+	}
+}
+
+func TestSpreadTimestampsMonotonicAndBounded(t *testing.T) {
+	t.Parallel()
+
+	anchor := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	for _, windowDays := range []int{0, 1, 3, 7, 8, 9, 14, 30, 90} {
+		effectiveDays := windowDays
+		if effectiveDays <= 0 {
+			effectiveDays = 7
+		}
+		earliest := anchor.Add(-time.Duration(effectiveDays) * 24 * time.Hour)
+		for _, total := range []int{1, 4, 9, 20, 48} {
+			got := SpreadTimestamps(anchor, total, 8, windowDays)
+			if len(got) != total {
+				t.Fatalf("window=%d total=%d: len=%d", windowDays, total, len(got))
+			}
+			for i, ts := range got {
+				if !ts.Before(anchor) {
+					t.Errorf("window=%d total=%d [%d]=%v not before anchor %v", windowDays, total, i, ts, anchor)
+				}
+				if ts.Before(earliest) {
+					t.Errorf("window=%d total=%d [%d]=%v precedes window start %v", windowDays, total, i, ts, earliest)
+				}
+				if i > 0 && ts.Before(got[i-1]) {
+					t.Errorf("window=%d total=%d [%d]=%v precedes [%d]=%v", windowDays, total, i, ts, i-1, got[i-1])
+				}
+			}
+		}
 	}
 }

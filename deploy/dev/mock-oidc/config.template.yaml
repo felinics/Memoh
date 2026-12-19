@@ -48,6 +48,12 @@ staticPasswords:
     userID: 019d7283-aa04-7155-b8a4-0726873559ea
     name: Team Member 2
     emailVerified: true
+  - email: suspended@dev.memoh.ai
+    hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
+    username: suspended
+    userID: 01900000-0000-7000-8000-000000000004
+    name: Suspended User
+    emailVerified: true
   - email: jit-customer@dev.memoh.ai
     hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
     username: jit-customer

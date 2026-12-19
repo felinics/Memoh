@@ -141,7 +141,7 @@ func registerCLIFlags(fs *flag.FlagSet, f *rawCLIFlags) {
 	fs.StringVar(&f.oidcOut, "oidc-out", "", "optional path to render synchronized Dex Mock OIDC YAML")
 	fs.BoolVar(&f.renderOIDCOnly, "render-oidc-only", false, "render Dex Mock OIDC YAML without connecting to PostgreSQL")
 	fs.BoolVar(&f.totpOnly, "totp", false, "compute a live 6-digit TOTP code without connecting to PostgreSQL")
-	fs.StringVar(&f.totpSecret, "totp-secret", "", "optional Base32 secret or otpauth:// URI for -totp (defaults to seeded admin-2)")
+	fs.StringVar(&f.totpSecret, "totp-secret", "", "optional Base32 secret or otpauth:// URI for -totp (defaults to rich-profile seeded admin-2)")
 	fs.BoolVar(&f.jsonOut, "json", false, "output machine-readable JSON credentials and URLs to stdout")
 }
 
@@ -213,8 +213,12 @@ func resolveSpec(opts seedOptions) (seedlib.CoreSpec, error) {
 
 func renderOSSOIDCConfig(spec seedlib.CoreSpec) ([]byte, error) {
 	customers := seedlib.PlanNamedCustomers(spec)
+	var extra []seedlib.DexStaticUser
+	if spec.Actors.IncludeSuspendedUser {
+		extra = append(extra, seedlib.SuspendedCustomerDexUser(spec.Seed))
+	}
 	return seedlib.RenderDexConfig(seedlib.DexConfigSpec{
-		StaticUsers:   seedlib.BuildCustomerDexUsers(customers, spec.Actors.IncludeJITCustomer),
+		StaticUsers:   seedlib.BuildCustomerDexUsers(customers, spec.Actors.IncludeJITCustomer, extra...),
 		StaticClients: []seedlib.DexStaticClient{seedlib.DefaultCustomerDexClient()},
 	})
 }

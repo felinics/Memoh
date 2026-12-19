@@ -2,6 +2,7 @@ package seedlib
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"strconv"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	notifpub "github.com/felinics/memoh/v2/server/domains/notifications/public"
 )
 
@@ -35,12 +37,14 @@ type NotificationsSummary struct {
 }
 
 type inboxTemplate struct {
-	category notifpub.Category
-	severity notifpub.Severity
-	title    string
-	body     string
-	action   string
-	scoped   bool
+	category   notifpub.Category
+	severity   notifpub.Severity
+	title      string
+	body       string
+	actionPath string
+	scoped     bool
+	templateID string
+	alertKind  notifpub.SecurityAlertKind
 }
 
 type inboxAssignment struct {
@@ -58,7 +62,7 @@ type prefRow struct {
 }
 
 // SeedNotificationFixtures idempotently populates parameterized OSS personal inbox items and
-// 4NF preferences distributed across active users and their teams.
+// 4NF preferences distributed across active users and their active teams.
 func SeedNotificationFixtures(
 	ctx context.Context,
 	conns Conns,
@@ -75,7 +79,7 @@ func SeedNotificationFixtures(
 		return NotificationsSummary{}, err
 	}
 	var summary NotificationsSummary
-	if err := seedNotifAppRows(ctx, conns.App, spec, iamRes, refNow, opts.SignInAccountLabel, &summary); err != nil {
+	if err := seedNotifAppRows(ctx, conns.App, spec, iamRes, refNow.UTC().Truncate(time.Minute), opts.SignInAccountLabel, &summary); err != nil {
 		return NotificationsSummary{}, err
 	}
 	return summary, nil
@@ -107,7 +111,7 @@ func seedNotifAppRows(
 	if err != nil {
 		return err
 	}
-	prefCount, err := insertNotificationPreferences(ctx, tx, gen, recipients, userTeams, iamRes.DevTeamID, refNow)
+	prefCount, err := insertNotificationPreferences(ctx, tx, gen, recipients, iamRes.DevTeamID, refNow)
 	if err != nil {
 		return err
 	}
@@ -139,34 +143,99 @@ func insertInboxItems(
 			}
 			currentActor = item.recipient.ID
 		}
-		tpl := templates[i%len(templates)]
-		id := anchorOrGenUUID(gen, 0x500, item.seq, "inbox-item", strconv.Itoa(item.seq))
-		ageMinutes := 10 + (i*14*24*60)/max(total, 1)
-		createdAt := refNow.Add(-time.Duration(ageMinutes) * time.Minute)
-		var scopeTeam *uuid.UUID
-		if tpl.scoped && item.teamID != nil {
-			tid := *item.teamID
-			scopeTeam = &tid
-		}
-		var readAt *time.Time
-		if i%5 == 0 || i%5 == 3 {
-			rt := createdAt.Add(15 * time.Minute)
-			readAt = &rt
-		}
-		title := fmt.Sprintf("%s (#%02d)", tpl.title, item.seq)
-		dedupKey := fmt.Sprintf("seed-inbox-%04d", item.seq)
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO public.notif_inbox_items
-				(id, created_at, recipient_user_id, scope_team_id, category, severity, locale, title, body, action_path, read_at, dedup_key)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-			ON CONFLICT DO NOTHING`,
-			id, createdAt, item.recipient.ID, scopeTeam, string(tpl.category), string(tpl.severity),
-			item.recipient.Locale, title, tpl.body, tpl.action, readAt, dedupKey,
-		); err != nil {
-			return 0, fmt.Errorf("insert inbox item %d: %w", item.seq, err)
+		if err := insertSingleInboxItem(ctx, tx, gen, i, total, item, templates[i%len(templates)], refNow); err != nil {
+			return 0, err
 		}
 	}
 	return len(assignments), nil
+}
+
+func insertSingleInboxItem(
+	ctx context.Context,
+	tx pgx.Tx,
+	gen *Generator,
+	i, total int,
+	item inboxAssignment,
+	tpl inboxTemplate,
+	refNow time.Time,
+) error {
+	id := anchorOrGenUUID(gen, 0x500, item.seq, "inbox-item", strconv.Itoa(item.seq))
+	ageMinutes := 20 + (i*14*24*60)/max(total, 1)
+	createdAt := MaxTime(
+		item.recipient.CreatedAt,
+		ClampBefore(
+			MaxTime(refNow.Add(-time.Duration(ageMinutes)*time.Minute), item.recipient.CreatedAt.Add(time.Minute)),
+			refNow.Add(-5*time.Minute),
+		),
+	)
+	var scopeTeam *uuid.UUID
+	if tpl.scoped && item.teamID != nil {
+		tid := *item.teamID
+		scopeTeam = &tid
+	}
+	var readAt *time.Time
+	if i%5 == 0 || i%5 == 3 {
+		if rt := MinTime(createdAt.Add(15*time.Minute), refNow.Add(-time.Minute)); rt.After(createdAt) {
+			readAt = &rt
+		}
+	}
+	title := fmt.Sprintf("%s (#%02d)", tpl.title, item.seq)
+	var tplID *string
+	var tplParams []byte
+	if tpl.templateID != "" {
+		raw, err := marshalInboxTemplateParams(tpl, title, tpl.body, createdAt)
+		if err != nil {
+			return fmt.Errorf("marshal inbox template params %d: %w", item.seq, err)
+		}
+		tid := tpl.templateID
+		tplID = &tid
+		tplParams = raw
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO public.notif_inbox_items
+			(id, created_at, recipient_user_id, scope_team_id, category, severity, locale, title, body, template_id, template_params, action_path, read_at, dedup_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		ON CONFLICT DO NOTHING`,
+		id, createdAt, item.recipient.ID, scopeTeam, string(tpl.category), string(tpl.severity),
+		LocaleEnUS, title, tpl.body, tplID, tplParams, resolveInboxActionPath(tpl.actionPath, scopeTeam), readAt, fmt.Sprintf("seed-inbox-%04d", item.seq),
+	); err != nil {
+		return fmt.Errorf("insert inbox item %d: %w", item.seq, err)
+	}
+	return nil
+}
+
+func marshalInboxTemplateParams(tpl inboxTemplate, title, body string, createdAt time.Time) ([]byte, error) {
+	switch tpl.templateID {
+	case notifpub.TemplateInboxSecurityAlertV1:
+		payload := notifpub.SecurityAlertInboxPayload{
+			AlertKind:     tpl.alertKind,
+			Provider:      "oidc",
+			OccurredAtUTC: createdAt.UTC().Format(time.RFC3339),
+		}
+		return json.Marshal(payload)
+	case notifpub.TemplateInboxSystemNoticeV1:
+		payload := notifpub.SystemNoticeInboxPayload{
+			Title: title,
+			Body:  body,
+		}
+		return json.Marshal(payload)
+	default:
+		return nil, nil
+	}
+}
+
+func resolveInboxActionPath(base string, scopeTeam *uuid.UUID) string {
+	if scopeTeam == nil {
+		return base
+	}
+	teamParam := "team_id=" + iampub.FormatTeamID(*scopeTeam)
+	if base == "/settings/team" {
+		return base + "?" + teamParam
+	}
+	if base == "/settings/team?focus=team.members" {
+		return base + "&" + teamParam
+	}
+	return base
 }
 
 func insertNotificationPreferences(
@@ -174,7 +243,6 @@ func insertNotificationPreferences(
 	tx pgx.Tx,
 	gen *Generator,
 	recipients []SeededUser,
-	userTeams map[uuid.UUID][]uuid.UUID,
 	devTeamID uuid.UUID,
 	refNow time.Time,
 ) (int, error) {
@@ -185,7 +253,7 @@ func insertNotificationPreferences(
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.actor_id', $1, true)`, u.ID.String()); err != nil {
 			return 0, fmt.Errorf("set notif pref actor rls scope %s: %w", u.Email, err)
 		}
-		rows := buildUserPreferenceRows(gen, u, i, userTeams[u.ID], devTeamID)
+		rows := buildUserPreferenceRows(gen, u, i, devTeamID)
 		for _, p := range rows {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO public.notif_preferences (id, user_id, scope_team_id, category, channel, enabled, updated_at)
@@ -205,42 +273,77 @@ func buildUserPreferenceRows(
 	gen *Generator,
 	u SeededUser,
 	userIdx int,
-	teamIDs []uuid.UUID,
 	devTeamID uuid.UUID,
 ) []prefRow {
 	if userIdx == 0 {
 		team := devTeamID
+		// Exercise 4NF inheritance with a non-redundant team override: global OPERATIONAL=false, memoh-dev OPERATIONAL=true.
 		return []prefRow{
 			{anchorOrGenUUID(gen, 0x550, 1, "notif-pref", "founder-team"), nil, notifpub.CategoryTeam, notifpub.ChannelInApp, true},
 			{anchorOrGenUUID(gen, 0x550, 2, "notif-pref", "founder-op"), nil, notifpub.CategoryOperational, notifpub.ChannelInApp, false},
-			{anchorOrGenUUID(gen, 0x550, 3, "notif-pref", "founder-devteam"), &team, notifpub.CategoryTeam, notifpub.ChannelInApp, true},
+			{anchorOrGenUUID(gen, 0x550, 3, "notif-pref", "founder-devteam"), &team, notifpub.CategoryOperational, notifpub.ChannelInApp, true},
 		}
 	}
-	rows := []prefRow{
+	return []prefRow{
 		{gen.UUID("notif-pref", u.Email+":team"), nil, notifpub.CategoryTeam, notifpub.ChannelInApp, userIdx%2 == 0},
 		{gen.UUID("notif-pref", u.Email+":op"), nil, notifpub.CategoryOperational, notifpub.ChannelInApp, userIdx%3 != 0},
+		{gen.UUID("notif-pref", u.Email+":account"), nil, notifpub.CategoryAccount, notifpub.ChannelInApp, userIdx%4 != 0},
 	}
-	if len(teamIDs) > 0 {
-		tid := teamIDs[0]
-		rows = append(rows, prefRow{
-			gen.UUID("notif-pref", u.Email+":scoped"),
-			&tid, notifpub.CategoryAccount, notifpub.ChannelInApp, userIdx%4 != 0,
-		})
-	}
-	return rows
 }
 
 func buildInboxTemplates(accountLabel string) []inboxTemplate {
 	if accountLabel == "" {
-		accountLabel = "Memoh developer"
+		accountLabel = "Memoh"
 	}
 	return []inboxTemplate{
-		{notifpub.CategorySecurity, notifpub.SeverityCritical, "New sign-in detected", "A new session authenticated on your " + accountLabel + " account.", "/settings/security", false},
-		{notifpub.CategoryTeam, notifpub.SeverityInfo, "Team member joined", "A teammate accepted an invitation to your team.", "/teams/memoh-dev/members", true},
-		{notifpub.CategorySystem, notifpub.SeverityWarning, "Scheduled maintenance window", "Planned PostgreSQL storage maintenance starts this Sunday at 02:00 UTC.", "/status", false},
-		{notifpub.CategoryOperational, notifpub.SeverityInfo, "Weekly team digest", "Your team completed 42 sessions with 99.98% uptime this week.", "/teams/memoh-dev", true},
-		{notifpub.CategoryAccount, notifpub.SeverityWarning, "Personal access token expiring soon", "Rotate long-lived developer tokens periodically.", "/settings/tokens", false},
-		{notifpub.CategoryServiceMandatory, notifpub.SeverityCritical, "Team policy update", "Security session settings were reviewed for your team.", "/settings/security", true},
+		{
+			category:   notifpub.CategorySecurity,
+			severity:   notifpub.SeverityCritical,
+			title:      "Security alert on your " + accountLabel + " account",
+			body:       "Linked external OAuth provider (oidc). If this was not you, revoke active sessions immediately.",
+			actionPath: "/settings/account?tab=security",
+			templateID: notifpub.TemplateInboxSecurityAlertV1,
+			alertKind:  notifpub.SecurityAlertOAuthLinked,
+		},
+		{
+			category:   notifpub.CategoryTeam,
+			severity:   notifpub.SeverityInfo,
+			title:      "Team member joined",
+			body:       "A teammate accepted an invitation to your team.",
+			actionPath: "/settings/team?focus=team.members",
+			scoped:     true,
+		},
+		{
+			category:   notifpub.CategorySystem,
+			severity:   notifpub.SeverityWarning,
+			title:      "Scheduled maintenance window",
+			body:       "Planned PostgreSQL storage maintenance starts this Sunday at 02:00 UTC.",
+			actionPath: "/settings/about",
+			templateID: notifpub.TemplateInboxSystemNoticeV1,
+		},
+		{
+			category:   notifpub.CategoryOperational,
+			severity:   notifpub.SeverityInfo,
+			title:      "Weekly team digest",
+			body:       "Your team completed 42 sessions with 99.98% uptime this week.",
+			actionPath: "/settings/team",
+			scoped:     true,
+		},
+		{
+			category:   notifpub.CategoryAccount,
+			severity:   notifpub.SeverityWarning,
+			title:      "Personal access token expiring soon",
+			body:       "Rotate long-lived developer tokens periodically.",
+			actionPath: "/settings/account?tab=tokens",
+		},
+		{
+			category:   notifpub.CategoryServiceMandatory,
+			severity:   notifpub.SeverityCritical,
+			title:      "Team policy update",
+			body:       "Security session settings were reviewed for your team.",
+			actionPath: "/settings/account?tab=security",
+			scoped:     true,
+		},
 	}
 }
 
@@ -294,6 +397,9 @@ func activeNotificationRecipients(iamRes IAMSummary) []SeededUser {
 func indexUserTeamsFromSummary(iamRes IAMSummary) map[uuid.UUID][]uuid.UUID {
 	out := make(map[uuid.UUID][]uuid.UUID, len(iamRes.UsersList))
 	for _, tm := range iamRes.TeamsList {
+		if tm.Status != StatusActive || tm.Suspended {
+			continue
+		}
 		for _, mid := range tm.MemberIDs {
 			out[mid] = append(out[mid], tm.ID)
 		}

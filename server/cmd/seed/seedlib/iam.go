@@ -66,6 +66,15 @@ const (
 	StatusDeletedTombstone = "DELETED_TOMBSTONE"
 	// StatusPendingDeletion is the pending-deletion lifecycle status string for seeded IAM team records.
 	StatusPendingDeletion = "PENDING_DELETION"
+	// StatusDeleted is the purged deletion lifecycle status string for seeded IAM team records.
+	StatusDeleted = "DELETED"
+
+	// DefaultIPMasked is the canonical /24-masked loopback CIDR matching domain.MaskIP("127.0.0.1").
+	DefaultIPMasked = "127.0.0.0/24"
+
+	tombstoneEmailPrefix = "deleted+"
+	tombstoneEmailDomain = "@tombstone.invalid"
+	tombstoneDisplayName = "Deleted User"
 
 	// LocaleEnUS is the US English BCP-47 locale tag used in fixtures.
 	LocaleEnUS = "en-US"
@@ -193,8 +202,12 @@ type SeededUser struct {
 	Status string
 	// Locale is the BCP-47 locale tag.
 	Locale string
+	// CredentialsRevokedAt records the credential revocation watermark for suspended or tombstoned accounts.
+	CredentialsRevokedAt *time.Time
 	// CreatedAt is the deterministic creation timestamp.
 	CreatedAt time.Time
+	// UpdatedAt is the deterministic last-updated timestamp.
+	UpdatedAt time.Time
 	// IsNamed reports whether this user is a named interactive customer account.
 	IsNamed bool
 	// NamedRole holds the named role when IsNamed is true.
@@ -211,7 +224,7 @@ type SeededTeam struct {
 	Slug string
 	// DisplayName is the team display name.
 	DisplayName string
-	// Status is the lifecycle status (ACTIVE or PENDING_DELETION).
+	// Status is the lifecycle status (ACTIVE, PENDING_DELETION, or DELETED).
 	Status string
 	// Suspended reports whether suspended_at is non-nil.
 	Suspended bool
@@ -223,8 +236,12 @@ type SeededTeam struct {
 	OwnerID uuid.UUID
 	// MemberIDs holds the deterministic ordered member user UUIDs for this team.
 	MemberIDs []uuid.UUID
+	// MemberRoles maps each team member user UUID to their role in this team.
+	MemberRoles map[uuid.UUID]string
 	// CreatedAt is the deterministic creation timestamp.
 	CreatedAt time.Time
+	// UpdatedAt is the deterministic last-updated timestamp.
+	UpdatedAt time.Time
 	// IsAnchor reports whether this team is one of the semantic anchor teams.
 	IsAnchor bool
 }
@@ -260,6 +277,10 @@ type IAMSummary struct {
 	ExtraUserIDs []uuid.UUID
 	// ExtraTeamIDs lists the deterministic UUIDs of generated extra teams.
 	ExtraTeamIDs []uuid.UUID
+	// PATByUser maps each user UUID with a seeded personal access token to its primary PAT UUID.
+	PATByUser map[uuid.UUID]uuid.UUID
+	// TeamAPIKeyByTeam maps each team UUID with a seeded team API key to its primary API key UUID.
+	TeamAPIKeyByTeam map[uuid.UUID]uuid.UUID
 
 	// Users is the count of seeded users.
 	Users int
@@ -312,11 +333,17 @@ type iamSeedPlan struct {
 	refNow          time.Time
 	named           []namedCustomerPlan
 	users           []SeededUser
+	usersByID       map[uuid.UUID]SeededUser
 	extraUsers      []SeededUser
 	activeExtraPool []SeededUser
 	teams           []iamTeamFixture
 	extraTeamIDs    []uuid.UUID
 	userPrimaryTeam map[uuid.UUID]uuid.UUID
+}
+
+type extraTeamLifecycleKind struct {
+	status    string
+	suspended bool
 }
 
 // RichExtraUserID returns the deterministic UUID for the 1-based extra rich-profile user index.
@@ -390,16 +417,22 @@ func seedIAMCoreApp(
 }
 
 func buildIAMSeedPlan(spec CoreSpec, refNow time.Time, opts IAMOptions) iamSeedPlan {
+	anchor := refNow.UTC().Truncate(time.Minute)
 	gen := NewGenerator(spec.Seed)
-	named := buildNamedCustomerPlans(gen, spec, refNow)
-	users, extraUsers, activeExtra := buildUserPool(gen, spec, refNow, named)
-	teams, extraTeamIDs, primaryTeam := buildTeamPool(gen, spec, refNow, opts.SingleTenant, named, activeExtra)
+	named := buildNamedCustomerPlans(gen, spec, anchor)
+	users, extraUsers, activeExtra := buildUserPool(gen, spec, anchor, named)
+	usersByID := make(map[uuid.UUID]SeededUser, len(users))
+	for _, u := range users {
+		usersByID[u.ID] = u
+	}
+	teams, extraTeamIDs, primaryTeam := buildTeamPool(gen, spec, anchor, opts.SingleTenant, named, activeExtra, usersByID)
 	return iamSeedPlan{
 		gen:             gen,
 		spec:            spec,
-		refNow:          refNow,
+		refNow:          anchor,
 		named:           named,
 		users:           users,
+		usersByID:       usersByID,
 		extraUsers:      extraUsers,
 		activeExtraPool: activeExtra,
 		teams:           teams,
@@ -437,6 +470,8 @@ func newIAMSummaryFromPlan(plan iamSeedPlan) IAMSummary {
 		TeamsList:            teamsList,
 		ExtraUserIDs:         extraUserIDs,
 		ExtraTeamIDs:         slices.Clone(plan.extraTeamIDs),
+		PATByUser:            make(map[uuid.UUID]uuid.UUID, len(plan.users)),
+		TeamAPIKeyByTeam:     make(map[uuid.UUID]uuid.UUID, len(plan.teams)),
 		Users:                len(plan.users),
 		Teams:                len(plan.teams),
 		Memberships:          memberTotal,
@@ -461,7 +496,7 @@ func persistIAMUsersAndTeams(
 		}
 	}
 	if opts.SingleTenant {
-		return insertIAMInstanceState(ctx, tx, summary.DevTeamID, SeedBaseTimestamp)
+		return insertIAMInstanceState(ctx, tx, summary.DevTeamID, plan.teams[0].team.CreatedAt)
 	}
 	return nil
 }
@@ -504,9 +539,9 @@ func buildNamedRolePlans(
 		if role == string(iampub.RoleMember) || i%3 == 0 {
 			locale = LocaleZhCN
 		}
-		createdAt := refNow.Add(-time.Duration(30-min(i, 20)) * 24 * time.Hour)
-		if i == 1 && gen.IsDefaultSeed() {
-			createdAt = SeedBaseTimestamp
+		createdAt := refNow.Add(-time.Duration(34-min(i, 12)) * 24 * time.Hour)
+		if role == string(iampub.RoleOwner) && i == 1 {
+			createdAt = refNow.Add(-35 * 24 * time.Hour)
 		}
 		plans = append(plans, namedCustomerPlan{
 			customer: SeededCustomer{
@@ -545,6 +580,7 @@ func buildUserPool(
 			Status:      StatusActive,
 			Locale:      n.locale,
 			CreatedAt:   n.createdAt,
+			UpdatedAt:   n.createdAt,
 			IsNamed:     true,
 			NamedRole:   n.customer.Role,
 			NamedIndex:  n.customer.Index,
@@ -555,52 +591,146 @@ func buildUserPool(
 		if !gen.IsDefaultSeed() {
 			suspID = gen.UUID("customer-suspended", "1")
 		}
+		suspCreated := refNow.Add(-32 * 24 * time.Hour)
+		suspRevoked := refNow.Add(-12 * time.Hour)
 		users = append(users, SeededUser{
-			ID:          suspID,
-			Email:       SuspendedEmail,
-			DisplayName: SuspendedName,
-			Status:      StatusSuspended,
-			Locale:      LocaleEnUS,
-			CreatedAt:   SeedBaseTimestamp.Add(-3 * time.Hour),
+			ID:                   suspID,
+			Email:                SuspendedEmail,
+			DisplayName:          SuspendedName,
+			Status:               StatusSuspended,
+			Locale:               LocaleEnUS,
+			CredentialsRevokedAt: &suspRevoked,
+			CreatedAt:            suspCreated,
+			UpdatedAt:            suspRevoked,
 		})
 	}
-	extra, activeExtra := buildExtraUsers(gen, spec.Actors.ExtraUsers, refNow)
+	extra, activeExtra := buildExtraUsers(gen, spec.Actors.ExtraUsers, spec.Actors.ExtraTeams, refNow)
 	users = append(users, extra...)
 	return users, extra, activeExtra
 }
 
-func buildExtraUsers(gen *Generator, count int, refNow time.Time) ([]SeededUser, []SeededUser) {
+func buildExtraUsers(gen *Generator, count, extraTeamCount int, refNow time.Time) ([]SeededUser, []SeededUser) {
 	if count <= 0 {
 		return nil, nil
 	}
 	tombstoneCount, suspendedCount := extraUserStatusCounts(count)
+	times := extraUserTimestamps(refNow, count, extraTeamCount)
+	statuses := assignNonActiveUserStatuses(times, refNow, tombstoneCount, suspendedCount)
+
 	extra := make([]SeededUser, 0, count)
 	active := make([]SeededUser, 0, count)
 	for i := range count {
-		idx := i + 1
-		uid := extraUserUUID(gen, idx)
-		status := StatusActive
-		switch {
-		case i >= count-tombstoneCount:
-			status = StatusDeletedTombstone
-		case i >= count-tombstoneCount-suspendedCount:
-			status = StatusSuspended
-		}
-		ageHours := 2 + (idx*680)/max(count, 1)
-		u := SeededUser{
-			ID:          uid,
-			Email:       fmt.Sprintf("user-%02d@%s", idx, DefaultDevEmailDomain),
-			DisplayName: fmt.Sprintf("Dev Member %02d", idx),
-			Status:      status,
-			Locale:      extraUserLocaleRing[i%len(extraUserLocaleRing)],
-			CreatedAt:   refNow.Add(-time.Duration(ageHours) * time.Hour),
-		}
+		u := buildOneExtraUser(gen, i, statuses[i], times[i], refNow)
 		extra = append(extra, u)
-		if status == StatusActive {
+		if u.Status == StatusActive {
 			active = append(active, u)
 		}
 	}
 	return extra, active
+}
+
+func buildOneExtraUser(gen *Generator, i int, status string, baseTime, refNow time.Time) SeededUser {
+	idx := i + 1
+	uid := extraUserUUID(gen, idx)
+	createdAt := baseTime
+	updatedAt := createdAt
+	email := fmt.Sprintf("user-%02d@%s", idx, DefaultDevEmailDomain)
+	displayName := fmt.Sprintf("Dev Member %02d", idx)
+	var revokedAt *time.Time
+	switch status {
+	case StatusDeletedTombstone:
+		createdAt = MinTime(createdAt, refNow.Add(-4*time.Hour))
+		rev := ClampBefore(MaxTime(createdAt.Add(2*time.Hour), refNow.Add(-time.Duration(6+i%18)*time.Hour)), refNow.Add(-30*time.Minute))
+		revokedAt = &rev
+		updatedAt = rev
+		email = tombstoneEmailPrefix + uid.String() + tombstoneEmailDomain
+		displayName = tombstoneDisplayName
+	case StatusSuspended:
+		createdAt = MinTime(createdAt, refNow.Add(-4*time.Hour))
+		rev := ClampBefore(MaxTime(createdAt.Add(2*time.Hour), refNow.Add(-time.Duration(4+i%18)*time.Hour)), refNow.Add(-30*time.Minute))
+		revokedAt = &rev
+		updatedAt = rev
+	}
+	return SeededUser{
+		ID:                   uid,
+		Email:                email,
+		DisplayName:          displayName,
+		Status:               status,
+		Locale:               extraUserLocaleRing[i%len(extraUserLocaleRing)],
+		CredentialsRevokedAt: revokedAt,
+		CreatedAt:            createdAt,
+		UpdatedAt:            updatedAt,
+	}
+}
+
+func extraUserTimestamps(refNow time.Time, userCount, teamCount int) []time.Time {
+	paired := userCount
+	if teamCount > 0 && teamCount < userCount {
+		paired = teamCount
+	}
+	times := make([]time.Time, userCount)
+	pairedTimes := SpreadTimestamps(refNow, paired, min(max(2, paired/6), 18), 30)
+	copy(times, pairedTimes)
+	for i := paired; i < userCount; i++ {
+		surplusIdx := i - paired
+		ago := 17*time.Hour + 40*time.Minute
+		if surplusIdx%2 == 1 {
+			ago = 61 * time.Hour
+		}
+		times[i] = refNow.Add(-ago - time.Duration(surplusIdx)*15*time.Minute)
+	}
+	return times
+}
+
+// assignNonActiveUserStatuses places tombstoned and suspended users in older slots (>= 24h old
+// when available) so credentials_revoked_at always follows created_at and recent windows stay active.
+func assignNonActiveUserStatuses(times []time.Time, refNow time.Time, tombstoneCount, suspendedCount int) []string {
+	total := len(times)
+	statuses := make([]string, total)
+	for i := range statuses {
+		statuses[i] = StatusActive
+	}
+	candidates := olderSlotIndices(times, refNow, 24*time.Hour, tombstoneCount+suspendedCount)
+	pos := 0
+	for range tombstoneCount {
+		if pos >= len(candidates) {
+			break
+		}
+		statuses[candidates[pos]] = StatusDeletedTombstone
+		pos++
+	}
+	for range suspendedCount {
+		if pos >= len(candidates) {
+			break
+		}
+		statuses[candidates[pos]] = StatusSuspended
+		pos++
+	}
+	return statuses
+}
+
+func olderSlotIndices(times []time.Time, refNow time.Time, minAge time.Duration, need int) []int {
+	if need <= 0 || len(times) == 0 {
+		return nil
+	}
+	out := make([]int, 0, need)
+	for i := len(times) - 1; i >= 0 && len(out) < need; i-- {
+		if refNow.Sub(times[i]) >= minAge {
+			out = append(out, i)
+		}
+	}
+	if len(out) < need {
+		used := make(map[int]struct{}, len(out))
+		for _, idx := range out {
+			used[idx] = struct{}{}
+		}
+		for i := 0; i < len(times) && len(out) < need; i++ {
+			if _, ok := used[i]; !ok {
+				out = append(out, i)
+			}
+		}
+	}
+	return out
 }
 
 func extraUserStatusCounts(total int) (int, int) {
@@ -625,15 +755,17 @@ func buildTeamPool(
 	singleTenant bool,
 	named []namedCustomerPlan,
 	activeExtra []SeededUser,
+	usersByID map[uuid.UUID]SeededUser,
 ) ([]iamTeamFixture, []uuid.UUID, map[uuid.UUID]uuid.UUID) {
 	devTeamID := DevTeamID
 	if !gen.IsDefaultSeed() {
 		devTeamID = gen.UUID("team-anchor", DevTeamSlug)
 	}
 	founderID := named[0].customer.UserID
-	devMembers := buildDevTeamMembers(named, activeExtra, refNow)
+	devCreatedAt := named[0].createdAt
+	devMembers := buildDevTeamMembers(named, activeExtra, devCreatedAt, refNow, singleTenant)
 	teams := []iamTeamFixture{
-		makeTeamFixture(devTeamID, DevTeamSlug, DevTeamName, StatusActive, nil, nil, founderID, SeedBaseTimestamp, true, devMembers),
+		makeTeamFixture(devTeamID, DevTeamSlug, DevTeamName, StatusActive, nil, nil, founderID, devCreatedAt, devCreatedAt, true, devMembers),
 	}
 	if singleTenant {
 		return teams, nil, indexUserPrimaryTeams(teams)
@@ -641,30 +773,49 @@ func buildTeamPool(
 	if spec.Profile != ProfileMinimal {
 		teams = append(teams, buildSemanticAnchorTeams(gen, named, activeExtra, refNow)...)
 	}
-	extraTeams, extraIDs := buildExtraTeams(gen, spec.Actors.ExtraTeams, refNow, named, activeExtra)
+	extraTeams, extraIDs := buildExtraTeams(gen, spec.Actors.ExtraTeams, refNow, named, activeExtra, usersByID)
 	teams = append(teams, extraTeams...)
 	return teams, extraIDs, indexUserPrimaryTeams(teams)
 }
 
-func buildDevTeamMembers(named []namedCustomerPlan, activeExtra []SeededUser, refNow time.Time) []iamMemberFixture {
-	members := make([]iamMemberFixture, 0, len(named)+min(11, len(activeExtra)))
+func buildDevTeamMembers(
+	named []namedCustomerPlan,
+	activeExtra []SeededUser,
+	teamCreatedAt, refNow time.Time,
+	singleTenant bool,
+) []iamMemberFixture {
+	extraCap := min(11, len(activeExtra))
+	if singleTenant {
+		extraCap = len(activeExtra)
+	}
+	members := make([]iamMemberFixture, 0, len(named)+extraCap)
 	for i, n := range named {
+		// Enforce the sole-owner team invariant: only founder (#1) holds OWNER on memoh-dev;
+		// additional named owner actors (founder-2, founder-3, ...) join memoh-dev as ADMIN.
+		role := n.customer.Role
+		if role == string(iampub.RoleOwner) && n.customer.Index > 1 {
+			role = string(iampub.RoleAdmin)
+		}
+		joinedAt := teamCreatedAt
+		if i > 0 {
+			joinedAt = ClampBefore(MaxTime(teamCreatedAt.Add(time.Duration(i)*time.Hour), n.createdAt.Add(5*time.Minute)), refNow.Add(-2*time.Minute))
+		}
 		members = append(members, iamMemberFixture{
 			userID:   n.customer.UserID,
-			role:     n.customer.Role,
-			joinedAt: refNow.Add(-time.Duration(30-min(i, 20)) * 24 * time.Hour),
+			role:     role,
+			joinedAt: joinedAt,
 		})
 	}
-	extraCap := min(11, len(activeExtra))
 	for i := range extraCap {
 		role := string(iampub.RoleMember)
 		if i < 2 {
 			role = string(iampub.RoleAdmin)
 		}
+		joinedAt := ClampBefore(MaxTime(teamCreatedAt.Add(time.Duration(i+1)*time.Hour), activeExtra[i].CreatedAt.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
 		members = append(members, iamMemberFixture{
 			userID:   activeExtra[i].ID,
 			role:     role,
-			joinedAt: refNow.Add(-time.Duration(25-min(i, 20)) * 24 * time.Hour),
+			joinedAt: joinedAt,
 		})
 	}
 	return members
@@ -677,8 +828,12 @@ func buildSemanticAnchorTeams(
 	refNow time.Time,
 ) []iamTeamFixture {
 	founderID := named[0].customer.UserID
+	freeCreated := refNow.Add(-34 * 24 * time.Hour)
+	suspCreated := refNow.Add(-33 * 24 * time.Hour)
+	delCreated := refNow.Add(-32 * 24 * time.Hour)
 	deleteAfter := refNow.Add(7 * 24 * time.Hour)
 	suspendedAt := refNow.Add(-2 * time.Hour)
+	delUpdated := refNow.Add(-1 * time.Hour)
 
 	freeID, suspID, delID := FreeTeamID, SuspendedTeamID, DeletingTeamID
 	if !gen.IsDefaultSeed() {
@@ -687,28 +842,32 @@ func buildSemanticAnchorTeams(
 		delID = gen.UUID("team-anchor", DeletingTeamSlug)
 	}
 
-	freeMembers := []iamMemberFixture{{userID: founderID, role: string(iampub.RoleOwner), joinedAt: refNow.Add(-26 * 24 * time.Hour)}}
+	freeMembers := []iamMemberFixture{{userID: founderID, role: string(iampub.RoleOwner), joinedAt: freeCreated}}
 	if second := findNamedByRole(named, string(iampub.RoleMember), 1); second != nil {
-		freeMembers = append(freeMembers, iamMemberFixture{userID: second.customer.UserID, role: string(iampub.RoleMember), joinedAt: refNow.Add(-25 * 24 * time.Hour)})
+		joined := ClampBefore(MaxTime(freeCreated.Add(2*time.Hour), second.createdAt.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
+		freeMembers = append(freeMembers, iamMemberFixture{userID: second.customer.UserID, role: string(iampub.RoleMember), joinedAt: joined})
 	}
 	if len(activeExtra) > 0 {
-		freeMembers = append(freeMembers, iamMemberFixture{userID: activeExtra[0].ID, role: string(iampub.RoleAdmin), joinedAt: refNow.Add(-24 * 24 * time.Hour)})
+		joined := ClampBefore(MaxTime(freeCreated.Add(4*time.Hour), activeExtra[0].CreatedAt.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
+		freeMembers = append(freeMembers, iamMemberFixture{userID: activeExtra[0].ID, role: string(iampub.RoleAdmin), joinedAt: joined})
 	}
 
-	suspMembers := []iamMemberFixture{{userID: founderID, role: string(iampub.RoleOwner), joinedAt: refNow.Add(-24 * 24 * time.Hour)}}
+	suspMembers := []iamMemberFixture{{userID: founderID, role: string(iampub.RoleOwner), joinedAt: suspCreated}}
 	if admin := findNamedByRole(named, string(iampub.RoleAdmin), 1); admin != nil {
-		suspMembers = append(suspMembers, iamMemberFixture{userID: admin.customer.UserID, role: string(iampub.RoleAdmin), joinedAt: refNow.Add(-23 * 24 * time.Hour)})
+		joined := ClampBefore(MaxTime(suspCreated.Add(2*time.Hour), admin.createdAt.Add(10*time.Minute)), suspendedAt.Add(-time.Hour))
+		suspMembers = append(suspMembers, iamMemberFixture{userID: admin.customer.UserID, role: string(iampub.RoleAdmin), joinedAt: joined})
 	}
 
-	delMembers := []iamMemberFixture{{userID: founderID, role: string(iampub.RoleOwner), joinedAt: refNow.Add(-23 * 24 * time.Hour)}}
+	delMembers := []iamMemberFixture{{userID: founderID, role: string(iampub.RoleOwner), joinedAt: delCreated}}
 	if len(activeExtra) > 1 {
-		delMembers = append(delMembers, iamMemberFixture{userID: activeExtra[1].ID, role: string(iampub.RoleMember), joinedAt: refNow.Add(-22 * 24 * time.Hour)})
+		joined := ClampBefore(MaxTime(delCreated.Add(2*time.Hour), activeExtra[1].CreatedAt.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
+		delMembers = append(delMembers, iamMemberFixture{userID: activeExtra[1].ID, role: string(iampub.RoleMember), joinedAt: joined})
 	}
 
 	return []iamTeamFixture{
-		makeTeamFixture(freeID, FreeTeamSlug, FreeTeamName, StatusActive, nil, nil, founderID, refNow.Add(-26*24*time.Hour), true, freeMembers),
-		makeTeamFixture(suspID, SuspendedTeamSlug, SuspendedTeamName, StatusActive, &suspendedAt, nil, founderID, refNow.Add(-24*24*time.Hour), true, suspMembers),
-		makeTeamFixture(delID, DeletingTeamSlug, DeletingTeamName, StatusPendingDeletion, nil, &deleteAfter, founderID, refNow.Add(-23*24*time.Hour), true, delMembers),
+		makeTeamFixture(freeID, FreeTeamSlug, FreeTeamName, StatusActive, nil, nil, founderID, freeCreated, freeCreated, true, freeMembers),
+		makeTeamFixture(suspID, SuspendedTeamSlug, SuspendedTeamName, StatusActive, &suspendedAt, nil, founderID, suspCreated, suspendedAt, true, suspMembers),
+		makeTeamFixture(delID, DeletingTeamSlug, DeletingTeamName, StatusPendingDeletion, nil, &deleteAfter, founderID, delCreated, delUpdated, true, delMembers),
 	}
 }
 
@@ -718,31 +877,32 @@ func buildExtraTeams(
 	refNow time.Time,
 	named []namedCustomerPlan,
 	activeExtra []SeededUser,
+	usersByID map[uuid.UUID]SeededUser,
 ) ([]iamTeamFixture, []uuid.UUID) {
 	if count <= 0 {
 		return nil, nil
 	}
-	pendingCount, suspendedCount := extraTeamStatusCounts(count)
+	deletedCount, pendingCount, suspendedCount := extraTeamStatusCounts(count)
 	activePool := collectActiveUserIDs(named, activeExtra)
 	rng := gen.RNG("team-members")
 	founderID := named[0].customer.UserID
+	baseTimes := SpreadTimestamps(refNow, count, min(max(2, count/6), 18), 30)
+	lifecycles := assignExtraTeamLifecycles(baseTimes, refNow, deletedCount, pendingCount, suspendedCount)
 
 	teams := make([]iamTeamFixture, 0, count)
 	ids := make([]uuid.UUID, 0, count)
+	usedOwners := make(map[uuid.UUID]struct{}, count)
 	for i := range count {
 		idx := i + 1
 		teamID := extraTeamUUID(gen, idx)
-		status, suspendedAt, deleteAfter := extraTeamLifecycle(i, count, pendingCount, suspendedCount, refNow)
-		ownerID := pickExtraTeamOwner(i, activeExtra, named)
-		ageHours := 4 + (idx*640)/max(count, 1)
-		createdAt := refNow.Add(-time.Duration(ageHours) * time.Hour)
-		members := buildExtraTeamRoster(rng, i, ownerID, founderID, activePool, createdAt)
-
+		ownerID := pickExtraTeamOwner(i, baseTimes[i], activeExtra, named, usedOwners)
+		createdAt, updatedAt, suspendedAt, deleteAfter := resolveExtraTeamTiming(i, baseTimes[i], usersByID[ownerID].CreatedAt, lifecycles[i], refNow)
+		members := buildExtraTeamRoster(rng, i, ownerID, founderID, activePool, usersByID, createdAt, refNow)
 		tf := makeTeamFixture(
 			teamID,
 			fmt.Sprintf("extra-team-%02d", idx),
 			fmt.Sprintf("Extra Team %02d", idx),
-			status, suspendedAt, deleteAfter, ownerID, createdAt, false, members,
+			lifecycles[i].status, suspendedAt, deleteAfter, ownerID, createdAt, updatedAt, false, members,
 		)
 		teams = append(teams, tf)
 		ids = append(ids, teamID)
@@ -750,7 +910,37 @@ func buildExtraTeams(
 	return teams, ids
 }
 
-func extraTeamStatusCounts(total int) (int, int) {
+func resolveExtraTeamTiming(
+	i int,
+	baseTime, ownerCreated time.Time,
+	lc extraTeamLifecycleKind,
+	refNow time.Time,
+) (time.Time, time.Time, *time.Time, *time.Time) {
+	createdAt := ClampBefore(MaxTime(baseTime.Add(20*time.Minute), ownerCreated.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
+	updatedAt := createdAt
+	var suspendedAt, deleteAfter *time.Time
+	switch {
+	case lc.status == StatusDeleted:
+		createdAt = MinTime(createdAt, refNow.Add(-6*time.Hour))
+		updatedAt = ClampBefore(MaxTime(createdAt.Add(3*time.Hour), refNow.Add(-time.Duration(12+i%24)*time.Hour)), refNow.Add(-10*time.Minute))
+	case lc.status == StatusPendingDeletion:
+		del := refNow.Add(time.Duration(2+(i%6)) * 24 * time.Hour)
+		deleteAfter = &del
+		updatedAt = ClampBefore(MaxTime(createdAt.Add(time.Hour), refNow.Add(-time.Hour)), refNow.Add(-2*time.Minute))
+	case lc.suspended:
+		createdAt = MinTime(createdAt, refNow.Add(-4*time.Hour))
+		susp := ClampBefore(MaxTime(createdAt.Add(2*time.Hour), refNow.Add(-time.Duration(3+(i%12))*time.Hour)), refNow.Add(-5*time.Minute))
+		suspendedAt = &susp
+		updatedAt = susp
+	}
+	return createdAt, updatedAt, suspendedAt, deleteAfter
+}
+
+func extraTeamStatusCounts(total int) (int, int, int) {
+	deleted := 0
+	if total >= 8 {
+		deleted = max(1, total/15)
+	}
 	pending := 0
 	if total >= 5 {
 		pending = max(1, total/10)
@@ -759,23 +949,42 @@ func extraTeamStatusCounts(total int) (int, int) {
 	if total >= 4 {
 		suspended = max(1, (total*15)/100)
 	}
-	if pending+suspended > total/2 {
-		suspended = max(0, total/2-pending)
+	if deleted+pending+suspended > total/2 {
+		suspended = max(0, total/2-deleted-pending)
 	}
-	return pending, suspended
+	return deleted, pending, suspended
 }
 
-func extraTeamLifecycle(index, total, pendingCount, suspendedCount int, refNow time.Time) (string, *time.Time, *time.Time) {
-	switch {
-	case index >= total-pendingCount:
-		del := refNow.Add(time.Duration(2+(index%6)) * 24 * time.Hour)
-		return StatusPendingDeletion, nil, &del
-	case index >= total-pendingCount-suspendedCount:
-		susp := refNow.Add(-time.Duration(3+(index%12)) * time.Hour)
-		return StatusActive, &susp, nil
-	default:
-		return StatusActive, nil, nil
+func assignExtraTeamLifecycles(baseTimes []time.Time, refNow time.Time, deletedCount, pendingCount, suspendedCount int) []extraTeamLifecycleKind {
+	total := len(baseTimes)
+	out := make([]extraTeamLifecycleKind, total)
+	for i := range out {
+		out[i] = extraTeamLifecycleKind{status: StatusActive}
 	}
+	candidates := olderSlotIndices(baseTimes, refNow, 24*time.Hour, deletedCount+pendingCount+suspendedCount)
+	pos := 0
+	for range deletedCount {
+		if pos >= len(candidates) {
+			break
+		}
+		out[candidates[pos]] = extraTeamLifecycleKind{status: StatusDeleted}
+		pos++
+	}
+	for range pendingCount {
+		if pos >= len(candidates) {
+			break
+		}
+		out[candidates[pos]] = extraTeamLifecycleKind{status: StatusPendingDeletion}
+		pos++
+	}
+	for range suspendedCount {
+		if pos >= len(candidates) {
+			break
+		}
+		out[candidates[pos]] = extraTeamLifecycleKind{status: StatusActive, suspended: true}
+		pos++
+	}
+	return out
 }
 
 func buildExtraTeamRoster(
@@ -783,7 +992,8 @@ func buildExtraTeamRoster(
 	teamIdx int,
 	ownerID, founderID uuid.UUID,
 	activePool []uuid.UUID,
-	createdAt time.Time,
+	usersByID map[uuid.UUID]SeededUser,
+	createdAt, refNow time.Time,
 ) []iamMemberFixture {
 	seen := map[uuid.UUID]struct{}{ownerID: {}}
 	members := []iamMemberFixture{{userID: ownerID, role: string(iampub.RoleOwner), joinedAt: createdAt}}
@@ -795,7 +1005,8 @@ func buildExtraTeamRoster(
 			if teamIdx%2 == 1 {
 				role = string(iampub.RoleMember)
 			}
-			members = append(members, iamMemberFixture{userID: founderID, role: role, joinedAt: createdAt.Add(time.Hour)})
+			joinedAt := ClampBefore(MaxTime(createdAt.Add(15*time.Minute), usersByID[founderID].CreatedAt.Add(10*time.Minute)), refNow.Add(-time.Minute))
+			members = append(members, iamMemberFixture{userID: founderID, role: role, joinedAt: joinedAt})
 			seen[founderID] = struct{}{}
 		}
 	}
@@ -815,10 +1026,14 @@ func buildExtraTeamRoster(
 		if len(members) == 1 && targetSize >= 3 {
 			role = string(iampub.RoleAdmin)
 		}
+		joinedAt := ClampBefore(
+			MaxTime(createdAt.Add(time.Duration(len(members)+1)*15*time.Minute), usersByID[cand].CreatedAt.Add(10*time.Minute)),
+			refNow.Add(-time.Minute),
+		)
 		members = append(members, iamMemberFixture{
 			userID:   cand,
 			role:     role,
-			joinedAt: createdAt.Add(time.Duration(len(members)+1) * time.Hour),
+			joinedAt: joinedAt,
 		})
 		seen[cand] = struct{}{}
 	}
@@ -830,13 +1045,15 @@ func makeTeamFixture(
 	slug, displayName, status string,
 	suspendedAt, deleteAfter *time.Time,
 	ownerID uuid.UUID,
-	createdAt time.Time,
+	createdAt, updatedAt time.Time,
 	isAnchor bool,
 	members []iamMemberFixture,
 ) iamTeamFixture {
 	memberIDs := make([]uuid.UUID, 0, len(members))
+	memberRoles := make(map[uuid.UUID]string, len(members))
 	for _, m := range members {
 		memberIDs = append(memberIDs, m.userID)
+		memberRoles[m.userID] = m.role
 	}
 	return iamTeamFixture{
 		team: SeededTeam{
@@ -849,7 +1066,9 @@ func makeTeamFixture(
 			DeleteAfter: deleteAfter,
 			OwnerID:     ownerID,
 			MemberIDs:   memberIDs,
+			MemberRoles: memberRoles,
 			CreatedAt:   createdAt,
+			UpdatedAt:   updatedAt,
 			IsAnchor:    isAnchor,
 		},
 		members: members,
@@ -857,11 +1076,15 @@ func makeTeamFixture(
 }
 
 func insertIAMUser(ctx context.Context, tx pgx.Tx, u SeededUser) error {
+	updatedAt := u.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = u.CreatedAt
+	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO public.iam_users (id, email, email_normalized, display_name, status, locale, created_at, updated_at)
-		VALUES ($1, $2, lower(btrim($2)), $3, $4, $5, $6, $6)
+		INSERT INTO public.iam_users (id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at)
+		VALUES ($1, $2, lower(btrim($2)), $3, $4, $5, $6, $7, $8)
 		ON CONFLICT DO NOTHING`,
-		u.ID, u.Email, u.DisplayName, u.Status, u.Locale, u.CreatedAt,
+		u.ID, u.Email, u.DisplayName, u.Status, u.Locale, u.CredentialsRevokedAt, u.CreatedAt, updatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert iam user %s: %w", u.Email, err)
@@ -889,6 +1112,10 @@ func insertIAMInstanceState(ctx context.Context, tx pgx.Tx, defaultTeamID uuid.U
 
 func insertIAMTeamAndMembers(ctx context.Context, tx pgx.Tx, tf iamTeamFixture) error {
 	tm := tf.team
+	updatedAt := tm.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = tm.CreatedAt
+	}
 	if _, err := tx.Exec(ctx,
 		`SELECT set_config('app.team_id', $1, true), set_config('app.actor_id', $2, true)`,
 		tm.ID.String(), tm.OwnerID.String(),
@@ -897,9 +1124,9 @@ func insertIAMTeamAndMembers(ctx context.Context, tx pgx.Tx, tf iamTeamFixture) 
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO public.iam_teams (id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT DO NOTHING`,
-		tm.ID, tm.Slug, tm.DisplayName, tm.Status, tm.SuspendedAt, tm.DeleteAfter, tm.OwnerID, tm.CreatedAt,
+		tm.ID, tm.Slug, tm.DisplayName, tm.Status, tm.SuspendedAt, tm.DeleteAfter, tm.OwnerID, tm.CreatedAt, updatedAt,
 	); err != nil {
 		return fmt.Errorf("insert iam team %s: %w", tm.Slug, err)
 	}
@@ -961,9 +1188,29 @@ func collectActiveUserIDs(named []namedCustomerPlan, activeExtra []SeededUser) [
 	return out
 }
 
-func pickExtraTeamOwner(teamIdx int, activeExtra []SeededUser, named []namedCustomerPlan) uuid.UUID {
-	if len(activeExtra) > 0 {
-		return activeExtra[teamIdx%len(activeExtra)].ID
+func pickExtraTeamOwner(
+	teamIdx int,
+	baseTime time.Time,
+	activeExtra []SeededUser,
+	named []namedCustomerPlan,
+	usedOwners map[uuid.UUID]struct{},
+) uuid.UUID {
+	// Choose only an active owner created at or before baseTime so team creation timestamps
+	// never get pulled forward across time-window boundaries.
+	var eligible []SeededUser
+	for _, u := range activeExtra {
+		if !u.CreatedAt.After(baseTime) {
+			eligible = append(eligible, u)
+		}
+	}
+	if len(eligible) > 0 {
+		for _, u := range eligible {
+			if _, used := usedOwners[u.ID]; !used {
+				usedOwners[u.ID] = struct{}{}
+				return u.ID
+			}
+		}
+		return eligible[teamIdx%len(eligible)].ID
 	}
 	return named[teamIdx%len(named)].customer.UserID
 }
@@ -971,6 +1218,9 @@ func pickExtraTeamOwner(teamIdx int, activeExtra []SeededUser, named []namedCust
 func indexUserPrimaryTeams(teams []iamTeamFixture) map[uuid.UUID]uuid.UUID {
 	out := make(map[uuid.UUID]uuid.UUID, len(teams)*2)
 	for _, tf := range teams {
+		if tf.team.Status != StatusActive || tf.team.Suspended {
+			continue
+		}
 		if _, exists := out[tf.team.OwnerID]; !exists {
 			out[tf.team.OwnerID] = tf.team.ID
 		}

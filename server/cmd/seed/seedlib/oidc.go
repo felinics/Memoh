@@ -135,12 +135,31 @@ func DefaultCustomerDexClient() DexStaticClient {
 	}
 }
 
+// SuspendedCustomerDexUser returns the Dex staticPasswords entry for the anchor suspended customer
+// account under seed, keeping Postgres and Dex identities aligned for suspended-login denial testing.
+func SuspendedCustomerDexUser(seed string) DexStaticUser {
+	gen := NewGenerator(seed)
+	uid := SuspendedUserID
+	if !gen.IsDefaultSeed() {
+		uid = gen.UUID("customer-suspended", "1")
+	}
+	username, _, _ := strings.Cut(SuspendedEmail, "@")
+	return DexStaticUser{
+		Email:         SuspendedEmail,
+		Hash:          DefaultDevPasswordBcrypt,
+		Username:      username,
+		UserID:        uid.String(),
+		Name:          SuspendedName,
+		EmailVerified: true,
+	}
+}
+
 // BuildCustomerDexUsers converts seeded named customer actors into Dex staticPasswords entries
-// and optionally appends the unseeded JIT customer test account.
-func BuildCustomerDexUsers(actors []SeededCustomer, includeJIT bool) []DexStaticUser {
-	extra := 0
+// and optionally appends the anchor suspended customer and unseeded JIT customer test accounts.
+func BuildCustomerDexUsers(actors []SeededCustomer, includeJIT bool, extraUsers ...DexStaticUser) []DexStaticUser {
+	extra := len(extraUsers)
 	if includeJIT {
-		extra = 1
+		extra++
 	}
 	users := make([]DexStaticUser, 0, len(actors)+extra)
 	for _, actor := range actors {
@@ -154,6 +173,7 @@ func BuildCustomerDexUsers(actors []SeededCustomer, includeJIT bool) []DexStatic
 			EmailVerified: true,
 		})
 	}
+	users = append(users, extraUsers...)
 	if includeJIT {
 		users = append(users, DexStaticUser{
 			Email:         JITCustomerEmail,
