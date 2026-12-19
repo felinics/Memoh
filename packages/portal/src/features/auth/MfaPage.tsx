@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AuthOutcome, parseApiError } from '@memoh/api-sdk';
+import { AuthOutcome, parseApiError, type VerifyMFAChallengeResponse } from '@memoh/api-sdk';
 import { Button, CalloutBanner, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
@@ -10,14 +10,15 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { MFA_EXPIRED_CODE } from '#shared/api/errors';
+import { MFA_EXPIRED_CODE, isWebAuthnCanceledError } from '#shared/api/errors';
+import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
-import { useMessages } from '#shared/i18n';
+import { useMessages, type PortalMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
 import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthShell';
@@ -25,16 +26,48 @@ import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthS
 const EXIT_DURATION_MS = 175;
 const MAX_MFA_ATTEMPTS = 5;
 
+/**
+ * Codes meaning the MFA ticket itself is unusable (expired, exhausted, revoked, or its user changed state),
+ * so retrying on this page cannot succeed and the user must sign in again.
+ */
 const EXPIRED_MFA_TICKET_CODES: ReadonlySet<string> = new Set([
+  MFA_EXPIRED_CODE,
   'iam.invalid_credentials',
   'iam.totp_not_enabled',
-  'iam.mfa_ticket_expired',
-  'iam.mfa_ticket_invalid',
-  MFA_EXPIRED_CODE,
   'iam.user_inactive',
   'auth.unauthenticated',
   'auth.invalid_token',
 ]);
+
+/** Minimum recovery code characters (excluding separators) before submitting, so typos do not burn attempts. */
+const MIN_RECOVERY_CODE_CHARS = 8;
+const RECOVERY_CODE_SEPARATORS = /[\s\u2010-\u2015\u2212\uFE58\uFE63\uFF0D-]+/gu;
+
+/**
+ * Normalizes a pasted recovery code: folds full-width characters, drops whitespace (including tabs and
+ * non-breaking spaces) and ASCII or Unicode dashes, and uppercases the result.
+ */
+function normalizeRecoveryCode(raw: string): string {
+  return raw.normalize('NFKC').replace(RECOVERY_CODE_SEPARATORS, '').toUpperCase();
+}
+
+function resolveMfaSubtitle(
+  m: PortalMessages,
+  flags: { readonly passkey: boolean; readonly totp: boolean; readonly recovery: boolean },
+): string {
+  const { passkey, totp, recovery } = flags;
+  if (passkey && totp && recovery) return m.auth_mfaSubtitle();
+  if (passkey && totp) return m.auth_mfaSubtitlePasskeyTotp();
+  if (passkey && recovery) return m.auth_mfaSubtitlePasskeyRecovery();
+  if (totp && recovery) return m.auth_mfaSubtitleTotpRecovery();
+  if (passkey) return m.auth_mfaSubtitlePasskey();
+  if (totp) return m.auth_mfaSubtitleTotp();
+  if (recovery) return m.auth_mfaSubtitleRecovery();
+  return m.auth_mfaSubtitle();
+}
+
+/** Remaining recovery codes at or below this count escalate the post-recovery reminder to a warning. */
+const LOW_RECOVERY_CODES_THRESHOLD = 2;
 
 function createMfaCodeSchema(requiredMessage: string) {
   return z.object({
@@ -50,7 +83,7 @@ type MfaCodeFormValues = z.infer<ReturnType<typeof createMfaCodeSchema>>;
  * set by OAuth/OIDC callbacks (sending an empty mfaTicket lets the backend resolve the HttpOnly cookie).
  */
 export function MfaPage() {
-  useSiteMetaQuery();
+  const siteMetaQuery = useSiteMetaQuery();
   const m = useMessages();
   const { formatError, applyFormError } = usePortalErrorFormatter();
   const location = useLocation();
@@ -71,7 +104,10 @@ export function MfaPage() {
 
   const hasExplicitMethods = methods.length > 0;
   const supportsPasskeyMethod = !hasExplicitMethods || methods.includes('passkey');
-  const canUsePasskey = supportsWebAuthn() && supportsPasskeyMethod;
+  // Until site metadata loads, trust the advertised methods; once loaded, honor the instance passkey feature flag.
+  const passkeyFeatureEnabled =
+    !siteMetaQuery.data || hasSiteFeature(siteMetaQuery.data.capabilities, FEATURE_IAM_PASSKEY);
+  const canUsePasskey = supportsWebAuthn() && passkeyFeatureEnabled && supportsPasskeyMethod;
   const canUseTotp = !hasExplicitMethods || methods.includes('totp');
   const canUseRecovery = !hasExplicitMethods || methods.includes('recovery_code');
 
@@ -82,6 +118,8 @@ export function MfaPage() {
   const exitTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const invalidAttemptsRef = useRef(0);
+  const codeContainerRef = useRef<HTMLDivElement | null>(null);
+  const [codeFocusTick, setCodeFocusTick] = useState(0);
 
   const effectiveRecoveryMode = canUseRecovery && (useRecovery || (!canUseTotp && !canUsePasskey));
   const showPasskeyButton = canUsePasskey && (canUseTotp || !effectiveRecoveryMode);
@@ -129,6 +167,37 @@ export function MfaPage() {
   });
 
   const watchedCode = useWatch({ control, name: 'code' }) ?? '';
+  const recoveryCodeComplete = normalizeRecoveryCode(watchedCode).length >= MIN_RECOVERY_CODE_CHARS;
+
+  useEffect(() => {
+    if (!showCodeForm || busy) return;
+    if (showPasskeyButton && codeFocusTick === 0) return;
+    codeContainerRef.current?.querySelector('input')?.focus();
+  }, [showCodeForm, showPasskeyButton, codeFocusTick, busy]);
+
+  function remindAboutRecoveryCodes(result: VerifyMFAChallengeResponse) {
+    if (!result.usedRecoveryCode) return;
+    const remaining = result.recoveryCodesRemaining;
+    const action = {
+      label: m.auth_recoveryCodesReminderAction(),
+      onClick: () => {
+        void navigate({ href: ossPortalHref.settings('account', { tab: 'security', focus: 'account.security.mfa' }) });
+      },
+    };
+    if (remaining === 0) {
+      toast.warning(m.auth_recoveryCodesExhaustedReminder(), { duration: 15_000, action });
+      return;
+    }
+    if (remaining <= LOW_RECOVERY_CODES_THRESHOLD) {
+      const message =
+        remaining === 1
+          ? m.auth_recoveryCodesLowReminderOne()
+          : m.auth_recoveryCodesLowReminder({ count: String(remaining) });
+      toast.warning(message, { duration: 15_000, action });
+      return;
+    }
+    toast.info(m.auth_recoveryCodeUsedReminder({ count: String(remaining) }), { duration: 10_000, action });
+  }
 
   async function completeAuthenticated(
     activeTeamId: string | undefined,
@@ -174,7 +243,7 @@ export function MfaPage() {
   }
 
   async function submitMfaCode(rawCode: string, recoveryMode: boolean) {
-    const trimmed = rawCode.trim();
+    const trimmed = recoveryMode ? normalizeRecoveryCode(rawCode) : rawCode.trim();
     if (!trimmed || busy) return;
     setActiveAction('code');
     try {
@@ -184,6 +253,7 @@ export function MfaPage() {
         recoveryCode: recoveryMode ? trimmed : '',
       });
       if (resp.outcome === AuthOutcome.AUTHENTICATED) {
+        remindAboutRecoveryCodes(resp);
         await completeAuthenticated(resp.activeTeamId, resp.user);
         return;
       }
@@ -201,6 +271,13 @@ export function MfaPage() {
           return;
         }
         reset({ code: '' });
+        setError(
+          'code',
+          { type: 'server', message: recoveryMode ? m.auth_mfaRecoveryInvalid() : m.auth_mfaTotpInvalid() },
+          { shouldFocus: false },
+        );
+        setCodeFocusTick((prev) => prev + 1);
+        return;
       }
       const result = applyFormError(error, {
         fields: ['code'] as const,
@@ -222,6 +299,10 @@ export function MfaPage() {
   }
 
   async function onSubmitCode(values: MfaCodeFormValues) {
+    if (effectiveRecoveryMode && normalizeRecoveryCode(values.code).length < MIN_RECOVERY_CODE_CHARS) {
+      setError('code', { type: 'validate', message: m.auth_mfaRecoveryIncomplete() }, { shouldFocus: true });
+      return;
+    }
     await submitMfaCode(values.code, effectiveRecoveryMode);
   }
 
@@ -245,17 +326,22 @@ export function MfaPage() {
       }
       toast.error(m.common_unknownError());
     } catch (error) {
+      if (isWebAuthnCanceledError(error)) {
+        return;
+      }
       const apiErr = parseApiError(error);
       if (EXPIRED_MFA_TICKET_CODES.has(apiErr.code) || (phase === 'begin' && apiErr.code === 'iam.mfa_invalid')) {
         await redirectMfaExpired();
         return;
       }
-      if (phase === 'finish' && apiErr.code === 'iam.mfa_invalid') {
+      if (phase === 'finish' && (apiErr.code === 'iam.mfa_invalid' || apiErr.code === 'iam.passkey_invalid')) {
         invalidAttemptsRef.current += 1;
         if (invalidAttemptsRef.current >= MAX_MFA_ATTEMPTS) {
           await redirectMfaExpired();
           return;
         }
+        toast.error(m.auth_mfaPasskeyInvalid());
+        return;
       }
       toast.error(formatError(error, m.common_unknownError()));
     } finally {
@@ -266,7 +352,7 @@ export function MfaPage() {
   return (
     <AuthShell
       headline={m.auth_mfaTitle()}
-      subtitle={m.auth_mfaSubtitle()}
+      subtitle={resolveMfaSubtitle(m, { passkey: canUsePasskey, totp: canUseTotp, recovery: canUseRecovery })}
       flowKey={flowKey}
       flowDirection={flowTrack.direction}
       exiting={exiting}
@@ -274,7 +360,9 @@ export function MfaPage() {
       <div className="flex w-full flex-col gap-3">
         {noAvailableMethod && (
           <CalloutBanner tone="warning">
-            <span data-sentry-unmask="">{m.auth_mfaUnavailableNotice()}</span>
+            <span data-sentry-unmask="">
+              {!passkeyFeatureEnabled ? m.auth_mfaPasskeyDisabledNotice() : m.auth_mfaUnavailableNotice()}
+            </span>
           </CalloutBanner>
         )}
 
@@ -315,56 +403,58 @@ export function MfaPage() {
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitCode)(event)}
           >
-            {effectiveRecoveryMode ? (
-              <FieldStack error={errors.code?.message}>
-                <Input
-                  type="text"
-                  autoFocus={!showPasskeyButton}
-                  autoComplete="one-time-code"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  enterKeyHint="go"
-                  placeholder={m.auth_mfaRecoveryPlaceholder()}
-                  aria-label={m.auth_mfaCodeLabel()}
-                  aria-invalid={Boolean(errors.code)}
-                  disabled={busy}
-                  className="login-input text-center font-mono tracking-widest"
-                  {...register('code')}
-                />
-              </FieldStack>
-            ) : (
-              <FieldStack error={errors.code?.message}>
-                <div className="flex w-full justify-center">
-                  <Controller
-                    control={control}
-                    name="code"
-                    render={({ field }) => (
-                      <InputOTP
-                        maxLength={6}
-                        separatorAfter={3}
-                        value={field.value}
-                        onValueChange={field.onChange}
-                        onComplete={(completed) => {
-                          if (busy) return;
-                          void submitMfaCode(completed, false);
-                        }}
-                        aria-label={m.auth_mfaCodeLabel()}
-                        invalid={Boolean(errors.code)}
-                        aria-invalid={Boolean(errors.code)}
-                        disabled={busy}
-                      />
-                    )}
+            <div ref={codeContainerRef} className="contents">
+              {effectiveRecoveryMode ? (
+                <FieldStack error={errors.code?.message}>
+                  <Input
+                    type="text"
+                    autoFocus={!showPasskeyButton}
+                    autoComplete="one-time-code"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="go"
+                    placeholder={m.auth_mfaRecoveryPlaceholder()}
+                    aria-label={m.auth_mfaCodeLabel()}
+                    aria-invalid={Boolean(errors.code)}
+                    disabled={busy}
+                    className="login-input text-center font-mono tracking-widest"
+                    {...register('code')}
                   />
-                </div>
-              </FieldStack>
-            )}
+                </FieldStack>
+              ) : (
+                <FieldStack error={errors.code?.message}>
+                  <div className="flex w-full justify-center">
+                    <Controller
+                      control={control}
+                      name="code"
+                      render={({ field }) => (
+                        <InputOTP
+                          maxLength={6}
+                          separatorAfter={3}
+                          value={field.value}
+                          onValueChange={field.onChange}
+                          onComplete={(completed) => {
+                            if (busy) return;
+                            void submitMfaCode(completed, false);
+                          }}
+                          aria-label={m.auth_mfaCodeLabel()}
+                          invalid={Boolean(errors.code)}
+                          aria-invalid={Boolean(errors.code)}
+                          disabled={busy}
+                        />
+                      )}
+                    />
+                  </div>
+                </FieldStack>
+              )}
+            </div>
             <Button
               type="submit"
               variant="primary"
               size="md"
               loading={activeAction === 'code'}
-              disabled={busy || (effectiveRecoveryMode ? !watchedCode.trim() : watchedCode.trim().length < 6)}
+              disabled={busy || (effectiveRecoveryMode ? !recoveryCodeComplete : watchedCode.trim().length < 6)}
               className="login-primary-btn mt-1 w-full"
             >
               {m.auth_mfaVerify()}
@@ -407,6 +497,7 @@ export function MfaPage() {
               onClick={() => {
                 setUseRecovery((prev) => !prev);
                 reset({ code: '' });
+                setCodeFocusTick((prev) => prev + 1);
               }}
             >
               {useRecovery

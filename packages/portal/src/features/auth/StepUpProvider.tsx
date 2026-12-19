@@ -1,3 +1,4 @@
+import { parseApiError } from '@memoh/api-sdk';
 import {
   Button,
   CalloutBanner,
@@ -9,23 +10,66 @@ import {
   SecretInput,
   Spinner,
 } from '@memoh/ui';
-import { KeyRound } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Fingerprint } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { StepUpCanceledError, isStepUpRequiredError } from '#shared/api/errors';
+import {
+  StepUpCanceledError,
+  isStepUpRequiredError,
+  isUnauthenticatedError,
+  isWebAuthnCanceledError,
+} from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import { StepUpContext, type StepUpContextValue } from '#shared/auth/stepUpContext';
-import { useMessages } from '#shared/i18n';
+import { useSiteMetaQuery } from '#shared/auth/useAuth';
+import { useMessages, type PortalMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
+
+const EMAIL_OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+type StepUpFormMethod = 'totp' | 'password' | 'email_otp';
 
 interface ActiveStepUp {
   readonly methods: readonly string[];
   readonly challengeId: string;
 }
 
+interface PendingStepUp {
+  readonly resolve: (verified: boolean) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+/**
+ * Requests a fresh Step-Up email verification code and returns its challenge ID.
+ * Used both when switching from password to email code and when resending an expired code.
+ */
+async function requestEmailOtpChallenge(): Promise<string> {
+  const resp = await accountClient.beginStepUp({ preferredMethod: 'email_otp' });
+  return resp.challengeId;
+}
+
+/**
+ * Picks context-appropriate copy for a rejected Step-Up proof so authenticator codes never suggest
+ * requesting a new emailed code and password failures never mention an email address.
+ */
+function stepUpProofErrorMessage(method: StepUpFormMethod, error: unknown, m: PortalMessages): string | null {
+  const { code } = parseApiError(error);
+  if (method === 'totp' && (code === 'iam.otp_invalid' || code === 'iam.mfa_invalid')) {
+    return m.stepUp_totpInvalid();
+  }
+  if (method === 'password' && code === 'iam.invalid_credentials') {
+    return m.stepUp_passwordInvalid();
+  }
+  return null;
+}
+
 export function StepUpProvider({ children }: { readonly children: ReactNode }) {
   const m = useMessages();
+  const queryClient = useQueryClient();
   const { formatError } = usePortalErrorFormatter();
   const formatErrorRef = useRef(formatError);
   useEffect(() => {
@@ -34,27 +78,53 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
 
   const [open, setOpen] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(false);
-  const [activeAction, setActiveAction] = useState<'passkey' | 'form' | null>(null);
+  const [activeAction, setActiveAction] = useState<'passkey' | 'form' | 'email_code' | null>(null);
   const [active, setActive] = useState<ActiveStepUp | null>(null);
   const [proofInput, setProofInput] = useState('');
+  const [preferEmailOtp, setPreferEmailOtp] = useState(false);
+  const [emailChallengeId, setEmailChallengeId] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpFocusTick, setOtpFocusTick] = useState(0);
   const inFlightRef = useRef(false);
-  const resolverRef = useRef<((verified: boolean) => void) | null>(null);
+  const pendingRef = useRef<PendingStepUp | null>(null);
+  const otpContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const siteMetaQuery = useSiteMetaQuery({ enabled: open });
 
   const busy = activeAction !== null;
 
-  function settle(verified: boolean) {
+  function resetDialogState() {
     inFlightRef.current = false;
     setOpen(false);
     setActive(null);
     setProofInput('');
-    const resolve = resolverRef.current;
-    resolverRef.current = null;
-    resolve?.(verified);
+    setPreferEmailOtp(false);
+    setEmailChallengeId('');
+    setResendCooldown(0);
+    setOtpFocusTick(0);
+  }
+
+  function settle(verified: boolean) {
+    resetDialogState();
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    pending?.resolve(verified);
+  }
+
+  /**
+   * Closes the dialog and rejects the pending Step-Up with a session-expiry error so the caller's mutation
+   * surfaces it to the global unauthenticated handler (cache reset and redirect to sign-in).
+   */
+  function failWithSessionExpiry(error: unknown) {
+    resetDialogState();
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    pending?.reject(error);
   }
 
   const [contextValue] = useState<StepUpContextValue>(() => {
     const requestStepUp = async (): Promise<boolean> => {
-      if (inFlightRef.current || resolverRef.current) {
+      if (inFlightRef.current || pendingRef.current) {
         return false;
       }
       inFlightRef.current = true;
@@ -67,17 +137,24 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
           methods: resp.methods,
           challengeId: resp.challengeId,
         });
+        setEmailChallengeId(resp.challengeId);
+        if (resp.challengeId) {
+          setResendCooldown(EMAIL_OTP_RESEND_COOLDOWN_SECONDS);
+        }
       } catch (error) {
         inFlightRef.current = false;
         setOpen(false);
+        if (isUnauthenticatedError(error)) {
+          throw error;
+        }
         toast.error(formatErrorRef.current(error));
         return false;
       } finally {
         setLoadingOptions(false);
       }
 
-      return new Promise<boolean>((resolve) => {
-        resolverRef.current = resolve;
+      return new Promise<boolean>((resolve, reject) => {
+        pendingRef.current = { resolve, reject };
       });
     };
 
@@ -99,12 +176,51 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
     return { requestStepUp, runWithStepUp };
   });
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const id = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resendCooldown]);
+
   const methods = active?.methods ?? [];
-  const hasPasskey = supportsWebAuthn() && methods.includes('passkey');
+  const advertisesPasskey = methods.includes('passkey');
+  // Until site metadata loads, trust the server-advertised methods; once loaded, honor the instance feature flag.
+  const passkeyFeatureEnabled =
+    !siteMetaQuery.data || hasSiteFeature(siteMetaQuery.data.capabilities, FEATURE_IAM_PASSKEY);
+  const hasPasskey = advertisesPasskey && supportsWebAuthn() && passkeyFeatureEnabled;
   const hasTotp = methods.includes('totp');
   const hasPassword = methods.includes('password');
   const hasEmailOtp = methods.includes('email_otp');
-  const formMethod = hasTotp ? 'totp' : hasPassword ? 'password' : hasEmailOtp ? 'email_otp' : null;
+  const canSwitchPasswordAndEmail = !hasTotp && hasPassword && hasEmailOtp;
+  const formMethod: StepUpFormMethod | null = hasTotp
+    ? 'totp'
+    : canSwitchPasswordAndEmail
+      ? preferEmailOtp
+        ? 'email_otp'
+        : 'password'
+      : hasPassword
+        ? 'password'
+        : hasEmailOtp
+          ? 'email_otp'
+          : null;
+  const passkeyIsSoleMethod = hasPasskey && formMethod === null;
+  const usesOtpInput = formMethod === 'totp' || formMethod === 'email_otp';
+
+  useEffect(() => {
+    if (!open || loadingOptions || busy || !usesOtpInput) return;
+    if (hasPasskey && otpFocusTick === 0) return;
+    otpContainerRef.current?.querySelector('input')?.focus();
+  }, [open, loadingOptions, busy, usesOtpInput, hasPasskey, otpFocusTick]);
+
+  function handleStepUpFailure(error: unknown, fallbackMessage?: string | null) {
+    if (isUnauthenticatedError(error)) {
+      failWithSessionExpiry(error);
+      return;
+    }
+    toast.error(fallbackMessage ?? formatError(error, m.common_unknownError()));
+  }
 
   async function handlePasskeyVerify() {
     if (busy) return;
@@ -117,12 +233,51 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
         assertionJson,
       });
       toast.success(m.stepUp_verified());
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
       settle(true);
     } catch (error) {
-      toast.error(formatError(error, m.common_unknownError()));
+      if (!isWebAuthnCanceledError(error)) {
+        handleStepUpFailure(error);
+      }
     } finally {
       setActiveAction(null);
     }
+  }
+
+  async function sendEmailCode(kind: 'switch' | 'resend') {
+    if (busy) return;
+    setActiveAction('email_code');
+    try {
+      const challengeId = await requestEmailOtpChallenge();
+      setEmailChallengeId(challengeId);
+      setResendCooldown(EMAIL_OTP_RESEND_COOLDOWN_SECONDS);
+      setProofInput('');
+      setOtpFocusTick((prev) => prev + 1);
+      if (kind === 'switch') {
+        setPreferEmailOtp(true);
+      } else {
+        toast.success(m.stepUp_codeResent());
+      }
+    } catch (error) {
+      handleStepUpFailure(error);
+    } finally {
+      setActiveAction(null);
+    }
+  }
+
+  function switchToEmailOtp() {
+    if (emailChallengeId) {
+      setPreferEmailOtp(true);
+      setProofInput('');
+      setOtpFocusTick((prev) => prev + 1);
+      return;
+    }
+    void sendEmailCode('switch');
+  }
+
+  function switchToPassword() {
+    setPreferEmailOtp(false);
+    setProofInput('');
   }
 
   async function submitProof(value: string) {
@@ -131,15 +286,20 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
     setActiveAction('form');
     try {
       await accountClient.verifyStepUp({
-        challengeId: formMethod === 'email_otp' ? (active?.challengeId ?? '') : '',
+        challengeId: formMethod === 'email_otp' ? emailChallengeId : '',
         totpCode: formMethod === 'totp' ? trimmed : '',
         password: formMethod === 'password' ? value : '',
         otpCode: formMethod === 'email_otp' ? trimmed : '',
       });
       toast.success(m.stepUp_verified());
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
       settle(true);
     } catch (error) {
-      toast.error(formatError(error, m.common_unknownError()));
+      if (formMethod !== 'password') {
+        setProofInput('');
+        setOtpFocusTick((prev) => prev + 1);
+      }
+      handleStepUpFailure(error, stepUpProofErrorMessage(formMethod, error, m));
     } finally {
       setActiveAction(null);
     }
@@ -149,6 +309,28 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
     event.preventDefault();
     await submitProof(proofInput);
   }
+
+  const passkeyButton = (variant: 'primary' | 'secondary') => (
+    <Button
+      type="button"
+      variant={variant}
+      size="md"
+      data-sentry-unmask=""
+      loading={activeAction === 'passkey'}
+      disabled={busy}
+      onClick={() => void handlePasskeyVerify()}
+      className="w-full"
+    >
+      <Fingerprint size={15} aria-hidden="true" />
+      {m.stepUp_passkeyButton()}
+    </Button>
+  );
+
+  const cancelButton = (
+    <Button variant="secondary" size="sm" onClick={() => settle(false)} disabled={busy}>
+      {m.common_cancel()}
+    </Button>
+  );
 
   return (
     <StepUpContext.Provider value={contextValue}>
@@ -182,19 +364,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
             <DialogBody className="flex flex-col gap-3.5">
               {hasPasskey && (
                 <>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="md"
-                    data-sentry-unmask=""
-                    loading={activeAction === 'passkey'}
-                    disabled={busy}
-                    onClick={() => void handlePasskeyVerify()}
-                    className="w-full"
-                  >
-                    <KeyRound size={15} />
-                    {m.stepUp_passkeyButton()}
-                  </Button>
+                  {passkeyButton('secondary')}
                   <div className="flex items-center gap-3 text-[12px] text-ink-3">
                     <span className="h-px flex-1 bg-line" />
                     <span data-sentry-unmask="">{m.common_or()}</span>
@@ -203,7 +373,11 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                 </>
               )}
 
-              {formMethod === 'email_otp' && <CalloutBanner tone="info">{m.stepUp_emailOtpNotice()}</CalloutBanner>}
+              {formMethod === 'email_otp' && (
+                <CalloutBanner tone="info">
+                  <span data-sentry-unmask="">{m.stepUp_emailOtpNotice()}</span>
+                </CalloutBanner>
+              )}
               {formMethod === 'password' ? (
                 <FieldStack label={m.stepUp_passwordLabel()}>
                   <SecretInput
@@ -219,7 +393,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                 </FieldStack>
               ) : (
                 <FieldStack label={formMethod === 'totp' ? m.stepUp_totpLabel() : m.stepUp_emailOtpLabel()}>
-                  <div className="flex justify-center pt-0.5">
+                  <div ref={otpContainerRef} className="flex justify-center pt-0.5">
                     <InputOTP
                       maxLength={6}
                       separatorAfter={3}
@@ -231,40 +405,77 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                   </div>
                 </FieldStack>
               )}
+
+              {(formMethod === 'email_otp' || canSwitchPasswordAndEmail) && (
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px]">
+                  {canSwitchPasswordAndEmail ? (
+                    <button
+                      type="button"
+                      data-sentry-unmask=""
+                      disabled={busy}
+                      className="cursor-pointer text-ink-2 underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                      onClick={() => (formMethod === 'email_otp' ? switchToPassword() : switchToEmailOtp())}
+                    >
+                      {formMethod === 'email_otp' ? m.stepUp_usePassword() : m.stepUp_useEmailOtp()}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {formMethod === 'email_otp' && (
+                    <button
+                      type="button"
+                      data-sentry-unmask=""
+                      disabled={busy || resendCooldown > 0}
+                      className="cursor-pointer text-ink-2 underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                      onClick={() => void sendEmailCode('resend')}
+                    >
+                      {resendCooldown > 0
+                        ? m.stepUp_resendCodeCountdown({ seconds: String(resendCooldown) })
+                        : m.stepUp_resendCode()}
+                    </button>
+                  )}
+                </div>
+              )}
             </DialogBody>
             <DialogFooter>
-              <Button variant="secondary" size="sm" onClick={() => settle(false)} disabled={busy}>
-                {m.common_cancel()}
-              </Button>
+              {cancelButton}
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
                 loading={activeAction === 'form'}
-                disabled={busy || (formMethod === 'password' ? !proofInput.trim() : proofInput.trim().length < 6)}
+                disabled={
+                  busy ||
+                  (formMethod === 'email_otp' && !emailChallengeId) ||
+                  (formMethod === 'password' ? !proofInput.trim() : proofInput.trim().length < 6)
+                }
               >
                 {m.stepUp_verify()}
               </Button>
             </DialogFooter>
           </form>
         ) : (
-          <DialogBody className="flex flex-col gap-3">
-            {hasPasskey && (
-              <Button
-                type="button"
-                variant="primary"
-                size="md"
-                data-sentry-unmask=""
-                loading={activeAction === 'passkey'}
-                disabled={busy}
-                onClick={() => void handlePasskeyVerify()}
-                className="w-full"
-              >
-                <KeyRound size={15} />
-                {m.stepUp_passkeyButton()}
-              </Button>
-            )}
-          </DialogBody>
+          <>
+            <DialogBody className="flex flex-col gap-3">
+              {hasPasskey ? (
+                <>
+                  {passkeyButton('primary')}
+                  {passkeyIsSoleMethod && (
+                    <p data-sentry-unmask="" className="text-[12.5px] leading-relaxed text-ink-3">
+                      {m.stepUp_passkeyRecoveryHint()}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <CalloutBanner tone="warning">
+                  <span data-sentry-unmask="">
+                    {advertisesPasskey ? m.stepUp_passkeyUnavailableNotice() : m.stepUp_noMethodsNotice()}
+                  </span>
+                </CalloutBanner>
+              )}
+            </DialogBody>
+            <DialogFooter>{cancelButton}</DialogFooter>
+          </>
         )}
       </Dialog>
     </StepUpContext.Provider>

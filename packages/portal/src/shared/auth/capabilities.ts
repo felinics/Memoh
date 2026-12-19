@@ -17,6 +17,8 @@ export interface ParsedAuthCapabilities {
   readonly supportsPassword: boolean;
   readonly supportsEmailOtp: boolean;
   readonly supportsPasskey: boolean;
+  /** True whenever the server advertises passkey sign-in, even if the current browser lacks WebAuthn. */
+  readonly serverSupportsPasskey: boolean;
   readonly oauthProviders: readonly string[];
   readonly oauthProviderDisplayNames: ReadonlyMap<string, string>;
   readonly hasAnyMethod: boolean;
@@ -53,7 +55,8 @@ export function parseAuthCapabilities(
   const methods = capabilities?.authMethods ?? [];
   const supportsPassword = methods.includes(AUTH_METHOD_PASSWORD);
   const supportsEmailOtp = methods.includes(AUTH_METHOD_EMAIL_OTP);
-  const supportsPasskey = browserSupportsWebAuthn && methods.includes(AUTH_METHOD_PASSKEY);
+  const serverSupportsPasskey = methods.includes(AUTH_METHOD_PASSKEY);
+  const supportsPasskey = browserSupportsWebAuthn && serverSupportsPasskey;
   const oauthProviders = methods
     .filter((method) => method.startsWith(AUTH_METHOD_OAUTH_PREFIX))
     .map((method) => method.slice(AUTH_METHOD_OAUTH_PREFIX.length).trim().toLowerCase())
@@ -64,6 +67,7 @@ export function parseAuthCapabilities(
     supportsPassword,
     supportsEmailOtp,
     supportsPasskey,
+    serverSupportsPasskey,
     oauthProviders,
     oauthProviderDisplayNames,
     hasAnyMethod: supportsPassword || supportsEmailOtp || supportsPasskey || oauthProviders.length > 0,

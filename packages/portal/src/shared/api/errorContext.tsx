@@ -3,6 +3,7 @@ import { useLocale, type Locale } from '#shared/i18n';
 import {
   applyFormApiError,
   describePortalError,
+  formatErrorCodeMessage,
   formatErrorMessage,
   type ApplyFormApiErrorOptions,
   type ApplyFormApiErrorResult,
@@ -53,6 +54,12 @@ export interface PortalErrorFormatter {
     fallback?: string,
     options?: Omit<PortalErrorFormatOptions, 'locale' | 'fallback'>,
   ) => string;
+  /** Localizes a bare error code (for example an OAuth callback `?error=` value) with host resolvers applied. */
+  readonly formatErrorCode: (
+    code: string,
+    fallback?: string,
+    options?: Omit<PortalErrorFormatOptions, 'locale' | 'fallback'>,
+  ) => string;
   readonly applyFormError: <K extends string>(
     error: unknown,
     options: Omit<ApplyFormApiErrorOptions<K>, 'locale'>,
@@ -80,6 +87,13 @@ export function usePortalErrorFormatter(): PortalErrorFormatter {
       },
       formatError(error, fallback, options) {
         return formatErrorMessage(error, fallback, {
+          ...options,
+          locale,
+          resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),
+        });
+      },
+      formatErrorCode(code, fallback, options) {
+        return formatErrorCodeMessage(code, fallback, {
           ...options,
           locale,
           resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),

@@ -57,6 +57,7 @@ describe('site capabilities helpers', () => {
     expect(withWebAuthn.supportsPassword).toBe(true);
     expect(withWebAuthn.supportsEmailOtp).toBe(true);
     expect(withWebAuthn.supportsPasskey).toBe(true);
+    expect(withWebAuthn.serverSupportsPasskey).toBe(true);
     expect(withWebAuthn.oauthProviders).toEqual(['google', 'oidc']);
     expect(withWebAuthn.needsInitialSetup).toBe(true);
     expect(withWebAuthn.openSignup).toBe(false);
@@ -68,6 +69,7 @@ describe('site capabilities helpers', () => {
 
     const withoutWebAuthn = parseAuthCapabilities(caps, false);
     expect(withoutWebAuthn.supportsPasskey).toBe(false);
+    expect(withoutWebAuthn.serverSupportsPasskey).toBe(true);
   });
 
   it('parses and normalizes oauthProviderDisplayNames into a prototype-safe Map', () => {

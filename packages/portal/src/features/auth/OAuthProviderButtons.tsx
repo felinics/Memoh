@@ -37,6 +37,18 @@ export function OAuthProviderButtons({
   const [topbarGrown, setTopbarGrown] = useState(false);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setActiveProvider(null);
+      setTopbarVisible(false);
+      setTopbarGrown(false);
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
+
+  useEffect(() => {
     if (!activeProvider) {
       return undefined;
     }

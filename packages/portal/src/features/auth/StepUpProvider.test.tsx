@@ -1,20 +1,26 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { MemohApiError } from '@memoh/api-sdk';
 import { ModalShell, UiLabelsProvider } from '@memoh/ui';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STEP_UP_REQUIRED_CODE, isStepUpCanceledError } from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { WebAuthnCanceledError } from '#shared/lib/webauthnErrors';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { setActiveLocale } from '#shared/i18n';
 import { StepUpProvider } from './StepUpProvider';
 
 const mocks = vi.hoisted(() => ({
-  beginStepUp: vi.fn<() => Promise<unknown>>(),
+  beginStepUp: vi.fn<(req?: unknown) => Promise<unknown>>(),
   verifyStepUp: vi.fn<(req: unknown) => Promise<unknown>>(),
   beginPasskeyStepUp: vi.fn<() => Promise<unknown>>(),
   finishPasskeyStepUp: vi.fn<(req: unknown) => Promise<unknown>>(),
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  supportsWebAuthn: vi.fn<() => boolean>(),
+  performPasskeyAssertion: vi.fn<(optionsJson: string) => Promise<string>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -24,7 +30,38 @@ vi.mock('#shared/api/clients', () => ({
     beginPasskeyStepUp: mocks.beginPasskeyStepUp,
     finishPasskeyStepUp: mocks.finishPasskeyStepUp,
   },
+  siteClient: {
+    getSiteMeta: mocks.getSiteMeta,
+  },
 }));
+
+vi.mock('#shared/lib/webauthn', () => ({
+  supportsWebAuthn: mocks.supportsWebAuthn,
+  performPasskeyAssertion: mocks.performPasskeyAssertion,
+}));
+
+function apiError(overrides: { readonly code: string; readonly kind: MemohApiError['kind']; readonly status: number }) {
+  return new MemohApiError({
+    message: overrides.code,
+    retryable: false,
+    retryAfterMs: null,
+    requestId: null,
+    traceId: null,
+    fieldViolations: [],
+    metadata: {},
+    cause: undefined,
+    ...overrides,
+  });
+}
+
+const stepUpRequired = () => apiError({ code: STEP_UP_REQUIRED_CODE, kind: 'permission_denied', status: 403 });
+const sessionExpired = () => apiError({ code: 'auth.unauthenticated', kind: 'unauthenticated', status: 401 });
+
+let queryClient: QueryClient;
+
+function renderWithQueryClient(ui: ReactElement) {
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+}
 
 function StepUpHarness({ action }: { readonly action: () => Promise<string> }) {
   const { runWithStepUp } = useStepUp();
@@ -76,6 +113,9 @@ describe('StepUpProvider', () => {
     window.localStorage.clear();
     setActiveLocale('en-US');
     vi.clearAllMocks();
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mocks.supportsWebAuthn.mockReturnValue(false);
+    mocks.getSiteMeta.mockResolvedValue({ capabilities: { features: ['iam.passkey'] } });
   });
 
   afterEach(() => {
@@ -105,7 +145,7 @@ describe('StepUpProvider', () => {
     });
     mocks.verifyStepUp.mockResolvedValue({});
 
-    render(
+    renderWithQueryClient(
       <StepUpProvider>
         <StepUpHarness action={action} />
       </StepUpProvider>,
@@ -157,7 +197,7 @@ describe('StepUpProvider', () => {
       challengeId: '',
     });
 
-    render(
+    renderWithQueryClient(
       <StepUpProvider>
         <StepUpHarness action={action} />
       </StepUpProvider>,
@@ -191,7 +231,7 @@ describe('StepUpProvider', () => {
     });
     const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(otherErr);
 
-    render(
+    renderWithQueryClient(
       <StepUpProvider>
         <StepUpHarness action={action} />
       </StepUpProvider>,
@@ -223,7 +263,7 @@ describe('StepUpProvider', () => {
         }),
     );
 
-    render(
+    renderWithQueryClient(
       <StepUpProvider>
         <ConcurrentStepUpHarness />
       </StepUpProvider>,
@@ -281,7 +321,7 @@ describe('StepUpProvider', () => {
     });
     mocks.verifyStepUp.mockResolvedValue({});
 
-    render(
+    renderWithQueryClient(
       <UiLabelsProvider labels={{ close: 'Close', navigation: 'Navigation', settings: 'Settings' }}>
         <StepUpProvider>
           <ModalShell open onOpenChange={onModalOpenChange} title="Account">
@@ -317,5 +357,247 @@ describe('StepUpProvider', () => {
     });
     expect(action).toHaveBeenCalledTimes(2);
     expect(onModalOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('shows an actionable warning and a Cancel footer when passkey is the only method but WebAuthn is unavailable', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp.mockResolvedValue({ methods: ['passkey'], challengeId: '' });
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    expect(await screen.findByText(/Passkey verification isn't available here/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('canceled');
+    });
+  });
+
+  it('explains that no verification method is available when the server advertises none', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp.mockResolvedValue({ methods: [], challengeId: '' });
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    expect(await screen.findByText(/No verification method is available/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('canceled');
+    });
+  });
+
+  it('offers lost-passkey guidance and Cancel when passkey is the sole method, and stays silent on prompt dismissal', async () => {
+    const user = userEvent.setup();
+    mocks.supportsWebAuthn.mockReturnValue(true);
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired()).mockResolvedValueOnce('done');
+    mocks.beginStepUp.mockResolvedValue({ methods: ['passkey'], challengeId: '' });
+    mocks.beginPasskeyStepUp.mockResolvedValue({ challengeId: 'pk_1', optionsJson: '{}' });
+    mocks.performPasskeyAssertion
+      .mockRejectedValueOnce(new WebAuthnCanceledError())
+      .mockResolvedValueOnce('{"id":"cred"}');
+    mocks.finishPasskeyStepUp.mockResolvedValue({});
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    const passkeyButton = await screen.findByRole('button', { name: 'Verify with Passkey' });
+    expect(screen.getByText(/Lost your passkey\?/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+
+    await user.click(passkeyButton);
+    await waitFor(() => {
+      expect(mocks.performPasskeyAssertion).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(mocks.finishPasskeyStepUp).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Verify with Passkey' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('ok:done');
+    });
+    expect(mocks.finishPasskeyStepUp).toHaveBeenCalledWith({ challengeId: 'pk_1', assertionJson: '{"id":"cred"}' });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.me });
+  });
+
+  it('hides the passkey option once site metadata shows the instance disabled passkeys', async () => {
+    mocks.supportsWebAuthn.mockReturnValue(true);
+    mocks.getSiteMeta.mockResolvedValue({ capabilities: { features: [] } });
+    queryClient.setQueryData(portalQueryKeys.siteMeta, { capabilities: { features: [] } });
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp.mockResolvedValue({ methods: ['passkey', 'totp'], challengeId: '' });
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    await screen.findByLabelText('Authenticator code');
+    expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+  });
+
+  it('closes the dialog and rethrows session expiry instead of masking it as a Step-Up cancel', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp.mockResolvedValue({ methods: ['totp'], challengeId: '' });
+    mocks.verifyStepUp.mockRejectedValueOnce(sessionExpired());
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    const totpGroup = await screen.findByLabelText('Authenticator code');
+    const [firstSlot] = within(totpGroup).getAllByRole('textbox');
+    if (firstSlot) {
+      await user.click(firstSlot);
+    }
+    await user.paste('123456');
+    await user.click(screen.getByRole('button', { name: 'Verify & continue' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('err:auth.unauthenticated');
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('rethrows session expiry from beginStepUp so the global sign-out handler can run', async () => {
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp.mockRejectedValueOnce(sessionExpired());
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('err:auth.unauthenticated');
+    });
+  });
+
+  it('clears the code and keeps the dialog open after a wrong authenticator code', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp.mockResolvedValue({ methods: ['totp'], challengeId: '' });
+    mocks.verifyStepUp.mockRejectedValueOnce(
+      apiError({ code: 'iam.mfa_invalid', kind: 'unauthenticated', status: 401 }),
+    );
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    const totpGroup = await screen.findByLabelText('Authenticator code');
+    const slots = within(totpGroup).getAllByRole<HTMLInputElement>('textbox');
+    if (slots[0]) {
+      await user.click(slots[0]);
+    }
+    await user.paste('111111');
+    await user.click(screen.getByRole('button', { name: 'Verify & continue' }));
+
+    await waitFor(() => {
+      expect(mocks.verifyStepUp).toHaveBeenCalledTimes(1);
+      expect(slots.every((slot) => slot.value === '')).toBe(true);
+    });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByTestId('result').textContent).toBe('idle');
+  });
+
+  it('switches between password and email code when both are advertised and verifies with the email challenge', async () => {
+    const user = userEvent.setup();
+    const action = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(stepUpRequired())
+      .mockResolvedValueOnce('changed');
+    mocks.beginStepUp
+      .mockResolvedValueOnce({ methods: ['password', 'email_otp'], challengeId: '' })
+      .mockResolvedValueOnce({ methods: ['email_otp'], challengeId: 'chal_email_switch' });
+    mocks.verifyStepUp.mockResolvedValue({});
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    await screen.findByLabelText('Current password');
+    await user.click(screen.getByRole('button', { name: 'Use email code instead' }));
+
+    const otpGroup = await screen.findByLabelText('Email verification code');
+    expect(mocks.beginStepUp).toHaveBeenCalledTimes(2);
+    expect(mocks.beginStepUp).toHaveBeenNthCalledWith(1, {});
+    expect(mocks.beginStepUp).toHaveBeenNthCalledWith(2, { preferredMethod: 'email_otp' });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Resend in \d+s/ }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Use password instead' })).toBeTruthy();
+
+    const [firstSlot] = within(otpGroup).getAllByRole('textbox');
+    if (firstSlot) {
+      await user.click(firstSlot);
+    }
+    await user.paste('246810');
+    await user.click(screen.getByRole('button', { name: 'Verify & continue' }));
+
+    await waitFor(() => {
+      expect(mocks.verifyStepUp).toHaveBeenCalledWith({
+        challengeId: 'chal_email_switch',
+        totpCode: '',
+        password: '',
+        otpCode: '246810',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('result').textContent).toBe('ok:changed');
+    });
+  });
+
+  it('passes preferredMethod email_otp when resending an email verification code', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp
+      .mockResolvedValueOnce({ methods: ['email_otp'], challengeId: '' })
+      .mockResolvedValueOnce({ methods: ['email_otp'], challengeId: 'chal_email_resent' });
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    await screen.findByLabelText('Email verification code');
+    const resendBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Resend code' });
+    expect(resendBtn.disabled).toBe(false);
+    await user.click(resendBtn);
+
+    await waitFor(() => {
+      expect(mocks.beginStepUp).toHaveBeenNthCalledWith(2, { preferredMethod: 'email_otp' });
+    });
   });
 });

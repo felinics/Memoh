@@ -2011,6 +2011,45 @@ describe('LoginPage', () => {
       }
     });
 
+    it('stays silent when the user dismisses the explicit passkey prompt', async () => {
+      const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+      const getMock = vi
+        .fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>()
+        .mockRejectedValue(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError'));
+      installPasskeyBrowser(getMock);
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['passkey'],
+          features: ['iam.passkey'],
+          openSignup: false,
+        },
+      });
+      mocks.beginPasskeyLogin.mockResolvedValue({
+        challengeId: 'chl_pk_only',
+        optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'localhost' } }),
+      });
+
+      try {
+        renderLoginPage();
+        const passkeyBtn = await screen.findByRole('button', { name: 'Sign in with Passkey' });
+        expect(passkeyBtn.className).toContain('login-primary-btn');
+
+        fireEvent.click(passkeyBtn);
+        await waitFor(() => {
+          expect(getMock).toHaveBeenCalledTimes(1);
+        });
+        expect(toastErrorSpy).not.toHaveBeenCalled();
+      } finally {
+        toastErrorSpy.mockRestore();
+      }
+    });
+
     it('uses plain email autocomplete when passkey support is disabled', async () => {
       mocks.getSiteMeta.mockResolvedValue(passwordAndOtpSiteMeta());
 
@@ -2020,6 +2059,225 @@ describe('LoginPage', () => {
       expect(emailInput.autocomplete).toBe('email');
       expect(mocks.beginPasskeyLogin).not.toHaveBeenCalled();
     });
+  });
+
+  it('supports email OTP initial setup through code verification when needsInitialSetup is true', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['email_otp'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: true,
+      },
+    });
+    mocks.sendEmailOTP.mockResolvedValueOnce({ challengeId: 'chal_setup_otp' });
+    mocks.verifyEmailOTP.mockResolvedValueOnce({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_init_otp',
+    });
+
+    renderLoginPage();
+
+    expect(await screen.findByRole('heading', { name: 'Set up your Memoh instance' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Have an invite code?' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'owner@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    await waitFor(() => {
+      expect(mocks.sendEmailOTP).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'owner@example.com', signupInviteCode: '' }),
+        expect.any(Object),
+      );
+    });
+
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const [firstSlot] = within(otpGroup).getAllByRole('textbox');
+    const user = userEvent.setup();
+    if (firstSlot) {
+      await user.click(firstSlot);
+    }
+    await user.paste('654321');
+
+    await waitFor(() => {
+      expect(mocks.verifyEmailOTP).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'owner@example.com',
+          challengeId: 'chal_setup_otp',
+          code: '654321',
+          signupInviteCode: '',
+        }),
+      );
+    });
+    expect(await screen.findByTestId('home-route')).toBeTruthy();
+  });
+
+  it('localizes OAuth callback ?error= codes on /login and safely falls back for unknown codes', async () => {
+    mocks.getSiteMeta.mockResolvedValue(passwordAndOtpSiteMeta());
+
+    renderLoginPage({ initialEntry: '/login?error=iam.oauth_canceled' });
+    expect(await screen.findByText(getMessages('en-US').error_code_iam_oauth_canceled())).toBeTruthy();
+
+    cleanup();
+    renderLoginPage({ initialEntry: '/login?error=vendor.not_mapped' });
+    expect(await screen.findByText(getMessages('en-US').common_unknownError())).toBeTruthy();
+    expect(screen.queryByText(/vendor\.not_mapped/)).toBeNull();
+  });
+
+  it('routes ?outcome=INVITE_REQUIRED to an invite-capable form for OAuth+Password+OTP, OAuth+Password, and OAuth-only', async () => {
+    // 1. OAuth + Password + Email OTP -> OTP tab with invite code input visible.
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_google', 'password', 'email_otp'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage({ initialEntry: '/login?outcome=INVITE_REQUIRED' });
+    expect(await screen.findByLabelText('Signup invite code')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send code' })).toBeTruthy();
+
+    // 2. OAuth + Password (no OTP) -> RegisterForm with invite code input visible.
+    cleanup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_google', 'password'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage({ initialEntry: '/login?outcome=INVITE_REQUIRED' });
+    expect(await screen.findByLabelText('Signup invite code')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeTruthy();
+
+    // 3. OAuth-only -> invite code input above OAuth buttons forwards signup_invite_code.
+    cleanup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_google'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+    const onOAuthNavigate = vi.fn<(url: string) => void>();
+    renderLoginPage({ initialEntry: '/login?outcome=INVITE_REQUIRED', onOAuthNavigate });
+
+    const inviteInput = await screen.findByLabelText('Signup invite code');
+    fireEvent.change(inviteInput, { target: { value: 'JOIN-2026' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with Google' }));
+    expect(onOAuthNavigate).toHaveBeenCalledWith(
+      '/auth/v1/oauth/google/start?signup_invite_code=JOIN-2026&locale=en-US',
+    );
+  });
+
+  it('lets closed password-only users open invite-code registration and resets OAuth buttons on bfcache pageshow', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'closed',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['password'],
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Have an invite code?' }));
+    expect(await screen.findByLabelText('Signup invite code')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeTruthy();
+
+    // bfcache restore resets OAuth button loading state.
+    cleanup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'sso',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['oauth_google'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+    const onOAuthNavigate = vi.fn<(url: string) => void>();
+    renderLoginPage({ onOAuthNavigate });
+
+    const googleBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Continue with Google' });
+    fireEvent.click(googleBtn);
+    expect(googleBtn.disabled).toBe(true);
+
+    const bfcacheEvent = Object.assign(new Event('pageshow'), { persisted: true });
+    act(() => {
+      window.dispatchEvent(bfcacheEvent);
+    });
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(false);
+    });
+  });
+
+  it('shows a browser-unsupported passkey notice instead of no-methods when server only advertises passkey', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'pk-only',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['passkey'],
+        features: ['iam.passkey'],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage();
+    expect(await screen.findByText(getMessages('en-US').auth_passkeyBrowserUnsupportedNotice())).toBeTruthy();
+    expect(screen.queryByText(getMessages('en-US').auth_noAuthMethodsNotice())).toBeNull();
   });
 });
 

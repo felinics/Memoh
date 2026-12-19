@@ -3,8 +3,16 @@ import {
   isConditionalMediationAvailable,
   performConditionalPasskeyAssertion,
   performPasskeyAssertion,
+  performPasskeyRegistration,
   supportsWebAuthn,
 } from './webauthn';
+import {
+  WebAuthnCanceledError,
+  WebAuthnCeremonyError,
+  classifyWebAuthnError,
+  isWebAuthnCanceledError,
+  isWebAuthnCeremonyError,
+} from './webauthnErrors';
 
 class MockPublicKeyCredential {
   readonly id: string;
@@ -28,6 +36,7 @@ class MockPublicKeyCredential {
 
 function installWebAuthnMock(options?: {
   get?: (opts?: CredentialRequestOptions) => Promise<Credential | null>;
+  create?: (opts?: CredentialCreationOptions) => Promise<Credential | null>;
   conditionalAvailable?: () => Promise<boolean>;
 }) {
   MockPublicKeyCredential.isConditionalMediationAvailable = options?.conditionalAvailable;
@@ -38,7 +47,7 @@ function installWebAuthnMock(options?: {
   vi.stubGlobal('navigator', {
     credentials: {
       get: options?.get ?? vi.fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>(),
-      create: vi.fn<() => Promise<Credential | null>>(),
+      create: options?.create ?? vi.fn<(opts?: CredentialCreationOptions) => Promise<Credential | null>>(),
     },
   });
 }
@@ -149,5 +158,66 @@ describe('webauthn helpers', () => {
 
     await expect(performConditionalPasskeyAssertion(sampleAssertionOptions, controller.signal)).resolves.toBeNull();
     expect(getMock).not.toHaveBeenCalled();
+  });
+
+  it('classifies browser WebAuthn DOMExceptions into typed cancel and failure errors', () => {
+    expect(isWebAuthnCanceledError(classifyWebAuthnError(new DOMException('denied', 'NotAllowedError')))).toBe(true);
+    expect(isWebAuthnCanceledError(classifyWebAuthnError(new DOMException('aborted', 'AbortError')))).toBe(true);
+
+    const invalidState = classifyWebAuthnError(new DOMException('excluded', 'InvalidStateError'));
+    expect(isWebAuthnCeremonyError(invalidState) && invalidState.reason).toBe('already_registered');
+    const security = classifyWebAuthnError(new DOMException('bad rp', 'SecurityError'));
+    expect(isWebAuthnCeremonyError(security) && security.reason).toBe('security');
+    for (const name of ['NotSupportedError', 'OperationError', 'ConstraintError', 'UnknownError']) {
+      const classified = classifyWebAuthnError(new DOMException('failed', name));
+      expect(isWebAuthnCeremonyError(classified) && classified.reason).toBe('unsupported');
+    }
+
+    const unrelated = new TypeError('network');
+    expect(classifyWebAuthnError(unrelated)).toBe(unrelated);
+    const alreadyTyped = new WebAuthnCeremonyError('security');
+    expect(classifyWebAuthnError(alreadyTyped)).toBe(alreadyTyped);
+    expect(isWebAuthnCanceledError({ name: 'WebAuthnCanceledError' })).toBe(true);
+    expect(isWebAuthnCeremonyError({ name: 'WebAuthnCeremonyError', reason: 'other' })).toBe(false);
+  });
+
+  it('rejects explicit assertion with WebAuthnCanceledError on dismissal or empty credential', async () => {
+    installWebAuthnMock({
+      get: () =>
+        Promise.reject(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')),
+    });
+    await expect(performPasskeyAssertion(sampleAssertionOptions)).rejects.toBeInstanceOf(WebAuthnCanceledError);
+
+    installWebAuthnMock({ get: () => Promise.resolve(null) });
+    await expect(performPasskeyAssertion(sampleAssertionOptions)).rejects.toBeInstanceOf(WebAuthnCanceledError);
+  });
+
+  it('maps registration InvalidStateError to an already-registered ceremony error', async () => {
+    installWebAuthnMock({
+      create: () => Promise.reject(new DOMException('credential excluded', 'InvalidStateError')),
+    });
+    const options = JSON.stringify({
+      publicKey: {
+        challenge: 'AQID',
+        rp: { id: 'localhost', name: 'Memoh' },
+        user: { id: 'AQID', name: 'ada@example.com', displayName: 'Ada' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      },
+    });
+    const rejection: unknown = await performPasskeyRegistration(options).catch((error: unknown) => error);
+    expect(isWebAuthnCeremonyError(rejection) && rejection.reason).toBe('already_registered');
+
+    installWebAuthnMock({ create: () => Promise.resolve(null) });
+    await expect(performPasskeyRegistration(options)).rejects.toBeInstanceOf(WebAuthnCanceledError);
+  });
+
+  it('rethrows Conditional UI failures as typed errors while keeping aborts silent', async () => {
+    const controller = new AbortController();
+    installWebAuthnMock({ get: () => Promise.reject(new DOMException('bad rp', 'SecurityError')) });
+    const rejection: unknown = await performConditionalPasskeyAssertion(
+      sampleAssertionOptions,
+      controller.signal,
+    ).catch((error: unknown) => error);
+    expect(isWebAuthnCeremonyError(rejection) && rejection.reason).toBe('security');
   });
 });

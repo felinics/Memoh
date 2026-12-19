@@ -1,3 +1,5 @@
+import { WebAuthnCanceledError, classifyWebAuthnError, webAuthnErrorName } from './webauthnErrors';
+
 function base64UrlToUint8Array(value: string): Uint8Array<ArrayBuffer> {
   const padded = value.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (value.length % 4)) % 4);
   const binary = atob(padded);
@@ -149,10 +151,15 @@ function isAttestationResponse(response: AuthenticatorResponse): response is Aut
 }
 
 function isAbortError(err: unknown): boolean {
-  if (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') {
-    return true;
+  return webAuthnErrorName(err) === 'AbortError';
+}
+
+async function runCeremony<T>(ceremony: () => Promise<T>): Promise<T> {
+  try {
+    return await ceremony();
+  } catch (error: unknown) {
+    throw classifyWebAuthnError(error);
   }
-  return err instanceof Error && err.name === 'AbortError';
 }
 
 function buildAssertionRequestOptions(optionsJson: string): PublicKeyCredentialRequestOptions {
@@ -176,7 +183,7 @@ function buildAssertionRequestOptions(optionsJson: string): PublicKeyCredentialR
 
 function serializeAssertionCredential(credential: Credential | null): string {
   if (!(credential instanceof PublicKeyCredential) || !isAssertionResponse(credential.response)) {
-    throw new Error('Passkey assertion canceled');
+    throw new WebAuthnCanceledError('Passkey assertion returned no credential');
   }
   const { response } = credential;
   return JSON.stringify({
@@ -198,7 +205,7 @@ function serializeAssertionCredential(credential: Credential | null): string {
  */
 export async function performPasskeyAssertion(optionsJson: string): Promise<string> {
   const publicKey = buildAssertionRequestOptions(optionsJson);
-  const credential = await navigator.credentials.get({ publicKey });
+  const credential = await runCeremony(() => navigator.credentials.get({ publicKey }));
   return serializeAssertionCredential(credential);
 }
 
@@ -228,7 +235,7 @@ export async function performConditionalPasskeyAssertion(
     if (signal.aborted || isAbortError(err)) {
       return null;
     }
-    throw err;
+    throw classifyWebAuthnError(err);
   }
 }
 
@@ -261,9 +268,9 @@ export async function performPasskeyRegistration(optionsJson: string): Promise<s
     })),
   };
 
-  const credential = await navigator.credentials.create({ publicKey });
+  const credential = await runCeremony(() => navigator.credentials.create({ publicKey }));
   if (!(credential instanceof PublicKeyCredential) || !isAttestationResponse(credential.response)) {
-    throw new Error('Passkey registration canceled');
+    throw new WebAuthnCanceledError('Passkey registration returned no credential');
   }
   const { response } = credential;
   const transports = typeof response.getTransports === 'function' ? response.getTransports() : undefined;

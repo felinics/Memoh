@@ -4,13 +4,21 @@ import {
   isApiError,
   isApiErrorCode,
   isInvalidPageTokenError,
+  MemohApiError,
   parseApiError,
   partitionFieldViolations,
   type ApiErrorKind,
   type FieldViolation,
-  type MemohApiError,
 } from '@memoh/api-sdk';
 import { getActiveLocale, getMessages, type Locale, type PortalMessages } from '#shared/i18n';
+import {
+  WebAuthnCanceledError,
+  isWebAuthnCanceledError,
+  isWebAuthnCeremonyError,
+  type WebAuthnFailureReason,
+} from '#shared/lib/webauthnErrors';
+
+export { WebAuthnCanceledError, isWebAuthnCanceledError };
 
 export const STEP_UP_REQUIRED_CODE = 'iam.step_up_required';
 export const OAUTH_LINK_REQUIRED_CODE = 'iam.oauth_link_required';
@@ -58,6 +66,14 @@ export function isStepUpCanceledError(error: unknown): error is StepUpCanceledEr
 }
 
 /**
+ * True for user-initiated cancellations (closing the Step-Up dialog or dismissing the browser passkey prompt)
+ * that should never surface an error toast or inline error.
+ */
+export function isUserCanceledError(error: unknown): boolean {
+  return isStepUpCanceledError(error) || isWebAuthnCanceledError(error);
+}
+
+/**
  * Host extension seam allowing host applications to map domain-specific error codes
  * to localized messages in the active locale while keeping @memoh/portal free of host domain knowledge.
  */
@@ -86,6 +102,7 @@ export interface DescribedPortalError {
   readonly requestId: string | null;
   readonly showReferenceId: boolean;
   readonly isInvalidPageToken: boolean;
+  /** True for any user-initiated cancellation (Step-Up dialog closed or browser passkey prompt dismissed). */
   readonly isStepUpCanceled: boolean;
   readonly isRateLimited: boolean;
   readonly retryAfterSeconds: number | null;
@@ -115,6 +132,12 @@ export interface ApplyFormApiErrorResult {
 
 type MessageGetter = (m: PortalMessages) => string;
 
+const WEBAUTHN_FAILURE_MESSAGE_GETTERS: Readonly<Record<WebAuthnFailureReason, MessageGetter>> = {
+  already_registered: (m) => m.error_code_iam_passkey_already_registered(),
+  security: (m) => m.error_webauthn_security(),
+  unsupported: (m) => m.error_webauthn_unsupported(),
+};
+
 const GENERIC_FIELD_LABEL_GETTERS: Readonly<Record<string, MessageGetter>> = {
   email: (m) => m.error_field_email(),
   new_email: (m) => m.error_field_new_email(),
@@ -133,6 +156,7 @@ const GENERIC_FIELD_LABEL_GETTERS: Readonly<Record<string, MessageGetter>> = {
   name: (m) => m.error_field_name(),
   role: (m) => m.error_field_role(),
   locale: (m) => m.error_field_locale(),
+  nickname: (m) => m.error_field_nickname(),
   page_token: (m) => m.error_field_page_token(),
   page_size: (m) => m.error_field_page_size(),
   from: (m) => m.error_field_from(),
@@ -231,6 +255,8 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'iam.oauth_already_linked': (m) => m.error_code_iam_oauth_already_linked(),
   'iam.oauth_link_required': (m) => m.error_code_iam_oauth_link_required(),
   'iam.oauth_identity_not_found': (m) => m.error_code_iam_oauth_identity_not_found(),
+  'iam.oauth_canceled': (m) => m.error_code_iam_oauth_canceled(),
+  [MFA_EXPIRED_CODE]: (m) => m.auth_mfaExpiredNotice(),
   'iam.device_code_conflict': (m) => m.error_code_iam_device_code_conflict(),
   'iam.device_expired_token': (m) => m.error_code_iam_device_expired_token(),
   'iam.device_slow_down': (m) => m.error_code_iam_device_slow_down(),
@@ -609,7 +635,7 @@ function describeInternal(
   const locale = options?.locale ?? getActiveLocale();
   const m = getMessages(locale);
 
-  if (isStepUpCanceledError(error)) {
+  if (isStepUpCanceledError(error) || isWebAuthnCanceledError(error)) {
     return {
       hasSpecificCode: false,
       described: {
@@ -619,6 +645,23 @@ function describeInternal(
         showReferenceId: false,
         isInvalidPageToken: false,
         isStepUpCanceled: true,
+        isRateLimited: false,
+        retryAfterSeconds: null,
+        apiError: null,
+      },
+    };
+  }
+
+  if (isWebAuthnCeremonyError(error)) {
+    return {
+      hasSpecificCode: true,
+      described: {
+        title: WEBAUTHN_FAILURE_MESSAGE_GETTERS[error.reason](m),
+        violations: [],
+        requestId: null,
+        showReferenceId: false,
+        isInvalidPageToken: false,
+        isStepUpCanceled: false,
         isRateLimited: false,
         retryAfterSeconds: null,
         apiError: null,
@@ -816,9 +859,60 @@ export function applyFormApiError<K extends string = string>(
   };
 }
 
+/**
+ * Localizes a bare error code carried outside an RPC response (for example an OAuth callback `?error=` query
+ * parameter). Unknown or host-only codes resolve through the host resolver, then fall back to `fallback`.
+ */
+export function formatErrorCodeMessage(
+  code: string,
+  fallback?: string,
+  options?: Omit<PortalErrorFormatOptions, 'fallback'>,
+): string {
+  const trimmed = code.trim();
+  const locale = options?.locale ?? getActiveLocale();
+  const m = getMessages(locale);
+  if (!trimmed) {
+    return nonEmpty(fallback) ?? m.common_unknownError();
+  }
+  const synthetic = new MemohApiError({
+    code: trimmed,
+    kind: 'failed_precondition',
+    status: 400,
+    message: '',
+    retryable: false,
+    retryAfterMs: null,
+    requestId: null,
+    traceId: null,
+    fieldViolations: [],
+    metadata: {},
+    cause: undefined,
+  });
+  const resolved = resolveCodeMessage(synthetic, locale, m, null, options?.resolveErrorCode);
+  if (resolved.specific && resolved.message) {
+    return resolved.message;
+  }
+  return nonEmpty(fallback) ?? m.common_unknownError();
+}
+
+/**
+ * Codes the server returns with an unauthenticated kind when a submitted credential or proof is wrong
+ * (password, email OTP, email change code, MFA code, passkey assertion). They describe the proof, not the session.
+ */
+const CREDENTIAL_PROOF_CODES: ReadonlySet<string> = new Set([
+  'iam.invalid_credentials',
+  'iam.otp_invalid',
+  'iam.email_change_invalid',
+  'iam.mfa_invalid',
+  'iam.passkey_invalid',
+]);
+
+/**
+ * True when the current session is missing, expired, or revoked. Rejected credential proofs submitted inside
+ * an authenticated session (for example a wrong current password or Step-Up code) are not session expiry.
+ */
 export function isUnauthenticatedError(error: unknown): boolean {
   const parsed = parseApiError(error);
-  return parsed.kind === 'unauthenticated';
+  return parsed.kind === 'unauthenticated' && !CREDENTIAL_PROOF_CODES.has(parsed.code);
 }
 
 export function isStepUpRequiredError(error: unknown): boolean {

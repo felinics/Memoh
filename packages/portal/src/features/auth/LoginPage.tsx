@@ -24,6 +24,7 @@ import {
   MFA_EXPIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
   isLegalAcceptanceRequiredError,
+  isWebAuthnCanceledError,
   type FormSetError,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
@@ -233,6 +234,7 @@ function PasswordLoginForm({
 }
 
 interface OtpLoginFormProps {
+  readonly isInitialSetup?: boolean;
   readonly defaultEmail: string;
   readonly defaultInviteCode: string;
   readonly enablePasskeyAutofill: boolean;
@@ -261,6 +263,7 @@ interface OtpLoginFormProps {
 }
 
 function OtpLoginForm({
+  isInitialSetup = false,
   defaultEmail,
   defaultInviteCode,
   enablePasskeyAutofill,
@@ -449,7 +452,7 @@ function OtpLoginForm({
               type="email"
               autoComplete={enablePasskeyAutofill ? 'email webauthn' : 'email'}
               autoFocus={!enablePasskeyAutofill}
-              enterKeyHint={showInviteCodeInput ? 'next' : 'send'}
+              enterKeyHint={!isInitialSetup && showInviteCodeInput ? 'next' : 'send'}
               placeholder={m.auth_emailPlaceholder()}
               aria-label={m.auth_emailLabel()}
               aria-invalid={Boolean(errors.email)}
@@ -461,34 +464,35 @@ function OtpLoginForm({
             />
           </FieldStack>
 
-          {showInviteCodeInput ? (
-            <FieldStack error={errors.inviteCode?.message}>
-              <Input
-                type="text"
-                enterKeyHint="send"
-                placeholder={m.auth_inviteCodePlaceholder()}
-                aria-label={m.auth_inviteCodeLabel()}
-                aria-invalid={Boolean(errors.inviteCode)}
-                disabled={busy}
-                className="login-input"
-                {...RAW_TEXT_INPUT_PROPS}
-                {...inviteCodeField}
-              />
-            </FieldStack>
-          ) : (
-            !openSignup &&
-            !inviteTokenFromQuery && (
-              <button
-                type="button"
-                data-sentry-unmask=""
-                disabled={busy}
-                className="login-quiet-btn self-start cursor-pointer text-[12px]"
-                onClick={onShowInviteCodeInput}
-              >
-                {m.auth_haveInviteCode()}
-              </button>
-            )
-          )}
+          {!isInitialSetup &&
+            (showInviteCodeInput ? (
+              <FieldStack error={errors.inviteCode?.message}>
+                <Input
+                  type="text"
+                  enterKeyHint="send"
+                  placeholder={m.auth_inviteCodePlaceholder()}
+                  aria-label={m.auth_inviteCodeLabel()}
+                  aria-invalid={Boolean(errors.inviteCode)}
+                  disabled={busy}
+                  className="login-input"
+                  {...RAW_TEXT_INPUT_PROPS}
+                  {...inviteCodeField}
+                />
+              </FieldStack>
+            ) : (
+              !openSignup &&
+              !inviteTokenFromQuery && (
+                <button
+                  type="button"
+                  data-sentry-unmask=""
+                  disabled={busy}
+                  className="login-quiet-btn self-start cursor-pointer text-[12px]"
+                  onClick={onShowInviteCodeInput}
+                >
+                  {m.auth_haveInviteCode()}
+                </button>
+              )
+            ))}
 
           <Button
             type="submit"
@@ -794,7 +798,7 @@ export function LoginPage({
 }: LoginPageProps = {}) {
   const m = useMessages();
   const { locale, setLocale } = useLocale();
-  const { formatError, applyFormError } = usePortalErrorFormatter();
+  const { formatError, formatErrorCode, applyFormError } = usePortalErrorFormatter();
   const location = useLocation();
   const navigate = useNavigate();
   const router = useRouter();
@@ -820,9 +824,9 @@ export function LoginPage({
   const capabilities = siteMetaQuery.data?.capabilities;
   const authCaps = parseAuthCapabilities(capabilities, supportsWebAuthn());
 
-  const [viewMode, setViewMode] = useState<CoreViewMode>('login');
+  const [userViewMode, setUserViewMode] = useState<CoreViewMode | null>(null);
   const [alternateViewState, setAlternateViewState] = useState<AlternateViewState>({ mode: 'auto' });
-  const [loginTab, setLoginTab] = useState<LoginTab>('password');
+  const [userLoginTab, setUserLoginTab] = useState<LoginTab | null>(null);
   const [sharedEmail, setSharedEmail] = useState('');
   const [sharedInviteCode, setSharedInviteCode] = useState('');
   const [showInviteCodeInput, setShowInviteCodeInput] = useState(queryOutcome === 'INVITE_REQUIRED');
@@ -927,6 +931,9 @@ export function LoginPage({
     if (queryError === MFA_EXPIRED_CODE) {
       return m.auth_mfaExpiredNotice();
     }
+    if (queryError) {
+      return formatErrorCode(queryError, m.common_unknownError());
+    }
     if (queryOutcome === 'INVITE_REQUIRED') {
       return m.auth_inviteRequiredNotice();
     }
@@ -956,15 +963,25 @@ export function LoginPage({
   }
 
   function handleAuthError(error: unknown) {
+    if (isWebAuthnCanceledError(error)) {
+      return;
+    }
     if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
       return;
     }
     toast.error(formatError(error, m.common_unknownError()));
   }
 
+  const isInitialSetup = authCaps.needsInitialSetup;
+  const viewMode: CoreViewMode =
+    userViewMode ??
+    (!isInitialSetup && queryOutcome === 'INVITE_REQUIRED' && !authCaps.supportsEmailOtp && authCaps.supportsPassword
+      ? 'register'
+      : 'login');
+
   const effectiveLoginTab: LoginTab = (() => {
     if (authCaps.supportsPassword && authCaps.supportsEmailOtp) {
-      return loginTab;
+      return userLoginTab ?? (!isInitialSetup && queryOutcome === 'INVITE_REQUIRED' ? 'otp' : 'password');
     }
     if (authCaps.supportsEmailOtp) {
       return 'otp';
@@ -972,21 +989,17 @@ export function LoginPage({
     return 'password';
   })();
 
-  const isInitialSetup = authCaps.needsInitialSetup;
+  const hasOpenPasswordSignup = authCaps.openSignup || authCaps.allowTeamInviteSignup || Boolean(inviteTokenFromQuery);
   const canSelfRegisterPassword =
-    authCaps.supportsPassword &&
-    !isInitialSetup &&
-    (authCaps.openSignup || authCaps.allowTeamInviteSignup || Boolean(inviteTokenFromQuery));
+    authCaps.supportsPassword && !isInitialSetup && (hasOpenPasswordSignup || showInviteCodeInput);
 
   const hasPrimaryForm = authCaps.supportsPassword || authCaps.supportsEmailOtp;
   const hasOAuth = authCaps.oauthProviders.length > 0;
   const isCodeStep =
-    !isInitialSetup &&
-    viewMode === 'login' &&
-    effectiveLoginTab === 'otp' &&
     authCaps.supportsEmailOtp &&
     Boolean(otpChallengeId) &&
-    loginStage === 'code';
+    loginStage === 'code' &&
+    (isInitialSetup || (viewMode === 'login' && effectiveLoginTab === 'otp'));
   const canChooseMethods = hasOAuth && hasPrimaryForm;
   const showMethods =
     canChooseMethods &&
@@ -995,6 +1008,11 @@ export function LoginPage({
     !isCodeStep &&
     !showInviteCodeInput &&
     loginStage !== 'form';
+  const canInviteCodeRegisterPassword =
+    authCaps.supportsPassword &&
+    !isInitialSetup &&
+    !canSelfRegisterPassword &&
+    (showMethods || effectiveLoginTab === 'password');
 
   const resolvedFlowKey = siteMetaQuery.isPending
     ? 'loading'
@@ -1002,12 +1020,12 @@ export function LoginPage({
       ? 'error'
       : activeAlternateView
         ? `alt:${activeAlternateView.id}`
-        : isInitialSetup
-          ? 'setup'
-          : viewMode === 'register'
-            ? 'register'
-            : isCodeStep
-              ? 'code'
+        : isCodeStep
+          ? 'code'
+          : isInitialSetup
+            ? 'setup'
+            : viewMode === 'register'
+              ? 'register'
               : showMethods
                 ? 'methods'
                 : 'form';
@@ -1100,7 +1118,10 @@ export function LoginPage({
         setShowInviteCodeInput(true);
         exitCodeStep();
         if (authCaps.supportsPassword && effectiveLoginTab === 'password') {
-          setViewMode('register');
+          setUserViewMode('register');
+        } else if (authCaps.supportsEmailOtp) {
+          setUserViewMode('login');
+          setUserLoginTab('otp');
         }
         return;
       default:
@@ -1286,7 +1307,7 @@ export function LoginPage({
           email: emailValue,
           locale,
           teamInvitationToken: inviteTokenFromQuery,
-          signupInviteCode: inviteCodeValue,
+          signupInviteCode: isInitialSetup ? '' : inviteCodeValue,
         },
         { signal: controller.signal },
       );
@@ -1353,8 +1374,11 @@ export function LoginPage({
         teamInvitationToken: inviteTokenFromQuery,
         userDisplayName: '',
         teamDisplayName: '',
-        signupInviteCode: values.inviteCode,
+        signupInviteCode: isInitialSetup ? '' : values.inviteCode,
       });
+      if (isInitialSetup) {
+        await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
+      }
       await handleOutcome(resp);
       return true;
     } catch (error) {
@@ -1525,7 +1549,7 @@ export function LoginPage({
     }
     setRuntimeNotice(null);
     setAlternateViewState({ mode: 'closed' });
-    setViewMode('login');
+    setUserViewMode('login');
   }
 
   if (activeAlternateView) {
@@ -1548,21 +1572,23 @@ export function LoginPage({
     );
   }
 
-  const headline = isInitialSetup
-    ? m.auth_initialSetupTitle()
-    : viewMode === 'register'
-      ? m.auth_registerTitle()
-      : isCodeStep
-        ? m.auth_otpCodeTitle()
+  const headline = isCodeStep
+    ? m.auth_otpCodeTitle()
+    : isInitialSetup
+      ? m.auth_initialSetupTitle()
+      : viewMode === 'register'
+        ? m.auth_registerTitle()
         : m.auth_welcomeTitle();
 
-  const subtitle = isInitialSetup
-    ? m.auth_initialSetupSubtitle()
-    : viewMode === 'register'
-      ? m.auth_registerSubtitle()
-      : undefined;
+  const subtitle = isCodeStep
+    ? undefined
+    : isInitialSetup
+      ? m.auth_initialSetupSubtitle()
+      : viewMode === 'register'
+        ? m.auth_registerSubtitle()
+        : undefined;
 
-  const hasFooterLinks = canSelfRegisterPassword || extraAuthViews.length > 0;
+  const hasFooterLinks = canSelfRegisterPassword || canInviteCodeRegisterPassword || extraAuthViews.length > 0;
 
   const footerLinkButtons = hasFooterLinks && (
     <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 text-[13px]">
@@ -1575,10 +1601,26 @@ export function LoginPage({
           onClick={() => {
             cancelPendingOtpSend();
             setRuntimeNotice(null);
-            setViewMode('register');
+            setUserViewMode('register');
           }}
         >
           {m.auth_switchToRegister()}
+        </button>
+      )}
+      {canInviteCodeRegisterPassword && (
+        <button
+          type="button"
+          data-sentry-unmask=""
+          disabled={busy}
+          className="login-quiet-btn cursor-pointer"
+          onClick={() => {
+            cancelPendingOtpSend();
+            setRuntimeNotice(null);
+            setShowInviteCodeInput(true);
+            setUserViewMode('register');
+          }}
+        >
+          {m.auth_haveInviteCode()}
         </button>
       )}
       {extraAuthViews.map((altView) => (
@@ -1640,11 +1682,52 @@ export function LoginPage({
         )}
         {!authCaps.hasAnyMethod ? (
           <CalloutBanner tone="warning" className="w-full">
-            <span data-sentry-unmask="">{m.auth_noAuthMethodsNotice()}</span>
+            <span data-sentry-unmask="">
+              {authCaps.serverSupportsPasskey ? m.auth_passkeyBrowserUnsupportedNotice() : m.auth_noAuthMethodsNotice()}
+            </span>
           </CalloutBanner>
+        ) : isCodeStep ? (
+          <OtpLoginForm
+            isInitialSetup={isInitialSetup}
+            defaultEmail={sharedEmail}
+            defaultInviteCode={sharedInviteCode}
+            enablePasskeyAutofill={false}
+            openSignup={authCaps.openSignup}
+            inviteTokenFromQuery={inviteTokenFromQuery}
+            showInviteCodeInput={!isInitialSetup && showInviteCodeInput}
+            onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
+            busy={busy}
+            sendingOtp={activeAction === 'send_otp'}
+            verifyingOtp={activeAction === 'verify_otp'}
+            isCodeStep
+            otpCooldown={otpCooldown}
+            onEmailChange={setSharedEmail}
+            onInviteCodeChange={setSharedInviteCode}
+            onResetOtpChallenge={exitCodeStep}
+            onSendOtp={handleSendOtp}
+            onVerifyOtp={handleVerifyOtp}
+          />
         ) : isInitialSetup ? (
           <div className="flex w-full flex-col gap-3">
-            {authCaps.supportsPassword && (
+            {authCaps.supportsPassword && authCaps.supportsEmailOtp && (
+              <div className="login-tabs-root">
+                <SegmentedTabs<LoginTab>
+                  value={effectiveLoginTab}
+                  disabled={busy && activeAction !== 'send_otp'}
+                  onValueChange={(tab) => {
+                    cancelPendingOtpSend();
+                    setUserLoginTab(tab);
+                  }}
+                  className="login-tabs"
+                  items={[
+                    { value: 'password', label: <span data-sentry-unmask="">{m.auth_tabPassword()}</span> },
+                    { value: 'otp', label: <span data-sentry-unmask="">{m.auth_tabOtp()}</span> },
+                  ]}
+                />
+              </div>
+            )}
+
+            {authCaps.supportsPassword && effectiveLoginTab === 'password' && (
               <RegisterForm
                 isInitialSetup
                 openSignup={authCaps.openSignup}
@@ -1662,7 +1745,30 @@ export function LoginPage({
               />
             )}
 
-            {authCaps.supportsPassword && hasOAuth && (
+            {authCaps.supportsEmailOtp && effectiveLoginTab === 'otp' && (
+              <OtpLoginForm
+                isInitialSetup
+                defaultEmail={sharedEmail}
+                defaultInviteCode=""
+                enablePasskeyAutofill={false}
+                openSignup={authCaps.openSignup}
+                inviteTokenFromQuery={inviteTokenFromQuery}
+                showInviteCodeInput={false}
+                onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
+                busy={busy}
+                sendingOtp={activeAction === 'send_otp'}
+                verifyingOtp={activeAction === 'verify_otp'}
+                isCodeStep={false}
+                otpCooldown={otpCooldown}
+                onEmailChange={setSharedEmail}
+                onInviteCodeChange={setSharedInviteCode}
+                onResetOtpChallenge={exitCodeStep}
+                onSendOtp={handleSendOtp}
+                onVerifyOtp={handleVerifyOtp}
+              />
+            )}
+
+            {hasPrimaryForm && hasOAuth && (
               <div className="my-0.5 flex items-center gap-3">
                 <span className="login-divider h-px flex-1" />
                 <span data-sentry-unmask="" className="text-[12px] font-medium text-ink-3 opacity-75">
@@ -1682,6 +1788,12 @@ export function LoginPage({
               promoteGooglePrimary={false}
               onNavigate={onOAuthNavigate}
             />
+
+            {!hasPrimaryForm && !hasOAuth && (
+              <CalloutBanner tone="warning" className="w-full">
+                <span data-sentry-unmask="">{m.auth_initialSetupUnavailableNotice()}</span>
+              </CalloutBanner>
+            )}
           </div>
         ) : viewMode === 'register' && authCaps.supportsPassword ? (
           <RegisterForm
@@ -1700,7 +1812,7 @@ export function LoginPage({
             onSubmitRegister={handleRegister}
             onSwitchToLogin={() => {
               setRuntimeNotice(null);
-              setViewMode('login');
+              setUserViewMode('login');
             }}
           />
         ) : showMethods ? (
@@ -1750,49 +1862,59 @@ export function LoginPage({
 
             {hasFooterLinks && <div className="mt-1">{footerLinkButtons}</div>}
           </div>
-        ) : isCodeStep ? (
-          <OtpLoginForm
-            defaultEmail={sharedEmail}
-            defaultInviteCode={sharedInviteCode}
-            enablePasskeyAutofill={false}
-            openSignup={authCaps.openSignup}
-            inviteTokenFromQuery={inviteTokenFromQuery}
-            showInviteCodeInput={showInviteCodeInput}
-            onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
-            busy={busy}
-            sendingOtp={activeAction === 'send_otp'}
-            verifyingOtp={activeAction === 'verify_otp'}
-            isCodeStep
-            otpCooldown={otpCooldown}
-            onEmailChange={setSharedEmail}
-            onInviteCodeChange={setSharedInviteCode}
-            onResetOtpChallenge={exitCodeStep}
-            onSendOtp={handleSendOtp}
-            onVerifyOtp={handleVerifyOtp}
-          />
         ) : (
           <div className="flex w-full flex-col gap-3">
-            {!hasPrimaryForm && (
-              <OAuthProviderButtons
-                providers={authCaps.oauthProviders}
-                providerDisplayNames={authCaps.oauthProviderDisplayNames}
-                returnTo={returnTo}
-                inviteToken={inviteTokenFromQuery}
-                signupInviteCode={sharedInviteCode.trim()}
-                disabled={busy}
-                promoteGooglePrimary
-                onNavigate={onOAuthNavigate}
-              />
+            {!hasPrimaryForm && hasOAuth && (
+              <>
+                {showInviteCodeInput ? (
+                  <FieldStack>
+                    <Input
+                      type="text"
+                      enterKeyHint="done"
+                      placeholder={m.auth_inviteCodePlaceholder()}
+                      aria-label={m.auth_inviteCodeLabel()}
+                      disabled={busy}
+                      value={sharedInviteCode}
+                      onChange={(event) => setSharedInviteCode(event.target.value)}
+                      className="login-input"
+                      {...RAW_TEXT_INPUT_PROPS}
+                    />
+                  </FieldStack>
+                ) : (
+                  !authCaps.openSignup &&
+                  !inviteTokenFromQuery && (
+                    <button
+                      type="button"
+                      data-sentry-unmask=""
+                      disabled={busy}
+                      className="login-quiet-btn self-start cursor-pointer text-[12px]"
+                      onClick={() => setShowInviteCodeInput(true)}
+                    >
+                      {m.auth_haveInviteCode()}
+                    </button>
+                  )
+                )}
+                <OAuthProviderButtons
+                  providers={authCaps.oauthProviders}
+                  providerDisplayNames={authCaps.oauthProviderDisplayNames}
+                  returnTo={returnTo}
+                  inviteToken={inviteTokenFromQuery}
+                  signupInviteCode={sharedInviteCode.trim()}
+                  disabled={busy}
+                  promoteGooglePrimary
+                  onNavigate={onOAuthNavigate}
+                />
+              </>
             )}
 
             {authCaps.supportsPassword && authCaps.supportsEmailOtp && (
               <div className="login-tabs-root">
                 <SegmentedTabs<LoginTab>
-                  value={loginTab}
+                  value={effectiveLoginTab}
                   disabled={busy && activeAction !== 'send_otp'}
                   onValueChange={(tab) => {
                     cancelPendingOtpSend();
-                    setLoginTab(tab);
+                    setUserLoginTab(tab);
                   }}
                   className="login-tabs"
                   items={[
@@ -1851,16 +1973,22 @@ export function LoginPage({
             {!canChooseMethods && authCaps.supportsPasskey && (
               <Button
                 type="button"
-                variant="secondary"
+                variant={!hasPrimaryForm && !hasOAuth ? 'primary' : 'secondary'}
                 size="md"
                 data-sentry-unmask=""
                 loading={activeAction === 'passkey'}
                 leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
                 disabled={busy}
                 onClick={() => void handlePasskeyLogin()}
-                className="login-oauth-btn w-full gap-2.5"
+                className={
+                  !hasPrimaryForm && !hasOAuth ? 'login-primary-btn w-full gap-2.5' : 'login-oauth-btn w-full gap-2.5'
+                }
               >
-                <span className="login-oauth-label">{m.auth_signInWithPasskey()}</span>
+                {!hasPrimaryForm && !hasOAuth ? (
+                  m.auth_signInWithPasskey()
+                ) : (
+                  <span className="login-oauth-label">{m.auth_signInWithPasskey()}</span>
+                )}
               </Button>
             )}
 

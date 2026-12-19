@@ -14,12 +14,17 @@ import {
   StepUpCanceledError,
   applyFormApiError,
   describePortalError,
+  formatErrorCodeMessage,
   formatErrorMessage,
   formatViolationReason,
   isStepUpCanceledError,
   isStepUpRequiredError,
   isTeamAccessRevokedError,
+  isUnauthenticatedError,
+  isUserCanceledError,
+  isWebAuthnCanceledError,
 } from './errors';
+import { WebAuthnCanceledError, WebAuthnCeremonyError } from '#shared/lib/webauthnErrors';
 
 const ALL_KINDS: readonly ApiErrorKind[] = [
   'internal',
@@ -385,6 +390,62 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(canceled.summary).toBeNull();
     expect(canceled.described.isStepUpCanceled).toBe(true);
     expect(setError).not.toHaveBeenCalled();
+  });
+
+  it('treats WebAuthn prompt dismissal as a silent cancel and localizes ceremony failures', () => {
+    const canceled = new WebAuthnCanceledError();
+    expect(isWebAuthnCanceledError(canceled)).toBe(true);
+    expect(isUserCanceledError(canceled)).toBe(true);
+    expect(isUserCanceledError(new StepUpCanceledError())).toBe(true);
+    expect(isUserCanceledError(new Error('boom'))).toBe(false);
+
+    const setError = vi.fn<(name: 'code', err: { type?: string; message?: string }) => void>();
+    const applied = applyFormApiError(canceled, { fields: ['code'] as const, setError });
+    expect(applied.summary).toBeNull();
+    expect(setError).not.toHaveBeenCalled();
+
+    for (const locale of ALL_LOCALES) {
+      const m = getMessages(locale);
+      expect(formatErrorMessage(new WebAuthnCeremonyError('already_registered'), 'fallback', { locale })).toBe(
+        m.error_code_iam_passkey_already_registered(),
+      );
+      expect(formatErrorMessage(new WebAuthnCeremonyError('security'), 'fallback', { locale })).toBe(
+        m.error_webauthn_security(),
+      );
+      expect(formatErrorMessage(new WebAuthnCeremonyError('unsupported'), 'fallback', { locale })).toBe(
+        m.error_webauthn_unsupported(),
+      );
+    }
+  });
+
+  it('localizes bare query-string error codes with host resolvers and a safe fallback', () => {
+    for (const locale of ALL_LOCALES) {
+      const m = getMessages(locale);
+      expect(formatErrorCodeMessage('iam.oauth_canceled', 'fallback', { locale })).toBe(
+        m.error_code_iam_oauth_canceled(),
+      );
+      expect(formatErrorCodeMessage('iam.mfa_expired', 'fallback', { locale })).toBe(m.auth_mfaExpiredNotice());
+      expect(formatErrorCodeMessage('vendor.unknown_code', 'fallback', { locale })).toBe('fallback');
+      expect(formatErrorCodeMessage('  ', undefined, { locale })).toBe(m.common_unknownError());
+      expect(
+        formatErrorCodeMessage('team.quota_paused', 'fallback', { locale, resolveErrorCode: hostQuotaResolver }),
+      ).toBe(hostQuotaResolver('team.quota_paused', makeApiError(), locale));
+    }
+  });
+
+  it('treats only session-level unauthenticated errors as session expiry, not rejected credential proofs', () => {
+    expect(
+      isUnauthenticatedError(makeApiError({ code: 'auth.unauthenticated', kind: 'unauthenticated', status: 401 })),
+    ).toBe(true);
+    for (const code of [
+      'iam.invalid_credentials',
+      'iam.otp_invalid',
+      'iam.email_change_invalid',
+      'iam.mfa_invalid',
+      'iam.passkey_invalid',
+    ]) {
+      expect(isUnauthenticatedError(makeApiError({ code, kind: 'unauthenticated', status: 401 }))).toBe(false);
+    }
   });
 
   it('detects iam.step_up_required through ConnectError cause wrapping', () => {

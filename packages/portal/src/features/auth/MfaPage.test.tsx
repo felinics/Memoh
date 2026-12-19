@@ -12,7 +12,9 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import { setActiveLocale } from '#shared/i18n';
+import { WebAuthnCanceledError } from '#shared/lib/webauthnErrors';
 import { clearPendingMfaChallenge, setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { MfaPage } from './MfaPage';
 
@@ -106,7 +108,7 @@ describe('MfaPage', () => {
     setActiveLocale('en-US');
     clearPendingMfaChallenge();
     vi.clearAllMocks();
-    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss' });
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss', capabilities: { features: ['iam.passkey'] } });
     mocks.supportsWebAuthn.mockReturnValue(true);
   });
 
@@ -194,7 +196,7 @@ describe('MfaPage', () => {
       expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
         mfaTicket: '',
         totpCode: '',
-        recoveryCode: 'RECOV-9999',
+        recoveryCode: 'RECOV9999',
       });
     });
     expect(await screen.findByTestId('notifications-route')).toBeTruthy();
@@ -360,7 +362,7 @@ describe('MfaPage', () => {
       expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
         mfaTicket: '',
         totpCode: '',
-        recoveryCode: 'ABCD-EFGH-JKLM-NPQR',
+        recoveryCode: 'ABCDEFGHJKLMNPQR',
       });
     });
     expect(await screen.findByTestId('home-route')).toBeTruthy();
@@ -388,7 +390,7 @@ describe('MfaPage', () => {
       expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
         mfaTicket: '',
         totpCode: '',
-        recoveryCode: 'FALL-BACK-1234-5678',
+        recoveryCode: 'FALLBACK12345678',
       });
     });
     expect(await screen.findByTestId('home-route')).toBeTruthy();
@@ -409,5 +411,225 @@ describe('MfaPage', () => {
     const backBtn = screen.getByRole('button', { name: 'Back' });
     expect(backBtn).toBeTruthy();
     expect(backBtn.parentElement?.className).toContain('justify-center');
+  });
+
+  it('hides the passkey button when site metadata disables iam.passkey and falls back cleanly', async () => {
+    mocks.supportsWebAuthn.mockReturnValue(true);
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss', capabilities: { features: [] } });
+
+    renderMfaPage('/login/mfa?methods=passkey');
+
+    expect(await screen.findByText(/Passkey verification is disabled on this site/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+  });
+
+  it('redirects immediately on iam.mfa_expired without consuming retry attempts', async () => {
+    mocks.verifyMFAChallenge.mockRejectedValueOnce(
+      new MemohApiError({
+        kind: 'unauthenticated',
+        code: 'iam.mfa_expired',
+        status: 401,
+        message: 'expired',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    renderMfaPage('/login/mfa?methods=totp&return_to=%2Fnotifications');
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const slots = within(otpGroup).getAllByRole('textbox');
+    const user = userEvent.setup();
+    if (slots[0]) {
+      await user.click(slots[0]);
+    }
+    await user.paste('123456');
+
+    const loginRoute = await screen.findByTestId('login-route');
+    expect(loginRoute.textContent).toBe('/login?error=iam.mfa_expired&return_to=%2Fnotifications');
+    expect(mocks.verifyMFAChallenge).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays silent on passkey prompt dismissal and shows passkey-specific failure copy on rejected assertion', async () => {
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    mocks.beginPasskeyMFAChallenge.mockResolvedValue({ challengeId: 'chal_pk', optionsJson: '{}' });
+    mocks.performPasskeyAssertion
+      .mockRejectedValueOnce(new WebAuthnCanceledError())
+      .mockResolvedValueOnce('{"id":"cred"}');
+    mocks.finishPasskeyMFAChallenge.mockRejectedValueOnce(
+      new MemohApiError({
+        kind: 'unauthenticated',
+        code: 'iam.mfa_invalid',
+        status: 401,
+        message: 'bad assertion',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    renderMfaPage('/login/mfa?methods=passkey,totp');
+    const passkeyButton = await screen.findByRole('button', { name: 'Verify with Passkey' });
+    fireEvent.click(passkeyButton);
+
+    await waitFor(() => {
+      expect(mocks.performPasskeyAssertion).toHaveBeenCalledTimes(1);
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verify with Passkey' }));
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Passkey verification failed. Try again or use another verification method.',
+      );
+    });
+    errorSpy.mockRestore();
+  });
+
+  it('normalizes Unicode dashes and whitespace in recovery codes, blocks short codes, tailors subtitle, and warns on low remaining codes', async () => {
+    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '');
+    mocks.verifyMFAChallenge.mockResolvedValueOnce({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_1',
+      usedRecoveryCode: true,
+      recoveryCodesRemaining: 0,
+    });
+
+    renderMfaPage('/login/mfa?methods=recovery_code');
+
+    expect(await screen.findByText('Enter one of your recovery codes.')).toBeTruthy();
+    const input = screen.getByLabelText<HTMLInputElement>('Verification code');
+    const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Verify' });
+
+    fireEvent.change(input, { target: { value: 'abc-123' } });
+    expect(submit.disabled).toBe(true);
+
+    fireEvent.change(input, { target: { value: 'abcd\u2013efgh\u00a0jklm\t—npqr' } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+
+    await waitFor(() => {
+      expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
+        mfaTicket: '',
+        totpCode: '',
+        recoveryCode: 'ABCDEFGHJKLMNPQR',
+      });
+    });
+    expect(warningSpy).toHaveBeenCalledWith(
+      expect.stringContaining('used your last recovery code'),
+      expect.objectContaining({ duration: 15_000 }),
+    );
+    expect(await screen.findByTestId('home-route')).toBeTruthy();
+    warningSpy.mockRestore();
+  });
+
+  it('refocuses the TOTP input after an invalid code and keeps focus when toggling to recovery code', async () => {
+    mocks.verifyMFAChallenge.mockRejectedValueOnce(
+      new MemohApiError({
+        kind: 'unauthenticated',
+        code: 'iam.mfa_invalid',
+        status: 401,
+        message: 'wrong code',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    renderMfaPage('/login/mfa?methods=totp,recovery_code');
+    expect(await screen.findByText('Enter the code from your authenticator app, or use a recovery code.')).toBeTruthy();
+    const otpGroup = screen.getByLabelText('Verification code');
+    const slots = within(otpGroup).getAllByRole<HTMLInputElement>('textbox');
+    const user = userEvent.setup();
+    if (slots[0]) {
+      await user.click(slots[0]);
+    }
+    await user.paste('000000');
+
+    expect(await screen.findByText('Incorrect authenticator code. Check your app and try again.')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(slots[0]);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Use recovery code instead' }));
+    const recoveryInput = await screen.findByPlaceholderText('e.g. XXXX-XXXX-XXXX-XXXX');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(recoveryInput);
+    });
+  });
+
+  it('reminds the user after any recovery-code sign-in and escalates warning when 2 or fewer codes remain', async () => {
+    const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '');
+    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '');
+    mocks.verifyMFAChallenge.mockResolvedValueOnce({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_1',
+      usedRecoveryCode: true,
+      recoveryCodesRemaining: 8,
+    });
+
+    try {
+      renderMfaPage('/login/mfa?methods=recovery_code');
+      const input = await screen.findByLabelText<HTMLInputElement>('Verification code');
+      fireEvent.change(input, { target: { value: 'ABCD-EFGH-JKLM-NPQR' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+      await waitFor(() => {
+        expect(infoSpy).toHaveBeenCalledWith(
+          expect.stringContaining('8 left'),
+          expect.objectContaining({
+            duration: 10_000,
+            action: expect.objectContaining({ label: 'Open settings' }),
+          }),
+        );
+      });
+      expect(warningSpy).not.toHaveBeenCalled();
+
+      // Clicking the toast action navigates straight to Account -> Security -> MFA.
+      const toastAction = infoSpy.mock.calls[0]?.[1]?.action;
+      if (toastAction && typeof toastAction === 'object' && 'onClick' in toastAction) {
+        Reflect.apply(toastAction.onClick, undefined, []);
+      }
+      const settingsRoute = await screen.findByTestId('home-route');
+      expect(settingsRoute.textContent).toBe('/settings/account?tab=security&focus=account.security.mfa');
+
+      cleanup();
+      infoSpy.mockClear();
+      warningSpy.mockClear();
+      mocks.verifyMFAChallenge.mockResolvedValueOnce({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTeamId: 'team_1',
+        usedRecoveryCode: true,
+        recoveryCodesRemaining: 1,
+      });
+
+      renderMfaPage('/login/mfa?methods=recovery_code');
+      const lowInput = await screen.findByLabelText<HTMLInputElement>('Verification code');
+      fireEvent.change(lowInput, { target: { value: 'QRST-UVWX-YZ23-4567' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+      await waitFor(() => {
+        expect(warningSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Only 1 recovery code left'),
+          expect.objectContaining({ duration: 15_000 }),
+        );
+      });
+      expect(infoSpy).not.toHaveBeenCalled();
+    } finally {
+      infoSpy.mockRestore();
+      warningSpy.mockRestore();
+    }
   });
 });
