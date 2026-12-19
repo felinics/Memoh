@@ -1,6 +1,8 @@
 ## Summary
 
-<!-- Describe only the final net change against main and link related issues (e.g. Closes #123). Do not narrate splitting history or earlier drafts (put draft/review context in PR comments). -->
+<!-- Lead with one sentence stating the final net change against main and link related issues (e.g. Closes #123). For multi-part changes, add short What-first bullets below. Do not narrate splitting history or earlier drafts (put draft/review context in PR comments). -->
+
+- **<short summary of change>**: <behavioral or boundary outcome>
 
 ## AI Assistance & Ownership
 
@@ -10,15 +12,33 @@ By submitting this PR, you confirm you understand every line changed and take fu
 
 ## Review Map
 
-<!-- List key decision files in reading order, one file path per line (do not join multiple paths inline with commas). Note any migration/RLS/config/API impact; delete inapplicable lines. -->
-- **Start here**:
-  1. `<path/to/key_file>` — <decision or invariant to check>
-  2. `<path/to/key_file>` — <decision or invariant to check>
+### Start here
+
+<!-- Lead each item with the decision or invariant to inspect, and place every repo-relative file path on its own indented sub-bullet below (one file path per line). Delete inapplicable sections or lines. -->
+1. **<short review focus>**: <decision or invariant to check>.
+   - `<path/to/key_file>`
+2. **<short review focus>**: <decision or invariant to check>.
+   - `<path/to/key_file>`
+
+### Impact & rollback
+
+<!-- Note any migration, RLS, config, or API impact; delete this section if not applicable. -->
+- **Blast radius**: <affected modules, schemas, or APIs>
+- **Rollback**: <kill switch or forward-fix plan>
 
 ## Verification
 
-<!-- List exact commands run locally (one per line) and observed outcomes. Put long EXPLAIN/logs in <details> blocks. -->
-- **Verified at**: `<7-char HEAD SHA>`
-- **Executed**:
-  - `<command>` — <observed outcome>
-- **Uncovered scope**: `<none | exact uncovered scope>`
+<!-- Lead with what was verified and observed outcomes; place exact commands inside the collapsible block below (or in trailing parentheses if only 1-2 short commands). Put long EXPLAIN/logs in <details> blocks. -->
+**Verified at**: `<7-char HEAD SHA>`
+
+- **<what was verified and result>**: <scope and key observations>
+- **Uncovered scope**: <none | exact uncovered scope>
+
+<details>
+<summary>Reproduction commands</summary>
+
+```sh
+# Exact commands executed and passed locally
+```
+
+</details>
