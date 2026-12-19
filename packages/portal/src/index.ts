@@ -17,6 +17,7 @@ export {
   LazyEmailChangeCancelPage,
   LazyHomePage,
   LazyInvitePage,
+  LazyLoginHelpPage,
   LazyLoginPage,
   LazyMfaPage,
   LazyNotificationsPage,
@@ -53,6 +54,14 @@ export { AccountSection } from './features/account/AccountSection';
 export { DevicePage } from './features/auth/DevicePage';
 export { EmailChangeCancelPage } from './features/auth/EmailChangeCancelPage';
 export { InvitePage } from './features/auth/InvitePage';
+export {
+  LoginHelpPage,
+  type LoginHelpPageProps,
+  type LoginHelpSlotContent,
+  type LoginHelpSlotContext,
+  type LoginHelpTopicSlot,
+  type LoginHelpTopicSlots,
+} from './features/auth/LoginHelpPage';
 export {
   LoginPage,
   type LoginAlternateView,
@@ -258,6 +267,7 @@ export {
   OSS_ACCOUNT_TABS,
   OSS_DEEP_LINK_ANCHORS,
   OSS_DEEP_LINK_CATALOG,
+  OSS_LOGIN_HELP_TOPICS,
   OSS_NOTIFICATIONS_FILTERS,
   OSS_NOTIFICATIONS_TABS,
   OSS_SETTINGS_SECTIONS,
@@ -273,6 +283,7 @@ export {
   ossPortalHref,
   parseAccountSettingsSearch,
   parseAppearanceSettingsSearch,
+  parseLoginHelpSearch,
   parseNotificationsSearch,
   parseSettingsPathname,
   parseSettingsRouteSearch,
@@ -291,6 +302,9 @@ export {
   type DeepLinkQuery,
   type DeepLinkQueryValue,
   type DeviceHrefQuery,
+  type LoginHelpHrefQuery,
+  type LoginHelpSearch,
+  type LoginHelpTopic,
   type LoginHrefQuery,
   type LoginMfaHrefQuery,
   type NotificationsHrefQuery,

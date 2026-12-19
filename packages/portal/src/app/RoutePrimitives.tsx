@@ -16,6 +16,9 @@ import { lazyPanel } from '#shared/ui/lazyPanel';
 export const LazyLoginPage = lazyPanel(() =>
   import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })),
 );
+export const LazyLoginHelpPage = lazyPanel(() =>
+  import('#features/auth/LoginHelpPage').then((mod) => ({ default: mod.LoginHelpPage })),
+);
 export const LazyMfaPage = lazyPanel(() => import('#features/auth/MfaPage').then((mod) => ({ default: mod.MfaPage })));
 export const LazySignupCompletePage = lazyPanel(() =>
   import('#features/auth/SignupCompletePage').then((mod) => ({ default: mod.SignupCompletePage })),

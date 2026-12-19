@@ -5,6 +5,7 @@ import {
   OSS_ACCOUNT_TABS,
   OSS_DEEP_LINK_ANCHORS,
   OSS_DEEP_LINK_CATALOG,
+  OSS_LOGIN_HELP_TOPICS,
   OSS_NOTIFICATIONS_FILTERS,
   OSS_NOTIFICATIONS_TABS,
   OSS_SETTINGS_SECTIONS,
@@ -17,6 +18,7 @@ import {
   ossPortalHref,
   parseAccountSettingsSearch,
   parseAppearanceSettingsSearch,
+  parseLoginHelpSearch,
   parseNotificationsSearch,
   parseSettingsPathname,
   parseSettingsRouteSearch,
@@ -31,6 +33,15 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(OSS_NOTIFICATIONS_FILTERS).toEqual(['all', 'unread']);
     expect(OSS_TEAM_MODALS).toEqual(['invite', 'create-team']);
     expect(OSS_ACCOUNT_MODALS).toEqual(['mfa-setup']);
+    expect(OSS_LOGIN_HELP_TOPICS).toEqual([
+      'otp',
+      'mfa',
+      'email-change',
+      'team-suspended',
+      'owner-unreachable',
+      'account-access',
+    ]);
+    expect(PORTAL_ROUTE_PATHS.loginHelp).toBe('/login/help');
     expect(OSS_DEEP_LINK_ANCHORS).toHaveLength(13);
 
     const catalogIds = OSS_DEEP_LINK_CATALOG.map((entry) => entry.id);
@@ -117,6 +128,13 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(parseAppearanceSettingsSearch({ focus: 'appearance.locale' })).toEqual({ focus: 'appearance.locale' });
     expect(parseAppearanceSettingsSearch({ focus: 'nope' })).toEqual({});
 
+    expect(parseLoginHelpSearch({ topic: 'MFA', return_to: '/notifications' })).toEqual({
+      topic: 'mfa',
+      return_to: '/notifications',
+    });
+    expect(parseLoginHelpSearch({ topic: 'invalid-topic', return_to: '//evil.example/phish' })).toEqual({});
+    expect(parseLoginHelpSearch({ topic: 'otp', return_to: '/login/mfa' })).toEqual({ topic: 'otp' });
+
     // Extensible route-level parser preserves host-defined flat string params while stripping unsafe/empty ones.
     expect(
       parseSettingsRouteSearch({
@@ -155,6 +173,11 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(ossPortalHref.loginMfa({ return_to: '/notifications', methods: 'totp,passkey' })).toBe(
       '/login/mfa?return_to=%2Fnotifications&methods=totp%2Cpasskey',
     );
+    expect(ossPortalHref.loginHelp()).toBe('/login/help');
+    expect(ossPortalHref.loginHelp({ topic: 'mfa', return_to: '/notifications' })).toBe(
+      '/login/help?topic=mfa&return_to=%2Fnotifications',
+    );
+    expect(ossPortalHref.loginHelp({ topic: 'otp', return_to: '//evil.example/phish' })).toBe('/login/help?topic=otp');
     expect(ossPortalHref.device()).toBe('/device');
     expect(ossPortalHref.device({ user_code: 'ABCD-1234' })).toBe('/device?user_code=ABCD-1234');
     expect(ossPortalHref.teamInvite('tok_abc')).toBe('/teams/invites/tok_abc');

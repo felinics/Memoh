@@ -4,7 +4,7 @@ import { Button, CalloutBanner, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Fingerprint } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -95,6 +95,10 @@ export function MfaPage() {
   const pending = getPendingMfaChallenge();
   const mfaTicket = pending?.ticket ?? '';
   const returnTo = sanitizeReturnTo(searchParams.get('return_to')?.trim() || pending?.returnTo);
+  const mfaHelpHref = ossPortalHref.loginHelp({
+    topic: 'mfa',
+    return_to: returnTo !== '/' ? returnTo : undefined,
+  });
 
   const queryMethods = (searchParams.get('methods') ?? '')
     .split(',')
@@ -507,6 +511,35 @@ export function MfaPage() {
                 : m.auth_mfaRecoveryToggle()}
             </button>
           )}
+        </div>
+
+        <div className="flex items-center justify-center text-[13px]">
+          <a
+            href={mfaHelpHref}
+            data-sentry-unmask=""
+            aria-disabled={busy || undefined}
+            tabIndex={busy ? -1 : undefined}
+            onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              if (busy) {
+                event.preventDefault();
+                return;
+              }
+              if (
+                !event.defaultPrevented &&
+                event.button === 0 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                void navigate({ href: mfaHelpHref });
+              }
+            }}
+            className="login-quiet-btn inline-flex items-center justify-center"
+          >
+            {m.auth_troubleSigningIn()}
+          </a>
         </div>
       </div>
     </AuthShell>

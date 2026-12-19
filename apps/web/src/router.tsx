@@ -4,6 +4,7 @@ import {
   LazyEmailChangeCancelPage,
   LazyHomePage,
   LazyInvitePage,
+  LazyLoginHelpPage,
   LazyLoginPage,
   LazyMfaPage,
   LazyNotificationsPage,
@@ -35,6 +36,16 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     component: () => (
       <LazyRoute>
         <LazyLoginPage />
+      </LazyRoute>
+    ),
+  });
+
+  const loginHelpRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: PORTAL_ROUTE_PATHS.loginHelp,
+    component: () => (
+      <LazyRoute>
+        <LazyLoginHelpPage />
       </LazyRoute>
     ),
   });
@@ -126,6 +137,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const routeTree = rootRoute.addChildren([
     loginRoute,
+    loginHelpRoute,
     mfaRoute,
     signupCompleteRoute,
     inviteRoute,

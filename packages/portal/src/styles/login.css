@@ -282,12 +282,13 @@
   transition: color 100ms ease-out;
 }
 
-.login-scope .login-quiet-btn:not(:disabled):hover,
-.login-scope .login-quiet-btn:not(:disabled):focus-visible {
+.login-scope .login-quiet-btn:not(:disabled):not([aria-disabled='true']):hover,
+.login-scope .login-quiet-btn:not(:disabled):not([aria-disabled='true']):focus-visible {
   color: var(--ink);
 }
 
-.login-scope .login-quiet-btn:disabled {
+.login-scope .login-quiet-btn:disabled,
+.login-scope .login-quiet-btn[aria-disabled='true'] {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -395,6 +396,51 @@
 .login-scope a.login-doc-row:hover .login-doc-arrow {
   color: var(--ink);
   transform: translate(1px, -1px);
+}
+
+/* Interactive sign-in help diagnostic accordion harmonized with .login-scope surfaces */
+.login-scope .login-help-list {
+  overflow: hidden;
+  border-radius: 16px;
+  background-color: var(--hover-soft);
+  border: 1px solid transparent;
+}
+
+.dark .login-scope .login-help-list {
+  background-color: var(--surface);
+  border-color: var(--line);
+}
+
+.login-scope .login-help-item + .login-help-item {
+  border-top: 1px solid var(--line);
+}
+
+.login-scope .login-help-trigger {
+  transition: background-color 100ms ease-out;
+}
+
+.login-scope .login-help-trigger:hover {
+  background-color: var(--hover);
+}
+
+.dark .login-scope .login-help-trigger:hover {
+  background-color: var(--raised);
+}
+
+.login-scope .login-help-trigger:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--login-focus);
+}
+
+.login-scope .login-help-code {
+  border-radius: 10px;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.dark .login-scope .login-help-code {
+  background-color: var(--page);
+  border-color: var(--line);
 }
 
 /* Consent dialog aligned with .login-scope controls */

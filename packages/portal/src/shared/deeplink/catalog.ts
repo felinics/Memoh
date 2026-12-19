@@ -3,6 +3,7 @@ import { sanitizeReturnTo } from './safeReturnTo';
 export const PORTAL_ROUTE_PATHS = {
   login: '/login',
   loginMfa: '/login/mfa',
+  loginHelp: '/login/help',
   signupComplete: '/signup/complete',
   device: '/device',
   teamInvite: '/teams/invites/:token',
@@ -38,6 +39,16 @@ export type OssAccountModal = (typeof OSS_ACCOUNT_MODALS)[number];
 
 export const OSS_TEAM_MODALS = ['invite', 'create-team'] as const;
 export type OssTeamModal = (typeof OSS_TEAM_MODALS)[number];
+
+export const OSS_LOGIN_HELP_TOPICS = [
+  'otp',
+  'mfa',
+  'email-change',
+  'team-suspended',
+  'owner-unreachable',
+  'account-access',
+] as const;
+export type LoginHelpTopic = (typeof OSS_LOGIN_HELP_TOPICS)[number];
 
 const NOTIFICATIONS_ANCHORS = ['notifications.inbox', 'notifications.preferences'] as const;
 const ACCOUNT_ANCHORS = [
@@ -137,6 +148,16 @@ export type LoginMfaHrefQuery = {
   readonly return_to?: string;
   readonly methods?: string;
 };
+
+export type LoginHelpHrefQuery = {
+  readonly topic?: LoginHelpTopic;
+  readonly return_to?: string;
+};
+
+export interface LoginHelpSearch {
+  readonly topic?: LoginHelpTopic;
+  readonly return_to?: string;
+}
 
 export type DeviceHrefQuery = {
   readonly user_code?: string;
@@ -274,6 +295,17 @@ export function parseAppearanceSettingsSearch(search: Record<string, unknown>): 
   };
 }
 
+export function parseLoginHelpSearch(search: Record<string, unknown>): LoginHelpSearch {
+  const rawTopic = readSearchString(search.topic)?.toLowerCase();
+  const topic = rawTopic !== undefined ? sanitizeEnumParam(rawTopic, OSS_LOGIN_HELP_TOPICS) : undefined;
+  const rawReturnTo = readSearchString(search.return_to);
+  const safeReturnTo = rawReturnTo ? sanitizeReturnTo(rawReturnTo) : undefined;
+  return {
+    ...(topic !== undefined ? { topic } : {}),
+    ...(safeReturnTo && safeReturnTo !== '/' ? { return_to: safeReturnTo } : {}),
+  };
+}
+
 export function inferAccountTabFromSearch(search: AccountSettingsSearch): OssAccountTab {
   if (search.tab) return search.tab;
   if (search.modal === 'mfa-setup') return 'security';
@@ -367,6 +399,17 @@ export const ossPortalHref = {
       methods: query.methods,
     });
   },
+  loginHelp(query?: LoginHelpHrefQuery): string {
+    if (!query) return PORTAL_ROUTE_PATHS.loginHelp;
+    const normalizedTopic = query.topic
+      ? sanitizeEnumParam(query.topic.trim().toLowerCase(), OSS_LOGIN_HELP_TOPICS)
+      : undefined;
+    const safeReturnTo = query.return_to ? sanitizeReturnTo(query.return_to) : undefined;
+    return buildDeepLinkUrl(PORTAL_ROUTE_PATHS.loginHelp, {
+      topic: normalizedTopic,
+      return_to: safeReturnTo && safeReturnTo !== '/' ? safeReturnTo : undefined,
+    });
+  },
   device(query?: DeviceHrefQuery): string {
     return buildDeepLinkUrl(PORTAL_ROUTE_PATHS.device, query);
   },
@@ -397,6 +440,13 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
     id: 'login.mfa',
     path: PORTAL_ROUTE_PATHS.loginMfa,
     allowedParams: ['methods', 'return_to'],
+    anchors: [],
+    modals: [],
+  },
+  {
+    id: 'login.help',
+    path: PORTAL_ROUTE_PATHS.loginHelp,
+    allowedParams: ['topic', 'return_to'],
     anchors: [],
     modals: [],
   },

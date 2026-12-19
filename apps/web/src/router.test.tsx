@@ -81,6 +81,31 @@ describe('OSS host router composition', () => {
     queryClient.clear();
   });
 
+  it('renders LoginHelpPage publicly on /login/help with ?topic=mfa expanded and OSS CLI hint', async () => {
+    vi.spyOn(accountClient, 'getMe').mockRejectedValue(new Error('unauthenticated'));
+    const queryClient = createTestQueryClient();
+    const router = createOssRouter({
+      history: createMemoryHistory({ initialEntries: ['/login/help?topic=mfa&return_to=%2Fnotifications'] }),
+    });
+
+    render(
+      <PortalProviders queryClient={queryClient}>
+        <RouterProvider router={router} />
+      </PortalProviders>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Sign-in help' })).toBeTruthy();
+    const mfaRegion = screen.getByRole('region', {
+      name: 'Lost authenticator app, passkey, or recovery codes',
+    });
+    expect(mfaRegion.textContent).toContain('memoh-oss reset-mfa --email <email>');
+    const backLink = screen.getByRole('link', { name: 'Back to sign in' });
+    expect(backLink.getAttribute('href')).toBe('/login?return_to=%2Fnotifications');
+    expect(router.state.location.pathname).toBe('/login/help');
+
+    queryClient.clear();
+  });
+
   it('renders clean blank sessions rail and opens core SettingsOverlay on canonical /settings/appearance', async () => {
     vi.spyOn(accountClient, 'getMe').mockResolvedValue(
       create(GetMeResponseSchema, {
@@ -302,32 +327,36 @@ describe('OSS host router composition', () => {
     queryClient.clear();
   });
 
-  it.each(['/login/mfa', '/signup/complete', '/teams/invites/tok_pub', '/settings/email-change', '/unknown-public'])(
-    'triggers GetSiteMeta once when landing directly on public route %s',
-    async (entryPath) => {
-      vi.spyOn(authClient, 'getPendingSignup').mockRejectedValue(new Error('expired'));
-      vi.spyOn(teamClient, 'inspectTeamInvitation').mockRejectedValue(new Error('invalid'));
-      vi.spyOn(accountClient, 'getMe').mockRejectedValue(new Error('unauthenticated'));
-      vi.spyOn(teamClient, 'listMyTeams').mockRejectedValue(new Error('unauthenticated'));
-      const getSiteMetaSpy = vi.mocked(siteClient.getSiteMeta);
-      getSiteMetaSpy.mockClear();
+  it.each([
+    '/login/help',
+    '/login/mfa',
+    '/signup/complete',
+    '/teams/invites/tok_pub',
+    '/settings/email-change',
+    '/unknown-public',
+  ])('triggers GetSiteMeta once when landing directly on public route %s', async (entryPath) => {
+    vi.spyOn(authClient, 'getPendingSignup').mockRejectedValue(new Error('expired'));
+    vi.spyOn(teamClient, 'inspectTeamInvitation').mockRejectedValue(new Error('invalid'));
+    vi.spyOn(accountClient, 'getMe').mockRejectedValue(new Error('unauthenticated'));
+    vi.spyOn(teamClient, 'listMyTeams').mockRejectedValue(new Error('unauthenticated'));
+    const getSiteMetaSpy = vi.mocked(siteClient.getSiteMeta);
+    getSiteMetaSpy.mockClear();
 
-      const queryClient = createTestQueryClient();
-      const router = createOssRouter({
-        history: createMemoryHistory({ initialEntries: [entryPath] }),
-      });
+    const queryClient = createTestQueryClient();
+    const router = createOssRouter({
+      history: createMemoryHistory({ initialEntries: [entryPath] }),
+    });
 
-      render(
-        <PortalProviders queryClient={queryClient}>
-          <RouterProvider router={router} />
-        </PortalProviders>,
-      );
+    render(
+      <PortalProviders queryClient={queryClient}>
+        <RouterProvider router={router} />
+      </PortalProviders>,
+    );
 
-      await waitFor(() => {
-        expect(getSiteMetaSpy).toHaveBeenCalledTimes(1);
-      });
+    await waitFor(() => {
+      expect(getSiteMetaSpy).toHaveBeenCalledTimes(1);
+    });
 
-      queryClient.clear();
-    },
-  );
+    queryClient.clear();
+  });
 });

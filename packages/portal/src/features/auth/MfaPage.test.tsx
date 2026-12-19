@@ -54,6 +54,11 @@ function LoginEcho() {
   return <div data-testid="login-route">{`${location.pathname}${location.searchStr}`}</div>;
 }
 
+function LoginHelpEcho() {
+  const location = useLocation();
+  return <div data-testid="login-help-route">{`${location.pathname}${location.searchStr}`}</div>;
+}
+
 function renderMfaPage(initialEntry = '/login/mfa') {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -66,6 +71,11 @@ function renderMfaPage(initialEntry = '/login/mfa') {
     getParentRoute: () => rootRoute,
     path: '/login/mfa',
     component: MfaPage,
+  });
+  const loginHelpRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login/help',
+    component: LoginHelpEcho,
   });
   const loginRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -89,7 +99,14 @@ function renderMfaPage(initialEntry = '/login/mfa') {
   });
 
   const router = createRouter({
-    routeTree: rootRoute.addChildren([mfaRoute, loginRoute, notificationsRoute, settingsSectionRoute, homeRoute]),
+    routeTree: rootRoute.addChildren([
+      mfaRoute,
+      loginHelpRoute,
+      loginRoute,
+      notificationsRoute,
+      settingsSectionRoute,
+      homeRoute,
+    ]),
     history: createMemoryHistory({
       initialEntries: [initialEntry],
     }),
@@ -631,5 +648,23 @@ describe('MfaPage', () => {
       infoSpy.mockRestore();
       warningSpy.mockRestore();
     }
+  });
+
+  it('renders a quiet Trouble signing in? link to /login/help?topic=mfa preserving sanitized return_to', async () => {
+    renderMfaPage('/login/mfa?methods=totp,recovery_code&return_to=%2Fnotifications');
+
+    const helpLink = await screen.findByRole('link', { name: 'Trouble signing in?' });
+    expect(helpLink.className).toContain('login-quiet-btn');
+    expect(helpLink.getAttribute('href')).toBe('/login/help?topic=mfa&return_to=%2Fnotifications');
+
+    fireEvent.click(helpLink);
+    expect((await screen.findByTestId('login-help-route')).textContent).toBe(
+      '/login/help?topic=mfa&return_to=%2Fnotifications',
+    );
+
+    cleanup();
+    renderMfaPage('/login/mfa?methods=totp&return_to=%2F%2Fevil.example%2Fphish');
+    const safeHelpLink = await screen.findByRole('link', { name: 'Trouble signing in?' });
+    expect(safeHelpLink.getAttribute('href')).toBe('/login/help?topic=mfa');
   });
 });

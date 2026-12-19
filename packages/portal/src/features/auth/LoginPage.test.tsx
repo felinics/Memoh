@@ -101,6 +101,11 @@ function SignupCompleteEcho() {
   return <div data-testid="signup-complete-route">{`${location.pathname}${location.searchStr}`}</div>;
 }
 
+function LoginHelpEcho() {
+  const location = useLocation();
+  return <div data-testid="login-help-route">{`${location.pathname}${location.searchStr}`}</div>;
+}
+
 function renderLoginPage(options?: {
   readonly initialEntry?: string;
   readonly loginProps?: LoginPageProps;
@@ -121,6 +126,11 @@ function renderLoginPage(options?: {
     path: '/login',
     component: () => <LoginPage onOAuthNavigate={options?.onOAuthNavigate} {...options?.loginProps} />,
   });
+  const loginHelpRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login/help',
+    component: LoginHelpEcho,
+  });
   const signupCompleteRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/signup/complete',
@@ -138,7 +148,7 @@ function renderLoginPage(options?: {
   });
 
   const router = createRouter({
-    routeTree: rootRoute.addChildren([loginRoute, signupCompleteRoute, homeRoute, notificationsRoute]),
+    routeTree: rootRoute.addChildren([loginRoute, loginHelpRoute, signupCompleteRoute, homeRoute, notificationsRoute]),
     history: createMemoryHistory({
       initialEntries: [options?.initialEntry ?? '/login'],
     }),
@@ -2278,6 +2288,47 @@ describe('LoginPage', () => {
     renderLoginPage();
     expect(await screen.findByText(getMessages('en-US').auth_passkeyBrowserUnsupportedNotice())).toBeTruthy();
     expect(screen.queryByText(getMessages('en-US').auth_noAuthMethodsNotice())).toBeNull();
+  });
+
+  it('renders Trouble signing in? entry link preserving return_to, links OTP code step to ?topic=otp, and hides it during initial setup', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['password'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: true,
+      },
+    });
+    renderLoginPage();
+    expect(await screen.findByRole('heading', { name: 'Set up your Memoh instance' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Trouble signing in?' })).toBeNull();
+
+    cleanup();
+    mocks.getSiteMeta.mockResolvedValue(otpOnlySiteMeta());
+    mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_help_1' });
+
+    renderLoginPage({ initialEntry: '/login?return_to=%2Fnotifications' });
+    const helpLink = await screen.findByRole('link', { name: 'Trouble signing in?' });
+    expect(helpLink.getAttribute('href')).toBe('/login/help?return_to=%2Fnotifications');
+
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'alice@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+    expect(await screen.findByRole('heading', { name: 'Enter the code' })).toBeTruthy();
+
+    const otpHelpLink = screen.getByRole('link', { name: 'Trouble signing in?' });
+    expect(otpHelpLink.getAttribute('href')).toBe('/login/help?topic=otp&return_to=%2Fnotifications');
+
+    fireEvent.click(otpHelpLink);
+    expect((await screen.findByTestId('login-help-route')).textContent).toBe(
+      '/login/help?topic=otp&return_to=%2Fnotifications',
+    );
   });
 });
 

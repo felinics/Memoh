@@ -22,6 +22,8 @@ export interface AuthShellProps {
   readonly exiting?: boolean;
   /** True while a page-leaving redirect or initial boot fetch is in progress. */
   readonly busy?: boolean;
+  /** Optional width constraint class for the centered auth column; defaults to max-w-[340px]. */
+  readonly maxWidthClassName?: string;
   readonly children: ReactNode;
 }
 
@@ -76,6 +78,7 @@ export function AuthShell({
   topRight,
   exiting = false,
   busy = false,
+  maxWidthClassName = 'max-w-[340px]',
   children,
 }: AuthShellProps) {
   useSystemThemeFollow();
@@ -151,7 +154,8 @@ export function AuthShell({
         ref={sectionRef}
         data-keyboard-focus={keyboardFocus || undefined}
         className={cn(
-          'login-scope relative w-full max-w-[340px] motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
+          'login-scope relative w-full motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
+          maxWidthClassName,
           exiting ? 'scale-[0.88] opacity-0' : 'scale-100 opacity-100',
         )}
       >

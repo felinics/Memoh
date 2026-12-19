@@ -14,7 +14,16 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { Fingerprint, Mail } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -31,6 +40,7 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
+import { ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
@@ -1588,7 +1598,38 @@ export function LoginPage({
         ? m.auth_registerSubtitle()
         : undefined;
 
-  const hasFooterLinks = canSelfRegisterPassword || canInviteCodeRegisterPassword || extraAuthViews.length > 0;
+  const showLoginHelpLink = !isInitialSetup;
+  const loginHelpHref = ossPortalHref.loginHelp(returnTo !== '/' ? { return_to: returnTo } : undefined);
+  const otpHelpHref = ossPortalHref.loginHelp({
+    topic: 'otp',
+    return_to: returnTo !== '/' ? returnTo : undefined,
+  });
+  const accountAccessHelpHref = ossPortalHref.loginHelp({
+    topic: 'account-access',
+    return_to: returnTo !== '/' ? returnTo : undefined,
+  });
+
+  function handleHelpLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string) {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
+    if (
+      !event.defaultPrevented &&
+      event.button === 0 &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      cancelPendingOtpSend();
+      void navigate({ href });
+    }
+  }
+
+  const hasFooterLinks =
+    canSelfRegisterPassword || canInviteCodeRegisterPassword || extraAuthViews.length > 0 || showLoginHelpLink;
 
   const footerLinkButtons = hasFooterLinks && (
     <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 text-[13px]">
@@ -1639,6 +1680,18 @@ export function LoginPage({
           {altView.triggerLabel}
         </button>
       ))}
+      {showLoginHelpLink && (
+        <a
+          href={loginHelpHref}
+          data-sentry-unmask=""
+          aria-disabled={busy || undefined}
+          tabIndex={busy ? -1 : undefined}
+          onClick={(event) => handleHelpLinkClick(event, loginHelpHref)}
+          className="login-quiet-btn inline-flex items-center justify-center"
+        >
+          {m.auth_troubleSigningIn()}
+        </a>
+      )}
     </div>
   );
 
@@ -1681,32 +1734,62 @@ export function LoginPage({
           />
         )}
         {!authCaps.hasAnyMethod ? (
-          <CalloutBanner tone="warning" className="w-full">
-            <span data-sentry-unmask="">
-              {authCaps.serverSupportsPasskey ? m.auth_passkeyBrowserUnsupportedNotice() : m.auth_noAuthMethodsNotice()}
-            </span>
-          </CalloutBanner>
+          <div className="flex w-full flex-col items-center gap-2">
+            <CalloutBanner tone="warning" className="w-full">
+              <span data-sentry-unmask="">
+                {authCaps.serverSupportsPasskey
+                  ? m.auth_passkeyBrowserUnsupportedNotice()
+                  : m.auth_noAuthMethodsNotice()}
+              </span>
+            </CalloutBanner>
+            {showLoginHelpLink && (
+              <a
+                href={accountAccessHelpHref}
+                data-sentry-unmask=""
+                aria-disabled={busy || undefined}
+                tabIndex={busy ? -1 : undefined}
+                onClick={(event) => handleHelpLinkClick(event, accountAccessHelpHref)}
+                className="login-quiet-btn inline-flex items-center justify-center"
+              >
+                {m.auth_troubleSigningIn()}
+              </a>
+            )}
+          </div>
         ) : isCodeStep ? (
-          <OtpLoginForm
-            isInitialSetup={isInitialSetup}
-            defaultEmail={sharedEmail}
-            defaultInviteCode={sharedInviteCode}
-            enablePasskeyAutofill={false}
-            openSignup={authCaps.openSignup}
-            inviteTokenFromQuery={inviteTokenFromQuery}
-            showInviteCodeInput={!isInitialSetup && showInviteCodeInput}
-            onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
-            busy={busy}
-            sendingOtp={activeAction === 'send_otp'}
-            verifyingOtp={activeAction === 'verify_otp'}
-            isCodeStep
-            otpCooldown={otpCooldown}
-            onEmailChange={setSharedEmail}
-            onInviteCodeChange={setSharedInviteCode}
-            onResetOtpChallenge={exitCodeStep}
-            onSendOtp={handleSendOtp}
-            onVerifyOtp={handleVerifyOtp}
-          />
+          <div className="flex w-full flex-col items-center">
+            <OtpLoginForm
+              isInitialSetup={isInitialSetup}
+              defaultEmail={sharedEmail}
+              defaultInviteCode={sharedInviteCode}
+              enablePasskeyAutofill={false}
+              openSignup={authCaps.openSignup}
+              inviteTokenFromQuery={inviteTokenFromQuery}
+              showInviteCodeInput={!isInitialSetup && showInviteCodeInput}
+              onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
+              busy={busy}
+              sendingOtp={activeAction === 'send_otp'}
+              verifyingOtp={activeAction === 'verify_otp'}
+              isCodeStep
+              otpCooldown={otpCooldown}
+              onEmailChange={setSharedEmail}
+              onInviteCodeChange={setSharedInviteCode}
+              onResetOtpChallenge={exitCodeStep}
+              onSendOtp={handleSendOtp}
+              onVerifyOtp={handleVerifyOtp}
+            />
+            {showLoginHelpLink && (
+              <a
+                href={otpHelpHref}
+                data-sentry-unmask=""
+                aria-disabled={busy || undefined}
+                tabIndex={busy ? -1 : undefined}
+                onClick={(event) => handleHelpLinkClick(event, otpHelpHref)}
+                className="login-quiet-btn inline-flex items-center justify-center"
+              >
+                {m.auth_troubleSigningIn()}
+              </a>
+            )}
+          </div>
         ) : isInitialSetup ? (
           <div className="flex w-full flex-col gap-3">
             {authCaps.supportsPassword && authCaps.supportsEmailOtp && (
