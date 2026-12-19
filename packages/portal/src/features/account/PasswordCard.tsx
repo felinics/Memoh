@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { parseApiError } from '@memoh/api-sdk';
 import { Button, FieldStack, SecretInput, SettingsRow, SettingsSection, Skeleton, Switch } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
@@ -11,7 +12,10 @@ import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
+
+const INVALID_CREDENTIALS_CODE = 'iam.invalid_credentials';
 
 function createPasswordSchema(passwordRequiredError: string) {
   return z.object({
@@ -27,6 +31,8 @@ export interface PasswordCardProps {
   readonly hasPassword: boolean;
   readonly loading?: boolean;
   readonly error?: unknown;
+  /** Background refresh failure while previously loaded data stays on screen. */
+  readonly refreshError?: unknown;
   readonly retrying?: boolean;
   readonly onRetry?: () => void;
 }
@@ -35,6 +41,7 @@ export function PasswordCard({
   hasPassword,
   loading = false,
   error = null,
+  refreshError = null,
   retrying = false,
   onRetry,
 }: PasswordCardProps) {
@@ -81,6 +88,14 @@ export function PasswordCard({
     },
     onError(mutationError) {
       if (isStepUpCanceledError(mutationError)) return;
+      if (parseApiError(mutationError).code === INVALID_CREDENTIALS_CODE) {
+        setError(
+          'currentPassword',
+          { type: 'server', message: m.account_currentPasswordIncorrect() },
+          { shouldFocus: true },
+        );
+        return;
+      }
       const result = applyFormError(mutationError, {
         fields: ['currentPassword', 'newPassword', 'revokeOthers'] as const,
         aliases: {
@@ -142,12 +157,21 @@ export function PasswordCard({
             loading={changePasswordMutation.isPending}
             disabled={!watchedNewPassword}
           >
-            {m.account_updatePassword()}
+            {hasPassword ? m.account_updatePassword() : m.account_setPassword()}
           </Button>
         }
       >
+        {refreshError !== null && refreshError !== undefined && (
+          <div className="p-3">
+            <InlineRefreshErrorBanner error={refreshError} onRetry={onRetry} retrying={retrying} />
+          </div>
+        )}
         {hasPassword && (
-          <SettingsRow label={m.account_currentPassword()} stack="sm">
+          <SettingsRow
+            label={m.account_currentPassword()}
+            description={<span data-sentry-unmask="">{m.account_currentPasswordHint()}</span>}
+            stack="sm"
+          >
             <FieldStack error={errors.currentPassword?.message} className="w-full sm:w-64">
               <SecretInput
                 autoComplete="current-password"

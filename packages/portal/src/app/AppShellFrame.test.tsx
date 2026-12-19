@@ -268,7 +268,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     expect(within(dialog).getByText('Section unavailable')).toBeTruthy();
 
     // Clicking recovery CTA navigates to /settings/account.
-    await user.click(within(dialog).getByRole('button', { name: 'Go to Account & Security' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Go to Account' }));
     await waitFor(() => {
       expect(screen.getByTestId('pathname').textContent).toBe('/settings/account');
     });

@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StepUpCanceledError } from '#shared/api/errors';
 import { StepUpContext, type StepUpContextValue } from '#shared/auth/stepUpContext';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { EmailChangeCard } from './EmailChangeCard';
 import { ProfileCard } from './ProfileCard';
 
@@ -276,5 +276,31 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
         displayName: 'Renamed Owner',
       });
     });
+  });
+
+  it('formats pending email change notice without stray space in ja-JP', async () => {
+    setActiveLocale('ja-JP');
+    mocks.getPendingEmailChange.mockResolvedValueOnce({
+      pending: create(PendingEmailChangeSchema, {
+        requestId: 'req_ja_1',
+        newEmail: 'new@example.com',
+      }),
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+          <EmailChangeCard currentEmail="old@example.com" />
+        </UiLabelsProvider>
+      </QueryClientProvider>,
+    );
+
+    const expectedNotice = getMessages('ja-JP').account_pendingEmailNotice({ email: 'new@example.com' });
+    expect(expectedNotice).toMatch(/\uFF1Anew@example\.com$/);
+    expect(expectedNotice).not.toContain(' new@example.com');
+    expect(await screen.findByText(expectedNotice)).toBeTruthy();
   });
 });

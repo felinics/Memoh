@@ -90,6 +90,15 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       focus: 'account.security.mfa',
     });
 
+    expect(parseAccountSettingsSearch({ error: 'iam.oauth_already_linked', oauth_linked: 'github' })).toEqual({
+      error: 'iam.oauth_already_linked',
+      oauth_linked: 'github',
+    });
+    expect(parseAccountSettingsSearch({ error: '<script>alert(1)</script>', oauth_linked: 'Git Hub!' })).toEqual({});
+    expect(parseAccountSettingsSearch({ error: 'access_denied', oauth_linked: '' })).toEqual({
+      error: 'access_denied',
+    });
+
     expect(parseTeamSettingsSearch({ modal: 'invite', focus: 'team.members' })).toEqual({
       modal: 'invite',
       focus: 'team.members',

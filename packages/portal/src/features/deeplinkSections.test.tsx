@@ -152,7 +152,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
       capabilities: {
         tenancyMode: TenancyMode.MULTI,
         authMethods: ['password'],
-        features: ['iam.email_change', 'iam.multi_team', 'notifications.in_app'],
+        features: ['iam.email_change', 'iam.multi_team', 'iam.passkey', 'notifications.in_app'],
       },
     });
     mocks.getMFAStatus.mockResolvedValue({

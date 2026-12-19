@@ -10,6 +10,7 @@ import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useMessages } from '#shared/i18n';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 function createProfileSchema(maxLength: string) {
@@ -25,6 +26,8 @@ export interface ProfileCardProps {
   readonly showEmailRow?: boolean;
   readonly loading?: boolean;
   readonly error?: unknown;
+  /** Background refresh failure while previously loaded data stays on screen. */
+  readonly refreshError?: unknown;
   readonly retrying?: boolean;
   readonly onRetry?: () => void;
 }
@@ -34,6 +37,7 @@ export function ProfileCard({
   showEmailRow = false,
   loading = false,
   error = null,
+  refreshError = null,
   retrying = false,
   onRetry,
 }: ProfileCardProps) {
@@ -140,6 +144,11 @@ export function ProfileCard({
           </Button>
         }
       >
+        {refreshError !== null && refreshError !== undefined && (
+          <div className="p-3">
+            <InlineRefreshErrorBanner error={refreshError} onRetry={onRetry} retrying={retrying} />
+          </div>
+        )}
         <SettingsRow className="py-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-3.5">
             <Avatar name={identityName || undefined} size="lg" />

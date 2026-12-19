@@ -1,4 +1,5 @@
-import { TenancyMode } from '@memoh/api-sdk';
+import { timestampFromDate } from '@bufbuild/protobuf/wkt';
+import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { UiLabelsProvider } from '@memoh/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   beginPasskeyRegistration: vi.fn<() => Promise<unknown>>(),
   finishPasskeyRegistration: vi.fn<(req: unknown) => Promise<unknown>>(),
   deletePasskey: vi.fn<(req: unknown) => Promise<unknown>>(),
+  renamePasskey: vi.fn<(req: unknown) => Promise<unknown>>(),
   qrToDataURL: vi.fn<(value: string, options: unknown) => Promise<string>>(),
   supportsWebAuthn: vi.fn<() => boolean>(),
   performPasskeyRegistration: vi.fn<(optionsJson: string) => Promise<string>>(),
@@ -35,6 +37,7 @@ vi.mock('#shared/api/clients', () => ({
     beginPasskeyRegistration: mocks.beginPasskeyRegistration,
     finishPasskeyRegistration: mocks.finishPasskeyRegistration,
     deletePasskey: mocks.deletePasskey,
+    renamePasskey: mocks.renamePasskey,
   },
 }));
 
@@ -46,6 +49,34 @@ vi.mock('#shared/lib/webauthn', () => ({
 vi.mock('qrcode', () => ({
   toDataURL: mocks.qrToDataURL,
 }));
+
+const PASSKEY_SITE_META = {
+  edition: 'oss',
+  cellId: 'local',
+  defaultLocale: 'en-US',
+  supportedLocales: ['en-US'],
+  capabilities: {
+    tenancyMode: TenancyMode.SINGLE,
+    authMethods: ['password', 'passkey'],
+    features: ['iam.passkey'],
+  },
+};
+
+function makeAntiLockoutError(): MemohApiError {
+  return new MemohApiError({
+    code: 'iam.anti_lockout',
+    kind: 'failed_precondition',
+    status: 412,
+    message: 'RAW_BACKEND_MESSAGE',
+    retryable: false,
+    retryAfterMs: null,
+    requestId: null,
+    traceId: null,
+    fieldViolations: [],
+    metadata: {},
+    cause: undefined,
+  });
+}
 
 function renderMfaCard(props?: { readonly autoOpenSetup?: boolean; readonly onSetupModalDismiss?: () => void }) {
   const qc = new QueryClient({
@@ -304,6 +335,7 @@ describe('MfaPasskeyCard', () => {
 
   it('exposes account-level recovery codes for pure-passkey accounts and handles zero remaining codes plus TOTP after passkey', async () => {
     const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
     mocks.getMFAStatus.mockResolvedValue({
       hasPassword: true,
       totpEnabled: false,
@@ -389,6 +421,7 @@ describe('MfaPasskeyCard', () => {
   });
 
   it('renders Passkeys and MFA as sibling sections while keeping dynamic recovery counts masked from Sentry unmasking', async () => {
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
     mocks.getMFAStatus.mockResolvedValue({
       hasPassword: true,
       totpEnabled: false,
@@ -416,5 +449,276 @@ describe('MfaPasskeyCard', () => {
     expect(recoveryLabel.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(syncedBadge.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(recoveryCount.closest('[data-sentry-unmask]')).toBeNull();
+  });
+
+  it('warns and promotes regeneration when the last recovery code has been used', async () => {
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+
+    renderMfaCard();
+
+    const notice = await screen.findByText(getMessages('en-US').account_recoveryCodesExhaustedNotice());
+    const mfaAnchor = document.querySelector('[data-deeplink-anchor="account.security.mfa"]');
+    expect(mfaAnchor?.contains(notice)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Generate recovery codes' })).toBeTruthy();
+
+    cleanup();
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 3,
+    });
+    renderMfaCard();
+    expect(await screen.findByText('3 remaining')).toBeTruthy();
+    expect(screen.queryByText(getMessages('en-US').account_recoveryCodesExhaustedNotice())).toBeNull();
+  });
+
+  it('labels passkey timestamps and renames a passkey through the rename dialog', async () => {
+    const user = userEvent.setup();
+    mocks.listPasskeys.mockResolvedValue({
+      items: [
+        {
+          id: 'pk_used',
+          nickname: 'Office YubiKey',
+          backupState: false,
+          createdAt: timestampFromDate(new Date('2026-01-02T03:04:00Z')),
+          lastUsedAt: timestampFromDate(new Date('2026-03-04T05:06:00Z')),
+        },
+        {
+          id: 'pk_new',
+          nickname: 'Phone',
+          backupState: true,
+          createdAt: timestampFromDate(new Date('2026-02-03T04:05:00Z')),
+        },
+      ],
+    });
+    mocks.renamePasskey.mockResolvedValueOnce({ passkey: { id: 'pk_new', nickname: 'Pixel 9' } });
+
+    renderMfaCard();
+
+    expect(await screen.findByText(/^Last used /)).toBeTruthy();
+    expect(screen.getByText(/^Added /)).toBeTruthy();
+
+    const renameButtons = screen.getAllByRole('button', { name: 'Rename' });
+    expect(renameButtons).toHaveLength(2);
+    const phoneRename = renameButtons[1];
+    if (phoneRename) {
+      await user.click(phoneRename);
+    }
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Rename passkey')).toBeTruthy();
+    const input = within(dialog).getByLabelText<HTMLInputElement>('Passkey nickname');
+    expect(input.value).toBe('Phone');
+    expect(input.maxLength).toBe(256);
+    await user.clear(input);
+    await user.type(input, '  Pixel 9 ');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(mocks.renamePasskey).toHaveBeenCalledWith({ passkeyId: 'pk_new', nickname: 'Pixel 9' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
+  it('names the target passkey and warns before deleting the last strong factor, closing on anti-lockout', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: false,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 6,
+    });
+    mocks.listPasskeys.mockResolvedValue({
+      items: [{ id: 'pk_only', nickname: 'Only Laptop', backupState: false }],
+    });
+    mocks.deletePasskey.mockRejectedValueOnce(makeAntiLockoutError());
+
+    renderMfaCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    const confirmDialog = await screen.findByRole('alertdialog');
+    expect(within(confirmDialog).getByText('Only Laptop')).toBeTruthy();
+    expect(within(confirmDialog).getByText(en.account_lastStrongFactorWarning())).toBeTruthy();
+
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(mocks.deletePasskey).toHaveBeenCalledWith({ passkeyId: 'pk_only' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+  });
+
+  it('omits the last-factor warning while another strong factor remains and warns when disabling the last TOTP', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 6,
+    });
+    mocks.listPasskeys.mockResolvedValue({
+      items: [{ id: 'pk_1', nickname: 'Desk Key', backupState: false }],
+    });
+
+    renderMfaCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    const deleteDialog = await screen.findByRole('alertdialog');
+    expect(within(deleteDialog).queryByText(en.account_lastStrongFactorWarning())).toBeNull();
+    await user.click(within(deleteDialog).getByRole('button', { name: 'Cancel' }));
+
+    cleanup();
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 6,
+    });
+    mocks.listPasskeys.mockResolvedValue({ items: [] });
+    renderMfaCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Disable TOTP' }));
+    const disableDialog = await screen.findByRole('alertdialog');
+    expect(within(disableDialog).getByText(en.account_lastStrongFactorWarning())).toBeTruthy();
+  });
+
+  it('hides the empty Passkeys section when the server disables passkeys and hints when the browser lacks WebAuthn', async () => {
+    const en = getMessages('en-US');
+    const { container } = renderMfaCard();
+    expect(await screen.findByText('TOTP authenticator')).toBeTruthy();
+    await waitFor(() => {
+      expect(mocks.getSiteMeta).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-deeplink-anchor="account.security.passkeys"]')).toBeNull();
+    });
+
+    cleanup();
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.supportsWebAuthn.mockReturnValue(false);
+    renderMfaCard();
+    expect(await screen.findByText(en.account_passkeyUnsupportedBrowserHint())).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add Passkey' })).toBeNull();
+  });
+
+  it('lays recovery codes out in a single column on narrow screens without clipping', async () => {
+    const user = userEvent.setup();
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+    mocks.regenerateRecoveryCodes.mockResolvedValueOnce({
+      recoveryCodes: ['ABCD-EFGH-IJKL-MNOP', 'QRST-UVWX-YZ23-4567'],
+    });
+
+    renderMfaCard();
+    await user.click(await screen.findByRole('button', { name: 'Generate recovery codes' }));
+
+    const code = await screen.findByText('ABCD-EFGH-IJKL-MNOP');
+    expect(code.className).not.toContain('truncate');
+    const grid = code.parentElement;
+    expect(grid?.className).toContain('grid-cols-1');
+    expect(grid?.className).toContain('sm:grid-cols-2');
+  });
+
+  it('shows a subtle backup-factor hint only when exactly one strong factor is enrolled', async () => {
+    const en = getMessages('en-US');
+
+    // 1 passkey, no TOTP -> hint shown.
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 10,
+    });
+    mocks.listPasskeys.mockResolvedValue({
+      items: [{ id: 'pk_1', nickname: 'Laptop', backupState: false }],
+    });
+    renderMfaCard();
+    expect(await screen.findByText(en.account_singleFactorBackupHint())).toBeTruthy();
+
+    // TOTP only, 0 passkeys -> hint shown.
+    cleanup();
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 10,
+    });
+    mocks.listPasskeys.mockResolvedValue({ items: [] });
+    renderMfaCard();
+    expect(await screen.findByText(en.account_singleFactorBackupHint())).toBeTruthy();
+
+    // TOTP + 1 passkey (2 strong factors) -> hint hidden.
+    cleanup();
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 10,
+    });
+    mocks.listPasskeys.mockResolvedValue({
+      items: [{ id: 'pk_1', nickname: 'Laptop', backupState: false }],
+    });
+    renderMfaCard();
+    expect(await screen.findByText('Laptop')).toBeTruthy();
+    expect(screen.queryByText(en.account_singleFactorBackupHint())).toBeNull();
+  });
+
+  it('excludes disabled-WebAuthn passkeys from strong-factor and recovery-code logic while keeping them deletable', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+
+    // WebAuthn disabled, 0 TOTP, 1 stranded passkey: passkey row remains deletable,
+    // but Recovery Codes row and single-factor backup hint must stay hidden.
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss', capabilities: { features: [] } });
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 5,
+    });
+    mocks.listPasskeys.mockResolvedValue({
+      items: [{ id: 'pk_stranded', nickname: 'Old Key', backupState: false }],
+    });
+    renderMfaCard();
+
+    expect(await screen.findByText('Old Key')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
+    await waitFor(() => {
+      expect(mocks.getSiteMeta).toHaveBeenCalled();
+      expect(screen.queryByText(en.account_recoveryCodesLabel())).toBeNull();
+      expect(screen.queryByText(en.account_singleFactorBackupHint())).toBeNull();
+    });
+
+    // WebAuthn disabled, TOTP enabled + 1 stranded passkey: TOTP is the sole usable strong factor,
+    // so single-factor backup hint appears and Disable TOTP warns about purging recovery codes.
+    cleanup();
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 5,
+    });
+    renderMfaCard();
+
+    expect(await screen.findByText(en.account_singleFactorBackupHint())).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Disable TOTP' }));
+    const disableDialog = await screen.findByRole('alertdialog');
+    expect(within(disableDialog).getByText(en.account_lastStrongFactorWarning())).toBeTruthy();
   });
 });

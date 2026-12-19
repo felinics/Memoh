@@ -47,6 +47,16 @@ export function AccountSection() {
     [location, parsedSearch.modal],
   );
 
+  const oauthLinkError = parsedSearch.error;
+  const oauthLinkedProvider = parsedSearch.oauth_linked;
+  const handleOAuthLinkResultHandled = useCallback(() => {
+    if (!location.hasRouter) return;
+    const nextHref = buildHrefWithUpdatedSearch(location.href, { error: null, oauth_linked: null });
+    if (nextHref !== location.href) {
+      location.navigateHref(nextHref, { replace: true });
+    }
+  }, [location]);
+
   const handleClearModal = useCallback(() => {
     if (!location.hasRouter) return;
     const nextHref = buildHrefWithUpdatedSearch(location.href, { modal: null });
@@ -89,7 +99,8 @@ export function AccountSection() {
               user={user}
               showEmailRow={!siteMetaQuery.isPending && !emailChangeEnabled}
               loading={meQuery.isPending}
-              error={meQuery.isError ? meQuery.error : null}
+              error={meQuery.isError && !meQuery.data ? meQuery.error : null}
+              refreshError={meQuery.isError && meQuery.data ? meQuery.error : null}
               retrying={meQuery.isFetching}
               onRetry={() => void meQuery.refetch()}
             />
@@ -99,7 +110,14 @@ export function AccountSection() {
               <EmailChangeCard currentEmail={user?.email} />
             </DeepLinkAnchor>
           )}
-          <OAuthConnectionsCard />
+          <OAuthConnectionsCard
+            linkResult={
+              oauthLinkError || oauthLinkedProvider
+                ? { error: oauthLinkError, linkedProvider: oauthLinkedProvider }
+                : undefined
+            }
+            onLinkResultHandled={handleOAuthLinkResultHandled}
+          />
           <DangerZoneCard />
         </div>
       )}
@@ -111,7 +129,8 @@ export function AccountSection() {
               <PasswordCard
                 hasPassword={Boolean(mfaQuery.data?.hasPassword)}
                 loading={mfaQuery.isPending}
-                error={mfaQuery.isError ? mfaQuery.error : null}
+                error={mfaQuery.isError && !mfaQuery.data ? mfaQuery.error : null}
+                refreshError={mfaQuery.isError && mfaQuery.data ? mfaQuery.error : null}
                 retrying={mfaQuery.isFetching}
                 onRetry={() => void mfaQuery.refetch()}
               />

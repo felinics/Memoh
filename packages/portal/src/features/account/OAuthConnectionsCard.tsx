@@ -1,6 +1,6 @@
 import { AlertDialog, Button, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
@@ -15,15 +15,30 @@ import { useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { OAuthProviderIcon } from '#shared/ui/OAuthProviderIcon';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import { isBlockingPreconditionError } from './preconditions';
 
 interface PendingOAuthAction {
   readonly kind: 'link' | 'unlink';
   readonly provider: string;
 }
 
-export function OAuthConnectionsCard() {
+/** Outcome appended to the account settings URL by the OAuth link callback redirect. */
+export interface OAuthLinkResult {
+  readonly error?: string;
+  readonly linkedProvider?: string;
+}
+
+export interface OAuthConnectionsCardProps {
+  readonly linkResult?: OAuthLinkResult;
+  /** Called once the link outcome has been announced so callers can scrub it from the URL. */
+  readonly onLinkResultHandled?: () => void;
+}
+
+const OAUTH_LINK_RESULT_TOAST_ID = 'oauth-link-result';
+
+export function OAuthConnectionsCard({ linkResult, onLinkResultHandled }: OAuthConnectionsCardProps = {}) {
   const m = useMessages();
-  const { formatError } = usePortalErrorFormatter();
+  const { formatError, formatErrorCode } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
@@ -31,6 +46,42 @@ export function OAuthConnectionsCard() {
   const [unlinkTargetProvider, setUnlinkTargetProvider] = useState<string | null>(null);
 
   const authCaps = parseAuthCapabilities(siteMetaQuery.data?.capabilities, false);
+  const linkError = linkResult?.error;
+  const linkedProvider = linkResult?.linkedProvider;
+
+  const announceLinkResult = useEffectEvent(() => {
+    if (linkError) {
+      toast.error(formatErrorCode(linkError, m.common_unknownError()), { id: OAUTH_LINK_RESULT_TOAST_ID });
+    } else if (linkedProvider) {
+      const normalizedProvider = linkedProvider.toLowerCase();
+      // Only announce success for providers advertised by this site so untrusted query strings cannot spoof toasts.
+      if (authCaps.oauthProviders.includes(normalizedProvider)) {
+        const providerName = formatOAuthProviderName(normalizedProvider, m, authCaps.oauthProviderDisplayNames);
+        toast.success(m.account_oauthLinked({ provider: providerName }), { id: OAUTH_LINK_RESULT_TOAST_ID });
+        void queryClient.invalidateQueries({ queryKey: portalQueryKeys.oauthIdentities });
+      }
+    }
+    onLinkResultHandled?.();
+  });
+
+  useEffect(() => {
+    if (!linkError && !linkedProvider) return;
+    // Wait for site metadata so custom provider display names resolve before announcing success.
+    if (!linkError && siteMetaQuery.isPending) return;
+    announceLinkResult();
+  }, [linkError, linkedProvider, siteMetaQuery.isPending]);
+
+  useEffect(() => {
+    // Returning from the identity provider via browser Back restores this page from the back/forward cache
+    // with the pre-redirect busy state; clear it so Connect and Unlink stay usable.
+    function handlePageShow(event: PageTransitionEvent) {
+      if (event.persisted) {
+        setPendingAction(null);
+      }
+    }
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
 
   const oauthQuery = useQuery({
     queryKey: portalQueryKeys.oauthIdentities,
@@ -74,6 +125,9 @@ export function OAuthConnectionsCard() {
     },
     onError(error) {
       if (isStepUpCanceledError(error)) return;
+      if (isBlockingPreconditionError(error)) {
+        setUnlinkTargetProvider(null);
+      }
       toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {

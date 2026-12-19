@@ -15,6 +15,7 @@ import { useMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { removeUserLastTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { isBlockingPreconditionError } from './preconditions';
 
 export function DangerZoneCard() {
   const m = useMessages();
@@ -41,6 +42,9 @@ export function DangerZoneCard() {
     },
     onError(error) {
       if (isStepUpCanceledError(error)) return;
+      if (isBlockingPreconditionError(error)) {
+        setConfirmOpen(false);
+      }
       toast.error(formatError(error, m.common_unknownError()));
     },
   });

@@ -18,12 +18,22 @@ import {
   Skeleton,
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Download, Fingerprint, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Fingerprint,
+  KeyRound,
+  Pencil,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { isStepUpCanceledError } from '#shared/api/errors';
+import { isStepUpCanceledError, isUserCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import { useStepUp } from '#shared/auth/stepUpContext';
@@ -34,6 +44,7 @@ import { formatDateTime } from '#shared/lib/format';
 import { performPasskeyRegistration, supportsWebAuthn } from '#shared/lib/webauthn';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import { isBlockingPreconditionError } from './preconditions';
 import { TotpQrCode } from './TotpQrCode';
 
 function downloadRecoveryCodesFile(codes: readonly string[]): void {
@@ -71,10 +82,14 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
   const siteMetaQuery = useSiteMetaQuery();
   const { runWithStepUp } = useStepUp();
   const passkeyNicknameId = useId();
+  const renameNicknameId = useId();
   const savedConfirmId = useId();
 
-  const passkeyFeatureEnabled =
-    supportsWebAuthn() && hasSiteFeature(siteMetaQuery.data?.capabilities, FEATURE_IAM_PASSKEY);
+  const serverPasskeyEnabled = hasSiteFeature(siteMetaQuery.data?.capabilities, FEATURE_IAM_PASSKEY);
+  const browserSupportsPasskey = supportsWebAuthn();
+  const passkeyFeatureEnabled = browserSupportsPasskey && serverPasskeyEnabled;
+  const showPasskeyUnsupportedHint = serverPasskeyEnabled && !browserSupportsPasskey;
+  const nicknameFieldLabels = { nickname: m.account_passkeyNickname() };
 
   const [totpDialogOpen, setTotpDialogOpen] = useState(false);
   const [dismissedAutoSetup, setDismissedAutoSetup] = useState(false);
@@ -91,6 +106,8 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
   const [passkeyNickname, setPasskeyNickname] = useState('');
   const [pendingDeletePasskeyId, setPendingDeletePasskeyId] = useState<string | null>(null);
   const [deleteTargetPasskeyId, setDeleteTargetPasskeyId] = useState<string | null>(null);
+  const [renameTargetPasskeyId, setRenameTargetPasskeyId] = useState<string | null>(null);
+  const [renameNickname, setRenameNickname] = useState('');
 
   const mfaQuery = useQuery({
     queryKey: portalQueryKeys.mfaStatus,
@@ -149,6 +166,9 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
     },
     onError(error) {
       if (isStepUpCanceledError(error)) return;
+      if (isBlockingPreconditionError(error)) {
+        setDisableConfirmOpen(false);
+      }
       toast.error(formatError(error, m.common_unknownError()));
     },
   });
@@ -170,15 +190,18 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
   });
 
   const registerPasskeyMutation = useMutation({
-    mutationFn: async () => {
-      const beginResp = await runWithStepUp(() => accountClient.beginPasskeyRegistration({}));
-      const attestationJson = await performPasskeyRegistration(beginResp.optionsJson);
-      return accountClient.finishPasskeyRegistration({
-        challengeId: beginResp.challengeId,
-        nickname: passkeyNickname.trim(),
-        credentialCreationResponseJson: attestationJson,
-      });
-    },
+    // Step-Up wraps the whole ceremony: the server consumes the registration challenge on finish, so a
+    // Step-Up window that lapses mid-prompt must replay a fresh begin -> browser prompt -> finish sequence.
+    mutationFn: () =>
+      runWithStepUp(async () => {
+        const beginResp = await accountClient.beginPasskeyRegistration({});
+        const attestationJson = await performPasskeyRegistration(beginResp.optionsJson);
+        return accountClient.finishPasskeyRegistration({
+          challengeId: beginResp.challengeId,
+          nickname: passkeyNickname.trim(),
+          credentialCreationResponseJson: attestationJson,
+        });
+      }),
     onSuccess(resp) {
       setPasskeyDialogOpen(false);
       setPasskeyNickname('');
@@ -191,8 +214,23 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
       toast.success(m.common_saved());
     },
     onError(error) {
-      if (isStepUpCanceledError(error)) return;
-      toast.error(formatError(error, m.common_unknownError()));
+      if (isUserCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError(), { fieldLabels: nicknameFieldLabels }));
+    },
+  });
+
+  const renamePasskeyMutation = useMutation({
+    mutationFn: (input: { readonly passkeyId: string; readonly nickname: string }) =>
+      accountClient.renamePasskey({ passkeyId: input.passkeyId, nickname: input.nickname.trim() }),
+    onSuccess() {
+      setRenameTargetPasskeyId(null);
+      setRenameNickname('');
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
+      toast.success(m.common_saved());
+    },
+    onError(error) {
+      if (isUserCanceledError(error)) return;
+      toast.error(formatError(error, m.common_unknownError(), { fieldLabels: nicknameFieldLabels }));
     },
   });
 
@@ -209,6 +247,9 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
     },
     onError(error) {
       if (isStepUpCanceledError(error)) return;
+      if (isBlockingPreconditionError(error)) {
+        setDeleteTargetPasskeyId(null);
+      }
       toast.error(formatError(error, m.common_unknownError()));
     },
     onSettled() {
@@ -218,11 +259,29 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
 
   const mfa = mfaQuery.data;
   const passkeys = passkeysQuery.data?.items ?? [];
-  const hasStrongFactor = Boolean(mfa?.totpEnabled || (mfa?.passkeyCount ?? 0) > 0);
+  const rawPasskeyCount = mfa?.passkeyCount ?? passkeys.length;
+  // Once site metadata loads, ignore stranded passkeys when the instance has disabled WebAuthn so
+  // strong-factor counts, recovery-code availability, and purge warnings match server enforcement.
+  const usablePasskeyCount = !siteMetaQuery.data || serverPasskeyEnabled ? rawPasskeyCount : 0;
+  const hasStrongFactor = Boolean(mfa?.totpEnabled) || usablePasskeyCount > 0;
   const showFirstPasskeyNotice = Boolean(mfa && !hasStrongFactor);
   const recoveryCodesRemaining = mfa?.recoveryCodesRemaining ?? 0;
   const totpRowBusy = beginTotpMutation.isPending || disableTotpMutation.isPending;
-  const passkeyRowBusy = deletePasskeyMutation.isPending || registerPasskeyMutation.isPending;
+  const passkeyRowBusy =
+    deletePasskeyMutation.isPending || registerPasskeyMutation.isPending || renamePasskeyMutation.isPending;
+  const strongFactorCount = (mfa?.totpEnabled ? 1 : 0) + usablePasskeyCount;
+  const showSingleFactorBackupHint = Boolean(mfa && strongFactorCount === 1);
+  // Removing the last strong factor also purges unused recovery codes server-side; warn before confirming.
+  const deletingLastStrongFactor = Boolean(
+    mfa && !mfa.totpEnabled && usablePasskeyCount === 1 && recoveryCodesRemaining > 0,
+  );
+  const disablingLastStrongFactor = Boolean(mfa?.totpEnabled && usablePasskeyCount === 0 && recoveryCodesRemaining > 0);
+  const recoveryCodesExhausted = hasStrongFactor && recoveryCodesRemaining === 0;
+  const deleteTargetPasskey = passkeys.find((pk) => pk.id === deleteTargetPasskeyId);
+  const passkeysLoaded = !passkeysQuery.isPending && !(passkeysQuery.isError && !passkeysQuery.data);
+  // Keep the section visible while any passkey exists so lost credentials remain removable.
+  const hidePasskeysSection =
+    Boolean(siteMetaQuery.data) && !serverPasskeyEnabled && passkeysLoaded && passkeys.length === 0;
   if (!autoOpenSetup && dismissedAutoSetup) {
     setDismissedAutoSetup(false);
   }
@@ -271,120 +330,146 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
     }
   }
 
-  const showPasskeysHeaderAction =
-    passkeyFeatureEnabled &&
-    !passkeysQuery.isPending &&
-    !(passkeysQuery.isError && !passkeysQuery.data) &&
-    passkeys.length > 0;
+  const showPasskeysHeaderAction = passkeyFeatureEnabled && passkeysLoaded && passkeys.length > 0;
+
+  function openRenameDialog(passkeyId: string, currentNickname: string) {
+    setRenameNickname(currentNickname);
+    setRenameTargetPasskeyId(passkeyId);
+  }
 
   return (
     <>
-      <DeepLinkAnchor id="account.security.passkeys">
-        <SettingsSection
-          title={m.account_passkeysSection()}
-          action={
-            showPasskeysHeaderAction ? (
-              <SectionAction
-                data-sentry-unmask=""
-                disabled={passkeyRowBusy}
-                onClick={() => {
-                  setPasskeyNickname('');
-                  setPasskeyDialogOpen(true);
-                }}
-              >
-                <Plus size={13} aria-hidden="true" />
-                <span>{m.account_addPasskey()}</span>
-              </SectionAction>
-            ) : undefined
-          }
-        >
-          {passkeysQuery.isPending ? (
-            <SettingsRow>
-              <div className="flex w-full items-center justify-between py-1">
-                <div className="space-y-1.5">
-                  <Skeleton className="h-4 w-36" />
-                  <Skeleton className="h-3 w-44" />
-                </div>
-                <Skeleton className="h-7 w-24" />
-              </div>
-            </SettingsRow>
-          ) : passkeysQuery.isError && !passkeysQuery.data ? (
-            <QueryErrorState
-              compact
-              error={passkeysQuery.error}
-              onRetry={() => void passkeysQuery.refetch()}
-              retrying={passkeysQuery.isFetching}
-            />
-          ) : (
-            <>
-              {passkeysQuery.isError && (
-                <div className="p-3">
-                  <InlineRefreshErrorBanner
-                    error={passkeysQuery.error}
-                    onRetry={() => void passkeysQuery.refetch()}
-                    retrying={passkeysQuery.isFetching}
-                  />
-                </div>
-              )}
-              {passkeys.length === 0 ? (
-                <SettingsRow
-                  stack="sm"
-                  leading={<Fingerprint size={16} className="text-ink-3" aria-hidden="true" />}
-                  label={<span data-sentry-unmask="">{m.account_noPasskeys()}</span>}
-                  description={<span data-sentry-unmask="">{m.account_passkeysDesc()}</span>}
+      {!hidePasskeysSection && (
+        <DeepLinkAnchor id="account.security.passkeys">
+          <SettingsSection
+            title={m.account_passkeysSection()}
+            action={
+              showPasskeysHeaderAction ? (
+                <SectionAction
+                  data-sentry-unmask=""
+                  disabled={passkeyRowBusy}
+                  onClick={() => {
+                    setPasskeyNickname('');
+                    setPasskeyDialogOpen(true);
+                  }}
                 >
-                  {passkeyFeatureEnabled && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-sentry-unmask=""
-                      disabled={passkeyRowBusy}
-                      onClick={() => {
-                        setPasskeyNickname('');
-                        setPasskeyDialogOpen(true);
-                      }}
-                    >
-                      {m.account_addPasskey()}
-                    </Button>
-                  )}
-                </SettingsRow>
-              ) : (
-                passkeys.map((pk) => {
-                  const deletingThis = deletePasskeyMutation.isPending && pendingDeletePasskeyId === pk.id;
-                  return (
-                    <SettingsRow
-                      key={pk.id}
-                      leading={<Fingerprint size={16} className="text-ink-2" aria-hidden="true" />}
-                      label={
-                        <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="truncate">{pk.nickname || pk.id}</span>
-                          {pk.backupState && (
-                            <Badge tone="neutral" data-sentry-unmask="">
-                              {m.account_passkeySynced()}
-                            </Badge>
-                          )}
-                        </span>
-                      }
-                      description={formatDateTime(pk.lastUsedAt ?? pk.createdAt, locale)}
-                    >
-                      <IconButton
+                  <Plus size={13} aria-hidden="true" />
+                  <span>{m.account_addPasskey()}</span>
+                </SectionAction>
+              ) : undefined
+            }
+          >
+            {passkeysQuery.isPending ? (
+              <SettingsRow>
+                <div className="flex w-full items-center justify-between py-1">
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-4 w-36" />
+                    <Skeleton className="h-3 w-44" />
+                  </div>
+                  <Skeleton className="h-7 w-24" />
+                </div>
+              </SettingsRow>
+            ) : passkeysQuery.isError && !passkeysQuery.data ? (
+              <QueryErrorState
+                compact
+                error={passkeysQuery.error}
+                onRetry={() => void passkeysQuery.refetch()}
+                retrying={passkeysQuery.isFetching}
+              />
+            ) : (
+              <>
+                {passkeysQuery.isError && (
+                  <div className="p-3">
+                    <InlineRefreshErrorBanner
+                      error={passkeysQuery.error}
+                      onRetry={() => void passkeysQuery.refetch()}
+                      retrying={passkeysQuery.isFetching}
+                    />
+                  </div>
+                )}
+                {passkeys.length === 0 ? (
+                  <SettingsRow
+                    stack="sm"
+                    leading={<Fingerprint size={16} className="text-ink-3" aria-hidden="true" />}
+                    label={<span data-sentry-unmask="">{m.account_noPasskeys()}</span>}
+                    description={
+                      <span data-sentry-unmask="">
+                        {showPasskeyUnsupportedHint
+                          ? m.account_passkeyUnsupportedBrowserHint()
+                          : m.account_passkeysDesc()}
+                      </span>
+                    }
+                  >
+                    {passkeyFeatureEnabled && (
+                      <Button
+                        variant="secondary"
                         size="sm"
-                        label={m.common_delete()}
-                        loading={deletingThis}
+                        data-sentry-unmask=""
                         disabled={passkeyRowBusy}
-                        className="hover:bg-danger/10 hover:text-danger"
-                        onClick={() => setDeleteTargetPasskeyId(pk.id)}
+                        onClick={() => {
+                          setPasskeyNickname('');
+                          setPasskeyDialogOpen(true);
+                        }}
                       >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </IconButton>
-                    </SettingsRow>
-                  );
-                })
-              )}
-            </>
-          )}
-        </SettingsSection>
-      </DeepLinkAnchor>
+                        {m.account_addPasskey()}
+                      </Button>
+                    )}
+                  </SettingsRow>
+                ) : (
+                  passkeys.map((pk) => {
+                    const deletingThis = deletePasskeyMutation.isPending && pendingDeletePasskeyId === pk.id;
+                    return (
+                      <SettingsRow
+                        key={pk.id}
+                        leading={<Fingerprint size={16} className="text-ink-2" aria-hidden="true" />}
+                        label={
+                          <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="truncate">{pk.nickname || pk.id}</span>
+                            {pk.backupState && (
+                              <Badge tone="neutral" data-sentry-unmask="">
+                                {m.account_passkeySynced()}
+                              </Badge>
+                            )}
+                          </span>
+                        }
+                        description={
+                          pk.lastUsedAt
+                            ? m.account_passkeyLastUsed({ date: formatDateTime(pk.lastUsedAt, locale) })
+                            : m.account_passkeyAdded({ date: formatDateTime(pk.createdAt, locale) })
+                        }
+                      >
+                        <IconButton
+                          size="sm"
+                          label={m.account_renamePasskey()}
+                          disabled={passkeyRowBusy}
+                          onClick={() => openRenameDialog(pk.id, pk.nickname)}
+                        >
+                          <Pencil size={14} aria-hidden="true" />
+                        </IconButton>
+                        <IconButton
+                          size="sm"
+                          label={m.common_delete()}
+                          loading={deletingThis}
+                          disabled={passkeyRowBusy}
+                          className="hover:bg-danger/10 hover:text-danger"
+                          onClick={() => setDeleteTargetPasskeyId(pk.id)}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </IconButton>
+                      </SettingsRow>
+                    );
+                  })
+                )}
+                {showPasskeyUnsupportedHint && passkeys.length > 0 && (
+                  <SettingsRow
+                    description={<span data-sentry-unmask="">{m.account_passkeyUnsupportedBrowserHint()}</span>}
+                  />
+                )}
+              </>
+            )}
+          </SettingsSection>
+        </DeepLinkAnchor>
+      )}
 
       <DeepLinkAnchor id="account.security.mfa">
         <SettingsSection title={m.account_mfaSection()}>
@@ -454,6 +539,13 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
                   </Button>
                 )}
               </SettingsRow>
+              {recoveryCodesExhausted && (
+                <div className="p-3">
+                  <CalloutBanner tone="warning">
+                    <span data-sentry-unmask="">{m.account_recoveryCodesExhaustedNotice()}</span>
+                  </CalloutBanner>
+                </div>
+              )}
               {hasStrongFactor && (
                 <SettingsRow
                   leading={<KeyRound size={16} className="text-ink-2" aria-hidden="true" />}
@@ -479,7 +571,7 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
                     </Button>
                   ) : (
                     <Button
-                      variant="secondary"
+                      variant="primary"
                       size="sm"
                       data-sentry-unmask=""
                       loading={regenRecoveryMutation.isPending}
@@ -490,6 +582,9 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
                     </Button>
                   )}
                 </SettingsRow>
+              )}
+              {showSingleFactorBackupHint && (
+                <SettingsRow description={<span data-sentry-unmask="">{m.account_singleFactorBackupHint()}</span>} />
               )}
             </>
           )}
@@ -634,10 +729,10 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
               </CalloutBanner>
               <div
                 data-sentry-block=""
-                className="grid grid-cols-2 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text"
+                className="grid grid-cols-1 gap-2 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 font-mono text-[12.5px] select-text sm:grid-cols-2"
               >
                 {recoveryCodes.map((code) => (
-                  <span key={code} className="truncate">
+                  <span key={code} className="break-all">
                     {code}
                   </span>
                 ))}
@@ -691,7 +786,12 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
           if (!disableTotpMutation.isPending) setDisableConfirmOpen(next);
         }}
         title={<span data-sentry-unmask="">{m.account_totpDisableConfirmTitle()}</span>}
-        description={<span data-sentry-unmask="">{m.account_totpDisableConfirmDesc()}</span>}
+        description={
+          <span data-sentry-unmask="">
+            {m.account_totpDisableConfirmDesc()}
+            {disablingLastStrongFactor && <span className="mt-1.5 block">{m.account_lastStrongFactorWarning()}</span>}
+          </span>
+        }
         confirmLabel={m.account_disableTotp()}
         cancelLabel={m.common_cancel()}
         tone="danger"
@@ -719,7 +819,13 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
           if (!next && !deletePasskeyMutation.isPending) setDeleteTargetPasskeyId(null);
         }}
         title={<span data-sentry-unmask="">{m.account_deletePasskeyConfirmTitle()}</span>}
-        description={<span data-sentry-unmask="">{m.account_deletePasskeyConfirmDesc()}</span>}
+        description={
+          <span data-sentry-unmask="">
+            {m.account_deletePasskeyConfirmDesc()}
+            {deletingLastStrongFactor && <span className="mt-1.5 block">{m.account_lastStrongFactorWarning()}</span>}
+          </span>
+        }
+        detail={deleteTargetPasskey ? deleteTargetPasskey.nickname || deleteTargetPasskey.id : undefined}
         confirmLabel={m.common_delete()}
         cancelLabel={m.common_cancel()}
         tone="danger"
@@ -761,6 +867,7 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
               <Input
                 id={passkeyNicknameId}
                 value={passkeyNickname}
+                maxLength={256}
                 disabled={registerPasskeyMutation.isPending}
                 onChange={(event) => setPasskeyNickname(event.target.value)}
                 placeholder={m.account_passkeyNicknamePlaceholder()}
@@ -785,6 +892,64 @@ export function MfaPasskeyCard({ autoOpenSetup = false, onSetupModalDismiss }: M
               loading={registerPasskeyMutation.isPending}
             >
               {m.account_addPasskey()}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={renameTargetPasskeyId !== null}
+        onOpenChange={(next) => {
+          if (!next && !renamePasskeyMutation.isPending) setRenameTargetPasskeyId(null);
+        }}
+        title={<span data-sentry-unmask="">{m.account_renamePasskeyTitle()}</span>}
+        mobilePresentation="sheet"
+        closeLabel={m.common_close()}
+        loading={renamePasskeyMutation.isPending}
+      >
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (renameTargetPasskeyId) {
+              renamePasskeyMutation.mutate({ passkeyId: renameTargetPasskeyId, nickname: renameNickname });
+            }
+          }}
+        >
+          <DialogBody className="flex flex-col gap-3.5">
+            <FieldStack
+              label={<span data-sentry-unmask="">{m.account_passkeyNickname()}</span>}
+              htmlFor={renameNicknameId}
+            >
+              <Input
+                id={renameNicknameId}
+                value={renameNickname}
+                maxLength={256}
+                autoFocus
+                disabled={renamePasskeyMutation.isPending}
+                onChange={(event) => setRenameNickname(event.target.value)}
+                placeholder={m.account_passkeyNicknamePlaceholder()}
+              />
+            </FieldStack>
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              size="sm"
+              data-sentry-unmask=""
+              disabled={renamePasskeyMutation.isPending}
+              onClick={() => setRenameTargetPasskeyId(null)}
+            >
+              {m.common_cancel()}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              data-sentry-unmask=""
+              loading={renamePasskeyMutation.isPending}
+            >
+              {m.common_save()}
             </Button>
           </DialogFooter>
         </form>

@@ -248,7 +248,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
               {currentEmail || '—'}
             </span>
           }
-          description={serverPending ? `${m.account_pendingEmailNotice()} ${serverPending.newEmail}` : undefined}
+          description={serverPending ? m.account_pendingEmailNotice({ email: serverPending.newEmail }) : undefined}
         >
           {pendingQuery.isPending ? (
             <Skeleton className="h-7 w-24" />
@@ -322,7 +322,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
             <DialogBody className="flex flex-col gap-4">
               {dialogError && <CalloutBanner tone="danger">{dialogError}</CalloutBanner>}
               <CalloutBanner tone="info">
-                {m.account_pendingEmailNotice()} {stepTwoTarget.newEmail}
+                {m.account_pendingEmailNotice({ email: stepTwoTarget.newEmail })}
               </CalloutBanner>
 
               <FieldStack label={m.account_newEmailCode()} error={confirmForm.formState.errors.newCode?.message}>

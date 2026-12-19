@@ -79,6 +79,7 @@ export function PersonalTokensCard() {
   const [pageToken, setPageToken] = useState('');
   const [patDialogOpen, setPatDialogOpen] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
+  const [revealedSecretSource, setRevealedSecretSource] = useState<'create' | 'rotate'>('create');
   const [scopedTeamId, setScopedTeamId] = useState('');
   const [draftScopes, setDraftScopes] = useState<readonly string[] | null>(null);
   const [scopesTouched, setScopesTouched] = useState(false);
@@ -194,6 +195,7 @@ export function PersonalTokensCard() {
     },
     onSuccess(resp) {
       setConfirmRowAction(null);
+      setRevealedSecretSource('rotate');
       setRevealedSecret(resp.rawToken);
       setPatDialogOpen(true);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
@@ -261,6 +263,7 @@ export function PersonalTokensCard() {
   }
 
   function handleOpenCreateDialog() {
+    setRevealedSecretSource('create');
     setRevealedSecret(null);
     reset({ name: '', expiry: '90d' });
     setScopedTeamId('');
@@ -503,7 +506,11 @@ export function PersonalTokensCard() {
       <Dialog
         open={patDialogOpen}
         onOpenChange={handleDialogOpenChange}
-        title={<span data-sentry-unmask="">{m.account_createPat()}</span>}
+        title={
+          <span data-sentry-unmask="">
+            {revealedSecret && revealedSecretSource === 'rotate' ? m.account_rotatedPatTitle() : m.account_createPat()}
+          </span>
+        }
         mobilePresentation="sheet"
         closeLabel={m.common_close()}
         maxWidthClassName="max-w-[520px]"

@@ -67,10 +67,18 @@ export function SessionsCard() {
     placeholderData: keepPreviousData,
   });
 
+  const sessions = sessionsQuery.data?.items ?? [];
+  const nextPageToken = sessionsQuery.data?.nextPageToken ?? '';
+  const prevPageToken = sessionsQuery.data?.prevPageToken ?? '';
+
   const revokeSessionMutation = useMutation({
     mutationFn: (sessionId: string) => accountClient.revokeSession({ sessionId }),
     onSuccess() {
       setRevokeTargetId(null);
+      // Revoking the only row of a later page empties it; return to the first page instead of a stale cursor.
+      if (pageToken && sessions.length <= 1) {
+        setPageToken('');
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.sessionsRoot });
       toast.success(m.common_saved());
     },
@@ -92,17 +100,16 @@ export function SessionsCard() {
     },
   });
 
-  const sessions = sessionsQuery.data?.items ?? [];
-  const nextPageToken = sessionsQuery.data?.nextPageToken ?? '';
-  const prevPageToken = sessionsQuery.data?.prevPageToken ?? '';
   const sessionBusy = revokeSessionMutation.isPending || revokeOtherSessionsMutation.isPending;
+  const canRevokeOthers =
+    sessions.length > 1 || Boolean(nextPageToken || prevPageToken) || sessions.some((session) => !session.isCurrent);
 
   return (
     <>
       <SettingsSection
         title={m.account_sessionsSection()}
         action={
-          sessions.length > 1 ? (
+          canRevokeOthers ? (
             <SectionAction data-sentry-unmask="" disabled={sessionBusy} onClick={() => setRevokeOthersOpen(true)}>
               <Trash2 size={12} strokeWidth={1.65} aria-hidden="true" />
               {m.account_revokeOthers()}

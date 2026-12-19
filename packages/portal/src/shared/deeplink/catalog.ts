@@ -80,6 +80,10 @@ export interface AccountSettingsSearch {
   readonly modal?: OssAccountModal;
   readonly focus?: (typeof ACCOUNT_ANCHORS)[number];
   readonly team_id?: string;
+  /** Machine-readable error code appended by the OAuth link callback redirect. */
+  readonly error?: string;
+  /** Provider id appended by the OAuth link callback redirect after a successful link. */
+  readonly oauth_linked?: string;
 }
 
 export interface TeamSettingsSearch {
@@ -212,16 +216,28 @@ export function parseSettingsRouteSearch(search: Record<string, unknown>): Porta
   return result;
 }
 
+const ERROR_CODE_PATTERN = /^[a-z][a-z0-9_.]{0,127}$/;
+const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function readPatternParam(value: unknown, pattern: RegExp): string | undefined {
+  const normalized = readSearchString(value);
+  return normalized !== undefined && pattern.test(normalized) ? normalized : undefined;
+}
+
 export function parseAccountSettingsSearch(search: Record<string, unknown>): AccountSettingsSearch {
   const tab = sanitizeEnumParam(search.tab, OSS_ACCOUNT_TABS);
   const modal = sanitizeEnumParam(search.modal, OSS_ACCOUNT_MODALS);
   const focus = sanitizeEnumParam(search.focus, ACCOUNT_ANCHORS);
   const teamId = readSearchString(search.team_id);
+  const error = readPatternParam(search.error, ERROR_CODE_PATTERN);
+  const oauthLinked = readPatternParam(search.oauth_linked, PROVIDER_ID_PATTERN);
   return {
     ...(tab !== undefined ? { tab } : {}),
     ...(modal !== undefined ? { modal } : {}),
     ...(focus !== undefined ? { focus } : {}),
     ...(teamId !== undefined ? { team_id: teamId } : {}),
+    ...(error !== undefined ? { error } : {}),
+    ...(oauthLinked !== undefined ? { oauth_linked: oauthLinked } : {}),
   };
 }
 
@@ -422,7 +438,7 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
   {
     id: 'settings.account',
     path: PORTAL_ROUTE_PATHS.settingsAccount,
-    allowedParams: ['team_id', 'tab', 'modal', 'focus'],
+    allowedParams: ['team_id', 'tab', 'modal', 'focus', 'error', 'oauth_linked'],
     anchors: ACCOUNT_ANCHORS,
     modals: OSS_ACCOUNT_MODALS,
   },

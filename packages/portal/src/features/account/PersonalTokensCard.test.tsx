@@ -365,4 +365,26 @@ describe('PersonalTokensCard', () => {
     expect(within(dialog).getByText('Read Acme widgets')).toBeTruthy();
     expect(within(dialog).getByText('Unknown')).toBeTruthy();
   });
+
+  it('titles the secret reveal dialog as Token rotated when rotating an existing token', async () => {
+    const user = userEvent.setup();
+    mocks.listPersonalAccessTokens.mockResolvedValue({
+      items: [makePersonalAccessToken({ id: 'pat_rot', name: 'Build Runner', scopes: ['iam:self:read'] })],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+    mocks.rotatePersonalAccessToken.mockResolvedValueOnce({ rawToken: 'memoh_pat_rotated_secret' });
+
+    renderCard();
+
+    expect(await screen.findByText('Build Runner')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Rotate' }));
+    const confirmDialog = await screen.findByRole('alertdialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Rotate' }));
+
+    const secretDialog = await screen.findByRole('dialog');
+    expect(within(secretDialog).getByText('Token rotated')).toBeTruthy();
+    expect(within(secretDialog).queryByText('Create token')).toBeNull();
+    expect(within(secretDialog).getByDisplayValue('memoh_pat_rotated_secret')).toBeTruthy();
+  });
 });
