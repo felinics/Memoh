@@ -111,6 +111,23 @@ export function supportsWebAuthn(): boolean {
   );
 }
 
+/**
+ * Checks whether the current browser supports WebAuthn Conditional UI (passkey autofill).
+ */
+export async function isConditionalMediationAvailable(): Promise<boolean> {
+  if (!supportsWebAuthn()) {
+    return false;
+  }
+  if (typeof window.PublicKeyCredential.isConditionalMediationAvailable !== 'function') {
+    return false;
+  }
+  try {
+    return await window.PublicKeyCredential.isConditionalMediationAvailable();
+  } catch {
+    return false;
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -131,17 +148,20 @@ function isAttestationResponse(response: AuthenticatorResponse): response is Aut
   return 'attestationObject' in response;
 }
 
-/**
- * Converts server-issued WebAuthn assertion options JSON into a browser navigator.credentials.get() call
- * and serializes the resulting assertion back to the standard JSON payload expected by the backend.
- */
-export async function performPasskeyAssertion(optionsJson: string): Promise<string> {
+function isAbortError(err: unknown): boolean {
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') {
+    return true;
+  }
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+function buildAssertionRequestOptions(optionsJson: string): PublicKeyCredentialRequestOptions {
   const parsed: unknown = JSON.parse(optionsJson);
   if (!isRequestPayload(parsed)) {
     throw new Error('Invalid WebAuthn assertion options');
   }
   const raw = extractRequestOptions(parsed);
-  const publicKey: PublicKeyCredentialRequestOptions = {
+  return {
     challenge: base64UrlToUint8Array(raw.challenge),
     rpId: raw.rpId,
     timeout: raw.timeout,
@@ -152,8 +172,9 @@ export async function performPasskeyAssertion(optionsJson: string): Promise<stri
       transports: item.transports,
     })),
   };
+}
 
-  const credential = await navigator.credentials.get({ publicKey });
+function serializeAssertionCredential(credential: Credential | null): string {
   if (!(credential instanceof PublicKeyCredential) || !isAssertionResponse(credential.response)) {
     throw new Error('Passkey assertion canceled');
   }
@@ -169,6 +190,46 @@ export async function performPasskeyAssertion(optionsJson: string): Promise<stri
       userHandle: response.userHandle ? bufferToBase64Url(response.userHandle) : null,
     },
   });
+}
+
+/**
+ * Converts server-issued WebAuthn assertion options JSON into a browser navigator.credentials.get() call
+ * and serializes the resulting assertion back to the standard JSON payload expected by the backend.
+ */
+export async function performPasskeyAssertion(optionsJson: string): Promise<string> {
+  const publicKey = buildAssertionRequestOptions(optionsJson);
+  const credential = await navigator.credentials.get({ publicKey });
+  return serializeAssertionCredential(credential);
+}
+
+/**
+ * Starts a WebAuthn Conditional UI (autofill-assisted) passkey assertion.
+ * Returns null if the request is aborted or yields no credential.
+ */
+export async function performConditionalPasskeyAssertion(
+  optionsJson: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  if (signal.aborted) {
+    return null;
+  }
+  const publicKey = buildAssertionRequestOptions(optionsJson);
+  try {
+    const credential = await navigator.credentials.get({
+      publicKey,
+      mediation: 'conditional',
+      signal,
+    });
+    if (signal.aborted || credential === null) {
+      return null;
+    }
+    return serializeAssertionCredential(credential);
+  } catch (err: unknown) {
+    if (signal.aborted || isAbortError(err)) {
+      return null;
+    }
+    throw err;
+  }
 }
 
 /**

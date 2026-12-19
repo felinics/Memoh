@@ -16,8 +16,6 @@ export interface AuthShellProps {
   readonly flowKey?: string;
   /** Direction of the stage transition for forward/back vertical motion. */
   readonly flowDirection?: AuthFlowDirection;
-  /** Optional top-left chrome slot (e.g., email-step back button). */
-  readonly topLeft?: ReactNode;
   /** Optional top-right chrome slot (e.g., pre-login language switcher). */
   readonly topRight?: ReactNode;
   /** True during the brief post-authentication exit animation (bots show happy eyes). */
@@ -75,7 +73,6 @@ export function AuthShell({
   noticeTone = 'warning',
   flowKey,
   flowDirection = 'initial',
-  topLeft,
   topRight,
   exiting = false,
   busy = false,
@@ -139,17 +136,6 @@ export function AuthShell({
         exiting && 'cursor-not-allowed',
       )}
     >
-      {topLeft && (
-        <div
-          className={cn(
-            'absolute top-[calc(var(--safe-top,0px)+12px)] left-3 z-20 md:left-5 motion-safe:transition-opacity motion-safe:duration-[175ms] motion-safe:ease-out',
-            exiting && 'pointer-events-none opacity-0',
-          )}
-        >
-          {topLeft}
-        </div>
-      )}
-
       {topRight && (
         <div
           className={cn(

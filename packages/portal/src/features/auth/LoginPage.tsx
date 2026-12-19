@@ -13,8 +13,8 @@ import {
 } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
-import { ArrowLeft, Fingerprint, Mail } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fingerprint, Mail } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -34,7 +34,12 @@ import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
-import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
+import {
+  isConditionalMediationAvailable,
+  performConditionalPasskeyAssertion,
+  performPasskeyAssertion,
+  supportsWebAuthn,
+} from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
@@ -104,7 +109,15 @@ const EMAIL_INPUT_PROPS = {
 /** Error codes describing the submitted email code itself; rendered under the code input. */
 const OTP_CODE_ERROR_CODES: ReadonlySet<string> = new Set(['iam.otp_invalid', 'iam.otp_challenge_not_found']);
 const EXIT_DURATION_MS = 175;
+/** Conservative client-side reuse window below the server's 5-minute FactorChallengeTTL. */
+const PASSKEY_CHALLENGE_REUSE_MS = 4 * 60 * 1000;
 type RegisterSubmitStatus = 'completed' | 'legal_updated' | 'error';
+
+interface CachedPasskeyChallenge {
+  readonly challengeId: string;
+  readonly optionsJson: string;
+  readonly expiresAtMs: number;
+}
 
 interface AuthOutcomePayload {
   readonly outcome: AuthOutcome;
@@ -116,9 +129,11 @@ interface AuthOutcomePayload {
 
 interface PasswordLoginFormProps {
   readonly defaultEmail: string;
+  readonly enablePasskeyAutofill: boolean;
   readonly busy: boolean;
   readonly loading: boolean;
   readonly onEmailChange: (email: string) => void;
+  readonly onEmailFocus?: () => void;
   readonly onSubmitCredentials: (
     values: PasswordLoginValues,
     setError: FormSetError<'email' | 'password'>,
@@ -127,9 +142,11 @@ interface PasswordLoginFormProps {
 
 function PasswordLoginForm({
   defaultEmail,
+  enablePasskeyAutofill,
   busy,
   loading,
   onEmailChange,
+  onEmailFocus,
   onSubmitCredentials,
 }: PasswordLoginFormProps) {
   const m = useMessages();
@@ -172,14 +189,15 @@ function PasswordLoginForm({
       <FieldStack error={errors.email?.message}>
         <Input
           type="email"
-          autoComplete="email"
-          autoFocus
+          autoComplete={enablePasskeyAutofill ? 'email webauthn' : 'email'}
+          autoFocus={!enablePasskeyAutofill}
           enterKeyHint="next"
           placeholder={m.auth_emailPlaceholder()}
           aria-label={m.auth_emailLabel()}
           aria-invalid={Boolean(errors.email)}
           disabled={busy}
           className="login-input"
+          onFocus={onEmailFocus}
           {...EMAIL_INPUT_PROPS}
           {...emailField}
         />
@@ -217,6 +235,7 @@ function PasswordLoginForm({
 interface OtpLoginFormProps {
   readonly defaultEmail: string;
   readonly defaultInviteCode: string;
+  readonly enablePasskeyAutofill: boolean;
   readonly openSignup: boolean;
   readonly inviteTokenFromQuery: string;
   readonly showInviteCodeInput: boolean;
@@ -227,6 +246,7 @@ interface OtpLoginFormProps {
   readonly isCodeStep: boolean;
   readonly otpCooldown: number;
   readonly onEmailChange: (email: string) => void;
+  readonly onEmailFocus?: () => void;
   readonly onInviteCodeChange: (code: string) => void;
   readonly onResetOtpChallenge: () => void;
   readonly onSendOtp: (
@@ -243,6 +263,7 @@ interface OtpLoginFormProps {
 function OtpLoginForm({
   defaultEmail,
   defaultInviteCode,
+  enablePasskeyAutofill,
   openSignup,
   inviteTokenFromQuery,
   showInviteCodeInput,
@@ -253,6 +274,7 @@ function OtpLoginForm({
   isCodeStep,
   otpCooldown,
   onEmailChange,
+  onEmailFocus,
   onInviteCodeChange,
   onResetOtpChallenge,
   onSendOtp,
@@ -425,14 +447,15 @@ function OtpLoginForm({
           <FieldStack error={errors.email?.message}>
             <Input
               type="email"
-              autoComplete="email"
-              autoFocus
+              autoComplete={enablePasskeyAutofill ? 'email webauthn' : 'email'}
+              autoFocus={!enablePasskeyAutofill}
               enterKeyHint={showInviteCodeInput ? 'next' : 'send'}
               placeholder={m.auth_emailPlaceholder()}
               aria-label={m.auth_emailLabel()}
               aria-invalid={Boolean(errors.email)}
               disabled={busy}
               className="login-input"
+              onFocus={onEmailFocus}
               {...EMAIL_INPUT_PROPS}
               {...emailField}
             />
@@ -812,10 +835,42 @@ export function LoginPage({
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
   const [exiting, setExiting] = useState(false);
+  const [conditionalRearmTick, setConditionalRearmTick] = useState(0);
   const busy = activeAction !== null || exiting;
   const pendingOtpSendRef = useRef<AbortController | null>(null);
+  const conditionalPasskeyRef = useRef<AbortController | null>(null);
+  const conditionalSettlementRef = useRef<Promise<void> | null>(null);
+  const conditionalExpiredRef = useRef(false);
+  const cachedPasskeyChallengeRef = useRef<CachedPasskeyChallenge | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+
+  /** Cancels any pending Conditional UI autofill request and awaits its browser settlement to prevent OperationError. */
+  const abortConditionalPasskey = useCallback(async () => {
+    const pending = conditionalPasskeyRef.current;
+    const settlement = conditionalSettlementRef.current;
+    conditionalPasskeyRef.current = null;
+    pending?.abort();
+    if (settlement) {
+      await settlement.catch(() => undefined);
+    }
+  }, []);
+
+  /** Reuses an unexpired unsubmitted passkey login challenge to avoid burning IP rate-limit tokens across view toggles. */
+  const acquirePasskeyLoginChallenge = useCallback(async (signal?: AbortSignal): Promise<CachedPasskeyChallenge> => {
+    const cached = cachedPasskeyChallengeRef.current;
+    if (cached && Date.now() < cached.expiresAtMs) {
+      return cached;
+    }
+    const resp = await authClient.beginPasskeyLogin({}, signal ? { signal } : undefined);
+    const next: CachedPasskeyChallenge = {
+      challengeId: resp.challengeId,
+      optionsJson: resp.optionsJson,
+      expiresAtMs: Date.now() + PASSKEY_CHALLENGE_REUSE_MS,
+    };
+    cachedPasskeyChallengeRef.current = next;
+    return next;
+  }, []);
 
   /** Detaches an in-flight email-code request so its late result cannot pull the user back. */
   const cancelPendingOtpSend = useCallback(() => {
@@ -832,6 +887,8 @@ export function LoginPage({
       mountedRef.current = false;
       pendingOtpSendRef.current?.abort();
       pendingOtpSendRef.current = null;
+      conditionalPasskeyRef.current?.abort();
+      conditionalPasskeyRef.current = null;
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = null;
@@ -1053,8 +1110,135 @@ export function LoginPage({
     }
   }
 
+  // Only enable Conditional UI autofill when the email form is the primary landing screen.
+  // When a method chooser is shown first, clicking "Continue with email" explicitly opted out of Passkey.
+  const allowConditionalPasskeyAutofill = !canChooseMethods && authCaps.supportsPasskey;
+
+  const shouldRunConditionalPasskey =
+    !siteMetaQuery.isPending &&
+    !(siteMetaQuery.isError && !siteMetaQuery.data) &&
+    !isInitialSetup &&
+    viewMode === 'login' &&
+    !showMethods &&
+    !isCodeStep &&
+    !activeAlternateView &&
+    hasPrimaryForm &&
+    allowConditionalPasskeyAutofill &&
+    !exiting;
+
+  const completeConditionalPasskey = useEffectEvent(async (challengeId: string, assertionJson: string) => {
+    if (busy || !mountedRef.current) return;
+    setActiveAction('passkey');
+    setRuntimeNotice(null);
+    cachedPasskeyChallengeRef.current = null;
+    try {
+      const finishResp = await authClient.finishPasskeyLogin({
+        challengeId,
+        credentialAssertionResponseJson: assertionJson,
+      });
+      await handleOutcome(finishResp);
+    } catch (error) {
+      handleAuthError(error);
+      // A stale or deleted passkey selected from autofill fails server verification; re-arm Conditional UI
+      // so the user can choose another valid passkey without reloading the page.
+      setConditionalRearmTick((prev) => prev + 1);
+    } finally {
+      setActiveAction((current) => (current === 'passkey' ? null : current));
+    }
+  });
+
+  function handleEmailFocus() {
+    // Only re-arm on focus after our own TTL expiry timer aborted a stale challenge,
+    // never after the user explicitly canceled a browser/extension Passkey prompt.
+    if (conditionalExpiredRef.current && shouldRunConditionalPasskey && !conditionalPasskeyRef.current && !busy) {
+      conditionalExpiredRef.current = false;
+      setConditionalRearmTick((prev) => prev + 1);
+    }
+  }
+
+  useEffect(() => {
+    if (!shouldRunConditionalPasskey) {
+      conditionalExpiredRef.current = false;
+      void abortConditionalPasskey();
+      return undefined;
+    }
+
+    const priorSettlement = conditionalSettlementRef.current;
+    const controller = new AbortController();
+    conditionalPasskeyRef.current = controller;
+    conditionalExpiredRef.current = false;
+    let expiryTimer: number | null = null;
+    let runTask: Promise<void> | null = null;
+
+    runTask = (async () => {
+      try {
+        if (priorSettlement) {
+          await priorSettlement.catch(() => undefined);
+        }
+        if (controller.signal.aborted) return;
+
+        const available = await isConditionalMediationAvailable();
+        if (!available || controller.signal.aborted) return;
+
+        const challenge = await acquirePasskeyLoginChallenge(controller.signal);
+        if (controller.signal.aborted) return;
+
+        const remainingMs = Math.max(0, challenge.expiresAtMs - Date.now());
+        expiryTimer = window.setTimeout(() => {
+          expiryTimer = null;
+          conditionalExpiredRef.current = true;
+          if (cachedPasskeyChallengeRef.current?.challengeId === challenge.challengeId) {
+            cachedPasskeyChallengeRef.current = null;
+          }
+          if (conditionalPasskeyRef.current === controller) {
+            conditionalPasskeyRef.current = null;
+          }
+          controller.abort();
+        }, remainingMs);
+
+        const assertionJson = await performConditionalPasskeyAssertion(challenge.optionsJson, controller.signal);
+        if (!assertionJson || controller.signal.aborted || !mountedRef.current) return;
+
+        if (conditionalPasskeyRef.current === controller) {
+          conditionalPasskeyRef.current = null;
+        }
+        if (conditionalSettlementRef.current === runTask) {
+          conditionalSettlementRef.current = null;
+        }
+        await completeConditionalPasskey(challenge.challengeId, assertionJson);
+      } catch {
+        // Conditional UI is an opportunistic autofill enhancement; suppress background cancellations and setup errors.
+      } finally {
+        if (expiryTimer !== null) {
+          window.clearTimeout(expiryTimer);
+          expiryTimer = null;
+        }
+        if (conditionalPasskeyRef.current === controller) {
+          conditionalPasskeyRef.current = null;
+        }
+        if (conditionalSettlementRef.current === runTask) {
+          conditionalSettlementRef.current = null;
+        }
+      }
+    })();
+
+    conditionalSettlementRef.current = runTask;
+
+    return () => {
+      if (expiryTimer !== null) {
+        window.clearTimeout(expiryTimer);
+        expiryTimer = null;
+      }
+      if (conditionalPasskeyRef.current === controller) {
+        conditionalPasskeyRef.current = null;
+      }
+      controller.abort();
+    };
+  }, [abortConditionalPasskey, acquirePasskeyLoginChallenge, conditionalRearmTick, shouldRunConditionalPasskey]);
+
   async function handlePasswordLogin(values: PasswordLoginValues, setError: FormSetError<'email' | 'password'>) {
     if (busy) return;
+    void abortConditionalPasskey();
     setActiveAction('password');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
@@ -1077,6 +1261,7 @@ export function LoginPage({
       if (result.summary) {
         toast.error(result.summary);
       }
+      setConditionalRearmTick((prev) => prev + 1);
     } finally {
       setActiveAction(null);
     }
@@ -1088,6 +1273,7 @@ export function LoginPage({
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
   ) {
     if (!emailValue || busy || otpCooldown > 0) return;
+    void abortConditionalPasskey();
     const controller = new AbortController();
     pendingOtpSendRef.current = controller;
     setActiveAction('send_otp');
@@ -1141,6 +1327,7 @@ export function LoginPage({
       if (result.summary) {
         toast.error(result.summary);
       }
+      setConditionalRearmTick((prev) => prev + 1);
     } finally {
       if (pendingOtpSendRef.current === controller) {
         pendingOtpSendRef.current = null;
@@ -1266,16 +1453,24 @@ export function LoginPage({
     if (busy) return;
     setActiveAction('passkey');
     setRuntimeNotice(null);
+    let phase: 'begin' | 'assert' | 'finish' = 'begin';
     try {
-      const beginResp = await authClient.beginPasskeyLogin({});
-      const assertionJson = await performPasskeyAssertion(beginResp.optionsJson);
+      await abortConditionalPasskey();
+      const challenge = await acquirePasskeyLoginChallenge();
+      phase = 'assert';
+      const assertionJson = await performPasskeyAssertion(challenge.optionsJson);
+      cachedPasskeyChallengeRef.current = null;
+      phase = 'finish';
       const finishResp = await authClient.finishPasskeyLogin({
-        challengeId: beginResp.challengeId,
+        challengeId: challenge.challengeId,
         credentialAssertionResponseJson: assertionJson,
       });
       await handleOutcome(finishResp);
     } catch (error) {
       handleAuthError(error);
+      if (phase !== 'begin') {
+        setConditionalRearmTick((prev) => prev + 1);
+      }
     } finally {
       setActiveAction(null);
     }
@@ -1367,8 +1562,10 @@ export function LoginPage({
       ? m.auth_registerSubtitle()
       : undefined;
 
-  const footerLinks = (canSelfRegisterPassword || extraAuthViews.length > 0) && (
-    <div className="mt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 text-[13px]">
+  const hasFooterLinks = canSelfRegisterPassword || extraAuthViews.length > 0;
+
+  const footerLinkButtons = hasFooterLinks && (
+    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 text-[13px]">
       {canSelfRegisterPassword && (
         <button
           type="button"
@@ -1403,7 +1600,7 @@ export function LoginPage({
     </div>
   );
 
-  const showTopLeftBack =
+  const showFormBack =
     authCaps.hasAnyMethod &&
     !isInitialSetup &&
     viewMode === 'login' &&
@@ -1412,26 +1609,14 @@ export function LoginPage({
     canChooseMethods &&
     (loginStage === 'form' || showInviteCodeInput);
 
-  const topLeftBackButton = showTopLeftBack ? (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      data-sentry-unmask=""
-      leadingIcon={<ArrowLeft size={15} aria-hidden="true" />}
-      disabled={busy && activeAction !== 'send_otp'}
-      onClick={() => {
-        cancelPendingOtpSend();
-        setRuntimeNotice(null);
-        setShowInviteCodeInput(false);
-        if (loginStage === 'form') {
-          router.history.back();
-        }
-      }}
-    >
-      {m.common_back()}
-    </Button>
-  ) : undefined;
+  function handleBackFromForm() {
+    cancelPendingOtpSend();
+    setRuntimeNotice(null);
+    setShowInviteCodeInput(false);
+    if (loginStage === 'form') {
+      router.history.back();
+    }
+  }
 
   return (
     <>
@@ -1441,7 +1626,6 @@ export function LoginPage({
         noticeText={noticeText}
         flowKey={resolvedFlowKey}
         flowDirection={flowTrack.direction}
-        topLeft={topLeftBackButton}
         topRight={languageSwitcher}
         exiting={exiting}
       >
@@ -1564,12 +1748,13 @@ export function LoginPage({
               </Button>
             )}
 
-            {footerLinks}
+            {hasFooterLinks && <div className="mt-1">{footerLinkButtons}</div>}
           </div>
         ) : isCodeStep ? (
           <OtpLoginForm
             defaultEmail={sharedEmail}
             defaultInviteCode={sharedInviteCode}
+            enablePasskeyAutofill={false}
             openSignup={authCaps.openSignup}
             inviteTokenFromQuery={inviteTokenFromQuery}
             showInviteCodeInput={showInviteCodeInput}
@@ -1621,9 +1806,11 @@ export function LoginPage({
             {hasPrimaryForm && effectiveLoginTab === 'password' && authCaps.supportsPassword && (
               <PasswordLoginForm
                 defaultEmail={sharedEmail}
+                enablePasskeyAutofill={allowConditionalPasskeyAutofill}
                 busy={busy}
                 loading={activeAction === 'password'}
                 onEmailChange={setSharedEmail}
+                onEmailFocus={handleEmailFocus}
                 onSubmitCredentials={handlePasswordLogin}
               />
             )}
@@ -1632,6 +1819,7 @@ export function LoginPage({
               <OtpLoginForm
                 defaultEmail={sharedEmail}
                 defaultInviteCode={sharedInviteCode}
+                enablePasskeyAutofill={allowConditionalPasskeyAutofill}
                 openSignup={authCaps.openSignup}
                 inviteTokenFromQuery={inviteTokenFromQuery}
                 showInviteCodeInput={showInviteCodeInput}
@@ -1642,6 +1830,7 @@ export function LoginPage({
                 isCodeStep={false}
                 otpCooldown={otpCooldown}
                 onEmailChange={setSharedEmail}
+                onEmailFocus={handleEmailFocus}
                 onInviteCodeChange={setSharedInviteCode}
                 onResetOtpChallenge={exitCodeStep}
                 onSendOtp={handleSendOtp}
@@ -1675,7 +1864,22 @@ export function LoginPage({
               </Button>
             )}
 
-            {footerLinks}
+            {(showFormBack || hasFooterLinks) && (
+              <div className="mt-1 flex flex-col items-center">
+                {showFormBack && (
+                  <button
+                    type="button"
+                    data-sentry-unmask=""
+                    disabled={busy && activeAction !== 'send_otp'}
+                    onClick={handleBackFromForm}
+                    className="login-quiet-btn inline-flex w-full cursor-pointer items-center justify-center"
+                  >
+                    {m.common_back()}
+                  </button>
+                )}
+                {footerLinkButtons}
+              </div>
+            )}
           </div>
         )}
       </AuthShell>

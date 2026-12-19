@@ -46,7 +46,7 @@ const mocks = vi.hoisted(() => ({
   registerWithPassword: vi.fn<(req: unknown) => Promise<unknown>>(),
   sendEmailOTP: vi.fn<(req: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>>(),
   verifyEmailOTP: vi.fn<(req: unknown) => Promise<unknown>>(),
-  beginPasskeyLogin: vi.fn<() => Promise<unknown>>(),
+  beginPasskeyLogin: vi.fn<(req: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>>(),
   finishPasskeyLogin: vi.fn<(req: unknown) => Promise<unknown>>(),
   getPendingSignup: vi.fn<() => Promise<unknown>>(),
   completeSignup: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -1382,8 +1382,10 @@ describe('LoginPage', () => {
       expect(mocks.sendEmailOTP).toHaveBeenCalledTimes(1);
     });
 
-    // Back stays enabled while send_otp is pending and returns cleanly to the method chooser.
+    // Back renders centered inside the form column (not page corner chrome), stays enabled while send_otp is pending, and returns cleanly to the method chooser.
     const backBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Back' });
+    expect(backBtn.closest('.login-flow')).toBeTruthy();
+    expect(backBtn.className).toContain('login-quiet-btn');
     expect(backBtn.disabled).toBe(false);
     fireEvent.click(backBtn);
 
@@ -1593,6 +1595,431 @@ describe('LoginPage', () => {
     expect(readPreLoginLocaleOverride()).toBeNull();
     expect(getActiveLocale()).toBe('zh-CN');
     resetLoginLocaleState('logout');
+  });
+
+  describe('passkey Conditional UI', () => {
+    const originalPublicKeyCredential = window.PublicKeyCredential;
+    const originalCredentials = navigator.credentials;
+
+    class MockPublicKeyCredential {
+      readonly id: string;
+      readonly rawId: ArrayBuffer;
+      readonly type = 'public-key' as const;
+      readonly response: AuthenticatorAssertionResponse;
+
+      static isConditionalMediationAvailable?: () => Promise<boolean>;
+
+      constructor(id: string) {
+        this.id = id;
+        this.rawId = new Uint8Array([1, 2, 3]).buffer;
+        this.response = {
+          authenticatorData: new Uint8Array([4, 5]).buffer,
+          clientDataJSON: new Uint8Array([6, 7]).buffer,
+          signature: new Uint8Array([8, 9]).buffer,
+          userHandle: new Uint8Array([10]).buffer,
+        };
+      }
+    }
+
+    function installPasskeyBrowser(getMock: (opts?: CredentialRequestOptions) => Promise<Credential | null>) {
+      MockPublicKeyCredential.isConditionalMediationAvailable = () => Promise.resolve(true);
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: MockPublicKeyCredential,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: { get: getMock, create: vi.fn<() => Promise<Credential | null>>() },
+      });
+    }
+
+    afterEach(() => {
+      MockPublicKeyCredential.isConditionalMediationAvailable = undefined;
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: originalPublicKeyCredential,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: originalCredentials,
+      });
+    });
+
+    it('sets email webauthn autocomplete and signs in automatically via Conditional UI', async () => {
+      let resolveConditional!: (cred: Credential | null) => void;
+      const getMock = vi.fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>().mockImplementation(
+        () =>
+          new Promise<Credential | null>((resolve) => {
+            resolveConditional = resolve;
+          }),
+      );
+      installPasskeyBrowser(getMock);
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'email_otp', 'passkey'],
+          features: ['iam.passkey'],
+          openSignup: false,
+        },
+      });
+      mocks.beginPasskeyLogin.mockResolvedValue({
+        challengeId: 'chl_cond_1',
+        optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'localhost' } }),
+      });
+      mocks.finishPasskeyLogin.mockResolvedValue({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTeamId: 'team_cond',
+      });
+
+      renderLoginPage();
+
+      const emailInput = await screen.findByLabelText<HTMLInputElement>('Email address');
+      expect(emailInput.autocomplete).toBe('email webauthn');
+
+      await waitFor(() => {
+        expect(mocks.beginPasskeyLogin).toHaveBeenCalledTimes(1);
+        expect(getMock).toHaveBeenCalledTimes(1);
+      });
+      const firstCallOpts = getMock.mock.calls[0]?.[0] as CredentialRequestOptions | undefined;
+      expect(firstCallOpts?.mediation).toBe('conditional');
+
+      // Switching between Password and Email code tabs preserves Conditional UI without re-calling BeginPasskeyLogin.
+      fireEvent.click(screen.getByRole('tab', { name: 'Email code' }));
+      expect(screen.getByLabelText<HTMLInputElement>('Email address').autocomplete).toBe('email webauthn');
+      expect(mocks.beginPasskeyLogin).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        resolveConditional(new MockPublicKeyCredential('cred-autofill'));
+      });
+
+      await waitFor(() => {
+        expect(mocks.finishPasskeyLogin).toHaveBeenCalledWith(
+          expect.objectContaining({
+            challengeId: 'chl_cond_1',
+          }),
+        );
+      });
+      expect(await screen.findByTestId('home-route')).toBeTruthy();
+    });
+
+    it('awaits aborted Conditional UI settlement before explicit Passkey login and reuses the cached challenge', async () => {
+      let conditionalSignal: AbortSignal | undefined;
+      let releaseConditionalAbort!: () => void;
+      let explicitStartedBeforeAbortSettled = false;
+      let conditionalSettled = false;
+
+      const getMock = vi
+        .fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>()
+        .mockImplementation((opts?: CredentialRequestOptions) => {
+          if (opts?.mediation === 'conditional') {
+            conditionalSignal = opts.signal;
+            return new Promise<Credential | null>((_resolve, reject) => {
+              opts.signal?.addEventListener('abort', () => {
+                releaseConditionalAbort = () => {
+                  conditionalSettled = true;
+                  reject(new DOMException('Aborted', 'AbortError'));
+                };
+              });
+            });
+          }
+          if (!conditionalSettled) {
+            explicitStartedBeforeAbortSettled = true;
+          }
+          return Promise.resolve(new MockPublicKeyCredential('cred-explicit'));
+        });
+      installPasskeyBrowser(getMock);
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'passkey'],
+          features: ['iam.passkey'],
+          openSignup: false,
+        },
+      });
+      mocks.beginPasskeyLogin.mockResolvedValue({
+        challengeId: 'chl_cond',
+        optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'localhost' } }),
+      });
+      mocks.finishPasskeyLogin.mockResolvedValue({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTeamId: 'team_explicit',
+      });
+
+      renderLoginPage();
+
+      await waitFor(() => {
+        expect(getMock).toHaveBeenCalledTimes(1);
+      });
+      expect(conditionalSignal?.aborted).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+
+      await waitFor(() => {
+        expect(conditionalSignal?.aborted).toBe(true);
+      });
+      // Explicit navigator.credentials.get must NOT fire until the aborted conditional ceremony finishes settling.
+      expect(getMock).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        releaseConditionalAbort();
+      });
+
+      await waitFor(() => {
+        expect(mocks.finishPasskeyLogin).toHaveBeenCalledWith(
+          expect.objectContaining({
+            challengeId: 'chl_cond',
+          }),
+        );
+      });
+      expect(explicitStartedBeforeAbortSettled).toBe(false);
+      expect(mocks.beginPasskeyLogin).toHaveBeenCalledTimes(1);
+      expect(await screen.findByTestId('home-route')).toBeTruthy();
+    });
+
+    it('re-arms Conditional UI using the cached challenge after a failed password sign-in', async () => {
+      const getMock = vi.fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>().mockImplementation(
+        (opts?: CredentialRequestOptions) =>
+          new Promise<Credential | null>((_resolve, reject) => {
+            opts?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('Aborted', 'AbortError'));
+            });
+          }),
+      );
+      installPasskeyBrowser(getMock);
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'passkey'],
+          features: ['iam.passkey'],
+          openSignup: false,
+        },
+      });
+      mocks.beginPasskeyLogin.mockResolvedValue({
+        challengeId: 'chl_rearm',
+        optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'localhost' } }),
+      });
+      mocks.loginWithPassword.mockRejectedValueOnce(
+        new MemohApiError({
+          kind: 'unauthenticated',
+          code: 'iam.invalid_credentials',
+          status: 401,
+          message: 'Invalid credentials',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      renderLoginPage();
+
+      await waitFor(() => {
+        expect(getMock).toHaveBeenCalledTimes(1);
+      });
+
+      fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'alice@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-pass' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+      await waitFor(() => {
+        expect(mocks.loginWithPassword).toHaveBeenCalledTimes(1);
+        expect(getMock).toHaveBeenCalledTimes(2);
+      });
+      expect(mocks.beginPasskeyLogin).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps email login free of Conditional UI interception after choosing Continue with email on method chooser', async () => {
+      const getMock = vi.fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>();
+      installPasskeyBrowser(getMock);
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['oauth_google', 'email_otp', 'passkey'],
+          features: ['iam.passkey'],
+          openSignup: false,
+        },
+      });
+      mocks.sendEmailOTP.mockResolvedValueOnce({
+        challengeId: 'chl_otp_clean',
+      });
+
+      renderLoginPage();
+
+      const emailChooserBtn = await screen.findByRole('button', { name: 'Continue with email' });
+      expect(mocks.beginPasskeyLogin).not.toHaveBeenCalled();
+
+      fireEvent.click(emailChooserBtn);
+
+      const emailInput = await screen.findByLabelText<HTMLInputElement>('Email address');
+      expect(emailInput.autocomplete).toBe('email');
+      expect(mocks.beginPasskeyLogin).not.toHaveBeenCalled();
+      expect(getMock).not.toHaveBeenCalled();
+
+      fireEvent.change(emailInput, { target: { value: 'alice@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+      await waitFor(() => {
+        expect(mocks.sendEmailOTP).toHaveBeenCalledWith(
+          expect.objectContaining({ email: 'alice@example.com' }),
+          expect.any(Object),
+        );
+      });
+      expect(getMock).not.toHaveBeenCalled();
+    });
+
+    it('does not re-trigger Conditional UI on email refocus after user dismisses a passkey prompt', async () => {
+      const getMock = vi
+        .fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>()
+        .mockRejectedValue(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError'));
+      installPasskeyBrowser(getMock);
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'passkey'],
+          features: ['iam.passkey'],
+          openSignup: false,
+        },
+      });
+      mocks.beginPasskeyLogin.mockResolvedValue({
+        challengeId: 'chl_dismissed',
+        optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'localhost' } }),
+      });
+
+      renderLoginPage();
+
+      const emailInput = await screen.findByLabelText<HTMLInputElement>('Email address');
+      await waitFor(() => {
+        expect(getMock).toHaveBeenCalledTimes(1);
+      });
+
+      // Returning focus to the email input after user dismissal must NOT re-trigger Passkey prompt.
+      fireEvent.focus(emailInput);
+      await waitFor(() => {
+        expect(getMock).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('re-arms Conditional UI after a stale autofilled passkey fails server verification', async () => {
+      const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+      let resolveFirst!: (cred: Credential | null) => void;
+      const getMock = vi
+        .fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>()
+        .mockImplementationOnce(
+          () =>
+            new Promise<Credential | null>((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        .mockImplementation(
+          (opts?: CredentialRequestOptions) =>
+            new Promise<Credential | null>((_resolve, reject) => {
+              opts?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('Aborted', 'AbortError'));
+              });
+            }),
+        );
+      installPasskeyBrowser(getMock);
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'passkey'],
+          features: ['iam.passkey'],
+          openSignup: false,
+        },
+      });
+      mocks.beginPasskeyLogin
+        .mockResolvedValueOnce({
+          challengeId: 'chl_stale_1',
+          optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'localhost' } }),
+        })
+        .mockResolvedValueOnce({
+          challengeId: 'chl_fresh_2',
+          optionsJson: JSON.stringify({ publicKey: { challenge: 'BAUG', rpId: 'localhost' } }),
+        });
+      mocks.finishPasskeyLogin.mockRejectedValueOnce(
+        new MemohApiError({
+          kind: 'unauthenticated',
+          code: 'iam.passkey_invalid',
+          status: 401,
+          message: 'Passkey invalid',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      try {
+        renderLoginPage();
+
+        await waitFor(() => {
+          expect(getMock).toHaveBeenCalledTimes(1);
+        });
+
+        act(() => {
+          resolveFirst(new MockPublicKeyCredential('cred-deleted'));
+        });
+
+        await waitFor(() => {
+          expect(mocks.finishPasskeyLogin).toHaveBeenCalledTimes(1);
+          expect(getMock).toHaveBeenCalledTimes(2);
+        });
+        expect(mocks.beginPasskeyLogin).toHaveBeenCalledTimes(2);
+        expect(toastErrorSpy).toHaveBeenCalledWith(getMessages('en-US').error_code_iam_passkey_invalid());
+      } finally {
+        toastErrorSpy.mockRestore();
+      }
+    });
+
+    it('uses plain email autocomplete when passkey support is disabled', async () => {
+      mocks.getSiteMeta.mockResolvedValue(passwordAndOtpSiteMeta());
+
+      renderLoginPage();
+
+      const emailInput = await screen.findByLabelText<HTMLInputElement>('Email address');
+      expect(emailInput.autocomplete).toBe('email');
+      expect(mocks.beginPasskeyLogin).not.toHaveBeenCalled();
+    });
   });
 });
 

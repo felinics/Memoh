@@ -160,7 +160,7 @@ Memoh protects OTP codes and keeps domain boundaries separate:
 
 ## Passkeys and TOTP MFA
 
-Memoh enforces unified strong-factor MFA. After an account enrolls a passkey or TOTP app, password, Email OTP, and OAuth or OIDC logins require an MFA challenge before issuing a session.
+Memoh enforces unified strong-factor MFA. After an account enrolls a passkey or TOTP app, password, Email OTP, and OAuth or OIDC logins require an MFA challenge before issuing a session. The web sign-in form supports explicit passkey sign-in and enables browser passkey autofill (WebAuthn Conditional UI) on supported browsers whenever an email form is displayed directly (Conditional UI stays off on method-chooser landing screens so choosing email sign-in is not intercepted).
 
 WebAuthn passkeys stay disabled in `memoh-oss` until you configure `rp_id`, `rp_display_name`, and `rp_origins`, because WebAuthn requires HTTPS or `localhost`. TOTP MFA is always available (`iam.totp` in `SiteCapabilities.features`).
 
