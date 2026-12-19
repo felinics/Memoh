@@ -37,6 +37,6 @@
       "server/kernel/events/**"
     ],
     "risk:policy": ["server/policy/**", ".golangci.yml", "server/tools/migrationlint/**"],
-    "risk:ci": [".github/**", ".githooks/**", "Dockerfile", "mise.toml", ".mise/**"]
+    "risk:ci": [".github/**", ".githooks/**", ".dockerignore", "Dockerfile", "mise.toml", ".mise/**"]
   }
 }

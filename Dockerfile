@@ -14,12 +14,8 @@ ENV CGO_ENABLED=0 \
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY server/bootstrap ./server/bootstrap
-COPY server/cmd/memoh-oss ./server/cmd/memoh-oss
-COPY server/db ./server/db
-COPY server/domains ./server/domains
 COPY api/gen ./api/gen
-COPY server/kernel ./server/kernel
+COPY server ./server
 
 RUN --mount=type=cache,id=oss-gobuild,target=/root/.cache/go-build \
     go build -trimpath \

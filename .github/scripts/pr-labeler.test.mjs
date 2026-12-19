@@ -127,6 +127,13 @@ test("matches all OSS risk rules including renames", () => {
     config,
   });
   assert.deepEqual(miseOnly.riskLabels, ["risk:ci"]);
+
+  const dockerignoreOnly = computeDesiredLabels({
+    title: "fix(deploy): tighten dockerignore",
+    files: [{ filename: ".dockerignore", additions: 5, deletions: 0 }],
+    config,
+  });
+  assert.deepEqual(dockerignoreOnly.riskLabels, ["risk:ci"]);
 });
 
 test("preserves manual labels and removes only stale managed labels", () => {
