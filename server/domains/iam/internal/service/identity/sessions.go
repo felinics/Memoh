@@ -140,7 +140,7 @@ func (s *Service) revokeSessions(ctx context.Context, userID public.UserID, id u
 		}
 		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
 			ID: uuid.NewV7(), OccurredAt: at, ActorType: shared.SecurityActorCustomer, ActorID: new(userID.UUID()),
-			Action: action, TargetType: shared.AuditTargetSession, TargetID: id.String(), Outcome: shared.SecurityOutcomeSuccess,
+			Action: action, TargetType: shared.AuditTargetSession, TargetID: public.FormatSessionID(id), Outcome: shared.SecurityOutcomeSuccess,
 		})
 	})
 }

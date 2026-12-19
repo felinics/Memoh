@@ -124,7 +124,7 @@ func TestRecordTeamAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 	patCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialPAT,
-		CredentialID:   patID.String(),
+		CredentialID:   public.FormatPersonalAccessTokenID(patID),
 		ActorID:        userID.UUID(),
 		TeamID:         teamID.UUID(),
 	})
@@ -136,7 +136,7 @@ func TestRecordTeamAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 	keyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialTeamAPIKey,
-		CredentialID:   keyID.String(),
+		CredentialID:   public.FormatTeamAPIKeyID(keyID),
 		ActorID:        keyID,
 		TeamID:         teamID.UUID(),
 	})

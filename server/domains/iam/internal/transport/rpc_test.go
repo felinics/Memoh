@@ -51,7 +51,7 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		rpckittest.WithAuthenticator(httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
 			if r.Header.Get("Authorization") == "Bearer owner-tok" {
 				ac := authctxtest.Customer(activeActorUUID, activeTeamUUID, append(public.PermissionsForRole(public.RoleOwner), authctx.SelfRead)...)
-				ac.SessionID = uuid.NewV7().String()
+				ac.SessionID = public.NewSessionID().String()
 				return ac, nil
 			}
 			return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
@@ -115,12 +115,15 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("ListMyTeams failed: resp=%+v in=%+v err=%v", myTeamsResp, stub.lastMyTeamsIn, err)
 	}
 
-	// ListSessions forwards keyset pagination and preserves IsCurrent.
+	// ListSessions forwards keyset pagination and preserves IsCurrent with canonical ses_ ID.
 	sessResp, err := accountClient.ListSessions(ownerCtx(), &iamv1.ListSessionsRequest{PageSize: 8, PageToken: "tok-sess"})
 	if err != nil || len(sessResp.GetItems()) != 1 || !sessResp.GetItems()[0].GetIsCurrent() ||
 		sessResp.GetNextPageToken() != "next-sessions" || sessResp.GetPrevPageToken() != "prev-sessions" ||
 		stub.lastSessionsIn.PageSize != 8 || stub.lastSessionsIn.PageToken != "tok-sess" {
 		t.Fatalf("ListSessions failed: resp=%+v in=%+v err=%v", sessResp, stub.lastSessionsIn, err)
+	}
+	if _, sesErr := public.ParseSessionID(sessResp.GetItems()[0].GetId()); sesErr != nil {
+		t.Fatalf("ListSessions item id = %q, want canonical ses_ TypeID: %v", sessResp.GetItems()[0].GetId(), sesErr)
 	}
 
 	// Paginated ListTeamMembers (with hydrated email/display_name/user_status), ListTeamInvitations, ResendTeamInvitation, ListTeamAPIKeys, ListPersonalAccessTokens.
@@ -149,11 +152,23 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		stub.lastTeamKeysIn.PageSize != 20 || stub.lastTeamKeysIn.Query != "CI" || stub.lastTeamKeysIn.PageToken != "tok-3" {
 		t.Fatalf("ListTeamAPIKeys failed: resp=%+v in=%+v err=%v", keyResp, stub.lastTeamKeysIn, err)
 	}
+	if _, takErr := public.ParseTeamAPIKeyID(keyResp.GetItems()[0].GetId()); takErr != nil {
+		t.Fatalf("ListTeamAPIKeys id = %q, want tak_: %v", keyResp.GetItems()[0].GetId(), takErr)
+	}
+	if _, takErr := public.ParseTeamAPIKeyID(keyResp.GetItems()[0].GetRotatedFromId()); takErr != nil {
+		t.Fatalf("ListTeamAPIKeys rotated_from_id = %q, want tak_: %v", keyResp.GetItems()[0].GetRotatedFromId(), takErr)
+	}
 
 	patResp, err := credClient.ListPersonalAccessTokens(ownerCtx(), &iamv1.ListPersonalAccessTokensRequest{Statuses: []string{"ACTIVE"}, ScopedTeamId: parsedTeamID.String(), Query: "CLI", PageSize: 10, PageToken: "tok-4"})
 	if err != nil || patResp.GetNextPageToken() != "next-pats" || patResp.GetPrevPageToken() != "prev-pats" ||
 		stub.lastPATsIn.PageSize != 10 || stub.lastPATsIn.ScopedTeamID == nil || *stub.lastPATsIn.ScopedTeamID != parsedTeamID {
 		t.Fatalf("ListPersonalAccessTokens failed: resp=%+v in=%+v err=%v", patResp, stub.lastPATsIn, err)
+	}
+	if _, patErr := public.ParsePersonalAccessTokenID(patResp.GetItems()[0].GetId()); patErr != nil {
+		t.Fatalf("ListPersonalAccessTokens id = %q, want pat_: %v", patResp.GetItems()[0].GetId(), patErr)
+	}
+	if _, patErr := public.ParsePersonalAccessTokenID(patResp.GetItems()[0].GetRotatedFromId()); patErr != nil {
+		t.Fatalf("ListPersonalAccessTokens rotated_from_id = %q, want pat_: %v", patResp.GetItems()[0].GetRotatedFromId(), patErr)
 	}
 
 	// GetGrantableScopes forwards team-key and PAT queries with Cache-Control: no-store.
@@ -225,7 +240,7 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		ExpiresAt: now.Add(20 * time.Minute), CreatedAt: now,
 	}
 	gotPending, err := accountClient.GetPendingEmailChange(ownerCtx(), &iamv1.GetPendingEmailChangeRequest{})
-	if err != nil || gotPending.GetPending().GetRequestId() != changeID.String() || gotPending.GetPending().GetNewEmail() != "new@memoh.ai" || !gotPending.GetPending().GetRequiresOldEmailConfirm() {
+	if err != nil || gotPending.GetPending().GetRequestId() != public.FormatEmailChangeID(changeID) || gotPending.GetPending().GetNewEmail() != "new@memoh.ai" || !gotPending.GetPending().GetRequiresOldEmailConfirm() {
 		t.Fatalf("populated GetPendingEmailChange failed: resp=%+v err=%v", gotPending, err)
 	}
 }
@@ -259,7 +274,7 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 			// Verify wide-event auth backfill directly on AuthHandler.VerifyEmailOTP for authenticated outcome.
 			if tc.outcome == public.AuthOutcomeAuthenticated {
 				ctx, we := telemetry.NewWideEvent(httpkit.WithRequestMeta(t.Context(), httpkit.RequestMeta{LocalPlainHTTP: !tc.tls}))
-				if _, weErr := h.Auth.VerifyEmailOTP(ctx, &iamv1.VerifyEmailOTPRequest{ChallengeId: uuid.NewV4().String()}); weErr != nil {
+				if _, weErr := h.Auth.VerifyEmailOTP(ctx, &iamv1.VerifyEmailOTPRequest{ChallengeId: public.NewChallengeID().String()}); weErr != nil {
 					t.Fatalf("direct VerifyEmailOTP failed: %v", weErr)
 				}
 				attrs, _ := we.Snapshot()
@@ -276,7 +291,7 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 				rpckittest.WithAuthenticator(httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
 					if r.Header.Get("Cookie") != "" {
 						ac := authctxtest.Customer(user.ID.UUID(), uuid.Nil())
-						ac.SessionID = stub.loginResult.Session.ID.String()
+						ac.SessionID = public.FormatSessionID(stub.loginResult.Session.ID)
 						return ac, nil
 					}
 					return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
@@ -288,7 +303,7 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 			srv := rpckittest.NewEdgeServer(t, h.RegisterPublic, srvOpts...)
 			client := iamv1connect.NewAuthServiceClient(srv.ConnectClient())
 			verifyCtx, verifyInfo := connect.NewClientContext(t.Context())
-			resp, err := client.VerifyEmailOTP(verifyCtx, &iamv1.VerifyEmailOTPRequest{ChallengeId: uuid.NewV4().String()})
+			resp, err := client.VerifyEmailOTP(verifyCtx, &iamv1.VerifyEmailOTPRequest{ChallengeId: public.NewChallengeID().String()})
 			if err != nil || resp.GetOutcome() != tc.want || verifyInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
 				t.Fatalf("VerifyEmailOTP response=%v error=%v", resp, err)
 			}
@@ -395,7 +410,7 @@ func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {
 	h := transport.New(stub.services(nil), transport.Options{})
 
 	noTeamSession := authctxtest.Customer(userID.UUID(), uuid.Nil(), authctx.SelfRead)
-	noTeamSession.SessionID = uuid.NewV7().String()
+	noTeamSession.SessionID = public.NewSessionID().String()
 	patWithSelfRead := authctxtest.Machine(userID.UUID(), uuid.Nil(), authctx.CredentialPAT, authctx.SelfRead)
 	patNoSelfRead := authctxtest.Machine(userID.UUID(), teamID.UUID(), authctx.CredentialPAT, public.PermTeamRead)
 	teamAPIKey := authctxtest.Machine(uuid.NewV7(), teamID.UUID(), authctx.CredentialTeamAPIKey, public.PermissionsForRole(public.RoleOwner)...)
@@ -452,5 +467,175 @@ func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {
 	}
 	if _, err = h.Credential.GetGrantableScopes(directKeyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN}); err == nil {
 		t.Fatal("expected direct CredentialTeamAPIKey call for PERSONAL_ACCESS_TOKEN to fail")
+	}
+}
+
+func TestStrictTypeIDWireOutputsAndBareUUIDRejection(t *testing.T) {
+	t.Parallel()
+
+	ownerID := public.NewUserID()
+	teamID := public.NewTeamID()
+	sessID := public.NewSessionID()
+	stub := &stubTransportService{
+		loginResult: public.LoginResult{
+			Outcome:      public.AuthOutcomeAuthenticated,
+			User:         public.User{ID: ownerID, Email: "ada@memoh.ai", Status: public.UserActive},
+			Teams:        []public.Membership{{Team: public.Team{ID: teamID, Status: public.TeamActive}}},
+			Session:      public.Session{ID: sessID.UUID(), ExpiresAt: time.Now().UTC().Add(time.Hour)},
+			SessionToken: strings.Repeat("Z", public.SessionTokenLength),
+		},
+	}
+	h := transport.New(stub.services(nil), transport.Options{})
+
+	ac := authctxtest.Customer(ownerID.UUID(), teamID.UUID(), append(public.PermissionsForRole(public.RoleOwner), authctx.SelfRead)...)
+	ac.SessionID = sessID.String()
+	ctx := authctx.WithContext(t.Context(), ac)
+
+	// 1. Canonical TypeID wire outputs on Auth, Account, and Credential RPCs.
+	otpResp, err := h.Auth.SendEmailOTP(t.Context(), &iamv1.SendEmailOTPRequest{Email: "ada@memoh.ai"})
+	if err != nil {
+		t.Fatalf("SendEmailOTP failed: %v", err)
+	}
+	if _, parseErr := public.ParseChallengeID(otpResp.GetChallengeId()); parseErr != nil {
+		t.Fatalf("SendEmailOTP challenge_id = %q, want chl_: %v", otpResp.GetChallengeId(), parseErr)
+	}
+
+	pkLoginResp, err := h.Auth.BeginPasskeyLogin(t.Context(), &iamv1.BeginPasskeyLoginRequest{})
+	if err != nil {
+		t.Fatalf("BeginPasskeyLogin failed: %v", err)
+	}
+	if _, parseErr := public.ParseChallengeID(pkLoginResp.GetChallengeId()); parseErr != nil {
+		t.Fatalf("BeginPasskeyLogin challenge_id = %q, want chl_: %v", pkLoginResp.GetChallengeId(), parseErr)
+	}
+
+	pkRegResp, err := h.Account.BeginPasskeyRegistration(ctx, &iamv1.BeginPasskeyRegistrationRequest{})
+	if err != nil {
+		t.Fatalf("BeginPasskeyRegistration failed: %v", err)
+	}
+	if _, parseErr := public.ParseChallengeID(pkRegResp.GetChallengeId()); parseErr != nil {
+		t.Fatalf("BeginPasskeyRegistration challenge_id = %q, want chl_: %v", pkRegResp.GetChallengeId(), parseErr)
+	}
+
+	stepUpResp, err := h.Account.BeginStepUp(ctx, &iamv1.BeginStepUpRequest{})
+	if err != nil {
+		t.Fatalf("BeginStepUp failed: %v", err)
+	}
+	if _, parseErr := public.ParseChallengeID(stepUpResp.GetChallengeId()); parseErr != nil {
+		t.Fatalf("BeginStepUp challenge_id = %q, want chl_: %v", stepUpResp.GetChallengeId(), parseErr)
+	}
+
+	pkStepResp, err := h.Account.BeginPasskeyStepUp(ctx, &iamv1.BeginPasskeyStepUpRequest{})
+	if err != nil {
+		t.Fatalf("BeginPasskeyStepUp failed: %v", err)
+	}
+	if _, parseErr := public.ParseChallengeID(pkStepResp.GetChallengeId()); parseErr != nil {
+		t.Fatalf("BeginPasskeyStepUp challenge_id = %q, want chl_: %v", pkStepResp.GetChallengeId(), parseErr)
+	}
+
+	passkeysResp, err := h.Account.ListPasskeys(ctx, &iamv1.ListPasskeysRequest{})
+	if err != nil || len(passkeysResp.GetItems()) != 1 {
+		t.Fatalf("ListPasskeys = (%+v, %v)", passkeysResp, err)
+	}
+	if _, parseErr := public.ParsePasskeyID(passkeysResp.GetItems()[0].GetId()); parseErr != nil {
+		t.Fatalf("ListPasskeys id = %q, want pky_: %v", passkeysResp.GetItems()[0].GetId(), parseErr)
+	}
+
+	oauthResp, err := h.Account.ListOAuthIdentities(ctx, &iamv1.ListOAuthIdentitiesRequest{})
+	if err != nil || len(oauthResp.GetItems()) != 1 {
+		t.Fatalf("ListOAuthIdentities = (%+v, %v)", oauthResp, err)
+	}
+	if _, parseErr := public.ParseOAuthIdentityID(oauthResp.GetItems()[0].GetId()); parseErr != nil {
+		t.Fatalf("ListOAuthIdentities id = %q, want oai_: %v", oauthResp.GetItems()[0].GetId(), parseErr)
+	}
+
+	beginEmailResp, err := h.Account.BeginEmailChange(ctx, &iamv1.BeginEmailChangeRequest{NewEmail: "new@memoh.ai"})
+	if err != nil {
+		t.Fatalf("BeginEmailChange failed: %v", err)
+	}
+	if _, parseErr := public.ParseEmailChangeID(beginEmailResp.GetRequestId()); parseErr != nil {
+		t.Fatalf("BeginEmailChange request_id = %q, want emc_: %v", beginEmailResp.GetRequestId(), parseErr)
+	}
+
+	// 2. VerifyEmailOTP maps bare UUID challenge_id to uuid.Nil() so anti-oracle service path rejects it.
+	bareUUID := uuid.NewV4().String()
+	if _, err = h.Auth.VerifyEmailOTP(t.Context(), &iamv1.VerifyEmailOTPRequest{ChallengeId: bareUUID}); err != nil {
+		t.Fatalf("VerifyEmailOTP(bare UUID) unexpected transport error: %v", err)
+	}
+	if stub.lastVerifyOTPIn.ChallengeID != uuid.Nil() {
+		t.Fatalf("VerifyEmailOTP decoded bare UUID %q to %s, want uuid.Nil()", bareUUID, stub.lastVerifyOTPIn.ChallengeID)
+	}
+	validChl := public.NewChallengeID()
+	if _, err = h.Auth.VerifyEmailOTP(t.Context(), &iamv1.VerifyEmailOTPRequest{ChallengeId: validChl.String()}); err != nil {
+		t.Fatalf("VerifyEmailOTP(chl_) unexpected error: %v", err)
+	}
+	if stub.lastVerifyOTPIn.ChallengeID != validChl.UUID() {
+		t.Fatalf("VerifyEmailOTP decoded chl_ to %s, want %s", stub.lastVerifyOTPIn.ChallengeID, validChl.UUID())
+	}
+
+	// 3. Bare UUIDs and mismatched prefixes are rejected across all strict typed-ID endpoints.
+	wrongPrefix := public.NewUserID().String()
+	for _, bad := range []string{bareUUID, wrongPrefix} {
+		if _, err = h.Account.RevokeSession(ctx, &iamv1.RevokeSessionRequest{SessionId: bad}); err == nil {
+			t.Fatalf("RevokeSession accepted invalid session_id %q", bad)
+		}
+		if _, err = h.Account.FinishPasskeyRegistration(ctx, &iamv1.FinishPasskeyRegistrationRequest{ChallengeId: bad}); err == nil {
+			t.Fatalf("FinishPasskeyRegistration accepted invalid challenge_id %q", bad)
+		}
+		if _, err = h.Account.RenamePasskey(ctx, &iamv1.RenamePasskeyRequest{PasskeyId: bad, Nickname: "x"}); err == nil {
+			t.Fatalf("RenamePasskey accepted invalid passkey_id %q", bad)
+		}
+		if _, err = h.Account.DeletePasskey(ctx, &iamv1.DeletePasskeyRequest{PasskeyId: bad}); err == nil {
+			t.Fatalf("DeletePasskey accepted invalid passkey_id %q", bad)
+		}
+		if _, err = h.Account.VerifyStepUp(ctx, &iamv1.VerifyStepUpRequest{ChallengeId: bad}); err == nil {
+			t.Fatalf("VerifyStepUp accepted invalid challenge_id %q", bad)
+		}
+		if _, err = h.Account.FinishPasskeyStepUp(ctx, &iamv1.FinishPasskeyStepUpRequest{ChallengeId: bad}); err == nil {
+			t.Fatalf("FinishPasskeyStepUp accepted invalid challenge_id %q", bad)
+		}
+		if _, err = h.Account.ConfirmEmailChange(ctx, &iamv1.ConfirmEmailChangeRequest{RequestId: bad}); err == nil {
+			t.Fatalf("ConfirmEmailChange accepted invalid request_id %q", bad)
+		}
+		if _, err = h.Auth.FinishPasskeyLogin(t.Context(), &iamv1.FinishPasskeyLoginRequest{ChallengeId: bad}); err == nil {
+			t.Fatalf("FinishPasskeyLogin accepted invalid challenge_id %q", bad)
+		}
+		if _, err = h.Auth.FinishPasskeyMFAChallenge(t.Context(), &iamv1.FinishPasskeyMFAChallengeRequest{ChallengeId: bad}); err == nil {
+			t.Fatalf("FinishPasskeyMFAChallenge accepted invalid challenge_id %q", bad)
+		}
+		if _, err = h.Credential.RotateTeamAPIKey(ctx, &iamv1.RotateTeamAPIKeyRequest{KeyId: bad}); err == nil {
+			t.Fatalf("RotateTeamAPIKey accepted invalid key_id %q", bad)
+		}
+		if _, err = h.Credential.RevokeTeamAPIKey(ctx, &iamv1.RevokeTeamAPIKeyRequest{KeyId: bad}); err == nil {
+			t.Fatalf("RevokeTeamAPIKey accepted invalid key_id %q", bad)
+		}
+		if _, err = h.Credential.RotatePersonalAccessToken(ctx, &iamv1.RotatePersonalAccessTokenRequest{TokenId: bad}); err == nil {
+			t.Fatalf("RotatePersonalAccessToken accepted invalid token_id %q", bad)
+		}
+		if _, err = h.Credential.RevokePersonalAccessToken(ctx, &iamv1.RevokePersonalAccessTokenRequest{TokenId: bad}); err == nil {
+			t.Fatalf("RevokePersonalAccessToken accepted invalid token_id %q", bad)
+		}
+	}
+
+	// 4. Canonical TypeIDs succeed on strict typed-ID endpoints and emit canonical TypeID outputs.
+	rotKeyResp, err := h.Credential.RotateTeamAPIKey(ctx, &iamv1.RotateTeamAPIKeyRequest{KeyId: public.NewTeamAPIKeyID().String()})
+	if err != nil {
+		t.Fatalf("RotateTeamAPIKey(tak_) failed: %v", err)
+	}
+	if _, parseErr := public.ParseTeamAPIKeyID(rotKeyResp.GetKey().GetId()); parseErr != nil {
+		t.Fatalf("RotateTeamAPIKey id = %q, want tak_: %v", rotKeyResp.GetKey().GetId(), parseErr)
+	}
+	if _, parseErr := public.ParseTeamAPIKeyID(rotKeyResp.GetKey().GetRotatedFromId()); parseErr != nil {
+		t.Fatalf("RotateTeamAPIKey rotated_from_id = %q, want tak_: %v", rotKeyResp.GetKey().GetRotatedFromId(), parseErr)
+	}
+
+	rotPATResp, err := h.Credential.RotatePersonalAccessToken(ctx, &iamv1.RotatePersonalAccessTokenRequest{TokenId: public.NewPersonalAccessTokenID().String()})
+	if err != nil {
+		t.Fatalf("RotatePersonalAccessToken(pat_) failed: %v", err)
+	}
+	if _, parseErr := public.ParsePersonalAccessTokenID(rotPATResp.GetToken().GetId()); parseErr != nil {
+		t.Fatalf("RotatePersonalAccessToken id = %q, want pat_: %v", rotPATResp.GetToken().GetId(), parseErr)
+	}
+	if _, parseErr := public.ParsePersonalAccessTokenID(rotPATResp.GetToken().GetRotatedFromId()); parseErr != nil {
+		t.Fatalf("RotatePersonalAccessToken rotated_from_id = %q, want pat_: %v", rotPATResp.GetToken().GetRotatedFromId(), parseErr)
 	}
 }

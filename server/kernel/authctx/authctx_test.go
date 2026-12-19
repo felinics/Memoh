@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/typeid"
 )
 
 type recordingTxTransactor struct {
@@ -140,7 +141,8 @@ func TestAuthorizeAccountAndTeamMachineVsHumanPlanes(t *testing.T) {
 
 	// Suspended team lifeline: permitted lifeline permissions pass while non-lifeline permissions fail with auth.team_suspended.
 	suspendedAC := authctxtest.Customer(uuid.Nil(), uuid.NewV7(), "iam:team:read", "resource:lifeline")
-	suspendedAC.CredentialID = "sess_susp"
+	suspendedAC.CredentialID = typeid.NewV7[testSessionPrefix]().String()
+	suspendedAC.SessionID = suspendedAC.CredentialID
 	suspendedAC.TeamStatus = "ACTIVE"
 	suspendedAC.TeamSuspended = true
 	suspendedCtx := authctx.WithContext(ctx, suspendedAC)
@@ -503,7 +505,7 @@ func TestRequireInteractiveStaffSessionEnforcesSessionAndBreakGlassPolicy(t *tes
 	patCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneStaff,
 		CredentialKind: authctx.CredentialStaffPAT,
-		CredentialID:   uuid.NewV7().String(),
+		CredentialID:   typeid.NewV7[testCredPrefix]().String(),
 		ActorID:        staffID,
 		StaffRole:      "OPS",
 		Permissions:    []authctx.Permission{authctx.StaffReadOnly},
@@ -519,7 +521,7 @@ func TestRequireInteractiveStaffSessionEnforcesSessionAndBreakGlassPolicy(t *tes
 	skCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneStaff,
 		CredentialKind: authctx.CredentialStaffServiceKey,
-		CredentialID:   staffID.String(),
+		CredentialID:   typeid.FromUUID[testCredPrefix](staffID).String(),
 		ActorID:        staffID,
 		StaffRole:      "SERVICE_KEY",
 		Permissions:    []authctx.Permission{authctx.StaffReadOnly},

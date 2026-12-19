@@ -401,7 +401,7 @@ func (s *Service) persistEmailStepUpChallengeTx(
 		return apperr.Wrap(codeErr, apperr.KindInternal, public.CodeStoreFailed, "failed to generate step-up OTP")
 	}
 	now := s.clock.Now()
-	challenge := public.SendEmailOTPResult{ChallengeID: uuid.NewV4(), ExpiresAt: now.Add(s.settings.OTPTTL)}
+	challenge := public.SendEmailOTPResult{ChallengeID: public.NewChallengeID().UUID(), ExpiresAt: now.Add(s.settings.OTPTTL)}
 	otpAgg, aggErr := domain.NewOTPChallenge(
 		challenge.ChallengeID, user.EmailNormalized, stepUpPurpose,
 		s.stepUpHMAC(challenge.ChallengeID, session.ID, user.EmailNormalized, code),

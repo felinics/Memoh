@@ -4,6 +4,7 @@ import (
 	"context"
 
 	templatev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
@@ -23,7 +24,7 @@ func (h *Handler) GetStatus(
 	}
 	return &templatev1.GetStatusResponse{
 		Status: "ok",
-		TeamId: ac.TeamID.String(),
+		TeamId: iampub.FormatTeamID(ac.TeamID),
 		Items:  toProtoItems(items),
 	}, nil
 }

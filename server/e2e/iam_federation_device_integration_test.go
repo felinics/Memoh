@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5"
@@ -513,7 +514,11 @@ func (f federationFixture) testDevice(t *testing.T) {
 	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeTeamForbidden)
 	approved, err := owner.ApproveDeviceAuthorization(harness.BrowserContext(ctx, owner), approval)
 	harness.Must(t, approved, err)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events e JOIN iam_device_authorizations d ON e.target_id=d.id::text WHERE e.action='iam.device.approve' AND d.device_code_sha256=$1 AND d.status='APPROVED'`, digest[:]), 1)
+	var deviceAuthUUID uuid.UUID
+	if scanErr := f.pg.QueryRow(ctx, `SELECT id FROM iam_device_authorizations WHERE device_code_sha256=$1 AND status='APPROVED'`, digest[:]).Scan(&deviceAuthUUID); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE action='iam.device.approve' AND target_id=$1`, iampub.FormatDeviceAuthorizationID(deviceAuthUUID)), 1)
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_personal_access_tokens WHERE user_id=$1`, ownerUUID), 0)
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT poll_interval_seconds FROM iam_device_authorizations WHERE device_code_sha256=$1`, digest[:]), 10)
 	if _, execErr := f.pg.Exec(ctx, `UPDATE iam_device_authorizations SET last_polled_at=now()-interval '11 seconds' WHERE device_code_sha256=$1`, digest[:]); execErr != nil {

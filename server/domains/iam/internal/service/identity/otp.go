@@ -82,7 +82,7 @@ func (s *Service) SendEmailOTP(ctx context.Context, in public.SendEmailOTPInput,
 		return public.SendEmailOTPResult{}, limitErr
 	}
 	now := s.clock.Now()
-	out := public.SendEmailOTPResult{ChallengeID: uuid.NewV4(), ExpiresAt: now.Add(s.settings.OTPTTL)}
+	out := public.SendEmailOTPResult{ChallengeID: public.NewChallengeID().UUID(), ExpiresAt: now.Add(s.settings.OTPTTL)}
 	code, err := crypto.RandomDigits(otpCodeDigits)
 	if err != nil {
 		return public.SendEmailOTPResult{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate OTP")
@@ -258,7 +258,7 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 			}
 			return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
 				ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorAnonymous, Action: shared.AuditOTPVerify,
-				TargetType: shared.AuditTargetOTPChallenge, TargetID: row.ID.String(),
+				TargetType: shared.AuditTargetOTPChallenge, TargetID: public.FormatChallengeID(row.ID),
 				Outcome: shared.SecurityOutcomeFailure, IPMasked: domain.MaskIP(in.ClientIP),
 			})
 		}

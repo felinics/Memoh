@@ -126,7 +126,7 @@ test("empty or missing SiteMeta.errorTracking returns Noop tracker with 0 transp
   assert.equal(mock.envelopes.length, 0);
 });
 
-test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and stamps optional cellId, principal UUIDs, and custom pathRedactors", async () => {
+test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and stamps optional cellId, principal IDs, and custom pathRedactors", async () => {
   const standaloneMock = createMockTransport();
   const standaloneTracker = initErrorTrackerFromSiteMeta(
     {
@@ -167,8 +167,8 @@ test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and st
   assert.equal(tracker.enabled, true);
 
   tracker.setPrincipal({
-    actorId: "0195a1b2-0000-7000-8000-000000000001",
-    teamId: "0195a1b3-0000-7000-8000-000000000002",
+    actorId: "usr_01j8examp1eaccnt0000000001",
+    teamId: "tm_01j8examp1eteam1d000000001",
     plane: "customer",
   });
 
@@ -192,12 +192,12 @@ test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and st
   assert.equal(event.release, "v2.1.0");
   assert.equal(event.tags?.edition, "cloud");
   assert.equal(event.tags?.cell_id, "cell-us-west-1");
-  assert.equal(event.tags?.["tenant.id"], "0195a1b3-0000-7000-8000-000000000002");
+  assert.equal(event.tags?.["tenant.id"], "tm_01j8examp1eteam1d000000001");
   assert.equal(event.tags?.["auth.plane"], "customer");
   assert.equal(event.tags?.safe_tag, "ok");
   assert.equal(event.tags?.api_token, "[REDACTED]");
 
-  assert.deepEqual(event.user, { id: "0195a1b2-0000-7000-8000-000000000001" });
+  assert.deepEqual(event.user, { id: "usr_01j8examp1eaccnt0000000001" });
 
   const exValue = event.exception?.values?.[0]?.value ?? "";
   assert.ok(!exValue.includes("123456:SECRET_TOKEN"), `path secret leaked: ${exValue}`);
@@ -224,7 +224,7 @@ test("scrubErrorEvent strips user PII, request cookies/headers/data/query values
     type: undefined,
     message: "failed GET /webhooks/tok-123/updates?token=secret123 Bearer abc.def.ghi",
     user: {
-      id: "0195a1b2-0000-7000-8000-000000000001",
+      id: "usr_01j8examp1eaccnt0000000001",
       email: "user@example.com",
       ip_address: "203.0.113.10",
       username: "alice",
@@ -241,7 +241,7 @@ test("scrubErrorEvent strips user PII, request cookies/headers/data/query values
     },
   });
 
-  assert.deepEqual(defaultScrubbed.user, { id: "0195a1b2-0000-7000-8000-000000000001" });
+  assert.deepEqual(defaultScrubbed.user, { id: "usr_01j8examp1eaccnt0000000001" });
   assert.equal(defaultScrubbed.request?.cookies, undefined);
   assert.equal(defaultScrubbed.request?.headers, undefined);
   assert.equal(defaultScrubbed.request?.data, undefined);

@@ -29,7 +29,7 @@ message ResolveAccessResponse {
 }
 
 message GetTeamLifecycleStateRequest {
-  // Team identifier (TypeID tm_... or raw UUID).
+  // Team identifier (canonical TypeID "tm_...").
   string team_id = 1;
 }
 
@@ -51,7 +51,7 @@ message GetTeamLifecycleStateResponse {
 }
 
 message GetUserLifecycleStateRequest {
-  // User identifier (TypeID usr_... or raw UUID).
+  // User identifier (canonical TypeID "usr_...").
   string user_id = 1;
 }
 

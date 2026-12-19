@@ -13,20 +13,31 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/typeid"
 )
 
-type optsCapturingGlobalTransactor struct {
-	inner      *dbtest.FakeGlobalTransactor
-	seenOpts   []*db.TxOptions
-	committed  int
-	rolledBack int
-}
+type (
+	testCredPrefix    struct{}
+	testSessionPrefix struct{}
+	testActorPrefix   struct{}
 
-type retryingGlobalTransactor struct {
-	failCommitAttempts int
-	attempts           int
-	commitErr          error
-}
+	optsCapturingGlobalTransactor struct {
+		inner      *dbtest.FakeGlobalTransactor
+		seenOpts   []*db.TxOptions
+		committed  int
+		rolledBack int
+	}
+
+	retryingGlobalTransactor struct {
+		failCommitAttempts int
+		attempts           int
+		commitErr          error
+	}
+)
+
+func (testCredPrefix) Prefix() string    { return "crd" }
+func (testSessionPrefix) Prefix() string { return "ses" }
+func (testActorPrefix) Prefix() string   { return "act" }
 
 func (g *optsCapturingGlobalTransactor) WithinGlobalRead(
 	ctx context.Context,
@@ -229,7 +240,7 @@ func TestResolveTeamAuditActorAndEnrichMetadata(t *testing.T) {
 	keyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialTeamAPIKey,
-		CredentialID:   keyID.String(),
+		CredentialID:   typeid.FromUUID[testCredPrefix](keyID).String(),
 		ActorID:        keyID,
 		TeamID:         teamID,
 	})
@@ -253,7 +264,7 @@ func TestResolveTeamAuditActorAndEnrichMetadata(t *testing.T) {
 	patCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialPAT,
-		CredentialID:   patID.String(),
+		CredentialID:   typeid.FromUUID[testCredPrefix](patID).String(),
 		ActorID:        sessionUserID,
 		TeamID:         teamID,
 	})
@@ -262,12 +273,28 @@ func TestResolveTeamAuditActorAndEnrichMetadata(t *testing.T) {
 		patActor.CredentialKind != authctx.CredentialPAT || patActor.OwnerUserID != sessionUserID {
 		t.Fatalf("unexpected PAT actor: %+v", patActor)
 	}
-	patMeta := authctx.EnrichTeamAuditMetadata(nil, patActor, func(u uuid.UUID) string { return "usr_" + u.String() })
-	if patMeta["credential_kind"] != string(authctx.CredentialPAT) || patMeta["owner_user_id"] != "usr_"+sessionUserID.String() {
+	wantOwnerID := typeid.FromUUID[testActorPrefix](sessionUserID).String()
+	patMeta := authctx.EnrichTeamAuditMetadata(nil, patActor, func(u uuid.UUID) string {
+		return typeid.FromUUID[testActorPrefix](u).String()
+	})
+	if patMeta["credential_kind"] != string(authctx.CredentialPAT) || patMeta["owner_user_id"] != wantOwnerID {
 		t.Fatalf("unexpected PAT metadata: %+v", patMeta)
 	}
 
-	// 5. Machine AuthContext without CredentialID falls back to ac.ActorID.
+	// 5. Bare UUID in CredentialID is ignored (strict TypeID decoding only) and falls back to ac.ActorID.
+	bareUUIDCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialPAT,
+		CredentialID:   patID.String(),
+		ActorID:        sessionUserID,
+		TeamID:         teamID,
+	})
+	bareActor := authctx.ResolveTeamAuditActor(bareUUIDCtx, fallbackUserID)
+	if bareActor.ActorType != string(authctx.PlaneMachine) || bareActor.ActorID != sessionUserID || bareActor.OwnerUserID != uuid.Nil() {
+		t.Fatalf("expected bare UUID CredentialID to be ignored in favor of ActorID, got %+v", bareActor)
+	}
+
+	// 6. Machine AuthContext without CredentialID falls back to ac.ActorID.
 	noCredIDCtx := authctxtest.WithMachine(t.Context(), keyID, teamID, authctx.CredentialTeamAPIKey)
 	noCredActor := authctx.ResolveTeamAuditActor(noCredIDCtx, fallbackUserID)
 	if noCredActor.ActorType != string(authctx.PlaneMachine) || noCredActor.ActorID != keyID || noCredActor.CredentialKind != authctx.CredentialTeamAPIKey {
@@ -282,7 +309,7 @@ func TestEnrichStaffAuditMetadata(t *testing.T) {
 		t.Fatalf("expected nil metadata for empty AuthContext, got %+v", got)
 	}
 
-	credID := uuid.NewV7().String()
+	credID := typeid.NewV7[testCredPrefix]().String()
 	ac := authctx.AuthContext{
 		Plane:          authctx.PlaneStaff,
 		CredentialKind: authctx.CredentialStaffServiceKey,
@@ -305,7 +332,7 @@ func TestEnrichStaffAuditMetadata(t *testing.T) {
 	bg := authctx.AuthContext{
 		Plane:          authctx.PlaneStaff,
 		CredentialKind: authctx.CredentialStaffSession,
-		CredentialID:   "sess-not-machine",
+		CredentialID:   typeid.NewV7[testSessionPrefix]().String(),
 		IsBreakGlass:   true,
 	}
 	bgMeta := authctx.EnrichStaffAuditMetadata(bg, nil)
@@ -321,7 +348,7 @@ func TestEnrichStaffAuditMetadata(t *testing.T) {
 func TestEnrichStaffAuditMetadataOverridesSpoofedProvenance(t *testing.T) {
 	t.Parallel()
 
-	serviceKeyID := uuid.NewV7().String()
+	serviceKeyID := typeid.NewV7[testCredPrefix]().String()
 	spoofed := func() map[string]any {
 		return map[string]any{
 			"credential_kind":  string(authctx.CredentialStaffSession),
@@ -362,7 +389,7 @@ func TestEnrichStaffAuditMetadataOverridesSpoofedProvenance(t *testing.T) {
 			ac: authctx.AuthContext{
 				Plane:          authctx.PlaneStaff,
 				CredentialKind: authctx.CredentialStaffSession,
-				CredentialID:   "sess-not-machine",
+				CredentialID:   typeid.NewV7[testSessionPrefix]().String(),
 				ActorID:        uuid.NewV7(),
 				IsBreakGlass:   true,
 			},

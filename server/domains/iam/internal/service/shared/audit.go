@@ -167,8 +167,7 @@ func (r *SecurityRecorder) EmitFactorAlert(
 	ctx context.Context,
 	tx db.GlobalTx,
 	user public.User,
-	action, targetType string,
-	id uuid.UUID,
+	action, targetType, targetID string,
 	kind public.SecurityAlertKind,
 	provider, newEmailMasked string,
 	now time.Time,
@@ -179,7 +178,7 @@ func (r *SecurityRecorder) EmitFactorAlert(
 	eventID := uuid.NewV7()
 	if err := r.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
 		ID: eventID, OccurredAt: now, ActorType: SecurityActorCustomer, ActorID: new(user.ID.UUID()),
-		Action: action, TargetType: targetType, TargetID: id.String(), Outcome: SecurityOutcomeSuccess,
+		Action: action, TargetType: targetType, TargetID: targetID, Outcome: SecurityOutcomeSuccess,
 	}); err != nil {
 		return err
 	}

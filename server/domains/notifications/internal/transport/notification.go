@@ -98,7 +98,7 @@ func (h *Handler) MarkInboxItemRead(
 	if err != nil {
 		return nil, err
 	}
-	itemID, err := parseTypedID(req.GetItemId(), fieldItemID, public.ParseInboxItemID, public.InboxItemIDFromUUID)
+	itemID, err := parseTypedID(req.GetItemId(), fieldItemID, public.ParseInboxItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,7 @@ func (h *Handler) DeleteInboxItem(
 	if err != nil {
 		return nil, err
 	}
-	itemID, err := parseTypedID(req.GetItemId(), fieldItemID, public.ParseInboxItemID, public.InboxItemIDFromUUID)
+	itemID, err := parseTypedID(req.GetItemId(), fieldItemID, public.ParseInboxItemID)
 	if err != nil {
 		return nil, err
 	}

@@ -52,7 +52,7 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 	})
 	custAuth := authctxtest.Customer(userID.UUID(), teamID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
 	custAuth.CredentialKind = authctx.CredentialSession
-	custAuth.SessionID = sessID.String()
+	custAuth.SessionID = public.FormatSessionID(sessID)
 	srv := rpckittest.NewEdgeServer(t, h.RegisterPublic,
 		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
 		rpckittest.WithHeaderAuth("Authorization", map[string]authctx.AuthContext{

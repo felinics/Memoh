@@ -168,7 +168,7 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 		CredentialKind: authctx.CredentialSession,
 		ActorID:        first.User.ID.UUID(),
 		TeamID:         defaultTeamID.UUID(),
-		SessionID:      first.Session.ID.String(),
+		SessionID:      public.FormatSessionID(first.Session.ID),
 		Permissions:    public.PermissionsForRole(public.RoleOwner),
 	})
 	issued, err := h.teamSvc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{
@@ -555,7 +555,7 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        owner.User.ID.UUID(),
 			TeamID:         owner.Membership.Team.ID.UUID(),
-			SessionID:      owner.Session.ID.String(),
+			SessionID:      public.FormatSessionID(owner.Session.ID),
 			Permissions:    public.PermissionsForRole(public.RoleOwner),
 		})
 

@@ -212,8 +212,8 @@ func ResolveCallerSession(ctx context.Context, userID public.UserID, explicitSes
 	if ac.Plane != authctx.PlaneCustomer || ac.ActorID != userID.UUID() || ac.SessionID == "" {
 		return uuid.Nil(), false, apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
 	}
-	id, err := uuid.Parse(ac.SessionID)
-	if err != nil || id == uuid.Nil() {
+	id, err := public.ParseSessionUUID(ac.SessionID)
+	if err != nil {
 		return uuid.Nil(), false, apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
 	}
 	return id, true, nil
@@ -420,7 +420,7 @@ func (h *SessionHelper) IssueBrowserSession(
 		ActorID:          new(user.ID.UUID()),
 		Action:           AuditSessionAuthenticated,
 		TargetType:       AuditTargetSession,
-		TargetID:         session.ID.String(),
+		TargetID:         public.FormatSessionID(session.ID),
 		Outcome:          SecurityOutcomeSuccess,
 		IPMasked:         session.IPMasked,
 		UserAgentSummary: session.UserAgentSummary,

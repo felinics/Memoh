@@ -62,9 +62,11 @@ func (c *Client) GetTeamLifecycleState(ctx context.Context, teamID public.TeamID
 	}
 	resolvedTeamID := teamID
 	if resp.GetTeamId() != "" {
-		if parsed, parseErr := public.ParseTeamUUID(resp.GetTeamId()); parseErr == nil {
-			resolvedTeamID = public.TeamIDFromUUID(parsed)
+		parsed, parseErr := public.ParseTeamUUID(resp.GetTeamId())
+		if parseErr != nil {
+			return public.TeamLifecycleState{}, fmt.Errorf("iam rpcclient GetTeamLifecycleState invalid team_id: %w", parseErr)
 		}
+		resolvedTeamID = public.TeamIDFromUUID(parsed)
 	}
 	return public.TeamLifecycleState{
 		Found:       resp.GetFound(),
@@ -93,9 +95,11 @@ func (c *Client) GetUserLifecycleState(ctx context.Context, userID public.UserID
 	}
 	resolvedUserID := userID
 	if resp.GetUserId() != "" {
-		if parsed, parseErr := public.ParseUserUUID(resp.GetUserId()); parseErr == nil {
-			resolvedUserID = public.UserIDFromUUID(parsed)
+		parsed, parseErr := public.ParseUserUUID(resp.GetUserId())
+		if parseErr != nil {
+			return public.UserLifecycleState{}, fmt.Errorf("iam rpcclient GetUserLifecycleState invalid user_id: %w", parseErr)
 		}
+		resolvedUserID = public.UserIDFromUUID(parsed)
 	}
 	return public.UserLifecycleState{
 		Found:       resp.GetFound(),

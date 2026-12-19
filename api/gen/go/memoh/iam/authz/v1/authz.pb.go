@@ -217,7 +217,7 @@ func (x *ResolveAccessResponse) GetCacheTtlSeconds() int32 {
 
 type GetTeamLifecycleStateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Team identifier (TypeID tm_... or raw UUID).
+	// Team identifier (canonical TypeID "tm_...").
 	TeamId        string `protobuf:"bytes,1,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -361,7 +361,7 @@ func (x *GetTeamLifecycleStateResponse) GetResolvedAt() *timestamppb.Timestamp {
 
 type GetUserLifecycleStateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// User identifier (TypeID usr_... or raw UUID).
+	// User identifier (canonical TypeID "usr_...").
 	UserId        string `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

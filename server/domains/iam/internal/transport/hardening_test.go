@@ -39,7 +39,7 @@ func TestTransferTeamOwnershipForbidsPATAndAllowsBrowserSession(t *testing.T) {
 	ownerID := public.NewUserID()
 	targetID := public.NewUserID()
 	browserAC := authctxtest.Customer(ownerID.UUID(), teamID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
-	browserAC.SessionID = uuid.NewV7().String()
+	browserAC.SessionID = public.NewSessionID().String()
 	srv := rpckittest.NewEdgeServer(
 		t,
 		h.RegisterPublic,
@@ -368,7 +368,7 @@ func TestDynamicSPIOAuthRoutesAndMFATicketCookieFallback(t *testing.T) {
 			fpCtx, fpInfo := connect.NewClientContext(t.Context())
 			fpInfo.RequestHeader().Set(httpkit.HeaderCookie, tc.wantCookieName+"="+mfaTicket)
 			if _, fpErr := authClient.FinishPasskeyMFAChallenge(fpCtx, &iamv1.FinishPasskeyMFAChallengeRequest{
-				ChallengeId: uuid.NewV4().String(), AssertionJson: `{}`,
+				ChallengeId: public.NewChallengeID().String(), AssertionJson: `{}`,
 			}); fpErr != nil || stub.lastPasskeyMFATk != mfaTicket {
 				t.Fatalf("FinishPasskeyMFAChallenge cookie fallback failed: ticket=%q err=%v", stub.lastPasskeyMFATk, fpErr)
 			}
@@ -539,7 +539,7 @@ func TestSignupCeremonyCookiesRedirectAndRetryablePreservation(t *testing.T) {
 	authClient := iamv1connect.NewAuthServiceClient(srv.ConnectClient())
 	otpCtx, otpInfo := connect.NewClientContext(t.Context())
 	otpResp, err := authClient.VerifyEmailOTP(otpCtx, &iamv1.VerifyEmailOTPRequest{
-		ChallengeId: uuid.NewV4().String(),
+		ChallengeId: public.NewChallengeID().String(),
 		Email:       "signup@example.com",
 		Code:        "123456",
 	})

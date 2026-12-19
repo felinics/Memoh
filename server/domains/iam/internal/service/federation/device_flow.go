@@ -150,7 +150,7 @@ func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.S
 			ActorID:    new(user.ID.UUID()),
 			Action:     shared.AuditDeviceApprove,
 			TargetType: shared.AuditTargetDeviceAuth,
-			TargetID:   rec.ID.String(),
+			TargetID:   public.FormatDeviceAuthorizationID(rec.ID),
 			Outcome:    shared.SecurityOutcomeSuccess,
 			IPMasked:   domain.MaskIP(clientIP),
 		})

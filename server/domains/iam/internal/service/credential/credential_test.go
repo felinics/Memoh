@@ -111,13 +111,16 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 		},
 	})
 
-	// 1. Account-level session carries SelfRead + ExtraAccountPermissions (SPI).
+	// 1. Account-level session carries SelfRead + ExtraAccountPermissions (SPI) and canonical ses_ IDs.
 	ac, err := svc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token: sessionToken,
 		Kind:  authctx.CredentialSession,
 	})
 	if err != nil {
 		t.Fatalf("ResolveCredential(session) failed: %v", err)
+	}
+	if _, sesErr := public.ParseSessionID(ac.SessionID); sesErr != nil || ac.CredentialID != ac.SessionID {
+		t.Fatalf("expected canonical ses_ SessionID/CredentialID, got session=%q cred=%q err=%v", ac.SessionID, ac.CredentialID, sesErr)
 	}
 	if !slices.Contains(ac.Permissions, authctx.SelfRead) || !slices.Contains(ac.Permissions, extPerm) {
 		t.Fatalf("expected account session permissions to include SelfRead + %s, got %v", extPerm, ac.Permissions)
@@ -635,12 +638,28 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testin
 	_, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: liveKey.Token, Kind: authctx.CredentialTeamAPIKey})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
 
-	// Matching-environment credentials resolve cleanly.
-	if _, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT}); err != nil {
+	// Matching-environment credentials resolve cleanly with canonical TypeID CredentialIDs and ResolveAccess outputs.
+	patAC, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT})
+	if err != nil {
 		t.Fatalf("testSvc ResolveCredential(testPAT) failed: %v", err)
 	}
-	if _, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTeamAPIKey}); err != nil {
+	if patAC.CredentialID != public.FormatPersonalAccessTokenID(testPAT.PAT.ID) {
+		t.Fatalf("PAT CredentialID = %q, want %q", patAC.CredentialID, public.FormatPersonalAccessTokenID(testPAT.PAT.ID))
+	}
+	keyAC, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTeamAPIKey})
+	if err != nil {
 		t.Fatalf("testSvc ResolveCredential(testKey) failed: %v", err)
+	}
+	wantKeyID := public.FormatTeamAPIKeyID(testKey.Key.ID)
+	if keyAC.CredentialID != wantKeyID {
+		t.Fatalf("TeamAPIKey CredentialID = %q, want %q", keyAC.CredentialID, wantKeyID)
+	}
+	accessRes, err := testSvc.ResolveAccess(t.Context(), ports.ResolveAccessInput{
+		BearerToken: testKey.Token,
+	})
+	if err != nil || !accessRes.Valid || !accessRes.Allowed ||
+		accessRes.CredentialID != wantKeyID || accessRes.ActorID != wantKeyID || accessRes.TeamID != team.ID.String() {
+		t.Fatalf("ResolveAccess(testKey) = (%+v, %v), want tak_/tm_ canonical TypeIDs", accessRes, err)
 	}
 
 	// 4. Rotating a foreign-environment credential is still refused.
@@ -1007,7 +1026,7 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 	}
 
 	// Seed a PAT and a Team API key using the live session.
-	pat, err := svc.CreatePersonalAccessToken(sessCtx(liveSess.ID.String()), public.CreatePersonalAccessTokenInput{
+	pat, err := svc.CreatePersonalAccessToken(sessCtx(public.FormatSessionID(liveSess.ID)), public.CreatePersonalAccessTokenInput{
 		UserID:    user.ID,
 		SessionID: liveSess.ID,
 		Name:      "live-pat",
@@ -1016,7 +1035,10 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 	if err != nil {
 		t.Fatalf("CreatePersonalAccessToken with live session failed: %v", err)
 	}
-	teamKey, err := svc.CreateTeamAPIKey(sessCtx(liveSess.ID.String()), public.CreateTeamAPIKeyInput{
+	if secEvts := st.SecurityEvents.Events(); len(secEvts) == 0 || secEvts[len(secEvts)-1].TargetID != public.FormatPersonalAccessTokenID(pat.PAT.ID) {
+		t.Fatalf("expected canonical pat_ target_id on PAT create security event, got %+v", secEvts)
+	}
+	teamKey, err := svc.CreateTeamAPIKey(sessCtx(public.FormatSessionID(liveSess.ID)), public.CreateTeamAPIKeyInput{
 		TeamID:    team.ID,
 		ActorID:   user.ID,
 		SessionID: liveSess.ID,
@@ -1027,15 +1049,16 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 		t.Fatalf("CreateTeamAPIKey with live session failed: %v", err)
 	}
 
-	// Revoked, expired, foreign-user, and empty interactive sessions must all be rejected in-tx.
+	// Revoked, expired, foreign-user, bare-UUID, and empty interactive sessions must all be rejected in-tx.
 	badCases := []struct {
 		name      string
 		ctxSessID string
 		explicit  uuid.UUID
 	}{
-		{name: "revoked_session", ctxSessID: revokedSess.ID.String(), explicit: revokedSess.ID},
-		{name: "expired_session", ctxSessID: expiredSess.ID.String(), explicit: expiredSess.ID},
-		{name: "foreign_session", ctxSessID: otherSess.ID.String(), explicit: otherSess.ID},
+		{name: "revoked_session", ctxSessID: public.FormatSessionID(revokedSess.ID), explicit: revokedSess.ID},
+		{name: "expired_session", ctxSessID: public.FormatSessionID(expiredSess.ID), explicit: expiredSess.ID},
+		{name: "foreign_session", ctxSessID: public.FormatSessionID(otherSess.ID), explicit: otherSess.ID},
+		{name: "bare_uuid_session", ctxSessID: liveSess.ID.String(), explicit: uuid.Nil()},
 		{name: "missing_session_id", ctxSessID: "", explicit: uuid.Nil()},
 	}
 	for _, tc := range badCases {

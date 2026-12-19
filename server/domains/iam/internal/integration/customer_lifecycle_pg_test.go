@@ -312,7 +312,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	before := mail.criticalCount()
 	suppressedResp, err := modeSwitchBrowser.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: inviteEmail})
 	okResult(t, err)
-	suppressedID, parseErr := uuid.Parse(suppressedResp.GetChallengeId())
+	suppressedID, parseErr := public.ParseChallengeUUID(suppressedResp.GetChallengeId())
 	okResult(t, parseErr)
 	if suppressedID == uuid.Nil() || !suppressedResp.GetExpiresAt().AsTime().After(time.Now()) || mail.criticalCount() != before {
 		t.Fatalf("suppressed branch sent a message or returned a distinguishable shape: %+v", suppressedResp)

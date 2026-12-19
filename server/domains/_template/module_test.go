@@ -13,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1/templatev1connect"
 	template "github.com/felinics/memoh/v2/server/domains/_template"
 	"github.com/felinics/memoh/v2/server/domains/_template/public"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -109,7 +110,7 @@ func TestModuleContractPlanesAuthAndLifecycle(t *testing.T) {
 	ownerInfo.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer valid-owner")
 	rawResp, err := client.GetStatus(ownerCtx, &templatev1.GetStatusRequest{})
 	resp := rpckittest.Must(t, rawResp, err)
-	if resp.GetStatus() != "ok" || resp.GetTeamId() != teamID.String() {
+	if resp.GetStatus() != "ok" || resp.GetTeamId() != iampub.FormatTeamID(teamID) {
 		t.Fatalf("unexpected GetStatus response: %+v", resp)
 	}
 }

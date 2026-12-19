@@ -220,9 +220,9 @@ func resolveAccessActorMeta(ac authctx.AuthContext) (string, string) {
 		return "", ""
 	}
 	if ac.CredentialKind == authctx.CredentialSession || ac.CredentialKind == authctx.CredentialPAT {
-		return string(public.UserActive), public.UserIDFromUUID(ac.ActorID).String()
+		return string(public.UserActive), public.FormatUserID(ac.ActorID)
 	}
-	return "", ac.ActorID.String()
+	return "", public.FormatTeamAPIKeyID(ac.ActorID)
 }
 
 func resolveAccessTeamMeta(ac authctx.AuthContext) (string, string) {
@@ -263,10 +263,11 @@ func (s *Service) resolveTeamKey(ctx context.Context, in public.CredentialReques
 		// Irreversibly revoked keys may be shed locally across replicas without risking stale denials on team unsuspend.
 		return authctx.AuthContext{}, resolved.Key.RevokedAt != nil, invalidCredential()
 	}
+	keyWireID := public.FormatTeamAPIKeyID(resolved.Key.ID)
 	ac := authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: in.Kind,
-		CredentialID:   resolved.Key.ID.String(),
+		CredentialID:   keyWireID,
 		ActorID:        resolved.Key.ID,
 		TeamID:         resolved.Key.TeamID.UUID(),
 		Permissions:    domain.IntersectPermissions(s.policy.RolePermissions(public.RoleOwner), resolved.Key.Scopes),
@@ -277,7 +278,7 @@ func (s *Service) resolveTeamKey(ctx context.Context, in public.CredentialReques
 			return touchInnerErr
 		}); touchErr != nil && s.logger != nil {
 			s.logger.DebugContext(ctx, "credential_touch_team_api_key_failed",
-				slog.String("credential_id", resolved.Key.ID.String()),
+				slog.String("credential_id", keyWireID),
 				slog.String("team_id", resolved.Key.TeamID.String()),
 				slog.String("error", touchErr.Error()),
 			)
@@ -332,10 +333,14 @@ func (s *Service) resolveUserCredential(ctx context.Context, in public.Credentia
 		return authctx.AuthContext{}, row.RevokedAt != nil, invalidCredential()
 	}
 
+	credID := public.FormatPersonalAccessTokenID(row.ID)
+	if in.Kind == authctx.CredentialSession {
+		credID = public.FormatSessionID(row.ID)
+	}
 	ac := authctx.AuthContext{
 		Plane:          authctx.PlaneCustomer,
 		CredentialKind: in.Kind,
-		CredentialID:   row.ID.String(),
+		CredentialID:   credID,
 		ActorID:        row.UserID.UUID(),
 	}
 	if in.Kind == authctx.CredentialSession {
@@ -479,9 +484,13 @@ func (s *Service) touchUserCredential(ctx context.Context, kind authctx.Credenti
 		})
 	}
 	if err != nil && s.logger != nil {
+		credID := public.FormatPersonalAccessTokenID(id)
+		if kind == authctx.CredentialSession {
+			credID = public.FormatSessionID(id)
+		}
 		s.logger.DebugContext(ctx, "credential_touch_user_failed",
 			slog.String("credential_kind", string(kind)),
-			slog.String("credential_id", id.String()),
+			slog.String("credential_id", credID),
 			slog.String("error", err.Error()),
 		)
 	}

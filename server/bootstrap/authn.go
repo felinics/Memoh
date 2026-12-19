@@ -332,11 +332,8 @@ func requestedTeam(r *http.Request, headerName string) (uuid.UUID, bool, error) 
 			"header must not be empty",
 		)
 	}
-	if id, err := iampub.ParseTeamID(value); err == nil && !id.IsZero() {
-		return id.UUID(), true, nil
-	}
-	id, err := uuid.Parse(value)
-	if err != nil || id == uuid.Nil() {
+	id, err := iampub.ParseTeamUUID(value)
+	if err != nil {
 		return uuid.Nil(), false, apperr.FieldError(
 			codeInvalidTeamHeader,
 			"malformed "+header+" header",

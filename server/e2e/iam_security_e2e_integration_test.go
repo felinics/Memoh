@@ -190,7 +190,11 @@ func (f securityE2EFixture) testPasskeyCeremonyAndCloneDefense(t *testing.T) {
 		_, unauthErr := cloneBrowser.GetMe(harness.BrowserContext(ctx, cloneBrowser), &iamv1.GetMeRequest{})
 		harness.AssertCode(t, unauthErr, connect.CodeUnauthenticated, "")
 	}
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id = $1 AND sign_count = 8`, key.GetId()), 1)
+	keyUUID, err := iampub.ParsePasskeyUUID(key.GetId())
+	if err != nil {
+		t.Fatalf("ParsePasskeyUUID(%q): %v", key.GetId(), err)
+	}
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id = $1 AND sign_count = 8`, keyUUID), 1)
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE action = 'iam.passkey.clone_detected' AND target_id = $1 AND outcome = 'failure'`, key.GetId()), 2)
 }
 
@@ -259,7 +263,11 @@ func (f securityE2EFixture) testOAuthInviteAndEmailChange(t *testing.T) {
 	if p := harness.Must(t, pendingAfter, err).GetPending(); p != nil {
 		t.Fatalf("expected nil pending email change after abort, got %+v", p)
 	}
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id = $1 AND status = 'CANCELED'`, changeID), 1)
+	changeUUID, err := iampub.ParseEmailChangeUUID(changeID)
+	if err != nil {
+		t.Fatalf("ParseEmailChangeUUID(%q): %v", changeID, err)
+	}
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id = $1 AND status = 'CANCELED'`, changeUUID), 1)
 	meAfterAbort, err := owner.GetMe(harness.BrowserContext(ctx, owner), &iamv1.GetMeRequest{})
 	if harness.Must(t, meAfterAbort, err).GetUser().GetEmail() != victimEmail {
 		t.Fatal("AbortPendingEmailChange unexpectedly invalidated active session or altered email")

@@ -254,7 +254,7 @@ func (h mockCredHandler) CreatePersonalAccessToken(ctx context.Context, req *iam
 		return nil, rpckit.ToConnectError(ctx, err)
 	}
 	return &iamv1.CreatePersonalAccessTokenResponse{
-		Token:    &iamv1.PersonalAccessToken{Id: uuid.NewV7().String(), Scopes: req.GetScopes(), ScopedTeamId: req.GetScopedTeamId()},
+		Token:    &iamv1.PersonalAccessToken{Id: iampub.NewPersonalAccessTokenID().String(), Scopes: req.GetScopes(), ScopedTeamId: req.GetScopedTeamId()},
 		RawToken: h.m.narrowPAT,
 	}, nil
 }

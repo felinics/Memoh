@@ -98,12 +98,13 @@ func (f lifecycleFixture) strongEmailChange(t *testing.T) {
 	f.assertLocatorAbsent(t, authctx.CredentialSession, otherDigest)
 
 	change, before := f.beginChange(t, owner, "  LIFECYCLE-New-Strong@EXAMPLE.NET  ", false)
+	changeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	code := f.mailer.WaitEmailChangeConfirm(t, before, newEmail).VerifyCode
 	link := extractFreezeLink(t, f.mailer.WaitSecurityAlert(t, before, oldEmail, iampub.SecurityAlertEmailChangeRequested).CancelURL)
 	if !strings.HasPrefix(link, iampub.EmailChangeCancelPath+"#mc_ecc_") {
 		t.Fatal("security alert did not contain a fragment-bound freeze link")
 	}
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING' AND old_email_code_hmac IS NULL`, change.GetRequestId()), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING' AND old_email_code_hmac IS NULL`, changeUUID), 1)
 	rotCtx, rotInfo := connect.NewClientContext(ctx)
 	rotated, err := owner.ConfirmEmailChange(harness.BrowserContext(rotCtx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: change.GetRequestId(), NewEmailCode: code})
 	harness.Must(t, rotated, err)
@@ -136,6 +137,7 @@ func (f lifecycleFixture) strongEmailChange(t *testing.T) {
 	other = harness.NewBrowser(t, f.server)
 	loginPasskey(t, f.pg, other, a, 0)
 	change, before = f.beginChange(t, owner, "lifecycle-freeze-target@example.net", false)
+	freezeChangeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	link = extractFreezeLink(t, f.mailer.WaitSecurityAlert(t, before, newEmail, iampub.SecurityAlertEmailChangeRequested).CancelURL)
 	// A preview hits the public endpoint but redirects cleanly without redeeming the fragment-bound token.
 	get, err := http.NewRequestWithContext(ctx, http.MethodGet, f.server.URL+link, nil)
@@ -154,7 +156,7 @@ func (f lifecycleFixture) strongEmailChange(t *testing.T) {
 	if page.StatusCode != http.StatusSeeOther || page.Header.Get("Referrer-Policy") != "no-referrer" || !strings.Contains(page.Header.Get("Location"), "?status=confirm") {
 		t.Fatalf("unexpected freeze redirect response: status=%d location=%q", page.StatusCode, page.Header.Get("Location"))
 	}
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING'`, change.GetRequestId()), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING'`, freezeChangeUUID), 1)
 	_, token, _ := strings.Cut(link, "#")
 	otherDigest = browserSessionDigest(t, other)
 	f.assertLocatorAbsent(t, authctx.CredentialSession, otherDigest)
@@ -170,8 +172,8 @@ func (f lifecycleFixture) strongEmailChange(t *testing.T) {
 	}
 	frozen, err = anonymous.CancelEmailChange(harness.BrowserContext(ctx, anonymous), cancel)
 	harness.Must(t, frozen, err)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='CANCELED'`, change.GetRequestId()), 1)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE target_id=$1 AND action='iam.user.email_change_canceled'`, userID), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='CANCELED'`, freezeChangeUUID), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE target_id=$1 AND action='iam.user.email_change_canceled'`, login.GetUser().GetId()), 1)
 }
 
 func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
@@ -185,27 +187,30 @@ func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
 	f.emailStepUp(t, owner, oldEmail)
 	assertBrowserSession(t, f.pg, owner, "AAL1", true)
 	collision, _ := f.beginChange(t, owner, takenEmail, true)
+	collisionUUID := mustEmailChangeUUID(t, collision.GetRequestId())
 	admin := f.adminRO.RawPool()
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind'=$4`, events.OutboxEventJobKind, iampub.EventSecurityAlertV1, takenUserID, string(iampub.SecurityAlertEmailChangeCollision)), 1)
 	eventuallyCount(t, admin, `SELECT count(*) FROM notif_inbox_items WHERE recipient_user_id=$1 AND category='SECURITY'`, 1, takenUserID)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 OR new_email_normalized=$2`, collision.GetRequestId(), takenEmail), 0)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 OR new_email_normalized=$2`, collisionUUID, takenEmail), 0)
 	_, err := owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: collision.GetRequestId(), NewEmailCode: "123456"})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
 
 	change, before := f.beginChange(t, owner, newEmail, true)
+	changeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	newCode := f.mailer.WaitEmailChangeConfirm(t, before, newEmail).VerifyCode
 	oldCode := f.mailer.WaitEmailChangeConfirm(t, before, oldEmail).VerifyCode
 	proof := &iamv1.ConfirmEmailChangeRequest{RequestId: change.GetRequestId(), NewEmailCode: newCode}
 	_, err = owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), proof)
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING' AND attempts=1`, change.GetRequestId()), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING' AND attempts=1`, changeUUID), 1)
 	proof.OldEmailCode = &oldCode
 	confirmed, err := owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), proof)
 	harness.Must(t, confirmed, err)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='COMPLETED' AND old_email_confirmed_at IS NOT NULL AND new_email_confirmed_at IS NOT NULL`, change.GetRequestId()), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='COMPLETED' AND old_email_confirmed_at IS NOT NULL AND new_email_confirmed_at IS NOT NULL`, changeUUID), 1)
 
 	const racedEmail = "lifecycle-raced@example.org"
 	change, before = f.beginChange(t, owner, racedEmail, true)
+	racedChangeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	newCode = f.mailer.WaitEmailChangeConfirm(t, before, racedEmail).VerifyCode
 	oldCode = f.mailer.WaitEmailChangeConfirm(t, before, newEmail).VerifyCode
 	harness.LoginWithMailer(t, harness.NewBrowser(t, f.server), f.mailer, racedEmail, "")
@@ -217,7 +222,7 @@ func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
 	if !bytes.Equal(digest, browserSessionDigest(t, owner)) {
 		t.Fatal("failed cutover rotated the session")
 	}
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING'`, change.GetRequestId()), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING'`, racedChangeUUID), 1)
 	for range 5 {
 		_, confirmErr := owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: change.GetRequestId(), NewEmailCode: "wrong"})
 		harness.AssertCode(t, confirmErr, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
@@ -226,7 +231,7 @@ func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
 		RequestId: change.GetRequestId(), NewEmailCode: newCode, OldEmailCode: &oldCode,
 	})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND attempts=max_attempts`, change.GetRequestId()), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND attempts=max_attempts`, racedChangeUUID), 1)
 }
 
 func (f lifecycleFixture) teamLifecycle(t *testing.T) {
@@ -294,7 +299,11 @@ func (f lifecycleFixture) teamLifecycle(t *testing.T) {
 		return f.completedPurgeJobs(t, teamID) == 2
 	})
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_teams WHERE id=$1 AND status='DELETED'`, teamID), 1)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_team_api_keys WHERE id=$1 AND revoked_at IS NOT NULL`, key.GetKey().GetId()), 1)
+	keyUUID, err := iampub.ParseTeamAPIKeyUUID(key.GetKey().GetId())
+	if err != nil {
+		t.Fatalf("ParseTeamAPIKeyUUID(%q): %v", key.GetKey().GetId(), err)
+	}
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_team_api_keys WHERE id=$1 AND revoked_at IS NOT NULL`, keyUUID), 1)
 	invitationUUID, err := iampub.ParseTeamInvitationUUID(invitation.GetId())
 	if err != nil {
 		t.Fatalf("ParseTeamInvitationUUID(%q): %v", invitation.GetId(), err)
@@ -383,7 +392,7 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 	_, err = harness.NewBrowser(t, f.server).GetMe(harness.MachineContext(ctx, pat, ""), patReq)
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, "")
 	f.assertLocatorAbsent(t, authctx.CredentialPAT, patDigest[:])
-	f.assertErasedAccount(t, userID, email, name, change.GetRequestId())
+	f.assertErasedAccount(t, userID, email, name, mustEmailChangeUUID(t, change.GetRequestId()))
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM "iam_team_members" WHERE user_id=$1`, userID), 0)
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.team.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$2`, events.OutboxEventJobKind, userID), 2)
 	eventuallyCount(
@@ -417,7 +426,7 @@ func (f lifecycleFixture) seedErasureRecords(t *testing.T, userID, email, name s
 	f.execActor(t, userID, `INSERT INTO notif_preferences (id, user_id, category, channel, enabled) VALUES ($1, $2, 'OPERATIONAL', 'in_app', false)`, uuid.NewV7(), userID)
 }
 
-func (f lifecycleFixture) assertErasedAccount(t *testing.T, id, email, name, changeID string) {
+func (f lifecycleFixture) assertErasedAccount(t *testing.T, id, email, name string, changeID uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_users WHERE id=$1 AND status='DELETED_TOMBSTONE' AND email=$2
@@ -479,6 +488,15 @@ func (f lifecycleFixture) execScoped(t *testing.T, scopeQuery, scopeArg, query s
 	}
 }
 
+func mustEmailChangeUUID(t *testing.T, id string) uuid.UUID {
+	t.Helper()
+	parsed, err := iampub.ParseEmailChangeUUID(id)
+	if err != nil {
+		t.Fatalf("ParseEmailChangeUUID(%q): %v", id, err)
+	}
+	return parsed
+}
+
 func customerTeamUUID(t *testing.T, id string) uuid.UUID {
 	t.Helper()
 	team, err := iampub.ParseTeamID(id)
@@ -493,8 +511,8 @@ func (f lifecycleFixture) beginChange(t *testing.T, browser harness.Browser, ema
 	before := f.mailer.Count()
 	resp, err := browser.BeginEmailChange(harness.BrowserContext(t.Context(), browser), &iamv1.BeginEmailChangeRequest{NewEmail: email})
 	out := harness.Must(t, resp, err)
-	if id, err := uuid.Parse(out.GetRequestId()); err != nil || id == uuid.Nil() {
-		t.Fatal("email change did not return a random request ID")
+	if _, err := iampub.ParseEmailChangeID(out.GetRequestId()); err != nil {
+		t.Fatalf("email change did not return a canonical emc_ request ID: %q (%v)", out.GetRequestId(), err)
 	}
 	if left := time.Until(out.GetExpiresAt().AsTime()); left < 19*time.Minute || left > 20*time.Minute || out.GetRequiresOldEmailConfirmation() != oldConfirmation {
 		t.Fatal("unexpected email change expiration or confirmation track")

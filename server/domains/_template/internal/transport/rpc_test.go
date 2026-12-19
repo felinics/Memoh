@@ -13,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1/templatev1connect"
 	"github.com/felinics/memoh/v2/server/domains/_template/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/_template/public"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
@@ -86,10 +87,14 @@ func TestHandlerGetStatusEnforcesTeamScope(t *testing.T) {
 	if svc.gotTeamID != teamID || svc.gotLimit != pagination.DefaultPageSize {
 		t.Fatalf("got (team=%s, limit=%d), want (team=%s, limit=%d)", svc.gotTeamID, svc.gotLimit, teamID, pagination.DefaultPageSize)
 	}
-	if resp.GetStatus() != "ok" || resp.GetTeamId() != teamID.String() {
+	if resp.GetStatus() != "ok" || resp.GetTeamId() != iampub.FormatTeamID(teamID) {
 		t.Fatalf("unexpected GetStatus response: %+v", resp)
 	}
-	if len(resp.GetItems()) != 1 || resp.GetItems()[0].GetId() != itemID.String() || resp.GetItems()[0].GetName() != "Team Visible Item" {
+	if len(resp.GetItems()) != 1 ||
+		resp.GetItems()[0].GetId() != itemID.String() ||
+		resp.GetItems()[0].GetTeamId() != iampub.FormatTeamID(teamID) ||
+		resp.GetItems()[0].GetCreatedBy() != iampub.FormatUserID(actorID) ||
+		resp.GetItems()[0].GetName() != "Team Visible Item" {
 		t.Fatalf("unexpected GetStatus items: %+v", resp.GetItems())
 	}
 }

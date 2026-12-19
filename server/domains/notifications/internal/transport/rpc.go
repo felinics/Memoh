@@ -145,7 +145,6 @@ func optionalCategoryPtr(cat public.Category, ok bool) *public.Category {
 func parseTypedID[T interface{ IsZero() bool }](
 	raw, field string,
 	parse func(string) (T, error),
-	fromUUID func(uuid.UUID) T,
 ) (T, error) {
 	var zero T
 	trimmed := strings.TrimSpace(raw)
@@ -158,11 +157,8 @@ func parseTypedID[T interface{ IsZero() bool }](
 			field+" is required",
 		)
 	}
-	if id, err := parse(trimmed); err == nil && !id.IsZero() {
-		return id, nil
-	}
-	u, err := uuid.Parse(trimmed)
-	if err != nil || u == uuid.Nil() {
+	id, err := parse(trimmed)
+	if err != nil || id.IsZero() {
 		return zero, apperr.FieldError(
 			public.CodeInvalidInput,
 			"invalid "+field,
@@ -171,7 +167,7 @@ func parseTypedID[T interface{ IsZero() bool }](
 			"must be a valid identifier",
 		)
 	}
-	return fromUUID(u), nil
+	return id, nil
 }
 
 func fromProtoReadStateFilter(f notificationsv1.ReadStateFilter) (public.ReadStateFilter, error) {

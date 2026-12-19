@@ -18,9 +18,9 @@ func NewItemID() ItemID {
 	return typeid.NewV7[itemPrefix]()
 }
 
-// ParseItemID parses a "tpl_<base32>" string into an ItemID.
+// ParseItemID strictly parses a non-empty, non-zero "tpl_<base32>" string into an ItemID.
 func ParseItemID(s string) (ItemID, error) {
-	return typeid.Parse[itemPrefix](s)
+	return typeid.ParseStrict[itemPrefix](s)
 }
 
 // ItemIDFromUUID wraps a raw stdlib uuid.UUID as an ItemID.

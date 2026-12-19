@@ -70,7 +70,7 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
   it('keeps the settings card compact at rest and runs email change as a two-step dialog', async () => {
     const user = userEvent.setup();
     mocks.beginEmailChange.mockResolvedValue({
-      requestId: '01950000-0000-7000-8000-000000000010',
+      requestId: 'emc_01j8examp1eemc000000000001',
       requiresOldEmailConfirmation: false,
       expiresAt: create(TimestampSchema, { seconds: 1735690800n, nanos: 0 }),
     });
@@ -115,7 +115,7 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Confirm email change' }));
     await waitFor(() => {
       expect(mocks.confirmEmailChange).toHaveBeenCalledWith({
-        requestId: '01950000-0000-7000-8000-000000000010',
+        requestId: 'emc_01j8examp1eemc000000000001',
         newEmailCode: '123456',
         oldEmailCode: undefined,
       });
@@ -126,7 +126,7 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
     const user = userEvent.setup();
     mocks.getPendingEmailChange.mockResolvedValue({
       pending: create(PendingEmailChangeSchema, {
-        requestId: '01950000-0000-7000-8000-000000000011',
+        requestId: 'emc_01j8examp1eemc000000000002',
         newEmail: 'next@example.com',
         requiresOldEmailConfirm: true,
         expiresAt: create(TimestampSchema, { seconds: 1735690800n, nanos: 0 }),
@@ -221,7 +221,7 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
       defaultOptions: { queries: { retry: false } },
     });
     const accountUser = create(UserSchema, {
-      id: 'usr_01950000-0000-7000-8000-000000000001',
+      id: 'usr_01j8examp1eaccnt0000000001',
       email: 'selfhost-oidc@example.com',
       displayName: 'Selfhost Owner',
       locale: 'en-US',
@@ -250,7 +250,7 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
       defaultOptions: { queries: { retry: false } },
     });
     const accountUser = create(UserSchema, {
-      id: 'usr_01950000-0000-7000-8000-000000000002',
+      id: 'usr_01j8examp1eaccnt0000000002',
       email: 'no-name@example.com',
       displayName: '',
       locale: 'en-US',

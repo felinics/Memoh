@@ -21,10 +21,12 @@ const (
 	maxExtraInviteTeams    = 100
 	extraSessionAAL2Stride = 3
 
-	targetTypeSession   = "SESSION"
-	targetTypeUser      = "USER"
-	outcomeFailure      = "failure"
-	inviteStatusExpired = "EXPIRED"
+	targetTypeSession      = "SESSION"
+	targetTypeUser         = "USER"
+	targetTypeOTPChallenge = "OTP_CHALLENGE"
+	targetTypePasskey      = "PASSKEY"
+	outcomeFailure         = "failure"
+	inviteStatusExpired    = "EXPIRED"
 )
 
 var (
@@ -56,17 +58,17 @@ var (
 
 	securityEventCatalog = []securityEventTemplate{
 		{action: "iam.session.authenticated", targetType: targetTypeSession, outcome: outcomeSuccess, teamScoped: true},
-		{action: "iam.otp.verify", targetType: "OTP_CHALLENGE", outcome: outcomeSuccess, teamScoped: true},
+		{action: "iam.otp.verify", targetType: targetTypeOTPChallenge, outcome: outcomeSuccess, teamScoped: true},
 		{action: "iam.oauth.link", targetType: "OAUTH_IDENTITY", outcome: outcomeSuccess, teamScoped: true},
-		{action: "iam.passkey.register", targetType: "PASSKEY", outcome: outcomeSuccess},
+		{action: "iam.passkey.register", targetType: targetTypePasskey, outcome: outcomeSuccess},
 		{action: "iam.pat.create", targetType: "PERSONAL_ACCESS_TOKEN", outcome: outcomeSuccess},
 		{action: "iam.session.revoke", targetType: targetTypeSession, outcome: outcomeSuccess, teamScoped: true},
 		{action: "iam.totp.enable", targetType: "TOTP_FACTOR", outcome: outcomeSuccess},
 		{action: "iam.password.change", targetType: targetTypeUser, outcome: outcomeSuccess, teamScoped: true},
-		{action: "iam.otp.verify", targetType: "OTP_CHALLENGE", outcome: outcomeFailure, reason: "invalid_otp_code", anonymous: true},
+		{action: "iam.otp.verify", targetType: targetTypeOTPChallenge, outcome: outcomeFailure, reason: "invalid_otp_code", anonymous: true},
 		{action: "iam.password.login", targetType: targetTypeUser, outcome: outcomeFailure, reason: "invalid_credentials", anonymous: true},
 		{action: "iam.password.login", targetType: targetTypeUser, outcome: "denied", reason: "user_suspended", suspended: true},
-		{action: "iam.passkey.clone_detected", targetType: "PASSKEY", outcome: outcomeFailure, reason: "cloned_authenticator_counter"},
+		{action: "iam.passkey.clone_detected", targetType: targetTypePasskey, outcome: outcomeFailure, reason: "cloned_authenticator_counter"},
 	}
 )
 
@@ -517,7 +519,7 @@ func seedIAMSecurityEvents(ctx context.Context, tx pgx.Tx, plan iamSeedPlan) (in
 		id := anchorOrGenUUID(plan.gen, 0x400, i+1, "security-event", strconv.Itoa(i+1))
 		actorType, actorPtr, teamPtr := pickSecurityEventActor(rng, tpl, activeUsers, suspendedUsers, plan.teams)
 		occurredAt := securityEventTimestamp(i, total, recentCount, plan.refNow)
-		targetID := fmt.Sprintf("target-%04d", i+1)
+		targetID := securityEventTargetID(plan.gen, tpl.targetType, actorPtr, i+1)
 		metaJSON := fmt.Sprintf(`{"seed_index":%d,"profile":%q}`, i+1, plan.spec.Profile)
 		requestID := securityEventRequestID(plan.gen, i+1)
 		traceID := securityEventTraceID(plan.gen, i+1)
@@ -664,6 +666,33 @@ func anchorOrGenUUID(gen *Generator, group uint16, seq int, scope, key string) u
 		return DeterministicUUIDv7(group, uint32(seq)) //nolint:gosec // seq is bounded by MaxSpecCount.
 	}
 	return gen.UUID(scope, key)
+}
+
+func securityEventTargetID(gen *Generator, targetType string, actorPtr *uuid.UUID, seq int) string {
+	seqKey := strconv.Itoa(seq)
+	switch targetType {
+	case targetTypeSession:
+		return iampub.FormatSessionID(gen.UUID("security-event-target-ses", seqKey))
+	case targetTypeOTPChallenge:
+		return iampub.FormatChallengeID(gen.UUID("security-event-target-chl", seqKey))
+	case "OAUTH_IDENTITY":
+		return iampub.FormatOAuthIdentityID(gen.UUID("security-event-target-oai", seqKey))
+	case targetTypePasskey:
+		return iampub.FormatPasskeyID(gen.UUID("security-event-target-pky", seqKey))
+	case "PERSONAL_ACCESS_TOKEN":
+		return iampub.FormatPersonalAccessTokenID(gen.UUID("security-event-target-pat", seqKey))
+	case "EMAIL_CHANGE":
+		return iampub.FormatEmailChangeID(gen.UUID("security-event-target-emc", seqKey))
+	case "DEVICE_AUTHORIZATION":
+		return iampub.FormatDeviceAuthorizationID(gen.UUID("security-event-target-dva", seqKey))
+	case targetTypeUser, "TOTP_FACTOR":
+		if actorPtr != nil && *actorPtr != uuid.Nil() {
+			return iampub.FormatUserID(*actorPtr)
+		}
+		return iampub.FormatUserID(gen.UUID("security-event-target-usr", seqKey))
+	default:
+		return iampub.FormatUserID(gen.UUID("security-event-target-usr", seqKey))
+	}
 }
 
 func securityEventRequestID(gen *Generator, seq int) string {

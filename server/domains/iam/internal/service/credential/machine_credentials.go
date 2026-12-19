@@ -79,7 +79,7 @@ func (s *Service) CreateTeamAPIKey(ctx context.Context, in public.CreateTeamAPIK
 		if createErr != nil {
 			return createErr
 		}
-		return s.security.RecordTeamAudit(txCtx, tx, in.TeamID, in.ActorID, shared.AuditTeamKeyCreate, shared.AuditTargetTeamAPIKey, key.ID.String(), nil)
+		return s.security.RecordTeamAudit(txCtx, tx, in.TeamID, in.ActorID, shared.AuditTeamKeyCreate, shared.AuditTargetTeamAPIKey, public.FormatTeamAPIKeyID(key.ID), nil)
 	})
 	if err != nil {
 		return public.IssuedTeamAPIKey{}, err
@@ -187,7 +187,7 @@ func (s *Service) RotateTeamAPIKey(ctx context.Context, actor public.TeamActor, 
 			return rotErr
 		}
 		token = raw
-		return s.security.RecordTeamAudit(txCtx, tx, actor.TeamID, actor.ActorID, shared.AuditTeamKeyRotate, shared.AuditTargetTeamAPIKey, key.ID.String(), nil)
+		return s.security.RecordTeamAudit(txCtx, tx, actor.TeamID, actor.ActorID, shared.AuditTeamKeyRotate, shared.AuditTargetTeamAPIKey, public.FormatTeamAPIKeyID(key.ID), nil)
 	})
 	if err != nil {
 		return public.IssuedTeamAPIKey{}, err
@@ -214,7 +214,7 @@ func (s *Service) RevokeTeamAPIKey(ctx context.Context, actor public.TeamActor, 
 		if err != nil {
 			return err
 		}
-		return s.security.RecordTeamAudit(txCtx, tx, actor.TeamID, actor.ActorID, shared.AuditTeamKeyRevoke, shared.AuditTargetTeamAPIKey, id.String(), nil)
+		return s.security.RecordTeamAudit(txCtx, tx, actor.TeamID, actor.ActorID, shared.AuditTeamKeyRevoke, shared.AuditTargetTeamAPIKey, public.FormatTeamAPIKeyID(id), nil)
 	})
 	if err == nil {
 		s.lastUsed.forget(digest)
@@ -552,7 +552,7 @@ func (s *Service) RevokePersonalAccessToken(ctx context.Context, user public.Use
 func (s *Service) recordPAT(ctx context.Context, tx db.GlobalTx, user public.UserID, id uuid.UUID, action string, now time.Time) error {
 	return s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
 		ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(user.UUID()),
-		Action: action, TargetType: shared.AuditTargetPAT, TargetID: id.String(), Outcome: shared.SecurityOutcomeSuccess,
+		Action: action, TargetType: shared.AuditTargetPAT, TargetID: public.FormatPersonalAccessTokenID(id), Outcome: shared.SecurityOutcomeSuccess,
 	})
 }
 

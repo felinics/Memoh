@@ -109,6 +109,16 @@ func TestClientLifecycleReadRoundTrip(t *testing.T) {
 		t.Fatalf("GetUserLifecycleState unexpected result: (%+v, %v)", gotUser, err)
 	}
 
+	// Bare UUID returned on the wire is strictly rejected.
+	stub.teamResp.TeamId = teamID.UUID().String()
+	if _, bareErr := cli.GetTeamLifecycleState(t.Context(), teamID); bareErr == nil {
+		t.Fatal("expected GetTeamLifecycleState to reject bare UUID in response team_id")
+	}
+	stub.userResp.UserId = userID.UUID().String()
+	if _, bareErr := cli.GetUserLifecycleState(t.Context(), userID); bareErr == nil {
+		t.Fatal("expected GetUserLifecycleState to reject bare UUID in response user_id")
+	}
+
 	// Invalid client config fails closed.
 	if _, cfgErr := rpcclient.New(rpckit.ClientConfig{}); cfgErr == nil {
 		t.Fatal("expected rpcclient.New to reject empty ClientConfig")

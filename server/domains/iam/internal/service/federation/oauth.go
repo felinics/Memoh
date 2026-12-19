@@ -178,7 +178,7 @@ func (s *Service) UnlinkOAuthIdentity(ctx context.Context, actor public.SessionA
 		}
 		return s.security.EmitFactorAlert(
 			txCtx, tx, user,
-			shared.AuditOAuthUnlink, shared.AuditTargetOAuthIdentity, deletedIDs[0],
+			shared.AuditOAuthUnlink, shared.AuditTargetOAuthIdentity, public.FormatOAuthIdentityID(deletedIDs[0]),
 			public.SecurityAlertOAuthUnlinked, normalized, "", now,
 		)
 	})
@@ -295,7 +295,7 @@ func (s *Service) finishOAuthLink(ctx context.Context, stateRow ports.OAuthState
 		}
 		return s.security.EmitFactorAlert(
 			txCtx, tx, user,
-			shared.AuditOAuthLink, shared.AuditTargetOAuthIdentity, link.ID,
+			shared.AuditOAuthLink, shared.AuditTargetOAuthIdentity, public.FormatOAuthIdentityID(link.ID),
 			public.SecurityAlertOAuthLinked, providerName, "", now,
 		)
 	})
@@ -484,7 +484,7 @@ func (s *Service) loginMatchedEmailUser(
 	}
 	if alertErr := s.security.EmitFactorAlert(
 		ctx, tx, locked,
-		shared.AuditOAuthLink, shared.AuditTargetOAuthIdentity, link.ID,
+		shared.AuditOAuthLink, shared.AuditTargetOAuthIdentity, public.FormatOAuthIdentityID(link.ID),
 		public.SecurityAlertOAuthLinked, provider.Name(), "", now,
 	); alertErr != nil {
 		return public.LoginResult{}, false, factor.MFAGate{}, nil, alertErr

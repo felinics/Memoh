@@ -88,7 +88,7 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 		CredentialKind: authctx.CredentialSession,
 		ActorID:        owner.ID.UUID(),
 		TeamID:         defaultTeamID.UUID(),
-		SessionID:      ownerSess.ID.String(),
+		SessionID:      public.FormatSessionID(ownerSess.ID),
 		Permissions:    public.PermissionsForRole(public.RoleOwner),
 	})
 

@@ -317,7 +317,7 @@ func TestInvitationDedupResendGetCurrentTeamRoleAndNegativeLimit(t *testing.T) {
 		CredentialKind: authctx.CredentialSession,
 		ActorID:        owner.ID.UUID(),
 		TeamID:         teamID.UUID(),
-		SessionID:      ownerSess.ID.String(),
+		SessionID:      public.FormatSessionID(ownerSess.ID),
 		Permissions:    public.PermissionsForRole(public.RoleOwner),
 	})
 	gotTeam, gotRole, err := svc.GetCurrentTeam(ownerCtx, teamID)
@@ -603,7 +603,7 @@ func TestCreateInvitationEnforcesAllowTeamInviteSignupPolicy(t *testing.T) {
 		CredentialKind: authctx.CredentialSession,
 		ActorID:        owner.ID.UUID(),
 		TeamID:         created.Team.ID.UUID(),
-		SessionID:      ownerSess.ID.String(),
+		SessionID:      public.FormatSessionID(ownerSess.ID),
 		Permissions:    public.PermissionsForRole(public.RoleOwner),
 	})
 
@@ -689,7 +689,7 @@ func TestUpdateTeamAuditEmitsMachineActorForPATAndCustomerForSession(t *testing.
 	patCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialPAT,
-		CredentialID:   patID.String(),
+		CredentialID:   public.FormatPersonalAccessTokenID(patID),
 		ActorID:        owner.ID.UUID(),
 		TeamID:         teamID.UUID(),
 		Permissions:    []authctx.Permission{public.PermTeamWrite},
@@ -1099,21 +1099,22 @@ func TestInvitationMutationsRejectSuspendedActorAndRevokedOrExpiredSession(t *te
 	}
 
 	// Seed one pending invitation using the live session.
-	issued, err := svc.CreateInvitation(sessCtx(liveSess.ID.String()), public.CreateTeamInvitationInput{
+	issued, err := svc.CreateInvitation(sessCtx(public.FormatSessionID(liveSess.ID)), public.CreateTeamInvitationInput{
 		TeamID: teamID, ActorID: owner.ID, Email: "pending-guest@example.com", Role: public.RoleMember,
 	})
 	if err != nil {
 		t.Fatalf("CreateInvitation(live session) failed: %v", err)
 	}
 
-	// 1. Revoked, expired, foreign, and missing browser sessions must fail closed on CreateInvitation & ResendInvitation.
+	// 1. Revoked, expired, foreign, bare-UUID, and missing browser sessions must fail closed on CreateInvitation & ResendInvitation.
 	for _, tc := range []struct {
 		name   string
 		sessID string
 	}{
-		{name: "revoked", sessID: revokedSess.ID.String()},
-		{name: "expired", sessID: expiredSess.ID.String()},
-		{name: "foreign", sessID: otherSess.ID.String()},
+		{name: "revoked", sessID: public.FormatSessionID(revokedSess.ID)},
+		{name: "expired", sessID: public.FormatSessionID(expiredSess.ID)},
+		{name: "foreign", sessID: public.FormatSessionID(otherSess.ID)},
+		{name: "bare_uuid", sessID: liveSess.ID.String()},
 		{name: "missing", sessID: ""},
 	} {
 		ctx := sessCtx(tc.sessID)
@@ -1140,7 +1141,7 @@ func TestInvitationMutationsRejectSuspendedActorAndRevokedOrExpiredSession(t *te
 		TeamID:         teamID.UUID(),
 		Permissions:    public.PermissionsForRole(public.RoleOwner),
 	})
-	for _, ctx := range []context.Context{sessCtx(liveSess.ID.String()), patCtx, t.Context()} {
+	for _, ctx := range []context.Context{sessCtx(public.FormatSessionID(liveSess.ID)), patCtx, t.Context()} {
 		_, err = svc.CreateInvitation(ctx, public.CreateTeamInvitationInput{
 			TeamID: teamID, ActorID: owner.ID, Email: "after-suspend@example.com", Role: public.RoleMember,
 		})

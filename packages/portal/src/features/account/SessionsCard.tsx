@@ -24,7 +24,7 @@ import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 function formatSessionAgent(summary: string, fallbackId: string): string {
   const raw = summary.trim();
-  if (!raw) return fallbackId.slice(0, 8);
+  if (!raw) return fallbackId.trim();
   const browser = /Edg(?:A|iOS)?\//i.test(raw)
     ? 'Edge'
     : /OPR\/|Opera/i.test(raw)
@@ -171,7 +171,7 @@ export function SessionsCard() {
                     leading={<Laptop size={15} className="text-ink-2" />}
                     label={
                       <span className="inline-flex min-w-0 items-center gap-2">
-                        <span className="truncate" title={session.userAgentSummary || undefined}>
+                        <span className="truncate" title={session.userAgentSummary || session.id || undefined}>
                           {formatSessionAgent(session.userAgentSummary, session.id)}
                         </span>
                         {session.isCurrent && (

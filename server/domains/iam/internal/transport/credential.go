@@ -117,7 +117,7 @@ func (h *CredentialHandler) RotateTeamAPIKey(ctx context.Context, req *iamv1.Rot
 	if err != nil {
 		return nil, err
 	}
-	rotation, err := rotationInput(req.GetKeyId(), "key_id", req.GraceSeconds != nil, req.GetGraceSeconds())
+	rotation, err := rotationInput(req.GetKeyId(), public.ParseTeamAPIKeyUUID, req.GraceSeconds != nil, req.GetGraceSeconds())
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (h *CredentialHandler) RevokeTeamAPIKey(ctx context.Context, req *iamv1.Rev
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetKeyId(), "key_id")
+	id, err := public.ParseTeamAPIKeyUUID(req.GetKeyId())
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (h *CredentialHandler) RotatePersonalAccessToken(ctx context.Context, req *
 	if err != nil {
 		return nil, err
 	}
-	rotation, err := rotationInput(req.GetTokenId(), "token_id", req.GraceSeconds != nil, req.GetGraceSeconds())
+	rotation, err := rotationInput(req.GetTokenId(), public.ParsePersonalAccessTokenUUID, req.GraceSeconds != nil, req.GetGraceSeconds())
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func (h *CredentialHandler) RevokePersonalAccessToken(ctx context.Context, req *
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetTokenId(), "token_id")
+	id, err := public.ParsePersonalAccessTokenUUID(req.GetTokenId())
 	if err != nil {
 		return nil, err
 	}

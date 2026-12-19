@@ -11,6 +11,7 @@ import (
 	templatev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1/templatev1connect"
 	"github.com/felinics/memoh/v2/server/domains/_template/public"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
@@ -48,9 +49,9 @@ func toProtoItems(items []public.Item) []*templatev1.Item {
 	for _, it := range items {
 		out = append(out, &templatev1.Item{
 			Id:        it.ID.String(),
-			TeamId:    it.TeamID.String(),
+			TeamId:    iampub.FormatTeamID(it.TeamID),
 			Name:      it.Name,
-			CreatedBy: it.CreatedBy.String(),
+			CreatedBy: iampub.FormatUserID(it.CreatedBy),
 			CreatedAt: timestamppb.New(it.CreatedAt),
 		})
 	}

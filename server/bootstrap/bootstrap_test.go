@@ -583,13 +583,16 @@ func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
 		{name: "invalid PAT CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(pat), reject: true},
 		{name: "unrecognized structured token", auth: "Bearer " + invite, reject: true},
 		{name: "key bearer overrides cookie", auth: "bEaReR " + key, cookie: secure + "=" + session, kind: authctx.CredentialTeamAPIKey, token: key, effectiveTeam: team},
-		{name: "key mismatched team", auth: "Bearer " + key, header: mismatch.String(), supplied: true, requestedTeam: mismatch, kind: authctx.CredentialTeamAPIKey, token: key},
+		{name: "key mismatched team", auth: "Bearer " + key, header: iampub.FormatTeamID(mismatch), supplied: true, requestedTeam: mismatch, kind: authctx.CredentialTeamAPIKey, token: key},
+		{name: "key bare UUID team rejected", auth: "Bearer " + key, header: team.String(), supplied: true, reject: true},
+		{name: "key wrong prefix team rejected", auth: "Bearer " + key, header: iampub.FormatUserID(team), supplied: true, reject: true},
 		{name: "key malformed team rejected", auth: "Bearer " + key, header: "bad", supplied: true, reject: true},
 		{name: "key explicit empty team rejected", auth: "Bearer " + key, header: " ", supplied: true, reject: true},
-		{name: "PAT matching team", auth: "Bearer " + pat, header: team.String(), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialPAT, token: pat},
+		{name: "PAT matching team", auth: "Bearer " + pat, header: iampub.FormatTeamID(team), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialPAT, token: pat},
+		{name: "PAT bare UUID team rejected", auth: "Bearer " + pat, header: team.String(), supplied: true, reject: true},
 		{name: "PAT no implicit team", auth: "Bearer " + pat, kind: authctx.CredentialPAT, token: pat},
 		{name: "team ID returned by RPC", auth: "Bearer " + pat, header: iampub.TeamIDFromUUID(team).String(), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialPAT, token: pat},
-		{name: "session explicit team", cookie: secure + "=" + session, header: team.String(), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialSession, token: session},
+		{name: "session explicit team", cookie: secure + "=" + session, header: iampub.FormatTeamID(team), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialSession, token: session},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1074,8 +1077,8 @@ func TestDuplicateAndMalformedTeamHeaderReturns400(t *testing.T) {
 	authn := bootstrap.NewPublicAuthenticator(cfg, nil)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	req.Header.Add("X-Memoh-Team-Id", uuid.NewV4().String())
-	req.Header.Add("X-Memoh-Team-Id", uuid.NewV4().String())
+	req.Header.Add("X-Memoh-Team-Id", iampub.NewTeamID().String())
+	req.Header.Add("X-Memoh-Team-Id", iampub.NewTeamID().String())
 	_, err := authn.Authenticate(req)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
 	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationDuplicate)
@@ -1086,11 +1089,18 @@ func TestDuplicateAndMalformedTeamHeaderReturns400(t *testing.T) {
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
 	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationRequired)
 
-	badReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	badReq.Header.Set("X-Memoh-Team-Id", "not-a-team-id")
-	_, err = authn.Authenticate(badReq)
-	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
-	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationInvalidFormat)
+	for _, bad := range []string{
+		"not-a-team-id",
+		uuid.NewV4().String(),
+		iampub.NewUserID().String(),
+		"tm_00000000000000000000000000",
+	} {
+		badReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+		badReq.Header.Set("X-Memoh-Team-Id", bad)
+		_, err = authn.Authenticate(badReq)
+		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
+		apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationInvalidFormat)
+	}
 }
 
 func TestBootstrapInternalSiteAndNotificationRoutes(t *testing.T) {

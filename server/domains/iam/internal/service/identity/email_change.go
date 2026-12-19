@@ -299,7 +299,7 @@ func (s *Service) cutOverEmailChange(
 	if err := s.mailer.EnqueueSecurityAlertTx(ctx, tx, "confirm_email_change", oldAlert); err != nil {
 		return public.RotatedSession{}, err
 	}
-	if err := s.security.EmitFactorAlert(ctx, tx, user, shared.AuditUserEmailChanged, shared.AuditTargetEmailChange, change.RequestID,
+	if err := s.security.EmitFactorAlert(ctx, tx, user, shared.AuditUserEmailChanged, shared.AuditTargetEmailChange, public.FormatEmailChangeID(change.RequestID),
 		public.SecurityAlertEmailChanged, "", maskedNew, now); err != nil {
 		return public.RotatedSession{}, err
 	}
@@ -322,7 +322,7 @@ func (s *Service) AbortPendingEmailChange(ctx context.Context, actor public.Sess
 			if err := s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
 				ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer,
 				ActorID: new(user.ID.UUID()), Action: shared.AuditUserEmailChangeAborted,
-				TargetType: shared.AuditTargetEmailChange, TargetID: id.String(),
+				TargetType: shared.AuditTargetEmailChange, TargetID: public.FormatEmailChangeID(id),
 				Outcome: shared.SecurityOutcomeSuccess,
 			}); err != nil {
 				return err
@@ -377,7 +377,7 @@ func (s *Service) CancelEmailChange(ctx context.Context, token, clientIP string)
 		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
 			ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorAnonymous,
 			Action: shared.AuditUserEmailChangeCanceled, TargetType: shared.AuditTargetUser,
-			TargetID: user.UUID().String(), Outcome: shared.SecurityOutcomeSuccess,
+			TargetID: user.String(), Outcome: shared.SecurityOutcomeSuccess,
 		})
 	})
 }

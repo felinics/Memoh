@@ -42,6 +42,13 @@ func idString[T interface{ String() string }](id *T) string {
 	return (*id).String()
 }
 
+func formatOptionalUUID(id *uuid.UUID, format func(uuid.UUID) string) string {
+	if id == nil {
+		return ""
+	}
+	return format(*id)
+}
+
 func permissionStrings(perms []authctx.Permission) []string {
 	if len(perms) == 0 {
 		return nil
@@ -98,7 +105,7 @@ func toProtoMembership(m public.Membership) *iamv1.TeamMembership {
 
 func toProtoSession(s public.SessionView) *iamv1.Session {
 	return &iamv1.Session{
-		Id: s.ID.String(), UserAgentSummary: s.UserAgentSummary, IpMasked: s.IPMasked,
+		Id: public.FormatSessionID(s.ID), UserAgentSummary: s.UserAgentSummary, IpMasked: s.IPMasked,
 		CreatedAt: timestamppb.New(s.CreatedAt), LastSeenAt: timestamppb.New(s.LastSeenAt), ExpiresAt: timestamppb.New(s.ExpiresAt), IsCurrent: s.Current,
 	}
 }
@@ -117,23 +124,23 @@ func toProtoInvitation(i public.TeamInvitation) *iamv1.TeamInvitation {
 
 func toProtoTeamKey(k public.TeamAPIKey) *iamv1.TeamAPIKey {
 	return &iamv1.TeamAPIKey{
-		Id: k.ID.String(), TeamId: k.TeamID.String(), Name: k.Name, KeyPrefix: k.KeyPrefix, Scopes: k.Scopes, Environment: k.Environment,
+		Id: public.FormatTeamAPIKeyID(k.ID), TeamId: k.TeamID.String(), Name: k.Name, KeyPrefix: k.KeyPrefix, Scopes: k.Scopes, Environment: k.Environment,
 		CreatedByUserId: k.CreatedByUserID.String(), ExpiresAt: timestamp(k.ExpiresAt), GraceEndsAt: timestamp(k.GraceEndsAt),
-		RotatedFromId: idString(k.RotatedFromID), LastUsedAt: timestamp(k.LastUsedAt), RevokedAt: timestamp(k.RevokedAt), CreatedAt: timestamppb.New(k.CreatedAt),
+		RotatedFromId: formatOptionalUUID(k.RotatedFromID, public.FormatTeamAPIKeyID), LastUsedAt: timestamp(k.LastUsedAt), RevokedAt: timestamp(k.RevokedAt), CreatedAt: timestamppb.New(k.CreatedAt),
 	}
 }
 
 func toProtoPAT(p public.PersonalAccessToken) *iamv1.PersonalAccessToken {
 	return &iamv1.PersonalAccessToken{
-		Id: p.ID.String(), UserId: p.UserID.String(), Name: p.Name, TokenPrefix: p.TokenPrefix, Scopes: p.Scopes, ScopedTeamId: idString(p.ScopedTeamID),
-		Environment: p.Environment, ExpiresAt: timestamppb.New(p.ExpiresAt), GraceEndsAt: timestamp(p.GraceEndsAt), RotatedFromId: idString(p.RotatedFromID),
+		Id: public.FormatPersonalAccessTokenID(p.ID), UserId: p.UserID.String(), Name: p.Name, TokenPrefix: p.TokenPrefix, Scopes: p.Scopes, ScopedTeamId: idString(p.ScopedTeamID),
+		Environment: p.Environment, ExpiresAt: timestamppb.New(p.ExpiresAt), GraceEndsAt: timestamp(p.GraceEndsAt), RotatedFromId: formatOptionalUUID(p.RotatedFromID, public.FormatPersonalAccessTokenID),
 		LastUsedAt: timestamp(p.LastUsedAt), RevokedAt: timestamp(p.RevokedAt), CreatedAt: timestamppb.New(p.CreatedAt),
 	}
 }
 
 func toProtoPasskey(key public.Passkey) *iamv1.Passkey {
 	msg := &iamv1.Passkey{
-		Id: key.ID.String(), Nickname: key.Nickname, CreatedAt: timestamppb.New(key.CreatedAt),
+		Id: public.FormatPasskeyID(key.ID), Nickname: key.Nickname, CreatedAt: timestamppb.New(key.CreatedAt),
 		BackupEligible: key.BackupEligible, BackupState: key.BackupState,
 	}
 	if key.LastUsedAt != nil {
@@ -144,7 +151,7 @@ func toProtoPasskey(key public.Passkey) *iamv1.Passkey {
 
 func toProtoPendingEmailChange(p public.PendingEmailChange) *iamv1.PendingEmailChange {
 	return &iamv1.PendingEmailChange{
-		RequestId:               p.RequestID.String(),
+		RequestId:               public.FormatEmailChangeID(p.RequestID),
 		NewEmail:                p.NewEmail,
 		RequiresOldEmailConfirm: p.RequiresOldEmailConfirm,
 		OldEmailConfirmedAt:     timestamp(p.OldEmailConfirmedAt),
@@ -367,8 +374,8 @@ func sessionActor(ctx context.Context) (public.UserID, uuid.UUID, error) {
 	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
 		return public.UserID{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "browser session required")
 	}
-	id, err := uuid.Parse(ac.SessionID)
-	if err != nil || id == uuid.Nil() || ac.ActorID == uuid.Nil() {
+	id, err := public.ParseSessionUUID(ac.SessionID)
+	if err != nil || ac.ActorID == uuid.Nil() {
 		return public.UserID{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
 	}
 	return public.UserIDFromUUID(ac.ActorID), id, nil
@@ -426,8 +433,8 @@ func keyMutationSessionActor(ctx context.Context) (public.TeamActor, uuid.UUID, 
 	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
 		return public.TeamActor{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "browser session required to manage team keys")
 	}
-	id, err := uuid.Parse(ac.SessionID)
-	if err != nil || id == uuid.Nil() || ac.ActorID == uuid.Nil() {
+	id, err := public.ParseSessionUUID(ac.SessionID)
+	if err != nil || ac.ActorID == uuid.Nil() {
 		return public.TeamActor{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
 	}
 	actor, err := teamActor(ctx)
@@ -435,18 +442,6 @@ func keyMutationSessionActor(ctx context.Context) (public.TeamActor, uuid.UUID, 
 		return public.TeamActor{}, uuid.Nil(), err
 	}
 	return actor, id, nil
-}
-
-func parseID(raw, field string) (uuid.UUID, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return uuid.Nil(), apperr.FieldError(public.CodeInvalidInput, "valid "+field+" is required", field, apperr.ViolationRequired, field+" is required")
-	}
-	id, err := uuid.Parse(trimmed)
-	if err != nil || id == uuid.Nil() {
-		return uuid.Nil(), apperr.FieldError(public.CodeInvalidInput, "valid "+field+" is required", field, apperr.ViolationInvalidFormat, "must be a valid UUID")
-	}
-	return id, nil
 }
 
 func parseRole(raw string) public.Role {
@@ -529,8 +524,8 @@ func optionalExpiry(ts *timestamppb.Timestamp) (time.Time, bool, error) {
 	return ts.AsTime(), true, nil
 }
 
-func rotationInput(rawID, field string, hasGrace bool, seconds int32) (public.RotateCredentialInput, error) {
-	id, err := parseID(rawID, field)
+func rotationInput(rawID string, parse func(string) (uuid.UUID, error), hasGrace bool, seconds int32) (public.RotateCredentialInput, error) {
+	id, err := parse(rawID)
 	out := public.RotateCredentialInput{ID: id}
 	if hasGrace {
 		out.Grace = new(time.Duration(seconds) * time.Second)

@@ -46,7 +46,7 @@ func (s *Service) saveWebAuthn(
 	}
 	now := s.clock.Now()
 	ttl := s.settings.FactorChallengeTTLOrDefault()
-	id := uuid.NewV4()
+	id := public.NewChallengeID().UUID()
 	if err := s.ceremonies.SaveWebAuthnChallenge(ctx, ports.WebAuthnChallenge{
 		ID:             id,
 		Purpose:        purpose,
@@ -203,7 +203,7 @@ func (s *Service) finishPasskeyRegistrationTx(
 	if err := s.sessionRepo.ClearOtherSessionsStepUp(ctx, tx, user.ID, session.ID); err != nil {
 		return public.Passkey{}, "", err
 	}
-	return out, cred.COSEAlgorithm, s.security.EmitFactorAlert(ctx, tx, user, shared.AuditPasskeyRegister, shared.AuditTargetPasskey, out.ID, public.SecurityAlertPasskeyAdded, "", "", now)
+	return out, cred.COSEAlgorithm, s.security.EmitFactorAlert(ctx, tx, user, shared.AuditPasskeyRegister, shared.AuditTargetPasskey, public.FormatPasskeyID(out.ID), public.SecurityAlertPasskeyAdded, "", "", now)
 }
 
 // BeginPasskeyLogin starts a discoverable assertion without selecting a user or opening a PG transaction.
@@ -327,7 +327,7 @@ func (s *Service) recordPasskeyAssertion(
 				ActorID:          new(userID.UUID()),
 				Action:           shared.AuditPasskeyCloneDetected,
 				TargetType:       shared.AuditTargetPasskey,
-				TargetID:         key.ID.String(),
+				TargetID:         public.FormatPasskeyID(key.ID),
 				Outcome:          shared.SecurityOutcomeFailure,
 				IPMasked:         domain.MaskIP(client.ClientIP),
 				UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
@@ -419,7 +419,7 @@ func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, 
 				return err
 			}
 		}
-		return s.security.EmitFactorAlert(ctx, tx, user, shared.AuditPasskeyDelete, shared.AuditTargetPasskey, id, public.SecurityAlertPasskeyRemoved, "", "", now)
+		return s.security.EmitFactorAlert(ctx, tx, user, shared.AuditPasskeyDelete, shared.AuditTargetPasskey, public.FormatPasskeyID(id), public.SecurityAlertPasskeyRemoved, "", "", now)
 	})
 }
 
@@ -583,7 +583,7 @@ func (s *Service) checkPasskeyCloneTx(
 				ActorID:          new(userID.UUID()),
 				Action:           shared.AuditPasskeyCloneDetected,
 				TargetType:       shared.AuditTargetPasskey,
-				TargetID:         key.ID.String(),
+				TargetID:         public.FormatPasskeyID(key.ID),
 				Outcome:          shared.SecurityOutcomeFailure,
 				IPMasked:         domain.MaskIP(client.ClientIP),
 				UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),

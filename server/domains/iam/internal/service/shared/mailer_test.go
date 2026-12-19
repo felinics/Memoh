@@ -152,8 +152,11 @@ func TestOutboundMailerTransactionalBatchEnqueueAndSecurityAlertWithoutMailer(t 
 	rec := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, shared.NewClock(func() time.Time { return now }))
 	user := iamtest.NewTestUser()
 	globalTx := dbtest.FakeGlobalTx()
-	if err := rec.EmitFactorAlert(t.Context(), globalTx, user, shared.AuditTOTPEnable, shared.AuditTargetTOTPFactor, user.ID.UUID(), public.SecurityAlertTOTPEnabled, "", "", now); err != nil {
+	if err := rec.EmitFactorAlert(t.Context(), globalTx, user, shared.AuditTOTPEnable, shared.AuditTargetTOTPFactor, user.ID.String(), public.SecurityAlertTOTPEnabled, "", "", now); err != nil {
 		t.Fatalf("EmitFactorAlert without mailer failed: %v", err)
+	}
+	if evts := st.SecurityEvents.Events(); len(evts) != 1 || evts[0].TargetID != user.ID.String() {
+		t.Fatalf("unexpected security event target_id: %+v", evts)
 	}
 	if len(pub.Events) != 1 || pub.Events[0].Type != public.EventSecurityAlertV1 {
 		t.Fatalf("expected 1 SecurityAlertV1 event, got %+v", pub.Events)

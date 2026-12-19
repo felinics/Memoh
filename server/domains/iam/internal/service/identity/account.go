@@ -149,7 +149,7 @@ func (s *Service) DeleteMyAccount(ctx context.Context, actor public.SessionActor
 		}
 		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
 			ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(user.ID.UUID()),
-			Action: shared.AuditUserDeletedTombstone, TargetType: shared.AuditTargetUser, TargetID: user.ID.UUID().String(),
+			Action: shared.AuditUserDeletedTombstone, TargetType: shared.AuditTargetUser, TargetID: user.ID.String(),
 			Outcome: shared.SecurityOutcomeSuccess,
 		})
 	})

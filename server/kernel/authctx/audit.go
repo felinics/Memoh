@@ -11,6 +11,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/typeid"
 )
 
 const (
@@ -250,7 +251,7 @@ func parseOptionalAuditUUID(raw string) uuid.UUID {
 	if trimmed == "" {
 		return uuid.Nil()
 	}
-	parsed, err := uuid.Parse(trimmed)
+	_, parsed, err := typeid.ParseAny(trimmed)
 	if err != nil {
 		return uuid.Nil()
 	}

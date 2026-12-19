@@ -63,6 +63,11 @@ func TestInboxPayloadIDsAndPreferenceContracts(t *testing.T) {
 	if err != nil || parsed != id {
 		t.Fatalf("ParseInboxItemID(%q) = (%v, %v), want %v", id.String(), parsed, err, id)
 	}
+	for _, bad := range []string{"", "   ", id.UUID().String(), "ntfi_00000000000000000000000000"} {
+		if _, parseErr := notifpub.ParseInboxItemID(bad); parseErr == nil {
+			t.Errorf("ParseInboxItemID(%q) succeeded, want error", bad)
+		}
+	}
 
 	enabled := false
 	patch := notifpub.ChannelPreferencePatch{

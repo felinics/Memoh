@@ -52,10 +52,68 @@ func FromUUID[P Prefix](u uuid.UUID) ID[P] {
 }
 
 // Parse decodes "<prefix>_<26-char crockford base32>" and enforces the expected prefix P.
+// For empty-tolerant text unmarshaling this delegates to UnmarshalText; use ParseStrict to reject empty and zero identifiers.
 func Parse[P Prefix](s string) (ID[P], error) {
 	var id ID[P]
 	err := id.UnmarshalText([]byte(s))
 	return id, err
+}
+
+// ParseStrict decodes a non-empty, non-zero "<prefix>_<26-char crockford base32>" identifier and enforces the expected prefix P.
+func ParseStrict[P Prefix](s string) (ID[P], error) {
+	var zero ID[P]
+	if s == "" {
+		return zero, errors.New("typeid: empty identifier")
+	}
+	id, err := Parse[P](s)
+	if err != nil {
+		return zero, err
+	}
+	if id.IsZero() {
+		return zero, errors.New("typeid: zero identifier is not allowed")
+	}
+	return id, nil
+}
+
+// ParseAny strictly decodes a non-empty, non-zero "<prefix>_<26-char crockford base32>" identifier with any valid lowercase ASCII prefix.
+func ParseAny(s string) (string, uuid.UUID, error) {
+	if s == "" {
+		return "", uuid.Nil(), errors.New("typeid: empty identifier")
+	}
+	pfx, suffix, ok := strings.CutLast(s, "_")
+	if !ok {
+		return "", uuid.Nil(), errors.New("typeid: missing prefix separator '_'")
+	}
+	if !isValidPrefix(pfx) {
+		return "", uuid.Nil(), fmt.Errorf("typeid: invalid prefix %q", pfx)
+	}
+	if len(suffix) != base32SuffixLen {
+		return "", uuid.Nil(), fmt.Errorf("typeid: invalid base32 suffix length %d", len(suffix))
+	}
+	raw, err := decodeBase32(suffix)
+	if err != nil {
+		return "", uuid.Nil(), err
+	}
+	if raw == [uuidByteLen]byte{} {
+		return "", uuid.Nil(), errors.New("typeid: zero identifier is not allowed")
+	}
+	return pfx, uuid.UUID(raw), nil
+}
+
+func isValidPrefix(p string) bool {
+	if p == "" || len(p) > 63 {
+		return false
+	}
+	if p[0] < 'a' || p[0] > 'z' || p[len(p)-1] < 'a' || p[len(p)-1] > 'z' {
+		return false
+	}
+	for i := range len(p) {
+		c := p[i]
+		if (c < 'a' || c > 'z') && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // UUID returns the underlying 16-byte stdlib uuid.UUID for zero-copy pgx/sqlc interop.

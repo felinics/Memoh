@@ -117,7 +117,7 @@ func (s *Service) ConfirmTOTPEnrollment(ctx context.Context, actor public.Sessio
 		if err := s.sessionRepo.ClearOtherSessionsStepUp(txCtx, tx, user.ID, session.ID); err != nil {
 			return err
 		}
-		return s.security.EmitFactorAlert(txCtx, tx, user, shared.AuditTOTPEnable, shared.AuditTargetTOTPFactor, user.ID.UUID(), public.SecurityAlertTOTPEnabled, "", "", now)
+		return s.security.EmitFactorAlert(txCtx, tx, user, shared.AuditTOTPEnable, shared.AuditTargetTOTPFactor, user.ID.String(), public.SecurityAlertTOTPEnabled, "", "", now)
 	})
 	if err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func (s *Service) DisableTOTP(ctx context.Context, actor public.SessionActor) er
 				return err
 			}
 		}
-		return s.security.EmitFactorAlert(txCtx, tx, user, shared.AuditTOTPDisable, shared.AuditTargetTOTPFactor, user.ID.UUID(), public.SecurityAlertTOTPDisabled, "", "", now)
+		return s.security.EmitFactorAlert(txCtx, tx, user, shared.AuditTOTPDisable, shared.AuditTargetTOTPFactor, user.ID.String(), public.SecurityAlertTOTPDisabled, "", "", now)
 	})
 }
 

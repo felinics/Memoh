@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"uuid"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -45,7 +44,7 @@ func (h *AuthHandler) SendEmailOTP(ctx context.Context, req *iamv1.SendEmailOTPR
 		return nil, err
 	}
 	return &iamv1.SendEmailOTPResponse{
-		ChallengeId: out.ChallengeID.String(),
+		ChallengeId: public.FormatChallengeID(out.ChallengeID),
 		ExpiresAt:   timestamppb.New(out.ExpiresAt),
 	}, nil
 }
@@ -53,7 +52,7 @@ func (h *AuthHandler) SendEmailOTP(ctx context.Context, req *iamv1.SendEmailOTPR
 // VerifyEmailOTP verifies an email challenge and issues an HTTP-only cookie on login.
 func (h *AuthHandler) VerifyEmailOTP(ctx context.Context, req *iamv1.VerifyEmailOTPRequest) (*iamv1.VerifyEmailOTPResponse, error) {
 	meta := httpkit.RequestMetaFromContext(ctx)
-	challengeID, _ := uuid.Parse(strings.TrimSpace(req.GetChallengeId())) // Invalid and unknown challenges share the service's generic failure.
+	challengeID, _ := public.ParseChallengeUUID(req.GetChallengeId()) // Invalid and unknown challenges share the service's generic failure.
 	out, err := h.identity.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
 		ChallengeID:         challengeID,
 		Email:               req.GetEmail(),
@@ -179,12 +178,12 @@ func (h *AuthHandler) BeginPasskeyLogin(ctx context.Context, _ *iamv1.BeginPassk
 	if err != nil {
 		return nil, err
 	}
-	return noStore(ctx, &iamv1.BeginPasskeyLoginResponse{ChallengeId: out.ChallengeID.String(), OptionsJson: out.OptionsJSON}), nil
+	return noStore(ctx, &iamv1.BeginPasskeyLoginResponse{ChallengeId: public.FormatChallengeID(out.ChallengeID), OptionsJson: out.OptionsJSON}), nil
 }
 
 // FinishPasskeyLogin sets a session cookie after a valid discoverable assertion.
 func (h *AuthHandler) FinishPasskeyLogin(ctx context.Context, req *iamv1.FinishPasskeyLoginRequest) (*iamv1.FinishPasskeyLoginResponse, error) {
-	id, err := parseID(req.GetChallengeId(), "challenge_id")
+	id, err := public.ParseChallengeUUID(req.GetChallengeId())
 	if err != nil {
 		return nil, err
 	}
@@ -237,12 +236,12 @@ func (h *AuthHandler) BeginPasskeyMFAChallenge(ctx context.Context, req *iamv1.B
 	if err != nil {
 		return nil, err
 	}
-	return noStore(ctx, &iamv1.BeginPasskeyMFAChallengeResponse{ChallengeId: out.ChallengeID.String(), OptionsJson: out.OptionsJSON}), nil
+	return noStore(ctx, &iamv1.BeginPasskeyMFAChallengeResponse{ChallengeId: public.FormatChallengeID(out.ChallengeID), OptionsJson: out.OptionsJSON}), nil
 }
 
 // FinishPasskeyMFAChallenge sets the session cookie after a valid bound assertion.
 func (h *AuthHandler) FinishPasskeyMFAChallenge(ctx context.Context, req *iamv1.FinishPasskeyMFAChallengeRequest) (*iamv1.FinishPasskeyMFAChallengeResponse, error) {
-	id, err := parseID(req.GetChallengeId(), "challenge_id")
+	id, err := public.ParseChallengeUUID(req.GetChallengeId())
 	if err != nil {
 		return nil, err
 	}

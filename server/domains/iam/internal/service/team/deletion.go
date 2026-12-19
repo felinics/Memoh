@@ -322,8 +322,8 @@ func (s *Service) resolveSteppedUpSession(ctx context.Context, actor public.Team
 	if ac.SessionID == "" {
 		return uuid.Nil(), false, domain.TeamForbidden()
 	}
-	id, err := uuid.Parse(ac.SessionID)
-	if err != nil || id == uuid.Nil() || ac.ActorID != actor.ActorID.UUID() {
+	id, err := public.ParseSessionUUID(ac.SessionID)
+	if err != nil || ac.ActorID != actor.ActorID.UUID() {
 		return uuid.Nil(), false, domain.TeamForbidden()
 	}
 	return id, true, nil

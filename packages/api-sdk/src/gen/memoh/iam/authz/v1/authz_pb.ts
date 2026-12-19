@@ -119,7 +119,7 @@ export const ResolveAccessResponseSchema: GenMessage<ResolveAccessResponse> = /*
  */
 export type GetTeamLifecycleStateRequest = Message<"memoh.iam.authz.v1.GetTeamLifecycleStateRequest"> & {
   /**
-   * Team identifier (TypeID tm_... or raw UUID).
+   * Team identifier (canonical TypeID "tm_...").
    *
    * @generated from field: string team_id = 1;
    */
@@ -199,7 +199,7 @@ export const GetTeamLifecycleStateResponseSchema: GenMessage<GetTeamLifecycleSta
  */
 export type GetUserLifecycleStateRequest = Message<"memoh.iam.authz.v1.GetUserLifecycleStateRequest"> & {
   /**
-   * User identifier (TypeID usr_... or raw UUID).
+   * User identifier (canonical TypeID "usr_...").
    *
    * @generated from field: string user_id = 1;
    */

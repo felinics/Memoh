@@ -100,13 +100,16 @@ func TestIdentityGDPRErasureNoDeadlockAndCancelRateLimit(t *testing.T) {
 		t.Fatalf("AbortPendingEmailChange abortCalls=%d revokedCalls=%d, want 1 and 0", st.EmailChanges.AbortCalls(), st.Sessions.RevokeCalls())
 	}
 	events := st.SecurityEvents.Events()
-	if len(events) == 0 || events[len(events)-1].Action != shared.AuditUserEmailChangeAborted || events[len(events)-1].TargetID != abortedID.String() {
-		t.Fatalf("expected AuditUserEmailChangeAborted event, got %+v", events)
+	if len(events) == 0 || events[len(events)-1].Action != shared.AuditUserEmailChangeAborted || events[len(events)-1].TargetID != public.FormatEmailChangeID(abortedID) {
+		t.Fatalf("expected AuditUserEmailChangeAborted event with emc_ target_id, got %+v", events)
 	}
 
 	// 3. DeleteMyAccount tombstones user cleanly and notifies SignupAdmissionHook.
 	if delErr := svc.DeleteMyAccount(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}); delErr != nil {
 		t.Fatalf("DeleteMyAccount failed: %v", delErr)
+	}
+	if evts := st.SecurityEvents.Events(); len(evts) == 0 || evts[len(evts)-1].Action != shared.AuditUserDeletedTombstone || evts[len(evts)-1].TargetID != user.ID.String() {
+		t.Fatalf("expected AuditUserDeletedTombstone event with usr_ target_id, got %+v", evts)
 	}
 	storedUser, _ := st.Users.Get(user.ID)
 	if !st.Users.Tombstoned() || storedUser.Status != public.UserDeletedTombstone {

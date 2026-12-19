@@ -145,6 +145,6 @@ func (s *Service) completePendingOAuthLinkTx(
 	}
 	return s.security.EmitFactorAlert(
 		ctx, tx, user, shared.AuditOAuthLink, shared.AuditTargetOAuthIdentity,
-		link.ID, public.SecurityAlertOAuthLinked, pending.Provider, "", now,
+		public.FormatOAuthIdentityID(link.ID), public.SecurityAlertOAuthLinked, pending.Provider, "", now,
 	)
 }

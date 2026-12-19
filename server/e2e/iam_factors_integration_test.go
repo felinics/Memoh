@@ -83,11 +83,19 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 
 	device := newTestAuthenticator(t, false)
 	deviceKey := registerTestPasskey(t, owner, device, 8, synced.credentialID)
+	keyUUID, err := iampub.ParsePasskeyUUID(key.GetId())
+	if err != nil {
+		t.Fatalf("ParsePasskeyUUID(%q): %v", key.GetId(), err)
+	}
+	deviceKeyUUID, err := iampub.ParsePasskeyUUID(deviceKey.GetId())
+	if err != nil {
+		t.Fatalf("ParsePasskeyUUID(%q): %v", deviceKey.GetId(), err)
+	}
 	loginBrowser := harness.NewBrowser(t, server)
 	// A backup-eligible authenticator can switch from a nonzero counter to zero.
 	loginPasskey(t, pg, loginBrowser, synced, 3)
 	loginPasskey(t, pg, loginBrowser, synced, 0)
-	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id=$1 AND backup_eligible AND last_used_at IS NOT NULL`, key.GetId()), 1)
+	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id=$1 AND backup_eligible AND last_used_at IS NOT NULL`, keyUUID), 1)
 
 	unverified := *device
 	unverified.flags &^= protocol.FlagUserVerified
@@ -101,7 +109,7 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 	cloned := discoverableProof(t, loginBrowser, device, testWebAuthnOrigin, 8)
 	_, err = loginBrowser.FinishPasskeyLogin(harness.BrowserContext(ctx, loginBrowser), cloned)
 	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodePasskeyCloned)
-	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id=$1 AND sign_count=9`, deviceKey.GetId()), 1)
+	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id=$1 AND sign_count=9`, deviceKeyUUID), 1)
 
 	deleteKey := &iamv1.DeletePasskeyRequest{PasskeyId: deviceKey.GetId()}
 	_, err = other.DeletePasskey(harness.BrowserContext(ctx, other), deleteKey)
@@ -128,7 +136,7 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 	last := &iamv1.DeletePasskeyRequest{PasskeyId: key.GetId()}
 	_, err = other.DeletePasskey(harness.BrowserContext(ctx, other), last)
 	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeAntiLockout)
-	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id=$1`, key.GetId()), 1)
+	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_passkey_credentials WHERE id=$1`, keyUUID), 1)
 	if _, execErr := pg.Exec(ctx, `UPDATE iam_users SET email=$2, email_normalized=$2 WHERE id=$1`, uid, email); execErr != nil {
 		t.Fatal(execErr)
 	}

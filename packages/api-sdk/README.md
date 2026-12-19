@@ -88,10 +88,10 @@ const root = createRoot(document.getElementById("root")!, {
   ...createReactRootErrorHandlers(errorTracker),
 });
 
-// Optional: attach authenticated principal UUIDs only (no email/username)
+// Optional: attach authenticated principal IDs only (no email/username)
 errorTrackerController.setPrincipal({
-  actorId: "0195a1b2-...",
-  teamId: "0195a1b3-...",
+  actorId: "usr_01j8examp1eaccnt0000000001",
+  teamId: "tm_01j8examp1eteam1d000000001",
   plane: "customer",
 });
 ```

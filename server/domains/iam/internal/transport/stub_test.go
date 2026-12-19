@@ -38,6 +38,7 @@ type stubTransportService struct {
 	lastLoginPWIn          public.LoginWithPasswordInput
 	lastChangePWIn         public.ChangePasswordInput
 	lastStepUpProof        public.StepUpProof
+	lastVerifyOTPIn        public.VerifyEmailOTPInput
 	mfaStatus              public.MFAStatus
 	declinedToken          string
 	lastMyTeamsIn          public.ListMyTeamsInput
@@ -70,7 +71,12 @@ type stubTransportService struct {
 	cancelSignupCalls      int
 }
 
-func (s *stubTransportService) VerifyEmailOTP(_ context.Context, _ public.VerifyEmailOTPInput) (public.LoginResult, error) {
+func (s *stubTransportService) SendEmailOTP(_ context.Context, _ public.SendEmailOTPInput, _ string) (public.SendEmailOTPResult, error) {
+	return public.SendEmailOTPResult{ChallengeID: public.NewChallengeID().UUID(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute)}, nil
+}
+
+func (s *stubTransportService) VerifyEmailOTP(_ context.Context, in public.VerifyEmailOTPInput) (public.LoginResult, error) {
+	s.lastVerifyOTPIn = in
 	return s.loginResult, nil
 }
 
@@ -135,12 +141,94 @@ func (s *stubTransportService) VerifyMFAChallenge(_ context.Context, proof publi
 	return s.loginResult, nil
 }
 
+func (s *stubTransportService) BeginPasskeyLogin(_ context.Context, _ string) (public.WebAuthnOptions, error) {
+	return public.WebAuthnOptions{ChallengeID: public.NewChallengeID().UUID(), OptionsJSON: `{}`}, nil
+}
+
+func (s *stubTransportService) FinishPasskeyLogin(_ context.Context, _ uuid.UUID, _ string, _ public.LoginClient) (public.LoginResult, error) {
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) BeginPasskeyRegistration(_ context.Context, _ public.SessionActor) (public.WebAuthnOptions, error) {
+	return public.WebAuthnOptions{ChallengeID: public.NewChallengeID().UUID(), OptionsJSON: `{}`}, nil
+}
+
+func (s *stubTransportService) FinishPasskeyRegistration(_ context.Context, _ public.SessionActor, _ uuid.UUID, nickname, _ string) (public.Passkey, error) {
+	return public.Passkey{ID: uuid.NewV7(), Nickname: nickname, CreatedAt: time.Now().UTC()}, nil
+}
+
+func (s *stubTransportService) ListPasskeys(_ context.Context, _ public.SessionActor) ([]public.Passkey, error) {
+	return []public.Passkey{{ID: uuid.NewV7(), Nickname: "Key 1", CreatedAt: time.Now().UTC()}}, nil
+}
+
+func (s *stubTransportService) RenamePasskey(_ context.Context, _ public.SessionActor, id uuid.UUID, name string) (public.Passkey, error) {
+	return public.Passkey{ID: id, Nickname: name, CreatedAt: time.Now().UTC()}, nil
+}
+
+func (s *stubTransportService) DeletePasskey(_ context.Context, _ public.SessionActor, _ uuid.UUID) error {
+	return nil
+}
+
+func (s *stubTransportService) BeginStepUp(_ context.Context, _ public.SessionActor, _ string) (public.StepUpOptions, error) {
+	return public.StepUpOptions{
+		Methods:        []string{"email_otp"},
+		EmailChallenge: &public.SendEmailOTPResult{ChallengeID: public.NewChallengeID().UUID(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute)},
+	}, nil
+}
+
+func (s *stubTransportService) BeginPasskeyStepUp(_ context.Context, _ public.SessionActor) (public.WebAuthnOptions, error) {
+	return public.WebAuthnOptions{ChallengeID: public.NewChallengeID().UUID(), OptionsJSON: `{}`}, nil
+}
+
+func (s *stubTransportService) FinishPasskeyStepUp(_ context.Context, _ public.SessionActor, _ uuid.UUID, _ string) error {
+	return nil
+}
+
+func (s *stubTransportService) ListOAuthIdentities(_ context.Context, _ public.SessionActor) ([]public.OAuthIdentity, error) {
+	return []public.OAuthIdentity{{ID: uuid.NewV7(), Provider: "github", ProviderEmail: "ada@example.com", CreatedAt: time.Now().UTC()}}, nil
+}
+
+func (s *stubTransportService) RevokeSession(_ context.Context, _ public.UserID, _ uuid.UUID) error {
+	return nil
+}
+
+func (s *stubTransportService) BeginEmailChange(_ context.Context, _ public.SessionActor, _, _ string) (public.EmailChange, error) {
+	return public.EmailChange{RequestID: uuid.NewV7(), ExpiresAt: time.Now().UTC().Add(15 * time.Minute)}, nil
+}
+
+func (s *stubTransportService) ConfirmEmailChange(_ context.Context, _ public.SessionActor, _ public.EmailChangeProof) (public.RotatedSession, error) {
+	return public.RotatedSession{Token: "rotated", ExpiresAt: time.Now().UTC().Add(time.Hour)}, nil
+}
+
+func (s *stubTransportService) RotateTeamAPIKey(_ context.Context, actor public.TeamActor, in public.RotateCredentialInput) (public.IssuedTeamAPIKey, error) {
+	return public.IssuedTeamAPIKey{
+		Key:   public.TeamAPIKey{ID: uuid.NewV7(), TeamID: actor.TeamID, CreatedByUserID: actor.ActorID, RotatedFromID: &in.ID, CreatedAt: time.Now().UTC()},
+		Token: "mc_tk_live_rotated",
+	}, nil
+}
+
+func (s *stubTransportService) RevokeTeamAPIKey(_ context.Context, _ public.TeamActor, _ uuid.UUID) error {
+	return nil
+}
+
+func (s *stubTransportService) RotatePersonalAccessToken(_ context.Context, user public.UserID, in public.RotateCredentialInput) (public.IssuedPersonalAccessToken, error) {
+	now := time.Now().UTC()
+	return public.IssuedPersonalAccessToken{
+		PAT:   public.PersonalAccessToken{ID: uuid.NewV7(), UserID: user, RotatedFromID: &in.ID, ExpiresAt: now.Add(24 * time.Hour), CreatedAt: now},
+		Token: "mc_pat_live_rotated",
+	}, nil
+}
+
+func (s *stubTransportService) RevokePersonalAccessToken(_ context.Context, _ public.UserID, _ uuid.UUID) error {
+	return nil
+}
+
 func (s *stubTransportService) BeginPasskeyMFAChallenge(_ context.Context, ticket, _ string) (public.WebAuthnOptions, error) {
 	s.lastPasskeyMFATk = ticket
 	if ticket == "" {
 		return public.WebAuthnOptions{}, apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid MFA challenge")
 	}
-	return public.WebAuthnOptions{ChallengeID: uuid.NewV4(), OptionsJSON: `{}`}, nil
+	return public.WebAuthnOptions{ChallengeID: public.NewChallengeID().UUID(), OptionsJSON: `{}`}, nil
 }
 
 func (s *stubTransportService) FinishPasskeyMFAChallenge(_ context.Context, ticket string, _ uuid.UUID, _ string, _ public.LoginClient) (public.LoginResult, error) {
@@ -353,10 +441,11 @@ func (s *stubTransportService) GetGrantableScopes(_ context.Context, in public.G
 
 func (s *stubTransportService) ListTeamAPIKeys(_ context.Context, in public.ListTeamAPIKeysInput) (public.ListTeamAPIKeysResult, error) {
 	s.lastTeamKeysIn = in
+	prevID := uuid.NewV7()
 	return public.ListTeamAPIKeysResult{
 		Items: []public.TeamAPIKey{{
 			ID: uuid.NewV7(), TeamID: in.TeamID, Name: "CI", KeyPrefix: "mc_tk_live_123", Environment: public.EnvLive,
-			CreatedByUserID: in.ActorID, CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			CreatedByUserID: in.ActorID, RotatedFromID: &prevID, CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		}},
 		NextPageToken: "next-keys",
 		PrevPageToken: "prev-keys",
@@ -366,10 +455,11 @@ func (s *stubTransportService) ListTeamAPIKeys(_ context.Context, in public.List
 func (s *stubTransportService) ListPersonalAccessTokens(_ context.Context, in public.ListPersonalAccessTokensInput) (public.ListPersonalAccessTokensResult, error) {
 	s.lastPATsIn = in
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	prevID := uuid.NewV7()
 	return public.ListPersonalAccessTokensResult{
 		Items: []public.PersonalAccessToken{{
 			ID: uuid.NewV7(), UserID: in.UserID, Name: "CLI", TokenPrefix: "mc_pat_live_123", Environment: public.EnvLive,
-			ExpiresAt: now.Add(24 * time.Hour), CreatedAt: now,
+			RotatedFromID: &prevID, ExpiresAt: now.Add(24 * time.Hour), CreatedAt: now,
 		}},
 		NextPageToken: "next-pats",
 		PrevPageToken: "prev-pats",
@@ -377,9 +467,10 @@ func (s *stubTransportService) ListPersonalAccessTokens(_ context.Context, in pu
 }
 
 func (s *stubTransportService) ResolveAccess(_ context.Context, in ports.ResolveAccessInput) (ports.ResolveAccessResult, error) {
+	keyID := public.NewTeamAPIKeyID().String()
 	return ports.ResolveAccessResult{
 		Valid: true, Allowed: in.BearerToken == "good", Plane: authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTeamAPIKey, CredentialID: uuid.NewV7().String(),
+		CredentialKind: authctx.CredentialTeamAPIKey, CredentialID: keyID, ActorID: keyID,
 		TeamID: in.TeamID.String(), TeamStatus: string(public.TeamActive), Permissions: []string{string(public.PermTeamRead)},
 		CacheTTLSeconds: 15,
 	}, nil

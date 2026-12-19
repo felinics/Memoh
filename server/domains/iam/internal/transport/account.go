@@ -53,7 +53,7 @@ func (h *AccountHandler) GetMe(ctx context.Context, _ *iamv1.GetMeRequest) (*iam
 	ac, _ := authctx.FromContext(ctx)
 	var sessionID uuid.UUID
 	if ac.CredentialKind == authctx.CredentialSession {
-		sessionID, _ = uuid.Parse(ac.SessionID)
+		sessionID, _ = public.ParseSessionUUID(ac.SessionID)
 	}
 	out, stepUpExpiresAt, err := h.identity.GetMe(ctx, public.UserIDFromUUID(ac.ActorID), sessionID)
 	if err != nil {
@@ -124,7 +124,7 @@ func (h *AccountHandler) RevokeSession(ctx context.Context, req *iamv1.RevokeSes
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetSessionId(), "session_id")
+	id, err := public.ParseSessionUUID(req.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (h *AccountHandler) BeginPasskeyRegistration(ctx context.Context, _ *iamv1.
 	if err != nil {
 		return nil, err
 	}
-	return noStore(ctx, &iamv1.BeginPasskeyRegistrationResponse{ChallengeId: out.ChallengeID.String(), OptionsJson: out.OptionsJSON}), nil
+	return noStore(ctx, &iamv1.BeginPasskeyRegistrationResponse{ChallengeId: public.FormatChallengeID(out.ChallengeID), OptionsJson: out.OptionsJSON}), nil
 }
 
 // FinishPasskeyRegistration returns metadata for the newly bound passkey.
@@ -168,7 +168,7 @@ func (h *AccountHandler) FinishPasskeyRegistration(ctx context.Context, req *iam
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetChallengeId(), "challenge_id")
+	id, err := public.ParseChallengeUUID(req.GetChallengeId())
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (h *AccountHandler) RenamePasskey(ctx context.Context, req *iamv1.RenamePas
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetPasskeyId(), "passkey_id")
+	id, err := public.ParsePasskeyUUID(req.GetPasskeyId())
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func (h *AccountHandler) DeletePasskey(ctx context.Context, req *iamv1.DeletePas
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetPasskeyId(), "passkey_id")
+	id, err := public.ParsePasskeyUUID(req.GetPasskeyId())
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func (h *AccountHandler) BeginStepUp(ctx context.Context, _ *iamv1.BeginStepUpRe
 	}
 	msg := &iamv1.BeginStepUpResponse{Methods: out.Methods}
 	if out.EmailChallenge != nil {
-		msg.ChallengeId = out.EmailChallenge.ChallengeID.String()
+		msg.ChallengeId = public.FormatChallengeID(out.EmailChallenge.ChallengeID)
 		msg.ExpiresAt = timestamppb.New(out.EmailChallenge.ExpiresAt)
 	}
 	return noStore(ctx, msg), nil
@@ -320,7 +320,7 @@ func (h *AccountHandler) VerifyStepUp(ctx context.Context, req *iamv1.VerifyStep
 	}
 	var id uuid.UUID
 	if req.GetChallengeId() != "" {
-		id, err = parseID(req.GetChallengeId(), "challenge_id")
+		id, err = public.ParseChallengeUUID(req.GetChallengeId())
 		if err != nil {
 			return nil, err
 		}
@@ -366,7 +366,7 @@ func (h *AccountHandler) BeginPasskeyStepUp(ctx context.Context, _ *iamv1.BeginP
 	if err != nil {
 		return nil, err
 	}
-	return noStore(ctx, &iamv1.BeginPasskeyStepUpResponse{ChallengeId: out.ChallengeID.String(), OptionsJson: out.OptionsJSON}), nil
+	return noStore(ctx, &iamv1.BeginPasskeyStepUpResponse{ChallengeId: public.FormatChallengeID(out.ChallengeID), OptionsJson: out.OptionsJSON}), nil
 }
 
 // FinishPasskeyStepUp submits the passkey assertion for this session.
@@ -375,7 +375,7 @@ func (h *AccountHandler) FinishPasskeyStepUp(ctx context.Context, req *iamv1.Fin
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetChallengeId(), "challenge_id")
+	id, err := public.ParseChallengeUUID(req.GetChallengeId())
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +414,7 @@ func (h *AccountHandler) ListOAuthIdentities(ctx context.Context, _ *iamv1.ListO
 	}
 	return &iamv1.ListOAuthIdentitiesResponse{Items: mapItems(out, func(in public.OAuthIdentity) *iamv1.OAuthIdentity {
 		return &iamv1.OAuthIdentity{
-			Id:            in.ID.String(),
+			Id:            public.FormatOAuthIdentityID(in.ID),
 			Provider:      in.Provider,
 			ProviderEmail: in.ProviderEmail,
 			CreatedAt:     timestamppb.New(in.CreatedAt),
@@ -446,7 +446,7 @@ func (h *AccountHandler) BeginEmailChange(ctx context.Context, req *iamv1.BeginE
 		return nil, err
 	}
 	return sensitiveResponse(ctx, &iamv1.BeginEmailChangeResponse{
-		RequestId:                    out.RequestID.String(),
+		RequestId:                    public.FormatEmailChangeID(out.RequestID),
 		RequiresOldEmailConfirmation: out.RequiresOldEmailConfirmation,
 		ExpiresAt:                    timestamppb.New(out.ExpiresAt),
 	}), nil
@@ -475,7 +475,7 @@ func (h *AccountHandler) ConfirmEmailChange(ctx context.Context, req *iamv1.Conf
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseID(req.GetRequestId(), "request_id")
+	id, err := public.ParseEmailChangeUUID(req.GetRequestId())
 	if err != nil {
 		return nil, err
 	}

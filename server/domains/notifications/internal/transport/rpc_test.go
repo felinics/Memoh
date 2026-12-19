@@ -126,12 +126,20 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 	_ = apperrtest.RequireError(t, badSevErr, apperr.KindInvalidInput, public.CodeInvalidInput)
 	_ = apperrtest.RequireViolation(t, badSevErr, "severities[0]", apperr.ViolationRequired)
 
-	badScope := "not-a-team-id"
-	_, badScopeErr := h.GetUnreadCount(ctx, &notificationsv1.GetUnreadCountRequest{ScopeTeamId: &badScope})
-	_ = apperrtest.RequireViolation(t, badScopeErr, "scope_team_id", apperr.ViolationInvalidFormat)
+	for _, badScope := range []string{"not-a-team-id", teamID.String(), iampub.FormatUserID(teamID)} {
+		_, badScopeErr := h.GetUnreadCount(ctx, &notificationsv1.GetUnreadCountRequest{ScopeTeamId: &badScope})
+		_ = apperrtest.RequireViolation(t, badScopeErr, "scope_team_id", apperr.ViolationInvalidFormat)
+	}
 
 	_, badItemErr := h.MarkInboxItemRead(ctx, &notificationsv1.MarkInboxItemReadRequest{ItemId: ""})
 	_ = apperrtest.RequireViolation(t, badItemErr, "item_id", apperr.ViolationRequired)
+
+	for _, badItem := range []string{"not-an-item-id", r1.Item.ID.UUID().String(), iampub.FormatTeamID(r1.Item.ID.UUID()), "ntfi_00000000000000000000000000"} {
+		_, badMarkErr := h.MarkInboxItemRead(ctx, &notificationsv1.MarkInboxItemReadRequest{ItemId: badItem})
+		_ = apperrtest.RequireViolation(t, badMarkErr, "item_id", apperr.ViolationInvalidFormat)
+		_, badDelErr := h.DeleteInboxItem(ctx, &notificationsv1.DeleteInboxItemRequest{ItemId: badItem})
+		_ = apperrtest.RequireViolation(t, badDelErr, "item_id", apperr.ViolationInvalidFormat)
+	}
 
 	listResp, err := h.ListInboxItems(ctx, &notificationsv1.ListInboxItemsRequest{
 		ReadState:  notificationsv1.ReadStateFilter_READ_STATE_FILTER_UNREAD,

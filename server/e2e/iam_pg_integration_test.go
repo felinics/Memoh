@@ -149,8 +149,12 @@ func assertOTPFailures(t *testing.T, srv *httptest.Server, mailer *harness.Memor
 	ctx := t.Context()
 	browser := harness.NewBrowser(t, srv)
 	expired := harness.ChallengeWithMailer(t, browser, mailer, "expired@example.com", "")
+	expiredUUID, err := iampub.ParseChallengeUUID(expired.GetChallengeId())
+	if err != nil {
+		t.Fatalf("ParseChallengeUUID(%q): %v", expired.GetChallengeId(), err)
+	}
 	// Backdate the challenge while preserving the constraint that it expires after creation.
-	tag, err := owner.Exec(ctx, `UPDATE iam_otp_challenges SET expires_at = clock_timestamp() - interval '1 second', created_at = clock_timestamp() - interval '2 seconds' WHERE id = $1`, expired.GetChallengeId())
+	tag, err := owner.Exec(ctx, `UPDATE iam_otp_challenges SET expires_at = clock_timestamp() - interval '1 second', created_at = clock_timestamp() - interval '2 seconds' WHERE id = $1`, expiredUUID)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("set the fixture challenge's expiry: %v (%d rows)", err, tag.RowsAffected())
 	}
@@ -170,7 +174,11 @@ func assertOTPFailures(t *testing.T, srv *httptest.Server, mailer *harness.Memor
 	}
 	_, err = browser.VerifyEmailOTP(ctx, locked)
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeOTPInvalid)
-	harness.AssertCount(t, owner.QueryRow(ctx, `SELECT attempts FROM iam_otp_challenges WHERE id = $1`, locked.GetChallengeId()), maxAttempts)
+	lockedUUID, err := iampub.ParseChallengeUUID(locked.GetChallengeId())
+	if err != nil {
+		t.Fatalf("ParseChallengeUUID(%q): %v", locked.GetChallengeId(), err)
+	}
+	harness.AssertCount(t, owner.QueryRow(ctx, `SELECT attempts FROM iam_otp_challenges WHERE id = $1`, lockedUUID), maxAttempts)
 	harness.AssertCount(t, owner.QueryRow(ctx, `SELECT count(*) FROM iam_users WHERE email IN ($1, $2)`, expired.GetEmail(), locked.GetEmail()), 0)
 
 	used := harness.ChallengeWithMailer(t, browser, mailer, "replay@example.com", "")

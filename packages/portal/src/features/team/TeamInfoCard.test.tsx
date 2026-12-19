@@ -30,7 +30,7 @@ vi.mock('#shared/auth/useAuth', () => ({
 
 function makeTeam(overrides: MessageInitShape<typeof TeamSchema> = {}): Team {
   return create(TeamSchema, {
-    id: 'tm_01a2694a0b817b47abe81b5f38a6aae2',
+    id: 'tm_01j8examp1eteam1d000000001',
     displayName: 'Acme Corp',
     slug: '01a2694a-0b81-7b47-abe8-1b5f38a6aae2',
     status: 'ACTIVE',
