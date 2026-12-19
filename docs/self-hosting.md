@@ -138,6 +138,8 @@ Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared 
 
 `-config` defaults to an empty string for zero-file environment boot. If you pass an explicit `-config` path that does not exist, `memoh-oss` fails immediately instead of ignoring the missing file.
 
+**Warning:** In Kubernetes, set `enableServiceLinks: false` on your pod spec. Configuration decoding rejects unknown `MEMOH_*` keys. A Service named `memoh` or `memoh-*` in the same namespace injects `MEMOH_*_SERVICE_HOST` and `MEMOH_*_PORT` variables that fail startup.
+
 The following example from [`deploy/configs/oss.selfhost.example.yaml`](../deploy/configs/oss.selfhost.example.yaml) shows a minimal production YAML file:
 
 ```yaml

@@ -257,3 +257,52 @@ func TestConfigZeroFilePureEnvBootAndStrictExplicitMissingPath(t *testing.T) {
 		t.Fatalf("expected os.ErrNotExist for explicit missing YAML path, got %v", missingErr)
 	}
 }
+
+func TestConfigErrorUnusedK8sServiceLinkHint(t *testing.T) {
+	t.Run("env_service_host_emits_hint", func(t *testing.T) {
+		t.Setenv("K8S_LINK_A_SERVICE_HOST", "10.96.0.1")
+		_, err := config.Load(defaultSampleCfg(), nil, "K8S_LINK_A_")
+		if _, ok := errors.AsType[*mapstructure.DecodeError](err); !ok {
+			t.Fatalf("expected *mapstructure.DecodeError, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "enableServiceLinks: false") || !strings.Contains(err.Error(), "K8S_LINK_A_*") {
+			t.Fatalf("expected enableServiceLinks hint in error, got %v", err)
+		}
+	})
+
+	t.Run("env_prefixed_service_port_emits_hint", func(t *testing.T) {
+		t.Setenv("K8S_LINK_B_API_SERVICE_PORT", "18080")
+		_, err := config.Load(defaultSampleCfg(), nil, "K8S_LINK_B_")
+		if _, ok := errors.AsType[*mapstructure.DecodeError](err); !ok {
+			t.Fatalf("expected *mapstructure.DecodeError, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "enableServiceLinks: false") {
+			t.Fatalf("expected enableServiceLinks hint in error, got %v", err)
+		}
+	})
+
+	t.Run("plain_env_typo_omits_k8s_hint", func(t *testing.T) {
+		t.Setenv("K8S_LINK_C_UNKNOWN_TYPO", "1")
+		_, err := config.Load(defaultSampleCfg(), nil, "K8S_LINK_C_")
+		if _, ok := errors.AsType[*mapstructure.DecodeError](err); !ok {
+			t.Fatalf("expected *mapstructure.DecodeError, got %v", err)
+		}
+		if strings.Contains(err.Error(), "enableServiceLinks") {
+			t.Fatalf("did not expect enableServiceLinks hint for unrelated env typo, got %v", err)
+		}
+	})
+
+	t.Run("yaml_service_host_omits_k8s_hint", func(t *testing.T) {
+		badYAML := filepath.Join(t.TempDir(), "yaml_service_host.yaml")
+		if err := os.WriteFile(badYAML, []byte("service_host: 10.96.0.1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := config.Load(defaultSampleCfg(), []string{badYAML}, "K8S_LINK_D_")
+		if _, ok := errors.AsType[*mapstructure.DecodeError](err); !ok {
+			t.Fatalf("expected *mapstructure.DecodeError, got %v", err)
+		}
+		if strings.Contains(err.Error(), "enableServiceLinks") {
+			t.Fatalf("did not expect enableServiceLinks hint for YAML key, got %v", err)
+		}
+	})
+}
