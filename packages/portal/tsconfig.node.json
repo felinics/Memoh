@@ -15,5 +15,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vitest.config.ts"]
+  "include": ["vitest.config.ts", "vitestPlugins.ts"]
 }

@@ -6,6 +6,7 @@ import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import { type Plugin, defineConfig, loadEnv } from 'vite';
+import { createEmitBundleGraphPlugin } from './viteBundleGraph.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
 const PORTAL_PARAGLIDE_DIR = resolve(import.meta.dirname, '../../packages/portal/src/paraglide');
@@ -105,6 +106,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       redirectLoopbackIPToLocalhost(ports.webPort),
       verifyTranslationsPlugin([PORTAL_PARAGLIDE_DIR]),
+      createEmitBundleGraphPlugin(import.meta.dirname),
       react(),
       babel({ presets: [reactCompilerPreset()] }),
       tailwindcss(),

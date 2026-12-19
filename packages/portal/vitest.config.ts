@@ -1,9 +1,10 @@
 import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { createDirectLucideIconsPlugin } from './vitestPlugins.ts';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [createDirectLucideIconsPlugin(import.meta.url), react()],
   test: {
     passWithNoTests: false,
     maxWorkers: process.env.CI ? Math.max(2, availableParallelism() - 1) : undefined,

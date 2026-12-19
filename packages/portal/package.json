@@ -35,10 +35,10 @@
     "test": "pnpm run i18n:compile && node ./scripts/check-i18n.mjs && vitest run && node ./scripts/check-architecture.mjs && pnpm run lint:quiet && pnpm run format:check",
     "test:unit": "pnpm run i18n:compile && vitest run",
     "check:arch": "node ./scripts/check-architecture.mjs",
-    "lint": "oxlint -c ../../.oxlintrc.json --type-aware src vitest.config.ts",
-    "lint:quiet": "oxlint -c ../../.oxlintrc.json --type-aware --quiet src vitest.config.ts",
-    "format": "oxfmt -c ../../.oxfmtrc.json --write src vitest.config.ts",
-    "format:check": "oxfmt -c ../../.oxfmtrc.json --check src vitest.config.ts"
+    "lint": "oxlint -c ../../.oxlintrc.json --type-aware src vitest.config.ts vitestPlugins.ts",
+    "lint:quiet": "oxlint -c ../../.oxlintrc.json --type-aware --quiet src vitest.config.ts vitestPlugins.ts",
+    "format": "oxfmt -c ../../.oxfmtrc.json --write src vitest.config.ts vitestPlugins.ts",
+    "format:check": "oxfmt -c ../../.oxfmtrc.json --check src vitest.config.ts vitestPlugins.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",

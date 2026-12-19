@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { loadCachedBundleModuleGraph } from './bundle-graph-cache.mjs';
 
 const pkgRoot = resolve(import.meta.dirname, '..');
 const srcRoot = join(pkgRoot, 'src');
@@ -383,7 +384,8 @@ async function main() {
         }
       }
 
-      const graph = await collectBundleModuleGraph(pkgRoot);
+      const graph =
+        loadCachedBundleModuleGraph(pkgRoot, distDir, jsFiles, files) ?? (await collectBundleModuleGraph(pkgRoot));
       const indexHtmlPath = join(distDir, 'index.html');
       if (existsSync(indexHtmlPath)) {
         const html = readFileSync(indexHtmlPath, 'utf8');

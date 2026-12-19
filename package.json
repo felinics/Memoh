@@ -10,10 +10,10 @@
     "test": "pnpm -r --if-present run test",
     "check:arch": "pnpm -r --if-present run check:arch",
     "i18n:check": "pnpm -r --if-present run i18n:check",
-    "lint": "oxlint -c .oxlintrc.json packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
+    "lint": "oxlint -c .oxlintrc.json packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts packages/portal/vitestPlugins.ts apps/web/src apps/web/vite.config.ts apps/web/viteBundleGraph.ts apps/web/vitest.config.ts",
     "lint:type": "oxlint -c .oxlintrc.json --type-aware packages/ui/src packages/portal/src apps/web/src",
-    "format": "oxfmt -c .oxfmtrc.json --write packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts",
-    "format:check": "oxfmt -c .oxfmtrc.json --check packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/vitest.config.ts"
+    "format": "oxfmt -c .oxfmtrc.json --write packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts packages/portal/vitestPlugins.ts apps/web/src apps/web/vite.config.ts apps/web/viteBundleGraph.ts apps/web/vitest.config.ts",
+    "format:check": "oxfmt -c .oxfmtrc.json --check packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts packages/portal/vitestPlugins.ts apps/web/src apps/web/vite.config.ts apps/web/viteBundleGraph.ts apps/web/vitest.config.ts"
   },
   "devDependencies": {
     "oxfmt": "^0.82.0",

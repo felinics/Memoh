@@ -197,7 +197,7 @@ description = "Verify frontend frozen lockfile, i18n catalogs, typechecks, build
 run = [
   "pnpm install --frozen-lockfile",
   "pnpm run typecheck",
-  "pnpm run build",
+  "pnpm -r --if-present run build:vite",
   "node packages/ui/scripts/check-architecture.mjs",
   "node packages/portal/scripts/check-architecture.mjs",
   "node packages/portal/scripts/check-i18n.mjs",
@@ -221,8 +221,8 @@ run = [
 # Full Verification Gate
 # ---------------------------------------------------------------------------
 
-[tasks."check:static"]
-description = "Run all fast static, format, lint, contract, schema, web, and CI hygiene gates (no Docker)"
+[tasks."check:static:backend"]
+description = "Run fast Go, Protobuf codegen, SQL, config schema, and CI hygiene gates (without web:check)"
 run = [
   { task = "mod-tidy:check" },
   { task = "fmt:check" },
@@ -230,8 +230,14 @@ run = [
   { task = "proto:check" },
   { task = "sqlc:check" },
   { task = "config-schema:check" },
-  { task = "web:check" },
   { task = "ci:lint" },
+]
+
+[tasks."check:static"]
+description = "Run all fast static, format, lint, contract, schema, web, and CI hygiene gates (no Docker)"
+run = [
+  { task = "check:static:backend" },
+  { task = "web:check" },
 ]
 
 [tasks.check]

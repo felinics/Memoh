@@ -7,13 +7,14 @@
   "scripts": {
     "dev": "pnpm --filter @memoh/portal run i18n:compile && vite",
     "build": "pnpm run typecheck && vite build",
+    "build:vite": "vite build",
     "typecheck": "pnpm --filter @memoh/portal run i18n:compile && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "pnpm --filter @memoh/portal run i18n:compile && vitest run && node ./scripts/check-architecture.mjs && pnpm run lint:quiet && pnpm run format:check",
     "check:arch": "node ./scripts/check-architecture.mjs",
-    "lint": "oxlint -c ../../.oxlintrc.json --type-aware src vite.config.ts vitest.config.ts",
-    "lint:quiet": "oxlint -c ../../.oxlintrc.json --type-aware --quiet src vite.config.ts vitest.config.ts",
-    "format": "oxfmt -c ../../.oxfmtrc.json --write src vite.config.ts vitest.config.ts",
-    "format:check": "oxfmt -c ../../.oxfmtrc.json --check src vite.config.ts vitest.config.ts",
+    "lint": "oxlint -c ../../.oxlintrc.json --type-aware src vite.config.ts viteBundleGraph.ts vitest.config.ts",
+    "lint:quiet": "oxlint -c ../../.oxlintrc.json --type-aware --quiet src vite.config.ts viteBundleGraph.ts vitest.config.ts",
+    "format": "oxfmt -c ../../.oxfmtrc.json --write src vite.config.ts viteBundleGraph.ts vitest.config.ts",
+    "format:check": "oxfmt -c ../../.oxfmtrc.json --check src vite.config.ts viteBundleGraph.ts vitest.config.ts",
     "preview": "vite preview"
   },
   "dependencies": {

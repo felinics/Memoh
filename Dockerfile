@@ -21,7 +21,8 @@ COPY server/domains ./server/domains
 COPY api/gen ./api/gen
 COPY server/kernel ./server/kernel
 
-RUN go build -trimpath \
+RUN --mount=type=cache,id=oss-gobuild,target=/root/.cache/go-build \
+    go build -trimpath \
     -ldflags="-s -w -X github.com/felinics/memoh/v2/server/kernel/buildinfo.Version=${VERSION} -X github.com/felinics/memoh/v2/server/kernel/buildinfo.Commit=${COMMIT} -X github.com/felinics/memoh/v2/server/kernel/buildinfo.BuildTime=${BUILD_TIME}" \
     -o /out/memoh-oss ./server/cmd/memoh-oss
 

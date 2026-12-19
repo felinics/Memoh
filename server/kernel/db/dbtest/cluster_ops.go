@@ -338,15 +338,21 @@ func generateClusterPasswords() (string, map[string]string, error) {
 
 func startFastPostgresContainer(ctx context.Context, image, superPW string) (string, error) {
 	var stderr bytes.Buffer
+	// PostgreSQL 18 declares VOLUME /var/lib/postgresql (with PGDATA=/var/lib/postgresql/18/docker);
+	// backing it with a lazy-allocated tmpfs keeps ephemeral test clusters in RAM and avoids runner disk pressure.
 	cmd := exec.CommandContext( //nolint:gosec // G204: fixed docker binary and validated test container flags.
 		ctx,
 		"docker", "run", "-d", "--rm",
+		"--tmpfs", "/var/lib/postgresql:rw,noexec,nosuid,size=1g",
 		"-e", "POSTGRES_PASSWORD="+superPW,
 		"-p", "127.0.0.1::5432",
 		image,
 		"-c", "fsync=off",
 		"-c", "synchronous_commit=off",
 		"-c", "full_page_writes=off",
+		"-c", "wal_level=minimal",
+		"-c", "max_wal_senders=0",
+		"-c", "max_wal_size=256MB",
 		"-c", "max_connections="+defaultClusterMaxConns,
 	)
 	cmd.Stderr = &stderr

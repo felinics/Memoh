@@ -18,7 +18,7 @@ env:
 
 jobs:
   static-contracts:
-    name: Static, Lint, Proto, Contracts & Web
+    name: Static, Lint, Proto & Contracts
     if: github.event_name == 'push' || github.event.pull_request.draft == false
     permissions:
       contents: read
@@ -30,23 +30,38 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - id: mise-static
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: >-
             go node pnpm buf sqlc golangci-lint github:sbdchd/squawk
             aqua:rhysd/actionlint aqua:hadolint/hadolint aqua:zizmorcore/zizmor
 
-      - name: Restore Go, golangci-lint, and pnpm caches
+      - name: Restore Go module cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: oss-go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            oss-go-mod-${{ runner.os }}-
+
+      - name: Restore pnpm store cache (read-only for Protobuf web codegen)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: oss-pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            oss-pnpm-store-${{ runner.os }}-
+
+      - name: Restore Go build and golangci-lint caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
-            ~/.local/share/pnpm/store
-          key: oss-static-${{ runner.os }}-${{ hashFiles('go.sum', 'pnpm-lock.yaml', 'mise.toml') }}
+          key: oss-static-${{ runner.os }}-go${{ steps.mise-static.outputs.go }}-gl${{ steps.mise-static.outputs.golangci-lint }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}
           restore-keys: |
-            oss-static-${{ runner.os }}-
+            oss-static-${{ runner.os }}-go${{ steps.mise-static.outputs.go }}-gl${{ steps.mise-static.outputs.golangci-lint }}-
 
       - name: Validate PR title follows Conventional Commits
         if: github.event_name == 'pull_request'
@@ -73,8 +88,13 @@ jobs:
       - name: Run GitHub governance script unit tests
         run: node --test .github/scripts/*.test.mjs
 
-      - name: Run fast static, format, lint, contract, web, and CI hygiene gates
-        run: mise run check:static
+      - name: Run fast backend static, format, lint, contract, and CI hygiene gates
+        run: mise run check:static:backend
+
+      - name: Build OSS server and CLI binaries (reuses non-race Go build cache)
+        env:
+          GOWORK: "off"
+        run: go build ./server/cmd/... ./cli/...
 
   # Isolated from static-contracts so pull-requests: write stays scoped to static
   # buf inspection (no Go/Node test execution). Pre-GA advisory only; at GA pass
@@ -93,7 +113,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: buf
 
@@ -112,13 +132,44 @@ jobs:
           --head "${HEAD_SHA}"
           --scope oss:.
 
+  web:
+    name: Frontend Typecheck, Build & Tests
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: node pnpm
+
+      - name: Restore pnpm store cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: oss-pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            oss-pnpm-store-${{ runner.os }}-
+
+      - name: Run frontend lockfile, typecheck, build, and tests
+        run: mise run web:check
+
   test-integration:
-    name: Build & PG18/Redis8 Race Tests
+    name: PG18/Redis8 Race Tests (${{ matrix.shard }})
     if: github.event_name == 'push' || github.event.pull_request.draft == false
     permissions:
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [e2e, policy-jobs, rest]
     env:
       MEMOH_REQUIRE_INTEGRATION: "1"
     steps:
@@ -126,19 +177,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - id: mise-go
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: go
 
-      - name: Restore Go module and build caches
+      - name: Restore Go module cache (read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: oss-go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            oss-go-mod-${{ runner.os }}-
+
+      - name: Restore Go race build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: oss-go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          path: ~/.cache/go-build
+          key: oss-go-race-${{ matrix.shard }}-${{ runner.os }}-go${{ steps.mise-go.outputs.go }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            oss-go-${{ runner.os }}-
+            oss-go-race-${{ matrix.shard }}-${{ runner.os }}-go${{ steps.mise-go.outputs.go }}-
 
       - name: Pre-pull PG18 and Redis 8 integration images
         run: |
@@ -147,8 +205,10 @@ jobs:
           docker pull redis:8-alpine &
           wait
 
-      - name: Build OSS binaries and run full -race test suite
-        run: mise run test
+      - name: Run OSS -race test shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: mise run test:shard "${SHARD}"
 
   container:
     name: Container Smoke Build & OSV Image Scan
@@ -162,7 +222,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
           install_args: aqua:google/osv-scanner
@@ -180,7 +240,52 @@ jobs:
           load: true
           tags: memoh-oss:ci
           cache-from: type=gha,scope=memoh-oss
-          cache-to: type=gha,scope=memoh-oss,mode=max
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=memoh-oss,mode=max,ignore-error=true' || '' }}
 
       - name: Scan built container image with OSV-Scanner
         run: osv-scanner scan image --config .osv-scanner.toml memoh-oss:ci
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - static-contracts
+      - web
+      - test-integration
+      - container
+    if: always() && (github.event_name == 'push' || github.event.pull_request.draft == false)
+    permissions: {}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Verify all required CI jobs succeeded
+        env:
+          RES_STATIC: ${{ needs.static-contracts.result }}
+          RES_WEB: ${{ needs.web.result }}
+          RES_TEST: ${{ needs.test-integration.result }}
+          RES_CONTAINER: ${{ needs.container.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### CI Gate Summary"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          failed=0
+          for entry in \
+            "static-contracts:${RES_STATIC}" \
+            "web:${RES_WEB}" \
+            "test-integration:${RES_TEST}" \
+            "container:${RES_CONTAINER}"; do
+            job="${entry%%:*}"
+            res="${entry#*:}"
+            echo "| \`${job}\` | \`${res}\` |" >> "${GITHUB_STEP_SUMMARY}"
+            if [ "${res}" != "success" ]; then
+              echo "::error::Job '${job}' finished with result '${res}' (expected success)."
+              failed=1
+            else
+              echo "[ok] ${job}: success"
+            fi
+          done
+          exit "${failed}"
