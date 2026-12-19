@@ -25,6 +25,9 @@ const (
 	passkeyStepUp         = "STEP_UP"
 	rateLimitPasskeyBegin = "passkey.begin"
 	rateLimitPasskeyFin   = "passkey.finish"
+	// BeginPasskeyLogin is stateless and invoked opportunistically by WebAuthn Conditional UI
+	// on login form load; scale its per-IP budget above FinishPasskeyLogin to avoid NAT exhaustion.
+	passkeyBeginRateLimitMultiplier = 4
 	//nolint:gosec // G101: rate-limit bucket key, not a credential.
 	rateLimitPasskeyMFATicket = "iam:mfa.passkey:ticket"
 	//nolint:gosec // G101: rate-limit bucket key, not a credential.
@@ -111,6 +114,15 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, actor public.Ses
 		); enrollErr != nil {
 			return enrollErr
 		}
+		unusedCodes, unusedErr := s.mfa.ListUnusedRecoveryCodes(txCtx, tx, user.ID)
+		if unusedErr != nil {
+			return unusedErr
+		}
+		if len(unusedCodes) == 0 {
+			if _, pepErr := s.recoveryCodePepper(); pepErr != nil {
+				return pepErr
+			}
+		}
 		var regErr error
 		optionsJSON, stateJSON, regErr = s.wa.BeginRegistration(user, keys, &session.ID)
 		if regErr != nil {
@@ -126,24 +138,24 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, actor public.Ses
 	return s.saveWebAuthn(ctx, passkeyRegister, &userUUID, &sessionID, nil, optionsJSON, stateJSON)
 }
 
-// FinishPasskeyRegistration consumes the WebAuthn challenge outside PG and saves the key, session upgrade, and alert.
-func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, id uuid.UUID, nickname, rawJSON string) (public.Passkey, error) {
+// FinishPasskeyRegistration consumes the WebAuthn challenge outside PG and saves the key, initial recovery codes, session upgrade, and alert.
+func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, id uuid.UUID, nickname, rawJSON string) (public.PasskeyRegistrationResult, error) {
 	if s.wa == nil {
-		return public.Passkey{}, shared.NotConfigured("WebAuthn relying party")
+		return public.PasskeyRegistrationResult{}, shared.NotConfigured("WebAuthn relying party")
 	}
 	nickname, err := s.passkeyNickname(nickname)
 	if err != nil {
-		return public.Passkey{}, err
+		return public.PasskeyRegistrationResult{}, err
 	}
 	if actor.UserID.IsZero() || actor.SessionID == uuid.Nil() {
-		return public.Passkey{}, domain.PasskeyInvalid()
+		return public.PasskeyRegistrationResult{}, domain.PasskeyInvalid()
 	}
 	stateJSON, err := s.consumeWebAuthnState(ctx, id, passkeyRegister, new(actor.UserID.UUID()), new(actor.SessionID), nil)
 	if err != nil {
-		return public.Passkey{}, err
+		return public.PasskeyRegistrationResult{}, err
 	}
 	var (
-		out     public.Passkey
+		out     public.PasskeyRegistrationResult
 		coseAlg string
 	)
 	err = s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
@@ -152,7 +164,7 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.Se
 		return regErr
 	})
 	if err != nil {
-		return public.Passkey{}, err
+		return public.PasskeyRegistrationResult{}, err
 	}
 	s.metrics.RecordWebAuthnRegistration(ctx, coseAlg)
 	return out, nil
@@ -165,13 +177,13 @@ func (s *Service) finishPasskeyRegistrationTx(
 	session public.Session,
 	stateJSON []byte,
 	nickname, rawJSON string,
-) (public.Passkey, string, error) {
+) (public.PasskeyRegistrationResult, string, error) {
 	keys, factor, err := s.customerFactors(ctx, tx, user.ID)
 	if err != nil {
-		return public.Passkey{}, "", err
+		return public.PasskeyRegistrationResult{}, "", err
 	}
 	if len(keys) >= maxPasskeysPerUser {
-		return public.Passkey{}, "", domain.PasskeyLimitExceeded()
+		return public.PasskeyRegistrationResult{}, "", domain.PasskeyLimitExceeded()
 	}
 	now := s.clock.Now()
 	if enrollErr := domain.CheckEnrollmentForAssurance(
@@ -180,11 +192,11 @@ func (s *Service) finishPasskeyRegistrationTx(
 		s.settings.FirstFactorWindowOrDefault(), s.settings.StepUpWindow,
 		now,
 	); enrollErr != nil {
-		return public.Passkey{}, "", enrollErr
+		return public.PasskeyRegistrationResult{}, "", enrollErr
 	}
 	cred, err := s.wa.FinishRegistration(user, keys, stateJSON, &session.ID, rawJSON)
 	if err != nil {
-		return public.Passkey{}, "", err
+		return public.PasskeyRegistrationResult{}, "", err
 	}
 	metadata := public.Passkey{
 		ID: uuid.NewV7(), Nickname: nickname, CreatedAt: now,
@@ -195,15 +207,22 @@ func (s *Service) finishPasskeyRegistrationTx(
 		AttestationType: cred.AttestationType, AAGUID: cred.AAGUID, SignCount: cred.SignCount, Transports: cred.Transports,
 	})
 	if err != nil {
-		return public.Passkey{}, "", err
+		return public.PasskeyRegistrationResult{}, "", err
+	}
+	recoveryCodes, err := s.ensureInitialRecoveryCodes(ctx, tx, user.ID, now)
+	if err != nil {
+		return public.PasskeyRegistrationResult{}, "", err
 	}
 	if err := s.sessionRepo.VerifySessionStepUp(ctx, tx, session.ID, shared.AAL2, now); err != nil {
-		return public.Passkey{}, "", err
+		return public.PasskeyRegistrationResult{}, "", err
 	}
 	if err := s.sessionRepo.ClearOtherSessionsStepUp(ctx, tx, user.ID, session.ID); err != nil {
-		return public.Passkey{}, "", err
+		return public.PasskeyRegistrationResult{}, "", err
 	}
-	return out, cred.COSEAlgorithm, s.security.EmitFactorAlert(ctx, tx, user, shared.AuditPasskeyRegister, shared.AuditTargetPasskey, public.FormatPasskeyID(out.ID), public.SecurityAlertPasskeyAdded, "", "", now)
+	return public.PasskeyRegistrationResult{
+		Passkey:       out,
+		RecoveryCodes: recoveryCodes,
+	}, cred.COSEAlgorithm, s.security.EmitFactorAlert(ctx, tx, user, shared.AuditPasskeyRegister, shared.AuditTargetPasskey, public.FormatPasskeyID(out.ID), public.SecurityAlertPasskeyAdded, "", "", now)
 }
 
 // BeginPasskeyLogin starts a discoverable assertion without selecting a user or opening a PG transaction.
@@ -211,7 +230,7 @@ func (s *Service) BeginPasskeyLogin(ctx context.Context, clientIP string) (publi
 	if s.wa == nil {
 		return public.WebAuthnOptions{}, shared.NotConfigured("WebAuthn relying party")
 	}
-	if err := s.rates.LimitPublicRequest(ctx, rateLimitPasskeyBegin, clientIP, ""); err != nil {
+	if err := s.rates.LimitPublicIPScaled(ctx, rateLimitPasskeyBegin, clientIP, passkeyBeginRateLimitMultiplier); err != nil {
 		return public.WebAuthnOptions{}, err
 	}
 	optionsJSON, stateJSON, err := s.wa.BeginDiscoverableLogin()

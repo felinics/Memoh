@@ -35,9 +35,10 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 	ownerID := public.NewUserID()
 	stepUpExp := now.Add(5 * time.Minute)
 	stub := &stubTransportService{
-		users:           []public.User{{ID: ownerID, Email: "ada@memoh.ai", DisplayName: "Ada Lovelace", CreatedAt: now}},
-		teams:           make(map[public.TeamID]public.Team),
-		stepUpExpiresAt: &stepUpExp,
+		users:                []public.User{{ID: ownerID, Email: "ada@memoh.ai", DisplayName: "Ada Lovelace", CreatedAt: now}},
+		teams:                make(map[public.TeamID]public.Team),
+		stepUpExpiresAt:      &stepUpExp,
+		passkeyRecoveryCodes: []string{"AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"},
 	}
 	h := transport.New(stub.services(nil), transport.Options{})
 
@@ -105,6 +106,22 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 	// AbortPendingEmailChange succeeds for authenticated browser session.
 	if _, abortErr := accountClient.AbortPendingEmailChange(ownerCtx(), &iamv1.AbortPendingEmailChangeRequest{}); abortErr != nil || !stub.abortedChange {
 		t.Fatalf("AbortPendingEmailChange failed: aborted=%v err=%v", stub.abortedChange, abortErr)
+	}
+
+	// FinishPasskeyRegistration returns initial recovery codes with Cache-Control: no-store.
+	pkCtx, pkInfo := ownerHeaderCtx()
+	pkResp, err := accountClient.FinishPasskeyRegistration(pkCtx, &iamv1.FinishPasskeyRegistrationRequest{
+		ChallengeId:                    public.NewChallengeID().String(),
+		Nickname:                       "Work Laptop",
+		CredentialCreationResponseJson: `{}`,
+	})
+	if err != nil || pkResp.GetPasskey().GetNickname() != "Work Laptop" ||
+		!slices.Equal(pkResp.GetRecoveryCodes(), stub.passkeyRecoveryCodes) ||
+		pkInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("FinishPasskeyRegistration failed: resp=%+v cache=%q err=%v", pkResp, pkInfo.ResponseHeader().Get("Cache-Control"), err)
+	}
+	if _, pkyErr := public.ParsePasskeyID(pkResp.GetPasskey().GetId()); pkyErr != nil {
+		t.Fatalf("FinishPasskeyRegistration passkey id = %q, want pky_: %v", pkResp.GetPasskey().GetId(), pkyErr)
 	}
 
 	// ListMyTeams forwards optional status filters and bidirectional keyset pagination.

@@ -107,9 +107,13 @@ func (f securityE2EFixture) testPasskeyCeremonyAndCloneDefense(t *testing.T) {
 		Nickname:                       "Security Key P256",
 		CredentialCreationResponseJson: hwAuth.registration(t, creation.GetOptionsJson(), testWebAuthnOrigin, 5),
 	})
-	key := harness.Must(t, finishReg, err).GetPasskey()
+	finishOut := harness.Must(t, finishReg, err)
+	key := finishOut.GetPasskey()
 	if key.GetId() == "" || key.GetNickname() != "Security Key P256" || key.GetBackupEligible() {
 		t.Fatalf("unexpected registered passkey metadata: %+v", key)
+	}
+	if len(finishOut.GetRecoveryCodes()) != 10 {
+		t.Fatalf("first passkey registration returned %d recovery codes, want 10", len(finishOut.GetRecoveryCodes()))
 	}
 	listed, err := owner.ListPasskeys(harness.BrowserContext(ctx, owner), &iamv1.ListPasskeysRequest{})
 	if items := harness.Must(t, listed, err).GetItems(); len(items) != 1 || items[0].GetId() != key.GetId() {
@@ -134,7 +138,7 @@ func (f securityE2EFixture) testPasskeyCeremonyAndCloneDefense(t *testing.T) {
 
 	// 3. Passkey MFA challenge (Email OTP -> MFA_REQUIRED -> Begin/FinishPasskeyMFAChallenge with signCount=7).
 	mfaBrowser := harness.NewBrowser(t, f.public)
-	ticket := beginMFALogin(t, mfaBrowser, f.mailer, email, []string{"passkey"})
+	ticket := beginMFALogin(t, mfaBrowser, f.mailer, email, []string{"passkey", "recovery_code"})
 	beginMFA, err := mfaBrowser.BeginPasskeyMFAChallenge(harness.BrowserContext(ctx, mfaBrowser), &iamv1.BeginPasskeyMFAChallengeRequest{
 		MfaTicket: ticket,
 	})

@@ -694,6 +694,7 @@ func (x *FinishPasskeyRegistrationRequest) GetCredentialCreationResponseJson() s
 type FinishPasskeyRegistrationResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Passkey       *Passkey               `protobuf:"bytes,1,opt,name=passkey,proto3" json:"passkey,omitempty"`
+	RecoveryCodes []string               `protobuf:"bytes,2,rep,name=recovery_codes,json=recoveryCodes,proto3" json:"recovery_codes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -731,6 +732,13 @@ func (*FinishPasskeyRegistrationResponse) Descriptor() ([]byte, []int) {
 func (x *FinishPasskeyRegistrationResponse) GetPasskey() *Passkey {
 	if x != nil {
 		return x.Passkey
+	}
+	return nil
+}
+
+func (x *FinishPasskeyRegistrationResponse) GetRecoveryCodes() []string {
+	if x != nil {
+		return x.RecoveryCodes
 	}
 	return nil
 }
@@ -2606,9 +2614,10 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	" FinishPasskeyRegistrationRequest\x12!\n" +
 	"\fchallenge_id\x18\x01 \x01(\tR\vchallengeId\x12\x1a\n" +
 	"\bnickname\x18\x02 \x01(\tR\bnickname\x12I\n" +
-	"!credential_creation_response_json\x18\x03 \x01(\tR\x1ecredentialCreationResponseJson\"T\n" +
+	"!credential_creation_response_json\x18\x03 \x01(\tR\x1ecredentialCreationResponseJson\"{\n" +
 	"!FinishPasskeyRegistrationResponse\x12/\n" +
-	"\apasskey\x18\x01 \x01(\v2\x15.memoh.iam.v1.PasskeyR\apasskey\"\x15\n" +
+	"\apasskey\x18\x01 \x01(\v2\x15.memoh.iam.v1.PasskeyR\apasskey\x12%\n" +
+	"\x0erecovery_codes\x18\x02 \x03(\tR\rrecoveryCodes\"\x15\n" +
 	"\x13ListPasskeysRequest\"C\n" +
 	"\x14ListPasskeysResponse\x12+\n" +
 	"\x05items\x18\x01 \x03(\v2\x15.memoh.iam.v1.PasskeyR\x05items\"Q\n" +

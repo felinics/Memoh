@@ -64,6 +64,7 @@ message FinishPasskeyRegistrationRequest {
 
 message FinishPasskeyRegistrationResponse {
   Passkey passkey = 1;
+  repeated string recovery_codes = 2;
 }
 
 message ListPasskeysRequest {}

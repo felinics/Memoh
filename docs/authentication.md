@@ -183,7 +183,7 @@ MFA and step-up verification follow four rules:
 
 - Accounts with an enrolled passkey or verified TOTP must use a strong factor for step-up verification. They cannot downgrade to a password or Email OTP. Accounts without strong factors may use their local password or Email OTP (when configured).
 - TOTP secrets are encrypted at rest with AES-256-GCM using `iam.totp_encryption_key` (or a key derived from `security.secret_key` via HKDF). Rotate keys without downtime using `iam.totp_key_id` and `iam.previous_totp_keys`.
-- Users can generate and regenerate one-time hashed recovery codes after completing step-up verification.
+- Enrolling the first strong factor (passkey or TOTP) atomically issues 10 one-time hashed recovery codes once when the account has none remaining (returned with `Cache-Control: no-store`); enrolling additional passkeys or TOTP preserves existing unused codes. Accounts with any enrolled strong factor can also generate or regenerate recovery codes after step-up verification, and removing the last strong factor purges remaining unused codes.
 - Users cannot remove their final primary login factor (`iam.anti_lockout`). TOTP alone does not count as a primary login factor.
 
 ## Customer OAuth and generic OIDC

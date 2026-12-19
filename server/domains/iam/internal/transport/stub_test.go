@@ -2,6 +2,7 @@ package transport_test
 
 import (
 	"context"
+	"slices"
 	"time"
 	"uuid"
 
@@ -40,6 +41,7 @@ type stubTransportService struct {
 	lastStepUpProof        public.StepUpProof
 	lastVerifyOTPIn        public.VerifyEmailOTPInput
 	mfaStatus              public.MFAStatus
+	passkeyRecoveryCodes   []string
 	declinedToken          string
 	lastMyTeamsIn          public.ListMyTeamsInput
 	lastSessionsIn         public.ListSessionsInput
@@ -153,8 +155,11 @@ func (s *stubTransportService) BeginPasskeyRegistration(_ context.Context, _ pub
 	return public.WebAuthnOptions{ChallengeID: public.NewChallengeID().UUID(), OptionsJSON: `{}`}, nil
 }
 
-func (s *stubTransportService) FinishPasskeyRegistration(_ context.Context, _ public.SessionActor, _ uuid.UUID, nickname, _ string) (public.Passkey, error) {
-	return public.Passkey{ID: uuid.NewV7(), Nickname: nickname, CreatedAt: time.Now().UTC()}, nil
+func (s *stubTransportService) FinishPasskeyRegistration(_ context.Context, _ public.SessionActor, _ uuid.UUID, nickname, _ string) (public.PasskeyRegistrationResult, error) {
+	return public.PasskeyRegistrationResult{
+		Passkey:       public.Passkey{ID: uuid.NewV7(), Nickname: nickname, CreatedAt: time.Now().UTC()},
+		RecoveryCodes: slices.Clone(s.passkeyRecoveryCodes),
+	}, nil
 }
 
 func (s *stubTransportService) ListPasskeys(_ context.Context, _ public.SessionActor) ([]public.Passkey, error) {

@@ -26,6 +26,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
 )
@@ -170,6 +171,7 @@ func TestFinishPasskeyRegistrationRecordsCOSEAlgorithmMetric(t *testing.T) {
 	clock := shared.NewClock(func() time.Time { return now })
 	rec := metrics.New(prov.MeterProvider, nil)
 	settings := shared.CustomerSettings{
+		OTPPepper:          config.NewSecret("super-secret-pepper-for-tests-123456"),
 		StepUpWindow:       5 * time.Minute,
 		FirstFactorWindow:  15 * time.Minute,
 		FactorChallengeTTL: 5 * time.Minute,
@@ -588,6 +590,7 @@ func TestPasskeyRegistrationAndStepUpRejectCrossSessionWithoutBurningChallenge(t
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return now })
 	settings := shared.CustomerSettings{
+		OTPPepper:          config.NewSecret("super-secret-pepper-for-tests-123456"),
 		StepUpWindow:       5 * time.Minute,
 		FirstFactorWindow:  15 * time.Minute,
 		FactorChallengeTTL: 5 * time.Minute,
@@ -794,6 +797,7 @@ func TestPasskeyRegistrationEnforcesPerUserCap(t *testing.T) {
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return now })
 	settings := shared.CustomerSettings{
+		OTPPepper:          config.NewSecret("super-secret-pepper-for-tests-123456"),
 		StepUpWindow:       5 * time.Minute,
 		FirstFactorWindow:  15 * time.Minute,
 		FactorChallengeTTL: 5 * time.Minute,
@@ -841,4 +845,198 @@ func TestPasskeyRegistrationEnforcesPerUserCap(t *testing.T) {
 
 	_, err = svc.FinishPasskeyRegistration(t.Context(), actor, secondOpts.ChallengeID, "Key 33", "{}")
 	_ = apperrtest.RequireError(t, err, apperr.KindResourceExhausted, public.CodePasskeyLimitExceeded)
+}
+
+func TestPasskeyRegistrationInitializesRecoveryCodesWithoutClobberingExisting(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "passkey-recovery@example.com", "passkey-recovery@example.com"
+	})
+	sess := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	actor := public.SessionActor{UserID: user.ID, SessionID: sess.ID}
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Sessions.Seed(sess)
+
+	pub := &eventstest.FakePublisher{}
+	limiter := redistest.NewFakeRateLimiter(true)
+	clock := shared.NewClock(func() time.Time { return now })
+	totpKey := "passkey-recovery-totp-key-minimum-32-chars!"
+	kr, err := kcrypto.NewKeyringFromSecret("v1", totpKey, nil)
+	if err != nil {
+		t.Fatalf("NewKeyringFromSecret: %v", err)
+	}
+	settings := shared.CustomerSettings{
+		TOTPIssuer:         "Memoh",
+		TOTPEncryptionKey:  config.NewSecret(totpKey),
+		TOTPKeyring:        kr,
+		StepUpWindow:       5 * time.Minute,
+		FirstFactorWindow:  15 * time.Minute,
+		FactorChallengeTTL: 5 * time.Minute,
+	}
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 20, AuthAction: 20})
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
+
+	wa := &iamtest.FakeWebAuthnProvider{
+		RegistrationResult: ports.WebAuthnRegistrationResult{
+			CredentialID:    []byte("pk-recovery-1"),
+			PublicKey:       []byte("pub-1"),
+			COSEAlgorithm:   "ES256",
+			AttestationType: "none",
+		},
+	}
+	svc := factor.New(factor.Deps{
+		Passkeys:    st.Passkeys,
+		MFA:         st.MFA,
+		SessionRepo: st.Sessions,
+		Ceremonies:  st.Ceremonies,
+		WebAuthn:    wa,
+		Sessions:    sessions,
+		Security:    security,
+		Rates:       rates,
+		Clock:       clock,
+		Settings:    settings,
+	})
+
+	// 1. First passkey enrollment initializes 10 one-time recovery codes atomically.
+	opts1, err := svc.BeginPasskeyRegistration(t.Context(), actor)
+	if err != nil {
+		t.Fatalf("BeginPasskeyRegistration #1: %v", err)
+	}
+	res1, err := svc.FinishPasskeyRegistration(t.Context(), actor, opts1.ChallengeID, "Laptop", "{}")
+	if err != nil {
+		t.Fatalf("FinishPasskeyRegistration #1: %v", err)
+	}
+	if len(res1.RecoveryCodes) != domain.DefaultRecoveryCodeCount {
+		t.Fatalf("first passkey RecoveryCodes len = %d, want %d", len(res1.RecoveryCodes), domain.DefaultRecoveryCodeCount)
+	}
+
+	// 2. Second passkey enrollment preserves existing unused recovery codes and returns none.
+	wa.RegistrationResult.CredentialID = []byte("pk-recovery-2")
+	opts2, err := svc.BeginPasskeyRegistration(t.Context(), actor)
+	if err != nil {
+		t.Fatalf("BeginPasskeyRegistration #2: %v", err)
+	}
+	res2, err := svc.FinishPasskeyRegistration(t.Context(), actor, opts2.ChallengeID, "Phone", "{}")
+	if err != nil {
+		t.Fatalf("FinishPasskeyRegistration #2: %v", err)
+	}
+	if len(res2.RecoveryCodes) != 0 {
+		t.Fatalf("second passkey unexpectedly reissued %d recovery codes", len(res2.RecoveryCodes))
+	}
+
+	// 3. Subsequent TOTP enrollment also preserves the already-issued recovery codes instead of invalidating them.
+	totpEnroll, err := svc.BeginTOTPEnrollment(t.Context(), actor)
+	if err != nil {
+		t.Fatalf("BeginTOTPEnrollment: %v", err)
+	}
+	totpCode, err := totp.GenerateCode(totpEnroll.SecretBase32, now)
+	if err != nil {
+		t.Fatalf("totp.GenerateCode: %v", err)
+	}
+	totpCodes, err := svc.ConfirmTOTPEnrollment(t.Context(), actor, totpCode)
+	if err != nil {
+		t.Fatalf("ConfirmTOTPEnrollment: %v", err)
+	}
+	if len(totpCodes) != 0 {
+		t.Fatalf("ConfirmTOTPEnrollment unexpectedly replaced existing passkey recovery codes with %d new codes", len(totpCodes))
+	}
+
+	// 4. The original recovery code issued during passkey #1 still completes an MFA challenge.
+	var gate factor.MFAGate
+	if txErr := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		var gateErr error
+		gate, gateErr = svc.CheckPrimaryLoginMFA(txCtx, tx, user)
+		return gateErr
+	}); txErr != nil {
+		t.Fatalf("CheckPrimaryLoginMFA: %v", txErr)
+	}
+	mfaRes, err := svc.IssueMFAChallenge(t.Context(), gate, "OAUTH", public.LoginClient{ClientIP: "198.51.100.1"}, nil)
+	if err != nil || mfaRes.Outcome != public.AuthOutcomeMFARequired {
+		t.Fatalf("IssueMFAChallenge = (%+v, %v), want MFA_REQUIRED", mfaRes, err)
+	}
+	verifyRes, err := svc.VerifyMFAChallenge(t.Context(), public.MFAProof{
+		Ticket:       mfaRes.MFATicket,
+		RecoveryCode: res1.RecoveryCodes[0],
+	}, public.LoginClient{ClientIP: "198.51.100.1"})
+	if err != nil || verifyRes.Outcome != public.AuthOutcomeAuthenticated {
+		t.Fatalf("VerifyMFAChallenge with initial passkey recovery code = (%+v, %v), want AUTHENTICATED", verifyRes, err)
+	}
+}
+
+func TestBeginPasskeyRegistrationFailsFastWithoutRecoveryCodePepper(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "no-pepper@example.com", "no-pepper@example.com"
+	})
+	sess := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Sessions.Seed(sess)
+
+	clock := shared.NewClock(func() time.Time { return now })
+	settings := shared.CustomerSettings{
+		StepUpWindow:       5 * time.Minute,
+		FirstFactorWindow:  15 * time.Minute,
+		FactorChallengeTTL: 5 * time.Minute,
+	}
+	security := shared.NewSecurityRecorder(st.SecurityEvents, &eventstest.FakePublisher{}, nil, nil, clock)
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
+	svc := factor.New(factor.Deps{
+		Passkeys:    st.Passkeys,
+		MFA:         st.MFA,
+		SessionRepo: st.Sessions,
+		Ceremonies:  st.Ceremonies,
+		WebAuthn:    &iamtest.FakeWebAuthnProvider{},
+		Sessions:    sessions,
+		Security:    security,
+		Clock:       clock,
+		Settings:    settings,
+	})
+
+	_, err := svc.BeginPasskeyRegistration(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID})
+	_ = apperrtest.RequireError(t, err, apperr.KindInternal, public.CodeStoreFailed)
+}
+
+func TestBeginPasskeyLoginUsesScaledRateLimitForConditionalUI(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	st := iamtest.NewMemStore()
+	limiter := redis.NewMemoryRateLimiterWithClock(func() time.Time { return now })
+	clock := shared.NewClock(func() time.Time { return now })
+	settings := shared.CustomerSettings{
+		FactorChallengeTTL: 5 * time.Minute,
+	}
+	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 2})
+	svc := factor.New(factor.Deps{
+		Ceremonies: st.Ceremonies,
+		WebAuthn:   &iamtest.FakeWebAuthnProvider{},
+		Rates:      rates,
+		Clock:      clock,
+		Settings:   settings,
+	})
+
+	// PublicPerIP=2 scales 4x to 8 for stateless BeginPasskeyLogin challenges.
+	for i := range 8 {
+		if _, err := svc.BeginPasskeyLogin(t.Context(), "198.51.100.77"); err != nil {
+			t.Fatalf("BeginPasskeyLogin attempt %d failed unexpectedly: %v", i+1, err)
+		}
+	}
+	_, err := svc.BeginPasskeyLogin(t.Context(), "198.51.100.77")
+	_ = apperrtest.RequireError(t, err, apperr.KindRateLimited, public.CodeRateLimited)
 }

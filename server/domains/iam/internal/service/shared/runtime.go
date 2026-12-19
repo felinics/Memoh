@@ -81,6 +81,14 @@ func (g *RateGuard) LimitPublicRequest(ctx context.Context, operation, ip, email
 	return nil
 }
 
+// LimitPublicIPScaled enforces a per-IP rate limit scaled from PublicPerIP within the default public window.
+func (g *RateGuard) LimitPublicIPScaled(ctx context.Context, operation, ip string, multiplier int64) error {
+	if multiplier <= 1 {
+		return g.LimitPublicRequest(ctx, operation, ip, "")
+	}
+	return g.AllowBucket(ctx, rateLimitKeyPrefix+operation+rateLimitIPSuffix, domain.RateIPKey(ip), g.settings.PublicIPOrDefault()*multiplier)
+}
+
 // LimitPublicRequestWith enforces per-IP and optional per-email rate limits with an explicit limit and window.
 func (g *RateGuard) LimitPublicRequestWith(ctx context.Context, operation, ip, email string, limit int64, window time.Duration) error {
 	prefix := rateLimitKeyPrefix + operation

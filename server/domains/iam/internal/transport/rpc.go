@@ -86,7 +86,7 @@ type AccountIdentityService interface {
 // AccountFactorService is the narrow factor sub-service contract used by AccountHandler.
 type AccountFactorService interface {
 	BeginPasskeyRegistration(ctx context.Context, actor public.SessionActor) (public.WebAuthnOptions, error)
-	FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, challengeID uuid.UUID, nickname, rawJSON string) (public.Passkey, error)
+	FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, challengeID uuid.UUID, nickname, rawJSON string) (public.PasskeyRegistrationResult, error)
 	ListPasskeys(ctx context.Context, actor public.SessionActor) ([]public.Passkey, error)
 	RenamePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID, name string) (public.Passkey, error)
 	DeletePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID) error

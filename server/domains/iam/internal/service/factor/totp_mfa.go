@@ -77,7 +77,7 @@ func (s *Service) BeginTOTPEnrollment(ctx context.Context, actor public.SessionA
 	return out, nil
 }
 
-// ConfirmTOTPEnrollment proves the pending secret and atomically activates TOTP and recovery codes.
+// ConfirmTOTPEnrollment proves the pending secret and atomically activates TOTP and any initial recovery codes.
 func (s *Service) ConfirmTOTPEnrollment(ctx context.Context, actor public.SessionActor, code string) ([]string, error) {
 	if err := s.rates.AllowBucket(ctx, rateLimitTOTPConfirmUser, actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (s *Service) ConfirmTOTPEnrollment(ctx context.Context, actor public.Sessio
 		if !ok {
 			return domain.OTPInvalid()
 		}
-		codes, err = s.replaceRecoveryCodes(txCtx, tx, user.ID, now)
+		codes, err = s.ensureInitialRecoveryCodes(txCtx, tx, user.ID, now)
 		if err != nil {
 			return err
 		}
@@ -224,6 +224,17 @@ func (s *Service) recoveryCodePepper() ([]byte, error) {
 		return domain.DeriveRecoveryCodePepper(s.settings.TOTPEncryptionKey.ExposeSecret())
 	}
 	return nil, shared.NotConfigured("recovery code pepper")
+}
+
+func (s *Service) ensureInitialRecoveryCodes(ctx context.Context, tx db.GlobalTx, user public.UserID, now time.Time) ([]string, error) {
+	unused, err := s.mfa.ListUnusedRecoveryCodes(ctx, tx, user)
+	if err != nil {
+		return nil, err
+	}
+	if len(unused) > 0 {
+		return nil, nil
+	}
+	return s.replaceRecoveryCodes(ctx, tx, user, now)
 }
 
 func (s *Service) replaceRecoveryCodes(ctx context.Context, tx db.GlobalTx, user public.UserID, now time.Time) ([]string, error) {

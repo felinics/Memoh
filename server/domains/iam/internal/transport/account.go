@@ -164,7 +164,7 @@ func (h *AccountHandler) BeginPasskeyRegistration(ctx context.Context, _ *iamv1.
 	return noStore(ctx, &iamv1.BeginPasskeyRegistrationResponse{ChallengeId: public.FormatChallengeID(out.ChallengeID), OptionsJson: out.OptionsJSON}), nil
 }
 
-// FinishPasskeyRegistration returns metadata for the newly bound passkey.
+// FinishPasskeyRegistration returns metadata for the newly bound passkey and any initial one-time recovery codes.
 func (h *AccountHandler) FinishPasskeyRegistration(ctx context.Context, req *iamv1.FinishPasskeyRegistrationRequest) (*iamv1.FinishPasskeyRegistrationResponse, error) {
 	actor, err := factorActor(ctx)
 	if err != nil {
@@ -178,7 +178,10 @@ func (h *AccountHandler) FinishPasskeyRegistration(ctx context.Context, req *iam
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.FinishPasskeyRegistrationResponse{Passkey: toProtoPasskey(out)}, nil
+	return noStore(ctx, &iamv1.FinishPasskeyRegistrationResponse{
+		Passkey:       toProtoPasskey(out.Passkey),
+		RecoveryCodes: out.RecoveryCodes,
+	}), nil
 }
 
 // ListPasskeys lists the current customer's passkey metadata.

@@ -64,11 +64,20 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 	}
 	_, err = other.FinishPasskeyRegistration(harness.BrowserContext(ctx, other), register)
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodePasskeyInvalid)
-	registered, err := owner.FinishPasskeyRegistration(harness.BrowserContext(ctx, owner), register)
-	key := harness.Must(t, registered, err).GetPasskey()
+	finCtx, finInfo := connect.NewClientContext(ctx)
+	registered, err := owner.FinishPasskeyRegistration(harness.BrowserContext(finCtx, owner), register)
+	regResp := harness.Must(t, registered, err)
+	if finInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatal("FinishPasskeyRegistration did not disable caching for response carrying initial recovery codes")
+	}
+	key := regResp.GetPasskey()
 	if !key.GetBackupEligible() || !key.GetBackupState() || key.GetNickname() != "Synced" {
 		t.Fatal("registration did not persist passkey metadata")
 	}
+	if len(regResp.GetRecoveryCodes()) != 10 {
+		t.Fatalf("first passkey registration returned %d recovery codes, want 10", len(regResp.GetRecoveryCodes()))
+	}
+	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_recovery_codes WHERE user_id=$1 AND used_at IS NULL`, uid), 10)
 	assertBrowserSession(t, pg, owner, "AAL2", true)
 	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE action='iam.passkey.register' AND target_id=$1`, key.GetId()), 1)
 	admin := adminRO.RawPool()
@@ -83,6 +92,8 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 
 	device := newTestAuthenticator(t, false)
 	deviceKey := registerTestPasskey(t, owner, device, 8, synced.credentialID)
+	// Adding a second passkey preserves the existing unused recovery codes without replacing them.
+	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_recovery_codes WHERE user_id=$1 AND used_at IS NULL`, uid), 10)
 	keyUUID, err := iampub.ParsePasskeyUUID(key.GetId())
 	if err != nil {
 		t.Fatalf("ParsePasskeyUUID(%q): %v", key.GetId(), err)
@@ -140,13 +151,14 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 	if _, execErr := pg.Exec(ctx, `UPDATE iam_users SET email=$2, email_normalized=$2 WHERE id=$1`, uid, email); execErr != nil {
 		t.Fatal(execErr)
 	}
-	// With Email OTP available, removing the last key is allowed.
+	// With Email OTP available, removing the last key is allowed and purges unused recovery codes.
 	deleted, err = other.DeletePasskey(harness.BrowserContext(ctx, other), last)
 	harness.Must(t, deleted, err)
 	listed, err := other.ListPasskeys(harness.BrowserContext(ctx, other), &iamv1.ListPasskeysRequest{})
 	if len(harness.Must(t, listed, err).GetItems()) != 0 {
 		t.Fatal("passkey deletion did not remove the credential")
 	}
+	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_recovery_codes WHERE user_id=$1 AND used_at IS NULL`, uid), 0)
 }
 
 func testTOTP(t *testing.T, server *httptest.Server, pg *pgx.Conn, rc *redis.Client, mailer *harness.MemoryMailer, pepper string) {
@@ -356,7 +368,11 @@ func registerTestPasskey(t *testing.T, owner harness.Browser, a *testAuthenticat
 	reg, err := owner.FinishPasskeyRegistration(harness.BrowserContext(t.Context(), owner), &iamv1.FinishPasskeyRegistrationRequest{
 		ChallengeId: opt.GetChallengeId(), CredentialCreationResponseJson: a.registration(t, opt.GetOptionsJson(), testWebAuthnOrigin, count),
 	})
-	return harness.Must(t, reg, err).GetPasskey()
+	out := harness.Must(t, reg, err)
+	if excluded != nil && len(out.GetRecoveryCodes()) != 0 {
+		t.Fatalf("subsequent passkey registration unexpectedly reissued %d recovery codes", len(out.GetRecoveryCodes()))
+	}
+	return out.GetPasskey()
 }
 
 func discoverableProof(t *testing.T, browser harness.Browser, a *testAuthenticator, origin string, count uint32) *iamv1.FinishPasskeyLoginRequest {

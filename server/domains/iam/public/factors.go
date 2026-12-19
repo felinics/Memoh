@@ -37,6 +37,15 @@ type Passkey struct {
 	BackupState bool
 }
 
+// PasskeyRegistrationResult carries the enrolled passkey metadata and any initial one-time recovery codes
+// issued when the account had no unused recovery codes prior to enrollment.
+type PasskeyRegistrationResult struct {
+	// Passkey holds the enrolled passkey metadata.
+	Passkey Passkey
+	// RecoveryCodes holds one-time backup recovery codes emitted once when initialized, or nil if unused codes already existed.
+	RecoveryCodes []string `json:"-"`
+}
+
 // WebAuthnOptions contains the challenge locator and browser ceremony options.
 type WebAuthnOptions struct {
 	// ChallengeID identifies the persisted WebAuthn ceremony state.
