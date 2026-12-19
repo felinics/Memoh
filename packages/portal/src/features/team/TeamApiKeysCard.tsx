@@ -8,6 +8,8 @@ import {
   CopyButton,
   CursorPagination,
   Dialog,
+  DialogBody,
+  DialogFooter,
   FieldStack,
   Input,
   SecretInput,
@@ -21,7 +23,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Key, Plus } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { credentialClient } from '#shared/api/clients';
@@ -353,10 +355,14 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
                       description={
                         <span className="flex flex-col gap-1.5">
                           <span>
-                            {`${key.keyPrefix}… · ${formatDateTime(key.createdAt, locale)} · ${expiryText}`}
-                            {key.scopes.length > 0
-                              ? ` · ${m.credential_scopeCount({ count: String(key.scopes.length) })}`
-                              : ''}
+                            {[
+                              `${key.keyPrefix}…`,
+                              formatDateTime(key.createdAt, locale),
+                              expiryText,
+                              ...(key.scopes.length > 0
+                                ? [m.credential_scopeCount({ count: String(key.scopes.length) })]
+                                : []),
+                            ].join(', ')}
                           </span>
                           {visible.length > 0 && (
                             <span className="flex flex-wrap items-center gap-1">
@@ -465,83 +471,97 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
         title={<span data-sentry-unmask="">{m.team_createApiKey()}</span>}
         closeLabel={m.common_close()}
         maxWidthClassName="max-w-[520px]"
+        mobilePresentation="sheet"
         loading={createApiKeyMutation.isPending}
       >
         {revealedKey ? (
-          <div className="flex flex-col gap-3">
-            <CalloutBanner tone="warning">
-              <span data-sentry-unmask="">{m.account_secretOnceNotice()}</span>
-            </CalloutBanner>
-            <div data-sentry-block="" className="flex items-center gap-2">
-              <SecretInput
-                readOnly
-                value={revealedKey}
-                aria-label={m.team_apiKeysSection()}
-                className="flex-1"
-                inputClassName="font-mono text-[12.5px]"
-              />
-              <CopyButton value={revealedKey} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
-            </div>
-            <div className="flex justify-end">
+          <>
+            <DialogBody className="flex flex-col gap-3">
+              <CalloutBanner tone="warning">
+                <span data-sentry-unmask="">{m.account_secretOnceNotice()}</span>
+              </CalloutBanner>
+              <div data-sentry-block="" className="flex items-center gap-2">
+                <SecretInput
+                  readOnly
+                  value={revealedKey}
+                  aria-label={m.team_apiKeysSection()}
+                  className="flex-1"
+                  inputClassName="font-mono text-[12.5px]"
+                />
+                <CopyButton value={revealedKey} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
+              </div>
+            </DialogBody>
+            <DialogFooter>
               <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => setApiKeyOpen(false)}>
                 {m.common_close()}
               </Button>
-            </div>
-          </div>
+            </DialogFooter>
+          </>
         ) : (
           <form
-            className="flex flex-col gap-3.5"
+            className="flex min-h-0 flex-1 flex-col"
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitCreate)(event)}
           >
-            <FieldStack
-              label={<span data-sentry-unmask="">{m.credential_nameLabel()}</span>}
-              htmlFor={apiKeyNameId}
-              error={errors.name?.message}
-              required
-            >
-              <Input
-                id={apiKeyNameId}
-                placeholder={m.team_apiKeyNamePlaceholder()}
+            <DialogBody className="flex flex-col gap-3.5">
+              <FieldStack
+                label={<span data-sentry-unmask="">{m.credential_nameLabel()}</span>}
+                htmlFor={apiKeyNameId}
+                error={errors.name?.message}
+                required
+              >
+                <Input
+                  id={apiKeyNameId}
+                  placeholder={m.team_apiKeyNamePlaceholder()}
+                  disabled={createApiKeyMutation.isPending}
+                  aria-invalid={Boolean(errors.name)}
+                  {...register('name')}
+                />
+              </FieldStack>
+
+              <FieldStack
+                label={<span data-sentry-unmask="">{m.credential_expirationLabel()}</span>}
+                htmlFor={apiKeyExpiryId}
+              >
+                <Controller
+                  control={control}
+                  name="expiry"
+                  render={({ field }) => (
+                    <Select
+                      id={apiKeyExpiryId}
+                      name={field.name}
+                      aria-label={m.credential_expirationLabel()}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      disabled={createApiKeyMutation.isPending}
+                      options={expiryOptions}
+                    />
+                  )}
+                />
+              </FieldStack>
+
+              <CredentialScopePicker
+                grantableScopes={grantableScopes}
+                selectedScopes={effectiveScopes}
+                defaultScopes={defaultScopes}
+                loading={grantableScopesQuery.isPending}
+                error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
+                retrying={grantableScopesQuery.isFetching}
                 disabled={createApiKeyMutation.isPending}
-                aria-invalid={Boolean(errors.name)}
-                {...register('name')}
+                validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
+                onRetry={() => void grantableScopesQuery.refetch()}
+                onChange={(next) => {
+                  setScopesTouched(true);
+                  setDraftScopes(next);
+                }}
+                onResetDefault={() => {
+                  setScopesTouched(false);
+                  setDraftScopes(null);
+                }}
               />
-            </FieldStack>
+            </DialogBody>
 
-            <FieldStack
-              label={<span data-sentry-unmask="">{m.credential_expirationLabel()}</span>}
-              htmlFor={apiKeyExpiryId}
-            >
-              <Select
-                id={apiKeyExpiryId}
-                disabled={createApiKeyMutation.isPending}
-                options={expiryOptions}
-                {...register('expiry')}
-              />
-            </FieldStack>
-
-            <CredentialScopePicker
-              grantableScopes={grantableScopes}
-              selectedScopes={effectiveScopes}
-              defaultScopes={defaultScopes}
-              loading={grantableScopesQuery.isPending}
-              error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
-              retrying={grantableScopesQuery.isFetching}
-              disabled={createApiKeyMutation.isPending}
-              validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
-              onRetry={() => void grantableScopesQuery.refetch()}
-              onChange={(next) => {
-                setScopesTouched(true);
-                setDraftScopes(next);
-              }}
-              onResetDefault={() => {
-                setScopesTouched(false);
-                setDraftScopes(null);
-              }}
-            />
-
-            <div className="flex justify-end gap-2 pt-1">
+            <DialogFooter>
               <Button
                 variant="secondary"
                 size="sm"
@@ -566,7 +586,7 @@ export function TeamApiKeysCard({ canManageTeam }: { readonly canManageTeam: boo
               >
                 {m.common_create()}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         )}
       </Dialog>

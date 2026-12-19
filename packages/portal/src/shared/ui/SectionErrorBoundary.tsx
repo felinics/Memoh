@@ -1,8 +1,9 @@
 import type { ErrorBoundaryMetadata, ErrorBoundaryMetadataCarrier } from '@memoh/api-sdk';
 import { Button, CalloutBanner, SurfaceCard } from '@memoh/ui';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
-import { Component, type ReactNode } from 'react';
+import { Component, useEffect, type ReactNode } from 'react';
 import { useMessages } from '#shared/i18n';
+import { resetFailedLazyPanels } from './lazyPanel';
 
 export interface SectionErrorBoundaryProps {
   /** Stable feature or section identifier attached to React 19 onCaughtError telemetry metadata. */
@@ -16,11 +17,26 @@ export interface SectionErrorBoundaryProps {
 
 interface SectionErrorBoundaryState {
   readonly hasError: boolean;
+  readonly caughtError: unknown;
   readonly prevResetKey: string | undefined;
 }
 
-function SectionErrorFallback({ compact, onRetry }: { readonly compact?: boolean; readonly onRetry: () => void }) {
+function SectionErrorFallback({
+  compact,
+  caughtError,
+  onRetry,
+}: {
+  readonly compact?: boolean;
+  readonly caughtError: unknown;
+  readonly onRetry: () => void;
+}) {
   const m = useMessages();
+
+  useEffect(() => {
+    if (caughtError !== undefined) {
+      resetFailedLazyPanels(caughtError);
+    }
+  }, [caughtError]);
 
   if (compact) {
     return (
@@ -73,12 +89,13 @@ export class SectionErrorBoundary
     super(props);
     this.state = {
       hasError: false,
+      caughtError: undefined,
       prevResetKey: props.resetKey,
     };
   }
 
-  static getDerivedStateFromError(): Partial<SectionErrorBoundaryState> {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): Partial<SectionErrorBoundaryState> {
+    return { hasError: true, caughtError: error };
   }
 
   static getDerivedStateFromProps(
@@ -88,6 +105,7 @@ export class SectionErrorBoundary
     if (props.resetKey !== state.prevResetKey) {
       return {
         hasError: false,
+        caughtError: undefined,
         prevResetKey: props.resetKey,
       };
     }
@@ -102,13 +120,22 @@ export class SectionErrorBoundary
   }
 
   private readonly handleReset = (): void => {
-    this.setState({ hasError: false });
+    if (this.state.caughtError !== undefined) {
+      resetFailedLazyPanels(this.state.caughtError);
+    }
+    this.setState({ hasError: false, caughtError: undefined });
   };
 
   override render(): ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
     }
-    return <SectionErrorFallback compact={this.props.compact} onRetry={this.handleReset} />;
+    return (
+      <SectionErrorFallback
+        compact={this.props.compact}
+        caughtError={this.state.caughtError}
+        onRetry={this.handleReset}
+      />
+    );
   }
 }

@@ -1,10 +1,9 @@
 import type { SiteCapabilities } from '@memoh/api-sdk';
-import { Badge, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, Tooltip, cn } from '@memoh/ui';
-import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
-import { Check, ChevronsUpDown, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { IconButton, Tooltip, cn, type ModalShellMobileView } from '@memoh/ui';
+import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
-import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import {
   useLogoutMutation,
   useMeQuery,
@@ -12,15 +11,21 @@ import {
   useSwitchTeam,
   useUnreadCountQuery,
 } from '#shared/auth/useAuth';
+import {
+  DEFAULT_SETTINGS_SECTION,
+  ossPortalHref,
+  parseSettingsPathname,
+  type SettingsHrefQuery,
+} from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
 import { formatBadgeCount } from '#shared/lib/format';
-import { buildSettingsHash, parseSettingsHash } from '#shared/lib/settingsHash';
 import { OfflineBanner } from './OfflineBanner';
+import { preloadCoreSettingsSections } from './RoutePrimitives';
 import { SettingsOverlay, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
 import { UserAccountMenu } from './UserAccountMenu';
 
 export interface AppShellSlotContext {
-  readonly openSettings: (section?: string) => void;
+  readonly openSettings: (section?: string, query?: SettingsHrefQuery) => void;
   readonly closeSettings: () => void;
   readonly capabilities: SiteCapabilities | undefined;
   readonly currentRole: string | undefined;
@@ -36,6 +41,8 @@ export interface AppShellFrameProps {
   readonly topBanners?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
   /** Optional extra menu items rendered in UserAccountMenu directly above Notifications. */
   readonly userMenuItems?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
+  /** Optional host-composed menu items rendered inside the Help & support submenu above About. */
+  readonly userMenuSupportItems?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
   /**
    * Settings groups rendered inside SettingsOverlay.
    * Defaults to core OSS settings groups when omitted.
@@ -49,6 +56,8 @@ export interface AppShellFrameProps {
   readonly onTeamChanged?: (teamId: string) => void;
   /** Optional hook invoked after logging out from the shell. */
   readonly onLoggedOut?: () => void;
+  /** Optional hook invoked on settings trigger hover/focus or overlay open to preload host sections. */
+  readonly onPreloadSettings?: () => void;
 }
 
 const noop = () => undefined;
@@ -93,16 +102,26 @@ function useModalDrawer(open: boolean, panel: RefObject<HTMLElement | null>, onD
 export function AppShellFrame({
   topBanners,
   userMenuItems,
+  userMenuSupportItems,
   settingsGroups,
   children,
   onTeamChanged,
   onLoggedOut,
+  onPreloadSettings,
 }: AppShellFrameProps = {}) {
   const m = useMessages();
-  const location = useLocation();
+  // Subscribe only to pathname and non-settings href so search changes (?tab=, ?modal=, ?focus=)
+  // inside SettingsOverlay do not re-render the outer shell or sidebar.
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+  const nonSettingsHref = useRouterState({
+    select: (state) =>
+      parseSettingsPathname(state.location.pathname).isSettingsRoute ? null : state.location.href || '/',
+  });
   const navigate = useNavigate();
 
-  const { capabilities, teams, activeTeamId, activeMembership, currentRole } = usePortalAccess();
+  const { capabilities, teams, activeTeamId, currentRole } = usePortalAccess();
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
   const switchTeam = useSwitchTeam({ onTeamChanged });
@@ -111,27 +130,42 @@ export function AppShellFrame({
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
-  const mobileOpen = mobileNavPath === location.pathname;
+  const [settingsMobileInitialView, setSettingsMobileInitialView] = useState<ModalShellMobileView>('detail');
+  const mobileOpen = mobileNavPath === pathname;
   const mobileDrawerRef = useRef<HTMLDialogElement>(null);
   useModalDrawer(mobileOpen, mobileDrawerRef, () => setMobileNavPath(null));
 
-  const activeTeamName = activeMembership?.team?.displayName || activeMembership?.team?.slug || m.nav_noTeam();
-  const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
   const unreadBadge = formatBadgeCount(unreadQuery.data?.unreadCount);
 
-  const baseHref = `${location.pathname}${location.searchStr}`;
+  const settingsRoute = parseSettingsPathname(pathname);
+  const settingsOpen = settingsRoute.isSettingsRoute;
+  const activeSettingsSection = settingsRoute.section ?? DEFAULT_SETTINGS_SECTION;
 
-  function openSettings(section = 'account') {
+  const [lastNonSettingsHref, setLastNonSettingsHref] = useState(() => nonSettingsHref ?? '/');
+  if (nonSettingsHref !== null && nonSettingsHref !== lastNonSettingsHref) {
+    setLastNonSettingsHref(nonSettingsHref);
+  }
+
+  function handlePreloadSettings() {
+    preloadCoreSettingsSections();
+    onPreloadSettings?.();
+  }
+
+  function openSettings(section?: string, query?: SettingsHrefQuery) {
     setMobileNavPath(null);
-    const currentOpen = parseSettingsHash(location.hash).open;
+    setSettingsMobileInitialView(section === undefined ? 'index' : 'detail');
     void navigate({
-      href: `${baseHref}#${buildSettingsHash(section)}`,
-      replace: currentOpen,
+      href: ossPortalHref.settings(section ?? DEFAULT_SETTINGS_SECTION, query),
+      replace: settingsOpen,
     });
   }
 
   function closeSettings() {
-    void navigate({ href: baseHref, replace: true });
+    setSettingsMobileInitialView('detail');
+    void navigate({
+      href: lastNonSettingsHref || '/',
+      replace: true,
+    });
   }
 
   const slotContext: AppShellSlotContext = {
@@ -147,28 +181,29 @@ export function AppShellFrame({
       ? settingsGroups({ ...slotContext, coreGroups })
       : (settingsGroups ?? coreGroups);
 
-  const allowedSectionIds = new Set<string>(
-    resolvedSettingsGroups.flatMap((group) => group.items.map((item) => item.id)),
-  );
-  const settingsState = parseSettingsHash(location.hash, allowedSectionIds);
-
   const renderedTopBanners = typeof topBanners === 'function' ? topBanners(slotContext) : topBanners;
   const renderedUserMenuItems = typeof userMenuItems === 'function' ? userMenuItems(slotContext) : userMenuItems;
+  const renderedSupportMenuItems =
+    typeof userMenuSupportItems === 'function' ? userMenuSupportItems(slotContext) : userMenuSupportItems;
+
+  const toggleSettingsShortcut = useEffectEvent(() => {
+    if (settingsOpen) {
+      closeSettings();
+    } else {
+      openSettings(DEFAULT_SETTINGS_SECTION);
+    }
+  });
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') {
         event.preventDefault();
-        if (settingsState.open) {
-          void navigate({ href: baseHref, replace: true });
-        } else {
-          void navigate({ href: `${baseHref}#${buildSettingsHash('account')}` });
-        }
+        toggleSettingsShortcut();
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [baseHref, navigate, settingsState.open]);
+  }, []);
 
   const sidebarContent = (isMobileDrawer: boolean) => {
     const isNarrow = !isMobileDrawer && collapsed;
@@ -190,9 +225,6 @@ export function AppShellFrame({
               <span data-sentry-unmask="" className="truncate text-[14.5px] font-semibold tracking-[-0.02em] text-ink">
                 {m.common_appName()}
               </span>
-              <Badge tone="neutral" data-sentry-unmask="" className="text-[10.5px]">
-                2.0
-              </Badge>
             </button>
           )}
           {isMobileDrawer ? (
@@ -212,42 +244,6 @@ export function AppShellFrame({
           )}
         </div>
 
-        {!isNarrow && showTeamSwitcher && (
-          <div className="shrink-0 px-2.5 pb-2">
-            <Menu>
-              <MenuTrigger
-                render={
-                  <button
-                    type="button"
-                    className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-item)] border border-line bg-surface/70 px-2.5 text-left text-[13px] font-medium text-ink transition-colors outline-none hover:bg-rail-hover focus-visible:ring-2 focus-visible:ring-accent/40"
-                  >
-                    <span className="min-w-0 truncate">{activeTeamName}</span>
-                    <ChevronsUpDown size={14} className="shrink-0 text-ink-3" />
-                  </button>
-                }
-              />
-              <MenuContent side="bottom" align="start" className="w-56">
-                {teams.map((entry) => {
-                  const team = entry.team;
-                  if (!team) return null;
-                  const active = team.id === activeTeamId;
-                  return (
-                    <MenuItem
-                      key={team.id}
-                      trailing={active ? <Check size={14} className="text-accent" /> : undefined}
-                      onClick={() => {
-                        if (!active) switchTeam(team.id);
-                      }}
-                    >
-                      {team.displayName || team.slug}
-                    </MenuItem>
-                  );
-                })}
-              </MenuContent>
-            </Menu>
-          </div>
-        )}
-
         {/* Reserved sessions rail region for upcoming conversation and bot modules. */}
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-sessions-rail" />
 
@@ -266,15 +262,11 @@ export function AppShellFrame({
               collapsed={isNarrow}
               touch={isMobileDrawer}
               extraMenuItems={renderedUserMenuItems}
+              supportMenuItems={renderedSupportMenuItems}
               onSwitchTeam={switchTeam}
               onOpenSettings={openSettings}
-              onLogout={async () => {
-                try {
-                  await logoutMutation.mutateAsync();
-                } catch {
-                  // Cleanup and redirect are handled in useLogoutMutation.onSettled.
-                }
-              }}
+              onPreloadSettings={handlePreloadSettings}
+              onLogout={() => logoutMutation.mutateAsync()}
               loggingOut={logoutMutation.isPending}
             />
           </div>
@@ -288,7 +280,7 @@ export function AppShellFrame({
       <aside
         className={cn(
           'hidden h-full shrink-0 border-r border-line transition-[width] duration-200 md:block',
-          collapsed ? 'w-[60px]' : 'w-[248px]',
+          collapsed ? 'w-[64px]' : 'w-[292px]',
         )}
       >
         {sidebarContent(false)}
@@ -316,12 +308,11 @@ export function AppShellFrame({
       )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" inert={mobileOpen || undefined}>
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 md:hidden">
-          <IconButton label={m.nav_expandSidebar()} size="sm" onClick={() => setMobileNavPath(location.pathname)}>
+        <header className="flex h-[var(--phone-bar-height,52px)] shrink-0 items-center gap-2 border-b border-line bg-rail px-3 md:hidden">
+          <IconButton label={m.nav_expandSidebar()} size="sm" onClick={() => setMobileNavPath(pathname)}>
             <MenuIcon size={17} />
           </IconButton>
-          <img src={memohLogoUrl} alt="" aria-hidden="true" data-sentry-unblock="" className="size-5 shrink-0" />
-          <span data-sentry-unmask="" className="truncate text-[14px] font-medium text-ink">
+          <span data-sentry-unmask="" className="truncate text-[20px] font-semibold tracking-[-0.02em] text-ink">
             {m.common_appName()}
           </span>
         </header>
@@ -334,12 +325,22 @@ export function AppShellFrame({
       </div>
 
       <SettingsOverlay
-        open={settingsState.open}
-        section={settingsState.section}
+        open={settingsOpen}
+        section={activeSettingsSection}
         groups={resolvedSettingsGroups}
+        capabilities={capabilities}
+        currentRole={currentRole}
+        initialMobileView={settingsMobileInitialView}
         sectionResetKey={activeTeamId ?? ''}
         onClose={closeSettings}
         onSelectSection={(next) => openSettings(next)}
+        onPreloadSettings={onPreloadSettings}
+        teams={teams}
+        activeTeamId={activeTeamId}
+        onSwitchTeam={switchTeam}
+        onCreateTeam={() => openSettings('team', { modal: 'create-team' })}
+        onLogout={() => logoutMutation.mutateAsync()}
+        loggingOut={logoutMutation.isPending}
       />
     </div>
   );

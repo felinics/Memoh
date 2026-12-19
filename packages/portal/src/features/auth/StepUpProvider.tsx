@@ -1,4 +1,14 @@
-import { Button, CalloutBanner, Dialog, FieldStack, InputOTP, SecretInput, Spinner } from '@memoh/ui';
+import {
+  Button,
+  CalloutBanner,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  FieldStack,
+  InputOTP,
+  SecretInput,
+  Spinner,
+} from '@memoh/ui';
 import { KeyRound } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -152,20 +162,97 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
         }}
         title={<span data-sentry-unmask="">{m.stepUp_title()}</span>}
         description={<span data-sentry-unmask="">{m.stepUp_subtitle()}</span>}
+        mobilePresentation="sheet"
         closeLabel={m.common_close()}
         loading={busy || loadingOptions}
       >
         {loadingOptions ? (
-          <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
-            <Spinner />
-            <span data-sentry-unmask="">{m.common_loading()}</span>
-          </div>
+          <DialogBody>
+            <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
+              <Spinner />
+              <span data-sentry-unmask="">{m.common_loading()}</span>
+            </div>
+          </DialogBody>
+        ) : formMethod ? (
+          <form
+            data-sentry-block=""
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(event) => void handleFormVerify(event)}
+          >
+            <DialogBody className="flex flex-col gap-3.5">
+              {hasPasskey && (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    data-sentry-unmask=""
+                    loading={activeAction === 'passkey'}
+                    disabled={busy}
+                    onClick={() => void handlePasskeyVerify()}
+                    className="w-full"
+                  >
+                    <KeyRound size={15} />
+                    {m.stepUp_passkeyButton()}
+                  </Button>
+                  <div className="flex items-center gap-3 text-[12px] text-ink-3">
+                    <span className="h-px flex-1 bg-line" />
+                    <span data-sentry-unmask="">{m.common_or()}</span>
+                    <span className="h-px flex-1 bg-line" />
+                  </div>
+                </>
+              )}
+
+              {formMethod === 'email_otp' && <CalloutBanner tone="info">{m.stepUp_emailOtpNotice()}</CalloutBanner>}
+              {formMethod === 'password' ? (
+                <FieldStack label={m.stepUp_passwordLabel()}>
+                  <SecretInput
+                    autoComplete="current-password"
+                    autoFocus={!hasPasskey}
+                    required
+                    aria-label={m.stepUp_passwordLabel()}
+                    placeholder={m.stepUp_passwordPlaceholder()}
+                    value={proofInput}
+                    onChange={(event) => setProofInput(event.target.value)}
+                    disabled={busy}
+                  />
+                </FieldStack>
+              ) : (
+                <FieldStack label={formMethod === 'totp' ? m.stepUp_totpLabel() : m.stepUp_emailOtpLabel()}>
+                  <div className="flex justify-center pt-0.5">
+                    <InputOTP
+                      maxLength={6}
+                      separatorAfter={3}
+                      value={proofInput}
+                      onValueChange={setProofInput}
+                      aria-label={formMethod === 'totp' ? m.stepUp_totpLabel() : m.stepUp_emailOtpLabel()}
+                      disabled={busy}
+                    />
+                  </div>
+                </FieldStack>
+              )}
+            </DialogBody>
+            <DialogFooter>
+              <Button variant="secondary" size="sm" onClick={() => settle(false)} disabled={busy}>
+                {m.common_cancel()}
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={activeAction === 'form'}
+                disabled={busy || (formMethod === 'password' ? !proofInput.trim() : proofInput.trim().length < 6)}
+              >
+                {m.stepUp_verify()}
+              </Button>
+            </DialogFooter>
+          </form>
         ) : (
-          <div className="flex flex-col gap-3">
+          <DialogBody className="flex flex-col gap-3">
             {hasPasskey && (
               <Button
                 type="button"
-                variant={formMethod ? 'secondary' : 'primary'}
+                variant="primary"
                 size="md"
                 data-sentry-unmask=""
                 loading={activeAction === 'passkey'}
@@ -177,66 +264,7 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
                 {m.stepUp_passkeyButton()}
               </Button>
             )}
-
-            {hasPasskey && formMethod && (
-              <div className="flex items-center gap-3 text-[12px] text-ink-3">
-                <span className="h-px flex-1 bg-line" />
-                <span data-sentry-unmask="">{m.common_or()}</span>
-                <span className="h-px flex-1 bg-line" />
-              </div>
-            )}
-
-            {formMethod && (
-              <form
-                data-sentry-block=""
-                className="flex flex-col gap-3.5"
-                onSubmit={(event) => void handleFormVerify(event)}
-              >
-                {formMethod === 'email_otp' && <CalloutBanner tone="info">{m.stepUp_emailOtpNotice()}</CalloutBanner>}
-                {formMethod === 'password' ? (
-                  <FieldStack label={m.stepUp_passwordLabel()}>
-                    <SecretInput
-                      autoComplete="current-password"
-                      autoFocus={!hasPasskey}
-                      required
-                      aria-label={m.stepUp_passwordLabel()}
-                      placeholder={m.stepUp_passwordPlaceholder()}
-                      value={proofInput}
-                      onChange={(event) => setProofInput(event.target.value)}
-                      disabled={busy}
-                    />
-                  </FieldStack>
-                ) : (
-                  <FieldStack label={formMethod === 'totp' ? m.stepUp_totpLabel() : m.stepUp_emailOtpLabel()}>
-                    <div className="flex justify-center pt-0.5">
-                      <InputOTP
-                        maxLength={6}
-                        separatorAfter={3}
-                        value={proofInput}
-                        onValueChange={setProofInput}
-                        aria-label={formMethod === 'totp' ? m.stepUp_totpLabel() : m.stepUp_emailOtpLabel()}
-                        disabled={busy}
-                      />
-                    </div>
-                  </FieldStack>
-                )}
-                <div className="flex justify-end gap-2 pt-1">
-                  <Button variant="secondary" size="sm" onClick={() => settle(false)} disabled={busy}>
-                    {m.common_cancel()}
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    loading={activeAction === 'form'}
-                    disabled={busy || (formMethod === 'password' ? !proofInput.trim() : proofInput.trim().length < 6)}
-                  >
-                    {m.stepUp_verify()}
-                  </Button>
-                </div>
-              </form>
-            )}
-          </div>
+          </DialogBody>
         )}
       </Dialog>
     </StepUpContext.Provider>

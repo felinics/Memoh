@@ -1,5 +1,12 @@
 import { create } from '@bufbuild/protobuf';
-import { TenancyMode, UserSchema } from '@memoh/api-sdk';
+import {
+  MemohApiError,
+  SiteCapabilitiesSchema,
+  TeamMembershipSchema,
+  TeamSchema,
+  TenancyMode,
+  UserSchema,
+} from '@memoh/api-sdk';
 import { UiLabelsProvider } from '@memoh/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -12,8 +19,9 @@ import {
 } from '@tanstack/react-router';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { getActiveTeamId, readUserLastTeamId, setActiveTeamId, writeUserLastTeamId } from '#shared/session/teamStore';
 import { AuthGuard } from './AuthGuard';
 import { RouteFallback } from './RoutePrimitives';
@@ -163,6 +171,102 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     });
   });
 
+  it('keeps logout AlertDialog open and retryable when confirmed logout rejects', async () => {
+    const user = userEvent.setup();
+    const onLogout = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(undefined);
+
+    render(
+      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+        <UserAccountMenu
+          user={create(UserSchema, { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice' })}
+          teams={[]}
+          activeTeamId="team_1"
+          capabilities={undefined}
+          onSwitchTeam={() => undefined}
+          onOpenSettings={() => undefined}
+          onLogout={onLogout}
+        />
+      </UiLabelsProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+
+    const confirmBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Sign out' });
+    await user.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(onLogout).toHaveBeenCalledTimes(1);
+      expect(confirmBtn.getAttribute('data-loading')).toBeNull();
+      expect(screen.getByRole('alertdialog')).toBeTruthy();
+    });
+
+    await user.click(confirmBtn);
+    await waitFor(() => {
+      expect(onLogout).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+  });
+
+  it('renders a scrollable team submenu with active-team trigger, team switch, and create-team action in multi-tenant mode', async () => {
+    const user = userEvent.setup();
+    const onSwitchTeam = vi.fn<(teamId: string) => void>();
+    const onOpenSettings = vi.fn<(section?: string, query?: unknown) => void>();
+    const teams = Array.from({ length: 12 }, (_, idx) =>
+      create(TeamMembershipSchema, {
+        team: create(TeamSchema, {
+          id: `team_${idx + 1}`,
+          slug: `team-${idx + 1}`,
+          displayName: `Team ${idx + 1}`,
+        }),
+      }),
+    );
+
+    render(
+      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+        <UserAccountMenu
+          user={create(UserSchema, { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice' })}
+          teams={teams}
+          activeTeamId="team_1"
+          capabilities={create(SiteCapabilitiesSchema, {
+            tenancyMode: TenancyMode.MULTI,
+            features: ['iam.multi_team'],
+          })}
+          onSwitchTeam={onSwitchTeam}
+          onOpenSettings={onOpenSettings}
+          onLogout={() => undefined}
+        />
+      </UiLabelsProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    // Flat inline team items must not crowd the main user menu.
+    expect(screen.queryByRole('menuitem', { name: 'Team 2' })).toBeNull();
+
+    const submenuTrigger = await screen.findByRole('menuitem', { name: 'Team 1' });
+    await user.click(submenuTrigger);
+
+    const team2Item = await screen.findByRole('menuitem', { name: 'Team 2' });
+    const submenuPopup = team2Item.closest('[role="menu"]');
+    expect(submenuPopup?.className).toContain('w-64');
+    expect(submenuPopup?.className).toContain('max-h-72');
+    expect(submenuPopup?.className).toContain('overflow-y-auto');
+
+    await user.click(team2Item);
+    expect(onSwitchTeam).toHaveBeenCalledWith('team_2');
+    await waitFor(() => {
+      expect(screen.queryByRole('menuitem', { name: 'Team 2' })).toBeNull();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Team 1' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Create team' }));
+    expect(onOpenSettings).toHaveBeenCalledWith('team', { modal: 'create-team' });
+  });
+
   it('reconciles explicit ?team_id= before rendering outlet and strips the one-shot query parameter via router', async () => {
     const observedTeams: (string | null)[] = [];
     const qc = new QueryClient({
@@ -271,5 +375,118 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     });
     expect(await screen.findByTestId('protected-content')).toBeTruthy();
     expect(getActiveTeamId()).toBe('team_1');
+  });
+
+  it('fails closed on inaccessible ?team_id=, keeps current valid team, scrubs query param, and emits localized warning toast', async () => {
+    const toastWarningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => 'toast-id');
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    setActiveTeamId('team_1', { userId: 'usr_1' });
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
+    });
+    mocks.getMe.mockResolvedValue({
+      user: { id: 'usr_1', email: 'alice@example.com' },
+    });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        { team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
+        { team: { id: 'team_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
+      ],
+    });
+
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const authRoute = createRoute({ getParentRoute: () => rootRoute, id: '_auth', component: AuthGuard });
+    const homeRoute = createRoute({
+      getParentRoute: () => authRoute,
+      path: '/',
+      component: () => <div data-testid="team-probe">{getActiveTeamId()}</div>,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([authRoute.addChildren([homeRoute])]),
+      history: createMemoryHistory({ initialEntries: ['/?team_id=team_foreign_999&tab=security'] }),
+    });
+
+    try {
+      render(
+        <QueryClientProvider client={qc}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      expect((await screen.findByTestId('team-probe')).textContent).toBe('team_1');
+      expect(getActiveTeamId()).toBe('team_1');
+      expect(router.state.location.searchStr).toBe('?tab=security');
+      expect(toastWarningSpy).toHaveBeenCalledTimes(1);
+      expect(toastWarningSpy).toHaveBeenCalledWith(getMessages('en-US').team_deepLinkAccessDenied());
+    } finally {
+      toastWarningSpy.mockRestore();
+      qc.clear();
+    }
+  });
+
+  it('starts ListMyTeams in parallel with GetMe before GetMe resolves', async () => {
+    let resolveMe!: (val: unknown) => void;
+    let resolveTeams!: (val: unknown) => void;
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.SINGLE, authMethods: ['password'], features: [] },
+    });
+    mocks.getMe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveMe = resolve;
+        }),
+    );
+    mocks.listMyTeams.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTeams = resolve;
+        }),
+    );
+
+    renderGuardedRoute();
+
+    // Both GetMe and ListMyTeams must be in flight concurrently without waiting on GetMe.
+    await waitFor(() => {
+      expect(mocks.getMe).toHaveBeenCalledTimes(1);
+      expect(mocks.listMyTeams).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByTestId('protected-content')).toBeNull();
+
+    resolveTeams({
+      items: [{ team: { id: 'team_parallel', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
+    });
+    resolveMe({ user: { id: 'usr_parallel', email: 'alice@example.com' } });
+
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(getActiveTeamId()).toBe('team_parallel');
+  });
+
+  it('redirects cleanly to /login when parallel GetMe and ListMyTeams both return 401', async () => {
+    const unauthError = new MemohApiError({
+      kind: 'unauthenticated',
+      code: 'iam.unauthenticated',
+      status: 401,
+      message: 'Session required',
+      retryable: false,
+      retryAfterMs: null,
+      requestId: null,
+      traceId: null,
+      fieldViolations: [],
+      metadata: {},
+      cause: undefined,
+    });
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.SINGLE, authMethods: ['password'], features: [] },
+    });
+    mocks.getMe.mockRejectedValueOnce(unauthError);
+    mocks.listMyTeams.mockRejectedValueOnce(unauthError);
+
+    renderGuardedRoute();
+
+    expect(await screen.findByTestId('login-route')).toBeTruthy();
+    expect(screen.queryByTestId('protected-content')).toBeNull();
   });
 });

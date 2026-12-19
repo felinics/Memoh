@@ -30,6 +30,11 @@ export interface ResolveTargetTeamInput {
   readonly localLastTeamId?: string | null;
 }
 
+export interface ResolveTargetTeamResult {
+  readonly teamId: string | null;
+  readonly explicitTeamDenied: boolean;
+}
+
 function normalizeId(raw: string | null | undefined): string | null {
   const trimmed = raw?.trim();
   return trimmed ? trimmed : null;
@@ -177,17 +182,26 @@ export function selectDefaultTeamId(teams: readonly TeamMembership[]): string | 
 }
 
 /**
- * Resolves the target team for the current tab:
+ * Resolves the target team for the current tab and reports whether an explicit ?team_id=
+ * hint was rejected because it does not match any accessible membership:
  *  - Single-tenant always locks to the sole default team.
  *  - Multi-tenant resolves: explicit ?team_id= deep link -> current tab state (same user) ->
  *    same-browser localStorage preference (same user) -> healthy deterministic fallback.
  */
-export function resolveTargetTeamId(input: ResolveTargetTeamInput): string | null {
+export function resolveTargetTeam(input: ResolveTargetTeamInput): ResolveTargetTeamResult {
   const { teams, multiTenant } = input;
-  if (teams.length === 0) return null;
+  const requestedExplicit = normalizeId(input.explicitTeamId);
+
+  if (teams.length === 0) {
+    return { teamId: null, explicitTeamDenied: Boolean(requestedExplicit) };
+  }
 
   if (!multiTenant) {
-    return normalizeId(teams[0]?.team?.id);
+    const soleTeamId = normalizeId(teams[0]?.team?.id);
+    return {
+      teamId: soleTeamId,
+      explicitTeamDenied: Boolean(requestedExplicit && requestedExplicit !== soleTeamId),
+    };
   }
 
   const selectable = (candidate: string | null | undefined): string | null => {
@@ -198,19 +212,33 @@ export function resolveTargetTeamId(input: ResolveTargetTeamInput): string | nul
 
   const uid = normalizeId(input.userId);
 
-  const explicit = selectable(input.explicitTeamId);
-  if (explicit) return explicit;
+  const explicit = selectable(requestedExplicit);
+  if (explicit) {
+    return { teamId: explicit, explicitTeamDenied: false };
+  }
+  const explicitTeamDenied = Boolean(requestedExplicit);
 
   const ownerMatches = !uid || input.currentOwnerUserId === null || input.currentOwnerUserId === uid;
   if (ownerMatches) {
     const current = selectable(input.currentActiveTeamId);
-    if (current) return current;
+    if (current) {
+      return { teamId: current, explicitTeamDenied };
+    }
   }
 
   const fromLocal = selectable(input.localLastTeamId);
-  if (fromLocal) return fromLocal;
+  if (fromLocal) {
+    return { teamId: fromLocal, explicitTeamDenied };
+  }
 
-  return selectDefaultTeamId(teams);
+  return { teamId: selectDefaultTeamId(teams), explicitTeamDenied };
+}
+
+/**
+ * Resolves the target team ID for the current tab.
+ */
+export function resolveTargetTeamId(input: ResolveTargetTeamInput): string | null {
+  return resolveTargetTeam(input).teamId;
 }
 
 export interface TeamStoreState {

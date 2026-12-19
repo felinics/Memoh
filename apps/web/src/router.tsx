@@ -9,9 +9,11 @@ import {
   LazyNotificationsPage,
   LazyRoute,
   LazySignupCompletePage,
+  PORTAL_ROUTE_PATHS,
   PortalEmbeddedRouteError,
   PortalNotFound,
   PortalRouteError,
+  createSettingsRoutes,
 } from '@memoh/portal';
 import { Outlet, createRootRoute, createRoute, createRouter, type RouterHistory } from '@tanstack/react-router';
 import { OssAppShell } from './AppShell';
@@ -29,7 +31,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const loginRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: '/login',
+    path: PORTAL_ROUTE_PATHS.login,
     component: () => (
       <LazyRoute>
         <LazyLoginPage />
@@ -39,7 +41,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const mfaRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: '/login/mfa',
+    path: PORTAL_ROUTE_PATHS.loginMfa,
     component: () => (
       <LazyRoute>
         <LazyMfaPage />
@@ -49,7 +51,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const signupCompleteRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: '/signup/complete',
+    path: PORTAL_ROUTE_PATHS.signupComplete,
     component: () => (
       <LazyRoute>
         <LazySignupCompletePage />
@@ -59,7 +61,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const inviteRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: '/teams/invites/$token',
+    path: PORTAL_ROUTE_PATHS.teamInvite.replace(':token', '$token'),
     component: () => (
       <LazyRoute>
         <LazyInvitePage />
@@ -69,7 +71,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const emailChangeCancelRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: '/settings/email-change',
+    path: PORTAL_ROUTE_PATHS.settingsEmailChange,
     component: () => (
       <LazyRoute>
         <LazyEmailChangeCancelPage />
@@ -85,7 +87,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const deviceRoute = createRoute({
     getParentRoute: () => authLayoutRoute,
-    path: '/device',
+    path: PORTAL_ROUTE_PATHS.device,
     component: () => (
       <LazyRoute>
         <LazyDevicePage />
@@ -112,7 +114,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const notificationsRoute = createRoute({
     getParentRoute: () => shellLayoutRoute,
-    path: '/notifications',
+    path: PORTAL_ROUTE_PATHS.notifications,
     component: () => (
       <LazyRoute>
         <LazyNotificationsPage />
@@ -120,17 +122,24 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     ),
   });
 
+  const settingsRoutes = createSettingsRoutes(() => shellLayoutRoute);
+
   const routeTree = rootRoute.addChildren([
     loginRoute,
     mfaRoute,
     signupCompleteRoute,
     inviteRoute,
     emailChangeCancelRoute,
-    authLayoutRoute.addChildren([deviceRoute, shellLayoutRoute.addChildren([homeRoute, notificationsRoute])]),
+    authLayoutRoute.addChildren([
+      deviceRoute,
+      shellLayoutRoute.addChildren([homeRoute, notificationsRoute, ...settingsRoutes]),
+    ]),
   ]);
 
   return createRouter({
     routeTree,
+    defaultPreload: 'intent',
+    defaultPreloadStaleTime: 0,
     defaultNotFoundComponent: PortalNotFound,
     defaultErrorComponent: PortalRouteError,
     ...(options?.history ? { history: options.history } : {}),

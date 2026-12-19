@@ -147,7 +147,8 @@ describe('TeamApiKeysCard', () => {
     expect(createButton.disabled).toBe(false);
 
     // Select 90-day expiration.
-    await user.selectOptions(within(dialog).getByLabelText('Expiration'), '90d');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Expiration' }));
+    await user.click(await screen.findByRole('option', { name: '90 days' }));
     await user.click(createButton);
 
     await waitFor(() => {
@@ -246,7 +247,8 @@ describe('TeamApiKeysCard', () => {
     expect(screen.getByText(en.credential_scope_iam_team_write()).getAttribute('title')).toBe('iam:team:write');
     expect(screen.queryByText('iam:team:read')).toBeNull();
     const description = screen.getByText(/mc_tk_test_1111aaaa…/);
-    expect(description.textContent).not.toContain('· test ·');
+    expect(description.textContent).not.toContain('·');
+    expect(description.textContent).not.toContain(', test,');
     expect(description.textContent).toContain('4 scopes');
     expect(description.textContent).toContain('Expires');
     const overflowBadge = screen.getByText('+1');

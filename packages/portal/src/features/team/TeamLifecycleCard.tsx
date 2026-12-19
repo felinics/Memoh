@@ -182,7 +182,7 @@ export function TeamLifecycleCard({
           ) : (
             <SettingsRow
               label={
-                <span data-sentry-unmask="" className="font-medium text-danger">
+                <span data-sentry-unmask="" className="text-danger">
                   {m.team_scheduleDeletion()}
                 </span>
               }
@@ -190,7 +190,7 @@ export function TeamLifecycleCard({
               stack="sm"
             >
               <Button
-                variant="dangerGhost"
+                variant="danger"
                 size="sm"
                 data-sentry-unmask=""
                 disabled={scheduleDeletionMutation.isPending}
@@ -203,7 +203,7 @@ export function TeamLifecycleCard({
         ) : (
           <SettingsRow
             label={
-              <span data-sentry-unmask="" className="font-medium text-danger">
+              <span data-sentry-unmask="" className="text-danger">
                 {m.team_leaveTeam()}
               </span>
             }

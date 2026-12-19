@@ -1,20 +1,20 @@
-import { Badge, Button, CalloutBanner, Skeleton, SurfaceCard } from '@memoh/ui';
+import { Badge, Button, CalloutBanner, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { CalendarClock, Mail, Users } from 'lucide-react';
 import { toast } from 'sonner';
-import memohLogoUrl from '#assets/memoh-logo.svg';
 import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTransientLoadError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { formatInvitationStatusLabel, formatTeamRoleLabel } from '#shared/auth/labels';
 import { upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
-import { useMeQuery, useSiteMetaQuery, useSwitchTeam } from '#shared/auth/useAuth';
+import { useLogoutMutation, useMeQuery, useSiteMetaQuery, useSwitchTeam } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { useSystemThemeFollow } from '#shared/theme/colorMode';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import { AuthFullscreenLayout } from './AuthFullscreenLayout';
 
 export function InvitePage() {
   useSystemThemeFollow();
@@ -80,114 +80,120 @@ export function InvitePage() {
   const invite = inspectQuery.data;
   const invitePath = `/teams/invites/${encodeURIComponent(token)}`;
   const loginHref = `/login?return_to=${encodeURIComponent(invitePath)}&invite_token=${encodeURIComponent(token)}`;
+  const logoutMutation = useLogoutMutation({ redirectTo: loginHref });
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-surface px-4 py-10 text-ink dark:bg-page">
-      <SurfaceCard className="relative z-10 w-full max-w-[420px] rounded-[var(--radius-card)] p-6">
-        <div className="mb-6 flex items-center gap-3">
-          <img
-            src={memohLogoUrl}
-            alt=""
-            aria-hidden="true"
-            data-sentry-unblock=""
-            className="size-9 shrink-0 select-none"
-          />
-          <div className="min-w-0">
-            <h1 data-sentry-unmask="" className="text-[19px] leading-tight font-medium tracking-[-0.02em] text-ink">
-              {m.auth_invitePageTitle()}
-            </h1>
-            {invite?.teamSlug && <p className="mt-0.5 truncate text-[12.5px] text-ink-3">@{invite.teamSlug}</p>}
-          </div>
+    <AuthFullscreenLayout
+      title={m.auth_invitePageTitle()}
+      subtitle={invite?.teamSlug ? `@${invite.teamSlug}` : undefined}
+      unmaskSubtitle={false}
+    >
+      {inspectQuery.isPending ? (
+        <div className="flex flex-col gap-3 py-2">
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-11 w-full rounded-full" />
         </div>
-
-        {inspectQuery.isPending ? (
-          <div className="flex flex-col gap-3 py-2">
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-9 w-full" />
-          </div>
-        ) : inspectQuery.isError || !invite ? (
-          <div className="flex flex-col gap-4">
-            {inspectQuery.isError ? (
-              <QueryErrorState
-                error={inspectQuery.error}
-                fallback={m.auth_invitePageInvalid()}
-                onRetry={isTransientLoadError(inspectQuery.error) ? () => void inspectQuery.refetch() : undefined}
-                retrying={inspectQuery.isFetching}
-              />
-            ) : (
-              <CalloutBanner tone="danger">
-                <span data-sentry-unmask="">{m.auth_invitePageInvalid()}</span>
-              </CalloutBanner>
-            )}
-            <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
-              <span data-sentry-unmask="">{m.auth_switchToLogin()}</span>
-            </Link>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2.5 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 text-[13.5px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
-                  <Users size={15} className="shrink-0 text-ink-3" aria-hidden="true" />
-                  <span className="truncate">{invite.teamName || invite.teamSlug}</span>
-                </span>
-                <Badge tone="accent">{formatTeamRoleLabel(invite.role, m)}</Badge>
-              </div>
-              <div className="flex flex-col gap-1.5 text-[12.5px] text-ink-2">
-                {invite.maskedEmail && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Mail size={13} className="shrink-0 text-ink-3" aria-hidden="true" />
-                    <span className="truncate">{invite.maskedEmail}</span>
-                  </span>
-                )}
-                <span className="inline-flex items-center gap-1.5 text-ink-3">
-                  <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
-                  <span>
-                    {formatInvitationStatusLabel(invite.status, m)} · {formatDateTime(invite.expiresAt, locale)}
-                  </span>
-                </span>
-              </div>
+      ) : inspectQuery.isError || !invite ? (
+        <div className="flex flex-1 flex-col gap-4 md:flex-none">
+          {inspectQuery.isError ? (
+            <QueryErrorState
+              error={inspectQuery.error}
+              fallback={m.auth_invitePageInvalid()}
+              onRetry={isTransientLoadError(inspectQuery.error) ? () => void inspectQuery.refetch() : undefined}
+              retrying={inspectQuery.isFetching}
+            />
+          ) : (
+            <CalloutBanner tone="danger">
+              <span data-sentry-unmask="">{m.auth_invitePageInvalid()}</span>
+            </CalloutBanner>
+          )}
+          <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
+            <span data-sentry-unmask="">{m.auth_switchToLogin()}</span>
+          </Link>
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col gap-4 md:flex-none">
+          <div className="flex flex-col gap-2.5 rounded-[var(--radius-control)] border border-line bg-inset p-3.5 text-[13.5px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
+                <Users size={15} className="shrink-0 text-ink-3" aria-hidden="true" />
+                <span className="truncate">{invite.teamName || invite.teamSlug}</span>
+              </span>
+              <Badge tone="accent">{formatTeamRoleLabel(invite.role, m)}</Badge>
             </div>
+            <div className="flex flex-col gap-1.5 text-[12.5px] text-ink-2">
+              {invite.maskedEmail && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Mail size={13} className="shrink-0 text-ink-3" aria-hidden="true" />
+                  <span className="truncate">{invite.maskedEmail}</span>
+                </span>
+              )}
+              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ink-3">
+                <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
+                <span>{formatInvitationStatusLabel(invite.status, m)}</span>
+                <span>{formatDateTime(invite.expiresAt, locale)}</span>
+              </span>
+            </div>
+          </div>
 
-            {meQuery.isPending ? (
-              <Skeleton className="h-9 w-full" />
-            ) : profileLoadFailed ? (
-              <QueryErrorState
-                compact
-                error={meQuery.error}
-                fallback={m.common_unknownError()}
-                onRetry={() => void meQuery.refetch()}
-                retrying={meQuery.isFetching}
-              />
-            ) : isSignedIn ? (
-              <div className="flex items-center gap-2.5">
+          {meQuery.isPending ? (
+            <Skeleton className="h-11 w-full rounded-full" />
+          ) : profileLoadFailed ? (
+            <QueryErrorState
+              compact
+              error={meQuery.error}
+              fallback={m.common_unknownError()}
+              onRetry={() => void meQuery.refetch()}
+              retrying={meQuery.isFetching}
+            />
+          ) : isSignedIn ? (
+            <div className="flex flex-col gap-2 max-md:mt-auto max-md:pt-6">
+              <Button
+                variant="primary"
+                size="lg"
+                data-sentry-unmask=""
+                className="w-full"
+                loading={acceptMutation.isPending}
+                disabled={declineMutation.isPending || logoutMutation.isPending}
+                onClick={() => acceptMutation.mutate()}
+              >
+                {m.auth_inviteAccept()}
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                data-sentry-unmask=""
+                className="w-full"
+                loading={declineMutation.isPending}
+                disabled={acceptMutation.isPending || logoutMutation.isPending}
+                onClick={() => declineMutation.mutate()}
+              >
+                {m.auth_inviteDecline()}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-sentry-unmask=""
+                className="w-full text-ink-2 hover:text-ink"
+                loading={logoutMutation.isPending}
+                disabled={acceptMutation.isPending || declineMutation.isPending}
+                onClick={() => {
+                  void logoutMutation.mutateAsync().catch(() => undefined);
+                }}
+              >
+                {m.auth_inviteSwitchAccount()}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col gap-3 md:flex-none">
+              <p data-sentry-unmask="" className="text-[13.5px] leading-relaxed text-ink-2">
+                {m.auth_inviteSignInFirst()}
+              </p>
+              <div className="flex flex-col gap-2 max-md:mt-auto max-md:pt-6">
                 <Button
                   variant="primary"
-                  data-sentry-unmask=""
-                  className="flex-1"
-                  loading={acceptMutation.isPending}
-                  disabled={declineMutation.isPending}
-                  onClick={() => acceptMutation.mutate()}
-                >
-                  {m.auth_inviteAccept()}
-                </Button>
-                <Button
-                  variant="secondary"
-                  data-sentry-unmask=""
-                  loading={declineMutation.isPending}
-                  disabled={acceptMutation.isPending}
-                  onClick={() => declineMutation.mutate()}
-                >
-                  {m.auth_inviteDecline()}
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <p data-sentry-unmask="" className="text-[13px] leading-relaxed text-ink-2">
-                  {m.auth_inviteSignInFirst()}
-                </p>
-                <Button
-                  variant="primary"
+                  size="lg"
                   data-sentry-unmask=""
                   className="w-full"
                   onClick={() => void navigate({ href: loginHref })}
@@ -195,10 +201,10 @@ export function InvitePage() {
                   {m.auth_signIn()}
                 </Button>
               </div>
-            )}
-          </div>
-        )}
-      </SurfaceCard>
-    </main>
+            </div>
+          )}
+        </div>
+      )}
+    </AuthFullscreenLayout>
   );
 }

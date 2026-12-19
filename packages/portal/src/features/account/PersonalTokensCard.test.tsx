@@ -141,8 +141,8 @@ describe('PersonalTokensCard', () => {
     expect(await within(dialog).findByText('Identity & Team')).toBeTruthy();
     expect(within(dialog).getByText('Notifications')).toBeTruthy();
 
-    const expirySelect = within(dialog).getByLabelText<HTMLSelectElement>('Expiration');
-    expect(expirySelect.value).toBe('90d');
+    const expirySelect = within(dialog).getByRole('combobox', { name: 'Expiration' });
+    expect(expirySelect.textContent).toContain('90 days');
 
     const createButton = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Create' });
     expect(createButton.disabled).toBe(true);
@@ -210,8 +210,8 @@ describe('PersonalTokensCard', () => {
     await user.click(screen.getByRole('button', { name: 'Create token' }));
     const dialog = await screen.findByRole('dialog');
 
-    const teamScopeSelect = await within(dialog).findByLabelText<HTMLSelectElement>('Team scope');
-    expect(teamScopeSelect.value).toBe('');
+    const teamScopeSelect = await within(dialog).findByRole('combobox', { name: 'Team scope' });
+    expect(teamScopeSelect.textContent).toContain('All teams');
 
     // Select an extra scope only available in unscoped mode.
     const teamWriteCheckbox = await within(dialog).findByRole('checkbox', { name: /iam:team:write/ });
@@ -219,7 +219,8 @@ describe('PersonalTokensCard', () => {
     expect(teamWriteCheckbox.getAttribute('aria-checked')).toBe('true');
 
     // Switch team scope to team_member; iam:team:write must be pruned automatically.
-    await user.selectOptions(teamScopeSelect, 'team_member');
+    await user.click(teamScopeSelect);
+    await user.click(await screen.findByRole('option', { name: 'Beta' }));
 
     await waitFor(() => {
       expect(mocks.getGrantableScopes).toHaveBeenCalledWith({
@@ -242,7 +243,8 @@ describe('PersonalTokensCard', () => {
     ).toBe('true');
 
     await user.type(within(dialog).getByLabelText(/Name/), 'Beta Scoped PAT');
-    await user.selectOptions(within(dialog).getByLabelText('Expiration'), '180d');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Expiration' }));
+    await user.click(await screen.findByRole('option', { name: '180 days' }));
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -300,7 +302,8 @@ describe('PersonalTokensCard', () => {
     expect(screen.getByText(en.credential_scope_iam_team_read()).getAttribute('title')).toBe('iam:team:read');
     expect(screen.queryByText('iam:self:read')).toBeNull();
     const description = screen.getByText(/mc_pat_test_1111aaaa…/);
-    expect(description.textContent).not.toContain('· test ·');
+    expect(description.textContent).not.toContain('·');
+    expect(description.textContent).not.toContain(', test,');
     expect(description.textContent).toContain('2 scopes');
     expect(description.textContent).toContain('Expires');
 

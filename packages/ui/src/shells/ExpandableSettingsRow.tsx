@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { cn } from '../primitives/cn';
+import { settingsRowDivider, settingsRowSize } from '../primitives/settings-row';
 import { RowLabel } from './SettingsSection';
 
 export interface ExpandableSettingsRowProps {
@@ -66,11 +67,7 @@ export function ExpandableSettingsRow({
       {first !== true && (
         <span
           aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute top-0 right-3.5 h-px bg-line [[data-settings-divider=false]+_&]:hidden',
-            first === undefined && 'group-first/row:hidden',
-            inset,
-          )}
+          className={cn(settingsRowDivider, first === undefined && 'group-first/row:hidden', inset)}
         />
       )}
 
@@ -80,7 +77,10 @@ export function ExpandableSettingsRow({
         aria-expanded={isOpen}
         aria-controls={panelId}
         onClick={toggle}
-        className="flex min-h-11 w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left text-[13.5px] text-ink outline-none hover:bg-hover-soft focus-visible:bg-hover-soft"
+        className={cn(
+          'settings-row-action flex w-full cursor-pointer items-center gap-3 text-left text-[14px] text-ink outline-none',
+          settingsRowSize(content == null ? 'standard' : 'responsive'),
+        )}
       >
         {leading && <span className="flex shrink-0 items-center">{leading}</span>}
 

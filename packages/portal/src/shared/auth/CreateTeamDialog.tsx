@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Button, Dialog, FieldStack, Input } from '@memoh/ui';
+import { Button, Dialog, DialogBody, DialogFooter, FieldStack, Input } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useId } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
@@ -84,11 +84,12 @@ export function CreateTeamDialog({ open, onOpenChange, onCreated }: CreateTeamDi
       open={open}
       onOpenChange={handleOpenChange}
       title={<span data-sentry-unmask="">{m.team_createTeamTitle()}</span>}
+      mobilePresentation="sheet"
       closeLabel={m.common_close()}
       loading={createTeamMutation.isPending}
     >
       <form
-        className="flex flex-col gap-3.5"
+        className="flex min-h-0 flex-1 flex-col"
         noValidate
         onSubmit={(event) =>
           void createForm.handleSubmit((values) => {
@@ -97,21 +98,23 @@ export function CreateTeamDialog({ open, onOpenChange, onCreated }: CreateTeamDi
           })(event)
         }
       >
-        <FieldStack
-          label={<span data-sentry-unmask="">{m.team_teamName()}</span>}
-          htmlFor={inputId}
-          error={createForm.formState.errors.displayName?.message}
-          required
-        >
-          <Input
-            id={inputId}
-            placeholder={m.team_teamName()}
-            disabled={createTeamMutation.isPending}
-            aria-invalid={Boolean(createForm.formState.errors.displayName)}
-            {...createForm.register('displayName')}
-          />
-        </FieldStack>
-        <div className="flex justify-end gap-2 pt-1">
+        <DialogBody className="flex flex-col gap-3.5">
+          <FieldStack
+            label={<span data-sentry-unmask="">{m.team_teamName()}</span>}
+            htmlFor={inputId}
+            error={createForm.formState.errors.displayName?.message}
+            required
+          >
+            <Input
+              id={inputId}
+              placeholder={m.team_teamName()}
+              disabled={createTeamMutation.isPending}
+              aria-invalid={Boolean(createForm.formState.errors.displayName)}
+              {...createForm.register('displayName')}
+            />
+          </FieldStack>
+        </DialogBody>
+        <DialogFooter>
           <Button
             variant="secondary"
             size="sm"
@@ -131,7 +134,7 @@ export function CreateTeamDialog({ open, onOpenChange, onCreated }: CreateTeamDi
           >
             {m.common_create()}
           </Button>
-        </div>
+        </DialogFooter>
       </form>
     </Dialog>
   );

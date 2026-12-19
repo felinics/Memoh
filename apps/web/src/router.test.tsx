@@ -1,9 +1,11 @@
 import { create } from '@bufbuild/protobuf';
 import {
+  GetMFAStatusResponseSchema,
   GetMeResponseSchema,
   GetSiteMetaResponseSchema,
   GetUnreadCountResponseSchema,
   ListMyTeamsResponseSchema,
+  ListOAuthIdentitiesResponseSchema,
   SiteCapabilitiesSchema,
   TeamMemberSchema,
   TeamMembershipSchema,
@@ -79,7 +81,7 @@ describe('OSS host router composition', () => {
     queryClient.clear();
   });
 
-  it('renders clean blank sessions rail on / and opens core SettingsOverlay on #settings/appearance', async () => {
+  it('renders clean blank sessions rail and opens core SettingsOverlay on canonical /settings/appearance', async () => {
     vi.spyOn(accountClient, 'getMe').mockResolvedValue(
       create(GetMeResponseSchema, {
         user: create(UserSchema, {
@@ -109,7 +111,7 @@ describe('OSS host router composition', () => {
 
     const queryClient = createTestQueryClient();
     const router = createOssRouter({
-      history: createMemoryHistory({ initialEntries: ['/#settings/appearance'] }),
+      history: createMemoryHistory({ initialEntries: ['/settings/appearance'] }),
     });
 
     const { container } = render(
@@ -132,9 +134,87 @@ describe('OSS host router composition', () => {
     expect(dialog.textContent).toContain('Team');
     expect(dialog.textContent).toContain('Notifications');
     expect(dialog.textContent).toContain('About');
-    expect(router.state.location.pathname).toBe('/');
+    expect(router.state.location.pathname).toBe('/settings/appearance');
 
     queryClient.clear();
+  });
+
+  it('redirects bare /settings to /settings/account and keeps /settings/email-change publicly reachable', async () => {
+    vi.spyOn(accountClient, 'getMe').mockResolvedValue(
+      create(GetMeResponseSchema, {
+        user: create(UserSchema, {
+          id: 'usr_oss_2',
+          email: 'owner@selfhosted.test',
+          displayName: 'Self Hosted Owner',
+        }),
+      }),
+    );
+    vi.spyOn(accountClient, 'getMFAStatus').mockResolvedValue(
+      create(GetMFAStatusResponseSchema, {
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 0,
+        recoveryCodesRemaining: 0,
+      }),
+    );
+    vi.spyOn(accountClient, 'listOAuthIdentities').mockResolvedValue(
+      create(ListOAuthIdentitiesResponseSchema, {
+        items: [],
+      }),
+    );
+    vi.spyOn(teamClient, 'listMyTeams').mockResolvedValue(
+      create(ListMyTeamsResponseSchema, {
+        items: [
+          create(TeamMembershipSchema, {
+            member: create(TeamMemberSchema, { role: 'OWNER' }),
+            team: create(TeamSchema, {
+              id: 'team_oss_2',
+              slug: 'workspace',
+              displayName: 'Self Hosted Workspace',
+            }),
+          }),
+        ],
+      }),
+    );
+    vi.spyOn(notificationClient, 'getUnreadCount').mockResolvedValue(
+      create(GetUnreadCountResponseSchema, { unreadCount: 0n }),
+    );
+
+    const queryClient = createTestQueryClient();
+    const router = createOssRouter({
+      history: createMemoryHistory({ initialEntries: ['/settings'] }),
+    });
+
+    render(
+      <PortalProviders queryClient={queryClient}>
+        <RouterProvider router={router} />
+      </PortalProviders>,
+    );
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/settings/account');
+    });
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    queryClient.clear();
+    cleanup();
+
+    // Unauthenticated access to /settings/email-change?status=canceled must hit the public cancellation page.
+    vi.spyOn(accountClient, 'getMe').mockRejectedValue(new Error('unauthenticated'));
+    const publicQueryClient = createTestQueryClient();
+    const publicRouter = createOssRouter({
+      history: createMemoryHistory({ initialEntries: ['/settings/email-change?status=canceled'] }),
+    });
+
+    render(
+      <PortalProviders queryClient={publicQueryClient}>
+        <RouterProvider router={publicRouter} />
+      </PortalProviders>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Cancel email change' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(publicRouter.state.location.pathname).toBe('/settings/email-change');
+    publicQueryClient.clear();
   });
 
   it('wires PortalRouteError on root/default router and renders safe error fallback without leaking raw JS error.message', async () => {
@@ -228,6 +308,7 @@ describe('OSS host router composition', () => {
       vi.spyOn(authClient, 'getPendingSignup').mockRejectedValue(new Error('expired'));
       vi.spyOn(teamClient, 'inspectTeamInvitation').mockRejectedValue(new Error('invalid'));
       vi.spyOn(accountClient, 'getMe').mockRejectedValue(new Error('unauthenticated'));
+      vi.spyOn(teamClient, 'listMyTeams').mockRejectedValue(new Error('unauthenticated'));
       const getSiteMetaSpy = vi.mocked(siteClient.getSiteMeta);
       getSiteMetaSpy.mockClear();
 

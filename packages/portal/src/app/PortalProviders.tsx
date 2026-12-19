@@ -3,7 +3,6 @@ import { TooltipProvider, UiLabelsProvider } from '@memoh/ui';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { Toaster } from 'sonner';
 import { StepUpProvider } from '#features/auth/StepUpProvider';
 import { PortalErrorProvider } from '#shared/api/errorContext';
 import { portalErrorTracker } from '#shared/api/errorTracking';
@@ -15,8 +14,9 @@ import type { ScopeDomainLabelResolver, ScopeLabelResolver } from '#shared/api/s
 import { portalTransport } from '#shared/api/transport';
 import { PortalLifecycleContext, type PortalLifecycleHandlers } from '#shared/auth/lifecycleContext';
 import { PortalSiteFeatureProvider, type SiteFeatureLabelResolver } from '#shared/auth/siteFeatureContext';
+import { MemohToaster } from '#shared/feedback/MemohToaster';
 import { initLocale, useLocale, useMessages } from '#shared/i18n';
-import { initThemeMode, useThemeMode } from '#shared/theme/colorMode';
+import { initThemeMode } from '#shared/theme/colorMode';
 import { PortalRuntimeSync } from './PortalRuntimeSync';
 import { createPortalQueryClient } from './queryClient';
 
@@ -51,11 +51,6 @@ function PortalUiLabelsProvider({ children }: { readonly children: ReactNode }) 
       {children}
     </UiLabelsProvider>
   );
-}
-
-function AppToaster() {
-  const { mode } = useThemeMode();
-  return <Toaster theme={mode} position="bottom-right" richColors closeButton />;
 }
 
 export interface PortalProvidersProps {
@@ -145,7 +140,7 @@ export function PortalProviders({
                       <PortalRuntimeSync />
                       <StepUpProvider>
                         {children}
-                        <AppToaster />
+                        <MemohToaster />
                       </StepUpProvider>
                     </PortalLifecycleContext.Provider>
                   </TooltipProvider>
@@ -159,9 +154,17 @@ export function PortalProviders({
   );
 }
 
+declare global {
+  interface Window {
+    __memohClearBootGuard?: () => void;
+  }
+}
+
 const BOOT_SPLASH_ID = 'boot-splash';
 const BOOT_SPLASH_DETAIL_ID = 'boot-splash-detail';
 const STYLES_LOADED_VAR = '--memoh-styles-loaded';
+const BOOT_SPLASH_REVEAL_DELAY_MS = 200;
+const BOOT_SPLASH_EXIT_FALLBACK_MS = 220;
 
 function getBootSplash(): HTMLElement | null {
   return typeof document === 'undefined' ? null : document.getElementById(BOOT_SPLASH_ID);
@@ -178,12 +181,64 @@ function showBootFailure(splash: HTMLElement, detail: string): void {
   if (detailEl) {
     detailEl.textContent = detail;
   }
+  splash.setAttribute('role', 'alert');
+  splash.setAttribute('aria-live', 'assertive');
   splash.classList.add('is-failed');
+}
+
+const POSITIVE_CSS_DURATION_RE = /\b(?:0*\.[0-9]*[1-9][0-9]*|[1-9][0-9]*(?:\.[0-9]+)?)(?:ms|s)\b/i;
+
+function hasExitTransition(splash: HTMLElement): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return false;
+  }
+  const style = window.getComputedStyle(splash);
+  return POSITIVE_CSS_DURATION_RE.test(style.transitionDuration) || POSITIVE_CSS_DURATION_RE.test(style.transition);
+}
+
+function shouldDismissBootSplashImmediately(splash: HTMLElement): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return true;
+  }
+  if (typeof splash.getAnimations !== 'function' || !hasExitTransition(splash)) {
+    return true;
+  }
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return true;
+  }
+  if (
+    typeof performance !== 'undefined' &&
+    typeof performance.now === 'function' &&
+    performance.now() < BOOT_SPLASH_REVEAL_DELAY_MS
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function dismissBootSplash(splash: HTMLElement): void {
   if (splash.classList.contains('is-failed')) return;
-  splash.remove();
+  if (shouldDismissBootSplashImmediately(splash)) {
+    splash.remove();
+    return;
+  }
+  if (splash.classList.contains('is-leaving')) return;
+  splash.classList.add('is-leaving');
+  let removed = false;
+  const finish = () => {
+    if (removed) return;
+    removed = true;
+    window.clearTimeout(fallbackTimer);
+    splash.removeEventListener('transitionend', onTransitionEnd);
+    splash.remove();
+  };
+  const onTransitionEnd = (event: TransitionEvent) => {
+    if (event.target === splash) {
+      finish();
+    }
+  };
+  const fallbackTimer = window.setTimeout(finish, BOOT_SPLASH_EXIT_FALLBACK_MS);
+  splash.addEventListener('transitionend', onTransitionEnd);
 }
 
 export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root | null {
@@ -208,6 +263,9 @@ export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root |
   const errorHandlers = createReactRootErrorHandlers(portalErrorTracker);
   const root = createRoot(container, errorHandlers);
   root.render(<StrictMode>{node}</StrictMode>);
+  if (typeof window !== 'undefined') {
+    window.__memohClearBootGuard?.();
+  }
   if (bootSplash) {
     dismissBootSplash(bootSplash);
   }

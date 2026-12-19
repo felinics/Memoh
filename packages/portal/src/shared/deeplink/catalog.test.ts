@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_SETTINGS_SECTION,
+  OSS_ACCOUNT_MODALS,
+  OSS_ACCOUNT_TABS,
+  OSS_DEEP_LINK_ANCHORS,
+  OSS_DEEP_LINK_CATALOG,
+  OSS_NOTIFICATIONS_FILTERS,
+  OSS_NOTIFICATIONS_TABS,
+  OSS_SETTINGS_SECTIONS,
+  OSS_TEAM_MODALS,
+  PORTAL_ROUTE_PATHS,
+  buildDeepLinkUrl,
+  inferAccountTabFromSearch,
+  inferNotificationsTabFromSearch,
+  isOssSettingsSection,
+  ossPortalHref,
+  parseAccountSettingsSearch,
+  parseAppearanceSettingsSearch,
+  parseNotificationsSearch,
+  parseSettingsPathname,
+  parseSettingsRouteSearch,
+  parseTeamSettingsSearch,
+} from './catalog';
+
+describe('OSS deep-link catalog, parsers, and builders', () => {
+  it('keeps route paths, sections, tabs, modals, anchors, and metadata catalog self-consistent', () => {
+    expect(OSS_SETTINGS_SECTIONS).toEqual(['account', 'team', 'notifications', 'appearance', 'about']);
+    expect(OSS_ACCOUNT_TABS).toEqual(['profile', 'security', 'tokens']);
+    expect(OSS_NOTIFICATIONS_TABS).toEqual(['inbox', 'preferences']);
+    expect(OSS_NOTIFICATIONS_FILTERS).toEqual(['all', 'unread']);
+    expect(OSS_TEAM_MODALS).toEqual(['invite', 'create-team']);
+    expect(OSS_ACCOUNT_MODALS).toEqual(['mfa-setup']);
+    expect(OSS_DEEP_LINK_ANCHORS).toHaveLength(13);
+
+    const catalogIds = OSS_DEEP_LINK_CATALOG.map((entry) => entry.id);
+    const catalogPaths = OSS_DEEP_LINK_CATALOG.map((entry) => entry.path);
+    expect(new Set(catalogIds).size).toBe(catalogIds.length);
+    expect(new Set(catalogPaths).size).toBe(catalogPaths.length);
+
+    const catalogPathSet = new Set(catalogPaths);
+    for (const routePath of Object.values(PORTAL_ROUTE_PATHS)) {
+      expect(catalogPathSet.has(routePath)).toBe(true);
+    }
+
+    for (const entry of OSS_DEEP_LINK_CATALOG) {
+      expect(entry.path.startsWith('/')).toBe(true);
+      expect(entry.path).not.toContain('#');
+    }
+
+    const catalogAnchors = new Set(OSS_DEEP_LINK_CATALOG.flatMap((entry) => entry.anchors));
+    for (const anchor of OSS_DEEP_LINK_ANCHORS) {
+      expect(catalogAnchors.has(anchor)).toBe(true);
+    }
+    expect(catalogAnchors.size).toBe(OSS_DEEP_LINK_ANCHORS.length);
+
+    const catalogModals = new Set(OSS_DEEP_LINK_CATALOG.flatMap((entry) => entry.modals));
+    for (const modal of [...OSS_ACCOUNT_MODALS, ...OSS_TEAM_MODALS]) {
+      expect(catalogModals.has(modal)).toBe(true);
+    }
+  });
+
+  it('parses canonical settings pathnames while excluding public /settings/email-change', () => {
+    expect(parseSettingsPathname('/settings')).toEqual({ isSettingsRoute: true, section: null });
+    expect(parseSettingsPathname('/settings/')).toEqual({ isSettingsRoute: true, section: null });
+    expect(parseSettingsPathname('/settings/account')).toEqual({ isSettingsRoute: true, section: 'account' });
+    expect(parseSettingsPathname('/settings/team/extra')).toEqual({ isSettingsRoute: true, section: 'team' });
+    expect(parseSettingsPathname('/settings/email-change')).toEqual({ isSettingsRoute: false, section: null });
+    expect(parseSettingsPathname('/notifications')).toEqual({ isSettingsRoute: false, section: null });
+    expect(parseSettingsPathname('/')).toEqual({ isSettingsRoute: false, section: null });
+
+    expect(isOssSettingsSection('account')).toBe(true);
+    expect(isOssSettingsSection('custom')).toBe(false);
+    expect(DEFAULT_SETTINGS_SECTION).toBe('account');
+  });
+
+  it('sanitizes invalid search params safely to undefined without throwing', () => {
+    expect(
+      parseAccountSettingsSearch({ tab: 'invalid', modal: 'bad', focus: 'team.members', team_id: 'tm_1' }),
+    ).toEqual({ team_id: 'tm_1' });
+    expect(
+      parseAccountSettingsSearch({
+        tab: 'security',
+        modal: 'mfa-setup',
+        focus: 'account.security.mfa',
+      }),
+    ).toEqual({
+      tab: 'security',
+      modal: 'mfa-setup',
+      focus: 'account.security.mfa',
+    });
+
+    expect(parseTeamSettingsSearch({ modal: 'invite', focus: 'team.members' })).toEqual({
+      modal: 'invite',
+      focus: 'team.members',
+    });
+    expect(parseTeamSettingsSearch({ modal: 'delete-all', focus: 'account.profile' })).toEqual({});
+
+    expect(
+      parseNotificationsSearch({ tab: 'preferences', filter: 'unread', focus: 'notifications.preferences' }),
+    ).toEqual({
+      tab: 'preferences',
+      filter: 'unread',
+      focus: 'notifications.preferences',
+    });
+    expect(parseNotificationsSearch({ tab: 123, filter: 'bogus', focus: null })).toEqual({});
+
+    expect(parseAppearanceSettingsSearch({ focus: 'appearance.locale' })).toEqual({ focus: 'appearance.locale' });
+    expect(parseAppearanceSettingsSearch({ focus: 'nope' })).toEqual({});
+
+    // Extensible route-level parser preserves host-defined flat string params while stripping unsafe/empty ones.
+    expect(
+      parseSettingsRouteSearch({
+        tab: ' security ',
+        customParam: 'abc',
+        empty: '   ',
+        badControl: 'ok\nno',
+        nonString: 42,
+      }),
+    ).toEqual({ tab: 'security', customParam: 'abc' });
+
+    expect(inferAccountTabFromSearch({ focus: 'account.security.passkeys' })).toBe('security');
+    expect(inferAccountTabFromSearch({ modal: 'mfa-setup' })).toBe('security');
+    expect(inferAccountTabFromSearch({ focus: 'account.tokens' })).toBe('tokens');
+    expect(inferAccountTabFromSearch({})).toBe('profile');
+    expect(inferNotificationsTabFromSearch({ focus: 'notifications.preferences' })).toBe('preferences');
+    expect(inferNotificationsTabFromSearch({})).toBe('inbox');
+  });
+
+  it('builds canonical typed portal URLs without emitting hash-based settings fragments', () => {
+    expect(ossPortalHref.settings()).toBe('/settings/account');
+    expect(
+      ossPortalHref.settings('account', {
+        tab: 'security',
+        modal: 'mfa-setup',
+        focus: 'account.security.mfa',
+      }),
+    ).toBe('/settings/account?tab=security&modal=mfa-setup&focus=account.security.mfa');
+    expect(ossPortalHref.notifications({ tab: 'inbox', filter: 'unread' })).toBe(
+      '/notifications?tab=inbox&filter=unread',
+    );
+    expect(ossPortalHref.login({ return_to: '/settings/team?modal=invite' })).toBe(
+      '/login?return_to=%2Fsettings%2Fteam%3Fmodal%3Dinvite',
+    );
+    expect(ossPortalHref.login({ return_to: '//evil.example/phish' })).toBe('/login');
+    expect(ossPortalHref.loginMfa({ return_to: '/notifications', methods: 'totp,passkey' })).toBe(
+      '/login/mfa?return_to=%2Fnotifications&methods=totp%2Cpasskey',
+    );
+    expect(ossPortalHref.device()).toBe('/device');
+    expect(ossPortalHref.device({ user_code: 'ABCD-1234' })).toBe('/device?user_code=ABCD-1234');
+    expect(ossPortalHref.teamInvite('tok_abc')).toBe('/teams/invites/tok_abc');
+    expect(ossPortalHref.emailChange('canceled')).toBe('/settings/email-change?status=canceled');
+    expect(buildDeepLinkUrl('settings/appearance', { focus: 'appearance.theme', empty: '' }, 'appearance.theme')).toBe(
+      '/settings/appearance?focus=appearance.theme#appearance.theme',
+    );
+  });
+});

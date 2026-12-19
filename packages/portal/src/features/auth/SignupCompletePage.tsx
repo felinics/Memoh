@@ -1,6 +1,7 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
+import { ossPortalHref } from '#shared/deeplink/catalog';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
 import { PendingSignupFlow } from './SignupConsentDialog';
 
@@ -16,10 +17,7 @@ export function SignupCompletePage() {
 
   const searchParams = new URLSearchParams(location.searchStr);
   const fallbackReturnTo = sanitizeReturnTo(searchParams.get('return_to'));
-  const loginBackHref =
-    fallbackReturnTo && fallbackReturnTo !== '/'
-      ? `/login?return_to=${encodeURIComponent(fallbackReturnTo)}`
-      : '/login';
+  const loginBackHref = ossPortalHref.login(fallbackReturnTo !== '/' ? { return_to: fallbackReturnTo } : undefined);
 
   return (
     <PendingSignupFlow

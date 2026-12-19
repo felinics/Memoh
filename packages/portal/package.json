@@ -19,9 +19,14 @@
     "#shared/auth/CreateTeamDialog": "./src/shared/auth/CreateTeamDialog.tsx",
     "#shared/auth/siteFeatureContext": "./src/shared/auth/siteFeatureContext.tsx",
     "#shared/auth/*": "./src/shared/auth/*.ts",
+    "#shared/deeplink": "./src/shared/deeplink/index.ts",
+    "#shared/deeplink/DeepLinkAnchor": "./src/shared/deeplink/DeepLinkAnchor.tsx",
+    "#shared/deeplink/*": "./src/shared/deeplink/*.ts",
+    "#shared/feedback/*": "./src/shared/feedback/*.tsx",
     "#shared/lib/*": "./src/shared/lib/*.ts",
     "#shared/session/*": "./src/shared/session/*.ts",
     "#shared/theme/*": "./src/shared/theme/*.ts",
+    "#shared/ui/lazyPanel": "./src/shared/ui/lazyPanel.ts",
     "#shared/ui/*": "./src/shared/ui/*.tsx",
     "#features/*": "./src/features/*.tsx",
     "#app/queryClient": "./src/app/queryClient.ts",
@@ -29,7 +34,7 @@
     "#assets/*": "./src/assets/*"
   },
   "scripts": {
-    "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --output-structure locale-modules",
+    "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --output-structure locale-modules && node ./scripts/emit-locale-catalogs.mjs",
     "i18n:check": "node ./scripts/check-i18n.mjs",
     "typecheck": "pnpm run i18n:compile && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "pnpm run i18n:compile && node ./scripts/check-i18n.mjs && vitest run && node ./scripts/check-architecture.mjs && pnpm run lint:quiet && pnpm run format:check",

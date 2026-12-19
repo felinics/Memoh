@@ -74,8 +74,10 @@ function classifyLayer(relPath) {
   if (relPath.startsWith('shared/lib/')) return { layer: 'shared:lib', feature: null };
   if (relPath.startsWith('shared/theme/')) return { layer: 'shared:theme', feature: null };
   if (relPath.startsWith('shared/i18n/')) return { layer: 'shared:i18n', feature: null };
+  if (relPath.startsWith('shared/deeplink/')) return { layer: 'shared:deeplink', feature: null };
   if (relPath.startsWith('shared/session/')) return { layer: 'shared:session', feature: null };
   if (relPath.startsWith('shared/api/')) return { layer: 'shared:api', feature: null };
+  if (relPath.startsWith('shared/feedback/')) return { layer: 'shared:feedback', feature: null };
   if (relPath.startsWith('shared/ui/')) return { layer: 'shared:ui', feature: null };
   if (relPath.startsWith('shared/auth/')) return { layer: 'shared:auth', feature: null };
   if (relPath.startsWith('features/')) {
@@ -92,13 +94,16 @@ const ALLOWED_INTERNAL_DEPS = {
   'shared:lib': new Set(['shared:lib']),
   'shared:theme': new Set(['shared:lib', 'shared:theme']),
   'shared:i18n': new Set(['shared:lib', 'shared:i18n', 'paraglide']),
+  'shared:deeplink': new Set(['shared:lib', 'shared:i18n', 'shared:deeplink']),
   'shared:session': new Set(['shared:lib', 'shared:session']),
   'shared:api': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:session', 'shared:api']),
+  'shared:feedback': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:feedback']),
   'shared:ui': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:api', 'shared:ui']),
   'shared:auth': new Set([
     'shared:lib',
     'shared:theme',
     'shared:i18n',
+    'shared:deeplink',
     'shared:session',
     'shared:api',
     'shared:ui',
@@ -108,6 +113,7 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:lib',
     'shared:theme',
     'shared:i18n',
+    'shared:deeplink',
     'shared:session',
     'shared:api',
     'shared:ui',
@@ -118,8 +124,10 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:lib',
     'shared:theme',
     'shared:i18n',
+    'shared:deeplink',
     'shared:session',
     'shared:api',
+    'shared:feedback',
     'shared:ui',
     'shared:auth',
     'feature',
@@ -130,8 +138,10 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:lib',
     'shared:theme',
     'shared:i18n',
+    'shared:deeplink',
     'shared:session',
     'shared:api',
+    'shared:feedback',
     'shared:ui',
     'shared:auth',
     'feature',

@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AuthOutcome } from '@memoh/api-sdk';
+import { AuthOutcome, parseApiError } from '@memoh/api-sdk';
 import { Button, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
@@ -10,16 +10,31 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { MFA_EXPIRED_CODE } from '#shared/api/errors';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { reconcileSignInLocale } from '#shared/auth/loginLocale';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
+import { ossPortalHref } from '#shared/deeplink/catalog';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
-import { AuthShell, prefersReducedMotion } from './AuthShell';
+import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthShell';
 
 const EXIT_DURATION_MS = 175;
+const MAX_MFA_ATTEMPTS = 5;
+
+const EXPIRED_MFA_TICKET_CODES: ReadonlySet<string> = new Set([
+  'iam.invalid_credentials',
+  'iam.totp_not_enabled',
+  'iam.mfa_ticket_expired',
+  'iam.mfa_ticket_invalid',
+  MFA_EXPIRED_CODE,
+  'iam.user_inactive',
+  'auth.unauthenticated',
+  'auth.invalid_token',
+]);
 
 function createMfaCodeSchema(requiredMessage: string) {
   return z.object({
@@ -46,7 +61,7 @@ export function MfaPage() {
   const searchParams = new URLSearchParams(location.searchStr);
   const pending = getPendingMfaChallenge();
   const mfaTicket = pending?.ticket ?? '';
-  const returnTo = sanitizeReturnTo(searchParams.get('return_to') ?? pending?.returnTo);
+  const returnTo = sanitizeReturnTo(searchParams.get('return_to')?.trim() || pending?.returnTo);
 
   const queryMethods = (searchParams.get('methods') ?? '')
     .split(',')
@@ -63,6 +78,19 @@ export function MfaPage() {
   const busy = activeAction !== null || exiting;
   const exitTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const invalidAttemptsRef = useRef(0);
+
+  const flowKey = useRecovery ? 'mfa-recovery' : 'mfa-totp';
+  const [flowTrack, setFlowTrack] = useState<{ readonly key: string; readonly direction: AuthFlowDirection }>({
+    key: flowKey,
+    direction: 'initial',
+  });
+  if (flowTrack.key !== flowKey) {
+    setFlowTrack({
+      key: flowKey,
+      direction: flowKey === 'mfa-recovery' ? 'forward' : 'back',
+    });
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -92,13 +120,23 @@ export function MfaPage() {
 
   const watchedCode = useWatch({ control, name: 'code' }) ?? '';
 
-  async function completeAuthenticated(activeTeamId: string | undefined, userId: string | undefined) {
+  async function completeAuthenticated(
+    activeTeamId: string | undefined,
+    user: { readonly id?: string; readonly locale?: string } | undefined,
+  ) {
     clearPendingMfaChallenge();
     prepareAuthenticatedSession(queryClient, {
       activeTeamId,
-      userId,
+      userId: user?.id,
       onResetSession: lifecycle.onLoggedOut,
     });
+    if (user?.id) {
+      try {
+        await reconcileSignInLocale({ id: user.id, locale: user.locale ?? '' });
+      } catch {
+        // Keep the per-tab locale guard active so stale GetMe responses do not revert the UI.
+      }
+    }
     if (prefersReducedMotion()) {
       await navigate({ href: returnTo, replace: true });
       return;
@@ -114,6 +152,17 @@ export function MfaPage() {
     await navigate({ href: returnTo, replace: true });
   }
 
+  async function redirectMfaExpired() {
+    clearPendingMfaChallenge();
+    await navigate({
+      href: ossPortalHref.login({
+        error: MFA_EXPIRED_CODE,
+        return_to: returnTo !== '/' ? returnTo : undefined,
+      }),
+      replace: true,
+    });
+  }
+
   async function submitMfaCode(rawCode: string, recoveryMode: boolean) {
     const trimmed = rawCode.trim();
     if (!trimmed || busy) return;
@@ -125,11 +174,24 @@ export function MfaPage() {
         recoveryCode: recoveryMode ? trimmed : '',
       });
       if (resp.outcome === AuthOutcome.AUTHENTICATED) {
-        await completeAuthenticated(resp.activeTeamId, resp.user?.id);
+        await completeAuthenticated(resp.activeTeamId, resp.user);
         return;
       }
       toast.error(m.common_unknownError());
     } catch (error) {
+      const apiErr = parseApiError(error);
+      if (EXPIRED_MFA_TICKET_CODES.has(apiErr.code)) {
+        await redirectMfaExpired();
+        return;
+      }
+      if (apiErr.code === 'iam.mfa_invalid') {
+        invalidAttemptsRef.current += 1;
+        if (invalidAttemptsRef.current >= MAX_MFA_ATTEMPTS) {
+          await redirectMfaExpired();
+          return;
+        }
+        reset({ code: '' });
+      }
       const result = applyFormError(error, {
         fields: ['code'] as const,
         aliases: { totp_code: 'code', recovery_code: 'code' },
@@ -156,20 +218,35 @@ export function MfaPage() {
   async function handlePasskeyMfa() {
     if (busy) return;
     setActiveAction('passkey');
+    let phase: 'begin' | 'assert' | 'finish' = 'begin';
     try {
       const beginResp = await authClient.beginPasskeyMFAChallenge({ mfaTicket });
+      phase = 'assert';
       const assertionJson = await performPasskeyAssertion(beginResp.optionsJson);
+      phase = 'finish';
       const finishResp = await authClient.finishPasskeyMFAChallenge({
         mfaTicket,
         challengeId: beginResp.challengeId,
         assertionJson,
       });
       if (finishResp.outcome === AuthOutcome.AUTHENTICATED) {
-        await completeAuthenticated(finishResp.activeTeamId, finishResp.user?.id);
+        await completeAuthenticated(finishResp.activeTeamId, finishResp.user);
         return;
       }
       toast.error(m.common_unknownError());
     } catch (error) {
+      const apiErr = parseApiError(error);
+      if (EXPIRED_MFA_TICKET_CODES.has(apiErr.code) || (phase === 'begin' && apiErr.code === 'iam.mfa_invalid')) {
+        await redirectMfaExpired();
+        return;
+      }
+      if (phase === 'finish' && apiErr.code === 'iam.mfa_invalid') {
+        invalidAttemptsRef.current += 1;
+        if (invalidAttemptsRef.current >= MAX_MFA_ATTEMPTS) {
+          await redirectMfaExpired();
+          return;
+        }
+      }
       toast.error(formatError(error, m.common_unknownError()));
     } finally {
       setActiveAction(null);
@@ -177,7 +254,13 @@ export function MfaPage() {
   }
 
   return (
-    <AuthShell headline={m.auth_mfaTitle()} subtitle={m.auth_mfaSubtitle()} exiting={exiting}>
+    <AuthShell
+      headline={m.auth_mfaTitle()}
+      subtitle={m.auth_mfaSubtitle()}
+      flowKey={flowKey}
+      flowDirection={flowTrack.direction}
+      exiting={exiting}
+    >
       <div className="flex w-full flex-col gap-3">
         {canUsePasskey && (
           <Button
@@ -236,16 +319,22 @@ export function MfaPage() {
               </FieldStack>
             ) : (
               <FieldStack error={errors.code?.message}>
-                <div className="w-full">
+                <div className="flex w-full justify-center">
                   <Controller
                     control={control}
                     name="code"
                     render={({ field }) => (
                       <InputOTP
                         maxLength={6}
+                        separatorAfter={3}
                         value={field.value}
                         onValueChange={field.onChange}
+                        onComplete={(completed) => {
+                          if (busy) return;
+                          void submitMfaCode(completed, false);
+                        }}
                         aria-label={m.auth_mfaCodeLabel()}
+                        invalid={Boolean(errors.code)}
                         aria-invalid={Boolean(errors.code)}
                         disabled={busy}
                       />
@@ -291,7 +380,10 @@ export function MfaPage() {
             className="login-quiet-btn cursor-pointer"
             onClick={() => {
               clearPendingMfaChallenge();
-              void navigate({ to: '/login', replace: true });
+              void navigate({
+                href: ossPortalHref.login(returnTo !== '/' ? { return_to: returnTo } : undefined),
+                replace: true,
+              });
             }}
           >
             {m.common_back()}

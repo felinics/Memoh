@@ -23,7 +23,15 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMISSION_DENIED_CODE, LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { getMessages, setActiveLocale } from '#shared/i18n';
+import {
+  SUPPORTED_LOCALES,
+  clearPreLoginLocaleOverride,
+  getActiveLocale,
+  getMessages,
+  readPreLoginLocaleOverride,
+  setActiveLocale,
+} from '#shared/i18n';
+import { resetLoginLocaleState } from '#shared/auth/loginLocale';
 import {
   LoginPage,
   type LoginAlternateView,
@@ -33,6 +41,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  updateMyProfile: vi.fn<(req: unknown) => Promise<unknown>>(),
   loginWithPassword: vi.fn<(req: unknown) => Promise<unknown>>(),
   registerWithPassword: vi.fn<(req: unknown) => Promise<unknown>>(),
   sendEmailOTP: vi.fn<(req: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>>(),
@@ -47,6 +56,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#shared/api/clients', () => ({
   siteClient: {
     getSiteMeta: mocks.getSiteMeta,
+  },
+  accountClient: {
+    updateMyProfile: mocks.updateMyProfile,
   },
   authClient: {
     loginWithPassword: mocks.loginWithPassword,
@@ -1472,6 +1484,115 @@ describe('LoginPage', () => {
 
     fireEvent.click(googleBtn);
     expect(onOAuthNavigate).toHaveBeenCalledWith('/auth/v1/oauth/google/start?signup_invite_code=INV-77&locale=en-US');
+  });
+
+  it('shows the localized expired MFA notice when redirected with ?error=iam.mfa_expired', async () => {
+    mocks.getSiteMeta.mockResolvedValue(passwordAndOtpSiteMeta());
+
+    renderLoginPage({ initialEntry: '/login?error=iam.mfa_expired' });
+
+    expect(await screen.findByText('This verification has expired. Sign in again to continue.')).toBeTruthy();
+  });
+
+  it('tracks forward/back flow direction and invokes WAAPI header FLIP on section offsetTop shift', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password', 'oauth_google'],
+        openSignup: false,
+      },
+    });
+
+    const cancelSpy = vi.fn<() => void>();
+    const animateSpy = vi.fn<() => { readonly cancel: () => void }>(() => ({ cancel: cancelSpy }));
+    const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate');
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      writable: true,
+      value: animateSpy,
+    });
+
+    try {
+      const { container } = renderLoginPage({ initialEntry: '/login' });
+      const continueEmailBtn = await screen.findByRole('button', { name: 'Continue with email' });
+      const section = container.querySelector('section')!;
+      let fakeTop = 180;
+      Object.defineProperty(section, 'offsetTop', {
+        configurable: true,
+        get: () => fakeTop,
+      });
+
+      expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('initial');
+
+      fakeTop = 140;
+      fireEvent.click(continueEmailBtn);
+      await screen.findByLabelText('Email address');
+      expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('forward');
+      expect(animateSpy).toHaveBeenCalled();
+
+      fakeTop = 180;
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      await screen.findByRole('button', { name: 'Continue with email' });
+      expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('back');
+    } finally {
+      if (originalAnimateDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'animate', originalAnimateDescriptor);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+      }
+    }
+  });
+
+  it('persists an explicit pre-login language selection via UpdateMyProfile on sign-in', async () => {
+    const user = userEvent.setup();
+    resetLoginLocaleState('logout');
+    clearPreLoginLocaleOverride();
+    mocks.getSiteMeta.mockResolvedValue({
+      ...passwordAndOtpSiteMeta(),
+      capabilities: {
+        ...passwordAndOtpSiteMeta().capabilities,
+        features: [],
+      },
+    });
+    mocks.loginWithPassword.mockResolvedValue({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_1',
+      user: { id: 'usr_loc_1', locale: 'en-US' },
+    });
+    mocks.updateMyProfile.mockResolvedValue({
+      user: { id: 'usr_loc_1', locale: 'zh-CN' },
+    });
+
+    renderLoginPage({ initialEntry: '/login' });
+
+    await screen.findByLabelText('Email address');
+    const zhLabel = SUPPORTED_LOCALES.find((entry) => entry.code === 'zh-CN')?.label ?? 'zh-CN';
+    const langSelect = screen.getByRole('combobox', { name: 'Display language' });
+    await user.click(langSelect);
+    await user.click(await screen.findByRole('option', { name: zhLabel }));
+
+    expect(getActiveLocale()).toBe('zh-CN');
+    expect(readPreLoginLocaleOverride()).toBe('zh-CN');
+
+    const localized = getMessages();
+    fireEvent.change(screen.getByLabelText(localized.auth_emailLabel()), { target: { value: 'alice@example.com' } });
+    fireEvent.change(screen.getByLabelText(localized.auth_passwordLabel()), { target: { value: 'secret123!' } });
+    fireEvent.click(screen.getByRole('button', { name: localized.auth_signIn() }));
+
+    await waitFor(() => {
+      expect(mocks.loginWithPassword).toHaveBeenCalledWith({
+        email: 'alice@example.com',
+        password: 'secret123!',
+      });
+      expect(mocks.updateMyProfile).toHaveBeenCalledWith({ locale: 'zh-CN' });
+    });
+    expect(readPreLoginLocaleOverride()).toBeNull();
+    expect(getActiveLocale()).toBe('zh-CN');
+    resetLoginLocaleState('logout');
   });
 });
 

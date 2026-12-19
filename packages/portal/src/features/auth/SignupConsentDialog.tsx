@@ -27,7 +27,7 @@ import {
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { formatTeamRoleLabel } from '#shared/auth/labels';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useLocale, useMessages } from '#shared/i18n';
 import { AuthShell } from './AuthShell';
@@ -92,11 +92,10 @@ function SignupIdentitySubtitle({
         </div>
       )}
       {joiningTeamName && (
-        <div className="inline-flex max-w-full items-center justify-center gap-1 text-[12.5px] text-ink-3">
+        <div className="inline-flex max-w-full items-center justify-center gap-x-2 text-[12.5px] text-ink-3">
           <span data-sentry-unmask="" className="shrink-0">
             {m.auth_signupJoiningTeamLabel()}
           </span>
-          <span aria-hidden="true">·</span>
           <span className="truncate font-medium text-ink-2">
             {joiningTeamName}
             {joiningTeamRole ? ` (${formatTeamRoleLabel(joiningTeamRole, m)})` : ''}
@@ -602,14 +601,15 @@ export function PendingSignupFlow({
       </div>
     );
   } else {
-    description = (
+    const hasIdentity = Boolean(pending.email || (isJoinInvited && invitedTeamName));
+    description = hasIdentity ? (
       <SignupIdentitySubtitle
         email={pending.email}
         verified
         joiningTeamName={isJoinInvited && invitedTeamName ? invitedTeamName : undefined}
         joiningTeamRole={isJoinInvited && invitedTeamName ? pending.invitedRole : undefined}
       />
-    );
+    ) : undefined;
     unmaskDescription = false;
     const primaryLabel = hasRequiredDocuments ? m.auth_signupConsentAgreeSubmit() : m.auth_signupCompleteSubmit();
     content = (

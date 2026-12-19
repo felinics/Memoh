@@ -3,12 +3,20 @@ import { MutationCache, QueryCache, QueryClient, onlineManager } from '@tanstack
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { isTeamAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { resetLoginLocaleState } from '#shared/auth/loginLocale';
+import { PORTAL_ROUTE_PATHS, ossPortalHref } from '#shared/deeplink/catalog';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 
-const PUBLIC_AUTH_PREFIXES = ['/login', '/signup', '/teams/invites/', '/settings/email-change'] as const;
+const TEAM_INVITE_PREFIX = PORTAL_ROUTE_PATHS.teamInvite.slice(0, PORTAL_ROUTE_PATHS.teamInvite.indexOf(':token'));
+const PUBLIC_AUTH_PREFIXES = [
+  PORTAL_ROUTE_PATHS.login,
+  '/signup',
+  TEAM_INVITE_PREFIX,
+  PORTAL_ROUTE_PATHS.settingsEmailChange,
+] as const;
 
 let onlineManagerSynced = false;
 
@@ -88,14 +96,15 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     lastRevokedAt = 0;
     setActiveTeamId(null);
     clearPendingMfaChallenge();
+    resetLoginLocaleState('unauthenticated');
     setErrorTrackingPrincipal(null);
+    void client.cancelQueries();
     client.clear();
     broadcastPortalSessionEnded('unauthenticated');
     options.onUnauthenticated?.();
 
     const safeReturnTo = sanitizeReturnTo(`${pathname}${search}${hash}`);
-    const loginUrl =
-      safeReturnTo && safeReturnTo !== '/' ? `/login?return_to=${encodeURIComponent(safeReturnTo)}` : '/login';
+    const loginUrl = ossPortalHref.login(safeReturnTo !== '/' ? { return_to: safeReturnTo } : undefined);
 
     if (options.onUnauthenticatedNavigate) {
       options.onUnauthenticatedNavigate(loginUrl);

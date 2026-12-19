@@ -3,6 +3,8 @@ import {
   Button,
   CalloutBanner,
   Dialog,
+  DialogBody,
+  DialogFooter,
   FieldStack,
   Input,
   InputOTP,
@@ -302,13 +304,14 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
         onOpenChange={handleDialogOpenChange}
         title={<span data-sentry-unmask="">{dialogTitle}</span>}
         description={<span data-sentry-unmask="">{dialogDescription}</span>}
+        mobilePresentation="sheet"
         closeLabel={m.common_close()}
         loading={dialogBusy}
       >
         {stepTwoTarget ? (
           <form
             data-sentry-block=""
-            className="flex flex-col gap-4"
+            className="flex min-h-0 flex-1 flex-col"
             noValidate
             onSubmit={(event) =>
               void confirmForm.handleSubmit((values) => {
@@ -316,32 +319,34 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
               })(event)
             }
           >
-            {dialogError && <CalloutBanner tone="danger">{dialogError}</CalloutBanner>}
-            <CalloutBanner tone="info">
-              {m.account_pendingEmailNotice()} {stepTwoTarget.newEmail}
-            </CalloutBanner>
+            <DialogBody className="flex flex-col gap-4">
+              {dialogError && <CalloutBanner tone="danger">{dialogError}</CalloutBanner>}
+              <CalloutBanner tone="info">
+                {m.account_pendingEmailNotice()} {stepTwoTarget.newEmail}
+              </CalloutBanner>
 
-            <FieldStack label={m.account_newEmailCode()} error={confirmForm.formState.errors.newCode?.message}>
-              <div className="flex justify-center pt-0.5">
-                <Controller
-                  control={confirmForm.control}
-                  name="newCode"
-                  render={({ field }) => (
-                    <InputOTP
-                      maxLength={6}
-                      separatorAfter={3}
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      aria-label={m.account_newEmailCode()}
-                      aria-invalid={Boolean(confirmForm.formState.errors.newCode)}
-                      disabled={dialogBusy}
-                    />
-                  )}
-                />
-              </div>
-            </FieldStack>
+              <FieldStack label={m.account_newEmailCode()} error={confirmForm.formState.errors.newCode?.message}>
+                <div className="flex justify-center pt-0.5">
+                  <Controller
+                    control={confirmForm.control}
+                    name="newCode"
+                    render={({ field }) => (
+                      <InputOTP
+                        maxLength={6}
+                        separatorAfter={3}
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        aria-label={m.account_newEmailCode()}
+                        aria-invalid={Boolean(confirmForm.formState.errors.newCode)}
+                        disabled={dialogBusy}
+                      />
+                    )}
+                  />
+                </div>
+              </FieldStack>
+            </DialogBody>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
+            <DialogFooter className="justify-between">
               <Button
                 type="button"
                 variant="dangerGhost"
@@ -361,47 +366,49 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
               >
                 {m.account_confirmEmailChange()}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         ) : (
           <form
-            className="flex flex-col gap-3.5"
+            className="flex min-h-0 flex-1 flex-col"
             noValidate
             onSubmit={(event) => void beginForm.handleSubmit(handleBeginSubmit)(event)}
           >
-            {dialogError && (
-              <CalloutBanner tone="danger">
-                <span data-sentry-unmask="">{dialogError}</span>
-              </CalloutBanner>
-            )}
-            <div className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 text-[13px]">
-              <span data-sentry-unmask="" className="shrink-0 text-ink-3">
-                {m.account_currentEmail()}
-              </span>
-              <span title={currentEmail} className="min-w-0 truncate font-medium text-ink select-text">
-                {currentEmail || '—'}
-              </span>
-            </div>
+            <DialogBody className="flex flex-col gap-3.5">
+              {dialogError && (
+                <CalloutBanner tone="danger">
+                  <span data-sentry-unmask="">{dialogError}</span>
+                </CalloutBanner>
+              )}
+              <div className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 text-[13px]">
+                <span data-sentry-unmask="" className="shrink-0 text-ink-3">
+                  {m.account_currentEmail()}
+                </span>
+                <span title={currentEmail} className="min-w-0 truncate font-medium text-ink select-text">
+                  {currentEmail || '—'}
+                </span>
+              </div>
 
-            <FieldStack
-              label={<span data-sentry-unmask="">{m.account_newEmail()}</span>}
-              htmlFor={newEmailId}
-              error={beginForm.formState.errors.newEmail?.message}
-            >
-              <Input
-                id={newEmailId}
-                type="email"
-                autoComplete="email"
-                autoFocus
-                placeholder={m.auth_emailPlaceholder()}
-                aria-label={m.account_newEmail()}
-                aria-invalid={Boolean(beginForm.formState.errors.newEmail)}
-                disabled={beginMutation.isPending}
-                {...beginForm.register('newEmail')}
-              />
-            </FieldStack>
+              <FieldStack
+                label={<span data-sentry-unmask="">{m.account_newEmail()}</span>}
+                htmlFor={newEmailId}
+                error={beginForm.formState.errors.newEmail?.message}
+              >
+                <Input
+                  id={newEmailId}
+                  type="email"
+                  autoComplete="email"
+                  autoFocus
+                  placeholder={m.auth_emailPlaceholder()}
+                  aria-label={m.account_newEmail()}
+                  aria-invalid={Boolean(beginForm.formState.errors.newEmail)}
+                  disabled={beginMutation.isPending}
+                  {...beginForm.register('newEmail')}
+                />
+              </FieldStack>
+            </DialogBody>
 
-            <div className="flex justify-end gap-2 pt-1">
+            <DialogFooter>
               <Button
                 type="button"
                 variant="secondary"
@@ -422,7 +429,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
               >
                 {m.account_emailChangeSendCode()}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         )}
       </Dialog>

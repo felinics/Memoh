@@ -4,6 +4,9 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { initErrorTracking, setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
+import { reconcileSignInLocale, resetLoginLocaleState } from '#shared/auth/loginLocale';
+import { ossPortalHref } from '#shared/deeplink/catalog';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { initLocale } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
@@ -57,7 +60,9 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
     }
   }, [siteMeta]);
 
-  const userId = me?.user?.id ?? null;
+  const meUser = me?.user;
+  const userId = meUser?.id ?? null;
+  const userLocale = meUser?.locale ?? '';
   useEffect(() => {
     if (userId) {
       setErrorTrackingPrincipal({
@@ -71,9 +76,27 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
   }, [activeTeamId, userId]);
 
   useEffect(() => {
+    if (!userId) return undefined;
+    let active = true;
+    void reconcileSignInLocale({ id: userId, locale: userLocale })
+      .then((updated) => {
+        if (!active || !updated) return;
+        queryClient.setQueryData<GetMeResponse>(portalQueryKeys.me, (prev) =>
+          prev ? { ...prev, user: updated } : prev,
+        );
+      })
+      .catch(() => {
+        // Keep the per-tab locale guard active so stale GetMe responses do not revert the UI.
+      });
+    return () => {
+      active = false;
+    };
+  }, [queryClient, userId, userLocale]);
+
+  useEffect(() => {
     return subscribePortalSessionEnded((event) => {
       if (typeof window === 'undefined') return;
-      const { pathname } = window.location;
+      const { pathname, search, hash } = window.location;
       if (isPublicAuthPath(pathname)) return;
 
       const currentUserId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
@@ -82,14 +105,18 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
       }
       setActiveTeamId(null);
       clearPendingMfaChallenge();
+      resetLoginLocaleState(event.reason);
       setErrorTrackingPrincipal(null);
       queryClient.clear();
       lifecycle.onLoggedOut?.();
 
+      const safeReturnTo = sanitizeReturnTo(`${pathname}${search}${hash}`);
+      const loginUrl = ossPortalHref.login(safeReturnTo !== '/' ? { return_to: safeReturnTo } : undefined);
+
       if (onSessionEndedNavigate) {
-        onSessionEndedNavigate('/login');
+        onSessionEndedNavigate(loginUrl);
       } else {
-        window.location.assign('/login');
+        window.location.assign(loginUrl);
       }
     });
   }, [lifecycle, onSessionEndedNavigate, queryClient]);

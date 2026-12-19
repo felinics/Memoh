@@ -1,4 +1,4 @@
-import { TenancyMode } from '@memoh/api-sdk';
+import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { MenuItem } from '@memoh/ui';
 import { QueryClient } from '@tanstack/react-query';
 import {
@@ -13,11 +13,14 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveLocale } from '#shared/i18n';
+import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 import { AppShellFrame, type AppShellFrameProps } from './AppShellFrame';
 import { PortalProviders } from './PortalProviders';
+import { createSettingsRoutes } from './RoutePrimitives';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
@@ -78,23 +81,32 @@ function renderAppShellFrame(options?: {
     path: '/notifications',
     component: LocationEcho,
   });
+  const settingsRoutes = createSettingsRoutes(() => shellRoute, {
+    backdropComponent: LocationEcho,
+  });
 
   const router = createRouter({
-    routeTree: rootRoute.addChildren([loginRoute, shellRoute.addChildren([homeRoute, notificationsRoute])]),
+    routeTree: rootRoute.addChildren([
+      loginRoute,
+      shellRoute.addChildren([homeRoute, notificationsRoute, ...settingsRoutes]),
+    ]),
     history: createMemoryHistory({
       initialEntries: [options?.initialEntry ?? '/notifications'],
     }),
   });
 
-  return render(
-    <PortalProviders
-      queryClient={qc}
-      onTeamChanged={options?.onProviderTeamChanged}
-      onLoggedOut={options?.onProviderLoggedOut}
-    >
-      <RouterProvider router={router} />
-    </PortalProviders>,
-  );
+  return {
+    router,
+    ...render(
+      <PortalProviders
+        queryClient={qc}
+        onTeamChanged={options?.onProviderTeamChanged}
+        onLoggedOut={options?.onProviderLoggedOut}
+      >
+        <RouterProvider router={router} />
+      </PortalProviders>,
+    ),
+  };
 }
 
 describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks', () => {
@@ -129,7 +141,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     cleanup();
   });
 
-  it('keeps main sidebar free of legacy settings tabs and routes settings/notifications via UserAccountMenu & hash overlay', async () => {
+  it('keeps main sidebar free of legacy settings tabs and routes settings/notifications via canonical /settings/<section> paths', async () => {
     const user = userEvent.setup();
     renderAppShellFrame({ initialEntry: '/notifications' });
 
@@ -139,31 +151,31 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
     // Main sidebar stays a clean sessions rail skeleton with zero legacy settings/admin tabs.
     expect(screen.queryByRole('button', { name: 'Team & Members' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Account & Security' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Account' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Home' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Notifications' })).toBeNull();
 
-    // UserAccountMenu exposes Notifications (with unread badge) opening #settings/notifications.
+    // UserAccountMenu exposes Notifications (with unread badge) opening canonical /settings/notifications.
     await user.click(screen.getByRole('button', { name: 'Alice' }));
     const notificationsMenuItem = await screen.findByRole('menuitem', { name: /Notifications/ });
     expect(notificationsMenuItem.textContent).toContain('3');
     await user.click(notificationsMenuItem);
 
     await waitFor(() => {
-      expect(screen.getByTestId('pathname').textContent).toBe('/notifications');
-      expect(screen.getByTestId('hash').textContent).toBe('settings/notifications');
+      expect(screen.getByTestId('pathname').textContent).toBe('/settings/notifications');
+      expect(screen.getByTestId('hash').textContent).toBe('');
     });
 
-    // Inside SettingsOverlay, switching to Team & Members updates hash while preserving pathname.
+    // Inside SettingsOverlay, switching to Team & Members updates canonical path to /settings/team.
     const teamTab = await screen.findByRole('button', { name: 'Team & Members' });
     await user.click(teamTab);
 
     await waitFor(() => {
-      expect(screen.getByTestId('pathname').textContent).toBe('/notifications');
-      expect(screen.getByTestId('hash').textContent).toBe('settings/team');
+      expect(screen.getByTestId('pathname').textContent).toBe('/settings/team');
+      expect(screen.getByTestId('hash').textContent).toBe('');
     });
 
-    // Cmd/Ctrl + , closes the overlay while preserving /notifications, then reopens #settings/account.
+    // Cmd/Ctrl + , closes the overlay returning to /notifications, then reopens /settings/account.
     fireEvent.keyDown(window, { key: ',', metaKey: true });
 
     await waitFor(() => {
@@ -174,8 +186,8 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     fireEvent.keyDown(window, { key: ',', ctrlKey: true });
 
     await waitFor(() => {
-      expect(screen.getByTestId('pathname').textContent).toBe('/notifications');
-      expect(screen.getByTestId('hash').textContent).toBe('settings/account');
+      expect(screen.getByTestId('pathname').textContent).toBe('/settings/account');
+      expect(screen.getByTestId('hash').textContent).toBe('');
     });
   });
 
@@ -215,8 +227,51 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     await user.click(await screen.findByRole('menuitem', { name: 'Custom Module' }));
 
     expect(await screen.findByTestId('custom-module-panel')).toBeTruthy();
-    expect(screen.getByTestId('pathname').textContent).toBe('/notifications');
-    expect(screen.getByTestId('hash').textContent).toBe('settings/custom-module');
+    expect(screen.getByTestId('pathname').textContent).toBe('/settings/custom-module');
+    expect(screen.getByTestId('hash').textContent).toBe('');
+  });
+
+  it('fails closed with a localized access-denied panel inside SettingsOverlay for gated sections instead of redirecting', async () => {
+    const user = userEvent.setup();
+    mocks.listMyTeams.mockResolvedValue({
+      items: [{ team: { id: 'team_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'MEMBER' } }],
+    });
+
+    renderAppShellFrame({
+      initialEntry: '/settings/restricted-module',
+      shellProps: {
+        settingsGroups: ({ coreGroups }) => [
+          ...coreGroups,
+          {
+            id: 'extensions',
+            label: 'Extensions',
+            items: [
+              {
+                id: 'restricted-module',
+                label: 'Restricted Module',
+                icon: Sparkles,
+                gate: { requiredRoles: ['OWNER', 'ADMIN'] },
+                render: () => <div data-testid="secret-panel">Secret content</div>,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const dialog = await screen.findByRole('dialog');
+    // Stays on /settings/restricted-module instead of silently redirecting to /settings/account.
+    expect(screen.getByTestId('pathname').textContent).toBe('/settings/restricted-module');
+    // Restricted item is hidden from sidebar navigation and content never renders.
+    expect(within(dialog).queryByRole('button', { name: 'Restricted Module' })).toBeNull();
+    expect(screen.queryByTestId('secret-panel')).toBeNull();
+    expect(within(dialog).getByText('Section unavailable')).toBeTruthy();
+
+    // Clicking recovery CTA navigates to /settings/account.
+    await user.click(within(dialog).getByRole('button', { name: 'Go to Account & Security' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname').textContent).toBe('/settings/account');
+    });
   });
 
   it('notifies both PortalProviders and AppShellFrame lifecycle hooks on team switch and logout', async () => {
@@ -244,7 +299,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     const onProviderLoggedOut = vi.fn<() => void>();
     const onShellLoggedOut = vi.fn<() => void>();
 
-    renderAppShellFrame({
+    const { router } = renderAppShellFrame({
       initialEntry: '/',
       onProviderTeamChanged,
       onProviderLoggedOut,
@@ -254,14 +309,35 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       },
     });
 
-    const switcher = await screen.findByRole('button', { name: 'Acme' });
-    await user.click(switcher);
+    const accountTrigger = await screen.findByRole('button', { name: 'Alice' });
+    // Sidebar stays free of any redundant top-of-rail team dropdown button.
+    expect(screen.queryByRole('button', { name: 'Acme' })).toBeNull();
+
+    await user.click(accountTrigger);
+    const teamSubmenuTrigger = await screen.findByRole('menuitem', { name: 'Acme' });
+    await user.click(teamSubmenuTrigger);
     await user.click(await screen.findByRole('menuitem', { name: 'Beta Lab' }));
 
     await waitFor(() => {
       expect(getActiveTeamId()).toBe('team_2');
       expect(onProviderTeamChanged).toHaveBeenCalledWith('team_2');
       expect(onShellTeamChanged).toHaveBeenCalledWith('team_2');
+      expect(screen.queryByRole('menuitem', { name: 'Beta Lab' })).toBeNull();
+    });
+
+    // Team submenu also offers "+ Create team" opening /settings/team?modal=create-team.
+    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Beta Lab' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Create team' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/settings/team');
+      expect(router.state.location.searchStr).toBe('?modal=create-team');
+    });
+
+    // Close settings overlay and verify logout lifecycle hooks.
+    fireEvent.keyDown(window, { key: ',', metaKey: true });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/');
     });
 
     await user.click(screen.getByRole('button', { name: 'Alice' }));
@@ -297,7 +373,8 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
     const { container } = renderAppShellFrame({ initialEntry: '/notifications' });
 
-    const teamTrigger = await screen.findByRole('button', { name: 'Acme Secret Team' });
+    const accountBtn = await screen.findByRole('button', { name: 'Alice' });
+    expect(screen.queryByRole('button', { name: 'Acme Secret Team' })).toBeNull();
     const logoImgs = Array.from(container.querySelectorAll('img'));
     expect(logoImgs.length).toBeGreaterThan(0);
     for (const img of logoImgs) {
@@ -310,22 +387,32 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(label.closest('[data-sentry-unmask]')).toBeTruthy();
     }
 
-    // Dynamic team name and user identity remain masked by default.
-    expect(teamTrigger.closest('[data-sentry-unmask]')).toBeNull();
+    // Dynamic user identity remains masked by default.
     expect(screen.getByText('Alice').closest('[data-sentry-unmask]')).toBeNull();
 
-    // Open user menu and verify static navigation items are unmasked while email/team entries stay masked.
-    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    // Open user menu and verify static navigation items are unmasked while team entries stay masked
+    // and redundant email header is omitted.
+    await user.click(accountBtn);
     const settingsItem = await screen.findByRole('menuitem', { name: /Settings/ });
+    const helpItem = screen.getByRole('menuitem', { name: 'Help & support' });
     const logoutItem = screen.getByRole('menuitem', { name: 'Sign out' });
-    const switchTeamLabel = screen.getByText('Switch team');
-    const emailEl = screen.getByText('alice@example.com');
-    const menuTeamItem = screen.getByRole('menuitem', { name: 'Beta Private Lab' });
+    const teamSubmenuTrigger = await screen.findByRole('menuitem', { name: 'Acme Secret Team' });
 
+    expect(screen.queryByText('alice@example.com')).toBeNull();
     expect(settingsItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    expect(helpItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
     expect(logoutItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    expect(logoutItem.className).not.toContain('text-danger');
+    expect(teamSubmenuTrigger.closest('[data-sentry-unmask]')).toBeNull();
+    expect(teamSubmenuTrigger.querySelector('[data-sentry-unmask]')).toBeNull();
+
+    await user.click(teamSubmenuTrigger);
+    const switchTeamLabel = await screen.findByText('Switch team');
+    const menuTeamItem = await screen.findByRole('menuitem', { name: 'Beta Private Lab' });
+    const createTeamItem = screen.getByRole('menuitem', { name: 'Create team' });
+
     expect(switchTeamLabel.closest('[data-sentry-unmask]')).toBeTruthy();
-    expect(emailEl.closest('[data-sentry-unmask]')).toBeNull();
+    expect(createTeamItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
     expect(menuTeamItem.closest('[data-sentry-unmask]')).toBeNull();
     expect(menuTeamItem.querySelector('[data-sentry-unmask]')).toBeNull();
 
@@ -409,6 +496,171 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
       expect(document.activeElement).toBe(opener);
+    });
+  });
+
+  it('treats 401 logout as confirmed session termination and clears local state', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    const onProviderLoggedOut = vi.fn<() => void>();
+    const onShellLoggedOut = vi.fn<() => void>();
+
+    mocks.logout.mockRejectedValueOnce(
+      new MemohApiError({
+        kind: 'unauthenticated',
+        code: 'auth.unauthenticated',
+        status: 401,
+        message: 'Session already expired',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    try {
+      renderAppShellFrame({
+        initialEntry: '/notifications',
+        onProviderLoggedOut,
+        shellProps: { onLoggedOut: onShellLoggedOut },
+      });
+
+      await user.click(await screen.findByRole('button', { name: 'Alice' }));
+      const menu = screen.getByRole('menu');
+      expect(menu.className).toContain('w-60');
+      await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+      await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+      await waitFor(() => {
+        expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
+        expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
+        expect(getActiveTeamId()).toBeNull();
+        expect(screen.getByTestId('login-route')).toBeTruthy();
+      });
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('keeps the session intact and emits one retryable error toast when logout fails with 5xx', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    const onProviderLoggedOut = vi.fn<() => void>();
+    const onShellLoggedOut = vi.fn<() => void>();
+
+    mocks.logout
+      .mockRejectedValueOnce(
+        new MemohApiError({
+          kind: 'internal',
+          code: 'internal_error',
+          status: 500,
+          message: 'Upstream unavailable',
+          retryable: true,
+          retryAfterMs: null,
+          requestId: 'req_logout_500',
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      )
+      .mockResolvedValueOnce({});
+
+    try {
+      renderAppShellFrame({
+        initialEntry: '/notifications',
+        onProviderLoggedOut,
+        shellProps: { onLoggedOut: onShellLoggedOut },
+      });
+
+      await user.click(await screen.findByRole('button', { name: 'Alice' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+      await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+      await waitFor(() => {
+        expect(toastErrorSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(toastErrorSpy.mock.calls[0]?.[0]).toContain('You may still be signed in. Try signing out again.');
+      expect(toastErrorSpy.mock.calls[0]?.[0]).toContain('req_logout_500');
+      expect(getActiveTeamId()).toBe('team_1');
+      expect(onProviderLoggedOut).not.toHaveBeenCalled();
+      expect(onShellLoggedOut).not.toHaveBeenCalled();
+      expect(window.localStorage.getItem(PORTAL_LOGOUT_STORAGE_KEY)).toBeNull();
+      expect(screen.queryByTestId('login-route')).toBeNull();
+      expect(screen.getByRole('alertdialog')).toBeTruthy();
+
+      // Retrying from the open confirmation dialog succeeds once the server recovers.
+      await user.click(screen.getByRole('button', { name: 'Sign out' }));
+
+      await waitFor(() => {
+        expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
+        expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
+        expect(getActiveTeamId()).toBeNull();
+        expect(screen.getByTestId('login-route')).toBeTruthy();
+      });
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('does not re-render AppShellFrame when only settings search params (?tab=, ?modal=, ?focus=) change and invokes onPreloadSettings on hover/open', async () => {
+    const user = userEvent.setup();
+    const onPreloadSettings = vi.fn<() => void>();
+    const topBannerRenderSpy = vi.fn<() => void>();
+
+    const { router } = renderAppShellFrame({
+      initialEntry: '/notifications?filter=unread',
+      shellProps: {
+        onPreloadSettings,
+        topBanners: () => {
+          topBannerRenderSpy();
+          return <div data-testid="banner-probe">Banner</div>;
+        },
+        settingsGroups: () => [
+          {
+            id: 'system',
+            label: 'System',
+            items: [
+              {
+                id: 'account',
+                label: 'Account',
+                icon: Sparkles,
+                render: () => <div data-testid="account-stub">Account Panel</div>,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const trigger = await screen.findByRole('button', { name: 'Alice' });
+    await user.hover(trigger);
+    expect(onPreloadSettings).toHaveBeenCalledTimes(1);
+
+    await router.navigate({ href: '/settings/account?tab=profile' });
+    expect(await screen.findByTestId('account-stub')).toBeTruthy();
+    await waitFor(() => {
+      expect(onPreloadSettings).toHaveBeenCalledTimes(2);
+    });
+
+    const rendersAtSettingsOpen = topBannerRenderSpy.mock.calls.length;
+
+    await router.navigate({ href: '/settings/account?tab=security' });
+    await router.navigate({ href: '/settings/account?tab=security&modal=totp' });
+    await router.navigate({ href: '/settings/account?tab=security&focus=account.mfa' });
+
+    expect(router.state.location.searchStr).toBe('?tab=security&focus=account.mfa');
+    // Narrow router state selector keeps AppShellFrame render count flat across settings search changes.
+    expect(topBannerRenderSpy.mock.calls.length).toBe(rendersAtSettingsOpen);
+
+    // Closing Settings still restores the original non-settings href including query string.
+    fireEvent.keyDown(window, { key: ',', metaKey: true });
+    await waitFor(() => {
+      expect(router.state.location.href).toBe('/notifications?filter=unread');
     });
   });
 });

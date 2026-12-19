@@ -9,7 +9,7 @@ import {
   ptsToPath,
   REST_POSE,
   stepAvatarSpring,
-  subscribeAvatarTick,
+  subscribeVisibleAvatarTick,
   type AvatarController,
   type AvatarEyeId,
   type AvatarFaceId,
@@ -485,10 +485,19 @@ export function Avatar3D({
   const motionRef = useRef<ReturnType<typeof createGazeMotion> | null>(null);
   const motionKeyRef = useRef<string | null>(null);
   const morphRef = useRef<ActiveShapeMorph | null>(null);
+  const wakeRef = useRef<(() => void) | null>(null);
 
   const compact = size <= 44;
   const small = size <= 20;
-  const animate = !small && follow;
+  // Touch-only navigation icons have no hover interaction. Keep their SVG still so idle views
+  // do not allocate listeners or repaint frames.
+  const touchIcon =
+    compact &&
+    !clickToPoke &&
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(hover: none)').matches;
+  const animate = !small && follow && !touchIcon;
   const faceSizeMul = small ? 1.16 : size <= 38 ? 1.04 : 1.0;
   const faceSizeMulRef = useRef(faceSizeMul);
 
@@ -497,6 +506,7 @@ export function Avatar3D({
     () => ({
       poke(kind?: PokeKind) {
         motionRef.current?.poke(kind);
+        wakeRef.current?.();
       },
     }),
     [],
@@ -582,6 +592,7 @@ export function Avatar3D({
       bodyPathRef.current?.setAttribute('d', ptsToPath(curBody));
       visorPathRef.current?.setAttribute('d', ptsToPath(curVisor));
       faceAnchorRef.current?.setAttribute('transform', formatFaceTransform(curFace, faceSizeMul));
+      wakeRef.current?.();
       return;
     }
 
@@ -622,17 +633,134 @@ export function Avatar3D({
     const reduced = reducedMotion || mediaReduced;
 
     const localPtr: LocalPointerState = { hovered: false, x: 0, y: 0 };
+    let trackingFrame = 0;
+    let rect: DOMRect | null = null;
+    let blinkTimer: ReturnType<typeof setTimeout> | null = null;
+    let isVisible = false;
 
-    const updatePointer = (event: Event) => {
-      if (!(event instanceof PointerEvent)) return;
+    const clearBlinkTimer = () => {
+      if (blinkTimer !== null) {
+        clearTimeout(blinkTimer);
+        blinkTimer = null;
+      }
+    };
+
+    const scheduleHeroBlink = () => {
+      clearBlinkTimer();
+      // Only large showcase/hero avatars schedule occasional idle blinks via setTimeout;
+      // compact icons stay completely idle (0 rAF) until hovered or poked.
+      if (compact || reduced || !isVisible) return;
+      blinkTimer = setTimeout(() => {
+        blinkTimer = null;
+        if (!isVisible) return;
+        motion.triggerBlink();
+        ticker.wake();
+        scheduleHeroBlink();
+      }, motion.nextBlinkDelayMs());
+    };
+
+    const ticker = subscribeVisibleAvatarTick(
+      svg,
+      (now, dt) => {
+        if (follow && !reduced && localPtr.hovered && trackingFrame++ % 10 === 0) {
+          rect = svg.getBoundingClientRect();
+        }
+        const m = motion.step(now, dt, rect, localPtr, follow, reduced);
+
+        const morph = morphRef.current;
+        if (morph?.active) {
+          stepAvatarSpring(morph.spring, 16.5, 0.78, dt);
+          const t = morph.spring.x;
+
+          if (Math.abs(1 - t) < 0.0015 && Math.abs(morph.spring.v) < 0.015) {
+            morph.spring.x = 1;
+            morph.spring.v = 0;
+            morph.active = false;
+            bodyPathRef.current?.setAttribute('d', morph.targetBodyPath);
+            visorPathRef.current?.setAttribute('d', morph.targetVisorPath);
+            faceAnchorRef.current?.setAttribute('transform', formatFaceTransform(morph.toFace, faceSizeMulRef.current));
+          } else {
+            const liveFace = {
+              x: morph.fromFace.x + (morph.toFace.x - morph.fromFace.x) * t,
+              y: morph.fromFace.y + (morph.toFace.y - morph.fromFace.y) * t,
+              s: morph.fromFace.s + (morph.toFace.s - morph.fromFace.s) * t,
+              rot: morph.fromFace.rot + (morph.toFace.rot - morph.fromFace.rot) * t,
+            };
+            bodyPathRef.current?.setAttribute('d', ptsToPath(lerpContour(morph.fromBody, morph.toBody, t)));
+            visorPathRef.current?.setAttribute('d', ptsToPath(lerpContour(morph.fromVisor, morph.toVisor, t)));
+            faceAnchorRef.current?.setAttribute('transform', formatFaceTransform(liveFace, faceSizeMulRef.current));
+          }
+        }
+
+        const proj = compute3DProjection(m.yaw, m.pitch, m.roll, m.tx, m.ty, m.sx, m.sy);
+
+        for (let i = 0; i < SLAB_SLICES.length; i++) {
+          const el = sliceNodes[i];
+          const slice = SLAB_SLICES[i];
+          if (el && slice) {
+            el.setAttribute('transform', proj.sliceMatrix(slice[0], slice[1]));
+          }
+        }
+        if (hwBackRef.current) {
+          hwBackRef.current.setAttribute('transform', proj.sliceMatrix(HW_BACK_Z, 1));
+        }
+        if (hwFrontRef.current) {
+          hwFrontRef.current.setAttribute('transform', proj.sliceMatrix(HW_FRONT_Z, 1));
+        }
+        if (visorRef.current) {
+          visorRef.current.setAttribute('transform', proj.sliceMatrix(VISOR_Z, 0.94));
+        }
+        if (facePlaneRef.current) {
+          facePlaneRef.current.setAttribute('transform', proj.sliceMatrix(FACE_Z, 0.94));
+        }
+        if (eyeLRef.current) {
+          eyeLRef.current.setAttribute(
+            'transform',
+            `translate(${(-EYE_BASE_X).toFixed(2)},${EYE_BASE_Y}) scale(${proj.sLx.toFixed(3)},${m.blinkScaleY.toFixed(3)})`,
+          );
+        }
+        if (eyeRRef.current) {
+          eyeRRef.current.setAttribute(
+            'transform',
+            `translate(${EYE_BASE_X.toFixed(2)},${EYE_BASE_Y}) scale(${proj.sRx.toFixed(3)},${m.blinkScaleY.toFixed(3)})`,
+          );
+        }
+
+        return !(m.settled && !morphRef.current?.active);
+      },
+      (visible) => {
+        isVisible = visible;
+        if (visible) {
+          scheduleHeroBlink();
+        } else {
+          clearBlinkTimer();
+        }
+      },
+    );
+
+    wakeRef.current = ticker.wake;
+
+    const updatePointer = (event: Event, resetFrame: boolean) => {
+      if (
+        !('clientX' in event) ||
+        !('clientY' in event) ||
+        typeof event.clientX !== 'number' ||
+        typeof event.clientY !== 'number'
+      ) {
+        return;
+      }
       localPtr.hovered = true;
       localPtr.x = event.clientX;
       localPtr.y = event.clientY;
+      if (resetFrame) trackingFrame = 0;
+      ticker.wake();
     };
-    const onEnter: EventListener = updatePointer;
-    const onMove: EventListener = updatePointer;
+    const onEnter: EventListener = (event) => updatePointer(event, true);
+    const onMove: EventListener = (event) => updatePointer(event, false);
     const onLeave: EventListener = () => {
       localPtr.hovered = false;
+      trackingFrame = 0;
+      ticker.wake();
     };
 
     let detachPointerListeners: () => void;
@@ -658,75 +786,14 @@ export function Avatar3D({
       };
     }
 
-    let frame = 0;
-    let rect: DOMRect | null = null;
-
-    const unsub = subscribeAvatarTick((now, dt) => {
-      if (frame++ % 10 === 0 && svgRef.current) rect = svgRef.current.getBoundingClientRect();
-      const m = motion.step(now, dt, rect, localPtr, follow, reduced);
-
-      const morph = morphRef.current;
-      if (morph?.active) {
-        stepAvatarSpring(morph.spring, 16.5, 0.78, dt);
-        const t = morph.spring.x;
-
-        if (Math.abs(1 - t) < 0.0015 && Math.abs(morph.spring.v) < 0.015) {
-          morph.spring.x = 1;
-          morph.spring.v = 0;
-          morph.active = false;
-          bodyPathRef.current?.setAttribute('d', morph.targetBodyPath);
-          visorPathRef.current?.setAttribute('d', morph.targetVisorPath);
-          faceAnchorRef.current?.setAttribute('transform', formatFaceTransform(morph.toFace, faceSizeMulRef.current));
-        } else {
-          const liveFace = {
-            x: morph.fromFace.x + (morph.toFace.x - morph.fromFace.x) * t,
-            y: morph.fromFace.y + (morph.toFace.y - morph.fromFace.y) * t,
-            s: morph.fromFace.s + (morph.toFace.s - morph.fromFace.s) * t,
-            rot: morph.fromFace.rot + (morph.toFace.rot - morph.fromFace.rot) * t,
-          };
-          bodyPathRef.current?.setAttribute('d', ptsToPath(lerpContour(morph.fromBody, morph.toBody, t)));
-          visorPathRef.current?.setAttribute('d', ptsToPath(lerpContour(morph.fromVisor, morph.toVisor, t)));
-          faceAnchorRef.current?.setAttribute('transform', formatFaceTransform(liveFace, faceSizeMulRef.current));
-        }
-      }
-
-      const proj = compute3DProjection(m.yaw, m.pitch, m.roll, m.tx, m.ty, m.sx, m.sy);
-
-      for (let i = 0; i < SLAB_SLICES.length; i++) {
-        const el = sliceNodes[i];
-        const slice = SLAB_SLICES[i];
-        if (el && slice) {
-          el.setAttribute('transform', proj.sliceMatrix(slice[0], slice[1]));
-        }
-      }
-      if (hwBackRef.current) {
-        hwBackRef.current.setAttribute('transform', proj.sliceMatrix(HW_BACK_Z, 1));
-      }
-      if (hwFrontRef.current) {
-        hwFrontRef.current.setAttribute('transform', proj.sliceMatrix(HW_FRONT_Z, 1));
-      }
-      if (visorRef.current) {
-        visorRef.current.setAttribute('transform', proj.sliceMatrix(VISOR_Z, 0.94));
-      }
-      if (facePlaneRef.current) {
-        facePlaneRef.current.setAttribute('transform', proj.sliceMatrix(FACE_Z, 0.94));
-      }
-      if (eyeLRef.current) {
-        eyeLRef.current.setAttribute(
-          'transform',
-          `translate(${(-EYE_BASE_X).toFixed(2)},${EYE_BASE_Y}) scale(${proj.sLx.toFixed(3)},${m.blinkScaleY.toFixed(3)})`,
-        );
-      }
-      if (eyeRRef.current) {
-        eyeRRef.current.setAttribute(
-          'transform',
-          `translate(${EYE_BASE_X.toFixed(2)},${EYE_BASE_Y}) scale(${proj.sRx.toFixed(3)},${m.blinkScaleY.toFixed(3)})`,
-        );
-      }
-    });
+    if (morphRef.current?.active) {
+      ticker.wake();
+    }
 
     return () => {
-      unsub();
+      clearBlinkTimer();
+      wakeRef.current = null;
+      ticker.dispose();
       detachPointerListeners();
     };
   }, [animate, compact, follow, gazeScope, reducedMotion, seedKey]);
@@ -744,6 +811,7 @@ export function Avatar3D({
         clickToPoke
           ? () => {
               motionRef.current?.poke();
+              wakeRef.current?.();
             }
           : undefined
       }

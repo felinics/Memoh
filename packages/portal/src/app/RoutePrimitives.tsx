@@ -1,43 +1,64 @@
 import { Spinner } from '@memoh/ui';
-import { Navigate } from '@tanstack/react-router';
-import { Suspense, lazy, type ReactNode } from 'react';
+import { Navigate, createRoute, useLocation, useNavigate, type AnyRoute } from '@tanstack/react-router';
+import { Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
 import { usePortalAccess, useSiteMetaQuery } from '#shared/auth/useAuth';
+import {
+  DEFAULT_SETTINGS_SECTION,
+  ossPortalHref,
+  parseSettingsRouteSearch,
+  searchStrToRecord,
+  type PortalSettingsSearch,
+} from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
+import { lazyPanel } from '#shared/ui/lazyPanel';
 
-export const LazyLoginPage = lazy(() => import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })));
-export const LazyMfaPage = lazy(() => import('#features/auth/MfaPage').then((mod) => ({ default: mod.MfaPage })));
-export const LazySignupCompletePage = lazy(() =>
+export const LazyLoginPage = lazyPanel(() =>
+  import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })),
+);
+export const LazyMfaPage = lazyPanel(() => import('#features/auth/MfaPage').then((mod) => ({ default: mod.MfaPage })));
+export const LazySignupCompletePage = lazyPanel(() =>
   import('#features/auth/SignupCompletePage').then((mod) => ({ default: mod.SignupCompletePage })),
 );
-export const LazyInvitePage = lazy(() =>
+export const LazyInvitePage = lazyPanel(() =>
   import('#features/auth/InvitePage').then((mod) => ({ default: mod.InvitePage })),
 );
-export const LazyEmailChangeCancelPage = lazy(() =>
+export const LazyEmailChangeCancelPage = lazyPanel(() =>
   import('#features/auth/EmailChangeCancelPage').then((mod) => ({ default: mod.EmailChangeCancelPage })),
 );
-export const LazyDevicePage = lazy(() =>
+export const LazyDevicePage = lazyPanel(() =>
   import('#features/auth/DevicePage').then((mod) => ({ default: mod.DevicePage })),
 );
-export const LazyHomePage = lazy(() => import('#features/home/HomePage').then((mod) => ({ default: mod.HomePage })));
-export const LazyNotificationsPage = lazy(() =>
+export const LazyHomePage = lazyPanel(() =>
+  import('#features/home/HomePage').then((mod) => ({ default: mod.HomePage })),
+);
+export const LazyNotificationsPage = lazyPanel(() =>
   import('#features/notifications/NotificationsPage').then((mod) => ({ default: mod.NotificationsPage })),
 );
-export const LazyNotificationsPanel = lazy(() =>
+export const LazyNotificationsPanel = lazyPanel(() =>
   import('#features/notifications/NotificationsPanel').then((mod) => ({ default: mod.NotificationsPanel })),
 );
-export const LazyTeamSection = lazy(() =>
+export const LazyTeamSection = lazyPanel(() =>
   import('#features/team/TeamSection').then((mod) => ({ default: mod.TeamSection })),
 );
-export const LazyAccountSection = lazy(() =>
+export const LazyAccountSection = lazyPanel(() =>
   import('#features/account/AccountSection').then((mod) => ({ default: mod.AccountSection })),
 );
-export const LazyAppearanceSection = lazy(() =>
+export const LazyAppearanceSection = lazyPanel(() =>
   import('#features/preferences/AppearanceSection').then((mod) => ({ default: mod.AppearanceSection })),
 );
-export const LazyAboutSection = lazy(() =>
+export const LazyAboutSection = lazyPanel(() =>
   import('#features/preferences/AboutSection').then((mod) => ({ default: mod.AboutSection })),
 );
+
+/** Preloads core OSS settings panel chunks ahead of interaction without mounting them. */
+export function preloadCoreSettingsSections(): void {
+  void LazyAccountSection.preload();
+  void LazyTeamSection.preload();
+  void LazyNotificationsPanel.preload();
+  void LazyAppearanceSection.preload();
+  void LazyAboutSection.preload();
+}
 
 export function RouteFallback() {
   const m = useMessages();
@@ -60,6 +81,67 @@ export function LazyRoute({ children, fallback }: LazyRouteProps) {
 export function PortalNotFound() {
   useSiteMetaQuery();
   return <Navigate to="/" replace />;
+}
+
+/**
+ * Redirects canonical bare /settings to /settings/account while preserving sanitized query params.
+ */
+export function SettingsIndexRedirect() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const redirectedRef = useRef(false);
+
+  useEffect(() => {
+    if (redirectedRef.current) return;
+    redirectedRef.current = true;
+    const search = parseSettingsRouteSearch(searchStrToRecord(location.searchStr));
+    const targetHref = ossPortalHref.settings(DEFAULT_SETTINGS_SECTION, search);
+    const withHash = location.hash ? `${targetHref}#${location.hash}` : targetHref;
+    void navigate({ href: withHash, replace: true });
+  }, [location.hash, location.searchStr, navigate]);
+
+  return null;
+}
+
+/**
+ * Renders the calm home backdrop behind SettingsOverlay for canonical /settings/$section routes.
+ */
+export function SettingsRouteBackdrop() {
+  return (
+    <LazyRoute>
+      <LazyHomePage />
+    </LazyRoute>
+  );
+}
+
+export interface CreateSettingsRoutesOptions {
+  /** Optional custom search validator for /settings/$section; defaults to parseSettingsRouteSearch. */
+  readonly validateSearch?: (search: Record<string, unknown>) => PortalSettingsSearch;
+  /** Optional backdrop component rendered behind SettingsOverlay; defaults to SettingsRouteBackdrop. */
+  readonly backdropComponent?: () => ReactNode;
+}
+
+/**
+ * Creates canonical /settings and /settings/$section TanStack Router routes for host shells.
+ */
+export function createSettingsRoutes<TParentRoute extends AnyRoute>(
+  getParentRoute: () => TParentRoute,
+  options?: CreateSettingsRoutesOptions,
+) {
+  const settingsIndexRoute = createRoute({
+    getParentRoute,
+    path: '/settings',
+    component: SettingsIndexRedirect,
+  });
+
+  const settingsSectionRoute = createRoute({
+    getParentRoute,
+    path: '/settings/$section',
+    validateSearch: options?.validateSearch ?? parseSettingsRouteSearch,
+    component: options?.backdropComponent ?? SettingsRouteBackdrop,
+  });
+
+  return [settingsIndexRoute, settingsSectionRoute] as const;
 }
 
 export interface RequireFeatureRoleProps extends FeatureRoleGate {

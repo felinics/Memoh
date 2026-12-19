@@ -27,6 +27,9 @@ describe('ExpandableSettingsRow and CollapsibleSectionHeader', () => {
 
     const trigger = screen.getByRole('button', { name: /API key created/i });
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.className).toContain('settings-row-action');
+    expect(trigger.className).toContain('md:min-h-14');
+    expect(container.querySelector('.settings-row-divider')).toBeTruthy();
     const panelId = trigger.getAttribute('aria-controls');
     expect(panelId).toBeTruthy();
 

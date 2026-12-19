@@ -241,7 +241,7 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
     expect(screen.getAllByText('selfhost-oidc@example.com')).toHaveLength(1);
   });
 
-  it('omits unchanged empty displayName in ProfileCard when updating only locale', async () => {
+  it('saves displayName in ProfileCard without rendering a duplicate language selector', async () => {
     const user = userEvent.setup();
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -256,7 +256,7 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
     mocks.updateMyProfile.mockResolvedValueOnce({
       user: create(UserSchema, {
         ...accountUser,
-        locale: 'zh-CN',
+        displayName: 'Renamed Owner',
       }),
     });
 
@@ -266,13 +266,14 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       </QueryClientProvider>,
     );
 
-    const localeSelect = screen.getByRole<HTMLSelectElement>('combobox');
-    await user.selectOptions(localeSelect, 'zh-CN');
+    expect(screen.queryByRole('combobox')).toBeNull();
+    const displayNameInput = screen.getByLabelText('Display name');
+    await user.type(displayNameInput, 'Renamed Owner');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       expect(mocks.updateMyProfile).toHaveBeenCalledWith({
-        locale: 'zh-CN',
+        displayName: 'Renamed Owner',
       });
     });
   });

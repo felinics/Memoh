@@ -2,6 +2,7 @@ import { NumberField as BaseNumberField } from '@base-ui/react/number-field';
 import { Minus, Plus } from 'lucide-react';
 import type { FocusEventHandler, ReactNode, Ref } from 'react';
 import { cn } from './cn';
+import { useControlSurface } from './field-surface';
 
 const SHELL_SIZE_CLASS = {
   sm: 'h-8 text-[13px]',
@@ -76,6 +77,7 @@ export function NumberField({
   ...rest
 }: NumberFieldProps) {
   const isInvalid = invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== 'false');
+  const borderlessClass = useControlSurface(isInvalid);
   const stepButtonClass = cn(
     'grid shrink-0 cursor-pointer place-items-center rounded-lg text-ink-3 outline-none hover:bg-hover hover:text-ink active:bg-press disabled:pointer-events-none disabled:opacity-35 data-[disabled]:pointer-events-none data-[disabled]:opacity-35',
     STEPPER_SIZE_CLASS[size],
@@ -111,6 +113,7 @@ export function NumberField({
           'flex w-full items-center rounded-[var(--radius-control)] border border-control-border bg-control text-ink outline-none hover:border-control-border-hover focus-within:border-control-border-focus data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
           SHELL_SIZE_CLASS[size],
           isInvalid && 'border-danger focus-within:border-danger',
+          borderlessClass,
           showSteppers ? 'px-1' : 'px-3',
         )}
       >

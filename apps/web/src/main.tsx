@@ -1,5 +1,5 @@
-import '@memoh/ui/fonts.css';
-import { PortalProviders, mountPortalRoot } from '@memoh/portal';
+import '@memoh/ui/fonts-latin.css';
+import { PortalProviders, mountPortalRoot, preloadPortalLocale } from '@memoh/portal';
 import { RouterProvider } from '@tanstack/react-router';
 import './index.css';
 import { createOssRouter } from './router';
@@ -9,11 +9,21 @@ if (!container) {
   throw new Error('Root element #root not found');
 }
 
-const router = createOssRouter();
+async function bootstrap(rootContainer: HTMLElement) {
+  try {
+    await preloadPortalLocale();
+  } catch {
+    // Allow boot-splash and error boundaries to recover if the initial locale bundle fails to load.
+  }
 
-mountPortalRoot(
-  container,
-  <PortalProviders>
-    <RouterProvider router={router} />
-  </PortalProviders>,
-);
+  const router = createOssRouter();
+
+  mountPortalRoot(
+    rootContainer,
+    <PortalProviders>
+      <RouterProvider router={router} />
+    </PortalProviders>,
+  );
+}
+
+void bootstrap(container);

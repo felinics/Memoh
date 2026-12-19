@@ -1,21 +1,20 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { User } from '@memoh/api-sdk';
-import { Avatar, Button, FieldError, Input, Select, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
+import { Avatar, Button, FieldError, Input, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { SUPPORTED_LOCALES, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
+import { useMessages } from '#shared/i18n';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-function createProfileSchema(messages: { readonly maxLength: string; readonly required: string }) {
+function createProfileSchema(maxLength: string) {
   return z.object({
-    displayName: z.string().trim().max(120, messages.maxLength),
-    locale: z.string().trim().min(1, messages.required),
+    displayName: z.string().trim().max(120, maxLength),
   });
 }
 
@@ -39,18 +38,14 @@ export function ProfileCard({
   onRetry,
 }: ProfileCardProps) {
   const m = useMessages();
-  const { locale, setLocale } = useLocale();
   const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
 
   const maxLengthError = m.error_violation_max_length_max({ max: '120' });
-  const requiredError = m.error_violation_required();
-  const profileSchema = useMemo(
-    () => createProfileSchema({ maxLength: maxLengthError, required: requiredError }),
-    [maxLengthError, requiredError],
-  );
+  const profileSchema = useMemo(() => createProfileSchema(maxLengthError), [maxLengthError]);
 
   const {
+    control,
     register,
     handleSubmit,
     setError,
@@ -59,36 +54,26 @@ export function ProfileCard({
     resolver: zodResolver(profileSchema),
     defaultValues: {
       displayName: user?.displayName ?? '',
-      locale: user?.locale || locale,
     },
   });
 
+  const watchedDisplayName = useWatch({ control, name: 'displayName' }) ?? '';
+  const initialDisplayName = (user?.displayName ?? '').trim();
+  const hasDisplayNameChange = watchedDisplayName.trim() !== initialDisplayName;
+
   const updateProfileMutation = useMutation({
-    mutationFn: (values: ProfileFormValues) => {
-      const initialDisplayName = (user?.displayName ?? '').trim();
-      const payload: { displayName?: string; locale?: string } = {
-        locale: values.locale,
-      };
-      if (values.displayName !== initialDisplayName) {
-        payload.displayName = values.displayName;
-      }
-      return accountClient.updateMyProfile(payload);
-    },
-    onSuccess(resp) {
-      if (resp.user?.locale) {
-        setLocale(normalizeLocale(resp.user.locale));
-      }
+    mutationFn: (values: ProfileFormValues) => accountClient.updateMyProfile({ displayName: values.displayName }),
+    onSuccess() {
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
       toast.success(m.common_saved());
     },
     onError(mutationError) {
       const result = applyFormError(mutationError, {
-        fields: ['displayName', 'locale'] as const,
+        fields: ['displayName'] as const,
         aliases: { display_name: 'displayName' },
         setError,
         fieldLabels: {
           display_name: m.account_displayName(),
-          locale: m.account_locale(),
         },
         fallback: m.common_unknownError(),
       });
@@ -118,12 +103,6 @@ export function ProfileCard({
             <Skeleton className="h-9 w-56" />
           </div>
         </SettingsRow>
-        <SettingsRow>
-          <div className="flex w-full items-center justify-between py-1">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-9 w-40" />
-          </div>
-        </SettingsRow>
       </SettingsSection>
     );
   }
@@ -137,7 +116,15 @@ export function ProfileCard({
   }
 
   return (
-    <form noValidate onSubmit={(event) => void handleSubmit((values) => updateProfileMutation.mutate(values))(event)}>
+    <form
+      noValidate
+      onSubmit={(event) =>
+        void handleSubmit((values) => {
+          if (values.displayName === initialDisplayName) return;
+          updateProfileMutation.mutate(values);
+        })(event)
+      }
+    >
       <SettingsSection
         title={m.account_profileSection()}
         footer={
@@ -147,6 +134,7 @@ export function ProfileCard({
             size="sm"
             data-sentry-unmask=""
             loading={updateProfileMutation.isPending}
+            disabled={!hasDisplayNameChange}
           >
             {m.common_save()}
           </Button>
@@ -178,23 +166,13 @@ export function ProfileCard({
         <SettingsRow label={<span data-sentry-unmask="">{m.account_displayName()}</span>} stack="sm">
           <div className="w-full sm:w-64">
             <Input
+              aria-label={m.account_displayName()}
               aria-invalid={Boolean(errors.displayName)}
               disabled={updateProfileMutation.isPending}
               placeholder={m.auth_displayNamePlaceholder()}
               {...register('displayName')}
             />
             <FieldError message={errors.displayName?.message} />
-          </div>
-        </SettingsRow>
-        <SettingsRow label={<span data-sentry-unmask="">{m.account_locale()}</span>} stack="sm">
-          <div className="w-full sm:w-48">
-            <Select
-              aria-invalid={Boolean(errors.locale)}
-              disabled={updateProfileMutation.isPending}
-              options={SUPPORTED_LOCALES.map((item) => ({ value: item.code, label: item.label }))}
-              {...register('locale')}
-            />
-            <FieldError message={errors.locale?.message} />
           </div>
         </SettingsRow>
       </SettingsSection>

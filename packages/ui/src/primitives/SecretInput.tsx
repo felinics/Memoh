@@ -1,6 +1,7 @@
 import { Eye, EyeOff } from 'lucide-react';
 import { useState, type InputHTMLAttributes, type Ref } from 'react';
 import { cn } from './cn';
+import { useControlSurface } from './field-surface';
 import { useUiLabels } from './ui-labels';
 
 export interface SecretInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
@@ -27,6 +28,7 @@ export function SecretInput({
   const effectiveHideLabel = hideLabel ?? labels.hideSecret;
   const toggleLabel = revealed ? effectiveHideLabel : effectiveShowLabel;
   const isInvalid = ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== 'false';
+  const borderlessClass = useControlSurface(isInvalid);
 
   return (
     <div
@@ -34,6 +36,7 @@ export function SecretInput({
       className={cn(
         'flex h-9 w-full items-center gap-1 rounded-[var(--radius-control)] border border-control-border bg-control px-3 text-[13.5px] text-ink transition-colors hover:border-control-border-hover focus-within:border-control-border-focus',
         isInvalid && 'border-danger focus-within:border-danger',
+        borderlessClass,
         disabled && 'cursor-not-allowed opacity-50',
         className,
       )}

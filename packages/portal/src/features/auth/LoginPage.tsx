@@ -1,28 +1,44 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AuthOutcome, parseApiError } from '@memoh/api-sdk';
-import { Button, CalloutBanner, FieldStack, Input, InputOTP, SecretInput, SegmentedTabs, Spinner } from '@memoh/ui';
+import {
+  Button,
+  CalloutBanner,
+  FieldStack,
+  Input,
+  InputOTP,
+  SecretInput,
+  SegmentedTabs,
+  Select,
+  Spinner,
+} from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
-import { Fingerprint, Mail } from 'lucide-react';
+import { ArrowLeft, Fingerprint, Mail } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { OAUTH_LINK_REQUIRED_CODE, isLegalAcceptanceRequiredError, type FormSetError } from '#shared/api/errors';
+import {
+  MFA_EXPIRED_CODE,
+  OAUTH_LINK_REQUIRED_CODE,
+  isLegalAcceptanceRequiredError,
+  type FormSetError,
+} from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { sanitizeReturnTo } from '#shared/auth/returnTo';
+import { reconcileSignInLocale } from '#shared/auth/loginLocale';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
-import { useLocale, useMessages } from '#shared/i18n';
+import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { AuthShell, prefersReducedMotion } from './AuthShell';
+import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthShell';
 import { OAuthProviderButtons } from './OAuthProviderButtons';
 import { PendingSignupDialog, SignupConsentDialog, type SignupDialogNotice } from './SignupConsentDialog';
 import { toAcceptedAgreements, type LegalDocumentDescriptor } from './legalDocuments';
@@ -92,7 +108,7 @@ type RegisterSubmitStatus = 'completed' | 'legal_updated' | 'error';
 
 interface AuthOutcomePayload {
   readonly outcome: AuthOutcome;
-  readonly user?: { readonly id?: string };
+  readonly user?: { readonly id?: string; readonly locale?: string };
   readonly activeTeamId?: string;
   readonly mfaTicket?: string;
   readonly mfaMethods?: readonly string[];
@@ -730,6 +746,23 @@ function readLoginStage(state: unknown): 'form' | 'code' | undefined {
 
 const EMPTY_EXTRA_AUTH_VIEWS: readonly LoginAlternateView[] = [];
 
+const LOGIN_FLOW_DEPTH: Readonly<Record<string, number>> = {
+  loading: 0,
+  error: 0,
+  setup: 0,
+  methods: 0,
+  form: 1,
+  register: 1,
+  code: 2,
+};
+
+function getLoginFlowDepth(key: string): number {
+  if (key.startsWith('alt:')) {
+    return 2;
+  }
+  return LOGIN_FLOW_DEPTH[key] ?? 1;
+}
+
 export function LoginPage({
   onOAuthNavigate,
   extraAuthViews = EMPTY_EXTRA_AUTH_VIEWS,
@@ -737,7 +770,7 @@ export function LoginPage({
   matchAuthError,
 }: LoginPageProps = {}) {
   const m = useMessages();
-  const { locale } = useLocale();
+  const { locale, setLocale } = useLocale();
   const { formatError, applyFormError } = usePortalErrorFormatter();
   const location = useLocation();
   const navigate = useNavigate();
@@ -834,6 +867,9 @@ export function LoginPage({
     if (queryError === OAUTH_LINK_REQUIRED_CODE) {
       return m.auth_oauthLinkRequiredNotice();
     }
+    if (queryError === MFA_EXPIRED_CODE) {
+      return m.auth_mfaExpiredNotice();
+    }
     if (queryOutcome === 'INVITE_REQUIRED') {
       return m.auth_inviteRequiredNotice();
     }
@@ -885,12 +921,74 @@ export function LoginPage({
     !isInitialSetup &&
     (authCaps.openSignup || authCaps.allowTeamInviteSignup || Boolean(inviteTokenFromQuery));
 
-  async function completeAuthenticated(activeTeamId: string | undefined, userId: string | undefined) {
+  const hasPrimaryForm = authCaps.supportsPassword || authCaps.supportsEmailOtp;
+  const hasOAuth = authCaps.oauthProviders.length > 0;
+  const isCodeStep =
+    !isInitialSetup &&
+    viewMode === 'login' &&
+    effectiveLoginTab === 'otp' &&
+    authCaps.supportsEmailOtp &&
+    Boolean(otpChallengeId) &&
+    loginStage === 'code';
+  const canChooseMethods = hasOAuth && hasPrimaryForm;
+  const showMethods =
+    canChooseMethods &&
+    !isInitialSetup &&
+    viewMode === 'login' &&
+    !isCodeStep &&
+    !showInviteCodeInput &&
+    loginStage !== 'form';
+
+  const resolvedFlowKey = siteMetaQuery.isPending
+    ? 'loading'
+    : siteMetaQuery.isError && !siteMetaQuery.data
+      ? 'error'
+      : activeAlternateView
+        ? `alt:${activeAlternateView.id}`
+        : isInitialSetup
+          ? 'setup'
+          : viewMode === 'register'
+            ? 'register'
+            : isCodeStep
+              ? 'code'
+              : showMethods
+                ? 'methods'
+                : 'form';
+
+  const [flowTrack, setFlowTrack] = useState<{ readonly key: string; readonly direction: AuthFlowDirection }>({
+    key: resolvedFlowKey,
+    direction: 'initial',
+  });
+  if (flowTrack.key !== resolvedFlowKey) {
+    const prevKey = flowTrack.key;
+    const nextDirection: AuthFlowDirection =
+      prevKey === 'loading' || prevKey === 'error'
+        ? 'initial'
+        : getLoginFlowDepth(resolvedFlowKey) < getLoginFlowDepth(prevKey)
+          ? 'back'
+          : 'forward';
+    setFlowTrack({
+      key: resolvedFlowKey,
+      direction: nextDirection,
+    });
+  }
+
+  async function completeAuthenticated(
+    activeTeamId: string | undefined,
+    user: { readonly id?: string; readonly locale?: string } | undefined,
+  ) {
     prepareAuthenticatedSession(queryClient, {
       activeTeamId,
-      userId,
+      userId: user?.id,
       onResetSession: lifecycle.onLoggedOut,
     });
+    if (user?.id) {
+      try {
+        await reconcileSignInLocale({ id: user.id, locale: user.locale ?? '' });
+      } catch {
+        // Keep the per-tab locale guard active so stale GetMe responses do not revert the UI.
+      }
+    }
     if (prefersReducedMotion()) {
       await navigate({ href: returnTo, replace: true });
       return;
@@ -917,7 +1015,7 @@ export function LoginPage({
   async function handleOutcome(resp: AuthOutcomePayload) {
     switch (resp.outcome) {
       case AuthOutcome.AUTHENTICATED:
-        await completeAuthenticated(resp.activeTeamId, resp.user?.id);
+        await completeAuthenticated(resp.activeTeamId, resp.user);
         return;
       case AuthOutcome.MFA_REQUIRED: {
         setPendingMfaChallenge({
@@ -1183,9 +1281,26 @@ export function LoginPage({
     }
   }
 
+  const languageSwitcher = (
+    <Select
+      variant="quiet"
+      aria-label={m.appearance_languageLabel()}
+      value={locale}
+      disabled={busy}
+      data-sentry-unmask=""
+      options={SUPPORTED_LOCALES.map((item) => ({ value: item.code, label: item.label }))}
+      onValueChange={(value) => {
+        const next = normalizeLocale(value);
+        if (next === locale) return;
+        setLocale(next);
+        markPreLoginLocaleOverride(next);
+      }}
+    />
+  );
+
   if (siteMetaQuery.isPending) {
     return (
-      <AuthShell headline={m.auth_welcomeTitle()} busy>
+      <AuthShell headline={m.auth_welcomeTitle()} topRight={languageSwitcher} busy>
         <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
           <Spinner />
           <span data-sentry-unmask="">{m.common_loading()}</span>
@@ -1196,7 +1311,7 @@ export function LoginPage({
 
   if (siteMetaQuery.isError && !siteMetaQuery.data) {
     return (
-      <AuthShell headline={m.auth_welcomeTitle()}>
+      <AuthShell headline={m.auth_welcomeTitle()} topRight={languageSwitcher}>
         <QueryErrorState
           error={siteMetaQuery.error}
           fallback={m.auth_siteMetaLoadError()}
@@ -1224,7 +1339,9 @@ export function LoginPage({
         headline={activeAlternateView.title}
         subtitle={activeAlternateView.subtitle}
         noticeText={noticeText}
-        flowKey={`alt:${activeAlternateView.id}`}
+        flowKey={resolvedFlowKey}
+        flowDirection={flowTrack.direction}
+        topRight={languageSwitcher}
       >
         {activeAlternateView.render({
           email: sharedEmail,
@@ -1235,24 +1352,6 @@ export function LoginPage({
       </AuthShell>
     );
   }
-
-  const hasPrimaryForm = authCaps.supportsPassword || authCaps.supportsEmailOtp;
-  const hasOAuth = authCaps.oauthProviders.length > 0;
-  const isCodeStep =
-    !isInitialSetup &&
-    viewMode === 'login' &&
-    effectiveLoginTab === 'otp' &&
-    authCaps.supportsEmailOtp &&
-    Boolean(otpChallengeId) &&
-    loginStage === 'code';
-  const canChooseMethods = hasOAuth && hasPrimaryForm;
-  const showMethods =
-    canChooseMethods &&
-    !isInitialSetup &&
-    viewMode === 'login' &&
-    !isCodeStep &&
-    !showInviteCodeInput &&
-    loginStage !== 'form';
 
   const headline = isInitialSetup
     ? m.auth_initialSetupTitle()
@@ -1267,16 +1366,6 @@ export function LoginPage({
     : viewMode === 'register'
       ? m.auth_registerSubtitle()
       : undefined;
-
-  const flowKey = isInitialSetup
-    ? 'setup'
-    : viewMode === 'register'
-      ? 'register'
-      : isCodeStep
-        ? 'code'
-        : showMethods
-          ? 'methods'
-          : 'form';
 
   const footerLinks = (canSelfRegisterPassword || extraAuthViews.length > 0) && (
     <div className="mt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 text-[13px]">
@@ -1314,9 +1403,48 @@ export function LoginPage({
     </div>
   );
 
+  const showTopLeftBack =
+    authCaps.hasAnyMethod &&
+    !isInitialSetup &&
+    viewMode === 'login' &&
+    !showMethods &&
+    !isCodeStep &&
+    canChooseMethods &&
+    (loginStage === 'form' || showInviteCodeInput);
+
+  const topLeftBackButton = showTopLeftBack ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      data-sentry-unmask=""
+      leadingIcon={<ArrowLeft size={15} aria-hidden="true" />}
+      disabled={busy && activeAction !== 'send_otp'}
+      onClick={() => {
+        cancelPendingOtpSend();
+        setRuntimeNotice(null);
+        setShowInviteCodeInput(false);
+        if (loginStage === 'form') {
+          router.history.back();
+        }
+      }}
+    >
+      {m.common_back()}
+    </Button>
+  ) : undefined;
+
   return (
     <>
-      <AuthShell headline={headline} subtitle={subtitle} noticeText={noticeText} flowKey={flowKey} exiting={exiting}>
+      <AuthShell
+        headline={headline}
+        subtitle={subtitle}
+        noticeText={noticeText}
+        flowKey={resolvedFlowKey}
+        flowDirection={flowTrack.direction}
+        topLeft={topLeftBackButton}
+        topRight={languageSwitcher}
+        exiting={exiting}
+      >
         {siteMetaQuery.isError && (
           <InlineRefreshErrorBanner
             error={siteMetaQuery.error}
@@ -1519,27 +1647,6 @@ export function LoginPage({
                 onSendOtp={handleSendOtp}
                 onVerifyOtp={handleVerifyOtp}
               />
-            )}
-
-            {canChooseMethods && (loginStage === 'form' || showInviteCodeInput) && (
-              <div className="text-center">
-                <button
-                  type="button"
-                  data-sentry-unmask=""
-                  disabled={busy && activeAction !== 'send_otp'}
-                  onClick={() => {
-                    cancelPendingOtpSend();
-                    setRuntimeNotice(null);
-                    setShowInviteCodeInput(false);
-                    if (loginStage === 'form') {
-                      router.history.back();
-                    }
-                  }}
-                  className="login-quiet-btn cursor-pointer"
-                >
-                  {m.common_back()}
-                </button>
-              </div>
             )}
 
             {!hasOAuth && hasPrimaryForm && authCaps.supportsPasskey && (

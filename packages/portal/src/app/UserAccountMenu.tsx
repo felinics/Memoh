@@ -8,18 +8,43 @@ import {
   MenuGroupLabel,
   MenuItem,
   MenuSeparator,
+  MenuSubmenu,
+  MenuSubmenuContent,
+  MenuSubmenuTrigger,
   MenuTrigger,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
+  useIsMobileViewport,
 } from '@memoh/ui';
-import { ArrowUpRight, Bell, BookText, Check, Info, LogOut, Settings, User as UserIcon } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Bell,
+  BookText,
+  Check,
+  Info,
+  LifeBuoy,
+  LogOut,
+  Plus,
+  Settings,
+  User as UserIcon,
+} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
+import type { SettingsHrefQuery } from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
 
 const DOCS_URL = 'https://docs.memoh.ai';
+
+function getSettingsShortcutLabel(): string {
+  if (typeof navigator === 'undefined') {
+    return 'Ctrl+,';
+  }
+  const nav = navigator as Navigator & { readonly userAgentData?: { readonly platform?: string } };
+  const platform = nav.userAgentData?.platform ?? navigator.platform ?? navigator.userAgent ?? '';
+  return /mac|iphone|ipad|ipod/i.test(platform) ? '⌘,' : 'Ctrl+,';
+}
 
 export interface UserAccountMenuProps {
   readonly user: User | undefined;
@@ -33,8 +58,12 @@ export interface UserAccountMenuProps {
   readonly touch?: boolean;
   /** Optional host-composed menu items rendered directly above Notifications. */
   readonly extraMenuItems?: ReactNode;
+  /** Optional host-composed menu items rendered inside the Help & support submenu above About. */
+  readonly supportMenuItems?: ReactNode;
   readonly onSwitchTeam: (teamId: string) => void;
-  readonly onOpenSettings: (section?: string) => void;
+  readonly onOpenSettings: (section?: string, query?: SettingsHrefQuery) => void;
+  /** Optional preloader invoked on hover/focus of account and settings triggers. */
+  readonly onPreloadSettings?: () => void;
   readonly onLogout: () => void | Promise<unknown>;
   readonly loggingOut?: boolean;
 }
@@ -48,52 +77,47 @@ export function UserAccountMenu({
   collapsed = false,
   touch = false,
   extraMenuItems,
+  supportMenuItems,
   onSwitchTeam,
   onOpenSettings,
+  onPreloadSettings,
   onLogout,
   loggingOut = false,
 }: UserAccountMenuProps) {
   const m = useMessages();
+  const isMobile = useIsMobileViewport();
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [logoutPending, setLogoutPending] = useState(false);
   const isLoggingOut = loggingOut || logoutPending;
+  const settingsShortcut = getSettingsShortcutLabel();
 
   async function handleConfirmLogout() {
     if (isLoggingOut) return;
     setLogoutPending(true);
     try {
       await onLogout();
+      setConfirmLogoutOpen(false);
     } catch {
-      // Logout failure handling is owned by the caller's mutation.
+      // Keep the confirmation dialog open on confirmed-logout failure so the user can retry
+      // immediately or cancel while the mutation emits one localized error toast.
     } finally {
       setLogoutPending(false);
-      setConfirmLogoutOpen(false);
     }
   }
 
   const identityName = (user?.displayName || user?.email || '').trim();
   const displayName = identityName || m.nav_account();
-  const showTeamSwitcher = isMultiTenantDeployment(capabilities) && teams.length > 1;
+  const multiTenant = isMultiTenantDeployment(capabilities);
+  const showTeamSwitcher = multiTenant && teams.length > 1;
+  const activeTeam = teams.find((entry) => entry.team?.id === activeTeamId)?.team;
+  const activeTeamLabel = (activeTeam?.displayName || activeTeam?.slug || '').trim();
+  const activeTeamName = activeTeamLabel || m.nav_noTeam();
 
   // The sidebar trigger is a flat rail row (not a raised pill) so it reads as part of the navigation list.
   const largeAvatar = collapsed || touch;
-  const triggerButton = (
-    <button
-      type="button"
-      aria-label={displayName}
-      className={cn(
-        'relative shrink-0 cursor-pointer outline-none select-none focus-visible:ring-2 focus-visible:ring-accent',
-        collapsed
-          ? 'inline-flex size-9 items-center justify-center rounded-full hover:bg-rail-hover enabled:active:bg-press data-[popup-open]:bg-rail-selected'
-          : cn(
-              'inline-flex min-w-0 flex-1 items-center text-left leading-5 font-normal text-sidebar-ink hover:bg-rail-selected enabled:active:bg-ink/15 data-[popup-open]:bg-press',
-              touch
-                ? 'h-11 gap-2.5 rounded-[10px] px-2 text-[15px]'
-                : 'h-[34px] gap-[7px] rounded-[9px] px-[7px] text-[14px]',
-            ),
-      )}
-    >
+  const triggerContent = (
+    <>
       <span className="relative inline-flex shrink-0">
         <Avatar
           name={identityName || undefined}
@@ -124,12 +148,65 @@ export function UserAccountMenu({
           {unreadBadge}
         </Badge>
       )}
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <button
+        type="button"
+        aria-label={m.nav_settings()}
+        onMouseEnter={onPreloadSettings}
+        onFocus={onPreloadSettings}
+        onClick={() => onOpenSettings()}
+        className={cn(
+          'relative shrink-0 cursor-pointer outline-none select-none focus-visible:ring-2 focus-visible:ring-accent',
+          collapsed
+            ? 'inline-flex size-9 items-center justify-center rounded-full hover:bg-rail-hover enabled:active:bg-press'
+            : cn(
+                'inline-flex min-w-0 flex-1 items-center text-left leading-5 font-normal text-sidebar-ink hover:bg-rail-selected enabled:active:bg-ink/15',
+                touch
+                  ? 'h-11 gap-2.5 rounded-[10px] px-2 text-[15px]'
+                  : 'h-[34px] gap-[7px] rounded-[9px] px-[7px] text-[14px]',
+              ),
+        )}
+      >
+        {triggerContent}
+      </button>
+    );
+  }
+
+  const triggerButton = (
+    <button
+      type="button"
+      aria-label={displayName}
+      onMouseEnter={onPreloadSettings}
+      onFocus={onPreloadSettings}
+      className={cn(
+        'relative shrink-0 cursor-pointer outline-none select-none focus-visible:ring-2 focus-visible:ring-accent',
+        collapsed
+          ? 'inline-flex size-9 items-center justify-center rounded-full hover:bg-rail-hover enabled:active:bg-press data-[popup-open]:bg-rail-selected'
+          : cn(
+              'inline-flex min-w-0 flex-1 items-center text-left leading-5 font-normal text-sidebar-ink hover:bg-rail-selected enabled:active:bg-ink/15 data-[popup-open]:bg-press',
+              touch
+                ? 'h-11 gap-2.5 rounded-[10px] px-2 text-[15px]'
+                : 'h-[34px] gap-[7px] rounded-[9px] px-[7px] text-[14px]',
+            ),
+      )}
+    >
+      {triggerContent}
     </button>
   );
 
   return (
     <>
-      <Menu open={menuOpen} onOpenChange={(next) => setMenuOpen(next)}>
+      <Menu
+        open={menuOpen}
+        onOpenChange={(next) => {
+          setMenuOpen(next);
+          if (next) onPreloadSettings?.();
+        }}
+      >
         {collapsed ? (
           <Tooltip disabled={menuOpen}>
             <MenuTrigger render={<TooltipTrigger render={triggerButton} />} />
@@ -139,83 +216,109 @@ export function UserAccountMenu({
           <MenuTrigger render={triggerButton} />
         )}
 
-        <MenuContent side="top" align="start" sideOffset={6} className="w-[max(14rem,calc(var(--anchor-width)+16px))]">
-          <div className="flex items-center gap-2.5 px-2.5 py-2">
-            <Avatar
-              name={identityName || undefined}
-              fallback={
-                identityName ? undefined : (
-                  <UserIcon size={14} strokeWidth={1.75} className="text-ink-2" aria-hidden="true" />
-                )
-              }
-              size="sm"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-ink">{displayName}</div>
-              {user?.email && <div className="truncate text-[12px] text-ink-3">{user.email}</div>}
-            </div>
-          </div>
-          <MenuSeparator />
-
+        <MenuContent side="top" align="start" sideOffset={6} className="w-60">
           {extraMenuItems}
           <MenuItem
-            icon={<Bell size={15} />}
+            icon={<Bell size={16} strokeWidth={1.75} aria-hidden="true" />}
             trailing={unreadBadge ? <Badge tone="accent">{unreadBadge}</Badge> : undefined}
             onClick={() => onOpenSettings('notifications')}
           >
             <span data-sentry-unmask="">{m.nav_notifications()}</span>
           </MenuItem>
-          <MenuSeparator />
+
+          <MenuSubmenu>
+            <MenuSubmenuTrigger icon={<LifeBuoy size={16} strokeWidth={1.75} aria-hidden="true" />}>
+              <span data-sentry-unmask="">{m.nav_helpSupport()}</span>
+            </MenuSubmenuTrigger>
+            <MenuSubmenuContent align="start" className="w-48">
+              {supportMenuItems}
+              <MenuItem
+                icon={<Info size={16} strokeWidth={1.75} aria-hidden="true" />}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSettings('about');
+                }}
+              >
+                <span data-sentry-unmask="">{m.nav_about()}</span>
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem
+                icon={<BookText size={16} strokeWidth={1.75} aria-hidden="true" />}
+                trailing={<ArrowUpRight size={14} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />}
+                onClick={() => {
+                  setMenuOpen(false);
+                  window.open(DOCS_URL, '_blank', 'noopener,noreferrer');
+                }}
+              >
+                <span data-sentry-unmask="">{m.nav_docs()}</span>
+              </MenuItem>
+            </MenuSubmenuContent>
+          </MenuSubmenu>
 
           <MenuItem
-            icon={<Settings size={15} />}
-            trailing={<span data-sentry-unmask="">⌘,</span>}
+            icon={<Settings size={16} strokeWidth={1.75} aria-hidden="true" />}
+            trailing={<span data-sentry-unmask="">{settingsShortcut}</span>}
             onClick={() => onOpenSettings('account')}
           >
             <span data-sentry-unmask="">{m.nav_settings()}</span>
-          </MenuItem>
-          <MenuItem icon={<Info size={15} />} onClick={() => onOpenSettings('about')}>
-            <span data-sentry-unmask="">{m.nav_about()}</span>
-          </MenuItem>
-          <MenuItem
-            icon={<BookText size={15} />}
-            trailing={<ArrowUpRight size={13} />}
-            onClick={() => window.open(DOCS_URL, '_blank', 'noopener,noreferrer')}
-          >
-            <span data-sentry-unmask="">{m.nav_docs()}</span>
           </MenuItem>
 
           {showTeamSwitcher && (
             <>
               <MenuSeparator />
-              <MenuGroupLabel>
-                <span data-sentry-unmask="">{m.nav_switchTeam()}</span>
-              </MenuGroupLabel>
-              {teams.map((membership) => {
-                const team = membership.team;
-                if (!team) return null;
-                const isActive = team.id === activeTeamId;
-                return (
-                  <MenuItem
-                    key={team.id}
-                    trailing={isActive ? <Check size={14} className="text-accent" /> : undefined}
-                    onClick={() => {
-                      if (!isActive) {
-                        onSwitchTeam(team.id);
-                      }
-                    }}
-                  >
-                    {team.displayName || team.slug}
-                  </MenuItem>
-                );
-              })}
+              <MenuSubmenu>
+                <MenuSubmenuTrigger
+                  icon={<Avatar name={activeTeamLabel || undefined} alt="" size="xs" className="size-4 text-[10px]" />}
+                >
+                  {activeTeamName}
+                </MenuSubmenuTrigger>
+                <MenuSubmenuContent align="end" className="max-h-72 w-64 overflow-y-auto">
+                  <MenuGroupLabel>
+                    <span data-sentry-unmask="">{m.nav_switchTeam()}</span>
+                  </MenuGroupLabel>
+                  {teams.map((membership) => {
+                    const team = membership.team;
+                    if (!team) return null;
+                    const teamName = team.displayName || team.slug;
+                    const isActive = team.id === activeTeamId;
+                    return (
+                      <MenuItem
+                        key={team.id}
+                        icon={<Avatar name={teamName || undefined} alt="" size="xs" className="size-4 text-[10px]" />}
+                        trailing={isActive ? <Check size={14} className="text-accent" /> : undefined}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!isActive) {
+                            onSwitchTeam(team.id);
+                          }
+                        }}
+                      >
+                        {teamName}
+                      </MenuItem>
+                    );
+                  })}
+                  {multiTenant && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem
+                        icon={<Plus size={15} />}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenSettings('team', { modal: 'create-team' });
+                        }}
+                      >
+                        <span data-sentry-unmask="">{m.team_createTeam()}</span>
+                      </MenuItem>
+                    </>
+                  )}
+                </MenuSubmenuContent>
+              </MenuSubmenu>
             </>
           )}
 
           <MenuSeparator />
           <MenuItem
-            icon={<LogOut size={15} />}
-            danger
+            icon={<LogOut size={16} strokeWidth={1.75} aria-hidden="true" />}
             disabled={isLoggingOut}
             onClick={() => setConfirmLogoutOpen(true)}
           >

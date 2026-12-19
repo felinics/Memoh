@@ -1,13 +1,15 @@
 import { Spinner } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Navigate, Outlet, useLocation, useNavigate } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
+import { useEffect, useRef } from 'react';
+import { toast } from 'sonner';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { sanitizeReturnTo } from '#shared/auth/returnTo';
 import { resetPortalTeamQueries } from '#shared/auth/teamLifecycle';
 import { useMeQuery, useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { PORTAL_ROUTE_PATHS } from '#shared/deeplink/catalog';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
 import {
   buildHrefWithoutTeamId,
@@ -15,7 +17,7 @@ import {
   getActiveTeamUserId,
   readExplicitTeamIdFromSearch,
   readUserLastTeamId,
-  resolveTargetTeamId,
+  resolveTargetTeam,
   setActiveTeamId,
   useActiveTeamId,
   useActiveTeamUserId,
@@ -33,10 +35,33 @@ export function AuthGuard() {
   const meQuery = useMeQuery();
   const userId = meQuery.data?.user?.id ?? null;
   const authenticated = Boolean(userId);
-  const teamsQuery = useMyTeamsQuery({ enabled: authenticated });
+  // Start ListMyTeams in parallel with GetMe to eliminate the sequential auth-to-teams waterfall.
+  // An expected 401 on the parallel probe while logged out is deduplicated by createPortalQueryClient.
+  const teamsQuery = useMyTeamsQuery();
 
   const activeTeamId = useActiveTeamId();
   const activeTeamUserId = useActiveTeamUserId();
+  const lastDeniedTeamKeyRef = useRef<string | null>(null);
+  const loginRedirectStartedRef = useRef(false);
+
+  const unauthenticated =
+    (meQuery.isError && isUnauthenticatedError(meQuery.error)) ||
+    (!meQuery.isPending && !meQuery.isError && teamsQuery.isError && isUnauthenticatedError(teamsQuery.error));
+
+  useEffect(() => {
+    if (!unauthenticated) {
+      loginRedirectStartedRef.current = false;
+      return;
+    }
+    if (loginRedirectStartedRef.current) return;
+    loginRedirectStartedRef.current = true;
+    const target = sanitizeReturnTo(location.href);
+    if (target && target !== '/') {
+      void navigate({ to: PORTAL_ROUTE_PATHS.login, search: { return_to: target }, replace: true });
+    } else {
+      void navigate({ to: PORTAL_ROUTE_PATHS.login, replace: true });
+    }
+  }, [location.href, navigate, unauthenticated]);
 
   const explicitTeamParam = readExplicitTeamIdFromSearch(location.searchStr);
   const strippedHref = buildHrefWithoutTeamId(location.href);
@@ -54,9 +79,9 @@ export function AuthGuard() {
   const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
   const teamItems = teamsQuery.data?.items;
 
-  const resolvedTeamId =
+  const resolvedTarget =
     readyToReconcile && teamItems
-      ? resolveTargetTeamId({
+      ? resolveTargetTeam({
           userId,
           teams: teamItems,
           multiTenant,
@@ -65,19 +90,23 @@ export function AuthGuard() {
           explicitTeamId: explicitTeamParam,
           localLastTeamId: readUserLastTeamId(userId),
         })
-      : activeTeamId;
+      : { teamId: activeTeamId, explicitTeamDenied: false };
 
+  const resolvedTeamId = resolvedTarget.teamId;
   const teamChanged = readyToReconcile && activeTeamId !== resolvedTeamId;
   const ownerNeedsBind = readyToReconcile && resolvedTeamId !== null && Boolean(userId) && activeTeamUserId !== userId;
   const needsTeamReconcile = teamChanged || ownerNeedsBind || (readyToReconcile && strippedHref !== null);
 
   useEffect(() => {
+    if (!explicitTeamParam) {
+      lastDeniedTeamKeyRef.current = null;
+    }
     if (!readyToReconcile || !teamItems) return;
 
     const liveTeamId = getActiveTeamId();
     const liveOwnerId = getActiveTeamUserId();
 
-    const liveResolved = resolveTargetTeamId({
+    const { teamId: liveResolved, explicitTeamDenied } = resolveTargetTeam({
       userId,
       teams: teamItems,
       multiTenant,
@@ -91,7 +120,7 @@ export function AuthGuard() {
     const liveOwnerNeedsBind = liveResolved !== null && Boolean(userId) && liveOwnerId !== userId;
 
     if (liveTeamChanged || liveOwnerNeedsBind) {
-      const appliedExplicit = Boolean(explicitTeamParam && liveResolved === explicitTeamParam);
+      const appliedExplicit = Boolean(explicitTeamParam && !explicitTeamDenied && liveResolved === explicitTeamParam);
       setActiveTeamId(liveResolved, {
         userId,
         persistPreference: Boolean(liveResolved && multiTenant && !appliedExplicit),
@@ -103,6 +132,14 @@ export function AuthGuard() {
       }
     }
 
+    if (explicitTeamDenied && explicitTeamParam) {
+      const dedupeKey = `${location.href}:${explicitTeamParam}`;
+      if (lastDeniedTeamKeyRef.current !== dedupeKey) {
+        lastDeniedTeamKeyRef.current = dedupeKey;
+        toast.warning(liveResolved ? m.team_deepLinkAccessDenied() : m.team_deepLinkAccessDeniedNoTeam());
+      }
+    }
+
     if (strippedHref !== null) {
       void navigate({ href: strippedHref, replace: true });
     }
@@ -111,6 +148,8 @@ export function AuthGuard() {
     activeTeamUserId,
     explicitTeamParam,
     lifecycle,
+    location.href,
+    m,
     multiTenant,
     navigate,
     queryClient,
@@ -119,6 +158,10 @@ export function AuthGuard() {
     teamItems,
     userId,
   ]);
+
+  if (unauthenticated) {
+    return null;
+  }
 
   if (meQuery.isPending) {
     return (
@@ -132,13 +175,6 @@ export function AuthGuard() {
   }
 
   if (meQuery.isError) {
-    if (isUnauthenticatedError(meQuery.error)) {
-      const target = sanitizeReturnTo(location.href);
-      if (target && target !== '/') {
-        return <Navigate to="/login" search={{ return_to: target }} replace />;
-      }
-      return <Navigate to="/login" replace />;
-    }
     return (
       <div className="flex h-dvh w-full items-center justify-center bg-page p-6">
         <QueryErrorState

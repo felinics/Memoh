@@ -1,0 +1,312 @@
+import { create } from '@bufbuild/protobuf';
+import { TimestampSchema } from '@bufbuild/protobuf/wkt';
+import { OptOutPolicy, Severity, TenancyMode } from '@memoh/api-sdk';
+import { UiLabelsProvider } from '@memoh/ui';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  useLocation,
+} from '@tanstack/react-router';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccountSection } from '#features/account/AccountSection';
+import { NotificationsPanel } from '#features/notifications/NotificationsPanel';
+import { AppearanceSection } from '#features/preferences/AppearanceSection';
+import { TeamSection } from '#features/team/TeamSection';
+import { setActiveLocale } from '#shared/i18n';
+import { setActiveTeamId } from '#shared/session/teamStore';
+
+const mocks = vi.hoisted(() => ({
+  getMe: vi.fn<() => Promise<unknown>>(),
+  getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  getMFAStatus: vi.fn<() => Promise<unknown>>(),
+  getPendingEmailChange: vi.fn<() => Promise<unknown>>(),
+  listPasskeys: vi.fn<() => Promise<unknown>>(),
+  listOAuthIdentities: vi.fn<() => Promise<unknown>>(),
+  listSessions: vi.fn<() => Promise<unknown>>(),
+  listPersonalAccessTokens: vi.fn<() => Promise<unknown>>(),
+  beginTOTPEnrollment: vi.fn<() => Promise<unknown>>(),
+  getCurrentTeam: vi.fn<() => Promise<unknown>>(),
+  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listTeamMembers: vi.fn<() => Promise<unknown>>(),
+  listTeamInvitations: vi.fn<() => Promise<unknown>>(),
+  listTeamAPIKeys: vi.fn<() => Promise<unknown>>(),
+  listInboxItems: vi.fn<(req: unknown) => Promise<unknown>>(),
+  getPreferences: vi.fn<() => Promise<unknown>>(),
+  markInboxItemRead: vi.fn<(req: unknown) => Promise<unknown>>(),
+}));
+
+vi.mock('#shared/api/clients', () => ({
+  accountClient: {
+    getMe: mocks.getMe,
+    getMFAStatus: mocks.getMFAStatus,
+    getPendingEmailChange: mocks.getPendingEmailChange,
+    listPasskeys: mocks.listPasskeys,
+    listOAuthIdentities: mocks.listOAuthIdentities,
+    listSessions: mocks.listSessions,
+    beginTOTPEnrollment: mocks.beginTOTPEnrollment,
+  },
+  siteClient: { getSiteMeta: mocks.getSiteMeta },
+  credentialClient: {
+    listPersonalAccessTokens: mocks.listPersonalAccessTokens,
+    listTeamAPIKeys: mocks.listTeamAPIKeys,
+  },
+  teamClient: {
+    getCurrentTeam: mocks.getCurrentTeam,
+    listMyTeams: mocks.listMyTeams,
+    listTeamMembers: mocks.listTeamMembers,
+    listTeamInvitations: mocks.listTeamInvitations,
+  },
+  notificationClient: {
+    listInboxItems: mocks.listInboxItems,
+    getPreferences: mocks.getPreferences,
+    markInboxItemRead: mocks.markInboxItemRead,
+  },
+}));
+
+function RouteProbe() {
+  const location = useLocation();
+  return <div data-testid="route-probe">{location.href}</div>;
+}
+
+function renderSectionRouter(initialEntry: string) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const accountRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/account',
+    component: () => (
+      <>
+        <RouteProbe />
+        <AccountSection />
+      </>
+    ),
+  });
+  const teamRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/team',
+    component: () => (
+      <>
+        <RouteProbe />
+        <TeamSection />
+      </>
+    ),
+  });
+  const notificationsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/notifications',
+    component: () => (
+      <>
+        <RouteProbe />
+        <NotificationsPanel />
+      </>
+    ),
+  });
+  const appearanceRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/appearance',
+    component: () => (
+      <>
+        <RouteProbe />
+        <AppearanceSection />
+      </>
+    ),
+  });
+
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([accountRoute, teamRoute, notificationsRoute, appearanceRoute]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+  });
+
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+        <RouterProvider router={router} />
+      </UiLabelsProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, router, qc };
+}
+
+describe('OSS sections URL-synced deep links and inbox actionPath navigation', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setActiveLocale('en-US');
+    setActiveTeamId('tm_1');
+    vi.clearAllMocks();
+
+    mocks.getMe.mockResolvedValue({
+      user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', locale: 'en-US' },
+    });
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['iam.email_change', 'iam.multi_team', 'notifications.in_app'],
+      },
+    });
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      recoveryCodesRemaining: 0,
+    });
+    mocks.getPendingEmailChange.mockResolvedValue({ pending: null });
+    mocks.listPasskeys.mockResolvedValue({ items: [] });
+    mocks.listOAuthIdentities.mockResolvedValue({ items: [] });
+    mocks.listSessions.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listPersonalAccessTokens.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listMyTeams.mockResolvedValue({
+      items: [
+        {
+          team: { id: 'tm_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE' },
+          member: { teamId: 'tm_1', userId: 'usr_1', role: 'OWNER' },
+        },
+      ],
+    });
+    mocks.getCurrentTeam.mockResolvedValue({
+      team: { id: 'tm_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE' },
+      myRole: 'OWNER',
+    });
+    mocks.listTeamMembers.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listTeamInvitations.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listTeamAPIKeys.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listInboxItems.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.getPreferences.mockResolvedValue({
+      preferences: [
+        {
+          category: 'SECURITY',
+          optOutPolicy: OptOutPolicy.CONFIGURABLE,
+          channels: [{ channel: 'in_app', enabled: true }],
+        },
+      ],
+    });
+    mocks.markInboxItemRead.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    setActiveTeamId(null);
+    cleanup();
+  });
+
+  it('syncs AccountSection tabs with ?tab=, opens safe ?modal=mfa-setup draft dialog without mutating on GET, and scrubs ?modal= on close', async () => {
+    const user = userEvent.setup();
+    const { container, router } = renderSectionRouter('/settings/account?modal=mfa-setup');
+
+    // ?modal=mfa-setup automatically selects Security tab and opens TOTP enrollment intro without firing RPCs on GET.
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Protect your account with a 6-digit verification code/i)).toBeTruthy();
+    expect(mocks.beginTOTPEnrollment).not.toHaveBeenCalled();
+
+    expect(container.querySelector('[data-deeplink-anchor="account.security.password"]')).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="account.security.mfa"]')).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="account.security.passkeys"]')).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="account.security.sessions"]')).toBeTruthy();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(router.state.location.searchStr).toBe('');
+    });
+
+    // Clicking Tokens tab updates URL query param to ?tab=tokens and renders account.tokens anchor.
+    await user.click(screen.getByRole('tab', { name: 'Tokens' }));
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('?tab=tokens');
+      expect(container.querySelector('[data-deeplink-anchor="account.tokens"]')).toBeTruthy();
+    });
+  });
+
+  it('syncs TeamSection ?modal=invite and ?modal=create-team and scrubs ?modal= on close', async () => {
+    const user = userEvent.setup();
+    const { container, router } = renderSectionRouter('/settings/team?modal=invite');
+
+    const inviteDialog = await screen.findByRole('dialog');
+    expect(within(inviteDialog).getByRole('button', { name: 'Invite member' })).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="team.general"]')).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="team.members"]')).toBeTruthy();
+
+    await user.click(within(inviteDialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(router.state.location.searchStr).toBe('');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Create team' }));
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('?modal=create-team');
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+  });
+
+  it('syncs NotificationsPanel ?tab= and ?filter=, renders clickable safe item.actionPath while ignoring unsafe paths, and marks read on navigation', async () => {
+    const user = userEvent.setup();
+    mocks.listInboxItems.mockResolvedValue({
+      items: [
+        {
+          id: 'ntf_safe',
+          title: 'Team role updated',
+          body: 'Review team members',
+          category: 'TEAM',
+          severity: Severity.INFO,
+          actionPath: '/settings/team?team_id=tm_1&focus=team.members',
+          createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
+        },
+        {
+          id: 'ntf_evil',
+          title: 'Untrusted notice',
+          body: 'Should not link out',
+          category: 'SECURITY',
+          severity: Severity.WARNING,
+          actionPath: 'https://evil.example/phish',
+          createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
+        },
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+
+    const { container, router } = renderSectionRouter('/settings/notifications?filter=unread');
+
+    expect(await screen.findByText('Team role updated')).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="notifications.inbox"]')).toBeTruthy();
+    expect(mocks.listInboxItems).toHaveBeenCalledWith(expect.objectContaining({ readState: 1 }));
+
+    // Only the safe relative actionPath renders an Open button; the untrusted URL renders none.
+    const openButtons = screen.getAllByRole('button', { name: 'Open' });
+    expect(openButtons).toHaveLength(1);
+
+    // Switch to Preferences tab -> updates URL search to ?tab=preferences and mounts notifications.preferences anchor.
+    await user.click(screen.getByRole('tab', { name: 'Preferences' }));
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('?tab=preferences');
+      expect(container.querySelector('[data-deeplink-anchor="notifications.preferences"]')).toBeTruthy();
+    });
+
+    // Switch back to Inbox and click Open on the safe notification -> marks read and navigates to actionPath!
+    await user.click(screen.getByRole('tab', { name: 'Inbox' }));
+    await user.click(await screen.findByRole('button', { name: 'Open' }));
+
+    await waitFor(() => {
+      expect(mocks.markInboxItemRead).toHaveBeenCalledWith({ itemId: 'ntf_safe' });
+      expect(router.state.location.pathname).toBe('/settings/team');
+    });
+  });
+
+  it('mounts appearance.theme and appearance.locale anchors in AppearanceSection', async () => {
+    const { container } = renderSectionRouter('/settings/appearance');
+    await waitFor(() => {
+      expect(container.querySelector('[data-deeplink-anchor="appearance.theme"]')).toBeTruthy();
+      expect(container.querySelector('[data-deeplink-anchor="appearance.locale"]')).toBeTruthy();
+    });
+  });
+});

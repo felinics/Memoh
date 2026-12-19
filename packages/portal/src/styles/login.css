@@ -35,16 +35,78 @@
   transform: translateY(8px) rotate(11deg);
 }
 
-/* Stage fade transition */
+/* Collapsible subtitle/field container */
+.login-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.login-collapse[inert] {
+  grid-template-rows: 0fr;
+}
+
+.login-collapse > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Stage fade and directional step transitions */
 @media (prefers-reduced-motion: no-preference) {
+  .login-scope .login-headline {
+    transition: margin-bottom 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .login-collapse--always {
+    transition:
+      grid-template-rows 280ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 200ms ease-out;
+  }
+
+  .login-collapse--always[inert] {
+    opacity: 0;
+  }
+
+  .login-title-enter {
+    animation: login-title-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
   .login-flow {
-    animation: login-enter 120ms ease-out;
+    animation: login-enter 140ms ease-out;
+  }
+
+  .login-flow[data-direction='forward'] {
+    animation: login-step-forward 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .login-flow[data-direction='back'] {
+    animation: login-step-back 260ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
 @keyframes login-enter {
   from {
     opacity: 0;
+  }
+}
+
+@keyframes login-title-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+@keyframes login-step-forward {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@keyframes login-step-back {
+  from {
+    opacity: 0;
+    transform: translateY(-14px);
   }
 }
 
@@ -188,19 +250,26 @@
   background-color: var(--surface);
 }
 
+.login-scope .login-tabs [data-slot='segmented-thumb'] {
+  top: 3px;
+  bottom: 3px;
+  background-color: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.dark .login-scope .login-tabs [data-slot='segmented-thumb'] {
+  background-color: var(--raised);
+  box-shadow: none;
+}
+
 .login-scope .login-tabs [role='tab'] {
   height: 34px;
   border-radius: 9999px;
 }
 
 .login-scope .login-tabs [role='tab'][data-active] {
-  background-color: var(--surface);
+  background-color: transparent;
   color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.dark .login-scope .login-tabs [role='tab'][data-active] {
-  background-color: var(--raised);
   box-shadow: none;
 }
 

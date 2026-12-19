@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [createDirectLucideIconsPlugin(import.meta.url), react()],
   test: {
     passWithNoTests: false,
+    setupFiles: ['./vitest.setup.ts'],
     maxWorkers: process.env.CI ? Math.max(2, availableParallelism() - 1) : undefined,
     projects: [
       {

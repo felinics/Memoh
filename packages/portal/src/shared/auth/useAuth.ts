@@ -1,12 +1,16 @@
 import type { GetMeResponse, GetSiteMetaResponse } from '@memoh/api-sdk';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
+import { toast } from 'sonner';
 import { accountClient, authClient, notificationClient, siteClient, teamClient } from '#shared/api/clients';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
+import { describePortalError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
+import { resetLoginLocaleState } from '#shared/auth/loginLocale';
 import { resetPortalTeamQueries } from '#shared/auth/teamLifecycle';
+import { getMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import {
@@ -130,6 +134,8 @@ export function useSwitchTeam(options?: UseSwitchTeamOptions) {
 
 export interface UseLogoutMutationOptions {
   readonly onLoggedOut?: () => void;
+  /** Optional redirect destination after confirmed logout; defaults to '/login'. Pass null to skip navigation. */
+  readonly redirectTo?: string | null;
 }
 
 export function useLogoutMutation(options?: UseLogoutMutationOptions) {
@@ -138,16 +144,44 @@ export function useLogoutMutation(options?: UseLogoutMutationOptions) {
   const lifecycle = usePortalLifecycle();
 
   return useMutation({
-    mutationFn: () => authClient.logout({}),
-    async onSettled() {
+    networkMode: 'always',
+    retry: false,
+    async mutationFn() {
+      try {
+        await authClient.logout({});
+      } catch (error) {
+        // A 401/unauthenticated response confirms the server session is already gone.
+        if (isUnauthenticatedError(error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+    async onSuccess() {
       setActiveTeamId(null);
       clearPendingMfaChallenge();
+      resetLoginLocaleState('logout');
       setErrorTrackingPrincipal(null);
       qc.clear();
       broadcastPortalSessionEnded('logout');
       lifecycle.onLoggedOut?.();
       options?.onLoggedOut?.();
-      await navigate({ to: '/login', replace: true });
+      if (options?.redirectTo !== null) {
+        if (options?.redirectTo) {
+          await navigate({ href: options.redirectTo, replace: true });
+        } else {
+          await navigate({ to: '/login', replace: true });
+        }
+      }
+    },
+    onError(error) {
+      const m = getMessages();
+      const described = describePortalError(error);
+      const message =
+        described.showReferenceId && described.requestId
+          ? `${m.auth_logoutFailed()}${m.error_referenceIdSuffix({ id: described.requestId })}`
+          : m.auth_logoutFailed();
+      toast.error(message);
     },
   });
 }

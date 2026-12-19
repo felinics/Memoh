@@ -11,7 +11,7 @@ import {
   cn,
 } from '@memoh/ui';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Laptop } from 'lucide-react';
+import { Laptop, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
@@ -47,7 +47,7 @@ function formatSessionAgent(summary: string, fallbackId: string): string {
           : /Linux/i.test(raw)
             ? 'Linux'
             : null;
-  if (browser && os) return `${browser} · ${os}`;
+  if (browser && os) return `${browser}, ${os}`;
   if (browser) return browser;
   return raw;
 }
@@ -104,6 +104,7 @@ export function SessionsCard() {
         action={
           sessions.length > 1 ? (
             <SectionAction data-sentry-unmask="" disabled={sessionBusy} onClick={() => setRevokeOthersOpen(true)}>
+              <Trash2 size={12} strokeWidth={1.65} aria-hidden="true" />
               {m.account_revokeOthers()}
             </SectionAction>
           ) : undefined
@@ -170,20 +171,22 @@ export function SessionsCard() {
                     key={session.id}
                     leading={<Laptop size={15} className="text-ink-2" />}
                     label={
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <span className="truncate" title={session.userAgentSummary || session.id || undefined}>
-                          {formatSessionAgent(session.userAgentSummary, session.id)}
-                        </span>
-                        {session.isCurrent && (
-                          <Badge tone="accent" data-sentry-unmask="">
-                            {m.common_current()}
-                          </Badge>
-                        )}
+                      <span className="block truncate" title={session.userAgentSummary || session.id || undefined}>
+                        {formatSessionAgent(session.userAgentSummary, session.id)}
                       </span>
                     }
-                    description={`${session.ipMasked || '—'} · ${formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}`}
+                    description={
+                      <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                        <span>{session.ipMasked || '—'}</span>
+                        <span>{formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}</span>
+                      </span>
+                    }
                   >
-                    {!session.isCurrent && (
+                    {session.isCurrent ? (
+                      <Badge tone="accent" data-sentry-unmask="">
+                        {m.common_current()}
+                      </Badge>
+                    ) : (
                       <Button
                         variant="dangerGhost"
                         size="sm"

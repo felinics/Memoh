@@ -315,8 +315,23 @@ describe('Portal error boundaries, route errors, query error states, and offline
       </PortalErrorProvider>,
     );
     expect(screen.getByText('Team temporarily paused.')).toBeTruthy();
-    expect(screen.getByText('req_503_show')).toBeTruthy();
+    const alert = screen.getByRole('alert');
+    expect(alert.className).toContain('border-card-border');
+    expect(alert.className).toContain('bg-surface');
+    expect(alert.className).not.toContain('bg-danger/5');
+    const copyControl = alert.querySelector('[data-slot="inline-copy-text"]');
+    expect(copyControl?.textContent).toContain('req_503_show');
+    expect(copyControl?.closest('[data-sentry-unmask]')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Back to first page' })).toBeNull();
+
+    // alwaysShowReferenceId preserves 4xx Reference ID display via InlineCopyText.
+    rerender(
+      <PortalErrorProvider>
+        <QueryErrorState error={invalidPageErr} alwaysShowReferenceId onRetry={onRetry} />
+      </PortalErrorProvider>,
+    );
+    const forcedCopy = screen.getByRole('alert').querySelector('[data-slot="inline-copy-text"]');
+    expect(forcedCopy?.textContent).toContain('req_400_hidden');
   });
 
   it('InlineRefreshErrorBanner renders localized refresh warning with retry action', () => {

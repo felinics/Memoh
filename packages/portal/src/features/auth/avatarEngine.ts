@@ -4,8 +4,8 @@ import { AVATAR_PALETTES, PALETTE_MAP, type AvatarColorId } from './avatarPalett
  * Memoh 3D Avatar Engine:
  *  - 12 equal-area low-noise silhouettes projected as a 7-slice 3D beveled slab
  *  - Flat solid default ('flat-visor') and duo-contour ('contour-duo') styles
- *  - Calm up-right resting poise, quiet micro-sway, hover-zone-only critically damped
- *    3D gaze tracking, sparse natural blinking, and click-only poke animations
+ *  - Calm up-right resting poise, demand-driven zero-rAF-at-rest gaze tracking,
+ *    off-screen IntersectionObserver suspension, sparse hero blinking, and click-to-poke
  */
 
 export type AvatarStyleMode = 'flat-visor' | 'contour-duo';
@@ -811,28 +811,136 @@ export function stepAvatarSpring(s: AvatarSpring, omega: number, zeta: number, d
 type Spring = AvatarSpring;
 const stepSpring = stepAvatarSpring;
 
-type TickSub = (now: number, dt: number) => void;
+type TickSub = (now: number, dt: number) => boolean;
 const subs = new Set<TickSub>();
 let rafId = 0;
 let lastNow = 0;
 
-function loop(now: number) {
-  if (!lastNow) lastNow = now;
-  const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
-  lastNow = now;
-  subs.forEach((fn) => fn(now, dt));
-  if (subs.size > 0) rafId = requestAnimationFrame(loop);
-  else {
+function stopTickIfIdle() {
+  if (subs.size === 0 && rafId) {
+    if (typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(rafId);
+    }
     rafId = 0;
     lastNow = 0;
   }
 }
 
-export function subscribeAvatarTick(fn: TickSub): () => void {
+function loop(now: number) {
+  if (!lastNow) lastNow = now;
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+  lastNow = now;
+  for (const fn of subs) {
+    if (!fn(now, dt)) {
+      subs.delete(fn);
+    }
+  }
+  if (subs.size > 0) {
+    rafId = requestAnimationFrame(loop);
+  } else {
+    rafId = 0;
+    lastNow = 0;
+  }
+}
+
+function startTick(fn: TickSub) {
   subs.add(fn);
-  if (!rafId && typeof requestAnimationFrame !== 'undefined') rafId = requestAnimationFrame(loop);
-  return () => {
-    subs.delete(fn);
+  if (!rafId && typeof requestAnimationFrame !== 'undefined') {
+    rafId = requestAnimationFrame(loop);
+  }
+}
+
+export interface AvatarTickerHandle {
+  readonly wake: () => void;
+  readonly dispose: () => void;
+}
+
+interface ObservedAvatarEntry {
+  readonly fn: TickSub;
+  readonly onVisibilityChange?: (visible: boolean) => void;
+  visible: boolean;
+  pendingWake: boolean;
+}
+
+// Clipped avatars can remain mounted inside drawers and lists. Keep ticks demand-driven
+// and suspended off-screen so idle views consume zero animation frames.
+const observedEntries = new WeakMap<Element, ObservedAvatarEntry>();
+let observedCount = 0;
+let avatarObserver: IntersectionObserver | undefined;
+
+export function subscribeVisibleAvatarTick(
+  svg: SVGSVGElement,
+  fn: TickSub,
+  onVisibilityChange?: (visible: boolean) => void,
+): AvatarTickerHandle {
+  if (typeof IntersectionObserver === 'undefined') {
+    onVisibilityChange?.(true);
+    return {
+      wake() {
+        startTick(fn);
+      },
+      dispose() {
+        subs.delete(fn);
+        stopTickIfIdle();
+      },
+    };
+  }
+
+  const state: ObservedAvatarEntry = {
+    fn,
+    onVisibilityChange,
+    visible: false,
+    pendingWake: false,
+  };
+
+  avatarObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const item = observedEntries.get(entry.target);
+      if (!item) continue;
+      const nextVisible = entry.isIntersecting;
+      if (item.visible === nextVisible) continue;
+      item.visible = nextVisible;
+      if (nextVisible) {
+        if (item.pendingWake) {
+          item.pendingWake = false;
+          startTick(item.fn);
+        }
+      } else if (subs.delete(item.fn)) {
+        item.pendingWake = true;
+        stopTickIfIdle();
+      }
+      item.onVisibilityChange?.(nextVisible);
+    }
+  });
+
+  if (!observedEntries.has(svg)) {
+    observedCount += 1;
+  }
+  observedEntries.set(svg, state);
+  avatarObserver.observe(svg);
+
+  return {
+    wake() {
+      if (state.visible) {
+        startTick(fn);
+      } else {
+        state.pendingWake = true;
+      }
+    },
+    dispose() {
+      avatarObserver?.unobserve(svg);
+      if (observedEntries.delete(svg)) {
+        observedCount = Math.max(0, observedCount - 1);
+        if (observedCount === 0) {
+          avatarObserver?.disconnect();
+          avatarObserver = undefined;
+        }
+      }
+      subs.delete(fn);
+      stopTickIfIdle();
+      state.visible = false;
+      state.pendingWake = false;
+    },
   };
 }
 
@@ -855,6 +963,7 @@ export interface AvatarMotionFrame {
   readonly sx: number;
   readonly sy: number;
   readonly blinkScaleY: number;
+  readonly settled: boolean;
 }
 
 function makeRng(seed: number) {
@@ -877,6 +986,15 @@ const smoothstep = (e: number) => {
 const bellSq = (t: number, a: number, b: number) =>
   t <= a || t >= b ? 0 : Math.sin((Math.PI * (t - a)) / (b - a)) ** 2;
 
+function isSpringSettled(spring: Spring, posEps: number, velEps: number): boolean {
+  if (Math.abs(spring.x - spring.t) <= posEps && Math.abs(spring.v) <= velEps) {
+    spring.x = spring.t;
+    spring.v = 0;
+    return true;
+  }
+  return false;
+}
+
 export function createGazeMotion(seed: number, compact = false) {
   const rng = makeRng(seed);
   const yawS: Spring = { x: REST_POSE.yaw, v: 0, t: REST_POSE.yaw };
@@ -884,19 +1002,20 @@ export function createGazeMotion(seed: number, compact = false) {
   const rollS: Spring = { x: REST_POSE.roll, v: 0, t: REST_POSE.roll };
   const scaleS: Spring = { x: 1, v: 0, t: 1 };
 
-  const initialNow = typeof performance !== 'undefined' ? performance.now() : 0;
-  let nextBlink = initialNow + (compact ? 14000 + rng() * 20000 : 8000 + rng() * 10000);
   let blinkStart = -1;
-
   let activePoke: { kind: PokeKind; t: number; dir: number } | null = null;
   let pokeSeq = 0;
-  const phaseA = rng() * TAU;
-  const phaseB = rng() * TAU;
 
   return {
     poke(kind?: PokeKind) {
       const k = kind ?? (['bounce', 'nod', 'tilt'] as const)[pokeSeq++ % 3] ?? 'bounce';
       activePoke = { kind: k, t: 0, dir: pokeSeq % 2 === 0 ? 1 : -1 };
+    },
+    triggerBlink(now = typeof performance !== 'undefined' ? performance.now() : 0) {
+      if (blinkStart < 0) blinkStart = now;
+    },
+    nextBlinkDelayMs(): number {
+      return compact ? 18000 + rng() * 20000 : 10000 + rng() * 10000;
     },
     step(
       now: number,
@@ -909,7 +1028,7 @@ export function createGazeMotion(seed: number, compact = false) {
       let tYaw = REST_POSE.yaw;
       let tPitch = REST_POSE.pitch;
       let tRoll = REST_POSE.roll;
-      let tScale = 1;
+      const tScale = 1;
       let tracking = false;
 
       if (follow && !reduced && localPtr.hovered && rect && rect.width > 0) {
@@ -930,16 +1049,6 @@ export function createGazeMotion(seed: number, compact = false) {
         tPitch = ny * 22;
         tRoll = -nx * 4.5 + nx * ny * 3.5;
         tracking = true;
-      } else if (!reduced) {
-        // Calm up-right resting poise with ultra-quiet micro-sway
-        const sec = now * 0.001;
-        const slowA = Math.sin(sec * 1.05 + phaseA);
-        const slowB = Math.sin(sec * 0.58 + phaseB);
-        const amp = compact ? 0.5 : 1.0;
-        tYaw = REST_POSE.yaw + slowB * 4.2 * amp;
-        tPitch = REST_POSE.pitch + slowA * 1.8 * amp;
-        tRoll = REST_POSE.roll + slowB * 1.2 * amp;
-        tScale = compact ? 1 : 1 + slowA * 0.012;
       }
 
       yawS.t = tYaw;
@@ -951,6 +1060,12 @@ export function createGazeMotion(seed: number, compact = false) {
       stepSpring(pitchS, omega, 0.98, dt);
       stepSpring(rollS, omega, 0.98, dt);
       stepSpring(scaleS, 6.0, 0.98, dt);
+
+      const springsSettled =
+        isSpringSettled(yawS, 0.02, 0.05) &&
+        isSpringSettled(pitchS, 0.02, 0.05) &&
+        isSpringSettled(rollS, 0.02, 0.05) &&
+        isSpringSettled(scaleS, 0.0005, 0.005);
 
       let sx = scaleS.x;
       let sy = scaleS.x;
@@ -987,21 +1102,17 @@ export function createGazeMotion(seed: number, compact = false) {
       }
 
       let blinkScaleY = 1;
-      if (!reduced) {
-        if (blinkStart < 0 && now >= nextBlink) blinkStart = now;
-        if (blinkStart >= 0) {
-          const bt = (now - blinkStart) / 240;
-          if (bt >= 1) {
-            blinkStart = -1;
-            nextBlink = now + (compact ? 18000 + rng() * 20000 : 10000 + rng() * 10000);
-          } else if (bt < 0.28) {
-            blinkScaleY = 1 - 0.94 * smoothstep(bt / 0.28);
-          } else if (bt < 0.4) {
-            blinkScaleY = 0.06;
-          } else {
-            const o = (bt - 0.4) / 0.6;
-            blinkScaleY = 0.06 + 0.94 * smoothstep(o);
-          }
+      if (!reduced && blinkStart >= 0) {
+        const bt = (now - blinkStart) / 240;
+        if (bt >= 1) {
+          blinkStart = -1;
+        } else if (bt < 0.28) {
+          blinkScaleY = 1 - 0.94 * smoothstep(bt / 0.28);
+        } else if (bt < 0.4) {
+          blinkScaleY = 0.06;
+        } else {
+          const o = (bt - 0.4) / 0.6;
+          blinkScaleY = 0.06 + 0.94 * smoothstep(o);
         }
       }
 
@@ -1014,6 +1125,7 @@ export function createGazeMotion(seed: number, compact = false) {
         sx,
         sy,
         blinkScaleY,
+        settled: springsSettled && activePoke === null && blinkStart < 0,
       };
     },
   };

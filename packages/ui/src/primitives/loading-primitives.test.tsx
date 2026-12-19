@@ -4,7 +4,7 @@ import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AlertDialog } from './AlertDialog';
 import { CursorPagination } from './CursorPagination';
-import { Dialog, DialogClose } from './Dialog';
+import { Dialog, DialogBody, DialogClose, DialogFooter } from './Dialog';
 import { IconButton } from './IconButton';
 import { Spinner } from './Spinner';
 import { UiLabelsProvider } from './ui-labels';
@@ -151,7 +151,7 @@ describe('Loading and mutation-lock primitives', () => {
   });
 
   describe('AlertDialog', () => {
-    it('allows Escape and Cancel dismissal when idle', async () => {
+    it('allows Escape and Cancel dismissal when idle and applies 1.5 dialog framing & ghost cancel button', async () => {
       const user = userEvent.setup();
       const onOpenChange = vi.fn<(open: boolean) => void>();
       const onConfirm = vi.fn<() => void>();
@@ -162,15 +162,27 @@ describe('Loading and mutation-lock primitives', () => {
           onOpenChange={onOpenChange}
           title="Delete API key"
           description="This action cannot be undone."
+          detail="key_live_123"
           onConfirm={onConfirm}
         />,
       );
+
+      const popup = screen.getByRole('alertdialog');
+      expect(popup.className).toContain('max-w-[440px]');
+      expect(popup.className).toContain('border-menu-border');
+      expect(popup.className).toContain('shadow-[var(--dialog-shadow)]');
+      expect(screen.getByText('key_live_123')).toBeTruthy();
+
+      const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+      expect(cancelButton.className).toContain('bg-transparent');
+      expect(cancelButton.parentElement?.className).toContain('max-md:[&>button]:flex-1');
+      expect(cancelButton.parentElement?.className).toContain('max-md:[&>button]:h-10');
 
       await user.keyboard('{Escape}');
       expect(onOpenChange).toHaveBeenCalledWith(false);
 
       onOpenChange.mockClear();
-      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      await user.click(cancelButton);
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
 
@@ -276,6 +288,72 @@ describe('Loading and mutation-lock primitives', () => {
       }
       expect(onOpenChange).not.toHaveBeenCalled();
       expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    it('wraps popup in scrollable Dialog.Viewport with short-viewport fallback and top-4 close alignment', () => {
+      render(
+        <Dialog open onOpenChange={() => {}} title="Long form dialog" description="Details">
+          <div>Scrollable form body</div>
+        </Dialog>,
+      );
+
+      const viewport = document.querySelector('[data-slot="dialog-viewport"]');
+      expect(viewport).toBeTruthy();
+      expect(viewport?.className).toContain('overflow-y-auto');
+      expect(viewport?.className).toContain('[@media(max-height:511px)]:items-start');
+      expect(viewport?.className).toContain('[@media(max-height:511px)]:py-3');
+
+      const popup = screen.getByRole('dialog');
+      expect(viewport?.contains(popup)).toBe(true);
+      expect(popup.className).toContain('ui-dialog-popup');
+      expect(popup.className).toContain('overflow-y-auto');
+      expect(popup.className).toContain('max-h-[calc(100dvh-2rem)]');
+      expect(popup.className).toContain('[@media(max-height:511px)]:my-auto');
+      expect(popup.className).toContain('[@media(max-height:511px)]:max-h-none');
+      expect(popup.className).toContain('[@media(max-height:511px)]:overflow-visible');
+
+      const closeButton = screen.getByRole('button', { name: 'Close' });
+      expect(closeButton.className).toContain('absolute');
+      expect(closeButton.className).toContain('top-4');
+      expect(closeButton.className).toContain('right-3.5');
+
+      const heading = screen.getByRole('heading', { name: 'Long form dialog' });
+      expect(heading.className).toContain('text-[15.5px]');
+      expect(heading.className).toContain('font-medium');
+    });
+
+    it('supports DialogBody, DialogFooter, and mobile bottom-sheet presentation', () => {
+      render(
+        <Dialog open onOpenChange={() => {}} title="Manage keys" mobilePresentation="sheet" size="lg">
+          <DialogBody divided>
+            <div>Scrollable middle body</div>
+          </DialogBody>
+          <DialogFooter>
+            <button type="button">Cancel</button>
+            <button type="button">Save</button>
+          </DialogFooter>
+        </Dialog>,
+      );
+
+      const viewport = document.querySelector('[data-slot="dialog-viewport"]');
+      expect(viewport?.className).toContain('max-md:items-end');
+      expect(viewport?.className).toContain('max-md:p-0');
+
+      const popup = screen.getByRole('dialog');
+      expect(popup.getAttribute('data-mobile-presentation')).toBe('sheet');
+      expect(popup.className).toContain('max-w-[560px]');
+      expect(popup.className).toContain('has-[[data-slot=dialog-body]]:overflow-hidden');
+      expect(popup.className).toContain('max-md:rounded-t-[var(--phone-sheet-radius,22px)]');
+
+      const body = document.querySelector('[data-slot="dialog-body"]');
+      expect(body?.className).toContain('overflow-y-auto');
+      expect(body?.className).toContain('border-y');
+      expect(body?.className).toContain('border-line');
+
+      const footer = document.querySelector('[data-slot="dialog-footer"]');
+      expect(footer?.className).toContain('shrink-0');
+      expect(footer?.className).toContain('max-md:[&>button]:flex-1');
+      expect(footer?.className).toContain('max-md:[&>button]:h-10');
     });
   });
 });

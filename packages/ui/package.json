@@ -8,7 +8,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./tokens.css": "./src/tokens/tokens.css",
-    "./fonts.css": "./src/tokens/fonts.css"
+    "./fonts.css": "./src/tokens/fonts.css",
+    "./fonts-latin.css": "./src/tokens/fonts-latin.css",
+    "./fonts-cjk.css": "./src/tokens/misans-vf.css"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",

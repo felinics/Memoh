@@ -108,7 +108,7 @@ describe('Team loading states', () => {
 
     // Wait for siteMeta to mount TeamLifecycleCard; Leave team must never appear while currentTeam is pending.
     await waitFor(() => {
-      expect(screen.getByText('Team lifecycle')).toBeTruthy();
+      expect(screen.getByText('Team management')).toBeTruthy();
     });
     expect(screen.queryByRole('button', { name: 'Leave team' })).toBeNull();
     expect(screen.queryByLabelText('Team name')).toBeNull();
@@ -121,6 +121,8 @@ describe('Team loading states', () => {
     expect(await screen.findByRole('button', { name: 'Schedule team deletion' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Leave team' })).toBeNull();
     expect(screen.getByLabelText<HTMLInputElement>('Team name').value).toBe('Acme Corp');
+    expect(screen.getByText('Team ID')).toBeTruthy();
+    expect(screen.getByText(ACTIVE_TEAM_ID)).toBeTruthy();
   });
 
   it('disables member role Select and sibling actions while updating member role and keeps previous page on pagination', async () => {
@@ -144,11 +146,15 @@ describe('Team loading states', () => {
 
     wrap(<TeamMembersCard myUserId="usr_owner" myRole="OWNER" canManageTeam onOpenInvite={() => undefined} />);
 
-    const roleSelect = await screen.findByRole<HTMLSelectElement>('combobox');
+    const roleSelect = await screen.findByRole<HTMLButtonElement>('combobox', { name: 'Role' });
     const transferBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Transfer ownership' });
     const removeBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Remove' });
 
-    await user.selectOptions(roleSelect, 'ADMIN');
+    expect(screen.getByText('Members (2)')).toBeTruthy();
+    expect(screen.getByText('You')).toBeTruthy();
+
+    await user.click(roleSelect);
+    await user.click(await screen.findByRole('option', { name: 'Admin' }));
 
     await waitFor(() => {
       expect(roleSelect.disabled).toBe(true);

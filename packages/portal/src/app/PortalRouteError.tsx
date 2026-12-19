@@ -1,8 +1,10 @@
 import { extractApiError, isChunkLoadError } from '@memoh/api-sdk';
-import { Button, CopyButton, SurfaceCard, cn } from '@memoh/ui';
+import { Button, InlineCopyText, SurfaceCard, cn } from '@memoh/ui';
 import { AlertTriangle, Home, RefreshCw, RotateCcw } from 'lucide-react';
+import { useEffect } from 'react';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { useMessages } from '#shared/i18n';
+import { resetFailedLazyPanels } from '#shared/ui/lazyPanel';
 
 export interface PortalRouteErrorProps {
   readonly error: unknown;
@@ -34,6 +36,21 @@ function RouteErrorView({
 }: PortalRouteErrorProps & { readonly embedded: boolean }) {
   const m = useMessages();
   const { describeError } = usePortalErrorFormatter();
+
+  useEffect(() => {
+    if (error !== undefined) {
+      resetFailedLazyPanels(error);
+    }
+  }, [error]);
+
+  const handleReset = reset
+    ? () => {
+        if (error !== undefined) {
+          resetFailedLazyPanels(error);
+        }
+        reset();
+      }
+    : undefined;
 
   const chunkError = isChunkLoadError(error);
   const apiErr = extractApiError(error);
@@ -71,12 +88,16 @@ function RouteErrorView({
         </div>
 
         {referenceId && (
-          <div className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-inset px-2.5 py-1 text-[12px] text-ink-3">
+          <div
+            data-slot="error-correlation"
+            className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-3"
+          >
             <span data-sentry-unmask="" className="shrink-0">
               {m.error_referenceId()}:
             </span>
-            <code className="truncate font-mono text-ink-2 select-text">{referenceId}</code>
-            <CopyButton value={referenceId} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
+            <InlineCopyText value={referenceId} copyLabel={m.common_copy()} copiedLabel={m.common_copied()}>
+              {referenceId}
+            </InlineCopyText>
           </div>
         )}
 
@@ -94,8 +115,8 @@ function RouteErrorView({
             </>
           ) : (
             <>
-              {reset && (
-                <Button variant="primary" size="sm" data-sentry-unmask="" onClick={reset}>
+              {handleReset && (
+                <Button variant="primary" size="sm" data-sentry-unmask="" onClick={handleReset}>
                   <RotateCcw size={14} aria-hidden="true" />
                   {m.common_retry()}
                 </Button>

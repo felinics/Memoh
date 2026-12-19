@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SectionAction, SettingsSection } from './SettingsSection';
+import { SectionAction, SettingsRow, SettingsRowLink, SettingsSection } from './SettingsSection';
 
 describe('SectionAction', () => {
   afterEach(() => {
@@ -85,5 +85,57 @@ describe('SectionAction', () => {
 
     fireEvent.click(button);
     expect(onClick).not.toHaveBeenCalled();
+  });
+});
+
+describe('SettingsSection and SettingsRow layout', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('wraps rows in GroupedCard with 56px/72px desktop sizing, divider classes, and interactive row actions', () => {
+    const onRowClick = vi.fn<() => void>();
+    const onLinkClick = vi.fn<() => void>();
+
+    const { container } = render(
+      <SettingsSection title="General" dividerInset="14px" footer={<button type="button">Save</button>}>
+        <SettingsRow label="Display name" active>
+          <span>Alice</span>
+        </SettingsRow>
+        <SettingsRow label="Email alerts" description="Receive updates for critical events" onClick={onRowClick} />
+        <SettingsRow>
+          <SettingsRowLink label="Open details" onClick={onLinkClick}>
+            <span>Custom detail row</span>
+          </SettingsRowLink>
+        </SettingsRow>
+      </SettingsSection>,
+    );
+
+    const card = container.querySelector<HTMLElement>('[data-slot="settings-section-card"]');
+    expect(card).toBeTruthy();
+    expect(card?.className).toContain('inset-ring');
+    expect(card?.className).toContain('grouped-card-rows');
+    expect(card?.style.getPropertyValue('--divider-inset')).toBe('14px');
+
+    expect(container.querySelector('.settings-footer-divider')).toBeTruthy();
+    expect(container.querySelector('[data-slot="settings-section-footer"]')).toBeTruthy();
+
+    const activeRow = screen.getByText('Display name').closest('.group\\/row');
+    expect(activeRow?.className).toContain('settings-row-active');
+    expect(activeRow?.className).toContain('md:min-h-14');
+
+    const actionRow = screen.getByRole('button', { name: /Email alerts/i });
+    expect(actionRow.className).toContain('settings-row-action');
+    expect(actionRow.className).toContain('md:has-[.settings-row-caption]:min-h-[72px]');
+    expect(actionRow.querySelector('.settings-row-caption')).toBeTruthy();
+    expect(actionRow.querySelector('.settings-row-divider')).toBeTruthy();
+    fireEvent.click(actionRow);
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+
+    const rowLink = screen.getByRole('button', { name: 'Open details' });
+    expect(rowLink.className).toContain('settings-row-action');
+    fireEvent.click(rowLink);
+    expect(onLinkClick).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,4 +1,4 @@
-import { AuthOutcome } from '@memoh/api-sdk';
+import { AuthOutcome, MemohApiError } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Outlet,
@@ -43,8 +43,13 @@ vi.mock('#shared/lib/webauthn', () => ({
 
 function HomeEcho() {
   const location = useLocation();
-  const full = `${location.pathname}${location.hash ? `#${location.hash}` : ''}`;
+  const full = `${location.pathname}${location.searchStr}${location.hash ? `#${location.hash}` : ''}`;
   return <div data-testid="home-route">{full}</div>;
+}
+
+function LoginEcho() {
+  const location = useLocation();
+  return <div data-testid="login-route">{`${location.pathname}${location.searchStr}`}</div>;
 }
 
 function renderMfaPage(initialEntry = '/login/mfa') {
@@ -63,12 +68,17 @@ function renderMfaPage(initialEntry = '/login/mfa') {
   const loginRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/login',
-    component: () => <div data-testid="login-route">Login</div>,
+    component: LoginEcho,
   });
   const notificationsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/notifications',
     component: () => <div data-testid="notifications-route">Notifications</div>,
+  });
+  const settingsSectionRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/$section',
+    component: HomeEcho,
   });
   const homeRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -77,7 +87,7 @@ function renderMfaPage(initialEntry = '/login/mfa') {
   });
 
   const router = createRouter({
-    routeTree: rootRoute.addChildren([mfaRoute, loginRoute, notificationsRoute, homeRoute]),
+    routeTree: rootRoute.addChildren([mfaRoute, loginRoute, notificationsRoute, settingsSectionRoute, homeRoute]),
     history: createMemoryHistory({
       initialEntries: [initialEntry],
     }),
@@ -105,12 +115,12 @@ describe('MfaPage', () => {
     cleanup();
   });
 
-  it('verifies TOTP code using in-memory MFA ticket and navigates to hash returnTo', async () => {
+  it('verifies TOTP code using in-memory MFA ticket and navigates to canonical returnTo', async () => {
     const user = userEvent.setup();
     setPendingMfaChallenge({
       ticket: 'mfa_ticket_mem',
       methods: ['totp', 'recovery_code'],
-      returnTo: '/#settings/account',
+      returnTo: '/settings/account?tab=security',
     });
     mocks.verifyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
@@ -124,9 +134,9 @@ describe('MfaPage', () => {
     expect(otpGroup.closest('[data-sentry-block]')).toBeTruthy();
     const otpSlots = within(otpGroup).getAllByRole('textbox');
     expect(otpSlots).toHaveLength(6);
+    expect(otpGroup.querySelector('[data-slot="input-otp-separator"]')).toBeTruthy();
     await user.click(otpSlots[0]);
     await user.paste('123456');
-    await user.click(screen.getByRole('button', { name: 'Verify' }));
 
     await waitFor(() => {
       expect(mocks.verifyMFAChallenge).toHaveBeenCalledWith({
@@ -136,7 +146,34 @@ describe('MfaPage', () => {
       });
     });
     const home = await screen.findByTestId('home-route');
-    expect(home.textContent).toBe('/#settings/account');
+    expect(home.textContent).toBe('/settings/account?tab=security');
+  });
+
+  it('sanitizes unsafe query return_to to / and preserves valid return_to on Back navigation', async () => {
+    mocks.verifyMFAChallenge.mockResolvedValue({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTeamId: 'team_1',
+    });
+
+    renderMfaPage('/login/mfa?methods=totp&return_to=%2F%2Fevil.example%2Fphish');
+
+    const otpGroup = await screen.findByLabelText('Verification code');
+    const otpSlots = within(otpGroup).getAllByRole('textbox');
+    const firstSlot = otpSlots[0];
+    expect(firstSlot).toBeTruthy();
+    if (firstSlot) {
+      fireEvent.change(firstSlot, { target: { value: '123456' } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    const home = await screen.findByTestId('home-route');
+    expect(home.textContent).toBe('/');
+
+    cleanup();
+    renderMfaPage('/login/mfa?methods=totp&return_to=%2Fsettings%2Fteam%3Fmodal%3Dinvite');
+    fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    const loginRoute = await screen.findByTestId('login-route');
+    expect(loginRoute.textContent).toBe('/login?return_to=%2Fsettings%2Fteam%3Fmodal%3Dinvite');
   });
 
   it('supports cookie-bound MFA with empty mfaTicket and recovery code toggle', async () => {
@@ -213,5 +250,71 @@ describe('MfaPage', () => {
     });
 
     resolveBegin({ challengeId: 'pk_1', optionsJson: '{}' });
+  });
+
+  it('redirects cleanly back to /login with an expired notice when the MFA ticket is rejected as expired', async () => {
+    setPendingMfaChallenge({
+      ticket: 'mfa_expired_ticket',
+      methods: ['passkey', 'totp'],
+      returnTo: '/notifications',
+    });
+    mocks.beginPasskeyMFAChallenge.mockRejectedValueOnce(
+      new MemohApiError({
+        kind: 'unauthenticated',
+        code: 'iam.mfa_invalid',
+        status: 401,
+        message: 'MFA ticket expired',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    renderMfaPage('/login/mfa?return_to=%2Fnotifications');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify with Passkey' }));
+
+    const loginRoute = await screen.findByTestId('login-route');
+    expect(loginRoute.textContent).toBe('/login?error=iam.mfa_expired&return_to=%2Fnotifications');
+  });
+
+  it('redirects back to /login when verifyMFAChallenge returns an explicit expired-ticket code and tracks directional toggles', async () => {
+    mocks.verifyMFAChallenge.mockRejectedValueOnce(
+      new MemohApiError({
+        kind: 'unauthenticated',
+        code: 'iam.totp_not_enabled',
+        status: 401,
+        message: 'MFA not enabled',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: null,
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    const { container } = renderMfaPage('/login/mfa?methods=totp,recovery_code');
+
+    const toggleBtn = await screen.findByRole('button', { name: 'Use recovery code instead' });
+    expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('initial');
+
+    fireEvent.click(toggleBtn);
+    expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('forward');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use authenticator code instead' }));
+    expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('back');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use recovery code instead' }));
+    fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: 'RECOV-1111' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    const loginRoute = await screen.findByTestId('login-route');
+    expect(loginRoute.textContent).toBe('/login?error=iam.mfa_expired');
   });
 });

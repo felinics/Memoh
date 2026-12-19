@@ -14,6 +14,7 @@ import { getActiveLocale, getMessages, type Locale, type PortalMessages } from '
 
 export const STEP_UP_REQUIRED_CODE = 'iam.step_up_required';
 export const OAUTH_LINK_REQUIRED_CODE = 'iam.oauth_link_required';
+export const MFA_EXPIRED_CODE = 'iam.mfa_expired';
 export const SIGNUP_TICKET_INVALID_CODE = 'iam.signup_ticket_invalid';
 export const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'iam.legal_acceptance_required';
 export const EMAIL_TAKEN_CODE = 'iam.email_taken';

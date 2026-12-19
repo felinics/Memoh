@@ -1,4 +1,4 @@
-import { sanitizeReturnTo } from './returnTo';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 
 export interface OAuthStartOptions {
   readonly returnTo?: string;

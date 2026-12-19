@@ -8,6 +8,8 @@ import {
   CopyButton,
   CursorPagination,
   Dialog,
+  DialogBody,
+  DialogFooter,
   FieldStack,
   Input,
   SecretInput,
@@ -21,7 +23,7 @@ import {
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Key, Plus } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { credentialClient } from '#shared/api/clients';
@@ -388,10 +390,14 @@ export function PersonalTokensCard() {
                       description={
                         <span className="flex flex-col gap-1.5">
                           <span>
-                            {`${pat.tokenPrefix}… · ${formatDateTime(pat.createdAt, locale)} · ${expiryText}`}
-                            {pat.scopes.length > 0
-                              ? ` · ${m.credential_scopeCount({ count: String(pat.scopes.length) })}`
-                              : ''}
+                            {[
+                              `${pat.tokenPrefix}…`,
+                              formatDateTime(pat.createdAt, locale),
+                              expiryText,
+                              ...(pat.scopes.length > 0
+                                ? [m.credential_scopeCount({ count: String(pat.scopes.length) })]
+                                : []),
+                            ].join(', ')}
                           </span>
                           {visible.length > 0 && (
                             <span className="flex flex-wrap items-center gap-1">
@@ -498,104 +504,119 @@ export function PersonalTokensCard() {
         open={patDialogOpen}
         onOpenChange={handleDialogOpenChange}
         title={<span data-sentry-unmask="">{m.account_createPat()}</span>}
+        mobilePresentation="sheet"
         closeLabel={m.common_close()}
         maxWidthClassName="max-w-[520px]"
         loading={createPatMutation.isPending}
       >
         {revealedSecret ? (
-          <div className="flex flex-col gap-3">
-            <CalloutBanner tone="warning">
-              <span data-sentry-unmask="">{m.account_secretOnceNotice()}</span>
-            </CalloutBanner>
-            <div data-sentry-block="" className="flex items-center gap-2">
-              <SecretInput
-                readOnly
-                value={revealedSecret}
-                aria-label={m.account_patsSection()}
-                className="flex-1"
-                inputClassName="font-mono text-[12.5px]"
-              />
-              <CopyButton value={revealedSecret} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
-            </div>
-            <div className="flex justify-end">
+          <>
+            <DialogBody className="flex flex-col gap-3">
+              <CalloutBanner tone="warning">
+                <span data-sentry-unmask="">{m.account_secretOnceNotice()}</span>
+              </CalloutBanner>
+              <div data-sentry-block="" className="flex items-center gap-2">
+                <SecretInput
+                  readOnly
+                  value={revealedSecret}
+                  aria-label={m.account_patsSection()}
+                  className="flex-1"
+                  inputClassName="font-mono text-[12.5px]"
+                />
+                <CopyButton value={revealedSecret} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
+              </div>
+            </DialogBody>
+            <DialogFooter>
               <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => setPatDialogOpen(false)}>
                 {m.common_close()}
               </Button>
-            </div>
-          </div>
+            </DialogFooter>
+          </>
         ) : (
           <form
-            className="flex flex-col gap-3.5"
+            className="flex min-h-0 flex-1 flex-col"
             noValidate
             onSubmit={(event) => void handleSubmit(onSubmitCreate)(event)}
           >
-            <FieldStack
-              label={<span data-sentry-unmask="">{m.credential_nameLabel()}</span>}
-              htmlFor={patNameId}
-              error={errors.name?.message}
-              required
-            >
-              <Input
-                id={patNameId}
-                placeholder={m.account_patNamePlaceholder()}
-                disabled={createPatMutation.isPending}
-                aria-invalid={Boolean(errors.name)}
-                {...register('name')}
-              />
-            </FieldStack>
-
-            {multiTenant && (
+            <DialogBody className="flex flex-col gap-3.5">
               <FieldStack
-                label={<span data-sentry-unmask="">{m.credential_teamScopeLabel()}</span>}
-                htmlFor={patTeamScopeId}
+                label={<span data-sentry-unmask="">{m.credential_nameLabel()}</span>}
+                htmlFor={patNameId}
+                error={errors.name?.message}
+                required
               >
-                {myTeamsQuery.isPending ? (
-                  <Skeleton className="h-9 w-full" />
-                ) : (
-                  <Select
-                    id={patTeamScopeId}
-                    value={scopedTeamId}
-                    disabled={createPatMutation.isPending}
-                    options={teamScopeOptions}
-                    onChange={(event) => setScopedTeamId(event.target.value)}
-                  />
-                )}
+                <Input
+                  id={patNameId}
+                  placeholder={m.account_patNamePlaceholder()}
+                  disabled={createPatMutation.isPending}
+                  aria-invalid={Boolean(errors.name)}
+                  {...register('name')}
+                />
               </FieldStack>
-            )}
 
-            <FieldStack
-              label={<span data-sentry-unmask="">{m.credential_expirationLabel()}</span>}
-              htmlFor={patExpiryId}
-            >
-              <Select
-                id={patExpiryId}
+              {multiTenant && (
+                <FieldStack
+                  label={<span data-sentry-unmask="">{m.credential_teamScopeLabel()}</span>}
+                  htmlFor={patTeamScopeId}
+                >
+                  {myTeamsQuery.isPending ? (
+                    <Skeleton className="h-9 w-full" />
+                  ) : (
+                    <Select
+                      id={patTeamScopeId}
+                      aria-label={m.credential_teamScopeLabel()}
+                      value={scopedTeamId}
+                      disabled={createPatMutation.isPending}
+                      options={teamScopeOptions}
+                      onValueChange={setScopedTeamId}
+                    />
+                  )}
+                </FieldStack>
+              )}
+
+              <FieldStack
+                label={<span data-sentry-unmask="">{m.credential_expirationLabel()}</span>}
+                htmlFor={patExpiryId}
+              >
+                <Controller
+                  control={control}
+                  name="expiry"
+                  render={({ field }) => (
+                    <Select
+                      id={patExpiryId}
+                      name={field.name}
+                      aria-label={m.credential_expirationLabel()}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      disabled={createPatMutation.isPending}
+                      options={expiryOptions}
+                    />
+                  )}
+                />
+              </FieldStack>
+
+              <CredentialScopePicker
+                grantableScopes={grantableScopes}
+                selectedScopes={effectiveScopes}
+                defaultScopes={defaultScopes}
+                loading={grantableScopesQuery.isPending}
+                error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
+                retrying={grantableScopesQuery.isFetching}
                 disabled={createPatMutation.isPending}
-                options={expiryOptions}
-                {...register('expiry')}
+                validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
+                onRetry={() => void grantableScopesQuery.refetch()}
+                onChange={(next) => {
+                  setScopesTouched(true);
+                  setDraftScopes(next);
+                }}
+                onResetDefault={() => {
+                  setScopesTouched(false);
+                  setDraftScopes(null);
+                }}
               />
-            </FieldStack>
+            </DialogBody>
 
-            <CredentialScopePicker
-              grantableScopes={grantableScopes}
-              selectedScopes={effectiveScopes}
-              defaultScopes={defaultScopes}
-              loading={grantableScopesQuery.isPending}
-              error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
-              retrying={grantableScopesQuery.isFetching}
-              disabled={createPatMutation.isPending}
-              validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
-              onRetry={() => void grantableScopesQuery.refetch()}
-              onChange={(next) => {
-                setScopesTouched(true);
-                setDraftScopes(next);
-              }}
-              onResetDefault={() => {
-                setScopesTouched(false);
-                setDraftScopes(null);
-              }}
-            />
-
-            <div className="flex justify-end gap-2 pt-1">
+            <DialogFooter>
               <Button
                 variant="secondary"
                 size="sm"
@@ -620,7 +641,7 @@ export function PersonalTokensCard() {
               >
                 {m.common_create()}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         )}
       </Dialog>

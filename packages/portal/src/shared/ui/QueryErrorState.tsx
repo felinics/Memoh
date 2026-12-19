@@ -1,5 +1,5 @@
-import { Button, CopyButton, cn } from '@memoh/ui';
-import { AlertCircle, RotateCcw } from 'lucide-react';
+import { Button, InlineCopyText, SolidDangerIcon, cn } from '@memoh/ui';
+import { RotateCcw } from 'lucide-react';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { useMessages } from '#shared/i18n';
 
@@ -40,23 +40,34 @@ export function QueryErrorState({
     <div
       role="alert"
       className={cn(
-        'flex flex-col items-center justify-center text-center',
+        'flex flex-col items-center justify-center text-center text-ink',
         compact
           ? 'gap-2.5 px-4 py-5'
-          : 'gap-3 rounded-[var(--radius-card)] border border-danger/25 bg-danger/5 px-6 py-8',
+          : 'gap-3 rounded-[var(--radius-card)] border border-card-border bg-surface px-6 py-8',
         className,
       )}
     >
-      <div className="flex max-w-md items-start justify-center gap-2 text-[13px] leading-relaxed text-danger">
-        <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <div className="flex max-w-md items-start justify-center gap-2 text-[13px] leading-relaxed text-ink">
+        <SolidDangerIcon className="mt-0.5 size-4 shrink-0" />
         <span data-sentry-unmask="">{described.title}</span>
       </div>
 
       {described.showReferenceId && described.requestId && (
-        <div className="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-inset px-2.5 py-1 text-[11.5px] text-ink-3">
-          <span data-sentry-unmask="">{m.error_referenceId()}:</span>
-          <code className="font-mono text-ink-2 select-text">{described.requestId}</code>
-          <CopyButton value={described.requestId} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
+        <div
+          data-slot="error-correlation"
+          className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-3"
+        >
+          <span data-sentry-unmask="" className="shrink-0">
+            {m.error_referenceId()}:
+          </span>
+          <InlineCopyText
+            value={described.requestId}
+            truncate={false}
+            copyLabel={m.common_copy()}
+            copiedLabel={m.common_copied()}
+          >
+            {described.requestId}
+          </InlineCopyText>
         </div>
       )}
 

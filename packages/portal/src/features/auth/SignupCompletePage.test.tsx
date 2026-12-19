@@ -176,6 +176,11 @@ describe('SignupCompletePage', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(container.querySelector('.login-scope')).toBeTruthy();
     expect(container.querySelector('.login-doc-list')).toBeTruthy();
+    const collapse = container.querySelector('.login-collapse');
+    expect(collapse?.querySelector('.login-identity-pill')).toBeTruthy();
+    for (const el of collapse?.querySelectorAll('*') ?? []) {
+      expect(el.getAttribute('class') ?? '').not.toMatch(/(?:^|\s)(?:[a-z0-9:-]+:)?(?:-mt-|mt-\[-)/);
+    }
     expect(mocks.getSiteMeta).not.toHaveBeenCalled();
 
     expect(screen.queryByRole('textbox')).toBeNull();

@@ -1,14 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getLocale as getParaglideLocale } from '#paraglide/runtime';
 import {
   SUPPORTED_LOCALES,
   getActiveLocale,
   getMessages,
   initLocale,
+  isPortalLocaleLoaded,
+  m,
   normalizeLocale,
+  registerPortalLocaleLoader,
   setActiveLocale,
+  setPortalLocale,
   type Locale,
   type PortalMessages,
 } from './index';
@@ -291,5 +295,98 @@ describe('Portal core Paraglide v3 i18n', () => {
       expect(item.label.trim().length).toBeGreaterThan(0);
       expect(item.shortLabel.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  it('exposes a live typed m facade tracking active locale and loads only requested locale chunks dynamically', async () => {
+    setActiveLocale('en-US');
+    const enSave = m.common_save();
+    expect(enSave).toBe(getMessages('en-US').common_save());
+    expect(isPortalLocaleLoaded('en-US')).toBe(true);
+
+    await setPortalLocale('zh-CN');
+    expect(m.common_save()).toBe(getMessages('zh-CN').common_save());
+    expect(m.common_save()).not.toBe(enSave);
+
+    await setPortalLocale('en-US');
+    expect(m.common_save()).toBe(enSave);
+
+    // Fresh module instance loads only the requested locale on demand.
+    vi.resetModules();
+    const fresh = await import('./index');
+    expect(fresh.isPortalLocaleLoaded('en-US')).toBe(false);
+    expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
+    expect(fresh.isPortalLocaleLoaded('ja-JP')).toBe(false);
+
+    await fresh.preloadPortalLocale('ja-JP');
+    expect(fresh.isPortalLocaleLoaded('ja-JP')).toBe(true);
+    expect(fresh.isPortalLocaleLoaded('en-US')).toBe(false);
+    expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
+    expect(JAPANESE_SCRIPT_RE.test(fresh.getMessages('ja-JP').common_cancel())).toBe(true);
+
+    await fresh.setPortalLocale('zh-CN');
+    expect(fresh.getActiveLocale()).toBe('zh-CN');
+    expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
+    expect(HAN_SCRIPT_RE.test(fresh.m.common_save())).toBe(true);
+  });
+
+  it('awaits registered external locale loaders before committing active locale switches and guards superseded switches', async () => {
+    setActiveLocale('en-US');
+    const hostLoaded = new Set<Locale>(['en-US']);
+    const pending = new Map<Locale, () => void>();
+    const loadCalls: Locale[] = [];
+
+    const unregister = registerPortalLocaleLoader({
+      isLoaded: (locale) => hostLoaded.has(locale),
+      load: (locale) => {
+        loadCalls.push(locale);
+        if (hostLoaded.has(locale)) {
+          return Promise.resolve();
+        }
+        return new Promise<void>((resolve) => {
+          pending.set(locale, () => {
+            hostLoaded.add(locale);
+            resolve();
+          });
+        });
+      },
+    });
+
+    try {
+      expect(isPortalLocaleLoaded('en-US')).toBe(true);
+      expect(isPortalLocaleLoaded('zh-CN')).toBe(false);
+      expect(isPortalLocaleLoaded('ja-JP')).toBe(false);
+
+      // Start switching to zh-CN; active locale must stay en-US until external loader settles.
+      const zhSwitch = setPortalLocale('zh-CN');
+      expect(getActiveLocale()).toBe('en-US');
+      expect(loadCalls).toEqual(['zh-CN']);
+
+      // Supersede with ja-JP before zh-CN finishes.
+      const jaSwitch = setPortalLocale('ja-JP');
+      expect(getActiveLocale()).toBe('en-US');
+      expect(loadCalls).toEqual(['zh-CN', 'ja-JP']);
+
+      // Resolving superseded zh-CN must not commit zh-CN over pending ja-JP.
+      pending.get('zh-CN')?.();
+      await zhSwitch;
+      expect(getActiveLocale()).toBe('en-US');
+      expect(isPortalLocaleLoaded('zh-CN')).toBe(true);
+
+      // Resolving ja-JP commits ja-JP atomically.
+      pending.get('ja-JP')?.();
+      await jaSwitch;
+      expect(getActiveLocale()).toBe('ja-JP');
+      expect(isPortalLocaleLoaded('ja-JP')).toBe(true);
+
+      // Switching back to an already-loaded locale commits synchronously.
+      void setPortalLocale('zh-CN');
+      expect(getActiveLocale()).toBe('zh-CN');
+    } finally {
+      unregister();
+    }
+
+    expect(isPortalLocaleLoaded('en-US')).toBe(true);
+    expect(isPortalLocaleLoaded('zh-CN')).toBe(true);
+    expect(isPortalLocaleLoaded('ja-JP')).toBe(true);
   });
 });

@@ -11,6 +11,7 @@ import {
   readTabTeamRecord,
   readUserLastTeamId,
   removeUserLastTeamId,
+  resolveTargetTeam,
   resolveTargetTeamId,
   selectDefaultTeamId,
   setActiveTeamId,
@@ -160,21 +161,59 @@ describe('teamStore two-layer storage and team resolution', () => {
   it('parses and strips ?team_id= cleanly without touching other query params or hash', () => {
     expect(readExplicitTeamIdFromSearch('?foo=1&team_id=tm_target&bar=2')).toBe('tm_target');
     expect(readExplicitTeamIdFromSearch('')).toBeNull();
-    expect(buildHrefWithoutTeamId('https://app.example/?foo=1&team_id=tm_target#settings/team')).toBe(
-      '/?foo=1#settings/team',
+    expect(buildHrefWithoutTeamId('https://app.example/settings/team?foo=1&team_id=tm_target#team.members')).toBe(
+      '/settings/team?foo=1#team.members',
     );
     expect(buildHrefWithoutTeamId('https://app.example/?foo=1')).toBeNull();
 
-    window.history.replaceState(null, '', '/?foo=1&team_id=tm_target#settings/team');
+    window.history.replaceState(null, '', '/settings/team?foo=1&team_id=tm_target#team.members');
     let delegatedHref: string | null = null;
     stripExplicitTeamIdFromLocation((nextHref) => {
       delegatedHref = nextHref;
     });
-    expect(delegatedHref).toBe('/?foo=1#settings/team');
+    expect(delegatedHref).toBe('/settings/team?foo=1#team.members');
 
     stripExplicitTeamIdFromLocation();
-    expect(window.location.pathname).toBe('/');
+    expect(window.location.pathname).toBe('/settings/team');
     expect(window.location.search).toBe('?foo=1');
-    expect(window.location.hash).toBe('#settings/team');
+    expect(window.location.hash).toBe('#team.members');
+  });
+
+  it('reports explicitTeamDenied when ?team_id= is inaccessible while preserving the current valid team', () => {
+    const healthyA = makeMembership('tm_a');
+    const healthyB = makeMembership('tm_b');
+
+    expect(
+      resolveTargetTeam({
+        userId: 'usr_1',
+        teams: [healthyA, healthyB],
+        multiTenant: true,
+        currentActiveTeamId: 'tm_a',
+        currentOwnerUserId: 'usr_1',
+        explicitTeamId: 'tm_foreign',
+      }),
+    ).toEqual({ teamId: 'tm_a', explicitTeamDenied: true });
+
+    expect(
+      resolveTargetTeam({
+        userId: 'usr_1',
+        teams: [healthyA, healthyB],
+        multiTenant: true,
+        currentActiveTeamId: 'tm_a',
+        currentOwnerUserId: 'usr_1',
+        explicitTeamId: 'tm_b',
+      }),
+    ).toEqual({ teamId: 'tm_b', explicitTeamDenied: false });
+
+    expect(
+      resolveTargetTeam({
+        userId: 'usr_1',
+        teams: [healthyA],
+        multiTenant: false,
+        currentActiveTeamId: 'tm_a',
+        currentOwnerUserId: 'usr_1',
+        explicitTeamId: 'tm_other',
+      }),
+    ).toEqual({ teamId: 'tm_a', explicitTeamDenied: true });
   });
 });

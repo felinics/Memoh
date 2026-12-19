@@ -7,6 +7,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  useLocation,
 } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
@@ -17,6 +18,7 @@ import { InvitePage } from './InvitePage';
 const mocks = vi.hoisted(() => ({
   getMe: vi.fn<() => Promise<unknown>>(),
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  logout: vi.fn<() => Promise<unknown>>(),
   inspectTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
   acceptTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
   declineTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -24,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#shared/api/clients', () => ({
   accountClient: { getMe: mocks.getMe },
+  authClient: { logout: mocks.logout },
   siteClient: { getSiteMeta: mocks.getSiteMeta },
   teamClient: {
     inspectTeamInvitation: mocks.inspectTeamInvitation,
@@ -52,6 +55,11 @@ function apiError(overrides: Partial<ConstructorParameters<typeof MemohApiError>
 const unauthenticated = () =>
   apiError({ kind: 'unauthenticated', code: 'auth.unauthenticated', status: 401, message: 'Session expired' });
 
+function LoginEcho() {
+  const location = useLocation();
+  return <div data-testid="login-route">{`${location.pathname}${location.searchStr}`}</div>;
+}
+
 function renderInvitePage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
@@ -60,13 +68,18 @@ function renderInvitePage() {
     path: '/teams/invites/$token',
     component: InvitePage,
   });
+  const loginRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login',
+    component: LoginEcho,
+  });
   const homeRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
     component: () => <div data-testid="home-route">Home</div>,
   });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([inviteRoute, homeRoute]),
+    routeTree: rootRoute.addChildren([inviteRoute, loginRoute, homeRoute]),
     history: createMemoryHistory({ initialEntries: ['/teams/invites/tok_123'] }),
   });
 
@@ -88,6 +101,7 @@ describe('InvitePage session resolution', () => {
       supportedLocales: ['en-US'],
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'] },
     });
+    mocks.logout.mockResolvedValue({});
     mocks.inspectTeamInvitation.mockResolvedValue({
       teamName: 'Acme Corp',
       teamSlug: 'acme',
@@ -163,6 +177,40 @@ describe('InvitePage session resolution', () => {
         expect(toastErrorSpy).toHaveBeenCalledTimes(1);
       });
       expect(screen.getByRole('button', { name: 'Accept invitation' })).toBeTruthy();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('runs confirmed logout and navigates to /login with return_to when switching accounts while signed in', async () => {
+    mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'alice@example.com' } });
+
+    renderInvitePage();
+
+    const switchBtn = await screen.findByRole('button', { name: 'Sign in with another account' });
+    fireEvent.click(switchBtn);
+
+    const loginRoute = await screen.findByTestId('login-route');
+    expect(mocks.logout).toHaveBeenCalledTimes(1);
+    expect(loginRoute.textContent).toBe('/login?return_to=%2Fteams%2Finvites%2Ftok_123&invite_token=tok_123');
+  });
+
+  it('keeps the user on InvitePage and toasts a retryable error if switching accounts fails with 5xx', async () => {
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'alice@example.com' } });
+      mocks.logout.mockRejectedValueOnce(apiError({ status: 500, requestId: 'req_inv_logout' }));
+
+      renderInvitePage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Sign in with another account' }));
+
+      await waitFor(() => {
+        expect(toastErrorSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(toastErrorSpy.mock.calls[0]?.[0]).toContain('You may still be signed in. Try signing out again.');
+      expect(screen.queryByTestId('login-route')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Sign in with another account' })).toBeTruthy();
     } finally {
       toastErrorSpy.mockRestore();
     }

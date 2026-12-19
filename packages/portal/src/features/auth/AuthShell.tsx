@@ -1,7 +1,9 @@
 import { CalloutBanner, cn } from '@memoh/ui';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useSystemThemeFollow, useThemeMode } from '#shared/theme/colorMode';
 import { Avatar3D } from './Avatar3D';
+
+export type AuthFlowDirection = 'initial' | 'forward' | 'back';
 
 export interface AuthShellProps {
   readonly headline: string;
@@ -10,8 +12,14 @@ export interface AuthShellProps {
   readonly unmaskSubtitle?: boolean;
   readonly noticeText?: string | null;
   readonly noticeTone?: 'info' | 'warning' | 'danger' | 'ok';
-  /** Key passed to the animated flow container so stage transitions fade in cleanly. */
+  /** Key passed to the animated flow container so stage transitions animate cleanly. */
   readonly flowKey?: string;
+  /** Direction of the stage transition for forward/back vertical motion. */
+  readonly flowDirection?: AuthFlowDirection;
+  /** Optional top-left chrome slot (e.g., email-step back button). */
+  readonly topLeft?: ReactNode;
+  /** Optional top-right chrome slot (e.g., pre-login language switcher). */
+  readonly topRight?: ReactNode;
   /** True during the brief post-authentication exit animation (bots show happy eyes). */
   readonly exiting?: boolean;
   /** True while a page-leaving redirect or initial boot fetch is in progress. */
@@ -66,11 +74,20 @@ export function AuthShell({
   noticeText,
   noticeTone = 'warning',
   flowKey,
+  flowDirection = 'initial',
+  topLeft,
+  topRight,
   exiting = false,
   busy = false,
   children,
 }: AuthShellProps) {
   useSystemThemeFollow();
+
+  const sectionRef = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const previousSectionTopRef = useRef<number | null>(null);
+  const previousLayoutKeyRef = useRef<string | null>(null);
+  const hasSubtitle = Boolean(subtitle);
 
   // Text inputs can match :focus-visible even after a pointer click; track Tab vs pointer so
   // keyboard users still get a crisp focus border while mouse clicks stay calm.
@@ -88,45 +105,108 @@ export function AuthShell({
     };
   }, []);
 
+  const layoutKey = `${flowKey}\0${headline}\0${hasSubtitle ? '1' : '0'}`;
+
+  // FLIP the auth header when the centered section shifts vertically between stages.
+  useLayoutEffect(() => {
+    if (previousLayoutKeyRef.current === layoutKey) {
+      return undefined;
+    }
+    previousLayoutKeyRef.current = layoutKey;
+    const section = sectionRef.current;
+    const header = headerRef.current;
+    if (!section || !header || typeof header.animate !== 'function') {
+      return undefined;
+    }
+    const top = section.offsetTop;
+    const previous = previousSectionTopRef.current;
+    previousSectionTopRef.current = top;
+    if (previous === null || previous === top || prefersReducedMotion()) {
+      return undefined;
+    }
+    const motion = header.animate([{ transform: `translateY(${previous - top}px)` }, { transform: 'translateY(0)' }], {
+      duration: 280,
+      easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
+    });
+    return () => motion.cancel();
+  }, [layoutKey]);
+
   return (
     <main
       aria-busy={busy || exiting || undefined}
       className={cn(
-        'relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-surface px-6 pt-[calc(var(--safe-top,0px)+54px)] pb-[calc(var(--safe-bottom,0px)+56px)] text-ink dark:bg-page',
+        'relative flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-surface px-6 pt-[calc(var(--safe-top,0px)+54px)] pb-[calc(var(--safe-bottom,0px)+24px)] text-ink max-md:bg-page md:pb-[calc(var(--safe-bottom,0px)+56px)] dark:bg-page',
         exiting && 'cursor-not-allowed',
       )}
     >
+      {topLeft && (
+        <div
+          className={cn(
+            'absolute top-[calc(var(--safe-top,0px)+12px)] left-3 z-20 md:left-5 motion-safe:transition-opacity motion-safe:duration-[175ms] motion-safe:ease-out',
+            exiting && 'pointer-events-none opacity-0',
+          )}
+        >
+          {topLeft}
+        </div>
+      )}
+
+      {topRight && (
+        <div
+          className={cn(
+            'absolute top-[calc(var(--safe-top,0px)+12px)] right-3 z-20 md:right-5 motion-safe:transition-opacity motion-safe:duration-[175ms] motion-safe:ease-out',
+            exiting && 'pointer-events-none opacity-0',
+          )}
+        >
+          {topRight}
+        </div>
+      )}
+
       <section
+        ref={sectionRef}
         data-keyboard-focus={keyboardFocus || undefined}
         className={cn(
           'login-scope relative w-full max-w-[340px] motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
           exiting ? 'scale-[0.88] opacity-0' : 'scale-100 opacity-100',
         )}
       >
-        <LoginBots complete={exiting} />
+        <header ref={headerRef}>
+          <LoginBots complete={exiting} />
 
-        <h1
-          data-sentry-unmask=""
-          className={cn('login-headline text-center', subtitle ? 'mb-2' : 'mb-[25px] dark:mb-[34px]')}
-        >
-          {headline}
-        </h1>
+          <h1
+            key={headline}
+            data-sentry-unmask=""
+            className={cn(
+              'login-headline login-title-enter text-center',
+              hasSubtitle ? 'mb-[11px] dark:mb-[20px]' : 'mb-[25px] dark:mb-[34px]',
+            )}
+          >
+            {headline}
+          </h1>
 
-        <div key={flowKey} className="login-flow flex min-h-[130px] w-full flex-col dark:min-h-[198px]">
-          {subtitle && (
-            <div
-              data-sentry-unmask={unmaskSubtitle ? '' : undefined}
-              className={cn(
-                'mb-5',
-                typeof subtitle === 'string'
-                  ? 'text-center text-[14px] leading-relaxed text-ink-2'
-                  : 'flex w-full justify-center',
+          <div className="login-collapse login-collapse--always" inert={!hasSubtitle || undefined}>
+            <div>
+              {subtitle && (
+                <div
+                  data-sentry-unmask={unmaskSubtitle ? '' : undefined}
+                  className={cn(
+                    'pt-0.5 pb-5',
+                    typeof subtitle === 'string'
+                      ? 'text-center text-[14px] leading-relaxed text-ink-2'
+                      : 'flex w-full justify-center',
+                  )}
+                >
+                  {subtitle}
+                </div>
               )}
-            >
-              {subtitle}
             </div>
-          )}
+          </div>
+        </header>
 
+        <div
+          key={flowKey}
+          data-direction={flowDirection}
+          className="login-flow flex min-h-[164px] w-full flex-col dark:min-h-[198px]"
+        >
           {noticeText && (
             <CalloutBanner tone={noticeTone} className="mb-4 w-full">
               <span data-sentry-unmask="">{noticeText}</span>

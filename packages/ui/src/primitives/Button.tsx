@@ -5,32 +5,33 @@ import { cn } from './cn';
 import { Spinner } from './Spinner';
 
 export const buttonVariants = cva(
-  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-medium whitespace-nowrap select-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/40 disabled:pointer-events-none disabled:opacity-45 data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
+  'inline-flex shrink-0 cursor-pointer items-center justify-center font-[450] whitespace-nowrap select-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-page disabled:pointer-events-none disabled:opacity-40 data-[disabled]:pointer-events-none data-[disabled]:opacity-40',
   {
     variants: {
       variant: {
-        primary: 'bg-send-neutral text-send-neutral-ink hover:opacity-90 active:opacity-80',
+        primary: 'bg-send-neutral text-send-neutral-ink hover:bg-action-hover active:bg-action-press',
         secondary:
-          'border border-control-border bg-control text-ink hover:border-control-border-hover hover:bg-control-hover',
-        ghost: 'text-ink-2 hover:bg-hover hover:text-ink active:bg-press',
-        danger: 'bg-danger text-danger-ink hover:opacity-90 active:opacity-80',
-        dangerGhost: 'text-danger hover:bg-danger/10 active:bg-danger/15',
+          'border border-[color:var(--secondary-btn-border,var(--card-border))] bg-[color:var(--secondary-btn-bg,var(--raised))] text-ink hover:border-[color:var(--secondary-btn-border-hover,var(--card-border-hover))] hover:bg-[color:var(--secondary-btn-hover,var(--hover))] active:bg-[color:var(--secondary-btn-active,var(--press))]',
+        ghost:
+          'bg-transparent font-normal text-ink-2 hover:bg-hover hover:text-ink active:bg-press data-[popup-open]:bg-hover data-[popup-open]:text-ink',
+        danger: 'bg-danger text-danger-ink hover:bg-action-hover active:bg-action-press',
+        dangerGhost: 'bg-transparent text-danger hover:bg-danger/10 active:bg-danger/15',
       },
       size: {
-        xs: 'h-7 gap-1 px-2.5 text-[12px]',
-        sm: 'h-8 gap-1.5 px-3 text-[13px]',
-        md: 'h-9 gap-2 px-3.5 text-[13.5px]',
-        lg: 'h-10 gap-2 px-4 text-[14px]',
+        xs: 'h-7 gap-1 px-3 text-[12.5px]',
+        sm: 'h-8 gap-1.5 px-3.5 text-[13.5px]',
+        md: 'h-9 gap-2 px-4.5 text-[14px]',
+        lg: 'h-10 gap-2 px-5 text-[14.5px]',
       },
       shape: {
-        rounded: 'rounded-[var(--radius-control)]',
         pill: 'rounded-full',
+        rounded: 'rounded-control',
       },
     },
     defaultVariants: {
       variant: 'secondary',
       size: 'md',
-      shape: 'rounded',
+      shape: 'pill',
     },
   },
 );
@@ -59,7 +60,7 @@ export function Button({
   ref,
   ...rest
 }: ButtonProps) {
-  const spinnerSize = size === 'xs' ? 'xs' : 'sm';
+  const spinnerSize = size === 'xs' ? 'xs' : size === 'sm' ? 'sm' : 'md';
   const effectiveDisabled = disabled || loading;
 
   return (

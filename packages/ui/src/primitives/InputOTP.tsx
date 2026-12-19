@@ -11,6 +11,7 @@ export interface InputOTPProps extends Omit<
   readonly onChange?: (value: string) => void;
   readonly onValueChange?: (value: string) => void;
   readonly onComplete?: (value: string) => void;
+  /** Optional visual separator index when rendering default slots (e.g. `3` renders `XXX - XXX`). */
   readonly separatorAfter?: number;
   readonly invalid?: boolean;
   readonly className?: string;
@@ -20,7 +21,8 @@ export interface InputOTPProps extends Omit<
 
 /**
  * Segmented one-time code input built on Base UI `OTPField`.
- * Supports full-code paste, Backspace retreat, ArrowLeft/ArrowRight navigation, and `one-time-code` autofill.
+ * Supports full-code paste, Backspace retreat, ArrowLeft/ArrowRight navigation,
+ * `inputMode="numeric"` for numeric codes, and `one-time-code` autofill on slot 0.
  */
 export function InputOTP({
   maxLength,
@@ -42,6 +44,7 @@ export function InputOTP({
 }: InputOTPProps) {
   const resolvedLength = maxLength ?? length ?? 6;
   const isInvalid = invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== 'false');
+  const slotInputMode = validationType === 'numeric' ? 'numeric' : undefined;
 
   function renderDefaultSlots() {
     if (separatorAfter && separatorAfter > 0 && separatorAfter < resolvedLength) {
@@ -49,13 +52,23 @@ export function InputOTP({
         <>
           <InputOTPGroup>
             {Array.from({ length: separatorAfter }, (_, idx) => (
-              <InputOTPSlot key={idx} invalid={isInvalid} />
+              <InputOTPSlot
+                key={idx}
+                invalid={isInvalid}
+                inputMode={slotInputMode}
+                autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+              />
             ))}
           </InputOTPGroup>
           <InputOTPSeparator />
           <InputOTPGroup>
             {Array.from({ length: resolvedLength - separatorAfter }, (_, idx) => (
-              <InputOTPSlot key={separatorAfter + idx} invalid={isInvalid} />
+              <InputOTPSlot
+                key={separatorAfter + idx}
+                invalid={isInvalid}
+                inputMode={slotInputMode}
+                autoComplete="off"
+              />
             ))}
           </InputOTPGroup>
         </>
@@ -65,7 +78,12 @@ export function InputOTP({
     return (
       <InputOTPGroup>
         {Array.from({ length: resolvedLength }, (_, idx) => (
-          <InputOTPSlot key={idx} invalid={isInvalid} />
+          <InputOTPSlot
+            key={idx}
+            invalid={isInvalid}
+            inputMode={slotInputMode}
+            autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+          />
         ))}
       </InputOTPGroup>
     );
@@ -120,7 +138,7 @@ export function InputOTPSlot({ invalid = false, className, ref, ...rest }: Input
       aria-invalid={invalid || undefined}
       data-slot="input-otp-slot"
       className={cn(
-        'h-11 w-10 rounded-[var(--radius-control)] border border-control-border bg-control text-center font-mono text-[16px] font-medium text-ink tabular-nums outline-none hover:border-control-border-hover focus:border-control-border-focus focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-45 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45',
+        'h-11 w-10 rounded-control border border-control-border bg-control text-center font-mono text-[16px] font-medium text-ink tabular-nums outline-none hover:border-control-border-hover focus:border-control-border-focus focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-45 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45',
         invalid && 'border-danger focus:border-danger focus:ring-danger/25',
         className,
       )}
@@ -137,7 +155,7 @@ export function InputOTPSeparator({ className, ref, ...rest }: InputOTPSeparator
       ref={ref}
       aria-hidden="true"
       data-slot="input-otp-separator"
-      className={cn('h-0.5 w-2 rounded-full bg-line-strong', className)}
+      className={cn('h-0.5 w-2 shrink-0 rounded-full bg-line-strong', className)}
       {...rest}
     />
   );

@@ -6,6 +6,8 @@ import {
   CopyButton,
   CursorPagination,
   Dialog,
+  DialogBody,
+  DialogFooter,
   FieldStack,
   Input,
   Select,
@@ -16,7 +18,7 @@ import {
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useMemo, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { teamClient } from '#shared/api/clients';
@@ -253,7 +255,13 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
                       key={inv.id}
                       stack="sm"
                       label={inv.email}
-                      description={`${formatTeamRoleLabel(inv.role, m)} · ${formatInvitationStatusLabel(inv.status, m)} · ${formatDateTime(inv.expiresAt, locale)}`}
+                      description={
+                        <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          <span>{formatTeamRoleLabel(inv.role, m)}</span>
+                          <span>{formatInvitationStatusLabel(inv.status, m)}</span>
+                          <span>{formatDateTime(inv.expiresAt, locale)}</span>
+                        </span>
+                      }
                     >
                       {canManageTeam && inv.status.toUpperCase() === 'PENDING' && (
                         <div className="flex items-center gap-1.5">
@@ -293,64 +301,78 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
         onOpenChange={handleDialogChange}
         title={<span data-sentry-unmask="">{m.team_inviteMember()}</span>}
         closeLabel={m.common_close()}
+        mobilePresentation="sheet"
         loading={createInvitationMutation.isPending}
       >
         {manualInviteUrl ? (
-          <div className="flex flex-col gap-3">
-            <CalloutBanner tone="info">
-              <span data-sentry-unmask="">{m.team_manualInviteLinkNotice()}</span>
-            </CalloutBanner>
-            <div
-              data-sentry-block=""
-              className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12px]"
-            >
-              <span className="min-w-0 flex-1 break-all select-text">{manualInviteUrl}</span>
-              <CopyButton value={manualInviteUrl} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
-            </div>
-            <div className="flex justify-end">
+          <>
+            <DialogBody className="flex flex-col gap-3">
+              <CalloutBanner tone="info">
+                <span data-sentry-unmask="">{m.team_manualInviteLinkNotice()}</span>
+              </CalloutBanner>
+              <div
+                data-sentry-block=""
+                className="flex items-center gap-2 rounded-[var(--radius-control)] border border-line bg-inset px-3 py-2 font-mono text-[12px]"
+              >
+                <span className="min-w-0 flex-1 break-all select-text">{manualInviteUrl}</span>
+                <CopyButton value={manualInviteUrl} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
+              </div>
+            </DialogBody>
+            <DialogFooter>
               <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => handleDialogChange(false)}>
                 {m.common_close()}
               </Button>
-            </div>
-          </div>
+            </DialogFooter>
+          </>
         ) : (
           <form
-            className="flex flex-col gap-3.5"
+            className="flex min-h-0 flex-1 flex-col"
             noValidate
             onSubmit={(event) => void handleSubmit((values) => createInvitationMutation.mutate(values))(event)}
           >
-            <FieldStack
-              label={<span data-sentry-unmask="">{m.auth_emailLabel()}</span>}
-              htmlFor={inviteEmailId}
-              error={errors.email?.message}
-              required
-            >
-              <Input
-                id={inviteEmailId}
-                type="email"
-                placeholder={m.team_inviteEmailPlaceholder()}
-                disabled={createInvitationMutation.isPending}
-                aria-invalid={Boolean(errors.email)}
-                {...register('email')}
-              />
-            </FieldStack>
-            <FieldStack
-              label={<span data-sentry-unmask="">{m.team_inviteRoleLabel()}</span>}
-              htmlFor={inviteRoleId}
-              error={errors.role?.message}
-            >
-              <Select
-                id={inviteRoleId}
-                disabled={createInvitationMutation.isPending}
-                aria-invalid={Boolean(errors.role)}
-                options={[
-                  { value: 'MEMBER', label: formatTeamRoleLabel('MEMBER', m) },
-                  { value: 'ADMIN', label: formatTeamRoleLabel('ADMIN', m) },
-                ]}
-                {...register('role')}
-              />
-            </FieldStack>
-            <div className="flex justify-end gap-2 pt-1">
+            <DialogBody className="flex flex-col gap-3.5">
+              <FieldStack
+                label={<span data-sentry-unmask="">{m.auth_emailLabel()}</span>}
+                htmlFor={inviteEmailId}
+                error={errors.email?.message}
+                required
+              >
+                <Input
+                  id={inviteEmailId}
+                  type="email"
+                  placeholder={m.team_inviteEmailPlaceholder()}
+                  disabled={createInvitationMutation.isPending}
+                  aria-invalid={Boolean(errors.email)}
+                  {...register('email')}
+                />
+              </FieldStack>
+              <FieldStack
+                label={<span data-sentry-unmask="">{m.team_inviteRoleLabel()}</span>}
+                htmlFor={inviteRoleId}
+                error={errors.role?.message}
+              >
+                <Controller
+                  control={control}
+                  name="role"
+                  render={({ field }) => (
+                    <Select
+                      id={inviteRoleId}
+                      name={field.name}
+                      aria-label={m.team_inviteRoleLabel()}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      disabled={createInvitationMutation.isPending}
+                      aria-invalid={Boolean(errors.role)}
+                      options={[
+                        { value: 'MEMBER', label: formatTeamRoleLabel('MEMBER', m) },
+                        { value: 'ADMIN', label: formatTeamRoleLabel('ADMIN', m) },
+                      ]}
+                    />
+                  )}
+                />
+              </FieldStack>
+            </DialogBody>
+            <DialogFooter>
               <Button
                 variant="secondary"
                 size="sm"
@@ -370,7 +392,7 @@ export function TeamInvitationsCard({ canManageTeam, inviteOpen, onInviteOpenCha
               >
                 {m.team_inviteMember()}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         )}
       </Dialog>

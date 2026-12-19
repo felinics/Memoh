@@ -1,10 +1,18 @@
 import { SegmentedTabs } from '@memoh/ui';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { accountClient } from '#shared/api/clients';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { FEATURE_IAM_EMAIL_CHANGE, hasSiteFeature, parseAuthCapabilities } from '#shared/auth/capabilities';
 import { useMeQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { DeepLinkAnchor } from '#shared/deeplink/DeepLinkAnchor';
+import {
+  inferAccountTabFromSearch,
+  parseAccountSettingsSearch,
+  searchStrToRecord,
+  type OssAccountTab,
+} from '#shared/deeplink/catalog';
+import { buildHrefWithUpdatedSearch, useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
 import { useMessages } from '#shared/i18n';
 import { DangerZoneCard } from './DangerZoneCard';
 import { EmailChangeCard } from './EmailChangeCard';
@@ -15,11 +23,38 @@ import { PersonalTokensCard } from './PersonalTokensCard';
 import { ProfileCard } from './ProfileCard';
 import { SessionsCard } from './SessionsCard';
 
-type AccountTab = 'profile' | 'security' | 'tokens';
-
 export function AccountSection() {
   const m = useMessages();
-  const [tab, setTab] = useState<AccountTab>('profile');
+  const location = useOptionalPortalLocation();
+  const [localTab, setLocalTab] = useState<OssAccountTab>('profile');
+
+  const parsedSearch = location.hasRouter ? parseAccountSettingsSearch(searchStrToRecord(location.searchStr)) : {};
+  const tab: OssAccountTab = location.hasRouter ? inferAccountTabFromSearch(parsedSearch) : localTab;
+  const mfaSetupModalRequested = location.hasRouter && parsedSearch.modal === 'mfa-setup';
+
+  const handleTabChange = useCallback(
+    (nextTab: OssAccountTab) => {
+      if (!location.hasRouter) {
+        setLocalTab(nextTab);
+        return;
+      }
+      const nextHref = buildHrefWithUpdatedSearch(location.href, {
+        tab: nextTab === 'profile' ? null : nextTab,
+        modal: nextTab === 'security' ? parsedSearch.modal : null,
+      });
+      location.navigateHref(nextHref, { replace: true });
+    },
+    [location, parsedSearch.modal],
+  );
+
+  const handleClearModal = useCallback(() => {
+    if (!location.hasRouter) return;
+    const nextHref = buildHrefWithUpdatedSearch(location.href, { modal: null });
+    if (nextHref !== location.href) {
+      location.navigateHref(nextHref, { replace: true });
+    }
+  }, [location]);
+
   const meQuery = useMeQuery();
   const siteMetaQuery = useSiteMetaQuery();
   const mfaQuery = useQuery({
@@ -35,9 +70,9 @@ export function AccountSection() {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <SegmentedTabs<AccountTab>
+        <SegmentedTabs<OssAccountTab>
           value={tab}
-          onValueChange={setTab}
+          onValueChange={handleTabChange}
           items={[
             { value: 'profile', label: <span data-sentry-unmask="">{m.account_tabProfile()}</span> },
             { value: 'security', label: <span data-sentry-unmask="">{m.account_tabSecurity()}</span> },
@@ -48,16 +83,22 @@ export function AccountSection() {
 
       {tab === 'profile' && (
         <div className="flex flex-col gap-6">
-          <ProfileCard
-            key={`${user?.id ?? 'anon'}:${user?.displayName ?? ''}:${user?.locale ?? ''}`}
-            user={user}
-            showEmailRow={!siteMetaQuery.isPending && !emailChangeEnabled}
-            loading={meQuery.isPending}
-            error={meQuery.isError ? meQuery.error : null}
-            retrying={meQuery.isFetching}
-            onRetry={() => void meQuery.refetch()}
-          />
-          {!siteMetaQuery.isPending && emailChangeEnabled && <EmailChangeCard currentEmail={user?.email} />}
+          <DeepLinkAnchor id="account.profile">
+            <ProfileCard
+              key={`${user?.id ?? 'anon'}:${user?.displayName ?? ''}:${user?.locale ?? ''}`}
+              user={user}
+              showEmailRow={!siteMetaQuery.isPending && !emailChangeEnabled}
+              loading={meQuery.isPending}
+              error={meQuery.isError ? meQuery.error : null}
+              retrying={meQuery.isFetching}
+              onRetry={() => void meQuery.refetch()}
+            />
+          </DeepLinkAnchor>
+          {!siteMetaQuery.isPending && emailChangeEnabled && (
+            <DeepLinkAnchor id="account.email">
+              <EmailChangeCard currentEmail={user?.email} />
+            </DeepLinkAnchor>
+          )}
           <OAuthConnectionsCard />
           <DangerZoneCard />
         </div>
@@ -66,22 +107,28 @@ export function AccountSection() {
       {tab === 'security' && (
         <div className="flex flex-col gap-6">
           {!siteMetaQuery.isPending && authCaps.supportsPassword && (
-            <PasswordCard
-              hasPassword={Boolean(mfaQuery.data?.hasPassword)}
-              loading={mfaQuery.isPending}
-              error={mfaQuery.isError ? mfaQuery.error : null}
-              retrying={mfaQuery.isFetching}
-              onRetry={() => void mfaQuery.refetch()}
-            />
+            <DeepLinkAnchor id="account.security.password">
+              <PasswordCard
+                hasPassword={Boolean(mfaQuery.data?.hasPassword)}
+                loading={mfaQuery.isPending}
+                error={mfaQuery.isError ? mfaQuery.error : null}
+                retrying={mfaQuery.isFetching}
+                onRetry={() => void mfaQuery.refetch()}
+              />
+            </DeepLinkAnchor>
           )}
-          <MfaPasskeyCard />
-          <SessionsCard />
+          <MfaPasskeyCard autoOpenSetup={mfaSetupModalRequested} onSetupModalDismiss={handleClearModal} />
+          <DeepLinkAnchor id="account.security.sessions">
+            <SessionsCard />
+          </DeepLinkAnchor>
         </div>
       )}
 
       {tab === 'tokens' && (
         <div className="flex flex-col gap-6">
-          <PersonalTokensCard />
+          <DeepLinkAnchor id="account.tokens">
+            <PersonalTokensCard />
+          </DeepLinkAnchor>
         </div>
       )}
     </div>

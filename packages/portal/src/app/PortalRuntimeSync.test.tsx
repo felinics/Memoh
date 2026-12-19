@@ -116,7 +116,7 @@ describe('PortalRuntimeSync', () => {
 
     setActiveTeamId('team_alpha', { userId: 'user_42', persistPreference: true });
     qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42' } });
-    window.history.replaceState(null, '', '/notifications');
+    window.history.replaceState(null, '', '/notifications?tab=preferences');
 
     render(
       <QueryClientProvider client={qc}>
@@ -147,7 +147,7 @@ describe('PortalRuntimeSync', () => {
       expect(qc.getQueryData(portalQueryKeys.me)).toBeUndefined();
       expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith(null);
       expect(mocks.onLoggedOut).toHaveBeenCalledTimes(1);
-      expect(onNavigate).toHaveBeenCalledWith('/login');
+      expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fnotifications%3Ftab%3Dpreferences');
     });
 
     // Cross-tab account_deleted clears the deleted user's localStorage last-team record.
@@ -176,7 +176,7 @@ describe('PortalRuntimeSync', () => {
       expect(getActiveTeamId()).toBeNull();
       expect(readUserLastTeamId('user_42')).toBeNull();
       expect(mocks.onLoggedOut).toHaveBeenCalledTimes(1);
-      expect(onNavigate).toHaveBeenCalledWith('/login');
+      expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fnotifications%3Ftab%3Dpreferences');
     });
 
     // On public auth paths, sibling tab session-end events must not clear or redirect.

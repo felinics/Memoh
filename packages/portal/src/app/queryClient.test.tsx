@@ -71,6 +71,41 @@ describe('createPortalQueryClient', () => {
     expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount%3Ftab%3Dsessions');
   });
 
+  it('deduplicates redirect, callback, and logout broadcast when parallel GetMe and ListMyTeams both return 401', async () => {
+    window.history.replaceState(null, '', '/');
+    const onNavigate = vi.fn<(url: string) => void>();
+    const onUnauthenticated = vi.fn<() => void>();
+    const setItemSpy = vi.spyOn(window.localStorage, 'setItem');
+    const qc = createPortalQueryClient({
+      onUnauthenticatedNavigate: onNavigate,
+      onUnauthenticated,
+    });
+
+    try {
+      const results = await Promise.allSettled([
+        qc.fetchQuery({
+          queryKey: portalQueryKeys.me,
+          queryFn: () => Promise.reject(makeUnauthenticatedError()),
+          retry: false,
+        }),
+        qc.fetchQuery({
+          queryKey: portalQueryKeys.myTeams,
+          queryFn: () => Promise.reject(makeUnauthenticatedError()),
+          retry: false,
+        }),
+      ]);
+
+      expect(results.every((entry) => entry.status === 'rejected')).toBe(true);
+      expect(onUnauthenticated).toHaveBeenCalledTimes(1);
+      expect(onNavigate).toHaveBeenCalledTimes(1);
+      expect(onNavigate).toHaveBeenCalledWith('/login');
+      const logoutBroadcasts = setItemSpy.mock.calls.filter(([key]) => key === PORTAL_LOGOUT_STORAGE_KEY);
+      expect(logoutBroadcasts).toHaveLength(1);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
   it.each(['/login', '/login/mfa', '/signup/complete', '/teams/invites/tok_1', '/settings/email-change'])(
     'does not clear or redirect when already on public auth path %s',
     async (publicPath) => {

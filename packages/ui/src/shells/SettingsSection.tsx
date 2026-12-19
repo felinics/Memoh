@@ -1,5 +1,7 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { cn } from '../primitives/cn';
+import { GroupedCard } from '../primitives/GroupedCard';
+import { settingsRowDivider, settingsRowSize } from '../primitives/settings-row';
 import { Spinner } from '../primitives/Spinner';
 
 export interface SettingsSectionProps {
@@ -11,6 +13,8 @@ export interface SettingsSectionProps {
   readonly unframed?: boolean;
   readonly className?: string;
   readonly cardClassName?: string;
+  /** Use automatic dividers for custom rows without SettingsRow. */
+  readonly dividerInset?: string;
   readonly footerClassName?: string;
   readonly children: ReactNode;
 }
@@ -24,14 +28,21 @@ export function SettingsSection({
   unframed = false,
   className,
   cardClassName,
+  dividerInset,
   footerClassName,
   children,
 }: SettingsSectionProps) {
   return (
-    <section className={cn('rounded-[var(--radius-card)]', className)}>
+    <section className={cn('rounded-card', className)}>
       {(title || action) && (
-        <div className="mb-1.5 flex min-h-5 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3.5">
-          {title ? <h3 className="cursor-default truncate text-[12.5px] font-medium text-ink-3">{title}</h3> : <span />}
+        <div className="mb-1.5 flex min-h-5 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3.5 md:mb-2">
+          {title ? (
+            <h3 className="cursor-default truncate text-[12.5px] font-medium text-ink-3 md:text-[13px] md:text-ink-2">
+              {title}
+            </h3>
+          ) : (
+            <span />
+          )}
           {action}
         </div>
       )}
@@ -41,23 +52,25 @@ export function SettingsSection({
       {unframed ? (
         children
       ) : (
-        <div
-          className={cn(
-            'overflow-hidden rounded-[var(--radius-card)] border',
-            bordered ? 'border-line bg-transparent' : 'border-card-border bg-surface',
-            cardClassName,
-          )}
+        <GroupedCard
+          data-slot="settings-section-card"
+          bordered={bordered}
+          dividerInset={dividerInset}
+          className={cn('@container/settings-card', bordered && 'bg-transparent', cardClassName)}
         >
           {children}
           {footer !== undefined && footer !== null && (
             <>
-              <div aria-hidden="true" className="mx-4 h-px bg-line" />
-              <div className={cn('flex flex-wrap items-center justify-end gap-2 px-4 py-3', footerClassName)}>
+              <div aria-hidden="true" className="settings-footer-divider mx-3.5 h-px bg-line" />
+              <div
+                data-slot="settings-section-footer"
+                className={cn('flex flex-wrap items-center justify-end gap-2 px-3.5 py-2.5', footerClassName)}
+              >
                 {footer}
               </div>
             </>
           )}
-        </div>
+        </GroupedCard>
       )}
     </section>
   );
@@ -68,6 +81,8 @@ export interface SettingsRowProps {
   readonly divider?: boolean;
   readonly stack?: 'never' | 'sm' | 'always';
   readonly align?: 'center' | 'start';
+  /** Two-line list entries with a short summary and optional 36px icon. */
+  readonly summary?: boolean;
   readonly label?: ReactNode;
   readonly description?: ReactNode;
   readonly leading?: ReactNode;
@@ -99,24 +114,26 @@ export function SettingsRow({
   divider = true,
   stack = 'never',
   align = 'center',
+  summary = false,
   label,
   description,
   leading,
   onClick,
   active = false,
   disabled = false,
-  inset = 'left-4',
-  pad = 'px-4 py-3',
+  inset = 'left-3.5',
+  pad,
   className,
   children,
 }: SettingsRowProps) {
   const hasStructuredHeader = label !== undefined || description !== undefined || leading !== undefined;
 
   const baseClass = cn(
-    'group/row relative flex min-h-[52px] w-full text-left text-[13.5px] text-ink',
+    'group/row relative flex w-full text-left text-[14px] text-ink',
     resolveRowLayoutClass(stack, align),
+    settingsRowSize(summary ? 'summary' : stack === 'always' ? 'stacked' : 'standard'),
     pad,
-    active && 'bg-hover-soft',
+    active && 'settings-row-active',
     disabled && 'pointer-events-none opacity-45',
     className,
   );
@@ -125,11 +142,7 @@ export function SettingsRow({
     first === true ? null : (
       <span
         aria-hidden="true"
-        className={cn(
-          'pointer-events-none absolute top-0 right-4 h-px bg-line [[data-settings-divider=false]+_&]:hidden',
-          first === undefined && 'group-first/row:hidden',
-          inset,
-        )}
+        className={cn(settingsRowDivider, first === undefined && 'group-first/row:hidden', inset)}
       />
     );
 
@@ -139,7 +152,7 @@ export function SettingsRow({
         {leading && <span className="flex shrink-0 items-center">{leading}</span>}
         <RowLabel text={label} sub={description} />
       </div>
-      {children !== undefined && children !== null && (
+      {children !== undefined && children !== null && typeof children !== 'boolean' && (
         <div
           className={cn(stack === 'always' ? 'w-full' : stack === 'sm' ? 'w-full sm:w-auto sm:shrink-0' : 'shrink-0')}
         >
@@ -157,8 +170,9 @@ export function SettingsRow({
         type="button"
         disabled={disabled}
         data-settings-divider={divider ? undefined : 'false'}
+        data-row-summary={summary ? '' : undefined}
         onClick={onClick}
-        className={cn(baseClass, 'cursor-pointer outline-none hover:bg-hover-soft focus-visible:bg-hover-soft')}
+        className={cn(baseClass, 'settings-row-action cursor-pointer outline-none')}
       >
         {hairline}
         {content}
@@ -167,10 +181,35 @@ export function SettingsRow({
   }
 
   return (
-    <div data-settings-divider={divider ? undefined : 'false'} className={baseClass}>
+    <div
+      data-settings-divider={divider ? undefined : 'false'}
+      data-row-summary={summary ? '' : undefined}
+      className={baseClass}
+    >
       {hairline}
       {content}
     </div>
+  );
+}
+
+export interface SettingsRowLinkProps {
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}
+
+/** A full-row detail link with independent sibling controls, without nesting buttons. */
+export function SettingsRowLink({ label, onClick, children }: SettingsRowLinkProps) {
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        onClick={onClick}
+        className="settings-row-action absolute inset-0 cursor-pointer outline-none"
+      />
+      <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-3">{children}</div>
+    </>
   );
 }
 
@@ -183,10 +222,17 @@ export interface RowLabelProps {
 
 export function RowLabel({ text, sub, truncate = false, className }: RowLabelProps) {
   return (
-    <span className={cn('min-w-0 flex-1', className)}>
-      <span className={cn('block leading-snug text-ink', truncate && 'truncate')}>{text}</span>
+    <span className={cn('block min-w-0 flex-1', sub && 'settings-row-caption', className)}>
+      <span className={cn('block leading-[1.35] text-ink', truncate && 'truncate')}>{text}</span>
       {sub && (
-        <span className={cn('mt-0.5 block text-[12px] leading-[1.45] text-ink-3', truncate && 'truncate')}>{sub}</span>
+        <span
+          className={cn(
+            'mt-0.5 block text-[12px] leading-[1.4] text-ink-3 group-data-[row-summary]/row:mt-0 md:text-[13px] md:leading-[1.4] md:text-ink-2',
+            truncate && 'truncate',
+          )}
+        >
+          {sub}
+        </span>
       )}
     </span>
   );

@@ -238,7 +238,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
           {
             category: 'navigation',
             data: {
-              from: '/#settings/account',
+              from: '/settings/account',
               to: '/notifications',
             },
           },
@@ -263,7 +263,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
       to: '/settings/email-change#mc_ecc_[REDACTED]',
     });
     expect(scrubbed.breadcrumbs?.[1]?.data).toEqual({
-      from: '/#settings/account',
+      from: '/settings/account',
       to: '/notifications',
     });
     expect(scrubbed.extra?.cancelUrl).toBe('https://portal.example.test/settings/email-change#mc_ecc_[REDACTED]');

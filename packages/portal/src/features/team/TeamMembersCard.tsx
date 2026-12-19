@@ -115,7 +115,7 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
   return (
     <>
       <SettingsSection
-        title={m.team_membersSection()}
+        title={membersQuery.isSuccess ? `${m.team_membersSection()} (${members.length})` : m.team_membersSection()}
         action={
           canManageTeam ? (
             <SectionAction data-sentry-unmask="" onClick={onOpenInvite}>
@@ -194,20 +194,31 @@ export function TeamMembersCard({ myUserId, myRole, canManageTeam, onOpenInvite 
                       key={member.userId}
                       stack="sm"
                       leading={<Avatar size="sm" name={displayLabel || undefined} />}
-                      label={displayLabel}
+                      label={
+                        isSelf ? (
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <span className="truncate">{displayLabel}</span>
+                            <Badge tone="neutral" data-sentry-unmask="">
+                              {m.team_memberYou()}
+                            </Badge>
+                          </span>
+                        ) : (
+                          displayLabel
+                        )
+                      }
                       description={member.email}
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         {canManageTeam && !isOwner && !isSelf ? (
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex items-center gap-1.5" aria-busy={updatingThisRole || undefined}>
                             {updatingThisRole && <Spinner size="xs" />}
                             <Select
+                              aria-label={m.team_inviteRoleLabel()}
                               value={member.role}
-                              wrapperClassName="w-28"
+                              className="w-28"
                               disabled={memberMutationBusy}
-                              aria-busy={updatingThisRole || undefined}
-                              onChange={(event) =>
-                                updateMemberRoleMutation.mutate({ userId: member.userId, role: event.target.value })
+                              onValueChange={(nextRole) =>
+                                updateMemberRoleMutation.mutate({ userId: member.userId, role: nextRole })
                               }
                               options={[
                                 { value: 'ADMIN', label: formatTeamRoleLabel('ADMIN', m) },

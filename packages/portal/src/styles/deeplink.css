@@ -1,0 +1,51 @@
+/* Semantic deep-link anchor framing and reduced-motion-safe arrival highlight. */
+
+.deeplink-anchor {
+  position: relative;
+  scroll-margin-top: 20px;
+  border-radius: var(--radius-card, 16px);
+  outline: none;
+}
+
+.deeplink-anchor[data-deeplink-highlight='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: deeplink-highlight-fade 1800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes deeplink-highlight-fade {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deeplink-anchor[data-deeplink-highlight='true']::after {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+    animation: deeplink-highlight-reduced 1800ms linear forwards;
+  }
+}
+
+@keyframes deeplink-highlight-reduced {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

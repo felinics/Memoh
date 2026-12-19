@@ -10,8 +10,8 @@ import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { formatOAuthProviderName } from '#shared/auth/labels';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
+import { ossPortalHref } from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
-import { buildSettingsHref } from '#shared/lib/settingsHash';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { OAuthProviderIcon } from '#shared/ui/OAuthProviderIcon';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
@@ -42,7 +42,7 @@ export function OAuthConnectionsCard() {
       runWithStepUp(() =>
         accountClient.beginOAuthLink({
           provider,
-          returnTo: `/${buildSettingsHref('account')}`,
+          returnTo: ossPortalHref.settings('account'),
         }),
       ),
     onMutate(provider) {

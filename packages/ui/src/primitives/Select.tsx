@@ -1,42 +1,186 @@
-import { ChevronDown } from 'lucide-react';
-import type { Ref, SelectHTMLAttributes } from 'react';
+import { Select as BaseSelect } from '@base-ui/react/select';
+import { Check, ChevronDown } from 'lucide-react';
+import type { ReactNode, Ref } from 'react';
 import { cn } from './cn';
+import { useControlSurface } from './field-surface';
+import { returnFocusOnKeyboard } from './focus';
+import { menuPanelClass, menuRowClass } from './Menu';
 
-export interface SelectOption {
-  readonly value: string;
-  readonly label: string;
+const QUIET_TRIGGER_CLASS =
+  'inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-full pr-2 pl-2.5 text-right text-[13.5px] text-ink-2 outline-none select-none hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink data-[popup-open]:bg-hover data-[popup-open]:text-ink disabled:pointer-events-none disabled:opacity-45 data-[disabled]:pointer-events-none data-[disabled]:opacity-45 max-md:h-9 max-md:text-[14px]';
+
+const DEFAULT_TRIGGER_CLASS =
+  'flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-control border border-control-border bg-control px-3 text-left text-[13.5px] text-ink outline-none select-none transition-colors hover:border-control-border-hover hover:bg-control-hover focus-visible:border-control-border-focus data-[popup-open]:border-control-border-focus data-[popup-open]:bg-control-hover disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 max-md:h-[var(--mobile-field-height,2.75rem)] max-md:text-[16px]';
+
+export interface SelectOption<T extends string = string> {
+  readonly value: T;
+  readonly label: ReactNode;
+  readonly triggerLabel?: ReactNode;
+  readonly icon?: ReactNode;
+  readonly trailing?: ReactNode;
   readonly disabled?: boolean;
 }
 
-export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'children'> {
-  readonly options: readonly SelectOption[];
-  readonly wrapperClassName?: string;
-  readonly ref?: Ref<HTMLSelectElement>;
+export type SelectVariant = 'default' | 'quiet';
+
+export interface SelectProps<T extends string = string> {
+  readonly value: T;
+  readonly onValueChange: (value: T) => void;
+  readonly options: readonly SelectOption<T>[];
+  readonly variant?: SelectVariant;
+  readonly placeholder?: string;
+  readonly disabled?: boolean;
+  readonly 'aria-label'?: string;
+  readonly 'aria-invalid'?: boolean | 'true' | 'false' | 'grammar' | 'spelling';
+  readonly 'aria-describedby'?: string;
+  readonly 'aria-labelledby'?: string;
+  readonly 'data-sentry-unmask'?: string;
+  readonly id?: string;
+  readonly name?: string;
+  readonly className?: string;
+  readonly triggerClassName?: string;
+  readonly popupClassName?: string;
+  readonly align?: BaseSelect.Positioner.Props['align'];
+  readonly side?: BaseSelect.Positioner.Props['side'];
+  readonly ref?: Ref<HTMLButtonElement>;
 }
 
-export function Select({ options, className, wrapperClassName, ref, ...rest }: SelectProps) {
+/**
+ * Custom popover single-choice select built on Base UI `Select`.
+ * Supports `'default'` field styling (respecting `BorderlessFields`) and `'quiet'` transparent pill triggers.
+ */
+export function Select<T extends string = string>({
+  value,
+  onValueChange,
+  options,
+  variant = 'default',
+  placeholder,
+  disabled = false,
+  'aria-label': ariaLabel,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': ariaDescribedBy,
+  'aria-labelledby': ariaLabelledBy,
+  'data-sentry-unmask': dataSentryUnmask,
+  id,
+  name,
+  className,
+  triggerClassName,
+  popupClassName,
+  align,
+  side = 'bottom',
+  ref,
+}: SelectProps<T>) {
+  const isInvalid = ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== 'false';
+  const borderlessClass = useControlSurface(isInvalid);
+
+  const selectedOption = options.find((opt) => opt.value === value);
+  const triggerContent = selectedOption?.triggerLabel ?? selectedOption?.label;
+  const isEmpty =
+    triggerContent === undefined ||
+    triggerContent === null ||
+    triggerContent === false ||
+    (typeof triggerContent === 'string' && triggerContent.trim() === '');
+
+  const resolvedAlign = align ?? (variant === 'quiet' ? 'end' : 'start');
+  const resolvedValue: T | null = selectedOption ? value : null;
+
+  const triggerClasses = cn(
+    variant === 'quiet'
+      ? QUIET_TRIGGER_CLASS
+      : [
+          DEFAULT_TRIGGER_CLASS,
+          isInvalid && 'border-danger hover:border-danger focus-visible:border-danger data-[popup-open]:border-danger',
+          borderlessClass,
+        ],
+    className,
+    triggerClassName,
+  );
+
   return (
-    <div className={cn('relative inline-flex w-full items-center', wrapperClassName)}>
-      <select
-        ref={ref}
-        data-slot="select"
-        className={cn(
-          'h-9 w-full cursor-pointer appearance-none rounded-[var(--radius-control)] border border-control-border bg-control bg-none py-1.5 pr-8 pl-3 text-[13.5px] leading-snug text-ink outline-none transition-colors hover:border-control-border-hover focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45',
-          className,
-        )}
-        {...rest}
-      >
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value} disabled={opt.disabled}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown
-        aria-hidden="true"
-        className="pointer-events-none absolute right-2.5 size-4 text-ink-3"
-        strokeWidth={1.75}
+    <BaseSelect.Root<T>
+      value={resolvedValue}
+      name={name}
+      disabled={disabled}
+      onValueChange={(nextValue) => {
+        if (nextValue !== null && nextValue !== value) {
+          onValueChange(nextValue);
+        }
+      }}
+    >
+      <BaseSelect.Trigger
+        id={id}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-invalid={ariaInvalid}
+        aria-describedby={ariaDescribedBy}
+        aria-labelledby={ariaLabelledBy}
+        className={triggerClasses}
+        render={
+          <button
+            ref={ref}
+            type="button"
+            aria-label={ariaLabel}
+            aria-labelledby={ariaLabelledBy}
+            data-slot="select"
+            data-variant={variant}
+            data-sentry-unmask={dataSentryUnmask}
+          >
+            <span
+              data-placeholder={isEmpty ? '' : undefined}
+              className={cn('min-w-0 flex-1 truncate', isEmpty && variant === 'default' && 'text-ink-3')}
+            >
+              {isEmpty ? placeholder : triggerContent}
+            </span>
+            <ChevronDown size={14} strokeWidth={1.65} className="shrink-0 text-ink-3" aria-hidden="true" />
+          </button>
+        }
       />
-    </div>
+
+      <BaseSelect.Portal>
+        <BaseSelect.Positioner
+          side={side}
+          align={resolvedAlign}
+          sideOffset={6}
+          collisionPadding={8}
+          alignItemWithTrigger={false}
+          className="z-50 outline-none"
+        >
+          <BaseSelect.Popup
+            finalFocus={returnFocusOnKeyboard}
+            className={cn(
+              menuPanelClass,
+              'ui-popup max-w-[calc(100vw-24px)]',
+              variant === 'default' ? 'w-[var(--anchor-width)] min-w-[200px]' : 'min-w-[180px]',
+              popupClassName,
+            )}
+          >
+            <BaseSelect.List className="max-h-[min(320px,var(--available-height,320px))] overflow-y-auto overscroll-y-contain outline-none">
+              {options.map((option) => (
+                <BaseSelect.Item
+                  key={option.value}
+                  value={option.value}
+                  disabled={option.disabled}
+                  className={cn(
+                    menuRowClass,
+                    'hover:bg-hover-soft focus-visible:bg-hover-soft data-[disabled]:pointer-events-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover-soft [&:active:not([data-disabled])]:bg-press',
+                  )}
+                >
+                  {option.icon && <span className="flex shrink-0 items-center text-ink/90">{option.icon}</span>}
+                  <BaseSelect.ItemText className="min-w-0 flex-1 truncate">{option.label}</BaseSelect.ItemText>
+                  {option.trailing && (
+                    <span className="flex shrink-0 items-center text-[12.5px] text-ink-3 tabular-nums">
+                      {option.trailing}
+                    </span>
+                  )}
+                  <BaseSelect.ItemIndicator className="flex shrink-0 items-center text-ink-2">
+                    <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                  </BaseSelect.ItemIndicator>
+                </BaseSelect.Item>
+              ))}
+            </BaseSelect.List>
+          </BaseSelect.Popup>
+        </BaseSelect.Positioner>
+      </BaseSelect.Portal>
+    </BaseSelect.Root>
   );
 }

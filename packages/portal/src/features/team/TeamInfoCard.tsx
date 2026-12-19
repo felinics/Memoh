@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   FieldError,
+  InlineCopyText,
   Input,
   SectionAction,
   SettingsRow,
@@ -51,6 +52,8 @@ export interface TeamInfoCardProps {
   readonly error?: unknown;
   readonly retrying?: boolean;
   readonly onRetry?: () => void;
+  /** Optional external handler when CreateTeamDialog is controlled at the parent section level. */
+  readonly onOpenCreateTeam?: () => void;
 }
 
 export function TeamInfoCard({
@@ -62,6 +65,7 @@ export function TeamInfoCard({
   error = null,
   retrying = false,
   onRetry,
+  onOpenCreateTeam,
 }: TeamInfoCardProps) {
   const m = useMessages();
   const { applyFormError } = usePortalErrorFormatter();
@@ -130,7 +134,16 @@ export function TeamInfoCard({
 
   const teamLabel = (team?.displayName || team?.slug || '').trim();
   const createTeamAction = multiTenant ? (
-    <SectionAction data-sentry-unmask="" onClick={() => setCreateTeamOpen(true)}>
+    <SectionAction
+      data-sentry-unmask=""
+      onClick={() => {
+        if (onOpenCreateTeam) {
+          onOpenCreateTeam();
+        } else {
+          setCreateTeamOpen(true);
+        }
+      }}
+    >
       <Plus size={13} />
       {m.team_createTeam()}
     </SectionAction>
@@ -162,6 +175,12 @@ export function TeamInfoCard({
             <div className="flex w-full items-center justify-between py-1">
               <Skeleton className="h-4 w-16" />
               <Skeleton className="h-9 w-56" />
+            </div>
+          </SettingsRow>
+          <SettingsRow>
+            <div className="flex w-full items-center justify-between py-1">
+              <Skeleton className="h-4 w-20" />
+              <Skeleton className="h-4 w-44" />
             </div>
           </SettingsRow>
         </SettingsSection>
@@ -240,11 +259,26 @@ export function TeamInfoCard({
                 <FieldError message={updateForm.formState.errors.slug?.message} />
               </div>
             </SettingsRow>
+            {team?.id && (
+              <SettingsRow label={<span data-sentry-unmask="">{m.team_teamId()}</span>}>
+                <InlineCopyText
+                  value={team.id}
+                  copyLabel={m.common_copy()}
+                  copiedLabel={m.common_copied()}
+                  onCopyResult={(ok) => {
+                    if (ok) toast.success(m.common_copied());
+                  }}
+                  className="max-w-[16rem] text-[12.5px] max-md:max-w-[12rem]"
+                >
+                  {team.id}
+                </InlineCopyText>
+              </SettingsRow>
+            )}
           </SettingsSection>
         </form>
       )}
 
-      {multiTenant && <CreateTeamDialog open={createTeamOpen} onOpenChange={setCreateTeamOpen} />}
+      {multiTenant && !onOpenCreateTeam && <CreateTeamDialog open={createTeamOpen} onOpenChange={setCreateTeamOpen} />}
     </>
   );
 }

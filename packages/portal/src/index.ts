@@ -27,6 +27,11 @@ export {
   PortalNotFound,
   RequireFeatureRole,
   RouteFallback,
+  SettingsIndexRedirect,
+  SettingsRouteBackdrop,
+  createSettingsRoutes,
+  preloadCoreSettingsSections,
+  type CreateSettingsRoutesOptions,
   type LazyRouteProps,
   type RequireFeatureRoleProps,
 } from './app/RoutePrimitives';
@@ -39,6 +44,7 @@ export {
   type SettingsNavGroup,
   type SettingsNavItem,
   type SettingsOverlayProps,
+  type SettingsSectionDescriptor,
 } from './app/SettingsOverlay';
 export { UserAccountMenu, type UserAccountMenuProps } from './app/UserAccountMenu';
 export { createPortalQueryClient, isPublicAuthPath, type CreatePortalQueryClientOptions } from './app/queryClient';
@@ -203,13 +209,22 @@ export {
   type PortalLifecycleHandlers,
 } from './shared/auth/lifecycleContext';
 export {
+  clearSessionLocaleGuard,
+  hasPendingPreLoginLocaleOverride,
+  hasSessionLocaleGuardForUser,
+  persistSignedInLocale,
+  reconcileSignInLocale,
+  resetLoginLocaleState,
+  type PersistSignedInLocaleOptions,
+  type ReconcileSignInLocaleOptions,
+} from './shared/auth/loginLocale';
+export {
   PortalSiteFeatureProvider,
   useSiteFeatureFormatter,
   type PortalSiteFeatureProviderProps,
   type SiteFeatureLabelResolver,
 } from './shared/auth/siteFeatureContext';
 export { buildOAuthStartUrl, type OAuthStartOptions } from './shared/auth/oauth';
-export { sanitizeReturnTo } from './shared/auth/returnTo';
 export {
   CredentialScopePicker,
   resolveExpiryOptionLabel,
@@ -233,17 +248,91 @@ export {
 } from './shared/auth/useAuth';
 
 export {
+  DEFAULT_SETTINGS_SECTION,
+  DeepLinkAnchor,
+  OSS_ACCOUNT_MODALS,
+  OSS_ACCOUNT_TABS,
+  OSS_DEEP_LINK_ANCHORS,
+  OSS_DEEP_LINK_CATALOG,
+  OSS_NOTIFICATIONS_FILTERS,
+  OSS_NOTIFICATIONS_TABS,
+  OSS_SETTINGS_SECTIONS,
+  OSS_TEAM_MODALS,
+  PORTAL_ROUTE_PATHS,
+  PUBLIC_SETTINGS_PATHS,
+  SETTINGS_PATH_PREFIX,
+  buildDeepLinkUrl,
+  buildHrefWithUpdatedSearch,
+  inferAccountTabFromSearch,
+  inferNotificationsTabFromSearch,
+  isOssSettingsSection,
+  ossPortalHref,
+  parseAccountSettingsSearch,
+  parseAppearanceSettingsSearch,
+  parseNotificationsSearch,
+  parseSettingsPathname,
+  parseSettingsRouteSearch,
+  parseTeamSettingsSearch,
+  readSearchString,
+  sanitizeActionPath,
+  sanitizeEnumParam,
+  sanitizeReturnTo,
+  searchStrToRecord,
+  useDeepLinkFocus,
+  useOptionalPortalLocation,
+  type AccountSettingsSearch,
+  type AppearanceSettingsSearch,
+  type DeepLinkAnchorProps,
+  type DeepLinkCatalogEntry,
+  type DeepLinkQuery,
+  type DeepLinkQueryValue,
+  type DeviceHrefQuery,
+  type LoginHrefQuery,
+  type LoginMfaHrefQuery,
+  type NotificationsHrefQuery,
+  type NotificationsSearch,
+  type OptionalPortalLocation,
+  type OssAccountModal,
+  type OssAccountTab,
+  type OssDeepLinkAnchor,
+  type OssNotificationsFilter,
+  type OssNotificationsTab,
+  type OssSettingsSection,
+  type OssTeamModal,
+  type ParsedSettingsPathname,
+  type PortalRoutePath,
+  type PortalSettingsSearch,
+  type SettingsHrefQuery,
+  type TeamSettingsSearch,
+  type UseDeepLinkFocusOptions,
+} from './shared/deeplink';
+
+export {
+  LOGIN_LOCALE_OVERRIDE_KEY,
   SUPPORTED_LOCALES,
+  clearPreLoginLocaleOverride,
+  consumePreLoginLocaleOverride,
+  ensurePortalLocaleLoaded,
   getActiveLocale,
   getMessages,
   initLocale,
+  isPortalLocaleLoaded,
+  m,
+  markPreLoginLocaleOverride,
   normalizeLocale,
+  normalizeLocaleTag,
+  preloadPortalLocale,
+  readPreLoginLocaleOverride,
+  registerPortalLocaleLoader,
   setActiveLocale,
+  setPortalLocale,
   useLocale,
   useMessages,
   type Locale,
   type LocaleDescriptor,
+  type PortalLocaleLoader,
   type PortalMessages,
+  type SupportedLocale,
 } from './shared/i18n';
 
 export {
@@ -257,14 +346,6 @@ export {
   timestampToDate,
 } from './shared/lib/format';
 export { createIdempotencyKey } from './shared/lib/idempotency';
-export {
-  DEFAULT_SETTINGS_SECTION,
-  SETTINGS_HASH_PREFIX,
-  buildSettingsHash,
-  buildSettingsHref,
-  parseSettingsHash,
-  type ParsedSettingsHash,
-} from './shared/lib/settingsHash';
 
 export {
   PORTAL_LOGOUT_STORAGE_KEY,
@@ -289,6 +370,14 @@ export {
 
 export { initThemeMode, setThemeMode, useThemeMode, useThemeStore, type ThemeMode } from './shared/theme/colorMode';
 
+export { MemohToaster } from './shared/feedback/MemohToaster';
+
 export { InlineRefreshErrorBanner, type InlineRefreshErrorBannerProps } from './shared/ui/InlineRefreshErrorBanner';
 export { QueryErrorState, type QueryErrorStateProps } from './shared/ui/QueryErrorState';
 export { SectionErrorBoundary, type SectionErrorBoundaryProps } from './shared/ui/SectionErrorBoundary';
+export {
+  lazyPanel,
+  resetFailedLazyPanels,
+  type LazyPanelComponent,
+  type LazyPanelOptions,
+} from './shared/ui/lazyPanel';

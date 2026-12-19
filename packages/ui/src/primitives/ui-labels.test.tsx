@@ -226,19 +226,25 @@ describe('UiLabelsProvider and @memoh/ui primitives', () => {
     it('forwards React 19 refs for Input, Textarea, and Select', () => {
       const inputRef = createRef<HTMLInputElement>();
       const textareaRef = createRef<HTMLTextAreaElement>();
-      const selectRef = createRef<HTMLSelectElement>();
+      const selectRef = createRef<HTMLButtonElement>();
 
       render(
         <>
           <Input ref={inputRef} aria-label="Name" />
           <Textarea ref={textareaRef} aria-label="Notes" />
-          <Select ref={selectRef} aria-label="Role" options={[{ value: 'member', label: 'Member' }]} />
+          <Select
+            ref={selectRef}
+            aria-label="Role"
+            value="member"
+            onValueChange={() => {}}
+            options={[{ value: 'member', label: 'Member' }]}
+          />
         </>,
       );
 
       expect(inputRef.current).toBeInstanceOf(HTMLInputElement);
       expect(textareaRef.current).toBeInstanceOf(HTMLTextAreaElement);
-      expect(selectRef.current).toBeInstanceOf(HTMLSelectElement);
+      expect(selectRef.current).toBeInstanceOf(HTMLButtonElement);
     });
   });
 });
