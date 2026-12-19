@@ -5,13 +5,13 @@ import "context"
 
 // Supported deployment tenancy topology modes advertised by SiteService.
 const (
-	// TenancyModeSingle operates the deployment as a single shared default workspace.
+	// TenancyModeSingle operates the deployment as a single shared default team.
 	TenancyModeSingle TenancyMode = "single_tenant"
 	// TenancyModeMulti allows users to create and belong to multiple isolated tenant teams.
 	TenancyModeMulti TenancyMode = "multi_tenant"
 )
 
-// TenancyMode describes whether the deployment operates as a single shared workspace or multi-tenant teams.
+// TenancyMode describes whether the deployment operates as a single shared default team or multi-tenant teams.
 type TenancyMode string
 
 // LegalDocument advertises a public legal agreement required during account signup.

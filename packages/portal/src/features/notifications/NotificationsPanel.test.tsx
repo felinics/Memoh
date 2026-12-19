@@ -71,7 +71,7 @@ function renderPanel() {
 }
 
 function providerCategoryResolver(category: string): string | undefined {
-  if (category === 'WORKSPACE_ALERTS') return 'Provider Workspace Alerts';
+  if (category === 'QUOTA_ALERTS') return 'Provider Quota Alerts';
   if (category === 'TEAM') return 'Provider Team';
   return undefined;
 }
@@ -264,7 +264,7 @@ describe('NotificationsPanel localized categories and channels', () => {
           id: 'ntfi_4',
           title: 'Future event',
           body: 'Unknown category fallback',
-          category: 'WORKSPACE_ALERTS',
+          category: 'QUOTA_ALERTS',
           severity: Severity.INFO,
         },
       ],
@@ -311,13 +311,13 @@ describe('NotificationsPanel localized categories and channels', () => {
     expect(await screen.findByText(en.notifications_category_security())).toBeTruthy();
     expect(screen.getByText(en.notifications_category_service_mandatory())).toBeTruthy();
     expect(screen.getByText(en.notifications_category_operational())).toBeTruthy();
-    expect(screen.getByText('Workspace alerts')).toBeTruthy();
+    expect(screen.getByText('Quota alerts')).toBeTruthy();
 
     // Raw wire codes are never rendered as visible badge labels.
     expect(screen.queryByText('SECURITY')).toBeNull();
     expect(screen.queryByText('SERVICE_MANDATORY')).toBeNull();
     expect(screen.queryByText('OPERATIONAL')).toBeNull();
-    expect(screen.queryByText('WORKSPACE_ALERTS')).toBeNull();
+    expect(screen.queryByText('QUOTA_ALERTS')).toBeNull();
 
     // Switch to Preferences tab and inspect localized categories and channels.
     fireEvent.click(screen.getByRole('tab', { name: en.notifications_preferencesTab() }));
@@ -397,7 +397,7 @@ describe('NotificationsPanel localized categories and channels', () => {
     );
 
     // Inbox tab picks up PortalProviders custom category label.
-    expect(await screen.findByText('Provider Workspace Alerts')).toBeTruthy();
+    expect(await screen.findByText('Provider Quota Alerts')).toBeTruthy();
 
     // Preferences tab applies local override > PortalProviders > built-in OSS catalog.
     fireEvent.click(screen.getByRole('tab', { name: getMessages('en-US').notifications_preferencesTab() }));

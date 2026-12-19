@@ -24,7 +24,7 @@ import (
 
 const defaultTeamQuotaFallbackNote = "max_teams_per_user quota respected; using provisioned team"
 
-// AuthOnboardingReport summarizes the end-to-end OTP onboarding and workspace simulation.
+// AuthOnboardingReport summarizes the end-to-end OTP onboarding and team simulation.
 type AuthOnboardingReport struct {
 	// Email is the synthetic onboarding user email.
 	Email string `json:"email"`
@@ -95,7 +95,7 @@ func RunAuthOnboarding(
 	if err := runOnboardingAuthSteps(ctx, clients.Auth, mp, &report); err != nil {
 		return report, err
 	}
-	if err := runOnboardingWorkspaceSteps(ctx, clients, shortID, opts, &report); err != nil {
+	if err := runOnboardingTeamSteps(ctx, clients, shortID, opts, &report); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -129,7 +129,7 @@ func runOnboardingAuthSteps(
 	return nil
 }
 
-func runOnboardingWorkspaceSteps(
+func runOnboardingTeamSteps(
 	ctx context.Context,
 	clients OnboardingClients,
 	shortID string,
@@ -332,9 +332,9 @@ func StepCompletePendingSignup(
 }
 
 func resolvePendingSignupTeamName(pending *iamv1.PendingSignup, requested string) string {
-	switch pending.GetWorkspaceMode() {
-	case iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL,
-		iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE:
+	switch pending.GetTeamMode() {
+	case iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL,
+		iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE:
 		if trimmed := strings.TrimSpace(requested); trimmed != "" {
 			return trimmed
 		}

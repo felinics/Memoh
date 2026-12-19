@@ -90,7 +90,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		pending := harness.Must(t, pendingResp, pErr).GetPendingSignup()
 		if pending.GetEmail() != email ||
 			pending.GetAuthMethod() != "EMAIL_OTP" ||
-			pending.GetWorkspaceMode() != iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL ||
+			pending.GetTeamMode() != iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL ||
 			len(pending.GetRequiredLegalDocuments()) != 2 {
 			t.Fatalf("unexpected GetPendingSignup: %+v", pending)
 		}
@@ -110,7 +110,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		harness.AssertCode(t, staleErr, connect.CodeInvalidArgument, iampub.CodeLegalAcceptanceRequired)
 
 		// Ticket is still alive after failed validations; completing with matching agreements succeeds.
-		completed := harness.CompletePendingSignup(t, b, "Consent OTP User", "Consent Workspace")
+		completed := harness.CompletePendingSignup(t, b, "Consent OTP User", "Consent Team")
 		userID := customerUserUUID(t, completed.GetUser())
 
 		// Verify 2 rows persisted in public.iam_legal_acceptances readable by role_admin_ro.

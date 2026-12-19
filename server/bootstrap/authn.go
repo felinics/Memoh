@@ -42,7 +42,7 @@ type PublicAuthenticator struct {
 
 type explicitBearerKey struct{}
 
-// WithDefaultTeamResolver injects the single-tenant default workspace ID lookup used when
+// WithDefaultTeamResolver injects the single-tenant default team ID lookup used when
 // authenticated callers omit X-Memoh-Team-ID in single_tenant mode.
 func WithDefaultTeamResolver(fn func(context.Context) (uuid.UUID, bool, error)) PublicAuthOption {
 	return func(a *PublicAuthenticator) {
@@ -106,12 +106,12 @@ func (a *PublicAuthenticator) authenticateSingleTenant(
 	}
 	if supplied {
 		if !initialized || defTeamID == uuid.Nil() || teamID != defTeamID {
-			// Authenticate the credential first so invalid/stale tokens never leak workspace existence
+			// Authenticate the credential first so invalid/stale tokens never leak default team existence
 			// and stale browser cookies still fall back cleanly on PUBLIC routes.
 			if _, authErr := a.resolveAndFinalize(r, token, kind, uuid.Nil(), false); authErr != nil {
 				return authctx.AuthContext{}, authErr
 			}
-			return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, iampub.CodeTeamForbidden, "team scope does not match single-tenant workspace")
+			return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, iampub.CodeTeamForbidden, "team scope does not match single-tenant default team")
 		}
 		return a.resolveAndFinalize(r, token, kind, defTeamID, true)
 	}

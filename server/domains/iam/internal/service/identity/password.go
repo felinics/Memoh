@@ -34,7 +34,7 @@ type passwordCandidate struct {
 }
 
 // RegisterWithPassword creates a new customer account authenticated by a local Argon2id password.
-// In single_tenant mode before initialization, atomically bootstraps the unique OWNER and default workspace.
+// In single_tenant mode before initialization, atomically bootstraps the unique OWNER and default team.
 // After initialization, enforces admission_mode (returning INVITE_REQUIRED / WAITLIST_REQUIRED without creating a user or session).
 func (s *Service) RegisterWithPassword(ctx context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error) {
 	res, err := s.registerWithPassword(ctx, in)

@@ -357,7 +357,7 @@ func (s *Service) persistOwnershipTransferTx(
 }
 
 // AddMemberToExistingTeamTx adds userID to an existing ACTIVE team inside an already-scoped team tx.
-// Used by single-tenant OPEN admission to enroll new users into the default workspace without creating personal teams.
+// Used by single-tenant OPEN admission to enroll new users into the default team without creating personal teams.
 func (s *Service) AddMemberToExistingTeamTx(
 	ctx context.Context,
 	tx db.Tx,

@@ -62,7 +62,7 @@ function SectionErrorFallback({ compact, onRetry }: { readonly compact?: boolean
 
 /**
  * Isolates rendering errors within a settings section or feature widget without tearing down
- * the surrounding workspace shell. Exposes ErrorBoundaryMetadataCarrier so React 19's root
+ * the surrounding app shell. Exposes ErrorBoundaryMetadataCarrier so React 19's root
  * onCaughtError handler serves as the single error-tracking capture point.
  */
 export class SectionErrorBoundary

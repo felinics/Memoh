@@ -1,4 +1,4 @@
-// Command devsim runs on-demand OSS workspace and security verification scenarios
+// Command devsim runs on-demand OSS onboarding and security verification scenarios
 // and opt-in bounded continuous load against local development services.
 package main
 
@@ -164,7 +164,7 @@ func executeSimMode(
 	var errs []error
 	if scenario == scenarioAuthOnboarding || scenario == scenarioAll {
 		logger.InfoContext(ctx, "devsim_scenario_starting", slog.String("scenario", scenarioAuthOnboarding))
-		authRes, err := runOSSWorkspaceScenario(ctx, opts)
+		authRes, err := runOSSAuthOnboardingScenario(ctx, opts)
 		report.AuthOnboarding = &authRes
 		if err != nil {
 			errs = append(errs, err)

@@ -319,7 +319,7 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
 
   it('supports composable 1-arg and 2-arg resolvers ahead of built-in OSS Maps and falls through on blank results', () => {
     const oneArgDomainResolver = vi.fn<(domain: string) => string | undefined>((domain) => {
-      if (domain === 'acme') return 'Acme Workspace';
+      if (domain === 'acme') return 'Acme Widgets';
       if (domain === 'iam') return '   ';
       return undefined;
     });
@@ -331,7 +331,7 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     });
 
     expect(formatScopeDomainLabel(' ACME ', { locale: 'en-US', resolveScopeDomain: oneArgDomainResolver })).toBe(
-      'Acme Workspace',
+      'Acme Widgets',
     );
     expect(oneArgDomainResolver).toHaveBeenCalledWith('acme', 'en-US');
 

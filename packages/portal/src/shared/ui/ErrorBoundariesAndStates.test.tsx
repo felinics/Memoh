@@ -289,7 +289,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
 
     const { rerender } = render(
       <PortalErrorProvider
-        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Workspace temporarily paused.' : undefined)}
+        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Team temporarily paused.' : undefined)}
       >
         <QueryErrorState error={invalidPageErr} onRetry={onRetry} onResetPage={onResetPage} />
       </PortalErrorProvider>,
@@ -305,7 +305,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
     // 5xx error displays copyable Reference ID and hides Back to First Page CTA.
     rerender(
       <PortalErrorProvider
-        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Workspace temporarily paused.' : undefined)}
+        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Team temporarily paused.' : undefined)}
       >
         <QueryErrorState
           error={makeApiError({ code: 'custom.paused', kind: 'dependency', status: 503, requestId: 'req_503_show' })}
@@ -314,7 +314,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
         />
       </PortalErrorProvider>,
     );
-    expect(screen.getByText('Workspace temporarily paused.')).toBeTruthy();
+    expect(screen.getByText('Team temporarily paused.')).toBeTruthy();
     expect(screen.getByText('req_503_show')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back to first page' })).toBeNull();
   });

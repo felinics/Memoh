@@ -37,7 +37,7 @@ function makeMembership(
   });
 }
 
-describe('teamStore two-layer storage and workspace resolution', () => {
+describe('teamStore two-layer storage and team resolution', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     window.localStorage.clear();

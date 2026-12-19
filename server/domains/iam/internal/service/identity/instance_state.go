@@ -11,7 +11,7 @@ import (
 )
 
 // NeedsInitialSetup reports whether the deployment is running in single_tenant mode
-// and has not yet bootstrapped its initial owner and default workspace.
+// and has not yet bootstrapped its initial owner and default team.
 // Once initialized, the cached state is monotonic and avoids further database lookups.
 func (s *Service) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	if !s.settings.IsSingleTenant() {
@@ -41,7 +41,7 @@ func (s *Service) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// DefaultTeamID returns the unique default workspace UUID in single_tenant mode once initialized.
+// DefaultTeamID returns the unique default team UUID in single_tenant mode once initialized.
 // Returns (uuid.Nil(), false, nil) in multi_tenant mode or before first-user bootstrap completes.
 func (s *Service) DefaultTeamID(ctx context.Context) (uuid.UUID, bool, error) {
 	if !s.settings.IsSingleTenant() {

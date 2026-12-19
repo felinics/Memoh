@@ -33,8 +33,8 @@ func newSingleTenantOAuthHarness(t *testing.T, admission public.AdmissionPolicy)
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{
 		TenancyMode:          public.TenancyModeSingle,
-		SingleTenantTeamName: "Workspace",
-		SingleTenantTeamSlug: "workspace",
+		SingleTenantTeamName: "Default Team",
+		SingleTenantTeamSlug: "default",
 		Admission:            admission,
 		SessionTTL:           24 * time.Hour,
 	}
@@ -125,11 +125,11 @@ func TestSingleTenantOAuthFirstUserBootstrapAndPostInitAdmission(t *testing.T) {
 
 	ctx := t.Context()
 
-	// 1. Under invite-only admission, first OIDC user bootstraps default workspace as OWNER; second uninvited user gets INVITE_REQUIRED.
+	// 1. Under invite-only admission, first OIDC user bootstraps the default team as OWNER; second uninvited user gets INVITE_REQUIRED.
 	fedInv, idInv, provInv, stInv := newSingleTenantOAuthHarness(t, public.AdmissionPolicy{AllowTeamInviteSignup: true})
 	first := runCustomerOIDCSignIn(t, fedInv, provInv, "sub-1", "owner@example.com", "OIDC Owner")
-	if first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil || first.Membership.Team.Slug != "workspace" || first.Membership.Member.Role != public.RoleOwner {
-		t.Fatalf("first OIDC single-tenant bootstrap = %+v, want OWNER of workspace", first)
+	if first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil || first.Membership.Team.Slug != "default" || first.Membership.Member.Role != public.RoleOwner {
+		t.Fatalf("first OIDC single-tenant bootstrap = %+v, want OWNER of default team", first)
 	}
 	needs, err := idInv.NeedsInitialSetup(ctx)
 	if err != nil || needs {
@@ -144,7 +144,7 @@ func TestSingleTenantOAuthFirstUserBootstrapAndPostInitAdmission(t *testing.T) {
 		t.Fatalf("second uninvited OIDC user under invite-only admission = %+v, want INVITE_REQUIRED", secondInv)
 	}
 
-	// 2. Under open signup, first OIDC user becomes OWNER; second OIDC user joins default workspace as MEMBER (no personal team).
+	// 2. Under open signup, first OIDC user becomes OWNER; second OIDC user joins the default team as MEMBER (no personal team).
 	fedOpen, _, provOpen, _ := newSingleTenantOAuthHarness(t, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true})
 	openFirst := runCustomerOIDCSignIn(t, fedOpen, provOpen, "sub-a", "owner-open@example.com", "Open Owner")
 	defaultTeamID := openFirst.Membership.Team.ID

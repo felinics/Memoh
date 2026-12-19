@@ -97,7 +97,7 @@ function renderAppShellFrame(options?: {
   );
 }
 
-describe('AppShellFrame workspace skeleton, composition slots, and lifecycle hooks', () => {
+describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
@@ -137,10 +137,10 @@ describe('AppShellFrame workspace skeleton, composition slots, and lifecycle hoo
     expect(await screen.findByText('Alice')).toBeTruthy();
     expect(screen.getByTestId('hash').textContent).toBe('');
 
-    // Main sidebar stays a clean workspace rail skeleton with zero legacy settings/admin tabs.
+    // Main sidebar stays a clean sessions rail skeleton with zero legacy settings/admin tabs.
     expect(screen.queryByRole('button', { name: 'Team & Members' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Account & Security' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Workspace' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Home' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Notifications' })).toBeNull();
 
     // UserAccountMenu exposes Notifications (with unread badge) opening #settings/notifications.
@@ -195,7 +195,7 @@ describe('AppShellFrame workspace skeleton, composition slots, and lifecycle hoo
           ...coreGroups,
           {
             id: 'custom',
-            label: 'Workspace Modules',
+            label: 'Extension Modules',
             items: [
               {
                 id: 'custom-module',

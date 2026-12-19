@@ -19,9 +19,7 @@ export const LazyEmailChangeCancelPage = lazy(() =>
 export const LazyDevicePage = lazy(() =>
   import('#features/auth/DevicePage').then((mod) => ({ default: mod.DevicePage })),
 );
-export const LazyWorkspaceHomePage = lazy(() =>
-  import('#features/home/WorkspaceHomePage').then((mod) => ({ default: mod.WorkspaceHomePage })),
-);
+export const LazyHomePage = lazy(() => import('#features/home/HomePage').then((mod) => ({ default: mod.HomePage })));
 export const LazyNotificationsPage = lazy(() =>
   import('#features/notifications/NotificationsPage').then((mod) => ({ default: mod.NotificationsPage })),
 );

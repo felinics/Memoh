@@ -451,7 +451,7 @@ func (m *Module) ValidatePrimaryAuth() error {
 	return errors.New("iam: at least one primary customer authentication method must be enabled (configure an outbound mailer for email_otp, enable iam.local_password, or configure a customer OAuth/OIDC provider)")
 }
 
-// NeedsInitialSetup reports whether a single_tenant deployment has not yet bootstrapped its initial owner and default workspace.
+// NeedsInitialSetup reports whether a single_tenant deployment has not yet bootstrapped its initial owner and default team.
 func (m *Module) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	if m == nil || m.identitySvc == nil {
 		return false, nil
@@ -459,7 +459,7 @@ func (m *Module) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	return m.identitySvc.NeedsInitialSetup(ctx)
 }
 
-// DefaultTeamID returns the unique default workspace UUID in single_tenant mode once initialized.
+// DefaultTeamID returns the unique default team UUID in single_tenant mode once initialized.
 func (m *Module) DefaultTeamID(ctx context.Context) (uuid.UUID, bool, error) {
 	if m == nil || m.identitySvc == nil {
 		return uuid.Nil(), false, nil

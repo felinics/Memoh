@@ -184,7 +184,7 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
         return `Webhook (${locale})`;
       }
       if (channel === 'in_app') {
-        return 'Workspace inbox';
+        return 'Personal inbox';
       }
       if (channel === 'email') {
         return '';
@@ -206,12 +206,12 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
 
     expect(formatNotificationChannelLabel(' WEBHOOK ', { locale: 'zh-CN', resolveChannel })).toBe('Webhook (zh-CN)');
     expect(resolveChannel).toHaveBeenCalledWith('webhook', 'zh-CN');
-    expect(formatNotificationChannelLabel('in_app', { locale: 'en-US', resolveChannel })).toBe('Workspace inbox');
+    expect(formatNotificationChannelLabel('in_app', { locale: 'en-US', resolveChannel })).toBe('Personal inbox');
     expect(formatNotificationChannelLabel('email', { locale: 'en-US', resolveChannel })).toBe('Email');
   });
 
   it('humanizes unknown future codes safely without prototype hazards or empty-string failures', () => {
-    expect(formatNotificationCategoryLabel('WORKSPACE_ALERTS')).toBe('Workspace alerts');
+    expect(formatNotificationCategoryLabel('QUOTA_ALERTS')).toBe('Quota alerts');
     expect(formatNotificationCategoryLabel('DIGEST_V2')).toBe('Digest v2');
     expect(formatNotificationCategoryLabel('Custom Category')).toBe('Custom Category');
     expect(formatNotificationCategoryLabel('')).toBe('');

@@ -8,11 +8,11 @@ import { usePortalAccess } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 
 /**
- * Minimal workspace skeleton canvas matching Memoh's calm empty workspace state
+ * Minimal home skeleton canvas matching Memoh's calm empty home state
  * prior to selecting a conversation or agent runtime, with guided team creation
  * when a multi-tenant user currently belongs to zero teams.
  */
-export function WorkspaceHomePage() {
+export function HomePage() {
   const m = useMessages();
   const { capabilities, teams, activeTeamId, isPending } = usePortalAccess();
   const [createTeamOpen, setCreateTeamOpen] = useState(false);

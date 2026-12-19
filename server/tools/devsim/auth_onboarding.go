@@ -22,7 +22,7 @@ import (
 	"github.com/felinics/memoh/v2/server/tools/devsim/simlib"
 )
 
-func runOSSWorkspaceScenario(ctx context.Context, opts simOptions) (authOnboardingReport, error) {
+func runOSSAuthOnboardingScenario(ctx context.Context, opts simOptions) (authOnboardingReport, error) {
 	creds, err := resolveSeedCreds(opts)
 	if err != nil {
 		return authOnboardingReport{}, err
@@ -56,7 +56,7 @@ func runOSSWorkspaceScenario(ctx context.Context, opts simOptions) (authOnboardi
 		activeTeamID,
 		simlib.AuthOnboardingOptions{
 			ExtraQuotaErrorCodes: []string{iampub.CodeSingleTenantMode},
-			QuotaFallbackNote:    "single_tenant or max_teams_per_user active; using default workspace",
+			QuotaFallbackNote:    "single_tenant or max_teams_per_user active; using default team",
 		},
 	)
 	if err != nil {

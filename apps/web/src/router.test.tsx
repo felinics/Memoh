@@ -79,7 +79,7 @@ describe('OSS host router composition', () => {
     queryClient.clear();
   });
 
-  it('renders clean blank workspace rail on / and opens core SettingsOverlay on #settings/appearance', async () => {
+  it('renders clean blank sessions rail on / and opens core SettingsOverlay on #settings/appearance', async () => {
     vi.spyOn(accountClient, 'getMe').mockResolvedValue(
       create(GetMeResponseSchema, {
         user: create(UserSchema, {
@@ -96,8 +96,8 @@ describe('OSS host router composition', () => {
             member: create(TeamMemberSchema, { role: 'OWNER' }),
             team: create(TeamSchema, {
               id: 'team_oss_1',
-              slug: 'workspace',
-              displayName: 'Self Hosted Workspace',
+              slug: 'default',
+              displayName: 'Self Hosted Team',
             }),
           }),
         ],
@@ -119,12 +119,12 @@ describe('OSS host router composition', () => {
     );
 
     await waitFor(() => {
-      expect(container.querySelector('[data-slot="sidebar-workspace-rail"]')).toBeTruthy();
+      expect(container.querySelector('[data-slot="sidebar-sessions-rail"]')).toBeTruthy();
       expect(container.querySelector('main h1')?.textContent).toBeTruthy();
     });
 
-    const workspaceRail = container.querySelector('[data-slot="sidebar-workspace-rail"]');
-    expect(workspaceRail?.childElementCount).toBe(0);
+    const sessionsRail = container.querySelector('[data-slot="sidebar-sessions-rail"]');
+    expect(sessionsRail?.childElementCount).toBe(0);
 
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Appearance');
@@ -187,8 +187,8 @@ describe('OSS host router composition', () => {
             member: create(TeamMemberSchema, { role: 'OWNER' }),
             team: create(TeamSchema, {
               id: 'team_oss_err',
-              slug: 'workspace',
-              displayName: 'Self Hosted Workspace',
+              slug: 'default',
+              displayName: 'Self Hosted Team',
             }),
           }),
         ],

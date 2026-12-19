@@ -4,7 +4,7 @@ import {
   LegalDocumentSchema,
   MemohApiError,
   PendingSignupSchema,
-  SignupWorkspaceMode,
+  SignupTeamMode,
   TenancyMode,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -701,7 +701,7 @@ describe('LoginPage', () => {
       pendingSignup: create(PendingSignupSchema, {
         email: 'newuser@example.com',
         authMethod: 'EMAIL_OTP',
-        workspaceMode: SignupWorkspaceMode.CREATE_PERSONAL,
+        teamMode: SignupTeamMode.CREATE_PERSONAL,
         locale: 'en-US',
         returnTo: '/',
         requiredLegalDocuments: [
@@ -1408,7 +1408,7 @@ describe('LoginPage', () => {
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: create(PendingSignupSchema, {
         email: 'invited@example.com',
-        workspaceMode: SignupWorkspaceMode.CREATE_PERSONAL,
+        teamMode: SignupTeamMode.CREATE_PERSONAL,
         returnTo: '/',
         requiredLegalDocuments: [],
       }),

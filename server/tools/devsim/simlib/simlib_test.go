@@ -310,8 +310,8 @@ func TestStepVerifyEmailOTPHandlesSignupRequired(t *testing.T) {
 				Email:                "new@dev.memoh.local",
 				AuthMethod:           "EMAIL_OTP",
 				SuggestedDisplayName: "New User",
-				SuggestedTeamName:    "Personal Workspace",
-				WorkspaceMode:        iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL,
+				SuggestedTeamName:    "Personal Team",
+				TeamMode:             iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL,
 				Locale:               DefaultLocale,
 				RequiredLegalDocuments: []*iamv1.LegalDocument{
 					{Type: "terms_of_service", Version: "2026-12-01", Url: "/legal/terms"},

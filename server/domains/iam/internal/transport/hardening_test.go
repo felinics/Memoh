@@ -483,10 +483,10 @@ func TestSignupCeremonyCookiesRedirectAndRetryablePreservation(t *testing.T) {
 			},
 		},
 		pendingSignup: public.PendingSignup{
-			Email:         "signup@example.com",
-			AuthMethod:    "EMAIL_OTP",
-			WorkspaceMode: public.SignupWorkspaceModeCreatePersonal,
-			ReturnTo:      "/dashboard",
+			Email:      "signup@example.com",
+			AuthMethod: "EMAIL_OTP",
+			TeamMode:   public.SignupTeamModeCreatePersonal,
+			ReturnTo:   "/dashboard",
 			RequiredLegalDocuments: []public.LegalDocument{
 				{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
 			},

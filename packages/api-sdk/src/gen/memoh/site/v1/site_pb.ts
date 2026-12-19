@@ -215,7 +215,7 @@ export const GetSiteMetaResponseSchema: GenMessage<GetSiteMetaResponse> = /*@__P
   messageDesc(file_memoh_site_v1_site, 4);
 
 /**
- * TenancyMode describes whether the deployment operates as a single shared workspace or multi-tenant teams.
+ * TenancyMode describes whether the deployment operates as a single shared default team or multi-tenant teams.
  *
  * @generated from enum memoh.site.v1.TenancyMode
  */

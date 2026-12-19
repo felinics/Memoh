@@ -15,6 +15,7 @@ export {
   LazyAppearanceSection,
   LazyDevicePage,
   LazyEmailChangeCancelPage,
+  LazyHomePage,
   LazyInvitePage,
   LazyLoginPage,
   LazyMfaPage,
@@ -23,7 +24,6 @@ export {
   LazyRoute,
   LazySignupCompletePage,
   LazyTeamSection,
-  LazyWorkspaceHomePage,
   PortalNotFound,
   RequireFeatureRole,
   RouteFallback,
@@ -56,7 +56,7 @@ export {
 } from './features/auth/LoginPage';
 export { MfaPage } from './features/auth/MfaPage';
 export { SignupCompletePage } from './features/auth/SignupCompletePage';
-export { WorkspaceHomePage } from './features/home/WorkspaceHomePage';
+export { HomePage } from './features/home/HomePage';
 export { NotificationsPage, type NotificationsPageProps } from './features/notifications/NotificationsPage';
 export { NotificationsPanel, type NotificationsPanelProps } from './features/notifications/NotificationsPanel';
 export { AboutSection } from './features/preferences/AboutSection';

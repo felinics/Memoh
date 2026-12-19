@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "sideEffects": ["*.css"],
-  "description": "Open-source Memoh 2.0 customer web portal core (IAM auth flows, composable shell, and workspace settings)",
+  "description": "Open-source Memoh 2.0 customer web portal core (IAM auth flows, composable shell, and team and account settings)",
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css"

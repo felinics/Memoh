@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { setActiveLocale } from '#shared/i18n';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
-import { WorkspaceHomePage } from './WorkspaceHomePage';
+import { HomePage } from './HomePage';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
@@ -34,14 +34,14 @@ function renderHome() {
     ...render(
       <QueryClientProvider client={qc}>
         <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
-          <WorkspaceHomePage />
+          <HomePage />
         </UiLabelsProvider>
       </QueryClientProvider>,
     ),
   };
 }
 
-describe('WorkspaceHomePage zero-team guidance', () => {
+describe('HomePage zero-team guidance', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     window.localStorage.clear();
@@ -82,7 +82,7 @@ describe('WorkspaceHomePage zero-team guidance', () => {
     });
   });
 
-  it('renders the normal workspace stage canvas when user belongs to an active team', async () => {
+  it('renders the normal home stage canvas when user belongs to an active team', async () => {
     setActiveTeamId('tm_existing', { userId: 'usr_1' });
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
@@ -98,7 +98,7 @@ describe('WorkspaceHomePage zero-team guidance', () => {
 
     renderHome();
 
-    expect(await screen.findByText('Workspace')).toBeTruthy();
+    expect(await screen.findByText('Home')).toBeTruthy();
     expect(screen.queryByText('No team yet')).toBeNull();
   });
 });

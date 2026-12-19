@@ -65,16 +65,16 @@ type WebAuthnConfig struct {
 	AllowLegacyES256 *bool    `json:"allow_legacy_es256,omitempty" doc:"Whether to append legacy ES256 (-7) at the end of WebAuthn pubKeyCredParams for older authenticators (defaults to true; set false to enforce PQC/CNSA 2.0-only algorithms)"`
 }
 
-// SingleTenantConfig configures default workspace naming for single-tenant first-run setup.
+// SingleTenantConfig configures default team naming for single-tenant first-run setup.
 type SingleTenantConfig struct {
-	DefaultTeamName string `json:"default_team_name,omitzero" doc:"Display name for the unique default workspace created during single-tenant first-run setup (defaults to Workspace)"`
-	DefaultTeamSlug string `json:"default_team_slug,omitzero" doc:"URL-safe slug for the unique default workspace created during single-tenant first-run setup (defaults to workspace)"`
+	DefaultTeamName string `json:"default_team_name,omitzero" doc:"Display name for the unique default team created during single-tenant first-run setup (defaults to Default Team)"`
+	DefaultTeamSlug string `json:"default_team_slug,omitzero" doc:"URL-safe slug for the unique default team created during single-tenant first-run setup (defaults to default)"`
 }
 
-// TenancyConfig controls whether the deployment runs as a single shared workspace or multi-tenant teams.
+// TenancyConfig controls whether the deployment runs as a single shared default team or multi-tenant teams.
 type TenancyConfig struct {
-	Mode         public.TenancyMode `json:"mode" schema:"enum=single_tenant|multi_tenant" doc:"Tenant topology mode: single_tenant (one shared workspace) or multi_tenant"`
-	SingleTenant SingleTenantConfig `json:"single_tenant,omitzero" doc:"Default workspace naming applied during single-tenant first-run setup"`
+	Mode         public.TenancyMode `json:"mode" schema:"enum=single_tenant|multi_tenant" doc:"Tenant topology mode: single_tenant (one shared default team) or multi_tenant"`
+	SingleTenant SingleTenantConfig `json:"single_tenant,omitzero" doc:"Default team naming applied during single-tenant first-run setup"`
 }
 
 // AdmissionConfig configures customer signup admission switches for self-hosted deployments.
@@ -92,7 +92,7 @@ type LegalDocumentConfig struct {
 
 // SignupConfig configures optional pre-signup confirmation and Clickwrap legal consent requirements.
 type SignupConfig struct {
-	RequireSignupConfirmation bool                  `json:"require_signup_confirmation,omitzero" doc:"Whether new OAuth and email OTP signups pause for explicit confirmation before provisioning a user and workspace"`
+	RequireSignupConfirmation bool                  `json:"require_signup_confirmation,omitzero" doc:"Whether new OAuth and email OTP signups pause for explicit confirmation before provisioning a user and team"`
 	RequiredLegalDocuments    []LegalDocumentConfig `json:"required_legal_documents,omitzero" doc:"Server-required legal documents that prospective users must explicitly accept before account creation"`
 }
 
@@ -122,7 +122,7 @@ type ValidateOptions struct {
 type Config struct {
 	PublicBaseURL             string                   `json:"public_base_url"`
 	FrontendBaseURL           string                   `json:"frontend_base_url"`
-	Tenancy                   TenancyConfig            `json:"tenancy,omitzero" doc:"Tenant topology mode (single_tenant or multi_tenant) and single-tenant default workspace settings"`
+	Tenancy                   TenancyConfig            `json:"tenancy,omitzero" doc:"Tenant topology mode (single_tenant or multi_tenant) and single-tenant default team settings"`
 	LocalPassword             LocalPasswordConfig      `json:"local_password,omitzero" doc:"Optional customer local email+password authentication settings (Argon2id)"`
 	OAuth                     CustomerOAuthConfig      `json:"oauth,omitzero"`
 	SessionCookieName         string                   `json:"session_cookie_name"`

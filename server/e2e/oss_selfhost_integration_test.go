@@ -158,7 +158,7 @@ func testSelfHostSingleTenantFirstRunRace(t *testing.T) {
 			winnerTeam = msg.GetActiveTeamId()
 			if len(msg.GetTeams()) != 1 ||
 				msg.GetTeams()[0].GetMember().GetRole() != string(iampub.RoleOwner) ||
-				msg.GetTeams()[0].GetTeam().GetSlug() != "workspace" {
+				msg.GetTeams()[0].GetTeam().GetSlug() != "default" {
 				t.Fatalf("winner %s received unexpected teams payload: %+v", r.email, msg.GetTeams())
 			}
 			if len(r.browser.Cookies.Cookies(r.browser.Origin)) != 1 {
@@ -200,7 +200,7 @@ func testSelfHostImplicitTeamHeaderAndWriteGuards(t *testing.T) {
 	ctx := t.Context()
 	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP())
 	owner := app.NewBrowser(t)
-	reg := registerPasswordUser(t, owner, "owner-rls@example.com", selfHostInitialPassword, "Workspace Owner", "")
+	reg := registerPasswordUser(t, owner, "owner-rls@example.com", selfHostInitialPassword, "Team Owner", "")
 	defaultTeamID := reg.GetActiveTeamId()
 
 	// Omitting X-Memoh-Team-ID resolves default_team_id under real PG18 FORCE RLS.
@@ -570,8 +570,8 @@ func testSelfHostGenericCustomerOIDC(t *testing.T) {
 	}
 
 	teamResp, err := oidcBrowser.GetCurrentTeam(harness.BrowserContext(ctx, oidcBrowser), &iamv1.GetCurrentTeamRequest{})
-	if cur := harness.Must(t, teamResp, err); cur.GetMyRole() != string(iampub.RoleOwner) || cur.GetTeam().GetSlug() != "workspace" {
-		t.Fatalf("OIDC first-run implicit GetCurrentTeam = (%+v, role=%q), want workspace OWNER", cur.GetTeam(), cur.GetMyRole())
+	if cur := harness.Must(t, teamResp, err); cur.GetMyRole() != string(iampub.RoleOwner) || cur.GetTeam().GetSlug() != "default" {
+		t.Fatalf("OIDC first-run implicit GetCurrentTeam = (%+v, role=%q), want default team OWNER", cur.GetTeam(), cur.GetMyRole())
 	}
 
 	metaAfter, err := probe.GetSiteMeta(harness.BrowserContext(ctx, probe), &sitev1.GetSiteMetaRequest{})

@@ -41,10 +41,10 @@ const ALL_KINDS: readonly ApiErrorKind[] = [
 const ALL_LOCALES: readonly Locale[] = ['en-US', 'zh-CN', 'ja-JP'];
 
 function hostQuotaResolver(code: string, _err: MemohApiError, locale: Locale): string | undefined {
-  if (code !== 'workspace.quota_paused') return undefined;
+  if (code !== 'team.quota_paused') return undefined;
   if (locale === 'zh-CN') return '[zh-CN] custom quota paused';
   if (locale === 'ja-JP') return '[ja-JP] custom quota paused';
-  return 'Workspace quota is paused.';
+  return 'Team quota is paused.';
 }
 
 function makeApiError(overrides: Partial<ConstructorParameters<typeof MemohApiError>[0]> = {}): MemohApiError {
@@ -290,14 +290,14 @@ describe('Portal multi-locale error catalog and formatter', () => {
 
   it('supports composable host resolveErrorCode overrides per locale', () => {
     const customErr = makeApiError({
-      code: 'workspace.quota_paused',
+      code: 'team.quota_paused',
       kind: 'failed_precondition',
       status: 409,
       message: 'raw host message',
     });
 
     expect(formatErrorMessage(customErr, undefined, { locale: 'en-US', resolveErrorCode: hostQuotaResolver })).toBe(
-      'Workspace quota is paused.',
+      'Team quota is paused.',
     );
     expect(formatErrorMessage(customErr, undefined, { locale: 'zh-CN', resolveErrorCode: hostQuotaResolver })).toBe(
       '[zh-CN] custom quota paused',

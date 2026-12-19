@@ -4,7 +4,7 @@ import {
   LegalDocumentSchema,
   MemohApiError,
   PendingSignupSchema,
-  SignupWorkspaceMode,
+  SignupTeamMode,
   type PendingSignup,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -77,7 +77,7 @@ function makePendingSignup(overrides: Partial<PendingSignup> = {}): PendingSignu
     oauthProvider: 'google',
     suggestedDisplayName: 'Alice Chen',
     suggestedTeamName: 'Personal',
-    workspaceMode: SignupWorkspaceMode.CREATE_PERSONAL,
+    teamMode: SignupTeamMode.CREATE_PERSONAL,
     invitedTeamName: '',
     invitedRole: '',
     locale: 'en-US',
@@ -220,11 +220,11 @@ describe('SignupCompletePage', () => {
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: portalQueryKeys.siteMeta });
   });
 
-  it('displays invited workspace context in team-invite mode and submits empty display names', async () => {
+  it('displays invited team context in team-invite mode and submits empty display names', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
-        workspaceMode: SignupWorkspaceMode.JOIN_INVITED_TEAM,
+        teamMode: SignupTeamMode.JOIN_INVITED_TEAM,
         invitedTeamName: 'Acme Engineering',
         invitedRole: 'MEMBER',
         suggestedTeamName: 'Ignored Team',
@@ -239,7 +239,7 @@ describe('SignupCompletePage', () => {
 
     renderSignupComplete();
 
-    expect(await screen.findByText('Joining workspace')).toBeTruthy();
+    expect(await screen.findByText('Joining team')).toBeTruthy();
     expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Acme Engineering (Member)')).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -261,8 +261,8 @@ describe('SignupCompletePage', () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
-        workspaceMode: SignupWorkspaceMode.BOOTSTRAP_INSTANCE,
-        suggestedTeamName: 'Main Workspace',
+        teamMode: SignupTeamMode.BOOTSTRAP_INSTANCE,
+        suggestedTeamName: 'Main Team',
         requiredLegalDocuments: [],
         returnTo: '/',
       }),
@@ -577,7 +577,7 @@ describe('SignupCompletePage', () => {
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
         email: 'private-invitee@example.com',
-        workspaceMode: SignupWorkspaceMode.JOIN_INVITED_TEAM,
+        teamMode: SignupTeamMode.JOIN_INVITED_TEAM,
         invitedTeamName: 'Secret Holdings Inc',
         invitedRole: 'ADMIN',
       }),

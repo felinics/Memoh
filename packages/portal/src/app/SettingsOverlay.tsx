@@ -42,20 +42,14 @@ export interface SettingsOverlayProps {
 export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNavGroup[] {
   return [
     {
-      id: 'workspace',
-      label: m.nav_groupWorkspace(),
+      id: 'team',
+      label: m.nav_groupTeam(),
       items: [
         {
           id: 'team',
           label: m.nav_team(),
           icon: Users,
           render: () => <LazyTeamSection />,
-        },
-        {
-          id: 'notifications',
-          label: m.nav_notifications(),
-          icon: Bell,
-          render: () => <LazyNotificationsPanel />,
         },
       ],
     },
@@ -68,6 +62,12 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           label: m.nav_account(),
           icon: CircleUserRound,
           render: () => <LazyAccountSection />,
+        },
+        {
+          id: 'notifications',
+          label: m.nav_notifications(),
+          icon: Bell,
+          render: () => <LazyNotificationsPanel />,
         },
         {
           id: 'appearance',

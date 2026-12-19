@@ -166,13 +166,13 @@ message AcceptedLegalDocument {
   string version = 2;
 }
 
-// SignupWorkspaceMode describes how the user's initial workspace will be provisioned upon signup completion.
-enum SignupWorkspaceMode {
-  SIGNUP_WORKSPACE_MODE_UNSPECIFIED = 0;
-  SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL = 1;
-  SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM = 2;
-  SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE = 3;
-  SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM = 4;
+// SignupTeamMode describes how the user's initial team will be provisioned upon signup completion.
+enum SignupTeamMode {
+  SIGNUP_TEAM_MODE_UNSPECIFIED = 0;
+  SIGNUP_TEAM_MODE_CREATE_PERSONAL = 1;
+  SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM = 2;
+  SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE = 3;
+  SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM = 4;
 }
 
 // PendingSignup describes the verified identity and current consent requirements bound to a short-lived signup ticket.
@@ -182,7 +182,7 @@ message PendingSignup {
   string oauth_provider = 3;
   string suggested_display_name = 4;
   string suggested_team_name = 5;
-  SignupWorkspaceMode workspace_mode = 6;
+  SignupTeamMode team_mode = 6;
   string invited_team_name = 7;
   string invited_role = 8;
   string locale = 9;

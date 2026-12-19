@@ -35,8 +35,8 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{
 		TenancyMode:          public.TenancyModeSingle,
-		SingleTenantTeamName: "Workspace",
-		SingleTenantTeamSlug: "workspace",
+		SingleTenantTeamName: "Default Team",
+		SingleTenantTeamSlug: "default",
 		TeamDeletionGrace:    7 * 24 * time.Hour,
 		InvitationTTL:        7 * 24 * time.Hour,
 	}
@@ -63,7 +63,7 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 
 	defaultTeamID := public.NewTeamID()
 	st.Teams.SeedTeam(public.Team{
-		ID: defaultTeamID, Slug: "workspace", DisplayName: "Workspace",
+		ID: defaultTeamID, Slug: "default", DisplayName: "Default Team",
 		CreatedBy: owner.ID, Status: public.TeamActive, CreatedAt: now, UpdatedAt: now,
 	})
 	st.Teams.SeedMember(public.TeamMember{
@@ -105,7 +105,7 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 	err = svc.LeaveTeam(ownerCtx, public.TeamActor{TeamID: defaultTeamID, ActorID: owner.ID})
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeSingleTenantMode)
 
-	// 2. Manual link invitation issuance, preview, and acceptance join the default workspace cleanly.
+	// 2. Manual link invitation issuance, preview, and acceptance join the default team cleanly.
 	issued, err := svc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{
 		TeamID:  defaultTeamID,
 		ActorID: owner.ID,
@@ -123,7 +123,7 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 		t.Fatalf("unexpected ManualInvitePath = %q", issued.ManualInvitePath)
 	}
 	preview, err := svc.InspectTeamInvitation(ctx, public.InspectTeamInvitationInput{Token: rawToken, ClientIP: "198.51.100.1"})
-	if err != nil || preview.TeamSlug != "workspace" || preview.Status != public.TeamInvitationPending {
+	if err != nil || preview.TeamSlug != "default" || preview.Status != public.TeamInvitationPending {
 		t.Fatalf("InspectTeamInvitation(manual) = (%+v, %v)", preview, err)
 	}
 	joined, err := svc.AcceptTeamInvitation(ctx, public.RespondTeamInvitationInput{UserID: invitee.ID, Token: rawToken})

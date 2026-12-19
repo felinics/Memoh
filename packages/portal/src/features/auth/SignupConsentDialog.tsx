@@ -1,4 +1,4 @@
-import { AuthOutcome, SignupWorkspaceMode, parseApiError, type PendingSignup } from '@memoh/api-sdk';
+import { AuthOutcome, SignupTeamMode, parseApiError, type PendingSignup } from '@memoh/api-sdk';
 import {
   Button,
   CalloutBanner,
@@ -60,7 +60,7 @@ function resolvePostSignupDestination(
 }
 
 /**
- * Compact identity subtitle placed directly beneath the heading so the email and invited workspace
+ * Compact identity subtitle placed directly beneath the heading so the email and invited team
  * stay clear without rendering a vestigial read-only input box or redundant multi-line subtitle.
  */
 function SignupIdentitySubtitle({
@@ -391,8 +391,8 @@ export function PendingSignupFlow({
   }
 
   const pending: PendingSignup | undefined = pendingQuery.data?.pendingSignup;
-  const isBootstrap = pending?.workspaceMode === SignupWorkspaceMode.BOOTSTRAP_INSTANCE;
-  const isJoinInvited = pending?.workspaceMode === SignupWorkspaceMode.JOIN_INVITED_TEAM;
+  const isBootstrap = pending?.teamMode === SignupTeamMode.BOOTSTRAP_INSTANCE;
+  const isJoinInvited = pending?.teamMode === SignupTeamMode.JOIN_INVITED_TEAM;
   const requiredDocuments = pending?.requiredLegalDocuments ?? [];
   const hasRequiredDocuments = requiredDocuments.length > 0;
   const invitedTeamName = pending?.invitedTeamName.trim() ?? '';

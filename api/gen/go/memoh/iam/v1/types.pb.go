@@ -131,59 +131,59 @@ func (InvitationDeliveryMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{1}
 }
 
-// SignupWorkspaceMode describes how the user's initial workspace will be provisioned upon signup completion.
-type SignupWorkspaceMode int32
+// SignupTeamMode describes how the user's initial team will be provisioned upon signup completion.
+type SignupTeamMode int32
 
 const (
-	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_UNSPECIFIED        SignupWorkspaceMode = 0
-	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL    SignupWorkspaceMode = 1
-	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM  SignupWorkspaceMode = 2
-	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE SignupWorkspaceMode = 3
-	SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM  SignupWorkspaceMode = 4
+	SignupTeamMode_SIGNUP_TEAM_MODE_UNSPECIFIED        SignupTeamMode = 0
+	SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL    SignupTeamMode = 1
+	SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM  SignupTeamMode = 2
+	SignupTeamMode_SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE SignupTeamMode = 3
+	SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM  SignupTeamMode = 4
 )
 
-// Enum value maps for SignupWorkspaceMode.
+// Enum value maps for SignupTeamMode.
 var (
-	SignupWorkspaceMode_name = map[int32]string{
-		0: "SIGNUP_WORKSPACE_MODE_UNSPECIFIED",
-		1: "SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL",
-		2: "SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM",
-		3: "SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE",
-		4: "SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM",
+	SignupTeamMode_name = map[int32]string{
+		0: "SIGNUP_TEAM_MODE_UNSPECIFIED",
+		1: "SIGNUP_TEAM_MODE_CREATE_PERSONAL",
+		2: "SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM",
+		3: "SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE",
+		4: "SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM",
 	}
-	SignupWorkspaceMode_value = map[string]int32{
-		"SIGNUP_WORKSPACE_MODE_UNSPECIFIED":        0,
-		"SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL":    1,
-		"SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM":  2,
-		"SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE": 3,
-		"SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM":  4,
+	SignupTeamMode_value = map[string]int32{
+		"SIGNUP_TEAM_MODE_UNSPECIFIED":        0,
+		"SIGNUP_TEAM_MODE_CREATE_PERSONAL":    1,
+		"SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM":  2,
+		"SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE": 3,
+		"SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM":  4,
 	}
 )
 
-func (x SignupWorkspaceMode) Enum() *SignupWorkspaceMode {
-	p := new(SignupWorkspaceMode)
+func (x SignupTeamMode) Enum() *SignupTeamMode {
+	p := new(SignupTeamMode)
 	*p = x
 	return p
 }
 
-func (x SignupWorkspaceMode) String() string {
+func (x SignupTeamMode) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (SignupWorkspaceMode) Descriptor() protoreflect.EnumDescriptor {
+func (SignupTeamMode) Descriptor() protoreflect.EnumDescriptor {
 	return file_memoh_iam_v1_types_proto_enumTypes[2].Descriptor()
 }
 
-func (SignupWorkspaceMode) Type() protoreflect.EnumType {
+func (SignupTeamMode) Type() protoreflect.EnumType {
 	return &file_memoh_iam_v1_types_proto_enumTypes[2]
 }
 
-func (x SignupWorkspaceMode) Number() protoreflect.EnumNumber {
+func (x SignupTeamMode) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use SignupWorkspaceMode.Descriptor instead.
-func (SignupWorkspaceMode) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use SignupTeamMode.Descriptor instead.
+func (SignupTeamMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{2}
 }
 
@@ -1404,7 +1404,7 @@ type PendingSignup struct {
 	OauthProvider          string                 `protobuf:"bytes,3,opt,name=oauth_provider,json=oauthProvider,proto3" json:"oauth_provider,omitempty"`
 	SuggestedDisplayName   string                 `protobuf:"bytes,4,opt,name=suggested_display_name,json=suggestedDisplayName,proto3" json:"suggested_display_name,omitempty"`
 	SuggestedTeamName      string                 `protobuf:"bytes,5,opt,name=suggested_team_name,json=suggestedTeamName,proto3" json:"suggested_team_name,omitempty"`
-	WorkspaceMode          SignupWorkspaceMode    `protobuf:"varint,6,opt,name=workspace_mode,json=workspaceMode,proto3,enum=memoh.iam.v1.SignupWorkspaceMode" json:"workspace_mode,omitempty"`
+	TeamMode               SignupTeamMode         `protobuf:"varint,6,opt,name=team_mode,json=teamMode,proto3,enum=memoh.iam.v1.SignupTeamMode" json:"team_mode,omitempty"`
 	InvitedTeamName        string                 `protobuf:"bytes,7,opt,name=invited_team_name,json=invitedTeamName,proto3" json:"invited_team_name,omitempty"`
 	InvitedRole            string                 `protobuf:"bytes,8,opt,name=invited_role,json=invitedRole,proto3" json:"invited_role,omitempty"`
 	Locale                 string                 `protobuf:"bytes,9,opt,name=locale,proto3" json:"locale,omitempty"`
@@ -1480,11 +1480,11 @@ func (x *PendingSignup) GetSuggestedTeamName() string {
 	return ""
 }
 
-func (x *PendingSignup) GetWorkspaceMode() SignupWorkspaceMode {
+func (x *PendingSignup) GetTeamMode() SignupTeamMode {
 	if x != nil {
-		return x.WorkspaceMode
+		return x.TeamMode
 	}
-	return SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_UNSPECIFIED
+	return SignupTeamMode_SIGNUP_TEAM_MODE_UNSPECIFIED
 }
 
 func (x *PendingSignup) GetInvitedTeamName() string {
@@ -1670,15 +1670,15 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\x03url\x18\x03 \x01(\tR\x03url\"E\n" +
 	"\x15AcceptedLegalDocument\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\"\xb3\x04\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\"\xa4\x04\n" +
 	"\rPendingSignup\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1f\n" +
 	"\vauth_method\x18\x02 \x01(\tR\n" +
 	"authMethod\x12%\n" +
 	"\x0eoauth_provider\x18\x03 \x01(\tR\roauthProvider\x124\n" +
 	"\x16suggested_display_name\x18\x04 \x01(\tR\x14suggestedDisplayName\x12.\n" +
-	"\x13suggested_team_name\x18\x05 \x01(\tR\x11suggestedTeamName\x12H\n" +
-	"\x0eworkspace_mode\x18\x06 \x01(\x0e2!.memoh.iam.v1.SignupWorkspaceModeR\rworkspaceMode\x12*\n" +
+	"\x13suggested_team_name\x18\x05 \x01(\tR\x11suggestedTeamName\x129\n" +
+	"\tteam_mode\x18\x06 \x01(\x0e2\x1c.memoh.iam.v1.SignupTeamModeR\bteamMode\x12*\n" +
 	"\x11invited_team_name\x18\a \x01(\tR\x0finvitedTeamName\x12!\n" +
 	"\finvited_role\x18\b \x01(\tR\vinvitedRole\x12\x16\n" +
 	"\x06locale\x18\t \x01(\tR\x06locale\x12\x1b\n" +
@@ -1697,13 +1697,13 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\x16InvitationDeliveryMode\x12(\n" +
 	"$INVITATION_DELIVERY_MODE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eINVITATION_DELIVERY_MODE_EMAIL\x10\x01\x12(\n" +
-	"$INVITATION_DELIVERY_MODE_MANUAL_LINK\x10\x02*\xef\x01\n" +
-	"\x13SignupWorkspaceMode\x12%\n" +
-	"!SIGNUP_WORKSPACE_MODE_UNSPECIFIED\x10\x00\x12)\n" +
-	"%SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL\x10\x01\x12+\n" +
-	"'SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM\x10\x02\x12,\n" +
-	"(SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE\x10\x03\x12+\n" +
-	"'SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM\x10\x04B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
+	"$INVITATION_DELIVERY_MODE_MANUAL_LINK\x10\x02*\xd1\x01\n" +
+	"\x0eSignupTeamMode\x12 \n" +
+	"\x1cSIGNUP_TEAM_MODE_UNSPECIFIED\x10\x00\x12$\n" +
+	" SIGNUP_TEAM_MODE_CREATE_PERSONAL\x10\x01\x12&\n" +
+	"\"SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM\x10\x02\x12'\n" +
+	"#SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE\x10\x03\x12&\n" +
+	"\"SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM\x10\x04B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
 
 var (
 	file_memoh_iam_v1_types_proto_rawDescOnce sync.Once
@@ -1722,7 +1722,7 @@ var file_memoh_iam_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_memoh_iam_v1_types_proto_goTypes = []any{
 	(AuthOutcome)(0),              // 0: memoh.iam.v1.AuthOutcome
 	(InvitationDeliveryMode)(0),   // 1: memoh.iam.v1.InvitationDeliveryMode
-	(SignupWorkspaceMode)(0),      // 2: memoh.iam.v1.SignupWorkspaceMode
+	(SignupTeamMode)(0),           // 2: memoh.iam.v1.SignupTeamMode
 	(*User)(nil),                  // 3: memoh.iam.v1.User
 	(*Team)(nil),                  // 4: memoh.iam.v1.Team
 	(*TeamMember)(nil),            // 5: memoh.iam.v1.TeamMember
@@ -1772,7 +1772,7 @@ var file_memoh_iam_v1_types_proto_depIdxs = []int32{
 	17, // 29: memoh.iam.v1.PendingEmailChange.new_email_confirmed_at:type_name -> google.protobuf.Timestamp
 	17, // 30: memoh.iam.v1.PendingEmailChange.expires_at:type_name -> google.protobuf.Timestamp
 	17, // 31: memoh.iam.v1.PendingEmailChange.created_at:type_name -> google.protobuf.Timestamp
-	2,  // 32: memoh.iam.v1.PendingSignup.workspace_mode:type_name -> memoh.iam.v1.SignupWorkspaceMode
+	2,  // 32: memoh.iam.v1.PendingSignup.team_mode:type_name -> memoh.iam.v1.SignupTeamMode
 	14, // 33: memoh.iam.v1.PendingSignup.required_legal_documents:type_name -> memoh.iam.v1.LegalDocument
 	17, // 34: memoh.iam.v1.PendingSignup.expires_at:type_name -> google.protobuf.Timestamp
 	35, // [35:35] is the sub-list for method output_type

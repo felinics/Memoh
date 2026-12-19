@@ -15,7 +15,7 @@ const (
 	invitationTokenRandomLen = 32
 	invitationTokenCRCLen    = 6
 
-	// TenancyModeSingle operates the deployment as a single shared default workspace.
+	// TenancyModeSingle operates the deployment as a single shared default team.
 	TenancyModeSingle TenancyMode = "single_tenant"
 	// TenancyModeMulti allows users to create and belong to multiple isolated tenant teams.
 	TenancyModeMulti TenancyMode = "multi_tenant"
@@ -36,14 +36,14 @@ const (
 	// AuthOutcomeSignupRequired indicates verified email ownership requires explicit pre-signup consent and completion.
 	AuthOutcomeSignupRequired AuthOutcome = "SIGNUP_REQUIRED"
 
-	// SignupWorkspaceModeCreatePersonal provisions a new personal team in multi-tenant mode.
-	SignupWorkspaceModeCreatePersonal SignupWorkspaceMode = "CREATE_PERSONAL"
-	// SignupWorkspaceModeJoinInvitedTeam joins an existing team via a pending team invitation.
-	SignupWorkspaceModeJoinInvitedTeam SignupWorkspaceMode = "JOIN_INVITED_TEAM"
-	// SignupWorkspaceModeBootstrapInstance bootstraps the unique default workspace in single-tenant mode.
-	SignupWorkspaceModeBootstrapInstance SignupWorkspaceMode = "BOOTSTRAP_INSTANCE"
-	// SignupWorkspaceModeJoinDefaultTeam joins an already-initialized single-tenant default workspace.
-	SignupWorkspaceModeJoinDefaultTeam SignupWorkspaceMode = "JOIN_DEFAULT_TEAM"
+	// SignupTeamModeCreatePersonal provisions a new personal team in multi-tenant mode.
+	SignupTeamModeCreatePersonal SignupTeamMode = "CREATE_PERSONAL"
+	// SignupTeamModeJoinInvitedTeam joins an existing team via a pending team invitation.
+	SignupTeamModeJoinInvitedTeam SignupTeamMode = "JOIN_INVITED_TEAM"
+	// SignupTeamModeBootstrapInstance bootstraps the unique default team in single-tenant mode.
+	SignupTeamModeBootstrapInstance SignupTeamMode = "BOOTSTRAP_INSTANCE"
+	// SignupTeamModeJoinDefaultTeam joins an already-initialized single-tenant default team.
+	SignupTeamModeJoinDefaultTeam SignupTeamMode = "JOIN_DEFAULT_TEAM"
 )
 
 // AdmissionPolicy holds the effective customer signup admission switches advertised to clients.
@@ -56,7 +56,7 @@ type AdmissionPolicy struct {
 	AllowTeamInviteSignup bool
 }
 
-// TenancyMode controls whether the deployment runs as a single shared workspace or multi-tenant teams.
+// TenancyMode controls whether the deployment runs as a single shared default team or multi-tenant teams.
 type TenancyMode string
 
 // InvitationDeliveryMode reports how an invitation link was delivered to the invitee.
@@ -109,8 +109,8 @@ type VerifyEmailOTPInput struct {
 // AuthOutcome is the typed authentication or signup admission decision returned by customer auth flows.
 type AuthOutcome string
 
-// SignupWorkspaceMode describes how a prospective user's initial workspace will be provisioned upon signup completion.
-type SignupWorkspaceMode string
+// SignupTeamMode describes how a prospective user's initial team will be provisioned upon signup completion.
+type SignupTeamMode string
 
 // LegalDocument describes a server-required legal agreement shown during pre-signup consent.
 type LegalDocument struct {
@@ -162,13 +162,13 @@ type PendingSignup struct {
 	OAuthProvider string
 	// SuggestedDisplayName holds the optional initial display name suggested from OAuth, OTP input, or admission records.
 	SuggestedDisplayName string
-	// SuggestedTeamName holds the optional initial workspace display name when creating a new team.
+	// SuggestedTeamName holds the optional initial team display name when creating a new team.
 	SuggestedTeamName string
-	// WorkspaceMode describes how the user's initial workspace will be provisioned.
-	WorkspaceMode SignupWorkspaceMode
-	// InvitedTeamName holds the inviting team's display name when WorkspaceMode is SignupWorkspaceModeJoinInvitedTeam.
+	// TeamMode describes how the user's initial team will be provisioned.
+	TeamMode SignupTeamMode
+	// InvitedTeamName holds the inviting team's display name when TeamMode is SignupTeamModeJoinInvitedTeam.
 	InvitedTeamName string
-	// InvitedRole holds the inviting role when WorkspaceMode is SignupWorkspaceModeJoinInvitedTeam.
+	// InvitedRole holds the inviting role when TeamMode is SignupTeamModeJoinInvitedTeam.
 	InvitedRole Role
 	// Locale holds the resolved BCP-47 locale tag for the pending signup.
 	Locale string
@@ -186,7 +186,7 @@ type CompleteSignupInput struct {
 	SignupTicket string `json:"-"`
 	// DisplayName optionally overrides the user's initial display name.
 	DisplayName string
-	// TeamDisplayName optionally overrides the initial workspace display name when creating a new workspace.
+	// TeamDisplayName optionally overrides the initial team display name when creating a new team.
 	TeamDisplayName string
 	// Locale optionally overrides the user's preferred BCP-47 locale tag.
 	Locale string
@@ -565,10 +565,10 @@ func (m InvitationDeliveryMode) Valid() bool {
 	return m == InvitationDeliveryModeEmail || m == InvitationDeliveryModeManualLink
 }
 
-// Valid reports whether m is a supported signup workspace provisioning mode.
-func (m SignupWorkspaceMode) Valid() bool {
-	return m == SignupWorkspaceModeCreatePersonal ||
-		m == SignupWorkspaceModeJoinInvitedTeam ||
-		m == SignupWorkspaceModeBootstrapInstance ||
-		m == SignupWorkspaceModeJoinDefaultTeam
+// Valid reports whether m is a supported signup team provisioning mode.
+func (m SignupTeamMode) Valid() bool {
+	return m == SignupTeamModeCreatePersonal ||
+		m == SignupTeamModeJoinInvitedTeam ||
+		m == SignupTeamModeBootstrapInstance ||
+		m == SignupTeamModeJoinDefaultTeam
 }

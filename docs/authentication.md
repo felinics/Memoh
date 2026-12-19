@@ -12,7 +12,7 @@ Clients query `memoh.site.v1.SiteService/GetSiteMeta` to inspect active sign-in 
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `tenancy_mode` | `TENANCY_MODE_SINGLE` \| `TENANCY_MODE_MULTI` | Single shared default workspace (OSS default) or multi-tenant teams. |
+| `tenancy_mode` | `TENANCY_MODE_SINGLE` \| `TENANCY_MODE_MULTI` | Single shared default team (OSS default) or multi-tenant teams. |
 | `open_signup` | `bool` | Mirrors `iam.admission.open_signup`. When `true`, anyone with a verified identity can sign up without an invitation. |
 | `allow_team_invite_signup` | `bool` | Mirrors `iam.admission.allow_team_invite_signup`. When `true`, a valid pending team invitation lets a new user sign up while `open_signup` is `false`. |
 | `needs_initial_setup` | `bool` | Returns `true` on an uninitialized single-tenant instance waiting for its first owner. Turns `false` permanently after setup, and is always `false` in `multi_tenant` mode. |
@@ -41,8 +41,8 @@ iam:
   tenancy:
     mode: single_tenant
     single_tenant:
-      default_team_name: "Workspace"
-      default_team_slug: "workspace"
+      default_team_name: "Default Team"
+      default_team_slug: "default"
   admission:
     open_signup: false
     allow_team_invite_signup: true
@@ -54,7 +54,7 @@ iam:
 
 ### First-run web setup
 
-While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default workspace. Registration can use `AuthService/RegisterWithPassword` or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one workspace.
+While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default team. Registration can use `AuthService/RegisterWithPassword` or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one default team.
 
 First-run setup ignores the admission switches. After setup completes, `iam.admission.*` controls every later signup.
 
@@ -84,7 +84,7 @@ Two static config switches under `iam.admission` decide who can create an accoun
 
 | Config key | Environment variable | Default | Effect |
 | --- | --- | --- | --- |
-| `iam.admission.open_signup` | `MEMOH_IAM__ADMISSION__OPEN_SIGNUP` | `false` | Anyone with a verified identity can sign up. In `single_tenant` mode, new users join the default workspace as `MEMBER`. |
+| `iam.admission.open_signup` | `MEMOH_IAM__ADMISSION__OPEN_SIGNUP` | `false` | Anyone with a verified identity can sign up. In `single_tenant` mode, new users join the default team as `MEMBER`. |
 | `iam.admission.allow_team_invite_signup` | `MEMOH_IAM__ADMISSION__ALLOW_TEAM_INVITE_SIGNUP` | `true` | While `open_signup` is `false`, a valid pending team invitation lets the invitee create a new account. |
 
 With both defaults, your instance is invite-only. A signup attempt without a matching invitation returns the `AUTH_OUTCOME_INVITE_REQUIRED` outcome. If you set both switches to `false`, only existing users can sign in, and new accounts can come only from `memoh-oss` first-run setup.
@@ -259,7 +259,7 @@ Authorization: Bearer your_access_token
 X-Memoh-Team-ID: tm_your_team_id
 ```
 
-In `single_tenant` mode, `X-Memoh-Team-ID` is optional. Omitting it resolves to the default workspace under `FORCE ROW LEVEL SECURITY` and membership checks.
+In `single_tenant` mode, `X-Memoh-Team-ID` is optional. Omitting it resolves to the default team under `FORCE ROW LEVEL SECURITY` and membership checks.
 
 ### RFC 8628 device authorization flow
 

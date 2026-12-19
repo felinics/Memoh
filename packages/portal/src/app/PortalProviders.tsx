@@ -35,7 +35,7 @@ function PortalUiLabelsProvider({ children }: { readonly children: ReactNode }) 
         close: m.common_close(),
         cancel: m.common_cancel(),
         confirm: m.common_confirm(),
-        navigation: m.nav_workspace(),
+        navigation: m.nav_navigation(),
         settings: m.nav_settings(),
         loading: m.common_loading(),
         previousPage: m.common_prev(),

@@ -82,7 +82,7 @@ func TestInboxCreationDedupPreferenceEnforcementAndPagination(t *testing.T) {
 		Severity:        public.SeverityInfo,
 		DedupKey:        "acct:welcome:1",
 		Title:           "Welcome",
-		Body:            "Your workspace is ready.",
+		Body:            "Your team is ready.",
 		ActionPath:      "/settings/profile",
 	})
 	if err != nil {

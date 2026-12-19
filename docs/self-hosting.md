@@ -25,7 +25,7 @@ Follow these steps to start a 2-container instance:
    docker compose -f deploy/compose.yaml up -d
    ```
 
-3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default workspace (`Workspace`).
+3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default team (`Default Team`).
 
 4. Optionally, sign in from a terminal with the `memoh` CLI. See [CLI sign-in with memoh](authentication.md#cli-sign-in-with-memoh).
 
@@ -105,10 +105,10 @@ You can start with single-tenant private-network defaults and opt into multi-ten
 
 Review how tenancy and signup admission settings interact:
 
-- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared workspace in `public.iam_instance_state`, named `Workspace` (`iam.tenancy.single_tenant.default_team_name`) with slug `workspace` (`default_team_slug`).
+- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default team, recorded in `public.iam_instance_state`, named `Default Team` (`iam.tenancy.single_tenant.default_team_name`) with slug `default` (`default_team_slug`).
 - Authenticated requests in single-tenant mode may omit `X-Memoh-Team-ID`. The server resolves requests to `default_team_id` under full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and membership checks, and rejects any foreign `team_id` with `PermissionDenied`.
 - Multi-team mutation RPCs (`CreateTeam`, `ScheduleTeamDeletion`, `RestoreTeam`, and `LeaveTeam`) return `iam.single_tenant_mode` while single-tenant mode is active.
-- After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_team_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default workspace as `MEMBER`.
+- After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_team_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default team as `MEMBER`.
 - Admission switches are static configuration. To change them, edit the YAML file or `MEMOH_IAM__ADMISSION__*` environment variables and restart `memoh-oss`. See [Signup admission](authentication.md#signup-admission).
 - Switch to `iam.tenancy.mode: multi_tenant` (or `MEMOH_IAM__TENANCY__MODE=multi_tenant`) at any time with zero data migration, because `default_team_id` is already a standard `public.iam_teams` row. Setting `max_teams_per_user > 0` is valid only in `multi_tenant` mode.
 

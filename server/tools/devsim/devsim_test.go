@@ -327,8 +327,8 @@ func (h mockNotifHandler) ListInboxItems(ctx context.Context, _ *notifv1.ListInb
 			Id:       notifpub.InboxItemIDFromUUID(uuid.NewV7()).String(),
 			Category: string(notifpub.CategorySystem),
 			Severity: notifv1.Severity_SEVERITY_INFO,
-			Title:    "Workspace Provisioned",
-			Body:     "Your self-hosted workspace is ready.",
+			Title:    "Instance Provisioned",
+			Body:     "Your self-hosted instance is ready.",
 		}},
 	}, nil
 }

@@ -14,8 +14,8 @@ import (
 const (
 	HoursPerDay                      = 24
 	DefaultPersonalTeamName          = "Personal Team"
-	DefaultSingleTenantTeamName      = "Workspace"
-	DefaultSingleTenantTeamSlug      = "workspace"
+	DefaultSingleTenantTeamName      = "Default Team"
+	DefaultSingleTenantTeamSlug      = "default"
 	DefaultPasskeyNickname           = "Passkey"
 	DefaultCLIClientName             = "Memoh CLI"
 	DefaultInvitationTTLHours        = 7 * HoursPerDay
@@ -151,7 +151,7 @@ func (s CustomerSettings) IsSingleTenant() bool {
 	return s.TenancyMode == public.TenancyModeSingle
 }
 
-// SingleTenantTeamNameOrDefault returns the configured default workspace display name for single-tenant bootstrap.
+// SingleTenantTeamNameOrDefault returns the configured default team display name for single-tenant bootstrap.
 func (s CustomerSettings) SingleTenantTeamNameOrDefault() string {
 	if v := strings.TrimSpace(s.SingleTenantTeamName); v != "" {
 		return v
@@ -159,7 +159,7 @@ func (s CustomerSettings) SingleTenantTeamNameOrDefault() string {
 	return DefaultSingleTenantTeamName
 }
 
-// SingleTenantTeamSlugOrDefault returns the configured default workspace slug for single-tenant bootstrap.
+// SingleTenantTeamSlugOrDefault returns the configured default team slug for single-tenant bootstrap.
 func (s CustomerSettings) SingleTenantTeamSlugOrDefault() string {
 	if v := strings.TrimSpace(s.SingleTenantTeamSlug); v != "" {
 		return v

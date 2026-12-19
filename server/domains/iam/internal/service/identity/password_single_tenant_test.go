@@ -55,8 +55,8 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 	}
 	settings := shared.CustomerSettings{
 		TenancyMode:          tenancy,
-		SingleTenantTeamName: "Workspace",
-		SingleTenantTeamSlug: "workspace",
+		SingleTenantTeamName: "Default Team",
+		SingleTenantTeamSlug: "default",
 		Admission:            admissionPolicy,
 		LocalPasswordEnabled: localPassword,
 		PasswordMinLength:    12,
@@ -116,7 +116,7 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 		t.Fatalf("DefaultTeamID before bootstrap = (%v, %v), want (false, nil)", ok, dtErr)
 	}
 
-	// 2. First user bootstraps the instance as OWNER of the default workspace even under INVITE_ONLY.
+	// 2. First user bootstraps the instance as OWNER of the default team even under INVITE_ONLY.
 	const ownerPass = "correct horse battery staple"
 	first, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 		Email:       "Owner@Example.com",
@@ -128,7 +128,7 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 		t.Fatalf("first RegisterWithPassword = (%+v, %v), want AUTHENTICATED", first, err)
 	}
 	defaultTeamID := first.Membership.Team.ID
-	if first.Membership.Team.Slug != "workspace" || first.Membership.Team.DisplayName != "Workspace" || first.Membership.Member.Role != public.RoleOwner {
+	if first.Membership.Team.Slug != "default" || first.Membership.Team.DisplayName != "Default Team" || first.Membership.Member.Role != public.RoleOwner {
 		t.Fatalf("unexpected bootstrapped default team membership: %+v", first.Membership)
 	}
 	if h.st.InstanceState.LockCalls() != 1 {
@@ -492,8 +492,8 @@ func TestRegisterWithPasswordWaitlistDoesNotPolluteExistingUser(t *testing.T) {
 		t.Fatalf("bootstrap RegisterWithPassword = (%+v, %v)", first, err)
 	}
 	// Single-tenant bootstrap honors explicit TeamDisplayName while retaining configured slug.
-	if first.Membership.Team.DisplayName != "Acme Lab" || first.Membership.Team.Slug != "workspace" {
-		t.Fatalf("bootstrapped team = %+v, want DisplayName=Acme Lab Slug=workspace", first.Membership.Team)
+	if first.Membership.Team.DisplayName != "Acme Lab" || first.Membership.Team.Slug != "default" {
+		t.Fatalf("bootstrapped team = %+v, want DisplayName=Acme Lab Slug=default", first.Membership.Team)
 	}
 
 	// Re-registering an already-registered email under WAITLIST must NOT create or mutate any waitlist entry.

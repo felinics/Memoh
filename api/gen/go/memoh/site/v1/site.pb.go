@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// TenancyMode describes whether the deployment operates as a single shared workspace or multi-tenant teams.
+// TenancyMode describes whether the deployment operates as a single shared default team or multi-tenant teams.
 type TenancyMode int32
 
 const (

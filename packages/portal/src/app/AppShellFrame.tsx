@@ -248,8 +248,8 @@ export function AppShellFrame({
           </div>
         )}
 
-        {/* Reserved workspace/sessions rail region for upcoming conversation and bot modules. */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-workspace-rail" />
+        {/* Reserved sessions rail region for upcoming conversation and bot modules. */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-sessions-rail" />
 
         <div className="relative shrink-0 bg-rail p-2.5">
           <div

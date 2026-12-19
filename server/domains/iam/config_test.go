@@ -322,8 +322,8 @@ func TestCustomerConfigDefaultsAndDocTags(t *testing.T) {
 	t.Parallel()
 	cfg := iam.DefaultConfig()
 	if cfg.Tenancy.Mode != public.TenancyModeSingle ||
-		cfg.Tenancy.SingleTenant.DefaultTeamName != "Workspace" ||
-		cfg.Tenancy.SingleTenant.DefaultTeamSlug != "workspace" ||
+		cfg.Tenancy.SingleTenant.DefaultTeamName != "Default Team" ||
+		cfg.Tenancy.SingleTenant.DefaultTeamSlug != "default" ||
 		!cfg.LocalPassword.Enabled || cfg.LocalPassword.MinLength != 12 || cfg.LocalPassword.MaxLength != 128 ||
 		cfg.Admission.OpenSignup || !cfg.Admission.AllowTeamInviteSignup ||
 		cfg.OTPTTLMinutes != 10 || cfg.OTPMaxAttempts != 5 ||

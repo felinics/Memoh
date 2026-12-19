@@ -90,7 +90,7 @@ func (t *Team) CanRestore(role public.Role) bool {
 	return t.Record.Status == public.TeamPendingDeletion && !t.Record.IsSuspended() && role == public.RoleOwner
 }
 
-// IsSelectableBy reports whether a member with role may select this team as their active portal workspace.
+// IsSelectableBy reports whether a member with role may select this team as their active team in the portal.
 func (t *Team) IsSelectableBy(role public.Role) bool {
 	return t.IsReadableInLifeline() || t.CanRestore(role)
 }

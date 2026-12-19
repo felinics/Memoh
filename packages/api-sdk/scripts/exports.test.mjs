@@ -188,12 +188,12 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     teamInvitationToken: "mc_tinv_demo",
     signupInviteCode: "mc_sinv_demo",
     locale: "en-US",
-    teamDisplayName: "Workspace",
+    teamDisplayName: "Acme Team",
   });
   assert.equal(regReq.email, "owner@example.test");
   assert.equal(regReq.teamInvitationToken, "mc_tinv_demo");
   assert.equal(regReq.signupInviteCode, "mc_sinv_demo");
-  assert.equal(regReq.teamDisplayName, "Workspace");
+  assert.equal(regReq.teamDisplayName, "Acme Team");
 
   const regResp = create(customerSdk.RegisterWithPasswordResponseSchema, {
     outcome: customerSdk.AuthOutcome.AUTHENTICATED,

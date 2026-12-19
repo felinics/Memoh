@@ -178,7 +178,7 @@ export function selectDefaultTeamId(teams: readonly TeamMembership[]): string | 
 
 /**
  * Resolves the target team for the current tab:
- *  - Single-tenant always locks to the sole default workspace.
+ *  - Single-tenant always locks to the sole default team.
  *  - Multi-tenant resolves: explicit ?team_id= deep link -> current tab state (same user) ->
  *    same-browser localStorage preference (same user) -> healthy deterministic fallback.
  */

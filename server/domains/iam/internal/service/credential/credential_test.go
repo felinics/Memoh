@@ -702,9 +702,9 @@ func TestGetGrantableScopes(t *testing.T) {
 	st.Teams.SeedMember(public.TeamMember{TeamID: deletedTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
 
 	const (
-		extOwnerPerm   authctx.Permission = "ext:workspace:owner_only"
-		extAdminPerm   authctx.Permission = "ext:workspace:manage"
-		extMemberPerm  authctx.Permission = "ext:workspace:read"
+		extOwnerPerm   authctx.Permission = "ext:team:owner_only"
+		extAdminPerm   authctx.Permission = "ext:team:manage"
+		extMemberPerm  authctx.Permission = "ext:team:read"
 		extAccountPerm authctx.Permission = "notifications:inbox:read"
 	)
 	contrib := iamspi.FromRolePermissionSet(app.RolePermissionSet{

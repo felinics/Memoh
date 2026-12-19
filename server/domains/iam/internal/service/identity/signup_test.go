@@ -63,8 +63,8 @@ func newSignupHarness(
 	}
 	settings := shared.CustomerSettings{
 		TenancyMode:               tenancy,
-		SingleTenantTeamName:      "Workspace",
-		SingleTenantTeamSlug:      "workspace",
+		SingleTenantTeamName:      "Default Team",
+		SingleTenantTeamSlug:      "default",
 		Admission:                 admissionPolicy,
 		RequireSignupConfirmation: true,
 		RequiredLegalDocuments:    docs,
@@ -179,7 +179,7 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 	})
 	_ = apperrtest.RequireCode(t, replayOTPErr, public.CodeOTPInvalid)
 
-	// 3. GetPendingSignup returns verified email, CREATE_PERSONAL workspace mode, and live required legal documents.
+	// 3. GetPendingSignup returns verified email, CREATE_PERSONAL team mode, and live required legal documents.
 	pending, err := h.identitySvc.GetPendingSignup(ctx, verifyRes.SignupTicket, "203.0.113.10")
 	if err != nil {
 		t.Fatalf("GetPendingSignup: %v", err)
@@ -188,7 +188,7 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 		pending.AuthMethod != "EMAIL_OTP" ||
 		pending.SuggestedDisplayName != "Alice" ||
 		pending.SuggestedTeamName != "Alice Lab" ||
-		pending.WorkspaceMode != public.SignupWorkspaceModeCreatePersonal ||
+		pending.TeamMode != public.SignupTeamModeCreatePersonal ||
 		len(pending.RequiredLegalDocuments) != 2 {
 		t.Fatalf("unexpected PendingSignup: %+v", pending)
 	}
@@ -243,7 +243,7 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 	completed, consumedOK, err := h.identitySvc.CompleteSignup(ctx, public.CompleteSignupInput{
 		SignupTicket:    verifyRes.SignupTicket,
 		DisplayName:     "Alice Confirmed",
-		TeamDisplayName: "Alice Workspace",
+		TeamDisplayName: "Alice Team",
 		AcceptedAgreements: []public.AcceptedLegalDocument{
 			{Type: "terms_of_service", Version: "2026-12-01"},
 			{Type: "privacy_policy", Version: "2026-12-01"},
@@ -257,10 +257,10 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 		completed.User.DisplayName != "Alice Confirmed" ||
 		!public.IsSessionTokenShape(completed.SessionToken) ||
 		len(completed.Teams) != 1 ||
-		completed.Teams[0].Team.DisplayName != "Alice Workspace" {
+		completed.Teams[0].Team.DisplayName != "Alice Team" {
 		t.Fatalf("unexpected CompleteSignup result: %+v", completed)
 	}
-	if !regexp.MustCompile(`^alice-workspace-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(completed.Teams[0].Team.Slug) {
+	if !regexp.MustCompile(`^alice-team-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(completed.Teams[0].Team.Slug) {
 		t.Fatalf("expected auto-derived initial team slug from TeamDisplayName, got %q", completed.Teams[0].Team.Slug)
 	}
 	acceptances := h.st.LegalAcceptances.All()
@@ -417,7 +417,7 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 	if err != nil {
 		t.Fatalf("GetPendingSignup invited: %v", err)
 	}
-	if pendingInv.WorkspaceMode != public.SignupWorkspaceModeJoinInvitedTeam ||
+	if pendingInv.TeamMode != public.SignupTeamModeJoinInvitedTeam ||
 		pendingInv.InvitedTeamName != "Acme Research" ||
 		pendingInv.InvitedRole != public.RoleMember {
 		t.Fatalf("unexpected invited PendingSignup: %+v", pendingInv)
@@ -463,7 +463,7 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 		t.Fatalf("single-tenant VerifyEmailOTP = (%+v, %v)", stSignup, err)
 	}
 	pendingST, err := hSingle.identitySvc.GetPendingSignup(ctx, stSignup.SignupTicket, "198.51.100.22")
-	if err != nil || pendingST.WorkspaceMode != public.SignupWorkspaceModeBootstrapInstance {
+	if err != nil || pendingST.TeamMode != public.SignupTeamModeBootstrapInstance {
 		t.Fatalf("single-tenant PendingSignup = (%+v, %v), want BOOTSTRAP_INSTANCE", pendingST, err)
 	}
 	completedST, stConsumed, err := hSingle.identitySvc.CompleteSignup(ctx, public.CompleteSignupInput{

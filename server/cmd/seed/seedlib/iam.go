@@ -740,8 +740,8 @@ func buildExtraTeams(
 
 		tf := makeTeamFixture(
 			teamID,
-			fmt.Sprintf("workspace-%02d", idx),
-			fmt.Sprintf("Workspace Team %02d", idx),
+			fmt.Sprintf("extra-team-%02d", idx),
+			fmt.Sprintf("Extra Team %02d", idx),
 			status, suspendedAt, deleteAfter, ownerID, createdAt, false, members,
 		)
 		teams = append(teams, tf)
@@ -799,7 +799,7 @@ func buildExtraTeamRoster(
 			seen[founderID] = struct{}{}
 		}
 	}
-	// Every 5th extra team (after index 0) stays a solo-owner workspace; all others get 2..5 members.
+	// Every 5th extra team (after index 0) stays a solo-owner team; all others get 2..5 members.
 	if teamIdx > 0 && teamIdx%5 == 0 {
 		return members
 	}

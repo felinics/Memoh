@@ -94,7 +94,7 @@ func (s *Service) IssueSignupTicket(ctx context.Context, in IssueSignupTicketInp
 }
 
 // GetPendingSignup inspects an active signup ticket without consuming it and resolves live required legal documents
-// and workspace provisioning context. Secret admission tokens bound to the ticket are never returned.
+// and team provisioning context. Secret admission tokens bound to the ticket are never returned.
 func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP string) (public.PendingSignup, error) {
 	if limitErr := s.rates.LimitPublicRequest(ctx, rateLimitSignupInspect, clientIP, ""); limitErr != nil {
 		return public.PendingSignup{}, limitErr
@@ -111,7 +111,7 @@ func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP stri
 	if err != nil {
 		return public.PendingSignup{}, err
 	}
-	mode, invitedTeamName, invitedRole := s.resolvePendingSignupWorkspace(ctx, rec)
+	mode, invitedTeamName, invitedRole := s.resolvePendingSignupTeam(ctx, rec)
 	oauthProvider := ""
 	if rec.PendingOAuth != nil {
 		oauthProvider = rec.PendingOAuth.Provider
@@ -122,7 +122,7 @@ func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP stri
 		OAuthProvider:          oauthProvider,
 		SuggestedDisplayName:   rec.SuggestedDisplayName,
 		SuggestedTeamName:      rec.SuggestedTeamName,
-		WorkspaceMode:          mode,
+		TeamMode:               mode,
 		InvitedTeamName:        invitedTeamName,
 		InvitedRole:            invitedRole,
 		Locale:                 rec.Locale,
@@ -133,7 +133,7 @@ func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP stri
 }
 
 // CompleteSignup validates caller inputs and explicit legal agreement acceptances BEFORE atomically consuming
-// the signup ticket via GetDel, then provisions the user, initial workspace, immutable legal acceptance records,
+// the signup ticket via GetDel, then provisions the user, initial team, immutable legal acceptance records,
 // and browser session inside a single PostgreSQL transaction.
 // The consumed return value is true once atomic GetDel succeeds so callers always clear dead ceremony cookies
 // on any post-consumption error while preserving cookies on pre-consumption validation retries.
@@ -486,23 +486,23 @@ func (s *Service) recordLegalAcceptancesTx(
 	})
 }
 
-func (s *Service) resolvePendingSignupWorkspace(
+func (s *Service) resolvePendingSignupTeam(
 	ctx context.Context,
 	rec domain.SignupTicketRecord,
-) (public.SignupWorkspaceMode, string, public.Role) {
+) (public.SignupTeamMode, string, public.Role) {
 	if rec.TeamInvitationToken != "" && s.teamSvc != nil {
 		if teamName, role, ok := s.inspectPendingSignupInvite(ctx, rec.TeamInvitationToken, rec.EmailNormalized); ok {
-			return public.SignupWorkspaceModeJoinInvitedTeam, teamName, role
+			return public.SignupTeamModeJoinInvitedTeam, teamName, role
 		}
 	}
 	if s.settings.IsSingleTenant() {
 		needsSetup, err := s.NeedsInitialSetup(ctx)
 		if err == nil && needsSetup {
-			return public.SignupWorkspaceModeBootstrapInstance, "", ""
+			return public.SignupTeamModeBootstrapInstance, "", ""
 		}
-		return public.SignupWorkspaceModeJoinDefaultTeam, "", ""
+		return public.SignupTeamModeJoinDefaultTeam, "", ""
 	}
-	return public.SignupWorkspaceModeCreatePersonal, "", ""
+	return public.SignupTeamModeCreatePersonal, "", ""
 }
 
 func (s *Service) inspectPendingSignupInvite(ctx context.Context, token, email string) (string, public.Role, bool) {

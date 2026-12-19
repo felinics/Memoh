@@ -2,13 +2,13 @@ import {
   AuthGuard,
   LazyDevicePage,
   LazyEmailChangeCancelPage,
+  LazyHomePage,
   LazyInvitePage,
   LazyLoginPage,
   LazyMfaPage,
   LazyNotificationsPage,
   LazyRoute,
   LazySignupCompletePage,
-  LazyWorkspaceHomePage,
   PortalEmbeddedRouteError,
   PortalNotFound,
   PortalRouteError,
@@ -105,7 +105,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     path: '/',
     component: () => (
       <LazyRoute>
-        <LazyWorkspaceHomePage />
+        <LazyHomePage />
       </LazyRoute>
     ),
   });

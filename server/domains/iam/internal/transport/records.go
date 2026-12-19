@@ -179,18 +179,18 @@ func fromProtoAcceptedLegalDocuments(items []*iamv1.AcceptedLegalDocument) []pub
 	return out
 }
 
-func toProtoSignupWorkspaceMode(mode public.SignupWorkspaceMode) iamv1.SignupWorkspaceMode {
+func toProtoSignupTeamMode(mode public.SignupTeamMode) iamv1.SignupTeamMode {
 	switch mode {
-	case public.SignupWorkspaceModeCreatePersonal:
-		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_CREATE_PERSONAL
-	case public.SignupWorkspaceModeJoinInvitedTeam:
-		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_INVITED_TEAM
-	case public.SignupWorkspaceModeBootstrapInstance:
-		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_BOOTSTRAP_INSTANCE
-	case public.SignupWorkspaceModeJoinDefaultTeam:
-		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_JOIN_DEFAULT_TEAM
+	case public.SignupTeamModeCreatePersonal:
+		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL
+	case public.SignupTeamModeJoinInvitedTeam:
+		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM
+	case public.SignupTeamModeBootstrapInstance:
+		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE
+	case public.SignupTeamModeJoinDefaultTeam:
+		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM
 	default:
-		return iamv1.SignupWorkspaceMode_SIGNUP_WORKSPACE_MODE_UNSPECIFIED
+		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_UNSPECIFIED
 	}
 }
 
@@ -201,7 +201,7 @@ func toProtoPendingSignup(p public.PendingSignup) *iamv1.PendingSignup {
 		OauthProvider:          p.OAuthProvider,
 		SuggestedDisplayName:   p.SuggestedDisplayName,
 		SuggestedTeamName:      p.SuggestedTeamName,
-		WorkspaceMode:          toProtoSignupWorkspaceMode(p.WorkspaceMode),
+		TeamMode:               toProtoSignupTeamMode(p.TeamMode),
 		InvitedTeamName:        p.InvitedTeamName,
 		InvitedRole:            string(p.InvitedRole),
 		Locale:                 p.Locale,

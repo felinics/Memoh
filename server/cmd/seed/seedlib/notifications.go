@@ -236,11 +236,11 @@ func buildInboxTemplates(accountLabel string) []inboxTemplate {
 	}
 	return []inboxTemplate{
 		{notifpub.CategorySecurity, notifpub.SeverityCritical, "New sign-in detected", "A new session authenticated on your " + accountLabel + " account.", "/settings/security", false},
-		{notifpub.CategoryTeam, notifpub.SeverityInfo, "Team member joined", "A teammate accepted an invitation to your workspace.", "/teams/memoh-dev/members", true},
+		{notifpub.CategoryTeam, notifpub.SeverityInfo, "Team member joined", "A teammate accepted an invitation to your team.", "/teams/memoh-dev/members", true},
 		{notifpub.CategorySystem, notifpub.SeverityWarning, "Scheduled maintenance window", "Planned PostgreSQL storage maintenance starts this Sunday at 02:00 UTC.", "/status", false},
-		{notifpub.CategoryOperational, notifpub.SeverityInfo, "Weekly workspace digest", "Your team completed 42 sessions with 99.98% uptime this week.", "/teams/memoh-dev", true},
-		{notifpub.CategoryAccount, notifpub.SeverityWarning, "Personal access token expiring soon", "Rotate long-lived developer tokens periodically per workspace hygiene.", "/settings/tokens", false},
-		{notifpub.CategoryServiceMandatory, notifpub.SeverityCritical, "Workspace policy update", "Security session settings were reviewed for your workspace.", "/settings/security", true},
+		{notifpub.CategoryOperational, notifpub.SeverityInfo, "Weekly team digest", "Your team completed 42 sessions with 99.98% uptime this week.", "/teams/memoh-dev", true},
+		{notifpub.CategoryAccount, notifpub.SeverityWarning, "Personal access token expiring soon", "Rotate long-lived developer tokens periodically.", "/settings/tokens", false},
+		{notifpub.CategoryServiceMandatory, notifpub.SeverityCritical, "Team policy update", "Security session settings were reviewed for your team.", "/settings/security", true},
 	}
 }
 
