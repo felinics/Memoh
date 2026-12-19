@@ -1428,20 +1428,22 @@ func TestDiscardReconcilerHealsRescuerDiscardedAndExplainIndex(t *testing.T) {
 	mu.Unlock()
 
 	// 4. Transient OnDiscard failure during HandleError stamps memoh_on_discard_pending and is healed by ReconcileDiscardedOnce.
+	//    Start only the underlying River worker so client.reconciler's immediate startup runPass cannot
+	//    race ahead and heal the pending row before the explicit pre-reconcile assertion below.
 	pendingRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: failFirstKey}, &InsertOpts{MaxAttempts: 1})
 	if err != nil {
 		t.Fatalf("Insert(transient-discard): %v", err)
 	}
-	if startErr := client.Start(ctx); startErr != nil {
-		t.Fatalf("client.Start: %v", startErr)
+	if startErr := client.river.Start(ctx); startErr != nil {
+		t.Fatalf("client.river.Start: %v", startErr)
 	}
 	if idleErr := client.WaitUntilIdle(ctx, 10*time.Second); idleErr != nil {
 		t.Fatalf("client.WaitUntilIdle: %v", idleErr)
 	}
 	stopCtx, cancelStop := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelStop()
-	if stopErr := client.Stop(stopCtx); stopErr != nil {
-		t.Fatalf("client.Stop: %v", stopErr)
+	if stopErr := client.river.Stop(stopCtx); stopErr != nil {
+		t.Fatalf("client.river.Stop: %v", stopErr)
 	}
 
 	var hasPending bool
@@ -1959,9 +1961,6 @@ func TestRemoteCancelRaceNonRunningAndRetryJobClearsMetadataPG18(t *testing.T) {
 		mu             sync.Mutex
 		discardedByKey = make(map[string]int)
 		discardErrByID = make(map[int64]error)
-		raceStarted    = make(chan struct{})
-		raceOnce       sync.Once
-		raceRelease    = make(chan struct{})
 	)
 	reg := NewRegistry()
 	reg.DefineQueue(QueueDefault, 2)
@@ -1970,8 +1969,6 @@ func TestRemoteCancelRaceNonRunningAndRetryJobClearsMetadataPG18(t *testing.T) {
 		Recovery: Recovery{Kind: RecoveryOnDiscard},
 		Handle: func(_ context.Context, job Job[pgReconcileDiscardArgs]) error {
 			if job.Args.Key == "poll-race-snooze" {
-				raceOnce.Do(func() { close(raceStarted) })
-				<-raceRelease
 				return Snooze(time.Minute)
 			}
 			return errors.New("always fails")
@@ -2023,39 +2020,60 @@ func TestRemoteCancelRaceNonRunningAndRetryJobClearsMetadataPG18(t *testing.T) {
 	}
 
 	// 2. Running-job CancelJob racing ahead of PollOnly cancel poll while Handle returns Snooze:
-	//    stamping cancel_attempted_at directly in PG mirrors JobCancel on a running row before
-	//    the PollOnly cancel poller cancels ctx; River's JobSetStateIfRunningMany overrides
-	//    scheduled -> cancelled without calling HandleError or setting memoh_on_discard_pending.
+	//    stamping cancel_attempted_at from River's HookWorkEnd runs strictly after taskWorker.Work
+	//    returns Snooze (so PollOnly's cancel poller cannot cancel ctx before executeRiver checks
+	//    context.Cause) and strictly before JobSetStateIfRunningMany commits, forcing River to
+	//    override scheduled -> cancelled without calling HandleError or setting memoh_on_discard_done.
+	//    Running a dedicated client without the background reconciler loop also ensures the periodic
+	//    reconciler cannot heal the row before the explicit pre-reconcile assertion below.
 	raceRes, err := client.Insert(ctx, pgReconcileDiscardArgs{Key: "poll-race-snooze"}, &InsertOpts{MaxAttempts: 3})
 	if err != nil {
 		t.Fatalf("Insert(poll-race-snooze): %v", err)
 	}
-	if err = client.Start(ctx); err != nil {
-		t.Fatalf("client.Start: %v", err)
+	raceRiverCfg, _, err := buildRiverConfigForWorker(pools.Worker, reg, cfg)
+	if err != nil {
+		t.Fatalf("buildRiverConfigForWorker(race): %v", err)
 	}
-	select {
-	case <-raceStarted:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for poll-race-snooze job to start")
+	var raceHookStamped atomic.Bool
+	raceRiverCfg.Hooks = append(raceRiverCfg.Hooks, river.HookWorkEndFunc(func(hookCtx context.Context, job *rivertype.JobRow, workErr error) error {
+		if job.ID != raceRes.JobID {
+			return workErr
+		}
+		tag, execErr := pools.Worker.RawPool().Exec(
+			hookCtx,
+			`UPDATE public.river_job
+			 SET metadata = metadata || jsonb_build_object('cancel_attempted_at', $2::text)
+			 WHERE id = $1 AND state = 'running'`,
+			job.ID,
+			time.Now().UTC().Format(time.RFC3339Nano),
+		)
+		if execErr != nil {
+			return execErr
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("stamp cancel_attempted_at updated %d rows, want 1", tag.RowsAffected())
+		}
+		raceHookStamped.Store(true)
+		return workErr
+	}))
+	raceRawClient, err := river.NewClient(riverpgxv5.New(pools.Worker.RawPool()), raceRiverCfg)
+	if err != nil {
+		t.Fatalf("river.NewClient(race): %v", err)
 	}
-	if _, execErr := pools.Worker.RawPool().Exec(
-		ctx,
-		`UPDATE public.river_job
-		 SET metadata = metadata || jsonb_build_object('cancel_attempted_at', $2::text)
-		 WHERE id = $1 AND state = 'running'`,
-		raceRes.JobID,
-		time.Now().UTC().Format(time.RFC3339Nano),
-	); execErr != nil {
-		t.Fatalf("stamp cancel_attempted_at on running row: %v", execErr)
+	raceClient := &Client{pool: pools.Worker, river: raceRawClient, drainTimeout: cfg.DrainTimeout, schema: defaultSchemaName}
+	if err = raceClient.Start(ctx); err != nil {
+		t.Fatalf("raceClient.Start: %v", err)
 	}
-	close(raceRelease)
-	if err = client.WaitUntilIdle(ctx, 10*time.Second); err != nil {
-		t.Fatalf("client.WaitUntilIdle(race): %v", err)
+	if err = raceClient.WaitUntilIdle(ctx, 10*time.Second); err != nil {
+		t.Fatalf("raceClient.WaitUntilIdle: %v", err)
 	}
 	stopRace, cancelRace := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelRace()
-	if err = client.Stop(stopRace); err != nil {
-		t.Fatalf("client.Stop(race): %v", err)
+	if err = raceClient.Stop(stopRace); err != nil {
+		t.Fatalf("raceClient.Stop: %v", err)
+	}
+	if !raceHookStamped.Load() {
+		t.Fatal("HookWorkEnd did not stamp cancel_attempted_at on poll-race-snooze")
 	}
 
 	var raceState string
