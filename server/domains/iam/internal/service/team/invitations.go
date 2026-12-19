@@ -3,6 +3,7 @@ package team
 import (
 	"context"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
+	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
 )
 
 const (
@@ -109,7 +111,7 @@ func (s *Service) finalizeIssuedInvitationTx(
 	}); auditErr != nil {
 		return public.IssuedTeamInvitation{}, auditErr
 	}
-	actionPath := s.settings.TeamInvitePathPrefixOrDefault() + token
+	actionPath := buildTeamInviteActionPath(s.settings.TeamInvitePathPrefixOrDefault(), token)
 	if !s.mailer.CanEnqueue() {
 		s.logger.InfoContext(ctx, "iam team invitation issued in manual link mode",
 			slog.String("team_id", actor.TeamID.String()),
@@ -554,4 +556,11 @@ func normalizeInvitationStatusFilter(statuses []public.TeamInvitationStatus) ([]
 		}
 	}
 	return out, nil
+}
+
+func buildTeamInviteActionPath(prefix, token string) string {
+	if prefix == portalurl.PathTeamInvitePrefix {
+		return portalurl.TeamInvite(token)
+	}
+	return prefix + url.PathEscape(strings.TrimSpace(token))
 }

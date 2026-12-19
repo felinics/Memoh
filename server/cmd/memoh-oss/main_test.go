@@ -48,6 +48,9 @@ func TestOSSConfigAndOfflineAssembly(t *testing.T) {
 	if !slices.Contains(cfg.Edge.TrustedOrigins, "http://127.0.0.1:3000") || !slices.Contains(cfg.Edge.TrustedOrigins, "http://localhost:3000") {
 		t.Fatalf("expected localhost and 127.0.0.1 trusted origins in oss.yaml, got %v", cfg.Edge.TrustedOrigins)
 	}
+	if !cfg.IAM.WebAuthn.Enabled() || cfg.IAM.WebAuthn.RPID != "localhost" || !slices.Contains(cfg.IAM.WebAuthn.RPOrigins, "http://localhost:3000") {
+		t.Fatalf("expected localhost WebAuthn config in oss.yaml, got %+v", cfg.IAM.WebAuthn)
+	}
 	if cfg.DB.DSN.IsEmpty() || cfg.WorkerDB.DSN.IsEmpty() || cfg.Migrator.DSN.IsEmpty() {
 		t.Fatal("expected non-empty db.dsn, worker_db.dsn, and migrator.dsn in 6-role local oss.yaml")
 	}

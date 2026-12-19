@@ -7,7 +7,6 @@ import (
 	"encoding/base32"
 	"net/mail"
 	"net/netip"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/weburl"
 )
 
 const (
@@ -30,7 +30,6 @@ const (
 	ipv6MaskPrefixBits        = 48
 	ipv4MaskPrefixBits        = 24
 	maxUserAgentSummaryLen    = 120
-	maxReturnPathLen          = 2048
 	maskedLiteral             = "***"
 	rateLimitUnknownIP        = "unknown"
 	paramMin                  = "min"
@@ -240,21 +239,7 @@ func SummarizeUserAgent(raw string) string {
 
 // SafeReturnPath ensures an OAuth return_to target is a safe local relative path.
 func SafeReturnPath(raw string) string {
-	if len(raw) > maxReturnPathLen || !strings.HasPrefix(raw, "/") || strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return "/"
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host != "" || parsed.IsAbs() || parsed.User != nil || strings.HasPrefix(parsed.Path, "//") || strings.ContainsRune(parsed.Path, '\\') || strings.ContainsFunc(parsed.Path, unicode.IsControl) {
-		return "/"
-	}
-	if strings.HasPrefix(raw, "//") {
-		return "/"
-	}
-	safe := parsed.String()
-	if len(safe) > maxReturnPathLen {
-		return "/"
-	}
-	return safe
+	return weburl.SanitizeReturnTo(raw)
 }
 
 // FieldError constructs a KindInvalidInput domain error carrying a single structured FieldViolation.

@@ -11,6 +11,7 @@ import (
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
 )
 
 func TestNewInboxItemValidationAndExplicitSeverity(t *testing.T) {
@@ -480,4 +481,42 @@ func findChannelView(t *testing.T, views []public.CategoryPreferenceView, cat pu
 	}
 	t.Fatalf("preference view for (%s, %s) not found", cat, ch)
 	return public.ChannelPreferenceView{}
+}
+
+func TestSanitizeRelativeActionPathAcceptsCanonicalPortalDeepLinks(t *testing.T) {
+	t.Parallel()
+
+	validPaths := []string{
+		portalurl.Login(""),
+		portalurl.Login("/settings/account"),
+		portalurl.Notifications(),
+		portalurl.TeamInvite("mc_tinv_token_123"),
+		"/settings/account?focus=account.security.mfa&tab=security&team_id=tm_0195abc",
+		"/settings/team?modal=invite&team_id=tm_0195abc",
+		"/notifications?filter=unread&tab=inbox&team_id=tm_0195abc",
+		"/settings/custom?focus=section.items&item=itm_0195abc&tab=history&team_id=tm_0195abc",
+		"/records/items/rec_0195abc?team_id=tm_0195abc",
+	}
+	for _, raw := range validPaths {
+		got, err := domain.SanitizeRelativeActionPath(raw)
+		if err != nil {
+			t.Errorf("SanitizeRelativeActionPath(%q) returned unexpected error: %v", raw, err)
+		}
+		if got != raw {
+			t.Errorf("SanitizeRelativeActionPath(%q) = %q, want %q", raw, got, raw)
+		}
+	}
+
+	for _, bad := range []string{
+		"//evil.example/settings/account",
+		"/\\evil.example/settings/account",
+		"https://app.example.com/settings/account",
+		"settings/account",
+		"/settings/account\r\nX-Injected: 1",
+		"/settings/account\x00",
+	} {
+		if _, err := domain.SanitizeRelativeActionPath(bad); err == nil {
+			t.Errorf("expected SanitizeRelativeActionPath(%q) to fail", bad)
+		}
+	}
 }

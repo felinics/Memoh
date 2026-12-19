@@ -8,6 +8,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
+	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
 )
 
 // Canonical IAM operational and route defaults shared by domain config, services, and transport.
@@ -34,12 +35,12 @@ const (
 	DefaultAuthActionRateLimit       = 10
 	DefaultInviteRateLimit           = 30
 
-	DefaultLoginPath             = "/login"
-	DefaultMFAPath               = "/login/mfa"
-	DefaultSignupCompletePath    = "/signup/complete"
-	DefaultDeviceVerifyPath      = "/device"
-	DefaultTeamInvitePathPrefix  = "/teams/invites/"
-	DefaultEmailChangeResultPath = "/settings/email-change"
+	DefaultLoginPath             = portalurl.PathLogin
+	DefaultMFAPath               = portalurl.PathLoginMFA
+	DefaultSignupCompletePath    = portalurl.PathSignupComplete
+	DefaultDeviceVerifyPath      = portalurl.PathDevice
+	DefaultTeamInvitePathPrefix  = portalurl.PathTeamInvitePrefix
+	DefaultEmailChangeResultPath = portalurl.PathEmailChange
 
 	defaultInvitationTTL       = DefaultInvitationTTLHours * time.Hour
 	defaultEmailChangeTTL      = DefaultEmailChangeTTLMinutes * time.Minute

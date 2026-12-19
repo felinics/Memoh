@@ -1,0 +1,104 @@
+// Package portal provides canonical OSS Customer Portal relative URL paths,
+// query parameter names, and typed builders emitted by backend services.
+package portal
+
+import (
+	"net/url"
+	"strings"
+
+	"github.com/felinics/memoh/v2/server/kernel/weburl"
+)
+
+// Canonical OSS Customer Portal paths and query parameter names used by backend callers.
+const (
+	// PathLogin is the canonical customer sign-in path.
+	PathLogin = "/login"
+	// PathLoginMFA is the canonical multi-factor authentication challenge path.
+	PathLoginMFA = "/login/mfa"
+	// PathSignupComplete is the canonical pre-signup confirmation path.
+	PathSignupComplete = "/signup/complete"
+	// PathDevice is the canonical CLI device authorization verification path.
+	PathDevice = "/device"
+	// PathTeamInvitePrefix is the canonical path prefix for team invitation acceptance links.
+	PathTeamInvitePrefix = "/teams/invites/"
+	// PathEmailChange is the canonical email-change cancellation status path.
+	PathEmailChange = "/settings/email-change"
+	// PathNotifications is the canonical standalone notifications inbox path.
+	PathNotifications = "/notifications"
+
+	// ParamReturnTo is the query parameter name carrying a sanitized relative return target.
+	ParamReturnTo = weburl.ParamReturnTo
+	// ParamOutcome is the query parameter name carrying a restricted authentication outcome code.
+	ParamOutcome = "outcome"
+	// ParamError is the query parameter name carrying a structured authentication error code.
+	ParamError = "error"
+	// ParamMethods is the query parameter name carrying comma-separated MFA method identifiers.
+	ParamMethods = "methods"
+	// ParamUserCode is the query parameter name carrying an RFC 8628 user verification code.
+	ParamUserCode = "user_code"
+	// ParamStatus is the query parameter name carrying an email-change cancellation outcome status.
+	ParamStatus = "status"
+)
+
+// Login returns the canonical login route, optionally attaching a sanitized non-root return_to target.
+func Login(returnTo string) string {
+	return weburl.BuildPath(PathLogin, weburl.CollectOptions(weburl.WithReturnTo(returnTo)))
+}
+
+// LoginWithOutcome returns the canonical login route carrying an outcome query parameter
+// and an optional sanitized non-root return_to target.
+func LoginWithOutcome(outcome, returnTo string) string {
+	return weburl.BuildPath(PathLogin, weburl.CollectOptions(
+		weburl.WithParam(ParamOutcome, outcome),
+		weburl.WithReturnTo(returnTo),
+	))
+}
+
+// LoginWithError returns the canonical login route carrying an error code query parameter
+// and an optional sanitized non-root return_to target.
+func LoginWithError(errCode, returnTo string) string {
+	return weburl.BuildPath(PathLogin, weburl.CollectOptions(
+		weburl.WithParam(ParamError, errCode),
+		weburl.WithReturnTo(returnTo),
+	))
+}
+
+// LoginMFA returns the canonical MFA challenge route carrying comma-separated methods
+// and an optional sanitized non-root return_to target.
+func LoginMFA(methods []string, returnTo string) string {
+	return weburl.BuildPath(PathLoginMFA, weburl.CollectOptions(
+		weburl.WithParam(ParamMethods, weburl.JoinUniqueNonEmpty(methods, ",")),
+		weburl.WithReturnTo(returnTo),
+	))
+}
+
+// SignupComplete returns the canonical pre-signup confirmation route, optionally carrying
+// a sanitized non-root return_to target.
+func SignupComplete(returnTo string) string {
+	return weburl.BuildPath(PathSignupComplete, weburl.CollectOptions(weburl.WithReturnTo(returnTo)))
+}
+
+// Device returns the canonical CLI device verification route.
+func Device() string {
+	return PathDevice
+}
+
+// DeviceWithCode returns the canonical CLI device verification route pre-filled with user_code when non-empty.
+func DeviceWithCode(userCode string) string {
+	return weburl.BuildPath(PathDevice, weburl.CollectOptions(weburl.WithParam(ParamUserCode, userCode)))
+}
+
+// TeamInvite returns the canonical team invitation route with token path-escaped.
+func TeamInvite(token string) string {
+	return weburl.BuildPath(PathTeamInvitePrefix+url.PathEscape(strings.TrimSpace(token)), nil)
+}
+
+// EmailChangeCancelStatus returns the canonical email-change cancellation status route.
+func EmailChangeCancelStatus(status string) string {
+	return weburl.BuildPath(PathEmailChange, weburl.CollectOptions(weburl.WithParam(ParamStatus, status)))
+}
+
+// Notifications returns the canonical standalone notifications inbox route.
+func Notifications() string {
+	return PathNotifications
+}

@@ -39,7 +39,6 @@ const (
 	maxTeamDisplayNameLen         = 255
 	defaultSignupTicketTTLMinutes = 15
 	maxSignupTicketTTLMinutes     = 60
-	defaultSignupCompletePath     = "/signup/complete"
 	maxLegalDocVersionLen         = 64
 	maxLegalDocURLLen             = 512
 )
@@ -218,7 +217,7 @@ func defaultRoutesConfig() RoutesConfig {
 	return RoutesConfig{
 		LoginPath:             shared.DefaultLoginPath,
 		MFAPath:               shared.DefaultMFAPath,
-		SignupCompletePath:    defaultSignupCompletePath,
+		SignupCompletePath:    shared.DefaultSignupCompletePath,
 		DeviceVerifyPath:      shared.DefaultDeviceVerifyPath,
 		TeamInvitePathPrefix:  shared.DefaultTeamInvitePathPrefix,
 		EmailChangeCancelPath: public.EmailChangeCancelPath,

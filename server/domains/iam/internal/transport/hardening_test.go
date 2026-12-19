@@ -766,3 +766,154 @@ func assertSignupCeremonyCompleteOutcomes(
 		t.Fatalf("expected session Set-Cookie + cleared signup cookie, got: %s", joinedCookies)
 	}
 }
+
+func TestCustomerOAuthPreservesReturnToAcrossIntermediateOutcomes(t *testing.T) {
+	t.Parallel()
+
+	mfaTicket, _, _, err := crypto.GenerateStructuredToken("mc_mfa", 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
+		ProviderName:  "google",
+		IdentityPlane: iamspi.IdentityPlaneCustomer,
+		Method:        http.MethodGet,
+		AuthEmail:     true,
+		AutoLink:      true,
+		Origins:       []string{"https://accounts.google.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const deepReturnTo = "/settings/team?modal=invite&team_id=tm_0195#team.members"
+
+	cases := []struct {
+		name             string
+		restrictedPath   string
+		oauthResult      public.OAuthLogin
+		wantPath         string
+		wantQueryKey     string
+		wantQueryVal     string
+		wantReturnTo     string
+		wantNoQueryParam bool
+	}{
+		{
+			name: "mfa_required_preserves_return_to",
+			oauthResult: public.OAuthLogin{
+				LoginResult: public.LoginResult{
+					Outcome:    public.AuthOutcomeMFARequired,
+					MFATicket:  mfaTicket,
+					MFAMethods: []string{"totp", "passkey"},
+				},
+				ReturnTo: deepReturnTo,
+			},
+			wantPath:     "/login/mfa",
+			wantQueryKey: "methods",
+			wantQueryVal: "totp,passkey",
+			wantReturnTo: deepReturnTo,
+		},
+		{
+			name: "link_required_preserves_return_to",
+			oauthResult: public.OAuthLogin{
+				LinkRequired: true,
+				ReturnTo:     deepReturnTo,
+			},
+			wantPath:     "/login",
+			wantQueryKey: "error",
+			wantQueryVal: public.CodeOAuthLinkRequired,
+			wantReturnTo: deepReturnTo,
+		},
+		{
+			name:           "waitlist_required_preserves_return_to_and_deduplicates_query",
+			restrictedPath: "/login?outcome=WAITLIST_REQUIRED",
+			oauthResult: public.OAuthLogin{
+				LoginResult: public.LoginResult{Outcome: public.AuthOutcomeWaitlistRequired},
+				ReturnTo:    deepReturnTo,
+			},
+			wantPath:     "/login",
+			wantQueryKey: "outcome",
+			wantQueryVal: string(public.AuthOutcomeWaitlistRequired),
+			wantReturnTo: deepReturnTo,
+		},
+		{
+			name:           "invite_required_preserves_return_to_and_overrides_existing_outcome",
+			restrictedPath: "/login?outcome=WAITLIST_REQUIRED",
+			oauthResult: public.OAuthLogin{
+				LoginResult: public.LoginResult{Outcome: public.AuthOutcomeInviteRequired},
+				ReturnTo:    deepReturnTo,
+			},
+			wantPath:     "/login",
+			wantQueryKey: "outcome",
+			wantQueryVal: string(public.AuthOutcomeInviteRequired),
+			wantReturnTo: deepReturnTo,
+		},
+		{
+			name: "malicious_return_to_is_omitted_on_mfa_redirect",
+			oauthResult: public.OAuthLogin{
+				LoginResult: public.LoginResult{
+					Outcome:    public.AuthOutcomeMFARequired,
+					MFATicket:  mfaTicket,
+					MFAMethods: []string{"totp"},
+				},
+				ReturnTo: "https://evil.example/phish",
+			},
+			wantPath:         "/login/mfa",
+			wantQueryKey:     "methods",
+			wantQueryVal:     "totp",
+			wantNoQueryParam: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &stubTransportService{oauthResult: tc.oauthResult}
+			h := transport.New(stub.services(providers), transport.Options{
+				FrontendBaseURL:      "https://app.example.com",
+				RestrictedSignupPath: tc.restrictedPath,
+				MFATicketTTL:         5 * time.Minute,
+			})
+			srv := rpckittest.NewEdgeServer(t, h.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER), rpckittest.WithTLS())
+			noRedirect := &http.Client{
+				Transport:     srv.Client().Transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL()+transport.CustomerOAuthPath+"/google/callback?state=st&code=cd", nil)
+			res, doErr := noRedirect.Do(req)
+			if doErr != nil {
+				t.Fatal(doErr)
+			}
+			_ = res.Body.Close()
+
+			if res.StatusCode != http.StatusSeeOther {
+				t.Fatalf("status = %d, want 303", res.StatusCode)
+			}
+			locRaw := res.Header.Get("Location")
+			if strings.Count(locRaw, "?") > 1 {
+				t.Fatalf("duplicate '?' in Location %q", locRaw)
+			}
+			loc, parseErr := url.Parse(locRaw)
+			if parseErr != nil {
+				t.Fatalf("parse Location %q: %v", locRaw, parseErr)
+			}
+			if loc.Scheme != "https" || loc.Host != "app.example.com" || loc.Path != tc.wantPath {
+				t.Fatalf("Location = %q, want path %q on app.example.com", locRaw, tc.wantPath)
+			}
+			q := loc.Query()
+			if got := q.Get(tc.wantQueryKey); got != tc.wantQueryVal {
+				t.Fatalf("Location %q: %s = %q, want %q", locRaw, tc.wantQueryKey, got, tc.wantQueryVal)
+			}
+			if tc.wantNoQueryParam {
+				if q.Has("return_to") {
+					t.Fatalf("Location %q unexpectedly carried return_to=%q", locRaw, q.Get("return_to"))
+				}
+				return
+			}
+			if got := q.Get("return_to"); got != tc.wantReturnTo {
+				t.Fatalf("Location %q: return_to = %q, want %q", locRaw, got, tc.wantReturnTo)
+			}
+		})
+	}
+}

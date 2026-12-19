@@ -32,6 +32,11 @@ migrator:
 iam:
   public_base_url: "http://localhost:18080"
   frontend_base_url: "http://localhost:3000"
+  webauthn:
+    rp_id: "localhost"
+    rp_display_name: "Memoh"
+    rp_origins:
+      - "http://localhost:3000"
 # Optional knobs (uncomment to override OSS defaults):
 #   tenancy:
 #     mode: multi_tenant

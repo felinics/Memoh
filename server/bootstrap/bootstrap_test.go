@@ -409,6 +409,9 @@ func TestAllDevConfigsLoadAndValidateCleanly(t *testing.T) {
 			if cfg.PublicHTTP.Addr != ":18080" || cfg.InternalRPC.HTTP.Addr != ":19090" {
 				t.Fatalf("unexpected listener addrs in oss.yaml: %+v", cfg)
 			}
+			if !cfg.IAM.WebAuthn.Enabled() || cfg.IAM.WebAuthn.RPID != "localhost" || !slices.Contains(cfg.IAM.WebAuthn.RPOrigins, "http://localhost:3000") {
+				t.Fatalf("expected localhost WebAuthn config in oss.yaml, got %+v", cfg.IAM.WebAuthn)
+			}
 			return nil
 		},
 		"oss.selfhost.example.yaml": func(p string) error {

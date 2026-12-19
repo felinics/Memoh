@@ -15,6 +15,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/weburl"
+	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
 )
 
 const (
@@ -26,15 +28,12 @@ const (
 	oauthStartPathSuffix        = "/{provider}/start"
 	oauthCallbackPathSuffix     = "/callback"
 	oauthPathParamProvider      = "provider"
-	oauthQueryReturnTo          = "return_to"
+	oauthQueryReturnTo          = portalurl.ParamReturnTo
 	oauthQueryInviteToken       = "invite_token"
 	oauthQuerySignupInviteCode  = "signup_invite_code"
 	oauthQueryLocale            = "locale"
 	oauthParamState             = "state"
 	oauthParamCode              = "code"
-	oauthQueryErrorPrefix       = "?error="
-	oauthQueryOutcomePrefix     = "?outcome="
-	oauthQueryMFAMethodsPrefix  = "?methods="
 )
 
 var customerCeremony = ceremonyCookieSpec{httpkit.SecureCookiePrefix + "memoh_oauth_ctx", "memoh_oauth_ctx", CustomerOAuthPath}
@@ -135,29 +134,59 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 	base := o.options.FrontendBaseURL
 	switch {
 	case out.Linked:
-		response.Location = base + out.ReturnTo
+		response.Location = base + weburl.SanitizeReturnTo(out.ReturnTo)
 	case out.LinkRequired:
-		response.Location = base + o.options.loginPath() + oauthQueryErrorPrefix + public.CodeOAuthLinkRequired
+		response.Location = base + o.linkRequiredRedirect(out.ReturnTo)
 	case out.Outcome == public.AuthOutcomeMFARequired:
-		loc := base + o.options.mfaPath()
-		if len(out.MFAMethods) > 0 {
-			loc += oauthQueryMFAMethodsPrefix + url.QueryEscape(strings.Join(out.MFAMethods, ","))
-		}
-		response.Location = loc
+		response.Location = base + o.mfaRedirect(out.MFAMethods, out.ReturnTo)
 		response.Cookies = append(response.Cookies, mfaTicketCookies(ctx, o.options, out.MFATicket)...)
 	case out.Outcome == public.AuthOutcomeSignupRequired && public.IsSignupTicketShape(out.SignupTicket):
 		response.Location = base + o.options.signupCompletePath()
 		response.Cookies = append(response.Cookies, signupTicketCookies(ctx, o.options, out.SignupTicket)...)
 	case out.Outcome == public.AuthOutcomeWaitlistRequired || out.Outcome == public.AuthOutcomeInviteRequired:
-		response.Location = base + o.options.restrictedSignupPath() + oauthQueryOutcomePrefix + url.QueryEscape(string(out.Outcome))
+		response.Location = base + o.restrictedSignupRedirect(string(out.Outcome), out.ReturnTo)
 	case out.Outcome == public.AuthOutcomeAuthenticated && public.IsSessionTokenShape(out.SessionToken):
 		backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTeamUUIDFromLogin(out.LoginResult))
-		response.Location = base + out.ReturnTo
+		response.Location = base + weburl.SanitizeReturnTo(out.ReturnTo)
 		response.Cookies = append(response.Cookies, customerSessionCookies(ctx, o.options, out.SessionToken, out.Session.ExpiresAt)...)
 	default:
 		return response, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid authorization outcome")
 	}
 	return response, nil
+}
+
+func (o *customerOAuthRoutes) linkRequiredRedirect(returnTo string) string {
+	loginPath := o.options.loginPath()
+	if loginPath == portalurl.PathLogin {
+		return portalurl.LoginWithError(public.CodeOAuthLinkRequired, returnTo)
+	}
+	return weburl.AppendReturnTo(
+		weburl.AppendQuery(loginPath, url.Values{portalurl.ParamError: {public.CodeOAuthLinkRequired}}),
+		returnTo,
+	)
+}
+
+func (o *customerOAuthRoutes) mfaRedirect(methods []string, returnTo string) string {
+	mfaPath := o.options.mfaPath()
+	if mfaPath == portalurl.PathLoginMFA {
+		return portalurl.LoginMFA(methods, returnTo)
+	}
+	params := url.Values{}
+	if len(methods) > 0 {
+		params.Set(portalurl.ParamMethods, strings.Join(methods, ","))
+	}
+	return weburl.AppendReturnTo(weburl.AppendQuery(mfaPath, params), returnTo)
+}
+
+func (o *customerOAuthRoutes) restrictedSignupRedirect(outcome, returnTo string) string {
+	restrictedPath := o.options.restrictedSignupPath()
+	if restrictedPath == portalurl.PathLogin {
+		return portalurl.LoginWithOutcome(outcome, returnTo)
+	}
+	return weburl.AppendReturnTo(
+		weburl.AppendQuery(restrictedPath, url.Values{portalurl.ParamOutcome: {outcome}}),
+		returnTo,
+	)
 }
 
 func redirectOrigins(base string) []string {

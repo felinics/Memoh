@@ -16,9 +16,9 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/weburl"
+	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
 )
-
-const queryParamUserCode = "?user_code="
 
 var _ iamv1connect.AuthServiceHandler = (*AuthHandler)(nil)
 
@@ -293,12 +293,17 @@ func (h *AuthHandler) StartDeviceAuthorization(ctx context.Context, req *iamv1.S
 	if err != nil {
 		return nil, err
 	}
-	uri := h.options.FrontendBaseURL + h.options.deviceVerifyPath()
+	devicePath := h.options.deviceVerifyPath()
+	uri := h.options.FrontendBaseURL + devicePath
+	completePath := portalurl.DeviceWithCode(out.UserCode)
+	if devicePath != portalurl.PathDevice {
+		completePath = weburl.AppendQuery(devicePath, url.Values{portalurl.ParamUserCode: {out.UserCode}})
+	}
 	return noStore(ctx, &iamv1.StartDeviceAuthorizationResponse{
 		DeviceCode:              out.DeviceCode,
 		UserCode:                out.UserCode,
 		VerificationUri:         uri,
-		VerificationUriComplete: uri + queryParamUserCode + url.QueryEscape(out.UserCode),
+		VerificationUriComplete: h.options.FrontendBaseURL + completePath,
 		ExpiresIn:               out.ExpiresIn,
 		Interval:                out.Interval,
 	}), nil

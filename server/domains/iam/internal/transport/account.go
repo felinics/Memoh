@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"uuid"
@@ -22,11 +23,12 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/weburl"
+	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
 )
 
 const (
 	queryParamToken           = "token"
-	queryStatusPrefix         = "?status="
 	emailChangeStatusConfirm  = "confirm"
 	emailChangeStatusCanceled = "canceled"
 	emailChangeStatusInvalid  = "invalid"
@@ -542,7 +544,7 @@ func (h *AccountHandler) handleEmailChangeCancelGet(w http.ResponseWriter, r *ht
 	token := strings.TrimSpace(r.URL.Query().Get(queryParamToken))
 	if token == "" {
 		// Fragment-bound email links (#token) never send the secret on GET previews.
-		loc := h.options.FrontendBaseURL + h.options.emailChangeResultPath() + queryStatusPrefix + emailChangeStatusConfirm
+		loc := h.options.FrontendBaseURL + h.emailChangeStatusPath(emailChangeStatusConfirm)
 		http.Redirect(w, r, loc, http.StatusSeeOther)
 		return
 	}
@@ -589,8 +591,16 @@ func (h *AccountHandler) handleEmailChangeCancelFormPost(ctx context.Context, w 
 	if err := h.identity.CancelEmailChange(ctx, strings.TrimSpace(r.PostForm.Get(queryParamToken)), httpkit.RequestMetaFromContext(ctx).ClientIP); err != nil {
 		status = emailChangeStatusInvalid
 	}
-	loc := h.options.FrontendBaseURL + h.options.emailChangeResultPath() + queryStatusPrefix + status
+	loc := h.options.FrontendBaseURL + h.emailChangeStatusPath(status)
 	http.Redirect(w, r, loc, http.StatusSeeOther)
+}
+
+func (h *AccountHandler) emailChangeStatusPath(status string) string {
+	resultPath := h.options.emailChangeResultPath()
+	if resultPath == portalurl.PathEmailChange {
+		return portalurl.EmailChangeCancelStatus(status)
+	}
+	return weburl.AppendQuery(resultPath, url.Values{portalurl.ParamStatus: {status}})
 }
 
 func (h *AccountHandler) handleEmailChangeCancelJSONPost(ctx context.Context, w http.ResponseWriter, r *http.Request) {
