@@ -2,7 +2,6 @@ package e2e_test
 
 import (
 	"encoding/hex"
-	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -99,7 +98,7 @@ func (f federationFixture) testSocialLogin(t *testing.T) {
 	founder.Cookies.SetCookies(founder.Origin, []*http.Cookie{cookie})
 	me, err := founder.GetMe(harness.BrowserContext(t.Context(), founder), &iamv1.GetMeRequest{})
 	uid := customerUserUUID(t, harness.Must(t, me, err).GetUser())
-	assertBrowserSession(t, f.pg, founder, "AAL1", false)
+	assertBrowserSession(t, f.pg, founder, "AAL1", true)
 	harness.AssertCount(t, f.pg.QueryRow(t.Context(), `SELECT count(*) FROM iam_oauth_identities WHERE user_id=$1 AND provider='google' AND last_used_at IS NOT NULL`, uid), 1)
 	teams, err := founder.ListMyTeams(harness.BrowserContext(t.Context(), founder), &iamv1.ListMyTeamsRequest{})
 	if len(harness.Must(t, teams, err).GetItems()) != 1 {
@@ -107,16 +106,16 @@ func (f federationFixture) testSocialLogin(t *testing.T) {
 	}
 
 	badNonce := f.startCustomer(t, "google", "/")
-	assertRFCProblem(t, badNonce.finish(t, testOAuthClaims{Subject: "google-founder", Email: email, Verified: true, WrongNonce: true}), http.StatusForbidden, iampub.CodeOAuthInvalidIdentity)
+	assertOAuthErrorRedirect(t, badNonce.finish(t, testOAuthClaims{Subject: "google-founder", Email: email, Verified: true, WrongNonce: true}), f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthInvalidIdentity, true)
 	apple := f.startCustomer(t, "apple", "//hostile.example/")
 	state, code := apple.grant(t, testOAuthClaims{Subject: "apple-new", Email: "fed-apple@example.com", Verified: "true"})
 	before := f.provider.calls.Load()
 	forged := apple.callback(t, strings.Repeat("A", 40), code, apple.cookie, "")
-	assertRFCProblem(t, forged, http.StatusForbidden, iampub.CodeOAuthInvalidState)
+	assertOAuthErrorRedirect(t, forged, f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthInvalidState, false)
 	if findCookie(forged, customerBindingCookie) != nil {
 		t.Fatal("a cross-site request without matching state must not clear a pending browser ceremony")
 	}
-	assertRFCProblem(t, apple.callback(t, state, code, nil, ""), http.StatusForbidden, iampub.CodeOAuthInvalidState)
+	assertOAuthErrorRedirect(t, apple.callback(t, state, code, nil, ""), f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthInvalidState, false)
 	wrongCookie := &http.Cookie{
 		Name:     apple.cookie.Name,
 		Value:    strings.Repeat("Z", 32),
@@ -125,7 +124,7 @@ func (f federationFixture) testSocialLogin(t *testing.T) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	}
-	assertRFCProblem(t, apple.callback(t, state, code, wrongCookie, ""), http.StatusForbidden, iampub.CodeOAuthInvalidState)
+	assertOAuthErrorRedirect(t, apple.callback(t, state, code, wrongCookie, ""), f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthInvalidState, false)
 	if f.provider.calls.Load() != before {
 		t.Fatal("invalid Apple callbacks reached the provider")
 	}
@@ -133,11 +132,11 @@ func (f federationFixture) testSocialLogin(t *testing.T) {
 	assertOAuthLogin(t, res, f.cfg.FrontendBaseURL+"/")
 	harness.AssertCount(t, f.pg.QueryRow(t.Context(), `SELECT count(*) FROM iam_users WHERE email_normalized='fed-apple@example.com' AND display_name='Apple Sign-in'`), 1)
 	harness.AssertCount(t, f.pg.QueryRow(t.Context(), `SELECT count(*) FROM iam_users WHERE email_normalized='spoofed@example.com'`), 0)
-	assertRFCProblem(t, apple.callback(t, state, code, apple.cookie, ""), http.StatusForbidden, iampub.CodeOAuthInvalidState)
+	assertOAuthErrorRedirect(t, apple.callback(t, state, code, apple.cookie, ""), f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthInvalidState, false)
 
 	// The unsigned form cannot override a signed and unverified email claim.
 	unverified := f.startCustomer(t, "apple", "/")
-	assertRFCProblem(t, unverified.finish(t, testOAuthClaims{Subject: "apple-unverified", Email: email, Verified: "false"}), http.StatusForbidden, iampub.CodeOAuthEmailUnverified)
+	assertOAuthErrorRedirect(t, unverified.finish(t, testOAuthClaims{Subject: "apple-unverified", Email: email, Verified: "false"}), f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthEmailUnverified, true)
 	enrollment, err := founder.BeginTOTPEnrollment(harness.BrowserContext(t.Context(), founder), &iamv1.BeginTOTPEnrollmentRequest{})
 	secret := harness.Must(t, enrollment, err).GetSecretBase32()
 	confirmed, err := founder.ConfirmTOTPEnrollment(harness.BrowserContext(t.Context(), founder), &iamv1.ConfirmTOTPEnrollmentRequest{Code: generateTestTOTP(t, secret, time.Now())})
@@ -261,8 +260,8 @@ func (f federationFixture) testGitHub(t *testing.T) {
 	f.emailStepUp(t, owner, email)
 	link := f.beginLink(t, owner, request)
 	res = link.finish(t, claims)
-	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != f.cfg.FrontendBaseURL+"/settings/security" || findCookie(res, customerSessionCookie) != nil {
-		t.Fatalf("explicit linking failed: status=%d", res.StatusCode)
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != f.cfg.FrontendBaseURL+"/settings/security?oauth_linked=github" || findCookie(res, customerSessionCookie) != nil {
+		t.Fatalf("explicit linking failed: status=%d location=%q", res.StatusCode, res.Header.Get("Location"))
 	}
 	identities, err := owner.ListOAuthIdentities(harness.BrowserContext(t.Context(), owner), &iamv1.ListOAuthIdentitiesRequest{})
 	list := harness.Must(t, identities, err).GetItems()
@@ -279,7 +278,7 @@ func (f federationFixture) testGitHub(t *testing.T) {
 	harness.LoginWithMailer(t, another, f.mailer, otherEmail, "")
 	f.emailStepUp(t, another, otherEmail)
 	link = f.beginLink(t, another, request)
-	assertRFCProblem(t, link.finish(t, claims), http.StatusConflict, iampub.CodeOAuthAlreadyLinked)
+	assertOAuthErrorRedirect(t, link.finish(t, claims), f.cfg.FrontendBaseURL+"/settings/security", iampub.CodeOAuthAlreadyLinked, true)
 	unlink := &iamv1.UnlinkOAuthIdentityRequest{Provider: "github"}
 	_, err = oldSession.UnlinkOAuthIdentity(harness.BrowserContext(t.Context(), oldSession), unlink)
 	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeStepUpRequired)
@@ -310,7 +309,7 @@ func (f federationFixture) testGitHub(t *testing.T) {
 	link = f.beginLink(t, owner, request)
 	logout, err := owner.Logout(harness.BrowserContext(t.Context(), owner), &iamv1.LogoutRequest{})
 	harness.Must(t, logout, err)
-	assertRFCProblem(t, link.finish(t, claims), http.StatusUnauthorized, iampub.CodeSessionNotFound)
+	assertOAuthErrorRedirect(t, link.finish(t, claims), f.cfg.FrontendBaseURL+"/settings/security", iampub.CodeSessionNotFound, true)
 	harness.AssertCount(t, f.pg.QueryRow(t.Context(), `SELECT count(*) FROM iam_oauth_identities WHERE user_id=$1`, uid), 0)
 }
 
@@ -440,13 +439,25 @@ func findCookieInList(cookies []*http.Cookie, name string) *http.Cookie {
 	return nil
 }
 
-func assertRFCProblem(t *testing.T, res oauthResponse, status int, code string) {
+func assertOAuthErrorRedirect(t *testing.T, res oauthResponse, wantPrefix, wantCode string, expectClearedBinding bool) {
 	t.Helper()
-	var body struct {
-		Code string `json:"code"`
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("OAuth error callback status = %d, want 303 (location=%q body=%q)", res.StatusCode, res.Header.Get("Location"), string(res.body))
 	}
-	if err := json.Unmarshal(res.body, &body); err != nil || res.StatusCode != status || body.Code != code {
-		t.Fatalf("HTTP OAuth error: got %d %q (%v), want %d %q", res.StatusCode, body.Code, err, status, code)
+	if findCookie(res, customerSessionCookie) != nil {
+		t.Fatal("OAuth error callback minted a session cookie")
+	}
+	loc, err := url.Parse(res.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("invalid redirect Location %q: %v", res.Header.Get("Location"), err)
+	}
+	if gotBase := loc.Scheme + "://" + loc.Host + loc.Path; gotBase != wantPrefix || loc.Query().Get("error") != wantCode {
+		t.Fatalf("OAuth error redirect = %q, want %s?error=%s", res.Header.Get("Location"), wantPrefix, wantCode)
+	}
+	if expectClearedBinding {
+		if expired := findCookie(res, customerBindingCookie); expired == nil || expired.MaxAge != -1 || expired.Value != "" {
+			t.Fatal("consumed OAuth error callback did not clear its binding cookie")
+		}
 	}
 }
 

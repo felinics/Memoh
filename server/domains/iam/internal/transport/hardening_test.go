@@ -381,6 +381,76 @@ func TestDynamicSPIOAuthRoutesAndMFATicketCookieFallback(t *testing.T) {
 			if !clearedPasskeyMFA {
 				t.Fatalf("FinishPasskeyMFAChallenge did not clear MFA ticket cookie on consume")
 			}
+
+			// 7. Password and Email-OTP MFA_REQUIRED responses also set the HttpOnly MFA ticket cookie.
+			savedLogin := stub.loginResult
+			stub.loginResult = public.LoginResult{
+				Outcome:    public.AuthOutcomeMFARequired,
+				MFATicket:  mfaTicket,
+				MFAMethods: []string{"totp", "recovery_code"},
+			}
+			for _, label := range []string{"password", "email_otp"} {
+				mfaCtx, mfaInfo := connect.NewClientContext(t.Context())
+				var callErr error
+				if label == "password" {
+					_, callErr = authClient.LoginWithPassword(mfaCtx, &iamv1.LoginWithPasswordRequest{Email: "ada@example.com", Password: "secret"})
+				} else {
+					_, callErr = authClient.VerifyEmailOTP(mfaCtx, &iamv1.VerifyEmailOTPRequest{Email: "ada@example.com", ChallengeId: public.NewChallengeID().String(), Code: "123456"})
+				}
+				if callErr != nil {
+					t.Fatalf("%s MFA_REQUIRED failed: %v", label, callErr)
+				}
+				var gotCookie *http.Cookie
+				for _, c := range (&http.Response{Header: http.Header{httpkit.HeaderSetCookie: mfaInfo.ResponseHeader().Values(httpkit.HeaderSetCookie)}}).Cookies() {
+					if c.Name == tc.wantCookieName {
+						gotCookie = c
+					}
+				}
+				if gotCookie == nil || gotCookie.Value != mfaTicket || !gotCookie.HttpOnly || gotCookie.Secure != tc.tls {
+					t.Fatalf("%s MFA_REQUIRED missing expected MFA cookie: %+v", label, gotCookie)
+				}
+			}
+			stub.loginResult = savedLogin
+			stub.loginResult.UsedRecoveryCode = true
+			stub.loginResult.RecoveryCodesRemaining = 2
+
+			// 8. CodeMFAInvalid preserves the MFA cookie for retries; terminal CodeMFAExpired clears it.
+			stub.verifyMFAErr = apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "wrong code")
+			invCtx, invInfo := connect.NewClientContext(t.Context())
+			invInfo.RequestHeader().Set(httpkit.HeaderCookie, tc.wantCookieName+"="+mfaTicket)
+			if _, invErr := authClient.VerifyMFAChallenge(invCtx, &iamv1.VerifyMFAChallengeRequest{TotpCode: "000000"}); invErr == nil {
+				t.Fatal("expected VerifyMFAChallenge to fail on CodeMFAInvalid")
+			}
+			for _, c := range (&http.Response{Header: http.Header{httpkit.HeaderSetCookie: invInfo.ResponseHeader().Values(httpkit.HeaderSetCookie)}}).Cookies() {
+				if c.Name == tc.wantCookieName {
+					t.Fatalf("CodeMFAInvalid must keep MFA ticket cookie for retries, got %+v", c)
+				}
+			}
+
+			stub.verifyMFAErr = apperr.New(apperr.KindUnauthenticated, public.CodeMFAExpired, "expired ticket")
+			expCtx, expInfo := connect.NewClientContext(t.Context())
+			expInfo.RequestHeader().Set(httpkit.HeaderCookie, tc.wantCookieName+"="+mfaTicket)
+			if _, expErr := authClient.VerifyMFAChallenge(expCtx, &iamv1.VerifyMFAChallengeRequest{TotpCode: "123456"}); expErr == nil {
+				t.Fatal("expected VerifyMFAChallenge to fail on CodeMFAExpired")
+			}
+			var clearedOnExpired bool
+			for _, c := range (&http.Response{Header: http.Header{httpkit.HeaderSetCookie: expInfo.ResponseHeader().Values(httpkit.HeaderSetCookie)}}).Cookies() {
+				if c.Name == tc.wantCookieName && c.Value == "" && c.MaxAge == -1 {
+					clearedOnExpired = true
+				}
+			}
+			if !clearedOnExpired {
+				t.Fatal("CodeMFAExpired did not clear the dead MFA ticket cookie")
+			}
+			stub.verifyMFAErr = nil
+
+			// 9. Recovery-code MFA completion returns recovery_codes_remaining and used_recovery_code.
+			recCtx, recInfo := connect.NewClientContext(t.Context())
+			recInfo.RequestHeader().Set(httpkit.HeaderCookie, tc.wantCookieName+"="+mfaTicket)
+			recResp, recErr := authClient.VerifyMFAChallenge(recCtx, &iamv1.VerifyMFAChallengeRequest{RecoveryCode: "AAAA-BBBB"})
+			if recErr != nil || !recResp.GetUsedRecoveryCode() || recResp.GetRecoveryCodesRemaining() != 2 {
+				t.Fatalf("VerifyMFAChallenge recovery metadata = (%+v, %v), want used=true remaining=2", recResp, recErr)
+			}
 		})
 	}
 }
@@ -913,6 +983,138 @@ func TestCustomerOAuthPreservesReturnToAcrossIntermediateOutcomes(t *testing.T) 
 			}
 			if got := q.Get("return_to"); got != tc.wantReturnTo {
 				t.Fatalf("Location %q: return_to = %q, want %q", locRaw, got, tc.wantReturnTo)
+			}
+		})
+	}
+}
+
+func TestOAuthCallbackErrorRedirectsAndLinkSuccessParam(t *testing.T) {
+	t.Parallel()
+
+	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
+		ProviderName:  "github",
+		IdentityPlane: iamspi.IdentityPlaneCustomer,
+		Method:        http.MethodGet,
+		AuthEmail:     false,
+		AutoLink:      false,
+		Origins:       []string{"https://github.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name         string
+		query        string
+		result       public.OAuthLogin
+		consumed     bool
+		err          error
+		wantPath     string
+		wantParamKey string
+		wantParamVal string
+		wantReturnTo string
+	}{
+		{
+			name:         "idp_cancel_without_state",
+			query:        "?error=access_denied",
+			wantPath:     "/login",
+			wantParamKey: "error",
+			wantParamVal: public.CodeOAuthCanceled,
+		},
+		{
+			name:         "idp_cancel_on_link",
+			query:        "?error=access_denied&state=st1",
+			result:       public.OAuthLogin{ReturnTo: "/settings/account", LinkIntent: true, Provider: "github"},
+			consumed:     true,
+			err:          apperr.New(apperr.KindPermissionDenied, public.CodeOAuthCanceled, "canceled"),
+			wantPath:     "/settings/account",
+			wantParamKey: "error",
+			wantParamVal: public.CodeOAuthCanceled,
+		},
+		{
+			name:         "link_already_linked_defaults_to_account_settings",
+			query:        "?state=st2&code=cd2",
+			result:       public.OAuthLogin{ReturnTo: "/", LinkIntent: true, Provider: "github"},
+			consumed:     true,
+			err:          apperr.New(apperr.KindConflict, public.CodeOAuthAlreadyLinked, "already linked"),
+			wantPath:     "/settings/account",
+			wantParamKey: "error",
+			wantParamVal: public.CodeOAuthAlreadyLinked,
+		},
+		{
+			name:         "login_email_unverified_preserves_return_to",
+			query:        "?state=st3&code=cd3",
+			result:       public.OAuthLogin{ReturnTo: "/projects/demo", Provider: "github"},
+			consumed:     true,
+			err:          apperr.New(apperr.KindPermissionDenied, public.CodeOAuthEmailUnverified, "unverified"),
+			wantPath:     "/login",
+			wantParamKey: "error",
+			wantParamVal: public.CodeOAuthEmailUnverified,
+			wantReturnTo: "/projects/demo",
+		},
+		{
+			name:         "invalid_state_does_not_clear_ceremony_cookie",
+			query:        "?state=bad&code=cd4",
+			consumed:     false,
+			err:          apperr.New(apperr.KindPermissionDenied, public.CodeOAuthInvalidState, "invalid state"),
+			wantPath:     "/login",
+			wantParamKey: "error",
+			wantParamVal: public.CodeOAuthInvalidState,
+		},
+		{
+			name:         "link_success_appends_oauth_linked",
+			query:        "?state=st5&code=cd5",
+			result:       public.OAuthLogin{ReturnTo: "/settings/account", Provider: "github", Linked: true, LinkIntent: true},
+			consumed:     true,
+			wantPath:     "/settings/account",
+			wantParamKey: "oauth_linked",
+			wantParamVal: "github",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			consumed := tc.consumed
+			stub := &stubTransportService{
+				oauthResult:   tc.result,
+				oauthConsumed: &consumed,
+				oauthErr:      tc.err,
+			}
+			h := transport.New(stub.services(providers), transport.Options{
+				FrontendBaseURL: "https://app.example.com",
+			})
+			srv := rpckittest.NewEdgeServer(t, h.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER), rpckittest.WithTLS())
+			noRedirect := &http.Client{
+				Transport: srv.Client().Transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			}
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL()+transport.CustomerOAuthPath+"/github/callback"+tc.query, nil)
+			res, doErr := noRedirect.Do(req)
+			if doErr != nil {
+				t.Fatal(doErr)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusSeeOther {
+				t.Fatalf("status = %d, want 303", res.StatusCode)
+			}
+			loc, parseErr := url.Parse(res.Header.Get("Location"))
+			if parseErr != nil {
+				t.Fatalf("parse Location: %v", parseErr)
+			}
+			if loc.Path != tc.wantPath || loc.Query().Get(tc.wantParamKey) != tc.wantParamVal || loc.Query().Get("return_to") != tc.wantReturnTo {
+				t.Fatalf("Location = %q, want path=%q %s=%q return_to=%q", res.Header.Get("Location"), tc.wantPath, tc.wantParamKey, tc.wantParamVal, tc.wantReturnTo)
+			}
+			var clearedCeremony bool
+			for _, c := range res.Cookies() {
+				if c.Name == httpkit.SecureCookiePrefix+"memoh_oauth_ctx" && c.MaxAge < 0 {
+					clearedCeremony = true
+				}
+			}
+			if clearedCeremony != tc.consumed {
+				t.Fatalf("cleared ceremony cookie = %v, want %v", clearedCeremony, tc.consumed)
 			}
 		})
 	}

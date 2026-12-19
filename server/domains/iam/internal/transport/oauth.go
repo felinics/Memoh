@@ -34,6 +34,9 @@ const (
 	oauthQueryLocale            = "locale"
 	oauthParamState             = "state"
 	oauthParamCode              = "code"
+	oauthParamError             = "error"
+	oauthQueryLinked            = "oauth_linked"
+	defaultOAuthLinkErrorPath   = "/settings/account"
 )
 
 var customerCeremony = ceremonyCookieSpec{httpkit.SecureCookiePrefix + "memoh_oauth_ctx", "memoh_oauth_ctx", CustomerOAuthPath}
@@ -117,6 +120,9 @@ func (o *customerOAuthRoutes) callback(ctx context.Context, r *http.Request, pro
 	response := httpkit.RedirectResult{Status: http.StatusSeeOther}
 	in, err := oauthCallbackInput(ctx, r, customerCeremony, provider)
 	if err != nil {
+		if redirected, ok := o.errorRedirectResult(response, public.OAuthLogin{}, err); ok {
+			return redirected, nil
+		}
 		return response, err
 	}
 	in.Provider = strings.ToLower(strings.TrimSpace(provider.Name()))
@@ -125,6 +131,9 @@ func (o *customerOAuthRoutes) callback(ctx context.Context, r *http.Request, pro
 		response.Cookies = []*http.Cookie{customerCeremony.cookie(ctx, "")}
 	}
 	if err != nil {
+		if redirected, ok := o.errorRedirectResult(response, out, err); ok {
+			return redirected, nil
+		}
 		return response, err
 	}
 	return o.applyOAuthOutcome(ctx, response, out)
@@ -134,9 +143,13 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 	base := o.options.FrontendBaseURL
 	switch {
 	case out.Linked:
-		response.Location = base + weburl.SanitizeReturnTo(out.ReturnTo)
+		target := weburl.SanitizeReturnTo(out.ReturnTo)
+		if provider := strings.ToLower(strings.TrimSpace(out.Provider)); provider != "" {
+			target = weburl.AppendQuery(target, url.Values{oauthQueryLinked: {provider}})
+		}
+		response.Location = base + target
 	case out.LinkRequired:
-		response.Location = base + o.linkRequiredRedirect(out.ReturnTo)
+		response.Location = base + o.loginErrorRedirect(public.CodeOAuthLinkRequired, out.ReturnTo)
 	case out.Outcome == public.AuthOutcomeMFARequired:
 		response.Location = base + o.mfaRedirect(out.MFAMethods, out.ReturnTo)
 		response.Cookies = append(response.Cookies, mfaTicketCookies(ctx, o.options, out.MFATicket)...)
@@ -155,13 +168,33 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 	return response, nil
 }
 
-func (o *customerOAuthRoutes) linkRequiredRedirect(returnTo string) string {
+func (o *customerOAuthRoutes) errorRedirectResult(response httpkit.RedirectResult, out public.OAuthLogin, err error) (httpkit.RedirectResult, bool) {
+	if o.options.FrontendBaseURL == "" {
+		return httpkit.RedirectResult{}, false
+	}
+	code, ok := redirectableOAuthErrorCode(err)
+	if !ok {
+		return httpkit.RedirectResult{}, false
+	}
+	if out.LinkIntent {
+		target := weburl.SanitizeReturnTo(out.ReturnTo)
+		if target == weburl.RootPath {
+			target = defaultOAuthLinkErrorPath
+		}
+		response.Location = o.options.FrontendBaseURL + weburl.AppendQuery(target, url.Values{portalurl.ParamError: {code}})
+		return response, true
+	}
+	response.Location = o.options.FrontendBaseURL + o.loginErrorRedirect(code, out.ReturnTo)
+	return response, true
+}
+
+func (o *customerOAuthRoutes) loginErrorRedirect(errCode, returnTo string) string {
 	loginPath := o.options.loginPath()
 	if loginPath == portalurl.PathLogin {
-		return portalurl.LoginWithError(public.CodeOAuthLinkRequired, returnTo)
+		return portalurl.LoginWithError(errCode, returnTo)
 	}
 	return weburl.AppendReturnTo(
-		weburl.AppendQuery(loginPath, url.Values{portalurl.ParamError: {public.CodeOAuthLinkRequired}}),
+		weburl.AppendQuery(loginPath, url.Values{portalurl.ParamError: {errCode}}),
 		returnTo,
 	)
 }
@@ -208,7 +241,11 @@ func oauthCallbackInput(ctx context.Context, r *http.Request, spec ceremonyCooki
 	if err != nil {
 		return in, err
 	}
+	in.ProviderError = strings.TrimSpace(values.Get(oauthParamError))
 	if len(values[oauthParamState]) != 1 || len(values[oauthParamCode]) > 1 {
+		if in.ProviderError != "" {
+			return in, canceledCallbackInput()
+		}
 		return in, invalidCallbackInput()
 	}
 	in.State, in.Code = values.Get(oauthParamState), values.Get(oauthParamCode)
@@ -259,6 +296,37 @@ func extractProviderDisplayNameHint(provider iamspi.IdentityProvider, values url
 
 func invalidCallbackInput() error {
 	return apperr.New(apperr.KindPermissionDenied, public.CodeOAuthInvalidState, "invalid authorization response")
+}
+
+func canceledCallbackInput() error {
+	return apperr.New(apperr.KindPermissionDenied, public.CodeOAuthCanceled, "authorization was canceled by the identity provider")
+}
+
+func redirectableOAuthErrorCode(err error) (string, bool) {
+	ae, ok := errors.AsType[*apperr.Error](err)
+	if !ok {
+		return "", false
+	}
+	switch ae.Code {
+	case public.CodeOAuthCanceled,
+		public.CodeOAuthInvalidState,
+		public.CodeOAuthInvalidIdentity,
+		public.CodeOAuthEmailUnverified,
+		public.CodeOAuthAlreadyLinked,
+		public.CodeOAuthLinkRequired,
+		public.CodeOAuthUnavailable,
+		public.CodeUserInactive,
+		public.CodeSessionNotFound,
+		public.CodeAdmissionDenied,
+		public.CodeRegistrationDisabled,
+		public.CodeSignupInvitationInvalid,
+		public.CodeTeamInvitationNotFound,
+		public.CodeTeamInviteSignupDisabled,
+		public.CodeRateLimited:
+		return ae.Code, true
+	default:
+		return "", false
+	}
 }
 
 func sanitizeOperationSegment(name string) string {

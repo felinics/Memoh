@@ -1,6 +1,7 @@
 package identity_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
@@ -29,6 +31,7 @@ import (
 type passwordHarness struct {
 	st          *iamtest.MemStore
 	tx          *dbtest.FakeTeamTransactor
+	pub         *eventstest.FakePublisher
 	admission   *iamtest.FakeSignupAdmissionHook
 	teamSvc     *team.Service
 	factorSvc   *factor.Service
@@ -96,7 +99,7 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})
 	return &passwordHarness{
-		st: st, tx: tx, admission: admission, teamSvc: teamSvc, factorSvc: factorSvc,
+		st: st, tx: tx, pub: pub, admission: admission, teamSvc: teamSvc, factorSvc: factorSvc,
 		identitySvc: identitySvc, clock: clock, settings: settings,
 	}
 }
@@ -298,6 +301,9 @@ func TestPasswordLoginMFAChangeResetAndDisabledGuards(t *testing.T) {
 	if h.st.Sessions.RevokeCalls() == 0 {
 		t.Fatal("expected ChangePassword(RevokeOtherSessions=true) to revoke other sessions")
 	}
+	if !hasAlertKind(h.pub, public.SecurityAlertPasswordChanged) {
+		t.Fatal("expected password_changed security alert after ChangePassword")
+	}
 	_, err = h.identitySvc.LoginWithPassword(ctx, public.LoginWithPasswordInput{
 		Email: "ada@example.com", Password: pass1, Client: public.LoginClient{ClientIP: "198.51.100.2"},
 	})
@@ -330,6 +336,9 @@ func TestPasswordLoginMFAChangeResetAndDisabledGuards(t *testing.T) {
 	}
 	if h.st.Sessions.RevokeCalls() <= revokesBefore {
 		t.Fatal("expected ResetPasswordByEmail to revoke all active sessions")
+	}
+	if !hasAlertKind(h.pub, public.SecurityAlertPasswordReset) {
+		t.Fatal("expected password_reset security alert after ResetPasswordByEmail")
 	}
 	// Login with pass3 reaches MFA gate (confirming pass3 verified cleanly).
 	afterReset, err := h.identitySvc.LoginWithPassword(ctx, public.LoginWithPasswordInput{
@@ -647,5 +656,12 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 			Client: public.LoginClient{ClientIP: "198.51.100.45"},
 		})
 		_ = apperrtest.RequireError(t, dupErr, apperr.KindConflict, public.CodeEmailTaken)
+	})
+}
+
+func hasAlertKind(pub *eventstest.FakePublisher, kind public.SecurityAlertKind) bool {
+	return slices.ContainsFunc(pub.Events, func(env events.Envelope) bool {
+		alert, ok := env.Data.(public.SecurityAlertV1)
+		return env.Type == public.EventSecurityAlertV1 && ok && alert.AlertKind == kind
 	})
 }

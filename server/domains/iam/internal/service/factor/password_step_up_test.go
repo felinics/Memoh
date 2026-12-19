@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
+	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
@@ -96,10 +97,14 @@ func TestPasswordStepUpFallbackStrongFactorPrecedenceAndZeroSMTPTOPT(t *testing.
 	}
 
 	// 2. BeginStepUp with no strong factor and Mailer==nil advertises ["password"] with no email challenge.
-	opts, err := svc.BeginStepUp(ctx, actor, "198.51.100.1")
+	opts, err := svc.BeginStepUp(ctx, actor, "", "198.51.100.1")
 	if err != nil || !slices.Equal(opts.Methods, []string{shared.MethodPassword}) || opts.EmailChallenge != nil {
 		t.Fatalf("BeginStepUp = (%+v, %v), want methods=[password] and nil EmailChallenge", opts, err)
 	}
+	_, err = svc.BeginStepUp(ctx, actor, shared.MethodEmailOTP, "198.51.100.1")
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeEmailDeliveryUnavailable)
+	_, err = svc.BeginStepUp(ctx, actor, "sms", "198.51.100.1")
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
 	// 3. Mutually exclusive proofs fail with CodeInvalidInput; wrong password fails with CodeInvalidCredentials.
 	err = svc.VerifyStepUp(ctx, actor, public.StepUpProof{Password: password, TOTPCode: "123456"})
@@ -128,10 +133,14 @@ func TestPasswordStepUpFallbackStrongFactorPrecedenceAndZeroSMTPTOPT(t *testing.
 	}
 
 	// 6. Strong-factor precedence: once TOTP is active, BeginStepUp advertises ["totp"] (not password)
-	// and VerifyStepUp rejects password proofs with CodeStepUpRequired.
-	optsAfterTOTP, err := svc.BeginStepUp(ctx, actor, "198.51.100.1")
+	// even when preferred_method="email_otp" is requested, and VerifyStepUp rejects password proofs with CodeStepUpRequired.
+	optsAfterTOTP, err := svc.BeginStepUp(ctx, actor, "", "198.51.100.1")
 	if err != nil || !slices.Equal(optsAfterTOTP.Methods, []string{shared.MethodTOTP}) {
 		t.Fatalf("BeginStepUp after TOTP = (%+v, %v), want [totp]", optsAfterTOTP, err)
+	}
+	optsNoDowngrade, err := svc.BeginStepUp(ctx, actor, shared.MethodEmailOTP, "198.51.100.1")
+	if err != nil || !slices.Equal(optsNoDowngrade.Methods, []string{shared.MethodTOTP}) || optsNoDowngrade.EmailChallenge != nil {
+		t.Fatalf("BeginStepUp(email_otp) after TOTP must not downgrade: (%+v, %v)", optsNoDowngrade, err)
 	}
 	err = svc.VerifyStepUp(ctx, actor, public.StepUpProof{Password: password})
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeStepUpRequired)
@@ -264,4 +273,81 @@ func TestVerifyStepUpRejectsEmptyProofAndStrongMFAInvalidatesOtherSessionAAL1Ste
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeStepUpRequired)
 	_, err = svc.RegenerateRecoveryCodes(ctx, actorA)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeStepUpRequired)
+}
+
+func TestBeginStepUpAdvertisesPasswordAndOnDemandEmailOTP(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
+	st := iamtest.NewMemStore()
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return now })
+	fakeMailer := &iamtest.FakeOutboundMailer{}
+	fakeJobs := &jobstest.FakeEnqueuer{}
+	mailer := shared.NewOutboundMailer(fakeMailer, fakeJobs, nil)
+
+	settings := shared.CustomerSettings{
+		LocalPasswordEnabled: true,
+		PasswordMinLength:    12,
+		PasswordMaxLength:    128,
+		OTPPepper:            config.NewSecret("super-secret-pepper-for-tests-123456"),
+		OTPTTL:               5 * time.Minute,
+		OTPMaxAttempts:       5,
+		StepUpWindow:         5 * time.Minute,
+	}
+	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{
+		PublicPerIP: 30, PublicPerEmail: 5, AuthAction: 10, Invite: 30,
+	})
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, mailer, rates, clock, settings)
+
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "forgot-pw@example.com", "forgot-pw@example.com"
+	})
+	st.Users.Seed(user)
+	hash, err := domain.HashPassword("correct horse battery staple", 12, 128)
+	if err != nil {
+		t.Fatalf("HashPassword failed: %v", err)
+	}
+	st.Passwords.Seed(ports.UserPassword{UserID: user.ID, PasswordHash: hash, UpdatedAt: now})
+	sess := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-20 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+		s.AAL = shared.AAL1
+	})
+	st.Sessions.Seed(sess)
+	actor := public.SessionActor{UserID: user.ID, SessionID: sess.ID}
+
+	svc := factor.New(factor.Deps{
+		Passkeys: st.Passkeys, MFA: st.MFA, Passwords: st.Passwords, SessionRepo: st.Sessions,
+		OTP: st.OTP, Ceremonies: st.Ceremonies, OAuth: st.OAuth,
+		Sessions: sessions, Security: security, Mailer: mailer, Rates: rates, Clock: clock, Settings: settings,
+	})
+	ctx := t.Context()
+
+	// Default BeginStepUp advertises both password and email_otp without sending an email yet.
+	opts, err := svc.BeginStepUp(ctx, actor, "", "198.51.100.1")
+	if err != nil || !slices.Equal(opts.Methods, []string{shared.MethodPassword, shared.MethodEmailOTP}) || opts.EmailChallenge != nil {
+		t.Fatalf("BeginStepUp({}) = (%+v, %v), want [password email_otp] with nil EmailChallenge", opts, err)
+	}
+	if len(fakeMailer.AuthOTPs()) != 0 {
+		t.Fatalf("expected zero emails sent on default BeginStepUp, got %d", len(fakeMailer.AuthOTPs()))
+	}
+
+	// Explicitly requesting preferred_method="email_otp" dispatches the session-bound email challenge.
+	emailOpts, err := svc.BeginStepUp(ctx, actor, shared.MethodEmailOTP, "198.51.100.1")
+	if err != nil || !slices.Equal(emailOpts.Methods, []string{shared.MethodEmailOTP}) || emailOpts.EmailChallenge == nil {
+		t.Fatalf("BeginStepUp(email_otp) = (%+v, %v), want [email_otp] with challenge", emailOpts, err)
+	}
+	sent := fakeMailer.AuthOTPs()
+	if len(sent) != 1 {
+		t.Fatalf("expected 1 step-up email sent, got %d", len(sent))
+	}
+	if err = svc.VerifyStepUp(ctx, actor, public.StepUpProof{
+		ChallengeID: emailOpts.EmailChallenge.ChallengeID,
+		OTPCode:     sent[0].Code.Reveal(),
+	}); err != nil {
+		t.Fatalf("VerifyStepUp(email_otp) failed: %v", err)
+	}
 }

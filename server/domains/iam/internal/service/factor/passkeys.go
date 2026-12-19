@@ -329,16 +329,16 @@ func (s *Service) verifyPasskeyLoginTx(
 	if valErr != nil {
 		return public.LoginResult{}, valErr
 	}
-	if recErr := s.recordPasskeyAssertion(ctx, tx, user.ID, keys, res, s.clock.Now(), client); recErr != nil {
+	if recErr := s.recordPasskeyAssertion(ctx, tx, user, keys, res, s.clock.Now(), client); recErr != nil {
 		return public.LoginResult{}, recErr
 	}
-	return s.sessions.CompleteSessionLogin(ctx, tx, user, client, true)
+	return s.sessions.CompleteSessionLogin(ctx, tx, user, client, shared.AssuranceAAL2)
 }
 
 func (s *Service) recordPasskeyAssertion(
 	ctx context.Context,
 	tx db.GlobalTx,
-	userID public.UserID,
+	user public.User,
 	keys []ports.Passkey,
 	res ports.WebAuthnAssertionResult,
 	now time.Time,
@@ -349,26 +349,36 @@ func (s *Service) recordPasskeyAssertion(
 			continue
 		}
 		if !key.BackupEligible && key.SignCount > 0 && int64(res.AssertedCounter) <= key.SignCount {
-			if secErr := s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
-				ID:               uuid.NewV7(),
-				OccurredAt:       now,
-				ActorType:        shared.SecurityActorCustomer,
-				ActorID:          new(userID.UUID()),
-				Action:           shared.AuditPasskeyCloneDetected,
-				TargetType:       shared.AuditTargetPasskey,
-				TargetID:         public.FormatPasskeyID(key.ID),
-				Outcome:          shared.SecurityOutcomeFailure,
-				IPMasked:         domain.MaskIP(client.ClientIP),
-				UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
-			}); secErr != nil {
-				return secErr
-			}
-			return apperr.New(apperr.KindPermissionDenied, public.CodePasskeyCloned, "passkey signature counter did not advance")
+			return s.recordPasskeyCloneTx(ctx, tx, user, key, now, client)
 		}
 		key.SignCount, key.BackupState = res.NewSignCount, res.BackupState
 		return s.passkeys.UsePasskey(ctx, tx, key, now)
 	}
 	return domain.PasskeyInvalid()
+}
+
+func (s *Service) recordPasskeyCloneTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.User,
+	key ports.Passkey,
+	now time.Time,
+	client public.LoginClient,
+) error {
+	if alertErr := s.security.EmitSecurityAlert(ctx, tx, user, ports.AuthSecurityEvent{
+		OccurredAt:       now,
+		ActorType:        shared.SecurityActorCustomer,
+		ActorID:          new(user.ID.UUID()),
+		Action:           shared.AuditPasskeyCloneDetected,
+		TargetType:       shared.AuditTargetPasskey,
+		TargetID:         public.FormatPasskeyID(key.ID),
+		Outcome:          shared.SecurityOutcomeFailure,
+		IPMasked:         domain.MaskIP(client.ClientIP),
+		UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
+	}, public.SecurityAlertPasskeyCloned, "", ""); alertErr != nil {
+		return alertErr
+	}
+	return apperr.New(apperr.KindPermissionDenied, public.CodePasskeyCloned, "passkey signature counter did not advance")
 }
 
 // ListPasskeys lists only the authenticated customer's credentials.
@@ -487,7 +497,7 @@ func (s *Service) BeginPasskeyMFAChallenge(ctx context.Context, ticket, clientIP
 		deleteTicketOnFail = false
 		user, keys, _, valErr := s.validatePendingMFATx(txCtx, tx, challenge, s.clock.Now())
 		if valErr != nil {
-			deleteTicketOnFail = shared.HasCode(valErr, public.CodeMFAInvalid)
+			deleteTicketOnFail = shared.HasCode(valErr, public.CodeMFAExpired)
 			return valErr
 		}
 		if len(keys) == 0 {
@@ -528,8 +538,10 @@ func (s *Service) finishPasskeyMFAChallenge(ctx context.Context, ticket string, 
 	stateJSON, err := s.consumeWebAuthnState(ctx, id, passkeyMFA, new(challenge.UserID.UUID()), nil, &challenge.ChallengeID)
 	if err != nil {
 		if shared.HasCode(err, public.CodePasskeyInvalid) {
+			s.recordProofFailure(ctx, challenge.UserID, shared.AuditMFAVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent))
 			if attemptCount >= int64(challenge.MaxAttempts) {
 				_ = s.ceremonies.DeleteMFAChallenge(ctx, ticketDigest[:])
+				return public.LoginResult{}, domain.MFAExpired()
 			}
 			return public.LoginResult{}, domain.MFAInvalid()
 		}
@@ -537,7 +549,7 @@ func (s *Service) finishPasskeyMFAChallenge(ctx context.Context, ticket string, 
 	}
 	res, denial, err := s.verifyPasskeyMFATx(ctx, challenge, stateJSON, assertion, client)
 	if err != nil {
-		if shared.HasCode(err, public.CodeMFAInvalid) {
+		if shared.HasCode(err, public.CodeMFAExpired) {
 			_ = s.ceremonies.DeleteMFAChallenge(ctx, ticketDigest[:])
 		}
 		return public.LoginResult{}, err
@@ -545,6 +557,9 @@ func (s *Service) finishPasskeyMFAChallenge(ctx context.Context, ticket string, 
 	if denial != nil {
 		if attemptCount >= int64(challenge.MaxAttempts) {
 			_ = s.ceremonies.DeleteMFAChallenge(ctx, ticketDigest[:])
+			if shared.HasCode(denial, public.CodeMFAInvalid) {
+				denial = domain.MFAExpired()
+			}
 		}
 		return public.LoginResult{}, denial
 	}
@@ -553,7 +568,7 @@ func (s *Service) finishPasskeyMFAChallenge(ctx context.Context, ticket string, 
 		if listErr != nil {
 			return listErr
 		}
-		if recErr := s.recordPasskeyAssertion(txCtx, tx, user.ID, keys, res, now, client); recErr != nil {
+		if recErr := s.recordPasskeyAssertion(txCtx, tx, user, keys, res, now, client); recErr != nil {
 			if shared.HasCode(recErr, public.CodePasskeyInvalid) {
 				return domain.MFAInvalid()
 			}
@@ -584,12 +599,12 @@ func (s *Service) verifyPasskeyMFATx(
 		var assertErr error
 		res, assertErr = s.wa.FinishUserLogin(user, keys, stateJSON, nil, assertion)
 		if assertErr == nil {
-			assertErr = s.checkPasskeyCloneTx(txCtx, tx, user.ID, keys, res, now, client)
+			assertErr = s.checkPasskeyCloneTx(txCtx, tx, user, keys, res, now, client)
 		}
 		switch {
 		case shared.HasCode(assertErr, public.CodePasskeyInvalid):
 			denial = domain.MFAInvalid()
-			return nil
+			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditMFAVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent), now)
 		case shared.HasCode(assertErr, public.CodePasskeyCloned):
 			denial = assertErr
 			return nil
@@ -603,7 +618,7 @@ func (s *Service) verifyPasskeyMFATx(
 func (s *Service) checkPasskeyCloneTx(
 	ctx context.Context,
 	tx db.GlobalTx,
-	userID public.UserID,
+	user public.User,
 	keys []ports.Passkey,
 	res ports.WebAuthnAssertionResult,
 	now time.Time,
@@ -614,21 +629,7 @@ func (s *Service) checkPasskeyCloneTx(
 			continue
 		}
 		if !key.BackupEligible && key.SignCount > 0 && int64(res.AssertedCounter) <= key.SignCount {
-			if secErr := s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
-				ID:               uuid.NewV7(),
-				OccurredAt:       now,
-				ActorType:        shared.SecurityActorCustomer,
-				ActorID:          new(userID.UUID()),
-				Action:           shared.AuditPasskeyCloneDetected,
-				TargetType:       shared.AuditTargetPasskey,
-				TargetID:         public.FormatPasskeyID(key.ID),
-				Outcome:          shared.SecurityOutcomeFailure,
-				IPMasked:         domain.MaskIP(client.ClientIP),
-				UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
-			}); secErr != nil {
-				return secErr
-			}
-			return apperr.New(apperr.KindPermissionDenied, public.CodePasskeyCloned, "passkey signature counter did not advance")
+			return s.recordPasskeyCloneTx(ctx, tx, user, key, now, client)
 		}
 		return nil
 	}
@@ -683,7 +684,7 @@ func (s *Service) BeginPasskeyStepUp(ctx context.Context, actor public.SessionAc
 }
 
 // FinishPasskeyStepUp upgrades exactly the session that began the ceremony.
-func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionActor, id uuid.UUID, assertion string) error {
+func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionActor, id uuid.UUID, assertion string, client public.LoginClient) error {
 	if s.wa == nil {
 		err := passkeyDisabled()
 		s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodStepUp, "", err)
@@ -696,6 +697,9 @@ func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionA
 	}
 	stateJSON, err := s.consumeWebAuthnState(ctx, id, passkeyStepUp, new(actor.UserID.UUID()), new(actor.SessionID), nil)
 	if err != nil {
+		if shared.HasCode(err, public.CodePasskeyInvalid) {
+			s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent))
+		}
 		s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodStepUp, "", err)
 		return err
 	}
@@ -703,10 +707,14 @@ func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionA
 	err = s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
 		denial = nil
 		now := s.clock.Now()
-		if finErr := s.finishBoundPasskeyTx(txCtx, tx, user, stateJSON, &session.ID, assertion, now, public.LoginClient{}); finErr != nil {
+		if finErr := s.finishBoundPasskeyTx(txCtx, tx, user, stateJSON, &session.ID, assertion, now, client); finErr != nil {
 			if shared.HasCode(finErr, public.CodePasskeyCloned) {
 				denial = finErr
 				return nil
+			}
+			if shared.HasCode(finErr, public.CodePasskeyInvalid) {
+				denial = finErr
+				return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent), now)
 			}
 			return finErr
 		}
@@ -745,5 +753,5 @@ func (s *Service) finishBoundPasskeyTx(
 	if err != nil {
 		return err
 	}
-	return s.recordPasskeyAssertion(ctx, tx, user.ID, keys, res, now, client)
+	return s.recordPasskeyAssertion(ctx, tx, user, keys, res, now, client)
 }

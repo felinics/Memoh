@@ -145,10 +145,10 @@ func TestInvitationWaitlistEmailChangeAndTickets(t *testing.T) {
 		t.Fatalf("ValidateUsable(revokedBefore) failed: %v", usableErr)
 	}
 	revokedAtIssue := now
-	_ = apperrtest.RequireError(t, mfa.ValidateUsable(true, &revokedAtIssue, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeMFAInvalid)
+	_ = apperrtest.RequireError(t, mfa.ValidateUsable(true, &revokedAtIssue, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeMFAExpired)
 	revokedAfter := now.Add(time.Second)
-	_ = apperrtest.RequireError(t, mfa.ValidateUsable(true, &revokedAfter, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeMFAInvalid)
-	_ = apperrtest.RequireError(t, mfa.ValidateUsable(false, nil, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeMFAInvalid)
+	_ = apperrtest.RequireError(t, mfa.ValidateUsable(true, &revokedAfter, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeMFAExpired)
+	_ = apperrtest.RequireError(t, mfa.ValidateUsable(false, nil, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeMFAExpired)
 	verifiedBefore := now.Add(-time.Hour)
 	if totpErr := mfa.ValidateTOTPUsable(&verifiedBefore); totpErr != nil {
 		t.Fatalf("ValidateTOTPUsable(before) failed: %v", totpErr)

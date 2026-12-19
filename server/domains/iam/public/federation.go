@@ -11,6 +11,8 @@ const (
 	CodeOAuthUnavailable = "iam.oauth_unavailable"
 	// CodeOAuthInvalidState indicates the OAuth state or browser binding validation failed.
 	CodeOAuthInvalidState = "iam.oauth_invalid_state"
+	// CodeOAuthCanceled indicates the customer canceled authorization or the identity provider returned an error without a code.
+	CodeOAuthCanceled = "iam.oauth_canceled"
 	// CodeOAuthInvalidIdentity indicates the external provider returned an unusable identity claim.
 	CodeOAuthInvalidIdentity = "iam.oauth_invalid_identity"
 	// CodeOAuthEmailUnverified indicates the provider did not assert a verified email address.
@@ -67,6 +69,8 @@ type OAuthCallbackInput struct {
 	State string
 	// Code is the OAuth authorization code returned by the provider.
 	Code string
+	// ProviderError captures any error parameter returned by the provider (for example access_denied).
+	ProviderError string
 	// BrowserBinding is the ceremony cookie value read from the browser request.
 	BrowserBinding string
 	// DisplayName overrides the profile display name when creating a new user.
@@ -81,8 +85,12 @@ type OAuthLogin struct {
 	LoginResult
 	// ReturnTo holds the validated post-callback redirect path.
 	ReturnTo string
+	// Provider names the external OAuth provider that handled the callback.
+	Provider string
 	// Linked reports whether an external identity was newly attached to an existing account.
 	Linked bool
+	// LinkIntent reports whether the consumed OAuth ceremony was initiated from account linking.
+	LinkIntent bool
 	// LinkRequired reports whether login stopped pending explicit account linking.
 	LinkRequired bool
 }

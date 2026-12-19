@@ -302,6 +302,16 @@ func mfaTicketCookies(ctx context.Context, opts Options, ticket string) []*http.
 	return cookies
 }
 
+func setMFATicketCookie(ctx context.Context, opts Options, ticket string) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return
+	}
+	for _, cookie := range mfaTicketCookies(ctx, opts, ticket) {
+		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
+	}
+}
+
 func clearMFATicketCookie(ctx context.Context, opts Options) {
 	info, ok := connect.CallInfoForServerContext(ctx)
 	if !ok {

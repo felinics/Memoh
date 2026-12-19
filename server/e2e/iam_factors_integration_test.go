@@ -136,8 +136,10 @@ func testPasskeys(t *testing.T, server *httptest.Server, pg *pgx.Conn, adminRO *
 
 	deleted, err := other.DeletePasskey(harness.BrowserContext(ctx, other), deleteKey)
 	harness.Must(t, deleted, err)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind'=$4`, events.OutboxEventJobKind, iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertPasskeyCloned)), 1)
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind'=$4`, events.OutboxEventJobKind, iampub.EventSecurityAlertV1, uid, string(iampub.SecurityAlertPasskeyRemoved)), 1)
-	eventuallyCount(t, admin, `SELECT count(*) FROM notif_inbox_items WHERE recipient_user_id=$1 AND category='SECURITY'`, 3, uid)
+	// 2 passkeys added + 1 cloned passkey alert + 1 passkey removed = 4 security inbox notifications.
+	eventuallyCount(t, admin, `SELECT count(*) FROM notif_inbox_items WHERE recipient_user_id=$1 AND category='SECURITY'`, 4, uid)
 	harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE action='iam.passkey.delete' AND target_id=$1`, deviceKey.GetId()), 1)
 
 	// Remove the email login path without touching the only remaining key.
@@ -214,13 +216,14 @@ func testTOTP(t *testing.T, server *httptest.Server, pg *pgx.Conn, rc *redis.Cli
 	formatted := strings.ToLower(strings.ReplaceAll(codes[0], "-", " "))
 	recCtx, recInfo := connect.NewClientContext(ctx)
 	recoverResp, err := recoveryBrowser.VerifyMFAChallenge(harness.BrowserContext(recCtx, recoveryBrowser), &iamv1.VerifyMFAChallengeRequest{MfaTicket: ticket, RecoveryCode: formatted})
-	if harness.Must(t, recoverResp, err).GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
-		t.Fatal("valid recovery code did not complete login")
+	recOut := harness.Must(t, recoverResp, err)
+	if recOut.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || !recOut.GetUsedRecoveryCode() || recOut.GetRecoveryCodesRemaining() != 9 {
+		t.Fatalf("valid recovery code did not complete login with remaining count: %+v", recOut)
 	}
 	assertBrowserLoginCookie(t, recInfo)
 	assertBrowserSession(t, pg, recoveryBrowser, "AAL2", true)
 	_, err = recoveryBrowser.VerifyMFAChallenge(harness.BrowserContext(ctx, recoveryBrowser), &iamv1.VerifyMFAChallengeRequest{MfaTicket: ticket, RecoveryCode: codes[1]})
-	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeMFAInvalid)
+	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeMFAExpired)
 
 	totpBrowser := harness.NewBrowser(t, server)
 	totpTicket := beginMFALogin(t, totpBrowser, mailer, email, []string{"totp", "recovery_code"})
@@ -294,7 +297,7 @@ func testPasskeyMFA(t *testing.T, server *httptest.Server, pg *pgx.Conn, mailer 
 	assertBrowserLoginCookie(t, verInfo)
 	assertBrowserSession(t, pg, client, "AAL2", true)
 	_, err = client.FinishPasskeyMFAChallenge(harness.BrowserContext(ctx, client), proof)
-	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeMFAInvalid)
+	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeMFAExpired)
 	// With TOTP still enabled a discoverable passkey login satisfies MFA directly.
 	loginPasskey(t, pg, harness.NewBrowser(t, server), authenticator, 0)
 }
@@ -345,9 +348,19 @@ func beginMFALogin(t *testing.T, browser harness.Browser, mailer *harness.Memory
 	callCtx, info := connect.NewClientContext(t.Context())
 	resp, err := browser.VerifyEmailOTP(harness.BrowserContext(callCtx, browser), challenge)
 	login := harness.Must(t, resp, err)
-	assertGatedOTP(t, browser, login, iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED)
-	if len(info.ResponseHeader().Values("Set-Cookie")) != 0 || info.ResponseHeader().Get("Cache-Control") != "no-store" || !strings.HasPrefix(login.GetMfaTicket(), "mc_mfa_") || !slices.Equal(login.GetMfaMethods(), methods) {
-		t.Fatal("OTP returned an invalid MFA gate or issued a premature session cookie")
+	if login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED || login.GetUser() != nil || len(login.GetTeams()) != 0 || login.GetActiveTeamId() != "" {
+		t.Fatalf("expected MFA_REQUIRED without account/team, got %+v", login)
+	}
+	cookies := harness.ResponseCookies(info)
+	if len(cookies) != 1 || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].Value != login.GetMfaTicket() || iampub.IsSessionTokenShape(cookies[0].Value) {
+		t.Fatalf("expected single secure HttpOnly MFA ticket cookie (no session cookie), got %+v", cookies)
+	}
+	jarCookies := browser.Cookies.Cookies(browser.Origin)
+	if len(jarCookies) != 1 || jarCookies[0].Value != login.GetMfaTicket() {
+		t.Fatalf("browser jar after MFA_REQUIRED = %+v, want only MFA ticket cookie", jarCookies)
+	}
+	if info.ResponseHeader().Get("Cache-Control") != "no-store" || !strings.HasPrefix(login.GetMfaTicket(), "mc_mfa_") || !slices.Equal(login.GetMfaMethods(), methods) {
+		t.Fatal("OTP returned an invalid MFA gate")
 	}
 	return login.GetMfaTicket()
 }
@@ -417,8 +430,18 @@ func assertStoredRecoveryCodes(t *testing.T, pg *pgx.Conn, uid, pepper string, c
 func assertBrowserLoginCookie(t *testing.T, info *connect.CallInfo) {
 	t.Helper()
 	cookies := harness.ResponseCookies(info)
-	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || !iampub.IsSessionTokenShape(cookies[0].Value) || info.ResponseHeader().Get("Cache-Control") != "no-store" {
-		t.Fatal("strong login did not issue an uncached secure session cookie")
+	var sessionCookies int
+	for _, c := range cookies {
+		if c.MaxAge < 0 && c.Value == "" && strings.HasSuffix(c.Name, "mfa_ticket") {
+			continue
+		}
+		if !c.Secure || !c.HttpOnly || !iampub.IsSessionTokenShape(c.Value) {
+			t.Fatalf("strong login emitted unexpected cookie %+v", c)
+		}
+		sessionCookies++
+	}
+	if sessionCookies != 1 || info.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("strong login did not issue an uncached secure session cookie (cookies=%+v)", cookies)
 	}
 }
 

@@ -115,22 +115,32 @@ func (s *Service) finishOAuth(ctx context.Context, in public.OAuthCallbackInput)
 	if err != nil {
 		return public.OAuthLogin{}, false, err
 	}
+	meta := public.OAuthLogin{
+		ReturnTo:   stateRow.ReturnTo,
+		Provider:   provider.Name(),
+		LinkIntent: stateRow.Intent == oauthIntentLink,
+	}
+	if strings.TrimSpace(in.ProviderError) != "" || strings.TrimSpace(in.Code) == "" {
+		return meta, true, oauthCanceled()
+	}
 	ext, err := provider.Exchange(ctx, in.Code, stateRow.Verifier, stateRow.Nonce)
 	if err != nil {
-		return public.OAuthLogin{}, true, wrapOAuthExchangeError(err)
+		return meta, true, wrapOAuthExchangeError(err)
 	}
 	ext, err = normalizeExternalIdentity(ext, in.DisplayName)
 	if err != nil {
-		return public.OAuthLogin{}, true, err
+		return meta, true, err
 	}
 	if stateRow.Intent == oauthIntentLink {
 		if linkErr := s.finishOAuthLink(ctx, stateRow, provider.Name(), ext); linkErr != nil {
-			return public.OAuthLogin{}, true, linkErr
+			return meta, true, linkErr
 		}
-		return public.OAuthLogin{ReturnTo: stateRow.ReturnTo, Linked: true}, true, nil
+		meta.Linked = true
+		return meta, true, nil
 	}
 	out, err := s.completeCustomerOAuthLogin(ctx, provider, stateRow, ext, in.LoginClient)
 	out.ReturnTo = stateRow.ReturnTo
+	out.Provider = provider.Name()
 	return out, true, err
 }
 
@@ -238,7 +248,7 @@ func (s *Service) consumeCustomerOAuthState(ctx context.Context, providerName st
 }
 
 func (s *Service) consumeOAuthState(ctx context.Context, plane, providerName string, in public.OAuthCallbackInput) (ports.OAuthState, error) {
-	if strings.TrimSpace(in.State) == "" || strings.TrimSpace(in.Code) == "" || strings.TrimSpace(in.BrowserBinding) == "" {
+	if strings.TrimSpace(in.State) == "" || strings.TrimSpace(in.BrowserBinding) == "" {
 		return ports.OAuthState{}, oauthInvalidState()
 	}
 	if s.ceremonies == nil {
@@ -434,7 +444,7 @@ func (s *Service) loginExistingOAuthLink(
 	if err != nil || gate.Required() {
 		return public.LoginResult{}, gate, err
 	}
-	res, err := s.sessions.CompleteSessionLogin(ctx, tx, user, client, false)
+	res, err := s.sessions.CompleteSessionLogin(ctx, tx, user, client, shared.AssuranceAAL1WithStepUp)
 	return res, factor.MFAGate{}, err
 }
 
@@ -489,7 +499,7 @@ func (s *Service) loginMatchedEmailUser(
 	); alertErr != nil {
 		return public.LoginResult{}, false, factor.MFAGate{}, nil, alertErr
 	}
-	res, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, false)
+	res, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, shared.AssuranceAAL1WithStepUp)
 	return res, false, factor.MFAGate{}, nil, err
 }
 
@@ -568,4 +578,8 @@ func oauthUnavailable() error {
 
 func oauthInvalidState() error {
 	return apperr.New(apperr.KindPermissionDenied, public.CodeOAuthInvalidState, "invalid or expired authorization state")
+}
+
+func oauthCanceled() error {
+	return apperr.New(apperr.KindPermissionDenied, public.CodeOAuthCanceled, "authorization was canceled by the identity provider")
 }

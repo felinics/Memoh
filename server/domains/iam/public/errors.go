@@ -106,6 +106,8 @@ const (
 	CodeTOTPNotEnabled = "iam.totp_not_enabled"
 	// CodeMFAInvalid indicates the submitted MFA verification response failed validation.
 	CodeMFAInvalid = "iam.mfa_invalid"
+	// CodeMFAExpired indicates the MFA verification ticket is missing, malformed, expired, exhausted, or revoked.
+	CodeMFAExpired = "iam.mfa_expired"
 	// CodeSignupTicketInvalid indicates the presented signup completion ticket is missing, malformed, expired, canceled, or already consumed.
 	CodeSignupTicketInvalid = "iam.signup_ticket_invalid"
 	// CodeLegalAcceptanceRequired indicates required legal agreements were missing or did not match current server document versions.

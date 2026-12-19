@@ -50,6 +50,16 @@ const (
 	SecurityAlertTOTPEnabled SecurityAlertKind = "totp_enabled"
 	// SecurityAlertTOTPDisabled notifies the user when TOTP two-factor auth is disabled.
 	SecurityAlertTOTPDisabled SecurityAlertKind = "totp_disabled"
+	// SecurityAlertRecoveryCodeUsed notifies the user when a backup recovery code is redeemed.
+	SecurityAlertRecoveryCodeUsed SecurityAlertKind = "recovery_code_used"
+	// SecurityAlertRecoveryCodeRegenerated notifies the user when backup recovery codes are regenerated.
+	SecurityAlertRecoveryCodeRegenerated SecurityAlertKind = "recovery_code_regenerated"
+	// SecurityAlertPasswordChanged notifies the user when their local password is set or changed.
+	SecurityAlertPasswordChanged SecurityAlertKind = "password_changed"
+	// SecurityAlertPasswordReset notifies the user when an operator resets their local password.
+	SecurityAlertPasswordReset SecurityAlertKind = "password_reset"
+	// SecurityAlertPasskeyCloned notifies the user when a passkey assertion fails sign-count clone detection.
+	SecurityAlertPasskeyCloned SecurityAlertKind = "passkey_cloned"
 	// SecurityAlertMFAReset notifies the user when an operator removed every strong factor and recovery code.
 	SecurityAlertMFAReset SecurityAlertKind = "mfa_reset"
 )

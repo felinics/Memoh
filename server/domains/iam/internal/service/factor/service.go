@@ -118,6 +118,40 @@ func passkeyDisabled() error {
 	return domain.AuthMethodDisabled("passkey authentication is disabled")
 }
 
+func (s *Service) recordProofFailureTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	userID public.UserID,
+	action, ipMasked, uaSummary string,
+	now time.Time,
+) error {
+	return s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
+		ID:               uuid.NewV7(),
+		OccurredAt:       now,
+		ActorType:        shared.SecurityActorCustomer,
+		ActorID:          new(userID.UUID()),
+		Action:           action,
+		TargetType:       shared.AuditTargetUser,
+		TargetID:         userID.String(),
+		Outcome:          shared.SecurityOutcomeFailure,
+		IPMasked:         ipMasked,
+		UserAgentSummary: uaSummary,
+	})
+}
+
+func (s *Service) recordProofFailure(
+	ctx context.Context,
+	userID public.UserID,
+	action, ipMasked, uaSummary string,
+) {
+	if s.sessions == nil || !s.sessions.HasGlobalTx() || userID.IsZero() {
+		return
+	}
+	_ = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		return s.recordProofFailureTx(txCtx, tx, userID, action, ipMasked, uaSummary, s.clock.Now())
+	})
+}
+
 // completePendingOAuthLinkTx inserts an OAuth auto-link deferred until after MFA passes
 // and emits SecurityAlertOAuthLinked in the same transaction.
 func (s *Service) completePendingOAuthLinkTx(

@@ -2,6 +2,7 @@ package federation_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +132,13 @@ func TestSingleTenantOAuthFirstUserBootstrapAndPostInitAdmission(t *testing.T) {
 	if first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil || first.Membership.Team.Slug != "default" || first.Membership.Member.Role != public.RoleOwner {
 		t.Fatalf("first OIDC single-tenant bootstrap = %+v, want OWNER of default team", first)
 	}
+	if first.Session.AAL != shared.AAL1 || first.Session.StepUpVerifiedAt == nil {
+		t.Fatalf("expected fresh OAuth signup to grant an AAL1 step-up window, got AAL=%q StepUpVerifiedAt=%v", first.Session.AAL, first.Session.StepUpVerifiedAt)
+	}
+	returning := runCustomerOIDCSignIn(t, fedInv, provInv, "sub-1", "owner@example.com", "OIDC Owner")
+	if returning.Outcome != public.AuthOutcomeAuthenticated || returning.Session.AAL != shared.AAL1 || returning.Session.StepUpVerifiedAt == nil {
+		t.Fatalf("expected fresh interactive OAuth login to grant an AAL1 step-up window, got %+v", returning.Session)
+	}
 	needs, err := idInv.NeedsInitialSetup(ctx)
 	if err != nil || needs {
 		t.Fatalf("NeedsInitialSetup after OIDC bootstrap = (%v, %v), want false", needs, err)
@@ -155,5 +163,29 @@ func TestSingleTenantOAuthFirstUserBootstrapAndPostInitAdmission(t *testing.T) {
 	}
 	if openSecond.Membership.Team.ID != defaultTeamID || openSecond.Membership.Member.Role != public.RoleMember {
 		t.Fatalf("expected second OPEN OIDC user to join %s as MEMBER, got %+v", defaultTeamID, openSecond.Membership)
+	}
+
+	// 3. IdP cancel (?error=access_denied without code) consumes state and returns CodeOAuthCanceled with ReturnTo.
+	var cancelState string
+	provOpen.AuthURLFn = func(_ context.Context, state, _, _ string) (string, error) {
+		cancelState = state
+		return "https://idp.example.com/authorize?state=" + state, nil
+	}
+	startCancel, err := fedOpen.StartOAuth(ctx, "oidc", "/settings/account", "", "", "en-US", "198.51.100.1", "en-US")
+	if err != nil {
+		t.Fatalf("StartOAuth(cancel): %v", err)
+	}
+	cancelOut, consumed, cancelErr := fedOpen.FinishOAuth(ctx, public.OAuthCallbackInput{
+		Provider:       "oidc",
+		State:          cancelState,
+		ProviderError:  "access_denied",
+		BrowserBinding: startCancel.BrowserBinding,
+		ClientIP:       "198.51.100.1",
+	})
+	if !consumed || cancelOut.ReturnTo != "/settings/account" || cancelOut.Provider != "oidc" {
+		t.Fatalf("FinishOAuth(cancel) metadata = (%+v, consumed=%v, err=%v)", cancelOut, consumed, cancelErr)
+	}
+	if cancelErr == nil || !strings.Contains(cancelErr.Error(), public.CodeOAuthCanceled) {
+		t.Fatalf("expected CodeOAuthCanceled, got %v", cancelErr)
 	}
 }

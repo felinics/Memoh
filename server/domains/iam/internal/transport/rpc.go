@@ -95,10 +95,10 @@ type AccountFactorService interface {
 	ConfirmTOTPEnrollment(ctx context.Context, actor public.SessionActor, code string) ([]string, error)
 	DisableTOTP(ctx context.Context, actor public.SessionActor) error
 	RegenerateRecoveryCodes(ctx context.Context, actor public.SessionActor) ([]string, error)
-	BeginStepUp(ctx context.Context, actor public.SessionActor, clientIP string) (public.StepUpOptions, error)
+	BeginStepUp(ctx context.Context, actor public.SessionActor, preferredMethod, clientIP string) (public.StepUpOptions, error)
 	VerifyStepUp(ctx context.Context, actor public.SessionActor, proof public.StepUpProof) error
 	BeginPasskeyStepUp(ctx context.Context, actor public.SessionActor) (public.WebAuthnOptions, error)
-	FinishPasskeyStepUp(ctx context.Context, actor public.SessionActor, challengeID uuid.UUID, assertion string) error
+	FinishPasskeyStepUp(ctx context.Context, actor public.SessionActor, challengeID uuid.UUID, assertion string, client public.LoginClient) error
 }
 
 // AccountFederationService is the narrow federation sub-service contract used by AccountHandler.

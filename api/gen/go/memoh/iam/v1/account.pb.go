@@ -1432,9 +1432,10 @@ func (x *RegenerateRecoveryCodesResponse) GetRecoveryCodes() []string {
 }
 
 type BeginStepUpRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	PreferredMethod string                 `protobuf:"bytes,1,opt,name=preferred_method,json=preferredMethod,proto3" json:"preferred_method,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *BeginStepUpRequest) Reset() {
@@ -1465,6 +1466,13 @@ func (x *BeginStepUpRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use BeginStepUpRequest.ProtoReflect.Descriptor instead.
 func (*BeginStepUpRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *BeginStepUpRequest) GetPreferredMethod() string {
+	if x != nil {
+		return x.PreferredMethod
+	}
+	return ""
 }
 
 type BeginStepUpResponse struct {
@@ -2650,8 +2658,9 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\x13DisableTOTPResponse\" \n" +
 	"\x1eRegenerateRecoveryCodesRequest\"H\n" +
 	"\x1fRegenerateRecoveryCodesResponse\x12%\n" +
-	"\x0erecovery_codes\x18\x01 \x03(\tR\rrecoveryCodes\"\x14\n" +
-	"\x12BeginStepUpRequest\"\x8d\x01\n" +
+	"\x0erecovery_codes\x18\x01 \x03(\tR\rrecoveryCodes\"?\n" +
+	"\x12BeginStepUpRequest\x12)\n" +
+	"\x10preferred_method\x18\x01 \x01(\tR\x0fpreferredMethod\"\x8d\x01\n" +
 	"\x13BeginStepUpResponse\x12\x18\n" +
 	"\amethods\x18\x01 \x03(\tR\amethods\x12!\n" +
 	"\fchallenge_id\x18\x02 \x01(\tR\vchallengeId\x129\n" +

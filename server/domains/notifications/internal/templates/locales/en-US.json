@@ -19,7 +19,12 @@
       "passkey_removed": "A passkey was removed from your account.",
       "totp_enabled": "Two-factor authenticator app (TOTP) was enabled.",
       "totp_disabled": "Two-factor authenticator app (TOTP) was disabled.",
-      "mfa_reset": "An administrator reset multi-factor authentication on your account: all passkeys, authenticator apps (TOTP), and recovery codes were removed and every session was signed out."
+      "mfa_reset": "An administrator reset multi-factor authentication on your account: all passkeys, authenticator apps (TOTP), and recovery codes were removed and every session was signed out.",
+      "recovery_code_used": "A backup recovery code was used to sign in to your account.",
+      "recovery_code_regenerated": "Your backup recovery codes were regenerated. All previously issued codes are no longer valid.",
+      "password_changed": "Your account password was changed.",
+      "password_reset": "An administrator reset your account password and signed out all active sessions.",
+      "passkey_cloned": "A passkey sign-in attempt was blocked because the authenticator counter indicated possible cloning."
     }
   }
 }

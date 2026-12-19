@@ -362,7 +362,7 @@ func (s *Service) completeKnownOTPLogin(ctx context.Context, tx db.GlobalTx, use
 		}
 	}
 	client := public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent}
-	result, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, false)
+	result, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, shared.AssuranceAAL1)
 	return LoginDecision{Result: result}, err
 }
 
@@ -727,9 +727,16 @@ func (s *Service) provisionInTeam(ctx context.Context, tx db.Tx, in VerifiedSign
 	}); pubErr != nil {
 		return public.LoginResult{}, pubErr
 	}
-	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, false)
+	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, signupSessionAssurance(in.AuthMethod))
 	result.Teams = []public.Membership{membership}
 	return result, err
+}
+
+func signupSessionAssurance(authMethod string) shared.SessionAssurance {
+	if authMethod == primaryMethodOAuth {
+		return shared.AssuranceAAL1WithStepUp
+	}
+	return shared.AssuranceAAL1
 }
 
 func (s *Service) prepareSignupInTeam(

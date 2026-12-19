@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -99,9 +100,14 @@ func CredentialParameters(allowLegacyES256 bool) []protocol.CredentialParameter 
 	return params
 }
 
-func (u webAuthnUser) WebAuthnID() []byte                           { id := u.user.ID.UUID(); return id[:] }
-func (u webAuthnUser) WebAuthnName() string                         { return u.user.Email }
-func (u webAuthnUser) WebAuthnDisplayName() string                  { return u.user.DisplayName }
+func (u webAuthnUser) WebAuthnID() []byte   { id := u.user.ID.UUID(); return id[:] }
+func (u webAuthnUser) WebAuthnName() string { return u.user.Email }
+func (u webAuthnUser) WebAuthnDisplayName() string {
+	if name := strings.TrimSpace(u.user.DisplayName); name != "" {
+		return name
+	}
+	return u.user.Email
+}
 func (u webAuthnUser) WebAuthnCredentials() []gowebauthn.Credential { return u.credentials }
 
 // BeginRegistration initiates passkey creation for user, excluding already-enrolled credentials

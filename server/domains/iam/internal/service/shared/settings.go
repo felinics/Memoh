@@ -54,6 +54,9 @@ const (
 	defaultPATMaxRotationGrace = DefaultPATMaxRotationGraceHours * time.Hour
 )
 
+// SessionAssurance selects the initial assurance level and step-up freshness on a newly issued browser session.
+type SessionAssurance uint8
+
 // RateLimitSettings holds bounded rate-limit thresholds per IAM bucket class.
 type RateLimitSettings struct {
 	PublicPerIP    int64
@@ -90,6 +93,7 @@ type CustomerSettings struct {
 	PATMaxRotationGrace       time.Duration
 	TOTPIssuer                string
 	TOTPEncryptionKey         config.Secret
+	PreviousTOTPKeys          []config.Secret
 	TOTPKeyring               *kcrypto.Keyring
 	StepUpWindow              time.Duration
 	DefaultPersonalTeamName   string

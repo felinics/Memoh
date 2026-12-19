@@ -117,13 +117,16 @@ func TestUnifiedPasskeyMFARecoveryDeferredOAuthLinkAndRateLimit(t *testing.T) {
 		t.Fatal("OAuth identity must not be persisted before MFA passes")
 	}
 
-	// 3. VerifyMFAChallenge using recovery code completes login AND persists the deferred OAuth link + emits alert!
+	// 3. VerifyMFAChallenge using recovery code completes login, reports remaining recovery codes, AND persists the deferred OAuth link + emits alert!
 	loginRes, err := svc.VerifyMFAChallenge(t.Context(), public.MFAProof{
 		Ticket:       mfaRes.MFATicket,
 		RecoveryCode: codes[0],
 	}, public.LoginClient{ClientIP: "198.51.100.1"})
 	if err != nil || loginRes.Outcome != public.AuthOutcomeAuthenticated {
 		t.Fatalf("VerifyMFAChallenge with recovery code on pure-Passkey user failed: res=%+v err=%v", loginRes, err)
+	}
+	if !loginRes.UsedRecoveryCode || loginRes.RecoveryCodesRemaining != int32(len(codes)-1) {
+		t.Fatalf("expected UsedRecoveryCode=true RecoveryCodesRemaining=%d, got (%v, %d)", len(codes)-1, loginRes.UsedRecoveryCode, loginRes.RecoveryCodesRemaining)
 	}
 	links := st.OAuth.Links()
 	if len(links) != 1 || links[0].Subject != "sub-123" {
@@ -283,7 +286,7 @@ func TestTOTPEnrollmentUsesKeyringAndSurvivesKeyRotation(t *testing.T) {
 	}
 	rotatedSvc := buildSvc(krV2)
 	// Before TOTP is verified and with Mailer == nil, email-only BeginStepUp fails cleanly with CodeEmailDeliveryUnavailable.
-	_, stepUpErr := rotatedSvc.BeginStepUp(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, "198.51.100.1")
+	_, stepUpErr := rotatedSvc.BeginStepUp(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, "", "198.51.100.1")
 	_ = apperrtest.RequireError(t, stepUpErr, apperr.KindPrecondition, public.CodeEmailDeliveryUnavailable)
 
 	codes, err := rotatedSvc.ConfirmTOTPEnrollment(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, code)
@@ -292,7 +295,7 @@ func TestTOTPEnrollmentUsesKeyringAndSurvivesKeyRotation(t *testing.T) {
 	}
 
 	// Once TOTP is verified, BeginStepUp succeeds with strong methods even when Mailer == nil.
-	opts, err := rotatedSvc.BeginStepUp(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, "198.51.100.1")
+	opts, err := rotatedSvc.BeginStepUp(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, "", "198.51.100.1")
 	if err != nil || len(opts.Methods) != 1 || opts.Methods[0] != shared.MethodTOTP {
 		t.Fatalf("BeginStepUp with TOTP and nil Mailer = (%+v, %v), want [totp]", opts, err)
 	}
@@ -368,7 +371,8 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 		return res.MFATicket
 	}
 
-	// 1. Hard attempt cap: 5 wrong codes delete the ticket; a subsequent valid recovery code MUST fail.
+	// 1. Hard attempt cap: attempts 1-4 return CodeMFAInvalid and keep the ticket alive; attempt 5 exhausts
+	// and deletes the ticket with CodeMFAExpired; a subsequent valid recovery code also fails with CodeMFAExpired.
 	capTicket := issueTicket()
 	capDigest := kcrypto.SHA256Sum(capTicket)
 	for i := range 5 {
@@ -376,7 +380,11 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 			Ticket:       capTicket,
 			RecoveryCode: "AAAA-BBBB",
 		}, public.LoginClient{ClientIP: "198.51.100.1"})
-		_ = apperrtest.RequireError(t, verifyErr, apperr.KindUnauthenticated, public.CodeMFAInvalid)
+		wantCode := public.CodeMFAInvalid
+		if i == 4 {
+			wantCode = public.CodeMFAExpired
+		}
+		_ = apperrtest.RequireError(t, verifyErr, apperr.KindUnauthenticated, wantCode)
 		if i < 4 && !st.Ceremonies.HasMFAChallenge(capDigest[:]) {
 			t.Fatalf("ticket deleted prematurely on failed attempt %d", i+1)
 		}
@@ -388,7 +396,7 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 		Ticket:       capTicket,
 		RecoveryCode: codes[0],
 	}, public.LoginClient{ClientIP: "198.51.100.1"})
-	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAInvalid)
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
 
 	// 2. Concurrent single-use consumption: two distinct valid recovery codes racing on one ticket mint strictly 1 session.
 	raceTicket := issueTicket()
@@ -414,7 +422,7 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 		t.Fatalf("concurrent MFA verification successes = %d, want strictly 1", got)
 	}
 
-	// 3. CredentialsRevokedAt watermark invalidates pre-existing MFA tickets and deletes them.
+	// 3. CredentialsRevokedAt watermark invalidates pre-existing MFA tickets with CodeMFAExpired and deletes them.
 	wmTicket := issueTicket()
 	wmDigest := kcrypto.SHA256Sum(wmTicket)
 	if bumpErr := st.Users.BumpUserCredentialsRevokedAt(t.Context(), nil, user.ID, currentNow); bumpErr != nil {
@@ -424,7 +432,7 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 		Ticket:       wmTicket,
 		RecoveryCode: codes[3],
 	}, public.LoginClient{ClientIP: "198.51.100.1"})
-	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAInvalid)
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
 	if st.Ceremonies.HasMFAChallenge(wmDigest[:]) {
 		t.Fatal("expected watermark-invalidated MFA ticket to be deleted")
 	}
@@ -649,11 +657,11 @@ func TestPasskeyRegistrationAndStepUpRejectCrossSessionWithoutBurningChallenge(t
 	if err != nil {
 		t.Fatalf("BeginPasskeyStepUp(sessA): %v", err)
 	}
-	err = svc.FinishPasskeyStepUp(t.Context(), actorB, stepOpts.ChallengeID, "{}")
+	err = svc.FinishPasskeyStepUp(t.Context(), actorB, stepOpts.ChallengeID, "{}", public.LoginClient{})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodePasskeyInvalid)
-	err = svc.FinishPasskeyStepUp(t.Context(), public.SessionActor{UserID: user.ID}, stepOpts.ChallengeID, "{}")
+	err = svc.FinishPasskeyStepUp(t.Context(), public.SessionActor{UserID: user.ID}, stepOpts.ChallengeID, "{}", public.LoginClient{})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodePasskeyInvalid)
-	if finErr := svc.FinishPasskeyStepUp(t.Context(), actorA, stepOpts.ChallengeID, "{}"); finErr != nil {
+	if finErr := svc.FinishPasskeyStepUp(t.Context(), actorA, stepOpts.ChallengeID, "{}", public.LoginClient{}); finErr != nil {
 		t.Fatalf("FinishPasskeyStepUp(sessA) after cross-session attempt failed: %v", finErr)
 	}
 }

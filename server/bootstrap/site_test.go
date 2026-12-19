@@ -233,6 +233,7 @@ func TestSiteMetaAggregatesModuleSiteFeaturesAndDynamicWaitlistHook(t *testing.T
 	t.Parallel()
 
 	cfg := bootstrap.DefaultAPIConfig()
+	cfg.IAM.TOTPEncryptionKey = config.NewSecret("test-site-meta-totp-key-minimum-32-chars")
 	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
 	cfg.IAM.Admission = iam.AdmissionConfig{
 		OpenSignup:            false,

@@ -54,7 +54,7 @@ iam:
 
 ### First-run web setup
 
-While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default team. Registration can use `AuthService/RegisterWithPassword` or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one default team.
+While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default team. Registration can use `AuthService/RegisterWithPassword`, Email OTP (`AuthService/SendEmailOTP` and `AuthService/VerifyEmailOTP` when an outbound mailer is wired), or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one default team.
 
 First-run setup ignores the admission switches. After setup completes, `iam.admission.*` controls every later signup.
 
@@ -68,15 +68,15 @@ Read-only and worker roles (such as `role_worker` and `role_system_ro`) get `SEL
 
 Local password RPCs enforce standard session and MFA rules:
 
-- `AuthService/LoginWithPassword` applies rate limits and issues `__Host-memoh_sid` opaque session cookies (or plain-HTTP cookies on private local networks). If the account has TOTP or a passkey enrolled, it requires an MFA challenge first.
-- `AccountService/ChangePassword` requires either the current password (when set) or an active step-up window. Pass `revoke_other_sessions: true` to log out other devices.
-- `AccountService/GetMFAStatus` reports `has_password` alongside TOTP and passkey enrollment status.
-- Password accounts without a passkey or TOTP can satisfy `AccountService/VerifyStepUp` with their local password, so security actions work without an outbound mailer.
+- `AuthService/LoginWithPassword` applies rate limits and issues `__Host-memoh_sid` opaque session cookies (or plain-HTTP cookies on private local networks). If the account has TOTP or a usable passkey enrolled, it returns `AUTH_OUTCOME_MFA_REQUIRED` and sets an `HttpOnly` MFA ticket cookie alongside the challenge ticket.
+- `AccountService/ChangePassword` requires either the current password (when set) or an active AAL1 step-up window when no strong factor is enrolled. Once a passkey (with WebAuthn enabled) or verified TOTP is enrolled, `ChangePassword` always requires an active AAL2 step-up window (and still verifies `current_password` when provided). Pass `revoke_other_sessions: true` to log out other devices.
+- `AccountService/GetMFAStatus` reports `has_password` (masked by `iam.local_password.enabled`) alongside TOTP and passkey enrollment status.
+- Password accounts without strong factors can satisfy `AccountService/VerifyStepUp` with their local password, or request an on-demand Email OTP via `AccountService/BeginStepUp` with `preferred_method: "email_otp"` when a mailer is wired.
 - When `iam.signup.required_legal_documents` is configured, `AuthService/RegisterWithPassword` requires matching `accepted_agreements` in the same request before hashing the password.
 
 To disable local passwords, set `iam.local_password.enabled: false` alongside OIDC, social OAuth, or a host-injected `OutboundMailer`. When disabled, `RegisterWithPassword`, `LoginWithPassword`, and `ChangePassword` return `iam.auth_method_disabled`.
 
-If a local owner loses their password, reset it and revoke all active sessions with `memoh-oss reset-password`. See the [Self-hosting guide](self-hosting.md) for commands.
+If a local owner loses their password or loses access to all MFA devices and backup recovery codes, an operator can run `memoh-oss reset-password` or `memoh-oss reset-mfa` to recover the account and revoke all active sessions. See the [Self-hosting guide](self-hosting.md) for commands.
 
 ## Signup admission
 
@@ -160,9 +160,9 @@ Memoh protects OTP codes and keeps domain boundaries separate:
 
 ## Passkeys and TOTP MFA
 
-Memoh enforces unified strong-factor MFA. After an account enrolls a passkey or TOTP app, password, Email OTP, and OAuth or OIDC logins require an MFA challenge before issuing a session. The web sign-in form supports explicit passkey sign-in and enables browser passkey autofill (WebAuthn Conditional UI) on supported browsers whenever an email form is displayed directly (Conditional UI stays off on method-chooser landing screens so choosing email sign-in is not intercepted).
+Memoh enforces unified strong-factor MFA. After an account enrolls a passkey (while WebAuthn is enabled) or verified TOTP app, password, Email OTP, and OAuth or OIDC logins require an MFA challenge before issuing a session. The web sign-in form supports explicit passkey sign-in and enables browser passkey autofill (WebAuthn Conditional UI) on supported browsers whenever an email form is displayed directly (Conditional UI stays off on method-chooser landing screens so choosing email sign-in is not intercepted).
 
-WebAuthn passkeys stay disabled in `memoh-oss` until you configure `rp_id`, `rp_display_name`, and `rp_origins`, because WebAuthn requires HTTPS or `localhost`. TOTP MFA is always available (`iam.totp` in `SiteCapabilities.features`).
+WebAuthn passkeys stay disabled in `memoh-oss` until you configure `rp_id`, `rp_display_name`, and `rp_origins`, because WebAuthn requires HTTPS or `localhost`. When WebAuthn is disabled, passkey ceremonies return `iam.auth_method_disabled` and enrolled passkeys stop gating MFA or step-up while remaining deletable. TOTP MFA is advertised via `iam.totp` in `SiteCapabilities.features` whenever `iam.totp_encryption_key` is configured (or derived from `security.secret_key`).
 
 Configure WebAuthn and TOTP settings under `iam:`:
 
@@ -181,10 +181,10 @@ iam:
 
 MFA and step-up verification follow four rules:
 
-- Accounts with an enrolled passkey or verified TOTP must use a strong factor for step-up verification. They cannot downgrade to a password or Email OTP. Accounts without strong factors may use their local password or Email OTP (when configured).
-- TOTP secrets are encrypted at rest with AES-256-GCM using `iam.totp_encryption_key` (or a key derived from `security.secret_key` via HKDF). Rotate keys without downtime using `iam.totp_key_id` and `iam.previous_totp_keys`.
-- Enrolling the first strong factor (passkey or TOTP) atomically issues 10 one-time hashed recovery codes once when the account has none remaining (returned with `Cache-Control: no-store`); enrolling additional passkeys or TOTP preserves existing unused codes. Accounts with any enrolled strong factor can also generate or regenerate recovery codes after step-up verification, and removing the last strong factor purges remaining unused codes.
-- Users cannot remove their final primary login factor (`iam.anti_lockout`). TOTP alone does not count as a primary login factor.
+- Accounts with a usable passkey or verified TOTP must use a strong factor for step-up verification. They cannot downgrade to a password or Email OTP. Accounts without strong factors may use their local password or Email OTP (when configured); fresh interactive OAuth and OIDC sign-ins without strong factors also receive an initial AAL1 step-up window (`iam.step_up_window_minutes`) so zero-SMTP SSO-only deployments can complete step-up-gated actions immediately after signing in.
+- TOTP secrets are encrypted at rest with AES-256-GCM using `iam.totp_encryption_key` (or a key derived from `security.secret_key` via HKDF). Rotate keys without downtime using `iam.totp_key_id` and `iam.previous_totp_keys`; backup recovery code verification checks `iam.otp_pepper` (when set) as well as active and previous TOTP keys so key rotation and enabling SMTP never invalidate existing codes.
+- Enrolling the first strong factor (passkey or TOTP) atomically issues 10 one-time hashed recovery codes once when the account has none remaining (returned with `Cache-Control: no-store`); enrolling additional passkeys or TOTP preserves existing unused codes. Accounts with any active strong factor can also generate or regenerate recovery codes after step-up verification, and removing the last strong factor purges remaining unused codes.
+- Users cannot remove their final usable primary login factor (`iam.anti_lockout`). TOTP alone does not count as a primary login factor, disabled WebAuthn passkeys and unregistered OAuth providers are excluded from anti-lockout checks, and passkey-only accounts must retain at least two passkeys so losing a single device cannot make backup recovery codes unreachable. If an account still loses every MFA factor and recovery code, an operator can reset MFA with `memoh-oss reset-mfa -email user@example.com`.
 
 ## Customer OAuth and generic OIDC
 

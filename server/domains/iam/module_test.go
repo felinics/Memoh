@@ -226,6 +226,7 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	// configured tenancy, mailer, password, webauthn, and open-set SPI/OIDC customer providers.
 	cfg := iam.DefaultConfig()
 	cfg.LocalPassword.Enabled = false
+	cfg.TOTPEncryptionKey = config.NewSecret("test-totp-encryption-key-minimum-32-chars")
 	cfg.WebAuthn = iam.WebAuthnConfig{
 		RPID:          "localhost",
 		RPDisplayName: "Memoh",
@@ -322,13 +323,14 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 			withMailerMod.TenancyMode(), withMailerMod.AdmissionPolicy(), withMailerMod.ResolveAdmissionPolicy(t.Context()))
 	}
 
-	// Default OSS config (single_tenant, local_password=true, no Mailer, no WebAuthn) advertises ["password"] and ["iam.invite_link", "iam.totp"].
+	// Default OSS config without TOTPEncryptionKey (single_tenant, local_password=true, no Mailer, no WebAuthn)
+	// advertises ["password"] and omits "iam.totp" until a TOTP encryption key is configured.
 	defaultMod := iam.New(iam.DefaultConfig(), iam.Dependencies{})
 	if got := defaultMod.CustomerAuthMethods(); !slices.Equal(got, []string{"password"}) {
 		t.Fatalf("default OSS CustomerAuthMethods() = %v, want [password]", got)
 	}
-	if got := defaultMod.SiteFeatures(); !slices.Equal(got, []string{"iam.invite_link", "iam.totp"}) {
-		t.Fatalf("default OSS SiteFeatures() = %v, want [iam.invite_link iam.totp]", got)
+	if got := defaultMod.SiteFeatures(); !slices.Equal(got, []string{"iam.invite_link"}) {
+		t.Fatalf("default OSS SiteFeatures() without TOTP key = %v, want [iam.invite_link]", got)
 	}
 	if err := defaultMod.ValidatePrimaryAuth(); err != nil {
 		t.Fatalf("default OSS ValidatePrimaryAuth() failed: %v", err)

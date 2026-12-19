@@ -132,12 +132,23 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("ListMyTeams failed: resp=%+v in=%+v err=%v", myTeamsResp, stub.lastMyTeamsIn, err)
 	}
 
-	// ListSessions forwards keyset pagination and preserves IsCurrent with canonical ses_ ID.
-	sessResp, err := accountClient.ListSessions(ownerCtx(), &iamv1.ListSessionsRequest{PageSize: 8, PageToken: "tok-sess"})
+	// ListSessions forwards keyset pagination, sets Cache-Control: no-store, and preserves IsCurrent with canonical ses_ ID.
+	sessCtx, sessInfo := ownerHeaderCtx()
+	sessResp, err := accountClient.ListSessions(sessCtx, &iamv1.ListSessionsRequest{PageSize: 8, PageToken: "tok-sess"})
 	if err != nil || len(sessResp.GetItems()) != 1 || !sessResp.GetItems()[0].GetIsCurrent() ||
+		sessInfo.ResponseHeader().Get("Cache-Control") != "no-store" ||
 		sessResp.GetNextPageToken() != "next-sessions" || sessResp.GetPrevPageToken() != "prev-sessions" ||
 		stub.lastSessionsIn.PageSize != 8 || stub.lastSessionsIn.PageToken != "tok-sess" {
 		t.Fatalf("ListSessions failed: resp=%+v in=%+v err=%v", sessResp, stub.lastSessionsIn, err)
+	}
+	// ListOAuthIdentities and SendEmailOTP emit Cache-Control: no-store.
+	oaCtx, oaInfo := ownerHeaderCtx()
+	if _, oaErr := accountClient.ListOAuthIdentities(oaCtx, &iamv1.ListOAuthIdentitiesRequest{}); oaErr != nil || oaInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("ListOAuthIdentities cache header = %q err=%v", oaInfo.ResponseHeader().Get("Cache-Control"), oaErr)
+	}
+	otpCtx, otpInfo := connect.NewClientContext(t.Context())
+	if _, otpErr := iamv1connect.NewAuthServiceClient(pubCli).SendEmailOTP(otpCtx, &iamv1.SendEmailOTPRequest{Email: "ada@memoh.ai"}); otpErr != nil || otpInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("SendEmailOTP cache header = %q err=%v", otpInfo.ResponseHeader().Get("Cache-Control"), otpErr)
 	}
 	if _, sesErr := public.ParseSessionID(sessResp.GetItems()[0].GetId()); sesErr != nil {
 		t.Fatalf("ListSessions item id = %q, want canonical ses_ TypeID: %v", sessResp.GetItems()[0].GetId(), sesErr)
@@ -325,8 +336,22 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 				t.Fatalf("VerifyEmailOTP response=%v error=%v", resp, err)
 			}
 			if tc.outcome == public.AuthOutcomeMFARequired {
-				if resp.GetMfaTicket() != "mc_mfa_tok" || len(resp.GetMfaMethods()) != 2 || verifyInfo.ResponseHeader().Get("Set-Cookie") != "" {
+				if resp.GetMfaTicket() != "mc_mfa_tok" || len(resp.GetMfaMethods()) != 2 {
 					t.Fatalf("unexpected MFA_REQUIRED response: %+v", resp)
+				}
+				mfaCookies := (&http.Response{Header: http.Header{httpkit.HeaderSetCookie: verifyInfo.ResponseHeader().Values(httpkit.HeaderSetCookie)}}).Cookies()
+				wantMFACookie := public.MFATicketCookieName(!tc.tls)
+				var gotMFA *http.Cookie
+				for _, c := range mfaCookies {
+					if strings.Contains(c.Name, "sid") {
+						t.Fatalf("MFA_REQUIRED must not issue a browser session cookie: %+v", c)
+					}
+					if c.Name == wantMFACookie {
+						gotMFA = c
+					}
+				}
+				if gotMFA == nil || gotMFA.Value != "mc_mfa_tok" || !gotMFA.HttpOnly || gotMFA.Secure != tc.tls {
+					t.Fatalf("MFA_REQUIRED missing expected HttpOnly MFA ticket cookie: %+v", mfaCookies)
 				}
 				return
 			}
@@ -359,6 +384,9 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 			logoutInfo.RequestHeader().Set("Cookie", cookie.Name+"="+cookie.Value)
 			if _, err := client.Logout(logoutCtx, &iamv1.LogoutRequest{}); err != nil {
 				t.Fatal(err)
+			}
+			if gotCC := logoutInfo.ResponseHeader().Get("Cache-Control"); gotCC != "no-store" {
+				t.Fatalf("Logout Cache-Control = %q, want no-store", gotCC)
 			}
 			cleared := (&http.Response{Header: http.Header{httpkit.HeaderSetCookie: logoutInfo.ResponseHeader().Values(httpkit.HeaderSetCookie)}}).Cookies()
 			if len(cleared) == 0 || cleared[0].Name != wantName || cleared[0].Value != "" || cleared[0].MaxAge != -1 || cleared[0].Secure != tc.tls {

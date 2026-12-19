@@ -28,6 +28,15 @@ const (
 	MethodPassword = "password"
 )
 
+const (
+	// AssuranceAAL1 issues an AAL1 session with no initial step-up timestamp.
+	AssuranceAAL1 SessionAssurance = iota
+	// AssuranceAAL1WithStepUp issues an AAL1 session with an initial step-up timestamp for fresh interactive OAuth login.
+	AssuranceAAL1WithStepUp
+	// AssuranceAAL2 issues an AAL2 session with an initial step-up timestamp after passkey or strong-factor MFA verification.
+	AssuranceAAL2
+)
+
 // SessionHelper centralizes customer locking, live session validation, browser session issuance,
 // and enrolled factor snapshots so feature services stay small and consistent.
 type SessionHelper struct {
@@ -378,7 +387,7 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 
 // CompleteSessionLogin lists visible/restorable teams (matching ListMyTeams), resolves a healthy default landing team,
 // and issues a browser session.
-func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx, user public.User, client public.LoginClient, strong bool) (public.LoginResult, error) {
+func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx, user public.User, client public.LoginClient, assurance SessionAssurance) (public.LoginResult, error) {
 	if h == nil || h.teamMembers == nil {
 		return public.LoginResult{}, NotConfigured("team member repository")
 	}
@@ -401,7 +410,7 @@ func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx
 	if resolved, ok := domain.ResolveDefaultMembership(visibleTeams); ok {
 		landing = &resolved
 	}
-	out, err := h.IssueBrowserSession(ctx, tx, user, landing, client, strong)
+	out, err := h.IssueBrowserSession(ctx, tx, user, landing, client, assurance)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -416,7 +425,7 @@ func (h *SessionHelper) IssueBrowserSession(
 	user public.User,
 	membership *public.Membership,
 	client public.LoginClient,
-	strong bool,
+	assurance SessionAssurance,
 ) (public.LoginResult, error) {
 	if h == nil || h.sessions == nil {
 		return public.LoginResult{}, NotConfigured("session repository")
@@ -436,9 +445,13 @@ func (h *SessionHelper) IssueBrowserSession(
 		ExpiresAt:        now.Add(h.settings.SessionTTL),
 		AAL:              AAL1,
 	}
-	if strong {
+	switch assurance {
+	case AssuranceAAL2:
 		metadata.AAL = AAL2
 		metadata.StepUpVerifiedAt = &now
+	case AssuranceAAL1WithStepUp:
+		metadata.StepUpVerifiedAt = &now
+	case AssuranceAAL1:
 	}
 	session, err := h.sessions.CreateSession(ctx, tx, metadata, digest[:])
 	if err != nil {

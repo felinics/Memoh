@@ -122,7 +122,9 @@ message RegenerateRecoveryCodesResponse {
   repeated string recovery_codes = 1;
 }
 
-message BeginStepUpRequest {}
+message BeginStepUpRequest {
+  string preferred_method = 1;
+}
 
 message BeginStepUpResponse {
   repeated string methods = 1;

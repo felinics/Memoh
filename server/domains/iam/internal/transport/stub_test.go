@@ -58,8 +58,11 @@ type stubTransportService struct {
 	cancelErr              error
 	lastOAuthIn            public.OAuthCallbackInput
 	oauthResult            public.OAuthLogin
+	oauthConsumed          *bool
+	oauthErr               error
 	lastMFATicket          string
 	lastPasskeyMFATk       string
+	verifyMFAErr           error
 	loginResult            public.LoginResult
 	pendingSignup          public.PendingSignup
 	pendingSignupErr       error
@@ -137,8 +140,11 @@ func (s *stubTransportService) Logout(_ context.Context, user public.UserID, ses
 
 func (s *stubTransportService) VerifyMFAChallenge(_ context.Context, proof public.MFAProof, _ public.LoginClient) (public.LoginResult, error) {
 	s.lastMFATicket = proof.Ticket
+	if s.verifyMFAErr != nil {
+		return public.LoginResult{}, s.verifyMFAErr
+	}
 	if proof.Ticket == "" {
-		return public.LoginResult{}, apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid MFA challenge")
+		return public.LoginResult{}, apperr.New(apperr.KindUnauthenticated, public.CodeMFAExpired, "MFA verification session has expired")
 	}
 	return s.loginResult, nil
 }
@@ -174,7 +180,7 @@ func (s *stubTransportService) DeletePasskey(_ context.Context, _ public.Session
 	return nil
 }
 
-func (s *stubTransportService) BeginStepUp(_ context.Context, _ public.SessionActor, _ string) (public.StepUpOptions, error) {
+func (s *stubTransportService) BeginStepUp(_ context.Context, _ public.SessionActor, _, _ string) (public.StepUpOptions, error) {
 	return public.StepUpOptions{
 		Methods:        []string{"email_otp"},
 		EmailChallenge: &public.SendEmailOTPResult{ChallengeID: public.NewChallengeID().UUID(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute)},
@@ -185,7 +191,7 @@ func (s *stubTransportService) BeginPasskeyStepUp(_ context.Context, _ public.Se
 	return public.WebAuthnOptions{ChallengeID: public.NewChallengeID().UUID(), OptionsJSON: `{}`}, nil
 }
 
-func (s *stubTransportService) FinishPasskeyStepUp(_ context.Context, _ public.SessionActor, _ uuid.UUID, _ string) error {
+func (s *stubTransportService) FinishPasskeyStepUp(_ context.Context, _ public.SessionActor, _ uuid.UUID, _ string, _ public.LoginClient) error {
 	return nil
 }
 
@@ -246,7 +252,11 @@ func (s *stubTransportService) FinishPasskeyMFAChallenge(_ context.Context, tick
 
 func (s *stubTransportService) FinishOAuth(_ context.Context, in public.OAuthCallbackInput) (public.OAuthLogin, bool, error) {
 	s.lastOAuthIn = in
-	return s.oauthResult, true, nil
+	consumed := true
+	if s.oauthConsumed != nil {
+		consumed = *s.oauthConsumed
+	}
+	return s.oauthResult, consumed, s.oauthErr
 }
 
 func (s *stubTransportService) GetMe(_ context.Context, _ public.UserID, _ uuid.UUID) (public.User, *time.Time, error) {

@@ -569,7 +569,7 @@ func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
 	var loginRes public.LoginResult
 	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var loginErr error
-		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1"}, false)
+		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1"}, shared.AssuranceAAL1)
 		return loginErr
 	}); err != nil {
 		t.Fatalf("CompleteSessionLogin failed: %v", err)
@@ -586,7 +586,7 @@ func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
 	_, _ = st.Teams.DeleteTeamMember(t.Context(), db.Tx{}, healthyTeam.ID, user.ID)
 	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var loginErr error
-		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1"}, false)
+		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1"}, shared.AssuranceAAL1)
 		return loginErr
 	}); err != nil {
 		t.Fatalf("CompleteSessionLogin with zero selectable teams failed: %v", err)

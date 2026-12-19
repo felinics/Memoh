@@ -36,6 +36,11 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 		public.SecurityAlertPasskeyRemoved,
 		public.SecurityAlertTOTPEnabled,
 		public.SecurityAlertTOTPDisabled,
+		public.SecurityAlertRecoveryCodeUsed,
+		public.SecurityAlertRecoveryCodeRegenerated,
+		public.SecurityAlertPasswordChanged,
+		public.SecurityAlertPasswordReset,
+		public.SecurityAlertPasskeyCloned,
 		public.SecurityAlertMFAReset,
 	}
 

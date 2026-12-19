@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	mfaTicketPrefix          = "mc_mfa"
-	mfaTicketRandomLen       = 32
-	rateLimitTOTPConfirmUser = "iam:totp.confirm:user"
-	rateLimitMFAVerifyIP     = "iam:mfa.verify:ip"
-	rateLimitMFAVerifyTicket = "iam:mfa.verify:ticket"
+	mfaTicketPrefix            = "mc_mfa"
+	mfaTicketRandomLen         = 32
+	rateLimitTOTPConfirmUser   = "iam:totp.confirm:user"
+	rateLimitRecoveryRegenUser = "iam:recovery_code.regen:user"
+	rateLimitMFAVerifyIP       = "iam:mfa.verify:ip"
+	rateLimitMFAVerifyTicket   = "iam:mfa.verify:ticket"
 )
 
 // MFAGate captures the PG-verified strong-factor gate decision before saving an ephemeral MFA ticket outside PG.
@@ -136,6 +137,9 @@ func (s *Service) DisableTOTP(ctx context.Context, actor public.SessionActor) er
 		if err != nil {
 			return err
 		}
+		if !factors.HasVerifiedTOTP {
+			return nil
+		}
 		userAgg := domain.RehydrateUser(user, factors)
 		if removeErr := userAgg.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorTOTP}); removeErr != nil {
 			return removeErr
@@ -163,6 +167,9 @@ func (s *Service) GetMFAStatus(ctx context.Context, actor public.SessionActor) (
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
 		var err error
 		out, err = s.mfa.GetMFAStatus(txCtx, tx, user.ID)
+		if err == nil {
+			out.HasPassword = out.HasPassword && s.settings.LocalPasswordEnabled
+		}
 		return err
 	})
 	return out, err
@@ -171,6 +178,9 @@ func (s *Service) GetMFAStatus(ctx context.Context, actor public.SessionActor) (
 // RegenerateRecoveryCodes invalidates the previous recovery-code set when issuing new codes
 // for any customer with an active strong factor (TOTP or Passkey).
 func (s *Service) RegenerateRecoveryCodes(ctx context.Context, actor public.SessionActor) ([]string, error) {
+	if err := s.rates.AllowBucket(ctx, rateLimitRecoveryRegenUser, actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
+		return nil, err
+	}
 	var codes []string
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
 		now := s.clock.Now()
@@ -185,7 +195,14 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, actor public.Sess
 			return apperr.New(apperr.KindPrecondition, public.CodeTOTPNotEnabled, "no strong authentication factor is enabled")
 		}
 		codes, err = s.replaceRecoveryCodes(txCtx, tx, user.ID, now)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.security.EmitFactorAlert(
+			txCtx, tx, user,
+			shared.AuditRecoveryCodeRegenerate, shared.AuditTargetRecoveryCode, user.ID.String(),
+			public.SecurityAlertRecoveryCodeRegenerated, "", "", now,
+		)
 	})
 	if err != nil {
 		return nil, err
@@ -226,6 +243,38 @@ func (s *Service) recoveryCodePepper() ([]byte, error) {
 	return nil, shared.NotConfigured("recovery code pepper")
 }
 
+// recoveryCodeVerificationPeppers returns every candidate pepper that could have signed an existing
+// recovery code: the active otp_pepper (if configured), the HKDF-derived pepper from totp_encryption_key,
+// and HKDF-derived peppers from previous_totp_keys so toggling otp_pepper or rotating TOTP keys never
+// invalidates previously issued backup codes.
+func (s *Service) recoveryCodeVerificationPeppers() ([][]byte, error) {
+	peppers := make([][]byte, 0, 2+len(s.settings.PreviousTOTPKeys))
+	if !s.settings.OTPPepper.IsEmpty() {
+		peppers = append(peppers, []byte(s.settings.OTPPepper.ExposeSecret()))
+	}
+	if !s.settings.TOTPEncryptionKey.IsEmpty() {
+		derived, err := domain.DeriveRecoveryCodePepper(s.settings.TOTPEncryptionKey.ExposeSecret())
+		if err != nil {
+			return nil, err
+		}
+		peppers = append(peppers, derived)
+	}
+	for _, prev := range s.settings.PreviousTOTPKeys {
+		if prev.IsEmpty() {
+			continue
+		}
+		derived, err := domain.DeriveRecoveryCodePepper(prev.ExposeSecret())
+		if err != nil {
+			return nil, err
+		}
+		peppers = append(peppers, derived)
+	}
+	if len(peppers) == 0 {
+		return nil, shared.NotConfigured("recovery code pepper")
+	}
+	return peppers, nil
+}
+
 func (s *Service) ensureInitialRecoveryCodes(ctx context.Context, tx db.GlobalTx, user public.UserID, now time.Time) ([]string, error) {
 	unused, err := s.mfa.ListUnusedRecoveryCodes(ctx, tx, user)
 	if err != nil {
@@ -263,7 +312,7 @@ func (s *Service) replaceRecoveryCodes(ctx context.Context, tx db.GlobalTx, user
 }
 
 func (s *Service) matchRecoveryCode(ctx context.Context, tx db.GlobalTx, user public.UserID, code string) (uuid.UUID, bool, error) {
-	pepper, err := s.recoveryCodePepper()
+	peppers, err := s.recoveryCodeVerificationPeppers()
 	if err != nil {
 		return uuid.Nil(), false, err
 	}
@@ -275,11 +324,16 @@ func (s *Service) matchRecoveryCode(ctx context.Context, tx db.GlobalTx, user pu
 	if err != nil {
 		return uuid.Nil(), false, err
 	}
-	digest := domain.RecoveryCodeHMAC(pepper, user, normalized)
+	digests := make([][]byte, 0, len(peppers))
+	for _, pepper := range peppers {
+		digests = append(digests, domain.RecoveryCodeHMAC(pepper, user, normalized))
+	}
 	var match uuid.UUID
 	for _, row := range rows {
-		if crypto.ConstantTimeEqual(row.HMAC, digest) {
-			match = row.ID
+		for _, digest := range digests {
+			if crypto.ConstantTimeEqual(row.HMAC, digest) {
+				match = row.ID
+			}
 		}
 	}
 	if match == uuid.Nil() {
@@ -376,7 +430,7 @@ func (s *Service) parseMFATicketDigest(ticket string) ([32]byte, error) {
 		return [32]byte{}, shared.NotConfigured("ceremony store")
 	}
 	if prefix, ok := crypto.VerifyStructuredTokenCRC32(ticket); !ok || prefix != mfaTicketPrefix {
-		return [32]byte{}, domain.MFAInvalid()
+		return [32]byte{}, domain.MFAExpired()
 	}
 	return crypto.SHA256Sum(ticket), nil
 }
@@ -406,7 +460,7 @@ func (s *Service) validatePendingMFATx(
 ) (public.User, []ports.Passkey, ports.TOTPFactor, error) {
 	user, err := s.sessions.LockActiveCustomer(ctx, tx, challenge.UserID)
 	if shared.HasCode(err, public.CodeUserInactive) {
-		return public.User{}, nil, ports.TOTPFactor{}, domain.MFAInvalid()
+		return public.User{}, nil, ports.TOTPFactor{}, domain.MFAExpired()
 	}
 	if err != nil {
 		return public.User{}, nil, ports.TOTPFactor{}, err
@@ -442,13 +496,13 @@ func (s *Service) finalizeMFAChallengeLogin(
 		now := s.clock.Now()
 		user, lockErr := s.sessions.LockActiveCustomer(txCtx, tx, consumed.UserID)
 		if shared.HasCode(lockErr, public.CodeUserInactive) {
-			return domain.MFAInvalid()
+			return domain.MFAExpired()
 		}
 		if lockErr != nil {
 			return lockErr
 		}
 		if user.CredentialsRevokedAt != nil && !consumed.IssuedAt.After(*user.CredentialsRevokedAt) {
-			return domain.MFAInvalid()
+			return domain.MFAExpired()
 		}
 		if commitProof != nil {
 			if proofErr := commitProof(txCtx, tx, user, now); proofErr != nil {
@@ -463,7 +517,7 @@ func (s *Service) finalizeMFAChallengeLogin(
 			return linkErr
 		}
 		var loginErr error
-		out, loginErr = s.sessions.CompleteSessionLogin(txCtx, tx, user, client, true)
+		out, loginErr = s.sessions.CompleteSessionLogin(txCtx, tx, user, client, shared.AssuranceAAL2)
 		return loginErr
 	})
 	if err != nil {
@@ -489,9 +543,9 @@ func (s *Service) VerifyMFAChallenge(ctx context.Context, proof public.MFAProof,
 		s.metrics.RecordAuthnResult(ctx, method, "", err)
 		return public.LoginResult{}, err
 	}
-	denial, err := s.precheckMFAProofTx(ctx, challenge, proof)
+	denial, err := s.precheckMFAProofTx(ctx, challenge, proof, client)
 	if err != nil {
-		if shared.HasCode(err, public.CodeMFAInvalid) {
+		if shared.HasCode(err, public.CodeMFAExpired) {
 			_ = s.ceremonies.DeleteMFAChallenge(ctx, ticketDigest[:])
 		}
 		s.metrics.RecordAuthnResult(ctx, method, "", err)
@@ -500,17 +554,26 @@ func (s *Service) VerifyMFAChallenge(ctx context.Context, proof public.MFAProof,
 	if denial != nil {
 		if attemptCount >= int64(challenge.MaxAttempts) {
 			_ = s.ceremonies.DeleteMFAChallenge(ctx, ticketDigest[:])
+			denial = domain.MFAExpired()
 		}
 		s.metrics.RecordAuthnResult(ctx, method, "", denial)
 		return public.LoginResult{}, denial
 	}
+	var (
+		recoveryRemaining int32
+		usedRecovery      bool
+	)
 	out, err := s.finalizeMFAChallengeLogin(ctx, ticketDigest, client, func(txCtx context.Context, tx db.GlobalTx, user public.User, now time.Time) error {
-		return s.commitMFAProofTx(txCtx, tx, user, challenge, proof, now)
+		var commitErr error
+		recoveryRemaining, usedRecovery, commitErr = s.commitMFAProofTx(txCtx, tx, user, challenge, proof, client, now)
+		return commitErr
 	})
 	if err != nil {
 		s.metrics.RecordAuthnResult(ctx, method, "", err)
 		return public.LoginResult{}, err
 	}
+	out.RecoveryCodesRemaining = recoveryRemaining
+	out.UsedRecoveryCode = usedRecovery
 	s.metrics.RecordAuthnResult(ctx, method, out.Outcome, nil)
 	return out, nil
 }
@@ -522,7 +585,7 @@ func mfaVerifyMetricMethod(proof public.MFAProof) string {
 	return metrics.AuthnMethodTOTPMFA
 }
 
-func (s *Service) precheckMFAProofTx(ctx context.Context, challenge domain.MFAChallengeRecord, proof public.MFAProof) (error, error) {
+func (s *Service) precheckMFAProofTx(ctx context.Context, challenge domain.MFAChallengeRecord, proof public.MFAProof, client public.LoginClient) (error, error) {
 	var denial error
 	err := s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		denial = nil
@@ -543,6 +606,9 @@ func (s *Service) precheckMFAProofTx(ctx context.Context, challenge domain.MFACh
 				denial = domain.MFAInvalid()
 			}
 		}
+		if denial != nil {
+			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditMFAVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent), now)
+		}
 		return nil
 	})
 	return denial, err
@@ -554,29 +620,54 @@ func (s *Service) commitMFAProofTx(
 	user public.User,
 	challenge domain.MFAChallengeRecord,
 	proof public.MFAProof,
+	client public.LoginClient,
 	now time.Time,
-) error {
+) (int32, bool, error) {
 	keys, factor, err := s.customerFactors(ctx, tx, user.ID)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
 	hasStrongFactor := s.hasStrongFactor(keys, factor)
 	if valErr := domain.RehydrateMFAChallenge(challenge).ValidateUsable(hasStrongFactor, user.CredentialsRevokedAt, now); valErr != nil {
-		return valErr
+		return 0, false, valErr
 	}
 	if proof.TOTPCode != "" && proof.RecoveryCode == "" {
 		if totpErr := domain.RehydrateMFAChallenge(challenge).ValidateTOTPUsable(factor.VerifiedAt); totpErr != nil {
-			return totpErr
+			return 0, false, totpErr
 		}
 	}
 	ok, proofErr := s.verifyMFAProof(ctx, tx, user.ID, factor, proof, now)
 	if proofErr != nil {
-		return proofErr
+		return 0, false, proofErr
 	}
 	if !ok {
-		return domain.MFAInvalid()
+		return 0, false, domain.MFAInvalid()
 	}
-	return nil
+	if proof.RecoveryCode != "" && proof.TOTPCode == "" {
+		if alertErr := s.security.EmitSecurityAlert(ctx, tx, user, ports.AuthSecurityEvent{
+			OccurredAt:       now,
+			ActorType:        shared.SecurityActorCustomer,
+			ActorID:          new(user.ID.UUID()),
+			Action:           shared.AuditRecoveryCodeConsume,
+			TargetType:       shared.AuditTargetRecoveryCode,
+			TargetID:         user.ID.String(),
+			Outcome:          shared.SecurityOutcomeSuccess,
+			IPMasked:         domain.MaskIP(client.ClientIP),
+			UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
+		}, public.SecurityAlertRecoveryCodeUsed, "", ""); alertErr != nil {
+			return 0, false, alertErr
+		}
+		unused, listErr := s.mfa.ListUnusedRecoveryCodes(ctx, tx, user.ID)
+		if listErr != nil {
+			return 0, false, listErr
+		}
+		var remaining int32
+		for range unused {
+			remaining++
+		}
+		return remaining, true, nil
+	}
+	return 0, false, nil
 }
 
 func (s *Service) matchMFAProofReadOnly(ctx context.Context, tx db.GlobalTx, userID public.UserID, factor ports.TOTPFactor, proof public.MFAProof, now time.Time) (bool, error) {

@@ -137,13 +137,6 @@ func assertStaticAdmissionAndInviteBypass(t *testing.T) {
 	}
 }
 
-func assertGatedOTP(t *testing.T, b harness.Browser, got *iamv1.VerifyEmailOTPResponse, outcome iamv1.AuthOutcome) {
-	t.Helper()
-	if got.GetOutcome() != outcome || got.GetUser() != nil || len(got.GetTeams()) != 0 || got.GetActiveTeamId() != "" || len(b.Cookies.Cookies(b.Origin)) != 0 {
-		t.Fatalf("expected gated outcome %v without account/team/session, got %v", outcome, got.GetOutcome())
-	}
-}
-
 func assertOTPFailures(t *testing.T, srv *httptest.Server, mailer *harness.MemoryMailer, owner *pgx.Conn, maxAttempts int) {
 	t.Helper()
 	ctx := t.Context()

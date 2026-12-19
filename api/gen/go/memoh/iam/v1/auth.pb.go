@@ -892,13 +892,15 @@ func (x *VerifyMFAChallengeRequest) GetRecoveryCode() string {
 }
 
 type VerifyMFAChallengeResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Outcome                AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User                   *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Teams                  []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
+	ActiveTeamId           string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
+	RecoveryCodesRemaining int32                  `protobuf:"varint,6,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3" json:"recovery_codes_remaining,omitempty"`
+	UsedRecoveryCode       bool                   `protobuf:"varint,7,opt,name=used_recovery_code,json=usedRecoveryCode,proto3" json:"used_recovery_code,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *VerifyMFAChallengeResponse) Reset() {
@@ -957,6 +959,20 @@ func (x *VerifyMFAChallengeResponse) GetActiveTeamId() string {
 		return x.ActiveTeamId
 	}
 	return ""
+}
+
+func (x *VerifyMFAChallengeResponse) GetRecoveryCodesRemaining() int32 {
+	if x != nil {
+		return x.RecoveryCodesRemaining
+	}
+	return 0
+}
+
+func (x *VerifyMFAChallengeResponse) GetUsedRecoveryCode() bool {
+	if x != nil {
+		return x.UsedRecoveryCode
+	}
+	return false
 }
 
 type BeginPasskeyMFAChallengeRequest struct {
@@ -2160,12 +2176,14 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\n" +
 	"mfa_ticket\x18\x01 \x01(\tR\tmfaTicket\x12\x1b\n" +
 	"\ttotp_code\x18\x02 \x01(\tR\btotpCode\x12#\n" +
-	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\xd3\x01\n" +
+	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\xbb\x02\n" +
 	"\x1aVerifyMFAChallengeResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
 	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
 	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\"@\n" +
+	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\x128\n" +
+	"\x18recovery_codes_remaining\x18\x06 \x01(\x05R\x16recoveryCodesRemaining\x12,\n" +
+	"\x12used_recovery_code\x18\a \x01(\bR\x10usedRecoveryCode\"@\n" +
 	"\x1fBeginPasskeyMFAChallengeRequest\x12\x1d\n" +
 	"\n" +
 	"mfa_ticket\x18\x01 \x01(\tR\tmfaTicket\"h\n" +

@@ -113,11 +113,11 @@ func (h *AccountHandler) ListSessions(ctx context.Context, req *iamv1.ListSessio
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.ListSessionsResponse{
+	return noStore(ctx, &iamv1.ListSessionsResponse{
 		Items:         mapItems(out.Items, toProtoSession),
 		NextPageToken: out.NextPageToken,
 		PrevPageToken: out.PrevPageToken,
-	}, nil
+	}), nil
 }
 
 // RevokeSession revokes a session owned by the current customer.
@@ -300,12 +300,12 @@ func (h *AccountHandler) RegenerateRecoveryCodes(ctx context.Context, _ *iamv1.R
 }
 
 // BeginStepUp returns the available reauthentication methods for this session.
-func (h *AccountHandler) BeginStepUp(ctx context.Context, _ *iamv1.BeginStepUpRequest) (*iamv1.BeginStepUpResponse, error) {
+func (h *AccountHandler) BeginStepUp(ctx context.Context, req *iamv1.BeginStepUpRequest) (*iamv1.BeginStepUpResponse, error) {
 	actor, err := factorActor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out, err := h.factor.BeginStepUp(ctx, actor, loginClient(ctx).ClientIP)
+	out, err := h.factor.BeginStepUp(ctx, actor, req.GetPreferredMethod(), loginClient(ctx).ClientIP)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +384,7 @@ func (h *AccountHandler) FinishPasskeyStepUp(ctx context.Context, req *iamv1.Fin
 	if err != nil {
 		return nil, err
 	}
-	if err := h.factor.FinishPasskeyStepUp(ctx, actor, id, req.GetAssertionJson()); err != nil {
+	if err := h.factor.FinishPasskeyStepUp(ctx, actor, id, req.GetAssertionJson(), loginClient(ctx)); err != nil {
 		return nil, err
 	}
 	return &iamv1.FinishPasskeyStepUpResponse{}, nil
@@ -417,7 +417,7 @@ func (h *AccountHandler) ListOAuthIdentities(ctx context.Context, _ *iamv1.ListO
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.ListOAuthIdentitiesResponse{Items: mapItems(out, func(in public.OAuthIdentity) *iamv1.OAuthIdentity {
+	return noStore(ctx, &iamv1.ListOAuthIdentitiesResponse{Items: mapItems(out, func(in public.OAuthIdentity) *iamv1.OAuthIdentity {
 		return &iamv1.OAuthIdentity{
 			Id:            public.FormatOAuthIdentityID(in.ID),
 			Provider:      in.Provider,
@@ -425,7 +425,7 @@ func (h *AccountHandler) ListOAuthIdentities(ctx context.Context, _ *iamv1.ListO
 			CreatedAt:     timestamppb.New(in.CreatedAt),
 			LastUsedAt:    timestamp(in.LastUsedAt),
 		}
-	})}, nil
+	})}), nil
 }
 
 // UnlinkOAuthIdentity removes the caller's links to a provider.

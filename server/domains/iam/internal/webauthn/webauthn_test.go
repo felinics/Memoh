@@ -333,3 +333,36 @@ func buildNoneAttestationResponse(t *testing.T, challenge string, coseKeyCBOR []
 	}
 	return string(payload)
 }
+
+func TestBeginRegistrationFallsBackDisplayNameToEmail(t *testing.T) {
+	t.Parallel()
+
+	p, err := webauthn.New(webauthn.Config{
+		RPID:             testRPID,
+		RPDisplayName:    "Memoh",
+		RPOrigins:        []string{testOrigin},
+		ChallengeTimeout: 5 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	user := public.User{ID: public.NewUserID(), Email: "noname@example.com", DisplayName: "   "}
+	optionsJSON, _, err := p.BeginRegistration(user, nil, nil)
+	if err != nil {
+		t.Fatalf("BeginRegistration: %v", err)
+	}
+	var parsed struct {
+		PublicKey struct {
+			User struct {
+				Name        string `json:"name"`
+				DisplayName string `json:"displayName"`
+			} `json:"user"`
+		} `json:"publicKey"`
+	}
+	if unmarshalErr := json.Unmarshal([]byte(optionsJSON), &parsed); unmarshalErr != nil {
+		t.Fatalf("unmarshal optionsJSON: %v", unmarshalErr)
+	}
+	if parsed.PublicKey.User.DisplayName != "noname@example.com" {
+		t.Fatalf("WebAuthn displayName = %q, want email fallback %q", parsed.PublicKey.User.DisplayName, "noname@example.com")
+	}
+}

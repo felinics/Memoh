@@ -103,9 +103,9 @@ func TestCeremonyStore_MFAAttemptCapAndSingleUseConcurrency(t *testing.T) {
 		}
 	}
 	_, err := cs.RecordMFAAttempt(ctx, digest[:], domain.DefaultMFAMaxAttempts, 5*time.Minute)
-	_ = apperrtest.RequireCode(t, err, public.CodeMFAInvalid)
+	_ = apperrtest.RequireCode(t, err, public.CodeMFAExpired)
 	_, err = cs.GetMFAChallenge(ctx, digest[:])
-	_ = apperrtest.RequireCode(t, err, public.CodeMFAInvalid)
+	_ = apperrtest.RequireCode(t, err, public.CodeMFAExpired)
 
 	// Concurrent ConsumeMFAChallenge must allow strictly 1 winner.
 	digest2 := crypto.SHA256Sum("mfa-ticket-concurrent")

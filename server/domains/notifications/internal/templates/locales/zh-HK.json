@@ -19,7 +19,12 @@
       "passkey_removed": "您帳號上的一把通行密鑰（Passkey）已被移除。",
       "totp_enabled": "已啟用雙重身分驗證器（TOTP）。",
       "totp_disabled": "已停用雙重身分驗證器（TOTP）。",
-      "mfa_reset": "管理員已重設您帳號的多重身分驗證：所有通行密鑰（Passkey）、雙重身分驗證器（TOTP）及恢復碼均已移除，所有工作階段已登出。"
+      "mfa_reset": "管理員已重設您帳號的多重身分驗證：所有通行密鑰（Passkey）、雙重身分驗證器（TOTP）及恢復碼均已移除，所有工作階段已登出。",
+      "recovery_code_used": "您的帳號剛剛使用了一組備用恢復碼完成登入。",
+      "recovery_code_regenerated": "您已重新產生備用恢復碼，先前簽發的所有舊恢復碼均已失效。",
+      "password_changed": "您的帳號登入密碼已變更。",
+      "password_reset": "管理員已重設您的帳號密碼，並登出了所有活躍工作階段。",
+      "passkey_cloned": "偵測到通行密鑰（Passkey）簽章計數異常，疑似密鑰遭複製，系統已攔截此次驗證。"
     }
   }
 }

@@ -9,16 +9,21 @@ import (
 )
 
 var securityAlertSummaryKeys = map[public.SecurityAlertKind]string{
-	public.SecurityAlertEmailChangeCollision: "security_alert.summary.email_change_collision",
-	public.SecurityAlertEmailChangeRequested: "security_alert.summary.email_change_requested",
-	public.SecurityAlertEmailChanged:         "security_alert.summary.email_changed",
-	public.SecurityAlertOAuthLinked:          "security_alert.summary.oauth_linked",
-	public.SecurityAlertOAuthUnlinked:        "security_alert.summary.oauth_unlinked",
-	public.SecurityAlertPasskeyAdded:         "security_alert.summary.passkey_added",
-	public.SecurityAlertPasskeyRemoved:       "security_alert.summary.passkey_removed",
-	public.SecurityAlertTOTPEnabled:          "security_alert.summary.totp_enabled",
-	public.SecurityAlertTOTPDisabled:         "security_alert.summary.totp_disabled",
-	public.SecurityAlertMFAReset:             "security_alert.summary.mfa_reset",
+	public.SecurityAlertEmailChangeCollision:    "security_alert.summary.email_change_collision",
+	public.SecurityAlertEmailChangeRequested:    "security_alert.summary.email_change_requested",
+	public.SecurityAlertEmailChanged:            "security_alert.summary.email_changed",
+	public.SecurityAlertOAuthLinked:             "security_alert.summary.oauth_linked",
+	public.SecurityAlertOAuthUnlinked:           "security_alert.summary.oauth_unlinked",
+	public.SecurityAlertPasskeyAdded:            "security_alert.summary.passkey_added",
+	public.SecurityAlertPasskeyRemoved:          "security_alert.summary.passkey_removed",
+	public.SecurityAlertTOTPEnabled:             "security_alert.summary.totp_enabled",
+	public.SecurityAlertTOTPDisabled:            "security_alert.summary.totp_disabled",
+	public.SecurityAlertRecoveryCodeUsed:        "security_alert.summary.recovery_code_used",
+	public.SecurityAlertRecoveryCodeRegenerated: "security_alert.summary.recovery_code_regenerated",
+	public.SecurityAlertPasswordChanged:         "security_alert.summary.password_changed",
+	public.SecurityAlertPasswordReset:           "security_alert.summary.password_reset",
+	public.SecurityAlertPasskeyCloned:           "security_alert.summary.passkey_cloned",
+	public.SecurityAlertMFAReset:                "security_alert.summary.mfa_reset",
 }
 
 func (e *Engine) registerBuiltinSpecs() error {

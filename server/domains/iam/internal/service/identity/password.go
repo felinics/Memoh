@@ -428,7 +428,7 @@ func (s *Service) completePasswordLoginTx(
 			return public.LoginResult{}, gate, nil
 		}
 	}
-	res, loginErr := s.sessions.CompleteSessionLogin(txCtx, tx, locked, client, false)
+	res, loginErr := s.sessions.CompleteSessionLogin(txCtx, tx, locked, client, shared.AssuranceAAL1)
 	return res, factor.MFAGate{}, loginErr
 }
 
@@ -534,8 +534,7 @@ func (s *Service) commitPasswordChange(
 				return bumpErr
 			}
 		}
-		if auditErr := s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
-			ID:               uuid.NewV7(),
+		if auditErr := s.security.EmitSecurityAlert(txCtx, tx, user, ports.AuthSecurityEvent{
 			OccurredAt:       now,
 			ActorType:        shared.SecurityActorCustomer,
 			ActorID:          new(user.ID.UUID()),
@@ -545,7 +544,7 @@ func (s *Service) commitPasswordChange(
 			Outcome:          shared.SecurityOutcomeSuccess,
 			IPMasked:         session.IPMasked,
 			UserAgentSummary: session.UserAgentSummary,
-		}); auditErr != nil {
+		}, public.SecurityAlertPasswordChanged, "", ""); auditErr != nil {
 			return auditErr
 		}
 		s.logger.InfoContext(txCtx, "iam customer password updated",
@@ -611,15 +610,14 @@ func (s *Service) resetPasswordByEmailTx(txCtx context.Context, tx db.GlobalTx, 
 	if bumpErr := s.users.BumpUserCredentialsRevokedAt(txCtx, tx, locked.ID, now); bumpErr != nil {
 		return bumpErr
 	}
-	if auditErr := s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
-		ID:         uuid.NewV7(),
+	if auditErr := s.security.EmitSecurityAlert(txCtx, tx, locked, ports.AuthSecurityEvent{
 		OccurredAt: now,
 		ActorType:  shared.SecurityActorSystem,
 		Action:     shared.AuditPasswordReset,
 		TargetType: shared.AuditTargetUser,
 		TargetID:   locked.ID.String(),
 		Outcome:    shared.SecurityOutcomeSuccess,
-	}); auditErr != nil {
+	}, public.SecurityAlertPasswordReset, "", ""); auditErr != nil {
 		return auditErr
 	}
 	s.logger.InfoContext(txCtx, "iam customer password reset by operator",

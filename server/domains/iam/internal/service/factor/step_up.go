@@ -3,6 +3,7 @@ package factor
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 	"uuid"
 
@@ -28,10 +29,15 @@ const (
 )
 
 // BeginStepUp advertises strong methods when available, otherwise offers local password
-// verification (when enabled and enrolled) or sends a session-bound email challenge.
+// verification (paired with on-demand email_otp when available) or sends a session-bound email challenge.
+// Passing preferredMethod="email_otp" when no strong factor exists dispatches the email challenge immediately.
 // All Redis rate-limit calls execute strictly outside PG FOR UPDATE transactions.
-func (s *Service) BeginStepUp(ctx context.Context, actor public.SessionActor, clientIP string) (public.StepUpOptions, error) {
-	directMethods, userEmail, err := s.checkStepUpPreconditions(ctx, actor)
+func (s *Service) BeginStepUp(ctx context.Context, actor public.SessionActor, preferredMethod, clientIP string) (public.StepUpOptions, error) {
+	preferred, err := normalizePreferredStepUpMethod(preferredMethod)
+	if err != nil {
+		return public.StepUpOptions{}, err
+	}
+	directMethods, userEmail, err := s.checkStepUpPreconditions(ctx, actor, preferred)
 	if err != nil {
 		return public.StepUpOptions{}, err
 	}
@@ -46,7 +52,7 @@ func (s *Service) BeginStepUp(ctx context.Context, actor public.SessionActor, cl
 	var out public.StepUpOptions
 	err = s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
 		out = public.StepUpOptions{}
-		return s.issueEmailStepUpTx(txCtx, tx, user, session, &out)
+		return s.issueEmailStepUpTx(txCtx, tx, user, session, preferred, &out)
 	})
 	if err != nil {
 		return public.StepUpOptions{}, err
@@ -129,12 +135,13 @@ func (s *Service) verifyStepUpPassword(ctx context.Context, actor public.Session
 	if err := s.rates.AllowBucket(ctx, rateLimitStepUpPasswordUsr, actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
 		return err
 	}
-	stored, found, err := s.loadPasswordForStepUp(ctx, actor)
+	stored, session, found, err := s.loadPasswordForStepUp(ctx, actor)
 	if err != nil {
 		return err
 	}
 	if !found {
 		domain.VerifyDummyPassword(rawPassword)
+		s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary)
 		return domain.InvalidCredentials()
 	}
 	if !domain.VerifyPassword(rawPassword, stored.PasswordHash) {
@@ -142,25 +149,28 @@ func (s *Service) verifyStepUpPassword(ctx context.Context, actor public.Session
 			slog.String("user_id", actor.UserID.String()),
 			slog.String("session_id", actor.SessionID.String()),
 		)
+		s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary)
 		return domain.InvalidCredentials()
 	}
 	return s.commitPasswordStepUp(ctx, actor, stored.PasswordHash)
 }
 
-func (s *Service) loadPasswordForStepUp(ctx context.Context, actor public.SessionActor) (ports.UserPassword, bool, error) {
+func (s *Service) loadPasswordForStepUp(ctx context.Context, actor public.SessionActor) (ports.UserPassword, public.Session, bool, error) {
 	var (
-		stored ports.UserPassword
-		found  bool
+		stored  ports.UserPassword
+		session public.Session
+		found   bool
 	)
-	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
+	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, sess public.Session) error {
 		if err := s.requireNoStrongFactorsTx(txCtx, tx, user.ID); err != nil {
 			return err
 		}
+		session = sess
 		var pwErr error
 		stored, found, pwErr = s.passwords.GetUserPasswordHash(txCtx, tx, user.ID)
 		return pwErr
 	})
-	return stored, found, err
+	return stored, session, found, err
 }
 
 func (s *Service) commitPasswordStepUp(ctx context.Context, actor public.SessionActor, expectedHash string) error {
@@ -211,7 +221,7 @@ func (s *Service) verifyStepUpTx(
 	}
 	now := s.clock.Now()
 	if proof.TOTPCode != "" {
-		return s.verifyStepUpTOTP(txCtx, tx, factor, session.ID, proof.TOTPCode, now)
+		return s.verifyStepUpTOTP(txCtx, tx, user.ID, factor, session, proof.TOTPCode, now, denied)
 	}
 	if s.hasStrongFactor(keys, factor) {
 		return apperr.New(apperr.KindPermissionDenied, public.CodeStepUpRequired, "step-up requires a passkey or verified TOTP")
@@ -225,11 +235,15 @@ func (s *Service) verifyStepUpTx(
 	}
 	ok, verErr := s.verifyStepUpEmail(txCtx, tx, user, session, proof, now)
 	if verErr != nil {
+		if shared.HasCode(verErr, public.CodeOTPInvalid) {
+			*denied = true
+			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
+		}
 		return verErr
 	}
 	*denied = !ok
 	if *denied {
-		return nil
+		return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
 	}
 	if s.sessionRepo == nil {
 		return shared.NotConfigured("session repository")
@@ -249,21 +263,32 @@ func (s *Service) RequireStepUp(ctx context.Context, tx db.GlobalTx, sessionID u
 	return s.sessions.CheckSessionStepUp(ctx, tx, session.UserID, session, s.clock.Now())
 }
 
-func (s *Service) verifyStepUpTOTP(ctx context.Context, tx db.GlobalTx, factor ports.TOTPFactor, sessionID uuid.UUID, code string, now time.Time) error {
+func (s *Service) verifyStepUpTOTP(
+	ctx context.Context,
+	tx db.GlobalTx,
+	userID public.UserID,
+	factor ports.TOTPFactor,
+	session public.Session,
+	code string,
+	now time.Time,
+	denied *bool,
+) error {
 	if factor.VerifiedAt == nil {
-		return domain.OTPInvalid()
+		*denied = true
+		return s.recordProofFailureTx(ctx, tx, userID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
 	}
 	ok, err := s.verifyTOTP(ctx, tx, factor, code, now)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return domain.OTPInvalid()
+		*denied = true
+		return s.recordProofFailureTx(ctx, tx, userID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
 	}
 	if s.sessionRepo == nil {
 		return shared.NotConfigured("session repository")
 	}
-	return s.sessionRepo.VerifySessionStepUp(ctx, tx, sessionID, shared.AAL2, now)
+	return s.sessionRepo.VerifySessionStepUp(ctx, tx, session.ID, shared.AAL2, now)
 }
 
 func (s *Service) verifyStepUpEmail(ctx context.Context, tx db.GlobalTx, user public.User, session public.Session, proof public.StepUpProof, now time.Time) (bool, error) {
@@ -298,13 +323,13 @@ func (s *Service) canUsePasswordStepUp(ctx context.Context, tx db.GlobalTx, user
 	return s.passwords.HasUserPassword(ctx, tx, userID)
 }
 
-func (s *Service) checkStepUpPreconditions(ctx context.Context, actor public.SessionActor) ([]string, string, error) {
+func (s *Service) checkStepUpPreconditions(ctx context.Context, actor public.SessionActor, preferredMethod string) ([]string, string, error) {
 	var (
 		directMethods []string
 		userEmail     string
 	)
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
-		methods, facErr := s.enrolledStrongMethods(txCtx, tx, user.ID)
+		methods, facErr := s.directStepUpMethodsTx(txCtx, tx, user, preferredMethod)
 		if facErr != nil {
 			return facErr
 		}
@@ -312,20 +337,8 @@ func (s *Service) checkStepUpPreconditions(ctx context.Context, actor public.Ses
 			directMethods = methods
 			return nil
 		}
-		hasPassword, pwErr := s.canUsePasswordStepUp(txCtx, tx, user.ID)
-		if pwErr != nil {
-			return pwErr
-		}
-		if hasPassword {
-			directMethods = []string{shared.MethodPassword}
-			return nil
-		}
 		if !s.sessions.EmailLoginAvailable(user) {
-			if !s.mailer.CanEnqueue() {
-				s.mailer.LogUnavailable(txCtx, "begin_step_up", slog.String("user_id", user.ID.String()))
-				return shared.EmailDeliveryUnavailable("email step-up")
-			}
-			return shared.NotConfigured("email step-up delivery")
+			return s.emailStepUpUnavailable(txCtx, user.ID)
 		}
 		userEmail = user.EmailNormalized
 		return nil
@@ -353,9 +366,10 @@ func (s *Service) issueEmailStepUpTx(
 	tx db.GlobalTx,
 	user public.User,
 	session public.Session,
+	preferredMethod string,
 	out *public.StepUpOptions,
 ) error {
-	methods, err := s.directStepUpMethodsTx(txCtx, tx, user.ID)
+	methods, err := s.directStepUpMethodsTx(txCtx, tx, user, preferredMethod)
 	if err != nil {
 		return err
 	}
@@ -369,16 +383,32 @@ func (s *Service) issueEmailStepUpTx(
 	return s.persistEmailStepUpChallengeTx(txCtx, tx, user, session, out)
 }
 
-func (s *Service) directStepUpMethodsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID) ([]string, error) {
-	methods, err := s.enrolledStrongMethods(ctx, tx, userID)
+func (s *Service) directStepUpMethodsTx(ctx context.Context, tx db.GlobalTx, user public.User, preferredMethod string) ([]string, error) {
+	methods, err := s.enrolledStrongMethods(ctx, tx, user.ID)
 	if err != nil || len(methods) > 0 {
 		return methods, err
 	}
-	hasPassword, err := s.canUsePasswordStepUp(ctx, tx, userID)
+	if preferredMethod == shared.MethodEmailOTP {
+		return nil, nil
+	}
+	hasPassword, err := s.canUsePasswordStepUp(ctx, tx, user.ID)
 	if err != nil || !hasPassword {
 		return nil, err
 	}
+	if s.sessions.EmailLoginAvailable(user) {
+		return []string{shared.MethodPassword, shared.MethodEmailOTP}, nil
+	}
 	return []string{shared.MethodPassword}, nil
+}
+
+func normalizePreferredStepUpMethod(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	switch trimmed {
+	case "", shared.MethodEmailOTP, shared.MethodPassword, shared.MethodTOTP, shared.MethodPasskey:
+		return trimmed, nil
+	default:
+		return "", domain.FieldError("preferred_method", apperr.ViolationInvalidEnum, "unsupported step-up method")
+	}
 }
 
 func (s *Service) emailStepUpUnavailable(ctx context.Context, userID public.UserID) error {

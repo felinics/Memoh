@@ -277,9 +277,14 @@ func OTPInvalid() error {
 	return apperr.New(apperr.KindUnauthenticated, public.CodeOTPInvalid, "invalid or expired verification challenge")
 }
 
-// MFAInvalid constructs an unauthenticated generic MFA error.
+// MFAInvalid constructs an unauthenticated error for a wrong MFA factor proof.
 func MFAInvalid() error {
-	return apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid or expired MFA proof")
+	return apperr.New(apperr.KindUnauthenticated, public.CodeMFAInvalid, "invalid MFA verification proof")
+}
+
+// MFAExpired constructs an unauthenticated error for a missing, malformed, expired, exhausted, or revoked MFA ticket.
+func MFAExpired() error {
+	return apperr.New(apperr.KindUnauthenticated, public.CodeMFAExpired, "MFA verification session has expired")
 }
 
 // AdmissionDenied constructs a permission-denied admission error.

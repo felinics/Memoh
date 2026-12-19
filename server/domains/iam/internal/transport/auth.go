@@ -43,10 +43,10 @@ func (h *AuthHandler) SendEmailOTP(ctx context.Context, req *iamv1.SendEmailOTPR
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.SendEmailOTPResponse{
+	return noStore(ctx, &iamv1.SendEmailOTPResponse{
 		ChallengeId: public.FormatChallengeID(out.ChallengeID),
 		ExpiresAt:   timestamppb.New(out.ExpiresAt),
-	}, nil
+	}), nil
 }
 
 // VerifyEmailOTP verifies an email challenge and issues an HTTP-only cookie on login.
@@ -80,6 +80,7 @@ func (h *AuthHandler) VerifyEmailOTP(ctx context.Context, req *iamv1.VerifyEmail
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED
 		resp.MfaTicket = out.MFATicket
 		resp.MfaMethods = out.MFAMethods
+		setMFATicketCookie(ctx, h.options, out.MFATicket)
 	case public.AuthOutcomeSignupRequired:
 		if !public.IsSignupTicketShape(out.SignupTicket) {
 			return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid signup confirmation ticket")
@@ -166,6 +167,7 @@ func (h *AuthHandler) LoginWithPassword(
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED
 		resp.MfaTicket = out.MFATicket
 		resp.MfaMethods = out.MFAMethods
+		setMFATicketCookie(ctx, h.options, out.MFATicket)
 	default:
 		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid login outcome")
 	}
@@ -205,35 +207,43 @@ func (h *AuthHandler) FinishPasskeyLogin(ctx context.Context, req *iamv1.FinishP
 
 // VerifyMFAChallenge sets a session cookie after the ticket and proof are accepted.
 func (h *AuthHandler) VerifyMFAChallenge(ctx context.Context, req *iamv1.VerifyMFAChallengeRequest) (*iamv1.VerifyMFAChallengeResponse, error) {
-	ticket, fromCookie := resolveMFATicket(ctx, req.GetMfaTicket())
+	ticket, hasCookie := resolveMFATicket(ctx, req.GetMfaTicket())
 	out, err := h.factor.VerifyMFAChallenge(ctx, public.MFAProof{
 		Ticket:       ticket,
 		TOTPCode:     req.GetTotpCode(),
 		RecoveryCode: req.GetRecoveryCode(),
 	}, loginClient(ctx))
 	if err != nil {
+		if hasCookie && hasAppErrCode(err, public.CodeMFAExpired) {
+			clearMFATicketCookie(ctx, h.options)
+		}
 		return nil, err
 	}
 	login, err := h.authenticatedLogin(ctx, out)
 	if err != nil {
 		return nil, err
 	}
-	if fromCookie {
+	if hasCookie {
 		clearMFATicketCookie(ctx, h.options)
 	}
 	return &iamv1.VerifyMFAChallengeResponse{
-		Outcome:      login.GetOutcome(),
-		User:         login.GetUser(),
-		Teams:        login.GetTeams(),
-		ActiveTeamId: login.GetActiveTeamId(),
+		Outcome:                login.GetOutcome(),
+		User:                   login.GetUser(),
+		Teams:                  login.GetTeams(),
+		ActiveTeamId:           login.GetActiveTeamId(),
+		RecoveryCodesRemaining: out.RecoveryCodesRemaining,
+		UsedRecoveryCode:       out.UsedRecoveryCode,
 	}, nil
 }
 
 // BeginPasskeyMFAChallenge returns assertion options bound to an MFA ticket.
 func (h *AuthHandler) BeginPasskeyMFAChallenge(ctx context.Context, req *iamv1.BeginPasskeyMFAChallengeRequest) (*iamv1.BeginPasskeyMFAChallengeResponse, error) {
-	ticket, _ := resolveMFATicket(ctx, req.GetMfaTicket())
+	ticket, hasCookie := resolveMFATicket(ctx, req.GetMfaTicket())
 	out, err := h.factor.BeginPasskeyMFAChallenge(ctx, ticket, loginClient(ctx).ClientIP)
 	if err != nil {
+		if hasCookie && hasAppErrCode(err, public.CodeMFAExpired) {
+			clearMFATicketCookie(ctx, h.options)
+		}
 		return nil, err
 	}
 	return noStore(ctx, &iamv1.BeginPasskeyMFAChallengeResponse{ChallengeId: public.FormatChallengeID(out.ChallengeID), OptionsJson: out.OptionsJSON}), nil
@@ -245,16 +255,19 @@ func (h *AuthHandler) FinishPasskeyMFAChallenge(ctx context.Context, req *iamv1.
 	if err != nil {
 		return nil, err
 	}
-	ticket, fromCookie := resolveMFATicket(ctx, req.GetMfaTicket())
+	ticket, hasCookie := resolveMFATicket(ctx, req.GetMfaTicket())
 	out, err := h.factor.FinishPasskeyMFAChallenge(ctx, ticket, id, req.GetAssertionJson(), loginClient(ctx))
 	if err != nil {
+		if hasCookie && hasAppErrCode(err, public.CodeMFAExpired) {
+			clearMFATicketCookie(ctx, h.options)
+		}
 		return nil, err
 	}
 	login, err := h.authenticatedLogin(ctx, out)
 	if err != nil {
 		return nil, err
 	}
-	if fromCookie {
+	if hasCookie {
 		clearMFATicketCookie(ctx, h.options)
 	}
 	return &iamv1.FinishPasskeyMFAChallengeResponse{
@@ -275,7 +288,7 @@ func (h *AuthHandler) Logout(ctx context.Context, _ *iamv1.LogoutRequest) (*iamv
 		return nil, err
 	}
 	setCustomerSessionCookie(ctx, h.options, "", time.Time{})
-	return &iamv1.LogoutResponse{}, nil
+	return noStore(ctx, &iamv1.LogoutResponse{}), nil
 }
 
 // StartDeviceAuthorization returns the device code and browser verification links.
@@ -461,9 +474,14 @@ func (h *AuthHandler) authenticatedLogin(ctx context.Context, out public.LoginRe
 }
 
 func resolveMFATicket(ctx context.Context, explicit string) (string, bool) {
+	cookieTicket, hasCookie := resolveMFATicketCookie(ctx)
 	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		return trimmed, false
+		return trimmed, hasCookie
 	}
+	return cookieTicket, hasCookie
+}
+
+func resolveMFATicketCookie(ctx context.Context) (string, bool) {
 	local := httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP
 	names := []string{public.HostMFATicketCookieName}
 	if local {

@@ -27,6 +27,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
@@ -659,11 +660,16 @@ func verifyLiveSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase, rep 
 	apiCfg := cfg.ToAPIConfig()
 
 	pools := testDB.OpenRolePools(t)
+	enqueuer, err := jobs.NewEnqueuer(pools.App)
+	if err != nil {
+		t.Fatalf("jobs.NewEnqueuer: %v", err)
+	}
 
 	asm, err := bootstrap.Assemble(apiCfg, bootstrap.InfraDeps{
 		Pool:          pools.App,
 		WorkerPool:    pools.Worker,
 		SystemReader:  pools.Worker,
+		Enqueuer:      enqueuer,
 		Env:           apiCfg.Env,
 		I18N:          &apiCfg.I18N,
 		IAM:           &apiCfg.IAM,
@@ -773,8 +779,14 @@ func verifyLiveNoviceSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase
 		t.Fatalf("iam_instance_state count = %d, want 1", stateCount)
 	}
 
+	enqueuer, err := jobs.NewEnqueuer(appPool)
+	if err != nil {
+		t.Fatalf("jobs.NewEnqueuer(novice): %v", err)
+	}
+
 	asm, err := bootstrap.Assemble(apiCfg, bootstrap.InfraDeps{
 		Pool:          appPool,
+		Enqueuer:      enqueuer,
 		Env:           apiCfg.Env,
 		I18N:          &apiCfg.I18N,
 		IAM:           &apiCfg.IAM,
@@ -877,8 +889,8 @@ func verifyLiveLocalPasswordAndMFA(t *testing.T, pubCli *connect.Client, rep see
 		MfaTicket:    mfaLogin2.GetMfaTicket(),
 		RecoveryCode: rep.MFAAccount.RecoveryCodes[0],
 	})
-	if err != nil || rcVerify.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
-		t.Fatalf("VerifyMFAChallenge(recovery_code) = (%+v, %v), want AUTHENTICATED", rcVerify, err)
+	if err != nil || rcVerify.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || !rcVerify.GetUsedRecoveryCode() {
+		t.Fatalf("VerifyMFAChallenge(recovery_code) = (%+v, %v), want AUTHENTICATED with used_recovery_code=true", rcVerify, err)
 	}
 
 	teamClient := iamv1connect.NewTeamServiceClient(pubCli)

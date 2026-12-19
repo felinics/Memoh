@@ -245,20 +245,20 @@ func (r *CeremonyRepo) SaveMFAChallenge(_ context.Context, ticketDigest []byte, 
 
 func (r *CeremonyRepo) GetMFAChallenge(_ context.Context, ticketDigest []byte) (domain.MFAChallengeRecord, error) {
 	if len(ticketDigest) != 32 {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c, ok := r.mfaByDigest[[32]byte(ticketDigest)]
 	if !ok || (r.nowFn != nil && !c.ExpiresAt.After(r.nowFn().UTC())) {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	return c, nil
 }
 
 func (r *CeremonyRepo) RecordMFAAttempt(_ context.Context, ticketDigest []byte, maxAttempts int32, _ time.Duration) (int64, error) {
 	if len(ticketDigest) != 32 {
-		return 0, domain.MFAInvalid()
+		return 0, domain.MFAExpired()
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = domain.DefaultMFAMaxAttempts
@@ -270,26 +270,26 @@ func (r *CeremonyRepo) RecordMFAAttempt(_ context.Context, ticketDigest []byte, 
 	count := r.mfaTries[key]
 	if count > int64(maxAttempts) {
 		delete(r.mfaByDigest, key)
-		return count, domain.MFAInvalid()
+		return count, domain.MFAExpired()
 	}
 	return count, nil
 }
 
 func (r *CeremonyRepo) ConsumeMFAChallenge(_ context.Context, ticketDigest []byte) (domain.MFAChallengeRecord, error) {
 	if len(ticketDigest) != 32 {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := [32]byte(ticketDigest)
 	c, ok := r.mfaByDigest[key]
 	if !ok {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	delete(r.mfaByDigest, key)
 	delete(r.mfaTries, key)
 	if r.nowFn != nil && !c.ExpiresAt.After(r.nowFn().UTC()) {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	return c, nil
 }

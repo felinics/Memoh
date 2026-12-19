@@ -85,7 +85,7 @@ func TestDisabledWebAuthnNeverAdvertisesPasskeysAndKeepsRecoveryPathsOpen(t *tes
 	}
 
 	// Step-up falls back to the local password instead of an unusable passkey.
-	opts, err := svc.BeginStepUp(ctx, actor, "198.51.100.7")
+	opts, err := svc.BeginStepUp(ctx, actor, "", "198.51.100.7")
 	if err != nil || !slices.Equal(opts.Methods, []string{shared.MethodPassword}) {
 		t.Fatalf("BeginStepUp = (%+v, %v), want [password]", opts, err)
 	}

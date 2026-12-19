@@ -210,7 +210,7 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		!caps.GetAllowTeamInviteSignup() ||
 		caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_SINGLE ||
 		!slices.Equal(caps.GetAuthMethods(), []string{"password"}) ||
-		!slices.Equal(caps.GetFeatures(), []string{"iam.invite_link", "iam.totp", "notifications.in_app"}) ||
+		!slices.Equal(caps.GetFeatures(), []string{"iam.invite_link", "notifications.in_app"}) ||
 		metaResp.GetDefaultLocale() != "en-US" ||
 		!slices.Equal(metaResp.GetSupportedLocales(), []string{"en-US", "zh-CN", "zh-HK", "ja-JP"}) {
 		t.Fatalf("unexpected OSS SiteMeta: %+v", metaResp)

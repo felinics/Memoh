@@ -43,6 +43,10 @@ const (
 	AuditDeviceApprove                = "iam.device.approve"
 	AuditTOTPEnable                   = "iam.totp.enable"
 	AuditTOTPDisable                  = "iam.totp.disable"
+	AuditRecoveryCodeConsume          = "iam.recovery_code.consume"
+	AuditRecoveryCodeRegenerate       = "iam.recovery_code.regenerate"
+	AuditMFAVerify                    = "iam.mfa.verify"
+	AuditStepUpVerify                 = "iam.step_up.verify"
 	AuditMFAReset                     = "iam.mfa.reset"
 	AuditInvitationCreate             = "iam.invitation.create"
 	AuditInvitationResend             = "iam.invitation.resend"
@@ -77,6 +81,7 @@ const (
 	AuditTargetTeamAPIKey    = "TEAM_API_KEY" // #nosec G101 -- Audit vocabulary, not a credential.
 	AuditTargetOAuthIdentity = "OAUTH_IDENTITY"
 	AuditTargetTOTPFactor    = "TOTP_FACTOR"
+	AuditTargetRecoveryCode  = "RECOVERY_CODE"
 	AuditTargetPasskey       = "PASSKEY"
 	AuditTargetDeviceAuth    = "DEVICE_AUTHORIZATION"
 	AuditTargetEmailChange   = "EMAIL_CHANGE"

@@ -30,6 +30,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/config"
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -141,6 +142,7 @@ type Module struct {
 	emailOTPEnabled           bool
 	localPasswordEnabled      bool
 	webAuthnEnabled           bool
+	totpEnabled               bool
 	clock                     shared.Clock
 	policy                    *shared.Policy
 	providers                 *iamspi.IdentityProviderRegistry
@@ -198,6 +200,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		emailOTPEnabled:           emailOTPEnabled,
 		localPasswordEnabled:      cfg.LocalPassword.Enabled,
 		webAuthnEnabled:           cfg.WebAuthn.Enabled(),
+		totpEnabled:               custSettings.TOTPKeyring != nil,
 		clock:                     clock,
 		policy:                    policy,
 		providers:                 providers,
@@ -339,6 +342,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		PATMaxRotationGrace:       time.Duration(cfg.PATMaxRotationGraceHours) * time.Hour,
 		TOTPIssuer:                cfg.TOTPIssuer,
 		TOTPEncryptionKey:         cfg.TOTPEncryptionKey,
+		PreviousTOTPKeys:          sortedPreviousTOTPKeys(cfg.PreviousTOTPKeys),
 		TOTPKeyring:               buildTOTPKeyring(cfg),
 		StepUpWindow:              time.Duration(cfg.StepUpWindowMinutes) * time.Minute,
 		DefaultPersonalTeamName:   cfg.DefaultPersonalTeamName,
@@ -387,6 +391,19 @@ func buildTOTPKeyring(cfg Config) *kcrypto.Keyring {
 		panic(fmt.Sprintf("iam: build TOTP keyring: %v", err))
 	}
 	return kr
+}
+
+func sortedPreviousTOTPKeys(prev map[string]config.Secret) []config.Secret {
+	if len(prev) == 0 {
+		return nil
+	}
+	out := make([]config.Secret, 0, len(prev))
+	for _, kid := range slices.Sorted(maps.Keys(prev)) {
+		if sec := prev[kid]; !sec.IsEmpty() {
+			out = append(out, sec)
+		}
+	}
+	return out
 }
 
 // CredentialResolver returns the public listener's inbound credential authenticator.
@@ -506,7 +523,9 @@ func (m *Module) SiteFeatures() []string {
 	if m.webAuthnEnabled {
 		features = append(features, "iam.passkey")
 	}
-	features = append(features, "iam.totp")
+	if m.totpEnabled {
+		features = append(features, "iam.totp")
+	}
 	slices.Sort(features)
 	return features
 }

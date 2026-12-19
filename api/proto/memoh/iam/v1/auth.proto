@@ -101,6 +101,8 @@ message VerifyMFAChallengeResponse {
   User user = 2;
   repeated TeamMembership teams = 3;
   string active_team_id = 4;
+  int32 recovery_codes_remaining = 6;
+  bool used_recovery_code = 7;
 }
 
 message BeginPasskeyMFAChallengeRequest {

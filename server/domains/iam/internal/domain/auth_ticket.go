@@ -158,10 +158,10 @@ func RehydrateMFAChallenge(record MFAChallengeRecord) *MFAChallenge {
 func (m *MFAChallenge) ValidateUsable(hasStrongFactor bool, credentialsRevokedAt *time.Time, now time.Time) error {
 	ts := now.UTC()
 	if !hasStrongFactor || !m.Record.ExpiresAt.After(ts) {
-		return MFAInvalid()
+		return MFAExpired()
 	}
 	if credentialsRevokedAt != nil && !m.Record.IssuedAt.After(*credentialsRevokedAt) {
-		return MFAInvalid()
+		return MFAExpired()
 	}
 	return nil
 }

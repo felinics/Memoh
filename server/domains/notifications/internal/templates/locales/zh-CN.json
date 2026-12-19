@@ -19,7 +19,12 @@
       "passkey_removed": "您账号上的一把通行密钥（Passkey）已被移除。",
       "totp_enabled": "已启用双因素身份验证器（TOTP）。",
       "totp_disabled": "已停用双因素身份验证器（TOTP）。",
-      "mfa_reset": "管理员已重置您账号的多因素认证：所有通行密钥（Passkey）、双因素身份验证器（TOTP）与恢复码均已移除，所有登录会话已退出。"
+      "mfa_reset": "管理员已重置您账号的多因素认证：所有通行密钥（Passkey）、双因素身份验证器（TOTP）与恢复码均已移除，所有登录会话已退出。",
+      "recovery_code_used": "您的账号刚刚使用了一枚备用恢复码完成登录。",
+      "recovery_code_regenerated": "您已重新生成备用恢复码，此前签发的所有旧恢复码均已失效。",
+      "password_changed": "您的账号登录密码已修改。",
+      "password_reset": "管理员已重置您的账号密码，并退出了所有活跃会话。",
+      "passkey_cloned": "检测到通行密钥（Passkey）签名计数异常，疑似密钥被克隆，系统已拦截本次验证。"
     }
   }
 }

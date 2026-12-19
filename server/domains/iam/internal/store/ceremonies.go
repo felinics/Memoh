@@ -175,33 +175,33 @@ func (s *CeremonyStore) GetMFAChallenge(ctx context.Context, ticketDigest []byte
 		return domain.MFAChallengeRecord{}, err
 	}
 	if len(ticketDigest) == 0 {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	raw, found, err := s.ephemeral.Get(ctx, mfaTicketKey(ticketDigest))
 	if err != nil {
 		return domain.MFAChallengeRecord{}, storeError(err, "failed to load MFA challenge")
 	}
 	if !found {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	var c domain.MFAChallengeRecord
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	if !c.ExpiresAt.After(s.now()) {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	return c, nil
 }
 
 // RecordMFAAttempt atomically increments the hard attempt cap for ticketDigest via IncrWithTTL.
-// Once count exceeds maxAttempts, it immediately deletes the MFA ticket and rejects with CodeMFAInvalid.
+// Once count exceeds maxAttempts, it immediately deletes the MFA ticket and rejects with CodeMFAExpired.
 func (s *CeremonyStore) RecordMFAAttempt(ctx context.Context, ticketDigest []byte, maxAttempts int32, ttl time.Duration) (int64, error) {
 	if err := s.requireConfigured(); err != nil {
 		return 0, err
 	}
 	if len(ticketDigest) == 0 {
-		return 0, domain.MFAInvalid()
+		return 0, domain.MFAExpired()
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = domain.DefaultMFAMaxAttempts
@@ -215,7 +215,7 @@ func (s *CeremonyStore) RecordMFAAttempt(ctx context.Context, ticketDigest []byt
 	}
 	if count > int64(maxAttempts) {
 		_ = s.ephemeral.Delete(ctx, mfaTicketKey(ticketDigest))
-		return count, domain.MFAInvalid()
+		return count, domain.MFAExpired()
 	}
 	return count, nil
 }
@@ -226,21 +226,21 @@ func (s *CeremonyStore) ConsumeMFAChallenge(ctx context.Context, ticketDigest []
 		return domain.MFAChallengeRecord{}, err
 	}
 	if len(ticketDigest) == 0 {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	raw, found, err := s.ephemeral.GetDel(ctx, mfaTicketKey(ticketDigest))
 	if err != nil {
 		return domain.MFAChallengeRecord{}, storeError(err, "failed to consume MFA challenge")
 	}
 	if !found {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	var c domain.MFAChallengeRecord
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	if !c.ExpiresAt.After(s.now()) {
-		return domain.MFAChallengeRecord{}, domain.MFAInvalid()
+		return domain.MFAChallengeRecord{}, domain.MFAExpired()
 	}
 	_ = s.ephemeral.Delete(ctx, mfaTriesKey(ticketDigest))
 	return c, nil

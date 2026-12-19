@@ -32,7 +32,7 @@ type Capabilities struct {
 	WaitlistEnabled bool
 	// AllowTeamInviteSignup reports whether a valid pending team invitation permits creating a new customer identity.
 	AllowTeamInviteSignup bool
-	// AuthMethods lists enabled authentication methods advertised to clients (e.g. local_password, email_otp, passkey, oauth_google).
+	// AuthMethods lists enabled authentication methods advertised to clients (e.g. password, email_otp, passkey, oauth_google).
 	AuthMethods []string
 	// Features lists deduplicated, sorted runtime capability feature identifiers contributed by active modules.
 	Features []string

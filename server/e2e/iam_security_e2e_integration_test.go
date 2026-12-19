@@ -221,7 +221,7 @@ func (f securityE2EFixture) testOAuthInviteAndEmailChange(t *testing.T) {
 	unverifiedGoogle := startGoogle().finish(t, testOAuthClaims{
 		Subject: "attacker-google-unverified", Email: victimEmail, Verified: false, Name: "Attacker",
 	})
-	assertRFCProblem(t, unverifiedGoogle, http.StatusForbidden, iampub.CodeOAuthEmailUnverified)
+	assertOAuthErrorRedirect(t, unverifiedGoogle, f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthEmailUnverified, true)
 	if findCookie(unverifiedGoogle, customerSessionCookie) != nil {
 		t.Fatal("unverified Google OAuth minted a session cookie")
 	}
@@ -233,7 +233,7 @@ func (f securityE2EFixture) testOAuthInviteAndEmailChange(t *testing.T) {
 	unverifiedGitHub := startGitHub().finish(t, testOAuthClaims{
 		Subject: "7777666655", Email: victimEmail, Verified: false, Name: "Attacker GH",
 	})
-	assertRFCProblem(t, unverifiedGitHub, http.StatusForbidden, iampub.CodeOAuthEmailUnverified)
+	assertOAuthErrorRedirect(t, unverifiedGitHub, f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthEmailUnverified, true)
 	if findCookie(unverifiedGitHub, customerSessionCookie) != nil {
 		t.Fatal("unverified GitHub OAuth minted a session cookie")
 	}
@@ -244,7 +244,7 @@ func (f securityE2EFixture) testOAuthInviteAndEmailChange(t *testing.T) {
 	})
 	callsBefore := f.provider.calls.Load()
 	tamperedRes := tamperedCeremony.callback(t, strings.Repeat("X", 32), code, tamperedCeremony.cookie, "")
-	assertRFCProblem(t, tamperedRes, http.StatusForbidden, iampub.CodeOAuthInvalidState)
+	assertOAuthErrorRedirect(t, tamperedRes, f.cfg.FrontendBaseURL+"/login", iampub.CodeOAuthInvalidState, false)
 	if f.provider.calls.Load() != callsBefore || findCookie(tamperedRes, customerSessionCookie) != nil {
 		t.Fatal("tampered OAuth state reached token exchange or minted a session")
 	}
