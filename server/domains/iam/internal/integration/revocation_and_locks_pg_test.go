@@ -271,7 +271,11 @@ func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) 
 	ctx := t.Context()
 
 	assertRoleAdminRWMFACredentialReadsDenied(t, f.adminRW)
-	verifyMFAResetGrantsMigrationUpDownUp(t, f)
+	verifyAdminGrantsMigrationUpDownUp(t, f, "iam_admin_mfa_reset_grants", []string{
+		`DELETE FROM public.iam_totp_factors WHERE false`,
+		`DELETE FROM public.iam_passkey_credentials WHERE false`,
+		`DELETE FROM public.iam_recovery_codes WHERE false`,
+	})
 
 	cli := newOSSTestClientWithJar(t, f.pubSrv)
 	loginResp, _ := sendAndVerify(t, cli.lifecycleBrowser, f.mail, "admin-mfa-reset@example.com", "", f.cookieName)
@@ -332,22 +336,323 @@ func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) 
 	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_totp_factors WHERE user_id = $1`, userID.UUID(), 0)
 }
 
-func assertRoleAdminRWMFACredentialReadsDenied(t *testing.T, adminRW *db.Pool) {
+func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.T) {
+	f := newOSSConcurrencyFixture(t, 0)
+	ctx := t.Context()
+
+	assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t, f.adminRW)
+	verifyAdminGrantsMigrationUpDownUp(t, f, "iam_admin_recovery_grants", []string{
+		`UPDATE public.iam_team_members SET role = 'ADMIN' WHERE false`,
+		`UPDATE public.iam_email_change_requests SET status = 'CANCELED' WHERE false`,
+		`UPDATE public.iam_otp_challenges SET expires_at = now() WHERE false`,
+	})
+
+	// 1. Seed owner + admin member on one team and execute ForceTransferTeamOwnershipTx under role_admin_rw.
+	ownerCli := newOSSTestClientWithJar(t, f.pubSrv)
+	ownerLogin, _ := sendAndVerify(t, ownerCli.lifecycleBrowser, f.mail, "force-owner@example.com", "", f.cookieName)
+	ownerID, err := public.ParseUserID(ownerLogin.GetUser().GetId())
+	okResult(t, err)
+	teamStr := ownerLogin.GetTeams()[0].GetTeam().GetId()
+	teamID, err := public.ParseTeamID(teamStr)
+	okResult(t, err)
+
+	adminCli := newOSSTestClientWithJar(t, f.pubSrv)
+	adminLogin, _ := sendAndVerify(t, adminCli.lifecycleBrowser, f.mail, "force-admin@example.com", "", f.cookieName)
+	adminID, err := public.ParseUserID(adminLogin.GetUser().GetId())
+	okResult(t, err)
+
+	_, err = ownerCli.team.CreateTeamInvitation(teamCtx(ctx, teamStr), &iamv1.CreateTeamInvitationRequest{
+		Email: "force-admin@example.com",
+		Role:  string(public.RoleAdmin),
+	})
+	okResult(t, err)
+	_, err = adminCli.team.AcceptTeamInvitation(ctx, &iamv1.AcceptTeamInvitationRequest{
+		Token: f.mail.lastInviteToken(),
+	})
+	okResult(t, err)
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var transferOut public.TeamOwnershipTransferResult
+	okResult(t, f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		var txErr error
+		transferOut, txErr = f.mod.HostAdminAdapter().ForceTransferTeamOwnershipTx(txCtx, tx, teamID, adminID, now)
+		return txErr
+	}))
+	if transferOut.PreviousOwnerUserID != ownerID || transferOut.NewOwner.UserID != adminID || transferOut.NewOwner.Role != public.RoleOwner {
+		t.Fatalf("HostAdminAdapter.ForceTransferTeamOwnershipTx = %+v", transferOut)
+	}
+	var oldRole, newRole string
+	okResult(t, f.observer.QueryRow(ctx, `SELECT role FROM public.iam_team_members WHERE team_id = $1 AND user_id = $2`, teamID.UUID(), ownerID.UUID()).Scan(&oldRole))
+	okResult(t, f.observer.QueryRow(ctx, `SELECT role FROM public.iam_team_members WHERE team_id = $1 AND user_id = $2`, teamID.UUID(), adminID.UUID()).Scan(&newRole))
+	if oldRole != string(public.RoleAdmin) || newRole != string(public.RoleOwner) {
+		t.Fatalf("roles after transfer = (old=%s, new=%s), want (ADMIN, OWNER)", oldRole, newRole)
+	}
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_auth_security_events WHERE action = $1 AND target_id = $2`, shared.AuditTeamTransferOwnershipForced, teamID.String(), 1)
+
+	// Verify operator CLI path ForceTransferTeamOwnership resolves team by slug under role_app_tenant + FORCE RLS.
+	backOut, err := f.mod.ForceTransferTeamOwnership(ctx, transferOut.Team.Slug, "force-owner@example.com")
+	okResult(t, err)
+	if backOut.PreviousOwnerUserID != adminID || backOut.NewOwner.UserID != ownerID || backOut.NewOwner.Role != public.RoleOwner {
+		t.Fatalf("ForceTransferTeamOwnership(by slug) = %+v", backOut)
+	}
+
+	// 2. Seed pending email change + old/new OTP challenges + approved device grant + active session
+	// and execute AdminChangeUserEmailTx under role_admin_rw.
+	completeStepUp(t, adminCli.lifecycleBrowser, f.mail)
+	_, err = adminCli.account.BeginEmailChange(ctx, &iamv1.BeginEmailChangeRequest{NewEmail: "pending-unused@example.com"})
+	okResult(t, err)
+	_, err = adminCli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: "force-admin@example.com"})
+	okResult(t, err)
+	_, err = adminCli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: "recovered-admin@example.com"})
+	okResult(t, err)
+	devStart, err := adminCli.auth.StartDeviceAuthorization(ctx, &iamv1.StartDeviceAuthorizationRequest{
+		ClientName: "memoh-cli",
+		Scopes:     []string{string(authctx.SelfRead)},
+	})
+	okResult(t, err)
+	_, err = adminCli.auth.ApproveDeviceAuthorization(ctx, &iamv1.ApproveDeviceAuthorizationRequest{
+		UserCode: devStart.GetUserCode(),
+	})
+	okResult(t, err)
+
+	alertsBefore := len(f.mail.securityAlertSnapshot())
+	emailChangeNow := time.Now().UTC().Truncate(time.Microsecond)
+	var emailOut public.AdminEmailChangeResult
+	okResult(t, f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		var txErr error
+		emailOut, txErr = f.mod.HostAdminAdapter().AdminChangeUserEmailTx(txCtx, tx, adminID, "recovered-admin@example.com", emailChangeNow)
+		return txErr
+	}))
+	if emailOut.PreviousEmailNormalized != "force-admin@example.com" ||
+		emailOut.User.EmailNormalized != "recovered-admin@example.com" ||
+		emailOut.PendingEmailChangesAborted != 1 ||
+		emailOut.SessionsRevoked < 1 {
+		t.Fatalf("HostAdminAdapter.AdminChangeUserEmailTx = %+v", emailOut)
+	}
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_email_change_requests WHERE user_id = $1 AND status = 'PENDING'`, adminID.UUID(), 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_otp_challenges WHERE email_normalized = $1 AND consumed_at IS NULL AND expires_at > $2`, "force-admin@example.com", emailChangeNow, 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_otp_challenges WHERE email_normalized = $1 AND consumed_at IS NULL AND expires_at > $2`, "recovered-admin@example.com", emailChangeNow, 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_sessions WHERE user_id = $1 AND revoked_at IS NULL`, adminID.UUID(), 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_device_authorizations WHERE approved_by_user_id = $1 AND status = 'APPROVED'`, adminID.UUID(), 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_auth_security_events WHERE action = $1 AND target_id = $2`, shared.AuditUserEmailAdminChanged, adminID.String(), 1)
+	if _, pollErr := adminCli.auth.PollDeviceToken(ctx, &iamv1.PollDeviceTokenRequest{DeviceCode: devStart.GetDeviceCode()}); pollErr == nil {
+		t.Fatal("expected PollDeviceToken to fail after AdminChangeUserEmailTx")
+	}
+	assertOldMailboxAdminEmailAlert(t, f.mail.securityAlertSnapshot()[alertsBefore:], "force-admin@example.com")
+}
+
+func assertOldMailboxAdminEmailAlert(t *testing.T, alerts []iamspi.SecurityAlertMail, oldEmail string) {
+	t.Helper()
+	for _, a := range alerts {
+		if a.ToEmail == oldEmail && a.AlertKind == public.SecurityAlertEmailAdminChanged && a.NewEmailMasked != "" {
+			return
+		}
+	}
+	t.Fatalf("expected direct %s alert to old mailbox %q, got %+v", public.SecurityAlertEmailAdminChanged, oldEmail, alerts)
+}
+
+func TestOSSAdminEmailChangeAndVerifyEmailOTPLockOrderAndDeadlockHammerPG18(t *testing.T) {
+	f := newOSSConcurrencyFixture(t, 0)
+	verifyOTPLockOrderBarrierPG18(t, f)
+	verifyAdminEmailChangeLockOrderBarrierPG18(t, f)
+	hammerAdminEmailChangeVsVerifyOTPPG18(t, f)
+}
+
+func verifyOTPLockOrderBarrierPG18(t *testing.T, f *ossConcurrencyFixture) {
+	t.Helper()
+	ctx := t.Context()
+
+	// Deterministic PG18 barrier: VerifyEmailOTP acquires LockAdmissionEmail(email) strictly BEFORE
+	// locking iam_otp_challenges FOR UPDATE or iam_users FOR UPDATE.
+	cli := newOSSTestClientWithJar(t, f.pubSrv)
+	const oldEmail = "barrier-otp-old@example.com"
+	loginResp, _ := sendAndVerify(t, cli.lifecycleBrowser, f.mail, oldEmail, "", f.cookieName)
+	userID, err := public.ParseUserID(loginResp.GetUser().GetId())
+	okResult(t, err)
+
+	otpResp, err := cli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: oldEmail})
+	okResult(t, err)
+	otpCode := f.mail.lastCode()
+
+	blocker, blockerPID := beginRawBlockerTx(t, f.adminRW)
+	_, err = blocker.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('iam.admission:' || $1, 0))`, oldEmail)
+	okResult(t, err)
+
+	verifyErrCh := make(chan error, 1)
+	go func() {
+		_, callErr := cli.auth.VerifyEmailOTP(ctx, &iamv1.VerifyEmailOTPRequest{
+			ChallengeId: otpResp.GetChallengeId(),
+			Code:        otpCode,
+			Email:       oldEmail,
+		})
+		verifyErrCh <- callErr
+	}()
+
+	waitForOSSBlockedByPID(t, f.observer, blockerPID)
+	// Lock iam_users and expire iam_otp_challenges under role_admin_rw while VerifyEmailOTP waits on
+	// LockAdmissionEmail: reversed OTP -> LockAdmissionEmail ordering would deadlock (40P01).
+	var lockedID uuid.UUID
+	okResult(t, blocker.QueryRow(ctx, `SELECT id FROM public.iam_users WHERE id = $1 FOR UPDATE`, userID.UUID()).Scan(&lockedID))
+	_, err = blocker.Exec(ctx, `UPDATE public.iam_otp_challenges SET expires_at = now() - interval '1 second' WHERE email_normalized = $1 AND consumed_at IS NULL AND expires_at > now()`, oldEmail)
+	okResult(t, err)
+	okResult(t, blocker.Commit(ctx))
+
+	verifyErr := <-verifyErrCh
+	assertNoPGDeadlock(t, verifyErr)
+	if verifyErr == nil {
+		t.Fatal("expected VerifyEmailOTP to reject challenge expired while waiting on admission lock")
+	}
+}
+
+func verifyAdminEmailChangeLockOrderBarrierPG18(t *testing.T, f *ossConcurrencyFixture) {
+	t.Helper()
+	ctx := t.Context()
+
+	// Deterministic PG18 barrier: AdminChangeUserEmailTx acquires sorted LockAdmissionEmail(old, new)
+	// strictly BEFORE LockCustomer or ExpireEmailOTPChallenges on either mailbox.
+	cli := newOSSTestClientWithJar(t, f.pubSrv)
+	const (
+		oldEmail = "barrier-admin-z@example.com"
+		newEmail = "barrier-admin-a@example.com"
+	)
+	loginResp, _ := sendAndVerify(t, cli.lifecycleBrowser, f.mail, oldEmail, "", f.cookieName)
+	userID, err := public.ParseUserID(loginResp.GetUser().GetId())
+	okResult(t, err)
+
+	oldOTPResp, err := cli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: oldEmail})
+	okResult(t, err)
+	oldOTPID, err := public.ParseChallengeUUID(oldOTPResp.GetChallengeId())
+	okResult(t, err)
+	newOTPResp, err := cli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: newEmail})
+	okResult(t, err)
+	newOTPID, err := public.ParseChallengeUUID(newOTPResp.GetChallengeId())
+	okResult(t, err)
+
+	blocker, blockerPID := beginRawBlockerTx(t, f.appPool)
+	_, err = blocker.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('iam.admission:' || $1, 0))`, oldEmail)
+	okResult(t, err)
+
+	changeErrCh := make(chan error, 1)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	go func() {
+		changeErrCh <- f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			_, txErr := f.mod.HostAdminAdapter().AdminChangeUserEmailTx(txCtx, tx, userID, newEmail, now)
+			return txErr
+		})
+	}()
+
+	waitForOSSBlockedByPID(t, f.observer, blockerPID)
+	// Lock iam_users and both OTP challenges while AdminChangeUserEmailTx waits on LockAdmissionEmail(oldEmail):
+	// reversed LockCustomer/OTP -> LockAdmissionEmail ordering would deadlock (40P01).
+	var lockedID uuid.UUID
+	okResult(t, blocker.QueryRow(ctx, `SELECT id FROM public.iam_users WHERE id = $1 FOR UPDATE`, userID.UUID()).Scan(&lockedID))
+	okResult(t, blocker.QueryRow(ctx, `SELECT id FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE`, oldOTPID).Scan(&lockedID))
+	okResult(t, blocker.QueryRow(ctx, `SELECT id FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE`, newOTPID).Scan(&lockedID))
+	okResult(t, blocker.Commit(ctx))
+
+	changeErr := <-changeErrCh
+	assertNoPGDeadlock(t, changeErr)
+	okResult(t, changeErr)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_otp_challenges WHERE id IN ($1, $2) AND expires_at > $3`, oldOTPID, newOTPID, now, 0)
+}
+
+func hammerAdminEmailChangeVsVerifyOTPPG18(t *testing.T, f *ossConcurrencyFixture) {
+	t.Helper()
+	ctx := t.Context()
+
+	for round := range 6 {
+		oldEmail := fmt.Sprintf("hammer-email-old-%d@example.com", round)
+		newEmail := fmt.Sprintf("hammer-email-new-%d@example.com", round)
+		seedCli := newOSSTestClientWithJar(t, f.pubSrv)
+		loginResp, _ := sendAndVerify(t, seedCli.lifecycleBrowser, f.mail, oldEmail, "", f.cookieName)
+		userID, err := public.ParseUserID(loginResp.GetUser().GetId())
+		okResult(t, err)
+
+		oldCli := newOSSTestClientWithJar(t, f.pubSrv)
+		oldOTPResp, err := oldCli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: oldEmail})
+		okResult(t, err)
+		oldOTPCode := f.mail.lastCode()
+
+		newCli := newOSSTestClientWithJar(t, f.pubSrv)
+		newOTPResp, err := newCli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: newEmail})
+		okResult(t, err)
+		newOTPCode := f.mail.lastCode()
+
+		startCh := make(chan struct{})
+		var (
+			wg        sync.WaitGroup
+			errAdmin  error
+			errOldOTP error
+			errNewOTP error
+		)
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-startCh
+			errAdmin = f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+				_, txErr := f.mod.HostAdminAdapter().AdminChangeUserEmailTx(txCtx, tx, userID, newEmail, time.Now().UTC())
+				return txErr
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-startCh
+			_, errOldOTP = oldCli.auth.VerifyEmailOTP(ctx, &iamv1.VerifyEmailOTPRequest{
+				ChallengeId: oldOTPResp.GetChallengeId(),
+				Code:        oldOTPCode,
+				Email:       oldEmail,
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-startCh
+			_, errNewOTP = newCli.auth.VerifyEmailOTP(ctx, &iamv1.VerifyEmailOTPRequest{
+				ChallengeId: newOTPResp.GetChallengeId(),
+				Code:        newOTPCode,
+				Email:       newEmail,
+			})
+		}()
+		close(startCh)
+		wg.Wait()
+
+		assertNoPGDeadlock(t, errAdmin)
+		assertNoPGDeadlock(t, errOldOTP)
+		assertNoPGDeadlock(t, errNewOTP)
+
+		var newEmailOwners int64
+		okResult(t, f.observer.QueryRow(ctx, `SELECT count(*) FROM public.iam_users WHERE email_normalized = $1`, newEmail).Scan(&newEmailOwners))
+		if newEmailOwners != 1 {
+			t.Fatalf("round %d: expected exactly 1 owner of %s after race (errAdmin=%v, errNewOTP=%v), got %d", round, newEmail, errAdmin, errNewOTP, newEmailOwners)
+		}
+		if errAdmin != nil {
+			_ = apperrtest.RequireError(t, errAdmin, apperr.KindConflict, public.CodeEmailUnavailable)
+		}
+	}
+}
+
+func assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t *testing.T, adminRW *db.Pool) {
 	t.Helper()
 	ctx := t.Context()
 	var secret []byte
 	for _, query := range []string{
-		`SELECT secret_ciphertext FROM public.iam_totp_factors LIMIT 1`,
-		`SELECT public_key FROM public.iam_passkey_credentials LIMIT 1`,
-		`SELECT credential_id FROM public.iam_passkey_credentials LIMIT 1`,
-		`SELECT code_hmac FROM public.iam_recovery_codes LIMIT 1`,
+		`SELECT new_email_code_hmac FROM public.iam_email_change_requests LIMIT 1`,
+		`SELECT cancel_token_sha256 FROM public.iam_email_change_requests LIMIT 1`,
+		`SELECT code_hmac FROM public.iam_otp_challenges LIMIT 1`,
 	} {
 		err := adminRW.RawPool().QueryRow(ctx, query).Scan(&secret)
 		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
 	}
+	for _, stmt := range []string{
+		`DELETE FROM public.iam_team_members WHERE false`,
+		`DELETE FROM public.iam_email_change_requests WHERE false`,
+		`DELETE FROM public.iam_otp_challenges WHERE false`,
+	} {
+		_, err := adminRW.RawPool().Exec(ctx, stmt)
+		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
+	}
 }
 
-func verifyMFAResetGrantsMigrationUpDownUp(t *testing.T, f *ossConcurrencyFixture) {
+func verifyAdminGrantsMigrationUpDownUp(t *testing.T, f *ossConcurrencyFixture, migrationNeedle string, probeStatements []string) {
 	t.Helper()
 	ctx := t.Context()
 	connCfg, err := pgx.ParseConfig(f.testDB.Migrator)
@@ -362,7 +667,7 @@ func verifyMFAResetGrantsMigrationUpDownUp(t *testing.T, f *ossConcurrencyFixtur
 	var prevVersion int64
 	found := false
 	for idx, src := range sources {
-		if strings.Contains(src.Path, "iam_admin_mfa_reset_grants") {
+		if strings.Contains(src.Path, migrationNeedle) {
 			found = true
 			if idx > 0 {
 				prevVersion = sources[idx-1].Version
@@ -371,20 +676,15 @@ func verifyMFAResetGrantsMigrationUpDownUp(t *testing.T, f *ossConcurrencyFixtur
 		}
 	}
 	if !found {
-		t.Fatalf("expected iam_admin_mfa_reset_grants migration in sources, got %d sources", len(sources))
+		t.Fatalf("expected %s migration in sources, got %d sources", migrationNeedle, len(sources))
 	}
 
 	downResults, err := provider.DownTo(ctx, prevVersion)
 	okResult(t, err)
 	if len(downResults) == 0 {
-		t.Fatalf("expected DownTo(%d) to roll back iam_admin_mfa_reset_grants", prevVersion)
+		t.Fatalf("expected DownTo(%d) to roll back %s", prevVersion, migrationNeedle)
 	}
-
-	for _, stmt := range []string{
-		`DELETE FROM public.iam_totp_factors WHERE false`,
-		`DELETE FROM public.iam_passkey_credentials WHERE false`,
-		`DELETE FROM public.iam_recovery_codes WHERE false`,
-	} {
+	for _, stmt := range probeStatements {
 		_, err = f.adminRW.RawPool().Exec(ctx, stmt)
 		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
 	}
@@ -394,13 +694,24 @@ func verifyMFAResetGrantsMigrationUpDownUp(t *testing.T, f *ossConcurrencyFixtur
 	if len(upRes) != len(downResults) {
 		t.Fatalf("expected %d migrations re-applied on Up, got %d", len(downResults), len(upRes))
 	}
-	for _, stmt := range []string{
-		`DELETE FROM public.iam_totp_factors WHERE false`,
-		`DELETE FROM public.iam_passkey_credentials WHERE false`,
-		`DELETE FROM public.iam_recovery_codes WHERE false`,
-	} {
+	for _, stmt := range probeStatements {
 		_, err = f.adminRW.RawPool().Exec(ctx, stmt)
 		okResult(t, err)
+	}
+}
+
+func assertRoleAdminRWMFACredentialReadsDenied(t *testing.T, adminRW *db.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	var secret []byte
+	for _, query := range []string{
+		`SELECT secret_ciphertext FROM public.iam_totp_factors LIMIT 1`,
+		`SELECT public_key FROM public.iam_passkey_credentials LIMIT 1`,
+		`SELECT credential_id FROM public.iam_passkey_credentials LIMIT 1`,
+		`SELECT code_hmac FROM public.iam_recovery_codes LIMIT 1`,
+	} {
+		err := adminRW.RawPool().QueryRow(ctx, query).Scan(&secret)
+		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
 	}
 }
 

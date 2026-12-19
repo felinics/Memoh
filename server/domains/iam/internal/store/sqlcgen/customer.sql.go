@@ -130,6 +130,17 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 	return i, err
 }
 
+const getOTPChallengeEmail = `-- name: GetOTPChallengeEmail :one
+SELECT email_normalized FROM public.iam_otp_challenges WHERE id = $1
+`
+
+func (q *Queries) GetOTPChallengeEmail(ctx context.Context, db DBTX, id uuid.UUID) (string, error) {
+	row := db.QueryRow(ctx, getOTPChallengeEmail, id)
+	var email_normalized string
+	err := row.Scan(&email_normalized)
+	return email_normalized, err
+}
+
 const getOTPChallengeForUpdate = `-- name: GetOTPChallengeForUpdate :one
 SELECT id, email_normalized, purpose, code_hmac, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE
 `

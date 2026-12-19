@@ -289,6 +289,8 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		Users: w.repos.Users, Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
 		TeamAPIKeys: w.repos.TeamAPIKeys, PATs: w.repos.PATs, DeviceAuth: w.repos.DeviceAuth,
 		SessionRepo: w.repos.Sessions, Passkeys: w.repos.Passkeys, MFA: w.repos.MFA,
+		EmailChanges: w.repos.EmailChanges, OTP: w.repos.OTP, InstanceState: w.repos.InstanceState,
+		Events: w.deps.Events, Mailer: w.mailer, Locale: w.deps.LocaleMatcher, TenancyMode: w.cfg.Tenancy.Mode,
 		NegCache: w.infra.negCache, Security: w.security,
 	})
 	return wiredServices{
@@ -504,6 +506,16 @@ func (m *Module) ResetUserMFAByEmail(ctx context.Context, email string) (public.
 		return public.MFAResetResult{}, shared.NotConfigured("directory service")
 	}
 	return m.directorySvc.ResetUserMFAByEmail(ctx, email, m.clock.Now())
+}
+
+// ForceTransferTeamOwnership transfers ownership of the team identified by teamRef (ID, slug, or empty
+// for the default team in single-tenant mode) to the active team member identified by newOwnerEmail.
+// Intended for operator CLI recovery workflows such as `memoh-oss transfer-team-owner`.
+func (m *Module) ForceTransferTeamOwnership(ctx context.Context, teamRef, newOwnerEmail string) (public.TeamOwnershipTransferResult, error) {
+	if m == nil || m.directorySvc == nil {
+		return public.TeamOwnershipTransferResult{}, shared.NotConfigured("directory service")
+	}
+	return m.directorySvc.ForceTransferTeamOwnershipByRef(ctx, teamRef, newOwnerEmail, m.clock.Now())
 }
 
 // SiteFeatures implements app.FeatureProvider and reports the active customer-discoverable IAM capability identifiers.

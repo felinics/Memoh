@@ -62,6 +62,10 @@ const (
 	SecurityAlertPasskeyCloned SecurityAlertKind = "passkey_cloned"
 	// SecurityAlertMFAReset notifies the user when an operator removed every strong factor and recovery code.
 	SecurityAlertMFAReset SecurityAlertKind = "mfa_reset"
+	// SecurityAlertEmailAdminChanged notifies both old and new mailboxes when an operator replaced the account email address.
+	SecurityAlertEmailAdminChanged SecurityAlertKind = "email_admin_changed"
+	// SecurityAlertTeamOwnershipTransferred notifies outgoing and incoming owners when an operator transferred team ownership.
+	SecurityAlertTeamOwnershipTransferred SecurityAlertKind = "team_ownership_transferred"
 )
 
 // UserCreatedV1 announces a verified signup without including account PII.

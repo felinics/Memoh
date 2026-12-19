@@ -123,6 +123,28 @@ func (s *Store) AbortPendingEmailChanges(ctx context.Context, tx db.GlobalTx, us
 	return ids, storeError(err, "failed to abort pending email changes")
 }
 
+// UpdateUserEmail replaces the customer's stored email and normalized email inside tx.
+func (s *Store) UpdateUserEmail(ctx context.Context, tx db.GlobalTx, userID public.UserID, normalizedEmail string, updatedAt time.Time) error {
+	err := s.q.UpdateCustomerEmail(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.UpdateCustomerEmailParams{
+		ID:              userID.UUID(),
+		Email:           normalizedEmail,
+		EmailNormalized: normalizedEmail,
+		UpdatedAt:       updatedAt,
+	})
+	if isPgCode(err, pgerrcode.UniqueViolation) {
+		return apperr.New(apperr.KindConflict, public.CodeEmailUnavailable, "email address is unavailable")
+	}
+	return storeError(err, "failed to update user email")
+}
+
+// ExpireEmailOTPChallenges immediately expires unconsumed OTP challenges addressed to normalizedEmail.
+func (s *Store) ExpireEmailOTPChallenges(ctx context.Context, tx db.GlobalTx, normalizedEmail string, expiredAt time.Time) error {
+	return storeError(s.q.ExpireEmailOTPChallenges(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.ExpireEmailOTPChallengesParams{
+		EmailNormalized: normalizedEmail,
+		ExpiredAt:       expiredAt,
+	}), "failed to expire email OTP challenges")
+}
+
 // RevokeTeamCredentialsForDeletion disables keys and pending invites in the deleted team.
 func (s *Store) RevokeTeamCredentialsForDeletion(ctx context.Context, tx db.Tx, id public.TeamID, now time.Time) ([][]byte, error) {
 	conn := raw.UnwrapTx(tx)

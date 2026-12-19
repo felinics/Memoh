@@ -56,6 +56,14 @@ type HostAdminAdapter interface {
 	// credentials_revoked_at, revokes all live browser sessions, records an audit event, and emits a
 	// security alert inside tx so an operator can recover an account after strong-factor loss.
 	ResetUserMFATx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, now time.Time) (iampub.MFAResetResult, error)
+	// ForceTransferTeamOwnershipTx transfers team ownership to an active existing team member inside tx,
+	// demoting any prior owner to ADMIN, emitting TeamOwnershipTransferredV1, recording an audit event,
+	// and publishing security alerts to outgoing and incoming owners.
+	ForceTransferTeamOwnershipTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, newOwnerUserID iampub.UserID, now time.Time) (iampub.TeamOwnershipTransferResult, error)
+	// AdminChangeUserEmailTx replaces an active customer's primary email inside tx, aborts pending email
+	// changes, expires outstanding OTP challenges for both mailboxes, advances credentials_revoked_at,
+	// revokes live browser sessions, records an audit event, and emits dual-mailbox security alerts.
+	AdminChangeUserEmailTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, newEmail string, now time.Time) (iampub.AdminEmailChangeResult, error)
 	// SuspendTeamTx places a non-deleted team under orthogonal suspension and revokes all active team API keys inside tx,
 	// returning the updated team and revoked API key SHA-256 digests for post-commit negative-cache invalidation.
 	SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, now time.Time) (iampub.Team, [][]byte, error)

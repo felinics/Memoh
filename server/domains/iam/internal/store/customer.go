@@ -54,6 +54,16 @@ func (s *Store) CreateOTPChallenge(ctx context.Context, exec db.GlobalExec, chal
 	return storeError(err, "failed to create OTP challenge")
 }
 
+// GetOTPChallengeEmail reads the immutable normalized email of a challenge without locking the row,
+// allowing callers to acquire LockAdmissionEmail before locking the challenge row.
+func (s *Store) GetOTPChallengeEmail(ctx context.Context, r db.GlobalReader, id uuid.UUID) (string, error) {
+	email, err := s.q.GetOTPChallengeEmail(ctx, raw.UnwrapGlobalReader(r), id)
+	if err != nil {
+		return "", notFoundOrStoreError(err, public.CodeOTPChallengeNotFound, "challenge not found", "failed to read OTP challenge email")
+	}
+	return email, nil
+}
+
 // GetOTPChallengeForUpdate locks a challenge before service-side HMAC verification.
 func (s *Store) GetOTPChallengeForUpdate(ctx context.Context, tx db.WriteTx, id uuid.UUID) (domain.OTPChallengeRecord, error) {
 	row, err := s.q.GetOTPChallengeForUpdate(ctx, raw.UnwrapWriteTx(tx), id)

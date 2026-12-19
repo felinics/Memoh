@@ -18,6 +18,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/events"
+	"github.com/felinics/memoh/v2/server/kernel/i18n"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
@@ -36,55 +38,80 @@ var (
 
 // Deps bundles the dependencies required by the directory and host adapter service.
 type Deps struct {
-	SystemReader db.SystemReadRunner
-	GlobalReader db.GlobalReader
-	GlobalTx     db.GlobalTransactor
-	Users        ports.UserCoreRepository
-	Teams        ports.TeamCoreRepository
-	TeamMembers  ports.TeamMemberRepository
-	TeamAPIKeys  ports.TeamAPIKeyRepository
-	PATs         ports.PATRepository
-	DeviceAuth   ports.DeviceAuthRepository
-	SessionRepo  ports.SessionRepository
-	Passkeys     ports.PasskeyRepository
-	MFA          ports.MFARepository
-	NegCache     public.NegativeCache
-	Security     *shared.SecurityRecorder
+	SystemReader  db.SystemReadRunner
+	GlobalReader  db.GlobalReader
+	GlobalTx      db.GlobalTransactor
+	Users         ports.UserCoreRepository
+	Teams         ports.TeamCoreRepository
+	TeamMembers   ports.TeamMemberRepository
+	TeamAPIKeys   ports.TeamAPIKeyRepository
+	PATs          ports.PATRepository
+	DeviceAuth    ports.DeviceAuthRepository
+	SessionRepo   ports.SessionRepository
+	Passkeys      ports.PasskeyRepository
+	MFA           ports.MFARepository
+	EmailChanges  ports.EmailChangeRepository
+	OTP           ports.OTPRepository
+	InstanceState ports.InstanceStateRepository
+	Events        events.Publisher
+	Mailer        *shared.OutboundMailer
+	Locale        *i18n.Matcher
+	TenancyMode   public.TenancyMode
+	NegCache      public.NegativeCache
+	Security      *shared.SecurityRecorder
 }
 
 // Service implements customer/team directory read lookups and authoritative host lifecycle mutations.
 type Service struct {
-	crossRead   db.CrossTenantReader
-	globalTx    db.GlobalTransactor
-	users       ports.UserCoreRepository
-	teams       ports.TeamCoreRepository
-	teamMembers ports.TeamMemberRepository
-	teamAPIKeys ports.TeamAPIKeyRepository
-	pats        ports.PATRepository
-	deviceAuth  ports.DeviceAuthRepository
-	sessionRepo ports.SessionRepository
-	passkeys    ports.PasskeyRepository
-	mfa         ports.MFARepository
-	negCache    public.NegativeCache
-	security    *shared.SecurityRecorder
+	crossRead     db.CrossTenantReader
+	globalTx      db.GlobalTransactor
+	users         ports.UserCoreRepository
+	teams         ports.TeamCoreRepository
+	teamMembers   ports.TeamMemberRepository
+	teamAPIKeys   ports.TeamAPIKeyRepository
+	pats          ports.PATRepository
+	deviceAuth    ports.DeviceAuthRepository
+	sessionRepo   ports.SessionRepository
+	passkeys      ports.PasskeyRepository
+	mfa           ports.MFARepository
+	emailChanges  ports.EmailChangeRepository
+	otp           ports.OTPRepository
+	instanceState ports.InstanceStateRepository
+	events        events.Publisher
+	mailer        *shared.OutboundMailer
+	locale        *i18n.Matcher
+	tenancyMode   public.TenancyMode
+	negCache      public.NegativeCache
+	security      *shared.SecurityRecorder
 }
 
 // New constructs a directory Service.
 func New(d Deps) *Service {
+	locale := d.Locale
+	if locale == nil {
+		locale = i18n.DefaultMatcher()
+	}
 	return &Service{
-		crossRead:   shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
-		globalTx:    d.GlobalTx,
-		users:       d.Users,
-		teams:       d.Teams,
-		teamMembers: d.TeamMembers,
-		teamAPIKeys: d.TeamAPIKeys,
-		pats:        d.PATs,
-		deviceAuth:  d.DeviceAuth,
-		sessionRepo: d.SessionRepo,
-		passkeys:    d.Passkeys,
-		mfa:         d.MFA,
-		negCache:    d.NegCache,
-		security:    d.Security,
+		crossRead:     shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
+		globalTx:      d.GlobalTx,
+		users:         d.Users,
+		teams:         d.Teams,
+		teamMembers:   d.TeamMembers,
+		teamAPIKeys:   d.TeamAPIKeys,
+		pats:          d.PATs,
+		deviceAuth:    d.DeviceAuth,
+		sessionRepo:   d.SessionRepo,
+		passkeys:      d.Passkeys,
+		mfa:           d.MFA,
+		emailChanges:  d.EmailChanges,
+		otp:           d.OTP,
+		instanceState: d.InstanceState,
+		events:        d.Events,
+		mailer:        d.Mailer,
+		locale:        locale,
+		tenancyMode:   d.TenancyMode,
+		negCache:      d.NegCache,
+		security:      d.Security,
 	}
 }
 

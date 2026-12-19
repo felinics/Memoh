@@ -48,6 +48,10 @@ const (
 	SecurityAlertPasskeyCloned SecurityAlertKind = "passkey_cloned"
 	// SecurityAlertMFAReset notifies that an operator removed every strong factor and recovery code.
 	SecurityAlertMFAReset SecurityAlertKind = "mfa_reset"
+	// SecurityAlertEmailAdminChanged notifies that an operator replaced the account email address.
+	SecurityAlertEmailAdminChanged SecurityAlertKind = "email_admin_changed"
+	// SecurityAlertTeamOwnershipTransferred notifies that an operator transferred team ownership.
+	SecurityAlertTeamOwnershipTransferred SecurityAlertKind = "team_ownership_transferred"
 )
 
 // SecurityAlertKind identifies a localized, strongly-typed account security alert variant.

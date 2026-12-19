@@ -23,6 +23,7 @@ const (
 	AuditTeamDeletionScheduled        = "iam.team.deletion_scheduled"
 	AuditTeamRestore                  = "iam.team.restore"
 	AuditTeamTransferOwnership        = "iam.team.transfer_ownership"
+	AuditTeamTransferOwnershipForced  = "iam.team.transfer_ownership_forced"
 	AuditTeamUpdate                   = "iam.team.update"
 	AuditTeamKeyCreate                = "iam.team_key.create"
 	AuditTeamKeyRotate                = "iam.team_key.rotate"
@@ -34,6 +35,7 @@ const (
 	AuditOAuthUnlink                  = "iam.oauth.unlink"
 	AuditUserDeletedTombstone         = "iam.user.deleted_tombstone"
 	AuditUserEmailChanged             = "iam.user.email_changed"
+	AuditUserEmailAdminChanged        = "iam.user.email_admin_changed"
 	AuditUserEmailChangeCanceled      = "iam.user.email_change_canceled"
 	AuditUserEmailChangeAborted       = "iam.user.email_change_aborted"
 	AuditMemberRemovedOnAccountDelete = "iam.member.removed_on_account_delete"
@@ -206,17 +208,40 @@ func (r *SecurityRecorder) EmitSecurityAlert(
 	if err := r.RecordEvent(ctx, tx, evt); err != nil {
 		return err
 	}
+	return r.PublishSecurityAlert(ctx, tx, user, evt.ID, kind, provider, newEmailMasked, evt.OccurredAt)
+}
+
+// PublishSecurityAlert publishes a zero-PII SecurityAlertV1 outbox event for user inside tx without
+// inserting an additional auth security event row (for example when alerting multiple participants of one audit event).
+func (r *SecurityRecorder) PublishSecurityAlert(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.User,
+	alertID uuid.UUID,
+	kind public.SecurityAlertKind,
+	provider, newEmailMasked string,
+	occurredAt time.Time,
+) error {
+	if r == nil || r.events == nil {
+		return NotConfigured("security alert event publisher")
+	}
+	if alertID == uuid.Nil() {
+		alertID = uuid.NewV7()
+	}
+	if occurredAt.IsZero() {
+		occurredAt = r.clock.Now()
+	}
 	return r.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventSecurityAlertV1,
-		Scope: events.ScopeGlobal, Subject: user.ID.UUID().String(), Time: evt.OccurredAt,
+		Scope: events.ScopeGlobal, Subject: user.ID.UUID().String(), Time: occurredAt,
 		Data: public.SecurityAlertV1{
-			AlertID:        evt.ID,
+			AlertID:        alertID,
 			UserID:         user.ID.UUID(),
 			Locale:         r.locale.Normalize(user.Locale),
 			AlertKind:      kind,
 			Provider:       provider,
 			NewEmailMasked: newEmailMasked,
-			OccurredAt:     evt.OccurredAt,
+			OccurredAt:     occurredAt,
 		},
 	})
 }

@@ -105,6 +105,16 @@ func (r *OTPRepo) CreateOTPChallenge(_ context.Context, _ db.GlobalExec, challen
 	return nil
 }
 
+func (r *OTPRepo) GetOTPChallengeEmail(_ context.Context, _ db.GlobalReader, id uuid.UUID) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.items[id]
+	if !ok {
+		return "", apperr.New(apperr.KindNotFound, public.CodeOTPChallengeNotFound, errMsgNotFound)
+	}
+	return c.EmailNormalized, nil
+}
+
 func (r *OTPRepo) GetOTPChallengeForUpdate(_ context.Context, _ db.WriteTx, id uuid.UUID) (domain.OTPChallengeRecord, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -133,6 +143,18 @@ func (r *OTPRepo) AttemptOrConsumeOTPChallenge(_ context.Context, _ db.WriteTx, 
 
 func (r *OTPRepo) LockStepUpOTP(ctx context.Context, tx db.GlobalTx, id uuid.UUID) (domain.OTPChallengeRecord, error) {
 	return r.GetOTPChallengeForUpdate(ctx, tx, id)
+}
+
+func (r *OTPRepo) ExpireEmailOTPChallenges(_ context.Context, _ db.GlobalTx, normalizedEmail string, expiredAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, c := range r.items {
+		if c.EmailNormalized == normalizedEmail && c.ConsumedAt == nil && c.ExpiresAt.After(expiredAt) {
+			c.ExpiresAt = expiredAt
+			r.items[id] = c
+		}
+	}
+	return nil
 }
 
 // SetClock configures the clock used to check ceremony expiry in unit tests.

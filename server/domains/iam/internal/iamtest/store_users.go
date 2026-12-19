@@ -232,6 +232,25 @@ func (r *UserRepo) UpdateUserStatus(_ context.Context, _ db.GlobalExec, id publi
 	return u, nil
 }
 
+func (r *UserRepo) UpdateUserEmail(_ context.Context, _ db.GlobalTx, id public.UserID, normalizedEmail string, updatedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u, ok := r.users[id]
+	if !ok {
+		return apperr.New(apperr.KindNotFound, public.CodeUserNotFound, errMsgNotFound)
+	}
+	for otherID, other := range r.users {
+		if otherID != id && other.EmailNormalized == normalizedEmail {
+			return apperr.New(apperr.KindConflict, public.CodeEmailUnavailable, "email address is unavailable")
+		}
+	}
+	u.Email = normalizedEmail
+	u.EmailNormalized = normalizedEmail
+	u.UpdatedAt = updatedAt
+	r.users[id] = u
+	return nil
+}
+
 func (r *UserRepo) BumpUserCredentialsRevokedAt(_ context.Context, _ db.WriteTx, userID public.UserID, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

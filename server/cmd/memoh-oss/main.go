@@ -72,6 +72,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == resetMFASubcommand {
 		os.Exit(runResetMFACommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == transferTeamOwnerSubcommand {
+		os.Exit(runTransferTeamOwnerCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	cfgPath := flag.String("config", "", "optional path to Memoh OSS YAML configuration file (omit to load purely from MEMOH_* environment variables)")
 	showVersion := flag.Bool("version", false, "print binary build version metadata and exit")

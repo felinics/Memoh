@@ -131,6 +131,28 @@ type MFAResetResult struct {
 	SessionsRevoked int32
 }
 
+// TeamOwnershipTransferResult summarizes an operator-initiated forced team ownership transfer.
+type TeamOwnershipTransferResult struct {
+	// Team holds the affected team record.
+	Team Team
+	// PreviousOwnerUserID identifies the outgoing OWNER demoted to ADMIN, or zero if the team had no prior owner.
+	PreviousOwnerUserID UserID
+	// NewOwner holds the updated membership record for the incoming OWNER.
+	NewOwner TeamMember
+}
+
+// AdminEmailChangeResult summarizes an operator-initiated customer email address replacement.
+type AdminEmailChangeResult struct {
+	// User holds the updated customer user record with the new email address.
+	User User
+	// PreviousEmailNormalized holds the superseded normalized email address.
+	PreviousEmailNormalized string
+	// PendingEmailChangesAborted counts the in-flight customer email-change ceremonies canceled during cutover.
+	PendingEmailChangesAborted int32
+	// SessionsRevoked counts the live customer browser sessions that were revoked.
+	SessionsRevoked int32
+}
+
 // IsSuspended reports whether the team is currently under administrative suspension.
 func (t Team) IsSuspended() bool {
 	return t.SuspendedAt != nil

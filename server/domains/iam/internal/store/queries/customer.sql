@@ -6,6 +6,9 @@ VALUES (sqlc.arg(id), sqlc.arg(email_normalized), coalesce(nullif(sqlc.arg(purpo
         sqlc.arg(expires_at),
         coalesce(nullif(sqlc.arg(locale)::text, ''), 'en-US'), sqlc.arg(created_at));
 
+-- name: GetOTPChallengeEmail :one
+SELECT email_normalized FROM public.iam_otp_challenges WHERE id = $1;
+
 -- name: GetOTPChallengeForUpdate :one
 SELECT id, email_normalized, purpose, code_hmac, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE;
 

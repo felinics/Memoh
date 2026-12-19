@@ -329,6 +329,50 @@ func (t *Team) TransferOwnership(actor, newOwner public.UserID, now time.Time) (
 	return t.Members[actorIdx], t.Members[targetIdx], evt, nil
 }
 
+// ForceTransferOwnership promotes an existing team member to OWNER and demotes any prior OWNER
+// members to ADMIN for administrative recovery on any non-deleted team (including suspended or
+// pending-deletion teams, and zero-owner suspended teams after sole-owner erasure).
+func (t *Team) ForceTransferOwnership(newOwner public.UserID, now time.Time) ([]public.TeamMember, public.TeamMember, public.UserID, public.TeamOwnershipTransferredV1, error) {
+	if newOwner.IsZero() {
+		return nil, public.TeamMember{}, public.UserID{}, public.TeamOwnershipTransferredV1{}, FieldError("user_id", apperr.ViolationRequired, "new owner user_id is required")
+	}
+	if t.Record.Status == public.TeamDeleted {
+		return nil, public.TeamMember{}, public.UserID{}, public.TeamOwnershipTransferredV1{}, TeamNotFound()
+	}
+	targetIdx := t.memberIndex(newOwner)
+	if targetIdx < 0 {
+		return nil, public.TeamMember{}, public.UserID{}, public.TeamOwnershipTransferredV1{}, memberNotFound()
+	}
+	if t.Members[targetIdx].Role == public.RoleOwner && t.ownerCount() == 1 {
+		return nil, public.TeamMember{}, public.UserID{}, public.TeamOwnershipTransferredV1{}, FieldError("user_id", apperr.ViolationConflict, "target member is already the team owner")
+	}
+	ts := now.UTC()
+	var (
+		demoted       []public.TeamMember
+		previousOwner public.UserID
+	)
+	for i := range t.Members {
+		if i == targetIdx || t.Members[i].Role != public.RoleOwner {
+			continue
+		}
+		if previousOwner.IsZero() {
+			previousOwner = t.Members[i].UserID
+		}
+		t.Members[i].Role = public.RoleAdmin
+		demoted = append(demoted, t.Members[i])
+	}
+	t.Members[targetIdx].Role = public.RoleOwner
+	t.Record.UpdatedAt = ts
+
+	evt := public.TeamOwnershipTransferredV1{
+		TeamID:          t.Record.ID.UUID(),
+		FromOwnerUserID: previousOwner.UUID(),
+		ToOwnerUserID:   newOwner.UUID(),
+		TransferredAt:   ts,
+	}
+	return demoted, t.Members[targetIdx], previousOwner, evt, nil
+}
+
 // ScheduleDeletion transitions a visible team to PENDING_DELETION with a grace-period deadline.
 func (t *Team) ScheduleDeletion(grace time.Duration, now time.Time) (public.TeamDeletionScheduledV1, error) {
 	if grace <= 0 {

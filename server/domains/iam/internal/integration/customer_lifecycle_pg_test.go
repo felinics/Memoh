@@ -52,10 +52,11 @@ type lifecycleBrowser struct {
 }
 
 type lifecycleMailRecorder struct {
-	mu            sync.Mutex
-	criticalCalls int
-	code          string
-	inviteToken   string
+	mu             sync.Mutex
+	criticalCalls  int
+	code           string
+	inviteToken    string
+	securityAlerts []iamspi.SecurityAlertMail
 }
 
 type lifecycleMailJobArgs struct {
@@ -120,6 +121,7 @@ func (m *lifecycleMailRecorder) PrepareSecurityAlert(_ context.Context, mail iam
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.criticalCalls++
+	m.securityAlerts = append(m.securityAlerts, mail)
 	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "security_alert", DedupKey: mail.DedupKey}}, nil
 }
 
@@ -146,6 +148,14 @@ func (m *lifecycleMailRecorder) lastInviteToken() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.inviteToken
+}
+
+func (m *lifecycleMailRecorder) securityAlertSnapshot() []iamspi.SecurityAlertMail {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]iamspi.SecurityAlertMail, len(m.securityAlerts))
+	copy(out, m.securityAlerts)
+	return out
 }
 
 func (p *spiProbe) middlewares() iamspi.TeamAdmissionMiddlewares {

@@ -24,7 +24,9 @@
       "recovery_code_regenerated": "您已重新生成备用恢复码，此前签发的所有旧恢复码均已失效。",
       "password_changed": "您的账号登录密码已修改。",
       "password_reset": "管理员已重置您的账号密码，并退出了所有活跃会话。",
-      "passkey_cloned": "检测到通行密钥（Passkey）签名计数异常，疑似密钥被克隆，系统已拦截本次验证。"
+      "passkey_cloned": "检测到通行密钥（Passkey）签名计数异常，疑似密钥被克隆，系统已拦截本次验证。",
+      "email_admin_changed": "管理员已将您的登录邮箱变更为 {new_email}，并退出了所有活跃会话。",
+      "team_ownership_transferred": "管理员已移交您所在团队的所有权。"
     }
   }
 }

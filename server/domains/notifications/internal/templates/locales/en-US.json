@@ -24,7 +24,9 @@
       "recovery_code_regenerated": "Your backup recovery codes were regenerated. All previously issued codes are no longer valid.",
       "password_changed": "Your account password was changed.",
       "password_reset": "An administrator reset your account password and signed out all active sessions.",
-      "passkey_cloned": "A passkey sign-in attempt was blocked because the authenticator counter indicated possible cloning."
+      "passkey_cloned": "A passkey sign-in attempt was blocked because the authenticator counter indicated possible cloning.",
+      "email_admin_changed": "An administrator changed your account email address to {new_email} and signed out all active sessions.",
+      "team_ownership_transferred": "An administrator transferred ownership of one of your teams."
     }
   }
 }

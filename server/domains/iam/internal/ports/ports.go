@@ -21,6 +21,7 @@ type UserCoreRepository interface {
 	HasActiveUserByNormalizedEmail(ctx context.Context, r db.GlobalReader, normalizedEmail string) (bool, error)
 	UpdateUserProfile(ctx context.Context, exec db.GlobalExec, id public.UserID, displayName, locale string, updatedAt time.Time) (public.User, error)
 	UpdateUserStatus(ctx context.Context, exec db.GlobalExec, id public.UserID, status public.UserStatus, updatedAt time.Time) (public.User, error)
+	UpdateUserEmail(ctx context.Context, tx db.GlobalTx, id public.UserID, normalizedEmail string, updatedAt time.Time) error
 	BumpUserCredentialsRevokedAt(ctx context.Context, tx db.WriteTx, userID public.UserID, at time.Time) error
 	LockCustomer(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error)
 	LockCustomerForShare(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error)
@@ -174,9 +175,11 @@ type PATRepository interface {
 // OTPRepository persists login and step-up email OTP challenges.
 type OTPRepository interface {
 	CreateOTPChallenge(ctx context.Context, exec db.GlobalExec, challenge domain.OTPChallengeRecord) error
+	GetOTPChallengeEmail(ctx context.Context, r db.GlobalReader, id uuid.UUID) (string, error)
 	GetOTPChallengeForUpdate(ctx context.Context, tx db.WriteTx, id uuid.UUID) (domain.OTPChallengeRecord, error)
 	AttemptOrConsumeOTPChallenge(ctx context.Context, tx db.WriteTx, id uuid.UUID, at time.Time, consume bool) (bool, error)
 	LockStepUpOTP(ctx context.Context, tx db.GlobalTx, id uuid.UUID) (domain.OTPChallengeRecord, error)
+	ExpireEmailOTPChallenges(ctx context.Context, tx db.GlobalTx, normalizedEmail string, expiredAt time.Time) error
 }
 
 // EmailChangeRepository persists customer mailbox change ceremonies.

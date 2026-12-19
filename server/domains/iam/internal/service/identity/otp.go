@@ -238,10 +238,7 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 	var denial error
 	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		out, denial = LoginDecision{}, nil
-		row, lockErr := s.otp.GetOTPChallengeForUpdate(txCtx, tx, in.ChallengeID)
-		if shared.HasCode(lockErr, public.CodeOTPChallengeNotFound) {
-			return domain.OTPInvalid()
-		}
+		row, lockErr := s.lockLoginChallengeTx(txCtx, tx, in.ChallengeID)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -273,6 +270,29 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 		return LoginDecision{}, denial
 	}
 	return s.finalizeVerifiedOTPDecision(ctx, out, in)
+}
+
+func (s *Service) lockLoginChallengeTx(ctx context.Context, tx db.GlobalTx, challengeID uuid.UUID) (domain.OTPChallengeRecord, error) {
+	challengeEmail, err := s.otp.GetOTPChallengeEmail(ctx, tx, challengeID)
+	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
+		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
+	}
+	if err != nil {
+		return domain.OTPChallengeRecord{}, err
+	}
+	// Acquire the admission email lock before locking the challenge row to preserve
+	// LockAdmissionEmail -> iam_otp_challenges ordering against concurrent email changes.
+	if err = s.users.LockAdmissionEmail(ctx, tx, challengeEmail); err != nil {
+		return domain.OTPChallengeRecord{}, err
+	}
+	row, err := s.otp.GetOTPChallengeForUpdate(ctx, tx, challengeID)
+	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
+		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
+	}
+	if err != nil {
+		return domain.OTPChallengeRecord{}, err
+	}
+	return row, nil
 }
 
 func (s *Service) finalizeVerifiedOTPDecision(ctx context.Context, out LoginDecision, in public.VerifyEmailOTPInput) (LoginDecision, error) {
@@ -865,6 +885,13 @@ func (s *Service) joinInitialTeam(
 }
 
 func (s *Service) revalidateChallenge(ctx context.Context, tx db.Tx, in public.VerifyEmailOTPInput, email string) error {
+	// Acquire the admission email lock before locking the challenge row to match
+	// verifyLoginChallenge and prevent AB-BA deadlocks with concurrent email changes.
+	if s.users != nil {
+		if err := s.users.LockAdmissionEmail(ctx, tx, email); err != nil {
+			return err
+		}
+	}
 	row, err := s.otp.GetOTPChallengeForUpdate(ctx, tx, in.ChallengeID)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return domain.OTPInvalid()

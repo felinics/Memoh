@@ -152,6 +152,20 @@ func (r *liveIAMPort) ResetUserMFATx(ctx context.Context, tx db.GlobalTx, userID
 	return r.mod.HostAdminAdapter().ResetUserMFATx(ctx, tx, userID, now)
 }
 
+func (r *liveIAMPort) ForceTransferTeamOwnershipTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, newOwnerUserID iampub.UserID, now time.Time) (iampub.TeamOwnershipTransferResult, error) {
+	if r.mod == nil {
+		return iampub.TeamOwnershipTransferResult{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.HostAdminAdapter().ForceTransferTeamOwnershipTx(ctx, tx, teamID, newOwnerUserID, now)
+}
+
+func (r *liveIAMPort) AdminChangeUserEmailTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, newEmail string, now time.Time) (iampub.AdminEmailChangeResult, error) {
+	if r.mod == nil {
+		return iampub.AdminEmailChangeResult{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.HostAdminAdapter().AdminChangeUserEmailTx(ctx, tx, userID, newEmail, now)
+}
+
 func (r *liveIAMPort) SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, now time.Time) (iampub.Team, [][]byte, error) {
 	if r.mod == nil {
 		return iampub.Team{}, nil, errors.New("bootstrap: IAM port called before bootstrap completed")
