@@ -951,6 +951,9 @@
         "leader_election_disabled": {
           "type": "boolean"
         },
+        "periodic_scheduler_disabled": {
+          "type": "boolean"
+        },
         "periodic_schema": {
           "type": "string"
         },

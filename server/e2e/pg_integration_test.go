@@ -1322,6 +1322,9 @@ func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
 	t.Cleanup(func() { _ = workerAsm.Close() })
 
 	workerCfg := jobs.DefaultWorkerConfig()
+	workerCfg.LeaderElectionDisabled = true
+	// Keep periodic RunOnStart maintenance scanners off so exact river_job counts reflect ingress traffic only.
+	workerCfg.PeriodicSchedulerDisabled = true
 	workerCfg.DrainTimeout = 5 * time.Second
 	workerClient, err := jobs.NewWorkerClient(workerPool, workerAsm.Registry, workerCfg)
 	if err != nil {

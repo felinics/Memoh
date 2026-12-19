@@ -941,6 +941,9 @@ func buildRiverConfigForWorker(pool *db.Pool, reg *Registry, cfg WorkerConfig) (
 }
 
 func resolveWorkerPeriodicSchema(reg *Registry, cfg WorkerConfig, riverSchema string) (string, error) {
+	if cfg.PeriodicSchedulerDisabled {
+		return defaultSchemaName, nil
+	}
 	entries := reg.snapshotPeriodicEntries()
 	if len(entries) == 0 {
 		return defaultSchemaName, nil

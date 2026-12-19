@@ -303,6 +303,15 @@ func TestBuildRiverConfigPeriodicSchemaFailFast(t *testing.T) {
 	if err != nil || rCfg.Schema != "isolated_river" || pSchema != "public" {
 		t.Fatalf("explicit periodic_schema = (river=%v periodic=%q err=%v), want (isolated_river, public, nil)", rCfg, pSchema, err)
 	}
+
+	// 4. PeriodicSchedulerDisabled bypasses periodic_schema enforcement for queue-only workers.
+	isoDisabled := DefaultWorkerConfig()
+	isoDisabled.Schema = "isolated_river"
+	isoDisabled.PeriodicSchedulerDisabled = true
+	rCfg, pSchema, err = buildRiverConfigWithSchemas(reg, isoDisabled)
+	if err != nil || rCfg.Schema != "isolated_river" || pSchema != defaultSchemaName {
+		t.Fatalf("disabled periodic scheduler = (river=%v periodic=%q err=%v), want (isolated_river, public, nil)", rCfg, pSchema, err)
+	}
 }
 
 func TestOTelWorkerMiddlewareLinksMetadataTraceAndRecordsMetricsAndErrors(t *testing.T) {

@@ -95,6 +95,9 @@ type WorkerConfig struct {
 	PeriodicSchema string `json:"periodic_schema,omitzero"`
 	// LeaderElectionDisabled disables River leader election and maintenance services on this worker client.
 	LeaderElectionDisabled bool `json:"leader_election_disabled,omitzero"`
+	// PeriodicSchedulerDisabled disables the durable PostgreSQL periodic job dispatch loop on this worker
+	// client while keeping registered job handlers active for enqueued work.
+	PeriodicSchedulerDisabled bool `json:"periodic_scheduler_disabled,omitzero"`
 	// FetchOnlyKnownKinds restricts job fetching to kinds registered on the worker Registry.
 	FetchOnlyKnownKinds bool `json:"fetch_only_known_kinds,omitzero"`
 	// FetchPollInterval sets how often PollOnly workers poll PostgreSQL for available jobs.
@@ -409,10 +412,14 @@ func NewWorkerClient(pool *db.Pool, reg *Registry, cfg WorkerConfig) (*Client, e
 	if workerLogger == nil && reg != nil {
 		workerLogger = reg.currentLogger()
 	}
+	var scheduler *periodicScheduler
+	if !cfg.PeriodicSchedulerDisabled {
+		scheduler = newPeriodicScheduler(pool, rc, periodicSchema, riverCfg.Schema, reg.snapshotPeriodicEntries(), reg.periodicMetrics, workerLogger, nil)
+	}
 	return &Client{
 		pool:         pool,
 		river:        rc,
-		scheduler:    newPeriodicScheduler(pool, rc, periodicSchema, riverCfg.Schema, reg.snapshotPeriodicEntries(), reg.periodicMetrics, workerLogger, nil),
+		scheduler:    scheduler,
 		reconciler:   newDiscardReconciler(pool, reg, riverCfg.Schema, resolveDiscardLookback(cfg.DiscardedJobRetentionPeriod), workerLogger, nil),
 		drainTimeout: cfg.DrainTimeout,
 		schema:       riverCfg.Schema,
