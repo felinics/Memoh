@@ -43,8 +43,9 @@ func (s *Service) CreateInboxItem(ctx context.Context, in public.CreateInboxItem
 	return out, err
 }
 
-// CreateTemplatedInboxItem renders a registered inbox template payload in the target locale and inserts it
+// CreateTemplatedInboxItem renders a registered inbox template payload and inserts it
 // using actor-scoped FORCE RLS while enforcing effective in_app preference per CategoryRegistry OptOutPolicy.
+// When in.Locale is omitted, the recipient's persisted user locale is resolved outside the write transaction.
 func (s *Service) CreateTemplatedInboxItem(ctx context.Context, in public.CreateTemplatedInboxItemInput) (public.CreateInboxItemResult, error) {
 	if in.RecipientUserID == uuid.Nil() {
 		return public.CreateInboxItemResult{}, apperr.FieldError(
@@ -54,6 +55,9 @@ func (s *Service) CreateTemplatedInboxItem(ctx context.Context, in public.Create
 			apperr.ViolationRequired,
 			"recipient_user_id is required",
 		)
+	}
+	if strings.TrimSpace(in.Locale) == "" {
+		in.Locale = s.resolveUserLocaleOrDefault(ctx, in.RecipientUserID, "write")
 	}
 	var out public.CreateInboxItemResult
 	err := s.withActorTx(ctx, in.RecipientUserID, func(txCtx context.Context, tx db.GlobalTx) error {
@@ -481,6 +485,10 @@ func (s *Service) resolveReadLocale(ctx context.Context, userID uuid.UUID) strin
 			return matched
 		}
 	}
+	return s.resolveUserLocaleOrDefault(ctx, userID, "read")
+}
+
+func (s *Service) resolveUserLocaleOrDefault(ctx context.Context, userID uuid.UUID, phase string) string {
 	if s.users != nil && userID != uuid.Nil() {
 		u, err := s.users.GetUserByIDGlobal(ctx, iampub.UserIDFromUUID(userID))
 		if err == nil {
@@ -488,7 +496,8 @@ func (s *Service) resolveReadLocale(ctx context.Context, userID uuid.UUID) strin
 				return matched
 			}
 		} else if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindNotFound {
-			s.logger.WarnContext(ctx, "notifications_inbox_read_locale_lookup_failed",
+			s.logger.WarnContext(ctx, "notifications_inbox_user_locale_lookup_failed",
+				slog.String("phase", phase),
 				slog.String("user_id", userID.String()),
 				slog.String("error", err.Error()),
 			)

@@ -406,4 +406,26 @@ describe('NotificationsPanel localized categories and channels', () => {
     expect(screen.getByText('Provider Mobile Push')).toBeTruthy();
     expect(screen.getAllByText(getMessages('en-US').notifications_channel_in_app())).toHaveLength(2);
   });
+
+  it('refetches inbox items when active UI locale changes', async () => {
+    const qc = makeQueryClient();
+
+    render(
+      <PortalProviders queryClient={qc}>
+        <NotificationsPanel />
+      </PortalProviders>,
+    );
+
+    await waitFor(() => {
+      expect(mocks.listInboxItems).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      setActiveLocale('zh-CN');
+    });
+
+    await waitFor(() => {
+      expect(mocks.listInboxItems).toHaveBeenCalledTimes(2);
+    });
+  });
 });

@@ -116,7 +116,9 @@ type CreateTemplatedInboxItemInput struct {
 	DedupKey string
 	// Severity indicates display urgency (must be explicitly set to a valid Severity).
 	Severity Severity
-	// Locale selects the localized template strings used when rendering Payload.
+	// Locale optionally overrides the recipient's persisted user locale for the write-time snapshot
+	// (when empty, CreateTemplatedInboxItem resolves the recipient's profile locale outside the write tx;
+	// CreateTemplatedInboxItemInTx falls back to DefaultLocale to stay transaction-safe).
 	Locale string
 	// ActionPath is an optional relative application path linked from the item.
 	ActionPath string

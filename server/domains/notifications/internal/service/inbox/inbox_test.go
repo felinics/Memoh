@@ -2,6 +2,7 @@ package inbox_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"log/slog"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
@@ -554,6 +556,102 @@ func TestInboxHybridRenderAtReadAndSnapshotFallback(t *testing.T) {
 
 	assertFallbackWarnLog(t, logBuf.String(), retiredID.String(), "inbox.retired_legacy.v1", public.LocaleJaJP)
 	assertFallbackWarnLog(t, logBuf.String(), corruptID.String(), public.TemplateInboxSecurityAlertV1, public.LocaleJaJP)
+}
+
+func TestCreateTemplatedInboxItemResolvesRecipientLocaleOutsideTx(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	st := notiftest.NewMemStore()
+	eng, err := templates.NewEngine(templates.Options{AppName: "Memoh"})
+	if err != nil {
+		t.Fatalf("templates.NewEngine: %v", err)
+	}
+	userID := uuid.NewV7()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	sysReader := &dbtest.FakeSystemReadRunner{}
+	users := notiftest.NewFakeDirectoryReader(iampub.User{
+		ID:     iampub.UserIDFromUUID(userID),
+		Locale: public.LocaleZhCN,
+	}).WithSystemReader(sysReader)
+
+	txRunner := st.NewRollbackTransactor()
+	svc := inbox.New(inbox.Options{}, inbox.Dependencies{
+		GlobalTx:     txRunner,
+		Store:        st,
+		Templates:    eng,
+		Categories:   domain.MustDefaultCategoryRegistry(),
+		Channels:     domain.MustDefaultChannelRegistry(),
+		Users:        users,
+		CursorSealer: notiftest.NewTestCursorSealer(),
+		Now:          func() time.Time { return now },
+	})
+
+	// 1. Omitted Locale resolves recipient's persisted user locale (zh-CN) outside the write tx.
+	res, err := svc.CreateTemplatedInboxItem(ctx, public.CreateTemplatedInboxItemInput{
+		RecipientUserID: userID,
+		Category:        public.CategorySecurity,
+		Severity:        public.SeverityWarning,
+		Payload: public.SecurityAlertInboxPayload{
+			AlertKind:     public.SecurityAlertPasskeyAdded,
+			OccurredAtUTC: "2026-12-08T12:00:00Z",
+		},
+	})
+	if err != nil || res.Item == nil {
+		t.Fatalf("CreateTemplatedInboxItem(omitted locale): res=%+v err=%v", res, err)
+	}
+	if res.Item.Locale != public.LocaleZhCN {
+		t.Fatalf("expected persisted snapshot locale zh-CN, got %q (title=%q)", res.Item.Locale, res.Item.Title)
+	}
+	if users.LookupCount() != 1 {
+		t.Fatalf("expected 1 DirectoryReader lookup for omitted write locale, got %d", users.LookupCount())
+	}
+
+	// 2. Explicit Locale overrides recipient profile locale without issuing a DirectoryReader lookup.
+	explicitRes, err := svc.CreateTemplatedInboxItem(ctx, public.CreateTemplatedInboxItemInput{
+		RecipientUserID: userID,
+		Category:        public.CategorySecurity,
+		Severity:        public.SeverityWarning,
+		Locale:          public.LocaleJaJP,
+		Payload: public.SecurityAlertInboxPayload{
+			AlertKind:     public.SecurityAlertPasskeyAdded,
+			OccurredAtUTC: "2026-12-08T12:00:00Z",
+		},
+	})
+	if err != nil || explicitRes.Item == nil {
+		t.Fatalf("CreateTemplatedInboxItem(explicit locale): res=%+v err=%v", explicitRes, err)
+	}
+	if explicitRes.Item.Locale != public.LocaleJaJP || explicitRes.Item.Title == res.Item.Title {
+		t.Fatalf("expected explicit ja-JP snapshot distinct from zh-CN, got %+v", explicitRes.Item)
+	}
+	if users.LookupCount() != 1 {
+		t.Fatalf("expected explicit write locale to skip DirectoryReader lookup, got %d", users.LookupCount())
+	}
+
+	// 3. CreateTemplatedInboxItemInTx stays transaction-safe: omitted Locale falls back to DefaultLocale without IAM lookup.
+	var inTxRes public.CreateInboxItemResult
+	if txErr := txRunner.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		var createErr error
+		inTxRes, createErr = svc.CreateTemplatedInboxItemInTx(txCtx, tx, public.CreateTemplatedInboxItemInput{
+			RecipientUserID: userID,
+			Category:        public.CategorySecurity,
+			Severity:        public.SeverityWarning,
+			Payload: public.SecurityAlertInboxPayload{
+				AlertKind:     public.SecurityAlertPasskeyAdded,
+				OccurredAtUTC: "2026-12-08T12:00:00Z",
+			},
+		})
+		return createErr
+	}); txErr != nil || inTxRes.Item == nil {
+		t.Fatalf("CreateTemplatedInboxItemInTx(omitted locale): res=%+v err=%v", inTxRes, txErr)
+	}
+	if inTxRes.Item.Locale != public.LocaleEnUS {
+		t.Fatalf("expected InTx omitted locale fallback en-US, got %q", inTxRes.Item.Locale)
+	}
+	if users.LookupCount() != 1 {
+		t.Fatalf("expected 0 DirectoryReader lookups inside CreateTemplatedInboxItemInTx, got %d", users.LookupCount())
+	}
 }
 
 func findInboxItemByID(t *testing.T, items []public.InboxItem, id public.InboxItemID) public.InboxItem {

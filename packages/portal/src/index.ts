@@ -167,7 +167,13 @@ export {
   type ScopeLabelResolver,
   type ScopeLabelResolvers,
 } from './shared/api/scopes';
-export { TEAM_ID_HEADER, createPortalTransport, portalTransport } from './shared/api/transport';
+export {
+  ACCEPT_LANGUAGE_HEADER,
+  TEAM_ID_HEADER,
+  createPortalTransport,
+  localeHeaderInterceptor,
+  portalTransport,
+} from './shared/api/transport';
 
 export {
   AUTH_METHOD_EMAIL_OTP,

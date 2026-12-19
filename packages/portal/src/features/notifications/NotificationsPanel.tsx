@@ -88,7 +88,7 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
   const readState = filter === 'unread' ? ReadStateFilter.UNREAD : ReadStateFilter.UNSPECIFIED;
 
   const inboxQuery = useQuery({
-    queryKey: [...portalQueryKeys.inbox(pageToken), filter] as const,
+    queryKey: [...portalQueryKeys.inbox(pageToken), filter, locale] as const,
     queryFn: () =>
       notificationClient.listInboxItems({
         readState,
