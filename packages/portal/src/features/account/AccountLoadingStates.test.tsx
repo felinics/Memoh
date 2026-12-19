@@ -156,7 +156,7 @@ describe('Account and InvitePage loading states', () => {
     expect(screen.queryByRole('button', { name: 'Set up TOTP' })).toBeNull();
 
     resolvePendingEmail({
-      pending: { requestId: 'req_1', newEmail: 'new@example.com', requiresOldEmailConfirm: false },
+      pending: { requestId: 'req_1', newEmail: 'new@example.com' },
     });
     resolveMfa({ hasPassword: true, totpEnabled: true, recoveryCodesRemaining: 5 });
 

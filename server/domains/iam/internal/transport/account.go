@@ -437,7 +437,7 @@ func (h *AccountHandler) UnlinkOAuthIdentity(ctx context.Context, req *iamv1.Unl
 	return &iamv1.UnlinkOAuthIdentityResponse{}, nil
 }
 
-// BeginEmailChange starts a short-lived primary email change.
+// BeginEmailChange starts a short-lived email address change.
 func (h *AccountHandler) BeginEmailChange(ctx context.Context, req *iamv1.BeginEmailChangeRequest) (*iamv1.BeginEmailChangeResponse, error) {
 	actor, err := factorActor(ctx)
 	if err != nil {
@@ -448,9 +448,8 @@ func (h *AccountHandler) BeginEmailChange(ctx context.Context, req *iamv1.BeginE
 		return nil, err
 	}
 	return sensitiveResponse(ctx, &iamv1.BeginEmailChangeResponse{
-		RequestId:                    public.FormatEmailChangeID(out.RequestID),
-		RequiresOldEmailConfirmation: out.RequiresOldEmailConfirmation,
-		ExpiresAt:                    timestamppb.New(out.ExpiresAt),
+		RequestId: public.FormatEmailChangeID(out.RequestID),
+		ExpiresAt: timestamppb.New(out.ExpiresAt),
 	}), nil
 }
 
@@ -484,7 +483,6 @@ func (h *AccountHandler) ConfirmEmailChange(ctx context.Context, req *iamv1.Conf
 	out, err := h.identity.ConfirmEmailChange(ctx, actor, public.EmailChangeProof{
 		RequestID: id,
 		NewCode:   req.GetNewEmailCode(),
-		OldCode:   req.GetOldEmailCode(),
 	})
 	if err != nil {
 		return nil, err
@@ -506,7 +504,7 @@ func (h *AccountHandler) AbortPendingEmailChange(ctx context.Context, _ *iamv1.A
 	return sensitiveResponse(ctx, &iamv1.AbortPendingEmailChangeResponse{}), nil
 }
 
-// CancelEmailChange redeems a private capability mailed to the previous primary address.
+// CancelEmailChange redeems a private capability mailed to the previous email address.
 func (h *AccountHandler) CancelEmailChange(ctx context.Context, req *iamv1.CancelEmailChangeRequest) (*iamv1.CancelEmailChangeResponse, error) {
 	if err := h.identity.CancelEmailChange(ctx, req.GetCancelToken(), httpkit.RequestMetaFromContext(ctx).ClientIP); err != nil {
 		return nil, err

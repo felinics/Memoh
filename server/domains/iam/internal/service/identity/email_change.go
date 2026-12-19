@@ -32,7 +32,7 @@ const (
 	emailChangeAlertTTL            = 24 * time.Hour
 )
 
-// BeginEmailChange starts a strong or double-confirmation mailbox change after fresh step-up.
+// BeginEmailChange starts a mailbox change after fresh step-up verification.
 // Rate-limiting happens before opening any PG FOR UPDATE transaction.
 func (s *Service) BeginEmailChange(ctx context.Context, actor public.SessionActor, rawEmail, clientIP string) (public.EmailChange, error) {
 	if !s.mailer.CanEnqueue() {
@@ -85,7 +85,7 @@ func (s *Service) beginEmailChangeTx(
 		return public.EmailChange{}, err
 	}
 	ttl := s.settings.EmailChangeTTLOrDefault()
-	changeAgg, err := domain.NewEmailChange(uuid.NewV4(), user.ID, user.EmailNormalized, email, session.AAL != shared.AAL2, ttl, now)
+	changeAgg, err := domain.NewEmailChange(uuid.NewV4(), user.ID, user.EmailNormalized, email, ttl, now)
 	if err != nil {
 		return public.EmailChange{}, err
 	}
@@ -132,10 +132,6 @@ func (s *Service) stageEmailChangeTx(ctx context.Context, tx db.GlobalTx, user p
 	locale := s.locale.Normalize(user.Locale)
 	cancelURL := s.settings.PublicBaseURL + s.settings.EmailChangeCancelPathOrDefault() + "#" + token
 
-	oldConfirm, oldAlert, err := s.prepareOldEmailChangeNotice(&change, user, locale, masked, cancelURL, validMinutes, now)
-	if err != nil {
-		return err
-	}
 	if err := s.emailChanges.InsertEmailChange(ctx, tx, change); err != nil {
 		return err
 	}
@@ -148,36 +144,8 @@ func (s *Service) stageEmailChangeTx(ctx context.Context, tx db.GlobalTx, user p
 		VerifyCode:     crypto.NewBearer(newCode),
 		ValidMinutes:   validMinutes,
 	}
-	return s.mailer.EnqueueEmailChangeBundleTx(ctx, tx, "begin_email_change", newConfirm, oldConfirm, oldAlert)
-}
-
-func (s *Service) prepareOldEmailChangeNotice(
-	change *domain.EmailChangeRecord,
-	user public.User,
-	locale, masked, cancelURL string,
-	validMinutes int,
-	now time.Time,
-) (*iamspi.EmailChangeConfirmMail, *iamspi.SecurityAlertMail, error) {
-	dedupKey := emailChangeDedupPrefix + change.RequestID.String() + ":" + emailChangeSideOld
-	if change.RequiresOldEmailConfirmation {
-		oldCode, err := crypto.RandomDigits(emailChangeCodeDigits)
-		if err != nil {
-			return nil, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate email change code")
-		}
-		change.OldCodeHMAC = s.emailChangeHMAC(change.RequestID, emailChangeSideOld, user.EmailNormalized, oldCode)
-		return &iamspi.EmailChangeConfirmMail{
-			DedupKey:       dedupKey,
-			ToEmail:        user.Email,
-			Locale:         locale,
-			NewEmailMasked: masked,
-			ExpiresAt:      change.ExpiresAt,
-			VerifyCode:     crypto.NewBearer(oldCode),
-			CancelURL:      crypto.NewBearer(cancelURL),
-			ValidMinutes:   validMinutes,
-		}, nil, nil
-	}
-	return nil, &iamspi.SecurityAlertMail{
-		DedupKey:       dedupKey,
+	oldAlert := iamspi.SecurityAlertMail{
+		DedupKey:       emailChangeDedupPrefix + change.RequestID.String() + ":" + emailChangeSideOld,
 		ToEmail:        user.Email,
 		Locale:         locale,
 		AlertKind:      public.SecurityAlertEmailChangeRequested,
@@ -185,7 +153,8 @@ func (s *Service) prepareOldEmailChangeNotice(
 		OccurredAtUTC:  now.UTC().Format(time.RFC3339),
 		ExpiresAt:      change.ExpiresAt,
 		CancelURL:      crypto.NewBearer(cancelURL),
-	}, nil
+	}
+	return s.mailer.EnqueueEmailChangeBundleTx(ctx, tx, "begin_email_change", newConfirm, oldAlert)
 }
 
 // GetPendingEmailChange returns the authenticated customer's active, unexpired email change request.
@@ -211,7 +180,7 @@ func (s *Service) GetPendingEmailChange(ctx context.Context, userID public.UserI
 	return pending, found, nil
 }
 
-// ConfirmEmailChange verifies both required proofs and atomically cuts over email and sessions.
+// ConfirmEmailChange verifies the new-mailbox proof and atomically cuts over email and sessions.
 func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionActor, proof public.EmailChangeProof) (public.RotatedSession, error) {
 	if !s.mailer.CanEnqueue() {
 		s.mailer.LogUnavailable(ctx, "confirm_email_change", slog.String("user_id", actor.UserID.String()))
@@ -238,9 +207,8 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionAc
 		if confirmErr := changeAgg.CanConfirm(user.EmailNormalized, now); confirmErr != nil {
 			return confirmErr
 		}
-		oldOK := !row.RequiresOldEmailConfirmation || crypto.ConstantTimeEqual(row.OldCodeHMAC, s.emailChangeHMAC(row.RequestID, emailChangeSideOld, row.OldEmail, proof.OldCode))
 		newOK := crypto.ConstantTimeEqual(row.NewCodeHMAC, s.emailChangeHMAC(row.RequestID, emailChangeSideNew, row.NewEmail, proof.NewCode))
-		if completeErr := changeAgg.Complete(user.EmailNormalized, oldOK, newOK, now); completeErr != nil {
+		if completeErr := changeAgg.Complete(user.EmailNormalized, newOK, now); completeErr != nil {
 			denied = true
 			return s.emailChanges.IncrementEmailChangeAttempts(txCtx, tx, row.RequestID)
 		}

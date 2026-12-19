@@ -12,7 +12,7 @@
     "summary": {
       "email_change_collision": "收到一次账号邮箱换绑尝试，但目标邮箱已被其他账号占用，申请已自动拒绝。",
       "email_change_requested": "有人请求将您的登录邮箱更改为 {new_email}。",
-      "email_changed": "您的主登录邮箱已成功变更为 {new_email}。",
+      "email_changed": "您的登录邮箱已成功变更为 {new_email}。",
       "oauth_linked": "已关联第三方登录方式：{provider}。",
       "oauth_unlinked": "已解除第三方登录方式：{provider}。",
       "passkey_added": "您的账号已新增一把通行密钥（Passkey）。",

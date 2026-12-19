@@ -2196,12 +2196,11 @@ func (x *BeginEmailChangeRequest) GetNewEmail() string {
 }
 
 type BeginEmailChangeResponse struct {
-	state                        protoimpl.MessageState `protogen:"open.v1"`
-	RequestId                    string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	RequiresOldEmailConfirmation bool                   `protobuf:"varint,2,opt,name=requires_old_email_confirmation,json=requiresOldEmailConfirmation,proto3" json:"requires_old_email_confirmation,omitempty"`
-	ExpiresAt                    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BeginEmailChangeResponse) Reset() {
@@ -2239,13 +2238,6 @@ func (x *BeginEmailChangeResponse) GetRequestId() string {
 		return x.RequestId
 	}
 	return ""
-}
-
-func (x *BeginEmailChangeResponse) GetRequiresOldEmailConfirmation() bool {
-	if x != nil {
-		return x.RequiresOldEmailConfirmation
-	}
-	return false
 }
 
 func (x *BeginEmailChangeResponse) GetExpiresAt() *timestamppb.Timestamp {
@@ -2339,7 +2331,6 @@ type ConfirmEmailChangeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	NewEmailCode  string                 `protobuf:"bytes,2,opt,name=new_email_code,json=newEmailCode,proto3" json:"new_email_code,omitempty"`
-	OldEmailCode  *string                `protobuf:"bytes,3,opt,name=old_email_code,json=oldEmailCode,proto3,oneof" json:"old_email_code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2384,13 +2375,6 @@ func (x *ConfirmEmailChangeRequest) GetRequestId() string {
 func (x *ConfirmEmailChangeRequest) GetNewEmailCode() string {
 	if x != nil {
 		return x.NewEmailCode
-	}
-	return ""
-}
-
-func (x *ConfirmEmailChangeRequest) GetOldEmailCode() string {
-	if x != nil && x.OldEmailCode != nil {
-		return *x.OldEmailCode
 	}
 	return ""
 }
@@ -2696,22 +2680,19 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\"\x1d\n" +
 	"\x1bUnlinkOAuthIdentityResponse\"6\n" +
 	"\x17BeginEmailChangeRequest\x12\x1b\n" +
-	"\tnew_email\x18\x01 \x01(\tR\bnewEmail\"\xbb\x01\n" +
+	"\tnew_email\x18\x01 \x01(\tR\bnewEmail\"\x9b\x01\n" +
 	"\x18BeginEmailChangeResponse\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12E\n" +
-	"\x1frequires_old_email_confirmation\x18\x02 \x01(\bR\x1crequiresOldEmailConfirmation\x129\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x129\n" +
 	"\n" +
-	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x1e\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAtJ\x04\b\x02\x10\x03R\x1frequires_old_email_confirmation\"\x1e\n" +
 	"\x1cGetPendingEmailChangeRequest\"[\n" +
 	"\x1dGetPendingEmailChangeResponse\x12:\n" +
-	"\apending\x18\x01 \x01(\v2 .memoh.iam.v1.PendingEmailChangeR\apending\"\x9e\x01\n" +
+	"\apending\x18\x01 \x01(\v2 .memoh.iam.v1.PendingEmailChangeR\apending\"v\n" +
 	"\x19ConfirmEmailChangeRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12$\n" +
-	"\x0enew_email_code\x18\x02 \x01(\tR\fnewEmailCode\x12)\n" +
-	"\x0eold_email_code\x18\x03 \x01(\tH\x00R\foldEmailCode\x88\x01\x01B\x11\n" +
-	"\x0f_old_email_code\"\x1c\n" +
+	"\x0enew_email_code\x18\x02 \x01(\tR\fnewEmailCodeJ\x04\b\x03\x10\x04R\x0eold_email_code\"\x1c\n" +
 	"\x1aConfirmEmailChangeResponse\"=\n" +
 	"\x18CancelEmailChangeRequest\x12!\n" +
 	"\fcancel_token\x18\x01 \x01(\tR\vcancelToken\"\x1b\n" +
@@ -2913,7 +2894,6 @@ func file_memoh_iam_v1_account_proto_init() {
 	file_memoh_iam_v1_types_proto_init()
 	file_memoh_iam_v1_account_proto_msgTypes[2].OneofWrappers = []any{}
 	file_memoh_iam_v1_account_proto_msgTypes[36].OneofWrappers = []any{}
-	file_memoh_iam_v1_account_proto_msgTypes[52].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

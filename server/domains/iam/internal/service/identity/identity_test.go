@@ -2,6 +2,7 @@ package identity_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -157,7 +158,7 @@ func TestCancelEmailChangeBumpsCredentialsRevokedAt(t *testing.T) {
 		t.Fatalf("GenerateStructuredToken: %v", err)
 	}
 	reqID := uuid.NewV7()
-	changeAgg, err := domain.NewEmailChange(reqID, user.ID, user.EmailNormalized, "attacker@example.com", false, 30*time.Minute, currentNow.Add(-time.Minute))
+	changeAgg, err := domain.NewEmailChange(reqID, user.ID, user.EmailNormalized, "attacker@example.com", 30*time.Minute, currentNow.Add(-time.Minute))
 	if err != nil {
 		t.Fatalf("NewEmailChange: %v", err)
 	}
@@ -386,6 +387,147 @@ func TestBeginEmailChangeIndependentRateLimitBuckets(t *testing.T) {
 	}
 	_, err = svc.BeginEmailChange(t.Context(), actorE, "ip-target-4@example.net", sharedIP)
 	_ = apperrtest.RequireError(t, err, apperr.KindRateLimited, public.CodeRateLimited)
+}
+
+func TestEmailChangeUnifiedFlowForAAL1AndAAL2(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		aal  string
+	}{
+		{name: "aal1_session", aal: shared.AAL1},
+		{name: "aal2_session", aal: shared.AAL2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			now := iamtest.DefaultNow()
+			user := iamtest.NewTestUser(func(u *public.User) {
+				u.Email, u.EmailNormalized = "old@example.com", "old@example.com"
+			})
+			taken := iamtest.NewTestUser(func(u *public.User) {
+				u.Email, u.EmailNormalized = "taken@example.com", "taken@example.com"
+			})
+			sess := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+				s.AAL = tc.aal
+				s.ExpiresAt = now.Add(time.Hour)
+				s.StepUpVerifiedAt = &now
+			})
+			otherSess := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+				s.AAL = tc.aal
+				s.ExpiresAt = now.Add(time.Hour)
+			})
+			st := iamtest.NewMemStore()
+			st.Users.Seed(user, taken)
+			st.Sessions.Seed(sess, otherSess)
+
+			fakeMailer := &iamtest.FakeOutboundMailer{}
+			enq := jobstest.NewFakeEnqueuer(jobs.NewRegistry())
+			pub := &eventstest.FakePublisher{}
+			clock := shared.NewClock(func() time.Time { return now })
+			settings := shared.CustomerSettings{
+				PublicBaseURL: "https://api.example.com",
+				OTPPepper:     config.NewSecret("test-otp-pepper-32-characters-long"),
+				StepUpWindow:  5 * time.Minute,
+			}
+			mailer := shared.NewOutboundMailer(fakeMailer, enq, nil)
+			security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+			rates := shared.NewRateGuard(redistest.NewFakeRateLimiter(true), nil, shared.RateLimitSettings{
+				PublicPerIP:    20,
+				PublicPerEmail: 20,
+			})
+			sessions := shared.NewSessionHelper(&dbtest.FakeGlobalTransactor{}, st.Repositories(), security, mailer, rates, clock, settings)
+			svc := identity.New(identity.Deps{
+				Users:        st.Users,
+				SessionRepo:  st.Sessions,
+				EmailChanges: st.EmailChanges,
+				Events:       pub,
+				Sessions:     sessions,
+				Security:     security,
+				Mailer:       mailer,
+				Rates:        rates,
+				Clock:        clock,
+				Settings:     settings,
+			})
+
+			actor := public.SessionActor{UserID: user.ID, SessionID: sess.ID}
+
+			// 1. Anti-enumeration collision publishes SecurityAlertEmailChangeCollision without staging a change or sending codes.
+			coll, err := svc.BeginEmailChange(t.Context(), actor, taken.Email, "198.51.100.1")
+			if err != nil || coll.RequestID == uuid.Nil() {
+				t.Fatalf("BeginEmailChange(collision) = (%+v, %v)", coll, err)
+			}
+			if len(fakeMailer.EmailChangeConfirms()) != 0 || len(fakeMailer.SecurityAlerts()) != 0 {
+				t.Fatalf("collision unexpectedly prepared emails: confirms=%d alerts=%d", len(fakeMailer.EmailChangeConfirms()), len(fakeMailer.SecurityAlerts()))
+			}
+			if len(pub.Events) != 1 || pub.Events[0].Type != public.EventSecurityAlertV1 {
+				t.Fatalf("expected 1 collision SecurityAlertV1 event, got %+v", pub.Events)
+			}
+
+			// 2. Unified flow sends exactly 1 verification code to the NEW email and 1 #mc_ecc_ cancelable security alert to the OLD email.
+			beginOut, err := svc.BeginEmailChange(t.Context(), actor, "  New@Example.NET ", "198.51.100.1")
+			if err != nil || beginOut.RequestID == uuid.Nil() {
+				t.Fatalf("BeginEmailChange = (%+v, %v)", beginOut, err)
+			}
+			confirms := fakeMailer.EmailChangeConfirms()
+			alerts := fakeMailer.SecurityAlerts()
+			if len(confirms) != 1 || confirms[0].ToEmail != "new@example.net" || confirms[0].VerifyCode.Reveal() == "" {
+				t.Fatalf("expected 1 confirm mail to new@example.net, got %+v", confirms)
+			}
+			if len(alerts) != 1 || alerts[0].ToEmail != "old@example.com" || alerts[0].AlertKind != public.SecurityAlertEmailChangeRequested ||
+				!strings.Contains(alerts[0].CancelURL.Reveal(), public.EmailChangeCancelPath+"#mc_ecc_") {
+				t.Fatalf("expected 1 cancelable SecurityAlertEmailChangeRequested to old@example.com, got %+v", alerts)
+			}
+
+			pending, found, err := svc.GetPendingEmailChange(t.Context(), user.ID)
+			if err != nil || !found || pending.RequestID != beginOut.RequestID || pending.NewEmail != "new@example.net" {
+				t.Fatalf("GetPendingEmailChange = (%+v, %v, %v)", pending, found, err)
+			}
+
+			// 3. Wrong code increments attempts and rejects; valid new-email code completes cutover, revokes other sessions, rotates cookie, and alerts old mailbox.
+			_, badErr := svc.ConfirmEmailChange(t.Context(), actor, public.EmailChangeProof{
+				RequestID: beginOut.RequestID,
+				NewCode:   "000000",
+			})
+			_ = apperrtest.RequireError(t, badErr, apperr.KindUnauthenticated, public.CodeEmailChangeInvalid)
+
+			rotated, err := svc.ConfirmEmailChange(t.Context(), actor, public.EmailChangeProof{
+				RequestID: beginOut.RequestID,
+				NewCode:   confirms[0].VerifyCode.Reveal(),
+			})
+			if err != nil || rotated.Token == "" {
+				t.Fatalf("ConfirmEmailChange = (%+v, %v)", rotated, err)
+			}
+			if st.Sessions.RevokeCalls() == 0 {
+				t.Fatal("ConfirmEmailChange did not revoke other sessions")
+			}
+			alerts = fakeMailer.SecurityAlerts()
+			if len(alerts) != 2 || alerts[1].ToEmail != "old@example.com" || alerts[1].AlertKind != public.SecurityAlertEmailChanged {
+				t.Fatalf("expected SecurityAlertEmailChanged to old@example.com, got %+v", alerts)
+			}
+
+			// 4. Five wrong attempts permanently lock out a subsequent pending change even with the right code.
+			lockOut, err := svc.BeginEmailChange(t.Context(), actor, "locked@example.net", "198.51.100.1")
+			if err != nil {
+				t.Fatalf("BeginEmailChange(lockout) failed: %v", err)
+			}
+			lockConfirms := fakeMailer.EmailChangeConfirms()
+			lockCode := lockConfirms[len(lockConfirms)-1].VerifyCode.Reveal()
+			for range domain.DefaultEmailChangeMaxTries {
+				_, tryErr := svc.ConfirmEmailChange(t.Context(), actor, public.EmailChangeProof{
+					RequestID: lockOut.RequestID,
+					NewCode:   "999999",
+				})
+				_ = apperrtest.RequireError(t, tryErr, apperr.KindUnauthenticated, public.CodeEmailChangeInvalid)
+			}
+			_, lockedErr := svc.ConfirmEmailChange(t.Context(), actor, public.EmailChangeProof{
+				RequestID: lockOut.RequestID,
+				NewCode:   lockCode,
+			})
+			_ = apperrtest.RequireError(t, lockedErr, apperr.KindUnauthenticated, public.CodeEmailChangeInvalid)
+		})
+	}
 }
 
 func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {

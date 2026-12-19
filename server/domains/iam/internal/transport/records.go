@@ -151,13 +151,10 @@ func toProtoPasskey(key public.Passkey) *iamv1.Passkey {
 
 func toProtoPendingEmailChange(p public.PendingEmailChange) *iamv1.PendingEmailChange {
 	return &iamv1.PendingEmailChange{
-		RequestId:               public.FormatEmailChangeID(p.RequestID),
-		NewEmail:                p.NewEmail,
-		RequiresOldEmailConfirm: p.RequiresOldEmailConfirm,
-		OldEmailConfirmedAt:     timestamp(p.OldEmailConfirmedAt),
-		NewEmailConfirmedAt:     timestamp(p.NewEmailConfirmedAt),
-		ExpiresAt:               timestamppb.New(p.ExpiresAt),
-		CreatedAt:               timestamppb.New(p.CreatedAt),
+		RequestId: public.FormatEmailChangeID(p.RequestID),
+		NewEmail:  p.NewEmail,
+		ExpiresAt: timestamppb.New(p.ExpiresAt),
+		CreatedAt: timestamppb.New(p.CreatedAt),
 	}
 }
 

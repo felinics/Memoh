@@ -414,11 +414,10 @@ func (r *EmailChangeRepo) GetPendingEmailChangeByUser(_ context.Context, _ db.Gl
 	for _, c := range r.changes {
 		if c.UserID == userID && c.Status == domain.EmailChangeStatusPending && c.ExpiresAt.After(now) {
 			return public.PendingEmailChange{
-				RequestID:               c.RequestID,
-				NewEmail:                c.NewEmail,
-				RequiresOldEmailConfirm: c.RequiresOldEmailConfirmation,
-				ExpiresAt:               c.ExpiresAt,
-				CreatedAt:               c.CreatedAt,
+				RequestID: c.RequestID,
+				NewEmail:  c.NewEmail,
+				ExpiresAt: c.ExpiresAt,
+				CreatedAt: c.CreatedAt,
 			}, true, nil
 		}
 	}

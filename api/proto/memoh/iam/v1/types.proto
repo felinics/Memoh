@@ -144,11 +144,11 @@ message OAuthIdentity {
 
 // PendingEmailChange describes an in-flight customer email address change request.
 message PendingEmailChange {
+  reserved 3, 4, 5;
+  reserved "requires_old_email_confirm", "old_email_confirmed_at", "new_email_confirmed_at";
+
   string request_id = 1;
   string new_email = 2;
-  bool requires_old_email_confirm = 3;
-  google.protobuf.Timestamp old_email_confirmed_at = 4;
-  google.protobuf.Timestamp new_email_confirmed_at = 5;
   google.protobuf.Timestamp expires_at = 6;
   google.protobuf.Timestamp created_at = 7;
 }

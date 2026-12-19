@@ -28,8 +28,7 @@ func (s *Store) InsertEmailChange(ctx context.Context, tx db.GlobalTx, change do
 	}
 	return storeError(s.q.InsertEmailChange(ctx, conn, sqlcgen.InsertEmailChangeParams{
 		ID: change.RequestID, UserID: change.UserID.UUID(), OldEmailNormalized: change.OldEmail, NewEmailNormalized: change.NewEmail,
-		RequiresOldEmailConfirm: change.RequiresOldEmailConfirmation, OldEmailCodeHmac: change.OldCodeHMAC, NewEmailCodeHmac: change.NewCodeHMAC,
-		CancelTokenSha256: change.CancelDigest, ExpiresAt: change.ExpiresAt, CreatedAt: change.CreatedAt,
+		NewEmailCodeHmac: change.NewCodeHMAC, CancelTokenSha256: change.CancelDigest, ExpiresAt: change.ExpiresAt, CreatedAt: change.CreatedAt,
 	}), "failed to insert email change")
 }
 
@@ -46,25 +45,22 @@ func (s *Store) GetPendingEmailChangeByUser(ctx context.Context, r db.GlobalRead
 		return public.PendingEmailChange{}, false, storeError(err, "failed to query pending email change")
 	}
 	return public.PendingEmailChange{
-		RequestID:               row.ID,
-		NewEmail:                row.NewEmailNormalized,
-		RequiresOldEmailConfirm: row.RequiresOldEmailConfirm,
-		OldEmailConfirmedAt:     row.OldEmailConfirmedAt,
-		NewEmailConfirmedAt:     row.NewEmailConfirmedAt,
-		ExpiresAt:               row.ExpiresAt,
-		CreatedAt:               row.CreatedAt,
+		RequestID: row.ID,
+		NewEmail:  row.NewEmailNormalized,
+		ExpiresAt: row.ExpiresAt,
+		CreatedAt: row.CreatedAt,
 	}, true, nil
 }
 
 // LockEmailChange locks an email change belonging to the specified customer.
 func (s *Store) LockEmailChange(ctx context.Context, tx db.GlobalTx, user public.UserID, id uuid.UUID) (domain.EmailChangeRecord, error) {
 	row, err := s.q.LockEmailChange(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.LockEmailChangeParams{ID: id, UserID: user.UUID()})
-	info := public.EmailChange{RequestID: row.ID, RequiresOldEmailConfirmation: row.RequiresOldEmailConfirm, ExpiresAt: row.ExpiresAt}
+	info := public.EmailChange{RequestID: row.ID, ExpiresAt: row.ExpiresAt}
 	return domain.EmailChangeRecord{
 		EmailChange: info,
 		UserID:      user, OldEmail: row.OldEmailNormalized, NewEmail: row.NewEmailNormalized,
-		OldCodeHMAC: row.OldEmailCodeHmac, NewCodeHMAC: row.NewEmailCodeHmac,
-		Status: row.Status, Attempts: row.Attempts, MaxAttempts: row.MaxAttempts,
+		NewCodeHMAC: row.NewEmailCodeHmac,
+		Status:      row.Status, Attempts: row.Attempts, MaxAttempts: row.MaxAttempts,
 	}, notFoundOrStoreError(err, public.CodeEmailChangeInvalid, "email change not found", "failed to lock email change")
 }
 
@@ -79,7 +75,7 @@ func (s *Store) IncrementEmailChangeAttempts(ctx context.Context, tx db.GlobalTx
 	return storeError(s.q.IncrementEmailChangeAttempts(ctx, raw.UnwrapGlobalTx(tx), id), "failed to record email change attempt")
 }
 
-// CompleteEmailChange updates the address, marks both proofs consumed, and expires old challenges.
+// CompleteEmailChange updates the address, marks the request completed, and expires old challenges.
 func (s *Store) CompleteEmailChange(ctx context.Context, tx db.GlobalTx, change domain.EmailChangeRecord, now time.Time) error {
 	conn := raw.UnwrapGlobalTx(tx)
 	err := s.q.UpdateCustomerEmail(ctx, conn, sqlcgen.UpdateCustomerEmailParams{
@@ -89,7 +85,7 @@ func (s *Store) CompleteEmailChange(ctx context.Context, tx db.GlobalTx, change 
 		return apperr.New(apperr.KindConflict, public.CodeEmailUnavailable, "email address is unavailable")
 	}
 	if err != nil {
-		return storeError(err, "failed to change primary email")
+		return storeError(err, "failed to change email address")
 	}
 	if err := s.q.CompleteEmailChange(ctx, conn, sqlcgen.CompleteEmailChangeParams{ID: change.RequestID, CompletedAt: &now}); err != nil {
 		return storeError(err, "failed to complete email change")

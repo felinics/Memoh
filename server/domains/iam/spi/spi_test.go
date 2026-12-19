@@ -378,7 +378,6 @@ func TestOutboundMailerIntentsFailClosedOnPlainJSONMarshal(t *testing.T) {
 				NewEmailMasked: "n***@example.com",
 				ExpiresAt:      now,
 				VerifyCode:     crypto.NewBearer("654321"),
-				CancelURL:      crypto.NewBearer("https://app.example.com/cancel#secret"),
 				ValidMinutes:   15,
 			},
 		},

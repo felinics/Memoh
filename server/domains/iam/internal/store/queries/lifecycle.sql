@@ -1,7 +1,7 @@
 -- name: InsertEmailChange :exec
 INSERT INTO public.iam_email_change_requests (id, user_id, old_email_normalized, new_email_normalized,
-    requires_old_email_confirm, old_email_code_hmac, new_email_code_hmac, cancel_token_sha256, status, expires_at, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $9, $10);
+    new_email_code_hmac, cancel_token_sha256, status, expires_at, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8);
 
 -- name: CancelPendingEmailChanges :exec
 UPDATE public.iam_email_change_requests SET status = 'CANCELED' WHERE user_id = $1 AND status = 'PENDING';
@@ -13,15 +13,18 @@ WHERE user_id = $1 AND status = 'PENDING'
 RETURNING id;
 
 -- name: GetPendingEmailChangeByUser :one
-SELECT id, user_id, old_email_normalized, new_email_normalized, requires_old_email_confirm,
-       old_email_confirmed_at, new_email_confirmed_at, status, expires_at, created_at
+SELECT id, user_id, old_email_normalized, new_email_normalized,
+       status, expires_at, created_at
 FROM public.iam_email_change_requests
 WHERE user_id = $1 AND status = 'PENDING' AND expires_at > $2
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: LockEmailChange :one
-SELECT id, user_id, old_email_normalized, new_email_normalized, requires_old_email_confirm, old_email_code_hmac, old_email_confirmed_at, new_email_code_hmac, new_email_confirmed_at, cancel_token_sha256, attempts, max_attempts, status, expires_at, created_at, completed_at FROM public.iam_email_change_requests WHERE id = $1 AND user_id = $2 FOR UPDATE;
+SELECT id, user_id, old_email_normalized, new_email_normalized, new_email_code_hmac, cancel_token_sha256, attempts, max_attempts, status, expires_at, created_at, completed_at
+FROM public.iam_email_change_requests
+WHERE id = $1 AND user_id = $2
+FOR UPDATE;
 
 -- name: FindEmailChangeByCancelDigest :one
 SELECT id, user_id FROM public.iam_email_change_requests WHERE cancel_token_sha256 = $1 AND status = 'PENDING';
@@ -30,9 +33,8 @@ SELECT id, user_id FROM public.iam_email_change_requests WHERE cancel_token_sha2
 UPDATE public.iam_email_change_requests SET attempts = attempts + 1 WHERE id = $1;
 
 -- name: CompleteEmailChange :exec
-UPDATE public.iam_email_change_requests SET status = 'COMPLETED', completed_at = sqlc.arg(completed_at),
-    new_email_confirmed_at = sqlc.arg(completed_at),
-    old_email_confirmed_at = CASE WHEN requires_old_email_confirm THEN sqlc.arg(completed_at)::timestamptz ELSE NULL END
+UPDATE public.iam_email_change_requests
+SET status = 'COMPLETED', completed_at = sqlc.arg(completed_at)
 WHERE id = $1;
 
 -- name: CancelEmailChange :exec

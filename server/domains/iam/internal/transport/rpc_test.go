@@ -236,11 +236,11 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 	}
 	changeID := uuid.NewV7()
 	stub.pendingChange = &public.PendingEmailChange{
-		RequestID: changeID, NewEmail: "new@memoh.ai", RequiresOldEmailConfirm: true,
+		RequestID: changeID, NewEmail: "new@memoh.ai",
 		ExpiresAt: now.Add(20 * time.Minute), CreatedAt: now,
 	}
 	gotPending, err := accountClient.GetPendingEmailChange(ownerCtx(), &iamv1.GetPendingEmailChangeRequest{})
-	if err != nil || gotPending.GetPending().GetRequestId() != public.FormatEmailChangeID(changeID) || gotPending.GetPending().GetNewEmail() != "new@memoh.ai" || !gotPending.GetPending().GetRequiresOldEmailConfirm() {
+	if err != nil || gotPending.GetPending().GetRequestId() != public.FormatEmailChangeID(changeID) || gotPending.GetPending().GetNewEmail() != "new@memoh.ai" {
 		t.Fatalf("populated GetPendingEmailChange failed: resp=%+v err=%v", gotPending, err)
 	}
 }

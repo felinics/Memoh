@@ -210,7 +210,7 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 	_, err = f.adminRW.RawPool().Exec(ctx, `DELETE FROM public.iam_personal_access_tokens WHERE false`)
 	dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
 
-	// 2. Verify Down -> Up reversibility of the latest admin revocation grants migration on role_migrator.
+	// 2. Verify Down -> Up reversibility of the admin revocation grants migration on role_migrator.
 	connCfg, err := pgx.ParseConfig(f.testDB.Migrator)
 	okResult(t, err)
 	sqlDB := stdlib.OpenDB(*connCfg)
@@ -219,13 +219,36 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, goose.WithAllowOutofOrder(true))
 	okResult(t, err)
 
-	downRes, err := provider.Down(ctx)
-	okResult(t, err)
-	if downRes == nil || downRes.Source == nil || !strings.Contains(downRes.Source.Path, "iam_admin_revocation_grants") {
-		t.Fatalf("expected Down to roll back iam_admin_revocation_grants, got %+v", downRes)
+	sources := provider.ListSources()
+	var prevVersion int64
+	foundGrantsMigration := false
+	for idx, src := range sources {
+		if strings.Contains(src.Path, "iam_admin_revocation_grants") {
+			foundGrantsMigration = true
+			if idx > 0 {
+				prevVersion = sources[idx-1].Version
+			}
+			break
+		}
+	}
+	if !foundGrantsMigration {
+		t.Fatalf("expected iam_admin_revocation_grants migration in sources, got %d sources", len(sources))
 	}
 
-	// After Down, role_admin_rw must lose UPDATE on iam_personal_access_tokens and iam_device_authorizations.
+	downResults, err := provider.DownTo(ctx, prevVersion)
+	okResult(t, err)
+	rolledBackGrants := false
+	for _, res := range downResults {
+		if res != nil && res.Source != nil && strings.Contains(res.Source.Path, "iam_admin_revocation_grants") {
+			rolledBackGrants = true
+			break
+		}
+	}
+	if !rolledBackGrants {
+		t.Fatalf("expected DownTo(%d) to roll back iam_admin_revocation_grants, got %+v", prevVersion, downResults)
+	}
+
+	// After DownTo, role_admin_rw must lose UPDATE on iam_personal_access_tokens and iam_device_authorizations.
 	_, err = f.adminRW.RawPool().Exec(ctx, `UPDATE public.iam_personal_access_tokens SET revoked_at = now() WHERE false`)
 	dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
 	_, err = f.adminRW.RawPool().Exec(ctx, `UPDATE public.iam_device_authorizations SET status = 'DENIED' WHERE false`)
@@ -234,8 +257,8 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 	// Re-apply Up and verify privileges are restored cleanly.
 	upRes, err := provider.Up(ctx)
 	okResult(t, err)
-	if len(upRes) != 1 {
-		t.Fatalf("expected 1 migration re-applied on Up, got %d", len(upRes))
+	if len(upRes) != len(downResults) {
+		t.Fatalf("expected %d migrations re-applied on Up, got %d", len(downResults), len(upRes))
 	}
 	_, err = f.adminRW.RawPool().Exec(ctx, `UPDATE public.iam_personal_access_tokens SET revoked_at = now() WHERE false`)
 	okResult(t, err)

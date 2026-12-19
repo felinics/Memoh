@@ -128,7 +128,6 @@ const GENERIC_FIELD_LABEL_GETTERS: Readonly<Record<string, MessageGetter>> = {
   totp_code: (m) => m.error_field_code(),
   recovery_code: (m) => m.error_field_code(),
   new_email_code: (m) => m.error_field_code(),
-  old_email_code: (m) => m.error_field_code(),
   user_code: (m) => m.error_field_code(),
   name: (m) => m.error_field_name(),
   role: (m) => m.error_field_role(),

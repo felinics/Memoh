@@ -55,7 +55,7 @@ function renderEmailChangeCard(currentEmail: string | undefined, stepUp?: StepUp
   );
 }
 
-describe('EmailChangeCard & ProfileCard primary email UX', () => {
+describe('EmailChangeCard & ProfileCard email UX', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
@@ -71,7 +71,6 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
     const user = userEvent.setup();
     mocks.beginEmailChange.mockResolvedValue({
       requestId: 'emc_01j8examp1eemc000000000001',
-      requiresOldEmailConfirmation: false,
       expiresAt: create(TimestampSchema, { seconds: 1735690800n, nanos: 0 }),
     });
     mocks.confirmEmailChange.mockResolvedValue({});
@@ -117,18 +116,16 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
       expect(mocks.confirmEmailChange).toHaveBeenCalledWith({
         requestId: 'emc_01j8examp1eemc000000000001',
         newEmailCode: '123456',
-        oldEmailCode: undefined,
       });
     });
   });
 
-  it('shows pending summary inline on the compact row and opens directly at step 2 with dual OTP inputs', async () => {
+  it('shows pending summary inline on the compact row and opens directly at step 2 with a single OTP input', async () => {
     const user = userEvent.setup();
     mocks.getPendingEmailChange.mockResolvedValue({
       pending: create(PendingEmailChangeSchema, {
         requestId: 'emc_01j8examp1eemc000000000002',
         newEmail: 'next@example.com',
-        requiresOldEmailConfirm: true,
         expiresAt: create(TimestampSchema, { seconds: 1735690800n, nanos: 0 }),
         createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
       }),
@@ -142,7 +139,7 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
     await user.click(screen.getByRole('button', { name: 'Verify' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('New email code')).toBeTruthy();
-    expect(within(dialog).getByLabelText('Current email code')).toBeTruthy();
+    expect(within(dialog).queryByLabelText(/Current email code/i)).toBeNull();
   });
 
   it('renders QueryErrorState on initial load failure and surfaces dialog errors inline without duplicate toasts', async () => {
@@ -216,7 +213,7 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it('renders a labeled primary email row in ProfileCard only when email change card is disabled', () => {
+  it('renders a labeled email row in ProfileCard only when email change card is disabled', () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -233,14 +230,14 @@ describe('EmailChangeCard & ProfileCard primary email UX', () => {
         <ProfileCard user={accountUser} showEmailRow={false} />
       </QueryClientProvider>,
     );
-    expect(screen.queryByText('Primary email')).toBeNull();
+    expect(screen.queryByText('Email')).toBeNull();
 
     rerender(
       <QueryClientProvider client={qc}>
         <ProfileCard user={accountUser} showEmailRow />
       </QueryClientProvider>,
     );
-    expect(screen.getByText('Primary email')).toBeTruthy();
+    expect(screen.getByText('Email')).toBeTruthy();
     expect(screen.getAllByText('selfhost-oidc@example.com')).toHaveLength(1);
   });
 

@@ -64,7 +64,7 @@ func TestIAMLifecycleCleanupPostgres18(t *testing.T) {
 		mailer:  app.Mailer,
 	}
 	t.Run("strong_email_change_rotates_and_freezes", live.strongEmailChange)
-	t.Run("double_confirmation_and_collision", live.doubleEmailChange)
+	t.Run("aal1_email_change_and_collision", live.aal1EmailChangeAndCollision)
 	t.Run("team_grace_restore_and_purge", live.teamLifecycle)
 	t.Run("account_erasure", live.accountErasure)
 }
@@ -97,14 +97,14 @@ func (f lifecycleFixture) strongEmailChange(t *testing.T) {
 	f.assertLocatorAbsent(t, authctx.CredentialSession, oldDigest)
 	f.assertLocatorAbsent(t, authctx.CredentialSession, otherDigest)
 
-	change, before := f.beginChange(t, owner, "  LIFECYCLE-New-Strong@EXAMPLE.NET  ", false)
+	change, before := f.beginChange(t, owner, "  LIFECYCLE-New-Strong@EXAMPLE.NET  ")
 	changeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	code := f.mailer.WaitEmailChangeConfirm(t, before, newEmail).VerifyCode
 	link := extractFreezeLink(t, f.mailer.WaitSecurityAlert(t, before, oldEmail, iampub.SecurityAlertEmailChangeRequested).CancelURL)
 	if !strings.HasPrefix(link, iampub.EmailChangeCancelPath+"#mc_ecc_") {
 		t.Fatal("security alert did not contain a fragment-bound freeze link")
 	}
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING' AND old_email_code_hmac IS NULL`, changeUUID), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING'`, changeUUID), 1)
 	rotCtx, rotInfo := connect.NewClientContext(ctx)
 	rotated, err := owner.ConfirmEmailChange(harness.BrowserContext(rotCtx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: change.GetRequestId(), NewEmailCode: code})
 	harness.Must(t, rotated, err)
@@ -136,7 +136,7 @@ func (f lifecycleFixture) strongEmailChange(t *testing.T) {
 
 	other = harness.NewBrowser(t, f.server)
 	loginPasskey(t, f.pg, other, a, 0)
-	change, before = f.beginChange(t, owner, "lifecycle-freeze-target@example.net", false)
+	change, before = f.beginChange(t, owner, "lifecycle-freeze-target@example.net")
 	freezeChangeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	link = extractFreezeLink(t, f.mailer.WaitSecurityAlert(t, before, newEmail, iampub.SecurityAlertEmailChangeRequested).CancelURL)
 	// A preview hits the public endpoint but redirects cleanly without redeeming the fragment-bound token.
@@ -176,7 +176,7 @@ func (f lifecycleFixture) strongEmailChange(t *testing.T) {
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_auth_security_events WHERE target_id=$1 AND action='iam.user.email_change_canceled'`, login.GetUser().GetId()), 1)
 }
 
-func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
+func (f lifecycleFixture) aal1EmailChangeAndCollision(t *testing.T) {
 	ctx := t.Context()
 	const oldEmail = "lifecycle-weak@example.com"
 	const newEmail = "lifecycle-new-weak@example.net"
@@ -186,7 +186,7 @@ func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
 	takenUserID := customerUserUUID(t, harness.LoginWithMailer(t, harness.NewBrowser(t, f.server), f.mailer, takenEmail, "").GetUser())
 	f.emailStepUp(t, owner, oldEmail)
 	assertBrowserSession(t, f.pg, owner, "AAL1", true)
-	collision, _ := f.beginChange(t, owner, takenEmail, true)
+	collision, _ := f.beginChange(t, owner, takenEmail)
 	collisionUUID := mustEmailChangeUUID(t, collision.GetRequestId())
 	admin := f.adminRO.RawPool()
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'=$2 AND args->>'subject'=$3 AND args->'payload'->>'alert_kind'=$4`, events.OutboxEventJobKind, iampub.EventSecurityAlertV1, takenUserID, string(iampub.SecurityAlertEmailChangeCollision)), 1)
@@ -195,28 +195,29 @@ func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
 	_, err := owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: collision.GetRequestId(), NewEmailCode: "123456"})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
 
-	change, before := f.beginChange(t, owner, newEmail, true)
+	change, before := f.beginChange(t, owner, newEmail)
 	changeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	newCode := f.mailer.WaitEmailChangeConfirm(t, before, newEmail).VerifyCode
-	oldCode := f.mailer.WaitEmailChangeConfirm(t, before, oldEmail).VerifyCode
-	proof := &iamv1.ConfirmEmailChangeRequest{RequestId: change.GetRequestId(), NewEmailCode: newCode}
-	_, err = owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), proof)
+	link := extractFreezeLink(t, f.mailer.WaitSecurityAlert(t, before, oldEmail, iampub.SecurityAlertEmailChangeRequested).CancelURL)
+	if !strings.HasPrefix(link, iampub.EmailChangeCancelPath+"#mc_ecc_") {
+		t.Fatal("AAL1 email change security alert did not contain a fragment-bound freeze link")
+	}
+	_, err = owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: change.GetRequestId(), NewEmailCode: "000000"})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='PENDING' AND attempts=1`, changeUUID), 1)
-	proof.OldEmailCode = &oldCode
-	confirmed, err := owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), proof)
+	confirmed, err := owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{RequestId: change.GetRequestId(), NewEmailCode: newCode})
 	harness.Must(t, confirmed, err)
-	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='COMPLETED' AND old_email_confirmed_at IS NOT NULL AND new_email_confirmed_at IS NOT NULL`, changeUUID), 1)
+	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND status='COMPLETED' AND completed_at IS NOT NULL`, changeUUID), 1)
 
 	const racedEmail = "lifecycle-raced@example.org"
-	change, before = f.beginChange(t, owner, racedEmail, true)
+	change, before = f.beginChange(t, owner, racedEmail)
 	racedChangeUUID := mustEmailChangeUUID(t, change.GetRequestId())
 	newCode = f.mailer.WaitEmailChangeConfirm(t, before, racedEmail).VerifyCode
-	oldCode = f.mailer.WaitEmailChangeConfirm(t, before, newEmail).VerifyCode
+	_ = f.mailer.WaitSecurityAlert(t, before, newEmail, iampub.SecurityAlertEmailChangeRequested)
 	harness.LoginWithMailer(t, harness.NewBrowser(t, f.server), f.mailer, racedEmail, "")
 	digest := browserSessionDigest(t, owner)
 	_, err = owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{
-		RequestId: change.GetRequestId(), NewEmailCode: newCode, OldEmailCode: &oldCode,
+		RequestId: change.GetRequestId(), NewEmailCode: newCode,
 	})
 	harness.AssertCode(t, err, connect.CodeAlreadyExists, iampub.CodeEmailUnavailable)
 	if !bytes.Equal(digest, browserSessionDigest(t, owner)) {
@@ -228,7 +229,7 @@ func (f lifecycleFixture) doubleEmailChange(t *testing.T) {
 		harness.AssertCode(t, confirmErr, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
 	}
 	_, err = owner.ConfirmEmailChange(harness.BrowserContext(ctx, owner), &iamv1.ConfirmEmailChangeRequest{
-		RequestId: change.GetRequestId(), NewEmailCode: newCode, OldEmailCode: &oldCode,
+		RequestId: change.GetRequestId(), NewEmailCode: newCode,
 	})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeEmailChangeInvalid)
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND attempts=max_attempts`, racedChangeUUID), 1)
@@ -362,7 +363,7 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 	f.assertLocatorAbsent(t, authctx.CredentialPAT, patDigest[:])
 	sessionDigest := browserSessionDigest(t, owner)
 	f.assertLocatorAbsent(t, authctx.CredentialSession, sessionDigest)
-	change, _ := f.beginChange(t, owner, "lifecycle-erase-new@example.net", false)
+	change, _ := f.beginChange(t, owner, "lifecycle-erase-new@example.net")
 	f.seedErasureRecords(t, userID, email, name)
 
 	_, err = owner.DeleteMyAccount(harness.BrowserContext(ctx, owner), &iamv1.DeleteMyAccountRequest{})
@@ -506,7 +507,7 @@ func customerTeamUUID(t *testing.T, id string) uuid.UUID {
 	return team.UUID()
 }
 
-func (f lifecycleFixture) beginChange(t *testing.T, browser harness.Browser, email string, oldConfirmation bool) (*iamv1.BeginEmailChangeResponse, int) {
+func (f lifecycleFixture) beginChange(t *testing.T, browser harness.Browser, email string) (*iamv1.BeginEmailChangeResponse, int) {
 	t.Helper()
 	before := f.mailer.Count()
 	resp, err := browser.BeginEmailChange(harness.BrowserContext(t.Context(), browser), &iamv1.BeginEmailChangeRequest{NewEmail: email})
@@ -514,8 +515,8 @@ func (f lifecycleFixture) beginChange(t *testing.T, browser harness.Browser, ema
 	if _, err := iampub.ParseEmailChangeID(out.GetRequestId()); err != nil {
 		t.Fatalf("email change did not return a canonical emc_ request ID: %q (%v)", out.GetRequestId(), err)
 	}
-	if left := time.Until(out.GetExpiresAt().AsTime()); left < 19*time.Minute || left > 20*time.Minute || out.GetRequiresOldEmailConfirmation() != oldConfirmation {
-		t.Fatal("unexpected email change expiration or confirmation track")
+	if left := time.Until(out.GetExpiresAt().AsTime()); left < 19*time.Minute || left > 20*time.Minute {
+		t.Fatal("unexpected email change expiration")
 	}
 	return out, before
 }

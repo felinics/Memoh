@@ -105,42 +105,28 @@ func TestOutboundMailerTransactionalBatchEnqueueAndSecurityAlertWithoutMailer(t 
 		t.Fatalf("EnqueueAuthOTPTx failed: %v", err)
 	}
 
-	// Email-change bundle (double confirmation) -> single InsertManyTx call with 2 items.
-	oldConfirm := iamspi.EmailChangeConfirmMail{
+	// Email-change bundle (new-mailbox verify code + old-mailbox cancelable security alert) -> single InsertManyTx call with 2 items.
+	oldAlert := iamspi.SecurityAlertMail{
 		DedupKey: "iam.email_change:1:old", ToEmail: "alice@example.com", Locale: "en-US",
-		NewEmailMasked: "n***@example.net", ExpiresAt: now.Add(15 * time.Minute),
-		VerifyCode: crypto.NewBearer("654321"), CancelURL: crypto.NewBearer("https://api.example.com/cancel#secret-cancel-token"), ValidMinutes: 15,
+		AlertKind: public.SecurityAlertEmailChangeRequested, NewEmailMasked: "n***@example.net",
+		OccurredAtUTC: now.Format(time.RFC3339), ExpiresAt: now.Add(15 * time.Minute),
+		CancelURL: crypto.NewBearer("https://api.example.com/cancel#secret-cancel-token"),
 	}
 	if err := mailer.EnqueueEmailChangeBundleTx(t.Context(), tx, "begin_email_change", iamspi.EmailChangeConfirmMail{
 		DedupKey: "iam.email_change:1:new", ToEmail: "new@example.net", Locale: "en-US",
 		NewEmailMasked: "n***@example.net", ExpiresAt: now.Add(15 * time.Minute),
 		VerifyCode: crypto.NewBearer("123456"), ValidMinutes: 15,
-	}, &oldConfirm, nil); err != nil {
-		t.Fatalf("EnqueueEmailChangeBundleTx(double) failed: %v", err)
+	}, oldAlert); err != nil {
+		t.Fatalf("EnqueueEmailChangeBundleTx failed: %v", err)
 	}
 
-	// Email-change bundle (strong AAL2 with old security alert) -> single InsertManyTx call with 2 items.
-	oldAlert := iamspi.SecurityAlertMail{
-		DedupKey: "iam.email_change:2:old", ToEmail: "alice@example.com", Locale: "en-US",
-		AlertKind: public.SecurityAlertEmailChangeRequested, NewEmailMasked: "n***@example.net",
-		OccurredAtUTC: now.Format(time.RFC3339), ExpiresAt: now.Add(15 * time.Minute),
-		CancelURL: crypto.NewBearer("https://api.example.com/cancel#secret-cancel-2"),
-	}
-	if err := mailer.EnqueueEmailChangeBundleTx(t.Context(), tx, "begin_email_change", iamspi.EmailChangeConfirmMail{
-		DedupKey: "iam.email_change:2:new", ToEmail: "new2@example.net", Locale: "en-US",
-		NewEmailMasked: "n***@example.net", ExpiresAt: now.Add(15 * time.Minute),
-		VerifyCode: crypto.NewBearer("777888"), ValidMinutes: 15,
-	}, nil, &oldAlert); err != nil {
-		t.Fatalf("EnqueueEmailChangeBundleTx(strong) failed: %v", err)
-	}
-
-	if enq.InsertTxCalls != 3 || len(enq.Enqueued()) != 5 {
-		t.Fatalf("expected 3 transactional insert calls with 5 total jobs, got calls=%d jobs=%d", enq.InsertTxCalls, len(enq.Enqueued()))
+	if enq.InsertTxCalls != 2 || len(enq.Enqueued()) != 3 {
+		t.Fatalf("expected 2 transactional insert calls with 3 total jobs, got calls=%d jobs=%d", enq.InsertTxCalls, len(enq.Enqueued()))
 	}
 
 	// Verify structured logs NEVER leak emails, codes, or bearer tokens.
 	logs := logBuf.String()
-	for _, secret := range []string{"alice@example.com", "new@example.net", "482910", "654321", "123456", "777888", "secret-cancel-token", "secret-cancel-2"} {
+	for _, secret := range []string{"alice@example.com", "new@example.net", "482910", "123456", "secret-cancel-token"} {
 		if strings.Contains(logs, secret) {
 			t.Fatalf("outbound mailer log leaked sensitive value %q: %s", secret, logs)
 		}

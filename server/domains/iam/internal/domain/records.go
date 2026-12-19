@@ -70,13 +70,12 @@ type SignupTicketRecord struct {
 	PendingOAuth         *PendingOAuthSignupRecord `json:"pending_oauth,omitempty"`
 }
 
-// EmailChangeRecord holds pure state for a two-mailbox email change ceremony.
+// EmailChangeRecord holds pure state for an email address change ceremony.
 type EmailChangeRecord struct {
 	public.EmailChange
 	UserID       public.UserID
 	OldEmail     string
 	NewEmail     string
-	OldCodeHMAC  []byte
 	NewCodeHMAC  []byte
 	CancelDigest []byte
 	Status       string

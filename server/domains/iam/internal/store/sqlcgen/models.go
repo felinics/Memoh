@@ -28,22 +28,18 @@ type IamDeviceAuthorization struct {
 }
 
 type IamEmailChangeRequest struct {
-	ID                      uuid.UUID
-	UserID                  uuid.UUID
-	OldEmailNormalized      string
-	NewEmailNormalized      string
-	RequiresOldEmailConfirm bool
-	OldEmailCodeHmac        []byte
-	OldEmailConfirmedAt     *time.Time
-	NewEmailCodeHmac        []byte
-	NewEmailConfirmedAt     *time.Time
-	CancelTokenSha256       []byte
-	Attempts                int32
-	MaxAttempts             int32
-	Status                  string
-	ExpiresAt               time.Time
-	CreatedAt               time.Time
-	CompletedAt             *time.Time
+	ID                 uuid.UUID
+	UserID             uuid.UUID
+	OldEmailNormalized string
+	NewEmailNormalized string
+	NewEmailCodeHmac   []byte
+	CancelTokenSha256  []byte
+	Attempts           int32
+	MaxAttempts        int32
+	Status             string
+	ExpiresAt          time.Time
+	CreatedAt          time.Time
+	CompletedAt        *time.Time
 }
 
 type IamInstanceState struct {

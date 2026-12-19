@@ -26,11 +26,11 @@ type AuthOTPMail struct {
 	ValidMinutes int
 }
 
-// EmailChangeConfirmMail carries pure IAM intent for an email-change verification challenge email.
+// EmailChangeConfirmMail carries pure IAM intent for a new-mailbox email-change verification email.
 type EmailChangeConfirmMail struct {
 	// DedupKey uniquely identifies this email-change delivery attempt across retries.
 	DedupKey string
-	// ToEmail is the destination email address for this confirmation side.
+	// ToEmail is the candidate replacement email address receiving the verification code.
 	ToEmail string
 	// Locale is the preferred BCP-47 locale for message localization.
 	Locale string
@@ -40,8 +40,6 @@ type EmailChangeConfirmMail struct {
 	ExpiresAt time.Time
 	// VerifyCode is the one-time verification code sent to confirm mailbox ownership.
 	VerifyCode crypto.Bearer
-	// CancelURL optionally provides a bearer cancellation link for unexpected change requests.
-	CancelURL crypto.Bearer
 	// ValidMinutes states how many minutes VerifyCode remains valid.
 	ValidMinutes int
 }

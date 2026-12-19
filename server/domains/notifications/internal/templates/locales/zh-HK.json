@@ -12,7 +12,7 @@
     "summary": {
       "email_change_collision": "收到一次帳號電郵變更嘗試，但目標電郵已被其他帳號使用，申請已自動拒絕。",
       "email_change_requested": "有人請求將您的登入電郵更改為 {new_email}。",
-      "email_changed": "您的主要登入電郵已成功變更為 {new_email}。",
+      "email_changed": "您的登入電郵已成功變更為 {new_email}。",
       "oauth_linked": "已連結第三方登入方式：{provider}。",
       "oauth_unlinked": "已解除第三方登入方式：{provider}。",
       "passkey_added": "您的帳號已新增一把通行密鑰（Passkey）。",

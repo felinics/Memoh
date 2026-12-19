@@ -18,11 +18,9 @@ const (
 	TombstoneEmailDomain       = "@tombstone.invalid"
 )
 
-// EmailChange is the aggregate governing two-mailbox confirmation and emergency cancellation of an email change request.
+// EmailChange is the aggregate governing new-mailbox confirmation and emergency cancellation of an email change request.
 type EmailChange struct {
-	Record       EmailChangeRecord
-	OldConfirmed bool
-	NewConfirmed bool
+	Record EmailChangeRecord
 }
 
 // NewEmailChange validates target address invariants and constructs a PENDING EmailChange ceremony.
@@ -30,7 +28,6 @@ func NewEmailChange(
 	requestID uuid.UUID,
 	userID public.UserID,
 	currentEmail, rawNewEmail string,
-	requiresOldConfirmation bool,
 	ttl time.Duration,
 	now time.Time,
 ) (*EmailChange, error) {
@@ -61,9 +58,8 @@ func NewEmailChange(
 	return &EmailChange{
 		Record: EmailChangeRecord{
 			EmailChange: public.EmailChange{
-				RequestID:                    requestID,
-				RequiresOldEmailConfirmation: requiresOldConfirmation,
-				ExpiresAt:                    ts.Add(ttl),
+				RequestID: requestID,
+				ExpiresAt: ts.Add(ttl),
 			},
 			UserID:      userID,
 			OldEmail:    currentEmail,
@@ -72,15 +68,13 @@ func NewEmailChange(
 			MaxAttempts: DefaultEmailChangeMaxTries,
 			CreatedAt:   ts,
 		},
-		OldConfirmed: !requiresOldConfirmation,
 	}, nil
 }
 
 // RehydrateEmailChange reconstructs an EmailChange aggregate from persistence state.
 func RehydrateEmailChange(record EmailChangeRecord) *EmailChange {
 	return &EmailChange{
-		Record:       record,
-		OldConfirmed: !record.RequiresOldEmailConfirmation,
+		Record: record,
 	}
 }
 
@@ -95,34 +89,12 @@ func (e *EmailChange) CanConfirm(currentUserEmail string, now time.Time) error {
 	return nil
 }
 
-// ConfirmOld records verification of the old mailbox proof when required.
-func (e *EmailChange) ConfirmOld(verified bool) error {
-	if !e.Record.RequiresOldEmailConfirmation {
-		e.OldConfirmed = true
-		return nil
-	}
-	if !verified {
-		return EmailChangeInvalid()
-	}
-	e.OldConfirmed = true
-	return nil
-}
-
-// ConfirmNew records verification of the new mailbox proof.
-func (e *EmailChange) ConfirmNew(verified bool) error {
-	if !verified {
-		return EmailChangeInvalid()
-	}
-	e.NewConfirmed = true
-	return nil
-}
-
-// Complete verifies both proofs (recording an attempt on failure) and transitions the request to COMPLETED.
-func (e *EmailChange) Complete(currentUserEmail string, oldVerified, newVerified bool, now time.Time) error {
+// Complete verifies the new-mailbox proof (recording an attempt on failure) and transitions the request to COMPLETED.
+func (e *EmailChange) Complete(currentUserEmail string, newVerified bool, now time.Time) error {
 	if err := e.CanConfirm(currentUserEmail, now); err != nil {
 		return err
 	}
-	if e.ConfirmOld(oldVerified) != nil || e.ConfirmNew(newVerified) != nil {
+	if !newVerified {
 		e.Record.Attempts++
 		return EmailChangeInvalid()
 	}

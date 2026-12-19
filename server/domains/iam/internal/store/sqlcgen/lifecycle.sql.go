@@ -75,9 +75,8 @@ func (q *Queries) CancelPendingEmailChanges(ctx context.Context, db DBTX, userID
 }
 
 const completeEmailChange = `-- name: CompleteEmailChange :exec
-UPDATE public.iam_email_change_requests SET status = 'COMPLETED', completed_at = $2,
-    new_email_confirmed_at = $2,
-    old_email_confirmed_at = CASE WHEN requires_old_email_confirm THEN $2::timestamptz ELSE NULL END
+UPDATE public.iam_email_change_requests
+SET status = 'COMPLETED', completed_at = $2
 WHERE id = $1
 `
 
@@ -248,8 +247,8 @@ func (q *Queries) FindEmailChangeByCancelDigest(ctx context.Context, db DBTX, ca
 }
 
 const getPendingEmailChangeByUser = `-- name: GetPendingEmailChangeByUser :one
-SELECT id, user_id, old_email_normalized, new_email_normalized, requires_old_email_confirm,
-       old_email_confirmed_at, new_email_confirmed_at, status, expires_at, created_at
+SELECT id, user_id, old_email_normalized, new_email_normalized,
+       status, expires_at, created_at
 FROM public.iam_email_change_requests
 WHERE user_id = $1 AND status = 'PENDING' AND expires_at > $2
 ORDER BY created_at DESC, id DESC
@@ -262,16 +261,13 @@ type GetPendingEmailChangeByUserParams struct {
 }
 
 type GetPendingEmailChangeByUserRow struct {
-	ID                      uuid.UUID
-	UserID                  uuid.UUID
-	OldEmailNormalized      string
-	NewEmailNormalized      string
-	RequiresOldEmailConfirm bool
-	OldEmailConfirmedAt     *time.Time
-	NewEmailConfirmedAt     *time.Time
-	Status                  string
-	ExpiresAt               time.Time
-	CreatedAt               time.Time
+	ID                 uuid.UUID
+	UserID             uuid.UUID
+	OldEmailNormalized string
+	NewEmailNormalized string
+	Status             string
+	ExpiresAt          time.Time
+	CreatedAt          time.Time
 }
 
 func (q *Queries) GetPendingEmailChangeByUser(ctx context.Context, db DBTX, arg GetPendingEmailChangeByUserParams) (GetPendingEmailChangeByUserRow, error) {
@@ -282,9 +278,6 @@ func (q *Queries) GetPendingEmailChangeByUser(ctx context.Context, db DBTX, arg 
 		&i.UserID,
 		&i.OldEmailNormalized,
 		&i.NewEmailNormalized,
-		&i.RequiresOldEmailConfirm,
-		&i.OldEmailConfirmedAt,
-		&i.NewEmailConfirmedAt,
 		&i.Status,
 		&i.ExpiresAt,
 		&i.CreatedAt,
@@ -303,21 +296,19 @@ func (q *Queries) IncrementEmailChangeAttempts(ctx context.Context, db DBTX, id 
 
 const insertEmailChange = `-- name: InsertEmailChange :exec
 INSERT INTO public.iam_email_change_requests (id, user_id, old_email_normalized, new_email_normalized,
-    requires_old_email_confirm, old_email_code_hmac, new_email_code_hmac, cancel_token_sha256, status, expires_at, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $9, $10)
+    new_email_code_hmac, cancel_token_sha256, status, expires_at, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8)
 `
 
 type InsertEmailChangeParams struct {
-	ID                      uuid.UUID
-	UserID                  uuid.UUID
-	OldEmailNormalized      string
-	NewEmailNormalized      string
-	RequiresOldEmailConfirm bool
-	OldEmailCodeHmac        []byte
-	NewEmailCodeHmac        []byte
-	CancelTokenSha256       []byte
-	ExpiresAt               time.Time
-	CreatedAt               time.Time
+	ID                 uuid.UUID
+	UserID             uuid.UUID
+	OldEmailNormalized string
+	NewEmailNormalized string
+	NewEmailCodeHmac   []byte
+	CancelTokenSha256  []byte
+	ExpiresAt          time.Time
+	CreatedAt          time.Time
 }
 
 func (q *Queries) InsertEmailChange(ctx context.Context, db DBTX, arg InsertEmailChangeParams) error {
@@ -326,8 +317,6 @@ func (q *Queries) InsertEmailChange(ctx context.Context, db DBTX, arg InsertEmai
 		arg.UserID,
 		arg.OldEmailNormalized,
 		arg.NewEmailNormalized,
-		arg.RequiresOldEmailConfirm,
-		arg.OldEmailCodeHmac,
 		arg.NewEmailCodeHmac,
 		arg.CancelTokenSha256,
 		arg.ExpiresAt,
@@ -337,7 +326,10 @@ func (q *Queries) InsertEmailChange(ctx context.Context, db DBTX, arg InsertEmai
 }
 
 const lockEmailChange = `-- name: LockEmailChange :one
-SELECT id, user_id, old_email_normalized, new_email_normalized, requires_old_email_confirm, old_email_code_hmac, old_email_confirmed_at, new_email_code_hmac, new_email_confirmed_at, cancel_token_sha256, attempts, max_attempts, status, expires_at, created_at, completed_at FROM public.iam_email_change_requests WHERE id = $1 AND user_id = $2 FOR UPDATE
+SELECT id, user_id, old_email_normalized, new_email_normalized, new_email_code_hmac, cancel_token_sha256, attempts, max_attempts, status, expires_at, created_at, completed_at
+FROM public.iam_email_change_requests
+WHERE id = $1 AND user_id = $2
+FOR UPDATE
 `
 
 type LockEmailChangeParams struct {
@@ -353,11 +345,7 @@ func (q *Queries) LockEmailChange(ctx context.Context, db DBTX, arg LockEmailCha
 		&i.UserID,
 		&i.OldEmailNormalized,
 		&i.NewEmailNormalized,
-		&i.RequiresOldEmailConfirm,
-		&i.OldEmailCodeHmac,
-		&i.OldEmailConfirmedAt,
 		&i.NewEmailCodeHmac,
-		&i.NewEmailConfirmedAt,
 		&i.CancelTokenSha256,
 		&i.Attempts,
 		&i.MaxAttempts,

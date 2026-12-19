@@ -139,7 +139,6 @@ func (m *MemoryMailer) PrepareEmailChangeConfirm(_ context.Context, mail iamspi.
 		VerifyCode:     mail.VerifyCode.Reveal(),
 		NewEmailMasked: mail.NewEmailMasked,
 		ValidMinutes:   mail.ValidMinutes,
-		CancelURL:      mail.CancelURL.Reveal(),
 	})
 }
 

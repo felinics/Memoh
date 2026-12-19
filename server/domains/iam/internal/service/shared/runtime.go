@@ -175,43 +175,29 @@ func (m *OutboundMailer) EnqueueAuthOTPTx(ctx context.Context, tx db.WriteTx, op
 	return m.insertItemsTx(ctx, tx, operation, []jobs.BatchItem{item})
 }
 
-// EnqueueEmailChangeBundleTx prepares and atomically enqueues the new-mailbox confirmation email
-// together with the old-mailbox confirmation or security alert email inside tx.
+// EnqueueEmailChangeBundleTx prepares and atomically enqueues the new-mailbox verification email
+// together with the old-mailbox security alert email inside tx.
 func (m *OutboundMailer) EnqueueEmailChangeBundleTx(
 	ctx context.Context,
 	tx db.WriteTx,
 	operation string,
 	newConfirm iamspi.EmailChangeConfirmMail,
-	oldConfirm *iamspi.EmailChangeConfirmMail,
-	oldAlert *iamspi.SecurityAlertMail,
+	oldAlert iamspi.SecurityAlertMail,
 ) error {
 	if err := m.requireReady(ctx, operation); err != nil {
 		return err
 	}
-	items := make([]jobs.BatchItem, 0, 2)
 	newItem, err := m.mailer.PrepareEmailChangeConfirm(ctx, newConfirm)
 	if err != nil {
 		m.logPrepareFailed(ctx, operation, newConfirm.DedupKey, err)
 		return err
 	}
-	items = append(items, newItem)
-	switch {
-	case oldConfirm != nil:
-		oldItem, oldErr := m.mailer.PrepareEmailChangeConfirm(ctx, *oldConfirm)
-		if oldErr != nil {
-			m.logPrepareFailed(ctx, operation, oldConfirm.DedupKey, oldErr)
-			return oldErr
-		}
-		items = append(items, oldItem)
-	case oldAlert != nil:
-		oldItem, oldErr := m.mailer.PrepareSecurityAlert(ctx, *oldAlert)
-		if oldErr != nil {
-			m.logPrepareFailed(ctx, operation, oldAlert.DedupKey, oldErr)
-			return oldErr
-		}
-		items = append(items, oldItem)
+	oldItem, err := m.mailer.PrepareSecurityAlert(ctx, oldAlert)
+	if err != nil {
+		m.logPrepareFailed(ctx, operation, oldAlert.DedupKey, err)
+		return err
 	}
-	return m.insertItemsTx(ctx, tx, operation, items)
+	return m.insertItemsTx(ctx, tx, operation, []jobs.BatchItem{newItem, oldItem})
 }
 
 // EnqueueSecurityAlertTx prepares and atomically enqueues a direct SecurityAlertMail inside tx.

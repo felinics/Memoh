@@ -45,23 +45,23 @@ func TestInvitationWaitlistEmailChangeAndTickets(t *testing.T) {
 
 	// EmailChange invariants
 	uid := public.NewUserID()
-	ec, err := domain.NewEmailChange(uuid.NewV4(), uid, "old@example.com", "new@example.com", true, 20*time.Minute, now)
+	ec, err := domain.NewEmailChange(uuid.NewV4(), uid, "old@example.com", "new@example.com", 20*time.Minute, now)
 	if err != nil {
 		t.Fatalf("NewEmailChange failed: %v", err)
 	}
-	_ = apperrtest.RequireError(t, ec.Complete("old@example.com", false, true, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeEmailChangeInvalid)
+	_ = apperrtest.RequireError(t, ec.Complete("old@example.com", false, now.Add(time.Minute)), apperr.KindUnauthenticated, public.CodeEmailChangeInvalid)
 	if ec.Record.Attempts != 1 {
 		t.Fatalf("expected Attempts=1 after failed confirm, got %d", ec.Record.Attempts)
 	}
-	if completeErr := ec.Complete("old@example.com", true, true, now.Add(2*time.Minute)); completeErr != nil {
+	if completeErr := ec.Complete("old@example.com", true, now.Add(2*time.Minute)); completeErr != nil {
 		t.Fatalf("Complete failed: %v", completeErr)
 	}
 	if ec.Record.Status != domain.EmailChangeStatusCompleted {
 		t.Fatalf("unexpected email change status: %s", ec.Record.Status)
 	}
-	ec2, err := domain.NewEmailChange(uuid.NewV4(), uid, "old@example.com", "new2@example.com", false, 20*time.Minute, now)
+	ec2, err := domain.NewEmailChange(uuid.NewV4(), uid, "old@example.com", "new2@example.com", 20*time.Minute, now)
 	if err != nil {
-		t.Fatalf("NewEmailChange(no old) failed: %v", err)
+		t.Fatalf("NewEmailChange(cancel) failed: %v", err)
 	}
 	if canceled, cancelErr := ec2.Cancel(now.Add(time.Minute)); cancelErr != nil || !canceled || ec2.Record.Status != domain.EmailChangeStatusCanceled {
 		t.Fatalf("Cancel failed: canceled=%v err=%v status=%s", canceled, cancelErr, ec2.Record.Status)

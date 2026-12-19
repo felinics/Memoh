@@ -1191,16 +1191,13 @@ func (x *OAuthIdentity) GetLastUsedAt() *timestamppb.Timestamp {
 
 // PendingEmailChange describes an in-flight customer email address change request.
 type PendingEmailChange struct {
-	state                   protoimpl.MessageState `protogen:"open.v1"`
-	RequestId               string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	NewEmail                string                 `protobuf:"bytes,2,opt,name=new_email,json=newEmail,proto3" json:"new_email,omitempty"`
-	RequiresOldEmailConfirm bool                   `protobuf:"varint,3,opt,name=requires_old_email_confirm,json=requiresOldEmailConfirm,proto3" json:"requires_old_email_confirm,omitempty"`
-	OldEmailConfirmedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=old_email_confirmed_at,json=oldEmailConfirmedAt,proto3" json:"old_email_confirmed_at,omitempty"`
-	NewEmailConfirmedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=new_email_confirmed_at,json=newEmailConfirmedAt,proto3" json:"new_email_confirmed_at,omitempty"`
-	ExpiresAt               *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	CreatedAt               *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	NewEmail      string                 `protobuf:"bytes,2,opt,name=new_email,json=newEmail,proto3" json:"new_email,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PendingEmailChange) Reset() {
@@ -1245,27 +1242,6 @@ func (x *PendingEmailChange) GetNewEmail() string {
 		return x.NewEmail
 	}
 	return ""
-}
-
-func (x *PendingEmailChange) GetRequiresOldEmailConfirm() bool {
-	if x != nil {
-		return x.RequiresOldEmailConfirm
-	}
-	return false
-}
-
-func (x *PendingEmailChange) GetOldEmailConfirmedAt() *timestamppb.Timestamp {
-	if x != nil {
-		return x.OldEmailConfirmedAt
-	}
-	return nil
-}
-
-func (x *PendingEmailChange) GetNewEmailConfirmedAt() *timestamppb.Timestamp {
-	if x != nil {
-		return x.NewEmailConfirmedAt
-	}
-	return nil
 }
 
 func (x *PendingEmailChange) GetExpiresAt() *timestamppb.Timestamp {
@@ -1652,18 +1628,15 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12<\n" +
 	"\flast_used_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"lastUsedAt\"\xa5\x03\n" +
+	"lastUsedAt\"\xa4\x02\n" +
 	"\x12PendingEmailChange\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n" +
-	"\tnew_email\x18\x02 \x01(\tR\bnewEmail\x12;\n" +
-	"\x1arequires_old_email_confirm\x18\x03 \x01(\bR\x17requiresOldEmailConfirm\x12O\n" +
-	"\x16old_email_confirmed_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x13oldEmailConfirmedAt\x12O\n" +
-	"\x16new_email_confirmed_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x13newEmailConfirmedAt\x129\n" +
+	"\tnew_email\x18\x02 \x01(\tR\bnewEmail\x129\n" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x129\n" +
 	"\n" +
-	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"O\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAtJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x1arequires_old_email_confirmR\x16old_email_confirmed_atR\x16new_email_confirmed_at\"O\n" +
 	"\rLegalDocument\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x10\n" +
@@ -1768,18 +1741,16 @@ var file_memoh_iam_v1_types_proto_depIdxs = []int32{
 	17, // 25: memoh.iam.v1.PersonalAccessToken.created_at:type_name -> google.protobuf.Timestamp
 	17, // 26: memoh.iam.v1.OAuthIdentity.created_at:type_name -> google.protobuf.Timestamp
 	17, // 27: memoh.iam.v1.OAuthIdentity.last_used_at:type_name -> google.protobuf.Timestamp
-	17, // 28: memoh.iam.v1.PendingEmailChange.old_email_confirmed_at:type_name -> google.protobuf.Timestamp
-	17, // 29: memoh.iam.v1.PendingEmailChange.new_email_confirmed_at:type_name -> google.protobuf.Timestamp
-	17, // 30: memoh.iam.v1.PendingEmailChange.expires_at:type_name -> google.protobuf.Timestamp
-	17, // 31: memoh.iam.v1.PendingEmailChange.created_at:type_name -> google.protobuf.Timestamp
-	2,  // 32: memoh.iam.v1.PendingSignup.team_mode:type_name -> memoh.iam.v1.SignupTeamMode
-	14, // 33: memoh.iam.v1.PendingSignup.required_legal_documents:type_name -> memoh.iam.v1.LegalDocument
-	17, // 34: memoh.iam.v1.PendingSignup.expires_at:type_name -> google.protobuf.Timestamp
-	35, // [35:35] is the sub-list for method output_type
-	35, // [35:35] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	17, // 28: memoh.iam.v1.PendingEmailChange.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 29: memoh.iam.v1.PendingEmailChange.created_at:type_name -> google.protobuf.Timestamp
+	2,  // 30: memoh.iam.v1.PendingSignup.team_mode:type_name -> memoh.iam.v1.SignupTeamMode
+	14, // 31: memoh.iam.v1.PendingSignup.required_legal_documents:type_name -> memoh.iam.v1.LegalDocument
+	17, // 32: memoh.iam.v1.PendingSignup.expires_at:type_name -> google.protobuf.Timestamp
+	33, // [33:33] is the sub-list for method output_type
+	33, // [33:33] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_types_proto_init() }

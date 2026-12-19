@@ -186,8 +186,10 @@ message BeginEmailChangeRequest {
 }
 
 message BeginEmailChangeResponse {
+  reserved 2;
+  reserved "requires_old_email_confirmation";
+
   string request_id = 1;
-  bool requires_old_email_confirmation = 2;
   google.protobuf.Timestamp expires_at = 3;
 }
 
@@ -198,9 +200,11 @@ message GetPendingEmailChangeResponse {
 }
 
 message ConfirmEmailChangeRequest {
+  reserved 3;
+  reserved "old_email_code";
+
   string request_id = 1;
   string new_email_code = 2;
-  optional string old_email_code = 3;
 }
 
 message ConfirmEmailChangeResponse {}

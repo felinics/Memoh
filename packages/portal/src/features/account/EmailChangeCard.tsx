@@ -39,7 +39,6 @@ type BeginEmailChangeValues = z.infer<ReturnType<typeof createBeginEmailChangeSc
 function createConfirmEmailChangeSchema(otpLengthError: string) {
   return z.object({
     newCode: z.string().trim().min(6, otpLengthError),
-    oldCode: z.string().trim(),
   });
 }
 
@@ -48,7 +47,6 @@ type ConfirmEmailChangeValues = z.infer<ReturnType<typeof createConfirmEmailChan
 interface ActiveEmailChange {
   readonly requestId: string;
   readonly newEmail: string;
-  readonly requiresOldEmailConfirm: boolean;
 }
 
 export interface EmailChangeCardProps {
@@ -78,12 +76,11 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
 
   const confirmForm = useForm<ConfirmEmailChangeValues>({
     resolver: zodResolver(confirmEmailChangeSchema),
-    defaultValues: { newCode: '', oldCode: '' },
+    defaultValues: { newCode: '' },
   });
 
   const watchedNewEmail = useWatch({ control: beginForm.control, name: 'newEmail' }) ?? '';
   const watchedNewCode = useWatch({ control: confirmForm.control, name: 'newCode' }) ?? '';
-  const watchedOldCode = useWatch({ control: confirmForm.control, name: 'oldCode' }) ?? '';
 
   const pendingQuery = useQuery({
     queryKey: portalQueryKeys.pendingEmailChange,
@@ -100,12 +97,11 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
     },
     onSuccess({ resp, submittedEmail }) {
       beginForm.reset({ newEmail: '' });
-      confirmForm.reset({ newCode: '', oldCode: '' });
+      confirmForm.reset({ newCode: '' });
       setDialogError(null);
       setActiveChange({
         requestId: resp.requestId,
         newEmail: submittedEmail,
-        requiresOldEmailConfirm: resp.requiresOldEmailConfirmation,
       });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.pendingEmailChange });
       toast.success(m.auth_otpSent());
@@ -128,13 +124,12 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
       accountClient.confirmEmailChange({
         requestId,
         newEmailCode: values.newCode,
-        oldEmailCode: values.oldCode ? values.oldCode : undefined,
       }),
     onMutate() {
       setDialogError(null);
     },
     onSuccess() {
-      confirmForm.reset({ newCode: '', oldCode: '' });
+      confirmForm.reset({ newCode: '' });
       setDialogError(null);
       setActiveChange(null);
       setDialogOpen(false);
@@ -145,16 +140,14 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
     },
     onError(error) {
       const result = applyFormError(error, {
-        fields: ['newCode', 'oldCode'] as const,
+        fields: ['newCode'] as const,
         aliases: {
           new_email_code: 'newCode',
-          old_email_code: 'oldCode',
           code: 'newCode',
         },
         setError: confirmForm.setError,
         fieldLabels: {
           new_email_code: m.account_newEmailCode(),
-          old_email_code: m.account_oldEmailCode(),
         },
         fallback: m.common_unknownError(),
       });
@@ -172,7 +165,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
       }
     },
     onSuccess() {
-      confirmForm.reset({ newCode: '', oldCode: '' });
+      confirmForm.reset({ newCode: '' });
       setDialogError(null);
       setActiveChange(null);
       setDialogOpen(false);
@@ -194,7 +187,6 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
     ? {
         requestId: pending.requestId,
         newEmail: pending.newEmail,
-        requiresOldEmailConfirm: pending.requiresOldEmailConfirm,
       }
     : null;
   const stepTwoTarget = activeChange ?? serverPending;
@@ -203,7 +195,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
 
   function openChangeDialog() {
     beginForm.reset({ newEmail: '' });
-    confirmForm.reset({ newCode: '', oldCode: '' });
+    confirmForm.reset({ newCode: '' });
     setDialogError(null);
     setActiveChange(serverPending);
     setDialogOpen(true);
@@ -230,11 +222,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
   }
 
   const dialogTitle = stepTwoTarget ? m.account_confirmEmailChange() : m.account_beginEmailChange();
-  const dialogDescription = stepTwoTarget
-    ? stepTwoTarget.requiresOldEmailConfirm
-      ? m.account_emailChangeStep2DualDesc()
-      : m.account_emailChangeStep2Desc()
-    : m.account_emailChangeStep1Desc();
+  const dialogDescription = stepTwoTarget ? m.account_emailChangeStep2Desc() : m.account_emailChangeStep1Desc();
 
   const initialQueryError = pendingQuery.isError && !pendingQuery.data;
   const staleRefreshError = pendingQuery.isError && Boolean(pendingQuery.data);
@@ -324,10 +312,6 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
             noValidate
             onSubmit={(event) =>
               void confirmForm.handleSubmit((values) => {
-                if (stepTwoTarget.requiresOldEmailConfirm && values.oldCode.length < 6) {
-                  confirmForm.setError('oldCode', { message: m.account_oldEmailCode() });
-                  return;
-                }
                 confirmMutation.mutate({ requestId: stepTwoTarget.requestId, values });
               })(event)
             }
@@ -357,28 +341,6 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
               </div>
             </FieldStack>
 
-            {stepTwoTarget.requiresOldEmailConfirm && (
-              <FieldStack label={m.account_oldEmailCode()} error={confirmForm.formState.errors.oldCode?.message}>
-                <div className="flex justify-center pt-0.5">
-                  <Controller
-                    control={confirmForm.control}
-                    name="oldCode"
-                    render={({ field }) => (
-                      <InputOTP
-                        maxLength={6}
-                        separatorAfter={3}
-                        value={field.value}
-                        onValueChange={field.onChange}
-                        aria-label={m.account_oldEmailCode()}
-                        aria-invalid={Boolean(confirmForm.formState.errors.oldCode)}
-                        disabled={dialogBusy}
-                      />
-                    )}
-                  />
-                </div>
-              </FieldStack>
-            )}
-
             <div className="flex items-center justify-between gap-2 pt-1">
               <Button
                 type="button"
@@ -395,11 +357,7 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
                 variant="primary"
                 size="sm"
                 loading={confirmMutation.isPending}
-                disabled={
-                  abortMutation.isPending ||
-                  watchedNewCode.trim().length < 6 ||
-                  (stepTwoTarget.requiresOldEmailConfirm && watchedOldCode.trim().length < 6)
-                }
+                disabled={abortMutation.isPending || watchedNewCode.trim().length < 6}
               >
                 {m.account_confirmEmailChange()}
               </Button>

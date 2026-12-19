@@ -245,8 +245,7 @@ func TestMemoryMailerSealsAndCapturesAllIAMMailTypesThroughRiver(t *testing.T) {
 
 	it2, err := mailer.PrepareEmailChangeConfirm(ctx, iamspi.EmailChangeConfirmMail{
 		DedupKey: "ec:1", ToEmail: "new@example.com", Locale: "zh-CN", NewEmailMasked: "n***@example.com",
-		ExpiresAt: now.Add(15 * time.Minute), VerifyCode: crypto.NewBearer("739104"),
-		CancelURL: crypto.NewBearer("https://api.example.com/cancel#mc_ecc_tok"), ValidMinutes: 15,
+		ExpiresAt: now.Add(15 * time.Minute), VerifyCode: crypto.NewBearer("739104"), ValidMinutes: 15,
 	})
 	if err != nil {
 		t.Fatalf("PrepareEmailChangeConfirm: %v", err)
@@ -285,7 +284,7 @@ func TestMemoryMailerSealsAndCapturesAllIAMMailTypesThroughRiver(t *testing.T) {
 	if got := mailer.WaitAuthOTP(t, 0, "otp@example.com"); got.Code != "482910" || got.Locale != "en-US" {
 		t.Fatalf("unexpected AuthOTP capture: %+v", got)
 	}
-	if got := mailer.WaitEmailChangeConfirm(t, 0, "new@example.com"); got.VerifyCode != "739104" || got.CancelURL != "https://api.example.com/cancel#mc_ecc_tok" {
+	if got := mailer.WaitEmailChangeConfirm(t, 0, "new@example.com"); got.VerifyCode != "739104" {
 		t.Fatalf("unexpected EmailChangeConfirm capture: %+v", got)
 	}
 	if got := mailer.WaitSecurityAlert(t, 0, "old@example.com", iampub.SecurityAlertEmailChanged); got.NewEmailMasked != "n***@example.com" {

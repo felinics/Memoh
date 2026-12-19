@@ -341,23 +341,21 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		_, err = s.CreateSession(ctx, pool, liveSess, liveSessDigest[:])
 		mustSucceed(t, err)
 		emailChange := domain.EmailChangeRecord{
-			RequestID:                    changeID,
-			RequiresOldEmailConfirmation: true,
-			ExpiresAt:                    at.Add(20 * time.Minute),
-			UserID:                       owner,
-			OldEmail:                     issuer.Email,
-			NewEmail:                     "new-" + owner.String() + "@example.test",
-			OldCodeHMAC:                  []byte{1, 2},
-			NewCodeHMAC:                  []byte{3, 4},
-			CancelDigest:                 cancelDigest[:],
-			CreatedAt:                    at,
+			RequestID:    changeID,
+			ExpiresAt:    at.Add(20 * time.Minute),
+			UserID:       owner,
+			OldEmail:     issuer.Email,
+			NewEmail:     "new-" + owner.String() + "@example.test",
+			NewCodeHMAC:  []byte{3, 4},
+			CancelDigest: cancelDigest[:],
+			CreatedAt:    at,
 		}
 		mustSucceed(t, pool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 			return s.InsertEmailChange(txCtx, tx, emailChange)
 		}))
 		pending, found, err := s.GetPendingEmailChangeByUser(ctx, pool, owner, at.Add(time.Minute))
 		mustSucceed(t, err)
-		if !found || pending.RequestID != changeID || !pending.RequiresOldEmailConfirm || pending.NewEmail != emailChange.NewEmail {
+		if !found || pending.RequestID != changeID || pending.NewEmail != emailChange.NewEmail {
 			t.Fatalf("unexpected GetPendingEmailChangeByUser result: found=%v pending=%+v", found, pending)
 		}
 		_, foundAfterExpiry, err := s.GetPendingEmailChangeByUser(ctx, pool, owner, at.Add(21*time.Minute))
