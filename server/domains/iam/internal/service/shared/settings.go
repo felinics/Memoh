@@ -70,6 +70,7 @@ type CustomerSettings struct {
 	SingleTenantTeamName      string
 	SingleTenantTeamSlug      string
 	LocalPasswordEnabled      bool
+	WebAuthnEnabled           bool
 	PasswordMinLength         int
 	PasswordMaxLength         int
 	Admission                 public.AdmissionPolicy

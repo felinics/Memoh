@@ -119,21 +119,7 @@ func resetPasswordWithDB(
 	newPassword string,
 	logger *slog.Logger,
 ) error {
-	resolved, err := cfg.ResolveSecurityDefaults()
-	if err != nil {
-		return err
-	}
-	pool, err := openNamedPool(ctx, resolved.DB, "app", logger, nil, nil)
-	if err != nil {
-		return fmt.Errorf("open database pool: %w", err)
-	}
-	defer pool.Close()
-
-	iamMod := iam.New(resolved.IAM, iam.Dependencies{
-		Pool:          pool,
-		LocaleMatcher: bootstrap.BuildLocaleMatcher(resolved.I18N),
-		Logger:        logger,
+	return withOperatorIAM(ctx, cfg, logger, func(iamMod *iam.Module) error {
+		return iamMod.ResetPasswordByEmail(ctx, email, newPassword)
 	})
-
-	return iamMod.ResetPasswordByEmail(ctx, email, newPassword)
 }

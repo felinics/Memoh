@@ -41,7 +41,7 @@ func (s *Service) BeginTOTPEnrollment(ctx context.Context, actor public.SessionA
 		now := s.clock.Now()
 		if enrollErr := domain.CheckEnrollmentForAssurance(
 			session.CreatedAt, session.AAL, session.StepUpVerifiedAt,
-			len(keys) > 0 || factor.VerifiedAt != nil,
+			s.hasStrongFactor(keys, factor),
 			s.settings.FirstFactorWindowOrDefault(), s.settings.StepUpWindow,
 			now,
 		); enrollErr != nil {
@@ -91,7 +91,7 @@ func (s *Service) ConfirmTOTPEnrollment(ctx context.Context, actor public.Sessio
 		now := s.clock.Now()
 		if enrollErr := domain.CheckEnrollmentForAssurance(
 			session.CreatedAt, session.AAL, session.StepUpVerifiedAt,
-			len(keys) > 0 || factor.VerifiedAt != nil,
+			s.hasStrongFactor(keys, factor),
 			s.settings.FirstFactorWindowOrDefault(), s.settings.StepUpWindow,
 			now,
 		); enrollErr != nil {
@@ -181,7 +181,7 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, actor public.Sess
 		if err != nil {
 			return err
 		}
-		if len(keys) == 0 && factor.VerifiedAt == nil {
+		if !s.hasStrongFactor(keys, factor) {
 			return apperr.New(apperr.KindPrecondition, public.CodeTOTPNotEnabled, "no strong authentication factor is enabled")
 		}
 		codes, err = s.replaceRecoveryCodes(txCtx, tx, user.ID, now)
@@ -302,19 +302,25 @@ func (g MFAGate) Required() bool {
 }
 
 // CheckPrimaryLoginMFA inspects enrolled strong factors inside an active PG transaction without performing Redis I/O.
+// Passkeys only gate primary login while WebAuthn is configured, so disabling WebAuthn never strands a
+// customer on a passkey challenge that cannot be completed.
 func (s *Service) CheckPrimaryLoginMFA(ctx context.Context, tx db.GlobalTx, user public.User) (MFAGate, error) {
 	if s == nil || s.mfa == nil {
 		return MFAGate{}, nil
 	}
 	status, err := s.mfa.GetMFAStatus(ctx, tx, user.ID)
-	if err != nil || (!status.TOTPEnabled && status.PasskeyCount == 0) {
+	if err != nil {
 		return MFAGate{}, err
+	}
+	passkeyGate := status.PasskeyCount > 0 && s.passkeysUsable()
+	if !status.TOTPEnabled && !passkeyGate {
+		return MFAGate{}, nil
 	}
 	var methods []string
 	if status.TOTPEnabled {
 		methods = append(methods, shared.MethodTOTP)
 	}
-	if status.PasskeyCount > 0 {
+	if passkeyGate {
 		methods = append(methods, shared.MethodPasskey)
 	}
 	if status.RecoveryCodesRemaining > 0 {
@@ -409,7 +415,7 @@ func (s *Service) validatePendingMFATx(
 	if err != nil {
 		return public.User{}, nil, ports.TOTPFactor{}, err
 	}
-	hasStrongFactor := factor.VerifiedAt != nil || len(keys) > 0
+	hasStrongFactor := s.hasStrongFactor(keys, factor)
 	if err := domain.RehydrateMFAChallenge(challenge).ValidateUsable(hasStrongFactor, user.CredentialsRevokedAt, now); err != nil {
 		return public.User{}, nil, ports.TOTPFactor{}, err
 	}
@@ -554,7 +560,7 @@ func (s *Service) commitMFAProofTx(
 	if err != nil {
 		return err
 	}
-	hasStrongFactor := factor.VerifiedAt != nil || len(keys) > 0
+	hasStrongFactor := s.hasStrongFactor(keys, factor)
 	if valErr := domain.RehydrateMFAChallenge(challenge).ValidateUsable(hasStrongFactor, user.CredentialsRevokedAt, now); valErr != nil {
 		return valErr
 	}

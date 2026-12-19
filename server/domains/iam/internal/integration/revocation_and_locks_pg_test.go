@@ -266,6 +266,184 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 	okResult(t, err)
 }
 
+func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) {
+	f := newOSSConcurrencyFixture(t, 0)
+	ctx := t.Context()
+
+	assertRoleAdminRWMFACredentialReadsDenied(t, f.adminRW)
+	verifyMFAResetGrantsMigrationUpDownUp(t, f)
+
+	cli := newOSSTestClientWithJar(t, f.pubSrv)
+	loginResp, _ := sendAndVerify(t, cli.lifecycleBrowser, f.mail, "admin-mfa-reset@example.com", "", f.cookieName)
+	userID, err := public.ParseUserID(loginResp.GetUser().GetId())
+	okResult(t, err)
+
+	seedCustomerMFAFactorsForAdminReset(t, f.observer, userID.UUID())
+	devStart, err := cli.auth.StartDeviceAuthorization(ctx, &iamv1.StartDeviceAuthorizationRequest{
+		ClientName: "memoh-cli",
+		Scopes:     []string{string(authctx.SelfRead)},
+	})
+	okResult(t, err)
+	_, err = cli.auth.ApproveDeviceAuthorization(ctx, &iamv1.ApproveDeviceAuthorizationRequest{
+		UserCode: devStart.GetUserCode(),
+	})
+	okResult(t, err)
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var resetOut public.MFAResetResult
+	okResult(t, f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		var txErr error
+		resetOut, txErr = f.mod.HostAdminAdapter().ResetUserMFATx(txCtx, tx, userID, now)
+		return txErr
+	}))
+	want := public.MFAResetResult{
+		TOTPRemoved:          true,
+		PasskeysRemoved:      2,
+		RecoveryCodesRevoked: 3,
+		SessionsRevoked:      1,
+	}
+	if resetOut != want {
+		t.Fatalf("HostAdminAdapter.ResetUserMFATx = %+v, want %+v", resetOut, want)
+	}
+
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_totp_factors WHERE user_id = $1`, userID.UUID(), 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_passkey_credentials WHERE user_id = $1`, userID.UUID(), 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_recovery_codes WHERE user_id = $1`, userID.UUID(), 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_sessions WHERE user_id = $1 AND revoked_at IS NULL`, userID.UUID(), 0)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_auth_security_events WHERE action = $1 AND target_id = $2`, shared.AuditMFAReset, userID.String(), 1)
+
+	var revokedAt *time.Time
+	okResult(t, f.observer.QueryRow(ctx, `SELECT credentials_revoked_at FROM public.iam_users WHERE id = $1`, userID.UUID()).Scan(&revokedAt))
+	if revokedAt == nil || revokedAt.Before(now) {
+		t.Fatalf("credentials_revoked_at = %v, want >= %v", revokedAt, now)
+	}
+	if _, err = cli.auth.PollDeviceToken(ctx, &iamv1.PollDeviceTokenRequest{DeviceCode: devStart.GetDeviceCode()}); err == nil {
+		t.Fatal("expected PollDeviceToken to fail after ResetUserMFATx")
+	}
+
+	// Verify operator ResetUserMFAByEmail also deletes pending (unverified) TOTP rows under role_app_tenant.
+	_, err = f.observer.Exec(ctx, `INSERT INTO public.iam_totp_factors (user_id, secret_ciphertext) VALUES ($1, $2)`, userID.UUID(), []byte("pending-ciphertext"))
+	okResult(t, err)
+	pendingOut, err := f.mod.ResetUserMFAByEmail(ctx, "admin-mfa-reset@example.com")
+	okResult(t, err)
+	if !pendingOut.TOTPRemoved || pendingOut.PasskeysRemoved != 0 || pendingOut.RecoveryCodesRevoked != 0 {
+		t.Fatalf("ResetUserMFAByEmail(pending TOTP) = %+v, want TOTPRemoved=true only", pendingOut)
+	}
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_totp_factors WHERE user_id = $1`, userID.UUID(), 0)
+}
+
+func assertRoleAdminRWMFACredentialReadsDenied(t *testing.T, adminRW *db.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	var secret []byte
+	for _, query := range []string{
+		`SELECT secret_ciphertext FROM public.iam_totp_factors LIMIT 1`,
+		`SELECT public_key FROM public.iam_passkey_credentials LIMIT 1`,
+		`SELECT credential_id FROM public.iam_passkey_credentials LIMIT 1`,
+		`SELECT code_hmac FROM public.iam_recovery_codes LIMIT 1`,
+	} {
+		err := adminRW.RawPool().QueryRow(ctx, query).Scan(&secret)
+		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
+	}
+}
+
+func verifyMFAResetGrantsMigrationUpDownUp(t *testing.T, f *ossConcurrencyFixture) {
+	t.Helper()
+	ctx := t.Context()
+	connCfg, err := pgx.ParseConfig(f.testDB.Migrator)
+	okResult(t, err)
+	sqlDB := stdlib.OpenDB(*connCfg)
+	defer func() { _ = sqlDB.Close() }()
+
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, goose.WithAllowOutofOrder(true))
+	okResult(t, err)
+
+	sources := provider.ListSources()
+	var prevVersion int64
+	found := false
+	for idx, src := range sources {
+		if strings.Contains(src.Path, "iam_admin_mfa_reset_grants") {
+			found = true
+			if idx > 0 {
+				prevVersion = sources[idx-1].Version
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected iam_admin_mfa_reset_grants migration in sources, got %d sources", len(sources))
+	}
+
+	downResults, err := provider.DownTo(ctx, prevVersion)
+	okResult(t, err)
+	if len(downResults) == 0 {
+		t.Fatalf("expected DownTo(%d) to roll back iam_admin_mfa_reset_grants", prevVersion)
+	}
+
+	for _, stmt := range []string{
+		`DELETE FROM public.iam_totp_factors WHERE false`,
+		`DELETE FROM public.iam_passkey_credentials WHERE false`,
+		`DELETE FROM public.iam_recovery_codes WHERE false`,
+	} {
+		_, err = f.adminRW.RawPool().Exec(ctx, stmt)
+		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
+	}
+
+	upRes, err := provider.Up(ctx)
+	okResult(t, err)
+	if len(upRes) != len(downResults) {
+		t.Fatalf("expected %d migrations re-applied on Up, got %d", len(downResults), len(upRes))
+	}
+	for _, stmt := range []string{
+		`DELETE FROM public.iam_totp_factors WHERE false`,
+		`DELETE FROM public.iam_passkey_credentials WHERE false`,
+		`DELETE FROM public.iam_recovery_codes WHERE false`,
+	} {
+		_, err = f.adminRW.RawPool().Exec(ctx, stmt)
+		okResult(t, err)
+	}
+}
+
+func seedCustomerMFAFactorsForAdminReset(t *testing.T, observer *pgx.Conn, userID uuid.UUID) {
+	t.Helper()
+	ctx := t.Context()
+	now := time.Now().UTC()
+	_, err := observer.Exec(ctx, `INSERT INTO public.iam_totp_factors (user_id, secret_ciphertext, verified_at) VALUES ($1, $2, $3)`, userID, []byte("verified-totp-ct"), now.Add(-time.Hour))
+	okResult(t, err)
+	for i := range 2 {
+		_, err = observer.Exec(ctx,
+			`INSERT INTO public.iam_passkey_credentials (id, user_id, credential_id, public_key, nickname) VALUES ($1, $2, $3, $4, $5)`,
+			uuid.NewV7(), userID, []byte(fmt.Sprintf("cred-reset-%d", i)), []byte(fmt.Sprintf("pk-reset-%d", i)), fmt.Sprintf("Key %d", i+1),
+		)
+		okResult(t, err)
+	}
+	_, err = observer.Exec(ctx,
+		`INSERT INTO public.iam_recovery_codes (id, user_id, code_hmac, used_at) VALUES ($1, $2, $3, $4)`,
+		uuid.NewV7(), userID, []byte("consumed-code-hmac"), now.Add(-30*time.Minute),
+	)
+	okResult(t, err)
+	for i := range 3 {
+		_, err = observer.Exec(ctx,
+			`INSERT INTO public.iam_recovery_codes (id, user_id, code_hmac) VALUES ($1, $2, $3)`,
+			uuid.NewV7(), userID, []byte(fmt.Sprintf("unused-code-hmac-%d", i)),
+		)
+		okResult(t, err)
+	}
+}
+
+func assertObserverCount(t *testing.T, observer *pgx.Conn, query string, args ...any) {
+	t.Helper()
+	want, ok := args[len(args)-1].(int)
+	if !ok {
+		t.Fatalf("last argument to assertObserverCount must be int, got %T", args[len(args)-1])
+	}
+	var got int
+	okResult(t, observer.QueryRow(t.Context(), query, args[:len(args)-1]...).Scan(&got))
+	if got != want {
+		t.Fatalf("query %q count = %d, want %d", query, got, want)
+	}
+}
+
 func TestOSSUserSuspensionRevokesPATsAndDeviceGrantsUnderRoleAdminRW(t *testing.T) {
 	f := newOSSConcurrencyFixture(t, 0)
 	ctx := t.Context()

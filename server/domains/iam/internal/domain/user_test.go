@@ -55,10 +55,33 @@ func TestUserAggregateLifecycleAndAntiLockout(t *testing.T) {
 	}
 	_ = apperrtest.RequireError(t, user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorPasskey, PasskeyID: pk1}), apperr.KindPrecondition, public.CodeAntiLockout)
 
-	// Adding second passkey allows removing pk1.
+	// Passkey-only accounts must keep a spare passkey: dropping from two to one is blocked because
+	// recovery codes are unreachable without a primary login.
 	user.Factors.PasskeyIDs = []uuid.UUID{pk1, pk2}
+	_ = apperrtest.RequireError(t, user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorPasskey, PasskeyID: pk1}), apperr.KindPrecondition, public.CodeAntiLockout)
+
+	// Disabling TOTP never changes primary login reachability, so it stays allowed with a single passkey.
+	user.Factors.PasskeyIDs = []uuid.UUID{pk1}
+	if removeErr := user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorTOTP}); removeErr != nil {
+		t.Fatalf("expected TOTP removal on a single-passkey account to succeed, got %v", removeErr)
+	}
+
+	// A third passkey allows removing pk1 while two remain.
+	pk3 := uuid.NewV7()
+	user.Factors.PasskeyIDs = []uuid.UUID{pk1, pk2, pk3}
 	if removeErr := user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorPasskey, PasskeyID: pk1}); removeErr != nil {
-		t.Fatalf("expected removal of pk1 when pk2 exists to succeed, got %v", removeErr)
+		t.Fatalf("expected removal of pk1 when two passkeys remain to succeed, got %v", removeErr)
+	}
+
+	// Unlinking the last OAuth provider must not leave a single-passkey-only account.
+	user.Factors = domain.EnrolledFactors{
+		PasskeyIDs:     []uuid.UUID{pk1},
+		OAuthProviders: []string{"github"},
+	}
+	_ = apperrtest.RequireError(t, user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorOAuth, Provider: "github"}), apperr.KindPrecondition, public.CodeAntiLockout)
+	user.Factors.PasskeyIDs = []uuid.UUID{pk1, pk2}
+	if unlinkErr := user.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorOAuth, Provider: "github"}); unlinkErr != nil {
+		t.Fatalf("expected OAuth unlink with two remaining passkeys to succeed, got %v", unlinkErr)
 	}
 
 	// Removing OAuth when it is the only login path (email OTP unavailable, no passkeys) -> AntiLockout.

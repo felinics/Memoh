@@ -18,6 +18,7 @@ var securityAlertSummaryKeys = map[public.SecurityAlertKind]string{
 	public.SecurityAlertPasskeyRemoved:       "security_alert.summary.passkey_removed",
 	public.SecurityAlertTOTPEnabled:          "security_alert.summary.totp_enabled",
 	public.SecurityAlertTOTPDisabled:         "security_alert.summary.totp_disabled",
+	public.SecurityAlertMFAReset:             "security_alert.summary.mfa_reset",
 }
 
 func (e *Engine) registerBuiltinSpecs() error {

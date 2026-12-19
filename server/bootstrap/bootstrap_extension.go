@@ -145,6 +145,13 @@ func (r *liveIAMPort) RevokeUserSessionsTx(ctx context.Context, tx db.GlobalTx, 
 	return r.mod.HostAdminAdapter().RevokeUserSessionsTx(ctx, tx, userID, now)
 }
 
+func (r *liveIAMPort) ResetUserMFATx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, now time.Time) (iampub.MFAResetResult, error) {
+	if r.mod == nil {
+		return iampub.MFAResetResult{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.HostAdminAdapter().ResetUserMFATx(ctx, tx, userID, now)
+}
+
 func (r *liveIAMPort) SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, now time.Time) (iampub.Team, [][]byte, error) {
 	if r.mod == nil {
 		return iampub.Team{}, nil, errors.New("bootstrap: IAM port called before bootstrap completed")

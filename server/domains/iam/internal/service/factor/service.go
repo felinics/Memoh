@@ -7,6 +7,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
@@ -99,6 +100,22 @@ func (s *Service) customerFactors(ctx context.Context, tx db.GlobalTx, id public
 	}
 	factor, err := s.mfa.GetTOTPFactor(ctx, tx, id)
 	return keys, factor, err
+}
+
+// passkeysUsable reports whether WebAuthn is configured, so enrolled passkeys participate in MFA and step-up.
+func (s *Service) passkeysUsable() bool {
+	return s.wa != nil
+}
+
+// hasStrongFactor reports whether keys (when WebAuthn is configured) or a verified TOTP factor
+// can satisfy strong-factor MFA and step-up for the customer.
+func (s *Service) hasStrongFactor(keys []ports.Passkey, factor ports.TOTPFactor) bool {
+	return (s.passkeysUsable() && len(keys) > 0) || factor.VerifiedAt != nil
+}
+
+// passkeyDisabled reports that the deployment intentionally leaves WebAuthn unconfigured.
+func passkeyDisabled() error {
+	return domain.AuthMethodDisabled("passkey authentication is disabled")
 }
 
 // completePendingOAuthLinkTx inserts an OAuth auto-link deferred until after MFA passes

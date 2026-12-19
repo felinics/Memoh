@@ -71,26 +71,39 @@ func (s *Service) consumeWebAuthnState(
 	purpose string,
 	userID, sessionID, mfaID *uuid.UUID,
 ) ([]byte, error) {
-	if s.ceremonies == nil {
-		return nil, shared.NotConfigured("ceremony store")
-	}
-	c, err := s.ceremonies.ConsumeWebAuthnChallenge(ctx, id, purpose, userID, sessionID, mfaID)
-	if shared.HasCode(err, public.CodePasskeyInvalid) {
-		return nil, domain.PasskeyInvalid()
-	}
+	c, err := s.consumeWebAuthnChallenge(ctx, id, purpose, userID, sessionID, mfaID)
 	if err != nil {
 		return nil, err
 	}
-	if !c.ExpiresAt.After(s.clock.Now()) {
-		return nil, domain.PasskeyInvalid()
-	}
 	return c.SessionJSON, nil
+}
+
+func (s *Service) consumeWebAuthnChallenge(
+	ctx context.Context,
+	id uuid.UUID,
+	purpose string,
+	userID, sessionID, mfaID *uuid.UUID,
+) (ports.WebAuthnChallenge, error) {
+	if s.ceremonies == nil {
+		return ports.WebAuthnChallenge{}, shared.NotConfigured("ceremony store")
+	}
+	c, err := s.ceremonies.ConsumeWebAuthnChallenge(ctx, id, purpose, userID, sessionID, mfaID)
+	if shared.HasCode(err, public.CodePasskeyInvalid) {
+		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+	}
+	if err != nil {
+		return ports.WebAuthnChallenge{}, err
+	}
+	if !c.ExpiresAt.After(s.clock.Now()) {
+		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+	}
+	return c, nil
 }
 
 // BeginPasskeyRegistration checks enrollment authority in PG and saves WebAuthn creation options outside PG.
 func (s *Service) BeginPasskeyRegistration(ctx context.Context, actor public.SessionActor) (public.WebAuthnOptions, error) {
 	if s.wa == nil {
-		return public.WebAuthnOptions{}, shared.NotConfigured("WebAuthn relying party")
+		return public.WebAuthnOptions{}, passkeyDisabled()
 	}
 	var (
 		userUUID    uuid.UUID
@@ -108,7 +121,7 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, actor public.Ses
 		}
 		if enrollErr := domain.CheckEnrollmentForAssurance(
 			session.CreatedAt, session.AAL, session.StepUpVerifiedAt,
-			len(keys) > 0 || factor.VerifiedAt != nil,
+			s.hasStrongFactor(keys, factor),
 			s.settings.FirstFactorWindowOrDefault(), s.settings.StepUpWindow,
 			s.clock.Now(),
 		); enrollErr != nil {
@@ -139,9 +152,11 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, actor public.Ses
 }
 
 // FinishPasskeyRegistration consumes the WebAuthn challenge outside PG and saves the key, initial recovery codes, session upgrade, and alert.
+// Enrollment assurance is enforced once by BeginPasskeyRegistration: the short-lived challenge is bound to the
+// authorizing session, so finishing it never re-fails when the step-up window lapses during the browser prompt.
 func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, id uuid.UUID, nickname, rawJSON string) (public.PasskeyRegistrationResult, error) {
 	if s.wa == nil {
-		return public.PasskeyRegistrationResult{}, shared.NotConfigured("WebAuthn relying party")
+		return public.PasskeyRegistrationResult{}, passkeyDisabled()
 	}
 	nickname, err := s.passkeyNickname(nickname)
 	if err != nil {
@@ -150,7 +165,7 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.Se
 	if actor.UserID.IsZero() || actor.SessionID == uuid.Nil() {
 		return public.PasskeyRegistrationResult{}, domain.PasskeyInvalid()
 	}
-	stateJSON, err := s.consumeWebAuthnState(ctx, id, passkeyRegister, new(actor.UserID.UUID()), new(actor.SessionID), nil)
+	challenge, err := s.consumeWebAuthnChallenge(ctx, id, passkeyRegister, new(actor.UserID.UUID()), new(actor.SessionID), nil)
 	if err != nil {
 		return public.PasskeyRegistrationResult{}, err
 	}
@@ -159,8 +174,11 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.Se
 		coseAlg string
 	)
 	err = s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
+		if user.CredentialsRevokedAt != nil && !challenge.CreatedAt.After(*user.CredentialsRevokedAt) {
+			return domain.PasskeyInvalid()
+		}
 		var regErr error
-		out, coseAlg, regErr = s.finishPasskeyRegistrationTx(txCtx, tx, user, session, stateJSON, nickname, rawJSON)
+		out, coseAlg, regErr = s.finishPasskeyRegistrationTx(txCtx, tx, user, session, challenge.SessionJSON, nickname, rawJSON)
 		return regErr
 	})
 	if err != nil {
@@ -178,7 +196,7 @@ func (s *Service) finishPasskeyRegistrationTx(
 	stateJSON []byte,
 	nickname, rawJSON string,
 ) (public.PasskeyRegistrationResult, string, error) {
-	keys, factor, err := s.customerFactors(ctx, tx, user.ID)
+	keys, _, err := s.customerFactors(ctx, tx, user.ID)
 	if err != nil {
 		return public.PasskeyRegistrationResult{}, "", err
 	}
@@ -186,14 +204,6 @@ func (s *Service) finishPasskeyRegistrationTx(
 		return public.PasskeyRegistrationResult{}, "", domain.PasskeyLimitExceeded()
 	}
 	now := s.clock.Now()
-	if enrollErr := domain.CheckEnrollmentForAssurance(
-		session.CreatedAt, session.AAL, session.StepUpVerifiedAt,
-		len(keys) > 0 || factor.VerifiedAt != nil,
-		s.settings.FirstFactorWindowOrDefault(), s.settings.StepUpWindow,
-		now,
-	); enrollErr != nil {
-		return public.PasskeyRegistrationResult{}, "", enrollErr
-	}
 	cred, err := s.wa.FinishRegistration(user, keys, stateJSON, &session.ID, rawJSON)
 	if err != nil {
 		return public.PasskeyRegistrationResult{}, "", err
@@ -228,7 +238,7 @@ func (s *Service) finishPasskeyRegistrationTx(
 // BeginPasskeyLogin starts a discoverable assertion without selecting a user or opening a PG transaction.
 func (s *Service) BeginPasskeyLogin(ctx context.Context, clientIP string) (public.WebAuthnOptions, error) {
 	if s.wa == nil {
-		return public.WebAuthnOptions{}, shared.NotConfigured("WebAuthn relying party")
+		return public.WebAuthnOptions{}, passkeyDisabled()
 	}
 	if err := s.rates.LimitPublicIPScaled(ctx, rateLimitPasskeyBegin, clientIP, passkeyBeginRateLimitMultiplier); err != nil {
 		return public.WebAuthnOptions{}, err
@@ -249,7 +259,7 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, id uuid.UUID, rawJSON 
 
 func (s *Service) finishPasskeyLogin(ctx context.Context, id uuid.UUID, rawJSON string, client public.LoginClient) (public.LoginResult, error) {
 	if s.wa == nil {
-		return public.LoginResult{}, shared.NotConfigured("WebAuthn relying party")
+		return public.LoginResult{}, passkeyDisabled()
 	}
 	if err := s.rates.LimitPublicRequest(ctx, rateLimitPasskeyFin, client.ClientIP, ""); err != nil {
 		return public.LoginResult{}, err
@@ -411,19 +421,27 @@ func (s *Service) passkeyNickname(name string) (string, error) {
 }
 
 // DeletePasskey removes the credential only when an independent primary login path remains,
-// and cleans up unused recovery codes if no strong factor remains.
+// and cleans up unused recovery codes if no strong factor remains. Passkeys stay deletable while
+// WebAuthn is disabled so customers can clean up credentials that no longer work.
 func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID) error {
+	if s.passkeys == nil {
+		return shared.NotConfigured("passkey repository")
+	}
 	return s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
 		now := s.clock.Now()
 		if err := s.sessions.CheckSessionStepUp(txCtx, tx, user.ID, session, now); err != nil {
 			return err
 		}
-		factors, err := s.sessions.LoadEnrolledFactors(txCtx, tx, user)
+		keys, err := s.passkeys.ListPasskeys(txCtx, tx, user.ID)
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(factors.PasskeyIDs, id) {
+		if !slices.ContainsFunc(keys, func(k ports.Passkey) bool { return k.ID == id }) {
 			return domain.PasskeyNotFound()
+		}
+		factors, err := s.sessions.LoadEnrolledFactors(txCtx, tx, user)
+		if err != nil {
+			return err
 		}
 		userAgg := domain.RehydrateUser(user, factors)
 		if err := userAgg.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorPasskey, PasskeyID: id}); err != nil {
@@ -432,13 +450,14 @@ func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, 
 		if err := s.passkeys.DeletePasskey(txCtx, tx, user.ID, id); err != nil {
 			return err
 		}
-		// If this was the last strong factor (no remaining passkeys and no verified TOTP), purge recovery codes.
-		if len(factors.PasskeyIDs) <= 1 && !factors.HasVerifiedTOTP {
+		// Purge unused recovery codes once no strong factor (usable passkey or verified TOTP) remains.
+		remainingUsable := len(slices.DeleteFunc(slices.Clone(factors.PasskeyIDs), func(k uuid.UUID) bool { return k == id }))
+		if remainingUsable == 0 && !factors.HasVerifiedTOTP {
 			if err := s.mfa.DeleteRecoveryCodes(txCtx, tx, user.ID, true); err != nil {
 				return err
 			}
 		}
-		return s.security.EmitFactorAlert(ctx, tx, user, shared.AuditPasskeyDelete, shared.AuditTargetPasskey, public.FormatPasskeyID(id), public.SecurityAlertPasskeyRemoved, "", "", now)
+		return s.security.EmitFactorAlert(txCtx, tx, user, shared.AuditPasskeyDelete, shared.AuditTargetPasskey, public.FormatPasskeyID(id), public.SecurityAlertPasskeyRemoved, "", "", now)
 	})
 }
 
@@ -446,7 +465,7 @@ func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, 
 // with all CeremonyStore operations strictly outside PostgreSQL transactions.
 func (s *Service) BeginPasskeyMFAChallenge(ctx context.Context, ticket, clientIP string) (public.WebAuthnOptions, error) {
 	if s.wa == nil {
-		return public.WebAuthnOptions{}, shared.NotConfigured("WebAuthn relying party")
+		return public.WebAuthnOptions{}, passkeyDisabled()
 	}
 	if err := s.limitPasskeyMFA(ctx, ticket, clientIP); err != nil {
 		return public.WebAuthnOptions{}, err
@@ -500,7 +519,7 @@ func (s *Service) finishPasskeyMFAChallenge(ctx context.Context, ticket string, 
 		return public.LoginResult{}, err
 	}
 	if s.wa == nil {
-		return public.LoginResult{}, shared.NotConfigured("WebAuthn relying party")
+		return public.LoginResult{}, passkeyDisabled()
 	}
 	ticketDigest, challenge, attemptCount, err := s.beginMFAAttempt(ctx, ticket)
 	if err != nil {
@@ -629,7 +648,7 @@ func (s *Service) limitPasskeyMFA(ctx context.Context, ticket, clientIP string) 
 // BeginPasskeyStepUp starts a strong assertion for the current session outside PG transactions.
 func (s *Service) BeginPasskeyStepUp(ctx context.Context, actor public.SessionActor) (public.WebAuthnOptions, error) {
 	if s.wa == nil {
-		return public.WebAuthnOptions{}, shared.NotConfigured("WebAuthn relying party")
+		return public.WebAuthnOptions{}, passkeyDisabled()
 	}
 	var (
 		userUUID    uuid.UUID
@@ -666,7 +685,7 @@ func (s *Service) BeginPasskeyStepUp(ctx context.Context, actor public.SessionAc
 // FinishPasskeyStepUp upgrades exactly the session that began the ceremony.
 func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionActor, id uuid.UUID, assertion string) error {
 	if s.wa == nil {
-		err := shared.NotConfigured("WebAuthn relying party")
+		err := passkeyDisabled()
 		s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodStepUp, "", err)
 		return err
 	}

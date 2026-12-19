@@ -50,6 +50,8 @@ const (
 	SecurityAlertTOTPEnabled SecurityAlertKind = "totp_enabled"
 	// SecurityAlertTOTPDisabled notifies the user when TOTP two-factor auth is disabled.
 	SecurityAlertTOTPDisabled SecurityAlertKind = "totp_disabled"
+	// SecurityAlertMFAReset notifies the user when an operator removed every strong factor and recovery code.
+	SecurityAlertMFAReset SecurityAlertKind = "mfa_reset"
 )
 
 // UserCreatedV1 announces a verified signup without including account PII.

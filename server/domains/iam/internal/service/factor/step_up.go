@@ -191,7 +191,7 @@ func (s *Service) requireNoStrongFactorsTx(ctx context.Context, tx db.GlobalTx, 
 	if err != nil {
 		return err
 	}
-	if len(keys) > 0 || factor.VerifiedAt != nil {
+	if s.hasStrongFactor(keys, factor) {
 		return apperr.New(apperr.KindPermissionDenied, public.CodeStepUpRequired, "step-up requires a passkey or verified TOTP")
 	}
 	return nil
@@ -213,7 +213,7 @@ func (s *Service) verifyStepUpTx(
 	if proof.TOTPCode != "" {
 		return s.verifyStepUpTOTP(txCtx, tx, factor, session.ID, proof.TOTPCode, now)
 	}
-	if len(keys) > 0 || factor.VerifiedAt != nil {
+	if s.hasStrongFactor(keys, factor) {
 		return apperr.New(apperr.KindPermissionDenied, public.CodeStepUpRequired, "step-up requires a passkey or verified TOTP")
 	}
 	if !s.sessions.EmailLoginAvailable(user) {
@@ -339,7 +339,7 @@ func (s *Service) enrolledStrongMethods(ctx context.Context, tx db.GlobalTx, use
 		return nil, err
 	}
 	var methods []string
-	if len(keys) > 0 {
+	if s.passkeysUsable() && len(keys) > 0 {
 		methods = append(methods, shared.MethodPasskey)
 	}
 	if factor.VerifiedAt != nil {

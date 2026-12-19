@@ -2,6 +2,7 @@ package directory_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 	"uuid"
@@ -10,12 +11,15 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/directory"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/events"
+	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
 )
 
 func TestSuspendUserRevokesPATsAndDeviceAuthorizationsAndBlocksTeamUnsuspend(t *testing.T) {
@@ -156,4 +160,100 @@ func TestSuspendUserRevokesPATsAndDeviceAuthorizationsAndBlocksTeamUnsuspend(t *
 	}); err != nil {
 		t.Fatalf("WithinGlobalTx: %v", err)
 	}
+}
+
+func TestResetUserMFAByEmailRemovesFactorsRevokesSessionsAndAlerts(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "lost-device@example.com", "lost-device@example.com"
+	})
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Passkeys.Seed(
+		ports.Passkey{ID: uuid.NewV7(), UserID: user.ID},
+		ports.Passkey{ID: uuid.NewV7(), UserID: user.ID},
+	)
+	st.MFA.SeedTOTP(ports.TOTPFactor{UserID: user.ID, VerifiedAt: new(now.Add(-time.Hour))})
+
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return now })
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	svc := directory.New(directory.Deps{
+		GlobalTx:    globalTx,
+		Users:       st.Users,
+		DeviceAuth:  st.DeviceAuth,
+		SessionRepo: st.Sessions,
+		Passkeys:    st.Passkeys,
+		MFA:         st.MFA,
+		Security:    security,
+	})
+
+	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		consumedID := uuid.NewV7()
+		if err := st.MFA.InsertRecoveryCode(txCtx, tx, user.ID, ports.RecoveryCode{ID: consumedID, HMAC: []byte{0xff}}, now.Add(-time.Hour)); err != nil {
+			return err
+		}
+		if err := st.MFA.UseRecoveryCode(txCtx, tx, consumedID, now.Add(-30*time.Minute)); err != nil {
+			return err
+		}
+		for i := range 3 {
+			if err := st.MFA.InsertRecoveryCode(txCtx, tx, user.ID, ports.RecoveryCode{ID: uuid.NewV7(), HMAC: []byte{byte(i)}}, now); err != nil {
+				return err
+			}
+		}
+		_, err := st.Sessions.CreateSession(txCtx, tx, public.Session{
+			ID: uuid.NewV4(), UserID: user.ID, CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour),
+		}, []byte("session-digest-mfa-reset-0123456"))
+		return err
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	out, err := svc.ResetUserMFAByEmail(t.Context(), "  Lost-Device@Example.com ", now)
+	if err != nil {
+		t.Fatalf("ResetUserMFAByEmail failed: %v", err)
+	}
+	want := public.MFAResetResult{TOTPRemoved: true, PasskeysRemoved: 2, RecoveryCodesRevoked: 3, SessionsRevoked: 1}
+	if out != want {
+		t.Fatalf("ResetUserMFAByEmail = %+v, want %+v", out, want)
+	}
+	if txErr := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		status, statusErr := st.MFA.GetMFAStatus(txCtx, tx, user.ID)
+		if statusErr != nil {
+			return statusErr
+		}
+		if status.TOTPEnabled || status.PasskeyCount != 0 || status.RecoveryCodesRemaining != 0 {
+			t.Fatalf("expected every strong factor and recovery code removed, got %+v", status)
+		}
+		return nil
+	}); txErr != nil {
+		t.Fatalf("GetMFAStatus: %v", txErr)
+	}
+	if total := st.MFA.TotalRecoveryCodeCount(user.ID); total != 0 {
+		t.Fatalf("expected both consumed and unused recovery code rows removed, got %d remaining", total)
+	}
+	locked, _ := st.Users.Get(user.ID)
+	if locked.CredentialsRevokedAt == nil || !locked.CredentialsRevokedAt.Equal(now) {
+		t.Fatalf("expected CredentialsRevokedAt bumped to reset time, got %v", locked.CredentialsRevokedAt)
+	}
+
+	audited := slices.ContainsFunc(st.SecurityEvents.Events(), func(evt ports.AuthSecurityEvent) bool {
+		return evt.Action == shared.AuditMFAReset && evt.ActorType == shared.SecurityActorSystem && evt.TargetID == user.ID.String()
+	})
+	if !audited {
+		t.Fatalf("expected %s audit event, got %+v", shared.AuditMFAReset, st.SecurityEvents.Events())
+	}
+	alerted := slices.ContainsFunc(pub.Events, func(env events.Envelope) bool {
+		alert, ok := env.Data.(public.SecurityAlertV1)
+		return ok && alert.AlertKind == public.SecurityAlertMFAReset && alert.UserID == user.ID.UUID()
+	})
+	if !alerted {
+		t.Fatal("expected mfa_reset security alert to be published")
+	}
+
+	_, err = svc.ResetUserMFAByEmail(t.Context(), "nobody@example.com", now)
+	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeUserNotFound)
 }

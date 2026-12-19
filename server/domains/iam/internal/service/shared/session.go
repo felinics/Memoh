@@ -9,6 +9,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -38,6 +39,7 @@ type SessionHelper struct {
 	teamMembers ports.TeamMemberRepository
 	sessions    ports.SessionRepository
 	oauth       ports.OAuthRepository
+	providers   *iamspi.IdentityProviderRegistry
 	security    *SecurityRecorder
 	mailer      *OutboundMailer
 	rates       *RateGuard
@@ -70,6 +72,28 @@ func NewSessionHelper(
 		clock:       clock,
 		settings:    settings,
 	}
+}
+
+// AttachIdentityProviders binds the customer identity provider registry used to decide which linked
+// OAuth identities still count as usable primary login methods. Call it once during module wiring.
+func (h *SessionHelper) AttachIdentityProviders(providers *iamspi.IdentityProviderRegistry) {
+	if h != nil {
+		h.providers = providers
+	}
+}
+
+// PasskeysUsable reports whether WebAuthn is configured, so enrolled passkeys count as login and step-up factors.
+func (h *SessionHelper) PasskeysUsable() bool {
+	return h != nil && h.settings.WebAuthnEnabled
+}
+
+// OAuthProviderUsable reports whether provider is still registered as a customer identity provider.
+func (h *SessionHelper) OAuthProviderUsable(provider string) bool {
+	if h == nil {
+		return false
+	}
+	_, ok := h.providers.Lookup(iamspi.IdentityPlaneCustomer, provider)
+	return ok
 }
 
 // HasGlobalTx reports whether a global transaction runner is configured.
@@ -261,12 +285,12 @@ func (h *SessionHelper) EmailLoginAvailable(user public.User) bool {
 	return user.Status == public.UserActive && err == nil
 }
 
-// HasStrongFactor reports whether userID has an enrolled passkey or verified TOTP factor.
+// HasStrongFactor reports whether userID has a usable passkey (WebAuthn configured) or a verified TOTP factor.
 func (h *SessionHelper) HasStrongFactor(ctx context.Context, tx db.GlobalTx, userID public.UserID) (bool, error) {
 	if h == nil {
 		return false, nil
 	}
-	if h.passkeys != nil {
+	if h.passkeys != nil && h.PasskeysUsable() {
 		keys, err := h.passkeys.ListPasskeys(ctx, tx, userID)
 		if err != nil {
 			return false, err
@@ -306,17 +330,22 @@ func (h *SessionHelper) HasLocalPassword(ctx context.Context, tx db.GlobalTx, us
 }
 
 // LoadEnrolledFactors builds the User aggregate's anti-lockout factor snapshot inside an active GlobalTx.
+// Only login methods usable under the current deployment configuration are counted: passkeys require
+// WebAuthn to be configured and linked OAuth identities require their provider to remain registered.
 func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx, user public.User) (domain.EnrolledFactors, error) {
 	if h == nil || h.passkeys == nil || h.mfa == nil {
 		return domain.EnrolledFactors{}, NotConfigured("factor database ports")
 	}
-	keys, err := h.passkeys.ListPasskeys(ctx, tx, user.ID)
-	if err != nil {
-		return domain.EnrolledFactors{}, err
-	}
-	passkeyIDs := make([]uuid.UUID, 0, len(keys))
-	for _, k := range keys {
-		passkeyIDs = append(passkeyIDs, k.ID)
+	var passkeyIDs []uuid.UUID
+	if h.PasskeysUsable() {
+		keys, err := h.passkeys.ListPasskeys(ctx, tx, user.ID)
+		if err != nil {
+			return domain.EnrolledFactors{}, err
+		}
+		passkeyIDs = make([]uuid.UUID, 0, len(keys))
+		for _, k := range keys {
+			passkeyIDs = append(passkeyIDs, k.ID)
+		}
 	}
 	factor, err := h.mfa.GetTOTPFactor(ctx, tx, user.ID)
 	if err != nil {
@@ -333,7 +362,9 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 			return domain.EnrolledFactors{}, listErr
 		}
 		for _, link := range links {
-			oauthProviders = append(oauthProviders, link.Provider)
+			if h.OAuthProviderUsable(link.Provider) {
+				oauthProviders = append(oauthProviders, link.Provider)
+			}
 		}
 	}
 	return domain.EnrolledFactors{

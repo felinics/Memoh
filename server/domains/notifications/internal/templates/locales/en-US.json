@@ -18,7 +18,8 @@
       "passkey_added": "A new passkey was registered on your account.",
       "passkey_removed": "A passkey was removed from your account.",
       "totp_enabled": "Two-factor authenticator app (TOTP) was enabled.",
-      "totp_disabled": "Two-factor authenticator app (TOTP) was disabled."
+      "totp_disabled": "Two-factor authenticator app (TOTP) was disabled.",
+      "mfa_reset": "An administrator reset multi-factor authentication on your account: all passkeys, authenticator apps (TOTP), and recovery codes were removed and every session was signed out."
     }
   }
 }

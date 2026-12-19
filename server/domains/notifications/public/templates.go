@@ -36,6 +36,8 @@ const (
 	SecurityAlertTOTPEnabled SecurityAlertKind = "totp_enabled"
 	// SecurityAlertTOTPDisabled notifies that TOTP two-factor authentication was disabled.
 	SecurityAlertTOTPDisabled SecurityAlertKind = "totp_disabled"
+	// SecurityAlertMFAReset notifies that an operator removed every strong factor and recovery code.
+	SecurityAlertMFAReset SecurityAlertKind = "mfa_reset"
 )
 
 // SecurityAlertKind identifies a localized, strongly-typed account security alert variant.

@@ -52,6 +52,10 @@ type HostAdminAdapter interface {
 	UnsuspendUserTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, now time.Time) (iampub.User, error)
 	// RevokeUserSessionsTx advances credentials_revoked_at and revokes all live browser sessions for userID inside tx.
 	RevokeUserSessionsTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, now time.Time) (int32, error)
+	// ResetUserMFATx removes every TOTP factor, passkey, and recovery code of an active customer, advances
+	// credentials_revoked_at, revokes all live browser sessions, records an audit event, and emits a
+	// security alert inside tx so an operator can recover an account after strong-factor loss.
+	ResetUserMFATx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, now time.Time) (iampub.MFAResetResult, error)
 	// SuspendTeamTx places a non-deleted team under orthogonal suspension and revokes all active team API keys inside tx,
 	// returning the updated team and revoked API key SHA-256 digests for post-commit negative-cache invalidation.
 	SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, now time.Time) (iampub.Team, [][]byte, error)

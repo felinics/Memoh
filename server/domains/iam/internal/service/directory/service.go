@@ -46,6 +46,8 @@ type Deps struct {
 	PATs         ports.PATRepository
 	DeviceAuth   ports.DeviceAuthRepository
 	SessionRepo  ports.SessionRepository
+	Passkeys     ports.PasskeyRepository
+	MFA          ports.MFARepository
 	NegCache     public.NegativeCache
 	Security     *shared.SecurityRecorder
 }
@@ -61,6 +63,8 @@ type Service struct {
 	pats        ports.PATRepository
 	deviceAuth  ports.DeviceAuthRepository
 	sessionRepo ports.SessionRepository
+	passkeys    ports.PasskeyRepository
+	mfa         ports.MFARepository
 	negCache    public.NegativeCache
 	security    *shared.SecurityRecorder
 }
@@ -77,6 +81,8 @@ func New(d Deps) *Service {
 		pats:        d.PATs,
 		deviceAuth:  d.DeviceAuth,
 		sessionRepo: d.SessionRepo,
+		passkeys:    d.Passkeys,
+		mfa:         d.MFA,
 		negCache:    d.NegCache,
 		security:    d.Security,
 	}
@@ -296,21 +302,71 @@ func (s *Service) RevokeUserSessionsTx(ctx context.Context, tx db.GlobalTx, user
 	if userID.IsZero() {
 		return 0, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	ts := now.UTC()
 	if _, err := s.users.LockCustomer(ctx, tx, userID); err != nil {
 		return 0, err
 	}
-	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, ts); bumpErr != nil {
-		return 0, bumpErr
+	return s.revokeLockedUserSessionsTx(ctx, tx, userID, now.UTC())
+}
+
+// ResetUserMFATx implements iamspi.HostAdminAdapter.
+func (s *Service) ResetUserMFATx(ctx context.Context, tx db.GlobalTx, userID public.UserID, now time.Time) (public.MFAResetResult, error) {
+	if s.users == nil || s.sessionRepo == nil || s.deviceAuth == nil || s.passkeys == nil || s.mfa == nil {
+		return public.MFAResetResult{}, shared.NotConfigured("user, session, device authorization, passkey, and MFA repositories")
 	}
-	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), ts)
+	if userID.IsZero() {
+		return public.MFAResetResult{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	ts := now.UTC()
+	user, err := s.users.LockCustomer(ctx, tx, userID)
 	if err != nil {
-		return 0, err
+		return public.MFAResetResult{}, err
 	}
-	if _, devErr := s.deviceAuth.CancelApprovedDeviceAuthorizationsByApprover(ctx, tx, userID); devErr != nil {
-		return 0, devErr
+	if activeErr := domain.RehydrateUser(user, domain.EnrolledFactors{}).RequireActive(); activeErr != nil {
+		return public.MFAResetResult{}, activeErr
 	}
-	return clampCountInt32(len(digests)), nil
+	out, err := s.clearLockedUserMFAFactorsTx(ctx, tx, userID)
+	if err != nil {
+		return public.MFAResetResult{}, err
+	}
+	if out.SessionsRevoked, err = s.revokeLockedUserSessionsTx(ctx, tx, userID, ts); err != nil {
+		return public.MFAResetResult{}, err
+	}
+	if alertErr := s.security.EmitSecurityAlert(ctx, tx, user, ports.AuthSecurityEvent{
+		OccurredAt: ts,
+		ActorType:  shared.SecurityActorSystem,
+		Action:     shared.AuditMFAReset,
+		TargetType: shared.AuditTargetUser,
+		TargetID:   userID.String(),
+		Outcome:    shared.SecurityOutcomeSuccess,
+	}, public.SecurityAlertMFAReset, "", ""); alertErr != nil {
+		return public.MFAResetResult{}, alertErr
+	}
+	return out, nil
+}
+
+// ResetUserMFAByEmail resolves an active customer by email and runs ResetUserMFATx in a single global transaction.
+func (s *Service) ResetUserMFAByEmail(ctx context.Context, email string, now time.Time) (public.MFAResetResult, error) {
+	norm, err := domain.NormalizeEmail(email)
+	if err != nil {
+		return public.MFAResetResult{}, err
+	}
+	if s.globalTx == nil || s.users == nil {
+		return public.MFAResetResult{}, shared.NotConfigured("global transaction runner and user repository")
+	}
+	var out public.MFAResetResult
+	err = s.globalTx.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		user, findErr := s.users.GetUserByNormalizedEmail(txCtx, tx, norm)
+		if findErr != nil {
+			return findErr
+		}
+		var resetErr error
+		out, resetErr = s.ResetUserMFATx(txCtx, tx, user.ID, now)
+		return resetErr
+	})
+	if err != nil {
+		return public.MFAResetResult{}, err
+	}
+	return out, nil
 }
 
 // SuspendTeamTx implements iamspi.HostAdminAdapter.
@@ -431,6 +487,37 @@ func (s *Service) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in 
 		Reason:           in.Reason,
 		Metadata:         in.Metadata,
 	})
+}
+
+func (s *Service) revokeLockedUserSessionsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, ts time.Time) (int32, error) {
+	if bumpErr := s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, ts); bumpErr != nil {
+		return 0, bumpErr
+	}
+	digests, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), ts)
+	if err != nil {
+		return 0, err
+	}
+	if _, devErr := s.deviceAuth.CancelApprovedDeviceAuthorizationsByApprover(ctx, tx, userID); devErr != nil {
+		return 0, devErr
+	}
+	return clampCountInt32(len(digests)), nil
+}
+
+func (s *Service) clearLockedUserMFAFactorsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID) (public.MFAResetResult, error) {
+	var (
+		out public.MFAResetResult
+		err error
+	)
+	if out.TOTPRemoved, err = s.mfa.DeleteTOTP(ctx, tx, userID); err != nil {
+		return public.MFAResetResult{}, err
+	}
+	if out.PasskeysRemoved, err = s.passkeys.DeleteAllPasskeys(ctx, tx, userID); err != nil {
+		return public.MFAResetResult{}, err
+	}
+	if out.RecoveryCodesRevoked, err = s.mfa.DeleteAllRecoveryCodes(ctx, tx, userID); err != nil {
+		return public.MFAResetResult{}, err
+	}
+	return out, nil
 }
 
 func (s *Service) shareLockTeamOwners(

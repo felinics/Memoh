@@ -31,6 +31,35 @@ func (q *Queries) ClearOtherSessionsStepUp(ctx context.Context, db DBTX, arg Cle
 	return err
 }
 
+const deleteAllPasskeys = `-- name: DeleteAllPasskeys :execrows
+DELETE FROM public.iam_passkey_credentials WHERE user_id = $1
+`
+
+func (q *Queries) DeleteAllPasskeys(ctx context.Context, db DBTX, userID uuid.UUID) (int64, error) {
+	result, err := db.Exec(ctx, deleteAllPasskeys, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAllRecoveryCodes = `-- name: DeleteAllRecoveryCodes :one
+WITH deleted AS (
+    DELETE FROM public.iam_recovery_codes
+    WHERE user_id = $1
+    RETURNING used_at
+)
+SELECT count(*) FILTER (WHERE used_at IS NULL)::int AS unused_revoked
+FROM deleted
+`
+
+func (q *Queries) DeleteAllRecoveryCodes(ctx context.Context, db DBTX, userID uuid.UUID) (int32, error) {
+	row := db.QueryRow(ctx, deleteAllRecoveryCodes, userID)
+	var unused_revoked int32
+	err := row.Scan(&unused_revoked)
+	return unused_revoked, err
+}
+
 const deletePasskey = `-- name: DeletePasskey :execrows
 DELETE FROM public.iam_passkey_credentials WHERE user_id = $1 AND id = $2
 `

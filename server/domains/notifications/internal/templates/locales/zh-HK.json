@@ -18,7 +18,8 @@
       "passkey_added": "您的帳號已新增一把通行密鑰（Passkey）。",
       "passkey_removed": "您帳號上的一把通行密鑰（Passkey）已被移除。",
       "totp_enabled": "已啟用雙重身分驗證器（TOTP）。",
-      "totp_disabled": "已停用雙重身分驗證器（TOTP）。"
+      "totp_disabled": "已停用雙重身分驗證器（TOTP）。",
+      "mfa_reset": "管理員已重設您帳號的多重身分驗證：所有通行密鑰（Passkey）、雙重身分驗證器（TOTP）及恢復碼均已移除，所有工作階段已登出。"
     }
   }
 }

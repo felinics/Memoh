@@ -45,11 +45,12 @@ type PasskeyRepo struct {
 
 // MFARepo is a thread-safe in-memory MFARepository.
 type MFARepo struct {
-	mu            sync.Mutex
-	passkeys      *PasskeyRepo
-	passwords     *PasswordRepo
-	totp          map[public.UserID]ports.TOTPFactor
-	recoveryCodes map[public.UserID][]ports.RecoveryCode
+	mu                sync.Mutex
+	passkeys          *PasskeyRepo
+	passwords         *PasswordRepo
+	totp              map[public.UserID]ports.TOTPFactor
+	recoveryCodes     map[public.UserID][]ports.RecoveryCode
+	usedRecoveryCodes map[public.UserID][]ports.RecoveryCode
 }
 
 // PasswordRepo is a thread-safe in-memory PasswordRepository.
@@ -77,9 +78,10 @@ func NewPasskeyRepo() *PasskeyRepo {
 // NewMFARepo constructs an initialized MFARepo linked to an optional PasskeyRepo.
 func NewMFARepo(passkeys *PasskeyRepo) *MFARepo {
 	return &MFARepo{
-		passkeys:      passkeys,
-		totp:          make(map[public.UserID]ports.TOTPFactor),
-		recoveryCodes: make(map[public.UserID][]ports.RecoveryCode),
+		passkeys:          passkeys,
+		totp:              make(map[public.UserID]ports.TOTPFactor),
+		recoveryCodes:     make(map[public.UserID][]ports.RecoveryCode),
+		usedRecoveryCodes: make(map[public.UserID][]ports.RecoveryCode),
 	}
 }
 
@@ -354,6 +356,22 @@ func (r *PasskeyRepo) DeletePasskey(_ context.Context, _ db.GlobalTx, userID pub
 	return apperr.New(apperr.KindNotFound, public.CodePasskeyNotFound, errMsgNotFound)
 }
 
+func (r *PasskeyRepo) DeleteAllPasskeys(_ context.Context, _ db.GlobalTx, userID public.UserID) (int32, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := r.keys[:0]
+	var removed int
+	for _, k := range r.keys {
+		if k.UserID == userID {
+			removed++
+			continue
+		}
+		kept = append(kept, k)
+	}
+	r.keys = kept
+	return int32Len(removed), nil
+}
+
 func (r *PasskeyRepo) countForUser(userID public.UserID) int32 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -441,11 +459,30 @@ func (r *MFARepo) ListUnusedRecoveryCodes(_ context.Context, _ db.GlobalTx, user
 	return append([]ports.RecoveryCode(nil), r.recoveryCodes[userID]...), nil
 }
 
-func (r *MFARepo) DeleteRecoveryCodes(_ context.Context, _ db.GlobalTx, userID public.UserID, _ bool) error {
+func (r *MFARepo) DeleteRecoveryCodes(_ context.Context, _ db.GlobalTx, userID public.UserID, unusedOnly bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.recoveryCodes, userID)
+	if !unusedOnly {
+		delete(r.usedRecoveryCodes, userID)
+	}
 	return nil
+}
+
+func (r *MFARepo) DeleteAllRecoveryCodes(_ context.Context, _ db.GlobalTx, userID public.UserID) (int32, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := int32Len(len(r.recoveryCodes[userID]))
+	delete(r.recoveryCodes, userID)
+	delete(r.usedRecoveryCodes, userID)
+	return n, nil
+}
+
+// TotalRecoveryCodeCount returns both unused and consumed recovery code rows stored for userID.
+func (r *MFARepo) TotalRecoveryCodeCount(userID public.UserID) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.recoveryCodes[userID]) + len(r.usedRecoveryCodes[userID])
 }
 
 func (r *MFARepo) InsertRecoveryCode(_ context.Context, _ db.GlobalTx, userID public.UserID, code ports.RecoveryCode, _ time.Time) error {
@@ -462,6 +499,7 @@ func (r *MFARepo) UseRecoveryCode(_ context.Context, _ db.GlobalTx, id uuid.UUID
 		for i, c := range list {
 			if c.ID == id {
 				r.recoveryCodes[uid] = append(list[:i], list[i+1:]...)
+				r.usedRecoveryCodes[uid] = append(r.usedRecoveryCodes[uid], c)
 				return nil
 			}
 		}

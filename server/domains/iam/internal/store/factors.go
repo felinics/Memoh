@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 	"uuid"
 
@@ -107,6 +108,21 @@ func (s *Store) DeletePasskey(ctx context.Context, tx db.GlobalTx, user public.U
 		err = pgx.ErrNoRows
 	}
 	return notFoundOrStoreError(err, public.CodePasskeyNotFound, "passkey not found", "failed to delete passkey")
+}
+
+// DeleteAllPasskeys removes every WebAuthn passkey for user in a single query without reading credential verifiers.
+func (s *Store) DeleteAllPasskeys(ctx context.Context, tx db.GlobalTx, user public.UserID) (int32, error) {
+	n, err := s.q.DeleteAllPasskeys(ctx, raw.UnwrapGlobalTx(tx), user.UUID())
+	if err != nil {
+		return 0, storeError(err, "failed to delete passkeys")
+	}
+	if n <= 0 {
+		return 0, nil
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32, nil
+	}
+	return int32(n), nil
 }
 
 // HasOAuthIdentity reports whether a linked identity remains for the customer.
@@ -249,6 +265,12 @@ func (s *Store) DeleteRecoveryCodes(ctx context.Context, tx db.GlobalTx, user pu
 	return storeError(s.q.DeleteRecoveryCodes(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.DeleteRecoveryCodesParams{
 		UserID: user.UUID(), UnusedOnly: unusedOnly,
 	}), "failed to delete recovery codes")
+}
+
+// DeleteAllRecoveryCodes deletes every recovery code row (used and unused) for user and returns the unused count revoked.
+func (s *Store) DeleteAllRecoveryCodes(ctx context.Context, tx db.GlobalTx, user public.UserID) (int32, error) {
+	n, err := s.q.DeleteAllRecoveryCodes(ctx, raw.UnwrapGlobalTx(tx), user.UUID())
+	return n, storeError(err, "failed to delete recovery codes")
 }
 
 // InsertRecoveryCode stores only the code verifier, never plaintext.

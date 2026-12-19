@@ -17,7 +17,8 @@ const (
 	FactorTOTP    FactorKind = "TOTP"
 	FactorOAuth   FactorKind = "OAUTH"
 
-	maxDisplayNameLen = 255
+	maxDisplayNameLen  = 255
+	minPasskeyOnlyKeys = 2
 )
 
 // FactorKind identifies a primary or strong authentication factor enrolled on a User.
@@ -119,6 +120,10 @@ func (u *User) UpdateProfile(displayName, canonicalLocale *string, now time.Time
 // ValidateFactorRemoval enforces the single authoritative Anti-Lockout invariant across
 // passkey deletion, TOTP disabling, and OAuth identity unlinking.
 // TOTP is a second factor and never counts as a standalone primary login method.
+//
+// Recovery codes are only redeemable after a primary login, so an account whose only primary
+// login method is passkeys must keep at least minPasskeyOnlyKeys passkeys: losing a single
+// device would otherwise lock the account out even with every recovery code saved.
 func (u *User) ValidateFactorRemoval(removing FactorRef) error {
 	if err := u.RequireActive(); err != nil {
 		return err
@@ -131,7 +136,13 @@ func (u *User) ValidateFactorRemoval(removing FactorRef) error {
 
 	_, validEmailErr := NormalizeIdentityEmail(u.Record.EmailNormalized)
 	hasPrimaryEmail := u.Factors.PrimaryEmailLoginAvailable && validEmailErr == nil
-	if !hasPrimaryEmail && !u.Factors.HasLocalPassword && remainingPasskeys == 0 && remainingOAuth == 0 {
+	if hasPrimaryEmail || u.Factors.HasLocalPassword || remainingOAuth > 0 {
+		return nil
+	}
+	if remainingPasskeys == 0 {
+		return AntiLockout()
+	}
+	if removing.Kind != FactorTOTP && remainingPasskeys < minPasskeyOnlyKeys {
 		return AntiLockout()
 	}
 	return nil

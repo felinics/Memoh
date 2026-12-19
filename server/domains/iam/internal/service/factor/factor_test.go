@@ -59,6 +59,7 @@ func TestUnifiedPasskeyMFARecoveryDeferredOAuthLinkAndRateLimit(t *testing.T) {
 	limiter := redistest.NewFakeRateLimiter(true)
 	clock := shared.NewClock(func() time.Time { return now })
 	settings := shared.CustomerSettings{
+		WebAuthnEnabled:    true,
 		OTPPepper:          config.NewSecret("super-secret-pepper-for-tests-123456"),
 		StepUpWindow:       5 * time.Minute,
 		SessionTTL:         time.Hour,
@@ -71,6 +72,7 @@ func TestUnifiedPasskeyMFARecoveryDeferredOAuthLinkAndRateLimit(t *testing.T) {
 
 	svc := factor.New(factor.Deps{
 		Passkeys:    st.Passkeys,
+		WebAuthn:    &iamtest.FakeWebAuthnProvider{},
 		MFA:         st.MFA,
 		SessionRepo: st.Sessions,
 		OTP:         st.OTP,
@@ -319,6 +321,7 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 	limiter := redistest.NewFakeRateLimiter(true)
 	clock := shared.NewClock(func() time.Time { return currentNow })
 	settings := shared.CustomerSettings{
+		WebAuthnEnabled:    true,
 		OTPPepper:          config.NewSecret("super-secret-pepper-for-tests-123456"),
 		StepUpWindow:       5 * time.Minute,
 		SessionTTL:         time.Hour,
@@ -331,6 +334,7 @@ func TestMFAChallengeAttemptCapSingleUseConcurrencyAndRevocationWatermark(t *tes
 
 	svc := factor.New(factor.Deps{
 		Passkeys:    st.Passkeys,
+		WebAuthn:    &iamtest.FakeWebAuthnProvider{},
 		MFA:         st.MFA,
 		SessionRepo: st.Sessions,
 		Ceremonies:  st.Ceremonies,
@@ -684,6 +688,7 @@ func TestVerifyMFAChallengeDoesNotBurnRecoveryCodeBeforeTicketConsume(t *testing
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return now })
 	settings := shared.CustomerSettings{
+		WebAuthnEnabled:    true,
 		OTPPepper:          config.NewSecret("super-secret-pepper-for-tests-123456"),
 		StepUpWindow:       5 * time.Minute,
 		FirstFactorWindow:  15 * time.Minute,
@@ -697,6 +702,7 @@ func TestVerifyMFAChallengeDoesNotBurnRecoveryCodeBeforeTicketConsume(t *testing
 
 	svc := factor.New(factor.Deps{
 		Passkeys:    st.Passkeys,
+		WebAuthn:    &iamtest.FakeWebAuthnProvider{},
 		MFA:         st.MFA,
 		SessionRepo: st.Sessions,
 		Ceremonies:  ceremonies,

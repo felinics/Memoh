@@ -47,6 +47,7 @@ type PasskeyRepository interface {
 	UsePasskey(ctx context.Context, tx db.GlobalTx, key Passkey, at time.Time) error
 	RenamePasskey(ctx context.Context, tx db.GlobalTx, userID public.UserID, id uuid.UUID, nickname string) (public.Passkey, error)
 	DeletePasskey(ctx context.Context, tx db.GlobalTx, userID public.UserID, id uuid.UUID) error
+	DeleteAllPasskeys(ctx context.Context, tx db.GlobalTx, userID public.UserID) (int32, error)
 }
 
 // MFARepository persists TOTP factors, MFA status summaries, and recovery codes.
@@ -57,7 +58,8 @@ type MFARepository interface {
 	RecordTOTPStep(ctx context.Context, tx db.GlobalTx, userID public.UserID, step int64, at time.Time) error
 	DeleteTOTP(ctx context.Context, tx db.GlobalTx, userID public.UserID) (bool, error)
 	ListUnusedRecoveryCodes(ctx context.Context, tx db.GlobalTx, userID public.UserID) ([]RecoveryCode, error)
-	DeleteRecoveryCodes(ctx context.Context, tx db.GlobalTx, userID public.UserID, all bool) error
+	DeleteRecoveryCodes(ctx context.Context, tx db.GlobalTx, userID public.UserID, unusedOnly bool) error
+	DeleteAllRecoveryCodes(ctx context.Context, tx db.GlobalTx, userID public.UserID) (int32, error)
 	InsertRecoveryCode(ctx context.Context, tx db.GlobalTx, userID public.UserID, code RecoveryCode, at time.Time) error
 	UseRecoveryCode(ctx context.Context, tx db.GlobalTx, id uuid.UUID, at time.Time) error
 }

@@ -119,6 +119,18 @@ type TeamMember struct {
 	UserStatus UserStatus
 }
 
+// MFAResetResult summarizes the factors and sessions removed during an operator MFA reset.
+type MFAResetResult struct {
+	// TOTPRemoved reports whether a TOTP factor (verified or pending) was deleted.
+	TOTPRemoved bool
+	// PasskeysRemoved counts the deleted WebAuthn passkeys.
+	PasskeysRemoved int32
+	// RecoveryCodesRevoked counts the unused recovery codes that were invalidated.
+	RecoveryCodesRevoked int32
+	// SessionsRevoked counts the live customer browser sessions that were revoked.
+	SessionsRevoked int32
+}
+
 // IsSuspended reports whether the team is currently under administrative suspension.
 func (t Team) IsSuspended() bool {
 	return t.SuspendedAt != nil

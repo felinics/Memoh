@@ -169,6 +169,7 @@ func New(cfg Config, deps Dependencies) *Module {
 	providers, fedSettings, transportOpts := buildFederationWiring(
 		cfg, deps.Extension.IdentityProviders, deps.MeterProvider, deps.TracerProvider, deps.Logger, deps.Now,
 	)
+	sessions.AttachIdentityProviders(providers)
 	emailOTPEnabled := mailer.CanEnqueue() && !cfg.OTPPepper.IsEmpty()
 	transportOpts.EmailChangeEnabled = emailOTPEnabled
 	transportOpts.Now = clock.Now
@@ -284,7 +285,8 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader, GlobalTx: w.infra.globalTx,
 		Users: w.repos.Users, Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
 		TeamAPIKeys: w.repos.TeamAPIKeys, PATs: w.repos.PATs, DeviceAuth: w.repos.DeviceAuth,
-		SessionRepo: w.repos.Sessions, NegCache: w.infra.negCache, Security: w.security,
+		SessionRepo: w.repos.Sessions, Passkeys: w.repos.Passkeys, MFA: w.repos.MFA,
+		NegCache: w.infra.negCache, Security: w.security,
 	})
 	return wiredServices{
 		team: teamSvc, factor: factorSvc, credential: credSvc,
@@ -322,6 +324,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		SignupTicketTTL:           time.Duration(cfg.SignupTicketTTLMinutes) * time.Minute,
 		SignupCompletePath:        cfg.Routes.SignupCompletePath,
 		LocalPasswordEnabled:      cfg.LocalPassword.Enabled,
+		WebAuthnEnabled:           cfg.WebAuthn.Enabled(),
 		PasswordMinLength:         cfg.LocalPassword.MinLength,
 		PasswordMaxLength:         cfg.LocalPassword.MaxLength,
 		OTPPepper:                 cfg.OTPPepper,
@@ -474,6 +477,16 @@ func (m *Module) ResetPasswordByEmail(ctx context.Context, email, newPassword st
 		return shared.NotConfigured("identity service")
 	}
 	return m.identitySvc.ResetPasswordByEmail(ctx, email, newPassword)
+}
+
+// ResetUserMFAByEmail removes every TOTP factor, passkey, and recovery code of the customer identified by email,
+// revokes all active browser sessions, and emits an audited security alert.
+// Intended for operator CLI recovery workflows such as `memoh-oss reset-mfa`.
+func (m *Module) ResetUserMFAByEmail(ctx context.Context, email string) (public.MFAResetResult, error) {
+	if m == nil || m.directorySvc == nil {
+		return public.MFAResetResult{}, shared.NotConfigured("directory service")
+	}
+	return m.directorySvc.ResetUserMFAByEmail(ctx, email, m.clock.Now())
 }
 
 // SiteFeatures implements app.FeatureProvider and reports the active customer-discoverable IAM capability identifiers.

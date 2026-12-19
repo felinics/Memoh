@@ -44,6 +44,9 @@ UPDATE public.iam_passkey_credentials SET nickname = $3 WHERE user_id = $1 AND i
 -- name: DeletePasskey :execrows
 DELETE FROM public.iam_passkey_credentials WHERE user_id = $1 AND id = $2;
 
+-- name: DeleteAllPasskeys :execrows
+DELETE FROM public.iam_passkey_credentials WHERE user_id = $1;
+
 -- name: HasOAuthIdentity :one
 SELECT EXISTS (SELECT 1 FROM public.iam_oauth_identities WHERE user_id = $1);
 
@@ -75,6 +78,15 @@ SELECT id, code_hmac FROM public.iam_recovery_codes WHERE user_id = $1 AND used_
 
 -- name: DeleteRecoveryCodes :exec
 DELETE FROM public.iam_recovery_codes WHERE user_id = $1 AND (NOT sqlc.arg(unused_only)::bool OR used_at IS NULL);
+
+-- name: DeleteAllRecoveryCodes :one
+WITH deleted AS (
+    DELETE FROM public.iam_recovery_codes
+    WHERE user_id = $1
+    RETURNING used_at
+)
+SELECT count(*) FILTER (WHERE used_at IS NULL)::int AS unused_revoked
+FROM deleted;
 
 -- name: InsertRecoveryCode :exec
 INSERT INTO public.iam_recovery_codes (id, user_id, code_hmac, created_at) VALUES ($1, $2, $3, $4);
