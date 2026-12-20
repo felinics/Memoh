@@ -28,6 +28,8 @@ export const SIGNUP_TICKET_INVALID_CODE = 'iam.signup_ticket_invalid';
 export const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'iam.legal_acceptance_required';
 export const EMAIL_TAKEN_CODE = 'iam.email_taken';
 export const ADMISSION_DENIED_CODE = 'iam.admission_denied';
+export const REGISTRATION_DISABLED_CODE = 'iam.registration_disabled';
+export const INITIAL_SETUP_ALREADY_DONE_CODE = 'iam.initial_setup_already_done';
 export const SIGNUP_INVITATION_INVALID_CODE = 'iam.signup_invitation_invalid';
 export const TEAM_INVITATION_NOT_FOUND_CODE = 'iam.team_invitation_not_found';
 export const TEAM_INVITE_SIGNUP_DISABLED_CODE = 'iam.team_invite_signup_disabled';
@@ -38,6 +40,7 @@ export const CAPTCHA_PROVIDER_UNAVAILABLE_CODE = 'captcha.provider_unavailable';
 
 const SIGNUP_ADMISSION_CODES = new Set([
   ADMISSION_DENIED_CODE,
+  REGISTRATION_DISABLED_CODE,
   SIGNUP_INVITATION_INVALID_CODE,
   TEAM_INVITATION_NOT_FOUND_CODE,
   TEAM_INVITE_SIGNUP_DISABLED_CODE,
@@ -963,6 +966,9 @@ export function isStepUpRequiredError(error: unknown): boolean {
 
 export function isSignupTicketInvalidError(error: unknown): boolean {
   const parsed = parseApiError(error);
+  if (SIGNUP_ADMISSION_CODES.has(parsed.code)) {
+    return false;
+  }
   return parsed.code === SIGNUP_TICKET_INVALID_CODE || parsed.kind === 'unauthenticated' || parsed.kind === 'not_found';
 }
 

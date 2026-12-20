@@ -12,6 +12,8 @@ export interface AuthShellProps {
   readonly unmaskSubtitle?: boolean;
   readonly noticeText?: string | null;
   readonly noticeTone?: 'info' | 'warning' | 'danger' | 'ok';
+  /** Optional inline recovery action rendered inside the notice banner. */
+  readonly noticeAction?: ReactNode;
   /** Key passed to the animated flow container so stage transitions animate cleanly. */
   readonly flowKey?: string;
   /** Direction of the stage transition for forward/back vertical motion. */
@@ -73,6 +75,7 @@ export function AuthShell({
   unmaskSubtitle = true,
   noticeText,
   noticeTone = 'warning',
+  noticeAction,
   flowKey,
   flowDirection = 'initial',
   topRight,
@@ -198,7 +201,7 @@ export function AuthShell({
           className="login-flow flex min-h-[164px] w-full flex-col dark:min-h-[198px]"
         >
           {noticeText && (
-            <CalloutBanner tone={noticeTone} className="mb-4 w-full">
+            <CalloutBanner tone={noticeTone} action={noticeAction} className="mb-4 w-full">
               <span data-sentry-unmask="">{noticeText}</span>
             </CalloutBanner>
           )}

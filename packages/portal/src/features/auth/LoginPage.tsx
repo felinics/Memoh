@@ -30,9 +30,14 @@ import { z } from 'zod';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import {
+  INITIAL_SETUP_ALREADY_DONE_CODE,
   MFA_EXPIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
+  SIGNUP_INVITATION_INVALID_CODE,
+  TEAM_INVITATION_NOT_FOUND_CODE,
+  TEAM_INVITE_SIGNUP_DISABLED_CODE,
   isLegalAcceptanceRequiredError,
+  isSignupAdmissionError,
   isUserCanceledError,
   type FormSetError,
 } from '#shared/api/errors';
@@ -40,7 +45,7 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { ossPortalHref } from '#shared/deeplink/catalog';
+import { TEAM_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
@@ -117,8 +122,31 @@ const EMAIL_INPUT_PROPS = {
   inputMode: 'email',
 } as const;
 
-/** Error codes describing the submitted email code itself; rendered under the code input. */
+/** Error codes describing the submitted email code itself; rendered under the code input and clear the slots. */
 const OTP_CODE_ERROR_CODES: ReadonlySet<string> = new Set(['iam.otp_invalid', 'iam.otp_challenge_not_found']);
+
+/** Error codes caused by team invitation token preconditions rather than the submitted credential or code. */
+const TEAM_INVITE_ERROR_CODES: ReadonlySet<string> = new Set([
+  TEAM_INVITATION_NOT_FOUND_CODE,
+  TEAM_INVITE_SIGNUP_DISABLED_CODE,
+]);
+
+type OtpVerifyResult =
+  | { readonly status: 'verified' }
+  | { readonly status: 'clear_code' }
+  | { readonly status: 'keep_code'; readonly errorMessage: string | null };
+
+interface LoginNotice {
+  readonly text: string;
+  readonly tone: 'warning' | 'danger';
+  readonly offerClearInvite?: boolean;
+}
+
+interface DismissedInviteContext {
+  readonly token: string;
+  readonly returnTo: string;
+}
+
 const EXIT_DURATION_MS = 175;
 /** Conservative client-side reuse window below the server's 5-minute FactorChallengeTTL. */
 const PASSKEY_CHALLENGE_REUSE_MS = 4 * 60 * 1000;
@@ -268,7 +296,7 @@ interface OtpLoginFormProps {
   readonly onVerifyOtp: (
     values: OtpLoginValues,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
-  ) => Promise<boolean>;
+  ) => Promise<OtpVerifyResult>;
 }
 
 function OtpLoginForm({
@@ -294,6 +322,14 @@ function OtpLoginForm({
 }: OtpLoginFormProps) {
   const m = useMessages();
   const codeContainerRef = useRef<HTMLDivElement>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const focusSeqRef = useRef(isCodeStep ? 1 : 0);
+  const handledFocusSeqRef = useRef(0);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [hasPreservedSubmission, setHasPreservedSubmission] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<{ readonly target: 'code' | 'retry'; readonly seq: number } | null>(
+    isCodeStep ? { target: 'code', seq: 1 } : null,
+  );
   const invalidEmailError = m.auth_validationInvalidEmail();
   const otpLengthError = m.auth_validationOtpLength();
   const otpLoginSchema = useMemo(
@@ -324,6 +360,11 @@ function OtpLoginForm({
     },
   });
 
+  function requestFocus(target: 'code' | 'retry') {
+    focusSeqRef.current += 1;
+    setFocusRequest({ target, seq: focusSeqRef.current });
+  }
+
   useEffect(() => {
     if (!isCodeStep) {
       setValue('otpCode', '');
@@ -332,12 +373,18 @@ function OtpLoginForm({
   }, [clearErrors, isCodeStep, setValue]);
 
   useEffect(() => {
-    if (isCodeStep && !busy) {
-      codeContainerRef.current?.querySelector('input')?.focus();
+    if (!isCodeStep || busy || !focusRequest) return;
+    if (handledFocusSeqRef.current === focusRequest.seq) return;
+    handledFocusSeqRef.current = focusRequest.seq;
+    if (focusRequest.target === 'retry') {
+      retryButtonRef.current?.focus();
+      return;
     }
-  }, [busy, isCodeStep]);
+    codeContainerRef.current?.querySelector('input')?.focus();
+  }, [busy, focusRequest, isCodeStep]);
 
   const watchedEmail = useWatch({ control, name: 'email' }) ?? '';
+  const watchedOtpCode = useWatch({ control, name: 'otpCode' }) ?? '';
 
   const emailField = register('email', {
     onChange(event: { readonly target: { readonly value: string } }) {
@@ -354,16 +401,36 @@ function OtpLoginForm({
     const valid = await trigger('email');
     if (!valid) return;
     clearErrors('otpCode');
+    setRetryError(null);
+    setHasPreservedSubmission(false);
     setValue('otpCode', '');
     const values = getValues();
     await onSendOtp(values.email.trim(), values.inviteCode.trim(), setError);
+    requestFocus('code');
   }
 
   async function submitVerify(values: OtpLoginValues) {
-    const ok = await onVerifyOtp(values, setError);
-    if (!ok) {
-      setValue('otpCode', '', { shouldValidate: false });
+    const normalized: OtpLoginValues = {
+      email: values.email.trim(),
+      inviteCode: values.inviteCode.trim(),
+      otpCode: values.otpCode.trim(),
+    };
+    const outcome = await onVerifyOtp(normalized, setError);
+    if (outcome.status === 'verified') {
+      setRetryError(null);
+      setHasPreservedSubmission(false);
+      return;
     }
+    if (outcome.status === 'clear_code') {
+      setRetryError(null);
+      setHasPreservedSubmission(false);
+      setValue('otpCode', '', { shouldValidate: false });
+      requestFocus('code');
+      return;
+    }
+    setHasPreservedSubmission(true);
+    setRetryError(outcome.errorMessage);
+    requestFocus('retry');
   }
 
   function handleBackFromCode() {
@@ -371,8 +438,15 @@ function OtpLoginForm({
     if (busy && !sendingOtp) return;
     setValue('otpCode', '');
     clearErrors('otpCode');
+    setRetryError(null);
+    setHasPreservedSubmission(false);
     onResetOtpChallenge();
   }
+
+  const activeRetryError = isCodeStep ? retryError : null;
+  const stepErrorMessage = errors.otpCode?.message ?? activeRetryError;
+  const showPreservedSubmit =
+    isCodeStep && hasPreservedSubmission && !errors.otpCode && watchedOtpCode.trim().length === 6;
 
   return (
     <form
@@ -403,6 +477,12 @@ function OtpLoginForm({
                     if (errors.otpCode) {
                       clearErrors('otpCode');
                     }
+                    if (retryError) {
+                      setRetryError(null);
+                    }
+                    if (hasPreservedSubmission) {
+                      setHasPreservedSubmission(false);
+                    }
                     field.onChange(nextValue);
                   }}
                   onComplete={(completed) => {
@@ -425,11 +505,26 @@ function OtpLoginForm({
 
           <div
             id="login-code-error"
-            role={errors.otpCode?.message ? 'alert' : undefined}
+            role={stepErrorMessage ? 'alert' : undefined}
             className="text-[13px] text-danger not-empty:mt-2"
           >
-            {errors.otpCode?.message}
+            {stepErrorMessage}
           </div>
+
+          {showPreservedSubmit && (
+            <Button
+              ref={retryButtonRef}
+              type="submit"
+              variant="primary"
+              size="md"
+              data-sentry-unmask=""
+              loading={verifyingOtp}
+              disabled={busy}
+              className="login-primary-btn mt-3 w-full"
+            >
+              {activeRetryError ? m.common_retry() : m.auth_mfaVerify()}
+            </Button>
+          )}
 
           <div className="mt-1 flex items-center justify-between">
             <button
@@ -441,7 +536,7 @@ function OtpLoginForm({
             >
               {m.common_back()}
             </button>
-            {verifyingOtp && <Spinner size="sm" />}
+            {verifyingOtp && !showPreservedSubmit && <Spinner size="sm" />}
             <button
               type="button"
               data-sentry-unmask=""
@@ -808,11 +903,22 @@ export function LoginPage({
     router.history.push(router.history.location.href, { loginStage: stage });
   }
 
+  const [dismissedInvite, setDismissedInvite] = useState<DismissedInviteContext | null>(null);
+
   const searchParams = new URLSearchParams(location.searchStr);
-  const returnTo = sanitizeReturnTo(searchParams.get('return_to'));
-  const inviteTokenFromQuery = searchParams.get('invite_token')?.trim() ?? '';
-  const queryError = searchParams.get('error')?.trim() ?? '';
+  const rawReturnTo = sanitizeReturnTo(searchParams.get('return_to'));
+  const rawInviteToken = searchParams.get('invite_token')?.trim() ?? '';
+  const rawQueryError = searchParams.get('error')?.trim() ?? '';
+  const isDismissedInviteContext =
+    dismissedInvite !== null &&
+    ((dismissedInvite.token !== '' && rawInviteToken === dismissedInvite.token) ||
+      (dismissedInvite.returnTo !== '' && rawReturnTo === dismissedInvite.returnTo));
+  const returnTo = isDismissedInviteContext && rawReturnTo.startsWith(TEAM_INVITE_PATH_PREFIX) ? '/' : rawReturnTo;
+  const inviteTokenFromQuery = isDismissedInviteContext ? '' : rawInviteToken;
+  const queryError = isDismissedInviteContext && TEAM_INVITE_ERROR_CODES.has(rawQueryError) ? '' : rawQueryError;
   const queryOutcome = searchParams.get('outcome')?.trim().toUpperCase() ?? '';
+  const isTeamInviteReturnTo = returnTo.startsWith(TEAM_INVITE_PATH_PREFIX);
+  const hasTeamInviteContext = Boolean(inviteTokenFromQuery) || isTeamInviteReturnTo;
 
   const capabilities = siteMetaQuery.data?.capabilities;
   const authCaps = parseAuthCapabilities(capabilities, supportsWebAuthn());
@@ -826,12 +932,13 @@ export function LoginPage({
 
   const [otpChallengeId, setOtpChallengeId] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpCooldownEmail, setOtpCooldownEmail] = useState('');
   const [pendingRegisterConsent, setPendingRegisterConsent] = useState<RegisterValues | null>(null);
   const [registerConsentNotice, setRegisterConsentNotice] = useState<SignupNotice | null>(null);
   const [registerDraftPassword, setRegisterDraftPassword] = useState('');
   const [pendingRegisterError, setPendingRegisterError] = useState<unknown>(null);
 
-  const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null);
+  const [runtimeNotice, setRuntimeNotice] = useState<LoginNotice | null>(null);
   const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
   const [exiting, setExiting] = useState(false);
   const [conditionalRearmTick, setConditionalRearmTick] = useState(0);
@@ -919,26 +1026,78 @@ export function LoginPage({
     return null;
   })();
 
-  const derivedQueryNotice = (() => {
+  const derivedQueryNotice: LoginNotice | null = (() => {
     if (queryError === OAUTH_LINK_REQUIRED_CODE) {
-      return m.auth_oauthLinkRequiredNotice();
+      return { text: m.auth_oauthLinkRequiredNotice(), tone: 'warning' };
     }
     if (queryError === MFA_EXPIRED_CODE) {
-      return m.auth_mfaExpiredNotice();
+      return { text: m.auth_mfaExpiredNotice(), tone: 'warning' };
+    }
+    if (queryError === TEAM_INVITATION_NOT_FOUND_CODE) {
+      return {
+        text: hasTeamInviteContext
+          ? m.auth_teamInviteUnavailableNotice()
+          : formatErrorCode(queryError, m.common_unknownError()),
+        tone: 'danger',
+        offerClearInvite: hasTeamInviteContext,
+      };
+    }
+    if (queryError === TEAM_INVITE_SIGNUP_DISABLED_CODE) {
+      return {
+        text: formatErrorCode(queryError, m.common_unknownError()),
+        tone: 'danger',
+        offerClearInvite: hasTeamInviteContext,
+      };
     }
     if (queryError) {
-      return formatErrorCode(queryError, m.common_unknownError());
+      return { text: formatErrorCode(queryError, m.common_unknownError()), tone: 'warning' };
     }
     if (queryOutcome === 'INVITE_REQUIRED') {
-      return m.auth_inviteRequiredNotice();
+      return { text: m.auth_inviteRequiredNotice(), tone: 'warning' };
     }
     if (queryOutcomeMatch?.noticeText) {
-      return queryOutcomeMatch.noticeText;
+      return { text: queryOutcomeMatch.noticeText, tone: 'warning' };
     }
     return null;
   })();
 
-  const noticeText = runtimeNotice ?? derivedQueryNotice;
+  const notice = runtimeNotice ?? derivedQueryNotice;
+  const effectiveOtpCooldown =
+    otpCooldown > 0 && sharedEmail.trim().toLowerCase() === otpCooldownEmail ? otpCooldown : 0;
+
+  function showTeamInviteNotice(code: string, error: unknown) {
+    const text =
+      code === TEAM_INVITATION_NOT_FOUND_CODE && hasTeamInviteContext
+        ? m.auth_teamInviteUnavailableNotice()
+        : formatError(error, m.common_unknownError());
+    setRuntimeNotice({
+      text,
+      tone: 'danger',
+      offerClearInvite: hasTeamInviteContext,
+    });
+  }
+
+  function handleContinueWithoutInvite() {
+    if (busy) return;
+    cancelPendingOtpSend();
+    setDismissedInvite({
+      token: rawInviteToken,
+      returnTo: rawReturnTo.startsWith(TEAM_INVITE_PATH_PREFIX) ? rawReturnTo : '',
+    });
+    const nextParams = new URLSearchParams(location.searchStr);
+    nextParams.delete('invite_token');
+    nextParams.delete('error');
+    if (isTeamInviteReturnTo) {
+      nextParams.delete('return_to');
+    }
+    const nextQuery = nextParams.toString();
+    const nextHref = nextQuery ? `${location.pathname}?${nextQuery}` : location.pathname;
+    setRuntimeNotice(null);
+    setPendingRegisterError(null);
+    setOtpCooldown(0);
+    setOtpCooldownEmail('');
+    router.history.replace(nextHref, router.history.location.state);
+  }
 
   function applyAlternateMatch(match: LoginAlternateViewMatch | null): boolean {
     if (!match) return false;
@@ -946,12 +1105,12 @@ export function LoginPage({
     if (targetView) {
       cancelPendingOtpSend();
       setOtpChallengeId('');
-      setRuntimeNotice(match.noticeText ?? null);
+      setRuntimeNotice(match.noticeText ? { text: match.noticeText, tone: 'warning' } : null);
       setAlternateViewState({ mode: 'selected', viewId: targetView.id });
       return true;
     }
     if (match.noticeText) {
-      setRuntimeNotice(match.noticeText);
+      setRuntimeNotice({ text: match.noticeText, tone: 'warning' });
       return true;
     }
     return false;
@@ -1115,8 +1274,10 @@ export function LoginPage({
         return;
       }
       case AuthOutcome.INVITE_REQUIRED:
-        setRuntimeNotice(m.auth_inviteRequiredNotice());
+        setRuntimeNotice({ text: m.auth_inviteRequiredNotice(), tone: 'warning' });
         setShowInviteCodeInput(true);
+        setOtpCooldown(0);
+        setOtpCooldownEmail('');
         exitCodeStep();
         if (authCaps.supportsPassword && effectiveLoginTab === 'password') {
           setUserViewMode('register');
@@ -1295,7 +1456,9 @@ export function LoginPage({
     inviteCodeValue: string,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
   ) {
-    if (!emailValue || busy || otpCooldown > 0) return;
+    const normalizedEmail = emailValue.trim().toLowerCase();
+    const cooldownActiveForEmail = otpCooldown > 0 && normalizedEmail === otpCooldownEmail;
+    if (!emailValue || busy || cooldownActiveForEmail) return;
     void abortConditionalPasskey();
     const controller = new AbortController();
     pendingOtpSendRef.current = controller;
@@ -1321,6 +1484,7 @@ export function LoginPage({
       const alreadyOnCodeStep = Boolean(otpChallengeId) && loginStage === 'code';
       setOtpChallengeId(resp.challengeId);
       setOtpCooldown(60);
+      setOtpCooldownEmail(normalizedEmail);
       if (!alreadyOnCodeStep) {
         pushStage('code');
       }
@@ -1362,8 +1526,8 @@ export function LoginPage({
   async function handleVerifyOtp(
     values: OtpLoginValues,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
-  ): Promise<boolean> {
-    if (!otpChallengeId || busy) return false;
+  ): Promise<OtpVerifyResult> {
+    if (!otpChallengeId || busy) return { status: 'keep_code', errorMessage: null };
     setActiveAction('verify_otp');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
@@ -1382,10 +1546,19 @@ export function LoginPage({
         await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
       }
       await handleOutcome(resp);
-      return true;
+      return { status: 'verified' };
     } catch (error) {
+      if (isUserCanceledError(error)) {
+        return { status: 'keep_code', errorMessage: null };
+      }
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
-        return false;
+        return { status: 'clear_code' };
+      }
+      const parsed = parseApiError(error);
+      if (TEAM_INVITE_ERROR_CODES.has(parsed.code)) {
+        exitCodeStep();
+        showTeamInviteNotice(parsed.code, error);
+        return { status: 'clear_code' };
       }
       const result = applyFormError(error, {
         fields: ['otpCode'] as const,
@@ -1403,14 +1576,41 @@ export function LoginPage({
         },
         fallback: m.common_unknownError(),
       });
-      if (result.summary) {
-        if (OTP_CODE_ERROR_CODES.has(parseApiError(error).code)) {
+      if (result.applied || OTP_CODE_ERROR_CODES.has(parsed.code)) {
+        if (!result.applied && result.summary) {
           setError('otpCode', { type: 'server', message: result.summary }, { shouldFocus: true });
-        } else {
-          toast.error(result.summary);
         }
+        return { status: 'clear_code' };
       }
-      return false;
+      const hasInviteCodeViolation =
+        parsed.code === SIGNUP_INVITATION_INVALID_CODE ||
+        result.unmatchedViolations.some((v) => v.field === 'signup_invite_code' || v.field === 'invite_code');
+      const hasEmailViolation = result.unmatchedViolations.some((v) => v.field === 'email');
+      if (
+        hasInviteCodeViolation ||
+        hasEmailViolation ||
+        isSignupAdmissionError(error) ||
+        parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE
+      ) {
+        if (hasInviteCodeViolation) {
+          setShowInviteCodeInput(true);
+          setOtpCooldown(0);
+          setOtpCooldownEmail('');
+        }
+        if (parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE) {
+          void queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
+        }
+        exitCodeStep();
+        setRuntimeNotice({
+          text: result.summary ?? formatError(error, m.common_unknownError()),
+          tone: 'danger',
+        });
+        return { status: 'clear_code' };
+      }
+      return {
+        status: 'keep_code',
+        errorMessage: result.summary ?? formatError(error, m.common_unknownError()),
+      };
     } finally {
       setActiveAction(null);
     }
@@ -1468,6 +1668,43 @@ export function LoginPage({
         setRegisterConsentNotice(null);
         setRegisterDraftPassword('');
         setPendingRegisterError(null);
+        return;
+      }
+      const parsed = parseApiError(error);
+      if (TEAM_INVITE_ERROR_CODES.has(parsed.code)) {
+        setPendingRegisterConsent(null);
+        setRegisterConsentNotice(null);
+        setRegisterDraftPassword(values.password);
+        setPendingRegisterError(null);
+        showTeamInviteNotice(parsed.code, error);
+        return;
+      }
+      if (parsed.code === SIGNUP_INVITATION_INVALID_CODE) {
+        setPendingRegisterConsent(null);
+        setRegisterConsentNotice(null);
+        setRegisterDraftPassword(values.password);
+        setPendingRegisterError(null);
+        if (setError && !isInitialSetup && showInviteCodeInput) {
+          setError(
+            'inviteCode',
+            { type: 'server', message: formatError(error, m.common_unknownError()) },
+            { shouldFocus: true },
+          );
+        } else {
+          setShowInviteCodeInput(true);
+          setRuntimeNotice({ text: formatError(error, m.common_unknownError()), tone: 'danger' });
+        }
+        return;
+      }
+      if (isSignupAdmissionError(error) || parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE) {
+        if (parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE) {
+          void queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
+        }
+        setPendingRegisterConsent(null);
+        setRegisterConsentNotice(null);
+        setRegisterDraftPassword(values.password);
+        setPendingRegisterError(null);
+        setRuntimeNotice({ text: formatError(error, m.common_unknownError()), tone: 'danger' });
         return;
       }
       if (!setError) {
@@ -1612,7 +1849,8 @@ export function LoginPage({
       <AuthShell
         headline={activeAlternateView.title}
         subtitle={activeAlternateView.subtitle}
-        noticeText={noticeText}
+        noticeText={notice?.text ?? null}
+        noticeTone={notice?.tone ?? 'warning'}
         flowKey={resolvedFlowKey}
         flowDirection={flowTrack.direction}
         topRight={languageSwitcher}
@@ -1620,7 +1858,7 @@ export function LoginPage({
         {activeAlternateView.render({
           email: sharedEmail,
           onEmailChange: setSharedEmail,
-          noticeText,
+          noticeText: notice?.text ?? null,
           onBackToLogin: handleBackFromAlternateView,
         })}
       </AuthShell>
@@ -1757,7 +1995,12 @@ export function LoginPage({
     setRuntimeNotice(null);
     setShowInviteCodeInput(false);
     if (loginStage === 'form') {
-      router.history.back();
+      if (dismissedInvite !== null) {
+        // Entry [0] in history may still carry the cleared invite_token/return_to; replace in place to keep the clean URL.
+        router.history.replace(router.history.location.href, {});
+      } else {
+        router.history.back();
+      }
     }
   }
 
@@ -1767,7 +2010,22 @@ export function LoginPage({
         headline={headline}
         subtitle={subtitle}
         unmaskSubtitle={unmaskSubtitle}
-        noticeText={pendingRegisterConsent ? null : noticeText}
+        noticeText={pendingRegisterConsent ? null : (notice?.text ?? null)}
+        noticeTone={notice?.tone ?? 'warning'}
+        noticeAction={
+          !pendingRegisterConsent && notice?.offerClearInvite && hasTeamInviteContext ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              data-sentry-unmask=""
+              disabled={busy}
+              onClick={handleContinueWithoutInvite}
+            >
+              {m.auth_continueWithoutInvite()}
+            </Button>
+          ) : undefined
+        }
         flowKey={resolvedFlowKey}
         flowDirection={flowTrack.direction}
         topRight={languageSwitcher}
@@ -1829,7 +2087,7 @@ export function LoginPage({
               sendingOtp={activeAction === 'send_otp'}
               verifyingOtp={activeAction === 'verify_otp'}
               isCodeStep
-              otpCooldown={otpCooldown}
+              otpCooldown={effectiveOtpCooldown}
               onEmailChange={setSharedEmail}
               onInviteCodeChange={setSharedInviteCode}
               onResetOtpChallenge={exitCodeStep}
@@ -1903,7 +2161,7 @@ export function LoginPage({
                 sendingOtp={activeAction === 'send_otp'}
                 verifyingOtp={activeAction === 'verify_otp'}
                 isCodeStep={false}
-                otpCooldown={otpCooldown}
+                otpCooldown={effectiveOtpCooldown}
                 onEmailChange={setSharedEmail}
                 onInviteCodeChange={setSharedInviteCode}
                 onResetOtpChallenge={exitCodeStep}
@@ -2098,7 +2356,7 @@ export function LoginPage({
                 sendingOtp={activeAction === 'send_otp'}
                 verifyingOtp={activeAction === 'verify_otp'}
                 isCodeStep={false}
-                otpCooldown={otpCooldown}
+                otpCooldown={effectiveOtpCooldown}
                 onEmailChange={setSharedEmail}
                 onEmailFocus={handleEmailFocus}
                 onInviteCodeChange={setSharedInviteCode}

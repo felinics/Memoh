@@ -12,7 +12,8 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setActiveLocale } from '#shared/i18n';
+import { TEAM_INVITATION_NOT_FOUND_CODE } from '#shared/api/errors';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { InvitePage } from './InvitePage';
 
 const mocks = vi.hoisted(() => ({
@@ -83,11 +84,12 @@ function renderInvitePage() {
     history: createMemoryHistory({ initialEntries: ['/teams/invites/tok_123'] }),
   });
 
-  return render(
+  const rendered = render(
     <QueryClientProvider client={qc}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return { ...rendered, router };
 }
 
 describe('InvitePage session resolution', () => {
@@ -211,6 +213,82 @@ describe('InvitePage session resolution', () => {
       expect(toastErrorSpy.mock.calls[0]?.[0]).toContain('You may still be signed in. Try signing out again.');
       expect(screen.queryByTestId('login-route')).toBeNull();
       expect(screen.getByRole('button', { name: 'Sign in with another account' })).toBeTruthy();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('blocks non-pending invitations from entering /login with a stale invite_token', async () => {
+    mocks.inspectTeamInvitation.mockResolvedValue({
+      teamName: 'Acme Corp',
+      teamSlug: 'acme',
+      role: 'MEMBER',
+      status: 'EXPIRED',
+      maskedEmail: 'a***@example.com',
+    });
+    mocks.getMe.mockRejectedValueOnce(unauthenticated());
+
+    renderInvitePage();
+
+    expect(await screen.findByText(getMessages('en-US').auth_inviteExpiredNotice())).toBeTruthy();
+    expect(screen.getByText('Acme Corp')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    const loginRoute = await screen.findByTestId('login-route');
+    expect(loginRoute.textContent).toBe('/login');
+  });
+
+  it('shows accepted status and routes signed-in users home without accept or decline buttons', async () => {
+    mocks.inspectTeamInvitation.mockResolvedValue({
+      teamName: 'Acme Corp',
+      teamSlug: 'acme',
+      role: 'MEMBER',
+      status: 'ACCEPTED',
+      maskedEmail: 'a***@example.com',
+    });
+    mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'alice@example.com' } });
+
+    renderInvitePage();
+
+    expect(await screen.findByText(getMessages('en-US').auth_inviteAlreadyAccepted())).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to home' }));
+    expect(await screen.findByTestId('home-route')).toBeTruthy();
+  });
+
+  it('renders an inline account-mismatch notice and refreshes preview when accepting returns iam.team_invitation_not_found', async () => {
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'wrong@example.com' } });
+      mocks.acceptTeamInvitation.mockRejectedValueOnce(
+        apiError({
+          kind: 'not_found',
+          code: TEAM_INVITATION_NOT_FOUND_CODE,
+          status: 404,
+          message: 'team invitation not found or no longer eligible',
+        }),
+      );
+
+      const { router } = renderInvitePage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Accept invitation' }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBe(getMessages('en-US').auth_inviteAccountMismatchNotice());
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Sign in with another account' })).toBeTruthy();
+      await waitFor(() => {
+        expect(mocks.inspectTeamInvitation).toHaveBeenCalledTimes(2);
+      });
+
+      // Navigating to another invitation token clears the previous mismatch banner.
+      await router.navigate({ to: '/teams/invites/$token', params: { token: 'tok_other' } });
+      await waitFor(() => {
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
     } finally {
       toastErrorSpy.mockRestore();
     }

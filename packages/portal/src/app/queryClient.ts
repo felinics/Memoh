@@ -4,17 +4,16 @@ import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { isTeamAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
-import { PORTAL_ROUTE_PATHS, ossPortalHref } from '#shared/deeplink/catalog';
+import { PORTAL_ROUTE_PATHS, TEAM_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
 
-const TEAM_INVITE_PREFIX = PORTAL_ROUTE_PATHS.teamInvite.slice(0, PORTAL_ROUTE_PATHS.teamInvite.indexOf(':token'));
 const PUBLIC_AUTH_PREFIXES = [
   PORTAL_ROUTE_PATHS.login,
   '/signup',
-  TEAM_INVITE_PREFIX,
+  TEAM_INVITE_PATH_PREFIX,
   PORTAL_ROUTE_PATHS.settingsEmailChange,
 ] as const;
 

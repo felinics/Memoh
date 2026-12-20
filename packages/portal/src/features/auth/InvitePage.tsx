@@ -1,11 +1,13 @@
+import { isApiErrorCode } from '@memoh/api-sdk';
 import { Badge, Button, CalloutBanner, Skeleton } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { CalendarClock, Mail, Users } from 'lucide-react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { teamClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { isTransientLoadError, isUnauthenticatedError } from '#shared/api/errors';
+import { TEAM_INVITATION_NOT_FOUND_CODE, isTransientLoadError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { formatInvitationStatusLabel, formatTeamRoleLabel } from '#shared/auth/labels';
 import { upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
@@ -26,6 +28,8 @@ export function InvitePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const switchTeam = useSwitchTeam();
+  const [mismatchNoticeToken, setMismatchNoticeToken] = useState<string | null>(null);
+  const actionNotice = mismatchNoticeToken === token ? m.auth_inviteAccountMismatchNotice() : null;
 
   const inspectQuery = useQuery({
     queryKey: ['team', 'invitation', 'inspect', token],
@@ -45,14 +49,23 @@ export function InvitePage() {
   function handleActionError(error: unknown) {
     if (isUnauthenticatedError(error)) {
       // The session ended while the page was open; re-resolve it so the sign-in prompt replaces the actions.
+      setMismatchNoticeToken(null);
       void meQuery.refetch();
+      return;
+    }
+    if (isApiErrorCode(error, TEAM_INVITATION_NOT_FOUND_CODE)) {
+      setMismatchNoticeToken(token);
+      void inspectQuery.refetch();
       return;
     }
     toast.error(formatError(error, m.common_unknownError()));
   }
 
   const acceptMutation = useMutation({
-    mutationFn: () => teamClient.acceptTeamInvitation({ token }),
+    mutationFn: () => {
+      setMismatchNoticeToken(null);
+      return teamClient.acceptTeamInvitation({ token });
+    },
     async onSuccess(resp) {
       const membership = resp.membership;
       const teamId = membership?.team?.id;
@@ -69,7 +82,10 @@ export function InvitePage() {
   });
 
   const declineMutation = useMutation({
-    mutationFn: () => teamClient.declineTeamInvitation({ token }),
+    mutationFn: () => {
+      setMismatchNoticeToken(null);
+      return teamClient.declineTeamInvitation({ token });
+    },
     async onSuccess() {
       toast.success(m.auth_inviteDeclined());
       await navigate({ to: '/', replace: true });
@@ -78,9 +94,18 @@ export function InvitePage() {
   });
 
   const invite = inspectQuery.data;
+  const normalizedInviteStatus = invite?.status.trim().toUpperCase() ?? '';
+  const isPendingInvite = normalizedInviteStatus === 'PENDING';
   const invitePath = `/teams/invites/${encodeURIComponent(token)}`;
   const loginHref = `/login?return_to=${encodeURIComponent(invitePath)}&invite_token=${encodeURIComponent(token)}`;
   const logoutMutation = useLogoutMutation({ redirectTo: loginHref });
+
+  const nonPendingBanner =
+    normalizedInviteStatus === 'ACCEPTED'
+      ? { tone: 'info' as const, text: m.auth_inviteAlreadyAccepted() }
+      : normalizedInviteStatus === 'EXPIRED'
+        ? { tone: 'warning' as const, text: m.auth_inviteExpiredNotice() }
+        : { tone: 'warning' as const, text: m.auth_inviteUnavailableNotice() };
 
   return (
     <AuthFullscreenLayout
@@ -107,8 +132,8 @@ export function InvitePage() {
               <span data-sentry-unmask="">{m.auth_invitePageInvalid()}</span>
             </CalloutBanner>
           )}
-          <Link to="/login" className="text-center text-[13px] text-accent hover:underline">
-            <span data-sentry-unmask="">{m.auth_switchToLogin()}</span>
+          <Link to={isSignedIn ? '/' : '/login'} className="text-center text-[13px] text-accent hover:underline">
+            <span data-sentry-unmask="">{isSignedIn ? m.error_goHome() : m.auth_switchToLogin()}</span>
           </Link>
         </div>
       ) : (
@@ -136,7 +161,28 @@ export function InvitePage() {
             </div>
           </div>
 
-          {meQuery.isPending ? (
+          {!isPendingInvite ? (
+            <div className="flex flex-1 flex-col gap-3 md:flex-none">
+              <CalloutBanner tone={nonPendingBanner.tone}>
+                <span data-sentry-unmask="">{nonPendingBanner.text}</span>
+              </CalloutBanner>
+              {meQuery.isPending ? (
+                <Skeleton className="h-11 w-full rounded-full" />
+              ) : (
+                <div className="flex flex-col gap-2 max-md:mt-auto max-md:pt-6">
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    data-sentry-unmask=""
+                    className="w-full"
+                    onClick={() => void navigate({ to: isSignedIn ? '/' : '/login', replace: isSignedIn })}
+                  >
+                    {isSignedIn ? m.error_goHome() : m.auth_signIn()}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : meQuery.isPending ? (
             <Skeleton className="h-11 w-full rounded-full" />
           ) : profileLoadFailed ? (
             <QueryErrorState
@@ -148,6 +194,11 @@ export function InvitePage() {
             />
           ) : isSignedIn ? (
             <div className="flex flex-col gap-2 max-md:mt-auto max-md:pt-6">
+              {actionNotice && (
+                <CalloutBanner tone="danger" className="mb-1">
+                  <span data-sentry-unmask="">{actionNotice}</span>
+                </CalloutBanner>
+              )}
               <Button
                 variant="primary"
                 size="lg"

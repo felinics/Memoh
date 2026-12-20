@@ -25,6 +25,7 @@ import {
   EMAIL_TAKEN_CODE,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
   SIGNUP_TICKET_INVALID_CODE,
+  TEAM_INVITATION_NOT_FOUND_CODE,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { getMessages, setActiveLocale, type PortalMessages } from '#shared/i18n';
@@ -624,5 +625,33 @@ describe('SignupCompletePage', () => {
 
     const loginEcho = await screen.findByTestId('login-route');
     expect(loginEcho.textContent).toBe('/login?outcome=INVITE_REQUIRED');
+  });
+
+  it('surfaces team invitation expiry on CompleteSignup as an invitation error rather than an expired signup ticket', async () => {
+    const user = userEvent.setup();
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: makePendingSignup({
+        teamMode: SignupTeamMode.JOIN_INVITED_TEAM,
+        invitedTeamName: 'Acme Corp',
+        invitedRole: 'MEMBER',
+        requiredLegalDocuments: [],
+      }),
+    });
+    mocks.completeSignup.mockRejectedValueOnce(
+      makeApiError({
+        code: TEAM_INVITATION_NOT_FOUND_CODE,
+        kind: 'not_found',
+        status: 404,
+        message: 'team invitation not found or no longer eligible',
+      }),
+    );
+
+    renderSignupComplete();
+    await user.click(await screen.findByRole('button', { name: 'Create account' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(getMessages('en-US').error_code_iam_team_invitation_not_found());
+    expect(screen.queryByText(/Your signup session has expired/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back to sign in' })).toBeTruthy();
   });
 });

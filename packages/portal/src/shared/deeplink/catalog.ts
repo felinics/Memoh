@@ -18,6 +18,7 @@ export const PORTAL_ROUTE_PATHS = {
 export type PortalRoutePath = (typeof PORTAL_ROUTE_PATHS)[keyof typeof PORTAL_ROUTE_PATHS];
 
 export const SETTINGS_PATH_PREFIX = '/settings';
+export const TEAM_INVITE_PATH_PREFIX = '/teams/invites/';
 export const PUBLIC_SETTINGS_PATHS = [PORTAL_ROUTE_PATHS.settingsEmailChange] as const;
 
 export const OSS_SETTINGS_SECTIONS = ['account', 'team', 'notifications', 'appearance', 'about'] as const;

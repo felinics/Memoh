@@ -14,8 +14,11 @@ import {
   CAPTCHA_CHALLENGE_REQUIRED_CODE,
   CAPTCHA_PROVIDER_UNAVAILABLE_CODE,
   CaptchaCanceledError,
+  REGISTRATION_DISABLED_CODE,
+  SIGNUP_TICKET_INVALID_CODE,
   STEP_UP_REQUIRED_CODE,
   StepUpCanceledError,
+  TEAM_INVITATION_NOT_FOUND_CODE,
   applyFormApiError,
   describePortalError,
   formatErrorCodeMessage,
@@ -23,6 +26,8 @@ import {
   formatViolationReason,
   isCaptchaCanceledError,
   isCaptchaProviderUnavailableError,
+  isSignupAdmissionError,
+  isSignupTicketInvalidError,
   isStepUpCanceledError,
   isStepUpRequiredError,
   isTeamAccessRevokedError,
@@ -541,5 +546,31 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(appliedCancel.summary).toBeNull();
     expect(appliedCancel.described.isStepUpCanceled).toBe(true);
     expect(setError).not.toHaveBeenCalled();
+  });
+
+  it('classifies team invitation and registration admission errors separately from expired signup tickets', () => {
+    const inviteNotFound = makeApiError({
+      code: TEAM_INVITATION_NOT_FOUND_CODE,
+      kind: 'not_found',
+      status: 404,
+    });
+    expect(isSignupAdmissionError(inviteNotFound)).toBe(true);
+    expect(isSignupTicketInvalidError(inviteNotFound)).toBe(false);
+
+    const registrationDisabled = makeApiError({
+      code: REGISTRATION_DISABLED_CODE,
+      kind: 'permission_denied',
+      status: 403,
+    });
+    expect(isSignupAdmissionError(registrationDisabled)).toBe(true);
+    expect(isSignupTicketInvalidError(registrationDisabled)).toBe(false);
+
+    const expiredTicket = makeApiError({
+      code: SIGNUP_TICKET_INVALID_CODE,
+      kind: 'permission_denied',
+      status: 403,
+    });
+    expect(isSignupTicketInvalidError(expiredTicket)).toBe(true);
+    expect(isSignupAdmissionError(expiredTicket)).toBe(false);
   });
 });

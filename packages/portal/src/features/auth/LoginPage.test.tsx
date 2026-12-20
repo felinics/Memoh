@@ -13,7 +13,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ADMISSION_DENIED_CODE, LEGAL_ACCEPTANCE_REQUIRED_CODE, StepUpCanceledError } from '#shared/api/errors';
+import {
+  ADMISSION_DENIED_CODE,
+  CaptchaCanceledError,
+  LEGAL_ACCEPTANCE_REQUIRED_CODE,
+  StepUpCanceledError,
+  TEAM_INVITATION_NOT_FOUND_CODE,
+  TEAM_INVITE_SIGNUP_DISABLED_CODE,
+} from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import {
   SUPPORTED_LOCALES,
@@ -1029,7 +1036,7 @@ describe('LoginPage', () => {
     expect(screen.getByText(getMessages('en-US').auth_inviteRequiredNotice())).toBeTruthy();
   });
 
-  it('surfaces unmounted email/invite field violations as toast during OTP step 2 verification', async () => {
+  it('returns OTP step 2 to step 1 with invite input and inline alert banner on unmounted signup_invite_code violation', async () => {
     const user = userEvent.setup();
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     try {
@@ -1084,14 +1091,18 @@ describe('LoginPage', () => {
       await user.click(otpSlots[0]);
       await user.paste('123456');
 
-      await waitFor(() => {
-        expect(toastErrorSpy).toHaveBeenCalledWith(
-          getMessages('en-US').error_fieldSummary({
-            field: getMessages('en-US').auth_inviteCodeLabel(),
-            reason: getMessages('en-US').error_violation_invalid_reference(),
-          }),
-        );
-      });
+      const inviteInput = await screen.findByLabelText<HTMLInputElement>('Signup invite code');
+      expect(inviteInput).toBeTruthy();
+      expect(screen.queryByLabelText('Verification code')).toBeNull();
+      expect(screen.getByLabelText<HTMLInputElement>('Email address').value).toBe('step2@example.com');
+      const alert = screen.getByRole('alert');
+      expect(alert.textContent).toBe(
+        getMessages('en-US').error_fieldSummary({
+          field: getMessages('en-US').auth_inviteCodeLabel(),
+          reason: getMessages('en-US').error_violation_invalid_reference(),
+        }),
+      );
+      expect(toastErrorSpy).not.toHaveBeenCalled();
     } finally {
       toastErrorSpy.mockRestore();
     }
@@ -2290,6 +2301,344 @@ describe('LoginPage', () => {
     // Canceling an interactive verification dialog keeps the user on the consent step with zero error toast.
     expect(screen.getByRole('button', { name: 'Agree & create account' })).toBeTruthy();
     expect(toastErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('exits OTP step 2 on iam.team_invitation_not_found with persistent banner, per-email cooldown reset, and one-click invite removal', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'hosted',
+        cellId: 'us-east-1',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          openSignup: true,
+          waitlistEnabled: false,
+          allowTeamInviteSignup: true,
+          authMethods: ['oauth_google', 'email_otp'],
+          features: [],
+          tenancyMode: TenancyMode.MULTI,
+          needsInitialSetup: false,
+        },
+      });
+      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_team_inv' });
+      mocks.verifyEmailOTP.mockRejectedValueOnce(
+        new MemohApiError({
+          code: TEAM_INVITATION_NOT_FOUND_CODE,
+          kind: 'not_found',
+          status: 404,
+          message: 'team invitation not found or no longer eligible',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      const onOAuthNavigate = vi.fn<(url: string) => void>();
+      const { router } = renderLoginPage({
+        initialEntry: '/login?return_to=%2Fteams%2Finvites%2Fmc_tinv_dead&invite_token=mc_tinv_dead',
+        onOAuthNavigate,
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue with email' }));
+      fireEvent.change(await screen.findByLabelText('Email address'), {
+        target: { value: 'wrong@example.com' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+      const otpGroup = await screen.findByLabelText('Verification code');
+      const otpSlots = within(otpGroup).getAllByRole('textbox');
+      await user.click(otpSlots[0]);
+      await user.paste('654321');
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(getMessages('en-US').auth_teamInviteUnavailableNotice());
+      expect(screen.queryByLabelText('Verification code')).toBeNull();
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+
+      // Returning to step 1 preserves the typed email; changing to the invited email immediately clears the resend cooldown.
+      const emailInput = screen.getByLabelText<HTMLInputElement>('Email address');
+      expect(emailInput.value).toBe('wrong@example.com');
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: /Resend in/ }).disabled).toBe(true);
+
+      fireEvent.change(emailInput, { target: { value: 'invited@example.com' } });
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send code' }).disabled).toBe(false);
+
+      // Clicking the recovery action strips invite_token and the dead invite return_to while staying on the email form.
+      fireEvent.change(emailInput, { target: { value: 'wrong@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue without invitation' }));
+
+      await waitFor(() => {
+        expect(router.state.location.href).toBe('/login');
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByLabelText<HTMLInputElement>('Email address').value).toBe('wrong@example.com');
+      const sendBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Send code' });
+      expect(sendBtn.disabled).toBe(false);
+
+      // Clicking Back to return to the method chooser must keep the cleaned /login URL and not resurrect invite_token.
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      const googleBtn = await screen.findByRole('button', { name: 'Continue with Google' });
+      expect(router.state.location.href).toBe('/login');
+      fireEvent.click(googleBtn);
+      expect(onOAuthNavigate).toHaveBeenCalledWith('/auth/v1/oauth/google/start?locale=en-US');
+
+      // Re-entering the email form submits without the cleared team invitation token.
+      fireEvent.click(screen.getByRole('button', { name: 'Continue with email' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Send code' }));
+      await waitFor(() => {
+        expect(mocks.sendEmailOTP).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            email: 'wrong@example.com',
+            teamInvitationToken: '',
+          }),
+          expect.anything(),
+        );
+      });
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('preserves non-invite return_to when clearing invite_token after iam.team_invite_signup_disabled', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getSiteMeta.mockResolvedValue(otpOnlySiteMeta());
+      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_inv_disabled' });
+      mocks.verifyEmailOTP.mockRejectedValueOnce(
+        new MemohApiError({
+          code: TEAM_INVITE_SIGNUP_DISABLED_CODE,
+          kind: 'permission_denied',
+          status: 403,
+          message: 'team invitation signup is disabled',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      const { router } = renderLoginPage({
+        initialEntry: '/login?return_to=%2Fnotifications&invite_token=mc_tinv_123',
+      });
+
+      fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'new@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+      const otpGroup = await screen.findByLabelText('Verification code');
+      const otpSlots = within(otpGroup).getAllByRole('textbox');
+      await user.click(otpSlots[0]);
+      await user.paste('112233');
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(getMessages('en-US').error_code_iam_team_invite_signup_disabled());
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Continue without invitation' }));
+      await waitFor(() => {
+        expect(router.state.location.href).toBe('/login?return_to=%2Fnotifications');
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('preserves entered OTP digits and shows an inline Retry button without toast on transient verification failures', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getSiteMeta.mockResolvedValue(otpOnlySiteMeta());
+      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_transient' });
+      let resolveRetry!: (value: unknown) => void;
+      mocks.verifyEmailOTP
+        .mockRejectedValueOnce(
+          new MemohApiError({
+            code: 'internal_error',
+            kind: 'internal',
+            status: 500,
+            message: 'RAW_SERVER_ERROR_NEVER_SHOWN',
+            retryable: true,
+            retryAfterMs: null,
+            requestId: 'req_otp_500',
+            traceId: null,
+            fieldViolations: [],
+            metadata: {},
+            cause: undefined,
+          }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveRetry = resolve;
+            }),
+        );
+
+      renderLoginPage();
+
+      fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'retry@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+      const otpGroup = await screen.findByLabelText('Verification code');
+      const otpSlots = within(otpGroup).getAllByRole<HTMLInputElement>('textbox');
+      await user.click(otpSlots[0]);
+      await user.paste('246810');
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('req_otp_500');
+      expect(alert.textContent).not.toContain('RAW_SERVER_ERROR_NEVER_SHOWN');
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+
+      // Digits stay intact and are not flagged invalid since the server failed transiently.
+      expect(otpSlots.map((slot) => slot.value).join('')).toBe('246810');
+      expect(otpSlots[0]?.getAttribute('aria-invalid')).toBeNull();
+
+      const retryBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Retry' });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(retryBtn);
+      });
+
+      fireEvent.click(retryBtn);
+
+      // Retry button remains mounted in its loading state while the re-verification request is in flight.
+      await waitFor(() => {
+        expect(retryBtn.getAttribute('data-loading')).toBe('true');
+        expect(mocks.verifyEmailOTP).toHaveBeenCalledTimes(2);
+      });
+
+      resolveRetry({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTeamId: 'team_ok',
+        user: { id: 'usr_ok', locale: 'en-US' },
+      });
+
+      await waitFor(() => {
+        expect(mocks.verifyEmailOTP).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            email: 'retry@example.com',
+            challengeId: 'chal_transient',
+            code: '246810',
+          }),
+        );
+      });
+      expect(await screen.findByTestId('home-route')).toBeTruthy();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('keeps entered OTP digits and shows a Verify button with zero error when interactive verification is canceled', async () => {
+    const user = userEvent.setup();
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getSiteMeta.mockResolvedValue(otpOnlySiteMeta());
+      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_cancel' });
+      mocks.verifyEmailOTP.mockRejectedValueOnce(new CaptchaCanceledError()).mockResolvedValueOnce({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTeamId: 'team_after_cancel',
+        user: { id: 'usr_after_cancel', locale: 'en-US' },
+      });
+
+      renderLoginPage();
+
+      fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'cancel@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+      const otpGroup = await screen.findByLabelText('Verification code');
+      const otpSlots = within(otpGroup).getAllByRole<HTMLInputElement>('textbox');
+      await user.click(otpSlots[0]);
+      await user.paste('135790');
+
+      const verifyBtn = await screen.findByRole('button', { name: 'Verify' });
+      expect(otpSlots.map((slot) => slot.value).join('')).toBe('135790');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(verifyBtn);
+      await waitFor(() => {
+        expect(mocks.verifyEmailOTP).toHaveBeenCalledTimes(2);
+      });
+      expect(await screen.findByTestId('home-route')).toBeTruthy();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  it('surfaces team invitation failure on password registration and OAuth callback with one-click invite cleanup', async () => {
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+    try {
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.MULTI,
+          authMethods: ['password'],
+          openSignup: true,
+          allowTeamInviteSignup: true,
+        },
+      });
+      mocks.registerWithPassword.mockRejectedValueOnce(
+        new MemohApiError({
+          code: TEAM_INVITATION_NOT_FOUND_CODE,
+          kind: 'not_found',
+          status: 404,
+          message: 'team invitation not found or no longer eligible',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      const { router } = renderLoginPage({
+        initialEntry: '/login?return_to=%2Fteams%2Finvites%2Fmc_tinv_reg&invite_token=mc_tinv_reg',
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: "Don't have an account? Sign up" }));
+      fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'reg@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'strong-password-123' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(getMessages('en-US').auth_teamInviteUnavailableNotice());
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Continue without invitation' }));
+      await waitFor(() => {
+        expect(router.state.location.href).toBe('/login');
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      cleanup();
+
+      // OAuth error redirect carrying ?error=iam.team_invitation_not_found&return_to=/teams/invites/... also offers cleanup.
+      const oauthRendered = renderLoginPage({
+        initialEntry: '/login?error=iam.team_invitation_not_found&return_to=%2Fteams%2Finvites%2Fmc_tinv_oauth',
+      });
+      const oauthAlert = await screen.findByRole('alert');
+      expect(oauthAlert.textContent).toContain(getMessages('en-US').auth_teamInviteUnavailableNotice());
+      fireEvent.click(screen.getByRole('button', { name: 'Continue without invitation' }));
+      await waitFor(() => {
+        expect(oauthRendered.router.state.location.href).toBe('/login');
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      toastErrorSpy.mockRestore();
+    }
   });
 });
 
