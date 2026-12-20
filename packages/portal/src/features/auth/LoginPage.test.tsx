@@ -1,12 +1,4 @@
-import { create } from '@bufbuild/protobuf';
-import {
-  AuthOutcome,
-  LegalDocumentSchema,
-  MemohApiError,
-  PendingSignupSchema,
-  SignupTeamMode,
-  TenancyMode,
-} from '@memoh/api-sdk';
+import { AuthOutcome, MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Outlet,
@@ -21,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ADMISSION_DENIED_CODE, LEGAL_ACCEPTANCE_REQUIRED_CODE } from '#shared/api/errors';
+import { ADMISSION_DENIED_CODE, LEGAL_ACCEPTANCE_REQUIRED_CODE, StepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import {
   SUPPORTED_LOCALES,
@@ -48,9 +40,6 @@ const mocks = vi.hoisted(() => ({
   verifyEmailOTP: vi.fn<(req: unknown) => Promise<unknown>>(),
   beginPasskeyLogin: vi.fn<(req: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>>(),
   finishPasskeyLogin: vi.fn<(req: unknown) => Promise<unknown>>(),
-  getPendingSignup: vi.fn<() => Promise<unknown>>(),
-  completeSignup: vi.fn<(req: unknown) => Promise<unknown>>(),
-  cancelPendingSignup: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -67,9 +56,6 @@ vi.mock('#shared/api/clients', () => ({
     verifyEmailOTP: mocks.verifyEmailOTP,
     beginPasskeyLogin: mocks.beginPasskeyLogin,
     finishPasskeyLogin: mocks.finishPasskeyLogin,
-    getPendingSignup: mocks.getPendingSignup,
-    completeSignup: mocks.completeSignup,
-    cancelPendingSignup: mocks.cancelPendingSignup,
   },
 }));
 
@@ -698,7 +684,7 @@ describe('LoginPage', () => {
     expect(screen.queryByLabelText('Password')).toBeNull();
   });
 
-  it('opens an inline consent dialog on OTP AUTH_OUTCOME_SIGNUP_REQUIRED and completes signup to return_to', async () => {
+  it('navigates to /signup/complete preserving return_to on OTP AUTH_OUTCOME_SIGNUP_REQUIRED', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'hosted',
@@ -719,32 +705,6 @@ describe('LoginPage', () => {
     });
     mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_signup_1' });
     mocks.verifyEmailOTP.mockResolvedValue({ outcome: AuthOutcome.SIGNUP_REQUIRED });
-    mocks.getPendingSignup.mockResolvedValue({
-      pendingSignup: create(PendingSignupSchema, {
-        email: 'newuser@example.com',
-        authMethod: 'EMAIL_OTP',
-        teamMode: SignupTeamMode.CREATE_PERSONAL,
-        locale: 'en-US',
-        returnTo: '/',
-        requiredLegalDocuments: [
-          create(LegalDocumentSchema, {
-            type: 'terms_of_service',
-            version: '2026-12-01',
-            url: 'https://example.com/legal/terms',
-          }),
-          create(LegalDocumentSchema, {
-            type: 'privacy_policy',
-            version: '2026-12-01',
-            url: 'https://example.com/legal/privacy',
-          }),
-        ],
-      }),
-    });
-    mocks.completeSignup.mockResolvedValue({
-      outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_otp_new',
-      returnTo: '/',
-    });
 
     renderLoginPage({ initialEntry: '/login?return_to=%2Fnotifications' });
 
@@ -756,34 +716,12 @@ describe('LoginPage', () => {
     await user.click(otpSlots[0]);
     await user.paste('654321');
 
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog.className).toContain('login-scope');
-    expect(dialog.className).toContain('login-dialog-popup');
-    expect(await within(dialog).findByText('newuser@example.com')).toBeTruthy();
-    expect(within(dialog).getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
-      'https://example.com/legal/terms',
-    );
-    expect(within(dialog).queryByRole('textbox')).toBeNull();
-    expect(within(dialog).queryByRole('checkbox')).toBeNull();
-    expect(screen.queryByTestId('signup-complete-route')).toBeNull();
-
-    await user.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
-
-    await waitFor(() => {
-      expect(mocks.completeSignup).toHaveBeenCalledWith({
-        displayName: '',
-        teamDisplayName: '',
-        locale: 'en-US',
-        acceptedAgreements: [
-          { type: 'terms_of_service', version: '2026-12-01' },
-          { type: 'privacy_policy', version: '2026-12-01' },
-        ],
-      });
-    });
-    expect(await screen.findByTestId('notifications-route')).toBeTruthy();
+    const signupRoute = await screen.findByTestId('signup-complete-route');
+    expect(signupRoute.textContent).toBe('/signup/complete?return_to=%2Fnotifications');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('opens a consent dialog on password registration submit and handles stale agreement recovery', async () => {
+  it('transitions to an AuthShell consent step on password registration submit and handles stale agreement recovery', async () => {
     mocks.getSiteMeta
       .mockResolvedValueOnce({
         edition: 'oss',
@@ -847,7 +785,7 @@ describe('LoginPage', () => {
         activeTeamId: 'team_pw_1',
       });
 
-    renderLoginPage();
+    const { container } = renderLoginPage();
 
     fireEvent.click(await screen.findByRole('button', { name: "Don't have an account? Sign up" }));
 
@@ -862,26 +800,26 @@ describe('LoginPage', () => {
     expect(submitButton.disabled).toBe(false);
     fireEvent.click(submitButton);
 
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog.className).toContain('login-scope');
-    expect(dialog.className).toContain('login-dialog-popup');
+    expect(await screen.findByRole('button', { name: 'Agree & create account' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(container.querySelector('.login-scope')).toBeTruthy();
     expect(mocks.registerWithPassword).not.toHaveBeenCalled();
-    expect(within(dialog).getByText('pw@example.com')).toBeTruthy();
-    expect(within(dialog).getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
+    expect(screen.getByText('pw@example.com')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
       'https://example.com/legal/terms',
     );
-    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Agree & create account' }));
 
-    expect(await within(dialog).findByText(/The required documents have been updated/)).toBeTruthy();
+    expect(await screen.findByText(/The required documents have been updated/)).toBeTruthy();
     await waitFor(() => {
-      expect(within(dialog).getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
+      expect(screen.getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
         'https://example.com/legal/terms-v2',
       );
     });
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Agree & create account' }));
 
     await waitFor(() => {
       expect(mocks.registerWithPassword).toHaveBeenLastCalledWith(
@@ -899,7 +837,7 @@ describe('LoginPage', () => {
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
-  it('closes the password consent dialog and shows inline password errors on server invalid_input', async () => {
+  it('returns to the password form with inline errors when consent submission gets server invalid_input', async () => {
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
       cellId: 'self-hosted',
@@ -949,14 +887,11 @@ describe('LoginPage', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'short' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
 
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Agree & create account' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Agree & create account' }));
 
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).toBeNull();
-    });
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('12');
+    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('short');
   });
 
   it('spins only the clicked Send code button during OTP send and disables sibling inputs', async () => {
@@ -1410,7 +1345,7 @@ describe('LoginPage', () => {
     expect(screen.queryByRole('heading', { name: 'Enter the code' })).toBeNull();
   });
 
-  it('pops history only once when PendingSignupDialog returns INVITE_REQUIRED from OTP code step', async () => {
+  it('navigates directly to /signup/complete when OTP verification returns SIGNUP_REQUIRED from multi-method chooser', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'hosted',
@@ -1429,20 +1364,9 @@ describe('LoginPage', () => {
     });
     mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_pending_inv' });
     mocks.verifyEmailOTP.mockResolvedValue({ outcome: AuthOutcome.SIGNUP_REQUIRED });
-    mocks.getPendingSignup.mockResolvedValue({
-      pendingSignup: create(PendingSignupSchema, {
-        email: 'invited@example.com',
-        teamMode: SignupTeamMode.CREATE_PERSONAL,
-        returnTo: '/',
-        requiredLegalDocuments: [],
-      }),
-    });
-    mocks.completeSignup.mockResolvedValue({ outcome: AuthOutcome.INVITE_REQUIRED });
 
     const { router } = renderLoginPage();
-    const backSpy = vi.spyOn(router.history, 'back');
 
-    // Method chooser -> email form -> OTP code step -> PendingSignupDialog -> INVITE_REQUIRED.
     fireEvent.click(await screen.findByRole('button', { name: 'Continue with email' }));
     fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'invited@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
@@ -1452,12 +1376,9 @@ describe('LoginPage', () => {
     await user.click(otpSlots[0]);
     await user.paste('654321');
 
-    const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Create account' }));
-
-    expect(await screen.findByLabelText('Signup invite code')).toBeTruthy();
-    expect(backSpy).toHaveBeenCalledTimes(1);
-    expect(router.state.location.pathname).toBe('/login');
+    const signupRoute = await screen.findByTestId('signup-complete-route');
+    expect(signupRoute.textContent).toBe('/signup/complete');
+    expect(router.state.location.pathname).toBe('/signup/complete');
   });
 
   it('allows OAuth users landing on ?outcome=INVITE_REQUIRED to return to the method chooser with their invite code', async () => {
@@ -2329,6 +2250,46 @@ describe('LoginPage', () => {
     expect((await screen.findByTestId('login-help-route')).textContent).toBe(
       '/login/help?topic=otp&return_to=%2Fnotifications',
     );
+  });
+
+  it('suppresses pre-consent notice stacking on SignupConsentActions and silently ignores user cancellation', async () => {
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'self-hosted',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        openSignup: false,
+        waitlistEnabled: false,
+        allowTeamInviteSignup: false,
+        authMethods: ['password'],
+        features: [],
+        tenancyMode: TenancyMode.SINGLE,
+        needsInitialSetup: false,
+        requiredLegalDocuments: [{ type: 'terms_of_service', version: 'v1', url: 'https://example.com/tos' }],
+      },
+    });
+    mocks.registerWithPassword.mockRejectedValueOnce(new StepUpCanceledError());
+
+    renderLoginPage({ initialEntry: '/login?outcome=INVITE_REQUIRED' });
+    expect(await screen.findByText(/Registration requires a valid team invitation/i)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'newuser@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByRole('button', { name: 'Agree & create account' })).toBeTruthy();
+    expect(screen.queryByText(/Registration requires a valid team invitation/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agree & create account' }));
+
+    await waitFor(() => {
+      expect(mocks.registerWithPassword).toHaveBeenCalledTimes(1);
+    });
+    // Canceling an interactive verification dialog keeps the user on the consent step with zero error toast.
+    expect(screen.getByRole('button', { name: 'Agree & create account' })).toBeTruthy();
+    expect(toastErrorSpy).not.toHaveBeenCalled();
   });
 });
 

@@ -351,7 +351,7 @@
 
 .dark .login-scope .login-identity-pill {
   background-color: var(--surface);
-  border-color: var(--line);
+  border-color: transparent;
 }
 
 /* Structured legal document links harmonized with pill auth surfaces */
@@ -364,7 +364,7 @@
 
 .dark .login-scope .login-doc-list {
   background-color: var(--surface);
-  border-color: var(--line);
+  border-color: transparent;
 }
 
 .login-scope .login-doc-row {
@@ -441,18 +441,6 @@
 .dark .login-scope .login-help-code {
   background-color: var(--page);
   border-color: var(--line);
-}
-
-/* Consent dialog aligned with .login-scope controls */
-.login-scope.login-dialog-popup {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-dialog);
-  background-color: var(--surface);
-}
-
-.dark .login-scope.login-dialog-popup {
-  background-color: var(--dialog);
-  border-color: var(--menu-border);
 }
 
 /* Delayed 2px top OAuth navigation progress bar (mounted outside .login-scope) */

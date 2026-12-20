@@ -1,19 +1,9 @@
 import { AuthOutcome, SignupTeamMode, parseApiError, type PendingSignup } from '@memoh/api-sdk';
-import {
-  Button,
-  CalloutBanner,
-  DialogBackdrop,
-  DialogDescription,
-  DialogPopup,
-  DialogPortal,
-  DialogRoot,
-  DialogTitle,
-  Spinner,
-} from '@memoh/ui';
+import { Button, CalloutBanner, Select, Spinner } from '@memoh/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUpRight, Check, Mail } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
@@ -23,14 +13,16 @@ import {
   isSignupAdmissionError,
   isSignupTicketInvalidError,
   isTransientLoadError,
+  isUserCanceledError,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { formatTeamRoleLabel } from '#shared/auth/labels';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
+import { reconcileSignInLocale } from '#shared/auth/loginLocale';
 import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
-import { useLocale, useMessages } from '#shared/i18n';
-import { AuthShell } from './AuthShell';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
+import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
+import { AuthShell, prefersReducedMotion } from './AuthShell';
 import {
   isSafeLegalDocumentUrl,
   resolveLegalDocumentLabel,
@@ -38,7 +30,9 @@ import {
   type LegalDocumentDescriptor,
 } from './legalDocuments';
 
-export interface SignupDialogNotice {
+const EXIT_DURATION_MS = 175;
+
+export interface SignupNotice {
   readonly tone: 'warning' | 'danger';
   readonly text: string;
 }
@@ -63,7 +57,7 @@ function resolvePostSignupDestination(
  * Compact identity subtitle placed directly beneath the heading so the email and invited team
  * stay clear without rendering a vestigial read-only input box or redundant multi-line subtitle.
  */
-function SignupIdentitySubtitle({
+export function SignupIdentitySubtitle({
   email,
   verified = false,
   joiningTeamName,
@@ -166,70 +160,9 @@ function LegalDocumentList({ documents }: { readonly documents: readonly LegalDo
   );
 }
 
-interface LoginConsentDialogShellProps {
-  readonly open: boolean;
-  readonly loading: boolean;
-  readonly title: string;
-  readonly description?: ReactNode;
-  readonly unmaskDescription?: boolean;
-  readonly onRequestClose: () => void;
-  readonly children: ReactNode;
-}
-
-/**
- * Monochrome modal dialog shell styled directly in .login-scope so inline auth consent matches
- * the cardless login canvas rather than generic settings dialogs.
- */
-function LoginConsentDialogShell({
-  open,
-  loading,
-  title,
-  description,
-  unmaskDescription = true,
-  onRequestClose,
-  children,
-}: LoginConsentDialogShellProps) {
-  return (
-    <DialogRoot
-      open={open}
-      onOpenChange={(nextOpen, eventDetails) => {
-        if (!nextOpen) {
-          if (loading) {
-            eventDetails.cancel();
-            return;
-          }
-          onRequestClose();
-        }
-      }}
-      disablePointerDismissal={loading}
-    >
-      <DialogPortal>
-        <DialogBackdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[4px] transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
-        <DialogPopup className="login-scope login-dialog-popup fixed top-1/2 left-1/2 z-50 flex w-[calc(100vw-2rem)] max-w-[23rem] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-4 p-6 text-ink outline-none transition-all duration-150 data-[starting-style]:scale-96 data-[starting-style]:opacity-0 data-[ending-style]:scale-96 data-[ending-style]:opacity-0">
-          <div className="flex w-full flex-col items-center gap-1.5 text-center">
-            <DialogTitle className="text-[19px] leading-snug font-semibold tracking-[-0.3px] text-ink">
-              <span data-sentry-unmask="">{title}</span>
-            </DialogTitle>
-            {description && (
-              <DialogDescription
-                render={<div />}
-                data-sentry-unmask={unmaskDescription ? '' : undefined}
-                className="flex w-full justify-center pt-1 text-[13px] leading-relaxed text-ink-3"
-              >
-                {description}
-              </DialogDescription>
-            )}
-          </div>
-          <div className="flex w-full flex-col gap-3">{children}</div>
-        </DialogPopup>
-      </DialogPortal>
-    </DialogRoot>
-  );
-}
-
-interface SignupConsentActionsProps {
+export interface SignupConsentActionsProps {
   readonly documents: readonly LegalDocumentDescriptor[];
-  readonly notice?: SignupDialogNotice | null;
+  readonly notice?: SignupNotice | null;
   readonly primaryLabel: string;
   readonly cancelLabel: string;
   readonly submitting?: boolean;
@@ -238,7 +171,7 @@ interface SignupConsentActionsProps {
   readonly onCancel: () => void;
 }
 
-function SignupConsentActions({
+export function SignupConsentActions({
   documents,
   notice = null,
   primaryLabel,
@@ -289,105 +222,52 @@ function SignupConsentActions({
   );
 }
 
-export interface SignupConsentDialogProps extends SignupConsentActionsProps {
-  readonly open: boolean;
-  readonly title: string;
-  readonly email?: string;
-  readonly showVerifiedBadge?: boolean;
-  readonly joiningTeamName?: string;
-  readonly joiningTeamRole?: string;
-}
-
-/**
- * Dedicated login-styled modal dialog for pre-signup legal consent and account confirmation.
- */
-export function SignupConsentDialog({
-  open,
-  title,
-  email,
-  showVerifiedBadge = false,
-  joiningTeamName,
-  joiningTeamRole,
-  submitting = false,
-  canceling = false,
-  onCancel,
-  ...bodyProps
-}: SignupConsentDialogProps) {
-  const busy = submitting || canceling;
-  const hasIdentity = Boolean(email || joiningTeamName);
-
-  return (
-    <LoginConsentDialogShell
-      open={open}
-      loading={busy}
-      title={title}
-      description={
-        hasIdentity ? (
-          <SignupIdentitySubtitle
-            email={email}
-            verified={showVerifiedBadge}
-            joiningTeamName={joiningTeamName}
-            joiningTeamRole={joiningTeamRole}
-          />
-        ) : undefined
-      }
-      unmaskDescription={false}
-      onRequestClose={onCancel}
-    >
-      <SignupConsentActions submitting={submitting} canceling={canceling} onCancel={onCancel} {...bodyProps} />
-    </LoginConsentDialogShell>
-  );
-}
-
 export interface PendingSignupFlowProps {
-  readonly presentation: 'dialog' | 'page';
-  readonly open?: boolean;
   readonly fallbackReturnTo: string;
   readonly cancelLabel: string;
   readonly dismissLabel: string;
   readonly onDismiss: () => void;
-  readonly onNonAuthOutcome?: (outcome: AuthOutcome) => void | Promise<void>;
 }
 
 /**
- * Shared server-driven pre-signup confirmation controller backed by the HttpOnly signup ticket cookie.
- * Renders as a login-styled modal dialog inline on /login (OTP) or inside AuthShell on /signup/complete (OAuth).
+ * Unified server-driven pre-signup confirmation flow backed by the HttpOnly signup ticket cookie.
+ * Renders directly in AuthShell for both OAuth callbacks and Email OTP signups on /signup/complete.
  */
-export function PendingSignupFlow({
-  presentation,
-  open = true,
-  fallbackReturnTo,
-  cancelLabel,
-  dismissLabel,
-  onDismiss,
-  onNonAuthOutcome,
-}: PendingSignupFlowProps) {
+export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel, onDismiss }: PendingSignupFlowProps) {
   const m = useMessages();
-  const { locale } = useLocale();
+  const { locale, setLocale } = useLocale();
   const { formatError } = usePortalErrorFormatter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const lifecycle = usePortalLifecycle();
 
-  const [terminalNotice, setTerminalNotice] = useState<SignupDialogNotice | null>(null);
-  const [formNotice, setFormNotice] = useState<SignupDialogNotice | null>(null);
+  const [terminalNotice, setTerminalNotice] = useState<SignupNotice | null>(null);
+  const [formNotice, setFormNotice] = useState<SignupNotice | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [canceling, setCanceling] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const exitTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
-  const active = presentation === 'page' || open;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const pendingQuery = useQuery({
     queryKey: portalQueryKeys.pendingSignup,
     queryFn: () => authClient.getPendingSignup({}),
-    enabled: active,
     retry: false,
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
-
-  if (!active) {
-    return null;
-  }
 
   const pending: PendingSignup | undefined = pendingQuery.data?.pendingSignup;
   const isBootstrap = pending?.teamMode === SignupTeamMode.BOOTSTRAP_INSTANCE;
@@ -395,11 +275,47 @@ export function PendingSignupFlow({
   const requiredDocuments = pending?.requiredLegalDocuments ?? [];
   const hasRequiredDocuments = requiredDocuments.length > 0;
   const invitedTeamName = pending?.invitedTeamName.trim() ?? '';
-  const busy = submitting || canceling;
+  const busy = submitting || canceling || exiting;
 
   function dismissFlow() {
     queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
     onDismiss();
+  }
+
+  async function finishAuthenticated(
+    destination: string,
+    activeTeamId: string | undefined,
+    user: { readonly id?: string; readonly locale?: string } | undefined,
+  ) {
+    queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
+    prepareAuthenticatedSession(queryClient, {
+      activeTeamId,
+      userId: user?.id,
+      onResetSession: lifecycle.onLoggedOut,
+    });
+    if (user?.id) {
+      try {
+        await reconcileSignInLocale({ id: user.id, locale: user.locale ?? '' });
+      } catch {
+        // Keep the per-tab locale guard active so stale GetMe responses do not revert the UI.
+      }
+    }
+    if (isBootstrap) {
+      await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
+    }
+    if (prefersReducedMotion()) {
+      await navigate({ href: destination, replace: true });
+      return;
+    }
+    setExiting(true);
+    await new Promise<void>((resolve) => {
+      exitTimerRef.current = window.setTimeout(() => {
+        exitTimerRef.current = null;
+        resolve();
+      }, EXIT_DURATION_MS);
+    });
+    if (!mountedRef.current) return;
+    await navigate({ href: destination, replace: true });
   }
 
   async function handleConfirm() {
@@ -416,42 +332,28 @@ export function PendingSignupFlow({
 
       switch (resp.outcome) {
         case AuthOutcome.AUTHENTICATED: {
-          queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-          prepareAuthenticatedSession(queryClient, {
-            activeTeamId: resp.activeTeamId,
-            userId: resp.user?.id,
-            onResetSession: lifecycle.onLoggedOut,
-          });
-          if (isBootstrap) {
-            await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
-          }
           const destination = resolvePostSignupDestination(resp.returnTo, pending.returnTo, fallbackReturnTo);
-          await navigate({ href: destination, replace: true });
+          await finishAuthenticated(destination, resp.activeTeamId, resp.user);
           return;
         }
         case AuthOutcome.INVITE_REQUIRED:
           queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-          if (onNonAuthOutcome) {
-            await onNonAuthOutcome(resp.outcome);
-          } else {
-            await navigate({ href: '/login?outcome=INVITE_REQUIRED', replace: true });
-          }
+          await navigate({ href: '/login?outcome=INVITE_REQUIRED', replace: true });
           return;
         default: {
           const outcomeName = AuthOutcome[resp.outcome];
           if (typeof outcomeName === 'string' && resp.outcome !== AuthOutcome.UNSPECIFIED) {
             queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-            if (onNonAuthOutcome) {
-              await onNonAuthOutcome(resp.outcome);
-            } else {
-              await navigate({ href: `/login?outcome=${encodeURIComponent(outcomeName)}`, replace: true });
-            }
+            await navigate({ href: `/login?outcome=${encodeURIComponent(outcomeName)}`, replace: true });
             return;
           }
           toast.error(m.common_unknownError());
         }
       }
     } catch (error) {
+      if (isUserCanceledError(error)) {
+        return;
+      }
       if (isLegalAcceptanceRequiredError(error)) {
         setFormNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
         void pendingQuery.refetch();
@@ -501,15 +403,30 @@ export function PendingSignupFlow({
     }
   }
 
-  const isActivePending = !terminalNotice && !pendingQuery.isPending && !pendingQuery.isError && Boolean(pending);
-  const dialogLoading =
-    busy || (!terminalNotice && (pendingQuery.isPending || (pendingQuery.isError && pendingQuery.isFetching)));
+  const languageSwitcher = (
+    <Select
+      variant="quiet"
+      aria-label={m.appearance_languageLabel()}
+      value={locale}
+      disabled={busy}
+      data-sentry-unmask=""
+      options={SUPPORTED_LOCALES.map((item) => ({ value: item.code, label: item.label }))}
+      onValueChange={(value) => {
+        const next = normalizeLocale(value);
+        if (next === locale) return;
+        setLocale(next);
+        markPreLoginLocaleOverride(next);
+      }}
+    />
+  );
 
   let description: ReactNode;
   let unmaskDescription = false;
   let content: ReactNode;
+  let flowKey: string;
 
   if (terminalNotice) {
+    flowKey = 'terminal';
     content = (
       <div className="flex w-full flex-col gap-3">
         <CalloutBanner tone={terminalNotice.tone}>
@@ -528,6 +445,7 @@ export function PendingSignupFlow({
       </div>
     );
   } else if (pendingQuery.isPending) {
+    flowKey = 'loading';
     content = (
       <div className="flex items-center justify-center gap-2 py-6 text-[13.5px] text-ink-3">
         <Spinner />
@@ -535,6 +453,7 @@ export function PendingSignupFlow({
       </div>
     );
   } else if (pendingQuery.isError) {
+    flowKey = 'error';
     const expired = isSignupTicketInvalidError(pendingQuery.error);
     const transient = !expired && isTransientLoadError(pendingQuery.error);
     content = transient ? (
@@ -583,6 +502,7 @@ export function PendingSignupFlow({
       </div>
     );
   } else if (!pending) {
+    flowKey = 'empty';
     content = (
       <div className="flex w-full flex-col gap-3">
         <CalloutBanner tone="warning">
@@ -601,6 +521,7 @@ export function PendingSignupFlow({
       </div>
     );
   } else {
+    flowKey = 'confirm';
     const hasIdentity = Boolean(pending.email || (isJoinInvited && invitedTeamName));
     description = hasIdentity ? (
       <SignupIdentitySubtitle
@@ -626,38 +547,17 @@ export function PendingSignupFlow({
     );
   }
 
-  if (presentation === 'page') {
-    return (
-      <AuthShell headline={m.auth_signupCompleteTitle()} subtitle={description} unmaskSubtitle={unmaskDescription}>
-        {content}
-      </AuthShell>
-    );
-  }
-
   return (
-    <LoginConsentDialogShell
-      open={open}
-      loading={dialogLoading}
-      title={m.auth_signupCompleteTitle()}
-      description={description}
-      unmaskDescription={unmaskDescription}
-      onRequestClose={() => {
-        if (isActivePending) {
-          void handleCancelPending();
-        } else {
-          dismissFlow();
-        }
-      }}
+    <AuthShell
+      headline={m.auth_signupCompleteTitle()}
+      subtitle={description}
+      unmaskSubtitle={unmaskDescription}
+      flowKey={flowKey}
+      topRight={languageSwitcher}
+      exiting={exiting}
+      busy={pendingQuery.isPending}
     >
       {content}
-    </LoginConsentDialogShell>
+    </AuthShell>
   );
-}
-
-export type PendingSignupDialogProps = Omit<PendingSignupFlowProps, 'presentation' | 'open'> & {
-  readonly open: boolean;
-};
-
-export function PendingSignupDialog(props: PendingSignupDialogProps) {
-  return <PendingSignupFlow presentation="dialog" {...props} />;
 }

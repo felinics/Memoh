@@ -605,4 +605,24 @@ describe('SignupCompletePage', () => {
       expect(el.closest('[data-sentry-unmask]')).toBeNull();
     }
   });
+
+  it('redirects to /login?outcome=INVITE_REQUIRED when CompleteSignup admission tightens and exposes language switcher', async () => {
+    const user = userEvent.setup();
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: makePendingSignup({ requiredLegalDocuments: [] }),
+    });
+    mocks.completeSignup.mockResolvedValue({
+      outcome: AuthOutcome.INVITE_REQUIRED,
+    });
+
+    renderSignupComplete();
+
+    expect(await screen.findByText('alice@example.com')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Display language' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
+    const loginEcho = await screen.findByTestId('login-route');
+    expect(loginEcho.textContent).toBe('/login?outcome=INVITE_REQUIRED');
+  });
 });

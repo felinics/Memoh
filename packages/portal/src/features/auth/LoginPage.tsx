@@ -33,7 +33,7 @@ import {
   MFA_EXPIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
   isLegalAcceptanceRequiredError,
-  isWebAuthnCanceledError,
+  isUserCanceledError,
   type FormSetError,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
@@ -56,8 +56,8 @@ import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthShell';
 import { OAuthProviderButtons } from './OAuthProviderButtons';
-import { PendingSignupDialog, SignupConsentDialog, type SignupDialogNotice } from './SignupConsentDialog';
-import { toAcceptedAgreements, type LegalDocumentDescriptor } from './legalDocuments';
+import { SignupConsentActions, SignupIdentitySubtitle, type SignupNotice } from './SignupConsentView';
+import { toAcceptedAgreements } from './legalDocuments';
 
 type CoreViewMode = 'login' | 'register';
 type LoginTab = 'password' | 'otp';
@@ -122,7 +122,6 @@ const OTP_CODE_ERROR_CODES: ReadonlySet<string> = new Set(['iam.otp_invalid', 'i
 const EXIT_DURATION_MS = 175;
 /** Conservative client-side reuse window below the server's 5-minute FactorChallengeTTL. */
 const PASSKEY_CHALLENGE_REUSE_MS = 4 * 60 * 1000;
-type RegisterSubmitStatus = 'completed' | 'legal_updated' | 'error';
 
 interface CachedPasskeyChallenge {
   readonly challengeId: string;
@@ -528,8 +527,10 @@ interface RegisterFormProps {
   readonly showInviteCodeInput: boolean;
   readonly onShowInviteCodeInput: () => void;
   readonly defaultEmail: string;
+  readonly defaultPassword: string;
   readonly defaultInviteCode: string;
-  readonly requiredLegalDocuments: readonly LegalDocumentDescriptor[];
+  readonly pendingSubmitError: unknown;
+  readonly onClearPendingSubmitError: () => void;
   readonly busy: boolean;
   readonly loading: boolean;
   readonly onEmailChange: (email: string) => void;
@@ -537,7 +538,7 @@ interface RegisterFormProps {
   readonly onSubmitRegister: (
     values: RegisterValues,
     setError: FormSetError<'email' | 'password' | 'inviteCode'>,
-  ) => Promise<RegisterSubmitStatus>;
+  ) => Promise<void>;
   readonly onSwitchToLogin?: () => void;
 }
 
@@ -548,8 +549,10 @@ function RegisterForm({
   showInviteCodeInput,
   onShowInviteCodeInput,
   defaultEmail,
+  defaultPassword,
   defaultInviteCode,
-  requiredLegalDocuments,
+  pendingSubmitError,
+  onClearPendingSubmitError,
   busy,
   loading,
   onEmailChange,
@@ -558,6 +561,7 @@ function RegisterForm({
   onSwitchToLogin,
 }: RegisterFormProps) {
   const m = useMessages();
+  const { applyFormError } = usePortalErrorFormatter();
   const invalidEmailError = m.auth_validationInvalidEmail();
   const passwordRequiredError = m.auth_validationPasswordRequired();
   const registerSchema = useMemo(
@@ -569,9 +573,6 @@ function RegisterForm({
     [invalidEmailError, passwordRequiredError],
   );
 
-  const [pendingSubmitValues, setPendingSubmitValues] = useState<RegisterValues | null>(null);
-  const [consentDialogNotice, setConsentDialogNotice] = useState<SignupDialogNotice | null>(null);
-
   const {
     control,
     register,
@@ -582,15 +583,38 @@ function RegisterForm({
     resolver: zodResolver(registerSchema),
     defaultValues: {
       email: defaultEmail,
-      password: '',
+      password: defaultPassword,
       inviteCode: defaultInviteCode,
     },
   });
 
+  useEffect(() => {
+    if (!pendingSubmitError) return;
+    const mountedFields: readonly ('email' | 'password' | 'inviteCode')[] =
+      !isInitialSetup && showInviteCodeInput ? ['email', 'password', 'inviteCode'] : ['email', 'password'];
+    const result = applyFormError(pendingSubmitError, {
+      fields: mountedFields,
+      aliases: {
+        signup_invite_code: 'inviteCode',
+        invite_code: 'inviteCode',
+      },
+      setError,
+      fieldLabels: {
+        email: m.auth_emailLabel(),
+        password: m.auth_passwordLabel(),
+        signup_invite_code: m.auth_inviteCodeLabel(),
+        invite_code: m.auth_inviteCodeLabel(),
+      },
+      fallback: m.common_unknownError(),
+    });
+    if (result.summary) {
+      toast.error(result.summary);
+    }
+    onClearPendingSubmitError();
+  }, [applyFormError, isInitialSetup, m, onClearPendingSubmitError, pendingSubmitError, setError, showInviteCodeInput]);
+
   const watchedEmail = useWatch({ control, name: 'email' }) ?? '';
   const watchedPassword = useWatch({ control, name: 'password' }) ?? '';
-  const requiresLegalConsent = requiredLegalDocuments.length > 0;
-  const consentDialogOpen = pendingSubmitValues !== null;
 
   const emailField = register('email', {
     onChange(event: { readonly target: { readonly value: string } }) {
@@ -603,136 +627,94 @@ function RegisterForm({
     },
   });
 
-  async function onSubmit(values: RegisterValues) {
-    if (requiresLegalConsent) {
-      setConsentDialogNotice(null);
-      setPendingSubmitValues(values);
-      return;
-    }
-    await onSubmitRegister(values, setError);
-  }
-
-  async function handleConfirmConsent() {
-    if (!pendingSubmitValues || busy) return;
-    setConsentDialogNotice(null);
-    const status = await onSubmitRegister(pendingSubmitValues, setError);
-    if (status === 'legal_updated') {
-      setConsentDialogNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
-      return;
-    }
-    setPendingSubmitValues(null);
-    setConsentDialogNotice(null);
-  }
-
-  function handleCancelConsent() {
-    if (busy) return;
-    setPendingSubmitValues(null);
-    setConsentDialogNotice(null);
-  }
-
   return (
-    <>
-      <form
-        className="flex w-full flex-col gap-2.5"
-        noValidate
-        onSubmit={(event) => void handleSubmit(onSubmit)(event)}
-      >
-        <FieldStack error={errors.email?.message}>
-          <Input
-            type="email"
-            autoComplete="email"
-            autoFocus={isInitialSetup}
-            enterKeyHint="next"
-            placeholder={m.auth_emailPlaceholder()}
-            aria-label={m.auth_emailLabel()}
-            aria-invalid={Boolean(errors.email)}
+    <form
+      className="flex w-full flex-col gap-2.5"
+      noValidate
+      onSubmit={(event) => void handleSubmit((values) => onSubmitRegister(values, setError))(event)}
+    >
+      <FieldStack error={errors.email?.message}>
+        <Input
+          type="email"
+          autoComplete="email"
+          autoFocus={isInitialSetup}
+          enterKeyHint="next"
+          placeholder={m.auth_emailPlaceholder()}
+          aria-label={m.auth_emailLabel()}
+          aria-invalid={Boolean(errors.email)}
+          disabled={busy}
+          className="login-input"
+          {...EMAIL_INPUT_PROPS}
+          {...emailField}
+        />
+      </FieldStack>
+      <FieldStack error={errors.password?.message}>
+        <div data-sentry-block="" className="w-full">
+          <SecretInput
+            autoComplete="new-password"
+            enterKeyHint={!isInitialSetup && showInviteCodeInput ? 'next' : 'go'}
+            {...RAW_TEXT_INPUT_PROPS}
+            placeholder={m.auth_passwordPlaceholder()}
+            aria-label={m.auth_passwordLabel()}
+            aria-invalid={Boolean(errors.password)}
             disabled={busy}
-            className="login-input"
-            {...EMAIL_INPUT_PROPS}
-            {...emailField}
+            className="login-secret-input"
+            {...register('password')}
           />
-        </FieldStack>
-        <FieldStack error={errors.password?.message}>
-          <div data-sentry-block="" className="w-full">
-            <SecretInput
-              autoComplete="new-password"
-              enterKeyHint={!isInitialSetup && showInviteCodeInput ? 'next' : 'go'}
-              {...RAW_TEXT_INPUT_PROPS}
-              placeholder={m.auth_passwordPlaceholder()}
-              aria-label={m.auth_passwordLabel()}
-              aria-invalid={Boolean(errors.password)}
+        </div>
+      </FieldStack>
+      {!isInitialSetup &&
+        (showInviteCodeInput ? (
+          <FieldStack error={errors.inviteCode?.message}>
+            <Input
+              type="text"
+              enterKeyHint="go"
+              placeholder={m.auth_inviteCodePlaceholder()}
+              aria-label={m.auth_inviteCodeLabel()}
+              aria-invalid={Boolean(errors.inviteCode)}
               disabled={busy}
-              className="login-secret-input"
-              {...register('password')}
+              className="login-input"
+              {...RAW_TEXT_INPUT_PROPS}
+              {...inviteCodeField}
             />
-          </div>
-        </FieldStack>
-        {!isInitialSetup &&
-          (showInviteCodeInput ? (
-            <FieldStack error={errors.inviteCode?.message}>
-              <Input
-                type="text"
-                enterKeyHint="go"
-                placeholder={m.auth_inviteCodePlaceholder()}
-                aria-label={m.auth_inviteCodeLabel()}
-                aria-invalid={Boolean(errors.inviteCode)}
-                disabled={busy}
-                className="login-input"
-                {...RAW_TEXT_INPUT_PROPS}
-                {...inviteCodeField}
-              />
-            </FieldStack>
-          ) : (
-            !openSignup &&
-            !inviteTokenFromQuery && (
-              <button
-                type="button"
-                data-sentry-unmask=""
-                disabled={busy}
-                className="login-quiet-btn self-start cursor-pointer text-[12px]"
-                onClick={onShowInviteCodeInput}
-              >
-                {m.auth_haveInviteCode()}
-              </button>
-            )
-          ))}
-        <Button
-          type="submit"
-          variant="primary"
-          size="md"
+          </FieldStack>
+        ) : (
+          !openSignup &&
+          !inviteTokenFromQuery && (
+            <button
+              type="button"
+              data-sentry-unmask=""
+              disabled={busy}
+              className="login-quiet-btn self-start cursor-pointer text-[12px]"
+              onClick={onShowInviteCodeInput}
+            >
+              {m.auth_haveInviteCode()}
+            </button>
+          )
+        ))}
+      <Button
+        type="submit"
+        variant="primary"
+        size="md"
+        data-sentry-unmask=""
+        loading={loading}
+        disabled={busy || !watchedEmail.trim() || !watchedPassword}
+        className="login-primary-btn mt-1 w-full"
+      >
+        {isInitialSetup ? m.auth_initialSetupSubmit() : m.auth_signUp()}
+      </Button>
+      {onSwitchToLogin && (
+        <button
+          type="button"
           data-sentry-unmask=""
-          loading={loading && !consentDialogOpen}
-          disabled={busy || !watchedEmail.trim() || !watchedPassword}
-          className="login-primary-btn mt-1 w-full"
+          disabled={busy}
+          className="login-quiet-btn mt-1 cursor-pointer text-[13px]"
+          onClick={onSwitchToLogin}
         >
-          {isInitialSetup ? m.auth_initialSetupSubmit() : m.auth_signUp()}
-        </Button>
-        {onSwitchToLogin && (
-          <button
-            type="button"
-            data-sentry-unmask=""
-            disabled={busy}
-            className="login-quiet-btn mt-1 cursor-pointer text-[13px]"
-            onClick={onSwitchToLogin}
-          >
-            {m.auth_switchToLogin()}
-          </button>
-        )}
-      </form>
-
-      <SignupConsentDialog
-        open={consentDialogOpen}
-        title={m.auth_signupCompleteTitle()}
-        email={pendingSubmitValues?.email}
-        documents={requiredLegalDocuments}
-        notice={consentDialogNotice}
-        primaryLabel={m.auth_signupConsentAgreeSubmit()}
-        cancelLabel={m.common_cancel()}
-        submitting={loading && consentDialogOpen}
-        onConfirm={() => void handleConfirmConsent()}
-        onCancel={handleCancelConsent}
-      />
-    </>
+          {m.auth_switchToLogin()}
+        </button>
+      )}
+    </form>
   );
 }
 
@@ -791,6 +773,7 @@ const LOGIN_FLOW_DEPTH: Readonly<Record<string, number>> = {
   form: 1,
   register: 1,
   code: 2,
+  'register-consent': 2,
 };
 
 function getLoginFlowDepth(key: string): number {
@@ -843,8 +826,10 @@ export function LoginPage({
 
   const [otpChallengeId, setOtpChallengeId] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
-  const [pendingSignupOpen, setPendingSignupOpen] = useState(false);
-  const [pendingSignupAttempt, setPendingSignupAttempt] = useState(0);
+  const [pendingRegisterConsent, setPendingRegisterConsent] = useState<RegisterValues | null>(null);
+  const [registerConsentNotice, setRegisterConsentNotice] = useState<SignupNotice | null>(null);
+  const [registerDraftPassword, setRegisterDraftPassword] = useState('');
+  const [pendingRegisterError, setPendingRegisterError] = useState<unknown>(null);
 
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
@@ -973,7 +958,7 @@ export function LoginPage({
   }
 
   function handleAuthError(error: unknown) {
-    if (isWebAuthnCanceledError(error)) {
+    if (isUserCanceledError(error)) {
       return;
     }
     if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
@@ -1030,15 +1015,17 @@ export function LoginPage({
       ? 'error'
       : activeAlternateView
         ? `alt:${activeAlternateView.id}`
-        : isCodeStep
-          ? 'code'
-          : isInitialSetup
-            ? 'setup'
-            : viewMode === 'register'
-              ? 'register'
-              : showMethods
-                ? 'methods'
-                : 'form';
+        : pendingRegisterConsent
+          ? 'register-consent'
+          : isCodeStep
+            ? 'code'
+            : isInitialSetup
+              ? 'setup'
+              : viewMode === 'register'
+                ? 'register'
+                : showMethods
+                  ? 'methods'
+                  : 'form';
 
   const [flowTrack, setFlowTrack] = useState<{ readonly key: string; readonly direction: AuthFlowDirection }>({
     key: resolvedFlowKey,
@@ -1119,10 +1106,14 @@ export function LoginPage({
         await navigate({ href: suffix ? `/login/mfa?${suffix}` : '/login/mfa', replace: true });
         return;
       }
-      case AuthOutcome.SIGNUP_REQUIRED:
-        setPendingSignupAttempt((prev) => prev + 1);
-        setPendingSignupOpen(true);
+      case AuthOutcome.SIGNUP_REQUIRED: {
+        const signupHref =
+          returnTo && returnTo !== '/'
+            ? `/signup/complete?return_to=${encodeURIComponent(returnTo)}`
+            : '/signup/complete';
+        await navigate({ href: signupHref, replace: true });
         return;
+      }
       case AuthOutcome.INVITE_REQUIRED:
         setRuntimeNotice(m.auth_inviteRequiredNotice());
         setShowInviteCodeInput(true);
@@ -1152,6 +1143,7 @@ export function LoginPage({
     viewMode === 'login' &&
     !showMethods &&
     !isCodeStep &&
+    !pendingRegisterConsent &&
     !activeAlternateView &&
     hasPrimaryForm &&
     allowConditionalPasskeyAutofill &&
@@ -1334,7 +1326,7 @@ export function LoginPage({
       }
       toast.success(m.auth_otpSent());
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || isUserCanceledError(error)) return;
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
         return;
       }
@@ -1424,11 +1416,15 @@ export function LoginPage({
     }
   }
 
-  async function handleRegister(
+  const clearPendingRegisterError = useCallback(() => {
+    setPendingRegisterError(null);
+  }, []);
+
+  async function executeRegisterSubmission(
     values: RegisterValues,
-    setError: FormSetError<'email' | 'password' | 'inviteCode'>,
-  ): Promise<RegisterSubmitStatus> {
-    if (busy) return 'error';
+    setError?: FormSetError<'email' | 'password' | 'inviteCode'>,
+  ) {
+    if (busy) return;
     setActiveAction('register');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
@@ -1447,15 +1443,39 @@ export function LoginPage({
       if (isInitialSetup) {
         await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
       }
+      setPendingRegisterConsent(null);
+      setRegisterConsentNotice(null);
+      setRegisterDraftPassword('');
+      setPendingRegisterError(null);
       await handleOutcome(resp);
-      return 'completed';
     } catch (error) {
+      if (isUserCanceledError(error)) {
+        return;
+      }
       if (isLegalAcceptanceRequiredError(error)) {
         void siteMetaQuery.refetch();
-        return 'legal_updated';
+        if (pendingRegisterConsent) {
+          setRegisterConsentNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
+        } else {
+          setPendingRegisterConsent(values);
+          setRegisterDraftPassword(values.password);
+          setRegisterConsentNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
+        }
+        return;
       }
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
-        return 'error';
+        setPendingRegisterConsent(null);
+        setRegisterConsentNotice(null);
+        setRegisterDraftPassword('');
+        setPendingRegisterError(null);
+        return;
+      }
+      if (!setError) {
+        setPendingRegisterConsent(null);
+        setRegisterConsentNotice(null);
+        setRegisterDraftPassword(values.password);
+        setPendingRegisterError(error);
+        return;
       }
       const mountedFields: readonly ('email' | 'password' | 'inviteCode')[] =
         !isInitialSetup && showInviteCodeInput ? ['email', 'password', 'inviteCode'] : ['email', 'password'];
@@ -1477,10 +1497,35 @@ export function LoginPage({
       if (result.summary) {
         toast.error(result.summary);
       }
-      return 'error';
     } finally {
       setActiveAction(null);
     }
+  }
+
+  async function handleRegister(values: RegisterValues, setError: FormSetError<'email' | 'password' | 'inviteCode'>) {
+    if (busy) return;
+    setPendingRegisterError(null);
+    setSharedEmail(values.email);
+    setSharedInviteCode(values.inviteCode);
+    if (authCaps.requiredLegalDocuments.length > 0) {
+      setRegisterDraftPassword(values.password);
+      setRegisterConsentNotice(null);
+      setPendingRegisterConsent(values);
+      return;
+    }
+    await executeRegisterSubmission(values, setError);
+  }
+
+  async function handleConfirmRegisterConsent() {
+    if (!pendingRegisterConsent || busy) return;
+    setRegisterConsentNotice(null);
+    await executeRegisterSubmission(pendingRegisterConsent);
+  }
+
+  function handleCancelRegisterConsent() {
+    if (busy) return;
+    setPendingRegisterConsent(null);
+    setRegisterConsentNotice(null);
   }
 
   async function handlePasskeyLogin() {
@@ -1582,21 +1627,24 @@ export function LoginPage({
     );
   }
 
-  const headline = isCodeStep
-    ? m.auth_otpCodeTitle()
-    : isInitialSetup
-      ? m.auth_initialSetupTitle()
-      : viewMode === 'register'
-        ? m.auth_registerTitle()
-        : m.auth_welcomeTitle();
+  const headline = pendingRegisterConsent
+    ? m.auth_signupCompleteTitle()
+    : isCodeStep
+      ? m.auth_otpCodeTitle()
+      : isInitialSetup
+        ? m.auth_initialSetupTitle()
+        : viewMode === 'register'
+          ? m.auth_registerTitle()
+          : m.auth_welcomeTitle();
 
-  const subtitle = isCodeStep
-    ? undefined
-    : isInitialSetup
-      ? m.auth_initialSetupSubtitle()
-      : viewMode === 'register'
-        ? m.auth_registerSubtitle()
-        : undefined;
+  const subtitle: ReactNode = pendingRegisterConsent ? (
+    <SignupIdentitySubtitle email={pendingRegisterConsent.email} />
+  ) : isCodeStep ? undefined : isInitialSetup ? (
+    m.auth_initialSetupSubtitle()
+  ) : viewMode === 'register' ? (
+    m.auth_registerSubtitle()
+  ) : undefined;
+  const unmaskSubtitle = !pendingRegisterConsent;
 
   const showLoginHelpLink = !isInitialSetup;
   const loginHelpHref = ossPortalHref.loginHelp(returnTo !== '/' ? { return_to: returnTo } : undefined);
@@ -1718,7 +1766,8 @@ export function LoginPage({
       <AuthShell
         headline={headline}
         subtitle={subtitle}
-        noticeText={noticeText}
+        unmaskSubtitle={unmaskSubtitle}
+        noticeText={pendingRegisterConsent ? null : noticeText}
         flowKey={resolvedFlowKey}
         flowDirection={flowTrack.direction}
         topRight={languageSwitcher}
@@ -1755,6 +1804,16 @@ export function LoginPage({
               </a>
             )}
           </div>
+        ) : pendingRegisterConsent ? (
+          <SignupConsentActions
+            documents={authCaps.requiredLegalDocuments}
+            notice={registerConsentNotice}
+            primaryLabel={m.auth_signupConsentAgreeSubmit()}
+            cancelLabel={m.common_cancel()}
+            submitting={activeAction === 'register'}
+            onConfirm={() => void handleConfirmRegisterConsent()}
+            onCancel={handleCancelRegisterConsent}
+          />
         ) : isCodeStep ? (
           <div className="flex w-full flex-col items-center">
             <OtpLoginForm
@@ -1818,8 +1877,10 @@ export function LoginPage({
                 showInviteCodeInput={false}
                 onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
                 defaultEmail={sharedEmail}
+                defaultPassword={registerDraftPassword}
                 defaultInviteCode=""
-                requiredLegalDocuments={authCaps.requiredLegalDocuments}
+                pendingSubmitError={pendingRegisterError}
+                onClearPendingSubmitError={clearPendingRegisterError}
                 busy={busy}
                 loading={activeAction === 'register'}
                 onEmailChange={setSharedEmail}
@@ -1886,8 +1947,10 @@ export function LoginPage({
             showInviteCodeInput={showInviteCodeInput}
             onShowInviteCodeInput={() => setShowInviteCodeInput(true)}
             defaultEmail={sharedEmail}
+            defaultPassword={registerDraftPassword}
             defaultInviteCode={sharedInviteCode}
-            requiredLegalDocuments={authCaps.requiredLegalDocuments}
+            pendingSubmitError={pendingRegisterError}
+            onClearPendingSubmitError={clearPendingRegisterError}
             busy={busy}
             loading={activeAction === 'register'}
             onEmailChange={setSharedEmail}
@@ -1895,6 +1958,8 @@ export function LoginPage({
             onSubmitRegister={handleRegister}
             onSwitchToLogin={() => {
               setRuntimeNotice(null);
+              setRegisterDraftPassword('');
+              setPendingRegisterError(null);
               setUserViewMode('login');
             }}
           />
@@ -2094,25 +2159,6 @@ export function LoginPage({
           </div>
         )}
       </AuthShell>
-
-      <PendingSignupDialog
-        key={pendingSignupAttempt}
-        open={pendingSignupOpen}
-        fallbackReturnTo={returnTo}
-        cancelLabel={m.common_cancel()}
-        dismissLabel={m.auth_backToLogin()}
-        onDismiss={() => {
-          setPendingSignupOpen(false);
-          exitCodeStep();
-        }}
-        onNonAuthOutcome={async (outcome) => {
-          setPendingSignupOpen(false);
-          if (outcome !== AuthOutcome.INVITE_REQUIRED) {
-            exitCodeStep();
-          }
-          await handleOutcome({ outcome });
-        }}
-      />
     </>
   );
 }
