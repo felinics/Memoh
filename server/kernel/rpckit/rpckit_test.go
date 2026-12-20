@@ -41,11 +41,35 @@ type failingReceiveStream struct {
 	err error
 }
 
+type stubCaptchaCall struct {
+	provider string
+	token    string
+	action   string
+	clientIP string
+	hostname string
+}
+
+type stubCaptchaVerifier struct {
+	calls []stubCaptchaCall
+	err   error
+}
+
 func (f failingReceiveStream) Receive(any) error { return f.err }
 func (f failingReceiveStream) SendHeaders() error {
 	return nil
 }
 func (f failingReceiveStream) Send(any) error { return nil }
+
+func (s *stubCaptchaVerifier) VerifyRequest(_ context.Context, provider, token, action, clientIP, hostname string) error {
+	s.calls = append(s.calls, stubCaptchaCall{
+		provider: provider,
+		token:    token,
+		action:   action,
+		clientIP: clientIP,
+		hostname: hostname,
+	})
+	return s.err
+}
 
 func registerUnaryString(
 	srv *connect.Server,
@@ -1681,4 +1705,327 @@ func TestToConnectErrorSanitizesBareInternalErrorAndPreservesExistingDetailKind(
 			t.Fatalf("%s: WideEvent overwrote existing ErrorDetail kind/status: %s", tc.name, buf.String())
 		}
 	}
+}
+
+func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects_invalid_and_duplicate_captcha_annotations", func(t *testing.T) {
+		t.Parallel()
+
+		badCustomerSD := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+			Package: "testrpc.v1",
+			Name:    "BadCaptchaCustomerService",
+			Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			Methods: []rpckittest.MethodSpec{
+				{
+					Name: "MachineAccountWithCaptcha",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope:        commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+						AllowMachine: true,
+						Permission:   "iam:self:write",
+					},
+					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_account"},
+				},
+				{
+					Name: "MachineTeamWithCaptcha",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+						AllowMachine: true,
+						Permission:   "iam:team:write",
+					},
+					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_team"},
+				},
+				{
+					Name:            "ServerStreamWithCaptcha",
+					Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha:         &commonv1.CaptchaRule{Action: "bad_server_stream"},
+					ServerStreaming: true,
+				},
+				{
+					Name:            "ClientStreamWithCaptcha",
+					Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha:         &commonv1.CaptchaRule{Action: "bad_client_stream"},
+					ClientStreaming: true,
+				},
+				{
+					Name:    "EmptyAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{},
+				},
+				{
+					Name:    "WhitespaceAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: " send_otp "},
+				},
+				{
+					Name:    "InvalidSyntaxAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "Bad-Action"},
+				},
+				{
+					Name:    "UniqueOne",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "dup_action"},
+				},
+				{
+					Name:    "DuplicateInSameService",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "dup_action"},
+				},
+			},
+		})
+		secondCustomerSD := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+			Package: "testrpc.v1",
+			Name:    "SecondCaptchaCustomerService",
+			Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			Methods: []rpckittest.MethodSpec{
+				{
+					Name: "DuplicateAcrossService",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:  commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+					},
+					Captcha: &commonv1.CaptchaRule{Action: "dup_action"},
+				},
+			},
+		})
+
+		custReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+		custReg.Mount(nil, badCustomerSD, nil)
+		custReg.Mount(nil, secondCustomerSD, nil)
+		joined, ok := errors.AsType[interface {
+			error
+			Unwrap() []error
+		}](custReg.ValidateAllAnnotated())
+		if !ok || len(joined.Unwrap()) != 9 {
+			t.Fatalf("expected 9 customer captcha validation errors, got %v", custReg.ValidateAllAnnotated())
+		}
+
+		staffSD := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+			Package: "testrpc.v1",
+			Name:    "BadCaptchaStaffService",
+			Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_STAFF},
+			Methods: []rpckittest.MethodSpec{
+				{
+					Name:    "StaffPublicWithCaptcha",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "staff_login"},
+				},
+			},
+		})
+		staffReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_STAFF)
+		staffReg.Mount(nil, staffSD, nil)
+		if staffReg.ValidateAllAnnotated() == nil {
+			t.Fatal("expected PLANE_STAFF captcha annotation to fail validation")
+		}
+
+		internalSD := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+			Package: "testrpc.v1",
+			Name:    "BadCaptchaInternalService",
+			Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_INTERNAL},
+			Methods: []rpckittest.MethodSpec{
+				{
+					Name:    "InternalWithCaptcha",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED},
+					Captcha: &commonv1.CaptchaRule{Action: "internal_sync"},
+				},
+			},
+		})
+		internalReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+		internalReg.Mount(nil, internalSD, nil)
+		if internalReg.ValidateAllAnnotated() == nil {
+			t.Fatal("expected PLANE_INTERNAL captcha annotation to fail validation")
+		}
+	})
+
+	t.Run("enforces_headers_metadata_auth_order_and_connect_error_translation", func(t *testing.T) {
+		t.Parallel()
+
+		sd := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+			Package: "testrpc.v1",
+			Name:    "CaptchaService",
+			Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			Methods: []rpckittest.MethodSpec{
+				{
+					Name: "UnprotectedPublic",
+					Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+				},
+				{
+					Name:    "ProtectedSubmit",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "protected_submit"},
+				},
+				{
+					Name: "ProtectedAuthenticatedOp",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:  commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+					},
+					Captcha: &commonv1.CaptchaRule{Action: "protected_account_op"},
+				},
+			},
+		})
+
+		verifier := &stubCaptchaVerifier{}
+		reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+		reg.Use(rpckit.NewAuthInterceptor(reg), rpckit.NewCaptchaInterceptor(reg, verifier))
+
+		const prefix = "/testrpc.v1.CaptchaService/"
+		var executed int
+		rt := httpkit.NewRouter()
+		reg.MountRouter(rt, sd, func(srv *connect.Server) {
+			registerUnaryString(srv, prefix+"UnprotectedPublic", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+				executed++
+				return wrapperspb.String("open:" + req.GetValue()), nil
+			})
+			registerUnaryString(srv, prefix+"ProtectedSubmit", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+				executed++
+				return wrapperspb.String("ok:" + req.GetValue()), nil
+			})
+			registerUnaryString(srv, prefix+"ProtectedAuthenticatedOp", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+				executed++
+				return wrapperspb.String("authed:" + req.GetValue()), nil
+			})
+		})
+		if err := reg.ValidateAllAnnotated(); err != nil {
+			t.Fatalf("ValidateAllAnnotated: %v", err)
+		}
+
+		// Verify extracted rule and procedure metadata carry CaptchaAction for both public and authenticated procedures.
+		if rule, ok := reg.RuleForProcedure(prefix + "ProtectedSubmit"); !ok || rule.CaptchaAction != "protected_submit" {
+			t.Fatalf("RuleForProcedure(ProtectedSubmit) = (%+v, %v)", rule, ok)
+		}
+		if rule, ok := reg.RuleForProcedure(prefix + "ProtectedAuthenticatedOp"); !ok || rule.CaptchaAction != "protected_account_op" {
+			t.Fatalf("RuleForProcedure(ProtectedAuthenticatedOp) = (%+v, %v)", rule, ok)
+		}
+		var sawProtectedMeta bool
+		for _, meta := range reg.Procedures() {
+			if meta.Procedure == prefix+"ProtectedSubmit" && meta.CaptchaAction == "protected_submit" && meta.Annotated {
+				sawProtectedMeta = true
+			}
+		}
+		if !sawProtectedMeta {
+			t.Fatalf("expected ProcedureMeta with CaptchaAction=protected_submit, got %+v", reg.Procedures())
+		}
+
+		authn := httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
+			if strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") == "tok_customer_session" {
+				return authctx.AuthContext{
+					Plane:          authctx.PlaneCustomer,
+					CredentialKind: authctx.CredentialSession,
+					ActorID:        uuid.NewV7(),
+				}, nil
+			}
+			return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
+		})
+		edgeCfg := httpkit.DefaultEdgeConfig()
+		edgeCfg.TrustedProxyCIDRs = []string{"127.0.0.1/32", "::1/128"}
+		srv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(rt, edgeCfg, authn, nil))
+		srv.Start()
+		cli := rpckit.NewClient(srv.Client(), srv.URL)
+
+		// 1. Unprotected procedure bypasses captcha verifier completely.
+		res, err := callUnaryString(t.Context(), cli, prefix+"UnprotectedPublic", "hi")
+		if err != nil || res.GetValue() != "open:hi" {
+			t.Fatalf("UnprotectedPublic = (%v, %v)", res, err)
+		}
+		if len(verifier.calls) != 0 {
+			t.Fatalf("expected 0 verifier calls on unprotected procedure, got %+v", verifier.calls)
+		}
+
+		// 2. Protected procedure forwards headers, client IP, and host to verifier and allows handler when valid.
+		ctx, info := connect.NewClientContext(t.Context())
+		info.RequestHeader().Set(httpkit.HeaderCaptchaProvider, " provider_primary ")
+		info.RequestHeader().Set(httpkit.HeaderCaptchaToken, " tok-123 ")
+		info.RequestHeader().Set(httpkit.HeaderForwardedFor, "203.0.113.77")
+		info.RequestHeader().Set(httpkit.HeaderForwardedHost, "App.Example.COM:443")
+		res, err = callUnaryString(ctx, cli, prefix+"ProtectedSubmit", "go")
+		if err != nil || res.GetValue() != "ok:go" {
+			t.Fatalf("ProtectedSubmit = (%v, %v)", res, err)
+		}
+		if len(verifier.calls) != 1 {
+			t.Fatalf("expected 1 verifier call, got %d", len(verifier.calls))
+		}
+		gotCall := verifier.calls[0]
+		if gotCall.provider != "provider_primary" ||
+			gotCall.token != "tok-123" ||
+			gotCall.action != "protected_submit" ||
+			gotCall.clientIP != "203.0.113.77" ||
+			gotCall.hostname != "app.example.com" {
+			t.Fatalf("unexpected verifier call args: %+v", gotCall)
+		}
+
+		// 3. Verifier apperr translates to ConnectError with ErrorDetail and prevents handler execution.
+		prevExecuted := executed
+		verifier.err = apperr.New(apperr.KindDependency, "captcha.provider_unavailable", "captcha provider unavailable").WithRetryable(true)
+		_, err = callUnaryString(t.Context(), cli, prefix+"ProtectedSubmit", "blocked")
+		if connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("expected CodeUnavailable, got %v (%v)", connect.CodeOf(err), err)
+		}
+		ed, hasDetail := rpckit.ExtractErrorDetail(err)
+		if !hasDetail || ed.GetCode() != "captcha.provider_unavailable" || !ed.GetRetryable() {
+			t.Fatalf("unexpected ErrorDetail: ok=%v detail=%+v", hasDetail, ed)
+		}
+		if executed != prevExecuted {
+			t.Fatal("handler MUST NOT execute when captcha verification fails")
+		}
+
+		// 4. Authenticated procedure with captcha enforces AuthInterceptor BEFORE CaptchaInterceptor.
+		callsBeforeAuth := len(verifier.calls)
+		verifier.err = apperr.New(apperr.KindPermissionDenied, "captcha.challenge_required", "captcha required")
+		_, unauthErr := callUnaryString(t.Context(), cli, prefix+"ProtectedAuthenticatedOp", "unauth")
+		if connect.CodeOf(unauthErr) != connect.CodeUnauthenticated {
+			t.Fatalf("unauthenticated call on captcha-protected required RPC code = %v, want unauthenticated (%v)", connect.CodeOf(unauthErr), unauthErr)
+		}
+		if len(verifier.calls) != callsBeforeAuth {
+			t.Fatalf("unauthenticated call must fail auth BEFORE invoking captcha verifier; got %d new verifier calls", len(verifier.calls)-callsBeforeAuth)
+		}
+
+		// Authenticated caller without valid captcha fails with captcha.challenge_required after auth passes.
+		ctxAuthFail, infoAuthFail := connect.NewClientContext(t.Context())
+		infoAuthFail.RequestHeader().Set("Authorization", "Bearer tok_customer_session")
+		_, authCaptchaErr := callUnaryString(ctxAuthFail, cli, prefix+"ProtectedAuthenticatedOp", "need_captcha")
+		if connect.CodeOf(authCaptchaErr) != connect.CodePermissionDenied {
+			t.Fatalf("authenticated call failing captcha code = %v, want permission_denied (%v)", connect.CodeOf(authCaptchaErr), authCaptchaErr)
+		}
+		if edAuth, okAuth := rpckit.ExtractErrorDetail(authCaptchaErr); !okAuth || edAuth.GetCode() != "captcha.challenge_required" {
+			t.Fatalf("unexpected ErrorDetail on authenticated captcha rejection: ok=%v detail=%+v", okAuth, edAuth)
+		}
+		if executed != prevExecuted {
+			t.Fatal("authenticated handler MUST NOT execute when captcha verification fails")
+		}
+
+		// Authenticated caller with valid captcha passes both AuthInterceptor and CaptchaInterceptor.
+		verifier.err = nil
+		ctxAuthOK, infoAuthOK := connect.NewClientContext(t.Context())
+		infoAuthOK.RequestHeader().Set("Authorization", "Bearer tok_customer_session")
+		infoAuthOK.RequestHeader().Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+		infoAuthOK.RequestHeader().Set(httpkit.HeaderCaptchaToken, "tok-auth-ok")
+		authRes, authOK := callUnaryString(ctxAuthOK, cli, prefix+"ProtectedAuthenticatedOp", "done")
+		if authOK != nil || authRes.GetValue() != "authed:done" {
+			t.Fatalf("ProtectedAuthenticatedOp with valid session + captcha = (%v, %v), want (authed:done, nil)", authRes, authOK)
+		}
+		if last := verifier.calls[len(verifier.calls)-1]; last.action != "protected_account_op" || last.token != "tok-auth-ok" {
+			t.Fatalf("unexpected verifier call for authenticated op: %+v", last)
+		}
+
+		// 5. Nil verifier passes through safely.
+		nilReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+		nilReg.Use(rpckit.NewAuthInterceptor(nilReg), rpckit.NewCaptchaInterceptor(nilReg, nil))
+		nilRT := httpkit.NewRouter()
+		nilReg.MountRouter(nilRT, sd, func(srv *connect.Server) {
+			registerUnaryString(srv, prefix+"ProtectedSubmit", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+				return wrapperspb.String("pass:" + req.GetValue()), nil
+			})
+		})
+		nilSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(nilRT, httpkit.DefaultEdgeConfig(), nil, nil))
+		nilSrv.Start()
+		nilCli := rpckit.NewClient(nilSrv.Client(), nilSrv.URL)
+		if passRes, passErr := callUnaryString(t.Context(), nilCli, prefix+"ProtectedSubmit", "ok"); passErr != nil || passRes.GetValue() != "pass:ok" {
+			t.Fatalf("nil verifier ProtectedSubmit = (%v, %v), want (pass:ok, nil)", passRes, passErr)
+		}
+	})
 }

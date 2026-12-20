@@ -289,6 +289,51 @@ func (x *MethodAuthRule) GetPermission() string {
 	return ""
 }
 
+// CaptchaRule declares an optional human-verification action enforced on a non-machine customer-plane unary RPC.
+type CaptchaRule struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Action        string                 `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CaptchaRule) Reset() {
+	*x = CaptchaRule{}
+	mi := &file_memoh_common_v1_options_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CaptchaRule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CaptchaRule) ProtoMessage() {}
+
+func (x *CaptchaRule) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_common_v1_options_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CaptchaRule.ProtoReflect.Descriptor instead.
+func (*CaptchaRule) Descriptor() ([]byte, []int) {
+	return file_memoh_common_v1_options_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *CaptchaRule) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
 var file_memoh_common_v1_options_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.ServiceOptions)(nil),
@@ -306,6 +351,14 @@ var file_memoh_common_v1_options_proto_extTypes = []protoimpl.ExtensionInfo{
 		Tag:           "bytes,50001,opt,name=method_auth",
 		Filename:      "memoh/common/v1/options.proto",
 	},
+	{
+		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
+		ExtensionType: (*CaptchaRule)(nil),
+		Field:         50002,
+		Name:          "memoh.common.v1.captcha",
+		Tag:           "bytes,50002,opt,name=captcha",
+		Filename:      "memoh/common/v1/options.proto",
+	},
 }
 
 // Extension fields to descriptorpb.ServiceOptions.
@@ -318,6 +371,8 @@ var (
 var (
 	// optional memoh.common.v1.MethodAuthRule method_auth = 50001;
 	E_MethodAuth = &file_memoh_common_v1_options_proto_extTypes[1]
+	// optional memoh.common.v1.CaptchaRule captcha = 50002;
+	E_Captcha = &file_memoh_common_v1_options_proto_extTypes[2]
 )
 
 var File_memoh_common_v1_options_proto protoreflect.FileDescriptor
@@ -333,7 +388,9 @@ const file_memoh_common_v1_options_proto_rawDesc = "" +
 	"\rallow_machine\x18\x03 \x01(\bR\fallowMachine\x12\x1e\n" +
 	"\n" +
 	"permission\x18\x04 \x01(\tR\n" +
-	"permission*W\n" +
+	"permission\"%\n" +
+	"\vCaptchaRule\x12\x16\n" +
+	"\x06action\x18\x01 \x01(\tR\x06action*W\n" +
 	"\x05Plane\x12\x15\n" +
 	"\x11PLANE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePLANE_CUSTOMER\x10\x01\x12\x0f\n" +
@@ -349,7 +406,8 @@ const file_memoh_common_v1_options_proto_rawDesc = "" +
 	"\x0fAUTH_SCOPE_TEAM\x10\x02:f\n" +
 	"\fservice_auth\x12\x1f.google.protobuf.ServiceOptions\x18ц\x03 \x01(\v2 .memoh.common.v1.ServiceAuthRuleR\vserviceAuth:b\n" +
 	"\vmethod_auth\x12\x1e.google.protobuf.MethodOptions\x18ц\x03 \x01(\v2\x1f.memoh.common.v1.MethodAuthRuleR\n" +
-	"methodAuthBBZ@github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1;commonv1b\x06proto3"
+	"methodAuth:X\n" +
+	"\acaptcha\x12\x1e.google.protobuf.MethodOptions\x18҆\x03 \x01(\v2\x1c.memoh.common.v1.CaptchaRuleR\acaptchaBBZ@github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1;commonv1b\x06proto3"
 
 var (
 	file_memoh_common_v1_options_proto_rawDescOnce sync.Once
@@ -364,28 +422,31 @@ func file_memoh_common_v1_options_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_common_v1_options_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_memoh_common_v1_options_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_memoh_common_v1_options_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_memoh_common_v1_options_proto_goTypes = []any{
 	(Plane)(0),                          // 0: memoh.common.v1.Plane
 	(AuthRequirement)(0),                // 1: memoh.common.v1.AuthRequirement
 	(AuthScope)(0),                      // 2: memoh.common.v1.AuthScope
 	(*ServiceAuthRule)(nil),             // 3: memoh.common.v1.ServiceAuthRule
 	(*MethodAuthRule)(nil),              // 4: memoh.common.v1.MethodAuthRule
-	(*descriptorpb.ServiceOptions)(nil), // 5: google.protobuf.ServiceOptions
-	(*descriptorpb.MethodOptions)(nil),  // 6: google.protobuf.MethodOptions
+	(*CaptchaRule)(nil),                 // 5: memoh.common.v1.CaptchaRule
+	(*descriptorpb.ServiceOptions)(nil), // 6: google.protobuf.ServiceOptions
+	(*descriptorpb.MethodOptions)(nil),  // 7: google.protobuf.MethodOptions
 }
 var file_memoh_common_v1_options_proto_depIdxs = []int32{
 	0, // 0: memoh.common.v1.ServiceAuthRule.plane:type_name -> memoh.common.v1.Plane
 	1, // 1: memoh.common.v1.MethodAuthRule.auth:type_name -> memoh.common.v1.AuthRequirement
 	2, // 2: memoh.common.v1.MethodAuthRule.scope:type_name -> memoh.common.v1.AuthScope
-	5, // 3: memoh.common.v1.service_auth:extendee -> google.protobuf.ServiceOptions
-	6, // 4: memoh.common.v1.method_auth:extendee -> google.protobuf.MethodOptions
-	3, // 5: memoh.common.v1.service_auth:type_name -> memoh.common.v1.ServiceAuthRule
-	4, // 6: memoh.common.v1.method_auth:type_name -> memoh.common.v1.MethodAuthRule
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	5, // [5:7] is the sub-list for extension type_name
-	3, // [3:5] is the sub-list for extension extendee
+	6, // 3: memoh.common.v1.service_auth:extendee -> google.protobuf.ServiceOptions
+	7, // 4: memoh.common.v1.method_auth:extendee -> google.protobuf.MethodOptions
+	7, // 5: memoh.common.v1.captcha:extendee -> google.protobuf.MethodOptions
+	3, // 6: memoh.common.v1.service_auth:type_name -> memoh.common.v1.ServiceAuthRule
+	4, // 7: memoh.common.v1.method_auth:type_name -> memoh.common.v1.MethodAuthRule
+	5, // 8: memoh.common.v1.captcha:type_name -> memoh.common.v1.CaptchaRule
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	6, // [6:9] is the sub-list for extension type_name
+	3, // [3:6] is the sub-list for extension extendee
 	0, // [0:3] is the sub-list for field type_name
 }
 
@@ -400,8 +461,8 @@ func file_memoh_common_v1_options_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_common_v1_options_proto_rawDesc), len(file_memoh_common_v1_options_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   2,
-			NumExtensions: 2,
+			NumMessages:   3,
+			NumExtensions: 3,
 			NumServices:   0,
 		},
 		GoTypes:           file_memoh_common_v1_options_proto_goTypes,

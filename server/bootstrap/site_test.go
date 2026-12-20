@@ -6,15 +6,22 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
+	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
@@ -32,6 +39,35 @@ type siteIdentityProviderStub struct {
 }
 
 type waitlistAdmissionHookStub struct{}
+
+type mockCaptchaVerifier struct {
+	primaryHealthy *atomic.Bool
+	calls          atomic.Int32
+}
+
+func (m *mockCaptchaVerifier) VerifyRequest(_ context.Context, provider, token, action, _, _ string) error {
+	m.calls.Add(1)
+	if token == "" {
+		return apperr.New(apperr.KindPermissionDenied, "captcha.challenge_required", "captcha verification is required")
+	}
+	if action != "register_with_password" {
+		return apperr.New(apperr.KindPermissionDenied, "captcha.challenge_invalid", "captcha action mismatch")
+	}
+	switch provider {
+	case "provider_primary":
+		if !m.primaryHealthy.Load() {
+			return apperr.New(apperr.KindDependency, "captcha.provider_unavailable", "provider unavailable").WithRetryable(true)
+		}
+		if token == "primary-good-token" {
+			return nil
+		}
+	case "provider_backup":
+		if token == "backup-good-token" {
+			return nil
+		}
+	}
+	return apperr.New(apperr.KindPermissionDenied, "captcha.challenge_invalid", "captcha verification failed")
+}
 
 func (s siteFeatureStub) SiteFeatures() []string {
 	return s.features
@@ -429,5 +465,138 @@ func TestSiteMetaSignupLegalDocumentsAndCeremonyCookieCapture(t *testing.T) {
 	docs := caps.GetRequiredLegalDocuments()
 	if len(docs) != 2 || docs[0].GetType() != "terms_of_service" || docs[0].GetVersion() != "2026-12-01" || docs[1].GetUrl() != "/legal/privacy" {
 		t.Fatalf("unexpected GetSiteMeta required_legal_documents: %+v", docs)
+	}
+}
+
+func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
+	t.Parallel()
+
+	// 1. Standalone OSS without host captcha hooks omits SiteMeta.captcha.
+	disabledCfg := bootstrap.DefaultAPIConfig()
+	disabledAsm, err := bootstrap.BuildOfflineRoutersAndWorkers(disabledCfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers(disabled): %v", err)
+	}
+	t.Cleanup(func() { _ = disabledAsm.Close() })
+	disabledSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
+		disabledAsm.PublicRouter,
+		disabledCfg.Edge,
+		bootstrap.NewPublicAuthenticator(disabledCfg, nil),
+		nil,
+	))
+	disabledSrv.Start()
+
+	disabledSiteCli := sitev1connect.NewSiteServiceClient(rpckit.NewClient(disabledSrv.Client(), disabledSrv.URL))
+	disabledMeta, err := disabledSiteCli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	if err != nil {
+		t.Fatalf("GetSiteMeta(disabled): %v", err)
+	}
+	if disabledMeta.GetCaptcha() != nil {
+		t.Fatalf("expected nil SiteMeta.captcha when host hooks are absent, got %+v", disabledMeta.GetCaptcha())
+	}
+
+	// 2. Host overlay supplying neutral CaptchaVerifier and CaptchaProviders hooks via BuildOverlay.
+	var primaryHealthy atomic.Bool
+	primaryHealthy.Store(true)
+	verifier := &mockCaptchaVerifier{primaryHealthy: &primaryHealthy}
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "test"
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
+			return bootstrap.Extension{
+				CaptchaVerifier: verifier,
+				CaptchaProviders: func(context.Context) []sitepub.CaptchaProvider {
+					primary := sitepub.CaptchaProvider{Provider: "provider_primary", SiteKey: "primary-site-key"}
+					backup := sitepub.CaptchaProvider{
+						Provider:     "provider_backup",
+						SiteKey:      "backup-site-key",
+						ScriptOrigin: "https://captcha.example.com",
+					}
+					if !primaryHealthy.Load() {
+						return []sitepub.CaptchaProvider{backup, primary}
+					}
+					return []sitepub.CaptchaProvider{primary, backup}
+				},
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension(captcha): %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
+		asm.PublicRouter,
+		cfg.Edge,
+		bootstrap.NewPublicAuthenticator(cfg, nil),
+		nil,
+	))
+	pubSrv.Start()
+	rpcClient := rpckit.NewClient(pubSrv.Client(), pubSrv.URL)
+	siteCli := sitev1connect.NewSiteServiceClient(rpcClient)
+	authCli := iamv1connect.NewAuthServiceClient(rpcClient)
+
+	// SiteMeta exposes host-provided priority order and auto-discovered sorted protected actions.
+	metaResp, err := siteCli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	if err != nil {
+		t.Fatalf("GetSiteMeta: %v", err)
+	}
+	capCfg := metaResp.GetCaptcha()
+	if capCfg == nil || len(capCfg.GetProviders()) != 2 {
+		t.Fatalf("expected 2 captcha providers in SiteMeta, got %+v", capCfg)
+	}
+	if capCfg.GetProviders()[0].GetProvider() != "provider_primary" ||
+		capCfg.GetProviders()[0].GetSiteKey() != "primary-site-key" ||
+		capCfg.GetProviders()[1].GetProvider() != "provider_backup" ||
+		capCfg.GetProviders()[1].GetSiteKey() != "backup-site-key" ||
+		capCfg.GetProviders()[1].GetScriptOrigin() != "https://captcha.example.com" {
+		t.Fatalf("unexpected SiteMeta.captcha.providers: %+v", capCfg.GetProviders())
+	}
+	wantProcs := map[string]string{
+		iamv1connect.AuthServiceSendEmailOTPProcedure:         "send_email_otp",
+		iamv1connect.AuthServiceRegisterWithPasswordProcedure: "register_with_password",
+	}
+	if !maps.Equal(capCfg.GetProtectedProcedures(), wantProcs) {
+		t.Fatalf("SiteMeta.captcha.protected_procedures = %v, want %v", capCfg.GetProtectedProcedures(), wantProcs)
+	}
+
+	// Missing captcha headers reject RegisterWithPassword via NewCaptchaInterceptor.
+	_, err = authCli.RegisterWithPassword(t.Context(), &iamv1.RegisterWithPasswordRequest{Email: "user@example.com"})
+	if connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("RegisterWithPassword without captcha code = %v, want permission_denied (%v)", connect.CodeOf(err), err)
+	}
+	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetCode() != "captcha.challenge_required" {
+		t.Fatalf("RegisterWithPassword without captcha ErrorDetail = (%+v, %v), want captcha.challenge_required", ed, ok)
+	}
+
+	// Valid primary token passes the captcha interceptor and reaches IAM.
+	ctxPrimary, infoPrimary := connect.NewClientContext(t.Context())
+	infoPrimary.RequestHeader().Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+	infoPrimary.RequestHeader().Set(httpkit.HeaderCaptchaToken, "primary-good-token")
+	_, err = authCli.RegisterWithPassword(ctxPrimary, &iamv1.RegisterWithPasswordRequest{Email: ""})
+	if ed, ok := rpckit.ExtractErrorDetail(err); ok && (ed.GetCode() == "captcha.challenge_required" || ed.GetCode() == "captcha.challenge_invalid" || ed.GetCode() == "captcha.provider_unavailable") {
+		t.Fatalf("expected valid primary token to pass captcha interceptor, got captcha error %+v", ed)
+	}
+
+	// Dynamic provider reordering reflects immediately in SiteMeta and backup token succeeds.
+	primaryHealthy.Store(false)
+	reordered, err := siteCli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	if err != nil {
+		t.Fatalf("GetSiteMeta after failover: %v", err)
+	}
+	if reordered.GetCaptcha().GetProviders()[0].GetProvider() != "provider_backup" {
+		t.Fatalf("expected provider_backup promoted first, got %+v", reordered.GetCaptcha().GetProviders())
+	}
+
+	ctxBackup, infoBackup := connect.NewClientContext(t.Context())
+	infoBackup.RequestHeader().Set(httpkit.HeaderCaptchaProvider, "provider_backup")
+	infoBackup.RequestHeader().Set(httpkit.HeaderCaptchaToken, "backup-good-token")
+	_, err = authCli.RegisterWithPassword(ctxBackup, &iamv1.RegisterWithPasswordRequest{Email: ""})
+	if ed, ok := rpckit.ExtractErrorDetail(err); ok && (ed.GetCode() == "captcha.challenge_required" || ed.GetCode() == "captcha.challenge_invalid" || ed.GetCode() == "captcha.provider_unavailable") {
+		t.Fatalf("expected valid backup token to pass captcha interceptor, got captcha error %+v", ed)
+	}
+	if verifier.calls.Load() != 3 {
+		t.Fatalf("verifier.calls = %d, want 3", verifier.calls.Load())
 	}
 }

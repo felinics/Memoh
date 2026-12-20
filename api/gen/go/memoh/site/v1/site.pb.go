@@ -343,6 +343,120 @@ func (x *ErrorTrackingConfig) GetTunnel() string {
 	return ""
 }
 
+// CaptchaProvider advertises a public client-side captcha provider entry.
+type CaptchaProvider struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	SiteKey       string                 `protobuf:"bytes,2,opt,name=site_key,json=siteKey,proto3" json:"site_key,omitempty"`
+	ScriptOrigin  string                 `protobuf:"bytes,3,opt,name=script_origin,json=scriptOrigin,proto3" json:"script_origin,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CaptchaProvider) Reset() {
+	*x = CaptchaProvider{}
+	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CaptchaProvider) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CaptchaProvider) ProtoMessage() {}
+
+func (x *CaptchaProvider) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CaptchaProvider.ProtoReflect.Descriptor instead.
+func (*CaptchaProvider) Descriptor() ([]byte, []int) {
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *CaptchaProvider) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *CaptchaProvider) GetSiteKey() string {
+	if x != nil {
+		return x.SiteKey
+	}
+	return ""
+}
+
+func (x *CaptchaProvider) GetScriptOrigin() string {
+	if x != nil {
+		return x.ScriptOrigin
+	}
+	return ""
+}
+
+// CaptchaConfig advertises enabled captcha providers in priority order and protected RPC procedures mapped to action names.
+type CaptchaConfig struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Providers           []*CaptchaProvider     `protobuf:"bytes,1,rep,name=providers,proto3" json:"providers,omitempty"`
+	ProtectedProcedures map[string]string      `protobuf:"bytes,2,rep,name=protected_procedures,json=protectedProcedures,proto3" json:"protected_procedures,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *CaptchaConfig) Reset() {
+	*x = CaptchaConfig{}
+	mi := &file_memoh_site_v1_site_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CaptchaConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CaptchaConfig) ProtoMessage() {}
+
+func (x *CaptchaConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_site_v1_site_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CaptchaConfig.ProtoReflect.Descriptor instead.
+func (*CaptchaConfig) Descriptor() ([]byte, []int) {
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *CaptchaConfig) GetProviders() []*CaptchaProvider {
+	if x != nil {
+		return x.Providers
+	}
+	return nil
+}
+
+func (x *CaptchaConfig) GetProtectedProcedures() map[string]string {
+	if x != nil {
+		return x.ProtectedProcedures
+	}
+	return nil
+}
+
 // GetSiteMetaRequest queries public deployment edition and capability metadata.
 type GetSiteMetaRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -352,7 +466,7 @@ type GetSiteMetaRequest struct {
 
 func (x *GetSiteMetaRequest) Reset() {
 	*x = GetSiteMetaRequest{}
-	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -364,7 +478,7 @@ func (x *GetSiteMetaRequest) String() string {
 func (*GetSiteMetaRequest) ProtoMessage() {}
 
 func (x *GetSiteMetaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_site_v1_site_proto_msgTypes[3]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -377,7 +491,7 @@ func (x *GetSiteMetaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSiteMetaRequest.ProtoReflect.Descriptor instead.
 func (*GetSiteMetaRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{3}
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{5}
 }
 
 // GetSiteMetaResponse returns the deployment edition, cell identifier, and enabled capabilities.
@@ -389,13 +503,14 @@ type GetSiteMetaResponse struct {
 	DefaultLocale    string                 `protobuf:"bytes,4,opt,name=default_locale,json=defaultLocale,proto3" json:"default_locale,omitempty"`
 	SupportedLocales []string               `protobuf:"bytes,5,rep,name=supported_locales,json=supportedLocales,proto3" json:"supported_locales,omitempty"`
 	ErrorTracking    *ErrorTrackingConfig   `protobuf:"bytes,6,opt,name=error_tracking,json=errorTracking,proto3" json:"error_tracking,omitempty"`
+	Captcha          *CaptchaConfig         `protobuf:"bytes,7,opt,name=captcha,proto3" json:"captcha,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetSiteMetaResponse) Reset() {
 	*x = GetSiteMetaResponse{}
-	mi := &file_memoh_site_v1_site_proto_msgTypes[4]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -407,7 +522,7 @@ func (x *GetSiteMetaResponse) String() string {
 func (*GetSiteMetaResponse) ProtoMessage() {}
 
 func (x *GetSiteMetaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_site_v1_site_proto_msgTypes[4]
+	mi := &file_memoh_site_v1_site_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -420,7 +535,7 @@ func (x *GetSiteMetaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSiteMetaResponse.ProtoReflect.Descriptor instead.
 func (*GetSiteMetaResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{4}
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetSiteMetaResponse) GetEdition() string {
@@ -465,6 +580,13 @@ func (x *GetSiteMetaResponse) GetErrorTracking() *ErrorTrackingConfig {
 	return nil
 }
 
+func (x *GetSiteMetaResponse) GetCaptcha() *CaptchaConfig {
+	if x != nil {
+		return x.Captcha
+	}
+	return nil
+}
+
 var File_memoh_site_v1_site_proto protoreflect.FileDescriptor
 
 const file_memoh_site_v1_site_proto_rawDesc = "" +
@@ -498,15 +620,26 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"sampleRate\x12;\n" +
 	"\x1areplay_session_sample_rate\x18\x05 \x01(\x01R\x17replaySessionSampleRate\x12<\n" +
 	"\x1breplay_on_error_sample_rate\x18\x06 \x01(\x01R\x17replayOnErrorSampleRate\x12\x16\n" +
-	"\x06tunnel\x18\a \x01(\tR\x06tunnel\"\x14\n" +
-	"\x12GetSiteMetaRequest\"\xac\x02\n" +
+	"\x06tunnel\x18\a \x01(\tR\x06tunnel\"m\n" +
+	"\x0fCaptchaProvider\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x19\n" +
+	"\bsite_key\x18\x02 \x01(\tR\asiteKey\x12#\n" +
+	"\rscript_origin\x18\x03 \x01(\tR\fscriptOrigin\"\xff\x01\n" +
+	"\rCaptchaConfig\x12<\n" +
+	"\tproviders\x18\x01 \x03(\v2\x1e.memoh.site.v1.CaptchaProviderR\tproviders\x12h\n" +
+	"\x14protected_procedures\x18\x02 \x03(\v25.memoh.site.v1.CaptchaConfig.ProtectedProceduresEntryR\x13protectedProcedures\x1aF\n" +
+	"\x18ProtectedProceduresEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x14\n" +
+	"\x12GetSiteMetaRequest\"\xe4\x02\n" +
 	"\x13GetSiteMetaResponse\x12\x18\n" +
 	"\aedition\x18\x01 \x01(\tR\aedition\x12\x17\n" +
 	"\acell_id\x18\x02 \x01(\tR\x06cellId\x12C\n" +
 	"\fcapabilities\x18\x03 \x01(\v2\x1f.memoh.site.v1.SiteCapabilitiesR\fcapabilities\x12%\n" +
 	"\x0edefault_locale\x18\x04 \x01(\tR\rdefaultLocale\x12+\n" +
 	"\x11supported_locales\x18\x05 \x03(\tR\x10supportedLocales\x12I\n" +
-	"\x0eerror_tracking\x18\x06 \x01(\v2\".memoh.site.v1.ErrorTrackingConfigR\rerrorTracking*\\\n" +
+	"\x0eerror_tracking\x18\x06 \x01(\v2\".memoh.site.v1.ErrorTrackingConfigR\rerrorTracking\x126\n" +
+	"\acaptcha\x18\a \x01(\v2\x1c.memoh.site.v1.CaptchaConfigR\acaptcha*\\\n" +
 	"\vTenancyMode\x12\x1c\n" +
 	"\x18TENANCY_MODE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TENANCY_MODE_SINGLE\x10\x01\x12\x16\n" +
@@ -527,29 +660,35 @@ func file_memoh_site_v1_site_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_site_v1_site_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_memoh_site_v1_site_proto_goTypes = []any{
 	(TenancyMode)(0),            // 0: memoh.site.v1.TenancyMode
 	(*LegalDocument)(nil),       // 1: memoh.site.v1.LegalDocument
 	(*SiteCapabilities)(nil),    // 2: memoh.site.v1.SiteCapabilities
 	(*ErrorTrackingConfig)(nil), // 3: memoh.site.v1.ErrorTrackingConfig
-	(*GetSiteMetaRequest)(nil),  // 4: memoh.site.v1.GetSiteMetaRequest
-	(*GetSiteMetaResponse)(nil), // 5: memoh.site.v1.GetSiteMetaResponse
-	nil,                         // 6: memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
+	(*CaptchaProvider)(nil),     // 4: memoh.site.v1.CaptchaProvider
+	(*CaptchaConfig)(nil),       // 5: memoh.site.v1.CaptchaConfig
+	(*GetSiteMetaRequest)(nil),  // 6: memoh.site.v1.GetSiteMetaRequest
+	(*GetSiteMetaResponse)(nil), // 7: memoh.site.v1.GetSiteMetaResponse
+	nil,                         // 8: memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
+	nil,                         // 9: memoh.site.v1.CaptchaConfig.ProtectedProceduresEntry
 }
 var file_memoh_site_v1_site_proto_depIdxs = []int32{
 	0, // 0: memoh.site.v1.SiteCapabilities.tenancy_mode:type_name -> memoh.site.v1.TenancyMode
 	1, // 1: memoh.site.v1.SiteCapabilities.required_legal_documents:type_name -> memoh.site.v1.LegalDocument
-	6, // 2: memoh.site.v1.SiteCapabilities.oauth_provider_display_names:type_name -> memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
-	2, // 3: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
-	3, // 4: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
-	4, // 5: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
-	5, // 6: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
-	6, // [6:7] is the sub-list for method output_type
-	5, // [5:6] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	8, // 2: memoh.site.v1.SiteCapabilities.oauth_provider_display_names:type_name -> memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
+	4, // 3: memoh.site.v1.CaptchaConfig.providers:type_name -> memoh.site.v1.CaptchaProvider
+	9, // 4: memoh.site.v1.CaptchaConfig.protected_procedures:type_name -> memoh.site.v1.CaptchaConfig.ProtectedProceduresEntry
+	2, // 5: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
+	3, // 6: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
+	5, // 7: memoh.site.v1.GetSiteMetaResponse.captcha:type_name -> memoh.site.v1.CaptchaConfig
+	6, // 8: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
+	7, // 9: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
+	9, // [9:10] is the sub-list for method output_type
+	8, // [8:9] is the sub-list for method input_type
+	8, // [8:8] is the sub-list for extension type_name
+	8, // [8:8] is the sub-list for extension extendee
+	0, // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_memoh_site_v1_site_proto_init() }
@@ -563,7 +702,7 @@ func file_memoh_site_v1_site_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_site_v1_site_proto_rawDesc), len(file_memoh_site_v1_site_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

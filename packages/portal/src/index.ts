@@ -6,6 +6,7 @@ export {
 } from './app/AppShellFrame';
 export { AuthGuard } from './app/AuthGuard';
 export { OfflineBanner } from './app/OfflineBanner';
+export { PortalCaptchaProvider, type PortalCaptchaProviderProps } from './app/PortalCaptchaProvider';
 export { PortalProviders, mountPortalRoot, type PortalProvidersProps } from './app/PortalProviders';
 export { PortalEmbeddedRouteError, PortalRouteError, type PortalRouteErrorProps } from './app/PortalRouteError';
 export { PortalRuntimeSync, type PortalRuntimeSyncProps } from './app/PortalRuntimeSync';
@@ -103,6 +104,10 @@ export {
 } from './shared/api/errorTracking';
 export {
   ADMISSION_DENIED_CODE,
+  CAPTCHA_CHALLENGE_INVALID_CODE,
+  CAPTCHA_CHALLENGE_REQUIRED_CODE,
+  CAPTCHA_PROVIDER_UNAVAILABLE_CODE,
+  CaptchaCanceledError,
   EMAIL_TAKEN_CODE,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
@@ -119,6 +124,8 @@ export {
   formatErrorCodeMessage,
   formatErrorMessage,
   formatViolationReason,
+  isCaptchaCanceledError,
+  isCaptchaProviderUnavailableError,
   isEmailTakenError,
   isLegalAcceptanceRequiredError,
   isSignupAdmissionError,
@@ -189,6 +196,7 @@ export {
 export {
   ACCEPT_LANGUAGE_HEADER,
   TEAM_ID_HEADER,
+  createCaptchaInterceptor,
   createPortalTransport,
   localeHeaderInterceptor,
   portalTransport,
@@ -259,6 +267,27 @@ export {
   type UseLogoutMutationOptions,
   type UseSwitchTeamOptions,
 } from './shared/auth/useAuth';
+
+export {
+  CAPTCHA_PROVIDER_HEADER,
+  CAPTCHA_TOKEN_HEADER,
+  CaptchaExecutionError,
+  CaptchaLoadError,
+  createAbortError,
+  createCaptchaRuntime,
+  isAbortLikeError,
+  portalCaptchaRuntime,
+  type CaptchaAcquireProofOptions,
+  type CaptchaAdapter,
+  type CaptchaAdapterRegistry,
+  type CaptchaChallengeHost,
+  type CaptchaConfigView,
+  type CaptchaExecuteOptions,
+  type CaptchaProof,
+  type CaptchaProviderDescriptor,
+  type CaptchaRuntime,
+  type CaptchaTheme,
+} from './shared/captcha';
 
 export {
   DEFAULT_SETTINGS_SECTION,

@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/site/v1/site.proto.
  */
 export const file_memoh_site_v1_site: GenFile = /*@__PURE__*/
-  fileDesc("ChhtZW1vaC9zaXRlL3YxL3NpdGUucHJvdG8SDW1lbW9oLnNpdGUudjEiOwoNTGVnYWxEb2N1bWVudBIMCgR0eXBlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSCwoDdXJsGAMgASgJIucDChBTaXRlQ2FwYWJpbGl0aWVzEhMKC29wZW5fc2lnbnVwGAEgASgIEhgKEHdhaXRsaXN0X2VuYWJsZWQYAiABKAgSIAoYYWxsb3dfdGVhbV9pbnZpdGVfc2lnbnVwGAMgASgIEhQKDGF1dGhfbWV0aG9kcxgEIAMoCRIQCghmZWF0dXJlcxgFIAMoCRIwCgx0ZW5hbmN5X21vZGUYBiABKA4yGi5tZW1vaC5zaXRlLnYxLlRlbmFuY3lNb2RlEhsKE25lZWRzX2luaXRpYWxfc2V0dXAYByABKAgSIwobcmVxdWlyZV9zaWdudXBfY29uZmlybWF0aW9uGAggASgIEj4KGHJlcXVpcmVkX2xlZ2FsX2RvY3VtZW50cxgJIAMoCzIcLm1lbW9oLnNpdGUudjEuTGVnYWxEb2N1bWVudBJkChxvYXV0aF9wcm92aWRlcl9kaXNwbGF5X25hbWVzGAogAygLMj4ubWVtb2guc2l0ZS52MS5TaXRlQ2FwYWJpbGl0aWVzLk9hdXRoUHJvdmlkZXJEaXNwbGF5TmFtZXNFbnRyeRpACh5PYXV0aFByb3ZpZGVyRGlzcGxheU5hbWVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASK2AQoTRXJyb3JUcmFja2luZ0NvbmZpZxILCgNkc24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDwoHcmVsZWFzZRgDIAEoCRITCgtzYW1wbGVfcmF0ZRgEIAEoARIiChpyZXBsYXlfc2Vzc2lvbl9zYW1wbGVfcmF0ZRgFIAEoARIjChtyZXBsYXlfb25fZXJyb3Jfc2FtcGxlX3JhdGUYBiABKAESDgoGdHVubmVsGAcgASgJIhQKEkdldFNpdGVNZXRhUmVxdWVzdCLdAQoTR2V0U2l0ZU1ldGFSZXNwb25zZRIPCgdlZGl0aW9uGAEgASgJEg8KB2NlbGxfaWQYAiABKAkSNQoMY2FwYWJpbGl0aWVzGAMgASgLMh8ubWVtb2guc2l0ZS52MS5TaXRlQ2FwYWJpbGl0aWVzEhYKDmRlZmF1bHRfbG9jYWxlGAQgASgJEhkKEXN1cHBvcnRlZF9sb2NhbGVzGAUgAygJEjoKDmVycm9yX3RyYWNraW5nGAYgASgLMiIubWVtb2guc2l0ZS52MS5FcnJvclRyYWNraW5nQ29uZmlnKlwKC1RlbmFuY3lNb2RlEhwKGFRFTkFOQ1lfTU9ERV9VTlNQRUNJRklFRBAAEhcKE1RFTkFOQ1lfTU9ERV9TSU5HTEUQARIWChJURU5BTkNZX01PREVfTVVMVEkQAjJ2CgtTaXRlU2VydmljZRJfCgtHZXRTaXRlTWV0YRIhLm1lbW9oLnNpdGUudjEuR2V0U2l0ZU1ldGFSZXF1ZXN0GiIubWVtb2guc2l0ZS52MS5HZXRTaXRlTWV0YVJlc3BvbnNlIgmQAgGKtRgCCAEaBoq1GAIIAUI+WjxnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvc2l0ZS92MTtzaXRldjFiBnByb3RvMw", [file_memoh_common_v1_options]);
+  fileDesc("ChhtZW1vaC9zaXRlL3YxL3NpdGUucHJvdG8SDW1lbW9oLnNpdGUudjEiOwoNTGVnYWxEb2N1bWVudBIMCgR0eXBlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSCwoDdXJsGAMgASgJIucDChBTaXRlQ2FwYWJpbGl0aWVzEhMKC29wZW5fc2lnbnVwGAEgASgIEhgKEHdhaXRsaXN0X2VuYWJsZWQYAiABKAgSIAoYYWxsb3dfdGVhbV9pbnZpdGVfc2lnbnVwGAMgASgIEhQKDGF1dGhfbWV0aG9kcxgEIAMoCRIQCghmZWF0dXJlcxgFIAMoCRIwCgx0ZW5hbmN5X21vZGUYBiABKA4yGi5tZW1vaC5zaXRlLnYxLlRlbmFuY3lNb2RlEhsKE25lZWRzX2luaXRpYWxfc2V0dXAYByABKAgSIwobcmVxdWlyZV9zaWdudXBfY29uZmlybWF0aW9uGAggASgIEj4KGHJlcXVpcmVkX2xlZ2FsX2RvY3VtZW50cxgJIAMoCzIcLm1lbW9oLnNpdGUudjEuTGVnYWxEb2N1bWVudBJkChxvYXV0aF9wcm92aWRlcl9kaXNwbGF5X25hbWVzGAogAygLMj4ubWVtb2guc2l0ZS52MS5TaXRlQ2FwYWJpbGl0aWVzLk9hdXRoUHJvdmlkZXJEaXNwbGF5TmFtZXNFbnRyeRpACh5PYXV0aFByb3ZpZGVyRGlzcGxheU5hbWVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASK2AQoTRXJyb3JUcmFja2luZ0NvbmZpZxILCgNkc24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDwoHcmVsZWFzZRgDIAEoCRITCgtzYW1wbGVfcmF0ZRgEIAEoARIiChpyZXBsYXlfc2Vzc2lvbl9zYW1wbGVfcmF0ZRgFIAEoARIjChtyZXBsYXlfb25fZXJyb3Jfc2FtcGxlX3JhdGUYBiABKAESDgoGdHVubmVsGAcgASgJIkwKD0NhcHRjaGFQcm92aWRlchIQCghwcm92aWRlchgBIAEoCRIQCghzaXRlX2tleRgCIAEoCRIVCg1zY3JpcHRfb3JpZ2luGAMgASgJItMBCg1DYXB0Y2hhQ29uZmlnEjEKCXByb3ZpZGVycxgBIAMoCzIeLm1lbW9oLnNpdGUudjEuQ2FwdGNoYVByb3ZpZGVyElMKFHByb3RlY3RlZF9wcm9jZWR1cmVzGAIgAygLMjUubWVtb2guc2l0ZS52MS5DYXB0Y2hhQ29uZmlnLlByb3RlY3RlZFByb2NlZHVyZXNFbnRyeRo6ChhQcm90ZWN0ZWRQcm9jZWR1cmVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASIUChJHZXRTaXRlTWV0YVJlcXVlc3QijAIKE0dldFNpdGVNZXRhUmVzcG9uc2USDwoHZWRpdGlvbhgBIAEoCRIPCgdjZWxsX2lkGAIgASgJEjUKDGNhcGFiaWxpdGllcxgDIAEoCzIfLm1lbW9oLnNpdGUudjEuU2l0ZUNhcGFiaWxpdGllcxIWCg5kZWZhdWx0X2xvY2FsZRgEIAEoCRIZChFzdXBwb3J0ZWRfbG9jYWxlcxgFIAMoCRI6Cg5lcnJvcl90cmFja2luZxgGIAEoCzIiLm1lbW9oLnNpdGUudjEuRXJyb3JUcmFja2luZ0NvbmZpZxItCgdjYXB0Y2hhGAcgASgLMhwubWVtb2guc2l0ZS52MS5DYXB0Y2hhQ29uZmlnKlwKC1RlbmFuY3lNb2RlEhwKGFRFTkFOQ1lfTU9ERV9VTlNQRUNJRklFRBAAEhcKE1RFTkFOQ1lfTU9ERV9TSU5HTEUQARIWChJURU5BTkNZX01PREVfTVVMVEkQAjJ2CgtTaXRlU2VydmljZRJfCgtHZXRTaXRlTWV0YRIhLm1lbW9oLnNpdGUudjEuR2V0U2l0ZU1ldGFSZXF1ZXN0GiIubWVtb2guc2l0ZS52MS5HZXRTaXRlTWV0YVJlc3BvbnNlIgmQAgGKtRgCCAEaBoq1GAIIAUI+WjxnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvc2l0ZS92MTtzaXRldjFiBnByb3RvMw", [file_memoh_common_v1_options]);
 
 /**
  * LegalDocument advertises a public legal agreement required during account signup.
@@ -156,6 +156,59 @@ export const ErrorTrackingConfigSchema: GenMessage<ErrorTrackingConfig> = /*@__P
   messageDesc(file_memoh_site_v1_site, 2);
 
 /**
+ * CaptchaProvider advertises a public client-side captcha provider entry.
+ *
+ * @generated from message memoh.site.v1.CaptchaProvider
+ */
+export type CaptchaProvider = Message<"memoh.site.v1.CaptchaProvider"> & {
+  /**
+   * @generated from field: string provider = 1;
+   */
+  provider: string;
+
+  /**
+   * @generated from field: string site_key = 2;
+   */
+  siteKey: string;
+
+  /**
+   * @generated from field: string script_origin = 3;
+   */
+  scriptOrigin: string;
+};
+
+/**
+ * Describes the message memoh.site.v1.CaptchaProvider.
+ * Use `create(CaptchaProviderSchema)` to create a new message.
+ */
+export const CaptchaProviderSchema: GenMessage<CaptchaProvider> = /*@__PURE__*/
+  messageDesc(file_memoh_site_v1_site, 3);
+
+/**
+ * CaptchaConfig advertises enabled captcha providers in priority order and protected RPC procedures mapped to action names.
+ *
+ * @generated from message memoh.site.v1.CaptchaConfig
+ */
+export type CaptchaConfig = Message<"memoh.site.v1.CaptchaConfig"> & {
+  /**
+   * @generated from field: repeated memoh.site.v1.CaptchaProvider providers = 1;
+   */
+  providers: CaptchaProvider[];
+
+  /**
+   * @generated from field: map<string, string> protected_procedures = 2;
+   */
+  protectedProcedures: { [key: string]: string };
+};
+
+/**
+ * Describes the message memoh.site.v1.CaptchaConfig.
+ * Use `create(CaptchaConfigSchema)` to create a new message.
+ */
+export const CaptchaConfigSchema: GenMessage<CaptchaConfig> = /*@__PURE__*/
+  messageDesc(file_memoh_site_v1_site, 4);
+
+/**
  * GetSiteMetaRequest queries public deployment edition and capability metadata.
  *
  * @generated from message memoh.site.v1.GetSiteMetaRequest
@@ -168,7 +221,7 @@ export type GetSiteMetaRequest = Message<"memoh.site.v1.GetSiteMetaRequest"> & {
  * Use `create(GetSiteMetaRequestSchema)` to create a new message.
  */
 export const GetSiteMetaRequestSchema: GenMessage<GetSiteMetaRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_site_v1_site, 3);
+  messageDesc(file_memoh_site_v1_site, 5);
 
 /**
  * GetSiteMetaResponse returns the deployment edition, cell identifier, and enabled capabilities.
@@ -205,6 +258,11 @@ export type GetSiteMetaResponse = Message<"memoh.site.v1.GetSiteMetaResponse"> &
    * @generated from field: memoh.site.v1.ErrorTrackingConfig error_tracking = 6;
    */
   errorTracking?: ErrorTrackingConfig | undefined;
+
+  /**
+   * @generated from field: memoh.site.v1.CaptchaConfig captcha = 7;
+   */
+  captcha?: CaptchaConfig | undefined;
 };
 
 /**
@@ -212,7 +270,7 @@ export type GetSiteMetaResponse = Message<"memoh.site.v1.GetSiteMetaResponse"> &
  * Use `create(GetSiteMetaResponseSchema)` to create a new message.
  */
 export const GetSiteMetaResponseSchema: GenMessage<GetSiteMetaResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_site_v1_site, 4);
+  messageDesc(file_memoh_site_v1_site, 6);
 
 /**
  * TenancyMode describes whether the deployment operates as a single shared default team or multi-tenant teams.

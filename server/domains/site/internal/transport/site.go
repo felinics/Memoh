@@ -79,6 +79,9 @@ func (h *Handler) GetSiteMeta(
 			Tunnel:                  meta.ErrorTracking.Tunnel,
 		}
 	}
+	if meta.Captcha != nil && len(meta.Captcha.Providers) > 0 {
+		resp.Captcha = toProtoCaptchaConfig(meta.Captcha)
+	}
 	return resp, nil
 }
 
@@ -106,4 +109,22 @@ func toProtoLegalDocuments(docs []sitepub.LegalDocument) []*sitev1.LegalDocument
 		})
 	}
 	return out
+}
+
+func toProtoCaptchaConfig(cfg *sitepub.CaptchaConfig) *sitev1.CaptchaConfig {
+	if cfg == nil || len(cfg.Providers) == 0 {
+		return nil
+	}
+	providers := make([]*sitev1.CaptchaProvider, 0, len(cfg.Providers))
+	for _, p := range cfg.Providers {
+		providers = append(providers, &sitev1.CaptchaProvider{
+			Provider:     p.Provider,
+			SiteKey:      p.SiteKey,
+			ScriptOrigin: p.ScriptOrigin,
+		})
+	}
+	return &sitev1.CaptchaConfig{
+		Providers:           providers,
+		ProtectedProcedures: maps.Clone(cfg.ProtectedProcedures),
+	}
 }

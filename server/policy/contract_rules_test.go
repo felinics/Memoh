@@ -44,13 +44,31 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 				Plane: commonv1.Plane_PLANE_CUSTOMER,
 			},
 			methods: []rpckittest.MethodSpec{
-				{Name: "PublicPing", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC}},
+				{
+					Name: "PublicPing",
+					Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+				},
+				{
+					Name:    "PublicCaptchaAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "public_captcha_action"},
+				},
 				{
 					Name: "SessionAccount",
 					Auth: &commonv1.MethodAuthRule{
 						Auth:  commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
 						Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
 					},
+					Captcha: &commonv1.CaptchaRule{Action: "account_human_action"},
+				},
+				{
+					Name: "TeamHumanCaptcha",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:       commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope:      commonv1.AuthScope_AUTH_SCOPE_TEAM,
+						Permission: "iam:team:write",
+					},
+					Captcha: &commonv1.CaptchaRule{Action: "team_human_action"},
 				},
 				{
 					Name: "MachineAccount",
@@ -185,6 +203,155 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:    "rejects_captcha_on_allow_machine_account_method",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name: "BadMachineAccountCaptcha",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope:        commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+						AllowMachine: true,
+						Permission:   "iam:self:write",
+					},
+					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_account"},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_on_allow_machine_team_method",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name: "BadMachineTeamCaptcha",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+						AllowMachine: true,
+						Permission:   "iam:team:write",
+					},
+					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_team"},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_on_server_streaming_method",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:            "BadServerStreamCaptcha",
+					Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha:         &commonv1.CaptchaRule{Action: "bad_server_stream"},
+					ServerStreaming: true,
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_on_client_streaming_method",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:            "BadClientStreamCaptcha",
+					Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha:         &commonv1.CaptchaRule{Action: "bad_client_stream"},
+					ClientStreaming: true,
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_on_staff_public_method",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_STAFF},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "StaffPublicCaptcha",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "staff_login"},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_on_internal_method",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_INTERNAL},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "InternalCaptcha",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED},
+					Captcha: &commonv1.CaptchaRule{Action: "internal_sync"},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_with_empty_action",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "EmptyCaptchaAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_with_whitespace_action",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "WhitespaceCaptchaAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: " send_email_otp "},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_with_invalid_action_syntax",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "UppercaseCaptchaAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "SendEmailOTP"},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_with_too_short_action",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "SingleCharCaptchaAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "a"},
+				},
+			},
+		},
+		{
+			name:    "rejects_captcha_with_too_long_action",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "OverlongCaptchaAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: strings.Repeat("a", 65)},
+				},
+			},
+		},
+		{
+			name:    "rejects_duplicate_captcha_action_within_service",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{
+					Name:    "FirstAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "shared_action"},
+				},
+				{
+					Name:    "SecondAction",
+					Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+					Captcha: &commonv1.CaptchaRule{Action: "shared_action"},
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -205,6 +372,46 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 				t.Fatal("expected at least one rule8_proto_auth_contract violation, got 0")
 			}
 		})
+	}
+}
+
+func TestCheckProtoAuthDescriptorsRejectsDuplicateCaptchaActionAcrossServices(t *testing.T) {
+	t.Parallel()
+
+	fdA := rpckittest.BuildFileDescriptor(t, "memoh.alpha.v1", rpckittest.ServiceSpec{
+		Name: "AlphaService",
+		Auth: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+		Methods: []rpckittest.MethodSpec{
+			{
+				Name:    "SubmitAlpha",
+				Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+				Captcha: &commonv1.CaptchaRule{Action: "submit_form"},
+			},
+		},
+	})
+	fdB := rpckittest.BuildFileDescriptor(t, "memoh.beta.v1", rpckittest.ServiceSpec{
+		Name: "BetaService",
+		Auth: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+		Methods: []rpckittest.MethodSpec{
+			{
+				Name:    "SubmitBeta",
+				Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+				Captcha: &commonv1.CaptchaRule{Action: "submit_form"},
+			},
+		},
+	})
+
+	// Passing the same descriptor twice for the same procedure is idempotent.
+	if violations := CheckProtoAuthDescriptors(fdA, fdA); len(violations) != 0 {
+		t.Fatalf("expected 0 violations when re-checking identical descriptor, got %v", violations)
+	}
+
+	violations := CheckProtoAuthDescriptors(fdA, fdB)
+	if len(violations) != 1 {
+		t.Fatalf("expected 1 duplicate captcha action violation across services, got %d: %v", len(violations), violations)
+	}
+	if violations[0].Rule != ruleProtoAuthContract || !strings.Contains(violations[0].Message, "submit_form") {
+		t.Fatalf("unexpected violation: %v", violations[0])
 	}
 }
 

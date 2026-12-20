@@ -66,8 +66,27 @@ type ErrorTrackingConfig struct {
 	Tunnel string `json:"tunnel,omitzero"`
 }
 
+// CaptchaProvider advertises a public client-side captcha provider entry.
+type CaptchaProvider struct {
+	// Provider identifies the captcha provider implementation.
+	Provider string `json:"provider,omitzero"`
+	// SiteKey is the public browser widget site key.
+	SiteKey string `json:"site_key,omitzero"`
+	// ScriptOrigin is the optional HTTPS script origin override for loading the provider SDK.
+	ScriptOrigin string `json:"script_origin,omitzero"`
+}
+
+// CaptchaConfig advertises enabled captcha providers in priority order and protected RPC procedures mapped to actions.
+type CaptchaConfig struct {
+	// Providers lists enabled captcha providers in client failover priority order.
+	Providers []CaptchaProvider `json:"providers,omitzero"`
+	// ProtectedProcedures maps full ConnectRPC procedure paths (for example "/memoh.iam.v1.AuthService/SendEmailOTP")
+	// to their declared logical captcha action names.
+	ProtectedProcedures map[string]string `json:"protected_procedures,omitzero"`
+}
+
 // Meta holds deployment edition, optional cell identifier, capability flags, locale configuration,
-// and optional public client-side error tracking settings served by SiteService.GetSiteMeta.
+// and optional public client-side error tracking and captcha settings served by SiteService.GetSiteMeta.
 type Meta struct {
 	// Edition identifies the active distribution edition (e.g. "oss" or "cloud").
 	Edition string
@@ -81,6 +100,8 @@ type Meta struct {
 	SupportedLocales []string
 	// ErrorTracking holds optional public client-side error tracking configuration.
 	ErrorTracking *ErrorTrackingConfig
+	// Captcha holds optional public client-side captcha provider and protected action configuration.
+	Captcha *CaptchaConfig
 }
 
 // MetaProvider resolves the current public deployment capability metadata.

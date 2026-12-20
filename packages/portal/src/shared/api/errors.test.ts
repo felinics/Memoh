@@ -10,6 +10,10 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getMessages, setActiveLocale, type Locale } from '#shared/i18n';
 import {
+  CAPTCHA_CHALLENGE_INVALID_CODE,
+  CAPTCHA_CHALLENGE_REQUIRED_CODE,
+  CAPTCHA_PROVIDER_UNAVAILABLE_CODE,
+  CaptchaCanceledError,
   STEP_UP_REQUIRED_CODE,
   StepUpCanceledError,
   applyFormApiError,
@@ -17,6 +21,8 @@ import {
   formatErrorCodeMessage,
   formatErrorMessage,
   formatViolationReason,
+  isCaptchaCanceledError,
+  isCaptchaProviderUnavailableError,
   isStepUpCanceledError,
   isStepUpRequiredError,
   isTeamAccessRevokedError,
@@ -24,6 +30,7 @@ import {
   isUserCanceledError,
   isWebAuthnCanceledError,
 } from './errors';
+import { CaptchaExecutionError, CaptchaLoadError } from '#shared/captcha';
 import { WebAuthnCanceledError, WebAuthnCeremonyError } from '#shared/lib/webauthnErrors';
 
 const ALL_KINDS: readonly ApiErrorKind[] = [
@@ -471,5 +478,68 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(isTeamAccessRevokedError(makeApiError({ code: 'internal_error', kind: 'internal', status: 500 }))).toBe(
       false,
     );
+  });
+
+  it('localizes captcha error codes and client captcha errors across all 3 locales without raw leakage', () => {
+    const captchaCodes = [
+      CAPTCHA_CHALLENGE_REQUIRED_CODE,
+      CAPTCHA_CHALLENGE_INVALID_CODE,
+      CAPTCHA_PROVIDER_UNAVAILABLE_CODE,
+    ];
+
+    for (const code of captchaCodes) {
+      const err = makeApiError({
+        code,
+        kind: code === CAPTCHA_PROVIDER_UNAVAILABLE_CODE ? 'dependency' : 'failed_precondition',
+        status: code === CAPTCHA_PROVIDER_UNAVAILABLE_CODE ? 503 : 400,
+        message: 'RAW_CAPTCHA_BACKEND_MESSAGE',
+      });
+      const en = describePortalError(err, { locale: 'en-US' });
+      const zh = describePortalError(err, { locale: 'zh-CN' });
+      const ja = describePortalError(err, { locale: 'ja-JP' });
+
+      for (const described of [en, zh, ja]) {
+        expect(described.title.trim().length).toBeGreaterThan(0);
+        expect(described.title).not.toContain('RAW_CAPTCHA_BACKEND_MESSAGE');
+      }
+      expect(/[\u4e00-\u9fff]/.test(zh.title)).toBe(true);
+      expect(/[\u3040-\u30ff\u4e00-\u9fff]/.test(ja.title)).toBe(true);
+      expect(zh.title).not.toBe(en.title);
+      expect(ja.title).not.toBe(en.title);
+    }
+
+    const unavailableErr = makeApiError({
+      code: CAPTCHA_PROVIDER_UNAVAILABLE_CODE,
+      kind: 'dependency',
+      status: 503,
+    });
+    const wrappedUnavailable = new ConnectError('wrapped', Code.Unavailable, undefined, undefined, unavailableErr);
+    expect(isCaptchaProviderUnavailableError(unavailableErr)).toBe(true);
+    expect(isCaptchaProviderUnavailableError(wrappedUnavailable)).toBe(true);
+    expect(
+      isCaptchaProviderUnavailableError(makeApiError({ code: CAPTCHA_CHALLENGE_INVALID_CODE, kind: 'invalid_input' })),
+    ).toBe(false);
+
+    const loadErr = new CaptchaLoadError('synthetic_provider', 'RAW_CLIENT_LOAD_SECRET_DETAIL');
+    const execErr = new CaptchaExecutionError('synthetic_provider', 'RAW_CLIENT_EXEC_SECRET_DETAIL');
+    for (const locale of ALL_LOCALES) {
+      const m = getMessages(locale);
+      const formattedLoad = formatErrorMessage(loadErr, 'fallback', { locale });
+      const formattedExec = formatErrorMessage(execErr, 'fallback', { locale });
+      expect(formattedLoad).toBe(m.error_code_captcha_provider_unavailable());
+      expect(formattedLoad).not.toContain('RAW_CLIENT_LOAD_SECRET_DETAIL');
+      expect(formattedExec).toBe(m.error_code_captcha_challenge_invalid());
+      expect(formattedExec).not.toContain('RAW_CLIENT_EXEC_SECRET_DETAIL');
+    }
+
+    const canceledErr = new CaptchaCanceledError();
+    expect(isCaptchaCanceledError(canceledErr)).toBe(true);
+    expect(isUserCanceledError(canceledErr)).toBe(true);
+    const setError = vi.fn<(name: 'email', err: { type?: string; message?: string }) => void>();
+    const appliedCancel = applyFormApiError(canceledErr, { fields: ['email'] as const, setError });
+    expect(appliedCancel.applied).toBe(false);
+    expect(appliedCancel.summary).toBeNull();
+    expect(appliedCancel.described.isStepUpCanceled).toBe(true);
+    expect(setError).not.toHaveBeenCalled();
   });
 });

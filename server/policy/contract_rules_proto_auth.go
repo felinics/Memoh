@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -16,10 +17,14 @@ const (
 	reservedAuthenticatedPerm = "authenticated"
 )
 
-// CheckProtoAuthDescriptors validates package naming and memoh.common.v1.service_auth /
-// 4-axis memoh.common.v1.method_auth annotations across every service and RPC method declared in files.
+var captchaActionPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
+
+// CheckProtoAuthDescriptors validates package naming, memoh.common.v1.service_auth,
+// 4-axis memoh.common.v1.method_auth, and optional memoh.common.v1.captcha annotations
+// across every service and RPC method declared in files.
 func CheckProtoAuthDescriptors(files ...protoreflect.FileDescriptor) []Violation {
 	var violations []Violation
+	seenCaptchaActions := make(map[string]string)
 	for _, fd := range files {
 		if fd == nil {
 			continue
@@ -27,15 +32,19 @@ func CheckProtoAuthDescriptors(files ...protoreflect.FileDescriptor) []Violation
 		violations = append(violations, CheckProtoPackageNaming(fd)...)
 		services := fd.Services()
 		for i := range services.Len() {
-			violations = append(violations, CheckServiceDescriptorAuth(services.Get(i))...)
+			violations = append(violations, checkServiceDescriptorAuth(services.Get(i), seenCaptchaActions)...)
 		}
 	}
 	return violations
 }
 
-// CheckServiceDescriptorAuth validates memoh.common.v1.service_auth and every method's 4-axis
-// memoh.common.v1.method_auth rule on sd.
+// CheckServiceDescriptorAuth validates memoh.common.v1.service_auth, every method's 4-axis
+// memoh.common.v1.method_auth rule, and any optional memoh.common.v1.captcha rule on sd.
 func CheckServiceDescriptorAuth(sd protoreflect.ServiceDescriptor) []Violation {
+	return checkServiceDescriptorAuth(sd, make(map[string]string))
+}
+
+func checkServiceDescriptorAuth(sd protoreflect.ServiceDescriptor, seenCaptchaActions map[string]string) []Violation {
 	if sd == nil {
 		return []Violation{{
 			Rule:    ruleProtoAuthContract,
@@ -46,7 +55,7 @@ func CheckServiceDescriptorAuth(sd protoreflect.ServiceDescriptor) []Violation {
 	if len(svcViolations) > 0 {
 		return svcViolations
 	}
-	return validateServiceMethodsAuth(sd, plane)
+	return validateServiceMethodsAuth(sd, plane, seenCaptchaActions)
 }
 
 // CheckServiceAuthForPlane validates sd's memoh.common.v1.service_auth and memoh.common.v1.method_auth
@@ -107,47 +116,112 @@ func extractProtoServicePlane(sd protoreflect.ServiceDescriptor) (commonv1.Plane
 	return plane, nil
 }
 
-func validateServiceMethodsAuth(sd protoreflect.ServiceDescriptor, plane commonv1.Plane) []Violation {
+func validateServiceMethodsAuth(
+	sd protoreflect.ServiceDescriptor,
+	plane commonv1.Plane,
+	seenCaptchaActions map[string]string,
+) []Violation {
 	file := protoServiceFile(sd)
 	methods := sd.Methods()
 	var out []Violation
 	for i := range methods.Len() {
 		md := methods.Get(i)
 		proc := "/" + string(sd.FullName()) + "/" + string(md.Name())
-		if msg := validateProtoMethodRule(plane, proc, md); msg != "" {
+		authExt, msg := validateProtoMethodRule(plane, proc, md)
+		if msg != "" {
 			out = append(out, Violation{
 				Rule:    ruleProtoAuthContract,
 				File:    file,
 				Message: msg,
 			})
 		}
+		action, captchaMsg := validateProtoCaptchaRule(plane, authExt, proc, md)
+		if captchaMsg != "" {
+			out = append(out, Violation{
+				Rule:    ruleProtoAuthContract,
+				File:    file,
+				Message: captchaMsg,
+			})
+			continue
+		}
+		if action != "" {
+			if prevProc, dup := seenCaptchaActions[action]; dup && prevProc != proc {
+				out = append(out, Violation{
+					Rule:    ruleProtoAuthContract,
+					File:    file,
+					Message: fmt.Sprintf("procedure %s reuses (memoh.common.v1.captcha) action %q already declared on %s", proc, action, prevProc),
+				})
+				continue
+			}
+			seenCaptchaActions[action] = proc
+		}
 	}
 	return out
 }
 
-func validateProtoMethodRule(plane commonv1.Plane, proc string, md protoreflect.MethodDescriptor) string {
+func validateProtoMethodRule(plane commonv1.Plane, proc string, md protoreflect.MethodDescriptor) (*commonv1.MethodAuthRule, string) {
 	opts := md.Options()
 	if opts == nil || !proto.HasExtension(opts, commonv1.E_MethodAuth) {
-		return fmt.Sprintf("procedure %s is missing mandatory (memoh.common.v1.method_auth) option", proc)
+		return nil, fmt.Sprintf("procedure %s is missing mandatory (memoh.common.v1.method_auth) option", proc)
 	}
 	ext, ok := proto.GetExtension(opts, commonv1.E_MethodAuth).(*commonv1.MethodAuthRule)
 	if !ok || ext == nil {
-		return fmt.Sprintf("procedure %s has invalid (memoh.common.v1.method_auth) extension", proc)
+		return nil, fmt.Sprintf("procedure %s has invalid (memoh.common.v1.method_auth) extension", proc)
 	}
+	authReq := ext.GetAuth()
 	rawPerm := ext.GetPermission()
 	if rawPerm != strings.TrimSpace(rawPerm) {
-		return fmt.Sprintf("procedure %s permission %q must not have leading or trailing whitespace", proc, rawPerm)
+		return ext, fmt.Sprintf("procedure %s permission %q must not have leading or trailing whitespace", proc, rawPerm)
 	}
-	switch ext.GetAuth() {
+	switch authReq {
 	case commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC:
-		return validateProtoPublicMethod(plane, proc, ext)
+		return ext, validateProtoPublicMethod(plane, proc, ext)
 	case commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED:
-		return validateProtoRequiredMethod(plane, proc, ext)
+		return ext, validateProtoRequiredMethod(plane, proc, ext)
 	case commonv1.AuthRequirement_AUTH_REQUIREMENT_UNSPECIFIED:
-		return fmt.Sprintf("procedure %s has AUTH_REQUIREMENT_UNSPECIFIED in (memoh.common.v1.method_auth)", proc)
+		return ext, fmt.Sprintf("procedure %s has AUTH_REQUIREMENT_UNSPECIFIED in (memoh.common.v1.method_auth)", proc)
 	default:
-		return fmt.Sprintf("procedure %s has unknown auth requirement %v in (memoh.common.v1.method_auth)", proc, ext.GetAuth())
+		return ext, fmt.Sprintf("procedure %s has unknown auth requirement %v in (memoh.common.v1.method_auth)", proc, authReq)
 	}
+}
+
+func validateProtoCaptchaRule(
+	plane commonv1.Plane,
+	authExt *commonv1.MethodAuthRule,
+	proc string,
+	md protoreflect.MethodDescriptor,
+) (string, string) {
+	opts := md.Options()
+	if opts == nil || !proto.HasExtension(opts, commonv1.E_Captcha) {
+		return "", ""
+	}
+	ext, ok := proto.GetExtension(opts, commonv1.E_Captcha).(*commonv1.CaptchaRule)
+	if !ok || ext == nil {
+		return "", fmt.Sprintf("procedure %s has invalid (memoh.common.v1.captcha) extension", proc)
+	}
+	if plane != commonv1.Plane_PLANE_CUSTOMER {
+		return "", fmt.Sprintf("procedure %s declares (memoh.common.v1.captcha), which is only allowed on PLANE_CUSTOMER procedures", proc)
+	}
+	if md.IsStreamingClient() || md.IsStreamingServer() {
+		return "", fmt.Sprintf("procedure %s declares (memoh.common.v1.captcha), which is not allowed on streaming RPCs", proc)
+	}
+	if authExt != nil {
+		if authExt.GetAllowMachine() {
+			return "", fmt.Sprintf("procedure %s declares (memoh.common.v1.captcha), which is not allowed when allow_machine=true", proc)
+		}
+		if authExt.GetAuth() != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC &&
+			authExt.GetAuth() != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
+			return "", fmt.Sprintf("procedure %s declares (memoh.common.v1.captcha) with unsupported auth requirement %v", proc, authExt.GetAuth())
+		}
+	}
+	rawAction := ext.GetAction()
+	if rawAction != strings.TrimSpace(rawAction) {
+		return "", fmt.Sprintf("procedure %s captcha action %q must not have leading or trailing whitespace", proc, rawAction)
+	}
+	if !captchaActionPattern.MatchString(rawAction) {
+		return "", fmt.Sprintf("procedure %s captcha action %q must match ^[a-z][a-z0-9_]{1,63}$", proc, rawAction)
+	}
+	return rawAction, ""
 }
 
 func validateProtoPublicMethod(plane commonv1.Plane, proc string, ext *commonv1.MethodAuthRule) string {

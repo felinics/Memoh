@@ -41,10 +41,16 @@ message MethodAuthRule {
   string permission = 4;
 }
 
+// CaptchaRule declares an optional human-verification action enforced on a non-machine customer-plane unary RPC.
+message CaptchaRule {
+  string action = 1;
+}
+
 extend google.protobuf.ServiceOptions {
   ServiceAuthRule service_auth = 50001;
 }
 
 extend google.protobuf.MethodOptions {
   MethodAuthRule method_auth = 50001;
+  CaptchaRule captcha = 50002;
 }

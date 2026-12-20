@@ -2257,11 +2257,13 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\x12\x1b\n" +
 	"\treturn_to\x18\x05 \x01(\tR\breturnTo\"\x1c\n" +
 	"\x1aCancelPendingSignupRequest\"\x1d\n" +
-	"\x1bCancelPendingSignupResponse2\xb6\x10\n" +
-	"\vAuthService\x12]\n" +
-	"\fSendEmailOTP\x12!.memoh.iam.v1.SendEmailOTPRequest\x1a\".memoh.iam.v1.SendEmailOTPResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12c\n" +
-	"\x0eVerifyEmailOTP\x12#.memoh.iam.v1.VerifyEmailOTPRequest\x1a$.memoh.iam.v1.VerifyEmailOTPResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12u\n" +
-	"\x14RegisterWithPassword\x12).memoh.iam.v1.RegisterWithPasswordRequest\x1a*.memoh.iam.v1.RegisterWithPasswordResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12l\n" +
+	"\x1bCancelPendingSignupResponse2\xe7\x10\n" +
+	"\vAuthService\x12q\n" +
+	"\fSendEmailOTP\x12!.memoh.iam.v1.SendEmailOTPRequest\x1a\".memoh.iam.v1.SendEmailOTPResponse\"\x1a\x8a\xb5\x18\x02\b\x01\x92\xb5\x18\x10\n" +
+	"\x0esend_email_otp\x12c\n" +
+	"\x0eVerifyEmailOTP\x12#.memoh.iam.v1.VerifyEmailOTPRequest\x1a$.memoh.iam.v1.VerifyEmailOTPResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x91\x01\n" +
+	"\x14RegisterWithPassword\x12).memoh.iam.v1.RegisterWithPasswordRequest\x1a*.memoh.iam.v1.RegisterWithPasswordResponse\"\"\x8a\xb5\x18\x02\b\x01\x92\xb5\x18\x18\n" +
+	"\x16register_with_password\x12l\n" +
 	"\x11LoginWithPassword\x12&.memoh.iam.v1.LoginWithPasswordRequest\x1a'.memoh.iam.v1.LoginWithPasswordResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12l\n" +
 	"\x11BeginPasskeyLogin\x12&.memoh.iam.v1.BeginPasskeyLoginRequest\x1a'.memoh.iam.v1.BeginPasskeyLoginResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12o\n" +
 	"\x12FinishPasskeyLogin\x12'.memoh.iam.v1.FinishPasskeyLoginRequest\x1a(.memoh.iam.v1.FinishPasskeyLoginResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12o\n" +

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"uuid"
 
@@ -704,6 +705,7 @@ func buildSiteModule(
 	ext Extension,
 	hasDB bool,
 	mp metric.MeterProvider,
+	publicReg *rpckit.ServiceRegistrar,
 ) *site.Module {
 	siteCfg := BuildSiteConfig(cfg)
 	var needsInitialSetup func(context.Context) (bool, error)
@@ -736,8 +738,49 @@ func buildSiteModule(
 		Features:          container.SiteFeatures(),
 		Admission:         buildSiteAdmissionResolver(iamMod, defaultAdmission),
 		NeedsInitialSetup: needsInitialSetup,
+		Captcha:           buildSiteCaptchaResolver(ext.CaptchaProviders, publicReg),
 		MeterProvider:     mp,
 	})
+}
+
+func buildSiteCaptchaResolver(
+	providersFn func(context.Context) []sitepub.CaptchaProvider,
+	publicReg *rpckit.ServiceRegistrar,
+) func(context.Context) *sitepub.CaptchaConfig {
+	if providersFn == nil {
+		return nil
+	}
+	return func(ctx context.Context) *sitepub.CaptchaConfig {
+		providers := providersFn(ctx)
+		if len(providers) == 0 {
+			return nil
+		}
+		return &sitepub.CaptchaConfig{
+			Providers:           slices.Clone(providers),
+			ProtectedProcedures: collectProtectedCaptchaProcedures(publicReg),
+		}
+	}
+}
+
+func collectProtectedCaptchaProcedures(reg *rpckit.ServiceRegistrar) map[string]string {
+	if reg == nil {
+		return nil
+	}
+	procs := reg.Procedures()
+	if len(procs) == 0 {
+		return nil
+	}
+	var out map[string]string
+	for _, proc := range procs {
+		if !proc.Annotated || proc.CaptchaAction == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string)
+		}
+		out[proc.Procedure] = proc.CaptchaAction
+	}
+	return out
 }
 
 func buildSiteAdmissionResolver(iamMod *iam.Module, fallback site.AdmissionState) func(context.Context) site.AdmissionState {

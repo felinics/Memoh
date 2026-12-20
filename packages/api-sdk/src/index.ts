@@ -104,6 +104,8 @@ export {
 
 export {
   SiteService,
+  CaptchaConfigSchema,
+  CaptchaProviderSchema,
   ErrorTrackingConfigSchema,
   GetSiteMetaRequestSchema,
   GetSiteMetaResponseSchema,
@@ -111,6 +113,8 @@ export {
   SiteCapabilitiesSchema,
   TenancyMode,
   TenancyModeSchema,
+  type CaptchaConfig,
+  type CaptchaProvider,
   type ErrorTrackingConfig,
   type GetSiteMetaRequest,
   type GetSiteMetaResponse,

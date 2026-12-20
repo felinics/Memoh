@@ -216,6 +216,8 @@ func mergeExtensions(base, overlay Extension) Extension {
 		Modules:                  mergeModules(base.Modules, overlay.Modules),
 		SiteEdition:              base.SiteEdition,
 		ConfigureSite:            chainUnaryFunc(base.ConfigureSite, overlay.ConfigureSite),
+		CaptchaVerifier:          base.CaptchaVerifier,
+		CaptchaProviders:         base.CaptchaProviders,
 		RegisterFlags:            chainErrFunc(base.RegisterFlags, overlay.RegisterFlags),
 		RegisterCircuitBreakers:  chainErrFunc(base.RegisterCircuitBreakers, overlay.RegisterCircuitBreakers),
 		RegisterEventSubscribers: chainUnaryFunc(base.RegisterEventSubscribers, overlay.RegisterEventSubscribers),
@@ -225,6 +227,12 @@ func mergeExtensions(base, overlay Extension) Extension {
 	}
 	if edition := strings.TrimSpace(overlay.SiteEdition); edition != "" {
 		merged.SiteEdition = edition
+	}
+	if overlay.CaptchaVerifier != nil {
+		merged.CaptchaVerifier = overlay.CaptchaVerifier
+	}
+	if overlay.CaptchaProviders != nil {
+		merged.CaptchaProviders = overlay.CaptchaProviders
 	}
 	return merged
 }

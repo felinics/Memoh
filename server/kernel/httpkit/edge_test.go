@@ -457,6 +457,12 @@ func TestEdgeMiddlewareRequestMetaAndTeamCORSHeader(t *testing.T) {
 	if !hasHeaderToken(optRec.Header().Get("Access-Control-Allow-Headers"), "Accept-Language") {
 		t.Fatalf("expected Accept-Language in Access-Control-Allow-Headers, got %q", optRec.Header().Get("Access-Control-Allow-Headers"))
 	}
+	if !hasHeaderToken(optRec.Header().Get("Access-Control-Allow-Headers"), httpkit.HeaderCaptchaProvider) {
+		t.Fatalf("expected %s in Access-Control-Allow-Headers, got %q", httpkit.HeaderCaptchaProvider, optRec.Header().Get("Access-Control-Allow-Headers"))
+	}
+	if !hasHeaderToken(optRec.Header().Get("Access-Control-Allow-Headers"), httpkit.HeaderCaptchaToken) {
+		t.Fatalf("expected %s in Access-Control-Allow-Headers, got %q", httpkit.HeaderCaptchaToken, optRec.Header().Get("Access-Control-Allow-Headers"))
+	}
 	if hasHeaderToken(optRec.Header().Get("Access-Control-Allow-Headers"), "Idempotency-Key") {
 		t.Fatalf("Access-Control-Allow-Headers must not advertise dead Idempotency-Key header, got %q", optRec.Header().Get("Access-Control-Allow-Headers"))
 	}
@@ -478,7 +484,7 @@ func TestEdgeMiddlewareRequestMetaAndTeamCORSHeader(t *testing.T) {
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/meta status = %d, want 200", getRec.Code)
 	}
-	if gotHandlerMeta.ClientIP != "203.0.113.42" || len(gotHandlerMeta.UserAgent) != 256 || gotHandlerMeta.LocalPlainHTTP {
+	if gotHandlerMeta.ClientIP != "203.0.113.42" || gotHandlerMeta.Host != "localhost" || len(gotHandlerMeta.UserAgent) != 256 || gotHandlerMeta.LocalPlainHTTP {
 		t.Fatalf("unexpected non-loopback RequestMeta (spoofed Host: localhost must not enable LocalPlainHTTP): %+v", gotHandlerMeta)
 	}
 	if _, err := telemetry.ParseRequestID(gotHandlerMeta.RequestID); err != nil {
@@ -1173,5 +1179,46 @@ func TestParseActOnBehalfOfHeaderAndStaffWideEventStamping(t *testing.T) {
 	if !strings.Contains(logBuf.String(), `"act_on_behalf_of":"lark:ou_triage_1"`) ||
 		!strings.Contains(logBuf.String(), `"credential_kind":"staff_service_key"`) {
 		t.Fatalf("expected act_on_behalf_of and credential_kind in WideEvent log, got: %s", logBuf.String())
+	}
+}
+
+func TestEdgeMiddlewareRequestMetaHostResolution(t *testing.T) {
+	t.Parallel()
+
+	var gotMeta httpkit.RequestMeta
+	rt := httpkit.NewRouter()
+	rt.RegisterRawHTTP(
+		httpkit.RawRouteSpec{OperationID: "hostProbe", Method: http.MethodGet, Path: "/v1/host"},
+		authctx.Public,
+		func(w http.ResponseWriter, r *http.Request) {
+			gotMeta = httpkit.RequestMetaFromContext(r.Context())
+			httpkit.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		},
+	)
+
+	cfg := httpkit.DefaultEdgeConfig()
+	cfg.TrustedProxyCIDRs = []string{"10.0.0.0/8"}
+	handler := httpkit.EdgeMiddleware(rt, cfg, nil, nil)
+
+	// Untrusted peer cannot spoof X-Forwarded-Host; r.Host port is stripped and lowercased.
+	untrustedReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://APP.Example.COM:443/v1/host", nil)
+	untrustedReq.Host = "APP.Example.COM:443"
+	untrustedReq.RemoteAddr = "198.51.100.10:50000"
+	untrustedReq.Header.Set(httpkit.HeaderForwardedHost, "spoofed.evil.test")
+	untrustedRec := httptest.NewRecorder()
+	handler.ServeHTTP(untrustedRec, untrustedReq)
+	if untrustedRec.Code != http.StatusOK || gotMeta.Host != "app.example.com" {
+		t.Fatalf("untrusted host resolution: status=%d host=%q, want 200 app.example.com", untrustedRec.Code, gotMeta.Host)
+	}
+
+	// Trusted proxy X-Forwarded-Host selects rightmost valid forwarded host without port.
+	proxyReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://internal-svc:18080/v1/host", nil)
+	proxyReq.Host = "internal-svc:18080"
+	proxyReq.RemoteAddr = "10.1.2.3:50000"
+	proxyReq.Header.Set(httpkit.HeaderForwardedHost, "attacker.invalid, Cloud.Example.ORG:443")
+	proxyRec := httptest.NewRecorder()
+	handler.ServeHTTP(proxyRec, proxyReq)
+	if proxyRec.Code != http.StatusOK || gotMeta.Host != "cloud.example.org" {
+		t.Fatalf("trusted proxy host resolution: status=%d host=%q, want 200 cloud.example.org", proxyRec.Code, gotMeta.Host)
 	}
 }

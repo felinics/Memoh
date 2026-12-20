@@ -14,9 +14,11 @@ import type { ScopeDomainLabelResolver, ScopeLabelResolver } from '#shared/api/s
 import { portalTransport } from '#shared/api/transport';
 import { PortalLifecycleContext, type PortalLifecycleHandlers } from '#shared/auth/lifecycleContext';
 import { PortalSiteFeatureProvider, type SiteFeatureLabelResolver } from '#shared/auth/siteFeatureContext';
+import type { CaptchaAdapterRegistry } from '#shared/captcha';
 import { MemohToaster } from '#shared/feedback/MemohToaster';
 import { initLocale, useLocale, useMessages } from '#shared/i18n';
 import { initThemeMode } from '#shared/theme/colorMode';
+import { PortalCaptchaProvider } from './PortalCaptchaProvider';
 import { PortalRuntimeSync } from './PortalRuntimeSync';
 import { createPortalQueryClient } from './queryClient';
 
@@ -68,6 +70,8 @@ export interface PortalProvidersProps {
   readonly resolveScopeLabel?: ScopeLabelResolver;
   /** Optional host-domain site feature label resolver merged ahead of built-in OSS features. */
   readonly resolveSiteFeature?: SiteFeatureLabelResolver;
+  /** Optional host-provided captcha adapters keyed by wire provider identifier. */
+  readonly captchaAdapters?: CaptchaAdapterRegistry;
   /** Invoked when the active team changes via useSwitchTeam. */
   readonly onTeamChanged?: (teamId: string) => void;
   /** Invoked when the user signs out or the session expires (401). */
@@ -113,6 +117,7 @@ export function PortalProviders({
   resolveScopeDomain,
   resolveScopeLabel,
   resolveSiteFeature,
+  captchaAdapters,
   onTeamChanged,
   onLoggedOut,
 }: PortalProvidersProps) {
@@ -138,10 +143,12 @@ export function PortalProviders({
                   <TooltipProvider>
                     <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
                       <PortalRuntimeSync />
-                      <StepUpProvider>
-                        {children}
-                        <MemohToaster />
-                      </StepUpProvider>
+                      <PortalCaptchaProvider adapters={captchaAdapters}>
+                        <StepUpProvider>
+                          {children}
+                          <MemohToaster />
+                        </StepUpProvider>
+                      </PortalCaptchaProvider>
                     </PortalLifecycleContext.Provider>
                   </TooltipProvider>
                 </PortalUiLabelsProvider>

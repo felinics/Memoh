@@ -54,6 +54,8 @@ type RequestMeta struct {
 	UpstreamRequestID string
 	// ClientIP is the parsed remote peer IP address without port.
 	ClientIP string
+	// Host is the normalized lowercase request hostname without port, resolved from trusted forwarded hosts or the HTTP Host header.
+	Host string
 	// UserAgent is the bounded inbound User-Agent header value.
 	UserAgent string
 	// AcceptLanguage is the bounded inbound Accept-Language header value.

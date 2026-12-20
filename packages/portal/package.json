@@ -19,6 +19,8 @@
     "#shared/auth/CreateTeamDialog": "./src/shared/auth/CreateTeamDialog.tsx",
     "#shared/auth/siteFeatureContext": "./src/shared/auth/siteFeatureContext.tsx",
     "#shared/auth/*": "./src/shared/auth/*.ts",
+    "#shared/captcha": "./src/shared/captcha/index.ts",
+    "#shared/captcha/*": "./src/shared/captcha/*.ts",
     "#shared/deeplink": "./src/shared/deeplink/index.ts",
     "#shared/deeplink/DeepLinkAnchor": "./src/shared/deeplink/DeepLinkAnchor.tsx",
     "#shared/deeplink/*": "./src/shared/deeplink/*.ts",

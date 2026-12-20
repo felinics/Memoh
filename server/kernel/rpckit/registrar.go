@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -30,13 +31,15 @@ const (
 )
 
 var (
+	captchaActionPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 	recoveryInterceptorPC    = funcPC(NewRecoveryInterceptor())
 	authInterceptorPC        = funcPC(NewAuthInterceptor(nil))
 	otelInterceptorPC        = funcPC(wrapOTelServerInterceptor(nil))
 	metricsOTelInterceptorPC = funcPC(wrapPreserveRecordingSpan(nil))
 )
 
-// MethodRule holds the validated 4-axis authorization policy extracted from memoh.common.v1.service_auth and memoh.common.v1.method_auth.
+// MethodRule holds the validated 4-axis authorization policy and optional captcha action extracted from
+// memoh.common.v1.service_auth, memoh.common.v1.method_auth, and memoh.common.v1.captcha.
 type MethodRule struct {
 	// Plane specifies the physical authentication plane declared on the enclosing service.
 	Plane commonv1.Plane
@@ -48,9 +51,11 @@ type MethodRule struct {
 	AllowMachine bool
 	// Permission specifies the capability permission enforced before procedure execution, if any.
 	Permission authctx.Permission
+	// CaptchaAction specifies the optional human-verification action declared by memoh.common.v1.captcha.
+	CaptchaAction string
 }
 
-// ProcedureMeta records a mounted ConnectRPC procedure and its declared 4-axis authorization policy for offline contract tests.
+// ProcedureMeta records a mounted ConnectRPC procedure and its declared authorization and captcha metadata for offline contract tests.
 type ProcedureMeta struct {
 	// Procedure is the full ConnectRPC procedure path (e.g. "/pkg.v1.Service/Method").
 	Procedure string
@@ -64,7 +69,9 @@ type ProcedureMeta struct {
 	AllowMachine bool
 	// Permission is the declared permission string from memoh.common.v1.method_auth.
 	Permission authctx.Permission
-	// Annotated reports whether both service_auth and method_auth carried valid extensions matching the registrar plane.
+	// CaptchaAction is the declared captcha action from memoh.common.v1.captcha, if any.
+	CaptchaAction string
+	// Annotated reports whether service_auth, method_auth, and any optional captcha extension were valid for the registrar plane.
 	Annotated bool
 }
 
@@ -302,22 +309,41 @@ func (r *ServiceRegistrar) recordDescriptor(sd protoreflect.ServiceDescriptor) {
 	for i := range methods.Len() {
 		md := methods.Get(i)
 		proc := "/" + string(sd.FullName()) + "/" + string(md.Name())
-
-		rule, err := extractMethodRule(servicePlane, proc, md)
-		if err != nil {
-			r.validationErrors = append(r.validationErrors, &procedureAnnotationError{Procedure: proc, cause: err})
-			r.procedures = append(r.procedures, procedureMetaFromRule(proc, rule, false))
-			delete(nextRules, proc)
-			continue
-		}
-
-		if _, exists := nextRules[proc]; exists {
-			r.validationErrors = append(r.validationErrors, fmt.Errorf("rpckit: duplicate procedure registration %s", proc))
-		}
-		nextRules[proc] = rule
-		r.procedures = append(r.procedures, procedureMetaFromRule(proc, rule, true))
+		r.recordMethodRuleLocked(servicePlane, proc, md, nextRules)
 	}
 	r.rules.Store(&nextRules)
+}
+
+func (r *ServiceRegistrar) recordMethodRuleLocked(
+	servicePlane commonv1.Plane,
+	proc string,
+	md protoreflect.MethodDescriptor,
+	nextRules map[string]MethodRule,
+) {
+	rule, err := extractMethodRule(servicePlane, proc, md)
+	if err != nil {
+		r.validationErrors = append(r.validationErrors, &procedureAnnotationError{Procedure: proc, cause: err})
+		r.procedures = append(r.procedures, procedureMetaFromRule(proc, rule, false))
+		delete(nextRules, proc)
+		return
+	}
+
+	if _, exists := nextRules[proc]; exists {
+		r.validationErrors = append(r.validationErrors, fmt.Errorf("rpckit: duplicate procedure registration %s", proc))
+	}
+	if rule.CaptchaAction != "" {
+		if otherProc, dup := findDuplicateCaptchaAction(nextRules, proc, rule.CaptchaAction); dup {
+			r.validationErrors = append(r.validationErrors, &procedureAnnotationError{
+				Procedure: proc,
+				cause:     fmt.Errorf("rpckit: procedure %s reuses (memoh.common.v1.captcha) action %q already registered on %s", proc, rule.CaptchaAction, otherProc),
+			})
+			r.procedures = append(r.procedures, procedureMetaFromRule(proc, rule, false))
+			delete(nextRules, proc)
+			return
+		}
+	}
+	nextRules[proc] = rule
+	r.procedures = append(r.procedures, procedureMetaFromRule(proc, rule, true))
 }
 
 func (r *ServiceRegistrar) recordServicePath(path string) {
@@ -366,13 +392,14 @@ func (e *procedureAnnotationError) Unwrap() error { return e.cause }
 
 func procedureMetaFromRule(proc string, rule MethodRule, annotated bool) ProcedureMeta {
 	return ProcedureMeta{
-		Procedure:    proc,
-		Plane:        rule.Plane,
-		Auth:         rule.Auth,
-		Scope:        rule.Scope,
-		AllowMachine: rule.AllowMachine,
-		Permission:   rule.Permission,
-		Annotated:    annotated,
+		Procedure:     proc,
+		Plane:         rule.Plane,
+		Auth:          rule.Auth,
+		Scope:         rule.Scope,
+		AllowMachine:  rule.AllowMachine,
+		Permission:    rule.Permission,
+		CaptchaAction: rule.CaptchaAction,
+		Annotated:     annotated,
 	}
 }
 
@@ -480,7 +507,62 @@ func extractMethodRule(servicePlane commonv1.Plane, proc string, md protoreflect
 	if !ok || ext == nil {
 		return MethodRule{Plane: servicePlane}, fmt.Errorf("rpckit: procedure %s has invalid (memoh.common.v1.method_auth) extension", proc)
 	}
-	return validateMethodAuthRule(servicePlane, proc, ext)
+	rule, err := validateMethodAuthRule(servicePlane, proc, ext)
+	if err != nil {
+		return rule, err
+	}
+	captchaAction, captchaErr := extractCaptchaAction(servicePlane, rule, proc, md)
+	if captchaErr != nil {
+		return rule, captchaErr
+	}
+	rule.CaptchaAction = captchaAction
+	return rule, nil
+}
+
+func extractCaptchaAction(
+	servicePlane commonv1.Plane,
+	rule MethodRule,
+	proc string,
+	md protoreflect.MethodDescriptor,
+) (string, error) {
+	opts := md.Options()
+	if opts == nil || !proto.HasExtension(opts, commonv1.E_Captcha) {
+		return "", nil
+	}
+	ext, ok := proto.GetExtension(opts, commonv1.E_Captcha).(*commonv1.CaptchaRule)
+	if !ok || ext == nil {
+		return "", fmt.Errorf("rpckit: procedure %s has invalid (memoh.common.v1.captcha) extension", proc)
+	}
+	if servicePlane != commonv1.Plane_PLANE_CUSTOMER {
+		return "", fmt.Errorf("rpckit: procedure %s declares (memoh.common.v1.captcha), which is only allowed on PLANE_CUSTOMER procedures", proc)
+	}
+	if md.IsStreamingClient() || md.IsStreamingServer() {
+		return "", fmt.Errorf("rpckit: procedure %s declares (memoh.common.v1.captcha), which is not allowed on streaming RPCs", proc)
+	}
+	if rule.AllowMachine {
+		return "", fmt.Errorf("rpckit: procedure %s declares (memoh.common.v1.captcha), which is not allowed when allow_machine=true", proc)
+	}
+	if rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC &&
+		rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
+		return "", fmt.Errorf("rpckit: procedure %s declares (memoh.common.v1.captcha) with unsupported auth requirement %v", proc, rule.Auth)
+	}
+	rawAction := ext.GetAction()
+	if rawAction != strings.TrimSpace(rawAction) {
+		return "", fmt.Errorf("rpckit: procedure %s captcha action %q must not have leading or trailing whitespace", proc, rawAction)
+	}
+	if !captchaActionPattern.MatchString(rawAction) {
+		return "", fmt.Errorf("rpckit: procedure %s captcha action %q must match ^[a-z][a-z0-9_]{1,63}$", proc, rawAction)
+	}
+	return rawAction, nil
+}
+
+func findDuplicateCaptchaAction(rules map[string]MethodRule, proc, action string) (string, bool) {
+	for existingProc, existingRule := range rules {
+		if existingProc != proc && existingRule.CaptchaAction == action {
+			return existingProc, true
+		}
+	}
+	return "", false
 }
 
 func validateMethodAuthRule(servicePlane commonv1.Plane, proc string, ext *commonv1.MethodAuthRule) (MethodRule, error) {

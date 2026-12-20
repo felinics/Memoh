@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/common/v1/options.proto.
  */
 export const file_memoh_common_v1_options: GenFile = /*@__PURE__*/
-  fileDesc("Ch1tZW1vaC9jb21tb24vdjEvb3B0aW9ucy5wcm90bxIPbWVtb2guY29tbW9uLnYxIjgKD1NlcnZpY2VBdXRoUnVsZRIlCgVwbGFuZRgBIAEoDjIWLm1lbW9oLmNvbW1vbi52MS5QbGFuZSKWAQoOTWV0aG9kQXV0aFJ1bGUSLgoEYXV0aBgBIAEoDjIgLm1lbW9oLmNvbW1vbi52MS5BdXRoUmVxdWlyZW1lbnQSKQoFc2NvcGUYAiABKA4yGi5tZW1vaC5jb21tb24udjEuQXV0aFNjb3BlEhUKDWFsbG93X21hY2hpbmUYAyABKAgSEgoKcGVybWlzc2lvbhgEIAEoCSpXCgVQbGFuZRIVChFQTEFORV9VTlNQRUNJRklFRBAAEhIKDlBMQU5FX0NVU1RPTUVSEAESDwoLUExBTkVfU1RBRkYQAhISCg5QTEFORV9JTlRFUk5BTBADKm8KD0F1dGhSZXF1aXJlbWVudBIgChxBVVRIX1JFUVVJUkVNRU5UX1VOU1BFQ0lGSUVEEAASGwoXQVVUSF9SRVFVSVJFTUVOVF9QVUJMSUMQARIdChlBVVRIX1JFUVVJUkVNRU5UX1JFUVVJUkVEEAIqVAoJQXV0aFNjb3BlEhoKFkFVVEhfU0NPUEVfVU5TUEVDSUZJRUQQABIWChJBVVRIX1NDT1BFX0FDQ09VTlQQARITCg9BVVRIX1NDT1BFX1RFQU0QAjpmCgxzZXJ2aWNlX2F1dGgSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMY0YYDIAEoCzIgLm1lbW9oLmNvbW1vbi52MS5TZXJ2aWNlQXV0aFJ1bGVSC3NlcnZpY2VBdXRoOmIKC21ldGhvZF9hdXRoEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMY0YYDIAEoCzIfLm1lbW9oLmNvbW1vbi52MS5NZXRob2RBdXRoUnVsZVIKbWV0aG9kQXV0aEJCWkBnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvY29tbW9uL3YxO2NvbW1vbnYxYgZwcm90bzM", [file_google_protobuf_descriptor]);
+  fileDesc("Ch1tZW1vaC9jb21tb24vdjEvb3B0aW9ucy5wcm90bxIPbWVtb2guY29tbW9uLnYxIjgKD1NlcnZpY2VBdXRoUnVsZRIlCgVwbGFuZRgBIAEoDjIWLm1lbW9oLmNvbW1vbi52MS5QbGFuZSKWAQoOTWV0aG9kQXV0aFJ1bGUSLgoEYXV0aBgBIAEoDjIgLm1lbW9oLmNvbW1vbi52MS5BdXRoUmVxdWlyZW1lbnQSKQoFc2NvcGUYAiABKA4yGi5tZW1vaC5jb21tb24udjEuQXV0aFNjb3BlEhUKDWFsbG93X21hY2hpbmUYAyABKAgSEgoKcGVybWlzc2lvbhgEIAEoCSIdCgtDYXB0Y2hhUnVsZRIOCgZhY3Rpb24YASABKAkqVwoFUGxhbmUSFQoRUExBTkVfVU5TUEVDSUZJRUQQABISCg5QTEFORV9DVVNUT01FUhABEg8KC1BMQU5FX1NUQUZGEAISEgoOUExBTkVfSU5URVJOQUwQAypvCg9BdXRoUmVxdWlyZW1lbnQSIAocQVVUSF9SRVFVSVJFTUVOVF9VTlNQRUNJRklFRBAAEhsKF0FVVEhfUkVRVUlSRU1FTlRfUFVCTElDEAESHQoZQVVUSF9SRVFVSVJFTUVOVF9SRVFVSVJFRBACKlQKCUF1dGhTY29wZRIaChZBVVRIX1NDT1BFX1VOU1BFQ0lGSUVEEAASFgoSQVVUSF9TQ09QRV9BQ0NPVU5UEAESEwoPQVVUSF9TQ09QRV9URUFNEAI6ZgoMc2VydmljZV9hdXRoEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGNGGAyABKAsyIC5tZW1vaC5jb21tb24udjEuU2VydmljZUF1dGhSdWxlUgtzZXJ2aWNlQXV0aDpiCgttZXRob2RfYXV0aBIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGNGGAyABKAsyHy5tZW1vaC5jb21tb24udjEuTWV0aG9kQXV0aFJ1bGVSCm1ldGhvZEF1dGg6WAoHY2FwdGNoYRIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGNKGAyABKAsyHC5tZW1vaC5jb21tb24udjEuQ2FwdGNoYVJ1bGVSB2NhcHRjaGFCQlpAZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2NvbW1vbi92MTtjb21tb252MWIGcHJvdG8z", [file_google_protobuf_descriptor]);
 
 /**
  * ServiceAuthRule declares the mandatory physical plane for every ConnectRPC service.
@@ -66,6 +66,25 @@ export type MethodAuthRule = Message<"memoh.common.v1.MethodAuthRule"> & {
  */
 export const MethodAuthRuleSchema: GenMessage<MethodAuthRule> = /*@__PURE__*/
   messageDesc(file_memoh_common_v1_options, 1);
+
+/**
+ * CaptchaRule declares an optional human-verification action enforced on a non-machine customer-plane unary RPC.
+ *
+ * @generated from message memoh.common.v1.CaptchaRule
+ */
+export type CaptchaRule = Message<"memoh.common.v1.CaptchaRule"> & {
+  /**
+   * @generated from field: string action = 1;
+   */
+  action: string;
+};
+
+/**
+ * Describes the message memoh.common.v1.CaptchaRule.
+ * Use `create(CaptchaRuleSchema)` to create a new message.
+ */
+export const CaptchaRuleSchema: GenMessage<CaptchaRule> = /*@__PURE__*/
+  messageDesc(file_memoh_common_v1_options, 2);
 
 /**
  * Plane classifies the physical listener and trust boundary a service is mounted on.
@@ -167,4 +186,10 @@ export const service_auth: GenExtension<ServiceOptions, ServiceAuthRule> = /*@__
  */
 export const method_auth: GenExtension<MethodOptions, MethodAuthRule> = /*@__PURE__*/
   extDesc(file_memoh_common_v1_options, 1);
+
+/**
+ * @generated from extension: memoh.common.v1.CaptchaRule captcha = 50002;
+ */
+export const captcha: GenExtension<MethodOptions, CaptchaRule> = /*@__PURE__*/
+  extDesc(file_memoh_common_v1_options, 2);
 

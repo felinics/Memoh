@@ -63,6 +63,10 @@ const (
 	HeaderConnectProtocolVersion = "Connect-Protocol-Version"
 	// HeaderActOnBehalfOf is the optional HTTP request header carrying requester attribution for delegated staff machine calls.
 	HeaderActOnBehalfOf = "X-Memoh-Act-On-Behalf-Of"
+	// HeaderCaptchaProvider is the HTTP request header identifying the captcha provider used to mint the challenge token.
+	HeaderCaptchaProvider = "X-Memoh-Captcha-Provider"
+	// HeaderCaptchaToken is the HTTP request header carrying the single-use captcha verification token.
+	HeaderCaptchaToken = "X-Memoh-Captcha-Token" //nolint:gosec // G101: HTTP header name constant, not credential material.
 
 	// CacheControlNoStore disables HTTP caching on sensitive endpoints.
 	CacheControlNoStore = "no-store"

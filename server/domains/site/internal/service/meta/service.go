@@ -22,6 +22,7 @@ type Options struct {
 	ExtraFeatures     []string
 	Admission         func(context.Context) AdmissionState
 	NeedsInitialSetup func(context.Context) (bool, error)
+	Captcha           func(context.Context) *sitepub.CaptchaConfig
 	Metrics           ports.Metrics
 }
 
@@ -30,6 +31,7 @@ type Service struct {
 	base              sitepub.Meta
 	admission         func(context.Context) AdmissionState
 	needsInitialSetup func(context.Context) (bool, error)
+	captcha           func(context.Context) *sitepub.CaptchaConfig
 	metrics           ports.Metrics
 }
 
@@ -41,6 +43,7 @@ func NewService(base sitepub.Meta, opts Options) *Service {
 		base:              normalized,
 		admission:         opts.Admission,
 		needsInitialSetup: opts.NeedsInitialSetup,
+		captcha:           opts.Captcha,
 		metrics:           opts.Metrics,
 	}
 }
@@ -63,6 +66,9 @@ func (s *Service) GetSiteMeta(ctx context.Context) (sitepub.Meta, error) {
 			return sitepub.Meta{}, err
 		}
 		out.Capabilities.NeedsInitialSetup = needsSetup
+	}
+	if s.captcha != nil {
+		out.Captcha = domain.NormalizeCaptchaConfig(s.captcha(ctx))
 	}
 	return out, nil
 }

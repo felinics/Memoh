@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/notifications"
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 	"github.com/felinics/memoh/v2/server/domains/site"
+	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -117,6 +118,8 @@ type Extension struct {
 	Modules                  []any
 	SiteEdition              string
 	ConfigureSite            func(*site.Config)
+	CaptchaVerifier          rpckit.CaptchaVerifier
+	CaptchaProviders         func(context.Context) []sitepub.CaptchaProvider
 	RegisterFlags            func(*flags.Registry) error
 	RegisterCircuitBreakers  func(*circuitbreaker.Registry) error
 	RegisterEventSubscribers func(reg *events.SubscriberRegistry)
@@ -191,7 +194,20 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		return nil, primaryErr
 	}
 
-	siteMod := buildSiteModule(resolvedCfg, core.iam, core.localeMatcher, core.container, resolvedExt, deps.Pool != nil, deps.MeterProvider)
+	if resolvedExt.CaptchaVerifier != nil {
+		planes.publicReg.Use(rpckit.NewCaptchaInterceptor(planes.publicReg, resolvedExt.CaptchaVerifier))
+	}
+
+	siteMod := buildSiteModule(
+		resolvedCfg,
+		core.iam,
+		core.localeMatcher,
+		core.container,
+		resolvedExt,
+		deps.Pool != nil,
+		deps.MeterProvider,
+		planes.publicReg,
+	)
 	core.container.Add(siteMod)
 
 	mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, resolvedExt, planes)

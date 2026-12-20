@@ -43,7 +43,43 @@ func NormalizeMeta(in sitepub.Meta) sitepub.Meta {
 			}
 		}
 	}
+	out.Captcha = NormalizeCaptchaConfig(in.Captcha)
 	return out
+}
+
+// NormalizeCaptchaConfig defensively clones and normalizes an optional public.CaptchaConfig,
+// preserving provider priority order while deduplicating providers and normalizing protected procedure mappings.
+// Returns nil when no valid provider entries remain.
+func NormalizeCaptchaConfig(in *sitepub.CaptchaConfig) *sitepub.CaptchaConfig {
+	if in == nil || len(in.Providers) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(in.Providers))
+	providers := make([]sitepub.CaptchaProvider, 0, len(in.Providers))
+	for _, p := range in.Providers {
+		provider := strings.TrimSpace(p.Provider)
+		siteKey := strings.TrimSpace(p.SiteKey)
+		scriptOrigin := strings.TrimSpace(p.ScriptOrigin)
+		if provider == "" || siteKey == "" {
+			continue
+		}
+		if _, dup := seen[provider]; dup {
+			continue
+		}
+		seen[provider] = struct{}{}
+		providers = append(providers, sitepub.CaptchaProvider{
+			Provider:     provider,
+			SiteKey:      siteKey,
+			ScriptOrigin: scriptOrigin,
+		})
+	}
+	if len(providers) == 0 {
+		return nil
+	}
+	return &sitepub.CaptchaConfig{
+		Providers:           providers,
+		ProtectedProcedures: normalizeProtectedProcedures(in.ProtectedProcedures),
+	}
 }
 
 // MergeFeatures combines base and extra feature identifiers into a sorted, deduplicated slice.
@@ -77,6 +113,12 @@ func CloneMeta(m sitepub.Meta) sitepub.Meta {
 	if m.ErrorTracking != nil {
 		et := *m.ErrorTracking
 		cp.ErrorTracking = &et
+	}
+	if m.Captcha != nil {
+		cp.Captcha = &sitepub.CaptchaConfig{
+			Providers:           slices.Clone(m.Captcha.Providers),
+			ProtectedProcedures: maps.Clone(m.Captcha.ProtectedProcedures),
+		}
 	}
 	return cp
 }
@@ -129,6 +171,25 @@ func normalizeLegalDocuments(docs []sitepub.LegalDocument) []sitepub.LegalDocume
 			Version: version,
 			URL:     docURL,
 		})
+	}
+	return out
+}
+
+func normalizeProtectedProcedures(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	var out map[string]string
+	for _, rawProc := range slices.Sorted(maps.Keys(in)) {
+		proc := strings.TrimSpace(rawProc)
+		action := strings.TrimSpace(in[rawProc])
+		if proc == "" || action == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(in))
+		}
+		out[proc] = action
 	}
 	return out
 }

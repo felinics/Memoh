@@ -274,3 +274,92 @@ func TestSiteModuleOAuthProviderDisplayNamesNormalizationCloningAndRPC(t *testin
 		t.Fatalf("expected nil OAuthProviderDisplayNames when all entries are blank, got %v", emptyMeta.Capabilities.OAuthProviderDisplayNames)
 	}
 }
+
+func TestSiteModuleDynamicCaptchaResolverAndDefensiveCloning(t *testing.T) {
+	t.Parallel()
+
+	inputProcs := map[string]string{
+		" /memoh.iam.v1.AuthService/SendEmailOTP ":       " send_email_otp ",
+		"/memoh.iam.v1.AuthService/RegisterWithPassword": "register_with_password",
+		"   ": "ignored_empty_proc",
+		"/memoh.iam.v1.AuthService/IgnoredBlankActionValue": "   ",
+	}
+	currentCaptcha := &sitepub.CaptchaConfig{
+		Providers: []sitepub.CaptchaProvider{
+			{Provider: "  provider_primary  ", SiteKey: "  primary-site-key  "},
+			{Provider: "provider_backup", SiteKey: "backup-site-key", ScriptOrigin: " https://captcha.example.com "},
+			{Provider: "provider_primary", SiteKey: "duplicate-ignored"},
+			{Provider: "blank_site_key", SiteKey: "   "},
+		},
+		ProtectedProcedures: inputProcs,
+	}
+
+	mod := site.New(site.DefaultConfig(), site.Dependencies{
+		Captcha: func(context.Context) *sitepub.CaptchaConfig {
+			return currentCaptcha
+		},
+	})
+	t.Cleanup(func() { _ = mod.Close() })
+
+	srv := rpckittest.NewEdgeServer(t, mod.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER))
+	cli := sitev1connect.NewSiteServiceClient(srv.ConnectClient())
+
+	resp, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	msg := rpckittest.Must(t, resp, err)
+	capCfg := msg.GetCaptcha()
+	if capCfg == nil {
+		t.Fatal("expected non-nil CaptchaConfig in GetSiteMetaResponse")
+	}
+	if len(capCfg.GetProviders()) != 2 ||
+		capCfg.GetProviders()[0].GetProvider() != "provider_primary" ||
+		capCfg.GetProviders()[0].GetSiteKey() != "primary-site-key" ||
+		capCfg.GetProviders()[0].GetScriptOrigin() != "" ||
+		capCfg.GetProviders()[1].GetProvider() != "provider_backup" ||
+		capCfg.GetProviders()[1].GetSiteKey() != "backup-site-key" ||
+		capCfg.GetProviders()[1].GetScriptOrigin() != "https://captcha.example.com" {
+		t.Fatalf("unexpected Captcha.Providers: %+v", capCfg.GetProviders())
+	}
+	wantProcs := map[string]string{
+		"/memoh.iam.v1.AuthService/SendEmailOTP":         "send_email_otp",
+		"/memoh.iam.v1.AuthService/RegisterWithPassword": "register_with_password",
+	}
+	if !maps.Equal(capCfg.GetProtectedProcedures(), wantProcs) {
+		t.Fatalf("Captcha.ProtectedProcedures = %v, want %v", capCfg.GetProtectedProcedures(), wantProcs)
+	}
+
+	// Mutating a returned snapshot map must not affect subsequent calls.
+	direct1, err := mod.GetSiteMeta(t.Context())
+	if err != nil {
+		t.Fatalf("GetSiteMeta direct failed: %v", err)
+	}
+	direct1.Captcha.ProtectedProcedures["/tampered"] = "bad"
+	direct2, err := mod.GetSiteMeta(t.Context())
+	if err != nil {
+		t.Fatalf("second GetSiteMeta direct failed: %v", err)
+	}
+	if !maps.Equal(direct2.Captcha.ProtectedProcedures, wantProcs) {
+		t.Fatalf("second direct ProtectedProcedures = %v, want %v", direct2.Captcha.ProtectedProcedures, wantProcs)
+	}
+
+	// Dynamic reordering (e.g. primary breaker tripped) reflects immediately without restarting SiteModule.
+	currentCaptcha = &sitepub.CaptchaConfig{
+		Providers: []sitepub.CaptchaProvider{
+			{Provider: "provider_backup", SiteKey: "backup-site-key", ScriptOrigin: "https://captcha.example.com"},
+			{Provider: "provider_primary", SiteKey: "primary-site-key"},
+		},
+		ProtectedProcedures: wantProcs,
+	}
+	resp2, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	msg2 := rpckittest.Must(t, resp2, err)
+	if len(msg2.GetCaptcha().GetProviders()) != 2 || msg2.GetCaptcha().GetProviders()[0].GetProvider() != "provider_backup" {
+		t.Fatalf("expected provider_backup promoted first, got %+v", msg2.GetCaptcha().GetProviders())
+	}
+
+	// Disabled / nil resolver output omits CaptchaConfig cleanly.
+	currentCaptcha = nil
+	resp3, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	msg3 := rpckittest.Must(t, resp3, err)
+	if msg3.GetCaptcha() != nil {
+		t.Fatalf("expected nil CaptchaConfig when disabled, got %+v", msg3.GetCaptcha())
+	}
+}

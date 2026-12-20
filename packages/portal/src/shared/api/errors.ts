@@ -10,6 +10,7 @@ import {
   type ApiErrorKind,
   type FieldViolation,
 } from '@memoh/api-sdk';
+import { CaptchaCanceledError, isCaptchaCanceledError } from '#shared/captcha';
 import { getActiveLocale, getMessages, type Locale, type PortalMessages } from '#shared/i18n';
 import {
   WebAuthnCanceledError,
@@ -18,7 +19,7 @@ import {
   type WebAuthnFailureReason,
 } from '#shared/lib/webauthnErrors';
 
-export { WebAuthnCanceledError, isWebAuthnCanceledError };
+export { CaptchaCanceledError, WebAuthnCanceledError, isCaptchaCanceledError, isWebAuthnCanceledError };
 
 export const STEP_UP_REQUIRED_CODE = 'iam.step_up_required';
 export const OAUTH_LINK_REQUIRED_CODE = 'iam.oauth_link_required';
@@ -31,6 +32,9 @@ export const SIGNUP_INVITATION_INVALID_CODE = 'iam.signup_invitation_invalid';
 export const TEAM_INVITATION_NOT_FOUND_CODE = 'iam.team_invitation_not_found';
 export const TEAM_INVITE_SIGNUP_DISABLED_CODE = 'iam.team_invite_signup_disabled';
 export const TEAM_SLUG_TAKEN_CODE = 'iam.team_slug_taken';
+export const CAPTCHA_CHALLENGE_REQUIRED_CODE = 'captcha.challenge_required';
+export const CAPTCHA_CHALLENGE_INVALID_CODE = 'captcha.challenge_invalid';
+export const CAPTCHA_PROVIDER_UNAVAILABLE_CODE = 'captcha.provider_unavailable';
 
 const SIGNUP_ADMISSION_CODES = new Set([
   ADMISSION_DENIED_CODE,
@@ -66,11 +70,11 @@ export function isStepUpCanceledError(error: unknown): error is StepUpCanceledEr
 }
 
 /**
- * True for user-initiated cancellations (closing the Step-Up dialog or dismissing the browser passkey prompt)
- * that should never surface an error toast or inline error.
+ * True for user-initiated cancellations (closing the Step-Up or captcha verification dialog,
+ * or dismissing the browser passkey prompt) that should never surface an error toast or inline error.
  */
 export function isUserCanceledError(error: unknown): boolean {
-  return isStepUpCanceledError(error) || isWebAuthnCanceledError(error);
+  return isStepUpCanceledError(error) || isWebAuthnCanceledError(error) || isCaptchaCanceledError(error);
 }
 
 /**
@@ -267,6 +271,9 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'notifications.inbox_item_not_found': (m) => m.error_code_notifications_inbox_item_not_found(),
   'notifications.mandatory_category': (m) => m.error_code_notifications_mandatory_category(),
   'notifications.precondition_failed': (m) => m.error_code_notifications_precondition_failed(),
+  [CAPTCHA_CHALLENGE_REQUIRED_CODE]: (m) => m.error_code_captcha_challenge_required(),
+  [CAPTCHA_CHALLENGE_INVALID_CODE]: (m) => m.error_code_captcha_challenge_invalid(),
+  [CAPTCHA_PROVIDER_UNAVAILABLE_CODE]: (m) => m.error_code_captcha_provider_unavailable(),
 };
 
 function nonEmpty(value: string | null | undefined): string | undefined {
@@ -635,7 +642,7 @@ function describeInternal(
   const locale = options?.locale ?? getActiveLocale();
   const m = getMessages(locale);
 
-  if (isStepUpCanceledError(error) || isWebAuthnCanceledError(error)) {
+  if (isUserCanceledError(error)) {
     return {
       hasSpecificCode: false,
       described: {
@@ -657,6 +664,41 @@ function describeInternal(
       hasSpecificCode: true,
       described: {
         title: WEBAUTHN_FAILURE_MESSAGE_GETTERS[error.reason](m),
+        violations: [],
+        requestId: null,
+        showReferenceId: false,
+        isInvalidPageToken: false,
+        isStepUpCanceled: false,
+        isRateLimited: false,
+        retryAfterSeconds: null,
+        apiError: null,
+      },
+    };
+  }
+
+  const clientErrorName =
+    typeof error === 'object' && error !== null ? (Reflect.get(error, 'name') as unknown) : undefined;
+  if (clientErrorName === 'CaptchaLoadError') {
+    return {
+      hasSpecificCode: true,
+      described: {
+        title: m.error_code_captcha_provider_unavailable(),
+        violations: [],
+        requestId: null,
+        showReferenceId: false,
+        isInvalidPageToken: false,
+        isStepUpCanceled: false,
+        isRateLimited: false,
+        retryAfterSeconds: null,
+        apiError: null,
+      },
+    };
+  }
+  if (clientErrorName === 'CaptchaExecutionError') {
+    return {
+      hasSpecificCode: true,
+      described: {
+        title: m.error_code_captcha_challenge_invalid(),
         violations: [],
         requestId: null,
         showReferenceId: false,
@@ -954,4 +996,8 @@ export function isTransientLoadError(error: unknown): boolean {
   return (
     parsed.kind === 'network' || parsed.kind === 'timeout' || parsed.kind === 'dependency' || parsed.kind === 'internal'
   );
+}
+
+export function isCaptchaProviderUnavailableError(error: unknown): boolean {
+  return isApiErrorCode(error, CAPTCHA_PROVIDER_UNAVAILABLE_CODE);
 }

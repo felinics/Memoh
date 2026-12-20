@@ -38,6 +38,8 @@ type Dependencies struct {
 	Admission func(context.Context) AdmissionState
 	// NeedsInitialSetup dynamically reports whether a single-tenant deployment is awaiting initial owner setup.
 	NeedsInitialSetup func(context.Context) (bool, error)
+	// Captcha optionally resolves public client-side captcha providers and protected action names dynamically per request.
+	Captcha func(context.Context) *sitepub.CaptchaConfig
 	// MeterProvider optionally overrides the OpenTelemetry MeterProvider used for site discovery metrics.
 	MeterProvider metric.MeterProvider
 }
@@ -101,6 +103,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		ExtraFeatures:     deps.Features,
 		Admission:         resolveAdmission,
 		NeedsInitialSetup: deps.NeedsInitialSetup,
+		Captcha:           deps.Captcha,
 		Metrics:           recorder,
 	})
 	return &Module{

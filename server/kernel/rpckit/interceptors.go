@@ -3,6 +3,7 @@ package rpckit
 import (
 	"context"
 	"crypto/subtle"
+	"strings"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/otelconnect"
@@ -37,6 +38,12 @@ type (
 	}
 )
 
+// CaptchaVerifier validates a captcha challenge token for an annotated customer-plane unary RPC action.
+type CaptchaVerifier interface {
+	// VerifyRequest verifies token with provider for action using client network metadata.
+	VerifyRequest(ctx context.Context, provider, token, action, clientIP, hostname string) error
+}
+
 // NewAuthInterceptor returns a Connect ServerInterceptor enforcing complete-mediation 4-axis
 // memoh.common.v1.service_auth / memoh.common.v1.method_auth rules, protobuf string hygiene,
 // and apperr -> ConnectError + memoh.common.v1.ErrorDetail translation across Unary and Streaming RPCs.
@@ -59,6 +66,33 @@ func NewAuthInterceptor(reg *ServiceRegistrar) connect.ServerInterceptor {
 				return ToConnectError(ctx, err)
 			}
 			return nil
+		}
+	}
+}
+
+// NewCaptchaInterceptor returns a Connect ServerInterceptor enforcing optional memoh.common.v1.captcha
+// rules declared on non-machine customer-plane unary procedures registered on reg.
+func NewCaptchaInterceptor(reg *ServiceRegistrar, verifier CaptchaVerifier) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			if reg == nil || verifier == nil {
+				return next(ctx, spec, stream)
+			}
+			rule, ok := reg.RuleForProcedure(spec.Procedure)
+			if !ok || rule.CaptchaAction == "" {
+				return next(ctx, spec, stream)
+			}
+			var provider, token string
+			if info, hasInfo := connect.CallInfoForServerContext(ctx); hasInfo {
+				hdr := info.RequestHeader()
+				provider = strings.TrimSpace(hdr.Get(httpkit.HeaderCaptchaProvider))
+				token = strings.TrimSpace(hdr.Get(httpkit.HeaderCaptchaToken))
+			}
+			meta := httpkit.RequestMetaFromContext(ctx)
+			if err := verifier.VerifyRequest(ctx, provider, token, rule.CaptchaAction, meta.ClientIP, meta.Host); err != nil {
+				return ToConnectError(ctx, err)
+			}
+			return next(ctx, spec, stream)
 		}
 	}
 }

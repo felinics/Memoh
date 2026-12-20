@@ -80,6 +80,7 @@ function classifyLayer(relPath) {
   if (relPath.startsWith('shared/feedback/')) return { layer: 'shared:feedback', feature: null };
   if (relPath.startsWith('shared/ui/')) return { layer: 'shared:ui', feature: null };
   if (relPath.startsWith('shared/auth/')) return { layer: 'shared:auth', feature: null };
+  if (relPath.startsWith('shared/captcha/')) return { layer: 'shared:captcha', feature: null };
   if (relPath.startsWith('features/')) {
     const feature = relPath.split('/')[1] ?? null;
     return { layer: 'feature', feature };
@@ -96,7 +97,7 @@ const ALLOWED_INTERNAL_DEPS = {
   'shared:i18n': new Set(['shared:lib', 'shared:i18n', 'paraglide']),
   'shared:deeplink': new Set(['shared:lib', 'shared:i18n', 'shared:deeplink']),
   'shared:session': new Set(['shared:lib', 'shared:session']),
-  'shared:api': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:session', 'shared:api']),
+  'shared:api': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:session', 'shared:captcha', 'shared:api']),
   'shared:feedback': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:feedback']),
   'shared:ui': new Set(['shared:lib', 'shared:theme', 'shared:i18n', 'shared:api', 'shared:ui']),
   'shared:auth': new Set([
@@ -108,6 +109,12 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:api',
     'shared:ui',
     'shared:auth',
+  ]),
+  'shared:captcha': new Set([
+    'shared:lib',
+    'shared:theme',
+    'shared:i18n',
+    'shared:captcha',
   ]),
   feature: new Set([
     'shared:lib',
@@ -130,6 +137,7 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:feedback',
     'shared:ui',
     'shared:auth',
+    'shared:captcha',
     'feature',
     'app',
     'assets',
@@ -144,6 +152,7 @@ const ALLOWED_INTERNAL_DEPS = {
     'shared:feedback',
     'shared:ui',
     'shared:auth',
+    'shared:captcha',
     'feature',
     'app',
     'index',

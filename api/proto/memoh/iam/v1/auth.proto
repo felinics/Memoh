@@ -212,6 +212,7 @@ service AuthService {
 
   rpc SendEmailOTP(SendEmailOTPRequest) returns (SendEmailOTPResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+    option (memoh.common.v1.captcha) = {action: "send_email_otp"};
   }
 
   rpc VerifyEmailOTP(VerifyEmailOTPRequest) returns (VerifyEmailOTPResponse) {
@@ -220,6 +221,7 @@ service AuthService {
 
   rpc RegisterWithPassword(RegisterWithPasswordRequest) returns (RegisterWithPasswordResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+    option (memoh.common.v1.captcha) = {action: "register_with_password"};
   }
 
   rpc LoginWithPassword(LoginWithPasswordRequest) returns (LoginWithPasswordResponse) {

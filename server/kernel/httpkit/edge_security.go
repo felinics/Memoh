@@ -268,6 +268,7 @@ func extractRequestMetaWithPolicy(
 		}
 	}
 	clientIP, clientAddr, clientValid := resolveClientIP(r, trustedProxies)
+	host := resolveRequestHost(r, trustedProxies)
 	ua := strings.TrimSpace(r.Header.Get(HeaderUserAgent))
 	if len(ua) > maxUserAgentBytes {
 		ua = ua[:maxUserAgentBytes]
@@ -282,6 +283,7 @@ func extractRequestMetaWithPolicy(
 		RequestID:         requestID,
 		UpstreamRequestID: upstreamRequestID,
 		ClientIP:          clientIP,
+		Host:              host,
 		UserAgent:         ua,
 		AcceptLanguage:    al,
 		LocalPlainHTTP:    localPlain,
@@ -344,6 +346,35 @@ func resolveClientIP(r *http.Request, trustedProxies []netip.Prefix) (string, ne
 		}
 	}
 	return peerIP, peerAddr, true
+}
+
+func resolveRequestHost(r *http.Request, trustedProxies []netip.Prefix) string {
+	if r == nil {
+		return ""
+	}
+	_, peerAddr, peerValid := parsePeerAddr(r.RemoteAddr)
+	if peerValid && isTrustedProxy(peerAddr, trustedProxies) {
+		if host, ok := resolveForwardedHost(r.Header.Values(HeaderForwardedHost)); ok {
+			return host
+		}
+	}
+	host, ok := normalizeHostCandidate(r.Host)
+	if !ok {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
+func resolveForwardedHost(values []string) (string, bool) {
+	var lastValid string
+	for _, raw := range values {
+		for part := range strings.SplitSeq(raw, ",") {
+			if host, ok := normalizeHostCandidate(part); ok {
+				lastValid = strings.ToLower(strings.TrimSuffix(host, "."))
+			}
+		}
+	}
+	return lastValid, lastValid != ""
 }
 
 func splitForwardedForHops(values []string) []string {

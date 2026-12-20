@@ -29,6 +29,8 @@ type MethodSpec struct {
 	Name string
 	// Auth attaches the memoh.common.v1.method_auth option when non-nil; leave nil to omit it.
 	Auth *commonv1.MethodAuthRule
+	// Captcha attaches the memoh.common.v1.captcha option when non-nil; leave nil to omit it.
+	Captcha *commonv1.CaptchaRule
 	// ClientStreaming marks the method as client-streaming when true.
 	ClientStreaming bool
 	// ServerStreaming marks the method as server-streaming when true.
@@ -145,9 +147,14 @@ func buildMethodProto(tb testing.TB, svcName string, spec MethodSpec) *descripto
 	}
 
 	var methodOpts *descriptorpb.MethodOptions
-	if spec.Auth != nil {
+	if spec.Auth != nil || spec.Captcha != nil {
 		methodOpts = &descriptorpb.MethodOptions{}
-		proto.SetExtension(methodOpts, commonv1.E_MethodAuth, spec.Auth)
+		if spec.Auth != nil {
+			proto.SetExtension(methodOpts, commonv1.E_MethodAuth, spec.Auth)
+		}
+		if spec.Captcha != nil {
+			proto.SetExtension(methodOpts, commonv1.E_Captcha, spec.Captcha)
+		}
 	}
 
 	mp := &descriptorpb.MethodDescriptorProto{

@@ -45,6 +45,19 @@ message ErrorTrackingConfig {
   string tunnel = 7;
 }
 
+// CaptchaProvider advertises a public client-side captcha provider entry.
+message CaptchaProvider {
+  string provider = 1;
+  string site_key = 2;
+  string script_origin = 3;
+}
+
+// CaptchaConfig advertises enabled captcha providers in priority order and protected RPC procedures mapped to action names.
+message CaptchaConfig {
+  repeated CaptchaProvider providers = 1;
+  map<string, string> protected_procedures = 2;
+}
+
 // GetSiteMetaRequest queries public deployment edition and capability metadata.
 message GetSiteMetaRequest {}
 
@@ -56,6 +69,7 @@ message GetSiteMetaResponse {
   string default_locale = 4;
   repeated string supported_locales = 5;
   ErrorTrackingConfig error_tracking = 6;
+  CaptchaConfig captcha = 7;
 }
 
 // SiteService exposes public capability discovery metadata for clients.
