@@ -52,8 +52,12 @@ export interface SettingsNavItem {
   readonly id: string;
   readonly label: string;
   readonly icon: LucideIcon;
-  /** Renders the section content inside SettingsOverlay's Suspense boundary. */
-  readonly render: () => ReactNode;
+  /** Renders the section content inside SettingsOverlay's Suspense boundary. Required for route-backed sections; omit for action-only items using `onSelect`. */
+  readonly render?: () => ReactNode;
+  /** Optional click handler for action-only navigation entries (for example launching a host modal instead of switching settings sections). */
+  readonly onSelect?: () => void;
+  /** When true, show this entry only in the mobile settings index and omit it from the desktop settings sidebar. */
+  readonly mobileOnly?: boolean;
   /** Optional preloader invoked on tab hover/focus or when SettingsOverlay opens. */
   readonly preload?: () => void;
   /**
@@ -105,6 +109,10 @@ function isSettingsItemDenied(
   if (item.accessDenied) return true;
   if (!item.gate) return false;
   return !hasFeatureRoleAccess(item.gate, capabilities, currentRole);
+}
+
+function isRenderableSection(item: SettingsNavItem): item is SettingsNavItem & { readonly render: () => ReactNode } {
+  return typeof item.render === 'function' && !item.onSelect;
 }
 
 export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNavGroup[] {
@@ -237,17 +245,27 @@ export function SettingsOverlay({
     }
   }
 
-  const visibleGroups = groups
+  const visibleMobileGroups = groups
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => !isSettingsItemDenied(item, capabilities, currentRole)),
     }))
     .filter((group) => group.items.length > 0);
 
-  const visibleItems = visibleGroups.flatMap((group) => group.items);
+  const visibleDesktopGroups = visibleMobileGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => !item.mobileOnly),
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const visibleMobileItems = visibleMobileGroups.flatMap((group) => group.items);
+  const visibleDesktopItems = visibleDesktopGroups.flatMap((group) => group.items);
+  const renderableVisibleItems = visibleMobileItems.filter(isRenderableSection);
 
   const preloadVisibleSections = useEffectEvent(() => {
-    for (const item of visibleItems) {
+    const itemsToPreload = isMobile ? visibleMobileItems : visibleDesktopItems;
+    for (const item of itemsToPreload) {
       item.preload?.();
     }
     onPreloadSettings?.();
@@ -281,12 +299,17 @@ export function SettingsOverlay({
     : undefined;
 
   const isDenied = Boolean(
-    normalizedSection && (!requestedItem || isSettingsItemDenied(requestedItem, capabilities, currentRole)),
+    normalizedSection &&
+    (!requestedItem ||
+      !isRenderableSection(requestedItem) ||
+      isSettingsItemDenied(requestedItem, capabilities, currentRole)),
   );
 
   const activeItem = isDenied
     ? undefined
-    : (requestedItem ?? visibleItems.find((item) => item.id === DEFAULT_SETTINGS_SECTION) ?? visibleItems[0]);
+    : ((requestedItem && isRenderableSection(requestedItem) ? requestedItem : undefined) ??
+      renderableVisibleItems.find((item) => item.id === DEFAULT_SETTINGS_SECTION) ??
+      renderableVisibleItems[0]);
 
   const headerTitle = isDenied ? m.nav_settings() : (activeItem?.label ?? m.nav_settings());
   const hideVisibleTitle = !isDenied && activeItem?.id === 'about';
@@ -296,15 +319,23 @@ export function SettingsOverlay({
     onSelectSection(nextSection);
   }
 
+  function handleActivateItem(item: SettingsNavItem) {
+    if (item.onSelect) {
+      item.onSelect();
+      return;
+    }
+    handleSelectSection(item.id);
+  }
+
   const sidebar = (
     <div className="flex h-full flex-col overflow-y-auto px-3 py-3.5">
-      {visibleGroups.map((group, idx) => (
+      {visibleDesktopGroups.map((group, idx) => (
         <Fragment key={group.id}>
           {idx > 0 && <hr className="mx-2.5 my-2.5 h-px border-0 bg-line" />}
           <div className="flex flex-col gap-0.5">
             {group.items.map((item) => {
               const Icon = item.icon;
-              const isActive = !isDenied && item.id === activeItem?.id;
+              const isActive = !isDenied && !item.onSelect && item.id === activeItem?.id;
               return (
                 <button
                   key={item.id}
@@ -312,7 +343,7 @@ export function SettingsOverlay({
                   aria-current={isActive ? 'page' : undefined}
                   onMouseEnter={() => item.preload?.()}
                   onFocus={() => item.preload?.()}
-                  onClick={() => handleSelectSection(item.id)}
+                  onClick={() => handleActivateItem(item)}
                   className={cn(
                     'group/nav flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-[14px] font-normal outline-none select-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset enabled:active:bg-rail-selected',
                     isActive
@@ -385,7 +416,7 @@ export function SettingsOverlay({
         </div>
       )}
 
-      {visibleGroups.map((group) => (
+      {visibleMobileGroups.map((group) => (
         <GroupedCard key={group.id} mobile dividerInset="50px 1rem">
           {group.items.map((item) => {
             const Icon = item.icon;
@@ -393,7 +424,9 @@ export function SettingsOverlay({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => handleSelectSection(item.id)}
+                onMouseEnter={() => item.preload?.()}
+                onFocus={() => item.preload?.()}
+                onClick={() => handleActivateItem(item)}
                 className="relative flex min-h-[52px] w-full cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-[15.5px] font-normal text-ink outline-none select-none active:bg-hover-soft focus-visible:bg-hover-soft"
               >
                 <Icon size={20} strokeWidth={1.75} className="shrink-0 text-ink-2" aria-hidden="true" />

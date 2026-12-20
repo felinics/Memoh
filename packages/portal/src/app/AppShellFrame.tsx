@@ -50,6 +50,8 @@ export interface AppShellFrameProps {
   readonly settingsGroups?:
     | readonly SettingsNavGroup[]
     | ((ctx: AppShellSettingsContext) => readonly SettingsNavGroup[]);
+  /** Optional host-composed overlay dialogs rendered alongside SettingsOverlay. */
+  readonly extraOverlays?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
   /** Optional main region override; defaults to TanStack Router <Outlet />. */
   readonly children?: ReactNode;
   /** Optional hook invoked when switching teams from the shell. */
@@ -104,6 +106,7 @@ export function AppShellFrame({
   userMenuItems,
   userMenuSupportItems,
   settingsGroups,
+  extraOverlays,
   children,
   onTeamChanged,
   onLoggedOut,
@@ -185,6 +188,7 @@ export function AppShellFrame({
   const renderedUserMenuItems = typeof userMenuItems === 'function' ? userMenuItems(slotContext) : userMenuItems;
   const renderedSupportMenuItems =
     typeof userMenuSupportItems === 'function' ? userMenuSupportItems(slotContext) : userMenuSupportItems;
+  const renderedExtraOverlays = typeof extraOverlays === 'function' ? extraOverlays(slotContext) : extraOverlays;
 
   const toggleSettingsShortcut = useEffectEvent(() => {
     if (settingsOpen) {
@@ -342,6 +346,8 @@ export function AppShellFrame({
         onLogout={() => logoutMutation.mutateAsync()}
         loggingOut={logoutMutation.isPending}
       />
+
+      {renderedExtraOverlays}
     </div>
   );
 }

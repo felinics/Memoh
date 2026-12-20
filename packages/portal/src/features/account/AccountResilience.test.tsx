@@ -196,6 +196,7 @@ describe('Account settings resilience and UX edge cases', () => {
             id: 'sess_current',
             userAgentSummary: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/134.0',
             ipMasked: '10.0.0.1',
+            lastSeenAt: { seconds: 1_766_100_000n, nanos: 0 },
             isCurrent: true,
           },
         ],
@@ -209,6 +210,8 @@ describe('Account settings resilience and UX edge cases', () => {
 
     // Page 1 has only the current session, yet nextPageToken indicates other sessions exist.
     expect(await screen.findByText('Chrome, macOS')).toBeTruthy();
+    const currentDescription = screen.getByText(/^10\.0\.0\.1, /);
+    expect(currentDescription.textContent).not.toContain('·');
     expect(screen.getByRole('button', { name: 'Sign out other sessions' })).toBeTruthy();
 
     // Navigate to page 2, which has a single non-current session.

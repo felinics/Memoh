@@ -21,20 +21,27 @@ export {
   DialogBackdrop,
   DialogBody,
   DialogClose,
+  DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogHeader,
   DialogPopup,
   DialogPortal,
   DialogRoot,
   DialogTitle,
+  DialogTrigger,
   DialogViewport,
   type DialogBodyProps,
+  type DialogContentProps,
+  type DialogDescriptionProps,
   type DialogFooterProps,
+  type DialogHeaderProps,
   type DialogMobilePresentation,
   type DialogProps,
   type DialogSize,
+  type DialogTitleProps,
 } from './Dialog';
-export { EmptyState, type EmptyStateProps } from './EmptyState';
+export { EmptyState, PanePlaceholder, type EmptyStateProps, type PanePlaceholderProps } from './EmptyState';
 export {
   BorderlessFields,
   composerSurfaceClass,
@@ -48,11 +55,13 @@ export {
 } from './field-surface';
 export { FieldError, type FieldErrorProps } from './FieldError';
 export { FieldStack, FormStack, type FieldStackProps, type FormGap, type FormStackProps } from './FieldStack';
+export { FileDropOverlay, type FileDropOverlayBounds, type FileDropOverlayProps } from './FileDropOverlay';
+export { FileSheetIcon, resolveFileSheetKind, type FileSheetIconProps, type FileSheetKind } from './FileSheetIcon';
 export { createReturnFocusOnKeyboard, returnFocusOnKeyboard, type ReturnFocusOnKeyboardOptions } from './focus';
 export { GroupedCard, type GroupedCardProps } from './GroupedCard';
-export { IconButton, type IconButtonProps } from './IconButton';
+export { IconButton, type IconButtonProps, type IconButtonSize } from './IconButton';
 export { InlineCopyText, type InlineCopyTextProps } from './InlineCopyText';
-export { Input, Textarea, type InputProps, type TextareaProps } from './Input';
+export { Input, type InputProps } from './Input';
 export {
   InputOTP,
   InputOTPGroup,
@@ -93,6 +102,7 @@ export {
   PopoverTrigger,
   type PopoverContentProps,
 } from './Popover';
+export { ScrollArea, type ScrollAreaOverscroll, type ScrollAreaProps } from './ScrollArea';
 export { SecretInput, type SecretInputProps } from './SecretInput';
 export { Select, type SelectOption, type SelectProps, type SelectVariant } from './Select';
 export { Separator, type SeparatorProps } from './Separator';
@@ -101,7 +111,22 @@ export { Skeleton, type SkeletonProps } from './Skeleton';
 export { Spinner, type SpinnerProps } from './Spinner';
 export { SurfaceCard, type SurfaceCardProps } from './SurfaceCard';
 export { Switch, SwitchTrack, type SwitchProps, type SwitchTrackProps } from './Switch';
-export { SegmentedTabs, type SegmentedTabsProps, type SegmentedTabsSize, type TabItem } from './Tabs';
+export {
+  SegmentedTabs,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  type SegmentedTabsProps,
+  type SegmentedTabsSize,
+  type TabItem,
+  type TabsContentProps,
+  type TabsListProps,
+  type TabsProps,
+  type TabsTriggerProps,
+  type TabsVariant,
+} from './Tabs';
+export { Textarea, type TextareaProps, type TextareaVariant } from './Textarea';
 export {
   TOOLTIP_DELAY_DEFAULT,
   TOOLTIP_DELAY_PASSIVE,

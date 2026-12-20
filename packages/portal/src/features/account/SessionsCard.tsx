@@ -173,40 +173,45 @@ export function SessionsCard() {
                 aria-busy={sessionsQuery.isFetching || undefined}
                 className={cn('transition-opacity', sessionsQuery.isPlaceholderData && 'opacity-60')}
               >
-                {sessions.map((session) => (
-                  <SettingsRow
-                    key={session.id}
-                    leading={<Laptop size={15} className="text-ink-2" />}
-                    label={
-                      <span className="block truncate" title={session.userAgentSummary || session.id || undefined}>
-                        {formatSessionAgent(session.userAgentSummary, session.id)}
-                      </span>
-                    }
-                    description={
-                      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                        <span>{session.ipMasked || '—'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatDateTime(session.lastSeenAt ?? session.createdAt, locale)}</span>
-                      </span>
-                    }
-                  >
-                    {session.isCurrent ? (
-                      <Badge tone="accent" data-sentry-unmask="">
-                        {m.common_current()}
-                      </Badge>
-                    ) : (
-                      <Button
-                        variant="dangerGhost"
-                        size="sm"
-                        data-sentry-unmask=""
-                        disabled={sessionBusy}
-                        onClick={() => setRevokeTargetId(session.id)}
-                      >
-                        {m.account_revoke()}
-                      </Button>
-                    )}
-                  </SettingsRow>
-                ))}
+                {sessions.map((session) => {
+                  const subtitleParts: string[] = [];
+                  const ip = session.ipMasked.trim();
+                  if (ip) subtitleParts.push(ip);
+                  const activeTimestamp = session.lastSeenAt ?? session.createdAt;
+                  const formattedTime = activeTimestamp ? formatDateTime(activeTimestamp, locale) : '';
+                  if (formattedTime && formattedTime !== '—') {
+                    subtitleParts.push(formattedTime);
+                  }
+
+                  return (
+                    <SettingsRow
+                      key={session.id}
+                      leading={<Laptop size={15} className="text-ink-2" />}
+                      label={
+                        <span className="block truncate" title={session.userAgentSummary || session.id || undefined}>
+                          {formatSessionAgent(session.userAgentSummary, session.id)}
+                        </span>
+                      }
+                      description={subtitleParts.join(', ') || undefined}
+                    >
+                      {session.isCurrent ? (
+                        <Badge tone="accent" data-sentry-unmask="">
+                          {m.common_current()}
+                        </Badge>
+                      ) : (
+                        <Button
+                          variant="dangerGhost"
+                          size="sm"
+                          data-sentry-unmask=""
+                          disabled={sessionBusy}
+                          onClick={() => setRevokeTargetId(session.id)}
+                        >
+                          {m.account_revoke()}
+                        </Button>
+                      )}
+                    </SettingsRow>
+                  );
+                })}
               </div>
             )}
           </>

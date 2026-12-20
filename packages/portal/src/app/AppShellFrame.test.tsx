@@ -1,5 +1,5 @@
 import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
-import { MenuItem } from '@memoh/ui';
+import { MOBILE_VIEWPORT_MEDIA_QUERY, MenuItem } from '@memoh/ui';
 import { QueryClient } from '@tanstack/react-query';
 import {
   Outlet,
@@ -662,5 +662,80 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     await waitFor(() => {
       expect(router.state.location.href).toBe('/notifications?filter=unread');
     });
+  });
+
+  it('mounts extraOverlays alongside SettingsOverlay and restricts mobileOnly action items to the mobile settings index', async () => {
+    const user = userEvent.setup();
+    const onLaunchAction = vi.fn<() => void>();
+    const onPreloadAction = vi.fn<() => void>();
+
+    let isMobileViewport = false;
+    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query === MOBILE_VIEWPORT_MEDIA_QUERY ? isMobileViewport : false,
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    );
+
+    try {
+      const shellProps: AppShellFrameProps = {
+        extraOverlays: ({ activeTeamId }) => <div data-testid="host-overlay">overlay:{activeTeamId}</div>,
+        settingsGroups: ({ coreGroups }) =>
+          coreGroups.map((group) =>
+            group.id === 'system'
+              ? {
+                  ...group,
+                  items: [
+                    ...group.items,
+                    {
+                      id: 'quick-action',
+                      label: 'Quick Action',
+                      icon: Sparkles,
+                      mobileOnly: true,
+                      onSelect: onLaunchAction,
+                      preload: onPreloadAction,
+                    },
+                  ],
+                }
+              : group,
+          ),
+      };
+
+      // Desktop viewport: extraOverlays renders, mobileOnly item is hidden from desktop sidebar and not preloaded.
+      renderAppShellFrame({ initialEntry: '/settings/account', shellProps });
+      expect(await screen.findByTestId('host-overlay')).toBeTruthy();
+      expect(screen.getByTestId('host-overlay').textContent).toBe('overlay:team_1');
+      const desktopDialog = await screen.findByRole('dialog');
+      expect(within(desktopDialog).queryByRole('button', { name: 'Quick Action' })).toBeNull();
+      expect(onPreloadAction).not.toHaveBeenCalled();
+
+      cleanup();
+
+      // Mobile viewport: opening Settings via UserAccountMenu shows mobileOnly item and triggers onSelect without switching sections.
+      isMobileViewport = true;
+      renderAppShellFrame({ initialEntry: '/notifications', shellProps });
+      const mobileAccountBtn = await screen.findByRole('button', { name: 'Settings' });
+      await user.click(mobileAccountBtn);
+
+      const mobileDialog = await screen.findByRole('dialog');
+      const actionBtn = await within(mobileDialog).findByRole('button', { name: 'Quick Action' });
+      expect(onPreloadAction).toHaveBeenCalled();
+
+      await user.click(actionBtn);
+      expect(onLaunchAction).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('pathname').textContent).toBe('/settings/account');
+      expect(
+        mobileDialog.querySelector('[data-slot="modal-shell-mobile-stack"]')?.getAttribute('data-mobile-view'),
+      ).toBe('index');
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
   });
 });

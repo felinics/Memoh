@@ -1042,6 +1042,14 @@
       transition-duration: 220ms;
       transition-timing-function: var(--ease-drawer);
     }
+
+    .ui-dialog-popup[data-mobile-presentation='fullscreen'] {
+      transition: var(--phone-page-transition);
+    }
+    .ui-dialog-popup[data-mobile-presentation='fullscreen']:is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      transform: none;
+    }
   }
 
   /* Full Settings ModalShell popup: pure centered scale + fade (no vertical translateY), immediately interruptible */
