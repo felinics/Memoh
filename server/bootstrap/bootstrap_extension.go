@@ -95,6 +95,13 @@ func (r *liveIAMPort) ListUsersByEmailsGlobal(ctx context.Context, emails []stri
 	return r.mod.ListUsersByEmailsGlobal(ctx, emails)
 }
 
+func (r *liveIAMPort) ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]iampub.Team, error) {
+	if r.mod == nil {
+		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.ListTeamsBySlugsGlobal(ctx, slugs)
+}
+
 func (r *liveIAMPort) SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]iampub.Team, error) {
 	if r.mod == nil {
 		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")

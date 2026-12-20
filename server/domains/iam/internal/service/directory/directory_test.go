@@ -257,3 +257,40 @@ func TestResetUserMFAByEmailRemovesFactorsRevokesSessionsAndAlerts(t *testing.T)
 	_, err = svc.ResetUserMFAByEmail(t.Context(), "nobody@example.com", now)
 	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeUserNotFound)
 }
+
+func TestListTeamsBySlugsGlobalExactBatchMatch(t *testing.T) {
+	t.Parallel()
+
+	owner := iamtest.NewTestUser()
+	exact := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) { tm.Slug = "acme" })
+	deleted := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+		tm.Slug = "gone"
+		tm.Status = public.TeamDeleted
+	})
+	st := iamtest.NewMemStore()
+	st.Teams.SeedTeam(exact)
+	st.Teams.SeedTeam(deleted)
+	for i := range 15 {
+		sub := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+			tm.Slug = "acme-extra-" + string(rune('a'+i))
+		})
+		st.Teams.SeedTeam(sub)
+	}
+
+	var dir public.DirectoryReader = directory.New(directory.Deps{
+		SystemReader: &dbtest.FakeSystemReadRunner{},
+		Teams:        st.Teams,
+	})
+
+	hits, err := dir.ListTeamsBySlugsGlobal(t.Context(), []string{"  ACME ", "acme", "gone", "missing"})
+	if err != nil {
+		t.Fatalf("ListTeamsBySlugsGlobal: %v", err)
+	}
+	if len(hits) != 1 || hits[0].ID != exact.ID {
+		t.Fatalf("ListTeamsBySlugsGlobal = %+v, want only exact non-deleted team %s", hits, exact.ID)
+	}
+	empty, err := dir.ListTeamsBySlugsGlobal(t.Context(), []string{"", "   "})
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("ListTeamsBySlugsGlobal(blank) = (%+v, %v), want (nil, nil)", empty, err)
+	}
+}

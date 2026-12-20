@@ -35,6 +35,8 @@ type DirectoryReader interface {
 	GetUserByIDGlobal(ctx context.Context, userID UserID) (User, error)
 	// ListUsersByIDsGlobal batch-fetches customer user records keyed by UserID.
 	ListUsersByIDsGlobal(ctx context.Context, userIDs []UserID) (map[UserID]User, error)
+	// ListTeamsBySlugsGlobal batch-fetches non-deleted teams matching exact lowercased slugs outside tenant RLS scoping.
+	ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]Team, error)
 	// SearchTeamsAdmin searches teams by slug or display name substring bounded by limit.
 	SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]Team, error)
 }

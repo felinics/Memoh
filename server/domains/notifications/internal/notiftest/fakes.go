@@ -126,6 +126,10 @@ func (r *FakeDirectoryReader) ListUsersByIDsGlobal(ctx context.Context, ids []ia
 	return out, nil
 }
 
+func (*FakeDirectoryReader) ListTeamsBySlugsGlobal(context.Context, []string) ([]iampub.Team, error) {
+	return nil, nil
+}
+
 func (*FakeDirectoryReader) SearchTeamsAdmin(context.Context, string, int32) ([]iampub.Team, error) {
 	return nil, nil
 }

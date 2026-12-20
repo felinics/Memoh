@@ -1872,3 +1872,39 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 		t.Fatalf("override ExpectedPeers = %v, want [deps-peer]", overrideArgs.ExpectedPeers)
 	}
 }
+
+func TestBuildOverlayLiveIAMPortExposesListTeamsBySlugsGlobal(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "local"
+	cfg.Edge.AllowLocalPlainHTTP = true
+
+	var (
+		capturedPort iampub.DirectoryReader
+		earlyErr     error
+	)
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+			capturedPort = rt.IAM
+			_, earlyErr = capturedPort.ListTeamsBySlugsGlobal(t.Context(), []string{"acme"})
+			return bootstrap.Extension{}
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	if earlyErr == nil || !strings.Contains(earlyErr.Error(), "before bootstrap completed") {
+		t.Fatalf("ListTeamsBySlugsGlobal during BuildOverlay err = %v, want before-bootstrap error", earlyErr)
+	}
+	// After bootstrap completes, liveIAMPort delegates directly to iam.Module.ListTeamsBySlugsGlobal.
+	emptyHits, emptyErr := capturedPort.ListTeamsBySlugsGlobal(t.Context(), []string{"  ", ""})
+	if emptyErr != nil || len(emptyHits) != 0 {
+		t.Fatalf("ListTeamsBySlugsGlobal(blank slugs) = (%+v, %v), want (nil, nil)", emptyHits, emptyErr)
+	}
+	if _, err := capturedPort.ListTeamsBySlugsGlobal(t.Context(), []string{"acme"}); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("ListTeamsBySlugsGlobal after bootstrap without SystemReader err = %v, want not-configured error from iam.Module", err)
+	}
+}
