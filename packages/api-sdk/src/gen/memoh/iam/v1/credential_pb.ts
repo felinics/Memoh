@@ -7,7 +7,7 @@ import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_memoh_common_v1_options } from "../../common/v1/options_pb.js";
-import type { PersonalAccessToken, TeamAPIKey } from "./types_pb.js";
+import type { PersonalAccessToken, TenantAPIKey } from "./types_pb.js";
 import { file_memoh_iam_v1_types } from "./types_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -15,12 +15,12 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/v1/credential.proto.
  */
 export const file_memoh_iam_v1_credential: GenFile = /*@__PURE__*/
-  fileDesc("Ch1tZW1vaC9pYW0vdjEvY3JlZGVudGlhbC5wcm90bxIMbWVtb2guaWFtLnYxImcKF0NyZWF0ZVRlYW1BUElLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGc2NvcGVzGAIgAygJEi4KCmV4cGlyZXNfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlIKGENyZWF0ZVRlYW1BUElLZXlSZXNwb25zZRIlCgNrZXkYASABKAsyGC5tZW1vaC5pYW0udjEuVGVhbUFQSUtleRIPCgdyYXdfa2V5GAIgASgJImAKFkxpc3RUZWFtQVBJS2V5c1JlcXVlc3QSEAoIc3RhdHVzZXMYASADKAkSDQoFcXVlcnkYAiABKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkidAoXTGlzdFRlYW1BUElLZXlzUmVzcG9uc2USJwoFaXRlbXMYASADKAsyGC5tZW1vaC5pYW0udjEuVGVhbUFQSUtleRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIlcKF1JvdGF0ZVRlYW1BUElLZXlSZXF1ZXN0Eg4KBmtleV9pZBgBIAEoCRIaCg1ncmFjZV9zZWNvbmRzGAIgASgFSACIAQFCEAoOX2dyYWNlX3NlY29uZHMiUgoYUm90YXRlVGVhbUFQSUtleVJlc3BvbnNlEiUKA2tleRgBIAEoCzIYLm1lbW9oLmlhbS52MS5UZWFtQVBJS2V5Eg8KB3Jhd19rZXkYAiABKAkiKQoXUmV2b2tlVGVhbUFQSUtleVJlcXVlc3QSDgoGa2V5X2lkGAEgASgJIhoKGFJldm9rZVRlYW1BUElLZXlSZXNwb25zZSKIAQogQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIOCgZzY29wZXMYAiADKAkSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOc2NvcGVkX3RlYW1faWQYBCABKAkiaAohQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlEjAKBXRva2VuGAEgASgLMiEubWVtb2guaWFtLnYxLlBlcnNvbmFsQWNjZXNzVG9rZW4SEQoJcmF3X3Rva2VuGAIgASgJIoEBCh9MaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXF1ZXN0EhAKCHN0YXR1c2VzGAEgAygJEhYKDnNjb3BlZF90ZWFtX2lkGAIgASgJEg0KBXF1ZXJ5GAMgASgJEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJIoYBCiBMaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXNwb25zZRIwCgVpdGVtcxgBIAMoCzIhLm1lbW9oLmlhbS52MS5QZXJzb25hbEFjY2Vzc1Rva2VuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIXCg9wcmV2X3BhZ2VfdG9rZW4YAyABKAkiYgogUm90YXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QSEAoIdG9rZW5faWQYASABKAkSGgoNZ3JhY2Vfc2Vjb25kcxgCIAEoBUgAiAEBQhAKDl9ncmFjZV9zZWNvbmRzImgKIVJvdGF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZRIwCgV0b2tlbhgBIAEoCzIhLm1lbW9oLmlhbS52MS5QZXJzb25hbEFjY2Vzc1Rva2VuEhEKCXJhd190b2tlbhgCIAEoCSI0CiBSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuUmVxdWVzdBIQCgh0b2tlbl9pZBgBIAEoCSIjCiFSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuUmVzcG9uc2UiXwoZR2V0R3JhbnRhYmxlU2NvcGVzUmVxdWVzdBIqCgRraW5kGAEgASgOMhwubWVtb2guaWFtLnYxLkNyZWRlbnRpYWxLaW5kEhYKDnNjb3BlZF90ZWFtX2lkGAIgASgJIiwKGkdldEdyYW50YWJsZVNjb3Blc1Jlc3BvbnNlEg4KBnNjb3BlcxgBIAMoCSp+Cg5DcmVkZW50aWFsS2luZBIfChtDUkVERU5USUFMX0tJTkRfVU5TUEVDSUZJRUQQABIgChxDUkVERU5USUFMX0tJTkRfVEVBTV9BUElfS0VZEAESKQolQ1JFREVOVElBTF9LSU5EX1BFUlNPTkFMX0FDQ0VTU19UT0tFThACMs4JChFDcmVkZW50aWFsU2VydmljZRKFAQoSR2V0R3JhbnRhYmxlU2NvcGVzEicubWVtb2guaWFtLnYxLkdldEdyYW50YWJsZVNjb3Blc1JlcXVlc3QaKC5tZW1vaC5pYW0udjEuR2V0R3JhbnRhYmxlU2NvcGVzUmVzcG9uc2UiHJACAYq1GBUIAhABGAEiDWlhbTpzZWxmOnJlYWQSgAEKEENyZWF0ZVRlYW1BUElLZXkSJS5tZW1vaC5pYW0udjEuQ3JlYXRlVGVhbUFQSUtleVJlcXVlc3QaJi5tZW1vaC5pYW0udjEuQ3JlYXRlVGVhbUFQSUtleVJlc3BvbnNlIh2KtRgZCAIQAiITaWFtOnRlYW1fa2V5Om1hbmFnZRJ8Cg9MaXN0VGVhbUFQSUtleXMSJC5tZW1vaC5pYW0udjEuTGlzdFRlYW1BUElLZXlzUmVxdWVzdBolLm1lbW9oLmlhbS52MS5MaXN0VGVhbUFQSUtleXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINaWFtOnRlYW06cmVhZBKAAQoQUm90YXRlVGVhbUFQSUtleRIlLm1lbW9oLmlhbS52MS5Sb3RhdGVUZWFtQVBJS2V5UmVxdWVzdBomLm1lbW9oLmlhbS52MS5Sb3RhdGVUZWFtQVBJS2V5UmVzcG9uc2UiHYq1GBkIAhACIhNpYW06dGVhbV9rZXk6bWFuYWdlEoABChBSZXZva2VUZWFtQVBJS2V5EiUubWVtb2guaWFtLnYxLlJldm9rZVRlYW1BUElLZXlSZXF1ZXN0GiYubWVtb2guaWFtLnYxLlJldm9rZVRlYW1BUElLZXlSZXNwb25zZSIdirUYGQgCEAIiE2lhbTp0ZWFtX2tleTptYW5hZ2UShgEKGUNyZWF0ZVBlcnNvbmFsQWNjZXNzVG9rZW4SLi5tZW1vaC5pYW0udjEuQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QaLy5tZW1vaC5pYW0udjEuQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlIgiKtRgECAIQARKGAQoYTGlzdFBlcnNvbmFsQWNjZXNzVG9rZW5zEi0ubWVtb2guaWFtLnYxLkxpc3RQZXJzb25hbEFjY2Vzc1Rva2Vuc1JlcXVlc3QaLi5tZW1vaC5pYW0udjEuTGlzdFBlcnNvbmFsQWNjZXNzVG9rZW5zUmVzcG9uc2UiC5ACAYq1GAQIAhABEoYBChlSb3RhdGVQZXJzb25hbEFjY2Vzc1Rva2VuEi4ubWVtb2guaWFtLnYxLlJvdGF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0Gi8ubWVtb2guaWFtLnYxLlJvdGF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZSIIirUYBAgCEAEShgEKGVJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW4SLi5tZW1vaC5pYW0udjEuUmV2b2tlUGVyc29uYWxBY2Nlc3NUb2tlblJlcXVlc3QaLy5tZW1vaC5pYW0udjEuUmV2b2tlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlIgiKtRgECAIQARoGirUYAggBQjxaOmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9pYW0vdjE7aWFtdjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
+  fileDesc("Ch1tZW1vaC9pYW0vdjEvY3JlZGVudGlhbC5wcm90bxIMbWVtb2guaWFtLnYxImkKGUNyZWF0ZVRlbmFudEFQSUtleVJlcXVlc3QSDAoEbmFtZRgBIAEoCRIOCgZzY29wZXMYAiADKAkSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiVgoaQ3JlYXRlVGVuYW50QVBJS2V5UmVzcG9uc2USJwoDa2V5GAEgASgLMhoubWVtb2guaWFtLnYxLlRlbmFudEFQSUtleRIPCgdyYXdfa2V5GAIgASgJImIKGExpc3RUZW5hbnRBUElLZXlzUmVxdWVzdBIQCghzdGF0dXNlcxgBIAMoCRINCgVxdWVyeRgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJ4ChlMaXN0VGVuYW50QVBJS2V5c1Jlc3BvbnNlEikKBWl0ZW1zGAEgAygLMhoubWVtb2guaWFtLnYxLlRlbmFudEFQSUtleRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIlkKGVJvdGF0ZVRlbmFudEFQSUtleVJlcXVlc3QSDgoGa2V5X2lkGAEgASgJEhoKDWdyYWNlX3NlY29uZHMYAiABKAVIAIgBAUIQCg5fZ3JhY2Vfc2Vjb25kcyJWChpSb3RhdGVUZW5hbnRBUElLZXlSZXNwb25zZRInCgNrZXkYASABKAsyGi5tZW1vaC5pYW0udjEuVGVuYW50QVBJS2V5Eg8KB3Jhd19rZXkYAiABKAkiKwoZUmV2b2tlVGVuYW50QVBJS2V5UmVxdWVzdBIOCgZrZXlfaWQYASABKAkiHAoaUmV2b2tlVGVuYW50QVBJS2V5UmVzcG9uc2UiigEKIENyZWF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGc2NvcGVzGAIgAygJEi4KCmV4cGlyZXNfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhgKEHNjb3BlZF90ZW5hbnRfaWQYBCABKAkiaAohQ3JlYXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlEjAKBXRva2VuGAEgASgLMiEubWVtb2guaWFtLnYxLlBlcnNvbmFsQWNjZXNzVG9rZW4SEQoJcmF3X3Rva2VuGAIgASgJIoMBCh9MaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXF1ZXN0EhAKCHN0YXR1c2VzGAEgAygJEhgKEHNjb3BlZF90ZW5hbnRfaWQYAiABKAkSDQoFcXVlcnkYAyABKAkSEQoJcGFnZV9zaXplGAQgASgFEhIKCnBhZ2VfdG9rZW4YBSABKAkihgEKIExpc3RQZXJzb25hbEFjY2Vzc1Rva2Vuc1Jlc3BvbnNlEjAKBWl0ZW1zGAEgAygLMiEubWVtb2guaWFtLnYxLlBlcnNvbmFsQWNjZXNzVG9rZW4SFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSJiCiBSb3RhdGVQZXJzb25hbEFjY2Vzc1Rva2VuUmVxdWVzdBIQCgh0b2tlbl9pZBgBIAEoCRIaCg1ncmFjZV9zZWNvbmRzGAIgASgFSACIAQFCEAoOX2dyYWNlX3NlY29uZHMiaAohUm90YXRlUGVyc29uYWxBY2Nlc3NUb2tlblJlc3BvbnNlEjAKBXRva2VuGAEgASgLMiEubWVtb2guaWFtLnYxLlBlcnNvbmFsQWNjZXNzVG9rZW4SEQoJcmF3X3Rva2VuGAIgASgJIjQKIFJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0EhAKCHRva2VuX2lkGAEgASgJIiMKIVJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZSJhChlHZXRHcmFudGFibGVTY29wZXNSZXF1ZXN0EioKBGtpbmQYASABKA4yHC5tZW1vaC5pYW0udjEuQ3JlZGVudGlhbEtpbmQSGAoQc2NvcGVkX3RlbmFudF9pZBgCIAEoCSIsChpHZXRHcmFudGFibGVTY29wZXNSZXNwb25zZRIOCgZzY29wZXMYASADKAkqgAEKDkNyZWRlbnRpYWxLaW5kEh8KG0NSRURFTlRJQUxfS0lORF9VTlNQRUNJRklFRBAAEiIKHkNSRURFTlRJQUxfS0lORF9URU5BTlRfQVBJX0tFWRABEikKJUNSRURFTlRJQUxfS0lORF9QRVJTT05BTF9BQ0NFU1NfVE9LRU4QAjLvCQoRQ3JlZGVudGlhbFNlcnZpY2UShQEKEkdldEdyYW50YWJsZVNjb3BlcxInLm1lbW9oLmlhbS52MS5HZXRHcmFudGFibGVTY29wZXNSZXF1ZXN0GigubWVtb2guaWFtLnYxLkdldEdyYW50YWJsZVNjb3Blc1Jlc3BvbnNlIhyQAgGKtRgVCAIQARgBIg1pYW06c2VsZjpyZWFkEogBChJDcmVhdGVUZW5hbnRBUElLZXkSJy5tZW1vaC5pYW0udjEuQ3JlYXRlVGVuYW50QVBJS2V5UmVxdWVzdBooLm1lbW9oLmlhbS52MS5DcmVhdGVUZW5hbnRBUElLZXlSZXNwb25zZSIfirUYGwgCEAIiFWlhbTp0ZW5hbnRfa2V5Om1hbmFnZRKEAQoRTGlzdFRlbmFudEFQSUtleXMSJi5tZW1vaC5pYW0udjEuTGlzdFRlbmFudEFQSUtleXNSZXF1ZXN0GicubWVtb2guaWFtLnYxLkxpc3RUZW5hbnRBUElLZXlzUmVzcG9uc2UiHpACAYq1GBcIAhACGAEiD2lhbTp0ZW5hbnQ6cmVhZBKIAQoSUm90YXRlVGVuYW50QVBJS2V5EicubWVtb2guaWFtLnYxLlJvdGF0ZVRlbmFudEFQSUtleVJlcXVlc3QaKC5tZW1vaC5pYW0udjEuUm90YXRlVGVuYW50QVBJS2V5UmVzcG9uc2UiH4q1GBsIAhACIhVpYW06dGVuYW50X2tleTptYW5hZ2USiAEKElJldm9rZVRlbmFudEFQSUtleRInLm1lbW9oLmlhbS52MS5SZXZva2VUZW5hbnRBUElLZXlSZXF1ZXN0GigubWVtb2guaWFtLnYxLlJldm9rZVRlbmFudEFQSUtleVJlc3BvbnNlIh+KtRgbCAIQAiIVaWFtOnRlbmFudF9rZXk6bWFuYWdlEoYBChlDcmVhdGVQZXJzb25hbEFjY2Vzc1Rva2VuEi4ubWVtb2guaWFtLnYxLkNyZWF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0Gi8ubWVtb2guaWFtLnYxLkNyZWF0ZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZSIIirUYBAgCEAEShgEKGExpc3RQZXJzb25hbEFjY2Vzc1Rva2VucxItLm1lbW9oLmlhbS52MS5MaXN0UGVyc29uYWxBY2Nlc3NUb2tlbnNSZXF1ZXN0Gi4ubWVtb2guaWFtLnYxLkxpc3RQZXJzb25hbEFjY2Vzc1Rva2Vuc1Jlc3BvbnNlIguQAgGKtRgECAIQARKGAQoZUm90YXRlUGVyc29uYWxBY2Nlc3NUb2tlbhIuLm1lbW9oLmlhbS52MS5Sb3RhdGVQZXJzb25hbEFjY2Vzc1Rva2VuUmVxdWVzdBovLm1lbW9oLmlhbS52MS5Sb3RhdGVQZXJzb25hbEFjY2Vzc1Rva2VuUmVzcG9uc2UiCIq1GAQIAhABEoYBChlSZXZva2VQZXJzb25hbEFjY2Vzc1Rva2VuEi4ubWVtb2guaWFtLnYxLlJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXF1ZXN0Gi8ubWVtb2guaWFtLnYxLlJldm9rZVBlcnNvbmFsQWNjZXNzVG9rZW5SZXNwb25zZSIIirUYBAgCEAEaBoq1GAIIAUI8WjpnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvaWFtL3YxO2lhbXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
 
 /**
- * @generated from message memoh.iam.v1.CreateTeamAPIKeyRequest
+ * @generated from message memoh.iam.v1.CreateTenantAPIKeyRequest
  */
-export type CreateTeamAPIKeyRequest = Message<"memoh.iam.v1.CreateTeamAPIKeyRequest"> & {
+export type CreateTenantAPIKeyRequest = Message<"memoh.iam.v1.CreateTenantAPIKeyRequest"> & {
   /**
    * @generated from field: string name = 1;
    */
@@ -38,20 +38,20 @@ export type CreateTeamAPIKeyRequest = Message<"memoh.iam.v1.CreateTeamAPIKeyRequ
 };
 
 /**
- * Describes the message memoh.iam.v1.CreateTeamAPIKeyRequest.
- * Use `create(CreateTeamAPIKeyRequestSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.CreateTenantAPIKeyRequest.
+ * Use `create(CreateTenantAPIKeyRequestSchema)` to create a new message.
  */
-export const CreateTeamAPIKeyRequestSchema: GenMessage<CreateTeamAPIKeyRequest> = /*@__PURE__*/
+export const CreateTenantAPIKeyRequestSchema: GenMessage<CreateTenantAPIKeyRequest> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 0);
 
 /**
- * @generated from message memoh.iam.v1.CreateTeamAPIKeyResponse
+ * @generated from message memoh.iam.v1.CreateTenantAPIKeyResponse
  */
-export type CreateTeamAPIKeyResponse = Message<"memoh.iam.v1.CreateTeamAPIKeyResponse"> & {
+export type CreateTenantAPIKeyResponse = Message<"memoh.iam.v1.CreateTenantAPIKeyResponse"> & {
   /**
-   * @generated from field: memoh.iam.v1.TeamAPIKey key = 1;
+   * @generated from field: memoh.iam.v1.TenantAPIKey key = 1;
    */
-  key?: TeamAPIKey | undefined;
+  key?: TenantAPIKey | undefined;
 
   /**
    * Returned once; not available via list.
@@ -62,16 +62,16 @@ export type CreateTeamAPIKeyResponse = Message<"memoh.iam.v1.CreateTeamAPIKeyRes
 };
 
 /**
- * Describes the message memoh.iam.v1.CreateTeamAPIKeyResponse.
- * Use `create(CreateTeamAPIKeyResponseSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.CreateTenantAPIKeyResponse.
+ * Use `create(CreateTenantAPIKeyResponseSchema)` to create a new message.
  */
-export const CreateTeamAPIKeyResponseSchema: GenMessage<CreateTeamAPIKeyResponse> = /*@__PURE__*/
+export const CreateTenantAPIKeyResponseSchema: GenMessage<CreateTenantAPIKeyResponse> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 1);
 
 /**
- * @generated from message memoh.iam.v1.ListTeamAPIKeysRequest
+ * @generated from message memoh.iam.v1.ListTenantAPIKeysRequest
  */
-export type ListTeamAPIKeysRequest = Message<"memoh.iam.v1.ListTeamAPIKeysRequest"> & {
+export type ListTenantAPIKeysRequest = Message<"memoh.iam.v1.ListTenantAPIKeysRequest"> & {
   /**
    * @generated from field: repeated string statuses = 1;
    */
@@ -94,20 +94,20 @@ export type ListTeamAPIKeysRequest = Message<"memoh.iam.v1.ListTeamAPIKeysReques
 };
 
 /**
- * Describes the message memoh.iam.v1.ListTeamAPIKeysRequest.
- * Use `create(ListTeamAPIKeysRequestSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.ListTenantAPIKeysRequest.
+ * Use `create(ListTenantAPIKeysRequestSchema)` to create a new message.
  */
-export const ListTeamAPIKeysRequestSchema: GenMessage<ListTeamAPIKeysRequest> = /*@__PURE__*/
+export const ListTenantAPIKeysRequestSchema: GenMessage<ListTenantAPIKeysRequest> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 2);
 
 /**
- * @generated from message memoh.iam.v1.ListTeamAPIKeysResponse
+ * @generated from message memoh.iam.v1.ListTenantAPIKeysResponse
  */
-export type ListTeamAPIKeysResponse = Message<"memoh.iam.v1.ListTeamAPIKeysResponse"> & {
+export type ListTenantAPIKeysResponse = Message<"memoh.iam.v1.ListTenantAPIKeysResponse"> & {
   /**
-   * @generated from field: repeated memoh.iam.v1.TeamAPIKey items = 1;
+   * @generated from field: repeated memoh.iam.v1.TenantAPIKey items = 1;
    */
-  items: TeamAPIKey[];
+  items: TenantAPIKey[];
 
   /**
    * @generated from field: string next_page_token = 2;
@@ -121,16 +121,16 @@ export type ListTeamAPIKeysResponse = Message<"memoh.iam.v1.ListTeamAPIKeysRespo
 };
 
 /**
- * Describes the message memoh.iam.v1.ListTeamAPIKeysResponse.
- * Use `create(ListTeamAPIKeysResponseSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.ListTenantAPIKeysResponse.
+ * Use `create(ListTenantAPIKeysResponseSchema)` to create a new message.
  */
-export const ListTeamAPIKeysResponseSchema: GenMessage<ListTeamAPIKeysResponse> = /*@__PURE__*/
+export const ListTenantAPIKeysResponseSchema: GenMessage<ListTenantAPIKeysResponse> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 3);
 
 /**
- * @generated from message memoh.iam.v1.RotateTeamAPIKeyRequest
+ * @generated from message memoh.iam.v1.RotateTenantAPIKeyRequest
  */
-export type RotateTeamAPIKeyRequest = Message<"memoh.iam.v1.RotateTeamAPIKeyRequest"> & {
+export type RotateTenantAPIKeyRequest = Message<"memoh.iam.v1.RotateTenantAPIKeyRequest"> & {
   /**
    * @generated from field: string key_id = 1;
    */
@@ -145,20 +145,20 @@ export type RotateTeamAPIKeyRequest = Message<"memoh.iam.v1.RotateTeamAPIKeyRequ
 };
 
 /**
- * Describes the message memoh.iam.v1.RotateTeamAPIKeyRequest.
- * Use `create(RotateTeamAPIKeyRequestSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.RotateTenantAPIKeyRequest.
+ * Use `create(RotateTenantAPIKeyRequestSchema)` to create a new message.
  */
-export const RotateTeamAPIKeyRequestSchema: GenMessage<RotateTeamAPIKeyRequest> = /*@__PURE__*/
+export const RotateTenantAPIKeyRequestSchema: GenMessage<RotateTenantAPIKeyRequest> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 4);
 
 /**
- * @generated from message memoh.iam.v1.RotateTeamAPIKeyResponse
+ * @generated from message memoh.iam.v1.RotateTenantAPIKeyResponse
  */
-export type RotateTeamAPIKeyResponse = Message<"memoh.iam.v1.RotateTeamAPIKeyResponse"> & {
+export type RotateTenantAPIKeyResponse = Message<"memoh.iam.v1.RotateTenantAPIKeyResponse"> & {
   /**
-   * @generated from field: memoh.iam.v1.TeamAPIKey key = 1;
+   * @generated from field: memoh.iam.v1.TenantAPIKey key = 1;
    */
-  key?: TeamAPIKey | undefined;
+  key?: TenantAPIKey | undefined;
 
   /**
    * Returned once; not available via list.
@@ -169,16 +169,16 @@ export type RotateTeamAPIKeyResponse = Message<"memoh.iam.v1.RotateTeamAPIKeyRes
 };
 
 /**
- * Describes the message memoh.iam.v1.RotateTeamAPIKeyResponse.
- * Use `create(RotateTeamAPIKeyResponseSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.RotateTenantAPIKeyResponse.
+ * Use `create(RotateTenantAPIKeyResponseSchema)` to create a new message.
  */
-export const RotateTeamAPIKeyResponseSchema: GenMessage<RotateTeamAPIKeyResponse> = /*@__PURE__*/
+export const RotateTenantAPIKeyResponseSchema: GenMessage<RotateTenantAPIKeyResponse> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 5);
 
 /**
- * @generated from message memoh.iam.v1.RevokeTeamAPIKeyRequest
+ * @generated from message memoh.iam.v1.RevokeTenantAPIKeyRequest
  */
-export type RevokeTeamAPIKeyRequest = Message<"memoh.iam.v1.RevokeTeamAPIKeyRequest"> & {
+export type RevokeTenantAPIKeyRequest = Message<"memoh.iam.v1.RevokeTenantAPIKeyRequest"> & {
   /**
    * @generated from field: string key_id = 1;
    */
@@ -186,23 +186,23 @@ export type RevokeTeamAPIKeyRequest = Message<"memoh.iam.v1.RevokeTeamAPIKeyRequ
 };
 
 /**
- * Describes the message memoh.iam.v1.RevokeTeamAPIKeyRequest.
- * Use `create(RevokeTeamAPIKeyRequestSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.RevokeTenantAPIKeyRequest.
+ * Use `create(RevokeTenantAPIKeyRequestSchema)` to create a new message.
  */
-export const RevokeTeamAPIKeyRequestSchema: GenMessage<RevokeTeamAPIKeyRequest> = /*@__PURE__*/
+export const RevokeTenantAPIKeyRequestSchema: GenMessage<RevokeTenantAPIKeyRequest> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 6);
 
 /**
- * @generated from message memoh.iam.v1.RevokeTeamAPIKeyResponse
+ * @generated from message memoh.iam.v1.RevokeTenantAPIKeyResponse
  */
-export type RevokeTeamAPIKeyResponse = Message<"memoh.iam.v1.RevokeTeamAPIKeyResponse"> & {
+export type RevokeTenantAPIKeyResponse = Message<"memoh.iam.v1.RevokeTenantAPIKeyResponse"> & {
 };
 
 /**
- * Describes the message memoh.iam.v1.RevokeTeamAPIKeyResponse.
- * Use `create(RevokeTeamAPIKeyResponseSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.RevokeTenantAPIKeyResponse.
+ * Use `create(RevokeTenantAPIKeyResponseSchema)` to create a new message.
  */
-export const RevokeTeamAPIKeyResponseSchema: GenMessage<RevokeTeamAPIKeyResponse> = /*@__PURE__*/
+export const RevokeTenantAPIKeyResponseSchema: GenMessage<RevokeTenantAPIKeyResponse> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_credential, 7);
 
 /**
@@ -225,9 +225,9 @@ export type CreatePersonalAccessTokenRequest = Message<"memoh.iam.v1.CreatePerso
   expiresAt?: Timestamp | undefined;
 
   /**
-   * @generated from field: string scoped_team_id = 4;
+   * @generated from field: string scoped_tenant_id = 4;
    */
-  scopedTeamId: string;
+  scopedTenantId: string;
 };
 
 /**
@@ -271,9 +271,9 @@ export type ListPersonalAccessTokensRequest = Message<"memoh.iam.v1.ListPersonal
   statuses: string[];
 
   /**
-   * @generated from field: string scoped_team_id = 2;
+   * @generated from field: string scoped_tenant_id = 2;
    */
-  scopedTeamId: string;
+  scopedTenantId: string;
 
   /**
    * @generated from field: string query = 3;
@@ -413,11 +413,11 @@ export type GetGrantableScopesRequest = Message<"memoh.iam.v1.GetGrantableScopes
   kind: CredentialKind;
 
   /**
-   * Optional team ID limiting grantable scope evaluation for PERSONAL_ACCESS_TOKEN; ignored for TEAM_API_KEY.
+   * Optional tenant ID limiting grantable scope evaluation for PERSONAL_ACCESS_TOKEN; ignored for TENANT_API_KEY.
    *
-   * @generated from field: string scoped_team_id = 2;
+   * @generated from field: string scoped_tenant_id = 2;
    */
-  scopedTeamId: string;
+  scopedTenantId: string;
 };
 
 /**
@@ -456,9 +456,9 @@ export enum CredentialKind {
   UNSPECIFIED = 0,
 
   /**
-   * @generated from enum value: CREDENTIAL_KIND_TEAM_API_KEY = 1;
+   * @generated from enum value: CREDENTIAL_KIND_TENANT_API_KEY = 1;
    */
-  TEAM_API_KEY = 1,
+  TENANT_API_KEY = 1,
 
   /**
    * @generated from enum value: CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN = 2;
@@ -473,7 +473,7 @@ export const CredentialKindSchema: GenEnum<CredentialKind> = /*@__PURE__*/
   enumDesc(file_memoh_iam_v1_credential, 0);
 
 /**
- * CredentialService exposes team API key and personal access token lifecycle RPCs.
+ * CredentialService exposes tenant API key and personal access token lifecycle RPCs.
  *
  * @generated from service memoh.iam.v1.CredentialService
  */
@@ -487,36 +487,36 @@ export const CredentialService: GenService<{
     output: typeof GetGrantableScopesResponseSchema;
   },
   /**
-   * @generated from rpc memoh.iam.v1.CredentialService.CreateTeamAPIKey
+   * @generated from rpc memoh.iam.v1.CredentialService.CreateTenantAPIKey
    */
-  createTeamAPIKey: {
+  createTenantAPIKey: {
     methodKind: "unary";
-    input: typeof CreateTeamAPIKeyRequestSchema;
-    output: typeof CreateTeamAPIKeyResponseSchema;
+    input: typeof CreateTenantAPIKeyRequestSchema;
+    output: typeof CreateTenantAPIKeyResponseSchema;
   },
   /**
-   * @generated from rpc memoh.iam.v1.CredentialService.ListTeamAPIKeys
+   * @generated from rpc memoh.iam.v1.CredentialService.ListTenantAPIKeys
    */
-  listTeamAPIKeys: {
+  listTenantAPIKeys: {
     methodKind: "unary";
-    input: typeof ListTeamAPIKeysRequestSchema;
-    output: typeof ListTeamAPIKeysResponseSchema;
+    input: typeof ListTenantAPIKeysRequestSchema;
+    output: typeof ListTenantAPIKeysResponseSchema;
   },
   /**
-   * @generated from rpc memoh.iam.v1.CredentialService.RotateTeamAPIKey
+   * @generated from rpc memoh.iam.v1.CredentialService.RotateTenantAPIKey
    */
-  rotateTeamAPIKey: {
+  rotateTenantAPIKey: {
     methodKind: "unary";
-    input: typeof RotateTeamAPIKeyRequestSchema;
-    output: typeof RotateTeamAPIKeyResponseSchema;
+    input: typeof RotateTenantAPIKeyRequestSchema;
+    output: typeof RotateTenantAPIKeyResponseSchema;
   },
   /**
-   * @generated from rpc memoh.iam.v1.CredentialService.RevokeTeamAPIKey
+   * @generated from rpc memoh.iam.v1.CredentialService.RevokeTenantAPIKey
    */
-  revokeTeamAPIKey: {
+  revokeTenantAPIKey: {
     methodKind: "unary";
-    input: typeof RevokeTeamAPIKeyRequestSchema;
-    output: typeof RevokeTeamAPIKeyResponseSchema;
+    input: typeof RevokeTenantAPIKeyRequestSchema;
+    output: typeof RevokeTenantAPIKeyResponseSchema;
   },
   /**
    * @generated from rpc memoh.iam.v1.CredentialService.CreatePersonalAccessToken

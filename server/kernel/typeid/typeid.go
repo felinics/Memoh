@@ -27,7 +27,7 @@ var decMap = func() [256]byte {
 	return m
 }()
 
-// Prefix binds a compile-time resource type to its lowercase ASCII prefix (e.g. "tm", "usr").
+// Prefix binds a compile-time resource type to its lowercase ASCII prefix (e.g. "tnt", "usr").
 type Prefix interface {
 	// Prefix returns the lowercase ASCII resource prefix (without trailing underscore).
 	Prefix() string

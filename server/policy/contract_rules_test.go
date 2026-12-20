@@ -62,13 +62,13 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 					Captcha: &commonv1.CaptchaRule{Action: "account_human_action"},
 				},
 				{
-					Name: "TeamHumanCaptcha",
+					Name: "TenantHumanCaptcha",
 					Auth: &commonv1.MethodAuthRule{
 						Auth:       commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-						Scope:      commonv1.AuthScope_AUTH_SCOPE_TEAM,
-						Permission: "iam:team:write",
+						Scope:      commonv1.AuthScope_AUTH_SCOPE_TENANT,
+						Permission: "iam:tenant:write",
 					},
-					Captcha: &commonv1.CaptchaRule{Action: "team_human_action"},
+					Captcha: &commonv1.CaptchaRule{Action: "tenant_human_action"},
 				},
 				{
 					Name: "MachineAccount",
@@ -80,12 +80,12 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 					},
 				},
 				{
-					Name: "TeamOp",
+					Name: "TenantOp",
 					Auth: &commonv1.MethodAuthRule{
 						Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-						Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+						Scope:        commonv1.AuthScope_AUTH_SCOPE_TENANT,
 						AllowMachine: true,
-						Permission:   "iam:team:read",
+						Permission:   "iam:tenant:read",
 					},
 				},
 			},
@@ -151,7 +151,7 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 			name:    "rejects_public_with_permission",
 			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
 			methods: []rpckittest.MethodSpec{
-				{Name: "BadPublic", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, Permission: "iam:team:read"}},
+				{Name: "BadPublic", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, Permission: "iam:tenant:read"}},
 			},
 		},
 		{
@@ -165,7 +165,7 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 			name:    "rejects_staff_with_allow_machine_or_non_staff_perm",
 			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_STAFF},
 			methods: []rpckittest.MethodSpec{
-				{Name: "BadStaff", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "iam:team:read"}},
+				{Name: "BadStaff", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "iam:tenant:read"}},
 			},
 		},
 		{
@@ -190,14 +190,14 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 			},
 		},
 		{
-			name:    "rejects_customer_team_with_reserved_authenticated_permission",
+			name:    "rejects_customer_tenant_with_reserved_authenticated_permission",
 			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
 			methods: []rpckittest.MethodSpec{
 				{
-					Name: "BadTeam",
+					Name: "BadTenant",
 					Auth: &commonv1.MethodAuthRule{
 						Auth:       commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-						Scope:      commonv1.AuthScope_AUTH_SCOPE_TEAM,
+						Scope:      commonv1.AuthScope_AUTH_SCOPE_TENANT,
 						Permission: "authenticated",
 					},
 				},
@@ -220,18 +220,18 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 			},
 		},
 		{
-			name:    "rejects_captcha_on_allow_machine_team_method",
+			name:    "rejects_captcha_on_allow_machine_tenant_method",
 			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
 			methods: []rpckittest.MethodSpec{
 				{
-					Name: "BadMachineTeamCaptcha",
+					Name: "BadMachineTenantCaptcha",
 					Auth: &commonv1.MethodAuthRule{
 						Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-						Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+						Scope:        commonv1.AuthScope_AUTH_SCOPE_TENANT,
 						AllowMachine: true,
-						Permission:   "iam:team:write",
+						Permission:   "iam:tenant:write",
 					},
-					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_team"},
+					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_tenant"},
 				},
 			},
 		},

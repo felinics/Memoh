@@ -14,7 +14,7 @@ import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
-import { removeUserLastTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { removeUserLastTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { isBlockingPreconditionError } from './preconditions';
 
 export function DangerZoneCard() {
@@ -31,8 +31,8 @@ export function DangerZoneCard() {
     async onSuccess() {
       const userId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
       setConfirmOpen(false);
-      removeUserLastTeamId(userId);
-      setActiveTeamId(null);
+      removeUserLastTenantId(userId);
+      setActiveTenantId(null);
       clearPendingMfaChallenge();
       setErrorTrackingPrincipal(null);
       queryClient.clear();

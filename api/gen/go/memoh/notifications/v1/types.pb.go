@@ -180,7 +180,7 @@ type InboxItem struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	RecipientUserId string                 `protobuf:"bytes,2,opt,name=recipient_user_id,json=recipientUserId,proto3" json:"recipient_user_id,omitempty"`
-	ScopeTeamId     *string                `protobuf:"bytes,3,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId   *string                `protobuf:"bytes,3,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	Category        string                 `protobuf:"bytes,4,opt,name=category,proto3" json:"category,omitempty"`
 	Severity        Severity               `protobuf:"varint,5,opt,name=severity,proto3,enum=memoh.notifications.v1.Severity" json:"severity,omitempty"`
 	Title           string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
@@ -237,9 +237,9 @@ func (x *InboxItem) GetRecipientUserId() string {
 	return ""
 }
 
-func (x *InboxItem) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *InboxItem) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -384,7 +384,7 @@ type CategoryPreference struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Category      string                 `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
 	OptOutPolicy  OptOutPolicy           `protobuf:"varint,2,opt,name=opt_out_policy,json=optOutPolicy,proto3,enum=memoh.notifications.v1.OptOutPolicy" json:"opt_out_policy,omitempty"`
-	ScopeTeamId   *string                `protobuf:"bytes,3,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId *string                `protobuf:"bytes,3,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	Channels      []*ChannelPreference   `protobuf:"bytes,4,rep,name=channels,proto3" json:"channels,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -434,9 +434,9 @@ func (x *CategoryPreference) GetOptOutPolicy() OptOutPolicy {
 	return OptOutPolicy_OPT_OUT_POLICY_UNSPECIFIED
 }
 
-func (x *CategoryPreference) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *CategoryPreference) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -551,11 +551,11 @@ var File_memoh_notifications_v1_types_proto protoreflect.FileDescriptor
 
 const file_memoh_notifications_v1_types_proto_rawDesc = "" +
 	"\n" +
-	"\"memoh/notifications/v1/types.proto\x12\x16memoh.notifications.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc4\x03\n" +
+	"\"memoh/notifications/v1/types.proto\x12\x16memoh.notifications.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xca\x03\n" +
 	"\tInboxItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
-	"\x11recipient_user_id\x18\x02 \x01(\tR\x0frecipientUserId\x12'\n" +
-	"\rscope_team_id\x18\x03 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01\x12\x1a\n" +
+	"\x11recipient_user_id\x18\x02 \x01(\tR\x0frecipientUserId\x12+\n" +
+	"\x0fscope_tenant_id\x18\x03 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01\x12\x1a\n" +
 	"\bcategory\x18\x04 \x01(\tR\bcategory\x12<\n" +
 	"\bseverity\x18\x05 \x01(\x0e2 .memoh.notifications.v1.SeverityR\bseverity\x12\x14\n" +
 	"\x05title\x18\x06 \x01(\tR\x05title\x12\x12\n" +
@@ -566,8 +566,8 @@ const file_memoh_notifications_v1_types_proto_rawDesc = "" +
 	"created_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x123\n" +
 	"\aread_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\x12\x16\n" +
-	"\x06locale\x18\v \x01(\tR\x06localeB\x10\n" +
-	"\x0e_scope_team_idB\x0e\n" +
+	"\x06locale\x18\v \x01(\tR\x06localeB\x12\n" +
+	"\x10_scope_tenant_idB\x0e\n" +
 	"\f_action_path\"\xc9\x01\n" +
 	"\x11ChannelPreference\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x12\x18\n" +
@@ -575,13 +575,13 @@ const file_memoh_notifications_v1_types_proto_rawDesc = "" +
 	"\x0fdefault_enabled\x18\x03 \x01(\bR\x0edefaultEnabled\x12\x1c\n" +
 	"\tinherited\x18\x04 \x01(\bR\tinherited\x129\n" +
 	"\n" +
-	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xfe\x01\n" +
+	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x84\x02\n" +
 	"\x12CategoryPreference\x12\x1a\n" +
 	"\bcategory\x18\x01 \x01(\tR\bcategory\x12J\n" +
-	"\x0eopt_out_policy\x18\x02 \x01(\x0e2$.memoh.notifications.v1.OptOutPolicyR\foptOutPolicy\x12'\n" +
-	"\rscope_team_id\x18\x03 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01\x12E\n" +
-	"\bchannels\x18\x04 \x03(\v2).memoh.notifications.v1.ChannelPreferenceR\bchannelsB\x10\n" +
-	"\x0e_scope_team_id\"\xa0\x01\n" +
+	"\x0eopt_out_policy\x18\x02 \x01(\x0e2$.memoh.notifications.v1.OptOutPolicyR\foptOutPolicy\x12+\n" +
+	"\x0fscope_tenant_id\x18\x03 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01\x12E\n" +
+	"\bchannels\x18\x04 \x03(\v2).memoh.notifications.v1.ChannelPreferenceR\bchannelsB\x12\n" +
+	"\x10_scope_tenant_id\"\xa0\x01\n" +
 	"\x16ChannelPreferencePatch\x12\x1a\n" +
 	"\bcategory\x18\x01 \x01(\tR\bcategory\x12\x18\n" +
 	"\achannel\x18\x02 \x01(\tR\achannel\x12\x1a\n" +

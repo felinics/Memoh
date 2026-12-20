@@ -1,15 +1,15 @@
 import { timestampFromDate, type Timestamp } from '@bufbuild/protobuf/wkt';
 
-export const TEAM_API_KEY_DEFAULT_SCOPES = ['iam:team:read'] as const;
-export const PAT_DEFAULT_SCOPES = ['iam:self:read', 'iam:team:read'] as const;
+export const TENANT_API_KEY_DEFAULT_SCOPES = ['iam:tenant:read'] as const;
+export const PAT_DEFAULT_SCOPES = ['iam:self:read', 'iam:tenant:read'] as const;
 
-export const TEAM_API_KEY_EXPIRY_OPTIONS = ['never', '30d', '90d', '365d'] as const;
-export type TeamApiKeyExpiryOption = (typeof TEAM_API_KEY_EXPIRY_OPTIONS)[number];
+export const TENANT_API_KEY_EXPIRY_OPTIONS = ['never', '30d', '90d', '365d'] as const;
+export type TenantApiKeyExpiryOption = (typeof TENANT_API_KEY_EXPIRY_OPTIONS)[number];
 
 export const PAT_EXPIRY_OPTIONS = ['30d', '90d', '180d', '365d'] as const;
 export type PatExpiryOption = (typeof PAT_EXPIRY_OPTIONS)[number];
 
-export type CredentialExpiryOption = TeamApiKeyExpiryOption | PatExpiryOption;
+export type CredentialExpiryOption = TenantApiKeyExpiryOption | PatExpiryOption;
 
 export const MAX_VISIBLE_SCOPE_BADGES = 3;
 

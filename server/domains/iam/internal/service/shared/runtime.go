@@ -132,7 +132,7 @@ func (g *RateGuard) PublicEmailLimit() int64 { return g.settings.PublicEmailOrDe
 // AuthActionLimit returns the configured authenticated auth-action rate limit.
 func (g *RateGuard) AuthActionLimit() int64 { return g.settings.AuthActionOrDefault() }
 
-// InviteLimit returns the configured team invitation rate limit.
+// InviteLimit returns the configured tenant invitation rate limit.
 func (g *RateGuard) InviteLimit() int64 { return g.settings.InviteOrDefault() }
 
 // NewOutboundMailer constructs an OutboundMailer from an optional SPI adapter, job enqueuer, and logger.
@@ -221,12 +221,12 @@ func (m *OutboundMailer) EnqueueSecurityAlertTx(ctx context.Context, tx db.Write
 	return m.insertItemsTx(ctx, tx, operation, []jobs.BatchItem{item})
 }
 
-// EnqueueTeamInvitationTx prepares and atomically enqueues a TeamInvitationMail inside tx.
-func (m *OutboundMailer) EnqueueTeamInvitationTx(ctx context.Context, tx db.WriteTx, operation string, mail iamspi.TeamInvitationMail) error {
+// EnqueueTenantInvitationTx prepares and atomically enqueues a TenantInvitationMail inside tx.
+func (m *OutboundMailer) EnqueueTenantInvitationTx(ctx context.Context, tx db.WriteTx, operation string, mail iamspi.TenantInvitationMail) error {
 	if err := m.requireReady(ctx, operation); err != nil {
 		return err
 	}
-	item, err := m.mailer.PrepareTeamInvitation(ctx, mail)
+	item, err := m.mailer.PrepareTenantInvitation(ctx, mail)
 	if err != nil {
 		m.logPrepareFailed(ctx, operation, mail.DedupKey, err)
 		return err

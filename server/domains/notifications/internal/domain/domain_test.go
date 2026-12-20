@@ -19,11 +19,11 @@ func TestNewInboxItemValidationAndExplicitSeverity(t *testing.T) {
 
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	item, err := domain.NewInboxItem(public.CreateInboxItemInput{
 		RecipientUserID: userID,
-		ScopeTeamID:     &teamID,
+		ScopeTenantID:   &tenantID,
 		Category:        public.CategorySecurity,
 		Severity:        public.SeverityCritical,
 		Locale:          public.LocaleEnUS,
@@ -43,25 +43,25 @@ func TestNewInboxItemValidationAndExplicitSeverity(t *testing.T) {
 	if item.ActionPath != "/settings/security?tab=passkeys" {
 		t.Fatalf("action_path = %q", item.ActionPath)
 	}
-	if item.ScopeTeamID == nil || *item.ScopeTeamID != teamID {
-		t.Fatalf("scope_team_id = %v, want %v", item.ScopeTeamID, teamID)
+	if item.ScopeTenantID == nil || *item.ScopeTenantID != tenantID {
+		t.Fatalf("scope_tenant_id = %v, want %v", item.ScopeTenantID, tenantID)
 	}
 
-	// Zero UUID scope_team_id normalizes to nil.
+	// Zero UUID scope_tenant_id normalizes to nil.
 	nilUUID := uuid.Nil()
 	globalItem, err := domain.NewInboxItem(public.CreateInboxItemInput{
 		RecipientUserID: userID,
-		ScopeTeamID:     &nilUUID,
+		ScopeTenantID:   &nilUUID,
 		Category:        public.CategorySystem,
 		Severity:        public.SeverityInfo,
 		Title:           "Hello",
 		Body:            "World",
 	}, public.LocaleEnUS, now)
 	if err != nil {
-		t.Fatalf("NewInboxItem with zero ScopeTeamID failed: %v", err)
+		t.Fatalf("NewInboxItem with zero ScopeTenantID failed: %v", err)
 	}
-	if globalItem.ScopeTeamID != nil {
-		t.Fatalf("expected nil ScopeTeamID for zero UUID, got %v", globalItem.ScopeTeamID)
+	if globalItem.ScopeTenantID != nil {
+		t.Fatalf("expected nil ScopeTenantID for zero UUID, got %v", globalItem.ScopeTenantID)
 	}
 
 	// Missing severity must fail explicitly (no silent INFO fallback).
@@ -256,7 +256,7 @@ func TestUserPreferences4NFInheritanceAndSingleChannelIsolation(t *testing.T) {
 
 	const chPush public.Channel = "push"
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	t1 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	t2 := t1.Add(time.Hour)
 
@@ -272,7 +272,7 @@ func TestUserPreferences4NFInheritanceAndSingleChannelIsolation(t *testing.T) {
 		t.Fatalf("NewChannelRegistry: %v", err)
 	}
 
-	// Global row disables ACCOUNT/in_app; team row re-enables ACCOUNT/in_app while leaving ACCOUNT/push inherited.
+	// Global row disables ACCOUNT/in_app; tenant row re-enables ACCOUNT/in_app while leaving ACCOUNT/push inherited.
 	rows := []public.ChannelPreferenceEntry{
 		{
 			ID:        uuid.NewV7(),
@@ -283,22 +283,22 @@ func TestUserPreferences4NFInheritanceAndSingleChannelIsolation(t *testing.T) {
 			UpdatedAt: t1,
 		},
 		{
-			ID:          uuid.NewV7(),
-			UserID:      userID,
-			ScopeTeamID: &teamID,
-			Category:    public.CategoryAccount,
-			Channel:     public.ChannelInApp,
-			Enabled:     true,
-			UpdatedAt:   t2,
+			ID:            uuid.NewV7(),
+			UserID:        userID,
+			ScopeTenantID: &tenantID,
+			Category:      public.CategoryAccount,
+			Channel:       public.ChannelInApp,
+			Enabled:       true,
+			UpdatedAt:     t2,
 		},
 	}
 
-	agg, err := domain.NewUserPreferences(userID, &teamID, cats, channels, rows)
+	agg, err := domain.NewUserPreferences(userID, &tenantID, cats, channels, rows)
 	if err != nil {
 		t.Fatalf("NewUserPreferences: %v", err)
 	}
 
-	// Team scope sees team override for in_app (not inherited) and default for push (inherited).
+	// Tenant scope sees tenant override for in_app (not inherited) and default for push (inherited).
 	inAppView := findChannelView(t, agg.Views(), public.CategoryAccount, public.ChannelInApp)
 	if !inAppView.Enabled || inAppView.Inherited || inAppView.UpdatedAt == nil || !inAppView.UpdatedAt.Equal(t2) {
 		t.Fatalf("unexpected ACCOUNT/in_app view: %+v", inAppView)
@@ -329,7 +329,7 @@ func TestUserPreferences4NFInheritanceAndSingleChannelIsolation(t *testing.T) {
 		t.Fatalf("expected 0 deletes, got %+v", plan.Deletes)
 	}
 
-	// Reset ACCOUNT/in_app at team scope: effective value falls back to global row (false)!
+	// Reset ACCOUNT/in_app at tenant scope: effective value falls back to global row (false)!
 	resetPlan, err := agg.ApplyPatches([]public.ChannelPreferencePatch{{
 		Category:       public.CategoryAccount,
 		Channel:        public.ChannelInApp,
@@ -346,15 +346,15 @@ func TestUserPreferences4NFInheritanceAndSingleChannelIsolation(t *testing.T) {
 		t.Fatalf("expected ACCOUNT/in_app falling back to global false (inherited), got %+v", resetInAppView)
 	}
 
-	// After setting push=false and resetting in_app on agg, only the push team override remains.
+	// After setting push=false and resetting in_app on agg, only the push tenant override remains.
 	resetAll := agg.ComputeResetCells(nil)
 	if len(resetAll) != 1 || resetAll[0].Category != public.CategoryAccount || resetAll[0].Channel != chPush {
 		t.Fatalf("unexpected ComputeResetCells(nil): %+v", resetAll)
 	}
 
-	// On a fresh aggregate with the original team in_app=true override over global in_app=false,
-	// ComputeResetCells reports the removed team override and falls back to global false.
-	freshAgg, err := domain.NewUserPreferences(userID, &teamID, cats, channels, rows)
+	// On a fresh aggregate with the original tenant in_app=true override over global in_app=false,
+	// ComputeResetCells reports the removed tenant override and falls back to global false.
+	freshAgg, err := domain.NewUserPreferences(userID, &tenantID, cats, channels, rows)
 	if err != nil {
 		t.Fatalf("NewUserPreferences(fresh): %v", err)
 	}
@@ -490,12 +490,12 @@ func TestSanitizeRelativeActionPathAcceptsCanonicalPortalDeepLinks(t *testing.T)
 		portalurl.Login(""),
 		portalurl.Login("/settings/account"),
 		portalurl.Notifications(),
-		portalurl.TeamInvite("mc_tinv_token_123"),
-		"/settings/account?focus=account.security.mfa&tab=security&team_id=tm_0195abc",
-		"/settings/team?modal=invite&team_id=tm_0195abc",
-		"/notifications?filter=unread&tab=inbox&team_id=tm_0195abc",
-		"/settings/custom?focus=section.items&item=itm_0195abc&tab=history&team_id=tm_0195abc",
-		"/records/items/rec_0195abc?team_id=tm_0195abc",
+		portalurl.TenantInvite("mc_tinv_token_123"),
+		"/settings/account?focus=account.security.mfa&tab=security&team_id=tnt_0195abc",
+		"/settings/team?modal=invite&team_id=tnt_0195abc",
+		"/notifications?filter=unread&tab=inbox&team_id=tnt_0195abc",
+		"/settings/custom?focus=section.items&item=itm_0195abc&tab=history&team_id=tnt_0195abc",
+		"/records/items/rec_0195abc?team_id=tnt_0195abc",
 	}
 	for _, raw := range validPaths {
 		got, err := domain.SanitizeRelativeActionPath(raw)

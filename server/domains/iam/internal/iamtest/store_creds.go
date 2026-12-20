@@ -15,9 +15,9 @@ import (
 )
 
 var (
-	_ ports.SessionRepository    = (*SessionRepo)(nil)
-	_ ports.TeamAPIKeyRepository = (*TeamAPIKeyRepo)(nil)
-	_ ports.PATRepository        = (*PATRepo)(nil)
+	_ ports.SessionRepository      = (*SessionRepo)(nil)
+	_ ports.TenantAPIKeyRepository = (*TenantAPIKeyRepo)(nil)
+	_ ports.PATRepository          = (*PATRepo)(nil)
 )
 
 // SessionRepo is a thread-safe in-memory SessionRepository.
@@ -30,12 +30,12 @@ type SessionRepo struct {
 	revokeCalls int
 }
 
-// TeamAPIKeyRepo is a thread-safe in-memory TeamAPIKeyRepository.
-type TeamAPIKeyRepo struct {
+// TenantAPIKeyRepo is a thread-safe in-memory TenantAPIKeyRepository.
+type TenantAPIKeyRepo struct {
 	mu       sync.Mutex
-	keys     []public.TeamAPIKey
+	keys     []public.TenantAPIKey
 	digests  map[uuid.UUID][]byte
-	resolved map[[32]byte]ports.ResolvedTeamAPIKey
+	resolved map[[32]byte]ports.ResolvedTenantAPIKey
 }
 
 // PATRepo is a thread-safe in-memory PATRepository.
@@ -56,11 +56,11 @@ func NewSessionRepo() *SessionRepo {
 	}
 }
 
-// NewTeamAPIKeyRepo constructs an initialized TeamAPIKeyRepo.
-func NewTeamAPIKeyRepo() *TeamAPIKeyRepo {
-	return &TeamAPIKeyRepo{
+// NewTenantAPIKeyRepo constructs an initialized TenantAPIKeyRepo.
+func NewTenantAPIKeyRepo() *TenantAPIKeyRepo {
+	return &TenantAPIKeyRepo{
 		digests:  make(map[uuid.UUID][]byte),
-		resolved: make(map[[32]byte]ports.ResolvedTeamAPIKey),
+		resolved: make(map[[32]byte]ports.ResolvedTenantAPIKey),
 	}
 }
 
@@ -116,7 +116,7 @@ func (r *SessionRepo) ResolveSession(_ context.Context, _ db.GlobalReader, diges
 	return ports.ResolvedUserCredential{}, apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, errMsgNotFound)
 }
 
-func (r *SessionRepo) ResolveSessionWithTeam(ctx context.Context, _ db.Reader, _ public.TeamID, digest []byte) (ports.ResolvedUserCredential, error) {
+func (r *SessionRepo) ResolveSessionWithTenant(ctx context.Context, _ db.Reader, _ public.TenantID, digest []byte) (ports.ResolvedUserCredential, error) {
 	return r.ResolveSession(ctx, nil, digest)
 }
 
@@ -237,7 +237,7 @@ func (r *SessionRepo) RotateSessionDigest(_ context.Context, _ db.GlobalTx, id u
 	return prev, nil
 }
 
-func (r *TeamAPIKeyRepo) GetTeamAPIKeyByHash(_ context.Context, _ db.GlobalReader, digest []byte) (public.TeamAPIKey, error) {
+func (r *TenantAPIKeyRepo) GetTenantAPIKeyByHash(_ context.Context, _ db.GlobalReader, digest []byte) (public.TenantAPIKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, k := range r.keys {
@@ -245,29 +245,29 @@ func (r *TeamAPIKeyRepo) GetTeamAPIKeyByHash(_ context.Context, _ db.GlobalReade
 			return k, nil
 		}
 	}
-	return public.TeamAPIKey{}, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
+	return public.TenantAPIKey{}, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
 }
 
-func (r *TeamAPIKeyRepo) ResolveTeamAPIKey(_ context.Context, _ db.Reader, _ public.TeamID, digest []byte) (ports.ResolvedTeamAPIKey, error) {
+func (r *TenantAPIKeyRepo) ResolveTenantAPIKey(_ context.Context, _ db.Reader, _ public.TenantID, digest []byte) (ports.ResolvedTenantAPIKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if v, ok := r.resolved[[32]byte(digest)]; ok {
 		return v, nil
 	}
-	return ports.ResolvedTeamAPIKey{}, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
+	return ports.ResolvedTenantAPIKey{}, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
 }
 
-func (r *TeamAPIKeyRepo) ListTeamAPIKeys(_ context.Context, _ db.Reader, filter ports.ListTeamAPIKeysFilter) ([]public.TeamAPIKey, error) {
+func (r *TenantAPIKeyRepo) ListTenantAPIKeys(_ context.Context, _ db.Reader, filter ports.ListTenantAPIKeysFilter) ([]public.TenantAPIKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []public.TeamAPIKey
+	var out []public.TenantAPIKey
 	for _, k := range r.keys {
-		if k.TeamID != filter.TeamID {
+		if k.TenantID != filter.TenantID {
 			continue
 		}
 		out = append(out, k)
 	}
-	slices.SortFunc(out, func(a, b public.TeamAPIKey) int {
+	slices.SortFunc(out, func(a, b public.TenantAPIKey) int {
 		c := compareTimeUUID(a.CreatedAt, a.ID, b.CreatedAt, b.ID)
 		if filter.Backward {
 			return c
@@ -291,7 +291,7 @@ func (r *TeamAPIKeyRepo) ListTeamAPIKeys(_ context.Context, _ db.Reader, filter 
 	return out, nil
 }
 
-func (r *TeamAPIKeyRepo) CreateTeamAPIKey(_ context.Context, _ db.Tx, key public.TeamAPIKey, digest []byte) (public.TeamAPIKey, error) {
+func (r *TenantAPIKeyRepo) CreateTenantAPIKey(_ context.Context, _ db.Tx, key public.TenantAPIKey, digest []byte) (public.TenantAPIKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keys = append(r.keys, key)
@@ -299,22 +299,22 @@ func (r *TeamAPIKeyRepo) CreateTeamAPIKey(_ context.Context, _ db.Tx, key public
 	return key, nil
 }
 
-func (r *TeamAPIKeyRepo) GetTeamAPIKeyForUpdate(_ context.Context, _ db.Tx, teamID public.TeamID, id uuid.UUID) (public.TeamAPIKey, error) {
+func (r *TenantAPIKeyRepo) GetTenantAPIKeyForUpdate(_ context.Context, _ db.Tx, tenantID public.TenantID, id uuid.UUID) (public.TenantAPIKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, k := range r.keys {
-		if k.TeamID == teamID && k.ID == id {
+		if k.TenantID == tenantID && k.ID == id {
 			return k, nil
 		}
 	}
-	return public.TeamAPIKey{}, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
+	return public.TenantAPIKey{}, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
 }
 
-func (r *TeamAPIKeyRepo) RotateTeamAPIKey(_ context.Context, _ db.Tx, teamID public.TeamID, id uuid.UUID, _ public.UserID, rot ports.CredentialRotation) (public.TeamAPIKey, []byte, error) {
+func (r *TenantAPIKeyRepo) RotateTenantAPIKey(_ context.Context, _ db.Tx, tenantID public.TenantID, id uuid.UUID, _ public.UserID, rot ports.CredentialRotation) (public.TenantAPIKey, []byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, k := range r.keys {
-		if k.TeamID == teamID && k.ID == id {
+		if k.TenantID == tenantID && k.ID == id {
 			prev := append([]byte(nil), r.digests[id]...)
 			k.ID = rot.NewID
 			k.KeyPrefix = rot.Prefix
@@ -324,14 +324,14 @@ func (r *TeamAPIKeyRepo) RotateTeamAPIKey(_ context.Context, _ db.Tx, teamID pub
 			return k, prev, nil
 		}
 	}
-	return public.TeamAPIKey{}, nil, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
+	return public.TenantAPIKey{}, nil, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
 }
 
-func (r *TeamAPIKeyRepo) RevokeTeamAPIKey(_ context.Context, _ db.Tx, teamID public.TeamID, id uuid.UUID, at time.Time) ([]byte, error) {
+func (r *TenantAPIKeyRepo) RevokeTenantAPIKey(_ context.Context, _ db.Tx, tenantID public.TenantID, id uuid.UUID, at time.Time) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, k := range r.keys {
-		if k.TeamID == teamID && k.ID == id {
+		if k.TenantID == tenantID && k.ID == id {
 			k.RevokedAt = &at
 			r.keys[i] = k
 			return append([]byte(nil), r.digests[id]...), nil
@@ -340,12 +340,12 @@ func (r *TeamAPIKeyRepo) RevokeTeamAPIKey(_ context.Context, _ db.Tx, teamID pub
 	return nil, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
 }
 
-func (r *TeamAPIKeyRepo) RevokeAllTeamAPIKeys(_ context.Context, _ db.Tx, teamID public.TeamID, at time.Time) ([][]byte, error) {
+func (r *TenantAPIKeyRepo) RevokeAllTenantAPIKeys(_ context.Context, _ db.Tx, tenantID public.TenantID, at time.Time) ([][]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var revoked [][]byte
 	for i, k := range r.keys {
-		if k.TeamID == teamID && k.RevokedAt == nil {
+		if k.TenantID == tenantID && k.RevokedAt == nil {
 			k.RevokedAt = &at
 			r.keys[i] = k
 			if digest := r.digests[k.ID]; len(digest) > 0 {
@@ -356,7 +356,7 @@ func (r *TeamAPIKeyRepo) RevokeAllTeamAPIKeys(_ context.Context, _ db.Tx, teamID
 	return revoked, nil
 }
 
-func (r *TeamAPIKeyRepo) TouchTeamAPIKey(context.Context, db.Tx, public.TeamID, uuid.UUID, time.Time, time.Time) (bool, error) {
+func (r *TenantAPIKeyRepo) TouchTenantAPIKey(context.Context, db.Tx, public.TenantID, uuid.UUID, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 
@@ -388,7 +388,7 @@ func (r *PATRepo) ResolvePAT(_ context.Context, _ db.GlobalReader, digest []byte
 	return ports.ResolvedUserCredential{}, apperr.New(apperr.KindNotFound, public.CodeKeyNotFound, errMsgNotFound)
 }
 
-func (r *PATRepo) ResolvePATWithTeam(ctx context.Context, _ db.Reader, _ public.TeamID, digest []byte) (ports.ResolvedUserCredential, error) {
+func (r *PATRepo) ResolvePATWithTenant(ctx context.Context, _ db.Reader, _ public.TenantID, digest []byte) (ports.ResolvedUserCredential, error) {
 	return r.ResolvePAT(ctx, nil, digest)
 }
 

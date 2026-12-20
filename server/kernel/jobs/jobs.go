@@ -141,12 +141,12 @@ type JobArgs interface {
 }
 
 // ScopedJobArgs may optionally be implemented by JobArgs types to expose structured
-// team and user identifiers for job execution logs and trace attributes without
+// tenant and user identifiers for job execution logs and trace attributes without
 // inspecting raw encoded JSON payloads.
 type ScopedJobArgs interface {
-	// LogScope returns optional team and user identifiers recorded on job WideEvents
+	// LogScope returns optional tenant and user identifiers recorded on job WideEvents
 	// and consumer span attributes.
-	LogScope() (teamID, userID string)
+	LogScope() (tenantID, userID string)
 }
 
 // UniqueOpts configures River job deduplication behavior without importing River.

@@ -14,7 +14,7 @@ import { PersonalTokensCard } from './PersonalTokensCard';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
-  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listMyTenants: vi.fn<() => Promise<unknown>>(),
   listPersonalAccessTokens: vi.fn<(req: unknown) => Promise<unknown>>(),
   getGrantableScopes: vi.fn<(req: unknown) => Promise<unknown>>(),
   createPersonalAccessToken: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -26,8 +26,8 @@ vi.mock('#shared/api/clients', () => ({
   siteClient: {
     getSiteMeta: mocks.getSiteMeta,
   },
-  teamClient: {
-    listMyTeams: mocks.listMyTeams,
+  tenantClient: {
+    listMyTenants: mocks.listMyTenants,
   },
   credentialClient: {
     listPersonalAccessTokens: mocks.listPersonalAccessTokens,
@@ -46,7 +46,7 @@ function makePersonalAccessToken(
     userId: 'usr_01a2694a0b817b47abe81b5f38a6aae2',
     name: 'Existing Workstation',
     tokenPrefix: 'mc_pat_live_0000aaaa',
-    scopes: ['iam:self:read', 'iam:team:read'],
+    scopes: ['iam:self:read', 'iam:tenant:read'],
     environment: 'live',
     createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
     expiresAt: create(TimestampSchema, { seconds: 4_102_444_800n, nanos: 0 }),
@@ -99,7 +99,7 @@ describe('PersonalTokensCard', () => {
         features: [],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({
+    mocks.listMyTenants.mockResolvedValue({
       items: [],
     });
     mocks.listPersonalAccessTokens.mockResolvedValue({
@@ -108,7 +108,7 @@ describe('PersonalTokensCard', () => {
       prevPageToken: '',
     });
     mocks.getGrantableScopes.mockResolvedValue({
-      scopes: ['iam:self:read', 'iam:team:read', 'iam:team:write', 'notifications:inbox:read'],
+      scopes: ['iam:self:read', 'iam:tenant:read', 'iam:tenant:write', 'notifications:inbox:read'],
     });
   });
 
@@ -132,7 +132,7 @@ describe('PersonalTokensCard', () => {
     await waitFor(() => {
       expect(mocks.getGrantableScopes).toHaveBeenCalledWith({
         kind: CredentialKind.PERSONAL_ACCESS_TOKEN,
-        scopedTeamId: '',
+        scopedTenantId: '',
       });
     });
 
@@ -158,10 +158,10 @@ describe('PersonalTokensCard', () => {
     const [requestArg] = mocks.createPersonalAccessToken.mock.calls[0] ?? [];
     expect(requestArg).toMatchObject({
       name: 'CLI workstation',
-      scopes: ['iam:self:read', 'iam:team:read'],
+      scopes: ['iam:self:read', 'iam:tenant:read'],
     });
     expect(requestArg).not.toHaveProperty('environment');
-    expect(requestArg).not.toHaveProperty('scopedTeamId');
+    expect(requestArg).not.toHaveProperty('scopedTenantId');
     expect(requestArg).toHaveProperty('expiresAt');
 
     expect(
@@ -175,33 +175,33 @@ describe('PersonalTokensCard', () => {
     });
   });
 
-  it('refetches grantable scopes when PAT team scope changes and prunes disallowed scopes automatically', async () => {
+  it('refetches grantable scopes when PAT tenant scope changes and prunes disallowed scopes automatically', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: {
         tenancyMode: TenancyMode.MULTI,
         authMethods: ['password'],
-        features: ['iam.multi_team'],
+        features: ['iam.multi_tenant'],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({
+    mocks.listMyTenants.mockResolvedValue({
       items: [
-        { team: { id: 'team_owner', slug: 'alpha', displayName: 'Alpha' }, member: { role: 'OWNER' } },
-        { team: { id: 'team_member', slug: 'beta', displayName: 'Beta' }, member: { role: 'MEMBER' } },
+        { tenant: { id: 'tenant_owner', slug: 'alpha', displayName: 'Alpha' }, member: { role: 'OWNER' } },
+        { tenant: { id: 'tenant_member', slug: 'beta', displayName: 'Beta' }, member: { role: 'MEMBER' } },
       ],
     });
     mocks.getGrantableScopes.mockImplementation(async (req: unknown) => {
-      const scopedTeamId =
-        typeof req === 'object' && req !== null && 'scopedTeamId' in req ? Reflect.get(req, 'scopedTeamId') : '';
-      if (scopedTeamId === 'team_member') {
-        return { scopes: ['iam:member:read', 'iam:self:read', 'iam:team:read'] };
+      const scopedTenantId =
+        typeof req === 'object' && req !== null && 'scopedTenantId' in req ? Reflect.get(req, 'scopedTenantId') : '';
+      if (scopedTenantId === 'tenant_member') {
+        return { scopes: ['iam:member:read', 'iam:self:read', 'iam:tenant:read'] };
       }
       return {
-        scopes: ['iam:self:read', 'iam:team:read', 'iam:team:write', 'notifications:inbox:read'],
+        scopes: ['iam:self:read', 'iam:tenant:read', 'iam:tenant:write', 'notifications:inbox:read'],
       };
     });
     mocks.createPersonalAccessToken.mockResolvedValue({
-      token: makePersonalAccessToken({ name: 'Beta Scoped PAT', scopedTeamId: 'team_member' }),
+      token: makePersonalAccessToken({ name: 'Beta Scoped PAT', scopedTenantId: 'tenant_member' }),
       rawToken: 'mc_pat_live_scopedSecret',
     });
 
@@ -210,26 +210,26 @@ describe('PersonalTokensCard', () => {
     await user.click(screen.getByRole('button', { name: 'Create token' }));
     const dialog = await screen.findByRole('dialog');
 
-    const teamScopeSelect = await within(dialog).findByRole('combobox', { name: 'Team scope' });
-    expect(teamScopeSelect.textContent).toContain('All teams');
+    const tenantScopeSelect = await within(dialog).findByRole('combobox', { name: 'Team scope' });
+    expect(tenantScopeSelect.textContent).toContain('All teams');
 
     // Select an extra scope only available in unscoped mode.
-    const teamWriteCheckbox = await within(dialog).findByRole('checkbox', { name: /iam:team:write/ });
-    await user.click(teamWriteCheckbox);
-    expect(teamWriteCheckbox.getAttribute('aria-checked')).toBe('true');
+    const tenantWriteCheckbox = await within(dialog).findByRole('checkbox', { name: /iam:tenant:write/ });
+    await user.click(tenantWriteCheckbox);
+    expect(tenantWriteCheckbox.getAttribute('aria-checked')).toBe('true');
 
-    // Switch team scope to team_member; iam:team:write must be pruned automatically.
-    await user.click(teamScopeSelect);
+    // Switch tenant scope to tenant_member; iam:tenant:write must be pruned automatically.
+    await user.click(tenantScopeSelect);
     await user.click(await screen.findByRole('option', { name: 'Beta' }));
 
     await waitFor(() => {
       expect(mocks.getGrantableScopes).toHaveBeenCalledWith({
         kind: CredentialKind.PERSONAL_ACCESS_TOKEN,
-        scopedTeamId: 'team_member',
+        scopedTenantId: 'tenant_member',
       });
     });
     await waitFor(() => {
-      expect(within(dialog).queryByRole('checkbox', { name: /iam:team:write/ })).toBeNull();
+      expect(within(dialog).queryByRole('checkbox', { name: /iam:tenant:write/ })).toBeNull();
     });
     expect(
       within(dialog)
@@ -238,7 +238,7 @@ describe('PersonalTokensCard', () => {
     ).toBe('true');
     expect(
       within(dialog)
-        .getByRole('checkbox', { name: /iam:team:read/ })
+        .getByRole('checkbox', { name: /iam:tenant:read/ })
         .getAttribute('aria-checked'),
     ).toBe('true');
 
@@ -253,22 +253,22 @@ describe('PersonalTokensCard', () => {
     const [requestArg] = mocks.createPersonalAccessToken.mock.calls[0] ?? [];
     expect(requestArg).toMatchObject({
       name: 'Beta Scoped PAT',
-      scopedTeamId: 'team_member',
-      scopes: ['iam:self:read', 'iam:team:read'],
+      scopedTenantId: 'tenant_member',
+      scopes: ['iam:self:read', 'iam:tenant:read'],
     });
   });
 
-  it('renders team scope badge, scope badges, and expiry without redundant environment text, plus per-row loading', async () => {
+  it('renders tenant scope badge, scope badges, and expiry without redundant environment text, plus per-row loading', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: {
         tenancyMode: TenancyMode.MULTI,
         authMethods: ['password'],
-        features: ['iam.multi_team'],
+        features: ['iam.multi_tenant'],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({
-      items: [{ team: { id: 'team_alpha', slug: 'alpha', displayName: 'Alpha' }, member: { role: 'OWNER' } }],
+    mocks.listMyTenants.mockResolvedValue({
+      items: [{ tenant: { id: 'tenant_alpha', slug: 'alpha', displayName: 'Alpha' }, member: { role: 'OWNER' } }],
     });
     mocks.listPersonalAccessTokens.mockResolvedValue({
       items: [
@@ -277,8 +277,8 @@ describe('PersonalTokensCard', () => {
           name: 'Laptop CLI',
           tokenPrefix: 'mc_pat_test_1111aaaa',
           environment: 'test',
-          scopedTeamId: 'team_alpha',
-          scopes: ['iam:self:read', 'iam:team:read'],
+          scopedTenantId: 'tenant_alpha',
+          scopes: ['iam:self:read', 'iam:tenant:read'],
         }),
         makePersonalAccessToken({
           id: 'pat_2',
@@ -299,7 +299,7 @@ describe('PersonalTokensCard', () => {
     const selfReadBadges = screen.getAllByText(en.credential_scope_iam_self_read());
     expect(selfReadBadges.length).toBeGreaterThanOrEqual(2);
     expect(selfReadBadges[0]?.getAttribute('title')).toBe('iam:self:read');
-    expect(screen.getByText(en.credential_scope_iam_team_read()).getAttribute('title')).toBe('iam:team:read');
+    expect(screen.getByText(en.credential_scope_iam_tenant_read()).getAttribute('title')).toBe('iam:tenant:read');
     expect(screen.queryByText('iam:self:read')).toBeNull();
     const description = screen.getByText(/mc_pat_test_1111aaaa…/);
     expect(description.textContent).not.toContain('·');

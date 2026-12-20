@@ -1,4 +1,4 @@
-// Package public exposes pure Go identity/team types, typed IDs, permissions, CloudEvents, and error codes.
+// Package public exposes pure Go identity/tenant types, typed IDs, permissions, CloudEvents, and error codes.
 package public
 
 import (
@@ -11,11 +11,11 @@ import (
 
 type (
 	userPrefix                struct{}
-	teamPrefix                struct{}
-	teamInvitationPrefix      struct{}
+	tenantPrefix              struct{}
+	tenantInvitationPrefix    struct{}
 	sessionPrefix             struct{}
 	passkeyPrefix             struct{}
-	teamAPIKeyPrefix          struct{}
+	tenantAPIKeyPrefix        struct{}
 	personalAccessTokenPrefix struct{}
 	oauthIdentityPrefix       struct{}
 	emailChangePrefix         struct{}
@@ -26,11 +26,11 @@ type (
 	// UserID is a compile-time typed identifier for a user identity ("usr_<base32>").
 	UserID = typeid.ID[userPrefix]
 
-	// TeamID is a compile-time typed identifier for a tenant team ("tm_<base32>").
-	TeamID = typeid.ID[teamPrefix]
+	// TenantID is a compile-time typed identifier for a tenant ("tnt_<base32>").
+	TenantID = typeid.ID[tenantPrefix]
 
-	// TeamInvitationID is a compile-time typed identifier for a team membership invitation ("tinv_<base32>").
-	TeamInvitationID = typeid.ID[teamInvitationPrefix]
+	// TenantInvitationID is a compile-time typed identifier for a tenant membership invitation ("tinv_<base32>").
+	TenantInvitationID = typeid.ID[tenantInvitationPrefix]
 
 	// SessionID is a compile-time typed identifier for a browser or interactive user session ("ses_<base32>").
 	SessionID = typeid.ID[sessionPrefix]
@@ -38,8 +38,8 @@ type (
 	// PasskeyID is a compile-time typed identifier for a WebAuthn passkey credential ("pky_<base32>").
 	PasskeyID = typeid.ID[passkeyPrefix]
 
-	// TeamAPIKeyID is a compile-time typed identifier for a team-scoped machine API key ("tak_<base32>").
-	TeamAPIKeyID = typeid.ID[teamAPIKeyPrefix]
+	// TenantAPIKeyID is a compile-time typed identifier for a tenant-scoped machine API key ("tak_<base32>").
+	TenantAPIKeyID = typeid.ID[tenantAPIKeyPrefix]
 
 	// PersonalAccessTokenID is a compile-time typed identifier for a user personal access token ("pat_<base32>").
 	PersonalAccessTokenID = typeid.ID[personalAccessTokenPrefix]
@@ -61,11 +61,11 @@ type (
 )
 
 func (userPrefix) Prefix() string                { return "usr" }
-func (teamPrefix) Prefix() string                { return "tm" }
-func (teamInvitationPrefix) Prefix() string      { return "tinv" }
+func (tenantPrefix) Prefix() string              { return "tnt" }
+func (tenantInvitationPrefix) Prefix() string    { return "tinv" }
 func (sessionPrefix) Prefix() string             { return "ses" }
 func (passkeyPrefix) Prefix() string             { return "pky" }
-func (teamAPIKeyPrefix) Prefix() string          { return "tak" }
+func (tenantAPIKeyPrefix) Prefix() string        { return "tak" }
 func (personalAccessTokenPrefix) Prefix() string { return "pat" }
 func (oauthIdentityPrefix) Prefix() string       { return "oai" }
 func (emailChangePrefix) Prefix() string         { return "emc" }
@@ -99,56 +99,56 @@ func FormatUserID(u uuid.UUID) string {
 	return UserIDFromUUID(u).String()
 }
 
-// NewTeamID generates a time-ordered UUIDv7-backed TeamID.
-func NewTeamID() TeamID {
-	return typeid.NewV7[teamPrefix]()
+// NewTenantID generates a time-ordered UUIDv7-backed TenantID.
+func NewTenantID() TenantID {
+	return typeid.NewV7[tenantPrefix]()
 }
 
-// ParseTeamID strictly decodes a non-empty, non-zero "tm_<base32>" string into a TeamID.
-func ParseTeamID(s string) (TeamID, error) {
-	return typeid.ParseStrict[teamPrefix](s)
+// ParseTenantID strictly decodes a non-empty, non-zero "tnt_<base32>" string into a TenantID.
+func ParseTenantID(s string) (TenantID, error) {
+	return typeid.ParseStrict[tenantPrefix](s)
 }
 
-// TeamIDFromUUID wraps a raw stdlib uuid.UUID into a TeamID.
-func TeamIDFromUUID(u uuid.UUID) TeamID {
-	return typeid.FromUUID[teamPrefix](u)
+// TenantIDFromUUID wraps a raw stdlib uuid.UUID into a TenantID.
+func TenantIDFromUUID(u uuid.UUID) TenantID {
+	return typeid.FromUUID[tenantPrefix](u)
 }
 
-// ParseTeamUUID strictly parses a canonical "tm_<base32>" TeamID into its underlying non-nil UUID,
+// ParseTenantUUID strictly parses a canonical "tnt_<base32>" TenantID into its underlying non-nil UUID,
 // rejecting empty values, bare UUIDs, nil UUIDs, and mismatched TypeID prefixes.
-func ParseTeamUUID(s string) (uuid.UUID, error) {
-	return parseStrictTypeID[teamPrefix](s, "team_id")
+func ParseTenantUUID(s string) (uuid.UUID, error) {
+	return parseStrictTypeID[tenantPrefix](s, "tenant_id")
 }
 
-// FormatTeamID formats u as a canonical "tm_<base32>" wire identifier, returning "" for uuid.Nil().
-func FormatTeamID(u uuid.UUID) string {
-	return TeamIDFromUUID(u).String()
+// FormatTenantID formats u as a canonical "tnt_<base32>" wire identifier, returning "" for uuid.Nil().
+func FormatTenantID(u uuid.UUID) string {
+	return TenantIDFromUUID(u).String()
 }
 
-// NewTeamInvitationID generates a time-ordered UUIDv7-backed TeamInvitationID.
-func NewTeamInvitationID() TeamInvitationID {
-	return typeid.NewV7[teamInvitationPrefix]()
+// NewTenantInvitationID generates a time-ordered UUIDv7-backed TenantInvitationID.
+func NewTenantInvitationID() TenantInvitationID {
+	return typeid.NewV7[tenantInvitationPrefix]()
 }
 
-// ParseTeamInvitationID strictly decodes a non-empty, non-zero "tinv_<base32>" string into a TeamInvitationID.
-func ParseTeamInvitationID(s string) (TeamInvitationID, error) {
-	return typeid.ParseStrict[teamInvitationPrefix](s)
+// ParseTenantInvitationID strictly decodes a non-empty, non-zero "tinv_<base32>" string into a TenantInvitationID.
+func ParseTenantInvitationID(s string) (TenantInvitationID, error) {
+	return typeid.ParseStrict[tenantInvitationPrefix](s)
 }
 
-// TeamInvitationIDFromUUID wraps a raw stdlib uuid.UUID into a TeamInvitationID.
-func TeamInvitationIDFromUUID(u uuid.UUID) TeamInvitationID {
-	return typeid.FromUUID[teamInvitationPrefix](u)
+// TenantInvitationIDFromUUID wraps a raw stdlib uuid.UUID into a TenantInvitationID.
+func TenantInvitationIDFromUUID(u uuid.UUID) TenantInvitationID {
+	return typeid.FromUUID[tenantInvitationPrefix](u)
 }
 
-// ParseTeamInvitationUUID strictly parses a canonical "tinv_<base32>" TeamInvitationID into its underlying non-nil UUID,
+// ParseTenantInvitationUUID strictly parses a canonical "tinv_<base32>" TenantInvitationID into its underlying non-nil UUID,
 // rejecting empty values, bare UUIDs, nil UUIDs, and mismatched TypeID prefixes.
-func ParseTeamInvitationUUID(s string) (uuid.UUID, error) {
-	return parseStrictTypeID[teamInvitationPrefix](s, "invitation_id")
+func ParseTenantInvitationUUID(s string) (uuid.UUID, error) {
+	return parseStrictTypeID[tenantInvitationPrefix](s, "invitation_id")
 }
 
-// FormatTeamInvitationID formats u as a canonical "tinv_<base32>" wire identifier, returning "" for uuid.Nil().
-func FormatTeamInvitationID(u uuid.UUID) string {
-	return TeamInvitationIDFromUUID(u).String()
+// FormatTenantInvitationID formats u as a canonical "tinv_<base32>" wire identifier, returning "" for uuid.Nil().
+func FormatTenantInvitationID(u uuid.UUID) string {
+	return TenantInvitationIDFromUUID(u).String()
 }
 
 // NewSessionID generates a time-ordered UUIDv7-backed SessionID.
@@ -203,30 +203,30 @@ func FormatPasskeyID(u uuid.UUID) string {
 	return PasskeyIDFromUUID(u).String()
 }
 
-// NewTeamAPIKeyID generates a time-ordered UUIDv7-backed TeamAPIKeyID.
-func NewTeamAPIKeyID() TeamAPIKeyID {
-	return typeid.NewV7[teamAPIKeyPrefix]()
+// NewTenantAPIKeyID generates a time-ordered UUIDv7-backed TenantAPIKeyID.
+func NewTenantAPIKeyID() TenantAPIKeyID {
+	return typeid.NewV7[tenantAPIKeyPrefix]()
 }
 
-// ParseTeamAPIKeyID strictly decodes a non-empty, non-zero "tak_<base32>" string into a TeamAPIKeyID.
-func ParseTeamAPIKeyID(s string) (TeamAPIKeyID, error) {
-	return typeid.ParseStrict[teamAPIKeyPrefix](s)
+// ParseTenantAPIKeyID strictly decodes a non-empty, non-zero "tak_<base32>" string into a TenantAPIKeyID.
+func ParseTenantAPIKeyID(s string) (TenantAPIKeyID, error) {
+	return typeid.ParseStrict[tenantAPIKeyPrefix](s)
 }
 
-// TeamAPIKeyIDFromUUID wraps a raw stdlib uuid.UUID into a TeamAPIKeyID.
-func TeamAPIKeyIDFromUUID(u uuid.UUID) TeamAPIKeyID {
-	return typeid.FromUUID[teamAPIKeyPrefix](u)
+// TenantAPIKeyIDFromUUID wraps a raw stdlib uuid.UUID into a TenantAPIKeyID.
+func TenantAPIKeyIDFromUUID(u uuid.UUID) TenantAPIKeyID {
+	return typeid.FromUUID[tenantAPIKeyPrefix](u)
 }
 
-// ParseTeamAPIKeyUUID strictly parses a canonical "tak_<base32>" TeamAPIKeyID into its underlying non-nil UUID,
+// ParseTenantAPIKeyUUID strictly parses a canonical "tak_<base32>" TenantAPIKeyID into its underlying non-nil UUID,
 // rejecting empty values, bare UUIDs, nil UUIDs, and mismatched TypeID prefixes.
-func ParseTeamAPIKeyUUID(s string) (uuid.UUID, error) {
-	return parseStrictTypeID[teamAPIKeyPrefix](s, "key_id")
+func ParseTenantAPIKeyUUID(s string) (uuid.UUID, error) {
+	return parseStrictTypeID[tenantAPIKeyPrefix](s, "key_id")
 }
 
-// FormatTeamAPIKeyID formats u as a canonical "tak_<base32>" wire identifier, returning "" for uuid.Nil().
-func FormatTeamAPIKeyID(u uuid.UUID) string {
-	return TeamAPIKeyIDFromUUID(u).String()
+// FormatTenantAPIKeyID formats u as a canonical "tak_<base32>" wire identifier, returning "" for uuid.Nil().
+func FormatTenantAPIKeyID(u uuid.UUID) string {
+	return TenantAPIKeyIDFromUUID(u).String()
 }
 
 // NewPersonalAccessTokenID generates a time-ordered UUIDv7-backed PersonalAccessTokenID.

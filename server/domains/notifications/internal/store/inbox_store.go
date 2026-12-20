@@ -28,7 +28,7 @@ func (s *Store) InsertInboxItem(ctx context.Context, exec db.GlobalExec, stored 
 		CreatedAt:       item.CreatedAt,
 		ID:              item.ID.UUID(),
 		RecipientUserID: item.RecipientUserID,
-		ScopeTeamID:     item.ScopeTeamID,
+		ScopeTenantID:   item.ScopeTenantID,
 		Category:        string(item.Category),
 		Severity:        string(item.Severity),
 		Locale:          item.Locale,
@@ -57,11 +57,11 @@ func (s *Store) InsertInboxItem(ctx context.Context, exec db.GlobalExec, stored 
 }
 
 // CountUnreadInboxItems returns the unread badge count for recipientUserID.
-func (s *Store) CountUnreadInboxItems(ctx context.Context, r db.GlobalReader, recipientUserID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error) {
+func (s *Store) CountUnreadInboxItems(ctx context.Context, r db.GlobalReader, recipientUserID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error) {
 	dbtx := raw.UnwrapGlobalReader(r)
 	n, err := s.q.CountUnreadInboxItems(ctx, dbtx, sqlcgen.CountUnreadInboxItemsParams{
 		RecipientUserID: recipientUserID,
-		ScopeTeamID:     scopeTeamID,
+		ScopeTenantID:   scopeTenantID,
 	})
 	if err != nil {
 		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to count unread inbox items")
@@ -84,7 +84,7 @@ func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query por
 		rows, err = s.q.ListInboxItemsFirst(ctx, dbtx, sqlcgen.ListInboxItemsFirstParams{
 			RecipientUserID: query.RecipientUserID,
 			ReadState:       string(query.ReadState),
-			ScopeTeamID:     query.ScopeTeamID,
+			ScopeTenantID:   query.ScopeTenantID,
 			Categories:      cats,
 			Severities:      sevs,
 			PageLimit:       query.PageLimit,
@@ -93,7 +93,7 @@ func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query por
 		rows, err = s.q.ListInboxItemsAscSeek(ctx, dbtx, sqlcgen.ListInboxItemsAscSeekParams{
 			RecipientUserID: query.RecipientUserID,
 			ReadState:       string(query.ReadState),
-			ScopeTeamID:     query.ScopeTeamID,
+			ScopeTenantID:   query.ScopeTenantID,
 			Categories:      cats,
 			Severities:      sevs,
 			CursorTs:        *query.CursorTS,
@@ -104,7 +104,7 @@ func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query por
 		rows, err = s.q.ListInboxItemsDescSeek(ctx, dbtx, sqlcgen.ListInboxItemsDescSeekParams{
 			RecipientUserID: query.RecipientUserID,
 			ReadState:       string(query.ReadState),
-			ScopeTeamID:     query.ScopeTeamID,
+			ScopeTenantID:   query.ScopeTenantID,
 			Categories:      cats,
 			Severities:      sevs,
 			CursorTs:        *query.CursorTS,
@@ -140,12 +140,12 @@ func (s *Store) MarkInboxItemRead(ctx context.Context, exec db.GlobalExec, recip
 }
 
 // MarkAllInboxRead marks all unread inbox items for recipientUserID as read.
-func (s *Store) MarkAllInboxRead(ctx context.Context, exec db.GlobalExec, recipientUserID uuid.UUID, scopeTeamID *uuid.UUID, readAt time.Time) (int64, error) {
+func (s *Store) MarkAllInboxRead(ctx context.Context, exec db.GlobalExec, recipientUserID uuid.UUID, scopeTenantID *uuid.UUID, readAt time.Time) (int64, error) {
 	dbtx := raw.UnwrapGlobalExec(exec)
 	n, err := s.q.MarkAllInboxRead(ctx, dbtx, sqlcgen.MarkAllInboxReadParams{
 		ReadAt:          &readAt,
 		RecipientUserID: recipientUserID,
-		ScopeTeamID:     scopeTeamID,
+		ScopeTenantID:   scopeTenantID,
 	})
 	if err != nil {
 		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to mark all inbox items read")
@@ -166,11 +166,11 @@ func (s *Store) DeleteInboxItem(ctx context.Context, exec db.GlobalExec, recipie
 	return n > 0, nil
 }
 
-// ListUserPreferencesForScopes loads all global (scope_team_id IS NULL) and optional team-scoped 4NF preference rows for userID.
-func (s *Store) ListUserPreferencesForScopes(ctx context.Context, r db.GlobalReader, userID uuid.UUID, scopeTeamID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
+// ListUserPreferencesForScopes loads all global (scope_tenant_id IS NULL) and optional tenant-scoped 4NF preference rows for userID.
+func (s *Store) ListUserPreferencesForScopes(ctx context.Context, r db.GlobalReader, userID uuid.UUID, scopeTenantID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
 	rows, err := s.q.ListUserPreferencesForScopes(ctx, raw.UnwrapGlobalReader(r), sqlcgen.ListUserPreferencesForScopesParams{
-		UserID:      userID,
-		ScopeTeamID: scopeTeamID,
+		UserID:        userID,
+		ScopeTenantID: scopeTenantID,
 	})
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to query notification preferences")
@@ -178,11 +178,11 @@ func (s *Store) ListUserPreferencesForScopes(ctx context.Context, r db.GlobalRea
 	return toDomainPreferenceEntries(rows), nil
 }
 
-// ListScopePreferences loads persisted 4NF preference rows strictly matching (userID, scopeTeamID).
-func (s *Store) ListScopePreferences(ctx context.Context, r db.GlobalReader, userID uuid.UUID, scopeTeamID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
+// ListScopePreferences loads persisted 4NF preference rows strictly matching (userID, scopeTenantID).
+func (s *Store) ListScopePreferences(ctx context.Context, r db.GlobalReader, userID uuid.UUID, scopeTenantID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
 	rows, err := s.q.ListScopePreferences(ctx, raw.UnwrapGlobalReader(r), sqlcgen.ListScopePreferencesParams{
-		UserID:      userID,
-		ScopeTeamID: scopeTeamID,
+		UserID:        userID,
+		ScopeTenantID: scopeTenantID,
 	})
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to query scope notification preferences")
@@ -190,20 +190,20 @@ func (s *Store) ListScopePreferences(ctx context.Context, r db.GlobalReader, use
 	return toDomainPreferenceEntries(rows), nil
 }
 
-// GetEffectiveChannelPreference fetches the highest-precedence 4NF row (team override -> global fallback) for one channel.
+// GetEffectiveChannelPreference fetches the highest-precedence 4NF row (tenant override -> global fallback) for one channel.
 func (s *Store) GetEffectiveChannelPreference(
 	ctx context.Context,
 	r db.GlobalReader,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 	channel public.Channel,
 ) (public.ChannelPreferenceEntry, bool, error) {
 	row, err := s.q.GetEffectiveChannelPreference(ctx, raw.UnwrapGlobalReader(r), sqlcgen.GetEffectiveChannelPreferenceParams{
-		UserID:      userID,
-		Category:    string(category),
-		Channel:     string(channel),
-		ScopeTeamID: scopeTeamID,
+		UserID:        userID,
+		Category:      string(category),
+		Channel:       string(channel),
+		ScopeTenantID: scopeTenantID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -214,20 +214,20 @@ func (s *Store) GetEffectiveChannelPreference(
 	return toDomainPreferenceEntry(row), true, nil
 }
 
-// UpsertChannelPreference atomically inserts or updates one 4NF (user_id, scope_team_id, category, channel) row.
+// UpsertChannelPreference atomically inserts or updates one 4NF (user_id, scope_tenant_id, category, channel) row.
 func (s *Store) UpsertChannelPreference(ctx context.Context, exec db.GlobalExec, entry public.ChannelPreferenceEntry) (public.ChannelPreferenceEntry, error) {
 	id := entry.ID
 	if id == uuid.Nil() {
 		id = uuid.NewV7()
 	}
 	row, err := s.q.UpsertChannelPreference(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.UpsertChannelPreferenceParams{
-		ID:          id,
-		UserID:      entry.UserID,
-		ScopeTeamID: entry.ScopeTeamID,
-		Category:    string(entry.Category),
-		Channel:     string(entry.Channel),
-		Enabled:     entry.Enabled,
-		UpdatedAt:   entry.UpdatedAt,
+		ID:            id,
+		UserID:        entry.UserID,
+		ScopeTenantID: entry.ScopeTenantID,
+		Category:      string(entry.Category),
+		Channel:       string(entry.Channel),
+		Enabled:       entry.Enabled,
+		UpdatedAt:     entry.UpdatedAt,
 	})
 	if err != nil {
 		return public.ChannelPreferenceEntry{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to update notification preference")
@@ -235,20 +235,20 @@ func (s *Store) UpsertChannelPreference(ctx context.Context, exec db.GlobalExec,
 	return toDomainPreferenceEntry(row), nil
 }
 
-// DeleteChannelPreference removes one 4NF override row for (userID, scopeTeamID, category, channel).
+// DeleteChannelPreference removes one 4NF override row for (userID, scopeTenantID, category, channel).
 func (s *Store) DeleteChannelPreference(
 	ctx context.Context,
 	exec db.GlobalExec,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 	channel public.Channel,
 ) (bool, error) {
 	n, err := s.q.DeleteChannelPreference(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.DeleteChannelPreferenceParams{
-		UserID:      userID,
-		ScopeTeamID: scopeTeamID,
-		Category:    string(category),
-		Channel:     string(channel),
+		UserID:        userID,
+		ScopeTenantID: scopeTenantID,
+		Category:      string(category),
+		Channel:       string(channel),
 	})
 	if err != nil {
 		return false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to reset channel notification preference")
@@ -256,18 +256,18 @@ func (s *Store) DeleteChannelPreference(
 	return n > 0, nil
 }
 
-// DeleteCategoryScopePreferences removes all persisted channel overrides for (userID, scopeTeamID, category).
+// DeleteCategoryScopePreferences removes all persisted channel overrides for (userID, scopeTenantID, category).
 func (s *Store) DeleteCategoryScopePreferences(
 	ctx context.Context,
 	exec db.GlobalExec,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 ) (int64, error) {
 	n, err := s.q.DeleteCategoryScopePreferences(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.DeleteCategoryScopePreferencesParams{
-		UserID:      userID,
-		ScopeTeamID: scopeTeamID,
-		Category:    string(category),
+		UserID:        userID,
+		ScopeTenantID: scopeTenantID,
+		Category:      string(category),
 	})
 	if err != nil {
 		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to reset category notification preferences")
@@ -275,11 +275,11 @@ func (s *Store) DeleteCategoryScopePreferences(
 	return n, nil
 }
 
-// DeleteScopePreferences removes all persisted preference overrides for (userID, scopeTeamID).
-func (s *Store) DeleteScopePreferences(ctx context.Context, exec db.GlobalExec, userID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error) {
+// DeleteScopePreferences removes all persisted preference overrides for (userID, scopeTenantID).
+func (s *Store) DeleteScopePreferences(ctx context.Context, exec db.GlobalExec, userID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error) {
 	n, err := s.q.DeleteScopePreferences(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.DeleteScopePreferencesParams{
-		UserID:      userID,
-		ScopeTeamID: scopeTeamID,
+		UserID:        userID,
+		ScopeTenantID: scopeTenantID,
 	})
 	if err != nil {
 		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to reset scope notification preferences")
@@ -322,7 +322,7 @@ func toDomainInboxItem(row sqlcgen.NotifInboxItem) public.InboxItem {
 	return public.InboxItem{
 		ID:              public.InboxItemIDFromUUID(row.ID),
 		RecipientUserID: row.RecipientUserID,
-		ScopeTeamID:     row.ScopeTeamID,
+		ScopeTenantID:   row.ScopeTenantID,
 		Category:        public.Category(row.Category),
 		Severity:        public.Severity(row.Severity),
 		Locale:          row.Locale,
@@ -344,12 +344,12 @@ func toDomainPreferenceEntries(rows []sqlcgen.NotifPreference) []public.ChannelP
 
 func toDomainPreferenceEntry(row sqlcgen.NotifPreference) public.ChannelPreferenceEntry {
 	return public.ChannelPreferenceEntry{
-		ID:          row.ID,
-		UserID:      row.UserID,
-		ScopeTeamID: row.ScopeTeamID,
-		Category:    public.Category(row.Category),
-		Channel:     public.Channel(row.Channel),
-		Enabled:     row.Enabled,
-		UpdatedAt:   row.UpdatedAt,
+		ID:            row.ID,
+		UserID:        row.UserID,
+		ScopeTenantID: row.ScopeTenantID,
+		Category:      public.Category(row.Category),
+		Channel:       public.Channel(row.Channel),
+		Enabled:       row.Enabled,
+		UpdatedAt:     row.UpdatedAt,
 	}
 }

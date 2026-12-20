@@ -11,7 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
-func TestNewPolicyMergesTeamAccountAndLifelinePermissions(t *testing.T) {
+func TestNewPolicyMergesTenantAccountAndLifelinePermissions(t *testing.T) {
 	t.Parallel()
 
 	c := iamspi.FromRolePermissionSet(app.RolePermissionSet{
@@ -30,8 +30,8 @@ func TestNewPolicyMergesTeamAccountAndLifelinePermissions(t *testing.T) {
 	if !slices.Contains(p.AccountPerms(), "demo:self") {
 		t.Fatalf("expected AccountPerms to receive demo:self, got %v", p.AccountPerms())
 	}
-	filtered := p.FilterSuspendedLifeline([]authctx.Permission{"demo:read", "demo:write", public.PermTeamRead})
-	if !slices.Equal(filtered, []authctx.Permission{"demo:read", public.PermTeamRead}) {
+	filtered := p.FilterSuspendedLifeline([]authctx.Permission{"demo:read", "demo:write", public.PermTenantRead})
+	if !slices.Equal(filtered, []authctx.Permission{"demo:read", public.PermTenantRead}) {
 		t.Fatalf("FilterSuspendedLifeline = %v", filtered)
 	}
 	if got := p.ActiveCredentialEnvironment(); got != public.EnvTest {

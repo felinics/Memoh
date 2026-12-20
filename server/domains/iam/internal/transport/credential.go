@@ -21,15 +21,15 @@ type CredentialHandler struct {
 // GetGrantableScopes returns the deterministically sorted scopes the caller may grant for the requested credential kind.
 func (h *CredentialHandler) GetGrantableScopes(ctx context.Context, req *iamv1.GetGrantableScopesRequest) (*iamv1.GetGrantableScopesResponse, error) {
 	switch req.GetKind() {
-	case iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY:
-		actor, err := userTeamActor(ctx)
+	case iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY:
+		actor, err := userTenantActor(ctx)
 		if err != nil {
 			return nil, err
 		}
 		scopes, err := h.svc.GetGrantableScopes(ctx, public.GetGrantableScopesInput{
-			Kind:   public.CredentialKindTeamAPIKey,
-			UserID: actor.ActorID,
-			TeamID: actor.TeamID,
+			Kind:     public.CredentialKindTenantAPIKey,
+			UserID:   actor.ActorID,
+			TenantID: actor.TenantID,
 		})
 		if err != nil {
 			return nil, err
@@ -40,14 +40,14 @@ func (h *CredentialHandler) GetGrantableScopes(ctx context.Context, req *iamv1.G
 		if err != nil {
 			return nil, err
 		}
-		scopedTeam, err := optionalTeamPtr(req.GetScopedTeamId())
+		scopedTenant, err := optionalTenantPtr(req.GetScopedTenantId())
 		if err != nil {
 			return nil, err
 		}
 		scopes, err := h.svc.GetGrantableScopes(ctx, public.GetGrantableScopesInput{
-			Kind:         public.CredentialKindPersonalAccessToken,
-			UserID:       public.UserIDFromUUID(ac.ActorID),
-			ScopedTeamID: scopedTeam,
+			Kind:           public.CredentialKindPersonalAccessToken,
+			UserID:         public.UserIDFromUUID(ac.ActorID),
+			ScopedTenantID: scopedTenant,
 		})
 		if err != nil {
 			return nil, err
@@ -60,8 +60,8 @@ func (h *CredentialHandler) GetGrantableScopes(ctx context.Context, req *iamv1.G
 	}
 }
 
-// CreateTeamAPIKey issues a scoped key for the selected team.
-func (h *CredentialHandler) CreateTeamAPIKey(ctx context.Context, req *iamv1.CreateTeamAPIKeyRequest) (*iamv1.CreateTeamAPIKeyResponse, error) {
+// CreateTenantAPIKey issues a scoped key for the selected tenant.
+func (h *CredentialHandler) CreateTenantAPIKey(ctx context.Context, req *iamv1.CreateTenantAPIKeyRequest) (*iamv1.CreateTenantAPIKeyResponse, error) {
 	actor, sessionID, err := keyMutationSessionActor(ctx)
 	if err != nil {
 		return nil, err
@@ -77,72 +77,72 @@ func (h *CredentialHandler) CreateTeamAPIKey(ctx context.Context, req *iamv1.Cre
 		Scopes:    req.GetScopes(),
 		ExpiresAt: expiry,
 	}
-	out, err := h.svc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
-		TeamActor:             actor,
+	out, err := h.svc.CreateTenantAPIKey(ctx, public.CreateTenantAPIKeyInput{
+		TenantActor:           actor,
 		CreateCredentialInput: metadata,
 		SessionID:             sessionID,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return sensitiveResponse(ctx, &iamv1.CreateTeamAPIKeyResponse{Key: toProtoTeamKey(out.Key), RawKey: out.Token}), nil
+	return sensitiveResponse(ctx, &iamv1.CreateTenantAPIKeyResponse{Key: toProtoTenantKey(out.Key), RawKey: out.Token}), nil
 }
 
-// ListTeamAPIKeys returns filtered, keyset-paginated team key metadata without raw credentials.
-func (h *CredentialHandler) ListTeamAPIKeys(ctx context.Context, req *iamv1.ListTeamAPIKeysRequest) (*iamv1.ListTeamAPIKeysResponse, error) {
-	actor, err := teamActor(ctx)
+// ListTenantAPIKeys returns filtered, keyset-paginated tenant key metadata without raw credentials.
+func (h *CredentialHandler) ListTenantAPIKeys(ctx context.Context, req *iamv1.ListTenantAPIKeysRequest) (*iamv1.ListTenantAPIKeysResponse, error) {
+	actor, err := tenantActor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out, err := h.svc.ListTeamAPIKeys(ctx, public.ListTeamAPIKeysInput{
-		TeamActor: actor,
-		Statuses:  req.GetStatuses(),
-		Query:     req.GetQuery(),
-		PageSize:  req.GetPageSize(),
-		PageToken: req.GetPageToken(),
+	out, err := h.svc.ListTenantAPIKeys(ctx, public.ListTenantAPIKeysInput{
+		TenantActor: actor,
+		Statuses:    req.GetStatuses(),
+		Query:       req.GetQuery(),
+		PageSize:    req.GetPageSize(),
+		PageToken:   req.GetPageToken(),
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.ListTeamAPIKeysResponse{
-		Items:         mapItems(out.Items, toProtoTeamKey),
+	return &iamv1.ListTenantAPIKeysResponse{
+		Items:         mapItems(out.Items, toProtoTenantKey),
 		NextPageToken: out.NextPageToken,
 		PrevPageToken: out.PrevPageToken,
 	}, nil
 }
 
-// RotateTeamAPIKey issues a successor credential for a key in the selected team.
-func (h *CredentialHandler) RotateTeamAPIKey(ctx context.Context, req *iamv1.RotateTeamAPIKeyRequest) (*iamv1.RotateTeamAPIKeyResponse, error) {
+// RotateTenantAPIKey issues a successor credential for a key in the selected tenant.
+func (h *CredentialHandler) RotateTenantAPIKey(ctx context.Context, req *iamv1.RotateTenantAPIKeyRequest) (*iamv1.RotateTenantAPIKeyResponse, error) {
 	actor, sessionID, err := keyMutationSessionActor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rotation, err := rotationInput(req.GetKeyId(), public.ParseTeamAPIKeyUUID, req.GraceSeconds != nil, req.GetGraceSeconds())
+	rotation, err := rotationInput(req.GetKeyId(), public.ParseTenantAPIKeyUUID, req.GraceSeconds != nil, req.GetGraceSeconds())
 	if err != nil {
 		return nil, err
 	}
 	rotation.SessionID = sessionID
-	out, err := h.svc.RotateTeamAPIKey(ctx, actor, rotation)
+	out, err := h.svc.RotateTenantAPIKey(ctx, actor, rotation)
 	if err != nil {
 		return nil, err
 	}
-	return sensitiveResponse(ctx, &iamv1.RotateTeamAPIKeyResponse{Key: toProtoTeamKey(out.Key), RawKey: out.Token}), nil
+	return sensitiveResponse(ctx, &iamv1.RotateTenantAPIKeyResponse{Key: toProtoTenantKey(out.Key), RawKey: out.Token}), nil
 }
 
-// RevokeTeamAPIKey disables a key in the selected team.
-func (h *CredentialHandler) RevokeTeamAPIKey(ctx context.Context, req *iamv1.RevokeTeamAPIKeyRequest) (*iamv1.RevokeTeamAPIKeyResponse, error) {
+// RevokeTenantAPIKey disables a key in the selected tenant.
+func (h *CredentialHandler) RevokeTenantAPIKey(ctx context.Context, req *iamv1.RevokeTenantAPIKeyRequest) (*iamv1.RevokeTenantAPIKeyResponse, error) {
 	actor, _, err := keyMutationSessionActor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	id, err := public.ParseTeamAPIKeyUUID(req.GetKeyId())
+	id, err := public.ParseTenantAPIKeyUUID(req.GetKeyId())
 	if err != nil {
 		return nil, err
 	}
-	if err := h.svc.RevokeTeamAPIKey(ctx, actor, id); err != nil {
+	if err := h.svc.RevokeTenantAPIKey(ctx, actor, id); err != nil {
 		return nil, err
 	}
-	return &iamv1.RevokeTeamAPIKeyResponse{}, nil
+	return &iamv1.RevokeTenantAPIKeyResponse{}, nil
 }
 
 // CreatePersonalAccessToken issues an expiring token for the current user.
@@ -157,7 +157,7 @@ func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *
 	} else if ok {
 		expiry = &exp
 	}
-	scopedTeam, err := optionalTeamPtr(req.GetScopedTeamId())
+	scopedTenant, err := optionalTenantPtr(req.GetScopedTenantId())
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *
 	}
 	out, err := h.svc.CreatePersonalAccessToken(ctx, public.CreatePersonalAccessTokenInput{
 		UserID:                userID,
-		ScopedTeamID:          scopedTeam,
+		ScopedTenantID:        scopedTenant,
 		CreateCredentialInput: metadata,
 		SessionID:             sessionID,
 	})
@@ -180,17 +180,17 @@ func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *
 
 // ListPersonalAccessTokens returns filtered, keyset-paginated token metadata for the current user.
 func (h *CredentialHandler) ListPersonalAccessTokens(ctx context.Context, req *iamv1.ListPersonalAccessTokensRequest) (*iamv1.ListPersonalAccessTokensResponse, error) {
-	scopedTeam, err := optionalTeamPtr(req.GetScopedTeamId())
+	scopedTenant, err := optionalTenantPtr(req.GetScopedTenantId())
 	if err != nil {
 		return nil, err
 	}
 	out, err := h.svc.ListPersonalAccessTokens(ctx, public.ListPersonalAccessTokensInput{
-		UserID:       userActor(ctx),
-		Statuses:     req.GetStatuses(),
-		ScopedTeamID: scopedTeam,
-		Query:        req.GetQuery(),
-		PageSize:     req.GetPageSize(),
-		PageToken:    req.GetPageToken(),
+		UserID:         userActor(ctx),
+		Statuses:       req.GetStatuses(),
+		ScopedTenantID: scopedTenant,
+		Query:          req.GetQuery(),
+		PageSize:       req.GetPageSize(),
+		PageToken:      req.GetPageToken(),
 	})
 	if err != nil {
 		return nil, err

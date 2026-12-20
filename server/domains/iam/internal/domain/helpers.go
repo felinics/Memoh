@@ -23,7 +23,7 @@ const (
 	minSlugLen                = 2
 	maxSlugLen                = 63
 	generatedSlugMaxBaseLen   = 40
-	generatedSlugFallbackBase = "team"
+	generatedSlugFallbackBase = "tenant"
 	generatedSlugSuffixLen    = 6
 	slugSuffixEntropyBytes    = 4
 	slugSuffixAlphabet        = "0123456789abcdefghjkmnpqrstvwxyz"
@@ -81,7 +81,7 @@ func NormalizeIdentityEmailField(raw, field string) (string, error) {
 	return email, nil
 }
 
-// NormalizeSlug validates and canonicalizes a team slug.
+// NormalizeSlug validates and canonicalizes a tenant slug.
 func NormalizeSlug(rawSlug string) (string, error) {
 	cleaned := strings.ToLower(strings.TrimSpace(rawSlug))
 	if cleaned == "" {
@@ -112,7 +112,7 @@ func NormalizeSlug(rawSlug string) (string, error) {
 }
 
 // DeriveSlugBase derives a URL-safe ASCII slug prefix from displayName using NFKD
-// decomposition and RFC 1123 label sanitization, falling back to "team" when no
+// decomposition and RFC 1123 label sanitization, falling back to "tenant" when no
 // ASCII alphanumeric characters remain.
 func DeriveSlugBase(displayName string) string {
 	decomposed := norm.NFKD.String(displayName)
@@ -171,19 +171,19 @@ func appendSlugRune(out *strings.Builder, ch rune, pendingHyphen bool) bool {
 	return true
 }
 
-// GenerateTeamSlug derives an RFC 1123-compliant team slug from displayName with
+// GenerateTenantSlug derives an RFC 1123-compliant tenant slug from displayName with
 // a 6-character cryptographic Crockford Base32 suffix for collision resistance.
-func GenerateTeamSlug(displayName string) (string, error) {
+func GenerateTenantSlug(displayName string) (string, error) {
 	var entropy [slugSuffixEntropyBytes]byte
 	if _, err := rand.Read(entropy[:]); err != nil {
-		return "", apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate team slug")
+		return "", apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate tenant slug")
 	}
 	suffix := slugSuffixEncoding.EncodeToString(entropy[:])[:generatedSlugSuffixLen]
 	return DeriveSlugBase(displayName) + "-" + suffix, nil
 }
 
 // OrdinaryRole reports whether role is assignable via normal membership or invitation flows
-// (any valid non-OWNER team role, including extension-registered roles).
+// (any valid non-OWNER tenant role, including extension-registered roles).
 func OrdinaryRole(role public.Role) bool {
 	return role.Valid() && role != public.RoleOwner
 }
@@ -252,19 +252,19 @@ func FieldErrorWithParams(field, violationCode, description string, params map[s
 	return apperr.FieldErrorWithParams(public.CodeInvalidInput, description, field, violationCode, description, params)
 }
 
-// TeamNotFound constructs a KindNotFound team error.
-func TeamNotFound() error {
-	return apperr.New(apperr.KindNotFound, public.CodeTeamNotFound, "team not found")
+// TenantNotFound constructs a KindNotFound tenant error.
+func TenantNotFound() error {
+	return apperr.New(apperr.KindNotFound, public.CodeTenantNotFound, "tenant not found")
 }
 
-// TeamForbidden constructs a KindPermissionDenied team error.
-func TeamForbidden() error {
-	return apperr.New(apperr.KindPermissionDenied, public.CodeTeamForbidden, "insufficient team permissions")
+// TenantForbidden constructs a KindPermissionDenied tenant error.
+func TenantForbidden() error {
+	return apperr.New(apperr.KindPermissionDenied, public.CodeTenantForbidden, "insufficient tenant permissions")
 }
 
 // OwnerChangeRequired constructs a KindPrecondition error when an operation would violate the sole-owner invariant.
 func OwnerChangeRequired() error {
-	return apperr.New(apperr.KindPrecondition, public.CodeLastOwner, "transfer team ownership or delete the team before removing an owner")
+	return apperr.New(apperr.KindPrecondition, public.CodeLastOwner, "transfer tenant ownership or delete the tenant before removing an owner")
 }
 
 // AntiLockout constructs a KindPrecondition error when removing a factor would leave no usable login method.
@@ -294,7 +294,7 @@ func AdmissionDenied() error {
 
 // InvitationUnavailable constructs a not-found invitation error.
 func InvitationUnavailable() error {
-	return apperr.New(apperr.KindNotFound, public.CodeTeamInvitationNotFound, "team invitation not found or no longer eligible")
+	return apperr.New(apperr.KindNotFound, public.CodeTenantInvitationNotFound, "tenant invitation not found or no longer eligible")
 }
 
 // EmailChangeInvalid constructs an unauthenticated email change error.
@@ -332,7 +332,7 @@ func AuthMethodDisabled(message string) error {
 	return apperr.New(apperr.KindPrecondition, public.CodeAuthMethodDisabled, message)
 }
 
-// SingleTenantMode constructs a precondition error when a multi-tenant team operation is called in single_tenant mode.
+// SingleTenantMode constructs a precondition error when a multi-tenant operation is called in single_tenant mode.
 func SingleTenantMode(message string) error {
 	return apperr.New(apperr.KindPrecondition, public.CodeSingleTenantMode, message)
 }
@@ -349,7 +349,7 @@ func SignupInvitationInvalid() error {
 	)
 }
 
-// TeamInviteSignupDisabled constructs a precondition error when new-user signup via team invitations is disabled.
-func TeamInviteSignupDisabled() error {
-	return apperr.New(apperr.KindPrecondition, public.CodeTeamInviteSignupDisabled, "team invitation signup for unregistered users is disabled")
+// TenantInviteSignupDisabled constructs a precondition error when new-user signup via tenant invitations is disabled.
+func TenantInviteSignupDisabled() error {
+	return apperr.New(apperr.KindPrecondition, public.CodeTenantInviteSignupDisabled, "tenant invitation signup for unregistered users is disabled")
 }

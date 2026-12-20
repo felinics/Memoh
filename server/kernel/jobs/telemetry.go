@@ -86,8 +86,8 @@ type sqlStateError interface {
 }
 
 type jobLogScope struct {
-	teamID string
-	userID string
+	tenantID string
+	userID   string
 }
 
 func newOTelWorkerMiddleware(mp metric.MeterProvider, tp trace.TracerProvider, logger *slog.Logger) *otelWorkerMiddleware {
@@ -214,8 +214,8 @@ func (m *otelWorkerMiddleware) finishAttempt(
 		recordJobSpanError(span, res.err, res.panicPCs)
 	}
 	scope := extractJobLogScope(res.tags)
-	if scope.teamID != "" && span != nil && span.IsRecording() {
-		span.SetAttributes(attribute.String(telemetry.AttrTenantID, scope.teamID))
+	if scope.tenantID != "" && span != nil && span.IsRecording() {
+		span.SetAttributes(attribute.String(telemetry.AttrTenantID, scope.tenantID))
 	}
 	m.logJobExecuted(spanCtx, job, outcome, res, scope)
 	reportJobTelemetry(spanCtx, job, outcome, res)
@@ -253,8 +253,8 @@ func (m *otelWorkerMiddleware) logJobExecuted(
 	if res.linkedTraceID != "" {
 		attrs = append(attrs, slog.String("linked_trace_id", res.linkedTraceID))
 	}
-	if scope.teamID != "" {
-		attrs = append(attrs, slog.String("team_id", scope.teamID))
+	if scope.tenantID != "" {
+		attrs = append(attrs, slog.String("tenant_id", scope.tenantID))
 	}
 	if scope.userID != "" {
 		attrs = append(attrs, slog.String("user_id", scope.userID))
@@ -428,8 +428,8 @@ func extractSQLState(err error) string {
 
 func extractJobLogScope(tags map[string]string) jobLogScope {
 	return jobLogScope{
-		teamID: firstNonNilUUID(
-			tags["team_id"],
+		tenantID: firstNonNilUUID(
+			tags["tenant_id"],
 			tags[telemetry.AttrTenantID],
 		),
 		userID: firstNonNilUUID(

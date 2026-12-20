@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 
 export interface PortalLifecycleHandlers {
-  readonly onTeamChanged?: (teamId: string) => void;
+  readonly onTenantChanged?: (tenantId: string) => void;
   readonly onLoggedOut?: () => void;
 }
 

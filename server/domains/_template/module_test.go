@@ -36,11 +36,11 @@ func TestModuleContractPlanesAuthAndLifecycle(t *testing.T) {
 		t.Fatal("expected non-nil API")
 	}
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 	staffID := uuid.NewV7()
 	principals := map[string]authctx.AuthContext{
-		"Bearer valid-owner": authctxtest.Customer(actorID, teamID, public.DefaultOwnerPermissions()...),
+		"Bearer valid-owner": authctxtest.Customer(actorID, tenantID, public.DefaultOwnerPermissions()...),
 		"Bearer valid-staff": authctxtest.Staff(staffID, string(authctx.StaffReadOnly), authctx.StaffReadOnly),
 	}
 
@@ -62,7 +62,7 @@ func TestModuleContractPlanesAuthAndLifecycle(t *testing.T) {
 	}
 	if procs[0].Procedure != templatev1connect.TemplateServiceGetStatusProcedure ||
 		procs[0].Plane != commonv1.Plane_PLANE_CUSTOMER ||
-		procs[0].Scope != commonv1.AuthScope_AUTH_SCOPE_TEAM ||
+		procs[0].Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT ||
 		!procs[0].AllowMachine ||
 		procs[0].Permission != public.PermRead {
 		t.Fatalf("unexpected public procedure metadata: %+v", procs[0])
@@ -105,12 +105,12 @@ func TestModuleContractPlanesAuthAndLifecycle(t *testing.T) {
 	_, err = client.GetStatus(staffOnPubCtx, &templatev1.GetStatusRequest{})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
 
-	// Authorized customer call succeeds and returns active team scope.
+	// Authorized customer call succeeds and returns active tenant scope.
 	ownerCtx, ownerInfo := connect.NewClientContext(t.Context())
 	ownerInfo.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer valid-owner")
 	rawResp, err := client.GetStatus(ownerCtx, &templatev1.GetStatusRequest{})
 	resp := rpckittest.Must(t, rawResp, err)
-	if resp.GetStatus() != "ok" || resp.GetTeamId() != iampub.FormatTeamID(teamID) {
+	if resp.GetStatus() != "ok" || resp.GetTenantId() != iampub.FormatTenantID(tenantID) {
 		t.Fatalf("unexpected GetStatus response: %+v", resp)
 	}
 }

@@ -40,11 +40,11 @@ const (
 
 // IAMPort exposes cross-domain IAM lookup and SPI contracts safe for overlay modules constructed before IAM finishes wiring.
 type IAMPort interface {
-	iampub.TeamReader
+	iampub.TenantReader
 	iampub.DirectoryReader
 	iampub.EmailDirectoryReader
-	// TeamActiveChecker returns a same-transaction read-only SPI guard verifying team active status post lifecycle lock.
-	TeamActiveChecker() iamspi.TeamActiveChecker
+	// TenantActiveChecker returns a same-transaction read-only SPI guard verifying tenant active status post lifecycle lock.
+	TenantActiveChecker() iamspi.TenantActiveChecker
 	// HostAdminAdapter returns the same-transaction host moderation SPI for public.iam_* lifecycle mutations.
 	HostAdminAdapter() iamspi.HostAdminAdapter
 }
@@ -299,7 +299,7 @@ func BuildSiteConfig(cfg APIConfig) site.Config {
 		SupportedLocales:          matcher.SupportedLocales(),
 		OpenSignup:                cfg.IAM.Admission.OpenSignup,
 		WaitlistEnabled:           false,
-		AllowTeamInviteSignup:     cfg.IAM.Admission.AllowTeamInviteSignup,
+		AllowTenantInviteSignup:   cfg.IAM.Admission.AllowTenantInviteSignup,
 		AuthMethods:               methods,
 		TenancyMode:               toSiteTenancyMode(cfg.IAM.Tenancy.Mode),
 		RequireSignupConfirmation: cfg.IAM.Signup.RequireSignupConfirmation,

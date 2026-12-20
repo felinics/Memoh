@@ -44,7 +44,7 @@ func TestFakeSystemReadRunnerBehavior(t *testing.T) {
 			t.Fatal("fake system read token must not satisfy WriteTx")
 		}
 		if _, ok := r.(db.Reader); ok {
-			t.Fatal("fake system read token must not satisfy team-scoped Reader")
+			t.Fatal("fake system read token must not satisfy tenant-scoped Reader")
 		}
 		if _, ok := r.(db.ScopedReader); ok {
 			t.Fatal("fake system read token must not satisfy ScopedReader")
@@ -83,41 +83,41 @@ func TestFakeTransactorAndScopeHelpers(t *testing.T) {
 	var _ db.ActorReadRunner = (*dbtest.FakeActorReadRunner)(nil)
 
 	ft := dbtest.NewFakeTransactor()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 
-	if err := ft.WithinTeamTx(t.Context(), uuid.Nil(), nil, func(context.Context, db.Tx) error { return nil }); !errors.Is(err, db.ErrInvalidTeamID) {
-		t.Fatalf("WithinTeamTx(nil) err = %v, want ErrInvalidTeamID", err)
+	if err := ft.WithinTenantTx(t.Context(), uuid.Nil(), nil, func(context.Context, db.Tx) error { return nil }); !errors.Is(err, db.ErrInvalidTenantID) {
+		t.Fatalf("WithinTenantTx(nil) err = %v, want ErrInvalidTenantID", err)
 	}
-	if err := ft.WithinTeamRead(t.Context(), uuid.Nil(), func(context.Context, db.Reader) error { return nil }); !errors.Is(err, db.ErrInvalidTeamID) {
-		t.Fatalf("WithinTeamRead(nil) err = %v, want ErrInvalidTeamID", err)
+	if err := ft.WithinTenantRead(t.Context(), uuid.Nil(), func(context.Context, db.Reader) error { return nil }); !errors.Is(err, db.ErrInvalidTenantID) {
+		t.Fatalf("WithinTenantRead(nil) err = %v, want ErrInvalidTenantID", err)
 	}
 	if err := ft.WithinActorRead(t.Context(), uuid.Nil(), func(context.Context, db.GlobalReader) error { return nil }); !errors.Is(err, db.ErrInvalidActorID) {
 		t.Fatalf("WithinActorRead(nil) err = %v, want ErrInvalidActorID", err)
 	}
 
-	if err := ft.WithinTeamTx(t.Context(), teamID, nil, func(txCtx context.Context, tx db.Tx) error {
+	if err := ft.WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		if nestedErr := ft.WithinGlobalTx(txCtx, nil, func(context.Context, db.GlobalTx) error { return nil }); !errors.Is(nestedErr, db.ErrNestedTx) {
-			t.Fatalf("nested WithinGlobalTx inside WithinTeamTx err = %v, want ErrNestedTx", nestedErr)
+			t.Fatalf("nested WithinGlobalTx inside WithinTenantTx err = %v, want ErrNestedTx", nestedErr)
 		}
 		if actorErr := db.WithActorScope(txCtx, tx, actorID, func(context.Context) error { return nil }); actorErr != nil {
 			return actorErr
 		}
-		otherTeam := uuid.NewV7()
-		return db.WithTeamReadScope(txCtx, tx, otherTeam, func(context.Context, db.Reader) error {
+		otherTenant := uuid.NewV7()
+		return db.WithTenantReadScope(txCtx, tx, otherTenant, func(context.Context, db.Reader) error {
 			return nil
 		})
 	}); err != nil {
-		t.Fatalf("WithinTeamTx failed: %v", err)
+		t.Fatalf("WithinTenantTx failed: %v", err)
 	}
 
-	if err := ft.WithinTeamRead(t.Context(), teamID, func(txCtx context.Context, _ db.Reader) error {
-		if nestedErr := ft.WithinTeamRead(txCtx, teamID, func(context.Context, db.Reader) error { return nil }); !errors.Is(nestedErr, db.ErrNestedTx) {
-			t.Fatalf("nested WithinTeamRead err = %v, want ErrNestedTx", nestedErr)
+	if err := ft.WithinTenantRead(t.Context(), tenantID, func(txCtx context.Context, _ db.Reader) error {
+		if nestedErr := ft.WithinTenantRead(txCtx, tenantID, func(context.Context, db.Reader) error { return nil }); !errors.Is(nestedErr, db.ErrNestedTx) {
+			t.Fatalf("nested WithinTenantRead err = %v, want ErrNestedTx", nestedErr)
 		}
 		return nil
 	}); err != nil {
-		t.Fatalf("WithinTeamRead failed: %v", err)
+		t.Fatalf("WithinTenantRead failed: %v", err)
 	}
 
 	if err := ft.WithinGlobalRead(t.Context(), &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(txCtx context.Context, r db.GlobalReader) error {
@@ -145,15 +145,15 @@ func TestFakeTransactorAndScopeHelpers(t *testing.T) {
 	}
 
 	if err := ft.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		if nestedErr := ft.WithinTeamTx(txCtx, teamID, nil, func(context.Context, db.Tx) error { return nil }); !errors.Is(nestedErr, db.ErrNestedTx) {
-			t.Fatalf("nested WithinTeamTx inside WithinGlobalTx err = %v, want ErrNestedTx", nestedErr)
+		if nestedErr := ft.WithinTenantTx(txCtx, tenantID, nil, func(context.Context, db.Tx) error { return nil }); !errors.Is(nestedErr, db.ErrNestedTx) {
+			t.Fatalf("nested WithinTenantTx inside WithinGlobalTx err = %v, want ErrNestedTx", nestedErr)
 		}
-		if scopeErr := db.WithTeamScope(txCtx, tx, teamID, func(context.Context, db.Tx) error {
+		if scopeErr := db.WithTenantScope(txCtx, tx, tenantID, func(context.Context, db.Tx) error {
 			return nil
 		}); scopeErr != nil {
 			return scopeErr
 		}
-		return db.WithTeamReadScope(txCtx, tx, teamID, func(context.Context, db.Reader) error {
+		return db.WithTenantReadScope(txCtx, tx, tenantID, func(context.Context, db.Reader) error {
 			return nil
 		})
 	}); err != nil {
@@ -279,25 +279,25 @@ func TestFakeGlobalTransactorAndFakeTransactorOptsAndHooks(t *testing.T) {
 	})
 }
 
-func TestStandaloneFakeTeamAndActorRunners(t *testing.T) {
+func TestStandaloneFakeTenantAndActorRunners(t *testing.T) {
 	t.Parallel()
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 
-	tt := &dbtest.FakeTeamTransactor{}
-	if err := tt.WithinTeamTx(t.Context(), uuid.Nil(), nil, func(context.Context, db.Tx) error { return nil }); !errors.Is(err, db.ErrInvalidTeamID) {
-		t.Fatalf("WithinTeamTx(nil) err = %v, want ErrInvalidTeamID", err)
+	tt := &dbtest.FakeTenantTransactor{}
+	if err := tt.WithinTenantTx(t.Context(), uuid.Nil(), nil, func(context.Context, db.Tx) error { return nil }); !errors.Is(err, db.ErrInvalidTenantID) {
+		t.Fatalf("WithinTenantTx(nil) err = %v, want ErrInvalidTenantID", err)
 	}
 	opts := &db.TxOptions{IsoLevel: db.IsoReadCommitted}
-	if err := tt.WithinTeamTx(t.Context(), teamID, opts, func(context.Context, db.Tx) error { return nil }); err != nil {
-		t.Fatalf("WithinTeamTx failed: %v", err)
+	if err := tt.WithinTenantTx(t.Context(), tenantID, opts, func(context.Context, db.Tx) error { return nil }); err != nil {
+		t.Fatalf("WithinTenantTx failed: %v", err)
 	}
-	if err := tt.WithinTeamRead(t.Context(), teamID, func(context.Context, db.Reader) error { return nil }); err != nil {
-		t.Fatalf("WithinTeamRead failed: %v", err)
+	if err := tt.WithinTenantRead(t.Context(), tenantID, func(context.Context, db.Reader) error { return nil }); err != nil {
+		t.Fatalf("WithinTenantRead failed: %v", err)
 	}
-	if len(tt.WriteCalls) != 1 || tt.WriteCalls[0].TeamID != teamID || tt.WriteCalls[0].Opts != opts || len(tt.ReadCalls) != 1 || tt.ReadCalls[0] != teamID {
-		t.Fatalf("unexpected FakeTeamTransactor state: writes=%+v reads=%+v", tt.WriteCalls, tt.ReadCalls)
+	if len(tt.WriteCalls) != 1 || tt.WriteCalls[0].TenantID != tenantID || tt.WriteCalls[0].Opts != opts || len(tt.ReadCalls) != 1 || tt.ReadCalls[0] != tenantID {
+		t.Fatalf("unexpected FakeTenantTransactor state: writes=%+v reads=%+v", tt.WriteCalls, tt.ReadCalls)
 	}
 
 	ar := &dbtest.FakeActorReadRunner{}

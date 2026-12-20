@@ -72,8 +72,8 @@ export interface PortalProvidersProps {
   readonly resolveSiteFeature?: SiteFeatureLabelResolver;
   /** Optional host-provided captcha adapters keyed by wire provider identifier. */
   readonly captchaAdapters?: CaptchaAdapterRegistry;
-  /** Invoked when the active team changes via useSwitchTeam. */
-  readonly onTeamChanged?: (teamId: string) => void;
+  /** Invoked when the active tenant changes via useSwitchTenant. */
+  readonly onTenantChanged?: (tenantId: string) => void;
   /** Invoked when the user signs out or the session expires (401). */
   readonly onLoggedOut?: () => void;
 }
@@ -87,8 +87,8 @@ interface PortalRuntimeBundle {
 function createPortalRuntimeBundle(): PortalRuntimeBundle {
   let currentHandlers: PortalLifecycleHandlers = {};
   const lifecycleHandlers: PortalLifecycleHandlers = {
-    onTeamChanged(teamId) {
-      currentHandlers.onTeamChanged?.(teamId);
+    onTenantChanged(tenantId) {
+      currentHandlers.onTenantChanged?.(tenantId);
     },
     onLoggedOut() {
       currentHandlers.onLoggedOut?.();
@@ -118,14 +118,14 @@ export function PortalProviders({
   resolveScopeLabel,
   resolveSiteFeature,
   captchaAdapters,
-  onTeamChanged,
+  onTenantChanged,
   onLoggedOut,
 }: PortalProvidersProps) {
   const [runtime] = useState(createPortalRuntimeBundle);
 
   useEffect(() => {
-    runtime.setHandlers({ onTeamChanged, onLoggedOut });
-  }, [onTeamChanged, onLoggedOut, runtime]);
+    runtime.setHandlers({ onTenantChanged, onLoggedOut });
+  }, [onTenantChanged, onLoggedOut, runtime]);
 
   const resolvedQueryClient = queryClient ?? runtime.defaultQueryClient;
 

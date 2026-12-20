@@ -47,7 +47,7 @@ type (
 		preErr     error
 		accessMode pgx.TxAccessMode
 		opts       *TxOptions
-		teamID     string
+		tenantID   string
 		globalTx   string
 		actorID    string
 		setupLabel string
@@ -56,44 +56,44 @@ type (
 	}
 )
 
-// WithTeamScope sets transaction-local RLS context on an existing global transaction, clears
+// WithTenantScope sets transaction-local RLS context on an existing global transaction, clears
 // app.global_tx, app.actor_id, and the originating pool's ExtraResetGUCs for the nested scope, and
 // restores every prior GUC value in a defer on return.
-// On error the caller must still abort the outer transaction so no partial team write commits.
-func WithTeamScope(ctx context.Context, tx GlobalTx, teamID uuid.UUID, fn func(context.Context, Tx) error) error {
-	if teamID == uuid.Nil() {
-		return ErrInvalidTeamID
+// On error the caller must still abort the outer transaction so no partial tenant write commits.
+func WithTenantScope(ctx context.Context, tx GlobalTx, tenantID uuid.UUID, fn func(context.Context, Tx) error) error {
+	if tenantID == uuid.Nil() {
+		return ErrInvalidTenantID
 	}
 	pgxTx, scope, isFake := raw.UnwrapScopedReaderTx(tx)
 	if isFake {
 		return fn(ctx, raw.NewFakeTx())
 	}
 	snap := resolveScopeSnapshot(scope)
-	return withTeamScope(ctx, pgxTx, snap, teamID, func(scCtx context.Context, inner pgx.Tx) error {
+	return withTenantScope(ctx, pgxTx, snap, tenantID, func(scCtx context.Context, inner pgx.Tx) error {
 		return fn(scCtx, raw.NewTxWithScope(inner, snap))
 	})
 }
 
-// WithTeamReadScope temporarily switches transaction-local RLS context on an active Tx or GlobalTx,
+// WithTenantReadScope temporarily switches transaction-local RLS context on an active Tx or GlobalTx,
 // clears app.global_tx, app.actor_id, and the originating pool's ExtraResetGUCs for the nested scope,
 // passes a compile-time read-only Reader to fn, and restores every prior GUC value in a defer on return.
 // On database error the caller must still abort the outer transaction.
-func WithTeamReadScope(ctx context.Context, s ScopedReader, teamID uuid.UUID, fn func(context.Context, Reader) error) error {
-	if teamID == uuid.Nil() {
-		return ErrInvalidTeamID
+func WithTenantReadScope(ctx context.Context, s ScopedReader, tenantID uuid.UUID, fn func(context.Context, Reader) error) error {
+	if tenantID == uuid.Nil() {
+		return ErrInvalidTenantID
 	}
 	pgxTx, scope, isFake := raw.UnwrapScopedReaderTx(s)
 	if isFake {
 		return fn(ctx, raw.NewFakeReader())
 	}
 	snap := resolveScopeSnapshot(scope)
-	return withTeamScope(ctx, pgxTx, snap, teamID, func(scCtx context.Context, inner pgx.Tx) error {
-		return fn(scCtx, raw.NewTeamReader(inner))
+	return withTenantScope(ctx, pgxTx, snap, tenantID, func(scCtx context.Context, inner pgx.Tx) error {
+		return fn(scCtx, raw.NewTenantReader(inner))
 	})
 }
 
 // WithActorScope temporarily sets transaction-local app.actor_id on an active read-write transaction (Tx or GlobalTx),
-// preserving app.team_id, app.global_tx, and any other GUCs, and restores the prior app.actor_id value in a defer on return.
+// preserving app.tenant_id, app.global_tx, and any other GUCs, and restores the prior app.actor_id value in a defer on return.
 func WithActorScope(ctx context.Context, tx WriteTx, actorID uuid.UUID, fn func(context.Context) error) (retErr error) {
 	if actorID == uuid.Nil() {
 		return ErrInvalidActorID
@@ -131,11 +131,11 @@ func WithActorScope(ctx context.Context, tx WriteTx, actorID uuid.UUID, fn func(
 	return fn(ctx)
 }
 
-func withTeamScope(
+func withTenantScope(
 	ctx context.Context,
 	pgxTx pgx.Tx,
 	snap *scopedGUCSnapshot,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	fn func(context.Context, pgx.Tx) error,
 ) (retErr error) {
 	prevVals := make([]*string, len(snap.allNames))
@@ -143,11 +143,11 @@ func withTeamScope(
 	for i := range prevVals {
 		scanArgs[i] = &prevVals[i]
 	}
-	if err := pgxTx.QueryRow(ctx, snap.teamScopeReadSQL).Scan(scanArgs...); err != nil {
-		return fmt.Errorf("db: read team scope: %w", err)
+	if err := pgxTx.QueryRow(ctx, snap.tenantScopeReadSQL).Scan(scanArgs...); err != nil {
+		return fmt.Errorf("db: read tenant scope: %w", err)
 	}
-	if _, err := pgxTx.Exec(ctx, snap.scopeResetSQL, teamID.String(), "", ""); err != nil {
-		return fmt.Errorf("db: set team scope: %w", err)
+	if _, err := pgxTx.Exec(ctx, snap.scopeResetSQL, tenantID.String(), "", ""); err != nil {
+		return fmt.Errorf("db: set tenant scope: %w", err)
 	}
 	defer func() {
 		restoreArgs := make([]any, len(prevVals))
@@ -160,77 +160,77 @@ func withTeamScope(
 		}
 		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultPoolRollbackTimeout)
 		defer cancel()
-		if _, err := pgxTx.Exec(restoreCtx, snap.teamScopeRestoreSQL, restoreArgs...); err != nil {
+		if _, err := pgxTx.Exec(restoreCtx, snap.tenantScopeRestoreSQL, restoreArgs...); err != nil {
 			if errors.Is(err, pgx.ErrTxClosed) || (retErr != nil && isTxAbortedError(err)) {
 				return
 			}
 			if retErr == nil {
-				retErr = fmt.Errorf("db: restore team scope: %w", err)
+				retErr = fmt.Errorf("db: restore tenant scope: %w", err)
 			} else {
-				retErr = errors.Join(retErr, fmt.Errorf("db: restore team scope: %w", err))
+				retErr = errors.Join(retErr, fmt.Errorf("db: restore tenant scope: %w", err))
 			}
 		}
 	}()
 	return fn(ctx, pgxTx)
 }
 
-// WithinTeamTx executes fn inside a read-write transaction with transaction-local `app.team_id` set for FORCE RLS.
-func (p *Pool) WithinTeamTx(
+// WithinTenantTx executes fn inside a read-write transaction with transaction-local `app.tenant_id` set for FORCE RLS.
+func (p *Pool) WithinTenantTx(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	opts *TxOptions,
 	fn func(ctx context.Context, tx Tx) error,
 ) error {
 	var preErr error
-	if teamID == uuid.Nil() {
-		preErr = ErrInvalidTeamID
+	if tenantID == uuid.Nil() {
+		preErr = ErrInvalidTenantID
 	}
 	return p.withinScopedTx(ctx, scopedTxSpec{
-		spanName:   "db.WithinTeamTx",
-		spanAttrs:  []attribute.KeyValue{attribute.String(attrTenantID, teamID.String())},
+		spanName:   "db.WithinTenantTx",
+		spanAttrs:  []attribute.KeyValue{attribute.String(attrTenantID, tenantID.String())},
 		preErr:     preErr,
 		accessMode: pgx.ReadWrite,
 		opts:       opts,
-		teamID:     teamID.String(),
-		setupLabel: "set team_id config",
+		tenantID:   tenantID.String(),
+		setupLabel: "set tenant_id config",
 	}, func(txCtx context.Context, pgxTx pgx.Tx, snap *scopedGUCSnapshot) error {
 		return fn(txCtx, raw.NewTxWithScope(pgxTx, snap))
 	})
 }
 
-// WithinTeamRead executes fn inside a READ ONLY transaction with transaction-local `app.team_id` set for FORCE RLS.
-func (p *Pool) WithinTeamRead(
+// WithinTenantRead executes fn inside a READ ONLY transaction with transaction-local `app.tenant_id` set for FORCE RLS.
+func (p *Pool) WithinTenantRead(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	return p.withinScopedRead(ctx, teamReadSpec(teamID), func(txCtx context.Context, dbtx raw.DBTX) error {
-		return fn(txCtx, raw.NewTeamReader(dbtx))
+	return p.withinScopedRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.DBTX) error {
+		return fn(txCtx, raw.NewTenantReader(dbtx))
 	})
 }
 
-func (p *Pool) singleTeamRead(
+func (p *Pool) singleTenantRead(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	return p.withinScopedSingleRead(ctx, teamReadSpec(teamID), func(txCtx context.Context, dbtx raw.DBTX) error {
-		return fn(txCtx, raw.NewTeamReader(dbtx))
+	return p.withinScopedSingleRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.DBTX) error {
+		return fn(txCtx, raw.NewTenantReader(dbtx))
 	})
 }
 
-func teamReadSpec(teamID uuid.UUID) scopedTxSpec {
+func tenantReadSpec(tenantID uuid.UUID) scopedTxSpec {
 	var preErr error
-	if teamID == uuid.Nil() {
-		preErr = ErrInvalidTeamID
+	if tenantID == uuid.Nil() {
+		preErr = ErrInvalidTenantID
 	}
 	return scopedTxSpec{
-		spanName:   "db.WithinTeamRead",
-		spanAttrs:  []attribute.KeyValue{attribute.String(attrTenantID, teamID.String())},
+		spanName:   "db.WithinTenantRead",
+		spanAttrs:  []attribute.KeyValue{attribute.String(attrTenantID, tenantID.String())},
 		preErr:     preErr,
 		accessMode: pgx.ReadOnly,
-		teamID:     teamID.String(),
-		setupLabel: "set team_id config",
+		tenantID:   tenantID.String(),
+		setupLabel: "set tenant_id config",
 	}
 }
 
@@ -251,7 +251,7 @@ func (p *Pool) WithinGlobalTx(
 	})
 }
 
-// WithinGlobalRead executes fn inside a READ ONLY transaction with app.team_id cleared and app.global_tx='on'.
+// WithinGlobalRead executes fn inside a READ ONLY transaction with app.tenant_id cleared and app.global_tx='on'.
 func (p *Pool) WithinGlobalRead(
 	ctx context.Context,
 	opts *TxOptions,
@@ -446,7 +446,7 @@ func buildScopedSetupBatch(
 }
 
 func appendScopedSetupQueries(batch *pgx.Batch, snap *scopedGUCSnapshot, spec scopedTxSpec) (bool, bool) {
-	batch.Queue(snap.scopeResetSQL, spec.teamID, spec.globalTx, spec.actorID)
+	batch.Queue(snap.scopeResetSQL, spec.tenantID, spec.globalTx, spec.actorID)
 
 	hasStmtTimeout := spec.opts != nil && spec.opts.StatementTimeout > 0
 	if hasStmtTimeout {

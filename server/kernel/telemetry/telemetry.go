@@ -523,7 +523,7 @@ func markPresentAttrKeys(dst map[string]bool, a slog.Attr) {
 
 func isCorrelationLogKey(key string) bool {
 	switch key {
-	case logFieldTraceID, logFieldSpanID, logFieldRequestID, logFieldPlane, logFieldActorID, logFieldTeamID, logFieldCredentialKind:
+	case logFieldTraceID, logFieldSpanID, logFieldRequestID, logFieldPlane, logFieldActorID, logFieldTenantID, logFieldCredentialKind:
 		return true
 	default:
 		return false

@@ -40,8 +40,8 @@ type PublicClients struct {
 	iamv1connect.AuthServiceClient
 	// AccountServiceClient invokes customer account management procedures.
 	iamv1connect.AccountServiceClient
-	// TeamServiceClient invokes team membership and lifecycle procedures.
-	iamv1connect.TeamServiceClient
+	// TenantServiceClient invokes tenant membership and lifecycle procedures.
+	iamv1connect.TenantServiceClient
 	// CredentialServiceClient invokes customer credential and API key procedures.
 	iamv1connect.CredentialServiceClient
 	// SiteServiceClient invokes public site metadata and capability discovery procedures.
@@ -66,7 +66,7 @@ func NewPublicClients(client connecthttp.HTTPClient, baseURL string, opts ...con
 	return PublicClients{
 		AuthServiceClient:       iamv1connect.NewAuthServiceClient(cli),
 		AccountServiceClient:    iamv1connect.NewAccountServiceClient(cli),
-		TeamServiceClient:       iamv1connect.NewTeamServiceClient(cli),
+		TenantServiceClient:     iamv1connect.NewTenantServiceClient(cli),
 		CredentialServiceClient: iamv1connect.NewCredentialServiceClient(cli),
 		SiteServiceClient:       sitev1connect.NewSiteServiceClient(cli),
 	}
@@ -120,12 +120,12 @@ func IssueCustomerSessionCookie(t *testing.T, appPool *db.Pool, userID iampub.Us
 func Challenge(t *testing.T, b Browser, snapshot func() []string, email, invite string) *iamv1.VerifyEmailOTPRequest {
 	t.Helper()
 	before := len(snapshot())
-	resp, err := b.SendEmailOTP(BrowserContext(t.Context(), b), &iamv1.SendEmailOTPRequest{Email: email, TeamInvitationToken: invite, Locale: "en-US"})
+	resp, err := b.SendEmailOTP(BrowserContext(t.Context(), b), &iamv1.SendEmailOTPRequest{Email: email, TenantInvitationToken: invite, Locale: "en-US"})
 	sent := Must(t, resp, err)
 	if sent.GetChallengeId() == "" || !sent.GetExpiresAt().AsTime().After(time.Now()) {
 		t.Fatal("SendEmailOTP did not return a live challenge")
 	}
-	return &iamv1.VerifyEmailOTPRequest{Email: email, TeamInvitationToken: invite, ChallengeId: sent.GetChallengeId(), Code: WaitMail(t, snapshot, before, email, otpPattern)}
+	return &iamv1.VerifyEmailOTPRequest{Email: email, TenantInvitationToken: invite, ChallengeId: sent.GetChallengeId(), Code: WaitMail(t, snapshot, before, email, otpPattern)}
 }
 
 // Login completes a new OTP challenge and requires an authenticated TLS session cookie.
@@ -138,17 +138,17 @@ func Login(t *testing.T, b Browser, snapshot func() []string, email, invite stri
 func ChallengeWithMailer(t *testing.T, b Browser, mailer *MemoryMailer, email, invite string) *iamv1.VerifyEmailOTPRequest {
 	t.Helper()
 	before := mailer.Count()
-	resp, err := b.SendEmailOTP(BrowserContext(t.Context(), b), &iamv1.SendEmailOTPRequest{Email: email, TeamInvitationToken: invite, Locale: "en-US"})
+	resp, err := b.SendEmailOTP(BrowserContext(t.Context(), b), &iamv1.SendEmailOTPRequest{Email: email, TenantInvitationToken: invite, Locale: "en-US"})
 	sent := Must(t, resp, err)
 	if sent.GetChallengeId() == "" || !sent.GetExpiresAt().AsTime().After(time.Now()) {
 		t.Fatal("SendEmailOTP did not return a live challenge")
 	}
 	captured := mailer.WaitAuthOTP(t, before, email)
 	return &iamv1.VerifyEmailOTPRequest{
-		Email:               email,
-		TeamInvitationToken: invite,
-		ChallengeId:         sent.GetChallengeId(),
-		Code:                captured.Code,
+		Email:                 email,
+		TenantInvitationToken: invite,
+		ChallengeId:           sent.GetChallengeId(),
+		Code:                  captured.Code,
 	}
 }
 
@@ -167,15 +167,15 @@ func Complete(t *testing.T, b Browser, challenge *iamv1.VerifyEmailOTPRequest) *
 	login := Must(t, resp, err)
 	if login.GetOutcome() == iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED {
 		verifySignupTicketCookie(t, b, ResponseCookies(info))
-		completed := CompletePendingSignup(t, b, challenge.GetUserDisplayName(), challenge.GetTeamDisplayName())
+		completed := CompletePendingSignup(t, b, challenge.GetUserDisplayName(), challenge.GetTenantDisplayName())
 		return &iamv1.VerifyEmailOTPResponse{
-			Outcome:      completed.GetOutcome(),
-			User:         completed.GetUser(),
-			Teams:        completed.GetTeams(),
-			ActiveTeamId: completed.GetActiveTeamId(),
+			Outcome:        completed.GetOutcome(),
+			User:           completed.GetUser(),
+			Tenants:        completed.GetTenants(),
+			ActiveTenantId: completed.GetActiveTenantId(),
 		}
 	}
-	if login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || login.GetUser().GetId() == "" || login.GetActiveTeamId() == "" {
+	if login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || login.GetUser().GetId() == "" || login.GetActiveTenantId() == "" {
 		t.Fatalf("unexpected authenticated OTP result: %v", login.GetOutcome())
 	}
 	verifySessionCookie(t, b, ResponseCookies(info))
@@ -184,7 +184,7 @@ func Complete(t *testing.T, b Browser, challenge *iamv1.VerifyEmailOTPRequest) *
 
 // CompletePendingSignup inspects the pending signup ceremony bound to b's HttpOnly cookie, accepts all server-required
 // legal documents, submits CompleteSignup, and verifies the resulting TLS session cookie and cleared signup ticket cookie.
-func CompletePendingSignup(t *testing.T, b Browser, displayName, teamDisplayName string) *iamv1.CompleteSignupResponse {
+func CompletePendingSignup(t *testing.T, b Browser, displayName, tenantDisplayName string) *iamv1.CompleteSignupResponse {
 	t.Helper()
 	pendingResp, err := b.GetPendingSignup(BrowserContext(t.Context(), b), &iamv1.GetPendingSignupRequest{})
 	pending := Must(t, pendingResp, err).GetPendingSignup()
@@ -194,11 +194,11 @@ func CompletePendingSignup(t *testing.T, b Browser, displayName, teamDisplayName
 	ctx, info := connect.NewClientContext(t.Context())
 	resp, err := b.CompleteSignup(BrowserContext(ctx, b), &iamv1.CompleteSignupRequest{
 		DisplayName:        displayName,
-		TeamDisplayName:    teamDisplayName,
+		TenantDisplayName:  tenantDisplayName,
 		AcceptedAgreements: AcceptRequiredAgreements(pending.GetRequiredLegalDocuments()),
 	})
 	completed := Must(t, resp, err)
-	if completed.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || completed.GetUser().GetId() == "" || completed.GetActiveTeamId() == "" {
+	if completed.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || completed.GetUser().GetId() == "" || completed.GetActiveTenantId() == "" {
 		t.Fatalf("unexpected CompleteSignup outcome: %v", completed.GetOutcome())
 	}
 	verifyCompletedSignupCookies(t, b, ResponseCookies(info))
@@ -353,11 +353,11 @@ func ensureClientContext(ctx context.Context) (context.Context, *connect.CallInf
 	return connect.NewClientContext(ctx)
 }
 
-// TeamContext sets the same explicit team context used by a real browser or machine client.
-func TeamContext(ctx context.Context, team string) context.Context {
+// TenantContext sets the same explicit tenant context used by a real browser or machine client.
+func TenantContext(ctx context.Context, tenant string) context.Context {
 	ctx, info := ensureClientContext(ctx)
-	if team != "" {
-		info.RequestHeader().Set(httpkit.DefaultTeamHeader, team)
+	if tenant != "" {
+		info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenant)
 	}
 	return ctx
 }
@@ -369,15 +369,15 @@ func BrowserContext(ctx context.Context, b Browser) context.Context {
 	return ctx
 }
 
-// BrowserTeamContext attaches both X-Memoh-Team-ID (when non-empty) and the browser's Origin header.
-func BrowserTeamContext(ctx context.Context, b Browser, team string) context.Context {
-	ctx = TeamContext(ctx, team)
+// BrowserTenantContext attaches both X-Memoh-Tenant-ID (when non-empty) and the browser's Origin header.
+func BrowserTenantContext(ctx context.Context, b Browser, tenant string) context.Context {
+	ctx = TenantContext(ctx, tenant)
 	return BrowserContext(ctx, b)
 }
 
-// MachineContext attaches a Bearer machine credential and optional X-Memoh-Team-ID header.
-func MachineContext(ctx context.Context, token, team string) context.Context {
-	ctx = TeamContext(ctx, team)
+// MachineContext attaches a Bearer machine credential and optional X-Memoh-Tenant-ID header.
+func MachineContext(ctx context.Context, token, tenant string) context.Context {
+	ctx = TenantContext(ctx, tenant)
 	ctx, info := ensureClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer "+token)
 	return ctx

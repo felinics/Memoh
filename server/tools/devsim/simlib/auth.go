@@ -22,17 +22,17 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
-const defaultTeamQuotaFallbackNote = "max_teams_per_user quota respected; using provisioned team"
+const defaultTenantQuotaFallbackNote = "max_tenants_per_user quota respected; using provisioned tenant"
 
-// AuthOnboardingReport summarizes the end-to-end OTP onboarding and team simulation.
+// AuthOnboardingReport summarizes the end-to-end OTP onboarding and tenant simulation.
 type AuthOnboardingReport struct {
 	// Email is the synthetic onboarding user email.
 	Email string `json:"email"`
 	// UserID is the created user's canonical TypeID.
 	UserID string `json:"user_id"`
-	// TeamID is the active or created team's canonical TypeID.
-	TeamID string `json:"team_id"`
-	// InvitationID is the created team invitation identifier.
+	// TenantID is the active or created tenant's canonical TypeID.
+	TenantID string `json:"tenant_id"`
+	// InvitationID is the created tenant invitation identifier.
 	InvitationID string `json:"invitation_id"`
 	// InboxCount is the number of inbox items returned after onboarding.
 	InboxCount int `json:"inbox_count"`
@@ -40,11 +40,11 @@ type AuthOnboardingReport struct {
 	Steps []StepTrace `json:"steps"`
 }
 
-// AuthOnboardingOptions customizes CreateTeam quota-fallback handling during onboarding.
+// AuthOnboardingOptions customizes CreateTenant quota-fallback handling during onboarding.
 type AuthOnboardingOptions struct {
-	// ExtraQuotaErrorCodes lists additional domain error detail codes treated as expected team-creation quota limits.
+	// ExtraQuotaErrorCodes lists additional domain error detail codes treated as expected tenant-creation quota limits.
 	ExtraQuotaErrorCodes []string
-	// QuotaFallbackNote overrides the step note emitted when falling back to the auto-provisioned team.
+	// QuotaFallbackNote overrides the step note emitted when falling back to the auto-provisioned tenant.
 	QuotaFallbackNote string
 }
 
@@ -54,8 +54,8 @@ type OnboardingClients struct {
 	HTTPClient *http.Client
 	// Auth calls IAM AuthService RPCs.
 	Auth iamv1connect.AuthServiceClient
-	// Team calls IAM TeamService RPCs.
-	Team iamv1connect.TeamServiceClient
+	// Tenant calls IAM TenantService RPCs.
+	Tenant iamv1connect.TenantServiceClient
 	// Notif calls Notifications NotificationService RPCs.
 	Notif notificationsv1connect.NotificationServiceClient
 }
@@ -71,12 +71,12 @@ func NewOnboardingClients(baseURL string) (OnboardingClients, error) {
 	return OnboardingClients{
 		HTTPClient: client,
 		Auth:       iamv1connect.NewAuthServiceClient(rpcClient),
-		Team:       iamv1connect.NewTeamServiceClient(rpcClient),
+		Tenant:     iamv1connect.NewTenantServiceClient(rpcClient),
 		Notif:      notificationsv1connect.NewNotificationServiceClient(rpcClient),
 	}, nil
 }
 
-// RunAuthOnboarding executes the 6-step OTP login, team creation, invitation, and inbox verification flow.
+// RunAuthOnboarding executes the 6-step OTP login, tenant creation, invitation, and inbox verification flow.
 func RunAuthOnboarding(
 	ctx context.Context,
 	baseURL string,
@@ -95,7 +95,7 @@ func RunAuthOnboarding(
 	if err := runOnboardingAuthSteps(ctx, clients.Auth, mp, &report); err != nil {
 		return report, err
 	}
-	if err := runOnboardingTeamSteps(ctx, clients, shortID, opts, &report); err != nil {
+	if err := runOnboardingTenantSteps(ctx, clients, shortID, opts, &report); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -119,34 +119,34 @@ func runOnboardingAuthSteps(
 	}
 	report.Steps = append(report.Steps, step2)
 
-	userID, teamID, step3, err := StepVerifyEmailOTP(ctx, authClient, report.Email, challengeID, otpCode)
+	userID, tenantID, step3, err := StepVerifyEmailOTP(ctx, authClient, report.Email, challengeID, otpCode)
 	if err != nil {
 		return err
 	}
 	report.UserID = userID
-	report.TeamID = teamID
+	report.TenantID = tenantID
 	report.Steps = append(report.Steps, step3)
 	return nil
 }
 
-func runOnboardingTeamSteps(
+func runOnboardingTenantSteps(
 	ctx context.Context,
 	clients OnboardingClients,
 	shortID string,
 	opts AuthOnboardingOptions,
 	report *AuthOnboardingReport,
 ) error {
-	teamSlug := "devsim-" + shortID
+	tenantSlug := "devsim-" + shortID
 	inviteeEmail := fmt.Sprintf("devsim-invitee-%s@dev.memoh.local", shortID)
 
-	createdTeamID, step4, err := StepCreateTeam(ctx, clients.Team, teamSlug, "DevSim Team "+shortID, report.TeamID, opts)
+	createdTenantID, step4, err := StepCreateTenant(ctx, clients.Tenant, tenantSlug, "DevSim Tenant "+shortID, report.TenantID, opts)
 	if err != nil {
 		return err
 	}
-	report.TeamID = createdTeamID
+	report.TenantID = createdTenantID
 	report.Steps = append(report.Steps, step4)
 
-	invID, step5, err := StepCreateTeamInvitation(ctx, clients.Team, report.TeamID, inviteeEmail)
+	invID, step5, err := StepCreateTenantInvitation(ctx, clients.Tenant, report.TenantID, inviteeEmail)
 	if err != nil {
 		return err
 	}
@@ -219,7 +219,7 @@ func StepExtractOTPFromMailpit(
 }
 
 // StepVerifyEmailOTP completes email OTP authentication, including any pre-signup confirmation ceremony,
-// and returns the authenticated user ID and active team ID.
+// and returns the authenticated user ID and active tenant ID.
 func StepVerifyEmailOTP(
 	ctx context.Context,
 	authClient iamv1connect.AuthServiceClient,
@@ -231,27 +231,27 @@ func StepVerifyEmailOTP(
 func verifyEmailOTP(
 	ctx context.Context,
 	authClient iamv1connect.AuthServiceClient,
-	email, challengeID, code, teamDisplayName string,
+	email, challengeID, code, tenantDisplayName string,
 ) (string, string, StepTrace, error) {
 	start := time.Now()
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderOrigin, DefaultOrigin)
 	resp, err := authClient.VerifyEmailOTP(callCtx, &iamv1.VerifyEmailOTPRequest{
-		Email:           email,
-		ChallengeId:     challengeID,
-		Code:            code,
-		UserDisplayName: UserDisplayName,
-		TeamDisplayName: teamDisplayName,
+		Email:             email,
+		ChallengeId:       challengeID,
+		Code:              code,
+		UserDisplayName:   UserDisplayName,
+		TenantDisplayName: tenantDisplayName,
 	})
 	if err != nil {
 		return "", "", StepTrace{}, fmt.Errorf("VerifyEmailOTP: %w", err)
 	}
 	if resp.GetOutcome() == iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED {
-		userID, teamID, completeStep, completeErr := StepCompletePendingSignup(ctx, authClient, UserDisplayName, teamDisplayName)
+		userID, tenantID, completeStep, completeErr := StepCompletePendingSignup(ctx, authClient, UserDisplayName, tenantDisplayName)
 		if completeErr != nil {
 			return "", "", StepTrace{}, completeErr
 		}
-		return userID, teamID, StepTrace{
+		return userID, tenantID, StepTrace{
 			Name:       "VerifyEmailOTP+CompleteSignup",
 			DurationMS: time.Since(start).Milliseconds(),
 			TraceID:    completeStep.TraceID,
@@ -261,7 +261,7 @@ func verifyEmailOTP(
 	if resp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
 		return "", "", StepTrace{}, fmt.Errorf("VerifyEmailOTP unexpected outcome: %v", resp.GetOutcome())
 	}
-	return resp.GetUser().GetId(), resp.GetActiveTeamId(), StepTrace{
+	return resp.GetUser().GetId(), resp.GetActiveTenantId(), StepTrace{
 		Name:       "VerifyEmailOTP",
 		DurationMS: time.Since(start).Milliseconds(),
 		TraceID:    info.ResponseHeader().Get(httpkit.HeaderTraceID),
@@ -273,7 +273,7 @@ func verifyEmailOTP(
 func StepCompletePendingSignup(
 	ctx context.Context,
 	authClient iamv1connect.AuthServiceClient,
-	displayName, teamDisplayName string,
+	displayName, tenantDisplayName string,
 ) (string, string, StepTrace, error) {
 	start := time.Now()
 	pendingCtx, pendingInfo := connect.NewClientContext(ctx)
@@ -303,7 +303,7 @@ func StepCompletePendingSignup(
 	if resolvedDisplayName == "" {
 		resolvedDisplayName = UserDisplayName
 	}
-	resolvedTeamName := resolvePendingSignupTeamName(pending, teamDisplayName)
+	resolvedTenantName := resolvePendingSignupTenantName(pending, tenantDisplayName)
 	resolvedLocale := strings.TrimSpace(pending.GetLocale())
 	if resolvedLocale == "" {
 		resolvedLocale = DefaultLocale
@@ -313,7 +313,7 @@ func StepCompletePendingSignup(
 	completeInfo.RequestHeader().Set(httpkit.HeaderOrigin, DefaultOrigin)
 	completeResp, err := authClient.CompleteSignup(completeCtx, &iamv1.CompleteSignupRequest{
 		DisplayName:        resolvedDisplayName,
-		TeamDisplayName:    resolvedTeamName,
+		TenantDisplayName:  resolvedTenantName,
 		Locale:             resolvedLocale,
 		AcceptedAgreements: accepted,
 	})
@@ -323,7 +323,7 @@ func StepCompletePendingSignup(
 	if completeResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
 		return "", "", StepTrace{}, fmt.Errorf("CompleteSignup unexpected outcome: %v", completeResp.GetOutcome())
 	}
-	return completeResp.GetUser().GetId(), completeResp.GetActiveTeamId(), StepTrace{
+	return completeResp.GetUser().GetId(), completeResp.GetActiveTenantId(), StepTrace{
 		Name:       "CompleteSignup",
 		DurationMS: time.Since(start).Milliseconds(),
 		TraceID:    completeInfo.ResponseHeader().Get(httpkit.HeaderTraceID),
@@ -331,83 +331,83 @@ func StepCompletePendingSignup(
 	}, nil
 }
 
-func resolvePendingSignupTeamName(pending *iamv1.PendingSignup, requested string) string {
-	switch pending.GetTeamMode() {
-	case iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL,
-		iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE:
+func resolvePendingSignupTenantName(pending *iamv1.PendingSignup, requested string) string {
+	switch pending.GetTenantMode() {
+	case iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_CREATE_PERSONAL,
+		iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE:
 		if trimmed := strings.TrimSpace(requested); trimmed != "" {
 			return trimmed
 		}
-		return strings.TrimSpace(pending.GetSuggestedTeamName())
+		return strings.TrimSpace(pending.GetSuggestedTenantName())
 	default:
 		return ""
 	}
 }
 
-// StepCreateTeam creates a new team or falls back to fallbackTeamID when a configured team-creation quota is reached.
-func StepCreateTeam(
+// StepCreateTenant creates a new tenant or falls back to fallbackTenantID when a configured tenant-creation quota is reached.
+func StepCreateTenant(
 	ctx context.Context,
-	teamClient iamv1connect.TeamServiceClient,
-	slug, displayName, fallbackTeamID string,
+	tenantClient iamv1connect.TenantServiceClient,
+	slug, displayName, fallbackTenantID string,
 	opts AuthOnboardingOptions,
 ) (string, StepTrace, error) {
 	start := time.Now()
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderOrigin, DefaultOrigin)
-	resp, err := teamClient.CreateTeam(callCtx, &iamv1.CreateTeamRequest{
+	resp, err := tenantClient.CreateTenant(callCtx, &iamv1.CreateTenantRequest{
 		Slug:        slug,
 		DisplayName: displayName,
 	})
 	if err != nil {
-		if fallbackTeamID != "" && isTeamQuotaError(err, opts.ExtraQuotaErrorCodes) {
+		if fallbackTenantID != "" && isTenantQuotaError(err, opts.ExtraQuotaErrorCodes) {
 			note := opts.QuotaFallbackNote
 			if note == "" {
-				note = defaultTeamQuotaFallbackNote
+				note = defaultTenantQuotaFallbackNote
 			}
-			return fallbackTeamID, StepTrace{
-				Name:       "CreateTeam",
+			return fallbackTenantID, StepTrace{
+				Name:       "CreateTenant",
 				DurationMS: time.Since(start).Milliseconds(),
 				Note:       note,
 			}, nil
 		}
-		return "", StepTrace{}, fmt.Errorf("CreateTeam: %w", err)
+		return "", StepTrace{}, fmt.Errorf("CreateTenant: %w", err)
 	}
-	return resp.GetMembership().GetTeam().GetId(), StepTrace{
-		Name:       "CreateTeam",
+	return resp.GetMembership().GetTenant().GetId(), StepTrace{
+		Name:       "CreateTenant",
 		DurationMS: time.Since(start).Milliseconds(),
 		TraceID:    info.ResponseHeader().Get(httpkit.HeaderTraceID),
 	}, nil
 }
 
-func isTeamQuotaError(err error, extraCodes []string) bool {
+func isTenantQuotaError(err error, extraCodes []string) bool {
 	d, ok := rpckit.ExtractErrorDetail(err)
 	if !ok {
 		return false
 	}
 	code := d.GetCode()
-	return code == iampub.CodeTeamLimitExceeded || slices.Contains(extraCodes, code)
+	return code == iampub.CodeTenantLimitExceeded || slices.Contains(extraCodes, code)
 }
 
-// StepCreateTeamInvitation creates a member invitation for inviteeEmail inside teamID.
-func StepCreateTeamInvitation(
+// StepCreateTenantInvitation creates a member invitation for inviteeEmail inside tenantID.
+func StepCreateTenantInvitation(
 	ctx context.Context,
-	teamClient iamv1connect.TeamServiceClient,
-	teamID, inviteeEmail string,
+	tenantClient iamv1connect.TenantServiceClient,
+	tenantID, inviteeEmail string,
 ) (string, StepTrace, error) {
 	start := time.Now()
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderOrigin, DefaultOrigin)
-	info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
-	resp, err := teamClient.CreateTeamInvitation(callCtx, &iamv1.CreateTeamInvitationRequest{
+	info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
+	resp, err := tenantClient.CreateTenantInvitation(callCtx, &iamv1.CreateTenantInvitationRequest{
 		Email:  inviteeEmail,
 		Role:   string(iampub.RoleMember),
 		Locale: DefaultLocale,
 	})
 	if err != nil {
-		return "", StepTrace{}, fmt.Errorf("CreateTeamInvitation: %w", err)
+		return "", StepTrace{}, fmt.Errorf("CreateTenantInvitation: %w", err)
 	}
 	return resp.GetInvitation().GetId(), StepTrace{
-		Name:       "CreateTeamInvitation",
+		Name:       "CreateTenantInvitation",
 		DurationMS: time.Since(start).Milliseconds(),
 		TraceID:    info.ResponseHeader().Get(httpkit.HeaderTraceID),
 	}, nil

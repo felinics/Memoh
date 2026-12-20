@@ -30,16 +30,16 @@ const (
 
 // IssueSignupTicketInput carries verified prospective user identity context used to mint a short-lived signup ticket.
 type IssueSignupTicketInput struct {
-	Email                string
-	AuthMethod           string
-	SuggestedDisplayName string
-	SuggestedTeamName    string
-	TeamInvitationToken  string
-	SignupInviteCode     string
-	Locale               string
-	ReturnTo             string
-	Client               public.LoginClient
-	PendingOAuth         *domain.PendingOAuthSignupRecord
+	Email                 string
+	AuthMethod            string
+	SuggestedDisplayName  string
+	SuggestedTenantName   string
+	TenantInvitationToken string
+	SignupInviteCode      string
+	Locale                string
+	ReturnTo              string
+	Client                public.LoginClient
+	PendingOAuth          *domain.PendingOAuthSignupRecord
 }
 
 // RequiresSignupConfirmation reports whether new OAuth and email OTP signups pause for explicit pre-signup consent.
@@ -69,20 +69,20 @@ func (s *Service) IssueSignupTicket(ctx context.Context, in IssueSignupTicketInp
 		pendingOAuth = &cp
 	}
 	record := domain.SignupTicketRecord{
-		TicketID:             uuid.NewV7(),
-		EmailNormalized:      email,
-		AuthMethod:           strings.TrimSpace(in.AuthMethod),
-		SuggestedDisplayName: sanitizeOptionalDisplayNameHint(in.SuggestedDisplayName),
-		SuggestedTeamName:    sanitizeOptionalDisplayNameHint(in.SuggestedTeamName),
-		TeamInvitationToken:  strings.TrimSpace(in.TeamInvitationToken),
-		SignupInviteCode:     strings.TrimSpace(in.SignupInviteCode),
-		Locale:               strings.TrimSpace(in.Locale),
-		ReturnTo:             safeSignupReturnPath(in.ReturnTo),
-		IPMasked:             domain.MaskIP(in.Client.ClientIP),
-		UserAgentSummary:     domain.SummarizeUserAgent(in.Client.UserAgent),
-		IssuedAt:             now,
-		ExpiresAt:            now.Add(ttl),
-		PendingOAuth:         pendingOAuth,
+		TicketID:              uuid.NewV7(),
+		EmailNormalized:       email,
+		AuthMethod:            strings.TrimSpace(in.AuthMethod),
+		SuggestedDisplayName:  sanitizeOptionalDisplayNameHint(in.SuggestedDisplayName),
+		SuggestedTenantName:   sanitizeOptionalDisplayNameHint(in.SuggestedTenantName),
+		TenantInvitationToken: strings.TrimSpace(in.TenantInvitationToken),
+		SignupInviteCode:      strings.TrimSpace(in.SignupInviteCode),
+		Locale:                strings.TrimSpace(in.Locale),
+		ReturnTo:              safeSignupReturnPath(in.ReturnTo),
+		IPMasked:              domain.MaskIP(in.Client.ClientIP),
+		UserAgentSummary:      domain.SummarizeUserAgent(in.Client.UserAgent),
+		IssuedAt:              now,
+		ExpiresAt:             now.Add(ttl),
+		PendingOAuth:          pendingOAuth,
 	}
 	if saveErr := s.ceremonies.SaveSignupTicket(ctx, digest[:], record, ttl); saveErr != nil {
 		return public.LoginResult{}, saveErr
@@ -94,7 +94,7 @@ func (s *Service) IssueSignupTicket(ctx context.Context, in IssueSignupTicketInp
 }
 
 // GetPendingSignup inspects an active signup ticket without consuming it and resolves live required legal documents
-// and team provisioning context. Secret admission tokens bound to the ticket are never returned.
+// and tenant provisioning context. Secret admission tokens bound to the ticket are never returned.
 func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP string) (public.PendingSignup, error) {
 	if limitErr := s.rates.LimitPublicRequest(ctx, rateLimitSignupInspect, clientIP, ""); limitErr != nil {
 		return public.PendingSignup{}, limitErr
@@ -111,7 +111,7 @@ func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP stri
 	if err != nil {
 		return public.PendingSignup{}, err
 	}
-	mode, invitedTeamName, invitedRole := s.resolvePendingSignupTeam(ctx, rec)
+	mode, invitedTenantName, invitedRole := s.resolvePendingSignupTenant(ctx, rec)
 	oauthProvider := ""
 	if rec.PendingOAuth != nil {
 		oauthProvider = rec.PendingOAuth.Provider
@@ -121,9 +121,9 @@ func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP stri
 		AuthMethod:             rec.AuthMethod,
 		OAuthProvider:          oauthProvider,
 		SuggestedDisplayName:   rec.SuggestedDisplayName,
-		SuggestedTeamName:      rec.SuggestedTeamName,
-		TeamMode:               mode,
-		InvitedTeamName:        invitedTeamName,
+		SuggestedTenantName:    rec.SuggestedTenantName,
+		TenantMode:             mode,
+		InvitedTenantName:      invitedTenantName,
 		InvitedRole:            invitedRole,
 		Locale:                 rec.Locale,
 		ReturnTo:               safeSignupReturnPath(rec.ReturnTo),
@@ -133,7 +133,7 @@ func (s *Service) GetPendingSignup(ctx context.Context, rawTicket, clientIP stri
 }
 
 // CompleteSignup validates caller inputs and explicit legal agreement acceptances BEFORE atomically consuming
-// the signup ticket via GetDel, then provisions the user, initial team, immutable legal acceptance records,
+// the signup ticket via GetDel, then provisions the user, initial tenant, immutable legal acceptance records,
 // and browser session inside a single PostgreSQL transaction.
 // The consumed return value is true once atomic GetDel succeeds so callers always clear dead ceremony cookies
 // on any post-consumption error while preserving cookies on pre-consumption validation retries.
@@ -169,7 +169,7 @@ func (s *Service) completeSignup(ctx context.Context, in public.CompleteSignupIn
 
 	// Step 2: Validate all effective mutable profile fields (including fallback hints) and fail-closed
 	// legal acceptances BEFORE burning the ticket.
-	displayName, teamDisplayName, canonicalLocale, acceptedDocs, err := s.validateCompleteSignupInput(in, peeked)
+	displayName, tenantDisplayName, canonicalLocale, acceptedDocs, err := s.validateCompleteSignupInput(in, peeked)
 	if err != nil {
 		return public.CompleteSignupResult{}, false, err
 	}
@@ -183,7 +183,7 @@ func (s *Service) completeSignup(ctx context.Context, in public.CompleteSignupIn
 		return public.CompleteSignupResult{}, false, err
 	}
 
-	res, provErr := s.provisionConsumedSignup(ctx, consumed, displayName, teamDisplayName, canonicalLocale, acceptedDocs, in.Client)
+	res, provErr := s.provisionConsumedSignup(ctx, consumed, displayName, tenantDisplayName, canonicalLocale, acceptedDocs, in.Client)
 	return res, true, provErr
 }
 
@@ -196,8 +196,8 @@ func (s *Service) validateCompleteSignupInput(
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	rawTeamName := firstNonEmpty(in.TeamDisplayName, peeked.SuggestedTeamName)
-	teamDisplayName, err := domain.ValidateOptionalDisplayName(rawTeamName, "team_display_name")
+	rawTenantName := firstNonEmpty(in.TenantDisplayName, peeked.SuggestedTenantName)
+	tenantDisplayName, err := domain.ValidateOptionalDisplayName(rawTenantName, "tenant_display_name")
 	if err != nil {
 		return "", "", "", nil, err
 	}
@@ -216,22 +216,22 @@ func (s *Service) validateCompleteSignupInput(
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	return displayName, teamDisplayName, canonicalLocale, acceptedDocs, nil
+	return displayName, tenantDisplayName, canonicalLocale, acceptedDocs, nil
 }
 
 func (s *Service) provisionConsumedSignup(
 	ctx context.Context,
 	consumed domain.SignupTicketRecord,
-	displayName, teamDisplayName, canonicalLocale string,
+	displayName, tenantDisplayName, canonicalLocale string,
 	acceptedDocs []public.LegalDocument,
 	client public.LoginClient,
 ) (public.CompleteSignupResult, error) {
 	effectiveDisplayName := firstNonEmpty(displayName, consumed.SuggestedDisplayName)
-	effectiveTeamName := firstNonEmpty(teamDisplayName, consumed.SuggestedTeamName)
+	effectiveTenantName := firstNonEmpty(tenantDisplayName, consumed.SuggestedTenantName)
 	effectiveLocale := firstNonEmpty(canonicalLocale, consumed.Locale)
 	returnTo := safeSignupReturnPath(consumed.ReturnTo)
 
-	signup, err := s.buildCompletedSignup(consumed, effectiveDisplayName, effectiveTeamName, acceptedDocs, client)
+	signup, err := s.buildCompletedSignup(consumed, effectiveDisplayName, effectiveTenantName, acceptedDocs, client)
 	if err != nil {
 		return public.CompleteSignupResult{}, err
 	}
@@ -275,7 +275,7 @@ func (s *Service) evaluateCompletedSignup(
 	consumed domain.SignupTicketRecord,
 	displayName, locale string,
 ) (LoginDecision, error) {
-	if s.users == nil || s.teamSvc == nil {
+	if s.users == nil || s.tenantSvc == nil {
 		return LoginDecision{}, shared.NotConfigured("customer signup ports")
 	}
 	var decision LoginDecision
@@ -306,7 +306,7 @@ func (s *Service) evaluateCompletedSignup(
 		var decErr error
 		decision, decErr = s.DecideVerifiedSignup(
 			txCtx, tx, consumed.EmailNormalized,
-			consumed.TeamInvitationToken, consumed.SignupInviteCode,
+			consumed.TenantInvitationToken, consumed.SignupInviteCode,
 			displayName, locale,
 		)
 		return decErr
@@ -319,12 +319,12 @@ func (s *Service) evaluateCompletedSignup(
 
 func (s *Service) buildCompletedSignup(
 	consumed domain.SignupTicketRecord,
-	displayName, teamDisplayName string,
+	displayName, tenantDisplayName string,
 	acceptedDocs []public.LegalDocument,
 	client public.LoginClient,
 ) (VerifiedSignup, error) {
 	if consumed.PendingOAuth != nil {
-		return s.buildCompletedOAuthSignup(consumed, *consumed.PendingOAuth, displayName, teamDisplayName, acceptedDocs, client)
+		return s.buildCompletedOAuthSignup(consumed, *consumed.PendingOAuth, displayName, tenantDisplayName, acceptedDocs, client)
 	}
 	authMethod := consumed.AuthMethod
 	if authMethod == "" {
@@ -332,10 +332,10 @@ func (s *Service) buildCompletedSignup(
 	}
 	return VerifiedSignup{
 		Client:                 client,
-		TeamInvitationToken:    consumed.TeamInvitationToken,
+		TenantInvitationToken:  consumed.TenantInvitationToken,
 		SignupInviteCode:       consumed.SignupInviteCode,
 		UserDisplayName:        displayName,
-		TeamDisplayName:        teamDisplayName,
+		TenantDisplayName:      tenantDisplayName,
 		AuthMethod:             authMethod,
 		AcceptedLegalDocuments: acceptedDocs,
 		Validate:               func(context.Context, db.Tx, string) error { return nil },
@@ -348,7 +348,7 @@ func (s *Service) buildCompletedSignup(
 func (s *Service) buildCompletedOAuthSignup(
 	consumed domain.SignupTicketRecord,
 	pending domain.PendingOAuthSignupRecord,
-	displayName, teamDisplayName string,
+	displayName, tenantDisplayName string,
 	acceptedDocs []public.LegalDocument,
 	client public.LoginClient,
 ) (VerifiedSignup, error) {
@@ -357,10 +357,10 @@ func (s *Service) buildCompletedOAuthSignup(
 	}
 	return VerifiedSignup{
 		Client:                 client,
-		TeamInvitationToken:    consumed.TeamInvitationToken,
+		TenantInvitationToken:  consumed.TenantInvitationToken,
 		SignupInviteCode:       consumed.SignupInviteCode,
 		UserDisplayName:        displayName,
-		TeamDisplayName:        teamDisplayName,
+		TenantDisplayName:      tenantDisplayName,
 		AuthMethod:             primaryMethodOAuth,
 		AcceptedLegalDocuments: acceptedDocs,
 		Validate: func(ctx context.Context, tx db.Tx, _ string) error {
@@ -486,48 +486,48 @@ func (s *Service) recordLegalAcceptancesTx(
 	})
 }
 
-func (s *Service) resolvePendingSignupTeam(
+func (s *Service) resolvePendingSignupTenant(
 	ctx context.Context,
 	rec domain.SignupTicketRecord,
-) (public.SignupTeamMode, string, public.Role) {
-	if rec.TeamInvitationToken != "" && s.teamSvc != nil {
-		if teamName, role, ok := s.inspectPendingSignupInvite(ctx, rec.TeamInvitationToken, rec.EmailNormalized); ok {
-			return public.SignupTeamModeJoinInvitedTeam, teamName, role
+) (public.SignupTenantMode, string, public.Role) {
+	if rec.TenantInvitationToken != "" && s.tenantSvc != nil {
+		if tenantName, role, ok := s.inspectPendingSignupInvite(ctx, rec.TenantInvitationToken, rec.EmailNormalized); ok {
+			return public.SignupTenantModeJoinInvitedTenant, tenantName, role
 		}
 	}
 	if s.settings.IsSingleTenant() {
 		needsSetup, err := s.NeedsInitialSetup(ctx)
 		if err == nil && needsSetup {
-			return public.SignupTeamModeBootstrapInstance, "", ""
+			return public.SignupTenantModeBootstrapInstance, "", ""
 		}
-		return public.SignupTeamModeJoinDefaultTeam, "", ""
+		return public.SignupTenantModeJoinDefaultTenant, "", ""
 	}
-	return public.SignupTeamModeCreatePersonal, "", ""
+	return public.SignupTenantModeCreatePersonal, "", ""
 }
 
 func (s *Service) inspectPendingSignupInvite(ctx context.Context, token, email string) (string, public.Role, bool) {
-	var inv public.TeamInvitation
+	var inv public.TenantInvitation
 	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		var discErr error
-		inv, discErr = s.teamSvc.DiscoverInvitation(txCtx, tx, token, email, s.clock.Now())
+		inv, discErr = s.tenantSvc.DiscoverInvitation(txCtx, tx, token, email, s.clock.Now())
 		return discErr
 	})
 	if err != nil || inv.ID.IsZero() {
 		return "", "", false
 	}
-	if s.tx == nil || s.teams == nil {
+	if s.tx == nil || s.tenants == nil {
 		return "", inv.Role, true
 	}
-	var teamRec public.Team
-	readErr := s.tx.WithinTeamRead(ctx, inv.TeamID.UUID(), func(txCtx context.Context, r db.Reader) error {
+	var tenantRec public.Tenant
+	readErr := s.tx.WithinTenantRead(ctx, inv.TenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
 		var getErr error
-		teamRec, getErr = s.teams.GetTeamByID(txCtx, r, inv.TeamID)
+		tenantRec, getErr = s.tenants.GetTenantByID(txCtx, r, inv.TenantID)
 		return getErr
 	})
-	if readErr != nil || teamRec.Status == public.TeamDeleted {
+	if readErr != nil || tenantRec.Status == public.TenantDeleted {
 		return "", "", false
 	}
-	return teamRec.DisplayName, inv.Role, true
+	return tenantRec.DisplayName, inv.Role, true
 }
 
 func safeSignupReturnPath(raw string) string {

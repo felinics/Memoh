@@ -5,40 +5,40 @@ import (
 	"time"
 )
 
-// TeamSummary returns both the Team record and its primary OWNER in a single read transaction.
-type TeamSummary struct {
-	// Team holds the resolved team record.
-	Team Team
-	// PrimaryOwner identifies the oldest active OWNER user for Team.
+// TenantSummary returns both the Tenant record and its primary OWNER in a single read transaction.
+type TenantSummary struct {
+	// Tenant holds the resolved tenant record.
+	Tenant Tenant
+	// PrimaryOwner identifies the oldest active OWNER user for Tenant.
 	PrimaryOwner UserID
 }
 
-// TeamReader exposes ordinary cross-context read queries without leaking db.Tx.
-type TeamReader interface {
-	// GetTeamSummary fetches the team record and its primary owner within a single read transaction.
-	GetTeamSummary(ctx context.Context, teamID TeamID) (TeamSummary, error)
-	// GetTeamByIDGlobal fetches a team record by ID outside tenant RLS scoping.
-	GetTeamByIDGlobal(ctx context.Context, teamID TeamID) (Team, error)
-	// ListTeamsByIDsGlobal batch-fetches team records keyed by TeamID outside tenant RLS scoping.
-	ListTeamsByIDsGlobal(ctx context.Context, teamIDs []TeamID) (map[TeamID]Team, error)
-	// GetTeamPrimaryOwner returns the primary OWNER user ID of teamID.
-	GetTeamPrimaryOwner(ctx context.Context, teamID TeamID) (UserID, error)
-	// IsTeamMember reports whether userID is an active member of an ACTIVE teamID.
-	IsTeamMember(ctx context.Context, teamID TeamID, userID UserID) (bool, error)
-	// ListOwnedActiveTeams returns active teams where ownerUserID holds the OWNER role.
-	ListOwnedActiveTeams(ctx context.Context, ownerUserID UserID) ([]Team, error)
+// TenantReader exposes ordinary cross-context read queries without leaking db.Tx.
+type TenantReader interface {
+	// GetTenantSummary fetches the tenant record and its primary owner within a single read transaction.
+	GetTenantSummary(ctx context.Context, tenantID TenantID) (TenantSummary, error)
+	// GetTenantByIDGlobal fetches a tenant record by ID outside tenant RLS scoping.
+	GetTenantByIDGlobal(ctx context.Context, tenantID TenantID) (Tenant, error)
+	// ListTenantsByIDsGlobal batch-fetches tenant records keyed by TenantID outside tenant RLS scoping.
+	ListTenantsByIDsGlobal(ctx context.Context, tenantIDs []TenantID) (map[TenantID]Tenant, error)
+	// GetTenantPrimaryOwner returns the primary OWNER user ID of tenantID.
+	GetTenantPrimaryOwner(ctx context.Context, tenantID TenantID) (UserID, error)
+	// IsTenantMember reports whether userID is an active member of an ACTIVE tenantID.
+	IsTenantMember(ctx context.Context, tenantID TenantID, userID UserID) (bool, error)
+	// ListOwnedActiveTenants returns active tenants where ownerUserID holds the OWNER role.
+	ListOwnedActiveTenants(ctx context.Context, ownerUserID UserID) ([]Tenant, error)
 }
 
-// DirectoryReader exposes read-only customer and team profile lookups for peer platform domains.
+// DirectoryReader exposes read-only customer and tenant profile lookups for peer platform domains.
 type DirectoryReader interface {
 	// GetUserByIDGlobal fetches a customer user record by ID.
 	GetUserByIDGlobal(ctx context.Context, userID UserID) (User, error)
 	// ListUsersByIDsGlobal batch-fetches customer user records keyed by UserID.
 	ListUsersByIDsGlobal(ctx context.Context, userIDs []UserID) (map[UserID]User, error)
-	// ListTeamsBySlugsGlobal batch-fetches non-deleted teams matching exact lowercased slugs outside tenant RLS scoping.
-	ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]Team, error)
-	// SearchTeamsAdmin searches teams by slug or display name substring bounded by limit.
-	SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]Team, error)
+	// ListTenantsBySlugsGlobal batch-fetches non-deleted tenants matching exact lowercased slugs outside tenant RLS scoping.
+	ListTenantsBySlugsGlobal(ctx context.Context, slugs []string) ([]Tenant, error)
+	// SearchTenantsAdmin searches tenants by slug or display name substring bounded by limit.
+	SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]Tenant, error)
 }
 
 // EmailDirectoryReader exposes read-only customer profile lookups by normalized email address.
@@ -81,35 +81,35 @@ type User struct {
 	UpdatedAt time.Time
 }
 
-// Team represents the root tenant boundary stored in iam_teams.
-type Team struct {
-	// ID is the typed identifier of the team.
-	ID TeamID
-	// Slug is the unique URL-safe identifier of the team.
+// Tenant represents the root tenant boundary stored in iam_tenants.
+type Tenant struct {
+	// ID is the typed identifier of the tenant.
+	ID TenantID
+	// Slug is the unique URL-safe identifier of the tenant.
 	Slug string
-	// DisplayName is the human-readable name of the team.
+	// DisplayName is the human-readable name of the tenant.
 	DisplayName string
-	// CreatedBy identifies the user that originally created the team.
+	// CreatedBy identifies the user that originally created the tenant.
 	CreatedBy UserID
 	// Status tracks active, scheduled-deletion, or purged lifecycle state.
-	Status TeamStatus
-	// SuspendedAt records when a team is under administrative suspension, orthogonal to Status.
+	Status TenantStatus
+	// SuspendedAt records when a tenant is under administrative suspension, orthogonal to Status.
 	SuspendedAt *time.Time
-	// DeleteAfter records the hard-deletion timestamp when a team is in deletion grace.
+	// DeleteAfter records the hard-deletion timestamp when a tenant is in deletion grace.
 	DeleteAfter *time.Time
-	// CreatedAt records when the team was created in UTC.
+	// CreatedAt records when the tenant was created in UTC.
 	CreatedAt time.Time
-	// UpdatedAt records when the team was last modified in UTC.
+	// UpdatedAt records when the tenant was last modified in UTC.
 	UpdatedAt time.Time
 }
 
-// TeamMember binds a User to a Team with an explicit Role in iam_team_members.
-type TeamMember struct {
-	// TeamID identifies the team.
-	TeamID TeamID
+// TenantMember binds a User to a Tenant with an explicit Role in iam_tenant_members.
+type TenantMember struct {
+	// TenantID identifies the tenant.
+	TenantID TenantID
 	// UserID identifies the member user.
 	UserID UserID
-	// Role is the member assigned RBAC role in the team.
+	// Role is the member assigned RBAC role in the tenant.
 	Role Role
 	// JoinedAt records when the membership took effect in UTC.
 	JoinedAt time.Time
@@ -133,14 +133,14 @@ type MFAResetResult struct {
 	SessionsRevoked int32
 }
 
-// TeamOwnershipTransferResult summarizes an operator-initiated forced team ownership transfer.
-type TeamOwnershipTransferResult struct {
-	// Team holds the affected team record.
-	Team Team
-	// PreviousOwnerUserID identifies the outgoing OWNER demoted to ADMIN, or zero if the team had no prior owner.
+// TenantOwnershipTransferResult summarizes an operator-initiated forced tenant ownership transfer.
+type TenantOwnershipTransferResult struct {
+	// Tenant holds the affected tenant record.
+	Tenant Tenant
+	// PreviousOwnerUserID identifies the outgoing OWNER demoted to ADMIN, or zero if the tenant had no prior owner.
 	PreviousOwnerUserID UserID
 	// NewOwner holds the updated membership record for the incoming OWNER.
-	NewOwner TeamMember
+	NewOwner TenantMember
 }
 
 // AdminEmailChangeResult summarizes an operator-initiated customer email address replacement.
@@ -155,7 +155,7 @@ type AdminEmailChangeResult struct {
 	SessionsRevoked int32
 }
 
-// IsSuspended reports whether the team is currently under administrative suspension.
-func (t Team) IsSuspended() bool {
+// IsSuspended reports whether the tenant is currently under administrative suspension.
+func (t Tenant) IsSuspended() bool {
 	return t.SuspendedAt != nil
 }

@@ -1,4 +1,4 @@
-// Package directory implements cross-domain customer/team directory lookups and same-transaction
+// Package directory implements cross-domain customer/tenant directory lookups and same-transaction
 // host lifecycle mutations exposed through iamspi.HostAdminAdapter.
 package directory
 
@@ -24,10 +24,10 @@ import (
 )
 
 const (
-	defaultDirectoryListLimit = pagination.DefaultPageSize
-	maxDirectoryListLimit     = pagination.MaxPageSize
-	teamAPIKeyNegCachePrefix  = "iam:credential:v1:" + string(authctx.CredentialTeamAPIKey) + ":"
-	teamAPIKeyNegCacheTTL     = 15 * time.Second
+	defaultDirectoryListLimit  = pagination.DefaultPageSize
+	maxDirectoryListLimit      = pagination.MaxPageSize
+	tenantAPIKeyNegCachePrefix = "iam:credential:v1:" + string(authctx.CredentialTenantAPIKey) + ":"
+	tenantAPIKeyNegCacheTTL    = 15 * time.Second
 )
 
 var (
@@ -42,9 +42,9 @@ type Deps struct {
 	GlobalReader  db.GlobalReader
 	GlobalTx      db.GlobalTransactor
 	Users         ports.UserCoreRepository
-	Teams         ports.TeamCoreRepository
-	TeamMembers   ports.TeamMemberRepository
-	TeamAPIKeys   ports.TeamAPIKeyRepository
+	Tenants       ports.TenantCoreRepository
+	TenantMembers ports.TenantMemberRepository
+	TenantAPIKeys ports.TenantAPIKeyRepository
 	PATs          ports.PATRepository
 	DeviceAuth    ports.DeviceAuthRepository
 	SessionRepo   ports.SessionRepository
@@ -61,14 +61,14 @@ type Deps struct {
 	Security      *shared.SecurityRecorder
 }
 
-// Service implements customer/team directory read lookups and authoritative host lifecycle mutations.
+// Service implements customer/tenant directory read lookups and authoritative host lifecycle mutations.
 type Service struct {
 	crossRead     db.CrossTenantReader
 	globalTx      db.GlobalTransactor
 	users         ports.UserCoreRepository
-	teams         ports.TeamCoreRepository
-	teamMembers   ports.TeamMemberRepository
-	teamAPIKeys   ports.TeamAPIKeyRepository
+	tenants       ports.TenantCoreRepository
+	tenantMembers ports.TenantMemberRepository
+	tenantAPIKeys ports.TenantAPIKeyRepository
 	pats          ports.PATRepository
 	deviceAuth    ports.DeviceAuthRepository
 	sessionRepo   ports.SessionRepository
@@ -95,9 +95,9 @@ func New(d Deps) *Service {
 		crossRead:     shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
 		globalTx:      d.GlobalTx,
 		users:         d.Users,
-		teams:         d.Teams,
-		teamMembers:   d.TeamMembers,
-		teamAPIKeys:   d.TeamAPIKeys,
+		tenants:       d.Tenants,
+		tenantMembers: d.TenantMembers,
+		tenantAPIKeys: d.TenantAPIKeys,
 		pats:          d.PATs,
 		deviceAuth:    d.DeviceAuth,
 		sessionRepo:   d.SessionRepo,
@@ -216,10 +216,10 @@ func (s *Service) ListUsersByEmailsGlobal(ctx context.Context, emails []string) 
 	return out, nil
 }
 
-// ListTeamsBySlugsGlobal batch-fetches non-deleted teams matching lowercased slugs using the cross-tenant read handle.
-func (s *Service) ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]public.Team, error) {
-	if s.teams == nil {
-		return nil, shared.NotConfigured("team repository")
+// ListTenantsBySlugsGlobal batch-fetches non-deleted tenants matching lowercased slugs using the cross-tenant read handle.
+func (s *Service) ListTenantsBySlugsGlobal(ctx context.Context, slugs []string) ([]public.Tenant, error) {
+	if s.tenants == nil {
+		return nil, shared.NotConfigured("tenant repository")
 	}
 	normalized := make([]string, 0, len(slugs))
 	seen := make(map[string]struct{}, len(slugs))
@@ -237,29 +237,29 @@ func (s *Service) ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([
 	if len(normalized) == 0 {
 		return nil, nil
 	}
-	var out []public.Team
+	var out []public.Tenant
 	err := s.withinDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
 		var listErr error
-		out, listErr = s.teams.ListTeamsBySlugs(rCtx, r, normalized)
+		out, listErr = s.tenants.ListTenantsBySlugs(rCtx, r, normalized)
 		return listErr
 	})
 	return out, err
 }
 
-// SearchTeamsAdmin implements public.DirectoryReader for peer domains searching teams by slug/display name.
-func (s *Service) SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]public.Team, error) {
-	if s.teams == nil {
-		return nil, shared.NotConfigured("team repository")
+// SearchTenantsAdmin implements public.DirectoryReader for peer domains searching tenants by slug/display name.
+func (s *Service) SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]public.Tenant, error) {
+	if s.tenants == nil {
+		return nil, shared.NotConfigured("tenant repository")
 	}
 	clamped, err := pagination.ValidatePageSize(limit, defaultDirectoryListLimit, maxDirectoryListLimit)
 	if err != nil {
 		return nil, err
 	}
-	queryLike, queryID := splitTeamSearchQuery(query)
-	var out []public.Team
+	queryLike, queryID := splitTenantSearchQuery(query)
+	var out []public.Tenant
 	err = s.withinDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
 		var searchErr error
-		out, searchErr = s.teams.SearchTeamsDirectory(rCtx, r, queryLike, queryID, clamped)
+		out, searchErr = s.tenants.SearchTenantsDirectory(rCtx, r, queryLike, queryID, clamped)
 		return searchErr
 	})
 	return out, err
@@ -396,64 +396,64 @@ func (s *Service) ResetUserMFAByEmail(ctx context.Context, email string, now tim
 	return out, nil
 }
 
-// SuspendTeamTx implements iamspi.HostAdminAdapter.
-func (s *Service) SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID public.TeamID, now time.Time) (public.Team, [][]byte, error) {
-	if s.teams == nil || s.teamAPIKeys == nil {
-		return public.Team{}, nil, shared.NotConfigured("team and API key repositories")
+// SuspendTenantTx implements iamspi.HostAdminAdapter.
+func (s *Service) SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID public.TenantID, now time.Time) (public.Tenant, [][]byte, error) {
+	if s.tenants == nil || s.tenantAPIKeys == nil {
+		return public.Tenant{}, nil, shared.NotConfigured("tenant and API key repositories")
 	}
-	if teamID.IsZero() {
-		return public.Team{}, nil, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+	if tenantID.IsZero() {
+		return public.Tenant{}, nil, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
 	var (
-		updated           public.Team
+		updated           public.Tenant
 		revokedKeyDigests [][]byte
 	)
-	err := db.WithTeamScope(ctx, tx, teamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
-		team, loadErr := s.teams.GetTeamForUpdate(teamCtx, teamTx, teamID)
+	err := db.WithTenantScope(ctx, tx, tenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
+		tenant, loadErr := s.tenants.GetTenantForUpdate(tenantCtx, tenantTx, tenantID)
 		if loadErr != nil {
 			return loadErr
 		}
-		agg := domain.RehydrateTeam(team, nil)
+		agg := domain.RehydrateTenant(tenant, nil)
 		if suspErr := agg.Suspend(now.UTC()); suspErr != nil {
 			return suspErr
 		}
 		var updErr error
-		updated, updErr = s.teams.UpdateTeamSuspension(teamCtx, teamTx, teamID, agg.Record.SuspendedAt, now.UTC())
+		updated, updErr = s.tenants.UpdateTenantSuspension(tenantCtx, tenantTx, tenantID, agg.Record.SuspendedAt, now.UTC())
 		if updErr != nil {
 			return updErr
 		}
 		var revErr error
-		revokedKeyDigests, revErr = s.teamAPIKeys.RevokeAllTeamAPIKeys(teamCtx, teamTx, teamID, now.UTC())
+		revokedKeyDigests, revErr = s.tenantAPIKeys.RevokeAllTenantAPIKeys(tenantCtx, tenantTx, tenantID, now.UTC())
 		return revErr
 	})
 	return updated, revokedKeyDigests, err
 }
 
-// UnsuspendTeamTx implements iamspi.HostAdminAdapter.
-func (s *Service) UnsuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID public.TeamID, now time.Time) (public.Team, error) {
-	if s.users == nil || s.teams == nil || s.teamMembers == nil {
-		return public.Team{}, shared.NotConfigured("user, team, and member repositories")
+// UnsuspendTenantTx implements iamspi.HostAdminAdapter.
+func (s *Service) UnsuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID public.TenantID, now time.Time) (public.Tenant, error) {
+	if s.users == nil || s.tenants == nil || s.tenantMembers == nil {
+		return public.Tenant{}, shared.NotConfigured("user, tenant, and member repositories")
 	}
-	if teamID.IsZero() {
-		return public.Team{}, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+	if tenantID.IsZero() {
+		return public.Tenant{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	var updated public.Team
-	err := db.WithTeamScope(ctx, tx, teamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
-		// Acquire owner user share locks in deterministic UUID order before locking iam_teams
+	var updated public.Tenant
+	err := db.WithTenantScope(ctx, tx, tenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
+		// Acquire owner user share locks in deterministic UUID order before locking iam_tenants
 		// so concurrent user suspension and account erasure serialize without AB-BA deadlocks.
-		initialMembers, memErr := s.teamMembers.ListTeamMembers(teamCtx, teamTx, teamID)
+		initialMembers, memErr := s.tenantMembers.ListTenantMembers(tenantCtx, tenantTx, tenantID)
 		if memErr != nil {
 			return memErr
 		}
-		lockedOwnerStatus, lockErr := s.shareLockTeamOwners(teamCtx, teamTx, initialMembers)
+		lockedOwnerStatus, lockErr := s.shareLockTenantOwners(tenantCtx, tenantTx, initialMembers)
 		if lockErr != nil {
 			return lockErr
 		}
-		team, loadErr := s.teams.GetTeamForUpdate(teamCtx, teamTx, teamID)
+		tenant, loadErr := s.tenants.GetTenantForUpdate(tenantCtx, tenantTx, tenantID)
 		if loadErr != nil {
 			return loadErr
 		}
-		members, memErr := s.teamMembers.ListTeamMembers(teamCtx, teamTx, teamID)
+		members, memErr := s.tenantMembers.ListTenantMembers(tenantCtx, tenantTx, tenantID)
 		if memErr != nil {
 			return memErr
 		}
@@ -467,25 +467,25 @@ func (s *Service) UnsuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID pu
 				members[i].UserStatus = public.UserSuspended
 			}
 		}
-		agg := domain.RehydrateTeam(team, members)
+		agg := domain.RehydrateTenant(tenant, members)
 		if unsuspErr := agg.Unsuspend(now.UTC()); unsuspErr != nil {
 			return unsuspErr
 		}
 		var updErr error
-		updated, updErr = s.teams.UpdateTeamSuspension(teamCtx, teamTx, teamID, agg.Record.SuspendedAt, now.UTC())
+		updated, updErr = s.tenants.UpdateTenantSuspension(tenantCtx, tenantTx, tenantID, agg.Record.SuspendedAt, now.UTC())
 		return updErr
 	})
 	return updated, err
 }
 
-// InvalidateTeamAPIKeyDigests implements iamspi.HostAdminAdapter.
-func (s *Service) InvalidateTeamAPIKeyDigests(ctx context.Context, digests [][]byte) {
+// InvalidateTenantAPIKeyDigests implements iamspi.HostAdminAdapter.
+func (s *Service) InvalidateTenantAPIKeyDigests(ctx context.Context, digests [][]byte) {
 	if s.negCache == nil {
 		return
 	}
 	for _, digest := range digests {
 		if len(digest) > 0 {
-			s.negCache.MarkMissing(ctx, teamAPIKeyNegCachePrefix+hex.EncodeToString(digest), teamAPIKeyNegCacheTTL)
+			s.negCache.MarkMissing(ctx, tenantAPIKeyNegCachePrefix+hex.EncodeToString(digest), tenantAPIKeyNegCacheTTL)
 		}
 	}
 }
@@ -504,7 +504,7 @@ func (s *Service) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in 
 		OccurredAt:       in.OccurredAt.UTC(),
 		ActorType:        in.ActorType,
 		ActorID:          in.ActorID,
-		ContextTeamID:    in.ContextTeamID,
+		ContextTenantID:  in.ContextTenantID,
 		Action:           in.Action,
 		TargetType:       in.TargetType,
 		TargetID:         in.TargetID,
@@ -547,10 +547,10 @@ func (s *Service) clearLockedUserMFAFactorsTx(ctx context.Context, tx db.GlobalT
 	return out, nil
 }
 
-func (s *Service) shareLockTeamOwners(
+func (s *Service) shareLockTenantOwners(
 	ctx context.Context,
 	tx db.WriteTx,
-	members []public.TeamMember,
+	members []public.TenantMember,
 ) (map[public.UserID]public.UserStatus, error) {
 	ownerIDs := make([]public.UserID, 0, len(members))
 	for _, m := range members {
@@ -592,12 +592,12 @@ func (s *Service) withinDirectoryRead(ctx context.Context, fn func(context.Conte
 	return s.crossRead.WithinCrossTenantRead(ctx, fn)
 }
 
-func splitTeamSearchQuery(raw string) (string, *uuid.UUID) {
+func splitTenantSearchQuery(raw string) (string, *uuid.UUID) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", nil
 	}
-	if id, err := public.ParseTeamUUID(trimmed); err == nil && id != uuid.Nil() {
+	if id, err := public.ParseTenantUUID(trimmed); err == nil && id != uuid.Nil() {
 		return "", &id
 	}
 	return pagination.EscapeLike(trimmed), nil

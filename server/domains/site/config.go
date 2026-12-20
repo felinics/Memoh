@@ -36,8 +36,8 @@ type Config struct {
 	OpenSignup bool `json:"open_signup,omitzero"`
 	// WaitlistEnabled sets the static fallback waitlist switch when no dynamic resolver is injected.
 	WaitlistEnabled bool `json:"waitlist_enabled,omitzero"`
-	// AllowTeamInviteSignup sets the static fallback team-invite signup switch when no dynamic resolver is injected.
-	AllowTeamInviteSignup bool `json:"allow_team_invite_signup,omitzero"`
+	// AllowTenantInviteSignup sets the static fallback tenant-invite signup switch when no dynamic resolver is injected.
+	AllowTenantInviteSignup bool `json:"allow_tenant_invite_signup,omitzero"`
 	// AuthMethods lists the advertised authentication methods (empty remains empty; never fabricated).
 	AuthMethods []string `json:"auth_methods"`
 	// Features lists static capability feature identifiers merged with module-contributed features.

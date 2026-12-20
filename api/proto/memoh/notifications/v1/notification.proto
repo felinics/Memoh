@@ -9,7 +9,7 @@ option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications
 
 // GetUnreadCountRequest queries the unread personal inbox badge count for the authenticated user.
 message GetUnreadCountRequest {
-  optional string scope_team_id = 1;
+  optional string scope_tenant_id = 1;
 }
 
 // GetUnreadCountResponse returns the unread personal inbox badge count.
@@ -20,7 +20,7 @@ message GetUnreadCountResponse {
 // ListInboxItemsRequest filters personal inbox items for the authenticated user.
 message ListInboxItemsRequest {
   ReadStateFilter read_state = 1;
-  optional string scope_team_id = 2;
+  optional string scope_tenant_id = 2;
   repeated string categories = 3;
   repeated Severity severities = 4;
   int32 page_size = 5;
@@ -46,7 +46,7 @@ message MarkInboxItemReadResponse {
 
 // MarkAllInboxReadRequest marks all unread personal inbox items as read.
 message MarkAllInboxReadRequest {
-  optional string scope_team_id = 1;
+  optional string scope_tenant_id = 1;
 }
 
 // MarkAllInboxReadResponse reports how many items were transitioned to read.
@@ -64,7 +64,7 @@ message DeleteInboxItemResponse {}
 
 // GetPreferencesRequest queries effective notification preferences for the authenticated user.
 message GetPreferencesRequest {
-  optional string scope_team_id = 1;
+  optional string scope_tenant_id = 1;
 }
 
 // GetPreferencesResponse returns effective preferences and opt-out policies across all registered categories.
@@ -74,7 +74,7 @@ message GetPreferencesResponse {
 
 // UpdatePreferencesRequest applies atomic per-channel preference patches for the authenticated user.
 message UpdatePreferencesRequest {
-  optional string scope_team_id = 1;
+  optional string scope_tenant_id = 1;
   repeated ChannelPreferencePatch patches = 2;
 }
 
@@ -85,7 +85,7 @@ message UpdatePreferencesResponse {
 
 // ResetPreferencesRequest removes persisted preference overrides at the requested scope (all categories or one category).
 message ResetPreferencesRequest {
-  optional string scope_team_id = 1;
+  optional string scope_tenant_id = 1;
   optional string category = 2;
 }
 

@@ -28,7 +28,7 @@ const (
 	profileRich    = seedlib.ProfileRich
 	profileScale   = seedlib.ProfileScale
 	founderEmail   = seedlib.FounderEmail
-	devTeamSlug    = seedlib.DevTeamSlug
+	devTenantSlug  = seedlib.DevTenantSlug
 )
 
 var (
@@ -68,8 +68,8 @@ type rawCLIFlags struct {
 	members        int
 	extraUsers     int
 	usersAlias     int
-	extraTeams     int
-	teamsAlias     int
+	extraTenants   int
+	tenantsAlias   int
 	securityEvents int
 	inboxItems     int
 	oidcOut        string
@@ -130,12 +130,12 @@ func registerCLIFlags(fs *flag.FlagSet, f *rawCLIFlags) {
 	fs.StringVar(&f.atStr, "at", "", "optional RFC3339 reference timestamp for deterministic fixture dates")
 	fs.IntVar(&f.scale, "scale", 1, "multiplier >= 1 applied to parametric bulk volumes")
 	fs.IntVar(&f.owners, "owners", 0, "number of named owner accounts (1..N)")
-	fs.IntVar(&f.admins, "admins", 0, "number of named team-admin accounts (0..N)")
-	fs.IntVar(&f.members, "members", 0, "number of named team-member accounts (0..N)")
+	fs.IntVar(&f.admins, "admins", 0, "number of named tenant-admin accounts (0..N)")
+	fs.IntVar(&f.members, "members", 0, "number of named tenant-member accounts (0..N)")
 	fs.IntVar(&f.extraUsers, "extra-users", 0, "number of additional generated pool users")
 	fs.IntVar(&f.usersAlias, "users", 0, "alias for -extra-users")
-	fs.IntVar(&f.extraTeams, "extra-teams", 0, "number of additional generated teams")
-	fs.IntVar(&f.teamsAlias, "teams", 0, "alias for -extra-teams")
+	fs.IntVar(&f.extraTenants, "extra-tenants", 0, "number of additional generated tenants")
+	fs.IntVar(&f.tenantsAlias, "tenants", 0, "alias for -extra-tenants")
 	fs.IntVar(&f.securityEvents, "security-events", 0, "number of IAM auth security events")
 	fs.IntVar(&f.inboxItems, "inbox-items", 0, "number of personal inbox notification items")
 	fs.StringVar(&f.oidcOut, "oidc-out", "", "optional path to render synchronized Dex Mock OIDC YAML")
@@ -187,14 +187,14 @@ func appendAliasFlagOverrides(overrides []seedlib.CoreSpecOverride, f rawCLIFlag
 	case visited["users"]:
 		overrides = append(overrides, seedlib.WithExtraUsers(f.usersAlias))
 	}
-	if visited["extra-teams"] && visited["teams"] && f.extraTeams != f.teamsAlias {
-		return nil, errors.New("seed: conflicting -extra-teams and -teams flags")
+	if visited["extra-tenants"] && visited["tenants"] && f.extraTenants != f.tenantsAlias {
+		return nil, errors.New("seed: conflicting -extra-tenants and -tenants flags")
 	}
 	switch {
-	case visited["extra-teams"]:
-		overrides = append(overrides, seedlib.WithExtraTeams(f.extraTeams))
-	case visited["teams"]:
-		overrides = append(overrides, seedlib.WithExtraTeams(f.teamsAlias))
+	case visited["extra-tenants"]:
+		overrides = append(overrides, seedlib.WithExtraTenants(f.extraTenants))
+	case visited["tenants"]:
+		overrides = append(overrides, seedlib.WithExtraTenants(f.tenantsAlias))
 	}
 	return overrides, nil
 }
@@ -407,13 +407,13 @@ func buildSeedReport(
 	iamRes seedlib.IAMSummary,
 	notifRes seedlib.NotificationsSummary,
 ) seedReport {
-	userTypeID, teamTypeID := seedlib.FormatSeedIDs(iamRes.FounderID, iamRes.DevTeamID)
+	userTypeID, tenantTypeID := seedlib.FormatSeedIDs(iamRes.FounderID, iamRes.DevTenantID)
 	jitEmail := ""
 	if spec.Actors.IncludeJITCustomer {
 		jitEmail = seedlib.JITCustomerEmail
 	}
 	urls := buildSeedURLs(cfg)
-	pendingInv := resolvePendingInvitation(urls.WebPortal, cfg.IAM.Routes.TeamInvitePathPrefix, iamRes.PendingInvitation)
+	pendingInv := resolvePendingInvitation(urls.WebPortal, cfg.IAM.Routes.TenantInvitePathPrefix, iamRes.PendingInvitation)
 	return seedReport{
 		Spec:              spec,
 		Profile:           string(spec.Profile),
@@ -421,9 +421,9 @@ func buildSeedReport(
 		FounderUserID:     userTypeID,
 		FounderUserUUID:   iamRes.FounderID,
 		FounderEmail:      founderEmail,
-		DevTeamID:         teamTypeID,
-		DevTeamUUID:       iamRes.DevTeamID,
-		DevTeamSlug:       devTeamSlug,
+		DevTenantID:       tenantTypeID,
+		DevTenantUUID:     iamRes.DevTenantID,
+		DevTenantSlug:     devTenantSlug,
 		CredentialEnv:     credEnv,
 		Customers:         iamRes.Customers,
 		SuspendedEmail:    iamRes.SuspendedEmail,
@@ -436,7 +436,7 @@ func buildSeedReport(
 			CustomerSessionCookie: iampub.LocalSessionCookieName + "=" + iamRes.CustomerSessionToken,
 			CustomerSessionToken:  iamRes.CustomerSessionToken,
 			PersonalAccessToken:   iamRes.PATToken,
-			TeamAPIKey:            iamRes.TeamAPIKeyToken,
+			TenantAPIKey:          iamRes.TenantAPIKeyToken,
 		},
 		Counts: seedlib.NewCoreCounts(iamRes, notifRes),
 	}
@@ -489,10 +489,10 @@ func emitSeedOutput(ctx context.Context, logger *slog.Logger, opts seedOptions, 
 		slog.String("seed", report.Spec.Seed),
 		slog.String("founder_user_id", report.FounderUserID),
 		slog.String("founder_email", report.FounderEmail),
-		slog.String("dev_team_id", report.DevTeamID),
-		slog.String("dev_team_slug", report.DevTeamSlug),
+		slog.String("dev_tenant_id", report.DevTenantID),
+		slog.String("dev_tenant_slug", report.DevTenantSlug),
 		slog.Int("users", report.Counts.Users),
-		slog.Int("teams", report.Counts.Teams),
+		slog.Int("tenants", report.Counts.Tenants),
 		slog.Int("inbox_items", report.Counts.InboxItems),
 		slog.Bool("oidc_config_changed", report.OIDCConfigChanged),
 	)

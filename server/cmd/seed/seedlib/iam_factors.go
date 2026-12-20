@@ -62,13 +62,13 @@ type argon2CacheKey struct {
 	userID   uuid.UUID
 }
 
-// SeededInvitation describes a deterministic pending team invitation surfaced for browser testing.
+// SeededInvitation describes a deterministic pending tenant invitation surfaced for browser testing.
 type SeededInvitation struct {
 	// Email is the invited recipient email address.
 	Email string `json:"email"`
-	// TeamSlug is the inviting team's URL slug.
-	TeamSlug string `json:"team_slug"`
-	// Role is the invited team role.
+	// TenantSlug is the inviting tenant's URL slug.
+	TenantSlug string `json:"tenant_slug"`
+	// Role is the invited tenant role.
 	Role string `json:"role"`
 	// Token is the plaintext invitation token accepted by /teams/invites/<token>.
 	Token string `json:"token"`

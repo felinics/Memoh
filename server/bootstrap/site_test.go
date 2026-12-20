@@ -120,11 +120,11 @@ func (waitlistAdmissionHookStub) DecideRestrictedSignupTx(context.Context, db.Gl
 	return iamspi.RestrictedSignupDecision{Outcome: iampub.AuthOutcomeWaitlistRequired}, nil
 }
 
-func (waitlistAdmissionHookStub) PrepareSignupInTeamTx(context.Context, db.Tx, iamspi.TeamSignupPrepareInput) (iamspi.TeamSignupPrepared, error) {
-	return iamspi.TeamSignupPrepared{}, nil
+func (waitlistAdmissionHookStub) PrepareSignupInTenantTx(context.Context, db.Tx, iamspi.TenantSignupPrepareInput) (iamspi.TenantSignupPrepared, error) {
+	return iamspi.TenantSignupPrepared{}, nil
 }
 
-func (waitlistAdmissionHookStub) FinalizeSignupInTeamTx(context.Context, db.Tx, string, time.Time) error {
+func (waitlistAdmissionHookStub) FinalizeSignupInTenantTx(context.Context, db.Tx, string, time.Time) error {
 	return nil
 }
 
@@ -218,8 +218,8 @@ func TestBuildSiteConfigReflectsAdmissionAndWebAuthnConfig(t *testing.T) {
 
 	cfg := bootstrap.DefaultAPIConfig()
 	cfg.IAM.Admission = iam.AdmissionConfig{
-		OpenSignup:            false,
-		AllowTeamInviteSignup: true,
+		OpenSignup:              false,
+		AllowTenantInviteSignup: true,
 	}
 	cfg.IAM.WebAuthn = iam.WebAuthnConfig{
 		RPID:          "app.memoh.example",
@@ -229,9 +229,9 @@ func TestBuildSiteConfigReflectsAdmissionAndWebAuthnConfig(t *testing.T) {
 	cfg.IAM.OAuth.OIDC.Enabled = true
 	cfg.IAM.OAuth.OIDC.DisplayName = "  Authelia  "
 	meta := bootstrap.BuildSiteConfig(cfg)
-	if meta.OpenSignup || meta.WaitlistEnabled || !meta.AllowTeamInviteSignup {
-		t.Fatalf("unexpected admission switches in BuildSiteConfig: open=%v waitlist=%v team_invite=%v",
-			meta.OpenSignup, meta.WaitlistEnabled, meta.AllowTeamInviteSignup)
+	if meta.OpenSignup || meta.WaitlistEnabled || !meta.AllowTenantInviteSignup {
+		t.Fatalf("unexpected admission switches in BuildSiteConfig: open=%v waitlist=%v tenant_invite=%v",
+			meta.OpenSignup, meta.WaitlistEnabled, meta.AllowTenantInviteSignup)
 	}
 	if meta.TenancyMode != "single_tenant" {
 		t.Fatalf("unexpected TenancyMode: %q", meta.TenancyMode)
@@ -246,16 +246,16 @@ func TestBuildSiteConfigReflectsAdmissionAndWebAuthnConfig(t *testing.T) {
 	}
 
 	cfg.IAM.Admission = iam.AdmissionConfig{
-		OpenSignup:            false,
-		AllowTeamInviteSignup: false,
+		OpenSignup:              false,
+		AllowTenantInviteSignup: false,
 	}
 	cfg.IAM.WebAuthn = iam.WebAuthnConfig{}
 	cfg.IAM.LocalPassword.Enabled = false
 	cfg.IAM.OAuth.OIDC.Enabled = false
 	disabledMeta := bootstrap.BuildSiteConfig(cfg)
-	if disabledMeta.OpenSignup || disabledMeta.WaitlistEnabled || disabledMeta.AllowTeamInviteSignup {
-		t.Fatalf("expected all admission switches false, got open=%v waitlist=%v team_invite=%v",
-			disabledMeta.OpenSignup, disabledMeta.WaitlistEnabled, disabledMeta.AllowTeamInviteSignup)
+	if disabledMeta.OpenSignup || disabledMeta.WaitlistEnabled || disabledMeta.AllowTenantInviteSignup {
+		t.Fatalf("expected all admission switches false, got open=%v waitlist=%v tenant_invite=%v",
+			disabledMeta.OpenSignup, disabledMeta.WaitlistEnabled, disabledMeta.AllowTenantInviteSignup)
 	}
 	if len(disabledMeta.AuthMethods) != 0 {
 		t.Fatalf("expected empty AuthMethods when all auth methods are disabled, got %v", disabledMeta.AuthMethods)
@@ -272,8 +272,8 @@ func TestSiteMetaAggregatesModuleSiteFeaturesAndDynamicWaitlistHook(t *testing.T
 	cfg.IAM.TOTPEncryptionKey = config.NewSecret("test-site-meta-totp-key-minimum-32-chars")
 	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
 	cfg.IAM.Admission = iam.AdmissionConfig{
-		OpenSignup:            false,
-		AllowTeamInviteSignup: false,
+		OpenSignup:              false,
+		AllowTenantInviteSignup: false,
 	}
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
 		SiteEdition: "cloud",
@@ -305,12 +305,12 @@ func TestSiteMetaAggregatesModuleSiteFeaturesAndDynamicWaitlistHook(t *testing.T
 	caps := resp.GetCapabilities()
 	if caps.GetOpenSignup() ||
 		!caps.GetWaitlistEnabled() ||
-		caps.GetAllowTeamInviteSignup() ||
+		caps.GetAllowTenantInviteSignup() ||
 		caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_MULTI ||
 		caps.GetNeedsInitialSetup() {
 		t.Fatalf("unexpected capabilities: %+v", caps)
 	}
-	for _, wantFeat := range []string{"billing", "deployments", "iam.invite_link", "iam.multi_team", "iam.totp", "notifications.in_app"} {
+	for _, wantFeat := range []string{"billing", "deployments", "iam.invite_link", "iam.multi_tenant", "iam.totp", "notifications.in_app"} {
 		if !slices.Contains(caps.GetFeatures(), wantFeat) {
 			t.Fatalf("features = %v, missing %q", caps.GetFeatures(), wantFeat)
 		}

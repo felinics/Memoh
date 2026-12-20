@@ -513,14 +513,14 @@ func runIngressLoopPreventionTest(t *testing.T, factory TransportContractFactory
 }
 
 func newContractTenantEvent(source string, payload []byte) events.StoredEvent {
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	return events.StoredEvent{
 		ID:         uuid.NewV7(),
 		Source:     source,
 		Type:       contractAllowedType,
 		Scope:      events.ScopeTenant,
-		TeamID:     teamID,
-		Subject:    teamID.String(),
+		TenantID:   tenantID,
+		Subject:    tenantID.String(),
 		OccurredAt: time.Now().UTC(),
 		Payload:    payload,
 	}

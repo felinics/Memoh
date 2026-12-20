@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=./schemas/allinone.schema.json
 # Local development default configuration for Memoh OSS.
 # Runs under real PG18 FORCE RLS (NOSUPERUSER NOBYPASSRLS roles) with novice OSS defaults:
-# single_tenant, invite-only signup (open_signup=false, allow_team_invite_signup=true),
+# single_tenant, invite-only signup (open_signup=false, allow_tenant_invite_signup=true),
 # local_password enabled, zero Redis, and internal_rpc disabled.
 env: local
 
@@ -42,7 +42,7 @@ iam:
 #     mode: multi_tenant
 #   admission:
 #     open_signup: true
-#     allow_team_invite_signup: true
+#     allow_tenant_invite_signup: true
 #   local_password:
 #     enabled: false
 #   oauth:

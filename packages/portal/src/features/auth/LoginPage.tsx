@@ -34,8 +34,8 @@ import {
   MFA_EXPIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
   SIGNUP_INVITATION_INVALID_CODE,
-  TEAM_INVITATION_NOT_FOUND_CODE,
-  TEAM_INVITE_SIGNUP_DISABLED_CODE,
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
   isLegalAcceptanceRequiredError,
   isSignupAdmissionError,
   isUserCanceledError,
@@ -45,9 +45,9 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { parseAuthCapabilities } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { TEAM_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
+import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
-import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
+import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
 import {
@@ -125,10 +125,10 @@ const EMAIL_INPUT_PROPS = {
 /** Error codes describing the submitted email code itself; rendered under the code input and clear the slots. */
 const OTP_CODE_ERROR_CODES: ReadonlySet<string> = new Set(['iam.otp_invalid', 'iam.otp_challenge_not_found']);
 
-/** Error codes caused by team invitation token preconditions rather than the submitted credential or code. */
-const TEAM_INVITE_ERROR_CODES: ReadonlySet<string> = new Set([
-  TEAM_INVITATION_NOT_FOUND_CODE,
-  TEAM_INVITE_SIGNUP_DISABLED_CODE,
+/** Error codes caused by tenant invitation token preconditions rather than the submitted credential or code. */
+const TENANT_INVITE_ERROR_CODES: ReadonlySet<string> = new Set([
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
 ]);
 
 type OtpVerifyResult =
@@ -160,7 +160,7 @@ interface CachedPasskeyChallenge {
 interface AuthOutcomePayload {
   readonly outcome: AuthOutcome;
   readonly user?: { readonly id?: string; readonly locale?: string };
-  readonly activeTeamId?: string;
+  readonly activeTenantId?: string;
   readonly mfaTicket?: string;
   readonly mfaMethods?: readonly string[];
 }
@@ -913,12 +913,12 @@ export function LoginPage({
     dismissedInvite !== null &&
     ((dismissedInvite.token !== '' && rawInviteToken === dismissedInvite.token) ||
       (dismissedInvite.returnTo !== '' && rawReturnTo === dismissedInvite.returnTo));
-  const returnTo = isDismissedInviteContext && rawReturnTo.startsWith(TEAM_INVITE_PATH_PREFIX) ? '/' : rawReturnTo;
+  const returnTo = isDismissedInviteContext && rawReturnTo.startsWith(TENANT_INVITE_PATH_PREFIX) ? '/' : rawReturnTo;
   const inviteTokenFromQuery = isDismissedInviteContext ? '' : rawInviteToken;
-  const queryError = isDismissedInviteContext && TEAM_INVITE_ERROR_CODES.has(rawQueryError) ? '' : rawQueryError;
+  const queryError = isDismissedInviteContext && TENANT_INVITE_ERROR_CODES.has(rawQueryError) ? '' : rawQueryError;
   const queryOutcome = searchParams.get('outcome')?.trim().toUpperCase() ?? '';
-  const isTeamInviteReturnTo = returnTo.startsWith(TEAM_INVITE_PATH_PREFIX);
-  const hasTeamInviteContext = Boolean(inviteTokenFromQuery) || isTeamInviteReturnTo;
+  const isTenantInviteReturnTo = returnTo.startsWith(TENANT_INVITE_PATH_PREFIX);
+  const hasTenantInviteContext = Boolean(inviteTokenFromQuery) || isTenantInviteReturnTo;
 
   const capabilities = siteMetaQuery.data?.capabilities;
   const authCaps = parseAuthCapabilities(capabilities, supportsWebAuthn());
@@ -1033,20 +1033,20 @@ export function LoginPage({
     if (queryError === MFA_EXPIRED_CODE) {
       return { text: m.auth_mfaExpiredNotice(), tone: 'warning' };
     }
-    if (queryError === TEAM_INVITATION_NOT_FOUND_CODE) {
+    if (queryError === TENANT_INVITATION_NOT_FOUND_CODE) {
       return {
-        text: hasTeamInviteContext
-          ? m.auth_teamInviteUnavailableNotice()
+        text: hasTenantInviteContext
+          ? m.auth_tenantInviteUnavailableNotice()
           : formatErrorCode(queryError, m.common_unknownError()),
         tone: 'danger',
-        offerClearInvite: hasTeamInviteContext,
+        offerClearInvite: hasTenantInviteContext,
       };
     }
-    if (queryError === TEAM_INVITE_SIGNUP_DISABLED_CODE) {
+    if (queryError === TENANT_INVITE_SIGNUP_DISABLED_CODE) {
       return {
         text: formatErrorCode(queryError, m.common_unknownError()),
         tone: 'danger',
-        offerClearInvite: hasTeamInviteContext,
+        offerClearInvite: hasTenantInviteContext,
       };
     }
     if (queryError) {
@@ -1065,15 +1065,15 @@ export function LoginPage({
   const effectiveOtpCooldown =
     otpCooldown > 0 && sharedEmail.trim().toLowerCase() === otpCooldownEmail ? otpCooldown : 0;
 
-  function showTeamInviteNotice(code: string, error: unknown) {
+  function showTenantInviteNotice(code: string, error: unknown) {
     const text =
-      code === TEAM_INVITATION_NOT_FOUND_CODE && hasTeamInviteContext
-        ? m.auth_teamInviteUnavailableNotice()
+      code === TENANT_INVITATION_NOT_FOUND_CODE && hasTenantInviteContext
+        ? m.auth_tenantInviteUnavailableNotice()
         : formatError(error, m.common_unknownError());
     setRuntimeNotice({
       text,
       tone: 'danger',
-      offerClearInvite: hasTeamInviteContext,
+      offerClearInvite: hasTenantInviteContext,
     });
   }
 
@@ -1082,12 +1082,12 @@ export function LoginPage({
     cancelPendingOtpSend();
     setDismissedInvite({
       token: rawInviteToken,
-      returnTo: rawReturnTo.startsWith(TEAM_INVITE_PATH_PREFIX) ? rawReturnTo : '',
+      returnTo: rawReturnTo.startsWith(TENANT_INVITE_PATH_PREFIX) ? rawReturnTo : '',
     });
     const nextParams = new URLSearchParams(location.searchStr);
     nextParams.delete('invite_token');
     nextParams.delete('error');
-    if (isTeamInviteReturnTo) {
+    if (isTenantInviteReturnTo) {
       nextParams.delete('return_to');
     }
     const nextQuery = nextParams.toString();
@@ -1143,7 +1143,8 @@ export function LoginPage({
     return 'password';
   })();
 
-  const hasOpenPasswordSignup = authCaps.openSignup || authCaps.allowTeamInviteSignup || Boolean(inviteTokenFromQuery);
+  const hasOpenPasswordSignup =
+    authCaps.openSignup || authCaps.allowTenantInviteSignup || Boolean(inviteTokenFromQuery);
   const canSelfRegisterPassword =
     authCaps.supportsPassword && !isInitialSetup && (hasOpenPasswordSignup || showInviteCodeInput);
 
@@ -1205,11 +1206,11 @@ export function LoginPage({
   }
 
   async function completeAuthenticated(
-    activeTeamId: string | undefined,
+    activeTenantId: string | undefined,
     user: { readonly id?: string; readonly locale?: string } | undefined,
   ) {
     prepareAuthenticatedSession(queryClient, {
-      activeTeamId,
+      activeTenantId,
       userId: user?.id,
       onResetSession: lifecycle.onLoggedOut,
     });
@@ -1246,7 +1247,7 @@ export function LoginPage({
   async function handleOutcome(resp: AuthOutcomePayload) {
     switch (resp.outcome) {
       case AuthOutcome.AUTHENTICATED:
-        await completeAuthenticated(resp.activeTeamId, resp.user);
+        await completeAuthenticated(resp.activeTenantId, resp.user);
         return;
       case AuthOutcome.MFA_REQUIRED: {
         setPendingMfaChallenge({
@@ -1471,7 +1472,7 @@ export function LoginPage({
         {
           email: emailValue,
           locale,
-          teamInvitationToken: inviteTokenFromQuery,
+          tenantInvitationToken: inviteTokenFromQuery,
           signupInviteCode: isInitialSetup ? '' : inviteCodeValue,
         },
         { signal: controller.signal },
@@ -1537,9 +1538,9 @@ export function LoginPage({
         email: values.email,
         challengeId: otpChallengeId,
         code: values.otpCode,
-        teamInvitationToken: inviteTokenFromQuery,
+        tenantInvitationToken: inviteTokenFromQuery,
         userDisplayName: '',
-        teamDisplayName: '',
+        tenantDisplayName: '',
         signupInviteCode: isInitialSetup ? '' : values.inviteCode,
       });
       if (isInitialSetup) {
@@ -1555,9 +1556,9 @@ export function LoginPage({
         return { status: 'clear_code' };
       }
       const parsed = parseApiError(error);
-      if (TEAM_INVITE_ERROR_CODES.has(parsed.code)) {
+      if (TENANT_INVITE_ERROR_CODES.has(parsed.code)) {
         exitCodeStep();
-        showTeamInviteNotice(parsed.code, error);
+        showTenantInviteNotice(parsed.code, error);
         return { status: 'clear_code' };
       }
       const result = applyFormError(error, {
@@ -1634,8 +1635,8 @@ export function LoginPage({
         email: values.email,
         password: values.password,
         displayName: '',
-        teamDisplayName: '',
-        teamInvitationToken: inviteTokenFromQuery,
+        tenantDisplayName: '',
+        tenantInvitationToken: inviteTokenFromQuery,
         signupInviteCode: isInitialSetup ? '' : values.inviteCode,
         locale,
         acceptedAgreements: [...toAcceptedAgreements(authCaps.requiredLegalDocuments)],
@@ -1671,12 +1672,12 @@ export function LoginPage({
         return;
       }
       const parsed = parseApiError(error);
-      if (TEAM_INVITE_ERROR_CODES.has(parsed.code)) {
+      if (TENANT_INVITE_ERROR_CODES.has(parsed.code)) {
         setPendingRegisterConsent(null);
         setRegisterConsentNotice(null);
         setRegisterDraftPassword(values.password);
         setPendingRegisterError(null);
-        showTeamInviteNotice(parsed.code, error);
+        showTenantInviteNotice(parsed.code, error);
         return;
       }
       if (parsed.code === SIGNUP_INVITATION_INVALID_CODE) {
@@ -2013,7 +2014,7 @@ export function LoginPage({
         noticeText={pendingRegisterConsent ? null : (notice?.text ?? null)}
         noticeTone={notice?.tone ?? 'warning'}
         noticeAction={
-          !pendingRegisterConsent && notice?.offerClearInvite && hasTeamInviteContext ? (
+          !pendingRegisterConsent && notice?.offerClearInvite && hasTenantInviteContext ? (
             <Button
               type="button"
               variant="secondary"

@@ -131,9 +131,9 @@ func RequireConnectCode(err error, wantCode connect.Code, wantDetail, label stri
 	return nil
 }
 
-// SetIsolatedTeamHeaders attaches the active team header and local simulation Origin header to hdr.
-func SetIsolatedTeamHeaders(hdr *connect.Header, teamID string) {
-	hdr.Set(httpkit.DefaultTeamHeader, teamID)
+// SetIsolatedTenantHeaders attaches the active tenant header and local simulation Origin header to hdr.
+func SetIsolatedTenantHeaders(hdr *connect.Header, tenantID string) {
+	hdr.Set(httpkit.DefaultTenantHeader, tenantID)
 	hdr.Set(httpkit.HeaderOrigin, DefaultOrigin)
 }
 

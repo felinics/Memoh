@@ -20,7 +20,7 @@ var _ templatev1connect.TemplateServiceHandler = (*Handler)(nil)
 
 // Service defines the narrow domain capability surface consumed by the template RPC transport.
 type Service interface {
-	ListItems(ctx context.Context, teamID uuid.UUID, limit int32) ([]public.Item, error)
+	ListItems(ctx context.Context, tenantID uuid.UUID, limit int32) ([]public.Item, error)
 }
 
 // Handler binds template ConnectRPC procedures to Service without importing store or kernel/db.
@@ -49,7 +49,7 @@ func toProtoItems(items []public.Item) []*templatev1.Item {
 	for _, it := range items {
 		out = append(out, &templatev1.Item{
 			Id:        it.ID.String(),
-			TeamId:    iampub.FormatTeamID(it.TeamID),
+			TenantId:  iampub.FormatTenantID(it.TenantID),
 			Name:      it.Name,
 			CreatedBy: iampub.FormatUserID(it.CreatedBy),
 			CreatedAt: timestamppb.New(it.CreatedAt),

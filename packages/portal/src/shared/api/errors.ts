@@ -31,9 +31,9 @@ export const ADMISSION_DENIED_CODE = 'iam.admission_denied';
 export const REGISTRATION_DISABLED_CODE = 'iam.registration_disabled';
 export const INITIAL_SETUP_ALREADY_DONE_CODE = 'iam.initial_setup_already_done';
 export const SIGNUP_INVITATION_INVALID_CODE = 'iam.signup_invitation_invalid';
-export const TEAM_INVITATION_NOT_FOUND_CODE = 'iam.team_invitation_not_found';
-export const TEAM_INVITE_SIGNUP_DISABLED_CODE = 'iam.team_invite_signup_disabled';
-export const TEAM_SLUG_TAKEN_CODE = 'iam.team_slug_taken';
+export const TENANT_INVITATION_NOT_FOUND_CODE = 'iam.tenant_invitation_not_found';
+export const TENANT_INVITE_SIGNUP_DISABLED_CODE = 'iam.tenant_invite_signup_disabled';
+export const TENANT_SLUG_TAKEN_CODE = 'iam.tenant_slug_taken';
 export const CAPTCHA_CHALLENGE_REQUIRED_CODE = 'captcha.challenge_required';
 export const CAPTCHA_CHALLENGE_INVALID_CODE = 'captcha.challenge_invalid';
 export const CAPTCHA_PROVIDER_UNAVAILABLE_CODE = 'captcha.provider_unavailable';
@@ -42,8 +42,8 @@ const SIGNUP_ADMISSION_CODES = new Set([
   ADMISSION_DENIED_CODE,
   REGISTRATION_DISABLED_CODE,
   SIGNUP_INVITATION_INVALID_CODE,
-  TEAM_INVITATION_NOT_FOUND_CODE,
-  TEAM_INVITE_SIGNUP_DISABLED_CODE,
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
 ]);
 
 const GENERIC_INPUT_CODES = new Set(['invalid_input', 'iam.invalid_input', 'notifications.invalid_input']);
@@ -152,7 +152,7 @@ const GENERIC_FIELD_LABEL_GETTERS: Readonly<Record<string, MessageGetter>> = {
   current_password: (m) => m.error_field_current_password(),
   new_password: (m) => m.error_field_new_password(),
   display_name: (m) => m.error_field_display_name(),
-  team_display_name: (m) => m.error_field_team_display_name(),
+  tenant_display_name: (m) => m.error_field_tenant_display_name(),
   slug: (m) => m.error_field_slug(),
   code: (m) => m.error_field_code(),
   otp_code: (m) => m.error_field_code(),
@@ -195,9 +195,9 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'auth.forbidden': (m) => m.error_code_auth_forbidden(),
   'auth.wrong_plane': (m) => m.error_code_auth_wrong_plane(),
   'auth.customer_only': (m) => m.error_code_auth_customer_only(),
-  'auth.team_required': (m) => m.error_code_auth_team_required(),
-  'auth.team_suspended': (m) => m.error_code_auth_team_suspended(),
-  'auth.invalid_team_header': (m) => m.error_code_auth_invalid_team_header(),
+  'auth.tenant_required': (m) => m.error_code_auth_tenant_required(),
+  'auth.tenant_suspended': (m) => m.error_code_auth_tenant_suspended(),
+  'auth.invalid_tenant_header': (m) => m.error_code_auth_invalid_tenant_header(),
   'auth.missing_route_permission': (m) => m.error_kind_internal(),
   'i18n.unsupported_locale': (m) => m.error_code_i18n_unsupported_locale(),
   'rpc.invalid_string': (m) => m.error_code_rpc_invalid_string(),
@@ -208,30 +208,30 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'storage.access_denied': (m) => m.error_code_storage_access_denied(),
   'storage.upstream_failed': (m) => m.error_kind_dependency(),
   'iam.email_taken': (m) => m.error_code_iam_email_taken(),
-  'iam.team_slug_taken': (m) => m.error_code_iam_team_slug_taken(),
-  'iam.team_not_found': (m) => m.error_code_iam_team_not_found(),
+  'iam.tenant_slug_taken': (m) => m.error_code_iam_tenant_slug_taken(),
+  'iam.tenant_not_found': (m) => m.error_code_iam_tenant_not_found(),
   'iam.user_not_found': (m) => m.error_code_iam_user_not_found(),
   'iam.member_already_exists': (m) => m.error_code_iam_member_already_exists(),
-  'iam.team_limit_exceeded': (m) => m.error_code_iam_team_limit_exceeded(),
+  'iam.tenant_limit_exceeded': (m) => m.error_code_iam_tenant_limit_exceeded(),
   'iam.registration_disabled': (m) => m.error_code_iam_registration_disabled(),
   'iam.member_not_found': (m) => m.error_code_iam_member_not_found(),
   'iam.otp_challenge_not_found': (m) => m.error_code_iam_otp_challenge_not_found(),
   'iam.session_not_found': (m) => m.error_code_iam_session_not_found(),
-  'iam.team_invitation_not_found': (m) => m.error_code_iam_team_invitation_not_found(),
-  'iam.team_invitation_already_pending': (m) => m.error_code_iam_team_invitation_already_pending(),
-  'iam.team_invitation_not_pending': (m) => m.error_code_iam_team_invitation_not_pending(),
+  'iam.tenant_invitation_not_found': (m) => m.error_code_iam_tenant_invitation_not_found(),
+  'iam.tenant_invitation_already_pending': (m) => m.error_code_iam_tenant_invitation_already_pending(),
+  'iam.tenant_invitation_not_pending': (m) => m.error_code_iam_tenant_invitation_not_pending(),
   'iam.key_not_found': (m) => m.error_code_iam_key_not_found(),
   'iam.key_not_rotatable': (m) => m.error_code_iam_key_not_rotatable(),
   'iam.otp_invalid': (m) => m.error_code_iam_otp_invalid(),
   'iam.admission_denied': (m) => m.error_code_iam_admission_denied(),
   'iam.rate_limiter_unavailable': (m) => m.error_code_iam_rate_limiter_unavailable(),
-  'iam.team_forbidden': (m) => m.error_code_iam_team_forbidden(),
+  'iam.tenant_forbidden': (m) => m.error_code_iam_tenant_forbidden(),
   'iam.last_owner': (m) => m.error_code_iam_last_owner(),
   'iam.user_inactive': (m) => m.error_code_iam_user_inactive(),
   'iam.single_tenant_mode': (m) => m.error_code_iam_single_tenant_mode(),
   'iam.auth_method_disabled': (m) => m.error_code_iam_auth_method_disabled(),
   'iam.signup_invitation_invalid': (m) => m.error_code_iam_signup_invitation_invalid(),
-  'iam.team_invite_signup_disabled': (m) => m.error_code_iam_team_invite_signup_disabled(),
+  'iam.tenant_invite_signup_disabled': (m) => m.error_code_iam_tenant_invite_signup_disabled(),
   'iam.weak_password': (m) => m.error_code_iam_weak_password(),
   'iam.invalid_credentials': (m) => m.error_code_iam_invalid_credentials(),
   'iam.initial_setup_already_done': (m) => m.error_code_iam_initial_setup_already_done(),
@@ -239,11 +239,11 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'iam.email_change_invalid': (m) => m.error_code_iam_email_change_invalid(),
   'iam.email_unavailable': (m) => m.error_code_iam_email_unavailable(),
   'iam.email_delivery_unavailable': (m) => m.error_code_iam_email_delivery_unavailable(),
-  'iam.team_restore_unavailable': (m) => m.error_code_iam_team_restore_unavailable(),
-  'iam.team_invalid_state': (m) => m.error_code_iam_team_invalid_state(),
-  'iam.team_no_active_owner': (m) => m.error_code_iam_team_no_active_owner(),
+  'iam.tenant_restore_unavailable': (m) => m.error_code_iam_tenant_restore_unavailable(),
+  'iam.tenant_invalid_state': (m) => m.error_code_iam_tenant_invalid_state(),
+  'iam.tenant_no_active_owner': (m) => m.error_code_iam_tenant_no_active_owner(),
   'iam.user_invalid_state': (m) => m.error_code_iam_user_invalid_state(),
-  'iam.sole_owner_must_transfer_or_delete_team': (m) => m.error_code_iam_sole_owner_must_transfer_or_delete_team(),
+  'iam.sole_owner_must_transfer_or_delete_tenant': (m) => m.error_code_iam_sole_owner_must_transfer_or_delete_tenant(),
   'iam.passkey_cloned': (m) => m.error_code_iam_passkey_cloned(),
   'iam.passkey_invalid': (m) => m.error_code_iam_passkey_invalid(),
   'iam.passkey_not_found': (m) => m.error_code_iam_passkey_not_found(),
@@ -981,14 +981,16 @@ export function isEmailTakenError(error: unknown): boolean {
   return parsed.code === EMAIL_TAKEN_CODE || parsed.kind === 'conflict';
 }
 
-export function isTeamSlugTakenError(error: unknown): boolean {
-  return isApiErrorCode(error, TEAM_SLUG_TAKEN_CODE);
+export function isTenantSlugTakenError(error: unknown): boolean {
+  return isApiErrorCode(error, TENANT_SLUG_TAKEN_CODE);
 }
 
-export function isTeamAccessRevokedError(error: unknown): boolean {
+export function isTenantAccessRevokedError(error: unknown): boolean {
   const parsed = parseApiError(error);
   return (
-    parsed.code === 'auth.team_required' || parsed.code === 'iam.team_not_found' || parsed.code === 'iam.team_forbidden'
+    parsed.code === 'auth.tenant_required' ||
+    parsed.code === 'iam.tenant_not_found' ||
+    parsed.code === 'iam.tenant_forbidden'
   );
 }
 

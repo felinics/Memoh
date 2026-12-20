@@ -363,7 +363,7 @@ describe('Account settings resilience and UX edge cases', () => {
 
     // DangerZoneCard sole-owner precondition closes the confirmation AlertDialog.
     cleanup();
-    mocks.deleteMyAccount.mockRejectedValueOnce(makeApiError('iam.sole_owner_must_transfer_or_delete_team'));
+    mocks.deleteMyAccount.mockRejectedValueOnce(makeApiError('iam.sole_owner_must_transfer_or_delete_tenant'));
     const rootRoute = createRootRoute({ component: () => <Outlet /> });
     const accountRoute = createRoute({
       getParentRoute: () => rootRoute,

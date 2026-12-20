@@ -15,9 +15,9 @@ var iamClusterSpecs = []clusterSpec{
 		Title: "Cluster 1 — Core Tenancy & Lifecycle",
 		TableNames: []string{
 			"iam_users",
-			"iam_teams",
-			"iam_team_members",
-			"iam_team_invitations",
+			"iam_tenants",
+			"iam_tenant_members",
+			"iam_tenant_invitations",
 			"iam_email_change_requests",
 			"iam_instance_state",
 		},
@@ -37,7 +37,7 @@ var iamClusterSpecs = []clusterSpec{
 	{
 		Title: "Cluster 3 — Machine Credentials & Security Events",
 		TableNames: []string{
-			"iam_team_api_keys",
+			"iam_tenant_api_keys",
 			"iam_personal_access_tokens",
 			"iam_device_authorizations",
 			"iam_auth_security_events",

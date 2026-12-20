@@ -18,8 +18,8 @@ import {
   CaptchaCanceledError,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
   StepUpCanceledError,
-  TEAM_INVITATION_NOT_FOUND_CODE,
-  TEAM_INVITE_SIGNUP_DISABLED_CODE,
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import {
@@ -175,7 +175,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -184,7 +184,7 @@ describe('LoginPage', () => {
     });
     mocks.registerWithPassword.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_init',
+      activeTenantId: 'tenant_init',
     });
 
     renderLoginPage();
@@ -203,7 +203,7 @@ describe('LoginPage', () => {
           email: 'owner@example.com',
           password: 'StrongPass123!',
           displayName: '',
-          teamDisplayName: '',
+          tenantDisplayName: '',
         }),
       );
     });
@@ -219,7 +219,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: true,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -228,7 +228,7 @@ describe('LoginPage', () => {
     });
     mocks.loginWithPassword.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_1',
+      activeTenantId: 'tenant_1',
     });
 
     renderLoginPage({ initialEntry: '/login?return_to=%2Fnotifications' });
@@ -258,7 +258,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -288,7 +288,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: true,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password', 'email_otp'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -328,7 +328,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_oidc'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -361,7 +361,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_oidc'],
         oauthProviderDisplayNames: { oidc: 'Authelia' },
         features: [],
@@ -387,7 +387,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_corp_sso'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -408,7 +408,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_corp_sso'],
         oauthProviderDisplayNames: { corp_sso: 'Acme Corp' },
         features: [],
@@ -431,7 +431,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_oidc'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -452,7 +452,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_oidc'],
         oauthProviderDisplayNames: { oidc: 'Authelia' },
         features: [],
@@ -475,7 +475,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: true,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['email_otp'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -508,7 +508,7 @@ describe('LoginPage', () => {
         {
           email: 'bob@example.com',
           locale: 'en-US',
-          teamInvitationToken: '',
+          tenantInvitationToken: '',
           signupInviteCode: 'BETA-2026',
         },
         { signal: expect.any(AbortSignal) },
@@ -538,7 +538,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: true,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -600,7 +600,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: true,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['password', 'oauth_github'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -624,7 +624,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['email_otp'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -649,7 +649,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -676,7 +676,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: [],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -701,7 +701,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: true,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['email_otp'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -738,7 +738,7 @@ describe('LoginPage', () => {
         capabilities: {
           openSignup: true,
           waitlistEnabled: false,
-          allowTeamInviteSignup: true,
+          allowTenantInviteSignup: true,
           authMethods: ['password'],
           features: [],
           tenancyMode: TenancyMode.MULTI,
@@ -758,7 +758,7 @@ describe('LoginPage', () => {
         capabilities: {
           openSignup: true,
           waitlistEnabled: false,
-          allowTeamInviteSignup: true,
+          allowTenantInviteSignup: true,
           authMethods: ['password'],
           features: [],
           tenancyMode: TenancyMode.MULTI,
@@ -789,7 +789,7 @@ describe('LoginPage', () => {
       )
       .mockResolvedValueOnce({
         outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_pw_1',
+        activeTenantId: 'tenant_pw_1',
       });
 
     const { container } = renderLoginPage();
@@ -833,7 +833,7 @@ describe('LoginPage', () => {
         expect.objectContaining({
           email: 'pw@example.com',
           displayName: '',
-          teamDisplayName: '',
+          tenantDisplayName: '',
           acceptedAgreements: [
             { type: 'terms_of_service', version: '2026-12-15' },
             { type: 'privacy_policy', version: '2026-12-15' },
@@ -853,7 +853,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: true,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -1008,7 +1008,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['email_otp'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -1048,7 +1048,7 @@ describe('LoginPage', () => {
         capabilities: {
           openSignup: false,
           waitlistEnabled: false,
-          allowTeamInviteSignup: false,
+          allowTenantInviteSignup: false,
           authMethods: ['email_otp'],
           features: [],
           tenancyMode: TenancyMode.MULTI,
@@ -1299,7 +1299,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: true,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['oauth_github', 'oauth_google', 'email_otp', 'password'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -1366,7 +1366,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_google', 'email_otp'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -1401,7 +1401,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_google', 'email_otp'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -1504,7 +1504,7 @@ describe('LoginPage', () => {
     });
     mocks.loginWithPassword.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_1',
+      activeTenantId: 'tenant_1',
       user: { id: 'usr_loc_1', locale: 'en-US' },
     });
     mocks.updateMyProfile.mockResolvedValue({
@@ -1619,7 +1619,7 @@ describe('LoginPage', () => {
       });
       mocks.finishPasskeyLogin.mockResolvedValue({
         outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_cond',
+        activeTenantId: 'tenant_cond',
       });
 
       renderLoginPage();
@@ -1698,7 +1698,7 @@ describe('LoginPage', () => {
       });
       mocks.finishPasskeyLogin.mockResolvedValue({
         outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_explicit',
+        activeTenantId: 'tenant_explicit',
       });
 
       renderLoginPage();
@@ -2012,7 +2012,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['email_otp'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -2022,7 +2022,7 @@ describe('LoginPage', () => {
     mocks.sendEmailOTP.mockResolvedValueOnce({ challengeId: 'chal_setup_otp' });
     mocks.verifyEmailOTP.mockResolvedValueOnce({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_init_otp',
+      activeTenantId: 'tenant_init_otp',
     });
 
     renderLoginPage();
@@ -2083,7 +2083,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_google', 'password', 'email_otp'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -2105,7 +2105,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_google', 'password'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -2127,7 +2127,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_google'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -2154,7 +2154,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.MULTI,
@@ -2177,7 +2177,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['oauth_google'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -2209,7 +2209,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['passkey'],
         features: ['iam.passkey'],
         tenancyMode: TenancyMode.SINGLE,
@@ -2231,7 +2231,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -2273,7 +2273,7 @@ describe('LoginPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: false,
+        allowTenantInviteSignup: false,
         authMethods: ['password'],
         features: [],
         tenancyMode: TenancyMode.SINGLE,
@@ -2303,7 +2303,7 @@ describe('LoginPage', () => {
     expect(toastErrorSpy).not.toHaveBeenCalled();
   });
 
-  it('exits OTP step 2 on iam.team_invitation_not_found with persistent banner, per-email cooldown reset, and one-click invite removal', async () => {
+  it('exits OTP step 2 on iam.tenant_invitation_not_found with persistent banner, per-email cooldown reset, and one-click invite removal', async () => {
     const user = userEvent.setup();
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     try {
@@ -2315,20 +2315,20 @@ describe('LoginPage', () => {
         capabilities: {
           openSignup: true,
           waitlistEnabled: false,
-          allowTeamInviteSignup: true,
+          allowTenantInviteSignup: true,
           authMethods: ['oauth_google', 'email_otp'],
           features: [],
           tenancyMode: TenancyMode.MULTI,
           needsInitialSetup: false,
         },
       });
-      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_team_inv' });
+      mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_tenant_inv' });
       mocks.verifyEmailOTP.mockRejectedValueOnce(
         new MemohApiError({
-          code: TEAM_INVITATION_NOT_FOUND_CODE,
+          code: TENANT_INVITATION_NOT_FOUND_CODE,
           kind: 'not_found',
           status: 404,
-          message: 'team invitation not found or no longer eligible',
+          message: 'tenant invitation not found or no longer eligible',
           retryable: false,
           retryAfterMs: null,
           requestId: null,
@@ -2357,7 +2357,7 @@ describe('LoginPage', () => {
       await user.paste('654321');
 
       const alert = await screen.findByRole('alert');
-      expect(alert.textContent).toContain(getMessages('en-US').auth_teamInviteUnavailableNotice());
+      expect(alert.textContent).toContain(getMessages('en-US').auth_tenantInviteUnavailableNotice());
       expect(screen.queryByLabelText('Verification code')).toBeNull();
       expect(toastErrorSpy).not.toHaveBeenCalled();
 
@@ -2388,14 +2388,14 @@ describe('LoginPage', () => {
       fireEvent.click(googleBtn);
       expect(onOAuthNavigate).toHaveBeenCalledWith('/auth/v1/oauth/google/start?locale=en-US');
 
-      // Re-entering the email form submits without the cleared team invitation token.
+      // Re-entering the email form submits without the cleared tenant invitation token.
       fireEvent.click(screen.getByRole('button', { name: 'Continue with email' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Send code' }));
       await waitFor(() => {
         expect(mocks.sendEmailOTP).toHaveBeenLastCalledWith(
           expect.objectContaining({
             email: 'wrong@example.com',
-            teamInvitationToken: '',
+            tenantInvitationToken: '',
           }),
           expect.anything(),
         );
@@ -2405,7 +2405,7 @@ describe('LoginPage', () => {
     }
   });
 
-  it('preserves non-invite return_to when clearing invite_token after iam.team_invite_signup_disabled', async () => {
+  it('preserves non-invite return_to when clearing invite_token after iam.tenant_invite_signup_disabled', async () => {
     const user = userEvent.setup();
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     try {
@@ -2413,10 +2413,10 @@ describe('LoginPage', () => {
       mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_inv_disabled' });
       mocks.verifyEmailOTP.mockRejectedValueOnce(
         new MemohApiError({
-          code: TEAM_INVITE_SIGNUP_DISABLED_CODE,
+          code: TENANT_INVITE_SIGNUP_DISABLED_CODE,
           kind: 'permission_denied',
           status: 403,
-          message: 'team invitation signup is disabled',
+          message: 'tenant invitation signup is disabled',
           retryable: false,
           retryAfterMs: null,
           requestId: null,
@@ -2440,7 +2440,7 @@ describe('LoginPage', () => {
       await user.paste('112233');
 
       const alert = await screen.findByRole('alert');
-      expect(alert.textContent).toContain(getMessages('en-US').error_code_iam_team_invite_signup_disabled());
+      expect(alert.textContent).toContain(getMessages('en-US').error_code_iam_tenant_invite_signup_disabled());
       expect(toastErrorSpy).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole('button', { name: 'Continue without invitation' }));
@@ -2517,7 +2517,7 @@ describe('LoginPage', () => {
 
       resolveRetry({
         outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_ok',
+        activeTenantId: 'tnt_ok',
         user: { id: 'usr_ok', locale: 'en-US' },
       });
 
@@ -2544,7 +2544,7 @@ describe('LoginPage', () => {
       mocks.sendEmailOTP.mockResolvedValue({ challengeId: 'chal_cancel' });
       mocks.verifyEmailOTP.mockRejectedValueOnce(new CaptchaCanceledError()).mockResolvedValueOnce({
         outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_after_cancel',
+        activeTenantId: 'tnt_after_cancel',
         user: { id: 'usr_after_cancel', locale: 'en-US' },
       });
 
@@ -2573,7 +2573,7 @@ describe('LoginPage', () => {
     }
   });
 
-  it('surfaces team invitation failure on password registration and OAuth callback with one-click invite cleanup', async () => {
+  it('surfaces tenant invitation failure on password registration and OAuth callback with one-click invite cleanup', async () => {
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     try {
       mocks.getSiteMeta.mockResolvedValue({
@@ -2585,15 +2585,15 @@ describe('LoginPage', () => {
           tenancyMode: TenancyMode.MULTI,
           authMethods: ['password'],
           openSignup: true,
-          allowTeamInviteSignup: true,
+          allowTenantInviteSignup: true,
         },
       });
       mocks.registerWithPassword.mockRejectedValueOnce(
         new MemohApiError({
-          code: TEAM_INVITATION_NOT_FOUND_CODE,
+          code: TENANT_INVITATION_NOT_FOUND_CODE,
           kind: 'not_found',
           status: 404,
-          message: 'team invitation not found or no longer eligible',
+          message: 'tenant invitation not found or no longer eligible',
           retryable: false,
           retryAfterMs: null,
           requestId: null,
@@ -2614,7 +2614,7 @@ describe('LoginPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
 
       const alert = await screen.findByRole('alert');
-      expect(alert.textContent).toContain(getMessages('en-US').auth_teamInviteUnavailableNotice());
+      expect(alert.textContent).toContain(getMessages('en-US').auth_tenantInviteUnavailableNotice());
       expect(toastErrorSpy).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole('button', { name: 'Continue without invitation' }));
@@ -2625,12 +2625,12 @@ describe('LoginPage', () => {
 
       cleanup();
 
-      // OAuth error redirect carrying ?error=iam.team_invitation_not_found&return_to=/teams/invites/... also offers cleanup.
+      // OAuth error redirect carrying ?error=iam.tenant_invitation_not_found&return_to=/teams/invites/... also offers cleanup.
       const oauthRendered = renderLoginPage({
-        initialEntry: '/login?error=iam.team_invitation_not_found&return_to=%2Fteams%2Finvites%2Fmc_tinv_oauth',
+        initialEntry: '/login?error=iam.tenant_invitation_not_found&return_to=%2Fteams%2Finvites%2Fmc_tinv_oauth',
       });
       const oauthAlert = await screen.findByRole('alert');
-      expect(oauthAlert.textContent).toContain(getMessages('en-US').auth_teamInviteUnavailableNotice());
+      expect(oauthAlert.textContent).toContain(getMessages('en-US').auth_tenantInviteUnavailableNotice());
       fireEvent.click(screen.getByRole('button', { name: 'Continue without invitation' }));
       await waitFor(() => {
         expect(oauthRendered.router.state.location.href).toBe('/login');
@@ -2665,7 +2665,7 @@ function otpOnlySiteMeta() {
     capabilities: {
       openSignup: false,
       waitlistEnabled: false,
-      allowTeamInviteSignup: false,
+      allowTenantInviteSignup: false,
       authMethods: ['email_otp'],
       features: [],
       tenancyMode: TenancyMode.MULTI,

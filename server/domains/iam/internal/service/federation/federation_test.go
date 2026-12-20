@@ -14,7 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/federation"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
@@ -171,19 +171,19 @@ func TestPolymorphicOAuthDeferredMFALinkExchangeErrorsAndDeviceRateLimit(t *test
 	_ = apperrtest.RequireKind(t, err, apperr.KindRateLimited)
 }
 
-func TestTeamScopedDeviceAuthRejectsNonSelfAccountPermissions(t *testing.T) {
+func TestTenantScopedDeviceAuthRejectsNonSelfAccountPermissions(t *testing.T) {
 	t.Parallel()
 
 	now := iamtest.DefaultNow()
 	user := iamtest.NewTestUser()
 	sess := iamtest.NewTestSession(user.ID)
-	team := iamtest.NewTestTeam(user.ID)
+	tenant := iamtest.NewTestTenant(user.ID)
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user)
 	st.Sessions.Seed(sess)
-	st.Teams.SeedTeam(team)
-	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: user.ID, Role: public.RoleOwner})
+	st.Tenants.SeedTenant(tenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenant.ID, UserID: user.ID, Role: public.RoleOwner})
 
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	limiter := redistest.NewFakeRateLimiter(true)
@@ -199,8 +199,8 @@ func TestTeamScopedDeviceAuthRejectsNonSelfAccountPermissions(t *testing.T) {
 
 	svc := federation.New(federation.Deps{
 		Users:            st.Users,
-		Teams:            st.Teams,
-		TeamMembers:      st.Teams,
+		Tenants:          st.Tenants,
+		TenantMembers:    st.Tenants,
 		DeviceAuth:       st.DeviceAuth,
 		Sessions:         sessions,
 		Security:         security,
@@ -210,16 +210,16 @@ func TestTeamScopedDeviceAuthRejectsNonSelfAccountPermissions(t *testing.T) {
 		CustomerSettings: custSettings,
 	})
 
-	// 1. StartDeviceAuthorization with ScopedTeamID rejects non-SelfRead AccountPerms upfront.
+	// 1. StartDeviceAuthorization with ScopedTenantID rejects non-SelfRead AccountPerms upfront.
 	_, err := svc.StartDeviceAuthorization(t.Context(), public.DeviceStartInput{
-		ClientName:   "cli",
-		Scopes:       []string{string(authctx.SelfRead), "notifications:inbox:write"},
-		ScopedTeamID: new(team.ID),
-		ClientIP:     "198.51.100.10",
+		ClientName:     "cli",
+		Scopes:         []string{string(authctx.SelfRead), "notifications:inbox:write"},
+		ScopedTenantID: new(tenant.ID),
+		ClientIP:       "198.51.100.10",
 	})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	// 2. Unscoped StartDeviceAuthorization accepts AccountPerms, but approving it with overrideTeam rejects them.
+	// 2. Unscoped StartDeviceAuthorization accepts AccountPerms, but approving it with overrideTenant rejects them.
 	unscopedStart, err := svc.StartDeviceAuthorization(t.Context(), public.DeviceStartInput{
 		ClientName: "cli",
 		Scopes:     []string{string(authctx.SelfRead), "notifications:inbox:write", "announcements:dismiss"},
@@ -229,10 +229,10 @@ func TestTeamScopedDeviceAuthRejectsNonSelfAccountPermissions(t *testing.T) {
 		t.Fatalf("StartDeviceAuthorization(unscoped) failed: %v", err)
 	}
 	actor := public.SessionActor{UserID: user.ID, SessionID: sess.ID}
-	err = svc.ApproveDeviceAuthorization(t.Context(), actor, unscopedStart.UserCode, new(team.ID), "198.51.100.11")
+	err = svc.ApproveDeviceAuthorization(t.Context(), actor, unscopedStart.UserCode, new(tenant.ID), "198.51.100.11")
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	// 3. Approving the same unscoped device request without team pinning succeeds.
+	// 3. Approving the same unscoped device request without tenant pinning succeeds.
 	if err = svc.ApproveDeviceAuthorization(t.Context(), actor, unscopedStart.UserCode, nil, "198.51.100.11"); err != nil {
 		t.Fatalf("ApproveDeviceAuthorization(unscoped) failed: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 	now := iamtest.DefaultNow()
 	st := iamtest.NewMemStore()
 	st.Ceremonies = iamtest.NewCeremonyRepo(func() time.Time { return now })
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	pub := &eventstest.FakePublisher{}
 	enq := &jobstest.FakeEnqueuer{}
@@ -278,7 +278,7 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 20})
 	custSettings := shared.CustomerSettings{
 		TenancyMode:               public.TenancyModeMulti,
-		Admission:                 public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true},
+		Admission:                 public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true},
 		RequireSignupConfirmation: true,
 		RequiredLegalDocuments:    docs,
 		SignupTicketTTL:           15 * time.Minute,
@@ -286,8 +286,8 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 		SessionTTL:                time.Hour,
 	}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, custSettings)
-	teamSvc := team.New(team.Deps{
-		Tx: tx, Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, TeamPurge: st.Teams, Invitations: st.Invitations,
+	tenantSvc := tenant.New(tenant.Deps{
+		Tx: tx, Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants, TenantPurge: st.Tenants, Invitations: st.Invitations,
 		Events: pub, Jobs: enq, Flags: flags.NewStore(nil, nil),
 		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, Settings: custSettings,
 	})
@@ -296,13 +296,13 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 		Sessions: sessions, Security: security, Rates: rates, Clock: clock, Settings: custSettings,
 	})
 	identitySvc := identity.New(identity.Deps{
-		Tx: tx, Users: st.Users, LegalAcceptances: st.LegalAcceptances, Teams: st.Teams, TeamMembers: st.Teams,
+		Tx: tx, Users: st.Users, LegalAcceptances: st.LegalAcceptances, Tenants: st.Tenants, TenantMembers: st.Tenants,
 		SessionRepo: st.Sessions, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
-		Events: pub, TeamSvc: teamSvc, FactorSvc: factorSvc,
+		Events: pub, TenantSvc: tenantSvc, FactorSvc: factorSvc,
 		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, Settings: custSettings,
 	})
 	fedSvc := federation.New(federation.Deps{
-		Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
+		Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
 		Providers: reg, FactorSvc: factorSvc, IdentitySvc: identitySvc,
 		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, CustomerSettings: custSettings,
 	})
@@ -377,7 +377,7 @@ func TestPollDeviceTokenRejectsGrantsApprovedAtOrBeforeCredentialsRevokedAt(t *t
 	st.Users.Seed(user)
 	st.Sessions.Seed(sess)
 
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return curTime })
@@ -390,23 +390,23 @@ func TestPollDeviceTokenRejectsGrantsApprovedAtOrBeforeCredentialsRevokedAt(t *t
 	}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, custSettings)
 	credSvc := credential.New(credential.Deps{
-		Tx:          tx,
-		GlobalTx:    globalTx,
-		Teams:       st.Teams,
-		TeamMembers: st.Teams,
-		SessionRepo: st.Sessions,
-		TeamAPIKeys: st.TeamAPIKeys,
-		PATs:        st.PATs,
-		Sessions:    sessions,
-		Security:    security,
-		Policy:      policy,
-		Clock:       clock,
-		Settings:    custSettings,
+		Tx:            tx,
+		GlobalTx:      globalTx,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
+		SessionRepo:   st.Sessions,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		Sessions:      sessions,
+		Security:      security,
+		Policy:        policy,
+		Clock:         clock,
+		Settings:      custSettings,
 	})
 	fedSvc := federation.New(federation.Deps{
 		Users:            st.Users,
-		Teams:            st.Teams,
-		TeamMembers:      st.Teams,
+		Tenants:          st.Tenants,
+		TenantMembers:    st.Tenants,
 		DeviceAuth:       st.DeviceAuth,
 		CredSvc:          credSvc,
 		Sessions:         sessions,

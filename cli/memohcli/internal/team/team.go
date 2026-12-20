@@ -14,21 +14,21 @@ const teamSwitchPageSize int32 = 100
 
 type switchResult struct {
 	Profile     string `json:"profile"`
-	TeamID      string `json:"team_id"`
+	TenantID    string `json:"tenant_id"`
 	Slug        string `json:"slug"`
 	DisplayName string `json:"display_name"`
 }
 
-type teamClientFn = func(context.Context, *clikit.Invocation) (iamv1connect.TeamServiceClient, error)
+type teamClientFn = func(context.Context, *clikit.Invocation) (iamv1connect.TenantServiceClient, error)
 
 // NewCommand builds the team command group.
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
-	client := func(ctx context.Context, inv *clikit.Invocation) (iamv1connect.TeamServiceClient, error) {
+	client := func(ctx context.Context, inv *clikit.Invocation) (iamv1connect.TenantServiceClient, error) {
 		rpc, err := rt.RPC(ctx, inv, true)
 		if err != nil {
 			return nil, err
 		}
-		return iamv1connect.NewTeamServiceClient(rpc.Conn()), nil
+		return iamv1connect.NewTenantServiceClient(rpc.Conn()), nil
 	}
 
 	readOnlyAuth := clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true})
@@ -36,25 +36,26 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd := &clikit.Command{
 		Name:  "team",
 		Short: "Inspect, create, and switch teams",
+		Long:  "Teams map to API tenants (tnt_...).",
 	}
 	cmd.Add(
-		clikit.Unary("list", "List teams you belong to", client, iamv1connect.TeamServiceClient.ListMyTeams, readOnlyAuth),
-		clikit.Unary("get", "Show the active team", client, iamv1connect.TeamServiceClient.GetCurrentTeam, clikit.Aliases("current"), readOnlyAuth),
+		clikit.Unary("list", "List teams you belong to", client, iamv1connect.TenantServiceClient.ListMyTenants, readOnlyAuth),
+		clikit.Unary("get", "Show the active team", client, iamv1connect.TenantServiceClient.GetCurrentTenant, clikit.Aliases("current"), readOnlyAuth),
 		switchCommand(rt, client),
-		clikit.Unary("create", "Create a new team", client, iamv1connect.TeamServiceClient.CreateTeam,
+		clikit.Unary("create", "Create a new team", client, iamv1connect.TenantServiceClient.CreateTenant,
 			clikit.OptionalArgs("display_name", "slug"), clikit.Require("display_name"),
 			clikit.Annotate(clikit.Annotations{RequiresAuth: true}),
 		),
-		clikit.Unary("update", "Update active team settings", client, iamv1connect.TeamServiceClient.UpdateTeam,
+		clikit.Unary("update", "Update active team settings", client, iamv1connect.TenantServiceClient.UpdateTenant,
 			clikit.Annotate(clikit.Annotations{Idempotent: true, RequiresAuth: true}),
 		),
-		clikit.Unary("members", "List members of the active team", client, iamv1connect.TeamServiceClient.ListTeamMembers, readOnlyAuth),
-		clikit.Unary("member-role", "Update a team member's role", client, iamv1connect.TeamServiceClient.UpdateTeamMemberRole,
+		clikit.Unary("members", "List members of the active team", client, iamv1connect.TenantServiceClient.ListTenantMembers, readOnlyAuth),
+		clikit.Unary("member-role", "Update a team member's role", client, iamv1connect.TenantServiceClient.UpdateTenantMemberRole,
 			clikit.Aliases("set-member-role"),
 			clikit.Args("user_id"), clikit.OptionalArgs("role"), clikit.Require("role"),
 			clikit.Annotate(clikit.Annotations{Idempotent: true, RequiresAuth: true}),
 		),
-		clikit.Unary("member-remove", "Remove a member from the active team", client, iamv1connect.TeamServiceClient.RemoveTeamMember,
+		clikit.Unary("member-remove", "Remove a member from the active team", client, iamv1connect.TenantServiceClient.RemoveTenantMember,
 			clikit.Aliases("remove-member"),
 			clikit.Args("user_id"),
 			clikit.Annotate(clikit.Annotations{Destructive: true, Idempotent: true, RequiresAuth: true}),
@@ -70,20 +71,20 @@ func inviteCommand(client teamClientFn, readOnlyAuth clikit.UnaryOption) *clikit
 		Short: "Manage team invitations",
 	}
 	invite.Add(
-		clikit.Unary("create", "Invite a user to the active team", client, iamv1connect.TeamServiceClient.CreateTeamInvitation,
+		clikit.Unary("create", "Invite a user to the active team", client, iamv1connect.TenantServiceClient.CreateTenantInvitation,
 			clikit.OptionalArgs("email"), clikit.Require("email"),
 			clikit.Annotate(clikit.Annotations{RequiresAuth: true}),
 		),
-		clikit.Unary("list", "List invitations for the active team", client, iamv1connect.TeamServiceClient.ListTeamInvitations, readOnlyAuth),
-		clikit.Unary("resend", "Resend a pending team invitation", client, iamv1connect.TeamServiceClient.ResendTeamInvitation,
+		clikit.Unary("list", "List invitations for the active team", client, iamv1connect.TenantServiceClient.ListTenantInvitations, readOnlyAuth),
+		clikit.Unary("resend", "Resend a pending team invitation", client, iamv1connect.TenantServiceClient.ResendTenantInvitation,
 			clikit.Args("invitation_id"),
 			clikit.Annotate(clikit.Annotations{Idempotent: true, RequiresAuth: true}),
 		),
-		clikit.Unary("revoke", "Revoke a pending team invitation", client, iamv1connect.TeamServiceClient.RevokeTeamInvitation,
+		clikit.Unary("revoke", "Revoke a pending team invitation", client, iamv1connect.TenantServiceClient.RevokeTenantInvitation,
 			clikit.Args("invitation_id"),
 			clikit.Annotate(clikit.Annotations{Destructive: true, Idempotent: true, RequiresAuth: true}),
 		),
-		clikit.Unary("accept", "Accept a team invitation token", client, iamv1connect.TeamServiceClient.AcceptTeamInvitation,
+		clikit.Unary("accept", "Accept a team invitation token", client, iamv1connect.TenantServiceClient.AcceptTenantInvitation,
 			clikit.Args("token"), clikit.Hide("token"),
 			clikit.Annotate(clikit.Annotations{Idempotent: true, RequiresAuth: true}),
 		),
@@ -127,7 +128,7 @@ func switchCommand(
 			}
 			res := switchResult{
 				Profile:     profileName,
-				TeamID:      matched.GetId(),
+				TenantID:    matched.GetId(),
 				Slug:        matched.GetSlug(),
 				DisplayName: matched.GetDisplayName(),
 			}
@@ -135,7 +136,7 @@ func switchCommand(
 				Data: res,
 				View: clikit.Fields{
 					{Key: "profile", Value: res.Profile},
-					{Key: "team_id", Value: res.TeamID},
+					{Key: "team_id", Value: res.TenantID},
 					{Key: "slug", Value: res.Slug},
 					{Key: "display_name", Value: res.DisplayName},
 				},
@@ -144,10 +145,10 @@ func switchCommand(
 	}
 }
 
-func findMyTeam(ctx context.Context, tc iamv1connect.TeamServiceClient, target string) (*iamv1.Team, error) {
+func findMyTeam(ctx context.Context, tc iamv1connect.TenantServiceClient, target string) (*iamv1.Tenant, error) {
 	pageToken := ""
 	for {
-		res, err := tc.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{
+		res, err := tc.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{
 			PageSize:  teamSwitchPageSize,
 			PageToken: pageToken,
 		})
@@ -155,7 +156,7 @@ func findMyTeam(ctx context.Context, tc iamv1connect.TeamServiceClient, target s
 			return nil, err
 		}
 		for _, m := range res.GetItems() {
-			t := m.GetTeam()
+			t := m.GetTenant()
 			if t != nil && (t.GetId() == target || t.GetSlug() == target) {
 				return t, nil
 			}

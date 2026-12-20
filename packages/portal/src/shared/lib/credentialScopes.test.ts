@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   PAT_DEFAULT_SCOPES,
-  TEAM_API_KEY_DEFAULT_SCOPES,
+  TENANT_API_KEY_DEFAULT_SCOPES,
   computeDefaultScopes,
   computeExpiryTimestamp,
   expiryDaysForOption,
@@ -18,16 +18,16 @@ describe('credentialScopes helpers', () => {
     const groups = groupScopesByDomain([
       'zebra:items:write',
       'notifications:inbox:write',
-      'iam:team:write',
+      'iam:tenant:write',
       'acme_core:widgets:read',
-      'iam:team:read',
+      'iam:tenant:read',
       'notifications:inbox:read',
-      'iam:team:read',
+      'iam:tenant:read',
       'standalone',
     ]);
 
     expect(groups).toEqual([
-      { domain: 'iam', scopes: ['iam:team:read', 'iam:team:write'] },
+      { domain: 'iam', scopes: ['iam:tenant:read', 'iam:tenant:write'] },
       { domain: 'notifications', scopes: ['notifications:inbox:read', 'notifications:inbox:write'] },
       { domain: 'acme_core', scopes: ['acme_core:widgets:read'] },
       { domain: 'other', scopes: ['standalone'] },
@@ -36,7 +36,7 @@ describe('credentialScopes helpers', () => {
   });
 
   it('extracts domains and formats clean fallback titles for unknown domains', () => {
-    expect(extractScopeDomain('iam:team:read')).toBe('iam');
+    expect(extractScopeDomain('iam:tenant:read')).toBe('iam');
     expect(extractScopeDomain('Custom_Ops:jobs:run')).toBe('custom_ops');
     expect(extractScopeDomain('unprefixed')).toBe('other');
 
@@ -47,18 +47,18 @@ describe('credentialScopes helpers', () => {
   });
 
   it('computes default intersections and prunes removed scopes cleanly', () => {
-    expect(computeDefaultScopes(['iam:member:read', 'iam:team:read'], TEAM_API_KEY_DEFAULT_SCOPES)).toEqual([
-      'iam:team:read',
+    expect(computeDefaultScopes(['iam:member:read', 'iam:tenant:read'], TENANT_API_KEY_DEFAULT_SCOPES)).toEqual([
+      'iam:tenant:read',
     ]);
-    expect(computeDefaultScopes(['iam:member:read'], TEAM_API_KEY_DEFAULT_SCOPES)).toEqual([]);
+    expect(computeDefaultScopes(['iam:member:read'], TENANT_API_KEY_DEFAULT_SCOPES)).toEqual([]);
     expect(computeDefaultScopes(['iam:self:read', 'notifications:inbox:read'], PAT_DEFAULT_SCOPES)).toEqual([
       'iam:self:read',
     ]);
 
     expect(
       pruneSelectedScopes(
-        ['iam:self:read', 'iam:team:write', 'acme:widgets:read', 'iam:self:read'],
-        ['iam:self:read', 'iam:team:read'],
+        ['iam:self:read', 'iam:tenant:write', 'acme:widgets:read', 'iam:self:read'],
+        ['iam:self:read', 'iam:tenant:read'],
       ),
     ).toEqual(['iam:self:read']);
 

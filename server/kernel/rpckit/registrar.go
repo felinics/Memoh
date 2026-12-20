@@ -45,7 +45,7 @@ type MethodRule struct {
 	Plane commonv1.Plane
 	// Auth specifies whether the procedure is public or requires authentication.
 	Auth commonv1.AuthRequirement
-	// Scope specifies the customer-plane authorization scope (account or team).
+	// Scope specifies the customer-plane authorization scope (account or tenant).
 	Scope commonv1.AuthScope
 	// AllowMachine reports whether non-interactive machine credentials may invoke the procedure.
 	AllowMachine bool
@@ -664,10 +664,10 @@ func validateCustomerMethodRule(proc string, rule MethodRule) error {
 			return nil
 		}
 		return validateCustomerPermission(proc, rule.Permission)
-	case commonv1.AuthScope_AUTH_SCOPE_TEAM:
+	case commonv1.AuthScope_AUTH_SCOPE_TENANT:
 		return validateCustomerPermission(proc, rule.Permission)
 	case commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED:
-		return fmt.Errorf("rpckit: PLANE_CUSTOMER procedure %s requires AUTH_SCOPE_ACCOUNT or AUTH_SCOPE_TEAM", proc)
+		return fmt.Errorf("rpckit: PLANE_CUSTOMER procedure %s requires AUTH_SCOPE_ACCOUNT or AUTH_SCOPE_TENANT", proc)
 	default:
 		return fmt.Errorf("rpckit: PLANE_CUSTOMER procedure %s has unsupported scope %v", proc, rule.Scope)
 	}

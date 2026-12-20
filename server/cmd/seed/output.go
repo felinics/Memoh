@@ -27,7 +27,7 @@ type seedCredentials struct {
 	CustomerSessionCookie string `json:"customer_session_cookie"`
 	CustomerSessionToken  string `json:"customer_session_token"`
 	PersonalAccessToken   string `json:"personal_access_token"`
-	TeamAPIKey            string `json:"team_api_key"`
+	TenantAPIKey          string `json:"tenant_api_key"`
 }
 
 type seedReport struct {
@@ -37,9 +37,9 @@ type seedReport struct {
 	FounderUserID     string                    `json:"founder_user_id"`
 	FounderUserUUID   uuid.UUID                 `json:"founder_user_uuid"`
 	FounderEmail      string                    `json:"founder_email"`
-	DevTeamID         string                    `json:"dev_team_id"`
-	DevTeamUUID       uuid.UUID                 `json:"dev_team_uuid"`
-	DevTeamSlug       string                    `json:"dev_team_slug"`
+	DevTenantID       string                    `json:"dev_tenant_id"`
+	DevTenantUUID     uuid.UUID                 `json:"dev_tenant_uuid"`
+	DevTenantSlug     string                    `json:"dev_tenant_slug"`
 	CredentialEnv     string                    `json:"credential_env"`
 	Customers         []seedlib.SeededCustomer  `json:"customers"`
 	SuspendedEmail    string                    `json:"suspended_email,omitzero"`
@@ -58,16 +58,16 @@ func writeCheatSheet(w io.Writer, report seedReport) error {
 	customerLines := buildCustomerLines(report)
 	identityLines := []string{
 		fmt.Sprintf("Founder User:  %s  (%s / %s)", report.FounderEmail, report.FounderUserID, report.FounderUserUUID),
-		fmt.Sprintf("Primary Team:  %s  (%s / %s)", report.DevTeamSlug, report.DevTeamID, report.DevTeamUUID),
-		fmt.Sprintf("Totals:        users=%d teams=%d memberships=%d keys=%d pats=%d events=%d inbox=%d",
-			report.Counts.Users, report.Counts.Teams, report.Counts.Memberships,
-			report.Counts.TeamAPIKeys, report.Counts.PATs, report.Counts.SecurityEvents, report.Counts.InboxItems),
+		fmt.Sprintf("Primary Tenant:  %s  (%s / %s)", report.DevTenantSlug, report.DevTenantID, report.DevTenantUUID),
+		fmt.Sprintf("Totals:        users=%d tenants=%d memberships=%d keys=%d pats=%d events=%d inbox=%d",
+			report.Counts.Users, report.Counts.Tenants, report.Counts.Memberships,
+			report.Counts.TenantAPIKeys, report.Counts.PATs, report.Counts.SecurityEvents, report.Counts.InboxItems),
 	}
 	credLines := []string{
 		"Customer Cookie (HTTP):  Cookie: " + report.Credentials.CustomerSessionCookie,
 		"Personal Access Token:   Authorization: Bearer " + report.Credentials.PersonalAccessToken,
-		"Team API Key:            Authorization: Bearer " + report.Credentials.TeamAPIKey,
-		"Team Header:             X-Memoh-Team-ID: " + report.DevTeamID,
+		"Tenant API Key:            Authorization: Bearer " + report.Credentials.TenantAPIKey,
+		"Tenant Header:             X-Memoh-Tenant-ID: " + report.DevTenantID,
 	}
 
 	customerHeader := "--- Customer Accounts (Mock OIDC password: " + seedlib.DefaultDevPassword + ") ---"
@@ -118,7 +118,7 @@ func buildInteractiveLoginLines(report seedReport) []string {
 		lines = append(lines, fmt.Sprintf("TOTP MFA / Step-Up:       %s (secret: %s%s)", report.MFAAccount.Email, report.MFAAccount.TOTPSecret, recoveryPreview))
 	}
 	if report.PendingInvitation != nil {
-		lines = append(lines, fmt.Sprintf("Team Invite Link:         %s (%s, %s)", report.PendingInvitation.URL, report.PendingInvitation.Email, report.PendingInvitation.Role))
+		lines = append(lines, fmt.Sprintf("Tenant Invite Link:         %s (%s, %s)", report.PendingInvitation.URL, report.PendingInvitation.Email, report.PendingInvitation.Role))
 	}
 	return lines
 }

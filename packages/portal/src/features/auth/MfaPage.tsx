@@ -14,7 +14,7 @@ import { MFA_EXPIRED_CODE, isWebAuthnCanceledError } from '#shared/api/errors';
 import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
+import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
@@ -204,12 +204,12 @@ export function MfaPage() {
   }
 
   async function completeAuthenticated(
-    activeTeamId: string | undefined,
+    activeTenantId: string | undefined,
     user: { readonly id?: string; readonly locale?: string } | undefined,
   ) {
     clearPendingMfaChallenge();
     prepareAuthenticatedSession(queryClient, {
-      activeTeamId,
+      activeTenantId,
       userId: user?.id,
       onResetSession: lifecycle.onLoggedOut,
     });
@@ -258,7 +258,7 @@ export function MfaPage() {
       });
       if (resp.outcome === AuthOutcome.AUTHENTICATED) {
         remindAboutRecoveryCodes(resp);
-        await completeAuthenticated(resp.activeTeamId, resp.user);
+        await completeAuthenticated(resp.activeTenantId, resp.user);
         return;
       }
       toast.error(m.common_unknownError());
@@ -325,7 +325,7 @@ export function MfaPage() {
         assertionJson,
       });
       if (finishResp.outcome === AuthOutcome.AUTHENTICATED) {
-        await completeAuthenticated(finishResp.activeTeamId, finishResp.user);
+        await completeAuthenticated(finishResp.activeTenantId, finishResp.user);
         return;
       }
       toast.error(m.common_unknownError());

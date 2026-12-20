@@ -32,10 +32,10 @@ type PreferencePatchPlan struct {
 }
 
 // UserPreferences is the aggregate root governing a user's 4NF per-(scope, category, channel) preferences
-// with dynamic channel registration and team -> global -> category-default inheritance.
+// with dynamic channel registration and tenant -> global -> category-default inheritance.
 type UserPreferences struct {
 	UserID        uuid.UUID
-	ScopeTeamID   *uuid.UUID
+	ScopeTenantID *uuid.UUID
 	Categories    *notifspi.CategoryRegistry
 	Channels      *notifspi.ChannelRegistry
 	GlobalEntries map[PreferenceCell]public.ChannelPreferenceEntry
@@ -55,7 +55,7 @@ func BuiltinCategorySpecs() []notifspi.CategorySpec {
 		{Category: public.CategorySecurity, OptOutPolicy: public.OptOutRequired},
 		{Category: public.CategoryServiceMandatory, OptOutPolicy: public.OptOutRequired},
 		{Category: public.CategoryAccount, OptOutPolicy: public.OptOutConfigurable},
-		{Category: public.CategoryTeam, OptOutPolicy: public.OptOutConfigurable},
+		{Category: public.CategoryTenant, OptOutPolicy: public.OptOutConfigurable},
 		{Category: public.CategorySystem, OptOutPolicy: public.OptOutConfigurable},
 		{Category: public.CategoryOperational, OptOutPolicy: public.OptOutConfigurable},
 	}
@@ -117,10 +117,10 @@ func MustDefaultChannelRegistry() *notifspi.ChannelRegistry {
 	return reg
 }
 
-// NewUserPreferences rehydrates a 4NF UserPreferences aggregate from global and optional team-scoped rows.
+// NewUserPreferences rehydrates a 4NF UserPreferences aggregate from global and optional tenant-scoped rows.
 func NewUserPreferences(
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	categories *notifspi.CategoryRegistry,
 	channels *notifspi.ChannelRegistry,
 	persisted []public.ChannelPreferenceEntry,
@@ -134,16 +134,16 @@ func NewUserPreferences(
 	if channels == nil {
 		channels = MustDefaultChannelRegistry()
 	}
-	normTeam := NormalizeOptionalUUID(scopeTeamID)
+	normTenant := NormalizeOptionalUUID(scopeTenantID)
 
-	globalMap, scopeMap := partitionEntries(persisted, normTeam)
-	if normTeam == nil {
+	globalMap, scopeMap := partitionEntries(persisted, normTenant)
+	if normTenant == nil {
 		scopeMap = maps.Clone(globalMap)
 	}
 
 	return &UserPreferences{
 		UserID:        userID,
-		ScopeTeamID:   normTeam,
+		ScopeTenantID: normTenant,
 		Categories:    categories,
 		Channels:      channels,
 		GlobalEntries: globalMap,
@@ -162,10 +162,10 @@ func (p *UserPreferences) Views() []public.CategoryPreferenceView {
 			views = append(views, p.resolveChannelView(catSpec, chSpec))
 		}
 		out = append(out, public.CategoryPreferenceView{
-			Category:     catSpec.Category,
-			OptOutPolicy: catSpec.OptOutPolicy,
-			ScopeTeamID:  NormalizeOptionalUUID(p.ScopeTeamID),
-			Channels:     views,
+			Category:      catSpec.Category,
+			OptOutPolicy:  catSpec.OptOutPolicy,
+			ScopeTenantID: NormalizeOptionalUUID(p.ScopeTenantID),
+			Channels:      views,
 		})
 	}
 	return out
@@ -199,7 +199,7 @@ func (p *UserPreferences) ApplyPatches(patches []public.ChannelPreferencePatch, 
 		cell := PreferenceCell{Category: vp.catSpec.Category, Channel: vp.chSpec.Channel}
 		if vp.resetToDefault {
 			delete(p.ScopeEntries, cell)
-			if p.ScopeTeamID == nil {
+			if p.ScopeTenantID == nil {
 				delete(p.GlobalEntries, cell)
 			}
 			plan.Deletes = append(plan.Deletes, cell)
@@ -207,16 +207,16 @@ func (p *UserPreferences) ApplyPatches(patches []public.ChannelPreferencePatch, 
 		}
 
 		entry := public.ChannelPreferenceEntry{
-			ID:          uuid.NewV7(),
-			UserID:      p.UserID,
-			ScopeTeamID: NormalizeOptionalUUID(p.ScopeTeamID),
-			Category:    vp.catSpec.Category,
-			Channel:     vp.chSpec.Channel,
-			Enabled:     vp.enabled,
-			UpdatedAt:   ts,
+			ID:            uuid.NewV7(),
+			UserID:        p.UserID,
+			ScopeTenantID: NormalizeOptionalUUID(p.ScopeTenantID),
+			Category:      vp.catSpec.Category,
+			Channel:       vp.chSpec.Channel,
+			Enabled:       vp.enabled,
+			UpdatedAt:     ts,
 		}
 		p.ScopeEntries[cell] = entry
-		if p.ScopeTeamID == nil {
+		if p.ScopeTenantID == nil {
 			p.GlobalEntries[cell] = entry
 		}
 		plan.Upserts = append(plan.Upserts, entry)
@@ -224,7 +224,7 @@ func (p *UserPreferences) ApplyPatches(patches []public.ChannelPreferencePatch, 
 	return plan, nil
 }
 
-// ComputeResetCells returns the 4NF preference cells removed at p.ScopeTeamID
+// ComputeResetCells returns the 4NF preference cells removed at p.ScopeTenantID
 // (all configurable categories when category is nil, or one configurable category when non-nil).
 func (p *UserPreferences) ComputeResetCells(category *public.Category) []PreferenceCell {
 	catSpecs := p.Categories.List()
@@ -243,7 +243,7 @@ func (p *UserPreferences) ComputeResetCells(category *public.Category) []Prefere
 				continue
 			}
 			delete(p.ScopeEntries, cell)
-			if p.ScopeTeamID == nil {
+			if p.ScopeTenantID == nil {
 				delete(p.GlobalEntries, cell)
 			}
 			cells = append(cells, cell)
@@ -368,12 +368,12 @@ func (p *UserPreferences) resolveChannelView(catSpec notifspi.CategorySpec, chSp
 		}
 	}
 	cell := PreferenceCell{Category: catSpec.Category, Channel: chSpec.Channel}
-	if p.ScopeTeamID != nil {
-		if teamEntry, ok := p.ScopeEntries[cell]; ok {
-			ts := teamEntry.UpdatedAt
+	if p.ScopeTenantID != nil {
+		if tenantEntry, ok := p.ScopeEntries[cell]; ok {
+			ts := tenantEntry.UpdatedAt
 			return public.ChannelPreferenceView{
 				Channel:        chSpec.Channel,
-				Enabled:        teamEntry.Enabled,
+				Enabled:        tenantEntry.Enabled,
 				DefaultEnabled: defaultEnabled,
 				Inherited:      false,
 				UpdatedAt:      &ts,
@@ -409,19 +409,19 @@ func (p *UserPreferences) resolveChannelView(catSpec notifspi.CategorySpec, chSp
 
 func partitionEntries(
 	persisted []public.ChannelPreferenceEntry,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 ) (map[PreferenceCell]public.ChannelPreferenceEntry, map[PreferenceCell]public.ChannelPreferenceEntry) {
 	globalMap := make(map[PreferenceCell]public.ChannelPreferenceEntry)
 	scopeMap := make(map[PreferenceCell]public.ChannelPreferenceEntry)
 	for _, entry := range persisted {
 		cp := entry
-		cp.ScopeTeamID = NormalizeOptionalUUID(entry.ScopeTeamID)
+		cp.ScopeTenantID = NormalizeOptionalUUID(entry.ScopeTenantID)
 		cell := PreferenceCell{Category: cp.Category, Channel: cp.Channel}
-		if cp.ScopeTeamID == nil {
+		if cp.ScopeTenantID == nil {
 			globalMap[cell] = cp
 			continue
 		}
-		if scopeTeamID != nil && *cp.ScopeTeamID == *scopeTeamID {
+		if scopeTenantID != nil && *cp.ScopeTenantID == *scopeTenantID {
 			scopeMap[cell] = cp
 		}
 	}

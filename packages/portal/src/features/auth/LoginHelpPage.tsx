@@ -20,7 +20,7 @@ import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { AuthShell } from './AuthShell';
 
 const OSS_RESET_MFA_COMMAND = 'memoh-oss reset-mfa --email <email>';
-const OSS_TRANSFER_OWNER_COMMAND = 'memoh-oss transfer-team-owner --team <team_id_or_slug> --email <email>';
+const OSS_TRANSFER_OWNER_COMMAND = 'memoh-oss transfer-tenant-owner --tenant <tenant_id_or_slug> --email <email>';
 
 export interface LoginHelpSlotContext {
   readonly capabilities: SiteCapabilities | undefined;
@@ -175,7 +175,7 @@ export function LoginHelpPage({ topicSlots, topSlot, footerSlot }: LoginHelpPage
       case 'email-change':
         return m.auth_helpTopicEmailChangeTitle();
       case 'team-suspended':
-        return m.auth_helpTopicTeamSuspendedTitle();
+        return m.auth_helpTopicTenantSuspendedTitle();
       case 'owner-unreachable':
         return m.auth_helpTopicOwnerUnreachableTitle();
       case 'account-access':
@@ -269,8 +269,8 @@ export function LoginHelpPage({ topicSlots, topSlot, footerSlot }: LoginHelpPage
       case 'team-suspended': {
         return (
           <>
-            <p data-sentry-unmask="">{m.auth_helpTopicTeamSuspendedStepSignIn()}</p>
-            {customEscalation ?? <p data-sentry-unmask="">{m.auth_helpTopicTeamSuspendedSelfHostedHint()}</p>}
+            <p data-sentry-unmask="">{m.auth_helpTopicTenantSuspendedStepSignIn()}</p>
+            {customEscalation ?? <p data-sentry-unmask="">{m.auth_helpTopicTenantSuspendedSelfHostedHint()}</p>}
             {extraContent}
           </>
         );

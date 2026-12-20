@@ -13,20 +13,20 @@ const (
 	EventUserCreatedV1 = "iam.user.created.v1"
 	// EventUserDeletedV1 is emitted when a user account is erased.
 	EventUserDeletedV1 = "iam.user.deleted.v1"
-	// EventTeamCreatedV1 is emitted when a new team is created.
-	EventTeamCreatedV1 = "iam.team.created.v1"
-	// EventTeamDeletionScheduledV1 is emitted when team deletion grace begins.
-	EventTeamDeletionScheduledV1 = "iam.team.deletion_scheduled.v1"
-	// EventTeamRestoredV1 is emitted when a scheduled team deletion is cancelled.
-	EventTeamRestoredV1 = "iam.team.restored.v1"
-	// EventTeamDeletedV1 is emitted when a team is purged.
-	EventTeamDeletedV1 = "iam.team.deleted.v1"
-	// EventTeamOwnershipTransferredV1 is emitted when team ownership transfers between members.
-	EventTeamOwnershipTransferredV1 = "iam.team.ownership_transferred.v1"
-	// EventTeamMemberAddedV1 is emitted when a user joins a team.
-	EventTeamMemberAddedV1 = "iam.team.member.added.v1"
-	// EventTeamAuditRecordedV1 is emitted for customer-visible team audit events.
-	EventTeamAuditRecordedV1 = "iam.team.audit.v1"
+	// EventTenantCreatedV1 is emitted when a new tenant is created.
+	EventTenantCreatedV1 = "iam.tenant.created.v1"
+	// EventTenantDeletionScheduledV1 is emitted when tenant deletion grace begins.
+	EventTenantDeletionScheduledV1 = "iam.tenant.deletion_scheduled.v1"
+	// EventTenantRestoredV1 is emitted when a scheduled tenant deletion is cancelled.
+	EventTenantRestoredV1 = "iam.tenant.restored.v1"
+	// EventTenantDeletedV1 is emitted when a tenant is purged.
+	EventTenantDeletedV1 = "iam.tenant.deleted.v1"
+	// EventTenantOwnershipTransferredV1 is emitted when tenant ownership transfers between members.
+	EventTenantOwnershipTransferredV1 = "iam.tenant.ownership_transferred.v1"
+	// EventTenantMemberAddedV1 is emitted when a user joins a tenant.
+	EventTenantMemberAddedV1 = "iam.tenant.member.added.v1"
+	// EventTenantAuditRecordedV1 is emitted for customer-visible tenant audit events.
+	EventTenantAuditRecordedV1 = "iam.tenant.audit.v1"
 	// EventSecurityAlertV1 is emitted when security-sensitive account changes occur.
 	EventSecurityAlertV1 = "iam.security.alert.v1"
 
@@ -64,8 +64,8 @@ const (
 	SecurityAlertMFAReset SecurityAlertKind = "mfa_reset"
 	// SecurityAlertEmailAdminChanged notifies both old and new mailboxes when an operator replaced the account email address.
 	SecurityAlertEmailAdminChanged SecurityAlertKind = "email_admin_changed"
-	// SecurityAlertTeamOwnershipTransferred notifies outgoing and incoming owners when an operator transferred team ownership.
-	SecurityAlertTeamOwnershipTransferred SecurityAlertKind = "team_ownership_transferred"
+	// SecurityAlertTenantOwnershipTransferred notifies outgoing and incoming owners when an operator transferred tenant ownership.
+	SecurityAlertTenantOwnershipTransferred SecurityAlertKind = "tenant_ownership_transferred"
 )
 
 // UserCreatedV1 announces a verified signup without including account PII.
@@ -84,36 +84,36 @@ type UserDeletedV1 struct {
 	DeletedAt time.Time `json:"deleted_at"`
 }
 
-// TeamDeletionScheduledV1 is the thin CloudEvents payload emitted when a Team enters deletion grace.
-type TeamDeletionScheduledV1 struct {
-	// TeamID identifies the team scheduled for deletion.
-	TeamID uuid.UUID `json:"team_id"`
-	// DeleteAfter records when the team becomes eligible for purge in UTC.
+// TenantDeletionScheduledV1 is the thin CloudEvents payload emitted when a Tenant enters deletion grace.
+type TenantDeletionScheduledV1 struct {
+	// TenantID identifies the tenant scheduled for deletion.
+	TenantID uuid.UUID `json:"tenant_id"`
+	// DeleteAfter records when the tenant becomes eligible for purge in UTC.
 	DeleteAfter time.Time `json:"delete_after"`
 	// ScheduledAt records when deletion was requested in UTC.
 	ScheduledAt time.Time `json:"scheduled_at"`
 }
 
-// TeamRestoredV1 is the thin CloudEvents payload emitted when a scheduled Team deletion is cancelled.
-type TeamRestoredV1 struct {
-	// TeamID identifies the restored team.
-	TeamID uuid.UUID `json:"team_id"`
+// TenantRestoredV1 is the thin CloudEvents payload emitted when a scheduled Tenant deletion is cancelled.
+type TenantRestoredV1 struct {
+	// TenantID identifies the restored tenant.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// RestoredAt records when restoration committed in UTC.
 	RestoredAt time.Time `json:"restored_at"`
 }
 
-// TeamDeletedV1 is the thin CloudEvents payload emitted when a Team is deleted.
-type TeamDeletedV1 struct {
-	// TeamID identifies the deleted team.
-	TeamID uuid.UUID `json:"team_id"`
+// TenantDeletedV1 is the thin CloudEvents payload emitted when a Tenant is deleted.
+type TenantDeletedV1 struct {
+	// TenantID identifies the deleted tenant.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// DeletedAt records when deletion committed in UTC.
 	DeletedAt time.Time `json:"deleted_at"`
 }
 
-// TeamOwnershipTransferredV1 is the thin CloudEvents payload emitted when Team ownership moves between users.
-type TeamOwnershipTransferredV1 struct {
-	// TeamID identifies the team whose ownership transferred.
-	TeamID uuid.UUID `json:"team_id"`
+// TenantOwnershipTransferredV1 is the thin CloudEvents payload emitted when Tenant ownership moves between users.
+type TenantOwnershipTransferredV1 struct {
+	// TenantID identifies the tenant whose ownership transferred.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// FromOwnerUserID identifies the outgoing OWNER user.
 	FromOwnerUserID uuid.UUID `json:"from_owner_user_id"`
 	// ToOwnerUserID identifies the incoming OWNER user.
@@ -122,13 +122,13 @@ type TeamOwnershipTransferredV1 struct {
 	TransferredAt time.Time `json:"transferred_at"`
 }
 
-// TeamCreatedV1 is the thin CloudEvents payload emitted when a new Team is created.
-type TeamCreatedV1 struct {
-	// TeamID identifies the newly created team.
-	TeamID uuid.UUID `json:"team_id"`
-	// Slug is the URL-safe team identifier.
+// TenantCreatedV1 is the thin CloudEvents payload emitted when a new Tenant is created.
+type TenantCreatedV1 struct {
+	// TenantID identifies the newly created tenant.
+	TenantID uuid.UUID `json:"tenant_id"`
+	// Slug is the URL-safe tenant identifier.
 	Slug string `json:"slug"`
-	// DisplayName is the human-readable team name.
+	// DisplayName is the human-readable tenant name.
 	DisplayName string `json:"display_name"`
 	// OwnerUserID identifies the founding OWNER user.
 	OwnerUserID uuid.UUID `json:"owner_user_id"`
@@ -136,22 +136,22 @@ type TeamCreatedV1 struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// TeamMemberAddedV1 is the thin CloudEvents payload emitted when a member joins a Team.
-type TeamMemberAddedV1 struct {
-	// TeamID identifies the team joined.
-	TeamID uuid.UUID `json:"team_id"`
+// TenantMemberAddedV1 is the thin CloudEvents payload emitted when a member joins a Tenant.
+type TenantMemberAddedV1 struct {
+	// TenantID identifies the tenant joined.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// UserID identifies the joined member.
 	UserID uuid.UUID `json:"user_id"`
-	// Role is the assigned team role.
+	// Role is the assigned tenant role.
 	Role Role `json:"role"`
 	// JoinedAt records when membership took effect in UTC.
 	JoinedAt time.Time `json:"joined_at"`
 }
 
-// TeamAuditRecordedV1 is the team-scoped CloudEvents payload emitted by IAM for audit log ingestion.
-type TeamAuditRecordedV1 struct {
-	// TeamID identifies the audited tenant team.
-	TeamID uuid.UUID `json:"team_id"`
+// TenantAuditRecordedV1 is the tenant-scoped CloudEvents payload emitted by IAM for audit log ingestion.
+type TenantAuditRecordedV1 struct {
+	// TenantID identifies the audited tenant.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// ActorType classifies the acting principal.
 	ActorType string `json:"actor_type"`
 	// ActorID identifies the acting principal.

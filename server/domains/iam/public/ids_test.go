@@ -32,18 +32,18 @@ func TestTypedIDLifecycleAndFormatting(t *testing.T) {
 			parseUUID: iampub.ParseUserUUID,
 		},
 		{
-			name: "TeamID", prefix: "tm", wantVer: 7, field: "team_id",
-			makeNew:   func() (string, uuid.UUID) { id := iampub.NewTeamID(); return id.String(), id.UUID() },
-			format:    iampub.FormatTeamID,
-			parseID:   func(s string) (uuid.UUID, error) { id, err := iampub.ParseTeamID(s); return id.UUID(), err },
-			parseUUID: iampub.ParseTeamUUID,
+			name: "TenantID", prefix: "tnt", wantVer: 7, field: "tenant_id",
+			makeNew:   func() (string, uuid.UUID) { id := iampub.NewTenantID(); return id.String(), id.UUID() },
+			format:    iampub.FormatTenantID,
+			parseID:   func(s string) (uuid.UUID, error) { id, err := iampub.ParseTenantID(s); return id.UUID(), err },
+			parseUUID: iampub.ParseTenantUUID,
 		},
 		{
-			name: "TeamInvitationID", prefix: "tinv", wantVer: 7, field: "invitation_id",
-			makeNew:   func() (string, uuid.UUID) { id := iampub.NewTeamInvitationID(); return id.String(), id.UUID() },
-			format:    iampub.FormatTeamInvitationID,
-			parseID:   func(s string) (uuid.UUID, error) { id, err := iampub.ParseTeamInvitationID(s); return id.UUID(), err },
-			parseUUID: iampub.ParseTeamInvitationUUID,
+			name: "TenantInvitationID", prefix: "tinv", wantVer: 7, field: "invitation_id",
+			makeNew:   func() (string, uuid.UUID) { id := iampub.NewTenantInvitationID(); return id.String(), id.UUID() },
+			format:    iampub.FormatTenantInvitationID,
+			parseID:   func(s string) (uuid.UUID, error) { id, err := iampub.ParseTenantInvitationID(s); return id.UUID(), err },
+			parseUUID: iampub.ParseTenantInvitationUUID,
 		},
 		{
 			name: "SessionID", prefix: "ses", wantVer: 7, field: "session_id",
@@ -60,11 +60,11 @@ func TestTypedIDLifecycleAndFormatting(t *testing.T) {
 			parseUUID: iampub.ParsePasskeyUUID,
 		},
 		{
-			name: "TeamAPIKeyID", prefix: "tak", wantVer: 7, field: "key_id",
-			makeNew:   func() (string, uuid.UUID) { id := iampub.NewTeamAPIKeyID(); return id.String(), id.UUID() },
-			format:    iampub.FormatTeamAPIKeyID,
-			parseID:   func(s string) (uuid.UUID, error) { id, err := iampub.ParseTeamAPIKeyID(s); return id.UUID(), err },
-			parseUUID: iampub.ParseTeamAPIKeyUUID,
+			name: "TenantAPIKeyID", prefix: "tak", wantVer: 7, field: "key_id",
+			makeNew:   func() (string, uuid.UUID) { id := iampub.NewTenantAPIKeyID(); return id.String(), id.UUID() },
+			format:    iampub.FormatTenantAPIKeyID,
+			parseID:   func(s string) (uuid.UUID, error) { id, err := iampub.ParseTenantAPIKeyID(s); return id.UUID(), err },
+			parseUUID: iampub.ParseTenantAPIKeyUUID,
 		},
 		{
 			name: "PersonalAccessTokenID", prefix: "pat", wantVer: 7, field: "token_id",
@@ -149,7 +149,7 @@ func TestTypedIDLifecycleAndFormatting(t *testing.T) {
 
 			wrongWire := iampub.FormatUserID(raw)
 			if tc.prefix == "usr" {
-				wrongWire = iampub.FormatTeamID(raw)
+				wrongWire = iampub.FormatTenantID(raw)
 			}
 			badInputs := []string{
 				"",

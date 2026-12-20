@@ -21,49 +21,49 @@ import (
 const (
 	errCodeUnauthenticatedCred = "auth.invalid_token" //nolint:gosec // G101: public error code string, not a credential
 	codeWrongPlane             = "auth.wrong_plane"
-	codeInvalidTeamHeader      = "auth.invalid_team_header"
+	codeInvalidTenantHeader    = "auth.invalid_tenant_header"
 )
 
 // PublicAuthOption customizes PublicAuthenticator construction.
 type PublicAuthOption func(*PublicAuthenticator)
 
-type defaultTeamIDProvider interface {
-	DefaultTeamID(ctx context.Context) (uuid.UUID, bool, error)
+type defaultTenantIDProvider interface {
+	DefaultTenantID(ctx context.Context) (uuid.UUID, bool, error)
 }
 
 // PublicAuthenticator routes browser cookies and structured machine bearer credentials before edge scrubbing.
 type PublicAuthenticator struct {
 	sessionCookieName string
-	teamHeader        string
+	tenantHeader      string
 	singleTenant      bool
-	defaultTeamID     func(context.Context) (uuid.UUID, bool, error)
+	defaultTenantID   func(context.Context) (uuid.UUID, bool, error)
 	resolver          iampub.CredentialResolver
 }
 
 type explicitBearerKey struct{}
 
-// WithDefaultTeamResolver injects the single-tenant default team ID lookup used when
-// authenticated callers omit X-Memoh-Team-ID in single_tenant mode.
-func WithDefaultTeamResolver(fn func(context.Context) (uuid.UUID, bool, error)) PublicAuthOption {
+// WithDefaultTenantResolver injects the single-tenant default tenant ID lookup used when
+// authenticated callers omit X-Memoh-Tenant-ID in single_tenant mode.
+func WithDefaultTenantResolver(fn func(context.Context) (uuid.UUID, bool, error)) PublicAuthOption {
 	return func(a *PublicAuthenticator) {
-		a.defaultTeamID = fn
+		a.defaultTenantID = fn
 	}
 }
 
 // NewPublicAuthenticator constructs an Authenticator restricted to Customer and Machine principals.
 func NewPublicAuthenticator(cfg APIConfig, resolver iampub.CredentialResolver, opts ...PublicAuthOption) *PublicAuthenticator {
-	teamHeader := strings.TrimSpace(cfg.Edge.TeamHeader)
-	if teamHeader == "" {
-		teamHeader = httpkit.DefaultTeamHeader
+	tenantHeader := strings.TrimSpace(cfg.Edge.TenantHeader)
+	if tenantHeader == "" {
+		tenantHeader = httpkit.DefaultTenantHeader
 	}
 	a := &PublicAuthenticator{
 		sessionCookieName: cfg.IAM.SessionCookieName,
-		teamHeader:        teamHeader,
+		tenantHeader:      tenantHeader,
 		singleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
 		resolver:          resolver,
 	}
-	if provider, ok := resolver.(defaultTeamIDProvider); ok && provider != nil {
-		a.defaultTeamID = provider.DefaultTeamID
+	if provider, ok := resolver.(defaultTenantIDProvider); ok && provider != nil {
+		a.defaultTenantID = provider.DefaultTenantID
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -75,9 +75,9 @@ func NewPublicAuthenticator(cfg APIConfig, resolver iampub.CredentialResolver, o
 
 // Authenticate validates the credential source and format before delegating to the IAM credential resolver.
 func (a *PublicAuthenticator) Authenticate(r *http.Request) (authctx.AuthContext, error) {
-	teamID, supplied, teamErr := requestedTeam(r, a.teamHeader)
-	if teamErr != nil {
-		return authctx.AuthContext{}, teamErr
+	tenantID, supplied, tenantErr := requestedTenant(r, a.tenantHeader)
+	if tenantErr != nil {
+		return authctx.AuthContext{}, tenantErr
 	}
 	token, bearer := a.extractCredentialToken(r)
 	if !bearer && token == "" {
@@ -87,36 +87,36 @@ func (a *PublicAuthenticator) Authenticate(r *http.Request) (authctx.AuthContext
 	if kind == "" || a.resolver == nil {
 		return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, errCodeUnauthenticatedCred, "invalid or expired credential")
 	}
-	if a.singleTenant && a.defaultTeamID != nil {
-		return a.authenticateSingleTenant(r, token, kind, teamID, supplied)
+	if a.singleTenant && a.defaultTenantID != nil {
+		return a.authenticateSingleTenant(r, token, kind, tenantID, supplied)
 	}
-	return a.resolveAndFinalize(r, token, kind, teamID, supplied)
+	return a.resolveAndFinalize(r, token, kind, tenantID, supplied)
 }
 
 func (a *PublicAuthenticator) authenticateSingleTenant(
 	r *http.Request,
 	token string,
 	kind authctx.CredentialKind,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	supplied bool,
 ) (authctx.AuthContext, error) {
-	defTeamID, initialized, err := a.defaultTeamID(r.Context())
+	defTenantID, initialized, err := a.defaultTenantID(r.Context())
 	if err != nil {
 		return authctx.AuthContext{}, err
 	}
 	if supplied {
-		if !initialized || defTeamID == uuid.Nil() || teamID != defTeamID {
-			// Authenticate the credential first so invalid/stale tokens never leak default team existence
+		if !initialized || defTenantID == uuid.Nil() || tenantID != defTenantID {
+			// Authenticate the credential first so invalid/stale tokens never leak default tenant existence
 			// and stale browser cookies still fall back cleanly on PUBLIC routes.
 			if _, authErr := a.resolveAndFinalize(r, token, kind, uuid.Nil(), false); authErr != nil {
 				return authctx.AuthContext{}, authErr
 			}
-			return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, iampub.CodeTeamForbidden, "team scope does not match single-tenant default team")
+			return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, iampub.CodeTenantForbidden, "tenant scope does not match single-tenant default tenant")
 		}
-		return a.resolveAndFinalize(r, token, kind, defTeamID, true)
+		return a.resolveAndFinalize(r, token, kind, defTenantID, true)
 	}
-	if initialized && defTeamID != uuid.Nil() {
-		return a.resolveAndFinalize(r, token, kind, defTeamID, true)
+	if initialized && defTenantID != uuid.Nil() {
+		return a.resolveAndFinalize(r, token, kind, defTenantID, true)
 	}
 	return a.resolveAndFinalize(r, token, kind, uuid.Nil(), false)
 }
@@ -125,20 +125,20 @@ func (a *PublicAuthenticator) resolveAndFinalize(
 	r *http.Request,
 	token string,
 	kind authctx.CredentialKind,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	supplied bool,
 ) (authctx.AuthContext, error) {
 	ac, err := a.resolver.ResolveCredential(r.Context(), iampub.CredentialRequest{
-		Token:        token,
-		Kind:         kind,
-		TeamID:       teamID,
-		TeamSupplied: supplied,
-		RestoreTeam:  r.Method == http.MethodPost && r.URL.Path == iamv1connect.TeamServiceRestoreTeamProcedure,
+		Token:          token,
+		Kind:           kind,
+		TenantID:       tenantID,
+		TenantSupplied: supplied,
+		RestoreTenant:  r.Method == http.MethodPost && r.URL.Path == iamv1connect.TenantServiceRestoreTenantProcedure,
 	})
 	if err != nil {
 		return authctx.AuthContext{}, err
 	}
-	return finalizeResolvedPublicAuth(ac, kind, teamID, supplied)
+	return finalizeResolvedPublicAuth(ac, kind, tenantID, supplied)
 }
 
 func (a *PublicAuthenticator) extractCredentialToken(r *http.Request) (string, bool) {
@@ -170,7 +170,7 @@ func resolveCredentialKind(token string, bearer bool) authctx.CredentialKind {
 func finalizeResolvedPublicAuth(
 	ac authctx.AuthContext,
 	kind authctx.CredentialKind,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	supplied bool,
 ) (authctx.AuthContext, error) {
 	expected := authctx.PlaneMachine
@@ -180,14 +180,14 @@ func finalizeResolvedPublicAuth(
 	if ac.Plane != expected || ac.CredentialKind != kind || ac.ActorID == uuid.Nil() {
 		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, codeWrongPlane, "credential principal rejected on public plane")
 	}
-	teamCleared := false
-	if (supplied && ac.TeamID != teamID) || (!supplied && kind != authctx.CredentialTeamAPIKey) {
-		if ac.TeamID != uuid.Nil() {
-			teamCleared = true
+	tenantCleared := false
+	if (supplied && ac.TenantID != tenantID) || (!supplied && kind != authctx.CredentialTenantAPIKey) {
+		if ac.TenantID != uuid.Nil() {
+			tenantCleared = true
 		}
-		ac.TeamID = uuid.Nil()
+		ac.TenantID = uuid.Nil()
 	}
-	if teamCleared {
+	if tenantCleared {
 		ac.Permissions = slices.DeleteFunc(slices.Clone(ac.Permissions), func(p authctx.Permission) bool {
 			return p != authctx.SelfRead
 		})
@@ -303,10 +303,10 @@ func verifyExplicitBearerResolved(ctx context.Context) error {
 	return nil
 }
 
-func requestedTeam(r *http.Request, headerName string) (uuid.UUID, bool, error) {
+func requestedTenant(r *http.Request, headerName string) (uuid.UUID, bool, error) {
 	header := strings.TrimSpace(headerName)
 	if header == "" {
-		header = httpkit.DefaultTeamHeader
+		header = httpkit.DefaultTenantHeader
 	}
 	field := strings.ReplaceAll(strings.ToLower(header), "-", "_")
 	values := r.Header.Values(header)
@@ -315,7 +315,7 @@ func requestedTeam(r *http.Request, headerName string) (uuid.UUID, bool, error) 
 	}
 	if len(values) > 1 {
 		return uuid.Nil(), false, apperr.FieldError(
-			codeInvalidTeamHeader,
+			codeInvalidTenantHeader,
 			"malformed "+header+" header",
 			field,
 			apperr.ViolationDuplicate,
@@ -325,21 +325,21 @@ func requestedTeam(r *http.Request, headerName string) (uuid.UUID, bool, error) 
 	value := strings.TrimSpace(values[0])
 	if value == "" {
 		return uuid.Nil(), false, apperr.FieldError(
-			codeInvalidTeamHeader,
+			codeInvalidTenantHeader,
 			"malformed "+header+" header",
 			field,
 			apperr.ViolationRequired,
 			"header must not be empty",
 		)
 	}
-	id, err := iampub.ParseTeamUUID(value)
+	id, err := iampub.ParseTenantUUID(value)
 	if err != nil {
 		return uuid.Nil(), false, apperr.FieldError(
-			codeInvalidTeamHeader,
+			codeInvalidTenantHeader,
 			"malformed "+header+" header",
 			field,
 			apperr.ViolationInvalidFormat,
-			"header must be a valid team ID",
+			"header must be a valid tenant ID",
 		)
 	}
 	return id, true, nil

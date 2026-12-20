@@ -61,7 +61,7 @@ func TestOTPAndStatsHelpers(t *testing.T) {
 		t.Fatal("expected error for missing OTP")
 	}
 
-	rep := BuildLoadReport("tm_1", 10, 2.0, []float64{5, 10, 15, 20, 100}, 4, 1, 0)
+	rep := BuildLoadReport("tnt_1", 10, 2.0, []float64{5, 10, 15, 20, 100}, 4, 1, 0)
 	if rep.TotalRequests != 5 || rep.AchievedRPS != 2.5 || rep.P50LatencyMS != 15 || rep.P99LatencyMS != 100 {
 		t.Fatalf("unexpected load report: %+v", rep)
 	}
@@ -285,7 +285,7 @@ func TestStepVerifyEmailOTPHandlesSignupRequired(t *testing.T) {
 
 	var gotPendingCookie, gotCompleteCookie string
 	var gotAccepted []*iamv1.AcceptedLegalDocument
-	var gotTeamDisplayName string
+	var gotTenantDisplayName string
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /memoh.iam.v1.AuthService/VerifyEmailOTP", func(w http.ResponseWriter, _ *http.Request) {
@@ -310,8 +310,8 @@ func TestStepVerifyEmailOTPHandlesSignupRequired(t *testing.T) {
 				Email:                "new@dev.memoh.local",
 				AuthMethod:           "EMAIL_OTP",
 				SuggestedDisplayName: "New User",
-				SuggestedTeamName:    "Personal Team",
-				TeamMode:             iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL,
+				SuggestedTenantName:  "Personal Tenant",
+				TenantMode:           iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_CREATE_PERSONAL,
 				Locale:               DefaultLocale,
 				RequiredLegalDocuments: []*iamv1.LegalDocument{
 					{Type: "terms_of_service", Version: "2026-12-01", Url: "/legal/terms"},
@@ -331,11 +331,11 @@ func TestStepVerifyEmailOTPHandlesSignupRequired(t *testing.T) {
 			return
 		}
 		gotAccepted = req.GetAcceptedAgreements()
-		gotTeamDisplayName = req.GetTeamDisplayName()
+		gotTenantDisplayName = req.GetTenantDisplayName()
 		writeProto(w, &iamv1.CompleteSignupResponse{
-			Outcome:      iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED,
-			User:         &iamv1.User{Id: "usr_signup_1"},
-			ActiveTeamId: "tm_signup_1",
+			Outcome:        iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED,
+			User:           &iamv1.User{Id: "usr_signup_1"},
+			ActiveTenantId: "tnt_signup_1",
 		})
 	})
 
@@ -350,18 +350,18 @@ func TestStepVerifyEmailOTPHandlesSignupRequired(t *testing.T) {
 	httpClient.Jar = jar
 	authClient := iamv1connect.NewAuthServiceClient(rpckit.NewClient(&httpClient, srv.URL))
 
-	userID, teamID, step, err := verifyEmailOTP(t.Context(), authClient, "new@dev.memoh.local", "chg_1", "123456", SimLoadTeamName)
+	userID, tenantID, step, err := verifyEmailOTP(t.Context(), authClient, "new@dev.memoh.local", "chg_1", "123456", SimLoadTenantName)
 	if err != nil {
 		t.Fatalf("verifyEmailOTP failed: %v", err)
 	}
-	if userID != "usr_signup_1" || teamID != "tm_signup_1" || step.Name != "VerifyEmailOTP+CompleteSignup" {
-		t.Fatalf("unexpected signup completion result: user=%q team=%q step=%+v", userID, teamID, step)
+	if userID != "usr_signup_1" || tenantID != "tnt_signup_1" || step.Name != "VerifyEmailOTP+CompleteSignup" {
+		t.Fatalf("unexpected signup completion result: user=%q tenant=%q step=%+v", userID, tenantID, step)
 	}
 	if gotPendingCookie != "mc_sgt_mockticket" || gotCompleteCookie != "mc_sgt_mockticket" {
 		t.Fatalf("signup ticket cookie not forwarded: pending=%q complete=%q", gotPendingCookie, gotCompleteCookie)
 	}
-	if gotTeamDisplayName != SimLoadTeamName {
-		t.Fatalf("CompleteSignup team_display_name = %q, want %q", gotTeamDisplayName, SimLoadTeamName)
+	if gotTenantDisplayName != SimLoadTenantName {
+		t.Fatalf("CompleteSignup tenant_display_name = %q, want %q", gotTenantDisplayName, SimLoadTenantName)
 	}
 	if len(gotAccepted) != 2 || gotAccepted[0].GetType() != "terms_of_service" || gotAccepted[1].GetType() != "privacy_policy" {
 		t.Fatalf("unexpected accepted agreements: %+v", gotAccepted)

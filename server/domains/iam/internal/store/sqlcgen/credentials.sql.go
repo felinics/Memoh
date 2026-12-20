@@ -13,42 +13,42 @@ import (
 )
 
 const createPAT = `-- name: CreatePAT :one
-INSERT INTO public.iam_personal_access_tokens (id, user_id, name, token_prefix, token_sha256, scopes, scoped_team_id,
+INSERT INTO public.iam_personal_access_tokens (id, user_id, name, token_prefix, token_sha256, scopes, scoped_tenant_id,
                                         environment, expires_at, created_at)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, coalesce(nullif($8::text, ''), 'live'),
         $9, $10)
-RETURNING id, user_id, name, token_prefix, scopes, scoped_team_id, environment, expires_at, grace_ends_at,
+RETURNING id, user_id, name, token_prefix, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at,
           rotated_from_id, last_used_at, revoked_at, created_at
 `
 
 type CreatePATParams struct {
-	ID           uuid.UUID
-	UserID       uuid.UUID
-	Name         string
-	TokenPrefix  string
-	TokenSha256  []byte
-	Scopes       []string
-	ScopedTeamID *uuid.UUID
-	Environment  string
-	ExpiresAt    time.Time
-	CreatedAt    time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Name           string
+	TokenPrefix    string
+	TokenSha256    []byte
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	Environment    string
+	ExpiresAt      time.Time
+	CreatedAt      time.Time
 }
 
 type CreatePATRow struct {
-	ID            uuid.UUID
-	UserID        uuid.UUID
-	Name          string
-	TokenPrefix   string
-	Scopes        []string
-	ScopedTeamID  *uuid.UUID
-	Environment   string
-	ExpiresAt     time.Time
-	GraceEndsAt   *time.Time
-	RotatedFromID *uuid.UUID
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	CreatedAt     time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Name           string
+	TokenPrefix    string
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	Environment    string
+	ExpiresAt      time.Time
+	GraceEndsAt    *time.Time
+	RotatedFromID  *uuid.UUID
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
 }
 
 func (q *Queries) CreatePAT(ctx context.Context, db DBTX, arg CreatePATParams) (CreatePATRow, error) {
@@ -59,7 +59,7 @@ func (q *Queries) CreatePAT(ctx context.Context, db DBTX, arg CreatePATParams) (
 		arg.TokenPrefix,
 		arg.TokenSha256,
 		arg.Scopes,
-		arg.ScopedTeamID,
+		arg.ScopedTenantID,
 		arg.Environment,
 		arg.ExpiresAt,
 		arg.CreatedAt,
@@ -71,7 +71,7 @@ func (q *Queries) CreatePAT(ctx context.Context, db DBTX, arg CreatePATParams) (
 		&i.Name,
 		&i.TokenPrefix,
 		&i.Scopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.Environment,
 		&i.ExpiresAt,
 		&i.GraceEndsAt,
@@ -83,19 +83,19 @@ func (q *Queries) CreatePAT(ctx context.Context, db DBTX, arg CreatePATParams) (
 	return i, err
 }
 
-const createTeamAPIKey = `-- name: CreateTeamAPIKey :one
-INSERT INTO public.iam_team_api_keys (id, team_id, name, key_prefix, token_sha256, scopes, environment,
+const createTenantAPIKey = `-- name: CreateTenantAPIKey :one
+INSERT INTO public.iam_tenant_api_keys (id, tenant_id, name, key_prefix, token_sha256, scopes, environment,
                                created_by_user_id, expires_at, created_at)
 VALUES ($1, $2, $3, $4, $5,
         $6, coalesce(nullif($7::text, ''), 'live'),
         $8, $9, $10)
-RETURNING id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+RETURNING id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
           rotated_from_id, last_used_at, revoked_at, created_at
 `
 
-type CreateTeamAPIKeyParams struct {
+type CreateTenantAPIKeyParams struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	TokenSha256     []byte
@@ -106,9 +106,9 @@ type CreateTeamAPIKeyParams struct {
 	CreatedAt       time.Time
 }
 
-type CreateTeamAPIKeyRow struct {
+type CreateTenantAPIKeyRow struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	Scopes          []string
@@ -122,10 +122,10 @@ type CreateTeamAPIKeyRow struct {
 	CreatedAt       time.Time
 }
 
-func (q *Queries) CreateTeamAPIKey(ctx context.Context, db DBTX, arg CreateTeamAPIKeyParams) (CreateTeamAPIKeyRow, error) {
-	row := db.QueryRow(ctx, createTeamAPIKey,
+func (q *Queries) CreateTenantAPIKey(ctx context.Context, db DBTX, arg CreateTenantAPIKeyParams) (CreateTenantAPIKeyRow, error) {
+	row := db.QueryRow(ctx, createTenantAPIKey,
 		arg.ID,
-		arg.TeamID,
+		arg.TenantID,
 		arg.Name,
 		arg.KeyPrefix,
 		arg.TokenSha256,
@@ -135,10 +135,10 @@ func (q *Queries) CreateTeamAPIKey(ctx context.Context, db DBTX, arg CreateTeamA
 		arg.ExpiresAt,
 		arg.CreatedAt,
 	)
-	var i CreateTeamAPIKeyRow
+	var i CreateTenantAPIKeyRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.Name,
 		&i.KeyPrefix,
 		&i.Scopes,
@@ -154,18 +154,18 @@ func (q *Queries) CreateTeamAPIKey(ctx context.Context, db DBTX, arg CreateTeamA
 	return i, err
 }
 
-const discoverTeamInvitationByHash = `-- name: DiscoverTeamInvitationByHash :one
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+const discoverTenantInvitationByHash = `-- name: DiscoverTenantInvitationByHash :one
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at, updated_at
-FROM public.iam_team_invitations
+FROM public.iam_tenant_invitations
 WHERE token_sha256 = $1
-  AND (SELECT NULLIF(current_setting('app.team_id', true), '')) IS NULL
+  AND (SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
   AND token_sha256 = (SELECT decode(NULLIF(current_setting('app.invite_token_sha256', true), ''), 'hex'))
 `
 
-type DiscoverTeamInvitationByHashRow struct {
+type DiscoverTenantInvitationByHashRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -177,12 +177,12 @@ type DiscoverTeamInvitationByHashRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) DiscoverTeamInvitationByHash(ctx context.Context, db DBTX, tokenSha256 []byte) (DiscoverTeamInvitationByHashRow, error) {
-	row := db.QueryRow(ctx, discoverTeamInvitationByHash, tokenSha256)
-	var i DiscoverTeamInvitationByHashRow
+func (q *Queries) DiscoverTenantInvitationByHash(ctx context.Context, db DBTX, tokenSha256 []byte) (DiscoverTenantInvitationByHashRow, error) {
+	row := db.QueryRow(ctx, discoverTenantInvitationByHash, tokenSha256)
+	var i DiscoverTenantInvitationByHashRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.EmailNormalized,
 		&i.Role,
 		&i.InvitedByUserID,
@@ -197,7 +197,7 @@ func (q *Queries) DiscoverTeamInvitationByHash(ctx context.Context, db DBTX, tok
 }
 
 const getPATForUpdate = `-- name: GetPATForUpdate :one
-SELECT id, user_id, name, token_prefix, scopes, scoped_team_id, environment, expires_at, grace_ends_at,
+SELECT id, user_id, name, token_prefix, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
 FROM public.iam_personal_access_tokens WHERE id = $1 AND user_id = $2 FOR UPDATE
 `
@@ -208,19 +208,19 @@ type GetPATForUpdateParams struct {
 }
 
 type GetPATForUpdateRow struct {
-	ID            uuid.UUID
-	UserID        uuid.UUID
-	Name          string
-	TokenPrefix   string
-	Scopes        []string
-	ScopedTeamID  *uuid.UUID
-	Environment   string
-	ExpiresAt     time.Time
-	GraceEndsAt   *time.Time
-	RotatedFromID *uuid.UUID
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	CreatedAt     time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Name           string
+	TokenPrefix    string
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	Environment    string
+	ExpiresAt      time.Time
+	GraceEndsAt    *time.Time
+	RotatedFromID  *uuid.UUID
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
 }
 
 func (q *Queries) GetPATForUpdate(ctx context.Context, db DBTX, arg GetPATForUpdateParams) (GetPATForUpdateRow, error) {
@@ -232,7 +232,7 @@ func (q *Queries) GetPATForUpdate(ctx context.Context, db DBTX, arg GetPATForUpd
 		&i.Name,
 		&i.TokenPrefix,
 		&i.Scopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.Environment,
 		&i.ExpiresAt,
 		&i.GraceEndsAt,
@@ -244,18 +244,18 @@ func (q *Queries) GetPATForUpdate(ctx context.Context, db DBTX, arg GetPATForUpd
 	return i, err
 }
 
-const getTeamAPIKeyByHash = `-- name: GetTeamAPIKeyByHash :one
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+const getTenantAPIKeyByHash = `-- name: GetTenantAPIKeyByHash :one
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM public.iam_team_api_keys
+FROM public.iam_tenant_api_keys
 WHERE token_sha256 = $1
-  AND (SELECT NULLIF(current_setting('app.team_id', true), '')) IS NULL
+  AND (SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
   AND token_sha256 = (SELECT decode(NULLIF(current_setting('app.api_key_sha256', true), ''), 'hex'))
 `
 
-type GetTeamAPIKeyByHashRow struct {
+type GetTenantAPIKeyByHashRow struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	Scopes          []string
@@ -269,12 +269,12 @@ type GetTeamAPIKeyByHashRow struct {
 	CreatedAt       time.Time
 }
 
-func (q *Queries) GetTeamAPIKeyByHash(ctx context.Context, db DBTX, tokenSha256 []byte) (GetTeamAPIKeyByHashRow, error) {
-	row := db.QueryRow(ctx, getTeamAPIKeyByHash, tokenSha256)
-	var i GetTeamAPIKeyByHashRow
+func (q *Queries) GetTenantAPIKeyByHash(ctx context.Context, db DBTX, tokenSha256 []byte) (GetTenantAPIKeyByHashRow, error) {
+	row := db.QueryRow(ctx, getTenantAPIKeyByHash, tokenSha256)
+	var i GetTenantAPIKeyByHashRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.Name,
 		&i.KeyPrefix,
 		&i.Scopes,
@@ -290,22 +290,22 @@ func (q *Queries) GetTeamAPIKeyByHash(ctx context.Context, db DBTX, tokenSha256 
 	return i, err
 }
 
-const getTeamAPIKeyForUpdate = `-- name: GetTeamAPIKeyForUpdate :one
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+const getTenantAPIKeyForUpdate = `-- name: GetTenantAPIKeyForUpdate :one
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM public.iam_team_api_keys
-WHERE id = $1 AND team_id = $2
+FROM public.iam_tenant_api_keys
+WHERE id = $1 AND tenant_id = $2
 FOR UPDATE
 `
 
-type GetTeamAPIKeyForUpdateParams struct {
-	ID     uuid.UUID
-	TeamID uuid.UUID
+type GetTenantAPIKeyForUpdateParams struct {
+	ID       uuid.UUID
+	TenantID uuid.UUID
 }
 
-type GetTeamAPIKeyForUpdateRow struct {
+type GetTenantAPIKeyForUpdateRow struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	Scopes          []string
@@ -319,12 +319,12 @@ type GetTeamAPIKeyForUpdateRow struct {
 	CreatedAt       time.Time
 }
 
-func (q *Queries) GetTeamAPIKeyForUpdate(ctx context.Context, db DBTX, arg GetTeamAPIKeyForUpdateParams) (GetTeamAPIKeyForUpdateRow, error) {
-	row := db.QueryRow(ctx, getTeamAPIKeyForUpdate, arg.ID, arg.TeamID)
-	var i GetTeamAPIKeyForUpdateRow
+func (q *Queries) GetTenantAPIKeyForUpdate(ctx context.Context, db DBTX, arg GetTenantAPIKeyForUpdateParams) (GetTenantAPIKeyForUpdateRow, error) {
+	row := db.QueryRow(ctx, getTenantAPIKeyForUpdate, arg.ID, arg.TenantID)
+	var i GetTenantAPIKeyForUpdateRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.Name,
 		&i.KeyPrefix,
 		&i.Scopes,
@@ -340,22 +340,22 @@ func (q *Queries) GetTeamAPIKeyForUpdate(ctx context.Context, db DBTX, arg GetTe
 	return i, err
 }
 
-const getTeamInvitationByIDForUpdate = `-- name: GetTeamInvitationByIDForUpdate :one
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+const getTenantInvitationByIDForUpdate = `-- name: GetTenantInvitationByIDForUpdate :one
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at, updated_at
-FROM public.iam_team_invitations
-WHERE team_id = $1 AND id = $2
+FROM public.iam_tenant_invitations
+WHERE tenant_id = $1 AND id = $2
 FOR UPDATE
 `
 
-type GetTeamInvitationByIDForUpdateParams struct {
-	TeamID uuid.UUID
-	ID     uuid.UUID
+type GetTenantInvitationByIDForUpdateParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
 }
 
-type GetTeamInvitationByIDForUpdateRow struct {
+type GetTenantInvitationByIDForUpdateRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -367,12 +367,12 @@ type GetTeamInvitationByIDForUpdateRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) GetTeamInvitationByIDForUpdate(ctx context.Context, db DBTX, arg GetTeamInvitationByIDForUpdateParams) (GetTeamInvitationByIDForUpdateRow, error) {
-	row := db.QueryRow(ctx, getTeamInvitationByIDForUpdate, arg.TeamID, arg.ID)
-	var i GetTeamInvitationByIDForUpdateRow
+func (q *Queries) GetTenantInvitationByIDForUpdate(ctx context.Context, db DBTX, arg GetTenantInvitationByIDForUpdateParams) (GetTenantInvitationByIDForUpdateRow, error) {
+	row := db.QueryRow(ctx, getTenantInvitationByIDForUpdate, arg.TenantID, arg.ID)
+	var i GetTenantInvitationByIDForUpdateRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.EmailNormalized,
 		&i.Role,
 		&i.InvitedByUserID,
@@ -386,22 +386,22 @@ func (q *Queries) GetTeamInvitationByIDForUpdate(ctx context.Context, db DBTX, a
 	return i, err
 }
 
-const getTeamInvitationForUpdate = `-- name: GetTeamInvitationForUpdate :one
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+const getTenantInvitationForUpdate = `-- name: GetTenantInvitationForUpdate :one
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at, updated_at
-FROM public.iam_team_invitations
-WHERE team_id = $1 AND token_sha256 = $2
+FROM public.iam_tenant_invitations
+WHERE tenant_id = $1 AND token_sha256 = $2
 FOR UPDATE
 `
 
-type GetTeamInvitationForUpdateParams struct {
-	TeamID      uuid.UUID
+type GetTenantInvitationForUpdateParams struct {
+	TenantID    uuid.UUID
 	TokenSha256 []byte
 }
 
-type GetTeamInvitationForUpdateRow struct {
+type GetTenantInvitationForUpdateRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -413,12 +413,12 @@ type GetTeamInvitationForUpdateRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) GetTeamInvitationForUpdate(ctx context.Context, db DBTX, arg GetTeamInvitationForUpdateParams) (GetTeamInvitationForUpdateRow, error) {
-	row := db.QueryRow(ctx, getTeamInvitationForUpdate, arg.TeamID, arg.TokenSha256)
-	var i GetTeamInvitationForUpdateRow
+func (q *Queries) GetTenantInvitationForUpdate(ctx context.Context, db DBTX, arg GetTenantInvitationForUpdateParams) (GetTenantInvitationForUpdateRow, error) {
+	row := db.QueryRow(ctx, getTenantInvitationForUpdate, arg.TenantID, arg.TokenSha256)
+	var i GetTenantInvitationForUpdateRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.EmailNormalized,
 		&i.Role,
 		&i.InvitedByUserID,
@@ -432,41 +432,41 @@ func (q *Queries) GetTeamInvitationForUpdate(ctx context.Context, db DBTX, arg G
 	return i, err
 }
 
-const hasActivePendingTeamInvitation = `-- name: HasActivePendingTeamInvitation :one
+const hasActivePendingTenantInvitation = `-- name: HasActivePendingTenantInvitation :one
 SELECT EXISTS (
     SELECT 1
-    FROM public.iam_team_invitations
-    WHERE team_id = $1
+    FROM public.iam_tenant_invitations
+    WHERE tenant_id = $1
       AND email_normalized = lower(btrim($2::text))
       AND status = 'PENDING'
       AND expires_at > $3::timestamptz
 )
 `
 
-type HasActivePendingTeamInvitationParams struct {
-	TeamID          uuid.UUID
+type HasActivePendingTenantInvitationParams struct {
+	TenantID        uuid.UUID
 	EmailNormalized string
 	Now             time.Time
 }
 
-func (q *Queries) HasActivePendingTeamInvitation(ctx context.Context, db DBTX, arg HasActivePendingTeamInvitationParams) (bool, error) {
-	row := db.QueryRow(ctx, hasActivePendingTeamInvitation, arg.TeamID, arg.EmailNormalized, arg.Now)
+func (q *Queries) HasActivePendingTenantInvitation(ctx context.Context, db DBTX, arg HasActivePendingTenantInvitationParams) (bool, error) {
+	row := db.QueryRow(ctx, hasActivePendingTenantInvitation, arg.TenantID, arg.EmailNormalized, arg.Now)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
 }
 
-const insertTeamInvitation = `-- name: InsertTeamInvitation :one
-INSERT INTO public.iam_team_invitations (id, team_id, email_normalized, role, token_sha256,
+const insertTenantInvitation = `-- name: InsertTenantInvitation :one
+INSERT INTO public.iam_tenant_invitations (id, tenant_id, email_normalized, role, token_sha256,
                                   invited_by_user_id, status, expires_at, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $8)
-RETURNING id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+RETURNING id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
           accepted_by_user_id, accepted_at, created_at, updated_at
 `
 
-type InsertTeamInvitationParams struct {
+type InsertTenantInvitationParams struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	EmailNormalized string
 	Role            string
 	TokenSha256     []byte
@@ -475,9 +475,9 @@ type InsertTeamInvitationParams struct {
 	CreatedAt       time.Time
 }
 
-type InsertTeamInvitationRow struct {
+type InsertTenantInvitationRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -489,10 +489,10 @@ type InsertTeamInvitationRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) InsertTeamInvitation(ctx context.Context, db DBTX, arg InsertTeamInvitationParams) (InsertTeamInvitationRow, error) {
-	row := db.QueryRow(ctx, insertTeamInvitation,
+func (q *Queries) InsertTenantInvitation(ctx context.Context, db DBTX, arg InsertTenantInvitationParams) (InsertTenantInvitationRow, error) {
+	row := db.QueryRow(ctx, insertTenantInvitation,
 		arg.ID,
-		arg.TeamID,
+		arg.TenantID,
 		arg.EmailNormalized,
 		arg.Role,
 		arg.TokenSha256,
@@ -500,10 +500,10 @@ func (q *Queries) InsertTeamInvitation(ctx context.Context, db DBTX, arg InsertT
 		arg.ExpiresAt,
 		arg.CreatedAt,
 	)
-	var i InsertTeamInvitationRow
+	var i InsertTenantInvitationRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.EmailNormalized,
 		&i.Role,
 		&i.InvitedByUserID,
@@ -518,7 +518,7 @@ func (q *Queries) InsertTeamInvitation(ctx context.Context, db DBTX, arg InsertT
 }
 
 const listPATsAscSeek = `-- name: ListPATsAscSeek :many
-SELECT id, user_id, name, token_prefix, scopes, scoped_team_id, environment, expires_at, grace_ends_at,
+SELECT id, user_id, name, token_prefix, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
 FROM public.iam_personal_access_tokens
 WHERE user_id = $1
@@ -533,7 +533,7 @@ WHERE user_id = $1
       AND expires_at > $3::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::uuid IS NULL OR scoped_team_id = $4::uuid)
+  AND ($4::uuid IS NULL OR scoped_tenant_id = $4::uuid)
   AND (
     $5::text = ''
     OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
@@ -545,30 +545,30 @@ LIMIT $8
 `
 
 type ListPATsAscSeekParams struct {
-	UserID       uuid.UUID
-	Statuses     []string
-	Now          time.Time
-	ScopedTeamID *uuid.UUID
-	QueryLike    string
-	CursorTs     time.Time
-	CursorID     uuid.UUID
-	PageLimit    int32
+	UserID         uuid.UUID
+	Statuses       []string
+	Now            time.Time
+	ScopedTenantID *uuid.UUID
+	QueryLike      string
+	CursorTs       time.Time
+	CursorID       uuid.UUID
+	PageLimit      int32
 }
 
 type ListPATsAscSeekRow struct {
-	ID            uuid.UUID
-	UserID        uuid.UUID
-	Name          string
-	TokenPrefix   string
-	Scopes        []string
-	ScopedTeamID  *uuid.UUID
-	Environment   string
-	ExpiresAt     time.Time
-	GraceEndsAt   *time.Time
-	RotatedFromID *uuid.UUID
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	CreatedAt     time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Name           string
+	TokenPrefix    string
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	Environment    string
+	ExpiresAt      time.Time
+	GraceEndsAt    *time.Time
+	RotatedFromID  *uuid.UUID
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
 }
 
 func (q *Queries) ListPATsAscSeek(ctx context.Context, db DBTX, arg ListPATsAscSeekParams) ([]ListPATsAscSeekRow, error) {
@@ -576,7 +576,7 @@ func (q *Queries) ListPATsAscSeek(ctx context.Context, db DBTX, arg ListPATsAscS
 		arg.UserID,
 		arg.Statuses,
 		arg.Now,
-		arg.ScopedTeamID,
+		arg.ScopedTenantID,
 		arg.QueryLike,
 		arg.CursorTs,
 		arg.CursorID,
@@ -595,7 +595,7 @@ func (q *Queries) ListPATsAscSeek(ctx context.Context, db DBTX, arg ListPATsAscS
 			&i.Name,
 			&i.TokenPrefix,
 			&i.Scopes,
-			&i.ScopedTeamID,
+			&i.ScopedTenantID,
 			&i.Environment,
 			&i.ExpiresAt,
 			&i.GraceEndsAt,
@@ -615,7 +615,7 @@ func (q *Queries) ListPATsAscSeek(ctx context.Context, db DBTX, arg ListPATsAscS
 }
 
 const listPATsDescSeek = `-- name: ListPATsDescSeek :many
-SELECT id, user_id, name, token_prefix, scopes, scoped_team_id, environment, expires_at, grace_ends_at,
+SELECT id, user_id, name, token_prefix, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
 FROM public.iam_personal_access_tokens
 WHERE user_id = $1
@@ -630,7 +630,7 @@ WHERE user_id = $1
       AND expires_at > $3::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::uuid IS NULL OR scoped_team_id = $4::uuid)
+  AND ($4::uuid IS NULL OR scoped_tenant_id = $4::uuid)
   AND (
     $5::text = ''
     OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
@@ -642,30 +642,30 @@ LIMIT $8
 `
 
 type ListPATsDescSeekParams struct {
-	UserID       uuid.UUID
-	Statuses     []string
-	Now          time.Time
-	ScopedTeamID *uuid.UUID
-	QueryLike    string
-	CursorTs     time.Time
-	CursorID     uuid.UUID
-	PageLimit    int32
+	UserID         uuid.UUID
+	Statuses       []string
+	Now            time.Time
+	ScopedTenantID *uuid.UUID
+	QueryLike      string
+	CursorTs       time.Time
+	CursorID       uuid.UUID
+	PageLimit      int32
 }
 
 type ListPATsDescSeekRow struct {
-	ID            uuid.UUID
-	UserID        uuid.UUID
-	Name          string
-	TokenPrefix   string
-	Scopes        []string
-	ScopedTeamID  *uuid.UUID
-	Environment   string
-	ExpiresAt     time.Time
-	GraceEndsAt   *time.Time
-	RotatedFromID *uuid.UUID
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	CreatedAt     time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Name           string
+	TokenPrefix    string
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	Environment    string
+	ExpiresAt      time.Time
+	GraceEndsAt    *time.Time
+	RotatedFromID  *uuid.UUID
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
 }
 
 func (q *Queries) ListPATsDescSeek(ctx context.Context, db DBTX, arg ListPATsDescSeekParams) ([]ListPATsDescSeekRow, error) {
@@ -673,7 +673,7 @@ func (q *Queries) ListPATsDescSeek(ctx context.Context, db DBTX, arg ListPATsDes
 		arg.UserID,
 		arg.Statuses,
 		arg.Now,
-		arg.ScopedTeamID,
+		arg.ScopedTenantID,
 		arg.QueryLike,
 		arg.CursorTs,
 		arg.CursorID,
@@ -692,7 +692,7 @@ func (q *Queries) ListPATsDescSeek(ctx context.Context, db DBTX, arg ListPATsDes
 			&i.Name,
 			&i.TokenPrefix,
 			&i.Scopes,
-			&i.ScopedTeamID,
+			&i.ScopedTenantID,
 			&i.Environment,
 			&i.ExpiresAt,
 			&i.GraceEndsAt,
@@ -712,7 +712,7 @@ func (q *Queries) ListPATsDescSeek(ctx context.Context, db DBTX, arg ListPATsDes
 }
 
 const listPATsFirst = `-- name: ListPATsFirst :many
-SELECT id, user_id, name, token_prefix, scopes, scoped_team_id, environment, expires_at, grace_ends_at,
+SELECT id, user_id, name, token_prefix, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
 FROM public.iam_personal_access_tokens
 WHERE user_id = $1
@@ -727,7 +727,7 @@ WHERE user_id = $1
       AND expires_at > $3::timestamptz
       AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
   )
-  AND ($4::uuid IS NULL OR scoped_team_id = $4::uuid)
+  AND ($4::uuid IS NULL OR scoped_tenant_id = $4::uuid)
   AND (
     $5::text = ''
     OR lower(name) LIKE '%' || lower($5::text) || '%' ESCAPE '\'
@@ -738,28 +738,28 @@ LIMIT $6
 `
 
 type ListPATsFirstParams struct {
-	UserID       uuid.UUID
-	Statuses     []string
-	Now          time.Time
-	ScopedTeamID *uuid.UUID
-	QueryLike    string
-	PageLimit    int32
+	UserID         uuid.UUID
+	Statuses       []string
+	Now            time.Time
+	ScopedTenantID *uuid.UUID
+	QueryLike      string
+	PageLimit      int32
 }
 
 type ListPATsFirstRow struct {
-	ID            uuid.UUID
-	UserID        uuid.UUID
-	Name          string
-	TokenPrefix   string
-	Scopes        []string
-	ScopedTeamID  *uuid.UUID
-	Environment   string
-	ExpiresAt     time.Time
-	GraceEndsAt   *time.Time
-	RotatedFromID *uuid.UUID
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	CreatedAt     time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Name           string
+	TokenPrefix    string
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	Environment    string
+	ExpiresAt      time.Time
+	GraceEndsAt    *time.Time
+	RotatedFromID  *uuid.UUID
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
 }
 
 func (q *Queries) ListPATsFirst(ctx context.Context, db DBTX, arg ListPATsFirstParams) ([]ListPATsFirstRow, error) {
@@ -767,7 +767,7 @@ func (q *Queries) ListPATsFirst(ctx context.Context, db DBTX, arg ListPATsFirstP
 		arg.UserID,
 		arg.Statuses,
 		arg.Now,
-		arg.ScopedTeamID,
+		arg.ScopedTenantID,
 		arg.QueryLike,
 		arg.PageLimit,
 	)
@@ -784,7 +784,7 @@ func (q *Queries) ListPATsFirst(ctx context.Context, db DBTX, arg ListPATsFirstP
 			&i.Name,
 			&i.TokenPrefix,
 			&i.Scopes,
-			&i.ScopedTeamID,
+			&i.ScopedTenantID,
 			&i.Environment,
 			&i.ExpiresAt,
 			&i.GraceEndsAt,
@@ -803,11 +803,11 @@ func (q *Queries) ListPATsFirst(ctx context.Context, db DBTX, arg ListPATsFirstP
 	return items, nil
 }
 
-const listTeamAPIKeysAscSeek = `-- name: ListTeamAPIKeysAscSeek :many
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+const listTenantAPIKeysAscSeek = `-- name: ListTenantAPIKeysAscSeek :many
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM public.iam_team_api_keys
-WHERE team_id = $1
+FROM public.iam_tenant_api_keys
+WHERE tenant_id = $1
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('REVOKED' = ANY($2::text[]) AND revoked_at IS NOT NULL)
@@ -829,8 +829,8 @@ ORDER BY created_at ASC, id ASC
 LIMIT $7
 `
 
-type ListTeamAPIKeysAscSeekParams struct {
-	TeamID    uuid.UUID
+type ListTenantAPIKeysAscSeekParams struct {
+	TenantID  uuid.UUID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
@@ -839,9 +839,9 @@ type ListTeamAPIKeysAscSeekParams struct {
 	PageLimit int32
 }
 
-type ListTeamAPIKeysAscSeekRow struct {
+type ListTenantAPIKeysAscSeekRow struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	Scopes          []string
@@ -855,9 +855,9 @@ type ListTeamAPIKeysAscSeekRow struct {
 	CreatedAt       time.Time
 }
 
-func (q *Queries) ListTeamAPIKeysAscSeek(ctx context.Context, db DBTX, arg ListTeamAPIKeysAscSeekParams) ([]ListTeamAPIKeysAscSeekRow, error) {
-	rows, err := db.Query(ctx, listTeamAPIKeysAscSeek,
-		arg.TeamID,
+func (q *Queries) ListTenantAPIKeysAscSeek(ctx context.Context, db DBTX, arg ListTenantAPIKeysAscSeekParams) ([]ListTenantAPIKeysAscSeekRow, error) {
+	rows, err := db.Query(ctx, listTenantAPIKeysAscSeek,
+		arg.TenantID,
 		arg.Statuses,
 		arg.Now,
 		arg.QueryLike,
@@ -869,12 +869,12 @@ func (q *Queries) ListTeamAPIKeysAscSeek(ctx context.Context, db DBTX, arg ListT
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamAPIKeysAscSeekRow{}
+	items := []ListTenantAPIKeysAscSeekRow{}
 	for rows.Next() {
-		var i ListTeamAPIKeysAscSeekRow
+		var i ListTenantAPIKeysAscSeekRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TeamID,
+			&i.TenantID,
 			&i.Name,
 			&i.KeyPrefix,
 			&i.Scopes,
@@ -897,11 +897,11 @@ func (q *Queries) ListTeamAPIKeysAscSeek(ctx context.Context, db DBTX, arg ListT
 	return items, nil
 }
 
-const listTeamAPIKeysDescSeek = `-- name: ListTeamAPIKeysDescSeek :many
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+const listTenantAPIKeysDescSeek = `-- name: ListTenantAPIKeysDescSeek :many
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM public.iam_team_api_keys
-WHERE team_id = $1
+FROM public.iam_tenant_api_keys
+WHERE tenant_id = $1
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('REVOKED' = ANY($2::text[]) AND revoked_at IS NOT NULL)
@@ -923,8 +923,8 @@ ORDER BY created_at DESC, id DESC
 LIMIT $7
 `
 
-type ListTeamAPIKeysDescSeekParams struct {
-	TeamID    uuid.UUID
+type ListTenantAPIKeysDescSeekParams struct {
+	TenantID  uuid.UUID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
@@ -933,9 +933,9 @@ type ListTeamAPIKeysDescSeekParams struct {
 	PageLimit int32
 }
 
-type ListTeamAPIKeysDescSeekRow struct {
+type ListTenantAPIKeysDescSeekRow struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	Scopes          []string
@@ -949,9 +949,9 @@ type ListTeamAPIKeysDescSeekRow struct {
 	CreatedAt       time.Time
 }
 
-func (q *Queries) ListTeamAPIKeysDescSeek(ctx context.Context, db DBTX, arg ListTeamAPIKeysDescSeekParams) ([]ListTeamAPIKeysDescSeekRow, error) {
-	rows, err := db.Query(ctx, listTeamAPIKeysDescSeek,
-		arg.TeamID,
+func (q *Queries) ListTenantAPIKeysDescSeek(ctx context.Context, db DBTX, arg ListTenantAPIKeysDescSeekParams) ([]ListTenantAPIKeysDescSeekRow, error) {
+	rows, err := db.Query(ctx, listTenantAPIKeysDescSeek,
+		arg.TenantID,
 		arg.Statuses,
 		arg.Now,
 		arg.QueryLike,
@@ -963,12 +963,12 @@ func (q *Queries) ListTeamAPIKeysDescSeek(ctx context.Context, db DBTX, arg List
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamAPIKeysDescSeekRow{}
+	items := []ListTenantAPIKeysDescSeekRow{}
 	for rows.Next() {
-		var i ListTeamAPIKeysDescSeekRow
+		var i ListTenantAPIKeysDescSeekRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TeamID,
+			&i.TenantID,
 			&i.Name,
 			&i.KeyPrefix,
 			&i.Scopes,
@@ -991,11 +991,11 @@ func (q *Queries) ListTeamAPIKeysDescSeek(ctx context.Context, db DBTX, arg List
 	return items, nil
 }
 
-const listTeamAPIKeysFirst = `-- name: ListTeamAPIKeysFirst :many
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+const listTenantAPIKeysFirst = `-- name: ListTenantAPIKeysFirst :many
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM public.iam_team_api_keys
-WHERE team_id = $1
+FROM public.iam_tenant_api_keys
+WHERE tenant_id = $1
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('REVOKED' = ANY($2::text[]) AND revoked_at IS NOT NULL)
@@ -1016,17 +1016,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT $5
 `
 
-type ListTeamAPIKeysFirstParams struct {
-	TeamID    uuid.UUID
+type ListTenantAPIKeysFirstParams struct {
+	TenantID  uuid.UUID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
 	PageLimit int32
 }
 
-type ListTeamAPIKeysFirstRow struct {
+type ListTenantAPIKeysFirstRow struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	Scopes          []string
@@ -1040,9 +1040,9 @@ type ListTeamAPIKeysFirstRow struct {
 	CreatedAt       time.Time
 }
 
-func (q *Queries) ListTeamAPIKeysFirst(ctx context.Context, db DBTX, arg ListTeamAPIKeysFirstParams) ([]ListTeamAPIKeysFirstRow, error) {
-	rows, err := db.Query(ctx, listTeamAPIKeysFirst,
-		arg.TeamID,
+func (q *Queries) ListTenantAPIKeysFirst(ctx context.Context, db DBTX, arg ListTenantAPIKeysFirstParams) ([]ListTenantAPIKeysFirstRow, error) {
+	rows, err := db.Query(ctx, listTenantAPIKeysFirst,
+		arg.TenantID,
 		arg.Statuses,
 		arg.Now,
 		arg.QueryLike,
@@ -1052,12 +1052,12 @@ func (q *Queries) ListTeamAPIKeysFirst(ctx context.Context, db DBTX, arg ListTea
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamAPIKeysFirstRow{}
+	items := []ListTenantAPIKeysFirstRow{}
 	for rows.Next() {
-		var i ListTeamAPIKeysFirstRow
+		var i ListTenantAPIKeysFirstRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TeamID,
+			&i.TenantID,
 			&i.Name,
 			&i.KeyPrefix,
 			&i.Scopes,
@@ -1080,11 +1080,11 @@ func (q *Queries) ListTeamAPIKeysFirst(ctx context.Context, db DBTX, arg ListTea
 	return items, nil
 }
 
-const listTeamInvitationsAscSeek = `-- name: ListTeamInvitationsAscSeek :many
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+const listTenantInvitationsAscSeek = `-- name: ListTenantInvitationsAscSeek :many
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at, updated_at
-FROM public.iam_team_invitations
-WHERE team_id = $1
+FROM public.iam_tenant_invitations
+WHERE tenant_id = $1
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('EXPIRED' = ANY($2::text[]) AND (status = 'EXPIRED' OR (status = 'PENDING' AND expires_at <= $3::timestamptz)))
@@ -1100,8 +1100,8 @@ ORDER BY created_at ASC, id ASC
 LIMIT $7
 `
 
-type ListTeamInvitationsAscSeekParams struct {
-	TeamID    uuid.UUID
+type ListTenantInvitationsAscSeekParams struct {
+	TenantID  uuid.UUID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
@@ -1110,9 +1110,9 @@ type ListTeamInvitationsAscSeekParams struct {
 	PageLimit int32
 }
 
-type ListTeamInvitationsAscSeekRow struct {
+type ListTenantInvitationsAscSeekRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -1124,9 +1124,9 @@ type ListTeamInvitationsAscSeekRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) ListTeamInvitationsAscSeek(ctx context.Context, db DBTX, arg ListTeamInvitationsAscSeekParams) ([]ListTeamInvitationsAscSeekRow, error) {
-	rows, err := db.Query(ctx, listTeamInvitationsAscSeek,
-		arg.TeamID,
+func (q *Queries) ListTenantInvitationsAscSeek(ctx context.Context, db DBTX, arg ListTenantInvitationsAscSeekParams) ([]ListTenantInvitationsAscSeekRow, error) {
+	rows, err := db.Query(ctx, listTenantInvitationsAscSeek,
+		arg.TenantID,
 		arg.Statuses,
 		arg.Now,
 		arg.QueryLike,
@@ -1138,12 +1138,12 @@ func (q *Queries) ListTeamInvitationsAscSeek(ctx context.Context, db DBTX, arg L
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamInvitationsAscSeekRow{}
+	items := []ListTenantInvitationsAscSeekRow{}
 	for rows.Next() {
-		var i ListTeamInvitationsAscSeekRow
+		var i ListTenantInvitationsAscSeekRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TeamID,
+			&i.TenantID,
 			&i.EmailNormalized,
 			&i.Role,
 			&i.InvitedByUserID,
@@ -1164,11 +1164,11 @@ func (q *Queries) ListTeamInvitationsAscSeek(ctx context.Context, db DBTX, arg L
 	return items, nil
 }
 
-const listTeamInvitationsDescSeek = `-- name: ListTeamInvitationsDescSeek :many
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+const listTenantInvitationsDescSeek = `-- name: ListTenantInvitationsDescSeek :many
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at, updated_at
-FROM public.iam_team_invitations
-WHERE team_id = $1
+FROM public.iam_tenant_invitations
+WHERE tenant_id = $1
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('EXPIRED' = ANY($2::text[]) AND (status = 'EXPIRED' OR (status = 'PENDING' AND expires_at <= $3::timestamptz)))
@@ -1184,8 +1184,8 @@ ORDER BY created_at DESC, id DESC
 LIMIT $7
 `
 
-type ListTeamInvitationsDescSeekParams struct {
-	TeamID    uuid.UUID
+type ListTenantInvitationsDescSeekParams struct {
+	TenantID  uuid.UUID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
@@ -1194,9 +1194,9 @@ type ListTeamInvitationsDescSeekParams struct {
 	PageLimit int32
 }
 
-type ListTeamInvitationsDescSeekRow struct {
+type ListTenantInvitationsDescSeekRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -1208,9 +1208,9 @@ type ListTeamInvitationsDescSeekRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) ListTeamInvitationsDescSeek(ctx context.Context, db DBTX, arg ListTeamInvitationsDescSeekParams) ([]ListTeamInvitationsDescSeekRow, error) {
-	rows, err := db.Query(ctx, listTeamInvitationsDescSeek,
-		arg.TeamID,
+func (q *Queries) ListTenantInvitationsDescSeek(ctx context.Context, db DBTX, arg ListTenantInvitationsDescSeekParams) ([]ListTenantInvitationsDescSeekRow, error) {
+	rows, err := db.Query(ctx, listTenantInvitationsDescSeek,
+		arg.TenantID,
 		arg.Statuses,
 		arg.Now,
 		arg.QueryLike,
@@ -1222,12 +1222,12 @@ func (q *Queries) ListTeamInvitationsDescSeek(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamInvitationsDescSeekRow{}
+	items := []ListTenantInvitationsDescSeekRow{}
 	for rows.Next() {
-		var i ListTeamInvitationsDescSeekRow
+		var i ListTenantInvitationsDescSeekRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TeamID,
+			&i.TenantID,
 			&i.EmailNormalized,
 			&i.Role,
 			&i.InvitedByUserID,
@@ -1248,11 +1248,11 @@ func (q *Queries) ListTeamInvitationsDescSeek(ctx context.Context, db DBTX, arg 
 	return items, nil
 }
 
-const listTeamInvitationsFirst = `-- name: ListTeamInvitationsFirst :many
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+const listTenantInvitationsFirst = `-- name: ListTenantInvitationsFirst :many
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at, updated_at
-FROM public.iam_team_invitations
-WHERE team_id = $1
+FROM public.iam_tenant_invitations
+WHERE tenant_id = $1
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('EXPIRED' = ANY($2::text[]) AND (status = 'EXPIRED' OR (status = 'PENDING' AND expires_at <= $3::timestamptz)))
@@ -1267,17 +1267,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT $5
 `
 
-type ListTeamInvitationsFirstParams struct {
-	TeamID    uuid.UUID
+type ListTenantInvitationsFirstParams struct {
+	TenantID  uuid.UUID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
 	PageLimit int32
 }
 
-type ListTeamInvitationsFirstRow struct {
+type ListTenantInvitationsFirstRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -1289,9 +1289,9 @@ type ListTeamInvitationsFirstRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) ListTeamInvitationsFirst(ctx context.Context, db DBTX, arg ListTeamInvitationsFirstParams) ([]ListTeamInvitationsFirstRow, error) {
-	rows, err := db.Query(ctx, listTeamInvitationsFirst,
-		arg.TeamID,
+func (q *Queries) ListTenantInvitationsFirst(ctx context.Context, db DBTX, arg ListTenantInvitationsFirstParams) ([]ListTenantInvitationsFirstRow, error) {
+	rows, err := db.Query(ctx, listTenantInvitationsFirst,
+		arg.TenantID,
 		arg.Statuses,
 		arg.Now,
 		arg.QueryLike,
@@ -1301,12 +1301,12 @@ func (q *Queries) ListTeamInvitationsFirst(ctx context.Context, db DBTX, arg Lis
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamInvitationsFirstRow{}
+	items := []ListTenantInvitationsFirstRow{}
 	for rows.Next() {
-		var i ListTeamInvitationsFirstRow
+		var i ListTenantInvitationsFirstRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TeamID,
+			&i.TenantID,
 			&i.EmailNormalized,
 			&i.Role,
 			&i.InvitedByUserID,
@@ -1328,7 +1328,7 @@ func (q *Queries) ListTeamInvitationsFirst(ctx context.Context, db DBTX, arg Lis
 }
 
 const resolvePAT = `-- name: ResolvePAT :one
-SELECT p.id, p.user_id, p.scopes, p.scoped_team_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
+SELECT p.id, p.user_id, p.scopes, p.scoped_tenant_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
        u.status AS user_status
 FROM public.iam_personal_access_tokens AS p
 JOIN public.iam_users AS u ON u.id = p.user_id
@@ -1336,15 +1336,15 @@ WHERE p.token_sha256 = $1
 `
 
 type ResolvePATRow struct {
-	ID           uuid.UUID
-	UserID       uuid.UUID
-	Scopes       []string
-	ScopedTeamID *uuid.UUID
-	ExpiresAt    time.Time
-	GraceEndsAt  *time.Time
-	LastUsedAt   *time.Time
-	RevokedAt    *time.Time
-	UserStatus   string
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	ExpiresAt      time.Time
+	GraceEndsAt    *time.Time
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	UserStatus     string
 }
 
 func (q *Queries) ResolvePAT(ctx context.Context, db DBTX, tokenSha256 []byte) (ResolvePATRow, error) {
@@ -1354,7 +1354,7 @@ func (q *Queries) ResolvePAT(ctx context.Context, db DBTX, tokenSha256 []byte) (
 		&i.ID,
 		&i.UserID,
 		&i.Scopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.ExpiresAt,
 		&i.GraceEndsAt,
 		&i.LastUsedAt,
@@ -1364,98 +1364,98 @@ func (q *Queries) ResolvePAT(ctx context.Context, db DBTX, tokenSha256 []byte) (
 	return i, err
 }
 
-const resolvePATWithTeam = `-- name: ResolvePATWithTeam :one
-SELECT p.id, p.user_id, p.scopes, p.scoped_team_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
+const resolvePATWithTenant = `-- name: ResolvePATWithTenant :one
+SELECT p.id, p.user_id, p.scopes, p.scoped_tenant_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
        u.status AS user_status,
-       coalesce(t.status, '')::text AS team_status,
-       t.suspended_at AS team_suspended_at,
-       coalesce(m.role, '')::text AS team_role
+       coalesce(t.status, '')::text AS tenant_status,
+       t.suspended_at AS tenant_suspended_at,
+       coalesce(m.role, '')::text AS tenant_role
 FROM public.iam_personal_access_tokens AS p
 JOIN public.iam_users AS u ON u.id = p.user_id
-LEFT JOIN public.iam_teams AS t ON t.id = $1
-LEFT JOIN public.iam_team_members AS m ON m.team_id = $1 AND m.user_id = p.user_id
+LEFT JOIN public.iam_tenants AS t ON t.id = $1
+LEFT JOIN public.iam_tenant_members AS m ON m.tenant_id = $1 AND m.user_id = p.user_id
 WHERE p.token_sha256 = $2
 `
 
-type ResolvePATWithTeamParams struct {
-	TeamID      uuid.UUID
+type ResolvePATWithTenantParams struct {
+	TenantID    uuid.UUID
 	TokenSha256 []byte
 }
 
-type ResolvePATWithTeamRow struct {
-	ID              uuid.UUID
-	UserID          uuid.UUID
-	Scopes          []string
-	ScopedTeamID    *uuid.UUID
-	ExpiresAt       time.Time
-	GraceEndsAt     *time.Time
-	LastUsedAt      *time.Time
-	RevokedAt       *time.Time
-	UserStatus      string
-	TeamStatus      string
-	TeamSuspendedAt *time.Time
-	TeamRole        string
+type ResolvePATWithTenantRow struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	Scopes            []string
+	ScopedTenantID    *uuid.UUID
+	ExpiresAt         time.Time
+	GraceEndsAt       *time.Time
+	LastUsedAt        *time.Time
+	RevokedAt         *time.Time
+	UserStatus        string
+	TenantStatus      string
+	TenantSuspendedAt *time.Time
+	TenantRole        string
 }
 
-func (q *Queries) ResolvePATWithTeam(ctx context.Context, db DBTX, arg ResolvePATWithTeamParams) (ResolvePATWithTeamRow, error) {
-	row := db.QueryRow(ctx, resolvePATWithTeam, arg.TeamID, arg.TokenSha256)
-	var i ResolvePATWithTeamRow
+func (q *Queries) ResolvePATWithTenant(ctx context.Context, db DBTX, arg ResolvePATWithTenantParams) (ResolvePATWithTenantRow, error) {
+	row := db.QueryRow(ctx, resolvePATWithTenant, arg.TenantID, arg.TokenSha256)
+	var i ResolvePATWithTenantRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
 		&i.Scopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.ExpiresAt,
 		&i.GraceEndsAt,
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.UserStatus,
-		&i.TeamStatus,
-		&i.TeamSuspendedAt,
-		&i.TeamRole,
+		&i.TenantStatus,
+		&i.TenantSuspendedAt,
+		&i.TenantRole,
 	)
 	return i, err
 }
 
-const resolveTeamAPIKey = `-- name: ResolveTeamAPIKey :one
-SELECT k.id, k.team_id, k.name, k.key_prefix, k.scopes, k.environment, k.created_by_user_id,
+const resolveTenantAPIKey = `-- name: ResolveTenantAPIKey :one
+SELECT k.id, k.tenant_id, k.name, k.key_prefix, k.scopes, k.environment, k.created_by_user_id,
        k.expires_at, k.grace_ends_at, k.rotated_from_id, k.last_used_at, k.revoked_at, k.created_at,
-       t.status AS team_status,
-       t.suspended_at AS team_suspended_at
-FROM public.iam_team_api_keys AS k
-JOIN public.iam_teams AS t ON t.id = k.team_id
-WHERE k.team_id = $1 AND k.token_sha256 = $2
+       t.status AS tenant_status,
+       t.suspended_at AS tenant_suspended_at
+FROM public.iam_tenant_api_keys AS k
+JOIN public.iam_tenants AS t ON t.id = k.tenant_id
+WHERE k.tenant_id = $1 AND k.token_sha256 = $2
 `
 
-type ResolveTeamAPIKeyParams struct {
-	TeamID      uuid.UUID
+type ResolveTenantAPIKeyParams struct {
+	TenantID    uuid.UUID
 	TokenSha256 []byte
 }
 
-type ResolveTeamAPIKeyRow struct {
-	ID              uuid.UUID
-	TeamID          uuid.UUID
-	Name            string
-	KeyPrefix       string
-	Scopes          []string
-	Environment     string
-	CreatedByUserID uuid.UUID
-	ExpiresAt       *time.Time
-	GraceEndsAt     *time.Time
-	RotatedFromID   *uuid.UUID
-	LastUsedAt      *time.Time
-	RevokedAt       *time.Time
-	CreatedAt       time.Time
-	TeamStatus      string
-	TeamSuspendedAt *time.Time
+type ResolveTenantAPIKeyRow struct {
+	ID                uuid.UUID
+	TenantID          uuid.UUID
+	Name              string
+	KeyPrefix         string
+	Scopes            []string
+	Environment       string
+	CreatedByUserID   uuid.UUID
+	ExpiresAt         *time.Time
+	GraceEndsAt       *time.Time
+	RotatedFromID     *uuid.UUID
+	LastUsedAt        *time.Time
+	RevokedAt         *time.Time
+	CreatedAt         time.Time
+	TenantStatus      string
+	TenantSuspendedAt *time.Time
 }
 
-func (q *Queries) ResolveTeamAPIKey(ctx context.Context, db DBTX, arg ResolveTeamAPIKeyParams) (ResolveTeamAPIKeyRow, error) {
-	row := db.QueryRow(ctx, resolveTeamAPIKey, arg.TeamID, arg.TokenSha256)
-	var i ResolveTeamAPIKeyRow
+func (q *Queries) ResolveTenantAPIKey(ctx context.Context, db DBTX, arg ResolveTenantAPIKeyParams) (ResolveTenantAPIKeyRow, error) {
+	row := db.QueryRow(ctx, resolveTenantAPIKey, arg.TenantID, arg.TokenSha256)
+	var i ResolveTenantAPIKeyRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.Name,
 		&i.KeyPrefix,
 		&i.Scopes,
@@ -1467,37 +1467,37 @@ func (q *Queries) ResolveTeamAPIKey(ctx context.Context, db DBTX, arg ResolveTea
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
-		&i.TeamStatus,
-		&i.TeamSuspendedAt,
+		&i.TenantStatus,
+		&i.TenantSuspendedAt,
 	)
 	return i, err
 }
 
-const respondTeamInvitation = `-- name: RespondTeamInvitation :one
-UPDATE public.iam_team_invitations AS inv
+const respondTenantInvitation = `-- name: RespondTenantInvitation :one
+UPDATE public.iam_tenant_invitations AS inv
 SET status = CASE WHEN $1::bool THEN 'ACCEPTED' ELSE 'REVOKED' END,
     accepted_by_user_id = CASE WHEN $1::bool THEN u.id ELSE NULL END,
     accepted_at = CASE WHEN $1::bool THEN $2::timestamptz ELSE NULL END,
     updated_at = $2::timestamptz
 FROM public.iam_users AS u
-WHERE inv.id = $3 AND inv.team_id = $4
+WHERE inv.id = $3 AND inv.tenant_id = $4
   AND inv.status = 'PENDING' AND inv.expires_at > $2::timestamptz
   AND u.id = $5 AND u.status = 'ACTIVE' AND u.email_normalized = inv.email_normalized
-RETURNING inv.id, inv.team_id, inv.email_normalized, inv.role, inv.invited_by_user_id, inv.status, inv.expires_at,
+RETURNING inv.id, inv.tenant_id, inv.email_normalized, inv.role, inv.invited_by_user_id, inv.status, inv.expires_at,
           inv.accepted_by_user_id, inv.accepted_at, inv.created_at, inv.updated_at
 `
 
-type RespondTeamInvitationParams struct {
-	Accept bool
-	At     time.Time
-	ID     uuid.UUID
-	TeamID uuid.UUID
-	UserID uuid.UUID
+type RespondTenantInvitationParams struct {
+	Accept   bool
+	At       time.Time
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	UserID   uuid.UUID
 }
 
-type RespondTeamInvitationRow struct {
+type RespondTenantInvitationRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -1509,18 +1509,18 @@ type RespondTeamInvitationRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) RespondTeamInvitation(ctx context.Context, db DBTX, arg RespondTeamInvitationParams) (RespondTeamInvitationRow, error) {
-	row := db.QueryRow(ctx, respondTeamInvitation,
+func (q *Queries) RespondTenantInvitation(ctx context.Context, db DBTX, arg RespondTenantInvitationParams) (RespondTenantInvitationRow, error) {
+	row := db.QueryRow(ctx, respondTenantInvitation,
 		arg.Accept,
 		arg.At,
 		arg.ID,
-		arg.TeamID,
+		arg.TenantID,
 		arg.UserID,
 	)
-	var i RespondTeamInvitationRow
+	var i RespondTenantInvitationRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.EmailNormalized,
 		&i.Role,
 		&i.InvitedByUserID,
@@ -1534,21 +1534,21 @@ func (q *Queries) RespondTeamInvitation(ctx context.Context, db DBTX, arg Respon
 	return i, err
 }
 
-const revokeAllTeamAPIKeys = `-- name: RevokeAllTeamAPIKeys :many
-UPDATE public.iam_team_api_keys
+const revokeAllTenantAPIKeys = `-- name: RevokeAllTenantAPIKeys :many
+UPDATE public.iam_tenant_api_keys
 SET revoked_at = $1::timestamptz
-WHERE team_id = $2
+WHERE tenant_id = $2
   AND revoked_at IS NULL
 RETURNING token_sha256
 `
 
-type RevokeAllTeamAPIKeysParams struct {
+type RevokeAllTenantAPIKeysParams struct {
 	RevokedAt time.Time
-	TeamID    uuid.UUID
+	TenantID  uuid.UUID
 }
 
-func (q *Queries) RevokeAllTeamAPIKeys(ctx context.Context, db DBTX, arg RevokeAllTeamAPIKeysParams) ([][]byte, error) {
-	rows, err := db.Query(ctx, revokeAllTeamAPIKeys, arg.RevokedAt, arg.TeamID)
+func (q *Queries) RevokeAllTenantAPIKeys(ctx context.Context, db DBTX, arg RevokeAllTenantAPIKeysParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, revokeAllTenantAPIKeys, arg.RevokedAt, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -1617,42 +1617,42 @@ func (q *Queries) RevokePAT(ctx context.Context, db DBTX, arg RevokePATParams) (
 	return token_sha256, err
 }
 
-const revokeTeamAPIKey = `-- name: RevokeTeamAPIKey :one
-UPDATE public.iam_team_api_keys SET revoked_at = $1::timestamptz
-WHERE id = $2 AND team_id = $3 AND revoked_at IS NULL
+const revokeTenantAPIKey = `-- name: RevokeTenantAPIKey :one
+UPDATE public.iam_tenant_api_keys SET revoked_at = $1::timestamptz
+WHERE id = $2 AND tenant_id = $3 AND revoked_at IS NULL
 RETURNING token_sha256
 `
 
-type RevokeTeamAPIKeyParams struct {
-	At     time.Time
-	ID     uuid.UUID
-	TeamID uuid.UUID
+type RevokeTenantAPIKeyParams struct {
+	At       time.Time
+	ID       uuid.UUID
+	TenantID uuid.UUID
 }
 
-func (q *Queries) RevokeTeamAPIKey(ctx context.Context, db DBTX, arg RevokeTeamAPIKeyParams) ([]byte, error) {
-	row := db.QueryRow(ctx, revokeTeamAPIKey, arg.At, arg.ID, arg.TeamID)
+func (q *Queries) RevokeTenantAPIKey(ctx context.Context, db DBTX, arg RevokeTenantAPIKeyParams) ([]byte, error) {
+	row := db.QueryRow(ctx, revokeTenantAPIKey, arg.At, arg.ID, arg.TenantID)
 	var token_sha256 []byte
 	err := row.Scan(&token_sha256)
 	return token_sha256, err
 }
 
-const revokeTeamInvitation = `-- name: RevokeTeamInvitation :one
-UPDATE public.iam_team_invitations
+const revokeTenantInvitation = `-- name: RevokeTenantInvitation :one
+UPDATE public.iam_tenant_invitations
 SET status = 'REVOKED',
     updated_at = now()
-WHERE id = $1 AND team_id = $2 AND status = 'PENDING'
-RETURNING id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING'
+RETURNING id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
           accepted_by_user_id, accepted_at, created_at, updated_at
 `
 
-type RevokeTeamInvitationParams struct {
-	ID     uuid.UUID
-	TeamID uuid.UUID
+type RevokeTenantInvitationParams struct {
+	ID       uuid.UUID
+	TenantID uuid.UUID
 }
 
-type RevokeTeamInvitationRow struct {
+type RevokeTenantInvitationRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -1664,12 +1664,12 @@ type RevokeTeamInvitationRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) RevokeTeamInvitation(ctx context.Context, db DBTX, arg RevokeTeamInvitationParams) (RevokeTeamInvitationRow, error) {
-	row := db.QueryRow(ctx, revokeTeamInvitation, arg.ID, arg.TeamID)
-	var i RevokeTeamInvitationRow
+func (q *Queries) RevokeTenantInvitation(ctx context.Context, db DBTX, arg RevokeTenantInvitationParams) (RevokeTenantInvitationRow, error) {
+	row := db.QueryRow(ctx, revokeTenantInvitation, arg.ID, arg.TenantID)
+	var i RevokeTenantInvitationRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.EmailNormalized,
 		&i.Role,
 		&i.InvitedByUserID,
@@ -1688,17 +1688,17 @@ WITH predecessor AS (
     UPDATE public.iam_personal_access_tokens AS old SET grace_ends_at = $1::timestamptz
     WHERE old.id = $2::uuid AND old.user_id = $3::uuid
       AND old.revoked_at IS NULL AND old.grace_ends_at IS NULL AND old.expires_at > $4::timestamptz
-    RETURNING old.id, old.user_id, old.name, old.scopes, old.environment, old.scoped_team_id, old.expires_at, old.token_sha256
+    RETURNING old.id, old.user_id, old.name, old.scopes, old.environment, old.scoped_tenant_id, old.expires_at, old.token_sha256
 ), successor AS (
-    INSERT INTO public.iam_personal_access_tokens (id, user_id, name, token_prefix, token_sha256, scopes, scoped_team_id,
+    INSERT INTO public.iam_personal_access_tokens (id, user_id, name, token_prefix, token_sha256, scopes, scoped_tenant_id,
                                             environment, expires_at, rotated_from_id, created_at)
     SELECT $5::uuid, p.user_id, p.name, $6::text, $7::bytea,
-           p.scopes, p.scoped_team_id, p.environment, p.expires_at, p.id, $4::timestamptz
+           p.scopes, p.scoped_tenant_id, p.environment, p.expires_at, p.id, $4::timestamptz
     FROM predecessor AS p
-    RETURNING id, user_id, name, token_prefix, scopes, scoped_team_id, environment, expires_at, grace_ends_at,
+    RETURNING id, user_id, name, token_prefix, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at,
               rotated_from_id, last_used_at, revoked_at, created_at
 )
-SELECT s.id, s.user_id, s.name, s.token_prefix, s.scopes, s.scoped_team_id, s.environment, s.expires_at,
+SELECT s.id, s.user_id, s.name, s.token_prefix, s.scopes, s.scoped_tenant_id, s.environment, s.expires_at,
        s.grace_ends_at, s.rotated_from_id, s.last_used_at, s.revoked_at, s.created_at, p.token_sha256 AS old_sha256
 FROM successor AS s JOIN predecessor AS p ON p.id = s.rotated_from_id
 `
@@ -1714,20 +1714,20 @@ type RotatePATParams struct {
 }
 
 type RotatePATRow struct {
-	ID            uuid.UUID
-	UserID        uuid.UUID
-	Name          string
-	TokenPrefix   string
-	Scopes        []string
-	ScopedTeamID  *uuid.UUID
-	Environment   string
-	ExpiresAt     time.Time
-	GraceEndsAt   *time.Time
-	RotatedFromID *uuid.UUID
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	CreatedAt     time.Time
-	OldSha256     []byte
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Name           string
+	TokenPrefix    string
+	Scopes         []string
+	ScopedTenantID *uuid.UUID
+	Environment    string
+	ExpiresAt      time.Time
+	GraceEndsAt    *time.Time
+	RotatedFromID  *uuid.UUID
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
+	OldSha256      []byte
 }
 
 func (q *Queries) RotatePAT(ctx context.Context, db DBTX, arg RotatePATParams) (RotatePATRow, error) {
@@ -1747,7 +1747,7 @@ func (q *Queries) RotatePAT(ctx context.Context, db DBTX, arg RotatePATParams) (
 		&i.Name,
 		&i.TokenPrefix,
 		&i.Scopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.Environment,
 		&i.ExpiresAt,
 		&i.GraceEndsAt,
@@ -1760,30 +1760,30 @@ func (q *Queries) RotatePAT(ctx context.Context, db DBTX, arg RotatePATParams) (
 	return i, err
 }
 
-const rotatePendingTeamInvitation = `-- name: RotatePendingTeamInvitation :one
-UPDATE public.iam_team_invitations
+const rotatePendingTenantInvitation = `-- name: RotatePendingTenantInvitation :one
+UPDATE public.iam_tenant_invitations
 SET token_sha256 = $1,
     expires_at = $2::timestamptz,
     updated_at = $3::timestamptz
 WHERE id = $4
-  AND team_id = $5
+  AND tenant_id = $5
   AND status = 'PENDING'
   AND expires_at > $3::timestamptz
-RETURNING id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+RETURNING id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
           accepted_by_user_id, accepted_at, created_at, updated_at
 `
 
-type RotatePendingTeamInvitationParams struct {
+type RotatePendingTenantInvitationParams struct {
 	TokenSha256 []byte
 	ExpiresAt   time.Time
 	UpdatedAt   time.Time
 	ID          uuid.UUID
-	TeamID      uuid.UUID
+	TenantID    uuid.UUID
 }
 
-type RotatePendingTeamInvitationRow struct {
+type RotatePendingTenantInvitationRow struct {
 	ID               uuid.UUID
-	TeamID           uuid.UUID
+	TenantID         uuid.UUID
 	EmailNormalized  string
 	Role             string
 	InvitedByUserID  uuid.UUID
@@ -1795,18 +1795,18 @@ type RotatePendingTeamInvitationRow struct {
 	UpdatedAt        time.Time
 }
 
-func (q *Queries) RotatePendingTeamInvitation(ctx context.Context, db DBTX, arg RotatePendingTeamInvitationParams) (RotatePendingTeamInvitationRow, error) {
-	row := db.QueryRow(ctx, rotatePendingTeamInvitation,
+func (q *Queries) RotatePendingTenantInvitation(ctx context.Context, db DBTX, arg RotatePendingTenantInvitationParams) (RotatePendingTenantInvitationRow, error) {
+	row := db.QueryRow(ctx, rotatePendingTenantInvitation,
 		arg.TokenSha256,
 		arg.ExpiresAt,
 		arg.UpdatedAt,
 		arg.ID,
-		arg.TeamID,
+		arg.TenantID,
 	)
-	var i RotatePendingTeamInvitationRow
+	var i RotatePendingTenantInvitationRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.EmailNormalized,
 		&i.Role,
 		&i.InvitedByUserID,
@@ -1820,31 +1820,31 @@ func (q *Queries) RotatePendingTeamInvitation(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
-const rotateTeamAPIKey = `-- name: RotateTeamAPIKey :one
+const rotateTenantAPIKey = `-- name: RotateTenantAPIKey :one
 WITH predecessor AS (
-    UPDATE public.iam_team_api_keys AS old SET grace_ends_at = $1::timestamptz
-    WHERE old.id = $2::uuid AND old.team_id = $3::uuid
+    UPDATE public.iam_tenant_api_keys AS old SET grace_ends_at = $1::timestamptz
+    WHERE old.id = $2::uuid AND old.tenant_id = $3::uuid
       AND old.revoked_at IS NULL AND old.grace_ends_at IS NULL
       AND (old.expires_at IS NULL OR old.expires_at > $4::timestamptz)
-    RETURNING old.id, old.team_id, old.name, old.scopes, old.environment, old.expires_at, old.token_sha256
+    RETURNING old.id, old.tenant_id, old.name, old.scopes, old.environment, old.expires_at, old.token_sha256
 ), successor AS (
-    INSERT INTO public.iam_team_api_keys (id, team_id, name, key_prefix, token_sha256, scopes, environment,
+    INSERT INTO public.iam_tenant_api_keys (id, tenant_id, name, key_prefix, token_sha256, scopes, environment,
                                    created_by_user_id, expires_at, rotated_from_id, created_at)
-    SELECT $5::uuid, p.team_id, p.name, $6::text, $7::bytea,
+    SELECT $5::uuid, p.tenant_id, p.name, $6::text, $7::bytea,
            p.scopes, p.environment, $8::uuid, p.expires_at, p.id, $4::timestamptz
     FROM predecessor AS p
-    RETURNING id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+    RETURNING id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
               rotated_from_id, last_used_at, revoked_at, created_at
 )
-SELECT s.id, s.team_id, s.name, s.key_prefix, s.scopes, s.environment, s.created_by_user_id, s.expires_at,
+SELECT s.id, s.tenant_id, s.name, s.key_prefix, s.scopes, s.environment, s.created_by_user_id, s.expires_at,
        s.grace_ends_at, s.rotated_from_id, s.last_used_at, s.revoked_at, s.created_at, p.token_sha256 AS old_sha256
 FROM successor AS s JOIN predecessor AS p ON p.id = s.rotated_from_id
 `
 
-type RotateTeamAPIKeyParams struct {
+type RotateTenantAPIKeyParams struct {
 	GraceEndsAt     time.Time
 	OldID           uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	At              time.Time
 	NewID           uuid.UUID
 	KeyPrefix       string
@@ -1852,9 +1852,9 @@ type RotateTeamAPIKeyParams struct {
 	CreatedByUserID uuid.UUID
 }
 
-type RotateTeamAPIKeyRow struct {
+type RotateTenantAPIKeyRow struct {
 	ID              uuid.UUID
-	TeamID          uuid.UUID
+	TenantID        uuid.UUID
 	Name            string
 	KeyPrefix       string
 	Scopes          []string
@@ -1870,21 +1870,21 @@ type RotateTeamAPIKeyRow struct {
 }
 
 // The predecessor update serializes rotations and allows exactly one successor.
-func (q *Queries) RotateTeamAPIKey(ctx context.Context, db DBTX, arg RotateTeamAPIKeyParams) (RotateTeamAPIKeyRow, error) {
-	row := db.QueryRow(ctx, rotateTeamAPIKey,
+func (q *Queries) RotateTenantAPIKey(ctx context.Context, db DBTX, arg RotateTenantAPIKeyParams) (RotateTenantAPIKeyRow, error) {
+	row := db.QueryRow(ctx, rotateTenantAPIKey,
 		arg.GraceEndsAt,
 		arg.OldID,
-		arg.TeamID,
+		arg.TenantID,
 		arg.At,
 		arg.NewID,
 		arg.KeyPrefix,
 		arg.TokenSha256,
 		arg.CreatedByUserID,
 	)
-	var i RotateTeamAPIKeyRow
+	var i RotateTenantAPIKeyRow
 	err := row.Scan(
 		&i.ID,
-		&i.TeamID,
+		&i.TenantID,
 		&i.Name,
 		&i.KeyPrefix,
 		&i.Scopes,
@@ -1928,26 +1928,26 @@ func (q *Queries) TouchPAT(ctx context.Context, db DBTX, arg TouchPATParams) (in
 	return result.RowsAffected(), nil
 }
 
-const touchTeamAPIKey = `-- name: TouchTeamAPIKey :execrows
-UPDATE public.iam_team_api_keys SET last_used_at = $1::timestamptz
-WHERE id = $2 AND team_id = $3 AND revoked_at IS NULL
+const touchTenantAPIKey = `-- name: TouchTenantAPIKey :execrows
+UPDATE public.iam_tenant_api_keys SET last_used_at = $1::timestamptz
+WHERE id = $2 AND tenant_id = $3 AND revoked_at IS NULL
   AND (expires_at IS NULL OR expires_at > $1::timestamptz)
   AND (grace_ends_at IS NULL OR grace_ends_at > $1::timestamptz)
   AND (last_used_at IS NULL OR (last_used_at < $1::timestamptz AND last_used_at <= $4::timestamptz))
 `
 
-type TouchTeamAPIKeyParams struct {
-	At     time.Time
-	ID     uuid.UUID
-	TeamID uuid.UUID
-	Cutoff time.Time
+type TouchTenantAPIKeyParams struct {
+	At       time.Time
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	Cutoff   time.Time
 }
 
-func (q *Queries) TouchTeamAPIKey(ctx context.Context, db DBTX, arg TouchTeamAPIKeyParams) (int64, error) {
-	result, err := db.Exec(ctx, touchTeamAPIKey,
+func (q *Queries) TouchTenantAPIKey(ctx context.Context, db DBTX, arg TouchTenantAPIKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, touchTenantAPIKey,
 		arg.At,
 		arg.ID,
-		arg.TeamID,
+		arg.TenantID,
 		arg.Cutoff,
 	)
 	if err != nil {

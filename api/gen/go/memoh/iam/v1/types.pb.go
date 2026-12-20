@@ -131,59 +131,59 @@ func (InvitationDeliveryMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{1}
 }
 
-// SignupTeamMode describes how the user's initial team will be provisioned upon signup completion.
-type SignupTeamMode int32
+// SignupTenantMode describes how the user's initial tenant will be provisioned upon signup completion.
+type SignupTenantMode int32
 
 const (
-	SignupTeamMode_SIGNUP_TEAM_MODE_UNSPECIFIED        SignupTeamMode = 0
-	SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL    SignupTeamMode = 1
-	SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM  SignupTeamMode = 2
-	SignupTeamMode_SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE SignupTeamMode = 3
-	SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM  SignupTeamMode = 4
+	SignupTenantMode_SIGNUP_TENANT_MODE_UNSPECIFIED         SignupTenantMode = 0
+	SignupTenantMode_SIGNUP_TENANT_MODE_CREATE_PERSONAL     SignupTenantMode = 1
+	SignupTenantMode_SIGNUP_TENANT_MODE_JOIN_INVITED_TENANT SignupTenantMode = 2
+	SignupTenantMode_SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE  SignupTenantMode = 3
+	SignupTenantMode_SIGNUP_TENANT_MODE_JOIN_DEFAULT_TENANT SignupTenantMode = 4
 )
 
-// Enum value maps for SignupTeamMode.
+// Enum value maps for SignupTenantMode.
 var (
-	SignupTeamMode_name = map[int32]string{
-		0: "SIGNUP_TEAM_MODE_UNSPECIFIED",
-		1: "SIGNUP_TEAM_MODE_CREATE_PERSONAL",
-		2: "SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM",
-		3: "SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE",
-		4: "SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM",
+	SignupTenantMode_name = map[int32]string{
+		0: "SIGNUP_TENANT_MODE_UNSPECIFIED",
+		1: "SIGNUP_TENANT_MODE_CREATE_PERSONAL",
+		2: "SIGNUP_TENANT_MODE_JOIN_INVITED_TENANT",
+		3: "SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE",
+		4: "SIGNUP_TENANT_MODE_JOIN_DEFAULT_TENANT",
 	}
-	SignupTeamMode_value = map[string]int32{
-		"SIGNUP_TEAM_MODE_UNSPECIFIED":        0,
-		"SIGNUP_TEAM_MODE_CREATE_PERSONAL":    1,
-		"SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM":  2,
-		"SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE": 3,
-		"SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM":  4,
+	SignupTenantMode_value = map[string]int32{
+		"SIGNUP_TENANT_MODE_UNSPECIFIED":         0,
+		"SIGNUP_TENANT_MODE_CREATE_PERSONAL":     1,
+		"SIGNUP_TENANT_MODE_JOIN_INVITED_TENANT": 2,
+		"SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE":  3,
+		"SIGNUP_TENANT_MODE_JOIN_DEFAULT_TENANT": 4,
 	}
 )
 
-func (x SignupTeamMode) Enum() *SignupTeamMode {
-	p := new(SignupTeamMode)
+func (x SignupTenantMode) Enum() *SignupTenantMode {
+	p := new(SignupTenantMode)
 	*p = x
 	return p
 }
 
-func (x SignupTeamMode) String() string {
+func (x SignupTenantMode) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (SignupTeamMode) Descriptor() protoreflect.EnumDescriptor {
+func (SignupTenantMode) Descriptor() protoreflect.EnumDescriptor {
 	return file_memoh_iam_v1_types_proto_enumTypes[2].Descriptor()
 }
 
-func (SignupTeamMode) Type() protoreflect.EnumType {
+func (SignupTenantMode) Type() protoreflect.EnumType {
 	return &file_memoh_iam_v1_types_proto_enumTypes[2]
 }
 
-func (x SignupTeamMode) Number() protoreflect.EnumNumber {
+func (x SignupTenantMode) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use SignupTeamMode.Descriptor instead.
-func (SignupTeamMode) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use SignupTenantMode.Descriptor instead.
+func (SignupTenantMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{2}
 }
 
@@ -272,8 +272,8 @@ func (x *User) GetStatus() string {
 	return ""
 }
 
-// Team represents a root tenant boundary.
-type Team struct {
+// Tenant represents a root isolation boundary.
+type Tenant struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
@@ -288,20 +288,20 @@ type Team struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Team) Reset() {
-	*x = Team{}
+func (x *Tenant) Reset() {
+	*x = Tenant{}
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *Team) String() string {
+func (x *Tenant) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Team) ProtoMessage() {}
+func (*Tenant) ProtoMessage() {}
 
-func (x *Team) ProtoReflect() protoreflect.Message {
+func (x *Tenant) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -313,78 +313,78 @@ func (x *Team) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Team.ProtoReflect.Descriptor instead.
-func (*Team) Descriptor() ([]byte, []int) {
+// Deprecated: Use Tenant.ProtoReflect.Descriptor instead.
+func (*Tenant) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *Team) GetId() string {
+func (x *Tenant) GetId() string {
 	if x != nil {
 		return x.Id
 	}
 	return ""
 }
 
-func (x *Team) GetSlug() string {
+func (x *Tenant) GetSlug() string {
 	if x != nil {
 		return x.Slug
 	}
 	return ""
 }
 
-func (x *Team) GetDisplayName() string {
+func (x *Tenant) GetDisplayName() string {
 	if x != nil {
 		return x.DisplayName
 	}
 	return ""
 }
 
-func (x *Team) GetCreatedBy() string {
+func (x *Tenant) GetCreatedBy() string {
 	if x != nil {
 		return x.CreatedBy
 	}
 	return ""
 }
 
-func (x *Team) GetCreatedAt() *timestamppb.Timestamp {
+func (x *Tenant) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreatedAt
 	}
 	return nil
 }
 
-func (x *Team) GetStatus() string {
+func (x *Tenant) GetStatus() string {
 	if x != nil {
 		return x.Status
 	}
 	return ""
 }
 
-func (x *Team) GetDeleteAfter() *timestamppb.Timestamp {
+func (x *Tenant) GetDeleteAfter() *timestamppb.Timestamp {
 	if x != nil {
 		return x.DeleteAfter
 	}
 	return nil
 }
 
-func (x *Team) GetSuspended() bool {
+func (x *Tenant) GetSuspended() bool {
 	if x != nil {
 		return x.Suspended
 	}
 	return false
 }
 
-func (x *Team) GetSuspendedAt() *timestamppb.Timestamp {
+func (x *Tenant) GetSuspendedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.SuspendedAt
 	}
 	return nil
 }
 
-// TeamMember binds a User to a Team with an explicit role and hydrated user summary.
-type TeamMember struct {
+// TenantMember binds a User to a Tenant with an explicit role and hydrated user summary.
+type TenantMember struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	TeamId        string                 `protobuf:"bytes,1,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	Role          string                 `protobuf:"bytes,3,opt,name=role,proto3" json:"role,omitempty"`
 	JoinedAt      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=joined_at,json=joinedAt,proto3" json:"joined_at,omitempty"`
@@ -395,20 +395,20 @@ type TeamMember struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *TeamMember) Reset() {
-	*x = TeamMember{}
+func (x *TenantMember) Reset() {
+	*x = TenantMember{}
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *TeamMember) String() string {
+func (x *TenantMember) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*TeamMember) ProtoMessage() {}
+func (*TenantMember) ProtoMessage() {}
 
-func (x *TeamMember) ProtoReflect() protoreflect.Message {
+func (x *TenantMember) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -420,83 +420,83 @@ func (x *TeamMember) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use TeamMember.ProtoReflect.Descriptor instead.
-func (*TeamMember) Descriptor() ([]byte, []int) {
+// Deprecated: Use TenantMember.ProtoReflect.Descriptor instead.
+func (*TenantMember) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *TeamMember) GetTeamId() string {
+func (x *TenantMember) GetTenantId() string {
 	if x != nil {
-		return x.TeamId
+		return x.TenantId
 	}
 	return ""
 }
 
-func (x *TeamMember) GetUserId() string {
+func (x *TenantMember) GetUserId() string {
 	if x != nil {
 		return x.UserId
 	}
 	return ""
 }
 
-func (x *TeamMember) GetRole() string {
+func (x *TenantMember) GetRole() string {
 	if x != nil {
 		return x.Role
 	}
 	return ""
 }
 
-func (x *TeamMember) GetJoinedAt() *timestamppb.Timestamp {
+func (x *TenantMember) GetJoinedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.JoinedAt
 	}
 	return nil
 }
 
-func (x *TeamMember) GetEmail() string {
+func (x *TenantMember) GetEmail() string {
 	if x != nil {
 		return x.Email
 	}
 	return ""
 }
 
-func (x *TeamMember) GetDisplayName() string {
+func (x *TenantMember) GetDisplayName() string {
 	if x != nil {
 		return x.DisplayName
 	}
 	return ""
 }
 
-func (x *TeamMember) GetUserStatus() string {
+func (x *TenantMember) GetUserStatus() string {
 	if x != nil {
 		return x.UserStatus
 	}
 	return ""
 }
 
-// TeamMembership pairs a Team with the caller's membership record.
-type TeamMembership struct {
+// TenantMembership pairs a Tenant with the caller's membership record.
+type TenantMembership struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Team          *Team                  `protobuf:"bytes,1,opt,name=team,proto3" json:"team,omitempty"`
-	Member        *TeamMember            `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`
+	Tenant        *Tenant                `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	Member        *TenantMember          `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *TeamMembership) Reset() {
-	*x = TeamMembership{}
+func (x *TenantMembership) Reset() {
+	*x = TenantMembership{}
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *TeamMembership) String() string {
+func (x *TenantMembership) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*TeamMembership) ProtoMessage() {}
+func (*TenantMembership) ProtoMessage() {}
 
-func (x *TeamMembership) ProtoReflect() protoreflect.Message {
+func (x *TenantMembership) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -508,19 +508,19 @@ func (x *TeamMembership) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use TeamMembership.ProtoReflect.Descriptor instead.
-func (*TeamMembership) Descriptor() ([]byte, []int) {
+// Deprecated: Use TenantMembership.ProtoReflect.Descriptor instead.
+func (*TenantMembership) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *TeamMembership) GetTeam() *Team {
+func (x *TenantMembership) GetTenant() *Tenant {
 	if x != nil {
-		return x.Team
+		return x.Tenant
 	}
 	return nil
 }
 
-func (x *TeamMembership) GetMember() *TeamMember {
+func (x *TenantMembership) GetMember() *TenantMember {
 	if x != nil {
 		return x.Member
 	}
@@ -705,11 +705,11 @@ func (x *Passkey) GetBackupState() bool {
 	return false
 }
 
-// TeamInvitation represents a pending or resolved invitation to join a team.
-type TeamInvitation struct {
+// TenantInvitation represents a pending or resolved invitation to join a tenant.
+type TenantInvitation struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	TeamId           string                 `protobuf:"bytes,2,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	TenantId         string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	Email            string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
 	Role             string                 `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
 	InvitedByUserId  string                 `protobuf:"bytes,5,opt,name=invited_by_user_id,json=invitedByUserId,proto3" json:"invited_by_user_id,omitempty"`
@@ -723,20 +723,20 @@ type TeamInvitation struct {
 	sizeCache        protoimpl.SizeCache
 }
 
-func (x *TeamInvitation) Reset() {
-	*x = TeamInvitation{}
+func (x *TenantInvitation) Reset() {
+	*x = TenantInvitation{}
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *TeamInvitation) String() string {
+func (x *TenantInvitation) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*TeamInvitation) ProtoMessage() {}
+func (*TenantInvitation) ProtoMessage() {}
 
-func (x *TeamInvitation) ProtoReflect() protoreflect.Message {
+func (x *TenantInvitation) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -748,93 +748,93 @@ func (x *TeamInvitation) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use TeamInvitation.ProtoReflect.Descriptor instead.
-func (*TeamInvitation) Descriptor() ([]byte, []int) {
+// Deprecated: Use TenantInvitation.ProtoReflect.Descriptor instead.
+func (*TenantInvitation) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *TeamInvitation) GetId() string {
+func (x *TenantInvitation) GetId() string {
 	if x != nil {
 		return x.Id
 	}
 	return ""
 }
 
-func (x *TeamInvitation) GetTeamId() string {
+func (x *TenantInvitation) GetTenantId() string {
 	if x != nil {
-		return x.TeamId
+		return x.TenantId
 	}
 	return ""
 }
 
-func (x *TeamInvitation) GetEmail() string {
+func (x *TenantInvitation) GetEmail() string {
 	if x != nil {
 		return x.Email
 	}
 	return ""
 }
 
-func (x *TeamInvitation) GetRole() string {
+func (x *TenantInvitation) GetRole() string {
 	if x != nil {
 		return x.Role
 	}
 	return ""
 }
 
-func (x *TeamInvitation) GetInvitedByUserId() string {
+func (x *TenantInvitation) GetInvitedByUserId() string {
 	if x != nil {
 		return x.InvitedByUserId
 	}
 	return ""
 }
 
-func (x *TeamInvitation) GetStatus() string {
+func (x *TenantInvitation) GetStatus() string {
 	if x != nil {
 		return x.Status
 	}
 	return ""
 }
 
-func (x *TeamInvitation) GetExpiresAt() *timestamppb.Timestamp {
+func (x *TenantInvitation) GetExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ExpiresAt
 	}
 	return nil
 }
 
-func (x *TeamInvitation) GetAcceptedByUserId() string {
+func (x *TenantInvitation) GetAcceptedByUserId() string {
 	if x != nil {
 		return x.AcceptedByUserId
 	}
 	return ""
 }
 
-func (x *TeamInvitation) GetAcceptedAt() *timestamppb.Timestamp {
+func (x *TenantInvitation) GetAcceptedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.AcceptedAt
 	}
 	return nil
 }
 
-func (x *TeamInvitation) GetCreatedAt() *timestamppb.Timestamp {
+func (x *TenantInvitation) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreatedAt
 	}
 	return nil
 }
 
-func (x *TeamInvitation) GetUpdatedAt() *timestamppb.Timestamp {
+func (x *TenantInvitation) GetUpdatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.UpdatedAt
 	}
 	return nil
 }
 
-// TeamAPIKey represents a team-scoped machine API credential.
-type TeamAPIKey struct {
+// TenantAPIKey represents a tenant-scoped machine API credential.
+type TenantAPIKey struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	TeamId          string                 `protobuf:"bytes,2,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	TenantId        string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	Name            string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	KeyPrefix       string                 `protobuf:"bytes,4,opt,name=key_prefix,json=keyPrefix,proto3" json:"key_prefix,omitempty"`
 	Scopes          []string               `protobuf:"bytes,5,rep,name=scopes,proto3" json:"scopes,omitempty"`
@@ -850,20 +850,20 @@ type TeamAPIKey struct {
 	sizeCache       protoimpl.SizeCache
 }
 
-func (x *TeamAPIKey) Reset() {
-	*x = TeamAPIKey{}
+func (x *TenantAPIKey) Reset() {
+	*x = TenantAPIKey{}
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *TeamAPIKey) String() string {
+func (x *TenantAPIKey) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*TeamAPIKey) ProtoMessage() {}
+func (*TenantAPIKey) ProtoMessage() {}
 
-func (x *TeamAPIKey) ProtoReflect() protoreflect.Message {
+func (x *TenantAPIKey) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_types_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -875,96 +875,96 @@ func (x *TeamAPIKey) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use TeamAPIKey.ProtoReflect.Descriptor instead.
-func (*TeamAPIKey) Descriptor() ([]byte, []int) {
+// Deprecated: Use TenantAPIKey.ProtoReflect.Descriptor instead.
+func (*TenantAPIKey) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_types_proto_rawDescGZIP(), []int{7}
 }
 
-func (x *TeamAPIKey) GetId() string {
+func (x *TenantAPIKey) GetId() string {
 	if x != nil {
 		return x.Id
 	}
 	return ""
 }
 
-func (x *TeamAPIKey) GetTeamId() string {
+func (x *TenantAPIKey) GetTenantId() string {
 	if x != nil {
-		return x.TeamId
+		return x.TenantId
 	}
 	return ""
 }
 
-func (x *TeamAPIKey) GetName() string {
+func (x *TenantAPIKey) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *TeamAPIKey) GetKeyPrefix() string {
+func (x *TenantAPIKey) GetKeyPrefix() string {
 	if x != nil {
 		return x.KeyPrefix
 	}
 	return ""
 }
 
-func (x *TeamAPIKey) GetScopes() []string {
+func (x *TenantAPIKey) GetScopes() []string {
 	if x != nil {
 		return x.Scopes
 	}
 	return nil
 }
 
-func (x *TeamAPIKey) GetEnvironment() string {
+func (x *TenantAPIKey) GetEnvironment() string {
 	if x != nil {
 		return x.Environment
 	}
 	return ""
 }
 
-func (x *TeamAPIKey) GetCreatedByUserId() string {
+func (x *TenantAPIKey) GetCreatedByUserId() string {
 	if x != nil {
 		return x.CreatedByUserId
 	}
 	return ""
 }
 
-func (x *TeamAPIKey) GetExpiresAt() *timestamppb.Timestamp {
+func (x *TenantAPIKey) GetExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ExpiresAt
 	}
 	return nil
 }
 
-func (x *TeamAPIKey) GetGraceEndsAt() *timestamppb.Timestamp {
+func (x *TenantAPIKey) GetGraceEndsAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.GraceEndsAt
 	}
 	return nil
 }
 
-func (x *TeamAPIKey) GetRotatedFromId() string {
+func (x *TenantAPIKey) GetRotatedFromId() string {
 	if x != nil {
 		return x.RotatedFromId
 	}
 	return ""
 }
 
-func (x *TeamAPIKey) GetLastUsedAt() *timestamppb.Timestamp {
+func (x *TenantAPIKey) GetLastUsedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.LastUsedAt
 	}
 	return nil
 }
 
-func (x *TeamAPIKey) GetRevokedAt() *timestamppb.Timestamp {
+func (x *TenantAPIKey) GetRevokedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.RevokedAt
 	}
 	return nil
 }
 
-func (x *TeamAPIKey) GetCreatedAt() *timestamppb.Timestamp {
+func (x *TenantAPIKey) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreatedAt
 	}
@@ -973,22 +973,22 @@ func (x *TeamAPIKey) GetCreatedAt() *timestamppb.Timestamp {
 
 // PersonalAccessToken represents a user-owned personal access token.
 type PersonalAccessToken struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	TokenPrefix   string                 `protobuf:"bytes,4,opt,name=token_prefix,json=tokenPrefix,proto3" json:"token_prefix,omitempty"`
-	Scopes        []string               `protobuf:"bytes,5,rep,name=scopes,proto3" json:"scopes,omitempty"`
-	ScopedTeamId  string                 `protobuf:"bytes,6,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
-	Environment   string                 `protobuf:"bytes,7,opt,name=environment,proto3" json:"environment,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	GraceEndsAt   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=grace_ends_at,json=graceEndsAt,proto3" json:"grace_ends_at,omitempty"`
-	RotatedFromId string                 `protobuf:"bytes,10,opt,name=rotated_from_id,json=rotatedFromId,proto3" json:"rotated_from_id,omitempty"`
-	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
-	RevokedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	UserId         string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	TokenPrefix    string                 `protobuf:"bytes,4,opt,name=token_prefix,json=tokenPrefix,proto3" json:"token_prefix,omitempty"`
+	Scopes         []string               `protobuf:"bytes,5,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	ScopedTenantId string                 `protobuf:"bytes,6,opt,name=scoped_tenant_id,json=scopedTenantId,proto3" json:"scoped_tenant_id,omitempty"`
+	Environment    string                 `protobuf:"bytes,7,opt,name=environment,proto3" json:"environment,omitempty"`
+	ExpiresAt      *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	GraceEndsAt    *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=grace_ends_at,json=graceEndsAt,proto3" json:"grace_ends_at,omitempty"`
+	RotatedFromId  string                 `protobuf:"bytes,10,opt,name=rotated_from_id,json=rotatedFromId,proto3" json:"rotated_from_id,omitempty"`
+	LastUsedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	RevokedAt      *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
+	CreatedAt      *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PersonalAccessToken) Reset() {
@@ -1056,9 +1056,9 @@ func (x *PersonalAccessToken) GetScopes() []string {
 	return nil
 }
 
-func (x *PersonalAccessToken) GetScopedTeamId() string {
+func (x *PersonalAccessToken) GetScopedTenantId() string {
 	if x != nil {
-		return x.ScopedTeamId
+		return x.ScopedTenantId
 	}
 	return ""
 }
@@ -1379,9 +1379,9 @@ type PendingSignup struct {
 	AuthMethod             string                 `protobuf:"bytes,2,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
 	OauthProvider          string                 `protobuf:"bytes,3,opt,name=oauth_provider,json=oauthProvider,proto3" json:"oauth_provider,omitempty"`
 	SuggestedDisplayName   string                 `protobuf:"bytes,4,opt,name=suggested_display_name,json=suggestedDisplayName,proto3" json:"suggested_display_name,omitempty"`
-	SuggestedTeamName      string                 `protobuf:"bytes,5,opt,name=suggested_team_name,json=suggestedTeamName,proto3" json:"suggested_team_name,omitempty"`
-	TeamMode               SignupTeamMode         `protobuf:"varint,6,opt,name=team_mode,json=teamMode,proto3,enum=memoh.iam.v1.SignupTeamMode" json:"team_mode,omitempty"`
-	InvitedTeamName        string                 `protobuf:"bytes,7,opt,name=invited_team_name,json=invitedTeamName,proto3" json:"invited_team_name,omitempty"`
+	SuggestedTenantName    string                 `protobuf:"bytes,5,opt,name=suggested_tenant_name,json=suggestedTenantName,proto3" json:"suggested_tenant_name,omitempty"`
+	TenantMode             SignupTenantMode       `protobuf:"varint,6,opt,name=tenant_mode,json=tenantMode,proto3,enum=memoh.iam.v1.SignupTenantMode" json:"tenant_mode,omitempty"`
+	InvitedTenantName      string                 `protobuf:"bytes,7,opt,name=invited_tenant_name,json=invitedTenantName,proto3" json:"invited_tenant_name,omitempty"`
 	InvitedRole            string                 `protobuf:"bytes,8,opt,name=invited_role,json=invitedRole,proto3" json:"invited_role,omitempty"`
 	Locale                 string                 `protobuf:"bytes,9,opt,name=locale,proto3" json:"locale,omitempty"`
 	ReturnTo               string                 `protobuf:"bytes,10,opt,name=return_to,json=returnTo,proto3" json:"return_to,omitempty"`
@@ -1449,23 +1449,23 @@ func (x *PendingSignup) GetSuggestedDisplayName() string {
 	return ""
 }
 
-func (x *PendingSignup) GetSuggestedTeamName() string {
+func (x *PendingSignup) GetSuggestedTenantName() string {
 	if x != nil {
-		return x.SuggestedTeamName
+		return x.SuggestedTenantName
 	}
 	return ""
 }
 
-func (x *PendingSignup) GetTeamMode() SignupTeamMode {
+func (x *PendingSignup) GetTenantMode() SignupTenantMode {
 	if x != nil {
-		return x.TeamMode
+		return x.TenantMode
 	}
-	return SignupTeamMode_SIGNUP_TEAM_MODE_UNSPECIFIED
+	return SignupTenantMode_SIGNUP_TENANT_MODE_UNSPECIFIED
 }
 
-func (x *PendingSignup) GetInvitedTeamName() string {
+func (x *PendingSignup) GetInvitedTenantName() string {
 	if x != nil {
-		return x.InvitedTeamName
+		return x.InvitedTenantName
 	}
 	return ""
 }
@@ -1517,8 +1517,8 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x16\n" +
 	"\x06locale\x18\x05 \x01(\tR\x06locale\x12\x16\n" +
-	"\x06status\x18\x06 \x01(\tR\x06status\"\xdb\x02\n" +
-	"\x04Team\x12\x0e\n" +
+	"\x06status\x18\x06 \x01(\tR\x06status\"\xdd\x02\n" +
+	"\x06Tenant\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12!\n" +
 	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12\x1d\n" +
@@ -1529,20 +1529,19 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\x06status\x18\x06 \x01(\tR\x06status\x12=\n" +
 	"\fdelete_after\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\vdeleteAfter\x12\x1c\n" +
 	"\tsuspended\x18\b \x01(\bR\tsuspended\x12=\n" +
-	"\fsuspended_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vsuspendedAt\"\xe5\x01\n" +
-	"\n" +
-	"TeamMember\x12\x17\n" +
-	"\ateam_id\x18\x01 \x01(\tR\x06teamId\x12\x17\n" +
+	"\fsuspended_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vsuspendedAt\"\xeb\x01\n" +
+	"\fTenantMember\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x12\n" +
 	"\x04role\x18\x03 \x01(\tR\x04role\x127\n" +
 	"\tjoined_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bjoinedAt\x12\x14\n" +
 	"\x05email\x18\x05 \x01(\tR\x05email\x12!\n" +
 	"\fdisplay_name\x18\x06 \x01(\tR\vdisplayName\x12\x1f\n" +
 	"\vuser_status\x18\a \x01(\tR\n" +
-	"userStatus\"j\n" +
-	"\x0eTeamMembership\x12&\n" +
-	"\x04team\x18\x01 \x01(\v2\x12.memoh.iam.v1.TeamR\x04team\x120\n" +
-	"\x06member\x18\x02 \x01(\v2\x18.memoh.iam.v1.TeamMemberR\x06member\"\xb7\x02\n" +
+	"userStatus\"t\n" +
+	"\x10TenantMembership\x12,\n" +
+	"\x06tenant\x18\x01 \x01(\v2\x14.memoh.iam.v1.TenantR\x06tenant\x122\n" +
+	"\x06member\x18\x02 \x01(\v2\x1a.memoh.iam.v1.TenantMemberR\x06member\"\xb7\x02\n" +
 	"\aSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12,\n" +
 	"\x12user_agent_summary\x18\x02 \x01(\tR\x10userAgentSummary\x12\x1b\n" +
@@ -1563,10 +1562,10 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\flast_used_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"lastUsedAt\x12'\n" +
 	"\x0fbackup_eligible\x18\x05 \x01(\bR\x0ebackupEligible\x12!\n" +
-	"\fbackup_state\x18\x06 \x01(\bR\vbackupState\"\xc5\x03\n" +
-	"\x0eTeamInvitation\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
-	"\ateam_id\x18\x02 \x01(\tR\x06teamId\x12\x14\n" +
+	"\fbackup_state\x18\x06 \x01(\bR\vbackupState\"\xcb\x03\n" +
+	"\x10TenantInvitation\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x14\n" +
 	"\x05email\x18\x03 \x01(\tR\x05email\x12\x12\n" +
 	"\x04role\x18\x04 \x01(\tR\x04role\x12+\n" +
 	"\x12invited_by_user_id\x18\x05 \x01(\tR\x0finvitedByUserId\x12\x16\n" +
@@ -1580,11 +1579,10 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"created_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xa6\x04\n" +
-	"\n" +
-	"TeamAPIKey\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
-	"\ateam_id\x18\x02 \x01(\tR\x06teamId\x12\x12\n" +
+	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xac\x04\n" +
+	"\fTenantAPIKey\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"key_prefix\x18\x04 \x01(\tR\tkeyPrefix\x12\x16\n" +
@@ -1601,14 +1599,14 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"revoked_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\trevokedAt\x129\n" +
 	"\n" +
-	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xac\x04\n" +
+	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xb0\x04\n" +
 	"\x13PersonalAccessToken\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12!\n" +
 	"\ftoken_prefix\x18\x04 \x01(\tR\vtokenPrefix\x12\x16\n" +
-	"\x06scopes\x18\x05 \x03(\tR\x06scopes\x12$\n" +
-	"\x0escoped_team_id\x18\x06 \x01(\tR\fscopedTeamId\x12 \n" +
+	"\x06scopes\x18\x05 \x03(\tR\x06scopes\x12(\n" +
+	"\x10scoped_tenant_id\x18\x06 \x01(\tR\x0escopedTenantId\x12 \n" +
 	"\venvironment\x18\a \x01(\tR\venvironment\x129\n" +
 	"\n" +
 	"expires_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12>\n" +
@@ -1643,16 +1641,17 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\x03url\x18\x03 \x01(\tR\x03url\"E\n" +
 	"\x15AcceptedLegalDocument\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\"\xa4\x04\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\"\xb2\x04\n" +
 	"\rPendingSignup\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1f\n" +
 	"\vauth_method\x18\x02 \x01(\tR\n" +
 	"authMethod\x12%\n" +
 	"\x0eoauth_provider\x18\x03 \x01(\tR\roauthProvider\x124\n" +
-	"\x16suggested_display_name\x18\x04 \x01(\tR\x14suggestedDisplayName\x12.\n" +
-	"\x13suggested_team_name\x18\x05 \x01(\tR\x11suggestedTeamName\x129\n" +
-	"\tteam_mode\x18\x06 \x01(\x0e2\x1c.memoh.iam.v1.SignupTeamModeR\bteamMode\x12*\n" +
-	"\x11invited_team_name\x18\a \x01(\tR\x0finvitedTeamName\x12!\n" +
+	"\x16suggested_display_name\x18\x04 \x01(\tR\x14suggestedDisplayName\x122\n" +
+	"\x15suggested_tenant_name\x18\x05 \x01(\tR\x13suggestedTenantName\x12?\n" +
+	"\vtenant_mode\x18\x06 \x01(\x0e2\x1e.memoh.iam.v1.SignupTenantModeR\n" +
+	"tenantMode\x12.\n" +
+	"\x13invited_tenant_name\x18\a \x01(\tR\x11invitedTenantName\x12!\n" +
 	"\finvited_role\x18\b \x01(\tR\vinvitedRole\x12\x16\n" +
 	"\x06locale\x18\t \x01(\tR\x06locale\x12\x1b\n" +
 	"\treturn_to\x18\n" +
@@ -1670,13 +1669,13 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\x16InvitationDeliveryMode\x12(\n" +
 	"$INVITATION_DELIVERY_MODE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eINVITATION_DELIVERY_MODE_EMAIL\x10\x01\x12(\n" +
-	"$INVITATION_DELIVERY_MODE_MANUAL_LINK\x10\x02*\xd1\x01\n" +
-	"\x0eSignupTeamMode\x12 \n" +
-	"\x1cSIGNUP_TEAM_MODE_UNSPECIFIED\x10\x00\x12$\n" +
-	" SIGNUP_TEAM_MODE_CREATE_PERSONAL\x10\x01\x12&\n" +
-	"\"SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM\x10\x02\x12'\n" +
-	"#SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE\x10\x03\x12&\n" +
-	"\"SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM\x10\x04B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
+	"$INVITATION_DELIVERY_MODE_MANUAL_LINK\x10\x02*\xe1\x01\n" +
+	"\x10SignupTenantMode\x12\"\n" +
+	"\x1eSIGNUP_TENANT_MODE_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"SIGNUP_TENANT_MODE_CREATE_PERSONAL\x10\x01\x12*\n" +
+	"&SIGNUP_TENANT_MODE_JOIN_INVITED_TENANT\x10\x02\x12)\n" +
+	"%SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE\x10\x03\x12*\n" +
+	"&SIGNUP_TENANT_MODE_JOIN_DEFAULT_TENANT\x10\x04B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
 
 var (
 	file_memoh_iam_v1_types_proto_rawDescOnce sync.Once
@@ -1695,15 +1694,15 @@ var file_memoh_iam_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_memoh_iam_v1_types_proto_goTypes = []any{
 	(AuthOutcome)(0),              // 0: memoh.iam.v1.AuthOutcome
 	(InvitationDeliveryMode)(0),   // 1: memoh.iam.v1.InvitationDeliveryMode
-	(SignupTeamMode)(0),           // 2: memoh.iam.v1.SignupTeamMode
+	(SignupTenantMode)(0),         // 2: memoh.iam.v1.SignupTenantMode
 	(*User)(nil),                  // 3: memoh.iam.v1.User
-	(*Team)(nil),                  // 4: memoh.iam.v1.Team
-	(*TeamMember)(nil),            // 5: memoh.iam.v1.TeamMember
-	(*TeamMembership)(nil),        // 6: memoh.iam.v1.TeamMembership
+	(*Tenant)(nil),                // 4: memoh.iam.v1.Tenant
+	(*TenantMember)(nil),          // 5: memoh.iam.v1.TenantMember
+	(*TenantMembership)(nil),      // 6: memoh.iam.v1.TenantMembership
 	(*Session)(nil),               // 7: memoh.iam.v1.Session
 	(*Passkey)(nil),               // 8: memoh.iam.v1.Passkey
-	(*TeamInvitation)(nil),        // 9: memoh.iam.v1.TeamInvitation
-	(*TeamAPIKey)(nil),            // 10: memoh.iam.v1.TeamAPIKey
+	(*TenantInvitation)(nil),      // 9: memoh.iam.v1.TenantInvitation
+	(*TenantAPIKey)(nil),          // 10: memoh.iam.v1.TenantAPIKey
 	(*PersonalAccessToken)(nil),   // 11: memoh.iam.v1.PersonalAccessToken
 	(*OAuthIdentity)(nil),         // 12: memoh.iam.v1.OAuthIdentity
 	(*PendingEmailChange)(nil),    // 13: memoh.iam.v1.PendingEmailChange
@@ -1714,26 +1713,26 @@ var file_memoh_iam_v1_types_proto_goTypes = []any{
 }
 var file_memoh_iam_v1_types_proto_depIdxs = []int32{
 	17, // 0: memoh.iam.v1.User.created_at:type_name -> google.protobuf.Timestamp
-	17, // 1: memoh.iam.v1.Team.created_at:type_name -> google.protobuf.Timestamp
-	17, // 2: memoh.iam.v1.Team.delete_after:type_name -> google.protobuf.Timestamp
-	17, // 3: memoh.iam.v1.Team.suspended_at:type_name -> google.protobuf.Timestamp
-	17, // 4: memoh.iam.v1.TeamMember.joined_at:type_name -> google.protobuf.Timestamp
-	4,  // 5: memoh.iam.v1.TeamMembership.team:type_name -> memoh.iam.v1.Team
-	5,  // 6: memoh.iam.v1.TeamMembership.member:type_name -> memoh.iam.v1.TeamMember
+	17, // 1: memoh.iam.v1.Tenant.created_at:type_name -> google.protobuf.Timestamp
+	17, // 2: memoh.iam.v1.Tenant.delete_after:type_name -> google.protobuf.Timestamp
+	17, // 3: memoh.iam.v1.Tenant.suspended_at:type_name -> google.protobuf.Timestamp
+	17, // 4: memoh.iam.v1.TenantMember.joined_at:type_name -> google.protobuf.Timestamp
+	4,  // 5: memoh.iam.v1.TenantMembership.tenant:type_name -> memoh.iam.v1.Tenant
+	5,  // 6: memoh.iam.v1.TenantMembership.member:type_name -> memoh.iam.v1.TenantMember
 	17, // 7: memoh.iam.v1.Session.created_at:type_name -> google.protobuf.Timestamp
 	17, // 8: memoh.iam.v1.Session.last_seen_at:type_name -> google.protobuf.Timestamp
 	17, // 9: memoh.iam.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
 	17, // 10: memoh.iam.v1.Passkey.created_at:type_name -> google.protobuf.Timestamp
 	17, // 11: memoh.iam.v1.Passkey.last_used_at:type_name -> google.protobuf.Timestamp
-	17, // 12: memoh.iam.v1.TeamInvitation.expires_at:type_name -> google.protobuf.Timestamp
-	17, // 13: memoh.iam.v1.TeamInvitation.accepted_at:type_name -> google.protobuf.Timestamp
-	17, // 14: memoh.iam.v1.TeamInvitation.created_at:type_name -> google.protobuf.Timestamp
-	17, // 15: memoh.iam.v1.TeamInvitation.updated_at:type_name -> google.protobuf.Timestamp
-	17, // 16: memoh.iam.v1.TeamAPIKey.expires_at:type_name -> google.protobuf.Timestamp
-	17, // 17: memoh.iam.v1.TeamAPIKey.grace_ends_at:type_name -> google.protobuf.Timestamp
-	17, // 18: memoh.iam.v1.TeamAPIKey.last_used_at:type_name -> google.protobuf.Timestamp
-	17, // 19: memoh.iam.v1.TeamAPIKey.revoked_at:type_name -> google.protobuf.Timestamp
-	17, // 20: memoh.iam.v1.TeamAPIKey.created_at:type_name -> google.protobuf.Timestamp
+	17, // 12: memoh.iam.v1.TenantInvitation.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 13: memoh.iam.v1.TenantInvitation.accepted_at:type_name -> google.protobuf.Timestamp
+	17, // 14: memoh.iam.v1.TenantInvitation.created_at:type_name -> google.protobuf.Timestamp
+	17, // 15: memoh.iam.v1.TenantInvitation.updated_at:type_name -> google.protobuf.Timestamp
+	17, // 16: memoh.iam.v1.TenantAPIKey.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 17: memoh.iam.v1.TenantAPIKey.grace_ends_at:type_name -> google.protobuf.Timestamp
+	17, // 18: memoh.iam.v1.TenantAPIKey.last_used_at:type_name -> google.protobuf.Timestamp
+	17, // 19: memoh.iam.v1.TenantAPIKey.revoked_at:type_name -> google.protobuf.Timestamp
+	17, // 20: memoh.iam.v1.TenantAPIKey.created_at:type_name -> google.protobuf.Timestamp
 	17, // 21: memoh.iam.v1.PersonalAccessToken.expires_at:type_name -> google.protobuf.Timestamp
 	17, // 22: memoh.iam.v1.PersonalAccessToken.grace_ends_at:type_name -> google.protobuf.Timestamp
 	17, // 23: memoh.iam.v1.PersonalAccessToken.last_used_at:type_name -> google.protobuf.Timestamp
@@ -1743,7 +1742,7 @@ var file_memoh_iam_v1_types_proto_depIdxs = []int32{
 	17, // 27: memoh.iam.v1.OAuthIdentity.last_used_at:type_name -> google.protobuf.Timestamp
 	17, // 28: memoh.iam.v1.PendingEmailChange.expires_at:type_name -> google.protobuf.Timestamp
 	17, // 29: memoh.iam.v1.PendingEmailChange.created_at:type_name -> google.protobuf.Timestamp
-	2,  // 30: memoh.iam.v1.PendingSignup.team_mode:type_name -> memoh.iam.v1.SignupTeamMode
+	2,  // 30: memoh.iam.v1.PendingSignup.tenant_mode:type_name -> memoh.iam.v1.SignupTenantMode
 	14, // 31: memoh.iam.v1.PendingSignup.required_legal_documents:type_name -> memoh.iam.v1.LegalDocument
 	17, // 32: memoh.iam.v1.PendingSignup.expires_at:type_name -> google.protobuf.Timestamp
 	33, // [33:33] is the sub-list for method output_type

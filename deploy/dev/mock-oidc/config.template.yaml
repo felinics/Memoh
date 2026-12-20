@@ -28,25 +28,25 @@ staticPasswords:
     hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
     username: admin
     userID: 01900000-0000-7000-8000-000000000002
-    name: Team Admin
+    name: Tenant Admin
     emailVerified: true
   - email: admin-2@dev.memoh.ai
     hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
     username: admin-2
     userID: 0194b2fa-1e78-7f4d-9dc7-3d86b3aa7572
-    name: Team Admin 2
+    name: Tenant Admin 2
     emailVerified: true
   - email: member@dev.memoh.ai
     hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
     username: member
     userID: 01900000-0000-7000-8000-000000000003
-    name: Team Member
+    name: Tenant Member
     emailVerified: true
   - email: member-2@dev.memoh.ai
     hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W
     username: member-2
     userID: 019d7283-aa04-7155-b8a4-0726873559ea
-    name: Team Member 2
+    name: Tenant Member 2
     emailVerified: true
   - email: suspended@dev.memoh.ai
     hash: $2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W

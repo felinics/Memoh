@@ -132,13 +132,13 @@ func TestRequireViolationHelpers(t *testing.T) {
 	t.Parallel()
 
 	err := apperr.NewValidator("item.invalid_input", "invalid item").
-		Add("team_id", apperr.ViolationRequired, "team_id is required").
+		Add("tenant_id", apperr.ViolationRequired, "tenant_id is required").
 		AddWithParams("name", apperr.ViolationMaxLength, "name exceeds maximum length", map[string]string{"max": "120"}).
 		Err()
 	wrapped := fmt.Errorf("svc: %w", err)
 
-	v1 := apperrtest.RequireViolation(t, wrapped, "team_id", apperr.ViolationRequired)
-	if v1.Description != "team_id is required" {
+	v1 := apperrtest.RequireViolation(t, wrapped, "tenant_id", apperr.ViolationRequired)
+	if v1.Description != "tenant_id is required" {
 		t.Fatalf("unexpected violation: %+v", v1)
 	}
 	vAny := apperrtest.RequireViolation(t, wrapped, "name", "")
@@ -155,7 +155,7 @@ func TestRequireViolationHelpers(t *testing.T) {
 	}
 
 	expectFatal(t, func(spy *spyTB) {
-		_ = apperrtest.RequireViolation(spy, nil, "team_id", apperr.ViolationRequired)
+		_ = apperrtest.RequireViolation(spy, nil, "tenant_id", apperr.ViolationRequired)
 	}, "got nil")
 	expectFatal(t, func(spy *spyTB) {
 		_ = apperrtest.RequireViolation(spy, wrapped, "missing_field", apperr.ViolationRequired)

@@ -10,7 +10,7 @@ option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1;
 message ResolveAccessRequest {
   string bearer_token = 1;
   string credential_kind = 2;
-  string team_id = 3;
+  string tenant_id = 3;
   repeated string required_permissions = 4;
 }
 
@@ -21,28 +21,28 @@ message ResolveAccessResponse {
   string credential_kind = 4;
   string credential_id = 5;
   string actor_id = 6;
-  string team_id = 7;
+  string tenant_id = 7;
   string user_status = 8;
-  string team_status = 9;
+  string tenant_status = 9;
   repeated string permissions = 10;
   int32 cache_ttl_seconds = 11;
 }
 
-message GetTeamLifecycleStateRequest {
-  // Team identifier (canonical TypeID "tm_...").
-  string team_id = 1;
+message GetTenantLifecycleStateRequest {
+  // Tenant identifier (canonical TypeID "tnt_...").
+  string tenant_id = 1;
 }
 
-message GetTeamLifecycleStateResponse {
-  // True when a team record exists for team_id.
+message GetTenantLifecycleStateResponse {
+  // True when a tenant record exists for tenant_id.
   bool found = 1;
-  // Canonical team TypeID ("tm_...").
-  string team_id = 2;
-  // Team lifecycle status ("ACTIVE", "PENDING_DELETION", or "DELETED"), or empty when not found.
+  // Canonical tenant TypeID ("tnt_...").
+  string tenant_id = 2;
+  // Tenant lifecycle status ("ACTIVE", "PENDING_DELETION", or "DELETED"), or empty when not found.
   string status = 3;
-  // True when the team is currently under administrative suspension.
+  // True when the tenant is currently under administrative suspension.
   bool suspended = 4;
-  // UTC timestamp when the team was suspended, if currently suspended.
+  // UTC timestamp when the tenant was suspended, if currently suspended.
   optional google.protobuf.Timestamp suspended_at = 5;
   // UTC hard-deletion deadline when status is PENDING_DELETION.
   optional google.protobuf.Timestamp delete_after = 6;
@@ -74,14 +74,14 @@ message GetUserLifecycleStateResponse {
 service AuthzService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
 
-  // ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
+  // ResolveAccess verifies a bearer credential and optional tenant_id scope on the internal workload plane.
   rpc ResolveAccess(ResolveAccessRequest) returns (ResolveAccessResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
   }
 
-  // GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
-  rpc GetTeamLifecycleState(GetTeamLifecycleStateRequest) returns (GetTeamLifecycleStateResponse) {
+  // GetTenantLifecycleState reads authoritative tenant lifecycle status without requiring a customer bearer credential.
+  rpc GetTenantLifecycleState(GetTenantLifecycleStateRequest) returns (GetTenantLifecycleStateResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
   }

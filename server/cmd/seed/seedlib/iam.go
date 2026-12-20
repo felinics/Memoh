@@ -19,42 +19,42 @@ const (
 	FounderEmail = "founder@dev.memoh.ai"
 	// FounderName is the display name of the primary seeded owner user.
 	FounderName = "Founder Dev"
-	// AdminUserEmail is the deterministic email of the seeded team admin user.
+	// AdminUserEmail is the deterministic email of the seeded tenant admin user.
 	AdminUserEmail = "admin@dev.memoh.ai"
-	// AdminUserName is the display name of the seeded team admin user.
-	AdminUserName = "Team Admin"
-	// MemberEmail is the deterministic email of the seeded team member user.
+	// AdminUserName is the display name of the seeded tenant admin user.
+	AdminUserName = "Tenant Admin"
+	// MemberEmail is the deterministic email of the seeded tenant member user.
 	MemberEmail = "member@dev.memoh.ai"
-	// MemberName is the display name of the seeded team member user.
-	MemberName = "Team Member"
+	// MemberName is the display name of the seeded tenant member user.
+	MemberName = "Tenant Member"
 	// SuspendedEmail is the deterministic email of the seeded suspended user.
 	SuspendedEmail = "suspended@dev.memoh.ai"
 	// SuspendedName is the display name of the seeded suspended user.
 	SuspendedName = "Suspended User"
 
-	// DevTeamSlug is the slug of the primary active development team.
-	DevTeamSlug = "memoh-dev"
-	// DevTeamName is the display name of the primary active development team.
-	DevTeamName = "Memoh Dev Team"
-	// FreeTeamSlug is the slug of the secondary free-tier development team.
-	FreeTeamSlug = "memoh-free"
-	// FreeTeamName is the display name of the secondary free-tier development team.
-	FreeTeamName = "Memoh Free Team"
-	// SuspendedTeamSlug is the slug of the suspended development team fixture.
-	SuspendedTeamSlug = "memoh-suspended"
-	// SuspendedTeamName is the display name of the suspended development team fixture.
-	SuspendedTeamName = "Memoh Suspended Team"
-	// DeletingTeamSlug is the slug of the pending-deletion team fixture.
-	DeletingTeamSlug = "memoh-deleting"
-	// DeletingTeamName is the display name of the pending-deletion team fixture.
-	DeletingTeamName = "Memoh Deleting Team"
+	// DevTenantSlug is the slug of the primary active development tenant.
+	DevTenantSlug = "memoh-dev"
+	// DevTenantName is the display name of the primary active development tenant.
+	DevTenantName = "Memoh Dev Tenant"
+	// FreeTenantSlug is the slug of the secondary free-tier development tenant.
+	FreeTenantSlug = "memoh-free"
+	// FreeTenantName is the display name of the secondary free-tier development tenant.
+	FreeTenantName = "Memoh Free Tenant"
+	// SuspendedTenantSlug is the slug of the suspended development tenant fixture.
+	SuspendedTenantSlug = "memoh-suspended"
+	// SuspendedTenantName is the display name of the suspended development tenant fixture.
+	SuspendedTenantName = "Memoh Suspended Tenant"
+	// DeletingTenantSlug is the slug of the pending-deletion tenant fixture.
+	DeletingTenantSlug = "memoh-deleting"
+	// DeletingTenantName is the display name of the pending-deletion tenant fixture.
+	DeletingTenantName = "Memoh Deleting Tenant"
 
 	// DevCredentialTTL is the validity duration applied to seeded sessions, PATs, and API keys.
 	DevCredentialTTL = 365 * 24 * time.Hour
 	// RichExtraUserCount is the default rich-profile count of additional customer users.
 	RichExtraUserCount = 22
-	// RichExtraTeamCount is the default rich-profile count of additional customer teams.
-	RichExtraTeamCount = 20
+	// RichExtraTenantCount is the default rich-profile count of additional customer tenants.
+	RichExtraTenantCount = 20
 	// SecurityEventSeedCount is the default rich-profile count of IAM auth security events.
 	SecurityEventSeedCount = 28
 
@@ -64,9 +64,9 @@ const (
 	StatusSuspended = "SUSPENDED"
 	// StatusDeletedTombstone is the tombstoned lifecycle status string for seeded IAM user records.
 	StatusDeletedTombstone = "DELETED_TOMBSTONE"
-	// StatusPendingDeletion is the pending-deletion lifecycle status string for seeded IAM team records.
+	// StatusPendingDeletion is the pending-deletion lifecycle status string for seeded IAM tenant records.
 	StatusPendingDeletion = "PENDING_DELETION"
-	// StatusDeleted is the purged deletion lifecycle status string for seeded IAM team records.
+	// StatusDeleted is the purged deletion lifecycle status string for seeded IAM tenant records.
 	StatusDeleted = "DELETED"
 
 	// DefaultIPMasked is the canonical /24-masked loopback CIDR matching domain.MaskIP("127.0.0.1").
@@ -93,27 +93,27 @@ const (
 var (
 	// FounderUserID is the deterministic UUID of the primary founder user.
 	FounderUserID = DeterministicUUIDv7(0x000, 1)
-	// AdminUserID is the deterministic UUID of the primary team admin user.
+	// AdminUserID is the deterministic UUID of the primary tenant admin user.
 	AdminUserID = DeterministicUUIDv7(0x000, 2)
-	// MemberUserID is the deterministic UUID of the primary team member user.
+	// MemberUserID is the deterministic UUID of the primary tenant member user.
 	MemberUserID = DeterministicUUIDv7(0x000, 3)
 	// SuspendedUserID is the deterministic UUID of the anchor suspended user.
 	SuspendedUserID = DeterministicUUIDv7(0x000, 4)
 
-	// DevTeamID is the deterministic UUID of the primary development team.
-	DevTeamID = DeterministicUUIDv7(0x000, 0x10)
-	// FreeTeamID is the deterministic UUID of the secondary free team.
-	FreeTeamID = DeterministicUUIDv7(0x000, 0x11)
-	// SuspendedTeamID is the deterministic UUID of the suspended team.
-	SuspendedTeamID = DeterministicUUIDv7(0x000, 0x12)
-	// DeletingTeamID is the deterministic UUID of the pending-deletion team.
-	DeletingTeamID = DeterministicUUIDv7(0x000, 0x13)
+	// DevTenantID is the deterministic UUID of the primary development tenant.
+	DevTenantID = DeterministicUUIDv7(0x000, 0x10)
+	// FreeTenantID is the deterministic UUID of the secondary free tenant.
+	FreeTenantID = DeterministicUUIDv7(0x000, 0x11)
+	// SuspendedTenantID is the deterministic UUID of the suspended tenant.
+	SuspendedTenantID = DeterministicUUIDv7(0x000, 0x12)
+	// DeletingTenantID is the deterministic UUID of the pending-deletion tenant.
+	DeletingTenantID = DeterministicUUIDv7(0x000, 0x13)
 
-	founderSessionID = DeterministicUUIDv7(0x100, 1)
-	activePATID      = DeterministicUUIDv7(0x100, 0x11)
-	revokedPATID     = DeterministicUUIDv7(0x100, 0x12)
-	activeTeamKeyID  = DeterministicUUIDv7(0x100, 0x21)
-	revokedTeamKeyID = DeterministicUUIDv7(0x100, 0x22)
+	founderSessionID   = DeterministicUUIDv7(0x100, 1)
+	activePATID        = DeterministicUUIDv7(0x100, 0x11)
+	revokedPATID       = DeterministicUUIDv7(0x100, 0x12)
+	activeTenantKeyID  = DeterministicUUIDv7(0x100, 0x21)
+	revokedTenantKeyID = DeterministicUUIDv7(0x100, 0x22)
 
 	// SeedBaseTimestamp is the fixed anchor timestamp for deterministic historical seed rows.
 	SeedBaseTimestamp = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -124,23 +124,23 @@ var (
 		string(iampub.PermSelfRead),
 		string(notifpub.PermInboxRead),
 		string(notifpub.PermInboxWrite),
-		string(iampub.PermTeamRead),
-		string(iampub.PermTeamWrite),
+		string(iampub.PermTenantRead),
+		string(iampub.PermTenantWrite),
 		string(iampub.PermMemberRead),
 		string(iampub.PermMemberWrite),
 		string(iampub.PermMemberManage),
 		string(iampub.PermInvitationManage),
-		string(iampub.PermTeamKeyManage),
+		string(iampub.PermTenantKeyManage),
 	}
 
-	defaultOwnerTeamKeyScopes = []string{
-		string(iampub.PermTeamRead),
-		string(iampub.PermTeamWrite),
+	defaultOwnerTenantKeyScopes = []string{
+		string(iampub.PermTenantRead),
+		string(iampub.PermTenantWrite),
 		string(iampub.PermMemberRead),
 		string(iampub.PermMemberWrite),
 		string(iampub.PermMemberManage),
 		string(iampub.PermInvitationManage),
-		string(iampub.PermTeamKeyManage),
+		string(iampub.PermTenantKeyManage),
 	}
 )
 
@@ -148,9 +148,9 @@ var (
 type IAMOptions struct {
 	// ExtraPATScopes appends extra permission scopes to seeded owner personal access tokens.
 	ExtraPATScopes []string
-	// ExtraTeamKeyScopes appends extra permission scopes to seeded team API keys.
-	ExtraTeamKeyScopes []string
-	// SingleTenant restricts seeded teams to the primary DevTeamID and records public.iam_instance_state.
+	// ExtraTenantKeyScopes appends extra permission scopes to seeded tenant API keys.
+	ExtraTenantKeyScopes []string
+	// SingleTenant restricts seeded tenants to the primary DevTenantID and records public.iam_instance_state.
 	SingleTenant bool
 	// SeedLocalPasswords writes deterministic OWASP Argon2id password hashes to public.iam_user_passwords
 	// for named interactive accounts (and the anchor suspended user). Leave false for passwordless deployments.
@@ -170,7 +170,7 @@ type IAMOptions struct {
 
 // SeededCustomer describes one named interactive customer account provisioned in both Postgres and Dex.
 type SeededCustomer struct {
-	// Role is the team role in memoh-dev (OWNER, ADMIN, or MEMBER).
+	// Role is the tenant role in memoh-dev (OWNER, ADMIN, or MEMBER).
 	Role string `json:"role"`
 	// Index is the 1-based ordinal within Role.
 	Index int `json:"index"`
@@ -216,13 +216,13 @@ type SeededUser struct {
 	NamedIndex int
 }
 
-// SeededTeam describes any team row persisted by SeedIAMFixtures.
-type SeededTeam struct {
-	// ID is the team UUID.
+// SeededTenant describes any tenant row persisted by SeedIAMFixtures.
+type SeededTenant struct {
+	// ID is the tenant UUID.
 	ID uuid.UUID
-	// Slug is the unique lowercase team slug.
+	// Slug is the unique lowercase tenant slug.
 	Slug string
-	// DisplayName is the team display name.
+	// DisplayName is the tenant display name.
 	DisplayName string
 	// Status is the lifecycle status (ACTIVE, PENDING_DELETION, or DELETED).
 	Status string
@@ -234,15 +234,15 @@ type SeededTeam struct {
 	DeleteAfter *time.Time
 	// OwnerID is the creating owner user UUID.
 	OwnerID uuid.UUID
-	// MemberIDs holds the deterministic ordered member user UUIDs for this team.
+	// MemberIDs holds the deterministic ordered member user UUIDs for this tenant.
 	MemberIDs []uuid.UUID
-	// MemberRoles maps each team member user UUID to their role in this team.
+	// MemberRoles maps each tenant member user UUID to their role in this tenant.
 	MemberRoles map[uuid.UUID]string
 	// CreatedAt is the deterministic creation timestamp.
 	CreatedAt time.Time
 	// UpdatedAt is the deterministic last-updated timestamp.
 	UpdatedAt time.Time
-	// IsAnchor reports whether this team is one of the semantic anchor teams.
+	// IsAnchor reports whether this tenant is one of the semantic anchor tenants.
 	IsAnchor bool
 }
 
@@ -250,19 +250,19 @@ type SeededTeam struct {
 type IAMSummary struct {
 	// FounderID is the primary owner (#1) user UUID.
 	FounderID uuid.UUID
-	// DevTeamID is the primary development team UUID.
-	DevTeamID uuid.UUID
+	// DevTenantID is the primary development tenant UUID.
+	DevTenantID uuid.UUID
 	// CustomerSessionToken is the plaintext primary owner (#1) session cookie token.
 	CustomerSessionToken string
 	// PATToken is the plaintext primary owner (#1) personal access token.
 	PATToken string
-	// TeamAPIKeyToken is the plaintext primary team API key.
-	TeamAPIKeyToken string
+	// TenantAPIKeyToken is the plaintext primary tenant API key.
+	TenantAPIKeyToken string
 	// LocalPassword is the plaintext local development password seeded when IAMOptions.SeedLocalPasswords is true.
 	LocalPassword string
 	// SuspendedEmail is the anchor suspended user email when IncludeSuspendedUser is enabled.
 	SuspendedEmail string
-	// PendingInvitation is the deterministic pending team invitation on memoh-dev when seeded.
+	// PendingInvitation is the deterministic pending tenant invitation on memoh-dev when seeded.
 	PendingInvitation *SeededInvitation
 	// MFAAccount is the deterministic TOTP MFA customer account (admin-2) when seeded.
 	MFAAccount *SeededMFAAccount
@@ -271,31 +271,31 @@ type IAMSummary struct {
 	Customers []SeededCustomer
 	// UsersList lists every user seeded into public.iam_users.
 	UsersList []SeededUser
-	// TeamsList lists every team seeded into public.iam_teams with its member roster.
-	TeamsList []SeededTeam
+	// TenantsList lists every tenant seeded into public.iam_tenants with its member roster.
+	TenantsList []SeededTenant
 	// ExtraUserIDs lists the deterministic UUIDs of generated extra pool users.
 	ExtraUserIDs []uuid.UUID
-	// ExtraTeamIDs lists the deterministic UUIDs of generated extra teams.
-	ExtraTeamIDs []uuid.UUID
+	// ExtraTenantIDs lists the deterministic UUIDs of generated extra tenants.
+	ExtraTenantIDs []uuid.UUID
 	// PATByUser maps each user UUID with a seeded personal access token to its primary PAT UUID.
 	PATByUser map[uuid.UUID]uuid.UUID
-	// TeamAPIKeyByTeam maps each team UUID with a seeded team API key to its primary API key UUID.
-	TeamAPIKeyByTeam map[uuid.UUID]uuid.UUID
+	// TenantAPIKeyByTenant maps each tenant UUID with a seeded tenant API key to its primary API key UUID.
+	TenantAPIKeyByTenant map[uuid.UUID]uuid.UUID
 
 	// Users is the count of seeded users.
 	Users int
-	// Teams is the count of seeded teams.
-	Teams int
-	// Memberships is the count of seeded team membership rows.
+	// Tenants is the count of seeded tenants.
+	Tenants int
+	// Memberships is the count of seeded tenant membership rows.
 	Memberships int
 	// Sessions is the count of seeded customer sessions.
 	Sessions int
 	// OAuthIdentities is the count of seeded customer OIDC external identity links.
 	OAuthIdentities int
-	// Invitations is the count of seeded team invitations.
+	// Invitations is the count of seeded tenant invitations.
 	Invitations int
-	// TeamAPIKeys is the count of seeded team API keys.
-	TeamAPIKeys int
+	// TenantAPIKeys is the count of seeded tenant API keys.
+	TenantAPIKeys int
 	// PATs is the count of seeded personal access tokens.
 	PATs int
 	// SecurityEvents is the count of seeded auth security events.
@@ -308,8 +308,8 @@ type IAMSummary struct {
 	RecoveryCodes int
 }
 
-type iamTeamFixture struct {
-	team    SeededTeam
+type iamTenantFixture struct {
+	tenant  SeededTenant
 	members []iamMemberFixture
 }
 
@@ -328,20 +328,20 @@ type namedCustomerPlan struct {
 }
 
 type iamSeedPlan struct {
-	gen             *Generator
-	spec            CoreSpec
-	refNow          time.Time
-	named           []namedCustomerPlan
-	users           []SeededUser
-	usersByID       map[uuid.UUID]SeededUser
-	extraUsers      []SeededUser
-	activeExtraPool []SeededUser
-	teams           []iamTeamFixture
-	extraTeamIDs    []uuid.UUID
-	userPrimaryTeam map[uuid.UUID]uuid.UUID
+	gen               *Generator
+	spec              CoreSpec
+	refNow            time.Time
+	named             []namedCustomerPlan
+	users             []SeededUser
+	usersByID         map[uuid.UUID]SeededUser
+	extraUsers        []SeededUser
+	activeExtraPool   []SeededUser
+	tenants           []iamTenantFixture
+	extraTenantIDs    []uuid.UUID
+	userPrimaryTenant map[uuid.UUID]uuid.UUID
 }
 
-type extraTeamLifecycleKind struct {
+type extraTenantLifecycleKind struct {
 	status    string
 	suspended bool
 }
@@ -351,8 +351,8 @@ func RichExtraUserID(index uint32) uuid.UUID {
 	return DeterministicUUIDv7(0x001, index)
 }
 
-// RichExtraTeamID returns the deterministic UUID for the 1-based extra rich-profile team index.
-func RichExtraTeamID(index uint32) uuid.UUID {
+// RichExtraTenantID returns the deterministic UUID for the 1-based extra rich-profile tenant index.
+func RichExtraTenantID(index uint32) uuid.UUID {
 	return DeterministicUUIDv7(0x002, index)
 }
 
@@ -367,8 +367,8 @@ func PlanNamedCustomers(spec CoreSpec) []SeededCustomer {
 	return out
 }
 
-// SeedIAMFixtures idempotently populates parameterized IAM users, teams, memberships, OIDC links,
-// sessions, PATs, team API keys, invitations, and security events.
+// SeedIAMFixtures idempotently populates parameterized IAM users, tenants, memberships, OIDC links,
+// sessions, PATs, tenant API keys, invitations, and security events.
 func SeedIAMFixtures(
 	ctx context.Context,
 	conns Conns,
@@ -404,7 +404,7 @@ func seedIAMCoreApp(
 	plan := buildIAMSeedPlan(spec, refNow, opts)
 	summary := newIAMSummaryFromPlan(plan)
 
-	if err := persistIAMUsersAndTeams(ctx, tx, plan, opts, &summary); err != nil {
+	if err := persistIAMUsersAndTenants(ctx, tx, plan, opts, &summary); err != nil {
 		return IAMSummary{}, err
 	}
 	if err := seedIAMCustomerResources(ctx, tx, plan, credEnv, opts, &summary); err != nil {
@@ -425,19 +425,19 @@ func buildIAMSeedPlan(spec CoreSpec, refNow time.Time, opts IAMOptions) iamSeedP
 	for _, u := range users {
 		usersByID[u.ID] = u
 	}
-	teams, extraTeamIDs, primaryTeam := buildTeamPool(gen, spec, anchor, opts.SingleTenant, named, activeExtra, usersByID)
+	tenants, extraTenantIDs, primaryTenant := buildTenantPool(gen, spec, anchor, opts.SingleTenant, named, activeExtra, usersByID)
 	return iamSeedPlan{
-		gen:             gen,
-		spec:            spec,
-		refNow:          anchor,
-		named:           named,
-		users:           users,
-		usersByID:       usersByID,
-		extraUsers:      extraUsers,
-		activeExtraPool: activeExtra,
-		teams:           teams,
-		extraTeamIDs:    extraTeamIDs,
-		userPrimaryTeam: primaryTeam,
+		gen:               gen,
+		spec:              spec,
+		refNow:            anchor,
+		named:             named,
+		users:             users,
+		usersByID:         usersByID,
+		extraUsers:        extraUsers,
+		activeExtraPool:   activeExtra,
+		tenants:           tenants,
+		extraTenantIDs:    extraTenantIDs,
+		userPrimaryTenant: primaryTenant,
 	}
 }
 
@@ -446,10 +446,10 @@ func newIAMSummaryFromPlan(plan iamSeedPlan) IAMSummary {
 	for _, n := range plan.named {
 		customers = append(customers, n.customer)
 	}
-	teamsList := make([]SeededTeam, 0, len(plan.teams))
+	tenantsList := make([]SeededTenant, 0, len(plan.tenants))
 	memberTotal := 0
-	for _, tf := range plan.teams {
-		teamsList = append(teamsList, tf.team)
+	for _, tf := range plan.tenants {
+		tenantsList = append(tenantsList, tf.tenant)
 		memberTotal += len(tf.members)
 	}
 	extraUserIDs := make([]uuid.UUID, 0, len(plan.extraUsers))
@@ -462,23 +462,23 @@ func newIAMSummaryFromPlan(plan iamSeedPlan) IAMSummary {
 	}
 	return IAMSummary{
 		FounderID:            plan.named[0].customer.UserID,
-		DevTeamID:            plan.teams[0].team.ID,
+		DevTenantID:          plan.tenants[0].tenant.ID,
 		CustomerSessionToken: plan.named[0].customer.SessionToken,
 		SuspendedEmail:       suspendedEmail,
 		Customers:            customers,
 		UsersList:            slices.Clone(plan.users),
-		TeamsList:            teamsList,
+		TenantsList:          tenantsList,
 		ExtraUserIDs:         extraUserIDs,
-		ExtraTeamIDs:         slices.Clone(plan.extraTeamIDs),
+		ExtraTenantIDs:       slices.Clone(plan.extraTenantIDs),
 		PATByUser:            make(map[uuid.UUID]uuid.UUID, len(plan.users)),
-		TeamAPIKeyByTeam:     make(map[uuid.UUID]uuid.UUID, len(plan.teams)),
+		TenantAPIKeyByTenant: make(map[uuid.UUID]uuid.UUID, len(plan.tenants)),
 		Users:                len(plan.users),
-		Teams:                len(plan.teams),
+		Tenants:              len(plan.tenants),
 		Memberships:          memberTotal,
 	}
 }
 
-func persistIAMUsersAndTeams(
+func persistIAMUsersAndTenants(
 	ctx context.Context,
 	tx pgx.Tx,
 	plan iamSeedPlan,
@@ -490,13 +490,13 @@ func persistIAMUsersAndTeams(
 			return err
 		}
 	}
-	for _, tm := range plan.teams {
-		if err := insertIAMTeamAndMembers(ctx, tx, tm); err != nil {
+	for _, tm := range plan.tenants {
+		if err := insertIAMTenantAndMembers(ctx, tx, tm); err != nil {
 			return err
 		}
 	}
 	if opts.SingleTenant {
-		return insertIAMInstanceState(ctx, tx, summary.DevTeamID, plan.teams[0].team.CreatedAt)
+		return insertIAMInstanceState(ctx, tx, summary.DevTenantID, plan.tenants[0].tenant.CreatedAt)
 	}
 	return nil
 }
@@ -604,17 +604,17 @@ func buildUserPool(
 			UpdatedAt:            suspRevoked,
 		})
 	}
-	extra, activeExtra := buildExtraUsers(gen, spec.Actors.ExtraUsers, spec.Actors.ExtraTeams, refNow)
+	extra, activeExtra := buildExtraUsers(gen, spec.Actors.ExtraUsers, spec.Actors.ExtraTenants, refNow)
 	users = append(users, extra...)
 	return users, extra, activeExtra
 }
 
-func buildExtraUsers(gen *Generator, count, extraTeamCount int, refNow time.Time) ([]SeededUser, []SeededUser) {
+func buildExtraUsers(gen *Generator, count, extraTenantCount int, refNow time.Time) ([]SeededUser, []SeededUser) {
 	if count <= 0 {
 		return nil, nil
 	}
 	tombstoneCount, suspendedCount := extraUserStatusCounts(count)
-	times := extraUserTimestamps(refNow, count, extraTeamCount)
+	times := extraUserTimestamps(refNow, count, extraTenantCount)
 	statuses := assignNonActiveUserStatuses(times, refNow, tombstoneCount, suspendedCount)
 
 	extra := make([]SeededUser, 0, count)
@@ -663,10 +663,10 @@ func buildOneExtraUser(gen *Generator, i int, status string, baseTime, refNow ti
 	}
 }
 
-func extraUserTimestamps(refNow time.Time, userCount, teamCount int) []time.Time {
+func extraUserTimestamps(refNow time.Time, userCount, tenantCount int) []time.Time {
 	paired := userCount
-	if teamCount > 0 && teamCount < userCount {
-		paired = teamCount
+	if tenantCount > 0 && tenantCount < userCount {
+		paired = tenantCount
 	}
 	times := make([]time.Time, userCount)
 	pairedTimes := SpreadTimestamps(refNow, paired, min(max(2, paired/6), 18), 30)
@@ -748,7 +748,7 @@ func extraUserStatusCounts(total int) (int, int) {
 	return tombstones, suspended
 }
 
-func buildTeamPool(
+func buildTenantPool(
 	gen *Generator,
 	spec CoreSpec,
 	refNow time.Time,
@@ -756,32 +756,32 @@ func buildTeamPool(
 	named []namedCustomerPlan,
 	activeExtra []SeededUser,
 	usersByID map[uuid.UUID]SeededUser,
-) ([]iamTeamFixture, []uuid.UUID, map[uuid.UUID]uuid.UUID) {
-	devTeamID := DevTeamID
+) ([]iamTenantFixture, []uuid.UUID, map[uuid.UUID]uuid.UUID) {
+	devTenantID := DevTenantID
 	if !gen.IsDefaultSeed() {
-		devTeamID = gen.UUID("team-anchor", DevTeamSlug)
+		devTenantID = gen.UUID("tenant-anchor", DevTenantSlug)
 	}
 	founderID := named[0].customer.UserID
 	devCreatedAt := named[0].createdAt
-	devMembers := buildDevTeamMembers(named, activeExtra, devCreatedAt, refNow, singleTenant)
-	teams := []iamTeamFixture{
-		makeTeamFixture(devTeamID, DevTeamSlug, DevTeamName, StatusActive, nil, nil, founderID, devCreatedAt, devCreatedAt, true, devMembers),
+	devMembers := buildDevTenantMembers(named, activeExtra, devCreatedAt, refNow, singleTenant)
+	tenants := []iamTenantFixture{
+		makeTenantFixture(devTenantID, DevTenantSlug, DevTenantName, StatusActive, nil, nil, founderID, devCreatedAt, devCreatedAt, true, devMembers),
 	}
 	if singleTenant {
-		return teams, nil, indexUserPrimaryTeams(teams)
+		return tenants, nil, indexUserPrimaryTenants(tenants)
 	}
 	if spec.Profile != ProfileMinimal {
-		teams = append(teams, buildSemanticAnchorTeams(gen, named, activeExtra, refNow)...)
+		tenants = append(tenants, buildSemanticAnchorTenants(gen, named, activeExtra, refNow)...)
 	}
-	extraTeams, extraIDs := buildExtraTeams(gen, spec.Actors.ExtraTeams, refNow, named, activeExtra, usersByID)
-	teams = append(teams, extraTeams...)
-	return teams, extraIDs, indexUserPrimaryTeams(teams)
+	extraTenants, extraIDs := buildExtraTenants(gen, spec.Actors.ExtraTenants, refNow, named, activeExtra, usersByID)
+	tenants = append(tenants, extraTenants...)
+	return tenants, extraIDs, indexUserPrimaryTenants(tenants)
 }
 
-func buildDevTeamMembers(
+func buildDevTenantMembers(
 	named []namedCustomerPlan,
 	activeExtra []SeededUser,
-	teamCreatedAt, refNow time.Time,
+	tenantCreatedAt, refNow time.Time,
 	singleTenant bool,
 ) []iamMemberFixture {
 	extraCap := min(11, len(activeExtra))
@@ -790,15 +790,15 @@ func buildDevTeamMembers(
 	}
 	members := make([]iamMemberFixture, 0, len(named)+extraCap)
 	for i, n := range named {
-		// Enforce the sole-owner team invariant: only founder (#1) holds OWNER on memoh-dev;
+		// Enforce the sole-owner tenant invariant: only founder (#1) holds OWNER on memoh-dev;
 		// additional named owner actors (founder-2, founder-3, ...) join memoh-dev as ADMIN.
 		role := n.customer.Role
 		if role == string(iampub.RoleOwner) && n.customer.Index > 1 {
 			role = string(iampub.RoleAdmin)
 		}
-		joinedAt := teamCreatedAt
+		joinedAt := tenantCreatedAt
 		if i > 0 {
-			joinedAt = ClampBefore(MaxTime(teamCreatedAt.Add(time.Duration(i)*time.Hour), n.createdAt.Add(5*time.Minute)), refNow.Add(-2*time.Minute))
+			joinedAt = ClampBefore(MaxTime(tenantCreatedAt.Add(time.Duration(i)*time.Hour), n.createdAt.Add(5*time.Minute)), refNow.Add(-2*time.Minute))
 		}
 		members = append(members, iamMemberFixture{
 			userID:   n.customer.UserID,
@@ -811,7 +811,7 @@ func buildDevTeamMembers(
 		if i < 2 {
 			role = string(iampub.RoleAdmin)
 		}
-		joinedAt := ClampBefore(MaxTime(teamCreatedAt.Add(time.Duration(i+1)*time.Hour), activeExtra[i].CreatedAt.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
+		joinedAt := ClampBefore(MaxTime(tenantCreatedAt.Add(time.Duration(i+1)*time.Hour), activeExtra[i].CreatedAt.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
 		members = append(members, iamMemberFixture{
 			userID:   activeExtra[i].ID,
 			role:     role,
@@ -821,12 +821,12 @@ func buildDevTeamMembers(
 	return members
 }
 
-func buildSemanticAnchorTeams(
+func buildSemanticAnchorTenants(
 	gen *Generator,
 	named []namedCustomerPlan,
 	activeExtra []SeededUser,
 	refNow time.Time,
-) []iamTeamFixture {
+) []iamTenantFixture {
 	founderID := named[0].customer.UserID
 	freeCreated := refNow.Add(-34 * 24 * time.Hour)
 	suspCreated := refNow.Add(-33 * 24 * time.Hour)
@@ -835,11 +835,11 @@ func buildSemanticAnchorTeams(
 	suspendedAt := refNow.Add(-2 * time.Hour)
 	delUpdated := refNow.Add(-1 * time.Hour)
 
-	freeID, suspID, delID := FreeTeamID, SuspendedTeamID, DeletingTeamID
+	freeID, suspID, delID := FreeTenantID, SuspendedTenantID, DeletingTenantID
 	if !gen.IsDefaultSeed() {
-		freeID = gen.UUID("team-anchor", FreeTeamSlug)
-		suspID = gen.UUID("team-anchor", SuspendedTeamSlug)
-		delID = gen.UUID("team-anchor", DeletingTeamSlug)
+		freeID = gen.UUID("tenant-anchor", FreeTenantSlug)
+		suspID = gen.UUID("tenant-anchor", SuspendedTenantSlug)
+		delID = gen.UUID("tenant-anchor", DeletingTenantSlug)
 	}
 
 	freeMembers := []iamMemberFixture{{userID: founderID, role: string(iampub.RoleOwner), joinedAt: freeCreated}}
@@ -864,56 +864,56 @@ func buildSemanticAnchorTeams(
 		delMembers = append(delMembers, iamMemberFixture{userID: activeExtra[1].ID, role: string(iampub.RoleMember), joinedAt: joined})
 	}
 
-	return []iamTeamFixture{
-		makeTeamFixture(freeID, FreeTeamSlug, FreeTeamName, StatusActive, nil, nil, founderID, freeCreated, freeCreated, true, freeMembers),
-		makeTeamFixture(suspID, SuspendedTeamSlug, SuspendedTeamName, StatusActive, &suspendedAt, nil, founderID, suspCreated, suspendedAt, true, suspMembers),
-		makeTeamFixture(delID, DeletingTeamSlug, DeletingTeamName, StatusPendingDeletion, nil, &deleteAfter, founderID, delCreated, delUpdated, true, delMembers),
+	return []iamTenantFixture{
+		makeTenantFixture(freeID, FreeTenantSlug, FreeTenantName, StatusActive, nil, nil, founderID, freeCreated, freeCreated, true, freeMembers),
+		makeTenantFixture(suspID, SuspendedTenantSlug, SuspendedTenantName, StatusActive, &suspendedAt, nil, founderID, suspCreated, suspendedAt, true, suspMembers),
+		makeTenantFixture(delID, DeletingTenantSlug, DeletingTenantName, StatusPendingDeletion, nil, &deleteAfter, founderID, delCreated, delUpdated, true, delMembers),
 	}
 }
 
-func buildExtraTeams(
+func buildExtraTenants(
 	gen *Generator,
 	count int,
 	refNow time.Time,
 	named []namedCustomerPlan,
 	activeExtra []SeededUser,
 	usersByID map[uuid.UUID]SeededUser,
-) ([]iamTeamFixture, []uuid.UUID) {
+) ([]iamTenantFixture, []uuid.UUID) {
 	if count <= 0 {
 		return nil, nil
 	}
-	deletedCount, pendingCount, suspendedCount := extraTeamStatusCounts(count)
+	deletedCount, pendingCount, suspendedCount := extraTenantStatusCounts(count)
 	activePool := collectActiveUserIDs(named, activeExtra)
-	rng := gen.RNG("team-members")
+	rng := gen.RNG("tenant-members")
 	founderID := named[0].customer.UserID
 	baseTimes := SpreadTimestamps(refNow, count, min(max(2, count/6), 18), 30)
-	lifecycles := assignExtraTeamLifecycles(baseTimes, refNow, deletedCount, pendingCount, suspendedCount)
+	lifecycles := assignExtraTenantLifecycles(baseTimes, refNow, deletedCount, pendingCount, suspendedCount)
 
-	teams := make([]iamTeamFixture, 0, count)
+	tenants := make([]iamTenantFixture, 0, count)
 	ids := make([]uuid.UUID, 0, count)
 	usedOwners := make(map[uuid.UUID]struct{}, count)
 	for i := range count {
 		idx := i + 1
-		teamID := extraTeamUUID(gen, idx)
-		ownerID := pickExtraTeamOwner(i, baseTimes[i], activeExtra, named, usedOwners)
-		createdAt, updatedAt, suspendedAt, deleteAfter := resolveExtraTeamTiming(i, baseTimes[i], usersByID[ownerID].CreatedAt, lifecycles[i], refNow)
-		members := buildExtraTeamRoster(rng, i, ownerID, founderID, activePool, usersByID, createdAt, refNow)
-		tf := makeTeamFixture(
-			teamID,
-			fmt.Sprintf("extra-team-%02d", idx),
-			fmt.Sprintf("Extra Team %02d", idx),
+		tenantID := extraTenantUUID(gen, idx)
+		ownerID := pickExtraTenantOwner(i, baseTimes[i], activeExtra, named, usedOwners)
+		createdAt, updatedAt, suspendedAt, deleteAfter := resolveExtraTenantTiming(i, baseTimes[i], usersByID[ownerID].CreatedAt, lifecycles[i], refNow)
+		members := buildExtraTenantRoster(rng, i, ownerID, founderID, activePool, usersByID, createdAt, refNow)
+		tf := makeTenantFixture(
+			tenantID,
+			fmt.Sprintf("extra-tenant-%02d", idx),
+			fmt.Sprintf("Extra Tenant %02d", idx),
 			lifecycles[i].status, suspendedAt, deleteAfter, ownerID, createdAt, updatedAt, false, members,
 		)
-		teams = append(teams, tf)
-		ids = append(ids, teamID)
+		tenants = append(tenants, tf)
+		ids = append(ids, tenantID)
 	}
-	return teams, ids
+	return tenants, ids
 }
 
-func resolveExtraTeamTiming(
+func resolveExtraTenantTiming(
 	i int,
 	baseTime, ownerCreated time.Time,
-	lc extraTeamLifecycleKind,
+	lc extraTenantLifecycleKind,
 	refNow time.Time,
 ) (time.Time, time.Time, *time.Time, *time.Time) {
 	createdAt := ClampBefore(MaxTime(baseTime.Add(20*time.Minute), ownerCreated.Add(10*time.Minute)), refNow.Add(-2*time.Minute))
@@ -936,7 +936,7 @@ func resolveExtraTeamTiming(
 	return createdAt, updatedAt, suspendedAt, deleteAfter
 }
 
-func extraTeamStatusCounts(total int) (int, int, int) {
+func extraTenantStatusCounts(total int) (int, int, int) {
 	deleted := 0
 	if total >= 8 {
 		deleted = max(1, total/15)
@@ -955,11 +955,11 @@ func extraTeamStatusCounts(total int) (int, int, int) {
 	return deleted, pending, suspended
 }
 
-func assignExtraTeamLifecycles(baseTimes []time.Time, refNow time.Time, deletedCount, pendingCount, suspendedCount int) []extraTeamLifecycleKind {
+func assignExtraTenantLifecycles(baseTimes []time.Time, refNow time.Time, deletedCount, pendingCount, suspendedCount int) []extraTenantLifecycleKind {
 	total := len(baseTimes)
-	out := make([]extraTeamLifecycleKind, total)
+	out := make([]extraTenantLifecycleKind, total)
 	for i := range out {
-		out[i] = extraTeamLifecycleKind{status: StatusActive}
+		out[i] = extraTenantLifecycleKind{status: StatusActive}
 	}
 	candidates := olderSlotIndices(baseTimes, refNow, 24*time.Hour, deletedCount+pendingCount+suspendedCount)
 	pos := 0
@@ -967,29 +967,29 @@ func assignExtraTeamLifecycles(baseTimes []time.Time, refNow time.Time, deletedC
 		if pos >= len(candidates) {
 			break
 		}
-		out[candidates[pos]] = extraTeamLifecycleKind{status: StatusDeleted}
+		out[candidates[pos]] = extraTenantLifecycleKind{status: StatusDeleted}
 		pos++
 	}
 	for range pendingCount {
 		if pos >= len(candidates) {
 			break
 		}
-		out[candidates[pos]] = extraTeamLifecycleKind{status: StatusPendingDeletion}
+		out[candidates[pos]] = extraTenantLifecycleKind{status: StatusPendingDeletion}
 		pos++
 	}
 	for range suspendedCount {
 		if pos >= len(candidates) {
 			break
 		}
-		out[candidates[pos]] = extraTeamLifecycleKind{status: StatusActive, suspended: true}
+		out[candidates[pos]] = extraTenantLifecycleKind{status: StatusActive, suspended: true}
 		pos++
 	}
 	return out
 }
 
-func buildExtraTeamRoster(
+func buildExtraTenantRoster(
 	rng interface{ IntN(int) int },
-	teamIdx int,
+	tenantIdx int,
 	ownerID, founderID uuid.UUID,
 	activePool []uuid.UUID,
 	usersByID map[uuid.UUID]SeededUser,
@@ -998,11 +998,11 @@ func buildExtraTeamRoster(
 	seen := map[uuid.UUID]struct{}{ownerID: {}}
 	members := []iamMemberFixture{{userID: ownerID, role: string(iampub.RoleOwner), joinedAt: createdAt}}
 
-	// Keep Founder attached to the first 8 extra teams so user team listings paginate cleanly.
-	if teamIdx < 8 {
+	// Keep Founder attached to the first 8 extra tenants so user tenant listings paginate cleanly.
+	if tenantIdx < 8 {
 		if _, dup := seen[founderID]; !dup {
 			role := string(iampub.RoleAdmin)
-			if teamIdx%2 == 1 {
+			if tenantIdx%2 == 1 {
 				role = string(iampub.RoleMember)
 			}
 			joinedAt := ClampBefore(MaxTime(createdAt.Add(15*time.Minute), usersByID[founderID].CreatedAt.Add(10*time.Minute)), refNow.Add(-time.Minute))
@@ -1010,8 +1010,8 @@ func buildExtraTeamRoster(
 			seen[founderID] = struct{}{}
 		}
 	}
-	// Every 5th extra team (after index 0) stays a solo-owner team; all others get 2..5 members.
-	if teamIdx > 0 && teamIdx%5 == 0 {
+	// Every 5th extra tenant (after index 0) stays a solo-owner tenant; all others get 2..5 members.
+	if tenantIdx > 0 && tenantIdx%5 == 0 {
 		return members
 	}
 	targetSize := min(len(activePool), 2+rng.IntN(4))
@@ -1040,7 +1040,7 @@ func buildExtraTeamRoster(
 	return members
 }
 
-func makeTeamFixture(
+func makeTenantFixture(
 	id uuid.UUID,
 	slug, displayName, status string,
 	suspendedAt, deleteAfter *time.Time,
@@ -1048,15 +1048,15 @@ func makeTeamFixture(
 	createdAt, updatedAt time.Time,
 	isAnchor bool,
 	members []iamMemberFixture,
-) iamTeamFixture {
+) iamTenantFixture {
 	memberIDs := make([]uuid.UUID, 0, len(members))
 	memberRoles := make(map[uuid.UUID]string, len(members))
 	for _, m := range members {
 		memberIDs = append(memberIDs, m.userID)
 		memberRoles[m.userID] = m.role
 	}
-	return iamTeamFixture{
-		team: SeededTeam{
+	return iamTenantFixture{
+		tenant: SeededTenant{
 			ID:          id,
 			Slug:        slug,
 			DisplayName: displayName,
@@ -1092,15 +1092,15 @@ func insertIAMUser(ctx context.Context, tx pgx.Tx, u SeededUser) error {
 	return nil
 }
 
-func insertIAMInstanceState(ctx context.Context, tx pgx.Tx, defaultTeamID uuid.UUID, initializedAt time.Time) error {
-	if _, err := tx.Exec(ctx, `SELECT set_config('app.team_id', '', true), set_config('app.global_tx', 'on', true)`); err != nil {
+func insertIAMInstanceState(ctx context.Context, tx pgx.Tx, defaultTenantID uuid.UUID, initializedAt time.Time) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', '', true), set_config('app.global_tx', 'on', true)`); err != nil {
 		return fmt.Errorf("set iam_instance_state global tx scope: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO public.iam_instance_state (singleton, default_team_id, initialized_at)
+		INSERT INTO public.iam_instance_state (singleton, default_tenant_id, initialized_at)
 		VALUES (true, $1, $2)
 		ON CONFLICT (singleton) DO NOTHING`,
-		defaultTeamID, initializedAt,
+		defaultTenantID, initializedAt,
 	); err != nil {
 		return fmt.Errorf("insert iam_instance_state: %w", err)
 	}
@@ -1110,34 +1110,34 @@ func insertIAMInstanceState(ctx context.Context, tx pgx.Tx, defaultTeamID uuid.U
 	return nil
 }
 
-func insertIAMTeamAndMembers(ctx context.Context, tx pgx.Tx, tf iamTeamFixture) error {
-	tm := tf.team
+func insertIAMTenantAndMembers(ctx context.Context, tx pgx.Tx, tf iamTenantFixture) error {
+	tm := tf.tenant
 	updatedAt := tm.UpdatedAt
 	if updatedAt.IsZero() {
 		updatedAt = tm.CreatedAt
 	}
 	if _, err := tx.Exec(ctx,
-		`SELECT set_config('app.team_id', $1, true), set_config('app.actor_id', $2, true)`,
+		`SELECT set_config('app.tenant_id', $1, true), set_config('app.actor_id', $2, true)`,
 		tm.ID.String(), tm.OwnerID.String(),
 	); err != nil {
-		return fmt.Errorf("set team rls scope %s: %w", tm.Slug, err)
+		return fmt.Errorf("set tenant rls scope %s: %w", tm.Slug, err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO public.iam_teams (id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at)
+		INSERT INTO public.iam_tenants (id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT DO NOTHING`,
 		tm.ID, tm.Slug, tm.DisplayName, tm.Status, tm.SuspendedAt, tm.DeleteAfter, tm.OwnerID, tm.CreatedAt, updatedAt,
 	); err != nil {
-		return fmt.Errorf("insert iam team %s: %w", tm.Slug, err)
+		return fmt.Errorf("insert iam tenant %s: %w", tm.Slug, err)
 	}
 	for _, m := range tf.members {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO public.iam_team_members (team_id, user_id, role, joined_at)
+			INSERT INTO public.iam_tenant_members (tenant_id, user_id, role, joined_at)
 			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (team_id, user_id) DO NOTHING`,
+			ON CONFLICT (tenant_id, user_id) DO NOTHING`,
 			tm.ID, m.userID, m.role, m.joinedAt,
 		); err != nil {
-			return fmt.Errorf("insert team member %s/%s: %w", tm.Slug, m.userID, err)
+			return fmt.Errorf("insert tenant member %s/%s: %w", tm.Slug, m.userID, err)
 		}
 	}
 	return nil
@@ -1150,11 +1150,11 @@ func extraUserUUID(gen *Generator, idx int) uuid.UUID {
 	return gen.UUID("extra-user", strconv.Itoa(idx))
 }
 
-func extraTeamUUID(gen *Generator, idx int) uuid.UUID {
+func extraTenantUUID(gen *Generator, idx int) uuid.UUID {
 	if gen.IsDefaultSeed() && idx > 0 {
-		return RichExtraTeamID(uint32(idx)) //nolint:gosec // idx is validated within [1, MaxSpecCount].
+		return RichExtraTenantID(uint32(idx)) //nolint:gosec // idx is validated within [1, MaxSpecCount].
 	}
-	return gen.UUID("extra-team", strconv.Itoa(idx))
+	return gen.UUID("extra-tenant", strconv.Itoa(idx))
 }
 
 func roleLowerKey(role string) string {
@@ -1188,14 +1188,14 @@ func collectActiveUserIDs(named []namedCustomerPlan, activeExtra []SeededUser) [
 	return out
 }
 
-func pickExtraTeamOwner(
-	teamIdx int,
+func pickExtraTenantOwner(
+	tenantIdx int,
 	baseTime time.Time,
 	activeExtra []SeededUser,
 	named []namedCustomerPlan,
 	usedOwners map[uuid.UUID]struct{},
 ) uuid.UUID {
-	// Choose only an active owner created at or before baseTime so team creation timestamps
+	// Choose only an active owner created at or before baseTime so tenant creation timestamps
 	// never get pulled forward across time-window boundaries.
 	var eligible []SeededUser
 	for _, u := range activeExtra {
@@ -1210,23 +1210,23 @@ func pickExtraTeamOwner(
 				return u.ID
 			}
 		}
-		return eligible[teamIdx%len(eligible)].ID
+		return eligible[tenantIdx%len(eligible)].ID
 	}
-	return named[teamIdx%len(named)].customer.UserID
+	return named[tenantIdx%len(named)].customer.UserID
 }
 
-func indexUserPrimaryTeams(teams []iamTeamFixture) map[uuid.UUID]uuid.UUID {
-	out := make(map[uuid.UUID]uuid.UUID, len(teams)*2)
-	for _, tf := range teams {
-		if tf.team.Status != StatusActive || tf.team.Suspended {
+func indexUserPrimaryTenants(tenants []iamTenantFixture) map[uuid.UUID]uuid.UUID {
+	out := make(map[uuid.UUID]uuid.UUID, len(tenants)*2)
+	for _, tf := range tenants {
+		if tf.tenant.Status != StatusActive || tf.tenant.Suspended {
 			continue
 		}
-		if _, exists := out[tf.team.OwnerID]; !exists {
-			out[tf.team.OwnerID] = tf.team.ID
+		if _, exists := out[tf.tenant.OwnerID]; !exists {
+			out[tf.tenant.OwnerID] = tf.tenant.ID
 		}
 		for _, m := range tf.members {
 			if _, exists := out[m.userID]; !exists {
-				out[m.userID] = tf.team.ID
+				out[m.userID] = tf.tenant.ID
 			}
 		}
 	}

@@ -8,7 +8,7 @@ import {
   useLogoutMutation,
   useMeQuery,
   usePortalAccess,
-  useSwitchTeam,
+  useSwitchTenant,
   useUnreadCountQuery,
 } from '#shared/auth/useAuth';
 import {
@@ -29,7 +29,7 @@ export interface AppShellSlotContext {
   readonly closeSettings: () => void;
   readonly capabilities: SiteCapabilities | undefined;
   readonly currentRole: string | undefined;
-  readonly activeTeamId: string | null;
+  readonly activeTenantId: string | null;
 }
 
 export interface AppShellSettingsContext extends AppShellSlotContext {
@@ -54,8 +54,8 @@ export interface AppShellFrameProps {
   readonly extraOverlays?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
   /** Optional main region override; defaults to TanStack Router <Outlet />. */
   readonly children?: ReactNode;
-  /** Optional hook invoked when switching teams from the shell. */
-  readonly onTeamChanged?: (teamId: string) => void;
+  /** Optional hook invoked when switching tenants from the shell. */
+  readonly onTenantChanged?: (tenantId: string) => void;
   /** Optional hook invoked after logging out from the shell. */
   readonly onLoggedOut?: () => void;
   /** Optional hook invoked on settings trigger hover/focus or overlay open to preload host sections. */
@@ -108,7 +108,7 @@ export function AppShellFrame({
   settingsGroups,
   extraOverlays,
   children,
-  onTeamChanged,
+  onTenantChanged,
   onLoggedOut,
   onPreloadSettings,
 }: AppShellFrameProps = {}) {
@@ -124,10 +124,10 @@ export function AppShellFrame({
   });
   const navigate = useNavigate();
 
-  const { capabilities, teams, activeTeamId, currentRole } = usePortalAccess();
+  const { capabilities, tenants, activeTenantId, currentRole } = usePortalAccess();
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
-  const switchTeam = useSwitchTeam({ onTeamChanged });
+  const switchTenant = useSwitchTenant({ onTenantChanged });
   const logoutMutation = useLogoutMutation({ onLoggedOut });
   const coreGroups = useCoreSettingsGroups();
 
@@ -176,7 +176,7 @@ export function AppShellFrame({
     closeSettings,
     capabilities,
     currentRole,
-    activeTeamId,
+    activeTenantId,
   };
 
   const resolvedSettingsGroups =
@@ -259,15 +259,15 @@ export function AppShellFrame({
           <div className={cn('flex min-w-0 items-center gap-2', isNarrow && 'justify-center')}>
             <UserAccountMenu
               user={meQuery.data?.user}
-              teams={teams}
-              activeTeamId={activeTeamId}
+              tenants={tenants}
+              activeTenantId={activeTenantId}
               capabilities={capabilities}
               unreadBadge={unreadBadge}
               collapsed={isNarrow}
               touch={isMobileDrawer}
               extraMenuItems={renderedUserMenuItems}
               supportMenuItems={renderedSupportMenuItems}
-              onSwitchTeam={switchTeam}
+              onSwitchTenant={switchTenant}
               onOpenSettings={openSettings}
               onPreloadSettings={handlePreloadSettings}
               onLogout={() => logoutMutation.mutateAsync()}
@@ -335,14 +335,14 @@ export function AppShellFrame({
         capabilities={capabilities}
         currentRole={currentRole}
         initialMobileView={settingsMobileInitialView}
-        sectionResetKey={activeTeamId ?? ''}
+        sectionResetKey={activeTenantId ?? ''}
         onClose={closeSettings}
         onSelectSection={(next) => openSettings(next)}
         onPreloadSettings={onPreloadSettings}
-        teams={teams}
-        activeTeamId={activeTeamId}
-        onSwitchTeam={switchTeam}
-        onCreateTeam={() => openSettings('team', { modal: 'create-team' })}
+        tenants={tenants}
+        activeTenantId={activeTenantId}
+        onSwitchTenant={switchTenant}
+        onCreateTenant={() => openSettings('team', { modal: 'create-team' })}
         onLogout={() => logoutMutation.mutateAsync()}
         loggingOut={logoutMutation.isPending}
       />

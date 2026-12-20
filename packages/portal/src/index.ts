@@ -25,7 +25,7 @@ export {
   LazyNotificationsPanel,
   LazyRoute,
   LazySignupCompletePage,
-  LazyTeamSection,
+  LazyTenantSection,
   PortalNotFound,
   RequireFeatureRole,
   RouteFallback,
@@ -77,7 +77,7 @@ export { NotificationsPage, type NotificationsPageProps } from './features/notif
 export { NotificationsPanel, type NotificationsPanelProps } from './features/notifications/NotificationsPanel';
 export { AboutSection } from './features/preferences/AboutSection';
 export { AppearanceSection } from './features/preferences/AppearanceSection';
-export { TeamSection } from './features/team/TeamSection';
+export { TenantSection } from './features/tenant/TenantSection';
 
 export {
   accountClient,
@@ -85,7 +85,7 @@ export {
   credentialClient,
   notificationClient,
   siteClient,
-  teamClient,
+  tenantClient,
 } from './shared/api/clients';
 export {
   PortalErrorContext,
@@ -115,9 +115,9 @@ export {
   SIGNUP_TICKET_INVALID_CODE,
   STEP_UP_REQUIRED_CODE,
   StepUpCanceledError,
-  TEAM_INVITATION_NOT_FOUND_CODE,
-  TEAM_INVITE_SIGNUP_DISABLED_CODE,
-  TEAM_SLUG_TAKEN_CODE,
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
+  TENANT_SLUG_TAKEN_CODE,
   WebAuthnCanceledError,
   applyFormApiError,
   describePortalError,
@@ -132,7 +132,7 @@ export {
   isSignupTicketInvalidError,
   isStepUpCanceledError,
   isStepUpRequiredError,
-  isTeamSlugTakenError,
+  isTenantSlugTakenError,
   isTransientLoadError,
   isUnauthenticatedError,
   isUserCanceledError,
@@ -195,7 +195,7 @@ export {
 } from './shared/api/scopes';
 export {
   ACCEPT_LANGUAGE_HEADER,
-  TEAM_ID_HEADER,
+  TENANT_ID_HEADER,
   createCaptchaInterceptor,
   createPortalTransport,
   localeHeaderInterceptor,
@@ -210,7 +210,7 @@ export {
   FEATURE_IAM_EMAIL_CHANGE,
   FEATURE_IAM_INVITE_EMAIL,
   FEATURE_IAM_INVITE_LINK,
-  FEATURE_IAM_MULTI_TEAM,
+  FEATURE_IAM_MULTI_TENANT,
   FEATURE_IAM_PASSKEY,
   FEATURE_IAM_TOTP,
   FEATURE_NOTIFICATIONS_IN_APP,
@@ -256,16 +256,16 @@ export {
 export { StepUpContext, useStepUp, type StepUpContextValue } from './shared/auth/stepUpContext';
 export {
   authQueryKeys,
-  useCurrentTeamQuery,
+  useCurrentTenantQuery,
   useLogoutMutation,
   useMeQuery,
-  useMyTeamsQuery,
+  useMyTenantsQuery,
   usePortalAccess,
   useSiteMetaQuery,
-  useSwitchTeam,
+  useSwitchTenant,
   useUnreadCountQuery,
   type UseLogoutMutationOptions,
-  type UseSwitchTeamOptions,
+  type UseSwitchTenantOptions,
 } from './shared/auth/useAuth';
 
 export {
@@ -300,7 +300,7 @@ export {
   OSS_NOTIFICATIONS_FILTERS,
   OSS_NOTIFICATIONS_TABS,
   OSS_SETTINGS_SECTIONS,
-  OSS_TEAM_MODALS,
+  OSS_TENANT_MODALS,
   PORTAL_ROUTE_PATHS,
   PUBLIC_SETTINGS_PATHS,
   SETTINGS_PATH_PREFIX,
@@ -316,7 +316,7 @@ export {
   parseNotificationsSearch,
   parseSettingsPathname,
   parseSettingsRouteSearch,
-  parseTeamSettingsSearch,
+  parseTenantSettingsSearch,
   readSearchString,
   sanitizeActionPath,
   sanitizeEnumParam,
@@ -345,12 +345,12 @@ export {
   type OssNotificationsFilter,
   type OssNotificationsTab,
   type OssSettingsSection,
-  type OssTeamModal,
+  type OssTenantModal,
   type ParsedSettingsPathname,
   type PortalRoutePath,
   type PortalSettingsSearch,
   type SettingsHrefQuery,
-  type TeamSettingsSearch,
+  type TenantSettingsSearch,
   type UseDeepLinkFocusOptions,
 } from './shared/deeplink';
 
@@ -403,17 +403,17 @@ export {
   type PortalSessionEndedReason,
 } from './shared/session/sessionSync';
 export {
-  LAST_TEAM_STORAGE_KEY,
-  TAB_TEAM_STORAGE_KEY,
-  TEAM_ID_QUERY_PARAM,
-  getActiveTeamId,
-  getActiveTeamUserId,
-  setActiveTeamId,
-  useActiveTeamId,
-  useActiveTeamUserId,
-  useTeamStore,
-  type SetActiveTeamOptions,
-} from './shared/session/teamStore';
+  LAST_TENANT_STORAGE_KEY,
+  TAB_TENANT_STORAGE_KEY,
+  TENANT_ID_QUERY_PARAM,
+  getActiveTenantId,
+  getActiveTenantUserId,
+  setActiveTenantId,
+  useActiveTenantId,
+  useActiveTenantUserId,
+  useTenantStore,
+  type SetActiveTenantOptions,
+} from './shared/session/tenantStore';
 
 export { initThemeMode, setThemeMode, useThemeMode, useThemeStore, type ThemeMode } from './shared/theme/colorMode';
 

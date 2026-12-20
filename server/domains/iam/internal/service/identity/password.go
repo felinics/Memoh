@@ -34,7 +34,7 @@ type passwordCandidate struct {
 }
 
 // RegisterWithPassword creates a new customer account authenticated by a local Argon2id password.
-// In single_tenant mode before initialization, atomically bootstraps the unique OWNER and default team.
+// In single_tenant mode before initialization, atomically bootstraps the unique OWNER and default tenant.
 // After initialization, enforces admission_mode (returning INVITE_REQUIRED / WAITLIST_REQUIRED without creating a user or session).
 func (s *Service) RegisterWithPassword(ctx context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error) {
 	res, err := s.registerWithPassword(ctx, in)
@@ -117,7 +117,7 @@ func (s *Service) registerWithPassword(ctx context.Context, in public.RegisterWi
 	signup := s.buildPasswordSignup(in, passwordHash, acceptedDocs)
 
 	for range 2 {
-		decision, decErr := s.evaluatePasswordRegistration(ctx, email, signup.TeamInvitationToken, signup.SignupInviteCode, in.DisplayName, locale)
+		decision, decErr := s.evaluatePasswordRegistration(ctx, email, signup.TenantInvitationToken, signup.SignupInviteCode, in.DisplayName, locale)
 		if decErr != nil {
 			return public.LoginResult{}, decErr
 		}
@@ -167,7 +167,7 @@ func (s *Service) validateRegisterPasswordInput(ctx context.Context, in public.R
 	if limitErr := s.rates.LimitPublicRequest(ctx, rateLimitPasswordRegister, in.Client.ClientIP, email); limitErr != nil {
 		return "", nil, limitErr
 	}
-	if s.users == nil || s.passwords == nil || s.events == nil || s.teamSvc == nil {
+	if s.users == nil || s.passwords == nil || s.events == nil || s.tenantSvc == nil {
 		return "", nil, shared.NotConfigured("password registration ports")
 	}
 	if len(acceptedDocs) > 0 && s.legalAcceptances == nil {
@@ -186,10 +186,10 @@ func (s *Service) buildPasswordSignup(
 ) VerifiedSignup {
 	return VerifiedSignup{
 		Client:                 in.Client,
-		TeamInvitationToken:    strings.TrimSpace(in.TeamInvitationToken),
+		TenantInvitationToken:  strings.TrimSpace(in.TenantInvitationToken),
 		SignupInviteCode:       strings.TrimSpace(in.SignupInviteCode),
 		UserDisplayName:        in.DisplayName,
-		TeamDisplayName:        in.TeamDisplayName,
+		TenantDisplayName:      in.TenantDisplayName,
 		AuthMethod:             primaryMethodPassword,
 		AcceptedLegalDocuments: acceptedDocs,
 		Validate:               func(context.Context, db.Tx, string) error { return nil },
@@ -255,7 +255,7 @@ func (s *Service) decideKnownPasswordRegistration(
 	if policyErr != nil {
 		return LoginDecision{}, policyErr
 	}
-	invite, err := s.teamSvc.DiscoverInvitation(ctx, tx, inviteToken, email, now)
+	invite, err := s.tenantSvc.DiscoverInvitation(ctx, tx, inviteToken, email, now)
 	if err != nil {
 		return LoginDecision{}, err
 	}

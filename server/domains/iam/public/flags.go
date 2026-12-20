@@ -3,8 +3,8 @@ package public
 import "github.com/felinics/memoh/v2/server/kernel/flags"
 
 const (
-	// FlagTeamCreationPaused is a global operational kill switch that pauses new team creation.
-	FlagTeamCreationPaused = "iam.team_creation.paused"
+	// FlagTenantCreationPaused is a global operational kill switch that pauses new tenant creation.
+	FlagTenantCreationPaused = "iam.tenant_creation.paused"
 )
 
 // KillSwitchDefinitions returns all compile-time registered IAM operational kill-switch definitions.
@@ -12,7 +12,7 @@ const (
 func KillSwitchDefinitions() []flags.KillSwitchDefinition {
 	return []flags.KillSwitchDefinition{
 		{
-			Key:             FlagTeamCreationPaused,
+			Key:             FlagTenantCreationPaused,
 			DefaultActive:   false,
 			AllowExemptions: false,
 			ClientVisible:   true,

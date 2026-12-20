@@ -27,18 +27,18 @@ const (
 	// CredentialServiceGetGrantableScopesProcedure is the procedure name of the CredentialService's
 	// GetGrantableScopes RPC.
 	CredentialServiceGetGrantableScopesProcedure = "/memoh.iam.v1.CredentialService/GetGrantableScopes"
-	// CredentialServiceCreateTeamAPIKeyProcedure is the procedure name of the CredentialService's
-	// CreateTeamAPIKey RPC.
-	CredentialServiceCreateTeamAPIKeyProcedure = "/memoh.iam.v1.CredentialService/CreateTeamAPIKey"
-	// CredentialServiceListTeamAPIKeysProcedure is the procedure name of the CredentialService's
-	// ListTeamAPIKeys RPC.
-	CredentialServiceListTeamAPIKeysProcedure = "/memoh.iam.v1.CredentialService/ListTeamAPIKeys"
-	// CredentialServiceRotateTeamAPIKeyProcedure is the procedure name of the CredentialService's
-	// RotateTeamAPIKey RPC.
-	CredentialServiceRotateTeamAPIKeyProcedure = "/memoh.iam.v1.CredentialService/RotateTeamAPIKey"
-	// CredentialServiceRevokeTeamAPIKeyProcedure is the procedure name of the CredentialService's
-	// RevokeTeamAPIKey RPC.
-	CredentialServiceRevokeTeamAPIKeyProcedure = "/memoh.iam.v1.CredentialService/RevokeTeamAPIKey"
+	// CredentialServiceCreateTenantAPIKeyProcedure is the procedure name of the CredentialService's
+	// CreateTenantAPIKey RPC.
+	CredentialServiceCreateTenantAPIKeyProcedure = "/memoh.iam.v1.CredentialService/CreateTenantAPIKey"
+	// CredentialServiceListTenantAPIKeysProcedure is the procedure name of the CredentialService's
+	// ListTenantAPIKeys RPC.
+	CredentialServiceListTenantAPIKeysProcedure = "/memoh.iam.v1.CredentialService/ListTenantAPIKeys"
+	// CredentialServiceRotateTenantAPIKeyProcedure is the procedure name of the CredentialService's
+	// RotateTenantAPIKey RPC.
+	CredentialServiceRotateTenantAPIKeyProcedure = "/memoh.iam.v1.CredentialService/RotateTenantAPIKey"
+	// CredentialServiceRevokeTenantAPIKeyProcedure is the procedure name of the CredentialService's
+	// RevokeTenantAPIKey RPC.
+	CredentialServiceRevokeTenantAPIKeyProcedure = "/memoh.iam.v1.CredentialService/RevokeTenantAPIKey"
 	// CredentialServiceCreatePersonalAccessTokenProcedure is the procedure name of the
 	// CredentialService's CreatePersonalAccessToken RPC.
 	CredentialServiceCreatePersonalAccessTokenProcedure = "/memoh.iam.v1.CredentialService/CreatePersonalAccessToken"
@@ -62,33 +62,33 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
-	credentialServiceCreateTeamAPIKeySpec = sync.OnceValue(func() connect.Spec {
+	credentialServiceCreateTenantAPIKeySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("CreateTeamAPIKey"),
-			Procedure:  CredentialServiceCreateTeamAPIKeyProcedure,
+			Schema:     v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("CreateTenantAPIKey"),
+			Procedure:  CredentialServiceCreateTenantAPIKeyProcedure,
 		}
 	})
-	credentialServiceListTeamAPIKeysSpec = sync.OnceValue(func() connect.Spec {
+	credentialServiceListTenantAPIKeysSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
-			Schema:           v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("ListTeamAPIKeys"),
-			Procedure:        CredentialServiceListTeamAPIKeysProcedure,
+			Schema:           v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("ListTenantAPIKeys"),
+			Procedure:        CredentialServiceListTenantAPIKeysProcedure,
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
-	credentialServiceRotateTeamAPIKeySpec = sync.OnceValue(func() connect.Spec {
+	credentialServiceRotateTenantAPIKeySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("RotateTeamAPIKey"),
-			Procedure:  CredentialServiceRotateTeamAPIKeyProcedure,
+			Schema:     v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("RotateTenantAPIKey"),
+			Procedure:  CredentialServiceRotateTenantAPIKeyProcedure,
 		}
 	})
-	credentialServiceRevokeTeamAPIKeySpec = sync.OnceValue(func() connect.Spec {
+	credentialServiceRevokeTenantAPIKeySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("RevokeTeamAPIKey"),
-			Procedure:  CredentialServiceRevokeTeamAPIKeyProcedure,
+			Schema:     v1.File_memoh_iam_v1_credential_proto.Services().ByName("CredentialService").Methods().ByName("RevokeTenantAPIKey"),
+			Procedure:  CredentialServiceRevokeTenantAPIKeyProcedure,
 		}
 	})
 	credentialServiceCreatePersonalAccessTokenSpec = sync.OnceValue(func() connect.Spec {
@@ -125,10 +125,10 @@ var (
 // CredentialServiceClient is a client for the memoh.iam.v1.CredentialService service.
 type CredentialServiceClient interface {
 	GetGrantableScopes(context.Context, *v1.GetGrantableScopesRequest) (*v1.GetGrantableScopesResponse, error)
-	CreateTeamAPIKey(context.Context, *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error)
-	ListTeamAPIKeys(context.Context, *v1.ListTeamAPIKeysRequest) (*v1.ListTeamAPIKeysResponse, error)
-	RotateTeamAPIKey(context.Context, *v1.RotateTeamAPIKeyRequest) (*v1.RotateTeamAPIKeyResponse, error)
-	RevokeTeamAPIKey(context.Context, *v1.RevokeTeamAPIKeyRequest) (*v1.RevokeTeamAPIKeyResponse, error)
+	CreateTenantAPIKey(context.Context, *v1.CreateTenantAPIKeyRequest) (*v1.CreateTenantAPIKeyResponse, error)
+	ListTenantAPIKeys(context.Context, *v1.ListTenantAPIKeysRequest) (*v1.ListTenantAPIKeysResponse, error)
+	RotateTenantAPIKey(context.Context, *v1.RotateTenantAPIKeyRequest) (*v1.RotateTenantAPIKeyResponse, error)
+	RevokeTenantAPIKey(context.Context, *v1.RevokeTenantAPIKeyRequest) (*v1.RevokeTenantAPIKeyResponse, error)
 	CreatePersonalAccessToken(context.Context, *v1.CreatePersonalAccessTokenRequest) (*v1.CreatePersonalAccessTokenResponse, error)
 	ListPersonalAccessTokens(context.Context, *v1.ListPersonalAccessTokensRequest) (*v1.ListPersonalAccessTokensResponse, error)
 	RotatePersonalAccessToken(context.Context, *v1.RotatePersonalAccessTokenRequest) (*v1.RotatePersonalAccessTokenResponse, error)
@@ -144,10 +144,10 @@ func NewCredentialServiceClient(client *connect.Client) CredentialServiceClient 
 // CredentialServiceHandler is an implementation of the memoh.iam.v1.CredentialService service.
 type CredentialServiceHandler interface {
 	GetGrantableScopes(context.Context, *v1.GetGrantableScopesRequest) (*v1.GetGrantableScopesResponse, error)
-	CreateTeamAPIKey(context.Context, *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error)
-	ListTeamAPIKeys(context.Context, *v1.ListTeamAPIKeysRequest) (*v1.ListTeamAPIKeysResponse, error)
-	RotateTeamAPIKey(context.Context, *v1.RotateTeamAPIKeyRequest) (*v1.RotateTeamAPIKeyResponse, error)
-	RevokeTeamAPIKey(context.Context, *v1.RevokeTeamAPIKeyRequest) (*v1.RevokeTeamAPIKeyResponse, error)
+	CreateTenantAPIKey(context.Context, *v1.CreateTenantAPIKeyRequest) (*v1.CreateTenantAPIKeyResponse, error)
+	ListTenantAPIKeys(context.Context, *v1.ListTenantAPIKeysRequest) (*v1.ListTenantAPIKeysResponse, error)
+	RotateTenantAPIKey(context.Context, *v1.RotateTenantAPIKeyRequest) (*v1.RotateTenantAPIKeyResponse, error)
+	RevokeTenantAPIKey(context.Context, *v1.RevokeTenantAPIKeyRequest) (*v1.RevokeTenantAPIKeyResponse, error)
 	CreatePersonalAccessToken(context.Context, *v1.CreatePersonalAccessTokenRequest) (*v1.CreatePersonalAccessTokenResponse, error)
 	ListPersonalAccessTokens(context.Context, *v1.ListPersonalAccessTokensRequest) (*v1.ListPersonalAccessTokensResponse, error)
 	RotatePersonalAccessToken(context.Context, *v1.RotatePersonalAccessTokenRequest) (*v1.RotatePersonalAccessTokenResponse, error)
@@ -160,10 +160,10 @@ func RegisterCredentialServiceHandler(server *connect.Server, svc CredentialServ
 	adapter := credentialServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: credentialServiceGetGrantableScopesSpec(), Handler: adapter.getGrantableScopes},
-		connect.Method{Spec: credentialServiceCreateTeamAPIKeySpec(), Handler: adapter.createTeamAPIKey},
-		connect.Method{Spec: credentialServiceListTeamAPIKeysSpec(), Handler: adapter.listTeamAPIKeys},
-		connect.Method{Spec: credentialServiceRotateTeamAPIKeySpec(), Handler: adapter.rotateTeamAPIKey},
-		connect.Method{Spec: credentialServiceRevokeTeamAPIKeySpec(), Handler: adapter.revokeTeamAPIKey},
+		connect.Method{Spec: credentialServiceCreateTenantAPIKeySpec(), Handler: adapter.createTenantAPIKey},
+		connect.Method{Spec: credentialServiceListTenantAPIKeysSpec(), Handler: adapter.listTenantAPIKeys},
+		connect.Method{Spec: credentialServiceRotateTenantAPIKeySpec(), Handler: adapter.rotateTenantAPIKey},
+		connect.Method{Spec: credentialServiceRevokeTenantAPIKeySpec(), Handler: adapter.revokeTenantAPIKey},
 		connect.Method{Spec: credentialServiceCreatePersonalAccessTokenSpec(), Handler: adapter.createPersonalAccessToken},
 		connect.Method{Spec: credentialServiceListPersonalAccessTokensSpec(), Handler: adapter.listPersonalAccessTokens},
 		connect.Method{Spec: credentialServiceRotatePersonalAccessTokenSpec(), Handler: adapter.rotatePersonalAccessToken},
@@ -178,20 +178,20 @@ func (UnimplementedCredentialServiceHandler) GetGrantableScopes(context.Context,
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.GetGrantableScopes is not implemented")
 }
 
-func (UnimplementedCredentialServiceHandler) CreateTeamAPIKey(context.Context, *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.CreateTeamAPIKey is not implemented")
+func (UnimplementedCredentialServiceHandler) CreateTenantAPIKey(context.Context, *v1.CreateTenantAPIKeyRequest) (*v1.CreateTenantAPIKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.CreateTenantAPIKey is not implemented")
 }
 
-func (UnimplementedCredentialServiceHandler) ListTeamAPIKeys(context.Context, *v1.ListTeamAPIKeysRequest) (*v1.ListTeamAPIKeysResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.ListTeamAPIKeys is not implemented")
+func (UnimplementedCredentialServiceHandler) ListTenantAPIKeys(context.Context, *v1.ListTenantAPIKeysRequest) (*v1.ListTenantAPIKeysResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.ListTenantAPIKeys is not implemented")
 }
 
-func (UnimplementedCredentialServiceHandler) RotateTeamAPIKey(context.Context, *v1.RotateTeamAPIKeyRequest) (*v1.RotateTeamAPIKeyResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.RotateTeamAPIKey is not implemented")
+func (UnimplementedCredentialServiceHandler) RotateTenantAPIKey(context.Context, *v1.RotateTenantAPIKeyRequest) (*v1.RotateTenantAPIKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.RotateTenantAPIKey is not implemented")
 }
 
-func (UnimplementedCredentialServiceHandler) RevokeTeamAPIKey(context.Context, *v1.RevokeTeamAPIKeyRequest) (*v1.RevokeTeamAPIKeyResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.RevokeTeamAPIKey is not implemented")
+func (UnimplementedCredentialServiceHandler) RevokeTenantAPIKey(context.Context, *v1.RevokeTenantAPIKeyRequest) (*v1.RevokeTenantAPIKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.CredentialService.RevokeTenantAPIKey is not implemented")
 }
 
 func (UnimplementedCredentialServiceHandler) CreatePersonalAccessToken(context.Context, *v1.CreatePersonalAccessTokenRequest) (*v1.CreatePersonalAccessTokenResponse, error) {
@@ -222,33 +222,33 @@ func (c *credentialServiceClient) GetGrantableScopes(ctx context.Context, req *v
 	return &res, nil
 }
 
-func (c *credentialServiceClient) CreateTeamAPIKey(ctx context.Context, req *v1.CreateTeamAPIKeyRequest) (*v1.CreateTeamAPIKeyResponse, error) {
-	var res v1.CreateTeamAPIKeyResponse
-	if err := c.client.CallUnary(ctx, credentialServiceCreateTeamAPIKeySpec(), req, &res); err != nil {
+func (c *credentialServiceClient) CreateTenantAPIKey(ctx context.Context, req *v1.CreateTenantAPIKeyRequest) (*v1.CreateTenantAPIKeyResponse, error) {
+	var res v1.CreateTenantAPIKeyResponse
+	if err := c.client.CallUnary(ctx, credentialServiceCreateTenantAPIKeySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *credentialServiceClient) ListTeamAPIKeys(ctx context.Context, req *v1.ListTeamAPIKeysRequest) (*v1.ListTeamAPIKeysResponse, error) {
-	var res v1.ListTeamAPIKeysResponse
-	if err := c.client.CallUnary(ctx, credentialServiceListTeamAPIKeysSpec(), req, &res); err != nil {
+func (c *credentialServiceClient) ListTenantAPIKeys(ctx context.Context, req *v1.ListTenantAPIKeysRequest) (*v1.ListTenantAPIKeysResponse, error) {
+	var res v1.ListTenantAPIKeysResponse
+	if err := c.client.CallUnary(ctx, credentialServiceListTenantAPIKeysSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *credentialServiceClient) RotateTeamAPIKey(ctx context.Context, req *v1.RotateTeamAPIKeyRequest) (*v1.RotateTeamAPIKeyResponse, error) {
-	var res v1.RotateTeamAPIKeyResponse
-	if err := c.client.CallUnary(ctx, credentialServiceRotateTeamAPIKeySpec(), req, &res); err != nil {
+func (c *credentialServiceClient) RotateTenantAPIKey(ctx context.Context, req *v1.RotateTenantAPIKeyRequest) (*v1.RotateTenantAPIKeyResponse, error) {
+	var res v1.RotateTenantAPIKeyResponse
+	if err := c.client.CallUnary(ctx, credentialServiceRotateTenantAPIKeySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *credentialServiceClient) RevokeTeamAPIKey(ctx context.Context, req *v1.RevokeTeamAPIKeyRequest) (*v1.RevokeTeamAPIKeyResponse, error) {
-	var res v1.RevokeTeamAPIKeyResponse
-	if err := c.client.CallUnary(ctx, credentialServiceRevokeTeamAPIKeySpec(), req, &res); err != nil {
+func (c *credentialServiceClient) RevokeTenantAPIKey(ctx context.Context, req *v1.RevokeTenantAPIKeyRequest) (*v1.RevokeTenantAPIKeyResponse, error) {
+	var res v1.RevokeTenantAPIKeyResponse
+	if err := c.client.CallUnary(ctx, credentialServiceRevokeTenantAPIKeySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -300,48 +300,48 @@ func (h credentialServiceHandler) getGrantableScopes(ctx context.Context, _ conn
 	return stream.Send(res)
 }
 
-func (h credentialServiceHandler) createTeamAPIKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.CreateTeamAPIKeyRequest
+func (h credentialServiceHandler) createTenantAPIKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateTenantAPIKeyRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.CreateTeamAPIKey(ctx, &req)
+	res, err := h.svc.CreateTenantAPIKey(ctx, &req)
 	if err != nil {
 		return err
 	}
 	return stream.Send(res)
 }
 
-func (h credentialServiceHandler) listTeamAPIKeys(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ListTeamAPIKeysRequest
+func (h credentialServiceHandler) listTenantAPIKeys(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListTenantAPIKeysRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.ListTeamAPIKeys(ctx, &req)
+	res, err := h.svc.ListTenantAPIKeys(ctx, &req)
 	if err != nil {
 		return err
 	}
 	return stream.Send(res)
 }
 
-func (h credentialServiceHandler) rotateTeamAPIKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.RotateTeamAPIKeyRequest
+func (h credentialServiceHandler) rotateTenantAPIKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RotateTenantAPIKeyRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.RotateTeamAPIKey(ctx, &req)
+	res, err := h.svc.RotateTenantAPIKey(ctx, &req)
 	if err != nil {
 		return err
 	}
 	return stream.Send(res)
 }
 
-func (h credentialServiceHandler) revokeTeamAPIKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.RevokeTeamAPIKeyRequest
+func (h credentialServiceHandler) revokeTenantAPIKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevokeTenantAPIKeyRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.RevokeTeamAPIKey(ctx, &req)
+	res, err := h.svc.RevokeTenantAPIKey(ctx, &req)
 	if err != nil {
 		return err
 	}

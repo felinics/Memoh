@@ -14,18 +14,18 @@ const defaultInlineEmailLimit = 6
 type CoreCounts struct {
 	// Users is the number of seeded IAM users.
 	Users int `json:"users"`
-	// Teams is the number of seeded IAM teams.
-	Teams int `json:"teams"`
-	// Memberships is the number of seeded team membership rows.
+	// Tenants is the number of seeded IAM tenants.
+	Tenants int `json:"tenants"`
+	// Memberships is the number of seeded tenant membership rows.
 	Memberships int `json:"memberships"`
 	// Sessions is the number of seeded customer sessions.
 	Sessions int `json:"sessions"`
 	// OAuthIdentities is the number of seeded OIDC external identity links.
 	OAuthIdentities int `json:"oauth_identities"`
-	// Invitations is the number of seeded team invitations.
+	// Invitations is the number of seeded tenant invitations.
 	Invitations int `json:"invitations"`
-	// TeamAPIKeys is the number of seeded team API keys.
-	TeamAPIKeys int `json:"team_api_keys"`
+	// TenantAPIKeys is the number of seeded tenant API keys.
+	TenantAPIKeys int `json:"tenant_api_keys"`
 	// PATs is the number of seeded personal access tokens.
 	PATs int `json:"personal_access_tokens"`
 	// SecurityEvents is the number of seeded IAM security events.
@@ -64,12 +64,12 @@ type CheatSheetSpec struct {
 func NewCoreCounts(iamRes IAMSummary, notifRes NotificationsSummary) CoreCounts {
 	return CoreCounts{
 		Users:           iamRes.Users,
-		Teams:           iamRes.Teams,
+		Tenants:         iamRes.Tenants,
 		Memberships:     iamRes.Memberships,
 		Sessions:        iamRes.Sessions,
 		OAuthIdentities: iamRes.OAuthIdentities,
 		Invitations:     iamRes.Invitations,
-		TeamAPIKeys:     iamRes.TeamAPIKeys,
+		TenantAPIKeys:   iamRes.TenantAPIKeys,
 		PATs:            iamRes.PATs,
 		SecurityEvents:  iamRes.SecurityEvents,
 		LocalPasswords:  iamRes.LocalPasswords,

@@ -72,8 +72,8 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == resetMFASubcommand {
 		os.Exit(runResetMFACommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 	}
-	if len(os.Args) > 1 && os.Args[1] == transferTeamOwnerSubcommand {
-		os.Exit(runTransferTeamOwnerCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	if len(os.Args) > 1 && os.Args[1] == transferTenantOwnerSubcommand {
+		os.Exit(runTransferTenantOwnerCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	cfgPath := flag.String("config", "", "optional path to Memoh OSS YAML configuration file (omit to load purely from MEMOH_* environment variables)")
@@ -280,7 +280,7 @@ func run(cfgPath string) error {
 		slog.Bool("internal_rpc_enabled", cfg.InternalRPC.Enabled),
 		slog.String("tenancy_mode", string(cfg.IAM.Tenancy.Mode)),
 		slog.Bool("open_signup", cfg.IAM.Admission.OpenSignup),
-		slog.Bool("allow_team_invite_signup", cfg.IAM.Admission.AllowTeamInviteSignup),
+		slog.Bool("allow_tenant_invite_signup", cfg.IAM.Admission.AllowTenantInviteSignup),
 		slog.String("transport_mode", cfg.Security.EffectiveTransportMode()),
 		slog.Bool("redis_enabled", cfg.Redis.Enabled()),
 		slog.Bool("worker_db_configured", !cfg.WorkerDB.DSN.IsEmpty()),

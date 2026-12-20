@@ -140,7 +140,7 @@ func resolveServerAuthenticators(asm *Assembly) (iampub.CredentialResolver, []Pu
 		return nil, nil
 	}
 	return asm.IAM.CredentialResolver(), []PublicAuthOption{
-		WithDefaultTeamResolver(asm.IAM.DefaultTeamID),
+		WithDefaultTenantResolver(asm.IAM.DefaultTenantID),
 	}
 }
 

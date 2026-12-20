@@ -30,7 +30,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 			cfg := &apiCfg.IAM
 			cfg.Tenancy.Mode = iampub.TenancyModeMulti
 			cfg.Admission.OpenSignup = true
-			cfg.Admission.AllowTeamInviteSignup = true
+			cfg.Admission.AllowTenantInviteSignup = true
 			cfg.LocalPassword.Enabled = true
 			cfg.PublicBaseURL = "https://api.example.com"
 			cfg.FrontendBaseURL = "https://app.example.com"
@@ -62,7 +62,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		t.Fatalf("unexpected GetSiteMeta signup capabilities: %+v", meta.GetCapabilities())
 	}
 
-	// 2. Email OTP signup pauses before user/team creation, enforces validation-before-burn,
+	// 2. Email OTP signup pauses before user/tenant creation, enforces validation-before-burn,
 	// persists immutable public.iam_legal_acceptances in the same tx, and rejects replay.
 	t.Run("otp_validation_before_burn_atomic_legal_log_and_gdpr_retention", func(t *testing.T) {
 		ctx := t.Context()
@@ -90,7 +90,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		pending := harness.Must(t, pendingResp, pErr).GetPendingSignup()
 		if pending.GetEmail() != email ||
 			pending.GetAuthMethod() != "EMAIL_OTP" ||
-			pending.GetTeamMode() != iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL ||
+			pending.GetTenantMode() != iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_CREATE_PERSONAL ||
 			len(pending.GetRequiredLegalDocuments()) != 2 {
 			t.Fatalf("unexpected GetPendingSignup: %+v", pending)
 		}
@@ -110,7 +110,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		harness.AssertCode(t, staleErr, connect.CodeInvalidArgument, iampub.CodeLegalAcceptanceRequired)
 
 		// Ticket is still alive after failed validations; completing with matching agreements succeeds.
-		completed := harness.CompletePendingSignup(t, b, "Consent OTP User", "Consent Team")
+		completed := harness.CompletePendingSignup(t, b, "Consent OTP User", "Consent Tenant")
 		userID := customerUserUUID(t, completed.GetUser())
 
 		// Verify 2 rows persisted in public.iam_legal_acceptances readable by role_admin_ro.
@@ -181,8 +181,8 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		if vStepErr != nil {
 			t.Fatalf("VerifyStepUp: %v", vStepErr)
 		}
-		if _, schedErr := b.ScheduleTeamDeletion(harness.TeamContext(harness.BrowserContext(ctx, b), completed.GetActiveTeamId()), &iamv1.ScheduleTeamDeletionRequest{}); schedErr != nil {
-			t.Fatalf("ScheduleTeamDeletion: %v", schedErr)
+		if _, schedErr := b.ScheduleTenantDeletion(harness.TenantContext(harness.BrowserContext(ctx, b), completed.GetActiveTenantId()), &iamv1.ScheduleTenantDeletionRequest{}); schedErr != nil {
+			t.Fatalf("ScheduleTenantDeletion: %v", schedErr)
 		}
 		if _, delAccErr := b.DeleteMyAccount(harness.BrowserContext(ctx, b), &iamv1.DeleteMyAccountRequest{}); delAccErr != nil {
 			t.Fatalf("DeleteMyAccount: %v", delAccErr)
@@ -250,7 +250,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		if pending.GetEmail() != email || pending.GetOauthProvider() != "google" || pending.GetReturnTo() != "/projects" {
 			t.Fatalf("unexpected OAuth PendingSignup: %+v", pending)
 		}
-		completed := harness.CompletePendingSignup(t, b, "", "OAuth Team")
+		completed := harness.CompletePendingSignup(t, b, "", "OAuth Tenant")
 		if completed.GetReturnTo() != "/projects" {
 			t.Fatalf("CompleteSignup return_to = %q, want /projects", completed.GetReturnTo())
 		}

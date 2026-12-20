@@ -19,7 +19,7 @@ func TestInvitationWaitlistEmailChangeAndTickets(t *testing.T) {
 	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 
 	// Invitation invariants
-	inv, err := domain.NewInvitation(public.NewTeamInvitationID(), public.NewTeamID(), "Bob@Example.com", public.RoleMember, public.NewUserID(), time.Hour, now)
+	inv, err := domain.NewInvitation(public.NewTenantInvitationID(), public.NewTenantID(), "Bob@Example.com", public.RoleMember, public.NewUserID(), time.Hour, now)
 	if err != nil {
 		t.Fatalf("NewInvitation failed: %v", err)
 	}
@@ -29,17 +29,17 @@ func TestInvitationWaitlistEmailChangeAndTickets(t *testing.T) {
 	if inv.IsEligible("other@example.com", now.Add(time.Minute)) {
 		t.Fatal("expected wrong email to be ineligible")
 	}
-	if got := inv.EffectiveStatus(now.Add(time.Minute)); got != public.TeamInvitationPending {
+	if got := inv.EffectiveStatus(now.Add(time.Minute)); got != public.TenantInvitationPending {
 		t.Fatalf("EffectiveStatus(before expiry) = %s, want PENDING", got)
 	}
-	if got := inv.EffectiveStatus(now.Add(time.Hour)); got != public.TeamInvitationExpired {
+	if got := inv.EffectiveStatus(now.Add(time.Hour)); got != public.TenantInvitationExpired {
 		t.Fatalf("EffectiveStatus(at expiry) = %s, want EXPIRED", got)
 	}
-	_ = apperrtest.RequireError(t, inv.Accept(public.NewUserID(), "bob@example.com", now.Add(2*time.Hour)), apperr.KindNotFound, public.CodeTeamInvitationNotFound)
+	_ = apperrtest.RequireError(t, inv.Accept(public.NewUserID(), "bob@example.com", now.Add(2*time.Hour)), apperr.KindNotFound, public.CodeTenantInvitationNotFound)
 	if acceptErr := inv.Accept(public.NewUserID(), "bob@example.com", now.Add(10*time.Minute)); acceptErr != nil {
 		t.Fatalf("Accept failed: %v", acceptErr)
 	}
-	if got := inv.EffectiveStatus(now.Add(2 * time.Hour)); got != public.TeamInvitationAccepted {
+	if got := inv.EffectiveStatus(now.Add(2 * time.Hour)); got != public.TenantInvitationAccepted {
 		t.Fatalf("EffectiveStatus(accepted past expiry) = %s, want ACCEPTED", got)
 	}
 
@@ -98,28 +98,28 @@ func TestInvitationWaitlistEmailChangeAndTickets(t *testing.T) {
 	_ = apperrtest.RequireError(t, p4.Err, apperr.KindPrecondition, public.CodeDeviceAlreadyConsumed)
 
 	// Credential rotation grace & revocation
-	var keyInput public.CreateTeamAPIKeyInput
+	var keyInput public.CreateTenantAPIKeyInput
 	keyInput.Name = "ci-key"
-	keyInput.Scopes = []string{string(public.PermTeamRead)}
-	teamKey, err := domain.NewTeamAPIKey(uuid.NewV7(), public.NewTeamID(), uid, "mc_tk_live_abc", public.EnvLive, keyInput, []authctx.Permission{public.PermTeamRead}, now)
+	keyInput.Scopes = []string{string(public.PermTenantRead)}
+	tenantKey, err := domain.NewTenantAPIKey(uuid.NewV7(), public.NewTenantID(), uid, "mc_tk_live_abc", public.EnvLive, keyInput, []authctx.Permission{public.PermTenantRead}, now)
 	if err != nil {
-		t.Fatalf("NewTeamAPIKey failed: %v", err)
+		t.Fatalf("NewTenantAPIKey failed: %v", err)
 	}
-	if teamKey.Record.Environment != public.EnvLive {
-		t.Fatalf("NewTeamAPIKey environment = %q, want %q", teamKey.Record.Environment, public.EnvLive)
+	if tenantKey.Record.Environment != public.EnvLive {
+		t.Fatalf("NewTenantAPIKey environment = %q, want %q", tenantKey.Record.Environment, public.EnvLive)
 	}
-	_, err = domain.NewTeamAPIKey(uuid.NewV7(), public.NewTeamID(), uid, "mc_tk_live_abc", "INVALID!", keyInput, []authctx.Permission{public.PermTeamRead}, now)
+	_, err = domain.NewTenantAPIKey(uuid.NewV7(), public.NewTenantID(), uid, "mc_tk_live_abc", "INVALID!", keyInput, []authctx.Permission{public.PermTenantRead}, now)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	grace, err := domain.ComputeRotationGrace(nil, 5*time.Minute, 24*time.Hour, now)
 	if err != nil {
 		t.Fatalf("ComputeRotationGrace failed: %v", err)
 	}
-	succ, err := teamKey.Rotate(uuid.NewV7(), "mc_tk_live_def", grace, now)
-	if err != nil || succ.Record.RotatedFromID == nil || *succ.Record.RotatedFromID != teamKey.Record.ID {
+	succ, err := tenantKey.Rotate(uuid.NewV7(), "mc_tk_live_def", grace, now)
+	if err != nil || succ.Record.RotatedFromID == nil || *succ.Record.RotatedFromID != tenantKey.Record.ID {
 		t.Fatalf("Rotate failed: succ=%+v err=%v", succ, err)
 	}
 	// Already rotated predecessor cannot rotate again.
-	_, err = teamKey.Rotate(uuid.NewV7(), "mc_tk_live_ghi", grace, now)
+	_, err = tenantKey.Rotate(uuid.NewV7(), "mc_tk_live_ghi", grace, now)
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeKeyNotRotatable)
 
 	// OTPChallenge and MFAChallenge

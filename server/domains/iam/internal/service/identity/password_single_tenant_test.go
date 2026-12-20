@@ -13,7 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -30,10 +30,10 @@ import (
 
 type passwordHarness struct {
 	st          *iamtest.MemStore
-	tx          *dbtest.FakeTeamTransactor
+	tx          *dbtest.FakeTenantTransactor
 	pub         *eventstest.FakePublisher
 	admission   *iamtest.FakeSignupAdmissionHook
-	teamSvc     *team.Service
+	tenantSvc   *tenant.Service
 	factorSvc   *factor.Service
 	identitySvc *identity.Service
 	clock       shared.Clock
@@ -44,7 +44,7 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 	t.Helper()
 	now := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
 	st := iamtest.NewMemStore()
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	enq := &jobstest.FakeEnqueuer{}
 	pub := &eventstest.FakePublisher{}
@@ -58,8 +58,8 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 	}
 	settings := shared.CustomerSettings{
 		TenancyMode:          tenancy,
-		SingleTenantTeamName: "Default Team",
-		SingleTenantTeamSlug: "default",
+		SingleTenantName:     "Default Team",
+		SingleTenantSlug:     "default",
 		Admission:            admissionPolicy,
 		LocalPasswordEnabled: localPassword,
 		PasswordMinLength:    12,
@@ -79,8 +79,8 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
-	teamSvc := team.New(team.Deps{
-		Tx: tx, Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, TeamPurge: st.Teams, Invitations: st.Invitations,
+	tenantSvc := tenant.New(tenant.Deps{
+		Tx: tx, Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants, TenantPurge: st.Tenants, Invitations: st.Invitations,
 		SignupAdmission: admission,
 		Events:          pub, Jobs: enq, Flags: flags.NewStore(nil, nil), Sessions: sessions, Security: security,
 		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
@@ -92,14 +92,14 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 	})
 	identitySvc := identity.New(identity.Deps{
 		Tx: tx, Users: st.Users, Passwords: st.Passwords, InstanceState: st.InstanceState,
-		Teams: st.Teams, TeamMembers: st.Teams, SessionRepo: st.Sessions,
+		Tenants: st.Tenants, TenantMembers: st.Tenants, SessionRepo: st.Sessions,
 		OTP: st.OTP, EmailChanges: st.EmailChanges, Maintenance: st.Maintenance,
 		Events: pub, SignupAdmission: admission,
-		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
+		TenantSvc: tenantSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
 		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})
 	return &passwordHarness{
-		st: st, tx: tx, pub: pub, admission: admission, teamSvc: teamSvc, factorSvc: factorSvc,
+		st: st, tx: tx, pub: pub, admission: admission, tenantSvc: tenantSvc, factorSvc: factorSvc,
 		identitySvc: identitySvc, clock: clock, settings: settings,
 	}
 }
@@ -108,18 +108,18 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTeamInviteSignup: true}, true)
+	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTenantInviteSignup: true}, true)
 
-	// 1. Fresh single-tenant instance reports NeedsInitialSetup=true and no default team yet.
+	// 1. Fresh single-tenant instance reports NeedsInitialSetup=true and no default tenant yet.
 	needs, err := h.identitySvc.NeedsInitialSetup(ctx)
 	if err != nil || !needs {
 		t.Fatalf("NeedsInitialSetup before bootstrap = (%v, %v), want (true, nil)", needs, err)
 	}
-	if _, ok, dtErr := h.identitySvc.DefaultTeamID(ctx); dtErr != nil || ok {
-		t.Fatalf("DefaultTeamID before bootstrap = (%v, %v), want (false, nil)", ok, dtErr)
+	if _, ok, dtErr := h.identitySvc.DefaultTenantID(ctx); dtErr != nil || ok {
+		t.Fatalf("DefaultTenantID before bootstrap = (%v, %v), want (false, nil)", ok, dtErr)
 	}
 
-	// 2. First user bootstraps the instance as OWNER of the default team even under INVITE_ONLY.
+	// 2. First user bootstraps the instance as OWNER of the default tenant even under INVITE_ONLY.
 	const ownerPass = "correct horse battery staple"
 	first, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 		Email:       "Owner@Example.com",
@@ -130,23 +130,23 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 	if err != nil || first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil {
 		t.Fatalf("first RegisterWithPassword = (%+v, %v), want AUTHENTICATED", first, err)
 	}
-	defaultTeamID := first.Membership.Team.ID
-	if first.Membership.Team.Slug != "default" || first.Membership.Team.DisplayName != "Default Team" || first.Membership.Member.Role != public.RoleOwner {
-		t.Fatalf("unexpected bootstrapped default team membership: %+v", first.Membership)
+	defaultTenantID := first.Membership.Tenant.ID
+	if first.Membership.Tenant.Slug != "default" || first.Membership.Tenant.DisplayName != "Default Team" || first.Membership.Member.Role != public.RoleOwner {
+		t.Fatalf("unexpected bootstrapped default tenant membership: %+v", first.Membership)
 	}
 	if h.st.InstanceState.LockCalls() != 1 {
 		t.Fatalf("LockInstanceBootstrap calls = %d, want 1", h.st.InstanceState.LockCalls())
 	}
 
-	// 3. Monotonic atomic cache: subsequent NeedsInitialSetup and DefaultTeamID never query DB again.
+	// 3. Monotonic atomic cache: subsequent NeedsInitialSetup and DefaultTenantID never query DB again.
 	callsAfterBootstrap := h.st.InstanceState.GetCalls()
 	needs, err = h.identitySvc.NeedsInitialSetup(ctx)
 	if err != nil || needs {
 		t.Fatalf("NeedsInitialSetup after bootstrap = (%v, %v), want (false, nil)", needs, err)
 	}
-	gotTeamID, found, err := h.identitySvc.DefaultTeamID(ctx)
-	if err != nil || !found || gotTeamID != defaultTeamID.UUID() {
-		t.Fatalf("DefaultTeamID after bootstrap = (%s, %v, %v), want %s", gotTeamID, found, err, defaultTeamID)
+	gotTenantID, found, err := h.identitySvc.DefaultTenantID(ctx)
+	if err != nil || !found || gotTenantID != defaultTenantID.UUID() {
+		t.Fatalf("DefaultTenantID after bootstrap = (%s, %v, %v), want %s", gotTenantID, found, err, defaultTenantID)
 	}
 	if h.st.InstanceState.GetCalls() != callsAfterBootstrap {
 		t.Fatalf("atomic cache missed: GetCalls grew from %d to %d", callsAfterBootstrap, h.st.InstanceState.GetCalls())
@@ -165,45 +165,45 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 		t.Fatal("stranger user unexpectedly persisted")
 	}
 
-	// 5. Owner creates a MANUAL_LINK invitation; invitee registers with password and joins default_team_id as MEMBER.
+	// 5. Owner creates a MANUAL_LINK invitation; invitee registers with password and joins default_tenant_id as MEMBER.
 	ownerCtx := authctx.WithContext(ctx, authctx.AuthContext{
 		Plane:          authctx.PlaneCustomer,
 		CredentialKind: authctx.CredentialSession,
 		ActorID:        first.User.ID.UUID(),
-		TeamID:         defaultTeamID.UUID(),
+		TenantID:       defaultTenantID.UUID(),
 		SessionID:      public.FormatSessionID(first.Session.ID),
 		Permissions:    public.PermissionsForRole(public.RoleOwner),
 	})
-	issued, err := h.teamSvc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{
-		TeamID:  defaultTeamID,
-		ActorID: first.User.ID,
-		Email:   "invited@example.com",
-		Role:    public.RoleMember,
+	issued, err := h.tenantSvc.CreateInvitation(ownerCtx, public.CreateTenantInvitationInput{
+		TenantID: defaultTenantID,
+		ActorID:  first.User.ID,
+		Email:    "invited@example.com",
+		Role:     public.RoleMember,
 	})
 	if err != nil || issued.DeliveryMode != public.InvitationDeliveryModeManualLink {
 		t.Fatalf("CreateInvitation(manual) = (%+v, %v)", issued, err)
 	}
-	inviteToken := strings.TrimPrefix(issued.ManualInvitePath, h.settings.TeamInvitePathPrefixOrDefault())
+	inviteToken := strings.TrimPrefix(issued.ManualInvitePath, h.settings.TenantInvitePathPrefixOrDefault())
 	invitedReg, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-		Email:               "invited@example.com",
-		Password:            "invited user passphrase!",
-		DisplayName:         "Invited User",
-		TeamInvitationToken: inviteToken,
-		Client:              public.LoginClient{ClientIP: "198.51.100.3"},
+		Email:                 "invited@example.com",
+		Password:              "invited user passphrase!",
+		DisplayName:           "Invited User",
+		TenantInvitationToken: inviteToken,
+		Client:                public.LoginClient{ClientIP: "198.51.100.3"},
 	})
 	if err != nil || invitedReg.Outcome != public.AuthOutcomeAuthenticated || invitedReg.Membership == nil {
 		t.Fatalf("invited RegisterWithPassword = (%+v, %v)", invitedReg, err)
 	}
-	if invitedReg.Membership.Team.ID != defaultTeamID || invitedReg.Membership.Member.Role != public.RoleMember {
-		t.Fatalf("invited user did not join default team as MEMBER: %+v", invitedReg.Membership)
+	if invitedReg.Membership.Tenant.ID != defaultTenantID || invitedReg.Membership.Member.Role != public.RoleMember {
+		t.Fatalf("invited user did not join default tenant as MEMBER: %+v", invitedReg.Membership)
 	}
 
 	// 6. Concurrent bootstrap race loser (winner initializes right as loser acquires advisory lock)
 	// falls through to INVITE_REQUIRED with no user/session created.
-	raceH := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTeamInviteSignup: true}, true)
-	winnerTeamID := public.NewTeamID()
+	raceH := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTenantInviteSignup: true}, true)
+	winnerTenantID := public.NewTenantID()
 	raceH.st.InstanceState.OnLockBootstrap = func() {
-		raceH.st.InstanceState.Seed(ports.InstanceState{DefaultTeamID: winnerTeamID, InitializedAt: raceH.clock.Now()})
+		raceH.st.InstanceState.Seed(ports.InstanceState{DefaultTenantID: winnerTenantID, InitializedAt: raceH.clock.Now()})
 	}
 	loser, err := raceH.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 		Email:    "loser@example.com",
@@ -215,11 +215,11 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 	}
 }
 
-func TestSingleTenantOpenAdmissionJoinsDefaultTeamAsMember(t *testing.T) {
+func TestSingleTenantOpenAdmissionJoinsDefaultTenantAsMember(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true}, true)
+	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}, true)
 
 	owner, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 		Email:    "first@example.com",
@@ -229,7 +229,7 @@ func TestSingleTenantOpenAdmissionJoinsDefaultTeamAsMember(t *testing.T) {
 	if err != nil || owner.Outcome != public.AuthOutcomeAuthenticated {
 		t.Fatalf("first bootstrap failed: (%+v, %v)", owner, err)
 	}
-	defaultTeamID := owner.Membership.Team.ID
+	defaultTenantID := owner.Membership.Tenant.ID
 
 	second, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 		Email:    "second@example.com",
@@ -239,8 +239,8 @@ func TestSingleTenantOpenAdmissionJoinsDefaultTeamAsMember(t *testing.T) {
 	if err != nil || second.Outcome != public.AuthOutcomeAuthenticated || second.Membership == nil {
 		t.Fatalf("second OPEN register = (%+v, %v)", second, err)
 	}
-	if second.Membership.Team.ID != defaultTeamID || second.Membership.Member.Role != public.RoleMember {
-		t.Fatalf("expected second OPEN user to join default team %s as MEMBER, got %+v", defaultTeamID, second.Membership)
+	if second.Membership.Tenant.ID != defaultTenantID || second.Membership.Member.Role != public.RoleMember {
+		t.Fatalf("expected second OPEN user to join default tenant %s as MEMBER, got %+v", defaultTenantID, second.Membership)
 	}
 	// Duplicate email returns CodeEmailTaken.
 	_, dupErr := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
@@ -255,7 +255,7 @@ func TestPasswordLoginMFAChangeResetAndDisabledGuards(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	h := newPasswordHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true}, true)
+	h := newPasswordHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}, true)
 
 	// 1. Register and verify password login (unknown email, wrong password, correct password).
 	const pass1 = "initial strong passphrase"
@@ -348,14 +348,14 @@ func TestPasswordLoginMFAChangeResetAndDisabledGuards(t *testing.T) {
 		t.Fatalf("LoginWithPassword after ResetPasswordByEmail = (%+v, %v), want MFA_REQUIRED", afterReset, err)
 	}
 
-	// 5. Multi-tenant NeedsInitialSetup is always false and DefaultTeamID is always absent without querying DB.
+	// 5. Multi-tenant NeedsInitialSetup is always false and DefaultTenantID is always absent without querying DB.
 	needs, err := h.identitySvc.NeedsInitialSetup(ctx)
 	if err != nil || needs || h.st.InstanceState.GetCalls() != 0 {
 		t.Fatalf("multi-tenant NeedsInitialSetup = (%v, %v) calls=%d, want (false, nil, 0)", needs, err, h.st.InstanceState.GetCalls())
 	}
 
 	// 6. Disabled local_password fails all 4 password operations with CodeAuthMethodDisabled.
-	disabled := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTeamInviteSignup: true}, false)
+	disabled := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTenantInviteSignup: true}, false)
 	_, err = disabled.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{Email: "a@example.com", Password: pass1})
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeAuthMethodDisabled)
 	_, err = disabled.identitySvc.LoginWithPassword(ctx, public.LoginWithPasswordInput{Email: "a@example.com", Password: pass1})
@@ -370,7 +370,7 @@ func TestLoginWithPasswordRejectsOversizedAndInvalidUTF8Symmetrically(t *testing
 	t.Parallel()
 
 	ctx := t.Context()
-	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true}, true)
+	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}, true)
 	_, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 		Email:    "timing@example.com",
 		Password: "valid timing passphrase",
@@ -401,7 +401,7 @@ func TestChangePasswordRequiresAAL2StepUpWhenStrongMFAEnrolled(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	h := newPasswordHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true}, true)
+	h := newPasswordHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}, true)
 
 	const pass1 = "initial mfa passphrase!!"
 	reg, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
@@ -488,21 +488,21 @@ func TestRegisterWithPasswordWaitlistDoesNotPolluteExistingUser(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{WaitlistEnabled: true, AllowTeamInviteSignup: true}, true)
+	h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{WaitlistEnabled: true, AllowTenantInviteSignup: true}, true)
 
 	first, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-		Email:           "owner@example.com",
-		Password:        "owner bootstrap passphrase",
-		DisplayName:     "Owner",
-		TeamDisplayName: "Acme Lab",
-		Client:          public.LoginClient{ClientIP: "198.51.100.30"},
+		Email:             "owner@example.com",
+		Password:          "owner bootstrap passphrase",
+		DisplayName:       "Owner",
+		TenantDisplayName: "Acme Lab",
+		Client:            public.LoginClient{ClientIP: "198.51.100.30"},
 	})
 	if err != nil || first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil {
 		t.Fatalf("bootstrap RegisterWithPassword = (%+v, %v)", first, err)
 	}
-	// Single-tenant bootstrap honors explicit TeamDisplayName while retaining configured slug.
-	if first.Membership.Team.DisplayName != "Acme Lab" || first.Membership.Team.Slug != "default" {
-		t.Fatalf("bootstrapped team = %+v, want DisplayName=Acme Lab Slug=default", first.Membership.Team)
+	// Single-tenant bootstrap honors explicit TenantDisplayName while retaining configured slug.
+	if first.Membership.Tenant.DisplayName != "Acme Lab" || first.Membership.Tenant.Slug != "default" {
+		t.Fatalf("bootstrapped tenant = %+v, want DisplayName=Acme Lab Slug=default", first.Membership.Tenant)
 	}
 
 	// Re-registering an already-registered email under WAITLIST must NOT create or mutate any waitlist entry.
@@ -540,7 +540,7 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 
 	t.Run("invite_only", func(t *testing.T) {
 		t.Parallel()
-		h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTeamInviteSignup: true}, true)
+		h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{AllowTenantInviteSignup: true}, true)
 		owner, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 			Email: "victim@example.com", Password: "victim strong passphrase", Client: public.LoginClient{ClientIP: "198.51.100.40"},
 		})
@@ -551,7 +551,7 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 		// Bogus invite token MUST produce identical INVITE_REQUIRED for existing vs unknown email.
 		for _, email := range []string{"victim@example.com", "unknown@example.com"} {
 			res, regErr := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-				Email: email, Password: "probe strong passphrase", TeamInvitationToken: "bogus-token-x",
+				Email: email, Password: "probe strong passphrase", TenantInvitationToken: "bogus-token-x",
 				Client: public.LoginClient{ClientIP: "198.51.100.41"},
 			})
 			if regErr != nil || res.Outcome != public.AuthOutcomeInviteRequired || res.SessionToken != "" {
@@ -563,21 +563,21 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 			Plane:          authctx.PlaneCustomer,
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        owner.User.ID.UUID(),
-			TeamID:         owner.Membership.Team.ID.UUID(),
+			TenantID:       owner.Membership.Tenant.ID.UUID(),
 			SessionID:      public.FormatSessionID(owner.Session.ID),
 			Permissions:    public.PermissionsForRole(public.RoleOwner),
 		})
 
 		// A valid pending invitation issued for a DIFFERENT email must also fail closed as INVITE_REQUIRED.
-		otherIssued, err := h.teamSvc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{
-			TeamID: owner.Membership.Team.ID, ActorID: owner.User.ID, Email: "other@example.com", Role: public.RoleMember,
+		otherIssued, err := h.tenantSvc.CreateInvitation(ownerCtx, public.CreateTenantInvitationInput{
+			TenantID: owner.Membership.Tenant.ID, ActorID: owner.User.ID, Email: "other@example.com", Role: public.RoleMember,
 		})
 		if err != nil {
 			t.Fatalf("CreateInvitation(other) failed: %v", err)
 		}
-		otherToken := strings.TrimPrefix(otherIssued.ManualInvitePath, h.settings.TeamInvitePathPrefixOrDefault())
+		otherToken := strings.TrimPrefix(otherIssued.ManualInvitePath, h.settings.TenantInvitePathPrefixOrDefault())
 		wrongEmailRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-			Email: "victim@example.com", Password: "probe strong passphrase", TeamInvitationToken: otherToken,
+			Email: "victim@example.com", Password: "probe strong passphrase", TenantInvitationToken: otherToken,
 			Client: public.LoginClient{ClientIP: "198.51.100.41"},
 		})
 		if err != nil || wrongEmailRes.Outcome != public.AuthOutcomeInviteRequired || wrongEmailRes.SessionToken != "" {
@@ -585,15 +585,15 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 		}
 
 		// Valid pending invitation token bound to an existing email still returns CodeEmailTaken.
-		issued, err := h.teamSvc.CreateInvitation(ownerCtx, public.CreateTeamInvitationInput{
-			TeamID: owner.Membership.Team.ID, ActorID: owner.User.ID, Email: "victim@example.com", Role: public.RoleMember,
+		issued, err := h.tenantSvc.CreateInvitation(ownerCtx, public.CreateTenantInvitationInput{
+			TenantID: owner.Membership.Tenant.ID, ActorID: owner.User.ID, Email: "victim@example.com", Role: public.RoleMember,
 		})
 		if err != nil {
 			t.Fatalf("CreateInvitation failed: %v", err)
 		}
-		validToken := strings.TrimPrefix(issued.ManualInvitePath, h.settings.TeamInvitePathPrefixOrDefault())
+		validToken := strings.TrimPrefix(issued.ManualInvitePath, h.settings.TenantInvitePathPrefixOrDefault())
 		_, dupErr := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-			Email: "victim@example.com", Password: "probe strong passphrase", TeamInvitationToken: validToken,
+			Email: "victim@example.com", Password: "probe strong passphrase", TenantInvitationToken: validToken,
 			Client: public.LoginClient{ClientIP: "198.51.100.41"},
 		})
 		_ = apperrtest.RequireError(t, dupErr, apperr.KindConflict, public.CodeEmailTaken)
@@ -601,7 +601,7 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 
 	t.Run("waitlist", func(t *testing.T) {
 		t.Parallel()
-		h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{WaitlistEnabled: true, AllowTeamInviteSignup: true}, true)
+		h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{WaitlistEnabled: true, AllowTenantInviteSignup: true}, true)
 		owner, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 			Email: "victim@example.com", Password: "victim strong passphrase", Client: public.LoginClient{ClientIP: "198.51.100.42"},
 		})
@@ -611,7 +611,7 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 
 		// Bogus invite token for existing email returns WAITLIST_REQUIRED with zero waitlist writes.
 		existingRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-			Email: "victim@example.com", Password: "probe strong passphrase", TeamInvitationToken: "bogus-token-x",
+			Email: "victim@example.com", Password: "probe strong passphrase", TenantInvitationToken: "bogus-token-x",
 			Client: public.LoginClient{ClientIP: "198.51.100.43"},
 		})
 		if err != nil || existingRes.Outcome != public.AuthOutcomeWaitlistRequired || existingRes.SessionToken != "" {
@@ -623,7 +623,7 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 
 		// Unknown email with bogus invite token returns identical WAITLIST_REQUIRED.
 		unknownRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-			Email: "unknown@example.com", Password: "probe strong passphrase", TeamInvitationToken: "bogus-token-x",
+			Email: "unknown@example.com", Password: "probe strong passphrase", TenantInvitationToken: "bogus-token-x",
 			Client: public.LoginClient{ClientIP: "198.51.100.43"},
 		})
 		if err != nil || unknownRes.Outcome != public.AuthOutcomeWaitlistRequired || unknownRes.SessionToken != "" {
@@ -633,7 +633,7 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 
 	t.Run("open", func(t *testing.T) {
 		t.Parallel()
-		h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true}, true)
+		h := newPasswordHarness(t, public.TenancyModeSingle, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}, true)
 		owner, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 			Email: "victim@example.com", Password: "victim strong passphrase", Client: public.LoginClient{ClientIP: "198.51.100.44"},
 		})
@@ -641,13 +641,13 @@ func TestRegisterWithPasswordBogusInviteTokenPreventsEmailEnumeration(t *testing
 			t.Fatalf("bootstrap failed: (%+v, %v)", owner, err)
 		}
 
-		// Under OPEN, bogus invite token MUST return identical CodeTeamInvitationNotFound for existing vs unknown email.
+		// Under OPEN, bogus invite token MUST return identical CodeTenantInvitationNotFound for existing vs unknown email.
 		for _, email := range []string{"victim@example.com", "unknown@example.com"} {
 			_, regErr := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-				Email: email, Password: "probe strong passphrase", TeamInvitationToken: "bogus-token-x",
+				Email: email, Password: "probe strong passphrase", TenantInvitationToken: "bogus-token-x",
 				Client: public.LoginClient{ClientIP: "198.51.100.45"},
 			})
-			_ = apperrtest.RequireError(t, regErr, apperr.KindNotFound, public.CodeTeamInvitationNotFound)
+			_ = apperrtest.RequireError(t, regErr, apperr.KindNotFound, public.CodeTenantInvitationNotFound)
 		}
 
 		// Without an invite token under OPEN, duplicate email returns CodeEmailTaken.

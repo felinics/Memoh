@@ -62,7 +62,7 @@ func TestAuthorizeUnifiedStaffAndFailClosed(t *testing.T) {
 	_ = apperrtest.RequireCode(t, authctx.Authorize(staffNoPermsCtx, authctx.StaffReadOnly), authctx.CodeForbidden)
 	_ = apperrtest.RequireCode(t, authctx.Authorize(staffNoPermsCtx, authctx.StaffWrite), authctx.CodeForbidden)
 	_ = apperrtest.RequireCode(t, authctx.Authorize(staffNoPermsCtx, "staff:iam:write"), authctx.CodeForbidden)
-	_ = apperrtest.RequireCode(t, authctx.Authorize(staffNoPermsCtx, "iam:team:read"), authctx.CodeWrongPlane)
+	_ = apperrtest.RequireCode(t, authctx.Authorize(staffNoPermsCtx, "iam:tenant:read"), authctx.CodeWrongPlane)
 
 	// Staff with empty required permission passes AuthorizeStaff (session-only admin endpoints like GetStaffMe).
 	if err := authctx.AuthorizeStaff(staffNoPermsCtx, ""); err != nil {
@@ -82,7 +82,7 @@ func TestAuthorizeUnifiedStaffAndFailClosed(t *testing.T) {
 	}
 	_ = apperrtest.RequireCode(t, authctx.Authorize(staffWithPermsCtx, "staff:other:write"), authctx.CodeForbidden)
 	_ = apperrtest.RequireCode(t, authctx.AuthorizeStaff(staffWithPermsCtx, "staff:"), authctx.CodeForbidden)
-	_ = apperrtest.RequireCode(t, authctx.AuthorizeStaff(staffWithPermsCtx, "iam:team:read"), authctx.CodeForbidden)
+	_ = apperrtest.RequireCode(t, authctx.AuthorizeStaff(staffWithPermsCtx, "iam:tenant:read"), authctx.CodeForbidden)
 
 	// Customer cannot invoke staff:* permissions even if mistakenly present.
 	custWithStaffPermCtx := authctxtest.WithCustomer(ctx, uuid.Nil(), uuid.NewV7(), authctx.StaffReadOnly, authctx.StaffWrite)
@@ -90,7 +90,7 @@ func TestAuthorizeUnifiedStaffAndFailClosed(t *testing.T) {
 	_ = apperrtest.RequireCode(t, authctx.Authorize(custWithStaffPermCtx, authctx.StaffWrite), authctx.CodeStaffOnly)
 }
 
-func TestAuthorizeAccountAndTeamMachineVsHumanPlanes(t *testing.T) {
+func TestAuthorizeAccountAndTenantMachineVsHumanPlanes(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -102,67 +102,67 @@ func TestAuthorizeAccountAndTeamMachineVsHumanPlanes(t *testing.T) {
 		t.Fatal("expected only PlaneMachine to satisfy IsMachinePlane")
 	}
 
-	custNoTeamCtx := authctxtest.WithCustomer(ctx, uuid.Nil(), uuid.Nil(), authctx.SelfRead)
+	custNoTenantCtx := authctxtest.WithCustomer(ctx, uuid.Nil(), uuid.Nil(), authctx.SelfRead)
 	custNoPermCtx := authctxtest.WithCustomer(ctx, uuid.Nil(), uuid.Nil())
 	patSelfReadCtx := authctxtest.WithMachine(ctx, uuid.Nil(), uuid.Nil(), authctx.CredentialPAT, authctx.SelfRead)
-	apiKeyTeamCtx := authctxtest.WithMachine(ctx, uuid.Nil(), uuid.NewV7(), authctx.CredentialTeamAPIKey, "iam:team:read")
-	custTeamCtx := authctxtest.WithCustomer(ctx, uuid.Nil(), uuid.NewV7(), "iam:team:read", "iam:team:delete")
+	apiKeyTenantCtx := authctxtest.WithMachine(ctx, uuid.Nil(), uuid.NewV7(), authctx.CredentialTenantAPIKey, "iam:tenant:read")
+	custTenantCtx := authctxtest.WithCustomer(ctx, uuid.Nil(), uuid.NewV7(), "iam:tenant:read", "iam:tenant:delete")
 	staffCtx := authctxtest.WithStaff(ctx, uuid.Nil(), "SUPPORT", authctx.StaffReadOnly)
 
 	// AuthorizeAccount: session-only (allowMachine=false, perm="")
 	if err := authctx.AuthorizeAccount(custNoPermCtx, false, ""); err != nil {
-		t.Fatalf("expected customer session without TeamID to pass account session-only check: %v", err)
+		t.Fatalf("expected customer session without TenantID to pass account session-only check: %v", err)
 	}
 	_ = apperrtest.RequireCode(t, authctx.AuthorizeAccount(patSelfReadCtx, false, ""), authctx.CodeCustomerOnly)
 	_ = apperrtest.RequireCode(t, authctx.AuthorizeAccount(staffCtx, false, ""), authctx.CodeWrongPlane)
 	_ = apperrtest.RequireCode(t, authctx.AuthorizeAccount(ctx, false, ""), authctx.CodeUnauthenticated)
 
 	// AuthorizeAccount: machine-allowed (allowMachine=true, perm=SelfRead) enforces permission uniformly (no Customer bypass!).
-	if err := authctx.AuthorizeAccount(custNoTeamCtx, true, authctx.SelfRead); err != nil {
+	if err := authctx.AuthorizeAccount(custNoTenantCtx, true, authctx.SelfRead); err != nil {
 		t.Fatalf("expected customer session with SelfRead perm to pass: %v", err)
 	}
 	_ = apperrtest.RequireCode(t, authctx.AuthorizeAccount(custNoPermCtx, true, authctx.SelfRead), authctx.CodeForbidden)
 	if err := authctx.AuthorizeAccount(patSelfReadCtx, true, authctx.SelfRead); err != nil {
 		t.Fatalf("expected PAT with SelfRead perm to pass: %v", err)
 	}
-	_ = apperrtest.RequireCode(t, authctx.AuthorizeAccount(apiKeyTeamCtx, true, authctx.SelfRead), authctx.CodeForbidden)
+	_ = apperrtest.RequireCode(t, authctx.AuthorizeAccount(apiKeyTenantCtx, true, authctx.SelfRead), authctx.CodeForbidden)
 
-	// AuthorizeTeam: human-only vs machine-allowed
-	if err := authctx.AuthorizeTeam(custTeamCtx, false, "iam:team:delete"); err != nil {
-		t.Fatalf("expected customer session to pass human-only team route: %v", err)
+	// AuthorizeTenant: human-only vs machine-allowed
+	if err := authctx.AuthorizeTenant(custTenantCtx, false, "iam:tenant:delete"); err != nil {
+		t.Fatalf("expected customer session to pass human-only tenant route: %v", err)
 	}
-	_ = apperrtest.RequireCode(t, authctx.AuthorizeTeam(apiKeyTeamCtx, false, "iam:team:read"), authctx.CodeCustomerOnly)
-	if err := authctx.AuthorizeTeam(apiKeyTeamCtx, true, "iam:team:read"); err != nil {
-		t.Fatalf("expected team API key to pass machine-allowed team route: %v", err)
+	_ = apperrtest.RequireCode(t, authctx.AuthorizeTenant(apiKeyTenantCtx, false, "iam:tenant:read"), authctx.CodeCustomerOnly)
+	if err := authctx.AuthorizeTenant(apiKeyTenantCtx, true, "iam:tenant:read"); err != nil {
+		t.Fatalf("expected tenant API key to pass machine-allowed tenant route: %v", err)
 	}
-	_ = apperrtest.RequireCode(t, authctx.AuthorizeTeam(custNoTeamCtx, true, "iam:team:read"), authctx.CodeTeamRequired)
-	_ = apperrtest.RequireCode(t, authctx.AuthorizeTeam(custTeamCtx, true, ""), authctx.CodeMissingRoutePermission)
-	_ = apperrtest.RequireCode(t, authctx.AuthorizeTeam(custTeamCtx, true, "iam:team:write"), authctx.CodeForbidden)
+	_ = apperrtest.RequireCode(t, authctx.AuthorizeTenant(custNoTenantCtx, true, "iam:tenant:read"), authctx.CodeTenantRequired)
+	_ = apperrtest.RequireCode(t, authctx.AuthorizeTenant(custTenantCtx, true, ""), authctx.CodeMissingRoutePermission)
+	_ = apperrtest.RequireCode(t, authctx.AuthorizeTenant(custTenantCtx, true, "iam:tenant:write"), authctx.CodeForbidden)
 
-	// Suspended team lifeline: permitted lifeline permissions pass while non-lifeline permissions fail with auth.team_suspended.
-	suspendedAC := authctxtest.Customer(uuid.Nil(), uuid.NewV7(), "iam:team:read", "resource:lifeline")
+	// Suspended tenant lifeline: permitted lifeline permissions pass while non-lifeline permissions fail with auth.tenant_suspended.
+	suspendedAC := authctxtest.Customer(uuid.Nil(), uuid.NewV7(), "iam:tenant:read", "resource:lifeline")
 	suspendedAC.CredentialID = typeid.NewV7[testSessionPrefix]().String()
 	suspendedAC.SessionID = suspendedAC.CredentialID
-	suspendedAC.TeamStatus = "ACTIVE"
-	suspendedAC.TeamSuspended = true
+	suspendedAC.TenantStatus = "ACTIVE"
+	suspendedAC.TenantSuspended = true
 	suspendedCtx := authctx.WithContext(ctx, suspendedAC)
-	if err := authctx.Authorize(suspendedCtx, "iam:team:read"); err != nil {
-		t.Fatalf("expected suspended team lifeline permission to succeed: %v", err)
+	if err := authctx.Authorize(suspendedCtx, "iam:tenant:read"); err != nil {
+		t.Fatalf("expected suspended tenant lifeline permission to succeed: %v", err)
 	}
-	if err := authctx.AuthorizeTeam(suspendedCtx, false, "resource:lifeline"); err != nil {
-		t.Fatalf("expected suspended team lifeline permission to succeed: %v", err)
+	if err := authctx.AuthorizeTenant(suspendedCtx, false, "resource:lifeline"); err != nil {
+		t.Fatalf("expected suspended tenant lifeline permission to succeed: %v", err)
 	}
-	_ = apperrtest.RequireCode(t, authctx.Authorize(suspendedCtx, "iam:team:write"), authctx.CodeTeamSuspended)
+	_ = apperrtest.RequireCode(t, authctx.Authorize(suspendedCtx, "iam:tenant:write"), authctx.CodeTenantSuspended)
 
 	// DefaultAdminAuditor enforces PlaneStaff and 4-char reason.
 	auditor := authctx.NewDefaultAdminAuditor()
-	if err := auditor.WithAdminAuditScope(custTeamCtx, authctx.AdminAuditInput{
-		Action: "iam.staff.team.suspend", TargetType: "TEAM", TargetID: "t1", Reason: "valid reason",
+	if err := auditor.WithAdminAuditScope(custTenantCtx, authctx.AdminAuditInput{
+		Action: "iam.staff.tenant.suspend", TargetType: "TENANT", TargetID: "t1", Reason: "valid reason",
 	}, func(context.Context) error { return nil }); err == nil {
 		t.Fatal("expected non-staff ctx to be rejected by DefaultAdminAuditor")
 	}
 	if err := auditor.WithAdminAuditScope(staffCtx, authctx.AdminAuditInput{
-		Action: "iam.staff.team.suspend", TargetType: "TEAM", TargetID: "t1", Reason: "no",
+		Action: "iam.staff.tenant.suspend", TargetType: "TENANT", TargetID: "t1", Reason: "no",
 	}, func(context.Context) error { return nil }); err == nil {
 		t.Fatal("expected short reason to be rejected by DefaultAdminAuditor")
 	}
@@ -171,7 +171,7 @@ func TestAuthorizeAccountAndTeamMachineVsHumanPlanes(t *testing.T) {
 		receiptOK bool
 	)
 	if err := auditor.WithAdminAuditScope(staffCtx, authctx.AdminAuditInput{
-		Action: "iam.staff.team.suspend", TargetType: "TEAM", TargetID: "t1", Reason: "chargeback hold",
+		Action: "iam.staff.tenant.suspend", TargetType: "TENANT", TargetID: "t1", Reason: "chargeback hold",
 	}, func(scopedCtx context.Context) error {
 		receipt, receiptOK = authctx.AdminAuditReceiptFromContext(scopedCtx)
 		return nil
@@ -216,10 +216,10 @@ func TestAuditTextAndReasonPreFlightHygiene(t *testing.T) {
 		name string
 		in   authctx.AdminAuditInput
 	}{
-		{name: "action_nul", in: authctx.AdminAuditInput{Action: "iam.staff\x00.act", TargetType: "TEAM", TargetID: "t1", Reason: "valid reason"}},
+		{name: "action_nul", in: authctx.AdminAuditInput{Action: "iam.staff\x00.act", TargetType: "TENANT", TargetID: "t1", Reason: "valid reason"}},
 		{name: "target_type_utf8", in: authctx.AdminAuditInput{Action: "iam.staff.act", TargetType: invalidUTF8, TargetID: "t1", Reason: "valid reason"}},
-		{name: "target_id_nul", in: authctx.AdminAuditInput{Action: "iam.staff.act", TargetType: "TEAM", TargetID: "t1\x00", Reason: "valid reason"}},
-		{name: "reason_nul", in: authctx.AdminAuditInput{Action: "iam.staff.act", TargetType: "TEAM", TargetID: "t1", Reason: "valid\x00reason"}},
+		{name: "target_id_nul", in: authctx.AdminAuditInput{Action: "iam.staff.act", TargetType: "TENANT", TargetID: "t1\x00", Reason: "valid reason"}},
+		{name: "reason_nul", in: authctx.AdminAuditInput{Action: "iam.staff.act", TargetType: "TENANT", TargetID: "t1", Reason: "valid\x00reason"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -400,56 +400,56 @@ func TestWithinAuditedGlobalTxAtomicityAndPreValidation(t *testing.T) {
 	}
 }
 
-func TestWithinAuditedTeamTxAtomicityAndPreValidation(t *testing.T) {
+func TestWithinAuditedTenantTxAtomicityAndPreValidation(t *testing.T) {
 	t.Parallel()
 
 	staffCtx := authctxtest.WithStaff(t.Context(), uuid.Nil(), "OPS")
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	validIn := authctx.AdminAuditInput{
-		TargetTeamID: &teamID,
-		Action:       "iam.staff.team.suspend",
-		TargetType:   "TEAM",
-		TargetID:     teamID.String(),
-		Reason:       "ticket #300",
+		TargetTenantID: &tenantID,
+		Action:         "iam.staff.tenant.suspend",
+		TargetType:     "TENANT",
+		TargetID:       tenantID.String(),
+		Reason:         "ticket #300",
 	}
 
 	txw := &recordingTxTransactor{FakeTransactor: dbtest.NewFakeTransactor()}
 	aud := &authctxtest.FakeAdminAuditor{}
 
-	// 1. Pre-validation rejects missing deps, bad audit input, and nil teamID before opening any tx.
-	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTeamTx(staffCtx, aud, txw, teamID, validIn, nil), authctx.CodeInvalidAuditScope)
-	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTeamTx(staffCtx, nil, txw, teamID, validIn, func(context.Context, db.Tx) error { return nil }), authctx.CodeInvalidAuditScope)
-	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTeamTx(staffCtx, aud, nil, teamID, validIn, func(context.Context, db.Tx) error { return nil }), authctx.CodeInvalidAuditScope)
-	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTeamTx(staffCtx, aud, txw, teamID, authctx.AdminAuditInput{
-		Action: "a", TargetType: "TEAM", TargetID: "t1", Reason: "no",
+	// 1. Pre-validation rejects missing deps, bad audit input, and nil tenantID before opening any tx.
+	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTenantTx(staffCtx, aud, txw, tenantID, validIn, nil), authctx.CodeInvalidAuditScope)
+	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTenantTx(staffCtx, nil, txw, tenantID, validIn, func(context.Context, db.Tx) error { return nil }), authctx.CodeInvalidAuditScope)
+	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTenantTx(staffCtx, aud, nil, tenantID, validIn, func(context.Context, db.Tx) error { return nil }), authctx.CodeInvalidAuditScope)
+	_ = apperrtest.RequireCode(t, authctx.WithinAuditedTenantTx(staffCtx, aud, txw, tenantID, authctx.AdminAuditInput{
+		Action: "a", TargetType: "TENANT", TargetID: "t1", Reason: "no",
 	}, func(context.Context, db.Tx) error { return nil }), authctx.CodeInvalidAuditReason)
-	if err := authctx.WithinAuditedTeamTx(staffCtx, aud, txw, uuid.Nil(), validIn, func(context.Context, db.Tx) error {
-		t.Fatal("fn must not execute for nil teamID")
+	if err := authctx.WithinAuditedTenantTx(staffCtx, aud, txw, uuid.Nil(), validIn, func(context.Context, db.Tx) error {
+		t.Fatal("fn must not execute for nil tenantID")
 		return nil
-	}); !errors.Is(err, db.ErrInvalidTeamID) {
-		t.Fatalf("nil teamID err = %v, want db.ErrInvalidTeamID", err)
+	}); !errors.Is(err, db.ErrInvalidTenantID) {
+		t.Fatalf("nil tenantID err = %v, want db.ErrInvalidTenantID", err)
 	}
 	if txw.globalAttempts != 0 || len(txw.WriteCalls) != 0 {
-		t.Fatalf("expected 0 DB tx calls on preflight errors, got global=%d team=%d", txw.globalAttempts, len(txw.WriteCalls))
+		t.Fatalf("expected 0 DB tx calls on preflight errors, got global=%d tenant=%d", txw.globalAttempts, len(txw.WriteCalls))
 	}
 
-	// 2. Happy path opens ONE outer GlobalTx, runs team-scoped callback, and records staff audit in the same GlobalTx.
-	var teamFnRan bool
-	if err := authctx.WithinAuditedTeamTx(staffCtx, aud, txw, teamID, validIn, func(context.Context, db.Tx) error {
-		teamFnRan = true
+	// 2. Happy path opens ONE outer GlobalTx, runs tenant-scoped callback, and records staff audit in the same GlobalTx.
+	var tenantFnRan bool
+	if err := authctx.WithinAuditedTenantTx(staffCtx, aud, txw, tenantID, validIn, func(context.Context, db.Tx) error {
+		tenantFnRan = true
 		return nil
 	}); err != nil {
-		t.Fatalf("WithinAuditedTeamTx happy path failed: %v", err)
+		t.Fatalf("WithinAuditedTenantTx happy path failed: %v", err)
 	}
-	if !teamFnRan || txw.committed != 1 || len(txw.WriteCalls) != 0 || aud.TxCalls() != 1 || aud.FailureCalls() != 0 {
-		t.Fatalf("unexpected team tx happy path state: ran=%v committed=%d writeCalls=%d record=%d fail=%d",
-			teamFnRan, txw.committed, len(txw.WriteCalls), aud.TxCalls(), aud.FailureCalls())
+	if !tenantFnRan || txw.committed != 1 || len(txw.WriteCalls) != 0 || aud.TxCalls() != 1 || aud.FailureCalls() != 0 {
+		t.Fatalf("unexpected tenant tx happy path state: ran=%v committed=%d writeCalls=%d record=%d fail=%d",
+			tenantFnRan, txw.committed, len(txw.WriteCalls), aud.TxCalls(), aud.FailureCalls())
 	}
 
 	// 3. Audit insert failure rolls back the outer GlobalTx without calling best-effort failure logger.
 	auditBoom := errors.New("audit table write denied")
 	aud.TxErr = auditBoom
-	if err := authctx.WithinAuditedTeamTx(staffCtx, aud, txw, teamID, validIn, func(context.Context, db.Tx) error {
+	if err := authctx.WithinAuditedTenantTx(staffCtx, aud, txw, tenantID, validIn, func(context.Context, db.Tx) error {
 		return nil
 	}); !errors.Is(err, auditBoom) {
 		t.Fatalf("expected auditBoom, got %v", err)
@@ -459,16 +459,16 @@ func TestWithinAuditedTeamTxAtomicityAndPreValidation(t *testing.T) {
 	}
 	aud.TxErr = nil
 
-	// 4. Team mutation error rolls back outer tx and triggers best-effort failure audit outside the tx.
-	bizErr := errors.New("team already suspended")
-	if err := authctx.WithinAuditedTeamTx(staffCtx, aud, txw, teamID, validIn, func(context.Context, db.Tx) error {
+	// 4. Tenant mutation error rolls back outer tx and triggers best-effort failure audit outside the tx.
+	bizErr := errors.New("tenant already suspended")
+	if err := authctx.WithinAuditedTenantTx(staffCtx, aud, txw, tenantID, validIn, func(context.Context, db.Tx) error {
 		return bizErr
 	}); !errors.Is(err, bizErr) {
 		t.Fatalf("expected bizErr, got %v", err)
 	}
-	teamFailRecs := aud.FailureRecords()
-	if txw.rolledBack != 2 || len(teamFailRecs) != 1 || !errors.Is(teamFailRecs[0].Cause, bizErr) {
-		t.Fatalf("unexpected team tx failure state: rolledBack=%d failRecs=%+v", txw.rolledBack, teamFailRecs)
+	tenantFailRecs := aud.FailureRecords()
+	if txw.rolledBack != 2 || len(tenantFailRecs) != 1 || !errors.Is(tenantFailRecs[0].Cause, bizErr) {
+		t.Fatalf("unexpected tenant tx failure state: rolledBack=%d failRecs=%+v", txw.rolledBack, tenantFailRecs)
 	}
 }
 
@@ -556,12 +556,12 @@ func TestRequireCustomerActor(t *testing.T) {
 	t.Parallel()
 
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	_, err := authctx.RequireCustomerActor(t.Context())
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeUnauthenticated)
 
-	sessCtx := authctxtest.WithCustomer(t.Context(), userID, teamID)
+	sessCtx := authctxtest.WithCustomer(t.Context(), userID, tenantID)
 	ac, err := authctx.RequireCustomerActor(sessCtx)
 	if err != nil || !ac.IsCustomerActor() || ac.ActorID != userID {
 		t.Fatalf("RequireCustomerActor(session) = (%+v, %v)", ac, err)
@@ -571,20 +571,20 @@ func TestRequireCustomerActor(t *testing.T) {
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialPAT,
 		ActorID:        userID,
-		TeamID:         teamID,
+		TenantID:       tenantID,
 	})
 	ac, err = authctx.RequireCustomerActor(patCtx)
 	if err != nil || !ac.IsCustomerActor() || ac.ActorID != userID {
 		t.Fatalf("RequireCustomerActor(PAT) = (%+v, %v)", ac, err)
 	}
 
-	teamKeyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+	tenantKeyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTeamAPIKey,
+		CredentialKind: authctx.CredentialTenantAPIKey,
 		ActorID:        uuid.NewV7(),
-		TeamID:         teamID,
+		TenantID:       tenantID,
 	})
-	_, err = authctx.RequireCustomerActor(teamKeyCtx)
+	_, err = authctx.RequireCustomerActor(tenantKeyCtx)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
 
 	staffCtx := authctxtest.WithStaff(t.Context(), uuid.NewV7(), "OPS")
@@ -598,12 +598,12 @@ func TestRequireCustomerActor(t *testing.T) {
 	_, err = authctx.RequireCustomerActor(nilActorPAT)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
 
-	mismatchedCustomerTeamKey := authctx.WithContext(t.Context(), authctx.AuthContext{
+	mismatchedCustomerTenantKey := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneCustomer,
-		CredentialKind: authctx.CredentialTeamAPIKey,
+		CredentialKind: authctx.CredentialTenantAPIKey,
 		ActorID:        userID,
-		TeamID:         teamID,
+		TenantID:       tenantID,
 	})
-	_, err = authctx.RequireCustomerActor(mismatchedCustomerTeamKey)
+	_, err = authctx.RequireCustomerActor(mismatchedCustomerTenantKey)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
 }

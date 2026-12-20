@@ -100,11 +100,11 @@ func (stubSignupAdmissionHook) DecideRestrictedSignupTx(context.Context, db.Glob
 	return iamspi.RestrictedSignupDecision{Outcome: iampub.AuthOutcomeInviteRequired}, nil
 }
 
-func (stubSignupAdmissionHook) PrepareSignupInTeamTx(context.Context, db.Tx, iamspi.TeamSignupPrepareInput) (iamspi.TeamSignupPrepared, error) {
-	return iamspi.TeamSignupPrepared{}, nil
+func (stubSignupAdmissionHook) PrepareSignupInTenantTx(context.Context, db.Tx, iamspi.TenantSignupPrepareInput) (iamspi.TenantSignupPrepared, error) {
+	return iamspi.TenantSignupPrepared{}, nil
 }
 
-func (stubSignupAdmissionHook) FinalizeSignupInTeamTx(context.Context, db.Tx, string, time.Time) error {
+func (stubSignupAdmissionHook) FinalizeSignupInTenantTx(context.Context, db.Tx, string, time.Time) error {
 	return nil
 }
 
@@ -112,45 +112,45 @@ func (stubSignupAdmissionHook) EraseCustomerAdmissionTx(context.Context, db.Glob
 	return nil
 }
 
-func TestTeamAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {
+func TestTenantAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
 	scope := dbtest.FakeScopedReader()
 	reader := dbtest.FakeReader()
 	userID := iampub.NewUserID()
-	teamID := iampub.NewTeamID()
-	existingTeamID := iampub.NewTeamID()
+	tenantID := iampub.NewTenantID()
+	existingTenantID := iampub.NewTenantID()
 	toOwnerID := iampub.NewUserID()
-	ownedTeamIDs := []iampub.TeamID{existingTeamID}
-	toOwnerTeamIDs := []iampub.TeamID{existingTeamID, teamID}
+	ownedTenantIDs := []iampub.TenantID{existingTenantID}
+	toOwnerTenantIDs := []iampub.TenantID{existingTenantID, tenantID}
 
 	var trace []string
-	mws := iamspi.MergeTeamAdmissionMiddlewares(
-		iamspi.TeamAdmissionMiddlewares{
-			CreateTeam: []iamspi.CreateTeamMiddleware{
+	mws := iamspi.MergeTenantAdmissionMiddlewares(
+		iamspi.TenantAdmissionMiddlewares{
+			CreateTenant: []iamspi.CreateTenantMiddleware{
 				nil,
-				func(ctx context.Context, sc db.ScopedReader, owner iampub.UserID, owned []iampub.TeamID, next func(context.Context) error) error {
-					if sc != scope || owner != userID || !slices.Equal(owned, ownedTeamIDs) {
+				func(ctx context.Context, sc db.ScopedReader, owner iampub.UserID, owned []iampub.TenantID, next func(context.Context) error) error {
+					if sc != scope || owner != userID || !slices.Equal(owned, ownedTenantIDs) {
 						t.Fatalf("unexpected create args: %v %v %v", sc, owner, owned)
 					}
-					owned[0] = iampub.NewTeamID()
+					owned[0] = iampub.NewTenantID()
 					trace = append(trace, "create-1")
 					return next(ctx)
 				},
 			},
 			TransferOwnership: []iamspi.TransferOwnershipMiddleware{
-				func(ctx context.Context, sc db.ScopedReader, tid iampub.TeamID, from, to iampub.UserID, toTeams []iampub.TeamID, next func(context.Context) error) error {
-					if sc != scope || tid != teamID || from != userID || to != toOwnerID || !slices.Equal(toTeams, toOwnerTeamIDs) {
+				func(ctx context.Context, sc db.ScopedReader, tid iampub.TenantID, from, to iampub.UserID, toTenants []iampub.TenantID, next func(context.Context) error) error {
+					if sc != scope || tid != tenantID || from != userID || to != toOwnerID || !slices.Equal(toTenants, toOwnerTenantIDs) {
 						t.Fatalf("unexpected transfer args")
 					}
 					trace = append(trace, "transfer-1")
 					return next(ctx)
 				},
 			},
-			DeleteTeam: []iamspi.DeleteTeamMiddleware{
-				func(ctx context.Context, r db.Reader, tid iampub.TeamID, actor iampub.UserID, next func(context.Context) error) error {
-					if r != reader || tid != teamID || actor != userID {
+			DeleteTenant: []iamspi.DeleteTenantMiddleware{
+				func(ctx context.Context, r db.Reader, tid iampub.TenantID, actor iampub.UserID, next func(context.Context) error) error {
+					if r != reader || tid != tenantID || actor != userID {
 						t.Fatalf("unexpected delete args")
 					}
 					trace = append(trace, "delete-1")
@@ -158,11 +158,11 @@ func TestTeamAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {
 				},
 			},
 		},
-		iamspi.TeamAdmissionMiddlewares{
-			CreateTeam: []iamspi.CreateTeamMiddleware{
-				func(ctx context.Context, _ db.ScopedReader, _ iampub.UserID, owned []iampub.TeamID, next func(context.Context) error) error {
-					if !slices.Equal(owned, ownedTeamIDs) {
-						t.Fatalf("expected isolated ownedTeamIDs slice, got %v want %v", owned, ownedTeamIDs)
+		iamspi.TenantAdmissionMiddlewares{
+			CreateTenant: []iamspi.CreateTenantMiddleware{
+				func(ctx context.Context, _ db.ScopedReader, _ iampub.UserID, owned []iampub.TenantID, next func(context.Context) error) error {
+					if !slices.Equal(owned, ownedTenantIDs) {
+						t.Fatalf("expected isolated ownedTenantIDs slice, got %v want %v", owned, ownedTenantIDs)
 					}
 					trace = append(trace, "create-2")
 					return next(ctx)
@@ -171,23 +171,23 @@ func TestTeamAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {
 		},
 	)
 
-	if err := mws.RunCreateTeam(ctx, scope, userID, ownedTeamIDs, func(context.Context) error {
+	if err := mws.RunCreateTenant(ctx, scope, userID, ownedTenantIDs, func(context.Context) error {
 		trace = append(trace, "create-final")
 		return nil
 	}); err != nil {
-		t.Fatalf("RunCreateTeam failed: %v", err)
+		t.Fatalf("RunCreateTenant failed: %v", err)
 	}
-	if err := mws.RunTransferOwnership(ctx, scope, teamID, userID, toOwnerID, toOwnerTeamIDs, func(context.Context) error {
+	if err := mws.RunTransferOwnership(ctx, scope, tenantID, userID, toOwnerID, toOwnerTenantIDs, func(context.Context) error {
 		trace = append(trace, "transfer-final")
 		return nil
 	}); err != nil {
 		t.Fatalf("RunTransferOwnership failed: %v", err)
 	}
-	if err := mws.RunDeleteTeam(ctx, reader, teamID, userID, func(context.Context) error {
+	if err := mws.RunDeleteTenant(ctx, reader, tenantID, userID, func(context.Context) error {
 		trace = append(trace, "delete-final")
 		return nil
 	}); err != nil {
-		t.Fatalf("RunDeleteTeam failed: %v", err)
+		t.Fatalf("RunDeleteTenant failed: %v", err)
 	}
 
 	want := []string{"create-1", "create-2", "create-final", "transfer-1", "transfer-final", "delete-1", "delete-final"}
@@ -196,21 +196,21 @@ func TestTeamAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {
 	}
 }
 
-func TestTeamRolePolicyAndPermissionContributors(t *testing.T) {
+func TestTenantRolePolicyAndPermissionContributors(t *testing.T) {
 	t.Parallel()
 
-	teamPolicy, err := iamspi.NewTeamRolePolicy(
-		iamspi.TeamRoleSpec{Role: iampub.RoleOwner, IsOwner: true, Permissions: iampub.PermissionsForRole(iampub.RoleOwner)},
-		iamspi.TeamRoleSpec{Role: iampub.RoleMember, Permissions: iampub.PermissionsForRole(iampub.RoleMember)},
-		iamspi.TeamRoleSpec{Role: "AUDITOR", Permissions: []authctx.Permission{iampub.PermTeamRead}},
+	tenantPolicy, err := iamspi.NewTenantRolePolicy(
+		iamspi.TenantRoleSpec{Role: iampub.RoleOwner, IsOwner: true, Permissions: iampub.PermissionsForRole(iampub.RoleOwner)},
+		iamspi.TenantRoleSpec{Role: iampub.RoleMember, Permissions: iampub.PermissionsForRole(iampub.RoleMember)},
+		iamspi.TenantRoleSpec{Role: "AUDITOR", Permissions: []authctx.Permission{iampub.PermTenantRead}},
 	)
 	if err != nil {
-		t.Fatalf("NewTeamRolePolicy failed: %v", err)
+		t.Fatalf("NewTenantRolePolicy failed: %v", err)
 	}
-	if !teamPolicy.IsOwnerRole(iampub.RoleOwner) || teamPolicy.IsOwnerRole("AUDITOR") {
+	if !tenantPolicy.IsOwnerRole(iampub.RoleOwner) || tenantPolicy.IsOwnerRole("AUDITOR") {
 		t.Fatal("unexpected IsOwnerRole behavior")
 	}
-	if _, err := iamspi.NewTeamRolePolicy(iamspi.TeamRoleSpec{Role: iampub.RoleOwner, IsOwner: false}); !errors.Is(err, iamspi.ErrOwnerRoleInvariant) {
+	if _, err := iamspi.NewTenantRolePolicy(iamspi.TenantRoleSpec{Role: iampub.RoleOwner, IsOwner: false}); !errors.Is(err, iamspi.ErrOwnerRoleInvariant) {
 		t.Fatalf("expected ErrOwnerRoleInvariant, got %v", err)
 	}
 
@@ -221,8 +221,8 @@ func TestTeamRolePolicyAndPermissionContributors(t *testing.T) {
 	}})
 	merged := iamspi.MergePermissionContributors(nil, c1)
 
-	if got := merged.ExtraTeamPermissions(iampub.RoleOwner); !slices.Equal(got, []authctx.Permission{"demo:read", "demo:write"}) {
-		t.Fatalf("ExtraTeamPermissions = %v", got)
+	if got := merged.ExtraTenantPermissions(iampub.RoleOwner); !slices.Equal(got, []authctx.Permission{"demo:read", "demo:write"}) {
+		t.Fatalf("ExtraTenantPermissions = %v", got)
 	}
 	if got := merged.ExtraAccountPermissions(); !slices.Equal(got, []authctx.Permission{"demo:account:read"}) {
 		t.Fatalf("ExtraAccountPermissions = %v", got)
@@ -288,9 +288,9 @@ func TestIdentityProviderRegistryAndExtensionMerge(t *testing.T) {
 	if err != nil || strings.Contains(string(rawRestricted), "secret-code") {
 		t.Fatalf("RestrictedSignupInput leaked SignupInviteCode: %s (%v)", rawRestricted, err)
 	}
-	rawPrepare, err := json.Marshal(iamspi.TeamSignupPrepareInput{SignupInviteCode: "secret-code"})
+	rawPrepare, err := json.Marshal(iamspi.TenantSignupPrepareInput{SignupInviteCode: "secret-code"})
 	if err != nil || strings.Contains(string(rawPrepare), "secret-code") {
-		t.Fatalf("TeamSignupPrepareInput leaked SignupInviteCode: %s (%v)", rawPrepare, err)
+		t.Fatalf("TenantSignupPrepareInput leaked SignupInviteCode: %s (%v)", rawPrepare, err)
 	}
 }
 
@@ -346,7 +346,7 @@ func (stubOutboundMailer) PrepareSecurityAlert(context.Context, iamspi.SecurityA
 	return jobs.BatchItem{}, nil
 }
 
-func (stubOutboundMailer) PrepareTeamInvitation(context.Context, iamspi.TeamInvitationMail) (jobs.BatchItem, error) {
+func (stubOutboundMailer) PrepareTenantInvitation(context.Context, iamspi.TenantInvitationMail) (jobs.BatchItem, error) {
 	return jobs.BatchItem{}, nil
 }
 
@@ -394,15 +394,15 @@ func TestOutboundMailerIntentsFailClosedOnPlainJSONMarshal(t *testing.T) {
 			},
 		},
 		{
-			name: "TeamInvitationMail",
-			value: iamspi.TeamInvitationMail{
-				DedupKey:    "inv:1",
-				ToEmail:     "invitee@example.com",
-				Locale:      "en-US",
-				TeamName:    "Acme",
-				InviterName: "Alice",
-				ScopeTeamID: uuid.NewV7(),
-				ActionPath:  crypto.NewBearer("/teams/invites/mc_tinv_secret"),
+			name: "TenantInvitationMail",
+			value: iamspi.TenantInvitationMail{
+				DedupKey:      "inv:1",
+				ToEmail:       "invitee@example.com",
+				Locale:        "en-US",
+				TenantName:    "Acme",
+				InviterName:   "Alice",
+				ScopeTenantID: uuid.NewV7(),
+				ActionPath:    crypto.NewBearer("/teams/invites/mc_tinv_secret"),
 			},
 		},
 	}

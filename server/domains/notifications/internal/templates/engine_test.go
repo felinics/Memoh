@@ -43,7 +43,7 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 		public.SecurityAlertPasskeyCloned,
 		public.SecurityAlertMFAReset,
 		public.SecurityAlertEmailAdminChanged,
-		public.SecurityAlertTeamOwnershipTransferred,
+		public.SecurityAlertTenantOwnershipTransferred,
 	}
 
 	for _, loc := range templates.AllLocales() {

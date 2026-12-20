@@ -161,7 +161,7 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
     expect(formatNotificationChannelLabel('Email')).toBe(getMessages('zh-CN').notifications_channel_email());
 
     setActiveLocale('ja-JP');
-    expect(formatNotificationCategoryLabel('team')).toBe(getMessages('ja-JP').notifications_category_team());
+    expect(formatNotificationCategoryLabel('tenant')).toBe(getMessages('ja-JP').notifications_category_tenant());
     expect(formatNotificationChannelLabel('in_app')).toBe(getMessages('ja-JP').notifications_channel_in_app());
   });
 
@@ -173,7 +173,7 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
       if (category === 'SYSTEM') {
         return 'Platform status';
       }
-      if (category === 'TEAM') {
+      if (category === 'TENANT') {
         return '   ';
       }
       return undefined;
@@ -200,7 +200,7 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
     // Host resolver can override built-in categories.
     expect(formatNotificationCategoryLabel('SYSTEM', { locale: 'en-US', resolveCategory })).toBe('Platform status');
     // Blank resolver return falls back cleanly to built-in catalog.
-    expect(formatNotificationCategoryLabel('TEAM', { locale: 'en-US', resolveCategory })).toBe('Team');
+    expect(formatNotificationCategoryLabel('TENANT', { locale: 'en-US', resolveCategory })).toBe('Team');
     // Undefined resolver return falls back to built-in catalog or humanizer.
     expect(formatNotificationCategoryLabel('ACCOUNT', { locale: 'en-US', resolveCategory })).toBe('Account');
 

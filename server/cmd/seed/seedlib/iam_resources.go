@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	maxExtraUserSessions = 200
-	maxExtraUserPATs     = 100
-	maxExtraTeamKeys     = 200
-	maxExtraInviteTeams  = 100
+	maxExtraUserSessions  = 200
+	maxExtraUserPATs      = 100
+	maxExtraTenantKeys    = 200
+	maxExtraInviteTenants = 100
 
 	patSeedTTL = 360 * 24 * time.Hour
 
@@ -40,35 +40,35 @@ var (
 		string(iampub.PermSelfRead),
 		string(notifpub.PermInboxRead),
 		string(notifpub.PermInboxWrite),
-		string(iampub.PermTeamRead),
+		string(iampub.PermTenantRead),
 	}
 	adminPATScopes = []string{
 		string(iampub.PermSelfRead),
 		string(notifpub.PermInboxRead),
 		string(notifpub.PermInboxWrite),
-		string(iampub.PermTeamRead),
-		string(iampub.PermTeamWrite),
+		string(iampub.PermTenantRead),
+		string(iampub.PermTenantWrite),
 		string(iampub.PermMemberRead),
 		string(iampub.PermInvitationManage),
 	}
-	teamScopedMemberPATScopes = []string{
+	tenantScopedMemberPATScopes = []string{
 		string(iampub.PermSelfRead),
-		string(iampub.PermTeamRead),
+		string(iampub.PermTenantRead),
 	}
-	teamScopedAdminPATScopes = []string{
+	tenantScopedAdminPATScopes = []string{
 		string(iampub.PermSelfRead),
-		string(iampub.PermTeamRead),
-		string(iampub.PermTeamWrite),
+		string(iampub.PermTenantRead),
+		string(iampub.PermTenantWrite),
 		string(iampub.PermMemberRead),
 		string(iampub.PermInvitationManage),
 	}
-	teamKeyReadScopes = []string{
-		string(iampub.PermTeamRead),
+	tenantKeyReadScopes = []string{
+		string(iampub.PermTenantRead),
 		string(iampub.PermMemberRead),
 	}
-	teamKeyWriteScopes = []string{
-		string(iampub.PermTeamRead),
-		string(iampub.PermTeamWrite),
+	tenantKeyWriteScopes = []string{
+		string(iampub.PermTenantRead),
+		string(iampub.PermTenantWrite),
 		string(iampub.PermMemberRead),
 		string(iampub.PermInvitationManage),
 	}
@@ -76,7 +76,7 @@ var (
 
 type iamInvitationFixture struct {
 	id         uuid.UUID
-	teamID     uuid.UUID
+	tenantID   uuid.UUID
 	invitedBy  uuid.UUID
 	email      string
 	role       string
@@ -107,24 +107,24 @@ type seededIAMArtifacts struct {
 }
 
 type patRowSpec struct {
-	id            uuid.UUID
-	userID        uuid.UUID
-	scopedTeamID  *uuid.UUID
-	name          string
-	secret        StructuredSecret
-	scopes        []string
-	credEnv       string
-	expiresAt     time.Time
-	graceEndsAt   *time.Time
-	rotatedFromID *uuid.UUID
-	lastUsedAt    *time.Time
-	revokedAt     *time.Time
-	createdAt     time.Time
+	id             uuid.UUID
+	userID         uuid.UUID
+	scopedTenantID *uuid.UUID
+	name           string
+	secret         StructuredSecret
+	scopes         []string
+	credEnv        string
+	expiresAt      time.Time
+	graceEndsAt    *time.Time
+	rotatedFromID  *uuid.UUID
+	lastUsedAt     *time.Time
+	revokedAt      *time.Time
+	createdAt      time.Time
 }
 
-type teamAPIKeyRowSpec struct {
+type tenantAPIKeyRowSpec struct {
 	id            uuid.UUID
-	teamID        uuid.UUID
+	tenantID      uuid.UUID
 	createdBy     uuid.UUID
 	name          string
 	secret        StructuredSecret
@@ -225,12 +225,12 @@ func seedIAMMachineCredentials(
 		}
 	}
 
-	tkToken, tkCount, err := seedIAMTeamAPIKeys(ctx, tx, plan, credEnv, opts, summary.TeamAPIKeyByTeam)
+	tkToken, tkCount, err := seedIAMTenantAPIKeys(ctx, tx, plan, credEnv, opts, summary.TenantAPIKeyByTenant)
 	if err != nil {
 		return err
 	}
-	summary.TeamAPIKeyToken = tkToken
-	summary.TeamAPIKeys = tkCount
+	summary.TenantAPIKeyToken = tkToken
+	summary.TenantAPIKeys = tkCount
 	return nil
 }
 
@@ -535,9 +535,9 @@ func seedExtraUserPATs(
 	patPrefix, credEnv string,
 	artifacts *seededIAMArtifacts,
 ) (int, error) {
-	teamByID := make(map[uuid.UUID]SeededTeam, len(plan.teams))
-	for _, tf := range plan.teams {
-		teamByID[tf.team.ID] = tf.team
+	tenantByID := make(map[uuid.UUID]SeededTenant, len(plan.tenants))
+	for _, tf := range plan.tenants {
+		tenantByID[tf.tenant.ID] = tf.tenant
 	}
 
 	count := 0
@@ -547,14 +547,14 @@ func seedExtraUserPATs(
 		key := fmt.Sprintf("extra-user-%d", i+1)
 		patID := plan.gen.UUID("pat", key)
 		sec := plan.gen.StructuredSecret(patPrefix, key)
-		scopedTeam, scopes, createdAt := resolveExtraUserPATScope(plan, teamByID, u, i)
+		scopedTenant, scopes, createdAt := resolveExtraUserPATScope(plan, tenantByID, u, i)
 		var revokedAt *time.Time
 		if i%8 == 6 && plan.refNow.Sub(createdAt) >= 30*time.Minute {
 			rt := ClampBefore(MaxTime(createdAt.Add(15*time.Minute), plan.refNow.Add(-time.Duration(36+i)*time.Hour)), plan.refNow.Add(-5*time.Minute))
 			revokedAt = &rt
 		}
 		if err := insertPAT(ctx, tx, patRowSpec{
-			id: patID, userID: u.ID, scopedTeamID: scopedTeam, name: fmt.Sprintf("Automation Token %02d", i+1),
+			id: patID, userID: u.ID, scopedTenantID: scopedTenant, name: fmt.Sprintf("Automation Token %02d", i+1),
 			secret: sec, scopes: scopes, credEnv: credEnv, expiresAt: createdAt.Add(patSeedTTL), revokedAt: revokedAt, createdAt: createdAt,
 		}); err != nil {
 			return 0, err
@@ -567,7 +567,7 @@ func seedExtraUserPATs(
 
 func resolveExtraUserPATScope(
 	plan iamSeedPlan,
-	teamByID map[uuid.UUID]SeededTeam,
+	tenantByID map[uuid.UUID]SeededTenant,
 	u SeededUser,
 	idx int,
 ) (*uuid.UUID, []string, time.Time) {
@@ -579,11 +579,11 @@ func resolveExtraUserPATScope(
 	if idx%3 != 0 {
 		return nil, scopes, createdAt
 	}
-	tid, ok := plan.userPrimaryTeam[u.ID]
+	tid, ok := plan.userPrimaryTenant[u.ID]
 	if !ok {
 		return nil, scopes, createdAt
 	}
-	tm, okTm := teamByID[tid]
+	tm, okTm := tenantByID[tid]
 	if !okTm || tm.Status != StatusActive || tm.Suspended {
 		return nil, scopes, createdAt
 	}
@@ -591,155 +591,155 @@ func resolveExtraUserPATScope(
 	if !okRole {
 		return nil, scopes, createdAt
 	}
-	scopedScopes := teamScopedMemberPATScopes
+	scopedScopes := tenantScopedMemberPATScopes
 	if role == string(iampub.RoleOwner) || role == string(iampub.RoleAdmin) {
-		scopedScopes = teamScopedAdminPATScopes
+		scopedScopes = tenantScopedAdminPATScopes
 	}
 	return &tid, scopedScopes, MinTime(MaxTime(createdAt, tm.CreatedAt), plan.refNow)
 }
 
-func seedIAMTeamAPIKeys(
+func seedIAMTenantAPIKeys(
 	ctx context.Context,
 	tx pgx.Tx,
 	plan iamSeedPlan,
 	credEnv string,
 	opts IAMOptions,
-	teamKeyByTeam map[uuid.UUID]uuid.UUID,
+	tenantKeyByTenant map[uuid.UUID]uuid.UUID,
 ) (string, int, error) {
-	fullScopes := slices.Concat(defaultOwnerTeamKeyScopes, opts.ExtraTeamKeyScopes)
+	fullScopes := slices.Concat(defaultOwnerTenantKeyScopes, opts.ExtraTenantKeyScopes)
 	tkPrefix := "mc_tk_" + credEnv
-	devTeam := plan.teams[0].team
+	devTenant := plan.tenants[0].tenant
 	founderID := plan.named[0].customer.UserID
 
-	primaryCreated := ClampBefore(MaxTime(devTeam.CreatedAt.Add(10*time.Minute), plan.refNow.Add(-20*24*time.Hour)), plan.refNow.Add(-10*time.Minute))
+	primaryCreated := ClampBefore(MaxTime(devTenant.CreatedAt.Add(10*time.Minute), plan.refNow.Add(-20*24*time.Hour)), plan.refNow.Add(-10*time.Minute))
 	primaryLastUsed := ClampBefore(MaxTime(primaryCreated.Add(time.Minute), plan.refNow.Add(-10*time.Minute)), plan.refNow)
-	primaryID := activeTeamKeyID
+	primaryID := activeTenantKeyID
 	if !plan.gen.IsDefaultSeed() {
-		primaryID = plan.gen.UUID("team-key", "memoh-dev-primary")
+		primaryID = plan.gen.UUID("tenant-key", "memoh-dev-primary")
 	}
 	primarySecret := plan.gen.StructuredSecret(tkPrefix, "memoh-dev-primary")
-	if err := insertTeamAPIKey(ctx, tx, teamAPIKeyRowSpec{
-		id: primaryID, teamID: devTeam.ID, createdBy: founderID, name: "Dev Primary API Key",
+	if err := insertTenantAPIKey(ctx, tx, tenantAPIKeyRowSpec{
+		id: primaryID, tenantID: devTenant.ID, createdBy: founderID, name: "Dev Primary API Key",
 		secret: primarySecret, scopes: fullScopes, credEnv: credEnv,
 		expiresAt: primaryCreated.Add(patSeedTTL), lastUsedAt: &primaryLastUsed, createdAt: primaryCreated,
 	}); err != nil {
 		return "", 0, err
 	}
-	if teamKeyByTeam != nil {
-		teamKeyByTeam[devTeam.ID] = primaryID
+	if tenantKeyByTenant != nil {
+		tenantKeyByTenant[devTenant.ID] = primaryID
 	}
 	count := 1
 	if plan.spec.Profile != ProfileMinimal {
-		richCount, err := seedDevTeamRichAPIKeys(ctx, tx, plan, devTeam, founderID, tkPrefix, credEnv, fullScopes)
+		richCount, err := seedDevTenantRichAPIKeys(ctx, tx, plan, devTenant, founderID, tkPrefix, credEnv, fullScopes)
 		if err != nil {
 			return "", 0, err
 		}
 		count += richCount
 	}
 
-	extraCount, err := seedExtraTeamAPIKeys(ctx, tx, plan, tkPrefix, credEnv, fullScopes, teamKeyByTeam)
+	extraCount, err := seedExtraTenantAPIKeys(ctx, tx, plan, tkPrefix, credEnv, fullScopes, tenantKeyByTenant)
 	if err != nil {
 		return "", 0, err
 	}
 	return primarySecret.Plaintext, count + extraCount, nil
 }
 
-func seedDevTeamRichAPIKeys(
+func seedDevTenantRichAPIKeys(
 	ctx context.Context,
 	tx pgx.Tx,
 	plan iamSeedPlan,
-	devTeam SeededTeam,
+	devTenant SeededTenant,
 	founderID uuid.UUID,
 	tkPrefix, credEnv string,
 	fullScopes []string,
 ) (int, error) {
-	revCreated := ClampBefore(devTeam.CreatedAt.Add(24*time.Hour), plan.refNow.Add(-48*time.Hour))
+	revCreated := ClampBefore(devTenant.CreatedAt.Add(24*time.Hour), plan.refNow.Add(-48*time.Hour))
 	revAt := ClampBefore(MaxTime(revCreated.Add(time.Hour), plan.refNow.Add(-24*time.Hour)), plan.refNow.Add(-time.Hour))
-	revID := revokedTeamKeyID
+	revID := revokedTenantKeyID
 	if !plan.gen.IsDefaultSeed() {
-		revID = plan.gen.UUID("team-key", "memoh-dev-revoked")
+		revID = plan.gen.UUID("tenant-key", "memoh-dev-revoked")
 	}
 
-	expCreated := ClampBefore(devTeam.CreatedAt.Add(48*time.Hour), plan.refNow.Add(-96*time.Hour))
+	expCreated := ClampBefore(devTenant.CreatedAt.Add(48*time.Hour), plan.refNow.Add(-96*time.Hour))
 	expExpires := ClampBefore(MaxTime(expCreated.Add(24*time.Hour), plan.refNow.Add(-24*time.Hour)), plan.refNow.Add(-2*time.Hour))
-	rotPredID := plan.gen.UUID("team-key", "memoh-dev-rotated-prev")
-	rotPredCreated := ClampBefore(devTeam.CreatedAt.Add(72*time.Hour), plan.refNow.Add(-48*time.Hour))
+	rotPredID := plan.gen.UUID("tenant-key", "memoh-dev-rotated-prev")
+	rotPredCreated := ClampBefore(devTenant.CreatedAt.Add(72*time.Hour), plan.refNow.Add(-48*time.Hour))
 	rotSuccCreated := ClampBefore(MaxTime(rotPredCreated.Add(24*time.Hour), plan.refNow.Add(-4*time.Hour)), plan.refNow.Add(-15*time.Minute))
 	graceEnds := plan.refNow.Add(24 * time.Hour)
 
-	specs := []teamAPIKeyRowSpec{
+	specs := []tenantAPIKeyRowSpec{
 		{
-			id: revID, teamID: devTeam.ID, createdBy: founderID, name: "Legacy CI API Key",
+			id: revID, tenantID: devTenant.ID, createdBy: founderID, name: "Legacy CI API Key",
 			secret: plan.gen.StructuredSecret(tkPrefix, "memoh-dev-revoked"), scopes: fullScopes,
 			credEnv: credEnv, expiresAt: revCreated.Add(patSeedTTL), revokedAt: &revAt, createdAt: revCreated,
 		},
 		{
-			id: plan.gen.UUID("team-key", "memoh-dev-expired"), teamID: devTeam.ID, createdBy: founderID, name: "Expired Build API Key",
-			secret: plan.gen.StructuredSecret(tkPrefix, "memoh-dev-expired"), scopes: teamKeyReadScopes,
+			id: plan.gen.UUID("tenant-key", "memoh-dev-expired"), tenantID: devTenant.ID, createdBy: founderID, name: "Expired Build API Key",
+			secret: plan.gen.StructuredSecret(tkPrefix, "memoh-dev-expired"), scopes: tenantKeyReadScopes,
 			credEnv: credEnv, expiresAt: expExpires, createdAt: expCreated,
 		},
 		{
-			id: rotPredID, teamID: devTeam.ID, createdBy: founderID, name: "Rotated Dev API Key",
+			id: rotPredID, tenantID: devTenant.ID, createdBy: founderID, name: "Rotated Dev API Key",
 			secret: plan.gen.StructuredSecret(tkPrefix, "memoh-dev-rotated-prev"), scopes: fullScopes,
 			credEnv: credEnv, expiresAt: rotPredCreated.Add(patSeedTTL),
 			graceEndsAt: &graceEnds, createdAt: rotPredCreated,
 		},
 		{
-			id: plan.gen.UUID("team-key", "memoh-dev-rotated-next"), teamID: devTeam.ID, createdBy: founderID, name: "Rotated Dev API Key",
+			id: plan.gen.UUID("tenant-key", "memoh-dev-rotated-next"), tenantID: devTenant.ID, createdBy: founderID, name: "Rotated Dev API Key",
 			secret: plan.gen.StructuredSecret(tkPrefix, "memoh-dev-rotated-next"), scopes: fullScopes,
 			credEnv: credEnv, expiresAt: rotPredCreated.Add(patSeedTTL),
 			rotatedFromID: &rotPredID, createdAt: rotSuccCreated,
 		},
 	}
 	for _, sp := range specs {
-		if err := insertTeamAPIKey(ctx, tx, sp); err != nil {
+		if err := insertTenantAPIKey(ctx, tx, sp); err != nil {
 			return 0, err
 		}
 	}
 	return len(specs), nil
 }
 
-func seedExtraTeamAPIKeys(
+func seedExtraTenantAPIKeys(
 	ctx context.Context,
 	tx pgx.Tx,
 	plan iamSeedPlan,
 	tkPrefix, credEnv string,
 	fullScopes []string,
-	teamKeyByTeam map[uuid.UUID]uuid.UUID,
+	tenantKeyByTenant map[uuid.UUID]uuid.UUID,
 ) (int, error) {
 	count := 0
-	limit := min(len(plan.teams), maxExtraTeamKeys+1)
+	limit := min(len(plan.tenants), maxExtraTenantKeys+1)
 	for i := 1; i < limit; i++ {
-		tm := plan.teams[i].team
-		primaryID, n, err := seedOneExtraTeamAPIKeys(ctx, tx, plan, tm, i, tkPrefix, credEnv, fullScopes)
+		tm := plan.tenants[i].tenant
+		primaryID, n, err := seedOneExtraTenantAPIKeys(ctx, tx, plan, tm, i, tkPrefix, credEnv, fullScopes)
 		if err != nil {
 			return 0, err
 		}
-		if teamKeyByTeam != nil && primaryID != uuid.Nil() {
-			teamKeyByTeam[tm.ID] = primaryID
+		if tenantKeyByTenant != nil && primaryID != uuid.Nil() {
+			tenantKeyByTenant[tm.ID] = primaryID
 		}
 		count += n
 	}
 	return count, nil
 }
 
-func seedOneExtraTeamAPIKeys(
+func seedOneExtraTenantAPIKeys(
 	ctx context.Context,
 	tx pgx.Tx,
 	plan iamSeedPlan,
-	tm SeededTeam,
+	tm SeededTenant,
 	idx int,
 	tkPrefix, credEnv string,
 	fullScopes []string,
 ) (uuid.UUID, int, error) {
 	owner := plan.usersByID[tm.OwnerID]
-	scopes := teamKeyScopesForIndex(idx, fullScopes)
-	keyLabel := fmt.Sprintf("team-%s-primary", tm.Slug)
-	kid := plan.gen.UUID("team-key", keyLabel)
+	scopes := tenantKeyScopesForIndex(idx, fullScopes)
+	keyLabel := fmt.Sprintf("tenant-%s-primary", tm.Slug)
+	kid := plan.gen.UUID("tenant-key", keyLabel)
 	sec := plan.gen.StructuredSecret(tkPrefix, keyLabel)
 	baseCreated := MinTime(MaxTime(tm.CreatedAt, owner.CreatedAt), plan.refNow)
 
-	// Suspended and DELETED teams must never retain active (unrevoked) API keys.
+	// Suspended and DELETED tenants must never retain active (unrevoked) API keys.
 	if tm.Suspended || tm.Status == StatusDeleted {
 		revAt := tm.UpdatedAt
 		if tm.SuspendedAt != nil {
@@ -749,8 +749,8 @@ func seedOneExtraTeamAPIKeys(
 		if !revAt.After(revCreated) {
 			revAt = revCreated.Add(time.Minute)
 		}
-		if err := insertTeamAPIKey(ctx, tx, teamAPIKeyRowSpec{
-			id: kid, teamID: tm.ID, createdBy: tm.OwnerID, name: tm.DisplayName + " API Key",
+		if err := insertTenantAPIKey(ctx, tx, tenantAPIKeyRowSpec{
+			id: kid, tenantID: tm.ID, createdBy: tm.OwnerID, name: tm.DisplayName + " API Key",
 			secret: sec, scopes: scopes, credEnv: credEnv,
 			expiresAt: revCreated.Add(patSeedTTL), revokedAt: &revAt, createdAt: revCreated,
 		}); err != nil {
@@ -759,8 +759,8 @@ func seedOneExtraTeamAPIKeys(
 		return kid, 1, nil
 	}
 
-	if err := insertTeamAPIKey(ctx, tx, teamAPIKeyRowSpec{
-		id: kid, teamID: tm.ID, createdBy: tm.OwnerID, name: tm.DisplayName + " API Key",
+	if err := insertTenantAPIKey(ctx, tx, tenantAPIKeyRowSpec{
+		id: kid, tenantID: tm.ID, createdBy: tm.OwnerID, name: tm.DisplayName + " API Key",
 		secret: sec, scopes: scopes, credEnv: credEnv,
 		expiresAt: baseCreated.Add(patSeedTTL), createdAt: baseCreated,
 	}); err != nil {
@@ -770,10 +770,10 @@ func seedOneExtraTeamAPIKeys(
 		return kid, 1, nil
 	}
 	revAt := ClampBefore(MaxTime(baseCreated.Add(15*time.Minute), plan.refNow.Add(-time.Duration(48+idx)*time.Hour)), plan.refNow.Add(-5*time.Minute))
-	revLabel := fmt.Sprintf("team-%s-revoked", tm.Slug)
-	if err := insertTeamAPIKey(ctx, tx, teamAPIKeyRowSpec{
-		id: plan.gen.UUID("team-key", revLabel), teamID: tm.ID, createdBy: tm.OwnerID, name: tm.DisplayName + " Revoked Key",
-		secret: plan.gen.StructuredSecret(tkPrefix, revLabel), scopes: teamKeyReadScopes, credEnv: credEnv,
+	revLabel := fmt.Sprintf("tenant-%s-revoked", tm.Slug)
+	if err := insertTenantAPIKey(ctx, tx, tenantAPIKeyRowSpec{
+		id: plan.gen.UUID("tenant-key", revLabel), tenantID: tm.ID, createdBy: tm.OwnerID, name: tm.DisplayName + " Revoked Key",
+		secret: plan.gen.StructuredSecret(tkPrefix, revLabel), scopes: tenantKeyReadScopes, credEnv: credEnv,
 		expiresAt: baseCreated.Add(patSeedTTL), revokedAt: &revAt, createdAt: baseCreated,
 	}); err != nil {
 		return uuid.Nil(), 0, err
@@ -782,32 +782,32 @@ func seedOneExtraTeamAPIKeys(
 }
 
 func seedIAMInvitations(ctx context.Context, tx pgx.Tx, plan iamSeedPlan) (*SeededInvitation, int, error) {
-	if plan.spec.Profile == ProfileMinimal && len(plan.teams) <= 1 {
+	if plan.spec.Profile == ProfileMinimal && len(plan.tenants) <= 1 {
 		return nil, 0, nil
 	}
 	fixtures := buildInvitationFixtures(plan)
 	var pending *SeededInvitation
 	for _, inv := range fixtures {
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, inv.teamID.String()); err != nil {
-			return nil, 0, fmt.Errorf("set invitation rls scope %s: %w", inv.teamID, err)
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, inv.tenantID.String()); err != nil {
+			return nil, 0, fmt.Errorf("set invitation rls scope %s: %w", inv.tenantID, err)
 		}
-		tok := plan.gen.StructuredSecret(iampub.TeamInvitationTokenPrefix, inv.tokenSeed)
+		tok := plan.gen.StructuredSecret(iampub.TenantInvitationTokenPrefix, inv.tokenSeed)
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO public.iam_team_invitations
-				(id, team_id, email_normalized, role, token_sha256, invited_by_user_id, status, expires_at, accepted_by_user_id, accepted_at, created_at, updated_at)
+			INSERT INTO public.iam_tenant_invitations
+				(id, tenant_id, email_normalized, role, token_sha256, invited_by_user_id, status, expires_at, accepted_by_user_id, accepted_at, created_at, updated_at)
 			VALUES ($1, $2, lower(btrim($3)), $4, $5, $6, $7, $8, $9, $10, $11, $12)
 			ON CONFLICT DO NOTHING`,
-			inv.id, inv.teamID, inv.email, inv.role, tok.SHA256Digest[:], inv.invitedBy,
+			inv.id, inv.tenantID, inv.email, inv.role, tok.SHA256Digest[:], inv.invitedBy,
 			inv.status, inv.expiresAt, inv.acceptedBy, inv.acceptedAt, inv.createdAt, inv.updatedAt,
 		); err != nil {
-			return nil, 0, fmt.Errorf("insert team invitation %s: %w", inv.email, err)
+			return nil, 0, fmt.Errorf("insert tenant invitation %s: %w", inv.email, err)
 		}
 		if inv.tokenSeed == "invite-pending" && pending == nil {
 			pending = &SeededInvitation{
-				Email:    inv.email,
-				TeamSlug: plan.teams[0].team.Slug,
-				Role:     inv.role,
-				Token:    tok.Plaintext,
+				Email:      inv.email,
+				TenantSlug: plan.tenants[0].tenant.Slug,
+				Role:       inv.role,
+				Token:      tok.Plaintext,
 			}
 		}
 	}
@@ -816,7 +816,7 @@ func seedIAMInvitations(ctx context.Context, tx pgx.Tx, plan iamSeedPlan) (*Seed
 
 func buildInvitationFixtures(plan iamSeedPlan) []iamInvitationFixture {
 	var fixtures []iamInvitationFixture
-	devTeamID := plan.teams[0].team.ID
+	devTenantID := plan.tenants[0].tenant.ID
 	founderID := plan.named[0].customer.UserID
 	if plan.spec.Profile != ProfileMinimal {
 		pendCreated := plan.refNow.Add(-1 * time.Hour)
@@ -826,17 +826,17 @@ func buildInvitationFixtures(plan iamSeedPlan) []iamInvitationFixture {
 		revUpdated := plan.refNow.Add(-12 * time.Hour)
 		fixtures = append(fixtures,
 			iamInvitationFixture{
-				id: anchorOrGenUUID(plan.gen, 0x200, 1, "invite", "pending"), teamID: devTeamID, invitedBy: founderID,
+				id: anchorOrGenUUID(plan.gen, 0x200, 1, "invite", "pending"), tenantID: devTenantID, invitedBy: founderID,
 				email: "invitee-pending@" + DefaultDevEmailDomain, role: string(iampub.RoleMember), status: inviteStatusPending,
 				expiresAt: plan.refNow.Add(7 * 24 * time.Hour), createdAt: pendCreated, updatedAt: pendCreated, tokenSeed: "invite-pending",
 			},
 			iamInvitationFixture{
-				id: anchorOrGenUUID(plan.gen, 0x200, 2, "invite", "expired"), teamID: devTeamID, invitedBy: founderID,
+				id: anchorOrGenUUID(plan.gen, 0x200, 2, "invite", "expired"), tenantID: devTenantID, invitedBy: founderID,
 				email: "invitee-expired@" + DefaultDevEmailDomain, role: string(iampub.RoleAdmin), status: inviteStatusExpired,
 				expiresAt: expAt, createdAt: expCreated, updatedAt: expAt, tokenSeed: "invite-expired",
 			},
 			iamInvitationFixture{
-				id: anchorOrGenUUID(plan.gen, 0x200, 3, "invite", "revoked"), teamID: devTeamID, invitedBy: founderID,
+				id: anchorOrGenUUID(plan.gen, 0x200, 3, "invite", "revoked"), tenantID: devTenantID, invitedBy: founderID,
 				email: "invitee-revoked@" + DefaultDevEmailDomain, role: string(iampub.RoleMember), status: inviteStatusRevoked,
 				expiresAt: plan.refNow.Add(5 * 24 * time.Hour), createdAt: revCreated, updatedAt: revUpdated, tokenSeed: "invite-revoked",
 			},
@@ -844,31 +844,31 @@ func buildInvitationFixtures(plan iamSeedPlan) []iamInvitationFixture {
 	}
 	statuses := []string{inviteStatusPending, inviteStatusAccepted, inviteStatusRevoked, inviteStatusExpired}
 	roles := []string{string(iampub.RoleMember), string(iampub.RoleAdmin)}
-	extraTeamCount := min(max(0, len(plan.teams)-1), maxExtraInviteTeams)
-	selectedTeams := min(extraTeamCount, max(4, extraTeamCount/2))
-	for i := range selectedTeams {
-		tf := plan.teams[i+1]
-		tm := tf.team
+	extraTenantCount := min(max(0, len(plan.tenants)-1), maxExtraInviteTenants)
+	selectedTenants := min(extraTenantCount, max(4, extraTenantCount/2))
+	for i := range selectedTenants {
+		tf := plan.tenants[i+1]
+		tm := tf.tenant
 		st := statuses[i%len(statuses)]
 		if tm.Status == StatusDeleted && st == inviteStatusPending {
 			st = inviteStatusRevoked
 		}
-		inv := buildExtraTeamInvitation(plan, tf, i, st, roles[i%len(roles)])
+		inv := buildExtraTenantInvitation(plan, tf, i, st, roles[i%len(roles)])
 		fixtures = append(fixtures, inv)
 	}
 	return fixtures
 }
 
-func buildExtraTeamInvitation(
+func buildExtraTenantInvitation(
 	plan iamSeedPlan,
-	tf iamTeamFixture,
+	tf iamTenantFixture,
 	idx int,
 	status, defaultRole string,
 ) iamInvitationFixture {
-	tm := tf.team
+	tm := tf.tenant
 	base := iamInvitationFixture{
 		id:        plan.gen.UUID("extra-invite", tm.Slug),
-		teamID:    tm.ID,
+		tenantID:  tm.ID,
 		invitedBy: tm.OwnerID,
 		email:     fmt.Sprintf("invitee-%s@%s", tm.Slug, DefaultDevEmailDomain),
 		role:      defaultRole,
@@ -903,14 +903,14 @@ func buildExtraTeamInvitation(
 	return base
 }
 
-func populateAcceptedInvitation(base iamInvitationFixture, tf iamTeamFixture, usersByID map[uuid.UUID]SeededUser) (iamInvitationFixture, bool) {
+func populateAcceptedInvitation(base iamInvitationFixture, tf iamTenantFixture, usersByID map[uuid.UUID]SeededUser) (iamInvitationFixture, bool) {
 	m, u, ok := findAcceptedInviteMember(tf.members, usersByID)
 	if !ok {
 		return iamInvitationFixture{}, false
 	}
-	created := MaxTime(tf.team.CreatedAt, m.joinedAt.Add(-2*time.Hour))
+	created := MaxTime(tf.tenant.CreatedAt, m.joinedAt.Add(-2*time.Hour))
 	if !m.joinedAt.After(created) {
-		created = tf.team.CreatedAt
+		created = tf.tenant.CreatedAt
 	}
 	acceptedAt := m.joinedAt
 	uid := u.ID
@@ -925,7 +925,7 @@ func populateAcceptedInvitation(base iamInvitationFixture, tf iamTeamFixture, us
 	return base, true
 }
 
-func populateExpiredInvitation(base iamInvitationFixture, tm SeededTeam, refNow time.Time) (iamInvitationFixture, bool) {
+func populateExpiredInvitation(base iamInvitationFixture, tm SeededTenant, refNow time.Time) (iamInvitationFixture, bool) {
 	if refNow.Sub(tm.CreatedAt) < 36*time.Hour {
 		return iamInvitationFixture{}, false
 	}
@@ -976,7 +976,7 @@ func seedIAMSecurityEvents(
 
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO public.iam_auth_security_events
-				(id, occurred_at, actor_type, actor_id, context_team_id, action, target_type, target_id, outcome, ip_masked, user_agent_summary, reason, request_id, trace_id, metadata)
+				(id, occurred_at, actor_type, actor_id, context_tenant_id, action, target_type, target_id, outcome, ip_masked, user_agent_summary, reason, request_id, trace_id, metadata)
 			VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, 'Memoh Dev Seed', $10, $11, $12, '{}'::jsonb)
 			ON CONFLICT (id) DO NOTHING`,
 			id, occurredAt, ev.actorType, ev.actorID, ev.action, ev.targetType, ev.targetID, ev.outcome, DefaultIPMasked, ev.reason, requestID, traceID,
@@ -1087,11 +1087,11 @@ func pickConcreteSecurityEvent(pool []concreteSecurityEvent, idx, total, recentC
 func insertPAT(ctx context.Context, tx pgx.Tx, row patRowSpec) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO public.iam_personal_access_tokens
-			(id, user_id, name, token_prefix, token_sha256, scopes, scoped_team_id, environment, expires_at, grace_ends_at, rotated_from_id, last_used_at, revoked_at, created_at)
+			(id, user_id, name, token_prefix, token_sha256, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at, rotated_from_id, last_used_at, revoked_at, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT DO NOTHING`,
 		row.id, row.userID, row.name, row.secret.DisplayPrefix, row.secret.SHA256Digest[:],
-		row.scopes, row.scopedTeamID, row.credEnv, row.expiresAt,
+		row.scopes, row.scopedTenantID, row.credEnv, row.expiresAt,
 		row.graceEndsAt, row.rotatedFromID, row.lastUsedAt, row.revokedAt, row.createdAt,
 	)
 	if err != nil {
@@ -1100,21 +1100,21 @@ func insertPAT(ctx context.Context, tx pgx.Tx, row patRowSpec) error {
 	return nil
 }
 
-func insertTeamAPIKey(ctx context.Context, tx pgx.Tx, row teamAPIKeyRowSpec) error {
-	if _, err := tx.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, row.teamID.String()); err != nil {
-		return fmt.Errorf("set team api key rls scope: %w", err)
+func insertTenantAPIKey(ctx context.Context, tx pgx.Tx, row tenantAPIKeyRowSpec) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, row.tenantID.String()); err != nil {
+		return fmt.Errorf("set tenant api key rls scope: %w", err)
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO public.iam_team_api_keys
-			(id, team_id, name, key_prefix, token_sha256, scopes, environment, created_by_user_id, expires_at, grace_ends_at, rotated_from_id, last_used_at, revoked_at, created_at)
+		INSERT INTO public.iam_tenant_api_keys
+			(id, tenant_id, name, key_prefix, token_sha256, scopes, environment, created_by_user_id, expires_at, grace_ends_at, rotated_from_id, last_used_at, revoked_at, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT DO NOTHING`,
-		row.id, row.teamID, row.name, row.secret.DisplayPrefix, row.secret.SHA256Digest[:],
+		row.id, row.tenantID, row.name, row.secret.DisplayPrefix, row.secret.SHA256Digest[:],
 		row.scopes, row.credEnv, row.createdBy, row.expiresAt,
 		row.graceEndsAt, row.rotatedFromID, row.lastUsedAt, row.revokedAt, row.createdAt,
 	)
 	if err != nil {
-		return fmt.Errorf("insert team api key %s: %w", row.name, err)
+		return fmt.Errorf("insert tenant api key %s: %w", row.name, err)
 	}
 	return nil
 }
@@ -1134,14 +1134,14 @@ func patScopesForRole(role string, ownerScopes []string) []string {
 	}
 }
 
-func teamKeyScopesForIndex(index int, fullScopes []string) []string {
+func tenantKeyScopesForIndex(index int, fullScopes []string) []string {
 	switch index % 3 {
 	case 0:
 		return fullScopes
 	case 1:
-		return teamKeyWriteScopes
+		return tenantKeyWriteScopes
 	default:
-		return teamKeyReadScopes
+		return tenantKeyReadScopes
 	}
 }
 

@@ -317,10 +317,10 @@ func TestRateLimiterEmitsDecisionsAndSemConvRedisMetrics(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	rl := redis.NewRateLimiter(client)
-	if res, err := rl.Allow(t.Context(), "support_webhook:team:tm_1", 1, time.Minute); err != nil || !res.Allowed {
+	if res, err := rl.Allow(t.Context(), "support_webhook:tenant:tnt_1", 1, time.Minute); err != nil || !res.Allowed {
 		t.Fatalf("1st redis Allow = (%+v, %v)", res, err)
 	}
-	if res, err := rl.Allow(t.Context(), "support_webhook:team:tm_1", 1, time.Minute); err != nil || res.Allowed {
+	if res, err := rl.Allow(t.Context(), "support_webhook:tenant:tnt_1", 1, time.Minute); err != nil || res.Allowed {
 		t.Fatalf("2nd redis Allow = (%+v, %v)", res, err)
 	}
 
@@ -343,7 +343,7 @@ func TestRateLimiterEmitsDecisionsAndSemConvRedisMetrics(t *testing.T) {
 
 	// Close the client to force an error outcome on the 3rd call.
 	_ = client.Close()
-	if _, err := rl.Allow(t.Context(), "support_webhook:team:tm_1", 1, time.Minute); err == nil {
+	if _, err := rl.Allow(t.Context(), "support_webhook:tenant:tnt_1", 1, time.Minute); err == nil {
 		t.Fatal("expected error after client close")
 	}
 	if !strings.Contains(logBuf.String(), "redis_ratelimit_fallback") || !strings.Contains(logBuf.String(), "support_webhook") {

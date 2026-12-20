@@ -27,66 +27,66 @@ func TestOSSKeysetPaginationSeamsPG18(t *testing.T) {
 		harness.WithPlainHTTP(),
 		harness.WithConfigMutator(func(cfg *bootstrap.APIConfig) {
 			cfg.IAM.LocalPassword.Enabled = true
-			cfg.IAM.MaxTeamsPerUser = 0
+			cfg.IAM.MaxTenantsPerUser = 0
 		}),
 	)
 
 	pubIAM := harness.NewPublicClients(app.Public.Client(), app.Public.URL)
 	notifCli := notificationsv1connect.NewNotificationServiceClient(rpckit.NewClient(app.Public.Client(), app.Public.URL))
 
-	alice := provisionTeamViaConnectRPC(
+	alice := provisionTenantViaConnectRPC(
 		t, app.Deps.Pool, app.Public.URL, pubIAM,
 		"alice-page@example.test", "Alice Page", "alice-base", "Alice Base",
 	)
 	markSessionStepUpVerified(t, app.Deps.Pool, alice.User.ID)
-	bob := provisionTeamViaConnectRPC(
+	bob := provisionTenantViaConnectRPC(
 		t, app.Deps.Pool, app.Public.URL, pubIAM,
 		"bob-page@example.test", "Bob Page", "bob-base", "Bob Base",
 	)
 
-	t.Run("ListMyTeams", func(t *testing.T) {
-		runOSSListMyTeamsSeam(t, app, pubIAM, notifCli, alice, bob)
+	t.Run("ListMyTenants", func(t *testing.T) {
+		runOSSListMyTenantsSeam(t, app, pubIAM, notifCli, alice, bob)
 	})
-	t.Run("ListTeamMembers", func(t *testing.T) {
-		runOSSListTeamMembersSeam(t, app, pubIAM, alice, bob)
+	t.Run("ListTenantMembers", func(t *testing.T) {
+		runOSSListTenantMembersSeam(t, app, pubIAM, alice, bob)
 	})
 	t.Run("ListInboxItems", func(t *testing.T) {
 		runOSSListInboxItemsSeam(t, app, pubIAM, notifCli, alice, bob)
 	})
 }
 
-func runOSSListMyTeamsSeam(
+func runOSSListMyTenantsSeam(
 	t *testing.T,
 	app *harness.OSSApp,
 	pubIAM harness.PublicClients,
 	notifCli notificationsv1connect.NotificationServiceClient,
-	alice, bob bootstrappedTeam,
+	alice, bob bootstrappedTenant,
 ) {
 	t.Helper()
 	ctx := t.Context()
 
-	teamIDs := []string{alice.Team.ID.String()}
+	tenantIDs := []string{alice.Tenant.ID.String()}
 	for i := 1; i <= 6; i++ {
 		time.Sleep(2 * time.Millisecond)
-		resp, err := pubIAM.CreateTeam(
+		resp, err := pubIAM.CreateTenant(
 			customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
-			&iamv1.CreateTeamRequest{
+			&iamv1.CreateTenantRequest{
 				Slug:        fmt.Sprintf("alice-seam-%02d", i),
 				DisplayName: fmt.Sprintf("Alice Seam %02d", i),
 			},
 		)
 		created := harness.Must(t, resp, err)
-		teamIDs = append(teamIDs, created.GetMembership().GetTeam().GetId())
+		tenantIDs = append(tenantIDs, created.GetMembership().GetTenant().GetId())
 	}
 
-	deleteMidID := teamIDs[3]
-	untouched := slices.DeleteFunc(slices.Clone(teamIDs), func(id string) bool { return id == deleteMidID })
+	deleteMidID := tenantIDs[3]
+	untouched := slices.DeleteFunc(slices.Clone(tenantIDs), func(id string) bool { return id == deleteMidID })
 
 	fetchActive := func(callCtx context.Context, pageSize int32, pageToken string) (harness.SeamPage, error) {
-		resp, err := pubIAM.ListMyTeams(
+		resp, err := pubIAM.ListMyTenants(
 			customerContext(callCtx, alice.SessionCookie, app.Public.URL, ""),
-			&iamv1.ListMyTeamsRequest{
-				Statuses:  []string{string(iampub.TeamActive)},
+			&iamv1.ListMyTenantsRequest{
+				Statuses:  []string{string(iampub.TenantActive)},
 				PageSize:  pageSize,
 				PageToken: pageToken,
 			},
@@ -96,7 +96,7 @@ func runOSSListMyTeamsSeam(
 		}
 		ids := make([]string, 0, len(resp.GetItems()))
 		for _, item := range resp.GetItems() {
-			ids = append(ids, item.GetTeam().GetId())
+			ids = append(ids, item.GetTenant().GetId())
 		}
 		return harness.SeamPage{
 			IDs:           ids,
@@ -106,23 +106,23 @@ func runOSSListMyTeamsSeam(
 	}
 
 	fetchLiveCanonical := func(callCtx context.Context) []string {
-		resp, err := pubIAM.ListMyTeams(
+		resp, err := pubIAM.ListMyTenants(
 			customerContext(callCtx, alice.SessionCookie, app.Public.URL, ""),
-			&iamv1.ListMyTeamsRequest{
-				Statuses: []string{string(iampub.TeamActive)},
+			&iamv1.ListMyTenantsRequest{
+				Statuses: []string{string(iampub.TenantActive)},
 				PageSize: 100,
 			},
 		)
 		got := harness.Must(t, resp, err)
 		ids := make([]string, 0, len(got.GetItems()))
 		for _, item := range got.GetItems() {
-			ids = append(ids, item.GetTeam().GetId())
+			ids = append(ids, item.GetTenant().GetId())
 		}
 		return ids
 	}
 
 	res := harness.RunPaginationSeam(t, harness.PaginationSeamSpec{
-		Name:            "OSS/ListMyTeams",
+		Name:            "OSS/ListMyTenants",
 		PageSize:        2,
 		MidWalkPageSize: 3,
 		UntouchedIDs:    untouched,
@@ -132,29 +132,29 @@ func runOSSListMyTeamsSeam(
 				return
 			}
 			// Real runtime-role mutations interleaved between Page 1 and Page 2:
-			// 1. Transition a middle ACTIVE team to PENDING_DELETION so it drops from the ACTIVE view.
-			if _, err := pubIAM.ScheduleTeamDeletion(
+			// 1. Transition a middle ACTIVE tenant to PENDING_DELETION so it drops from the ACTIVE view.
+			if _, err := pubIAM.ScheduleTenantDeletion(
 				customerContext(ctx, alice.SessionCookie, app.Public.URL, deleteMidID),
-				&iamv1.ScheduleTeamDeletionRequest{},
+				&iamv1.ScheduleTenantDeletionRequest{},
 			); err != nil {
-				t.Fatalf("interleaved ScheduleTeamDeletion(%s): %v", deleteMidID, err)
+				t.Fatalf("interleaved ScheduleTenantDeletion(%s): %v", deleteMidID, err)
 			}
-			// 2. Insert a brand-new ACTIVE team at the tail.
+			// 2. Insert a brand-new ACTIVE tenant at the tail.
 			time.Sleep(2 * time.Millisecond)
-			if _, err := pubIAM.CreateTeam(
+			if _, err := pubIAM.CreateTenant(
 				customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
-				&iamv1.CreateTeamRequest{Slug: "alice-seam-tail", DisplayName: "Alice Seam Tail"},
+				&iamv1.CreateTenantRequest{Slug: "alice-seam-tail", DisplayName: "Alice Seam Tail"},
 			); err != nil {
-				t.Fatalf("interleaved CreateTeam: %v", err)
+				t.Fatalf("interleaved CreateTenant: %v", err)
 			}
 		},
 		FetchLiveCanonical: fetchLiveCanonical,
 		DeleteLeadingRowsForFallback: func(page1IDs []string) {
-			if _, err := pubIAM.ScheduleTeamDeletion(
+			if _, err := pubIAM.ScheduleTenantDeletion(
 				customerContext(ctx, alice.SessionCookie, app.Public.URL, page1IDs[0]),
-				&iamv1.ScheduleTeamDeletionRequest{},
+				&iamv1.ScheduleTenantDeletionRequest{},
 			); err != nil {
-				t.Fatalf("fallback ScheduleTeamDeletion(%s): %v", page1IDs[0], err)
+				t.Fatalf("fallback ScheduleTenantDeletion(%s): %v", page1IDs[0], err)
 			}
 		},
 	})
@@ -165,20 +165,20 @@ func runOSSListMyTeamsSeam(
 	harness.AssertInvalidPageToken(t, err)
 
 	// Cross-user replay (Bob presents Alice's token).
-	_, err = pubIAM.ListMyTeams(
+	_, err = pubIAM.ListMyTenants(
 		customerContext(ctx, bob.SessionCookie, app.Public.URL, ""),
-		&iamv1.ListMyTeamsRequest{Statuses: []string{string(iampub.TeamActive)}, PageSize: 2, PageToken: tok},
+		&iamv1.ListMyTenantsRequest{Statuses: []string{string(iampub.TenantActive)}, PageSize: 2, PageToken: tok},
 	)
 	harness.AssertInvalidPageToken(t, err)
 
 	// Filter drift (PENDING_DELETION filter with ACTIVE-bound token).
-	_, err = pubIAM.ListMyTeams(
+	_, err = pubIAM.ListMyTenants(
 		customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
-		&iamv1.ListMyTeamsRequest{Statuses: []string{string(iampub.TeamPendingDeletion)}, PageSize: 2, PageToken: tok},
+		&iamv1.ListMyTenantsRequest{Statuses: []string{string(iampub.TenantPendingDeletion)}, PageSize: 2, PageToken: tok},
 	)
 	harness.AssertInvalidPageToken(t, err)
 
-	// Wrong procedure (ListMyTeams token sent to ListInboxItems).
+	// Wrong procedure (ListMyTenants token sent to ListInboxItems).
 	_, err = notifCli.ListInboxItems(
 		customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
 		&notificationsv1.ListInboxItemsRequest{PageSize: 2, PageToken: tok},
@@ -186,40 +186,40 @@ func runOSSListMyTeamsSeam(
 	harness.AssertInvalidPageToken(t, err)
 }
 
-func runOSSListTeamMembersSeam(
+func runOSSListTenantMembersSeam(
 	t *testing.T,
 	app *harness.OSSApp,
 	pubIAM harness.PublicClients,
-	alice, bob bootstrappedTeam,
+	alice, bob bootstrappedTenant,
 ) {
 	t.Helper()
 	ctx := t.Context()
 
-	// Provision two dedicated teams owned by Alice so cross-team token replay is tested cleanly.
-	teamAResp, err := pubIAM.CreateTeam(
+	// Provision two dedicated tenants owned by Alice so cross-tenant token replay is tested cleanly.
+	tenantAResp, err := pubIAM.CreateTenant(
 		customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
-		&iamv1.CreateTeamRequest{Slug: "member-seam-a", DisplayName: "Member Seam A"},
+		&iamv1.CreateTenantRequest{Slug: "member-seam-a", DisplayName: "Member Seam A"},
 	)
-	teamAID := harness.Must(t, teamAResp, err).GetMembership().GetTeam().GetId()
+	tenantAID := harness.Must(t, tenantAResp, err).GetMembership().GetTenant().GetId()
 
-	teamBResp, err := pubIAM.CreateTeam(
+	tenantBResp, err := pubIAM.CreateTenant(
 		customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
-		&iamv1.CreateTeamRequest{Slug: "member-seam-b", DisplayName: "Member Seam B"},
+		&iamv1.CreateTenantRequest{Slug: "member-seam-b", DisplayName: "Member Seam B"},
 	)
-	teamBID := harness.Must(t, teamBResp, err).GetMembership().GetTeam().GetId()
+	tenantBID := harness.Must(t, tenantBResp, err).GetMembership().GetTenant().GetId()
 
 	memberIDs := []string{alice.User.ID.String()}
 	for i := 1; i <= 6; i++ {
-		memberIDs = append(memberIDs, addOSSSeamMember(t, app, pubIAM, alice.SessionCookie, teamAID, fmt.Sprintf("mem-%02d", i)))
+		memberIDs = append(memberIDs, addOSSSeamMember(t, app, pubIAM, alice.SessionCookie, tenantAID, fmt.Sprintf("mem-%02d", i)))
 	}
 
 	removeMidID := memberIDs[3]
 	untouched := slices.DeleteFunc(slices.Clone(memberIDs), func(id string) bool { return id == removeMidID })
 
 	fetchMembers := func(callCtx context.Context, pageSize int32, pageToken string) (harness.SeamPage, error) {
-		resp, callErr := pubIAM.ListTeamMembers(
-			customerContext(callCtx, alice.SessionCookie, app.Public.URL, teamAID),
-			&iamv1.ListTeamMembersRequest{PageSize: pageSize, PageToken: pageToken},
+		resp, callErr := pubIAM.ListTenantMembers(
+			customerContext(callCtx, alice.SessionCookie, app.Public.URL, tenantAID),
+			&iamv1.ListTenantMembersRequest{PageSize: pageSize, PageToken: pageToken},
 		)
 		if callErr != nil {
 			return harness.SeamPage{}, callErr
@@ -236,9 +236,9 @@ func runOSSListTeamMembersSeam(
 	}
 
 	fetchLiveCanonical := func(callCtx context.Context) []string {
-		resp, callErr := pubIAM.ListTeamMembers(
-			customerContext(callCtx, alice.SessionCookie, app.Public.URL, teamAID),
-			&iamv1.ListTeamMembersRequest{PageSize: 100},
+		resp, callErr := pubIAM.ListTenantMembers(
+			customerContext(callCtx, alice.SessionCookie, app.Public.URL, tenantAID),
+			&iamv1.ListTenantMembersRequest{PageSize: 100},
 		)
 		got := harness.Must(t, resp, callErr)
 		ids := make([]string, 0, len(got.GetItems()))
@@ -252,7 +252,7 @@ func runOSSListTeamMembersSeam(
 	tailCookie := harness.IssueCustomerSessionCookie(t, app.Deps.Pool, tailUser.ID, app.Stack.API.IAM.SessionCookieName)
 
 	res := harness.RunPaginationSeam(t, harness.PaginationSeamSpec{
-		Name:            "OSS/ListTeamMembers",
+		Name:            "OSS/ListTenantMembers",
 		PageSize:        2,
 		MidWalkPageSize: 3,
 		UntouchedIDs:    untouched,
@@ -261,22 +261,22 @@ func runOSSListTeamMembersSeam(
 			if pageNum != 1 {
 				return
 			}
-			if _, remErr := pubIAM.RemoveTeamMember(
-				customerContext(ctx, alice.SessionCookie, app.Public.URL, teamAID),
-				&iamv1.RemoveTeamMemberRequest{UserId: removeMidID},
+			if _, remErr := pubIAM.RemoveTenantMember(
+				customerContext(ctx, alice.SessionCookie, app.Public.URL, tenantAID),
+				&iamv1.RemoveTenantMemberRequest{UserId: removeMidID},
 			); remErr != nil {
-				t.Fatalf("interleaved RemoveTeamMember(%s): %v", removeMidID, remErr)
+				t.Fatalf("interleaved RemoveTenantMember(%s): %v", removeMidID, remErr)
 			}
-			inviteAndAcceptMember(ctx, t, app.Public.URL, pubIAM, alice.SessionCookie, teamAID, tailUser.Email, tailCookie)
+			inviteAndAcceptMember(ctx, t, app.Public.URL, pubIAM, alice.SessionCookie, tenantAID, tailUser.Email, tailCookie)
 		},
 		FetchLiveCanonical: fetchLiveCanonical,
 		DeleteLeadingRowsForFallback: func(page1IDs []string) {
-			// page1IDs[0] is the team OWNER (cannot be removed); remove page1IDs[1] to leave < PageSize rows ahead of Page 2.
-			if _, remErr := pubIAM.RemoveTeamMember(
-				customerContext(ctx, alice.SessionCookie, app.Public.URL, teamAID),
-				&iamv1.RemoveTeamMemberRequest{UserId: page1IDs[1]},
+			// page1IDs[0] is the tenant OWNER (cannot be removed); remove page1IDs[1] to leave < PageSize rows ahead of Page 2.
+			if _, remErr := pubIAM.RemoveTenantMember(
+				customerContext(ctx, alice.SessionCookie, app.Public.URL, tenantAID),
+				&iamv1.RemoveTenantMemberRequest{UserId: page1IDs[1]},
 			); remErr != nil {
-				t.Fatalf("fallback RemoveTeamMember(%s): %v", page1IDs[1], remErr)
+				t.Fatalf("fallback RemoveTenantMember(%s): %v", page1IDs[1], remErr)
 			}
 		},
 	})
@@ -286,31 +286,31 @@ func runOSSListTeamMembersSeam(
 	_, err = fetchMembers(ctx, 2, harness.TamperPageToken(tok))
 	harness.AssertInvalidPageToken(t, err)
 
-	// Cross-team replay by same owner on a different team.
-	_, err = pubIAM.ListTeamMembers(
-		customerContext(ctx, alice.SessionCookie, app.Public.URL, teamBID),
-		&iamv1.ListTeamMembersRequest{PageSize: 2, PageToken: tok},
+	// Cross-tenant replay by same owner on a different tenant.
+	_, err = pubIAM.ListTenantMembers(
+		customerContext(ctx, alice.SessionCookie, app.Public.URL, tenantBID),
+		&iamv1.ListTenantMembersRequest{PageSize: 2, PageToken: tok},
 	)
 	harness.AssertInvalidPageToken(t, err)
 
 	// Non-member replay MUST fail authorization BEFORE cursor verification (no AAD oracle).
-	_, err = pubIAM.ListTeamMembers(
-		customerContext(ctx, bob.SessionCookie, app.Public.URL, teamAID),
-		&iamv1.ListTeamMembersRequest{PageSize: 2, PageToken: tok},
+	_, err = pubIAM.ListTenantMembers(
+		customerContext(ctx, bob.SessionCookie, app.Public.URL, tenantAID),
+		&iamv1.ListTenantMembersRequest{PageSize: 2, PageToken: tok},
 	)
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
 
 	// Filter drift.
-	_, err = pubIAM.ListTeamMembers(
-		customerContext(ctx, alice.SessionCookie, app.Public.URL, teamAID),
-		&iamv1.ListTeamMembersRequest{Roles: []string{string(iampub.RoleOwner)}, PageSize: 2, PageToken: tok},
+	_, err = pubIAM.ListTenantMembers(
+		customerContext(ctx, alice.SessionCookie, app.Public.URL, tenantAID),
+		&iamv1.ListTenantMembersRequest{Roles: []string{string(iampub.RoleOwner)}, PageSize: 2, PageToken: tok},
 	)
 	harness.AssertInvalidPageToken(t, err)
 
-	// Wrong procedure on same team.
-	_, err = pubIAM.ListTeamInvitations(
-		customerContext(ctx, alice.SessionCookie, app.Public.URL, teamAID),
-		&iamv1.ListTeamInvitationsRequest{PageSize: 2, PageToken: tok},
+	// Wrong procedure on same tenant.
+	_, err = pubIAM.ListTenantInvitations(
+		customerContext(ctx, alice.SessionCookie, app.Public.URL, tenantAID),
+		&iamv1.ListTenantInvitationsRequest{PageSize: 2, PageToken: tok},
 	)
 	harness.AssertInvalidPageToken(t, err)
 }
@@ -320,20 +320,20 @@ func runOSSListInboxItemsSeam(
 	app *harness.OSSApp,
 	pubIAM harness.PublicClients,
 	notifCli notificationsv1connect.NotificationServiceClient,
-	alice, bob bootstrappedTeam,
+	alice, bob bootstrappedTenant,
 ) {
 	t.Helper()
 	ctx := t.Context()
 
 	aliceUUID := alice.User.ID.UUID()
-	teamUUID := alice.Team.ID.UUID()
+	tenantUUID := alice.Tenant.ID.UUID()
 
 	createInbox := func(callCtx context.Context, seq int) string {
 		t.Helper()
 		time.Sleep(2 * time.Millisecond)
 		created, err := app.Assembly.Notifications.InAppWriter().CreateInboxItem(callCtx, notifpub.CreateInboxItemInput{
 			RecipientUserID: aliceUUID,
-			ScopeTeamID:     &teamUUID,
+			ScopeTenantID:   &tenantUUID,
 			Category:        notifpub.CategoryOperational,
 			Severity:        notifpub.SeverityInfo,
 			Locale:          notifpub.LocaleEnUS,
@@ -446,10 +446,10 @@ func runOSSListInboxItemsSeam(
 	)
 	harness.AssertInvalidPageToken(t, err)
 
-	// Wrong procedure (ListInboxItems token sent to ListMyTeams).
-	_, err = pubIAM.ListMyTeams(
+	// Wrong procedure (ListInboxItems token sent to ListMyTenants).
+	_, err = pubIAM.ListMyTenants(
 		customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
-		&iamv1.ListMyTeamsRequest{PageSize: 2, PageToken: tok},
+		&iamv1.ListMyTenantsRequest{PageSize: 2, PageToken: tok},
 	)
 	harness.AssertInvalidPageToken(t, err)
 }
@@ -458,13 +458,13 @@ func addOSSSeamMember(
 	t *testing.T,
 	app *harness.OSSApp,
 	pubIAM harness.PublicClients,
-	ownerCookie, teamID, slug string,
+	ownerCookie, tenantID, slug string,
 ) string {
 	t.Helper()
 	email := slug + "@example.test"
 	u := insertTestUser(t, app.Deps.Pool, email, "Member "+slug)
 	cookie := harness.IssueCustomerSessionCookie(t, app.Deps.Pool, u.ID, app.Stack.API.IAM.SessionCookieName)
-	inviteAndAcceptMember(t.Context(), t, app.Public.URL, pubIAM, ownerCookie, teamID, email, cookie)
+	inviteAndAcceptMember(t.Context(), t, app.Public.URL, pubIAM, ownerCookie, tenantID, email, cookie)
 	return u.ID.String()
 }
 
@@ -473,12 +473,12 @@ func inviteAndAcceptMember(
 	t *testing.T,
 	pubURL string,
 	pubIAM harness.PublicClients,
-	ownerCookie, teamID, email, memberCookie string,
+	ownerCookie, tenantID, email, memberCookie string,
 ) {
 	t.Helper()
-	invResp, invErr := pubIAM.CreateTeamInvitation(
-		customerContext(ctx, ownerCookie, pubURL, teamID),
-		&iamv1.CreateTeamInvitationRequest{Email: email, Role: string(iampub.RoleMember)},
+	invResp, invErr := pubIAM.CreateTenantInvitation(
+		customerContext(ctx, ownerCookie, pubURL, tenantID),
+		&iamv1.CreateTenantInvitationRequest{Email: email, Role: string(iampub.RoleMember)},
 	)
 	manualPath := harness.Must(t, invResp, invErr).GetManualInvitePath()
 	_, inviteTok, found := strings.Cut(manualPath, "/teams/invites/")
@@ -486,11 +486,11 @@ func inviteAndAcceptMember(
 		t.Fatalf("unexpected manual_invite_path %q", manualPath)
 	}
 	time.Sleep(2 * time.Millisecond)
-	if _, accErr := pubIAM.AcceptTeamInvitation(
+	if _, accErr := pubIAM.AcceptTenantInvitation(
 		customerContext(ctx, memberCookie, pubURL, ""),
-		&iamv1.AcceptTeamInvitationRequest{Token: inviteTok},
+		&iamv1.AcceptTenantInvitationRequest{Token: inviteTok},
 	); accErr != nil {
-		t.Fatalf("AcceptTeamInvitation(%s): %v", email, accErr)
+		t.Fatalf("AcceptTenantInvitation(%s): %v", email, accErr)
 	}
 }
 

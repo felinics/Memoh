@@ -12,7 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/federation"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -26,18 +26,18 @@ func newSingleTenantOAuthHarness(t *testing.T, admission public.AdmissionPolicy)
 	t.Helper()
 	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
 	st := iamtest.NewMemStore()
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	enq := &jobstest.FakeEnqueuer{}
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return now })
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{
-		TenancyMode:          public.TenancyModeSingle,
-		SingleTenantTeamName: "Default Team",
-		SingleTenantTeamSlug: "default",
-		Admission:            admission,
-		SessionTTL:           24 * time.Hour,
+		TenancyMode:      public.TenancyModeSingle,
+		SingleTenantName: "Default Team",
+		SingleTenantSlug: "default",
+		Admission:        admission,
+		SessionTTL:       24 * time.Hour,
 	}
 	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{
 		PublicPerIP: 100, PublicPerEmail: 20, AuthAction: 20, Invite: 30,
@@ -45,8 +45,8 @@ func newSingleTenantOAuthHarness(t *testing.T, admission public.AdmissionPolicy)
 	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
-	teamSvc := team.New(team.Deps{
-		Tx: tx, Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, TeamPurge: st.Teams, Invitations: st.Invitations,
+	tenantSvc := tenant.New(tenant.Deps{
+		Tx: tx, Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants, TenantPurge: st.Tenants, Invitations: st.Invitations,
 		Events: pub, Jobs: enq, Flags: flags.NewStore(nil, nil), Sessions: sessions, Security: security,
 		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})
@@ -56,16 +56,16 @@ func newSingleTenantOAuthHarness(t *testing.T, admission public.AdmissionPolicy)
 		OAuth: st.OAuth, Sessions: sessions, Security: security, Rates: rates, Clock: clock, Settings: settings,
 	})
 	credSvc := credential.New(credential.Deps{
-		Tx: tx, GlobalTx: globalTx, Teams: st.Teams, TeamMembers: st.Teams,
-		SessionRepo: st.Sessions, TeamAPIKeys: st.TeamAPIKeys, PATs: st.PATs,
+		Tx: tx, GlobalTx: globalTx, Tenants: st.Tenants, TenantMembers: st.Tenants,
+		SessionRepo: st.Sessions, TenantAPIKeys: st.TenantAPIKeys, PATs: st.PATs,
 		Sessions: sessions, Security: security, Policy: policy, Clock: clock, Settings: settings,
 	})
 	identitySvc := identity.New(identity.Deps{
 		Tx: tx, Users: st.Users, Passwords: st.Passwords, InstanceState: st.InstanceState,
-		Teams: st.Teams, TeamMembers: st.Teams,
+		Tenants: st.Tenants, TenantMembers: st.Tenants,
 		SessionRepo: st.Sessions, OTP: st.OTP, EmailChanges: st.EmailChanges, Maintenance: st.Maintenance,
-		Events:  pub,
-		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
+		Events:    pub,
+		TenantSvc: tenantSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
 		Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})
 
@@ -80,7 +80,7 @@ func newSingleTenantOAuthHarness(t *testing.T, admission public.AdmissionPolicy)
 		t.Fatalf("NewIdentityProviderRegistry failed: %v", err)
 	}
 	fedSvc := federation.New(federation.Deps{
-		Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
+		Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
 		Providers: reg, FactorSvc: factorSvc, CredSvc: credSvc, IdentitySvc: identitySvc,
 		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock,
 		CustomerSettings: settings,
@@ -126,11 +126,11 @@ func TestSingleTenantOAuthFirstUserBootstrapAndPostInitAdmission(t *testing.T) {
 
 	ctx := t.Context()
 
-	// 1. Under invite-only admission, first OIDC user bootstraps the default team as OWNER; second uninvited user gets INVITE_REQUIRED.
-	fedInv, idInv, provInv, stInv := newSingleTenantOAuthHarness(t, public.AdmissionPolicy{AllowTeamInviteSignup: true})
+	// 1. Under invite-only admission, first OIDC user bootstraps the default tenant as OWNER; second uninvited user gets INVITE_REQUIRED.
+	fedInv, idInv, provInv, stInv := newSingleTenantOAuthHarness(t, public.AdmissionPolicy{AllowTenantInviteSignup: true})
 	first := runCustomerOIDCSignIn(t, fedInv, provInv, "sub-1", "owner@example.com", "OIDC Owner")
-	if first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil || first.Membership.Team.Slug != "default" || first.Membership.Member.Role != public.RoleOwner {
-		t.Fatalf("first OIDC single-tenant bootstrap = %+v, want OWNER of default team", first)
+	if first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil || first.Membership.Tenant.Slug != "default" || first.Membership.Member.Role != public.RoleOwner {
+		t.Fatalf("first OIDC single-tenant bootstrap = %+v, want OWNER of default tenant", first)
 	}
 	if first.Session.AAL != shared.AAL1 || first.Session.StepUpVerifiedAt == nil {
 		t.Fatalf("expected fresh OAuth signup to grant an AAL1 step-up window, got AAL=%q StepUpVerifiedAt=%v", first.Session.AAL, first.Session.StepUpVerifiedAt)
@@ -152,17 +152,17 @@ func TestSingleTenantOAuthFirstUserBootstrapAndPostInitAdmission(t *testing.T) {
 		t.Fatalf("second uninvited OIDC user under invite-only admission = %+v, want INVITE_REQUIRED", secondInv)
 	}
 
-	// 2. Under open signup, first OIDC user becomes OWNER; second OIDC user joins the default team as MEMBER (no personal team).
-	fedOpen, _, provOpen, _ := newSingleTenantOAuthHarness(t, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true})
+	// 2. Under open signup, first OIDC user becomes OWNER; second OIDC user joins the default tenant as MEMBER (no personal tenant).
+	fedOpen, _, provOpen, _ := newSingleTenantOAuthHarness(t, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true})
 	openFirst := runCustomerOIDCSignIn(t, fedOpen, provOpen, "sub-a", "owner-open@example.com", "Open Owner")
-	defaultTeamID := openFirst.Membership.Team.ID
+	defaultTenantID := openFirst.Membership.Tenant.ID
 
 	openSecond := runCustomerOIDCSignIn(t, fedOpen, provOpen, "sub-b", "member-open@example.com", "Open Member")
 	if openSecond.Outcome != public.AuthOutcomeAuthenticated || openSecond.Membership == nil {
 		t.Fatalf("second OPEN OIDC user = %+v, want AUTHENTICATED", openSecond)
 	}
-	if openSecond.Membership.Team.ID != defaultTeamID || openSecond.Membership.Member.Role != public.RoleMember {
-		t.Fatalf("expected second OPEN OIDC user to join %s as MEMBER, got %+v", defaultTeamID, openSecond.Membership)
+	if openSecond.Membership.Tenant.ID != defaultTenantID || openSecond.Membership.Member.Role != public.RoleMember {
+		t.Fatalf("expected second OPEN OIDC user to join %s as MEMBER, got %+v", defaultTenantID, openSecond.Membership)
 	}
 
 	// 3. IdP cancel (?error=access_denied without code) consumes state and returns CodeOAuthCanceled with ReturnTo.

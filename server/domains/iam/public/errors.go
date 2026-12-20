@@ -6,32 +6,32 @@ const (
 	CodeInvalidInput = "iam.invalid_input"
 	// CodeEmailTaken indicates the normalized email address is already registered.
 	CodeEmailTaken = "iam.email_taken"
-	// CodeTeamSlugTaken indicates the requested team slug is already in use.
-	CodeTeamSlugTaken = "iam.team_slug_taken"
-	// CodeTeamNotFound indicates the target team does not exist.
-	CodeTeamNotFound = "iam.team_not_found"
+	// CodeTenantSlugTaken indicates the requested tenant slug is already in use.
+	CodeTenantSlugTaken = "iam.tenant_slug_taken"
+	// CodeTenantNotFound indicates the target tenant does not exist.
+	CodeTenantNotFound = "iam.tenant_not_found"
 	// CodeUserNotFound indicates the target user does not exist.
 	CodeUserNotFound = "iam.user_not_found"
-	// CodeMemberAlreadyExists indicates the user already belongs to the team.
+	// CodeMemberAlreadyExists indicates the user already belongs to the tenant.
 	CodeMemberAlreadyExists = "iam.member_already_exists"
-	// CodeTeamLimitExceeded indicates the user has reached the maximum owned team quota.
-	CodeTeamLimitExceeded = "iam.team_limit_exceeded"
+	// CodeTenantLimitExceeded indicates the user has reached the maximum owned tenant quota.
+	CodeTenantLimitExceeded = "iam.tenant_limit_exceeded"
 	// CodeRegistrationDisabled indicates self-service signup is currently disabled.
 	CodeRegistrationDisabled = "iam.registration_disabled"
 	// CodeStoreFailed indicates an unexpected persistence failure in IAM.
 	CodeStoreFailed = "iam.store_failed"
-	// CodeMemberNotFound indicates the target team membership does not exist.
+	// CodeMemberNotFound indicates the target tenant membership does not exist.
 	CodeMemberNotFound = "iam.member_not_found"
 	// CodeOTPChallengeNotFound indicates the email OTP challenge does not exist or expired.
 	CodeOTPChallengeNotFound = "iam.otp_challenge_not_found"
 	// CodeSessionNotFound indicates the requested session does not exist or is revoked.
 	CodeSessionNotFound = "iam.session_not_found"
-	// CodeTeamInvitationNotFound indicates the team invitation does not exist or is no longer actionable.
-	CodeTeamInvitationNotFound = "iam.team_invitation_not_found"
-	// CodeTeamInvitationAlreadyPending indicates an unexpired pending team invitation already exists for the email in the team.
-	CodeTeamInvitationAlreadyPending = "iam.team_invitation_already_pending"
-	// CodeTeamInvitationNotPending indicates the team invitation is not in PENDING state and cannot be resent.
-	CodeTeamInvitationNotPending = "iam.team_invitation_not_pending"
+	// CodeTenantInvitationNotFound indicates the tenant invitation does not exist or is no longer actionable.
+	CodeTenantInvitationNotFound = "iam.tenant_invitation_not_found"
+	// CodeTenantInvitationAlreadyPending indicates an unexpired pending tenant invitation already exists for the email in the tenant.
+	CodeTenantInvitationAlreadyPending = "iam.tenant_invitation_already_pending"
+	// CodeTenantInvitationNotPending indicates the tenant invitation is not in PENDING state and cannot be resent.
+	CodeTenantInvitationNotPending = "iam.tenant_invitation_not_pending"
 	// CodeKeyNotFound indicates the requested machine credential does not exist.
 	CodeKeyNotFound = "iam.key_not_found"
 	// CodeKeyNotRotatable indicates the credential state does not permit rotation.
@@ -48,9 +48,9 @@ const (
 	CodeRateLimited = "iam.rate_limited"
 	// CodeRateLimiterUnavailable indicates the backing rate limiter could not be reached.
 	CodeRateLimiterUnavailable = "iam.rate_limiter_unavailable"
-	// CodeTeamForbidden indicates the caller lacks permission to act on the team.
-	CodeTeamForbidden = "iam.team_forbidden"
-	// CodeLastOwner indicates an action would leave the team without an active OWNER.
+	// CodeTenantForbidden indicates the caller lacks permission to act on the tenant.
+	CodeTenantForbidden = "iam.tenant_forbidden"
+	// CodeLastOwner indicates an action would leave the tenant without an active OWNER.
 	CodeLastOwner = "iam.last_owner"
 	// CodeUserInactive indicates the target user account is suspended or deleted.
 	CodeUserInactive = "iam.user_inactive"
@@ -60,8 +60,8 @@ const (
 	CodeAuthMethodDisabled = "iam.auth_method_disabled"
 	// CodeSignupInvitationInvalid indicates a presented signup invitation code is invalid, expired, exhausted, or unsupported.
 	CodeSignupInvitationInvalid = "iam.signup_invitation_invalid"
-	// CodeTeamInviteSignupDisabled indicates new-user registration via team invitations is currently disabled by admission policy.
-	CodeTeamInviteSignupDisabled = "iam.team_invite_signup_disabled"
+	// CodeTenantInviteSignupDisabled indicates new-user registration via tenant invitations is currently disabled by admission policy.
+	CodeTenantInviteSignupDisabled = "iam.tenant_invite_signup_disabled"
 	// CodeWeakPassword indicates the submitted password does not meet minimum strength requirements.
 	CodeWeakPassword = "iam.weak_password"
 	// CodeInvalidCredentials indicates the submitted email or password failed authentication.
@@ -80,16 +80,16 @@ const (
 	CodeEmailUnavailable = "iam.email_unavailable"
 	// CodeEmailDeliveryUnavailable indicates an email-dependent flow cannot run because no outbound mailer is configured.
 	CodeEmailDeliveryUnavailable = "iam.email_delivery_unavailable"
-	// CodeTeamRestoreUnavailable indicates the team is outside its restoration grace window.
-	CodeTeamRestoreUnavailable = "iam.team_restore_unavailable"
-	// CodeTeamInvalidState indicates the team lifecycle state prohibits the operation.
-	CodeTeamInvalidState = "iam.team_invalid_state"
-	// CodeTeamNoActiveOwner indicates the team has no active OWNER member and cannot be unsuspended.
-	CodeTeamNoActiveOwner = "iam.team_no_active_owner"
+	// CodeTenantRestoreUnavailable indicates the tenant is outside its restoration grace window.
+	CodeTenantRestoreUnavailable = "iam.tenant_restore_unavailable"
+	// CodeTenantInvalidState indicates the tenant lifecycle state prohibits the operation.
+	CodeTenantInvalidState = "iam.tenant_invalid_state"
+	// CodeTenantNoActiveOwner indicates the tenant has no active OWNER member and cannot be unsuspended.
+	CodeTenantNoActiveOwner = "iam.tenant_no_active_owner"
 	// CodeUserInvalidState indicates the user lifecycle state prohibits the operation.
 	CodeUserInvalidState = "iam.user_invalid_state"
-	// CodeSoleOwnerMustTransferOrDeleteTeam indicates the user must transfer or delete owned teams first.
-	CodeSoleOwnerMustTransferOrDeleteTeam = "iam.sole_owner_must_transfer_or_delete_team"
+	// CodeSoleOwnerMustTransferOrDeleteTenant indicates the user must transfer or delete owned tenants first.
+	CodeSoleOwnerMustTransferOrDeleteTenant = "iam.sole_owner_must_transfer_or_delete_tenant"
 	// CodePasskeyCloned indicates WebAuthn sign-count verification detected a cloned authenticator.
 	CodePasskeyCloned = "iam.passkey_cloned" //nolint:gosec // Error code identifier, not a credential.
 	// CodePasskeyInvalid indicates a WebAuthn assertion or registration payload failed verification.

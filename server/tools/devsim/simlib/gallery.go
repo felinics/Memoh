@@ -22,8 +22,8 @@ const (
 	GalleryDefaultFromHeader = "Memoh Gallery <gallery@dev.memoh.local>"
 	// GalleryToAddr is the SMTP recipient address used for email gallery audits.
 	GalleryToAddr = "gallery@dev.memoh.local"
-	// GalleryTeamName is the sample team display name used in rendered gallery payloads.
-	GalleryTeamName = "Memoh Dev Team"
+	// GalleryTenantName is the sample tenant display name used in rendered gallery payloads.
+	GalleryTenantName = "Memoh Dev Tenant"
 	// GalleryUnsubURL is the sample unsubscribe URL passed when rendering preview emails.
 	GalleryUnsubURL = "http://127.0.0.1:18080/webhooks/v1/unsubscribe/devsim-gallery-token"
 	// GalleryAuditWaitLimit is the per-message Mailpit polling timeout during gallery audits.

@@ -63,7 +63,7 @@ type ossTestClient struct {
 	cred iamv1connect.CredentialServiceClient
 }
 
-func newOSSConcurrencyFixture(t *testing.T, maxTeamsPerUser int) *ossConcurrencyFixture {
+func newOSSConcurrencyFixture(t *testing.T, maxTenantsPerUser int) *ossConcurrencyFixture {
 	t.Helper()
 	dbtest.RequirePostgres(t)
 
@@ -87,11 +87,11 @@ func newOSSConcurrencyFixture(t *testing.T, maxTeamsPerUser int) *ossConcurrency
 	cfg := iam.DefaultConfig()
 	cfg.Tenancy.Mode = public.TenancyModeMulti
 	cfg.Admission = iam.AdmissionConfig{
-		OpenSignup:            true,
-		AllowTeamInviteSignup: true,
+		OpenSignup:              true,
+		AllowTenantInviteSignup: true,
 	}
-	if maxTeamsPerUser > 0 {
-		cfg.MaxTeamsPerUser = maxTeamsPerUser
+	if maxTenantsPerUser > 0 {
+		cfg.MaxTenantsPerUser = maxTenantsPerUser
 	}
 	cfg.OTPPepper = config.NewSecret(uuid.NewV4().String())
 	cfg.PublicRateLimitPerIP = 500
@@ -142,7 +142,7 @@ func newOSSTestClientWithJar(t *testing.T, srv *rpckittest.EdgeServer) ossTestCl
 	return ossTestClient{
 		auth:    iamv1connect.NewAuthServiceClient(cli),
 		account: iamv1connect.NewAccountServiceClient(cli),
-		team:    iamv1connect.NewTeamServiceClient(cli),
+		tenant:  iamv1connect.NewTenantServiceClient(cli),
 		origin:  origin,
 		cred:    iamv1connect.NewCredentialServiceClient(cli),
 	}
@@ -266,7 +266,7 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 		`DELETE FROM public.iam_totp_factors WHERE false`,
 		`DELETE FROM public.iam_passkey_credentials WHERE false`,
 		`DELETE FROM public.iam_recovery_codes WHERE false`,
-		`UPDATE public.iam_team_members SET role = 'ADMIN' WHERE false`,
+		`UPDATE public.iam_tenant_members SET role = 'ADMIN' WHERE false`,
 		`UPDATE public.iam_email_change_requests SET status = 'CANCELED' WHERE false`,
 		`UPDATE public.iam_otp_challenges SET expires_at = now() WHERE false`,
 	})
@@ -370,18 +370,18 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 
 	assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t, f.adminRW)
 	assertAdminRWStatementsAllowed(t, f.adminRW, []string{
-		`UPDATE public.iam_team_members SET role = 'ADMIN' WHERE false`,
+		`UPDATE public.iam_tenant_members SET role = 'ADMIN' WHERE false`,
 		`UPDATE public.iam_email_change_requests SET status = 'CANCELED' WHERE false`,
 		`UPDATE public.iam_otp_challenges SET expires_at = now() WHERE false`,
 	})
 
-	// 1. Seed owner + admin member on one team and execute ForceTransferTeamOwnershipTx under role_admin_rw.
+	// 1. Seed owner + admin member on one tenant and execute ForceTransferTenantOwnershipTx under role_admin_rw.
 	ownerCli := newOSSTestClientWithJar(t, f.pubSrv)
 	ownerLogin, _ := sendAndVerify(t, ownerCli.lifecycleBrowser, f.mail, "force-owner@example.com", "", f.cookieName)
 	ownerID, err := public.ParseUserID(ownerLogin.GetUser().GetId())
 	okResult(t, err)
-	teamStr := ownerLogin.GetTeams()[0].GetTeam().GetId()
-	teamID, err := public.ParseTeamID(teamStr)
+	tenantStr := ownerLogin.GetTenants()[0].GetTenant().GetId()
+	tenantID, err := public.ParseTenantID(tenantStr)
 	okResult(t, err)
 
 	adminCli := newOSSTestClientWithJar(t, f.pubSrv)
@@ -389,39 +389,39 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 	adminID, err := public.ParseUserID(adminLogin.GetUser().GetId())
 	okResult(t, err)
 
-	_, err = ownerCli.team.CreateTeamInvitation(teamCtx(ctx, teamStr), &iamv1.CreateTeamInvitationRequest{
+	_, err = ownerCli.tenant.CreateTenantInvitation(tenantCtx(ctx, tenantStr), &iamv1.CreateTenantInvitationRequest{
 		Email: "force-admin@example.com",
 		Role:  string(public.RoleAdmin),
 	})
 	okResult(t, err)
-	_, err = adminCli.team.AcceptTeamInvitation(ctx, &iamv1.AcceptTeamInvitationRequest{
+	_, err = adminCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
 		Token: f.mail.lastInviteToken(),
 	})
 	okResult(t, err)
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	var transferOut public.TeamOwnershipTransferResult
+	var transferOut public.TenantOwnershipTransferResult
 	okResult(t, f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var txErr error
-		transferOut, txErr = f.mod.HostAdminAdapter().ForceTransferTeamOwnershipTx(txCtx, tx, teamID, adminID, now)
+		transferOut, txErr = f.mod.HostAdminAdapter().ForceTransferTenantOwnershipTx(txCtx, tx, tenantID, adminID, now)
 		return txErr
 	}))
 	if transferOut.PreviousOwnerUserID != ownerID || transferOut.NewOwner.UserID != adminID || transferOut.NewOwner.Role != public.RoleOwner {
-		t.Fatalf("HostAdminAdapter.ForceTransferTeamOwnershipTx = %+v", transferOut)
+		t.Fatalf("HostAdminAdapter.ForceTransferTenantOwnershipTx = %+v", transferOut)
 	}
 	var oldRole, newRole string
-	okResult(t, f.observer.QueryRow(ctx, `SELECT role FROM public.iam_team_members WHERE team_id = $1 AND user_id = $2`, teamID.UUID(), ownerID.UUID()).Scan(&oldRole))
-	okResult(t, f.observer.QueryRow(ctx, `SELECT role FROM public.iam_team_members WHERE team_id = $1 AND user_id = $2`, teamID.UUID(), adminID.UUID()).Scan(&newRole))
+	okResult(t, f.observer.QueryRow(ctx, `SELECT role FROM public.iam_tenant_members WHERE tenant_id = $1 AND user_id = $2`, tenantID.UUID(), ownerID.UUID()).Scan(&oldRole))
+	okResult(t, f.observer.QueryRow(ctx, `SELECT role FROM public.iam_tenant_members WHERE tenant_id = $1 AND user_id = $2`, tenantID.UUID(), adminID.UUID()).Scan(&newRole))
 	if oldRole != string(public.RoleAdmin) || newRole != string(public.RoleOwner) {
 		t.Fatalf("roles after transfer = (old=%s, new=%s), want (ADMIN, OWNER)", oldRole, newRole)
 	}
-	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_auth_security_events WHERE action = $1 AND target_id = $2`, shared.AuditTeamTransferOwnershipForced, teamID.String(), 1)
+	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_auth_security_events WHERE action = $1 AND target_id = $2`, shared.AuditTenantTransferOwnershipForced, tenantID.String(), 1)
 
-	// Verify operator CLI path ForceTransferTeamOwnership resolves team by slug under role_app_tenant + FORCE RLS.
-	backOut, err := f.mod.ForceTransferTeamOwnership(ctx, transferOut.Team.Slug, "force-owner@example.com")
+	// Verify operator CLI path ForceTransferTenantOwnership resolves tenant by slug under role_app_tenant + FORCE RLS.
+	backOut, err := f.mod.ForceTransferTenantOwnership(ctx, transferOut.Tenant.Slug, "force-owner@example.com")
 	okResult(t, err)
 	if backOut.PreviousOwnerUserID != adminID || backOut.NewOwner.UserID != ownerID || backOut.NewOwner.Role != public.RoleOwner {
-		t.Fatalf("ForceTransferTeamOwnership(by slug) = %+v", backOut)
+		t.Fatalf("ForceTransferTenantOwnership(by slug) = %+v", backOut)
 	}
 
 	// 2. Seed pending email change + old/new OTP challenges + approved device grant + active session
@@ -671,7 +671,7 @@ func assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t *testing.T, a
 		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
 	}
 	for _, stmt := range []string{
-		`DELETE FROM public.iam_team_members WHERE false`,
+		`DELETE FROM public.iam_tenant_members WHERE false`,
 		`DELETE FROM public.iam_email_change_requests WHERE false`,
 		`DELETE FROM public.iam_otp_challenges WHERE false`,
 	} {
@@ -878,40 +878,40 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 	f := newOSSConcurrencyFixture(t, 1)
 	ctx := t.Context()
 
-	// 1. TransferOwnership enforces MaxTeamsPerUser=1 in PG18.
+	// 1. TransferOwnership enforces MaxTenantsPerUser=1 in PG18.
 	ownerCli := newOSSTestClientWithJar(t, f.pubSrv)
 	ownerLogin, _ := sendAndVerify(t, ownerCli.lifecycleBrowser, f.mail, "quota-owner@example.com", "", f.cookieName)
-	teamA := ownerLogin.GetTeams()[0].GetTeam().GetId()
+	tenantA := ownerLogin.GetTenants()[0].GetTenant().GetId()
 
 	targetCli := newOSSTestClientWithJar(t, f.pubSrv)
 	targetLogin, _ := sendAndVerify(t, targetCli.lifecycleBrowser, f.mail, "quota-target@example.com", "", f.cookieName)
 	targetUserID := targetLogin.GetUser().GetId()
 
-	// Invite target into Team A (target already owns 1 personal team, hitting MaxTeamsPerUser=1).
-	_, err := ownerCli.team.CreateTeamInvitation(teamCtx(ctx, teamA), &iamv1.CreateTeamInvitationRequest{
+	// Invite target into Tenant A (target already owns 1 personal tenant, hitting MaxTenantsPerUser=1).
+	_, err := ownerCli.tenant.CreateTenantInvitation(tenantCtx(ctx, tenantA), &iamv1.CreateTenantInvitationRequest{
 		Email: "quota-target@example.com",
 		Role:  string(public.RoleAdmin),
 	})
 	okResult(t, err)
-	_, err = targetCli.team.AcceptTeamInvitation(ctx, &iamv1.AcceptTeamInvitationRequest{
+	_, err = targetCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
 		Token: f.mail.lastInviteToken(),
 	})
 	okResult(t, err)
 
 	completeStepUp(t, ownerCli.lifecycleBrowser, f.mail)
-	_, err = ownerCli.team.TransferTeamOwnership(teamCtx(ctx, teamA), &iamv1.TransferTeamOwnershipRequest{
+	_, err = ownerCli.tenant.TransferTenantOwnership(tenantCtx(ctx, tenantA), &iamv1.TransferTenantOwnershipRequest{
 		UserId: targetUserID,
 	})
 	if connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("expected CodePermissionDenied when target is at MaxTeamsPerUser, got %v", err)
+		t.Fatalf("expected CodePermissionDenied when target is at MaxTenantsPerUser, got %v", err)
 	}
 
-	// 2. Deterministic PG18 barrier: TransferOwnership locks iam_users BEFORE iam_teams.
-	// Holding FOR UPDATE on targetUser blocks TransferOwnership before it touches iam_teams,
-	// so the blocker can immediately lock iam_teams (matching DeleteMyAccount/RespondTeamInvitation) with zero 40P01!
+	// 2. Deterministic PG18 barrier: TransferOwnership locks iam_users BEFORE iam_tenants.
+	// Holding FOR UPDATE on targetUser blocks TransferOwnership before it touches iam_tenants,
+	// so the blocker can immediately lock iam_tenants (matching DeleteMyAccount/RespondTenantInvitation) with zero 40P01!
 	targetUID, err := public.ParseUserID(targetUserID)
 	okResult(t, err)
-	teamAID, err := public.ParseTeamID(teamA)
+	tenantAID, err := public.ParseTenantID(tenantA)
 	okResult(t, err)
 
 	blocker, blockerPID := beginRawBlockerTx(t, f.adminRW)
@@ -920,17 +920,17 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 
 	transferErrCh := make(chan error, 1)
 	go func() {
-		_, callErr := ownerCli.team.TransferTeamOwnership(teamCtx(ctx, teamA), &iamv1.TransferTeamOwnershipRequest{
+		_, callErr := ownerCli.tenant.TransferTenantOwnership(tenantCtx(ctx, tenantA), &iamv1.TransferTenantOwnershipRequest{
 			UserId: targetUserID,
 		})
 		transferErrCh <- callErr
 	}()
 
 	waitForOSSBlockedByPID(t, f.observer, blockerPID)
-	// Lock iam_teams while TransferOwnership waits on iam_users: reversed teams -> users order would deadlock (40P01).
-	_, err = blocker.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, teamAID.UUID().String())
+	// Lock iam_tenants while TransferOwnership waits on iam_users: reversed tenants -> users order would deadlock (40P01).
+	_, err = blocker.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantAID.UUID().String())
 	okResult(t, err)
-	okResult(t, blocker.QueryRow(ctx, `SELECT id FROM public.iam_teams WHERE id = $1 FOR UPDATE`, teamAID.UUID()).Scan(&lockedID))
+	okResult(t, blocker.QueryRow(ctx, `SELECT id FROM public.iam_tenants WHERE id = $1 FOR UPDATE`, tenantAID.UUID()).Scan(&lockedID))
 	okResult(t, blocker.Commit(ctx))
 
 	transferErr := <-transferErrCh
@@ -974,12 +974,12 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 		t.Fatal("expected PollDeviceToken to fail after concurrent device authorization deletion")
 	}
 
-	// 4. Deterministic PG18 barrier: UnsuspendTeamTx share-locks owner iam_users BEFORE iam_teams,
+	// 4. Deterministic PG18 barrier: UnsuspendTenantTx share-locks owner iam_users BEFORE iam_tenants,
 	// preventing READ COMMITTED race with SuspendUserTx AND AB-BA deadlock with DeleteMyAccount.
 	hostAdmin := f.mod.HostAdminAdapter()
 	now := time.Now().UTC()
 	okResult(t, f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		_, _, suspErr := hostAdmin.SuspendTeamTx(txCtx, tx, teamAID, now)
+		_, _, suspErr := hostAdmin.SuspendTenantTx(txCtx, tx, tenantAID, now)
 		return suspErr
 	}))
 
@@ -989,29 +989,29 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 	unsuspErrCh := make(chan error, 1)
 	go func() {
 		unsuspErrCh <- f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-			_, uErr := hostAdmin.UnsuspendTeamTx(txCtx, tx, teamAID, now.Add(time.Second))
+			_, uErr := hostAdmin.UnsuspendTenantTx(txCtx, tx, tenantAID, now.Add(time.Second))
 			return uErr
 		})
 	}()
 
 	waitForOSSBlockedByPID(t, f.observer, unsuspBlockerPID)
-	// Lock iam_teams AND suspend the sole owner while UnsuspendTeamTx waits on LockCustomerForShare(owner).
-	_, err = unsuspBlocker.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, teamAID.UUID().String())
+	// Lock iam_tenants AND suspend the sole owner while UnsuspendTenantTx waits on LockCustomerForShare(owner).
+	_, err = unsuspBlocker.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantAID.UUID().String())
 	okResult(t, err)
-	okResult(t, unsuspBlocker.QueryRow(ctx, `SELECT id FROM public.iam_teams WHERE id = $1 FOR UPDATE`, teamAID.UUID()).Scan(&lockedID))
+	okResult(t, unsuspBlocker.QueryRow(ctx, `SELECT id FROM public.iam_tenants WHERE id = $1 FOR UPDATE`, tenantAID.UUID()).Scan(&lockedID))
 	_, err = unsuspBlocker.Exec(ctx, `UPDATE public.iam_users SET status = 'SUSPENDED', updated_at = now() WHERE id = $1`, ownerUID.UUID())
 	okResult(t, err)
 	okResult(t, unsuspBlocker.Commit(ctx))
 
 	unsuspErr := <-unsuspErrCh
 	assertNoPGDeadlock(t, unsuspErr)
-	_ = apperrtest.RequireError(t, unsuspErr, apperr.KindPrecondition, public.CodeTeamNoActiveOwner)
+	_ = apperrtest.RequireError(t, unsuspErr, apperr.KindPrecondition, public.CodeTenantNoActiveOwner)
 
-	// Verify team remained suspended in PostgreSQL.
+	// Verify tenant remained suspended in PostgreSQL.
 	var suspendedAt *time.Time
-	okResult(t, f.adminRO.RawPool().QueryRow(ctx, `SELECT suspended_at FROM public.iam_teams WHERE id = $1`, teamAID.UUID()).Scan(&suspendedAt))
+	okResult(t, f.adminRO.RawPool().QueryRow(ctx, `SELECT suspended_at FROM public.iam_tenants WHERE id = $1`, tenantAID.UUID()).Scan(&suspendedAt))
 	if suspendedAt == nil {
-		t.Fatal("expected team to remain suspended when sole owner was suspended concurrently")
+		t.Fatal("expected tenant to remain suspended when sole owner was suspended concurrently")
 	}
 
 	// 5. Simultaneous race hammer: TransferOwnership vs DeleteMyAccount (multi-round zero 40P01).
@@ -1019,26 +1019,26 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 	for round := range 6 {
 		aCli := newOSSTestClientWithJar(t, fUnlimited.pubSrv)
 		aLogin, _ := sendAndVerify(t, aCli.lifecycleBrowser, fUnlimited.mail, fmt.Sprintf("race-a-%d@example.com", round), "", fUnlimited.cookieName)
-		raceTeam := aLogin.GetTeams()[0].GetTeam().GetId()
+		raceTenant := aLogin.GetTenants()[0].GetTenant().GetId()
 
 		bCli := newOSSTestClientWithJar(t, fUnlimited.pubSrv)
 		bEmail := fmt.Sprintf("race-b-%d@example.com", round)
 		bLogin, _ := sendAndVerify(t, bCli.lifecycleBrowser, fUnlimited.mail, bEmail, "", fUnlimited.cookieName)
 		bUserID := bLogin.GetUser().GetId()
-		bPersonalTeam := bLogin.GetTeams()[0].GetTeam().GetId()
+		bPersonalTenant := bLogin.GetTenants()[0].GetTenant().GetId()
 
-		// Schedule deletion of B's personal team so DeleteMyAccount can proceed cleanly.
+		// Schedule deletion of B's personal tenant so DeleteMyAccount can proceed cleanly.
 		completeStepUp(t, bCli.lifecycleBrowser, fUnlimited.mail)
-		_, err = bCli.team.ScheduleTeamDeletion(teamCtx(ctx, bPersonalTeam), &iamv1.ScheduleTeamDeletionRequest{})
+		_, err = bCli.tenant.ScheduleTenantDeletion(tenantCtx(ctx, bPersonalTenant), &iamv1.ScheduleTenantDeletionRequest{})
 		okResult(t, err)
 
-		// Add B to A's team.
-		_, err = aCli.team.CreateTeamInvitation(teamCtx(ctx, raceTeam), &iamv1.CreateTeamInvitationRequest{
+		// Add B to A's tenant.
+		_, err = aCli.tenant.CreateTenantInvitation(tenantCtx(ctx, raceTenant), &iamv1.CreateTenantInvitationRequest{
 			Email: bEmail,
 			Role:  string(public.RoleAdmin),
 		})
 		okResult(t, err)
-		_, err = bCli.team.AcceptTeamInvitation(ctx, &iamv1.AcceptTeamInvitationRequest{
+		_, err = bCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
 			Token: fUnlimited.mail.lastInviteToken(),
 		})
 		okResult(t, err)
@@ -1054,7 +1054,7 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 		go func() {
 			defer wg.Done()
 			<-startCh
-			_, errA = aCli.team.TransferTeamOwnership(teamCtx(ctx, raceTeam), &iamv1.TransferTeamOwnershipRequest{
+			_, errA = aCli.tenant.TransferTenantOwnership(tenantCtx(ctx, raceTenant), &iamv1.TransferTenantOwnershipRequest{
 				UserId: bUserID,
 			})
 		}()
@@ -1308,18 +1308,18 @@ func TestOSSRevokeOtherSessionsLockOrderDeadlockHammerAndStaleRejectionPG18(t *t
 	}
 }
 
-func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t *testing.T) {
+func TestOSSInvitationAndTenantKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t *testing.T) {
 	f := newOSSConcurrencyFixture(t, 10)
 	ctx := t.Context()
 
 	// 1. Deterministic PG18 barrier: CreateInvitation acquires iam_users FOR SHARE strictly BEFORE
-	// iam_teams FOR UPDATE, preventing FK FOR KEY SHARE vs FOR UPDATE 40P01 deadlocks and suspended-actor commits.
+	// iam_tenants FOR UPDATE, preventing FK FOR KEY SHARE vs FOR UPDATE 40P01 deadlocks and suspended-actor commits.
 	owner1 := newOSSTestClientWithJar(t, f.pubSrv)
 	login1, _ := sendAndVerify(t, owner1.lifecycleBrowser, f.mail, "inv-lock-owner1@example.com", "", f.cookieName)
 	owner1UID, err := public.ParseUserID(login1.GetUser().GetId())
 	okResult(t, err)
-	team1Str := login1.GetTeams()[0].GetTeam().GetId()
-	team1ID, err := public.ParseTeamID(team1Str)
+	tenant1Str := login1.GetTenants()[0].GetTenant().GetId()
+	tenant1ID, err := public.ParseTenantID(tenant1Str)
 	okResult(t, err)
 
 	blocker1, blocker1PID := beginRawBlockerTx(t, f.adminRW)
@@ -1328,7 +1328,7 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 
 	invErrCh := make(chan error, 1)
 	go func() {
-		_, callErr := owner1.team.CreateTeamInvitation(teamCtx(ctx, team1Str), &iamv1.CreateTeamInvitationRequest{
+		_, callErr := owner1.tenant.CreateTenantInvitation(tenantCtx(ctx, tenant1Str), &iamv1.CreateTenantInvitationRequest{
 			Email: "blocked-invitee@example.com",
 			Role:  string(public.RoleMember),
 		})
@@ -1336,10 +1336,10 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 	}()
 
 	waitForOSSBlockedByPID(t, f.observer, blocker1PID)
-	// Lock iam_teams while CreateInvitation waits on iam_users: reversed teams -> users FK order would deadlock (40P01).
-	_, err = blocker1.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, team1ID.UUID().String())
+	// Lock iam_tenants while CreateInvitation waits on iam_users: reversed tenants -> users FK order would deadlock (40P01).
+	_, err = blocker1.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenant1ID.UUID().String())
 	okResult(t, err)
-	okResult(t, blocker1.QueryRow(ctx, `SELECT id FROM public.iam_teams WHERE id = $1 FOR UPDATE`, team1ID.UUID()).Scan(&lockedID))
+	okResult(t, blocker1.QueryRow(ctx, `SELECT id FROM public.iam_tenants WHERE id = $1 FOR UPDATE`, tenant1ID.UUID()).Scan(&lockedID))
 	_, err = blocker1.Exec(ctx, `UPDATE public.iam_users SET status = 'SUSPENDED', updated_at = now() WHERE id = $1`, owner1UID.UUID())
 	okResult(t, err)
 	okResult(t, blocker1.Commit(ctx))
@@ -1350,7 +1350,7 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 		t.Fatalf("expected CodePermissionDenied for CreateInvitation after concurrent actor suspension, got %v", invErr)
 	}
 	var invCount int64
-	okResult(t, f.adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_team_invitations WHERE team_id = $1`, team1ID.UUID()).Scan(&invCount))
+	okResult(t, f.adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenant_invitations WHERE tenant_id = $1`, tenant1ID.UUID()).Scan(&invCount))
 	if invCount != 0 {
 		t.Fatalf("expected 0 invitations created by concurrently suspended actor, got %d", invCount)
 	}
@@ -1358,16 +1358,16 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 	// 2. Deterministic PG18 barrier: ResendInvitation rejects concurrent caller session revocation without rotating digest.
 	owner2 := newOSSTestClientWithJar(t, f.pubSrv)
 	login2, owner2Tok := sendAndVerify(t, owner2.lifecycleBrowser, f.mail, "inv-resend-stale@example.com", "", f.cookieName)
-	team2Str := login2.GetTeams()[0].GetTeam().GetId()
-	createdInv, err := owner2.team.CreateTeamInvitation(teamCtx(ctx, team2Str), &iamv1.CreateTeamInvitationRequest{
+	tenant2Str := login2.GetTenants()[0].GetTenant().GetId()
+	createdInv, err := owner2.tenant.CreateTenantInvitation(tenantCtx(ctx, tenant2Str), &iamv1.CreateTenantInvitationRequest{
 		Email: "resend-target@example.com",
 		Role:  string(public.RoleMember),
 	})
 	okResult(t, err)
-	inv2ID, err := public.ParseTeamInvitationUUID(createdInv.GetInvitation().GetId())
+	inv2ID, err := public.ParseTenantInvitationUUID(createdInv.GetInvitation().GetId())
 	okResult(t, err)
 	var origHash []byte
-	okResult(t, f.observer.QueryRow(ctx, `SELECT token_sha256 FROM public.iam_team_invitations WHERE id = $1`, inv2ID).Scan(&origHash))
+	okResult(t, f.observer.QueryRow(ctx, `SELECT token_sha256 FROM public.iam_tenant_invitations WHERE id = $1`, inv2ID).Scan(&origHash))
 
 	owner2Digest := crypto.SHA256Sum(owner2Tok)
 	var owner2SessID uuid.UUID
@@ -1378,7 +1378,7 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 
 	resendErrCh := make(chan error, 1)
 	go func() {
-		_, callErr := owner2.team.ResendTeamInvitation(teamCtx(ctx, team2Str), &iamv1.ResendTeamInvitationRequest{
+		_, callErr := owner2.tenant.ResendTenantInvitation(tenantCtx(ctx, tenant2Str), &iamv1.ResendTenantInvitationRequest{
 			InvitationId: createdInv.GetInvitation().GetId(),
 		})
 		resendErrCh <- callErr
@@ -1395,19 +1395,19 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 		t.Fatalf("expected CodeUnauthenticated for in-flight ResendInvitation after caller logout, got %v", resendErr)
 	}
 	var afterHash []byte
-	okResult(t, f.observer.QueryRow(ctx, `SELECT token_sha256 FROM public.iam_team_invitations WHERE id = $1`, inv2ID).Scan(&afterHash))
+	okResult(t, f.observer.QueryRow(ctx, `SELECT token_sha256 FROM public.iam_tenant_invitations WHERE id = $1`, inv2ID).Scan(&afterHash))
 	if !bytes.Equal(origHash, afterHash) {
 		t.Fatal("expected invitation token digest unchanged after rejected ResendInvitation")
 	}
 
-	// 3. Deterministic PG18 barrier: direct non-session CreateTeamAPIKey locks iam_users BEFORE iam_teams
-	// (preventing FK iam_team_api_keys_created_by_user_id_fkey reverse lock order and suspended-actor commits).
+	// 3. Deterministic PG18 barrier: direct non-session CreateTenantAPIKey locks iam_users BEFORE iam_tenants
+	// (preventing FK iam_tenant_api_keys_created_by_user_id_fkey reverse lock order and suspended-actor commits).
 	owner3 := newOSSTestClientWithJar(t, f.pubSrv)
 	login3, _ := sendAndVerify(t, owner3.lifecycleBrowser, f.mail, "direct-teamkey-lock@example.com", "", f.cookieName)
 	owner3UID, err := public.ParseUserID(login3.GetUser().GetId())
 	okResult(t, err)
-	team3Str := login3.GetTeams()[0].GetTeam().GetId()
-	team3ID, err := public.ParseTeamID(team3Str)
+	tenant3Str := login3.GetTenants()[0].GetTenant().GetId()
+	tenant3ID, err := public.ParseTenantID(tenant3Str)
 	okResult(t, err)
 
 	pgStore := store.New()
@@ -1416,19 +1416,19 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 	securityRec := shared.NewSecurityRecorder(repos.SecurityEvents, nil, nil, nil, clock)
 	sessionHelper := shared.NewSessionHelper(f.appPool, repos, securityRec, nil, nil, clock, shared.CustomerSettings{})
 	directCredSvc := credential.New(credential.Deps{
-		Tx:          f.appPool,
-		GlobalTx:    f.appPool,
-		GlobalRead:  f.appPool,
-		GlobalExec:  f.appPool,
-		Teams:       repos.Teams,
-		TeamMembers: repos.TeamMembers,
-		SessionRepo: repos.Sessions,
-		TeamAPIKeys: repos.TeamAPIKeys,
-		PATs:        repos.PATs,
-		Sessions:    sessionHelper,
-		Security:    securityRec,
-		Policy:      shared.NewPolicy(nil, public.EnvLive),
-		Clock:       clock,
+		Tx:            f.appPool,
+		GlobalTx:      f.appPool,
+		GlobalRead:    f.appPool,
+		GlobalExec:    f.appPool,
+		Tenants:       repos.Tenants,
+		TenantMembers: repos.TenantMembers,
+		SessionRepo:   repos.Sessions,
+		TenantAPIKeys: repos.TenantAPIKeys,
+		PATs:          repos.PATs,
+		Sessions:      sessionHelper,
+		Security:      securityRec,
+		Policy:        shared.NewPolicy(nil, public.EnvLive),
+		Clock:         clock,
 	})
 
 	blocker3, blocker3PID := beginRawBlockerTx(t, f.adminRW)
@@ -1436,19 +1436,19 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 
 	keyErrCh := make(chan error, 1)
 	go func() {
-		_, callErr := directCredSvc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
-			TeamID:  team3ID,
-			ActorID: owner3UID,
-			Name:    "direct-minted-key",
-			Scopes:  []string{string(public.PermTeamRead)},
+		_, callErr := directCredSvc.CreateTenantAPIKey(ctx, public.CreateTenantAPIKeyInput{
+			TenantID: tenant3ID,
+			ActorID:  owner3UID,
+			Name:     "direct-minted-key",
+			Scopes:   []string{string(public.PermTenantRead)},
 		})
 		keyErrCh <- callErr
 	}()
 
 	waitForOSSBlockedByPID(t, f.observer, blocker3PID)
-	_, err = blocker3.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, team3ID.UUID().String())
+	_, err = blocker3.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenant3ID.UUID().String())
 	okResult(t, err)
-	okResult(t, blocker3.QueryRow(ctx, `SELECT id FROM public.iam_teams WHERE id = $1 FOR UPDATE`, team3ID.UUID()).Scan(&lockedID))
+	okResult(t, blocker3.QueryRow(ctx, `SELECT id FROM public.iam_tenants WHERE id = $1 FOR UPDATE`, tenant3ID.UUID()).Scan(&lockedID))
 	_, err = blocker3.Exec(ctx, `UPDATE public.iam_users SET status = 'SUSPENDED', updated_at = now() WHERE id = $1`, owner3UID.UUID())
 	okResult(t, err)
 	okResult(t, blocker3.Commit(ctx))
@@ -1457,20 +1457,20 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 	assertNoPGDeadlock(t, keyErr)
 	_ = apperrtest.RequireError(t, keyErr, apperr.KindUnauthenticated, public.CodeUserInactive)
 	var keyCount int64
-	okResult(t, f.adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_team_api_keys WHERE team_id = $1`, team3ID.UUID()).Scan(&keyCount))
+	okResult(t, f.adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenant_api_keys WHERE tenant_id = $1`, tenant3ID.UUID()).Scan(&keyCount))
 	if keyCount != 0 {
-		t.Fatalf("expected 0 team API keys created by concurrently suspended direct caller, got %d", keyCount)
+		t.Fatalf("expected 0 tenant API keys created by concurrently suspended direct caller, got %d", keyCount)
 	}
 
-	// 4. Multi-round PG18 FK 40P01 deadlock hammer: CreateInvitation (session & PAT) vs CreateTeamAPIKey
+	// 4. Multi-round PG18 FK 40P01 deadlock hammer: CreateInvitation (session & PAT) vs CreateTenantAPIKey
 	// (session RPC & direct non-session service call) and vs TransferOwnership.
 	for round := range 6 {
 		aCli := newOSSTestClientWithJar(t, f.pubSrv)
 		aLogin, _ := sendAndVerify(t, aCli.lifecycleBrowser, f.mail, fmt.Sprintf("fk-hammer-a-%d@example.com", round), "", f.cookieName)
 		aUID, parseErr := public.ParseUserID(aLogin.GetUser().GetId())
 		okResult(t, parseErr)
-		raceTeam := aLogin.GetTeams()[0].GetTeam().GetId()
-		raceTeamID, parseErr := public.ParseTeamID(raceTeam)
+		raceTenant := aLogin.GetTenants()[0].GetTenant().GetId()
+		raceTenantID, parseErr := public.ParseTenantID(raceTenant)
 		okResult(t, parseErr)
 
 		bCli := newOSSTestClientWithJar(t, f.pubSrv)
@@ -1478,19 +1478,19 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 		bLogin, _ := sendAndVerify(t, bCli.lifecycleBrowser, f.mail, bEmail, "", f.cookieName)
 		bUserID := bLogin.GetUser().GetId()
 
-		_, err = aCli.team.CreateTeamInvitation(teamCtx(ctx, raceTeam), &iamv1.CreateTeamInvitationRequest{
+		_, err = aCli.tenant.CreateTenantInvitation(tenantCtx(ctx, raceTenant), &iamv1.CreateTenantInvitationRequest{
 			Email: bEmail,
 			Role:  string(public.RoleAdmin),
 		})
 		okResult(t, err)
-		_, err = bCli.team.AcceptTeamInvitation(ctx, &iamv1.AcceptTeamInvitationRequest{
+		_, err = bCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
 			Token: f.mail.lastInviteToken(),
 		})
 		okResult(t, err)
 
 		aPAT, patErr := aCli.cred.CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{
 			Name:   "fk-hammer-pat",
-			Scopes: []string{string(authctx.SelfRead), string(public.PermTeamRead), string(public.PermInvitationManage)},
+			Scopes: []string{string(authctx.SelfRead), string(public.PermTenantRead), string(public.PermInvitationManage)},
 		})
 		okResult(t, patErr)
 		aPATCli := newOSSTestClientWithJar(t, f.pubSrv)
@@ -1508,12 +1508,12 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 			defer wg.Done()
 			<-startCh
 			if round%2 == 0 {
-				_, errInv = aCli.team.CreateTeamInvitation(teamCtx(ctx, raceTeam), &iamv1.CreateTeamInvitationRequest{
+				_, errInv = aCli.tenant.CreateTenantInvitation(tenantCtx(ctx, raceTenant), &iamv1.CreateTenantInvitationRequest{
 					Email: fmt.Sprintf("fk-guest-sess-%d@example.com", round),
 					Role:  string(public.RoleMember),
 				})
 			} else {
-				_, errInv = aPATCli.team.CreateTeamInvitation(patTeamCtx(ctx, aPAT.GetRawToken(), raceTeam), &iamv1.CreateTeamInvitationRequest{
+				_, errInv = aPATCli.tenant.CreateTenantInvitation(patTenantCtx(ctx, aPAT.GetRawToken(), raceTenant), &iamv1.CreateTenantInvitationRequest{
 					Email: fmt.Sprintf("fk-guest-pat-%d@example.com", round),
 					Role:  string(public.RoleMember),
 				})
@@ -1523,23 +1523,23 @@ func TestOSSInvitationAndTeamKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t
 			defer wg.Done()
 			<-startCh
 			if round%2 == 0 {
-				_, errKey = aCli.cred.CreateTeamAPIKey(teamCtx(ctx, raceTeam), &iamv1.CreateTeamAPIKeyRequest{
+				_, errKey = aCli.cred.CreateTenantAPIKey(tenantCtx(ctx, raceTenant), &iamv1.CreateTenantAPIKeyRequest{
 					Name:   fmt.Sprintf("fk-key-sess-%d", round),
-					Scopes: []string{string(public.PermTeamRead)},
+					Scopes: []string{string(public.PermTenantRead)},
 				})
 			} else {
-				_, errKey = directCredSvc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
-					TeamID:  raceTeamID,
-					ActorID: aUID,
-					Name:    fmt.Sprintf("fk-key-direct-%d", round),
-					Scopes:  []string{string(public.PermTeamRead)},
+				_, errKey = directCredSvc.CreateTenantAPIKey(ctx, public.CreateTenantAPIKeyInput{
+					TenantID: raceTenantID,
+					ActorID:  aUID,
+					Name:     fmt.Sprintf("fk-key-direct-%d", round),
+					Scopes:   []string{string(public.PermTenantRead)},
 				})
 			}
 		}()
 		go func() {
 			defer wg.Done()
 			<-startCh
-			_, errTransfer = aCli.team.TransferTeamOwnership(teamCtx(ctx, raceTeam), &iamv1.TransferTeamOwnershipRequest{
+			_, errTransfer = aCli.tenant.TransferTenantOwnership(tenantCtx(ctx, raceTenant), &iamv1.TransferTenantOwnershipRequest{
 				UserId: bUserID,
 			})
 		}()

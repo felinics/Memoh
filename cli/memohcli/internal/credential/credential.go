@@ -28,11 +28,11 @@ func NewTokenCommand(rt *runtime.Runtime) *clikit.Command {
 func NewTeamKeyCommand(rt *runtime.Runtime) *clikit.Command {
 	client := credClient(rt)
 	return newGroup("team-key", "Manage team API keys",
-		listCmd("List team API keys", client, iamv1connect.CredentialServiceClient.ListTeamAPIKeys),
-		createCmd("Create a team API key", client, iamv1connect.CredentialServiceClient.CreateTeamAPIKey),
-		rotateCmd("Rotate a team API key", "key_id", client, iamv1connect.CredentialServiceClient.RotateTeamAPIKey),
-		revokeCmd("Revoke a team API key", "key_id", client, iamv1connect.CredentialServiceClient.RevokeTeamAPIKey),
-		scopesCmd("List grantable scopes for team API keys", "CREDENTIAL_KIND_TEAM_API_KEY", true, client),
+		listCmd("List team API keys", client, iamv1connect.CredentialServiceClient.ListTenantAPIKeys),
+		createCmd("Create a team API key", client, iamv1connect.CredentialServiceClient.CreateTenantAPIKey),
+		rotateCmd("Rotate a team API key", "key_id", client, iamv1connect.CredentialServiceClient.RotateTenantAPIKey),
+		revokeCmd("Revoke a team API key", "key_id", client, iamv1connect.CredentialServiceClient.RevokeTenantAPIKey),
+		scopesCmd("List grantable scopes for team API keys", "CREDENTIAL_KIND_TENANT_API_KEY", true, client),
 	)
 }
 
@@ -43,7 +43,7 @@ func scopesCmd(short, kind string, hideScopedTeam bool, client credClientFn) *cl
 		clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true}),
 	}
 	if hideScopedTeam {
-		opts = append(opts, clikit.Hide("scoped_team_id"))
+		opts = append(opts, clikit.Hide("scoped_tenant_id"))
 	}
 	return clikit.Unary("scopes", short, client, iamv1connect.CredentialServiceClient.GetGrantableScopes, opts...)
 }

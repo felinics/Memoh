@@ -160,7 +160,7 @@ func WithPlainHTTP() OSSAppOption {
 // WithNoviceOSSDefaults boots the OSS stack from pure novice self-hosting defaults:
 // env=production, security.transport_mode=private_network, single security.secret_key (HKDF),
 // admin_http.enabled=false, internal_rpc.enabled=false, tenancy.mode=single_tenant,
-// admission={open_signup:false, waitlist_enabled:false, allow_team_invite_signup:true},
+// admission={open_signup:false, waitlist_enabled:false, allow_tenant_invite_signup:true},
 // local_password.enabled=true, WebAuthn disabled, and zero Redis.
 func WithNoviceOSSDefaults() OSSAppOption {
 	return func(o *ossAppOptions) {
@@ -578,8 +578,8 @@ func buildStackConfig(t *testing.T, testDB *dbtest.TestDatabase, redisCfg redis.
 	all.Redis = redisCfg
 	all.IAM.Tenancy.Mode = iampub.TenancyModeMulti
 	all.IAM.Admission = iam.AdmissionConfig{
-		OpenSignup:            true,
-		AllowTeamInviteSignup: true,
+		OpenSignup:              true,
+		AllowTenantInviteSignup: true,
 	}
 	all.IAM.LocalPassword.Enabled = false
 	all.IAM.WebAuthn = iam.WebAuthnConfig{

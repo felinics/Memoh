@@ -138,24 +138,24 @@ func (s *Store) Segments() map[string]Segment {
 	return out
 }
 
-// IsKillSwitchActive reports whether operational kill switch key is active for teamID.
-// Static config locks always take precedence over persisted overrides and team exemptions.
-func (s *Store) IsKillSwitchActive(ctx context.Context, key string, teamID uuid.UUID) bool {
-	evalCtx := resolveEvalContext(ctx, teamID)
-	res := s.evalKillSwitch(key, evalCtx.TeamID)
+// IsKillSwitchActive reports whether operational kill switch key is active for tenantID.
+// Static config locks always take precedence over persisted overrides and tenant exemptions.
+func (s *Store) IsKillSwitchActive(ctx context.Context, key string, tenantID uuid.UUID) bool {
+	evalCtx := resolveEvalContext(ctx, tenantID)
+	res := s.evalKillSwitch(key, evalCtx.TenantID)
 	recordEvalTelemetry(ctx, flagKindKillSwitch, key, res)
 	return res
 }
 
-// IsKillSwitchEffectivelyActive reports the global effective state of kill switch key (ignoring per-team exemptions),
+// IsKillSwitchEffectivelyActive reports the global effective state of kill switch key (ignoring per-tenant exemptions),
 // aligned with OTel operational gauges and admin status displays.
 func (s *Store) IsKillSwitchEffectivelyActive(key string) bool {
 	return s.evalKillSwitch(key, uuid.Nil())
 }
 
-// IsReleaseEnabled evaluates gradual release flag key for teamID with fallback defaultVal.
-func (s *Store) IsReleaseEnabled(ctx context.Context, key string, teamID uuid.UUID, defaultVal bool) bool {
-	evalCtx := resolveEvalContext(ctx, teamID)
+// IsReleaseEnabled evaluates gradual release flag key for tenantID with fallback defaultVal.
+func (s *Store) IsReleaseEnabled(ctx context.Context, key string, tenantID uuid.UUID, defaultVal bool) bool {
+	evalCtx := resolveEvalContext(ctx, tenantID)
 	return s.EvalRelease(ctx, key, evalCtx, defaultVal)
 }
 
@@ -177,7 +177,7 @@ func (s *Store) EvaluateClientFlags(ctx context.Context) ClientFlagsSnapshot {
 		return out
 	}
 	evalCtx := resolveEvalContext(ctx, uuid.Nil())
-	out.EvaluatedTeamID = evalCtx.TeamID
+	out.EvaluatedTenantID = evalCtx.TenantID
 	now := s.now()
 	snap := s.snapshot.Load()
 
@@ -185,7 +185,7 @@ func (s *Store) EvaluateClientFlags(ctx context.Context) ClientFlagsSnapshot {
 		if !def.ClientVisible {
 			continue
 		}
-		out.KillSwitches[def.Key] = s.evalKillSwitchWithSnapshot(snap, def, evalCtx.TeamID)
+		out.KillSwitches[def.Key] = s.evalKillSwitchWithSnapshot(snap, def, evalCtx.TenantID)
 	}
 	for _, def := range s.registry.ReleaseDefinitions() {
 		if !def.ClientVisible {
@@ -211,7 +211,7 @@ func (s *Store) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (s *Store) evalKillSwitch(key string, teamID uuid.UUID) bool {
+func (s *Store) evalKillSwitch(key string, tenantID uuid.UUID) bool {
 	if s == nil {
 		return false
 	}
@@ -221,22 +221,22 @@ func (s *Store) evalKillSwitch(key string, teamID uuid.UUID) bool {
 	snap := s.snapshot.Load()
 	if s.registry != nil {
 		if def, ok := s.registry.LookupKillSwitch(key); ok {
-			return s.evalKillSwitchWithSnapshot(snap, def, teamID)
+			return s.evalKillSwitchWithSnapshot(snap, def, tenantID)
 		}
 	}
 	rule, ok := lookupKillSwitchInSnapshot(snap, key)
 	if !ok {
 		return false
 	}
-	return evalKillSwitchRule(rule, true, teamID)
+	return evalKillSwitchRule(rule, true, tenantID)
 }
 
-func (s *Store) evalKillSwitchWithSnapshot(snap *snapshotData, def KillSwitchDefinition, teamID uuid.UUID) bool {
+func (s *Store) evalKillSwitchWithSnapshot(snap *snapshotData, def KillSwitchDefinition, tenantID uuid.UUID) bool {
 	if s.registry != nil && s.registry.IsKillSwitchForcedByConfig(def.Key) {
 		return true
 	}
 	if rule, ok := lookupKillSwitchInSnapshot(snap, def.Key); ok {
-		return evalKillSwitchRule(rule, def.AllowExemptions, teamID)
+		return evalKillSwitchRule(rule, def.AllowExemptions, tenantID)
 	}
 	return def.DefaultActive
 }
@@ -249,11 +249,11 @@ func lookupKillSwitchInSnapshot(snap *snapshotData, key string) (KillSwitchRule,
 	return r, ok
 }
 
-func evalKillSwitchRule(rule KillSwitchRule, allowExemptions bool, teamID uuid.UUID) bool {
+func evalKillSwitchRule(rule KillSwitchRule, allowExemptions bool, tenantID uuid.UUID) bool {
 	if !rule.Active {
 		return false
 	}
-	if allowExemptions && teamID != uuid.Nil() && slices.Contains(rule.ExemptTeamIDs, teamID) {
+	if allowExemptions && tenantID != uuid.Nil() && slices.Contains(rule.ExemptTenantIDs, tenantID) {
 		return false
 	}
 	return true
@@ -327,14 +327,14 @@ func isBlockedByTier2(rule ReleaseRule, evalCtx EvalContext) bool {
 	if evalCtx.UserID != uuid.Nil() && slices.Contains(rule.BlockUserIDs, evalCtx.UserID) {
 		return true
 	}
-	return evalCtx.TeamID != uuid.Nil() && slices.Contains(rule.BlockTeamIDs, evalCtx.TeamID)
+	return evalCtx.TenantID != uuid.Nil() && slices.Contains(rule.BlockTenantIDs, evalCtx.TenantID)
 }
 
 func isAllowedByTier3(snap *snapshotData, rule ReleaseRule, evalCtx EvalContext) bool {
 	if evalCtx.UserID != uuid.Nil() && slices.Contains(rule.AllowUserIDs, evalCtx.UserID) {
 		return true
 	}
-	if evalCtx.TeamID != uuid.Nil() && slices.Contains(rule.AllowTeamIDs, evalCtx.TeamID) {
+	if evalCtx.TenantID != uuid.Nil() && slices.Contains(rule.AllowTenantIDs, evalCtx.TenantID) {
 		return true
 	}
 	if snap == nil || len(rule.Segments) == 0 {
@@ -348,7 +348,7 @@ func isAllowedByTier3(snap *snapshotData, rule ReleaseRule, evalCtx EvalContext)
 		if evalCtx.UserID != uuid.Nil() && slices.Contains(seg.UserIDs, evalCtx.UserID) {
 			return true
 		}
-		if evalCtx.TeamID != uuid.Nil() && slices.Contains(seg.TeamIDs, evalCtx.TeamID) {
+		if evalCtx.TenantID != uuid.Nil() && slices.Contains(seg.TenantIDs, evalCtx.TenantID) {
 			return true
 		}
 	}
@@ -362,7 +362,7 @@ func evalRolloutTier4(key string, rule ReleaseRule, evalCtx EvalContext) bool {
 	if rule.RolloutBasisPt == 0 {
 		return false
 	}
-	subjectID := evalCtx.TeamID
+	subjectID := evalCtx.TenantID
 	if rule.Scope == ScopeUser {
 		subjectID = evalCtx.UserID
 	}
@@ -372,16 +372,16 @@ func evalRolloutTier4(key string, rule ReleaseRule, evalCtx EvalContext) bool {
 	return bucketBasisPoints(key, subjectID) < rule.RolloutBasisPt
 }
 
-func resolveEvalContext(ctx context.Context, explicitTeamID uuid.UUID) EvalContext {
-	evalCtx := EvalContext{TeamID: explicitTeamID}
+func resolveEvalContext(ctx context.Context, explicitTenantID uuid.UUID) EvalContext {
+	evalCtx := EvalContext{TenantID: explicitTenantID}
 	if ctx == nil {
 		return evalCtx
 	}
 	if ac, ok := authctx.FromContext(ctx); ok {
-		if evalCtx.TeamID == uuid.Nil() {
-			evalCtx.TeamID = ac.TeamID
+		if evalCtx.TenantID == uuid.Nil() {
+			evalCtx.TenantID = ac.TenantID
 		}
-		if ac.CredentialKind != authctx.CredentialTeamAPIKey &&
+		if ac.CredentialKind != authctx.CredentialTenantAPIKey &&
 			(ac.Plane == authctx.PlaneCustomer || ac.Plane == authctx.PlaneMachine) {
 			evalCtx.UserID = ac.ActorID
 		}
@@ -399,7 +399,7 @@ func bucketBasisPoints(flagKey string, subjectID uuid.UUID) uint16 {
 
 func cloneKillSwitchRule(r KillSwitchRule) KillSwitchRule {
 	cp := r
-	cp.ExemptTeamIDs = slices.Clone(r.ExemptTeamIDs)
+	cp.ExemptTenantIDs = slices.Clone(r.ExemptTenantIDs)
 	if r.UpdatedByStaffID != nil {
 		cp.UpdatedByStaffID = new(*r.UpdatedByStaffID)
 	}
@@ -409,8 +409,8 @@ func cloneKillSwitchRule(r KillSwitchRule) KillSwitchRule {
 func cloneReleaseRule(r ReleaseRule) ReleaseRule {
 	cp := r
 	cp.Segments = slices.Clone(r.Segments)
-	cp.AllowTeamIDs = slices.Clone(r.AllowTeamIDs)
-	cp.BlockTeamIDs = slices.Clone(r.BlockTeamIDs)
+	cp.AllowTenantIDs = slices.Clone(r.AllowTenantIDs)
+	cp.BlockTenantIDs = slices.Clone(r.BlockTenantIDs)
 	cp.AllowUserIDs = slices.Clone(r.AllowUserIDs)
 	cp.BlockUserIDs = slices.Clone(r.BlockUserIDs)
 	if r.ExpiresAt != nil {
@@ -424,7 +424,7 @@ func cloneReleaseRule(r ReleaseRule) ReleaseRule {
 
 func cloneSegment(seg Segment) Segment {
 	cp := seg
-	cp.TeamIDs = slices.Clone(seg.TeamIDs)
+	cp.TenantIDs = slices.Clone(seg.TenantIDs)
 	cp.UserIDs = slices.Clone(seg.UserIDs)
 	if seg.UpdatedByStaffID != nil {
 		cp.UpdatedByStaffID = new(*seg.UpdatedByStaffID)

@@ -7,7 +7,7 @@ import {
   FEATURE_IAM_EMAIL_CHANGE,
   FEATURE_IAM_INVITE_EMAIL,
   FEATURE_IAM_INVITE_LINK,
-  FEATURE_IAM_MULTI_TEAM,
+  FEATURE_IAM_MULTI_TENANT,
   FEATURE_IAM_PASSKEY,
   FEATURE_IAM_TOTP,
   FEATURE_NOTIFICATIONS_IN_APP,
@@ -45,14 +45,14 @@ export function formatOAuthProviderName(
   }
 }
 
-export function formatTeamRoleLabel(role: string, m: PortalMessages): string {
+export function formatTenantRoleLabel(role: string, m: PortalMessages): string {
   switch (role.trim().toUpperCase()) {
     case 'OWNER':
-      return m.team_role_owner();
+      return m.tenant_role_owner();
     case 'ADMIN':
-      return m.team_role_admin();
+      return m.tenant_role_admin();
     case 'MEMBER':
-      return m.team_role_member();
+      return m.tenant_role_member();
     default:
       return humanizeWireToken(role.toLowerCase()) || role;
   }
@@ -61,15 +61,15 @@ export function formatTeamRoleLabel(role: string, m: PortalMessages): string {
 export function formatInvitationStatusLabel(status: string, m: PortalMessages): string {
   switch (status.trim().toUpperCase()) {
     case 'PENDING':
-      return m.team_invitationStatus_pending();
+      return m.tenant_invitationStatus_pending();
     case 'ACCEPTED':
-      return m.team_invitationStatus_accepted();
+      return m.tenant_invitationStatus_accepted();
     case 'DECLINED':
-      return m.team_invitationStatus_declined();
+      return m.tenant_invitationStatus_declined();
     case 'EXPIRED':
-      return m.team_invitationStatus_expired();
+      return m.tenant_invitationStatus_expired();
     case 'REVOKED':
-      return m.team_invitationStatus_revoked();
+      return m.tenant_invitationStatus_revoked();
     default:
       return humanizeWireToken(status.toLowerCase()) || status;
   }
@@ -105,8 +105,8 @@ export function formatSiteFeatureLabel(feature: string, m: PortalMessages): stri
       return m.about_feature_iam_invite_email();
     case FEATURE_IAM_INVITE_LINK:
       return m.about_feature_iam_invite_link();
-    case FEATURE_IAM_MULTI_TEAM:
-      return m.about_feature_iam_multi_team();
+    case FEATURE_IAM_MULTI_TENANT:
+      return m.about_feature_iam_multi_tenant();
     case FEATURE_IAM_PASSKEY:
       return m.about_feature_iam_passkey();
     case FEATURE_IAM_TOTP:

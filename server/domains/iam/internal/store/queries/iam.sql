@@ -1,24 +1,24 @@
 -- name: SetActorID :exec
 SELECT set_config('app.actor_id', sqlc.arg(actor_id)::text, true);
 
--- name: LockTeamOwner :exec
-SELECT pg_advisory_xact_lock(hashtextextended('memoh:team_owner:' || sqlc.arg(owner_id)::text, 0));
+-- name: LockTenantOwner :exec
+SELECT pg_advisory_xact_lock(hashtextextended('memoh:tenant_owner:' || sqlc.arg(owner_id)::text, 0));
 
--- name: LockTeamLifecycle :exec
-SELECT pg_advisory_xact_lock(hashtextextended('memoh:team_lifecycle:' || sqlc.arg(team_id)::text, 0));
+-- name: LockTenantLifecycle :exec
+SELECT pg_advisory_xact_lock(hashtextextended('memoh:tenant_lifecycle:' || sqlc.arg(tenant_id)::text, 0));
 
 -- name: LockInstanceBootstrap :exec
 SELECT pg_advisory_xact_lock(hashtextextended('memoh:iam:instance_bootstrap', 0));
 
 -- name: GetInstanceState :one
-SELECT singleton, default_team_id, initialized_at
+SELECT singleton, default_tenant_id, initialized_at
 FROM public.iam_instance_state
 WHERE singleton = TRUE;
 
 -- name: InsertInstanceState :one
-INSERT INTO public.iam_instance_state (singleton, default_team_id, initialized_at)
-VALUES (TRUE, sqlc.arg(default_team_id)::uuid, sqlc.arg(initialized_at)::timestamptz)
-RETURNING singleton, default_team_id, initialized_at;
+INSERT INTO public.iam_instance_state (singleton, default_tenant_id, initialized_at)
+VALUES (TRUE, sqlc.arg(default_tenant_id)::uuid, sqlc.arg(initialized_at)::timestamptz)
+RETURNING singleton, default_tenant_id, initialized_at;
 
 -- name: SetAPIKeySHA256 :exec
 SELECT set_config('app.api_key_sha256', encode(sqlc.arg(token_sha256)::bytea, 'hex'), true);
@@ -55,8 +55,8 @@ SELECT id, email, email_normalized, display_name, status, locale, credentials_re
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided ID array
 SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 
--- name: SearchTeamsDirectory :many
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+-- name: SearchTenantsDirectory :many
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE status <> 'DELETED'
   AND (sqlc.narg(query_id)::uuid IS NULL OR id = sqlc.narg(query_id)::uuid)
   AND (
@@ -82,97 +82,97 @@ SELECT EXISTS (
       AND status = 'ACTIVE'
 );
 
--- name: ListTeamsBySlugs :many
+-- name: ListTenantsBySlugs :many
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided slug array
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE status <> 'DELETED'
   AND slug = ANY(sqlc.arg(slugs)::text[])
 ORDER BY created_at DESC, id DESC;
 
--- name: InsertTeam :one
-INSERT INTO public.iam_teams (id, slug, display_name, created_by, created_at)
+-- name: InsertTenant :one
+INSERT INTO public.iam_tenants (id, slug, display_name, created_by, created_at)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
--- name: GetTeamByID :one
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+-- name: GetTenantByID :one
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE id = $1;
 
--- name: GetTeamWithMemberRole :one
+-- name: GetTenantWithMemberRole :one
 SELECT t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after,
        t.created_by, t.created_at, t.updated_at,
        coalesce(m.role, '')::text AS member_role
-FROM public.iam_teams AS t
-LEFT JOIN public.iam_team_members AS m
-       ON m.team_id = t.id AND m.user_id = sqlc.arg(user_id)::uuid
-WHERE t.id = sqlc.arg(team_id)::uuid;
+FROM public.iam_tenants AS t
+LEFT JOIN public.iam_tenant_members AS m
+       ON m.tenant_id = t.id AND m.user_id = sqlc.arg(user_id)::uuid
+WHERE t.id = sqlc.arg(tenant_id)::uuid;
 
--- name: GetTeamForUpdate :one
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+-- name: GetTenantForUpdate :one
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE id = $1
 FOR UPDATE;
 
--- name: UpdateTeamStatus :one
-UPDATE public.iam_teams
+-- name: UpdateTenantStatus :one
+UPDATE public.iam_tenants
 SET status = sqlc.arg(status), delete_after = sqlc.narg(delete_after), updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
--- name: UpdateTeamSuspension :one
-UPDATE public.iam_teams
+-- name: UpdateTenantSuspension :one
+UPDATE public.iam_tenants
 SET suspended_at = sqlc.narg(suspended_at)::timestamptz,
     updated_at = sqlc.arg(updated_at)::timestamptz
 WHERE id = sqlc.arg(id)
   AND status <> 'DELETED'
 RETURNING *;
 
--- name: UpdateTeamProfile :one
-UPDATE public.iam_teams
+-- name: UpdateTenantProfile :one
+UPDATE public.iam_tenants
 SET display_name = sqlc.arg(display_name),
     slug = sqlc.arg(slug),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
--- name: InsertTeamMember :one
+-- name: InsertTenantMember :one
 WITH inserted AS (
-    INSERT INTO public.iam_team_members (team_id, user_id, role, joined_at)
+    INSERT INTO public.iam_tenant_members (tenant_id, user_id, role, joined_at)
     VALUES ($1, $2, $3, $4)
-    RETURNING team_id, user_id, role, joined_at
+    RETURNING tenant_id, user_id, role, joined_at
 )
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
 FROM inserted AS m
 JOIN public.iam_users AS u ON u.id = m.user_id;
 
--- name: UpsertTeamMember :one
-INSERT INTO public.iam_team_members (team_id, user_id, role, joined_at)
+-- name: UpsertTenantMember :one
+INSERT INTO public.iam_tenant_members (tenant_id, user_id, role, joined_at)
 VALUES ($1, $2, $3, $4)
-ON CONFLICT (team_id, user_id) DO UPDATE SET role = EXCLUDED.role
+ON CONFLICT (tenant_id, user_id) DO UPDATE SET role = EXCLUDED.role
 RETURNING *;
 
--- name: GetTeamMember :one
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+-- name: GetTenantMember :one
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1 AND m.user_id = $2;
+WHERE m.tenant_id = $1 AND m.user_id = $2;
 
--- name: ListTeamMembers :many
--- migrationlint:allow-unbounded-list internal single-team aggregate member hydration
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+-- name: ListTenantMembers :many
+-- migrationlint:allow-unbounded-list internal single-tenant aggregate member hydration
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1
+WHERE m.tenant_id = $1
 ORDER BY m.joined_at ASC, m.user_id ASC;
 
--- name: ListTeamMembersPaginatedFirst :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+-- name: ListTenantMembersPaginatedFirst :many
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = sqlc.arg(team_id)
+WHERE m.tenant_id = sqlc.arg(tenant_id)
   AND (COALESCE(cardinality(sqlc.arg(roles)::text[]), 0) = 0 OR m.role = ANY(sqlc.arg(roles)::text[]))
   AND (
     sqlc.arg(query_like)::text = ''
@@ -182,12 +182,12 @@ WHERE m.team_id = sqlc.arg(team_id)
 ORDER BY m.joined_at ASC, m.user_id ASC
 LIMIT sqlc.arg(page_limit);
 
--- name: ListTeamMembersPaginatedAscSeek :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+-- name: ListTenantMembersPaginatedAscSeek :many
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = sqlc.arg(team_id)
+WHERE m.tenant_id = sqlc.arg(tenant_id)
   AND (COALESCE(cardinality(sqlc.arg(roles)::text[]), 0) = 0 OR m.role = ANY(sqlc.arg(roles)::text[]))
   AND (
     sqlc.arg(query_like)::text = ''
@@ -198,12 +198,12 @@ WHERE m.team_id = sqlc.arg(team_id)
 ORDER BY m.joined_at ASC, m.user_id ASC
 LIMIT sqlc.arg(page_limit);
 
--- name: ListTeamMembersPaginatedDescSeek :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+-- name: ListTenantMembersPaginatedDescSeek :many
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = sqlc.arg(team_id)
+WHERE m.tenant_id = sqlc.arg(tenant_id)
   AND (COALESCE(cardinality(sqlc.arg(roles)::text[]), 0) = 0 OR m.role = ANY(sqlc.arg(roles)::text[]))
   AND (
     sqlc.arg(query_like)::text = ''
@@ -217,8 +217,8 @@ LIMIT sqlc.arg(page_limit);
 -- name: ListUserMembershipsFirst :many
 SELECT sqlc.embed(m), sqlc.embed(t),
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
@@ -228,14 +228,14 @@ WHERE m.user_id = sqlc.arg(user_id)
     OR t.status = 'ACTIVE'
     OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
   )
-ORDER BY m.joined_at ASC, m.team_id ASC
+ORDER BY m.joined_at ASC, m.tenant_id ASC
 LIMIT sqlc.arg(page_limit);
 
 -- name: ListUserMembershipsAscSeek :many
 SELECT sqlc.embed(m), sqlc.embed(t),
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
@@ -245,15 +245,15 @@ WHERE m.user_id = sqlc.arg(user_id)
     OR t.status = 'ACTIVE'
     OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
   )
-  AND (m.joined_at, m.team_id) > (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
-ORDER BY m.joined_at ASC, m.team_id ASC
+  AND (m.joined_at, m.tenant_id) > (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER BY m.joined_at ASC, m.tenant_id ASC
 LIMIT sqlc.arg(page_limit);
 
 -- name: ListUserMembershipsDescSeek :many
 SELECT sqlc.embed(m), sqlc.embed(t),
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
@@ -263,56 +263,56 @@ WHERE m.user_id = sqlc.arg(user_id)
     OR t.status = 'ACTIVE'
     OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
   )
-  AND (m.joined_at, m.team_id) < (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
-ORDER BY m.joined_at DESC, m.team_id DESC
+  AND (m.joined_at, m.tenant_id) < (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER BY m.joined_at DESC, m.tenant_id DESC
 LIMIT sqlc.arg(page_limit);
 
--- name: ListOwnedActiveTeamIDsInTx :many
+-- name: ListOwnedActiveTenantIDsInTx :many
 -- migrationlint:allow-unbounded-list internal actor-scoped ownership guard inside advisory lock tx
-SELECT m.team_id
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+SELECT m.tenant_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
   AND m.role = ANY(sqlc.arg(owner_roles)::text[])
   AND t.status <> 'DELETED'
-ORDER BY m.joined_at ASC, m.team_id ASC;
+ORDER BY m.joined_at ASC, m.tenant_id ASC;
 
--- name: CountTeamMembersByRole :one
-SELECT count(*) FROM public.iam_team_members
-WHERE team_id = $1 AND role = $2;
+-- name: CountTenantMembersByRole :one
+SELECT count(*) FROM public.iam_tenant_members
+WHERE tenant_id = $1 AND role = $2;
 
--- name: UpdateTeamMemberRole :one
+-- name: UpdateTenantMemberRole :one
 WITH updated AS (
-    UPDATE public.iam_team_members SET role = sqlc.arg(role)
-    WHERE team_id = sqlc.arg(team_id) AND user_id = sqlc.arg(user_id)
-    RETURNING team_id, user_id, role, joined_at
+    UPDATE public.iam_tenant_members SET role = sqlc.arg(role)
+    WHERE tenant_id = sqlc.arg(tenant_id) AND user_id = sqlc.arg(user_id)
+    RETURNING tenant_id, user_id, role, joined_at
 )
-SELECT m.team_id, m.user_id, m.role, joined_at,
+SELECT m.tenant_id, m.user_id, m.role, joined_at,
        u.email, u.display_name, u.status AS user_status
 FROM updated AS m
 JOIN public.iam_users AS u ON u.id = m.user_id;
 
--- name: DeleteTeamMember :one
-DELETE FROM public.iam_team_members
-WHERE team_id = $1 AND user_id = $2
+-- name: DeleteTenantMember :one
+DELETE FROM public.iam_tenant_members
+WHERE tenant_id = $1 AND user_id = $2
 RETURNING *;
 
--- name: ListExpiredPendingDeletionTeamsFirst :many
+-- name: ListExpiredPendingDeletionTenantsFirst :many
 SELECT id, delete_after
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE status = 'PENDING_DELETION'
   AND delete_after IS NOT NULL
   AND delete_after <= sqlc.arg(now_at)::timestamptz
 ORDER BY delete_after ASC, id ASC
 LIMIT sqlc.arg(page_limit);
 
--- name: ListExpiredPendingDeletionTeamsSeek :many
+-- name: ListExpiredPendingDeletionTenantsSeek :many
 SELECT id, delete_after
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE status = 'PENDING_DELETION'
   AND delete_after IS NOT NULL
   AND delete_after <= sqlc.arg(now_at)::timestamptz
-  AND (delete_after, id) > (sqlc.arg(cursor_delete_after)::timestamptz, sqlc.arg(cursor_team_id)::uuid)
+  AND (delete_after, id) > (sqlc.arg(cursor_delete_after)::timestamptz, sqlc.arg(cursor_tenant_id)::uuid)
 ORDER BY delete_after ASC, id ASC
 LIMIT sqlc.arg(page_limit);

@@ -230,9 +230,9 @@ func BindScope(procedure, principalScope, sortField string, sortDir SortDir, fil
 	}, nil
 }
 
-// PrincipalTeam formats a tenant-scoped principalScope ("team:<uuid>").
-func PrincipalTeam(teamID uuid.UUID) string {
-	return "team:" + teamID.String()
+// PrincipalTenant formats a tenant-scoped principalScope ("tenant:<uuid>").
+func PrincipalTenant(tenantID uuid.UUID) string {
+	return "tenant:" + tenantID.String()
 }
 
 // PrincipalUser formats a user-scoped principalScope ("user:<uuid>").

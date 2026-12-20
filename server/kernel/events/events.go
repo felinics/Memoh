@@ -68,9 +68,9 @@ const (
 const (
 	// ScopeUnspecified is the invalid zero value that fails closed during publish, relay, and ingress validation.
 	ScopeUnspecified Scope = iota
-	// ScopeTenant scopes an event to a specific non-nil tenant team identifier.
+	// ScopeTenant scopes an event to a specific non-nil tenant identifier.
 	ScopeTenant
-	// ScopeGlobal scopes an event to the platform or account level with uuid.Nil() TeamID.
+	// ScopeGlobal scopes an event to the platform or account level with uuid.Nil() TenantID.
 	ScopeGlobal
 )
 
@@ -85,7 +85,7 @@ var (
 	ErrPublisherNotConfigured = errors.New("events: publisher requires non-nil enqueuer")
 	// ErrPayloadTooLarge indicates the serialized domain event payload exceeds MaxPayloadBytes.
 	ErrPayloadTooLarge = errors.New("events: payload exceeds max thin event size")
-	// ErrInvalidScope indicates an event has ScopeUnspecified, an unknown scope, or a mismatched TeamID.
+	// ErrInvalidScope indicates an event has ScopeUnspecified, an unknown scope, or a mismatched TenantID.
 	ErrInvalidScope = errors.New("events: invalid event scope")
 	// ErrInvalidEvent indicates a domain event envelope failed structural validation.
 	ErrInvalidEvent = errors.New("events: invalid domain event")
@@ -111,12 +111,12 @@ type Envelope struct {
 	ID uuid.UUID
 	// Source identifies the producing domain or module.
 	Source string
-	// Type is the versioned CloudEvents event type (e.g. "iam.team.created.v1").
+	// Type is the versioned CloudEvents event type (e.g. "iam.tenant.created.v1").
 	Type string
 	// Scope explicitly classifies the event as tenant-scoped or global (zero fails closed).
 	Scope Scope
-	// TeamID scopes the event to a tenant team when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
-	TeamID uuid.UUID
+	// TenantID scopes the event to a tenant when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
+	TenantID uuid.UUID
 	// Subject identifies the primary entity within the event source.
 	Subject string
 	// Time records when the event occurred (defaults to current UTC time).
@@ -142,8 +142,8 @@ type OutboxEventJobArgs struct {
 	EventType string `json:"event_type"`
 	// Scope explicitly classifies the event as tenant-scoped or global.
 	Scope Scope `json:"scope"`
-	// TeamID scopes the event to a tenant team when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
-	TeamID uuid.UUID `json:"team_id"`
+	// TenantID scopes the event to a tenant when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// Subject identifies the primary entity within the event source.
 	Subject string `json:"subject,omitzero"`
 	// OccurredAt is the UTC timestamp of the original domain event.
@@ -180,8 +180,8 @@ type DeliverEventJobArgs struct {
 	EventType string `json:"event_type"`
 	// Scope explicitly classifies the event as tenant-scoped or global.
 	Scope Scope `json:"scope"`
-	// TeamID scopes the delivery to a tenant team when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
-	TeamID uuid.UUID `json:"team_id"`
+	// TenantID scopes the delivery to a tenant when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// Subject identifies the primary entity within the event source.
 	Subject string `json:"subject,omitzero"`
 	// OccurredAt is the UTC timestamp of the original domain event.
@@ -208,8 +208,8 @@ type PeerDeliverJobArgs struct {
 	EventType string `json:"event_type"`
 	// Scope explicitly classifies the event as tenant-scoped or global.
 	Scope Scope `json:"scope"`
-	// TeamID scopes the delivery to a tenant team when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
-	TeamID uuid.UUID `json:"team_id"`
+	// TenantID scopes the delivery to a tenant when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// Subject identifies the primary entity within the event source.
 	Subject string `json:"subject,omitzero"`
 	// OccurredAt is the UTC timestamp of the original domain event.
@@ -439,12 +439,12 @@ func (OutboxEventJobArgs) InsertPolicy() jobs.InsertOpts {
 	}
 }
 
-// LogScope exposes the non-zero tenant team identifier for worker trace attributes and structured logs.
+// LogScope exposes the non-zero tenant identifier for worker trace attributes and structured logs.
 func (a OutboxEventJobArgs) LogScope() (string, string) {
-	if a.TeamID == uuid.Nil() {
+	if a.TenantID == uuid.Nil() {
 		return "", ""
 	}
-	return a.TeamID.String(), ""
+	return a.TenantID.String(), ""
 }
 
 // Kind returns the canonical River job kind identifier for per-subscriber domain event delivery.
@@ -458,12 +458,12 @@ func (DeliverEventJobArgs) InsertPolicy() jobs.InsertOpts {
 	}
 }
 
-// LogScope exposes the non-zero tenant team identifier for worker trace attributes and structured logs.
+// LogScope exposes the non-zero tenant identifier for worker trace attributes and structured logs.
 func (a DeliverEventJobArgs) LogScope() (string, string) {
-	if a.TeamID == uuid.Nil() {
+	if a.TenantID == uuid.Nil() {
 		return "", ""
 	}
-	return a.TeamID.String(), ""
+	return a.TenantID.String(), ""
 }
 
 // Kind returns the canonical River job kind identifier for per-peer remote event push delivery.
@@ -477,15 +477,15 @@ func (PeerDeliverJobArgs) InsertPolicy() jobs.InsertOpts {
 	}
 }
 
-// LogScope exposes the non-zero tenant team identifier for worker trace attributes and structured logs.
+// LogScope exposes the non-zero tenant identifier for worker trace attributes and structured logs.
 func (a PeerDeliverJobArgs) LogScope() (string, string) {
-	if a.TeamID == uuid.Nil() {
+	if a.TenantID == uuid.Nil() {
 		return "", ""
 	}
-	return a.TeamID.String(), ""
+	return a.TenantID.String(), ""
 }
 
-// PublishTx validates the CloudEvents envelope, scope/team invariants, and 4 KiB payload ceiling,
+// PublishTx validates the CloudEvents envelope, scope/tenant invariants, and 4 KiB payload ceiling,
 // then atomically enqueues one canonical OutboxEventJobArgs inside tx.
 func (p *TxPublisher) PublishTx(ctx context.Context, tx db.WriteTx, evt Envelope) error {
 	if p == nil || p.enqueuer == nil {
@@ -507,7 +507,7 @@ func (p *TxPublisher) PublishTx(ctx context.Context, tx db.WriteTx, evt Envelope
 
 func (p *TxPublisher) prepareOutboxJob(ctx context.Context, evt Envelope) (Envelope, OutboxEventJobArgs, error) {
 	evt = prepareEnvelope(ctx, evt, p.now)
-	if err := validateEventTypeAndScope(evt.Type, evt.Scope, evt.TeamID); err != nil {
+	if err := validateEventTypeAndScope(evt.Type, evt.Scope, evt.TenantID); err != nil {
 		return evt, OutboxEventJobArgs{}, err
 	}
 	payload, err := json.Marshal(evt.Data)
@@ -525,7 +525,7 @@ func (p *TxPublisher) prepareOutboxJob(ctx context.Context, evt Envelope) (Envel
 		Source:            evt.Source,
 		EventType:         evt.Type,
 		Scope:             evt.Scope,
-		TeamID:            evt.TeamID,
+		TenantID:          evt.TenantID,
 		Subject:           evt.Subject,
 		OccurredAt:        evt.Time,
 		TraceParent:       evt.TraceParent,
@@ -597,23 +597,23 @@ func (p *TxPublisher) recordPublished(ctx context.Context, evt Envelope) {
 	)
 }
 
-func validateEventTypeAndScope(eventType string, scope Scope, teamID uuid.UUID) error {
+func validateEventTypeAndScope(eventType string, scope Scope, tenantID uuid.UUID) error {
 	if strings.TrimSpace(eventType) == "" {
 		return fmt.Errorf("%w: event type is required", ErrInvalidEvent)
 	}
-	return validateScopeAndTeam(scope, teamID, eventType)
+	return validateScopeAndTenant(scope, tenantID, eventType)
 }
 
-func validateScopeAndTeam(scope Scope, teamID uuid.UUID, eventType string) error {
+func validateScopeAndTenant(scope Scope, tenantID uuid.UUID, eventType string) error {
 	switch scope {
 	case ScopeTenant:
-		if teamID == uuid.Nil() {
-			return fmt.Errorf("%w: tenant-scoped event %q requires non-nil team_id", ErrInvalidScope, eventType)
+		if tenantID == uuid.Nil() {
+			return fmt.Errorf("%w: tenant-scoped event %q requires non-nil tenant_id", ErrInvalidScope, eventType)
 		}
 		return nil
 	case ScopeGlobal:
-		if teamID != uuid.Nil() {
-			return fmt.Errorf("%w: global event %q cannot carry a non-nil team_id", ErrInvalidScope, eventType)
+		if tenantID != uuid.Nil() {
+			return fmt.Errorf("%w: global event %q cannot carry a non-nil tenant_id", ErrInvalidScope, eventType)
 		}
 		return nil
 	case ScopeUnspecified:

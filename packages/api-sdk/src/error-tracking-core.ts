@@ -161,7 +161,7 @@ export interface LazyErrorTrackerOptions extends ErrorTrackerOptions {
 
 export interface ErrorTrackerPrincipal {
   readonly actorId: string;
-  readonly teamId?: string;
+  readonly tenantId?: string;
   readonly plane?: string;
 }
 

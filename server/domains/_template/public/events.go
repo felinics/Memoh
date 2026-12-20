@@ -17,8 +17,8 @@ const (
 type ItemCreatedV1 struct {
 	// ItemID is the raw UUID of the created item.
 	ItemID uuid.UUID `json:"item_id"`
-	// TeamID identifies the owning tenant team.
-	TeamID uuid.UUID `json:"team_id"`
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID `json:"tenant_id"`
 	// Name is the created item name.
 	Name string `json:"name"`
 	// CreatedBy identifies the actor that created the item.

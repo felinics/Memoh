@@ -36,13 +36,13 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 	stepUpExp := now.Add(5 * time.Minute)
 	stub := &stubTransportService{
 		users:                []public.User{{ID: ownerID, Email: "ada@memoh.ai", DisplayName: "Ada Lovelace", CreatedAt: now}},
-		teams:                make(map[public.TeamID]public.Team),
+		tenants:              make(map[public.TenantID]public.Tenant),
 		stepUpExpiresAt:      &stepUpExp,
 		passkeyRecoveryCodes: []string{"AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"},
 	}
 	h := transport.New(stub.services(nil), transport.Options{})
 
-	var activeTeamUUID uuid.UUID
+	var activeTenantUUID uuid.UUID
 	activeActorUUID := ownerID.UUID()
 
 	pubSrv := rpckittest.NewEdgeServer(
@@ -51,7 +51,7 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
 		rpckittest.WithAuthenticator(httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
 			if r.Header.Get("Authorization") == "Bearer owner-tok" {
-				ac := authctxtest.Customer(activeActorUUID, activeTeamUUID, append(public.PermissionsForRole(public.RoleOwner), authctx.SelfRead)...)
+				ac := authctxtest.Customer(activeActorUUID, activeTenantUUID, append(public.PermissionsForRole(public.RoleOwner), authctx.SelfRead)...)
 				ac.SessionID = public.NewSessionID().String()
 				return ac, nil
 			}
@@ -60,7 +60,7 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 	)
 
 	pubCli := pubSrv.ConnectClient()
-	teamClient := iamv1connect.NewTeamServiceClient(pubCli)
+	tenantClient := iamv1connect.NewTenantServiceClient(pubCli)
 	credClient := iamv1connect.NewCredentialServiceClient(pubCli)
 	accountClient := iamv1connect.NewAccountServiceClient(pubCli)
 
@@ -75,23 +75,23 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		return ctx, info
 	}
 
-	createResp, err := teamClient.CreateTeam(ownerCtx(), &iamv1.CreateTeamRequest{Slug: "ada-labs", DisplayName: "Ada Labs"})
+	createResp, err := tenantClient.CreateTenant(ownerCtx(), &iamv1.CreateTenantRequest{Slug: "ada-labs", DisplayName: "Ada Labs"})
 	if err != nil {
-		t.Fatalf("CreateTeam failed: %v", err)
+		t.Fatalf("CreateTenant failed: %v", err)
 	}
-	parsedTeamID, err := public.ParseTeamID(createResp.GetMembership().GetTeam().GetId())
+	parsedTenantID, err := public.ParseTenantID(createResp.GetMembership().GetTenant().GetId())
 	if err != nil {
-		t.Fatalf("ParseTeamID: %v", err)
+		t.Fatalf("ParseTenantID: %v", err)
 	}
-	activeTeamUUID = parsedTeamID.UUID()
+	activeTenantUUID = parsedTenantID.UUID()
 
 	getCtx, getInfo := ownerHeaderCtx()
-	getResp, err := teamClient.GetCurrentTeam(getCtx, &iamv1.GetCurrentTeamRequest{})
-	if err != nil || getResp.GetTeam().GetId() != parsedTeamID.String() ||
+	getResp, err := tenantClient.GetCurrentTenant(getCtx, &iamv1.GetCurrentTenantRequest{})
+	if err != nil || getResp.GetTenant().GetId() != parsedTenantID.String() ||
 		getResp.GetMyRole() != string(public.RoleOwner) ||
-		!slices.Contains(getResp.GetPermissions(), string(public.PermTeamWrite)) ||
+		!slices.Contains(getResp.GetPermissions(), string(public.PermTenantWrite)) ||
 		getInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
-		t.Fatalf("GetCurrentTeam failed: resp=%+v err=%v", getResp, err)
+		t.Fatalf("GetCurrentTenant failed: resp=%+v err=%v", getResp, err)
 	}
 
 	// GetMe returns step_up_expires_at with no-store header.
@@ -124,12 +124,12 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("FinishPasskeyRegistration passkey id = %q, want pky_: %v", pkResp.GetPasskey().GetId(), pkyErr)
 	}
 
-	// ListMyTeams forwards optional status filters and bidirectional keyset pagination.
-	myTeamsResp, err := teamClient.ListMyTeams(ownerCtx(), &iamv1.ListMyTeamsRequest{Statuses: []string{"active"}, PageSize: 12, PageToken: "tok-0"})
-	if err != nil || len(myTeamsResp.GetItems()) != 1 || myTeamsResp.GetNextPageToken() != "next-teams" || myTeamsResp.GetPrevPageToken() != "prev-teams" ||
-		len(stub.lastMyTeamsIn.Statuses) != 1 || stub.lastMyTeamsIn.Statuses[0] != public.TeamActive ||
-		stub.lastMyTeamsIn.PageSize != 12 || stub.lastMyTeamsIn.PageToken != "tok-0" {
-		t.Fatalf("ListMyTeams failed: resp=%+v in=%+v err=%v", myTeamsResp, stub.lastMyTeamsIn, err)
+	// ListMyTenants forwards optional status filters and bidirectional keyset pagination.
+	myTenantsResp, err := tenantClient.ListMyTenants(ownerCtx(), &iamv1.ListMyTenantsRequest{Statuses: []string{"active"}, PageSize: 12, PageToken: "tok-0"})
+	if err != nil || len(myTenantsResp.GetItems()) != 1 || myTenantsResp.GetNextPageToken() != "next-tenants" || myTenantsResp.GetPrevPageToken() != "prev-tenants" ||
+		len(stub.lastMyTenantsIn.Statuses) != 1 || stub.lastMyTenantsIn.Statuses[0] != public.TenantActive ||
+		stub.lastMyTenantsIn.PageSize != 12 || stub.lastMyTenantsIn.PageToken != "tok-0" {
+		t.Fatalf("ListMyTenants failed: resp=%+v in=%+v err=%v", myTenantsResp, stub.lastMyTenantsIn, err)
 	}
 
 	// ListSessions forwards keyset pagination, sets Cache-Control: no-store, and preserves IsCurrent with canonical ses_ ID.
@@ -154,42 +154,42 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("ListSessions item id = %q, want canonical ses_ TypeID: %v", sessResp.GetItems()[0].GetId(), sesErr)
 	}
 
-	// Paginated ListTeamMembers (with hydrated email/display_name/user_status), ListTeamInvitations, ResendTeamInvitation, ListTeamAPIKeys, ListPersonalAccessTokens.
-	memResp, err := teamClient.ListTeamMembers(ownerCtx(), &iamv1.ListTeamMembersRequest{Roles: []string{"OWNER"}, Query: "ada", PageSize: 25, PageToken: "tok-1"})
+	// Paginated ListTenantMembers (with hydrated email/display_name/user_status), ListTenantInvitations, ResendTenantInvitation, ListTenantAPIKeys, ListPersonalAccessTokens.
+	memResp, err := tenantClient.ListTenantMembers(ownerCtx(), &iamv1.ListTenantMembersRequest{Roles: []string{"OWNER"}, Query: "ada", PageSize: 25, PageToken: "tok-1"})
 	if err != nil || memResp.GetNextPageToken() != "next-members" || memResp.GetPrevPageToken() != "prev-members" ||
 		stub.lastMembersIn.PageSize != 25 || stub.lastMembersIn.PageToken != "tok-1" || stub.lastMembersIn.Query != "ada" ||
 		len(memResp.GetItems()) != 1 || memResp.GetItems()[0].GetEmail() != "ada@memoh.ai" ||
 		memResp.GetItems()[0].GetDisplayName() != "Ada Lovelace" || memResp.GetItems()[0].GetUserStatus() != string(public.UserActive) {
-		t.Fatalf("ListTeamMembers failed: resp=%+v in=%+v err=%v", memResp, stub.lastMembersIn, err)
+		t.Fatalf("ListTenantMembers failed: resp=%+v in=%+v err=%v", memResp, stub.lastMembersIn, err)
 	}
 
-	resendID := public.NewTeamInvitationID()
-	resendResp, err := teamClient.ResendTeamInvitation(ownerCtx(), &iamv1.ResendTeamInvitationRequest{InvitationId: resendID.String()})
+	resendID := public.NewTenantInvitationID()
+	resendResp, err := tenantClient.ResendTenantInvitation(ownerCtx(), &iamv1.ResendTenantInvitationRequest{InvitationId: resendID.String()})
 	if err != nil || resendResp.GetInvitation().GetId() != resendID.String() || stub.resentInviteID != resendID {
-		t.Fatalf("ResendTeamInvitation failed: resp=%+v err=%v", resendResp, err)
+		t.Fatalf("ResendTenantInvitation failed: resp=%+v err=%v", resendResp, err)
 	}
 
-	invResp, err := teamClient.ListTeamInvitations(ownerCtx(), &iamv1.ListTeamInvitationsRequest{Statuses: []string{"PENDING"}, Query: "guest", PageSize: 15, PageToken: "tok-2"})
+	invResp, err := tenantClient.ListTenantInvitations(ownerCtx(), &iamv1.ListTenantInvitationsRequest{Statuses: []string{"PENDING"}, Query: "guest", PageSize: 15, PageToken: "tok-2"})
 	if err != nil || invResp.GetNextPageToken() != "next-invites" || invResp.GetPrevPageToken() != "prev-invites" ||
 		stub.lastInvitesIn.PageSize != 15 || stub.lastInvitesIn.PageToken != "tok-2" {
-		t.Fatalf("ListTeamInvitations failed: resp=%+v in=%+v err=%v", invResp, stub.lastInvitesIn, err)
+		t.Fatalf("ListTenantInvitations failed: resp=%+v in=%+v err=%v", invResp, stub.lastInvitesIn, err)
 	}
 
-	keyResp, err := credClient.ListTeamAPIKeys(ownerCtx(), &iamv1.ListTeamAPIKeysRequest{Statuses: []string{"ACTIVE"}, Query: "CI", PageSize: 20, PageToken: "tok-3"})
+	keyResp, err := credClient.ListTenantAPIKeys(ownerCtx(), &iamv1.ListTenantAPIKeysRequest{Statuses: []string{"ACTIVE"}, Query: "CI", PageSize: 20, PageToken: "tok-3"})
 	if err != nil || keyResp.GetNextPageToken() != "next-keys" || keyResp.GetPrevPageToken() != "prev-keys" ||
-		stub.lastTeamKeysIn.PageSize != 20 || stub.lastTeamKeysIn.Query != "CI" || stub.lastTeamKeysIn.PageToken != "tok-3" {
-		t.Fatalf("ListTeamAPIKeys failed: resp=%+v in=%+v err=%v", keyResp, stub.lastTeamKeysIn, err)
+		stub.lastTenantKeysIn.PageSize != 20 || stub.lastTenantKeysIn.Query != "CI" || stub.lastTenantKeysIn.PageToken != "tok-3" {
+		t.Fatalf("ListTenantAPIKeys failed: resp=%+v in=%+v err=%v", keyResp, stub.lastTenantKeysIn, err)
 	}
-	if _, takErr := public.ParseTeamAPIKeyID(keyResp.GetItems()[0].GetId()); takErr != nil {
-		t.Fatalf("ListTeamAPIKeys id = %q, want tak_: %v", keyResp.GetItems()[0].GetId(), takErr)
+	if _, takErr := public.ParseTenantAPIKeyID(keyResp.GetItems()[0].GetId()); takErr != nil {
+		t.Fatalf("ListTenantAPIKeys id = %q, want tak_: %v", keyResp.GetItems()[0].GetId(), takErr)
 	}
-	if _, takErr := public.ParseTeamAPIKeyID(keyResp.GetItems()[0].GetRotatedFromId()); takErr != nil {
-		t.Fatalf("ListTeamAPIKeys rotated_from_id = %q, want tak_: %v", keyResp.GetItems()[0].GetRotatedFromId(), takErr)
+	if _, takErr := public.ParseTenantAPIKeyID(keyResp.GetItems()[0].GetRotatedFromId()); takErr != nil {
+		t.Fatalf("ListTenantAPIKeys rotated_from_id = %q, want tak_: %v", keyResp.GetItems()[0].GetRotatedFromId(), takErr)
 	}
 
-	patResp, err := credClient.ListPersonalAccessTokens(ownerCtx(), &iamv1.ListPersonalAccessTokensRequest{Statuses: []string{"ACTIVE"}, ScopedTeamId: parsedTeamID.String(), Query: "CLI", PageSize: 10, PageToken: "tok-4"})
+	patResp, err := credClient.ListPersonalAccessTokens(ownerCtx(), &iamv1.ListPersonalAccessTokensRequest{Statuses: []string{"ACTIVE"}, ScopedTenantId: parsedTenantID.String(), Query: "CLI", PageSize: 10, PageToken: "tok-4"})
 	if err != nil || patResp.GetNextPageToken() != "next-pats" || patResp.GetPrevPageToken() != "prev-pats" ||
-		stub.lastPATsIn.PageSize != 10 || stub.lastPATsIn.ScopedTeamID == nil || *stub.lastPATsIn.ScopedTeamID != parsedTeamID {
+		stub.lastPATsIn.PageSize != 10 || stub.lastPATsIn.ScopedTenantID == nil || *stub.lastPATsIn.ScopedTenantID != parsedTenantID {
 		t.Fatalf("ListPersonalAccessTokens failed: resp=%+v in=%+v err=%v", patResp, stub.lastPATsIn, err)
 	}
 	if _, patErr := public.ParsePersonalAccessTokenID(patResp.GetItems()[0].GetId()); patErr != nil {
@@ -199,61 +199,61 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("ListPersonalAccessTokens rotated_from_id = %q, want pat_: %v", patResp.GetItems()[0].GetRotatedFromId(), patErr)
 	}
 
-	// GetGrantableScopes forwards team-key and PAT queries with Cache-Control: no-store.
-	stub.grantableScopes = []string{"iam:member:read", "iam:team:read"}
+	// GetGrantableScopes forwards tenant-key and PAT queries with Cache-Control: no-store.
+	stub.grantableScopes = []string{"iam:member:read", "iam:tenant:read"}
 	tkScopeCtx, tkScopeInfo := ownerHeaderCtx()
-	tkScopeResp, err := credClient.GetGrantableScopes(tkScopeCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY})
+	tkScopeResp, err := credClient.GetGrantableScopes(tkScopeCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY})
 	if err != nil || !slices.Equal(tkScopeResp.GetScopes(), stub.grantableScopes) ||
-		stub.lastGrantableIn.Kind != public.CredentialKindTeamAPIKey ||
+		stub.lastGrantableIn.Kind != public.CredentialKindTenantAPIKey ||
 		stub.lastGrantableIn.UserID != ownerID ||
-		stub.lastGrantableIn.TeamID != parsedTeamID ||
-		stub.lastGrantableIn.ScopedTeamID != nil ||
+		stub.lastGrantableIn.TenantID != parsedTenantID ||
+		stub.lastGrantableIn.ScopedTenantID != nil ||
 		tkScopeInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
-		t.Fatalf("GetGrantableScopes(TEAM_API_KEY) failed: resp=%+v in=%+v err=%v", tkScopeResp, stub.lastGrantableIn, err)
+		t.Fatalf("GetGrantableScopes(TENANT_API_KEY) failed: resp=%+v in=%+v err=%v", tkScopeResp, stub.lastGrantableIn, err)
 	}
 
-	stub.grantableScopes = []string{"iam:self:read", "iam:team:read"}
+	stub.grantableScopes = []string{"iam:self:read", "iam:tenant:read"}
 	patScopeCtx, patScopeInfo := ownerHeaderCtx()
 	patScopeResp, err := credClient.GetGrantableScopes(patScopeCtx, &iamv1.GetGrantableScopesRequest{
-		Kind:         iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN,
-		ScopedTeamId: parsedTeamID.String(),
+		Kind:           iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN,
+		ScopedTenantId: parsedTenantID.String(),
 	})
 	if err != nil || !slices.Equal(patScopeResp.GetScopes(), stub.grantableScopes) ||
 		stub.lastGrantableIn.Kind != public.CredentialKindPersonalAccessToken ||
 		stub.lastGrantableIn.UserID != ownerID ||
-		stub.lastGrantableIn.ScopedTeamID == nil || *stub.lastGrantableIn.ScopedTeamID != parsedTeamID ||
+		stub.lastGrantableIn.ScopedTenantID == nil || *stub.lastGrantableIn.ScopedTenantID != parsedTenantID ||
 		patScopeInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
 		t.Fatalf("GetGrantableScopes(PERSONAL_ACCESS_TOKEN) failed: resp=%+v in=%+v err=%v", patScopeResp, stub.lastGrantableIn, err)
 	}
 
-	// GetGrantableScopes rejects UNSPECIFIED/unknown kinds and malformed scoped_team_id.
+	// GetGrantableScopes rejects UNSPECIFIED/unknown kinds and malformed scoped_tenant_id.
 	_, err = credClient.GetGrantableScopes(ownerCtx(), &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_UNSPECIFIED})
 	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 	_, err = credClient.GetGrantableScopes(ownerCtx(), &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind(99)})
 	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 	_, err = credClient.GetGrantableScopes(ownerCtx(), &iamv1.GetGrantableScopesRequest{
-		Kind:         iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN,
-		ScopedTeamId: "not-a-team-id",
+		Kind:           iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN,
+		ScopedTenantId: "not-a-tenant-id",
 	})
 	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 
-	// UpdateTeam updates display_name and slug.
+	// UpdateTenant updates display_name and slug.
 	newName, newSlug := "Ada Research", "ada-research"
-	updateResp, err := teamClient.UpdateTeam(ownerCtx(), &iamv1.UpdateTeamRequest{DisplayName: &newName, Slug: &newSlug})
-	if err != nil || updateResp.GetTeam().GetDisplayName() != "Ada Research" || updateResp.GetTeam().GetSlug() != "ada-research" {
-		t.Fatalf("UpdateTeam failed: resp=%+v err=%v", updateResp, err)
+	updateResp, err := tenantClient.UpdateTenant(ownerCtx(), &iamv1.UpdateTenantRequest{DisplayName: &newName, Slug: &newSlug})
+	if err != nil || updateResp.GetTenant().GetDisplayName() != "Ada Research" || updateResp.GetTenant().GetSlug() != "ada-research" {
+		t.Fatalf("UpdateTenant failed: resp=%+v err=%v", updateResp, err)
 	}
 
-	// InspectTeamInvitation works publicly with no-store header and masked email.
+	// InspectTenantInvitation works publicly with no-store header and masked email.
 	inspectCtx, inspectInfo := connect.NewClientContext(t.Context())
-	inspectResp, err := teamClient.InspectTeamInvitation(inspectCtx, &iamv1.InspectTeamInvitationRequest{Token: "mc_tinv_demo"})
+	inspectResp, err := tenantClient.InspectTenantInvitation(inspectCtx, &iamv1.InspectTenantInvitationRequest{Token: "mc_tinv_demo"})
 	if err != nil || inspectResp.GetMaskedEmail() != "b***@example.com" || inspectInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
-		t.Fatalf("InspectTeamInvitation failed: resp=%+v err=%v", inspectResp, err)
+		t.Fatalf("InspectTenantInvitation failed: resp=%+v err=%v", inspectResp, err)
 	}
 
-	// DeclineTeamInvitation succeeds for authenticated customer.
-	if _, decErr := teamClient.DeclineTeamInvitation(ownerCtx(), &iamv1.DeclineTeamInvitationRequest{Token: "mc_tinv_decline"}); decErr != nil || stub.declinedToken != "mc_tinv_decline" {
-		t.Fatalf("DeclineTeamInvitation failed: token=%q err=%v", stub.declinedToken, decErr)
+	// DeclineTenantInvitation succeeds for authenticated customer.
+	if _, decErr := tenantClient.DeclineTenantInvitation(ownerCtx(), &iamv1.DeclineTenantInvitationRequest{Token: "mc_tinv_decline"}); decErr != nil || stub.declinedToken != "mc_tinv_decline" {
+		t.Fatalf("DeclineTenantInvitation failed: token=%q err=%v", stub.declinedToken, decErr)
 	}
 
 	// GetPendingEmailChange returns nil pending when absent, and structured pending when present.
@@ -291,9 +291,9 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 			t.Parallel()
 			expires := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 			user := public.User{ID: public.NewUserID()}
-			membership := public.Membership{Team: public.Team{ID: public.NewTeamID()}}
+			membership := public.Membership{Tenant: public.Tenant{ID: public.NewTenantID()}}
 			stub := &stubTransportService{loginResult: public.LoginResult{
-				Outcome: tc.outcome, User: user, Teams: []public.Membership{membership},
+				Outcome: tc.outcome, User: user, Tenants: []public.Membership{membership},
 				Session: public.Session{ID: uuid.NewV4(), ExpiresAt: expires}, SessionToken: strings.Repeat("X", public.SessionTokenLength),
 				MFATicket: "mc_mfa_tok", MFAMethods: []string{"totp", "passkey"},
 			}}
@@ -306,7 +306,7 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 					t.Fatalf("direct VerifyEmailOTP failed: %v", weErr)
 				}
 				attrs, _ := we.Snapshot()
-				if attrs["plane"] != string(authctx.PlaneCustomer) || attrs["actor_id"] != user.ID.UUID().String() || attrs["team_id"] != membership.Team.ID.UUID().String() {
+				if attrs["plane"] != string(authctx.PlaneCustomer) || attrs["actor_id"] != user.ID.UUID().String() || attrs["tenant_id"] != membership.Tenant.ID.UUID().String() {
 					t.Fatalf("wide event auth was not backfilled with canonical UUIDs: %+v", attrs)
 				}
 			}
@@ -356,13 +356,13 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 				return
 			}
 			if tc.outcome != public.AuthOutcomeAuthenticated {
-				if verifyInfo.ResponseHeader().Get("Set-Cookie") != "" || resp.GetUser() != nil || len(resp.GetTeams()) != 0 || resp.GetActiveTeamId() != "" {
+				if verifyInfo.ResponseHeader().Get("Set-Cookie") != "" || resp.GetUser() != nil || len(resp.GetTenants()) != 0 || resp.GetActiveTenantId() != "" {
 					t.Fatal("denied login response exposed identity or session")
 				}
 				return
 			}
-			if resp.GetUser().GetId() != user.ID.String() || resp.GetActiveTeamId() != membership.Team.ID.String() || len(resp.GetTeams()) != 1 {
-				t.Fatal("authenticated login did not return the user and active team")
+			if resp.GetUser().GetId() != user.ID.String() || resp.GetActiveTenantId() != membership.Tenant.ID.String() || len(resp.GetTenants()) != 1 {
+				t.Fatal("authenticated login did not return the user and active tenant")
 			}
 			if strings.Contains(resp.String(), stub.loginResult.SessionToken) {
 				t.Fatal("browser session token was serialized in the protobuf body")
@@ -402,7 +402,7 @@ func TestIAMAuthCookieFlagsAndTypedAdmissionOutcomes(t *testing.T) {
 func TestInternalIAMTransportRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	stub := &stubTransportService{}
 	h := transport.New(stub.services(nil), transport.Options{})
 
@@ -419,18 +419,18 @@ func TestInternalIAMTransportRoundTrip(t *testing.T) {
 	defer cancel()
 	internalCtx, resolveInfo := connect.NewClientContext(internalCtx)
 	resolveInfo.RequestHeader().Set("X-Memoh-Internal-Token", internalSecret.ExposeSecret())
-	resAccess, err := internalClient.ResolveAccess(internalCtx, &iamauthzv1.ResolveAccessRequest{BearerToken: "good", TeamId: teamID.String()})
-	if err != nil || !resAccess.GetAllowed() || resAccess.GetTeamId() != teamID.String() {
+	resAccess, err := internalClient.ResolveAccess(internalCtx, &iamauthzv1.ResolveAccessRequest{BearerToken: "good", TenantId: tenantID.String()})
+	if err != nil || !resAccess.GetAllowed() || resAccess.GetTenantId() != tenantID.String() {
 		t.Fatalf("ResolveAccess failed: resp=%+v err=%v", resAccess, err)
 	}
 
-	teamState, err := internalClient.GetTeamLifecycleState(internalCtx, &iamauthzv1.GetTeamLifecycleStateRequest{TeamId: teamID.String()})
-	if err != nil || !teamState.GetFound() || teamState.GetTeamId() != teamID.String() ||
-		teamState.GetStatus() != string(public.TeamPendingDeletion) || teamState.GetSuspended() ||
-		teamState.GetDeleteAfter() == nil || teamState.GetResolvedAt() == nil {
-		t.Fatalf("GetTeamLifecycleState failed: resp=%+v err=%v", teamState, err)
+	tenantState, err := internalClient.GetTenantLifecycleState(internalCtx, &iamauthzv1.GetTenantLifecycleStateRequest{TenantId: tenantID.String()})
+	if err != nil || !tenantState.GetFound() || tenantState.GetTenantId() != tenantID.String() ||
+		tenantState.GetStatus() != string(public.TenantPendingDeletion) || tenantState.GetSuspended() ||
+		tenantState.GetDeleteAfter() == nil || tenantState.GetResolvedAt() == nil {
+		t.Fatalf("GetTenantLifecycleState failed: resp=%+v err=%v", tenantState, err)
 	}
-	_, err = internalClient.GetTeamLifecycleState(internalCtx, &iamauthzv1.GetTeamLifecycleStateRequest{TeamId: ""})
+	_, err = internalClient.GetTenantLifecycleState(internalCtx, &iamauthzv1.GetTenantLifecycleStateRequest{TenantId: ""})
 	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 
 	userID := public.NewUserID()
@@ -448,27 +448,27 @@ func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {
 	t.Parallel()
 
 	userID := public.NewUserID()
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	stub := &stubTransportService{
-		grantableScopes: []string{"iam:self:read", "iam:team:read"},
+		grantableScopes: []string{"iam:self:read", "iam:tenant:read"},
 	}
 	h := transport.New(stub.services(nil), transport.Options{})
 
-	noTeamSession := authctxtest.Customer(userID.UUID(), uuid.Nil(), authctx.SelfRead)
-	noTeamSession.SessionID = public.NewSessionID().String()
+	noTenantSession := authctxtest.Customer(userID.UUID(), uuid.Nil(), authctx.SelfRead)
+	noTenantSession.SessionID = public.NewSessionID().String()
 	patWithSelfRead := authctxtest.Machine(userID.UUID(), uuid.Nil(), authctx.CredentialPAT, authctx.SelfRead)
-	patNoSelfRead := authctxtest.Machine(userID.UUID(), teamID.UUID(), authctx.CredentialPAT, public.PermTeamRead)
-	teamAPIKey := authctxtest.Machine(uuid.NewV7(), teamID.UUID(), authctx.CredentialTeamAPIKey, public.PermissionsForRole(public.RoleOwner)...)
+	patNoSelfRead := authctxtest.Machine(userID.UUID(), tenantID.UUID(), authctx.CredentialPAT, public.PermTenantRead)
+	tenantAPIKey := authctxtest.Machine(uuid.NewV7(), tenantID.UUID(), authctx.CredentialTenantAPIKey, public.PermissionsForRole(public.RoleOwner)...)
 
 	srv := rpckittest.NewEdgeServer(
 		t,
 		h.RegisterPublic,
 		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
 		rpckittest.WithHeaderAuth("Authorization", map[string]authctx.AuthContext{
-			"Bearer no-team-session": noTeamSession,
-			"Bearer pat-self":        patWithSelfRead,
-			"Bearer pat-no-self":     patNoSelfRead,
-			"Bearer team-key":        teamAPIKey,
+			"Bearer no-tenant-session": noTenantSession,
+			"Bearer pat-self":          patWithSelfRead,
+			"Bearer pat-no-self":       patNoSelfRead,
+			"Bearer tenant-key":        tenantAPIKey,
 		}),
 	)
 	credClient := iamv1connect.NewCredentialServiceClient(srv.ConnectClient())
@@ -479,18 +479,18 @@ func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {
 		return ctx, info
 	}
 
-	// 1. Account-level session without active team succeeds for PERSONAL_ACCESS_TOKEN, fails with auth.team_required for TEAM_API_KEY.
-	patCtx, patInfo := authCtx("no-team-session")
+	// 1. Account-level session without active tenant succeeds for PERSONAL_ACCESS_TOKEN, fails with auth.tenant_required for TENANT_API_KEY.
+	patCtx, patInfo := authCtx("no-tenant-session")
 	resp, err := credClient.GetGrantableScopes(patCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN})
 	if err != nil || !slices.Equal(resp.GetScopes(), stub.grantableScopes) ||
-		stub.lastGrantableIn.UserID != userID || stub.lastGrantableIn.ScopedTeamID != nil ||
+		stub.lastGrantableIn.UserID != userID || stub.lastGrantableIn.ScopedTenantID != nil ||
 		patInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
-		t.Fatalf("GetGrantableScopes(PAT, no-team session) failed: resp=%+v in=%+v err=%v", resp, stub.lastGrantableIn, err)
+		t.Fatalf("GetGrantableScopes(PAT, no-tenant session) failed: resp=%+v in=%+v err=%v", resp, stub.lastGrantableIn, err)
 	}
 
-	tkCtx, _ := authCtx("no-team-session")
-	_, err = credClient.GetGrantableScopes(tkCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeTeamRequired)
+	tkCtx, _ := authCtx("no-tenant-session")
+	_, err = credClient.GetGrantableScopes(tkCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeTenantRequired)
 
 	// 2. PAT with iam:self:read succeeds for PERSONAL_ACCESS_TOKEN; PAT without iam:self:read is rejected with auth.forbidden.
 	patMachCtx, _ := authCtx("pat-self")
@@ -501,17 +501,17 @@ func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {
 	_, err = credClient.GetGrantableScopes(patNoSelfCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 
-	// 3. Team API Key caller is rejected at auth boundary and directly in handler defense-in-depth.
-	keyCtx, _ := authCtx("team-key")
-	_, err = credClient.GetGrantableScopes(keyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY})
+	// 3. Tenant API Key caller is rejected at auth boundary and directly in handler defense-in-depth.
+	keyCtx, _ := authCtx("tenant-key")
+	_, err = credClient.GetGrantableScopes(keyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 
-	directKeyCtx := authctx.WithContext(t.Context(), teamAPIKey)
-	if _, err = h.Credential.GetGrantableScopes(directKeyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY}); err == nil {
-		t.Fatal("expected direct CredentialTeamAPIKey call for TEAM_API_KEY to fail")
+	directKeyCtx := authctx.WithContext(t.Context(), tenantAPIKey)
+	if _, err = h.Credential.GetGrantableScopes(directKeyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY}); err == nil {
+		t.Fatal("expected direct CredentialTenantAPIKey call for TENANT_API_KEY to fail")
 	}
 	if _, err = h.Credential.GetGrantableScopes(directKeyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN}); err == nil {
-		t.Fatal("expected direct CredentialTeamAPIKey call for PERSONAL_ACCESS_TOKEN to fail")
+		t.Fatal("expected direct CredentialTenantAPIKey call for PERSONAL_ACCESS_TOKEN to fail")
 	}
 }
 
@@ -519,20 +519,20 @@ func TestStrictTypeIDWireOutputsAndBareUUIDRejection(t *testing.T) {
 	t.Parallel()
 
 	ownerID := public.NewUserID()
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	sessID := public.NewSessionID()
 	stub := &stubTransportService{
 		loginResult: public.LoginResult{
 			Outcome:      public.AuthOutcomeAuthenticated,
 			User:         public.User{ID: ownerID, Email: "ada@memoh.ai", Status: public.UserActive},
-			Teams:        []public.Membership{{Team: public.Team{ID: teamID, Status: public.TeamActive}}},
+			Tenants:      []public.Membership{{Tenant: public.Tenant{ID: tenantID, Status: public.TenantActive}}},
 			Session:      public.Session{ID: sessID.UUID(), ExpiresAt: time.Now().UTC().Add(time.Hour)},
 			SessionToken: strings.Repeat("Z", public.SessionTokenLength),
 		},
 	}
 	h := transport.New(stub.services(nil), transport.Options{})
 
-	ac := authctxtest.Customer(ownerID.UUID(), teamID.UUID(), append(public.PermissionsForRole(public.RoleOwner), authctx.SelfRead)...)
+	ac := authctxtest.Customer(ownerID.UUID(), tenantID.UUID(), append(public.PermissionsForRole(public.RoleOwner), authctx.SelfRead)...)
 	ac.SessionID = sessID.String()
 	ctx := authctx.WithContext(t.Context(), ac)
 
@@ -647,11 +647,11 @@ func TestStrictTypeIDWireOutputsAndBareUUIDRejection(t *testing.T) {
 		if _, err = h.Auth.FinishPasskeyMFAChallenge(t.Context(), &iamv1.FinishPasskeyMFAChallengeRequest{ChallengeId: bad}); err == nil {
 			t.Fatalf("FinishPasskeyMFAChallenge accepted invalid challenge_id %q", bad)
 		}
-		if _, err = h.Credential.RotateTeamAPIKey(ctx, &iamv1.RotateTeamAPIKeyRequest{KeyId: bad}); err == nil {
-			t.Fatalf("RotateTeamAPIKey accepted invalid key_id %q", bad)
+		if _, err = h.Credential.RotateTenantAPIKey(ctx, &iamv1.RotateTenantAPIKeyRequest{KeyId: bad}); err == nil {
+			t.Fatalf("RotateTenantAPIKey accepted invalid key_id %q", bad)
 		}
-		if _, err = h.Credential.RevokeTeamAPIKey(ctx, &iamv1.RevokeTeamAPIKeyRequest{KeyId: bad}); err == nil {
-			t.Fatalf("RevokeTeamAPIKey accepted invalid key_id %q", bad)
+		if _, err = h.Credential.RevokeTenantAPIKey(ctx, &iamv1.RevokeTenantAPIKeyRequest{KeyId: bad}); err == nil {
+			t.Fatalf("RevokeTenantAPIKey accepted invalid key_id %q", bad)
 		}
 		if _, err = h.Credential.RotatePersonalAccessToken(ctx, &iamv1.RotatePersonalAccessTokenRequest{TokenId: bad}); err == nil {
 			t.Fatalf("RotatePersonalAccessToken accepted invalid token_id %q", bad)
@@ -662,15 +662,15 @@ func TestStrictTypeIDWireOutputsAndBareUUIDRejection(t *testing.T) {
 	}
 
 	// 4. Canonical TypeIDs succeed on strict typed-ID endpoints and emit canonical TypeID outputs.
-	rotKeyResp, err := h.Credential.RotateTeamAPIKey(ctx, &iamv1.RotateTeamAPIKeyRequest{KeyId: public.NewTeamAPIKeyID().String()})
+	rotKeyResp, err := h.Credential.RotateTenantAPIKey(ctx, &iamv1.RotateTenantAPIKeyRequest{KeyId: public.NewTenantAPIKeyID().String()})
 	if err != nil {
-		t.Fatalf("RotateTeamAPIKey(tak_) failed: %v", err)
+		t.Fatalf("RotateTenantAPIKey(tak_) failed: %v", err)
 	}
-	if _, parseErr := public.ParseTeamAPIKeyID(rotKeyResp.GetKey().GetId()); parseErr != nil {
-		t.Fatalf("RotateTeamAPIKey id = %q, want tak_: %v", rotKeyResp.GetKey().GetId(), parseErr)
+	if _, parseErr := public.ParseTenantAPIKeyID(rotKeyResp.GetKey().GetId()); parseErr != nil {
+		t.Fatalf("RotateTenantAPIKey id = %q, want tak_: %v", rotKeyResp.GetKey().GetId(), parseErr)
 	}
-	if _, parseErr := public.ParseTeamAPIKeyID(rotKeyResp.GetKey().GetRotatedFromId()); parseErr != nil {
-		t.Fatalf("RotateTeamAPIKey rotated_from_id = %q, want tak_: %v", rotKeyResp.GetKey().GetRotatedFromId(), parseErr)
+	if _, parseErr := public.ParseTenantAPIKeyID(rotKeyResp.GetKey().GetRotatedFromId()); parseErr != nil {
+		t.Fatalf("RotateTenantAPIKey rotated_from_id = %q, want tak_: %v", rotKeyResp.GetKey().GetRotatedFromId(), parseErr)
 	}
 
 	rotPATResp, err := h.Credential.RotatePersonalAccessToken(ctx, &iamv1.RotatePersonalAccessTokenRequest{TokenId: public.NewPersonalAccessTokenID().String()})

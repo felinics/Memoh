@@ -21,7 +21,7 @@ message DeliverRequest {
   string source = 3;
   string event_type = 4;
   EventScope scope = 5;
-  string team_id = 6;
+  string tenant_id = 6;
   string subject = 7;
   google.protobuf.Timestamp occurred_at = 8;
   string trace_parent = 9;

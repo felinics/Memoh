@@ -339,8 +339,8 @@ func TestSchemaCommandAndDescribe(t *testing.T) {
 	t.Parallel()
 
 	fakeClient := func(context.Context, *clikit.Invocation) (struct{}, error) { return struct{}{}, nil }
-	fakeCreate := func(_ struct{}, _ context.Context, _ *iamv1.CreateTeamRequest) (*iamv1.CreateTeamResponse, error) {
-		return &iamv1.CreateTeamResponse{}, nil
+	fakeCreate := func(_ struct{}, _ context.Context, _ *iamv1.CreateTenantRequest) (*iamv1.CreateTenantResponse, error) {
+		return &iamv1.CreateTenantResponse{}, nil
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -431,10 +431,10 @@ func TestUnaryDryRunAutoIdempotencyAndExtraFlags(t *testing.T) {
 		called = true
 		return struct{}{}, nil
 	}
-	var gotReq *iamv1.CreateTeamRequest
-	fakeCreate := func(_ struct{}, _ context.Context, req *iamv1.CreateTeamRequest) (*iamv1.CreateTeamResponse, error) {
+	var gotReq *iamv1.CreateTenantRequest
+	fakeCreate := func(_ struct{}, _ context.Context, req *iamv1.CreateTenantRequest) (*iamv1.CreateTenantResponse, error) {
 		gotReq = req
-		return &iamv1.CreateTeamResponse{}, nil
+		return &iamv1.CreateTenantResponse{}, nil
 	}
 
 	var capturedFile string
@@ -450,7 +450,7 @@ func TestUnaryDryRunAutoIdempotencyAndExtraFlags(t *testing.T) {
 		clikit.OptionalArgs("display_name"),
 		clikit.Require("display_name"),
 		clikit.OutputFileFlag("save-to", "Write response to file"),
-		clikit.Prepare(func(_ context.Context, inv *clikit.Invocation, req *iamv1.CreateTeamRequest) error {
+		clikit.Prepare(func(_ context.Context, inv *clikit.Invocation, req *iamv1.CreateTenantRequest) error {
 			capturedFile = inv.String("save-to")
 			if req.GetSlug() == "" {
 				req.Slug = strings.ToLower(req.GetDisplayName())
@@ -505,8 +505,8 @@ func TestUnaryAutoIdempotencyKeyAndReadOnlyNoDryRun(t *testing.T) {
 
 	// Verify ReadOnly suppresses automatic --dry-run unless SupportsDryRun is set.
 	fakeClient := func(context.Context, *clikit.Invocation) (struct{}, error) { return struct{}{}, nil }
-	fakeList := func(_ struct{}, _ context.Context, _ *iamv1.ListTeamMembersRequest) (*iamv1.ListTeamMembersResponse, error) {
-		return &iamv1.ListTeamMembersResponse{}, nil
+	fakeList := func(_ struct{}, _ context.Context, _ *iamv1.ListTenantMembersRequest) (*iamv1.ListTenantMembersResponse, error) {
+		return &iamv1.ListTenantMembersResponse{}, nil
 	}
 	roCmd := clikit.Unary("list", "List", fakeClient, fakeList, clikit.Annotate(clikit.Annotations{ReadOnly: true}))
 	for _, f := range roCmd.Flags {
@@ -517,9 +517,9 @@ func TestUnaryAutoIdempotencyKeyAndReadOnlyNoDryRun(t *testing.T) {
 
 	// Verify AutoIdempotencyKey populates unset idempotency_key and preserves explicit values.
 	var gotKeys []string
-	fakeApply := func(_ struct{}, _ context.Context, req *idempotentReq) (*iamv1.CreateTeamResponse, error) {
+	fakeApply := func(_ struct{}, _ context.Context, req *idempotentReq) (*iamv1.CreateTenantResponse, error) {
 		gotKeys = append(gotKeys, req.getField("idempotency_key"))
-		return &iamv1.CreateTeamResponse{}, nil
+		return &iamv1.CreateTenantResponse{}, nil
 	}
 	var buf bytes.Buffer
 	app := clikit.NewApp("sample", "sample")
@@ -568,21 +568,21 @@ func TestUnaryPaginationMaxItemsAndTrueJSONLStreaming(t *testing.T) {
 	// 1. Test --all with natural completion (clears tokens), --cursor, and --max-items truncation.
 	var seenTokens []string
 	var seenPageSize int32
-	fakeMethod := func(_ struct{}, _ context.Context, req *iamv1.ListTeamMembersRequest) (*iamv1.ListTeamMembersResponse, error) {
+	fakeMethod := func(_ struct{}, _ context.Context, req *iamv1.ListTenantMembersRequest) (*iamv1.ListTenantMembersResponse, error) {
 		seenTokens = append(seenTokens, req.GetPageToken())
 		seenPageSize = req.GetPageSize()
 		switch req.GetPageToken() {
 		case "":
-			return &iamv1.ListTeamMembersResponse{
-				Items: []*iamv1.TeamMember{
+			return &iamv1.ListTenantMembersResponse{
+				Items: []*iamv1.TenantMember{
 					{UserId: "u_1", Email: "a@example.test", Role: "OWNER", JoinedAt: timestamppb.Now()},
 					{UserId: "u_2", Email: "b@example.test", Role: "MEMBER", JoinedAt: timestamppb.Now()},
 				},
 				NextPageToken: "cur_2",
 			}, nil
 		case "cur_2":
-			return &iamv1.ListTeamMembersResponse{
-				Items: []*iamv1.TeamMember{
+			return &iamv1.ListTenantMembersResponse{
+				Items: []*iamv1.TenantMember{
 					{UserId: "u_3", Email: "c@example.test", Role: "MEMBER", JoinedAt: timestamppb.Now()},
 					{UserId: "u_4", Email: "d@example.test", Role: "MEMBER", JoinedAt: timestamppb.Now()},
 				},
@@ -590,8 +590,8 @@ func TestUnaryPaginationMaxItemsAndTrueJSONLStreaming(t *testing.T) {
 				PrevPageToken: "cur_1",
 			}, nil
 		default:
-			return &iamv1.ListTeamMembersResponse{
-				Items: []*iamv1.TeamMember{
+			return &iamv1.ListTenantMembersResponse{
+				Items: []*iamv1.TenantMember{
 					{UserId: "u_5", Email: "e@example.test", Role: "MEMBER", JoinedAt: timestamppb.Now()},
 				},
 				PrevPageToken: "cur_2",
@@ -645,10 +645,10 @@ func TestUnaryPaginationMaxItemsAndTrueJSONLStreaming(t *testing.T) {
 	streamApp.Stdout = &streamBuf
 	streamApp.Stderr = io.Discard
 	page2SawPage1OnStdout := false
-	streamMethod := func(_ struct{}, _ context.Context, req *iamv1.ListTeamMembersRequest) (*iamv1.ListTeamMembersResponse, error) {
+	streamMethod := func(_ struct{}, _ context.Context, req *iamv1.ListTenantMembersRequest) (*iamv1.ListTenantMembersResponse, error) {
 		if req.GetPageToken() == "" {
-			return &iamv1.ListTeamMembersResponse{
-				Items: []*iamv1.TeamMember{
+			return &iamv1.ListTenantMembersResponse{
+				Items: []*iamv1.TenantMember{
 					{UserId: "u_stream_1", Email: "s1@example.test"},
 				},
 				NextPageToken: "p2",
@@ -656,8 +656,8 @@ func TestUnaryPaginationMaxItemsAndTrueJSONLStreaming(t *testing.T) {
 		}
 		// At the moment page 2 is requested, page 1 MUST already have been flushed to stdout!
 		page2SawPage1OnStdout = strings.Contains(streamBuf.String(), "u_stream_1")
-		return &iamv1.ListTeamMembersResponse{
-			Items: []*iamv1.TeamMember{
+		return &iamv1.ListTenantMembersResponse{
+			Items: []*iamv1.TenantMember{
 				{UserId: "u_stream_2", Email: "s2@example.test"},
 			},
 		}, nil
@@ -682,11 +682,11 @@ func TestUnaryConcurrentExecutionRaceSafe(t *testing.T) {
 	fakeClient := func(context.Context, *clikit.Invocation) (struct{}, error) { return struct{}{}, nil }
 	var mu sync.Mutex
 	seen := make(map[string]string)
-	fakeCreate := func(_ struct{}, _ context.Context, req *iamv1.CreateTeamRequest) (*iamv1.CreateTeamResponse, error) {
+	fakeCreate := func(_ struct{}, _ context.Context, req *iamv1.CreateTenantRequest) (*iamv1.CreateTenantResponse, error) {
 		mu.Lock()
 		seen[req.GetDisplayName()] = req.GetSlug()
 		mu.Unlock()
-		return &iamv1.CreateTeamResponse{}, nil
+		return &iamv1.CreateTenantResponse{}, nil
 	}
 
 	app := clikit.NewApp("sample", "sample")
@@ -737,9 +737,9 @@ func TestUnaryProtoEnumSchemaCompatibilityAndNonStringMaps(t *testing.T) {
 
 	fakeClient := func(context.Context, *clikit.Invocation) (struct{}, error) { return struct{}{}, nil }
 	var lastReq *enumAndMapReq
-	fakeCall := func(_ struct{}, _ context.Context, req *enumAndMapReq) (*iamv1.CreateTeamResponse, error) {
+	fakeCall := func(_ struct{}, _ context.Context, req *enumAndMapReq) (*iamv1.CreateTenantResponse, error) {
 		lastReq = req
-		return &iamv1.CreateTeamResponse{}, nil
+		return &iamv1.CreateTenantResponse{}, nil
 	}
 
 	var stdout, stderr bytes.Buffer

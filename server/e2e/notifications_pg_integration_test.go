@@ -45,14 +45,14 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 	pubSrv := app.Public
 
 	pubIAM := harness.NewPublicClients(pubSrv.Client(), pubSrv.URL)
-	carol := provisionTeamViaConnectRPC(t, pool, pubSrv.URL, pubIAM, "carol@acme.example.com", "Carol Acme", "acme-carol", "Acme Carol")
-	dave := provisionTeamViaConnectRPC(t, pool, pubSrv.URL, pubIAM, "dave@bravo.example.com", "Dave Bravo", "bravo-dave", "Bravo Dave")
+	carol := provisionTenantViaConnectRPC(t, pool, pubSrv.URL, pubIAM, "carol@acme.example.com", "Carol Acme", "acme-carol", "Acme Carol")
+	dave := provisionTenantViaConnectRPC(t, pool, pubSrv.URL, pubIAM, "dave@bravo.example.com", "Dave Bravo", "bravo-dave", "Bravo Dave")
 
 	carolUUID := carol.User.ID.UUID()
-	carolTeamUUID := carol.Team.ID.UUID()
-	carolTeamStr := carol.Team.ID.String()
+	carolTenantUUID := carol.Tenant.ID.UUID()
+	carolTenantStr := carol.Tenant.ID.String()
 	daveUUID := dave.User.ID.UUID()
-	daveTeamStr := dave.Team.ID.String()
+	daveTenantStr := dave.Tenant.ID.String()
 
 	notifClient := notificationsv1connect.NewNotificationServiceClient(rpckit.NewClient(pubSrv.Client(), pubSrv.URL))
 
@@ -61,7 +61,7 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 	// -------------------------------------------------------------------------
 	res1, err := asm.Notifications.InAppWriter().CreateInboxItem(ctx, notifpub.CreateInboxItemInput{
 		RecipientUserID: carolUUID,
-		ScopeTeamID:     &carolTeamUUID,
+		ScopeTenantID:   &carolTenantUUID,
 		Category:        notifpub.CategoryOperational,
 		DedupKey:        "ops:monthly-summary:2026-12",
 		Severity:        notifpub.SeverityInfo,
@@ -75,7 +75,7 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 	}
 	resDup, err := asm.Notifications.InAppWriter().CreateInboxItem(ctx, notifpub.CreateInboxItemInput{
 		RecipientUserID: carolUUID,
-		ScopeTeamID:     &carolTeamUUID,
+		ScopeTenantID:   &carolTenantUUID,
 		Category:        notifpub.CategoryOperational,
 		DedupKey:        "ops:monthly-summary:2026-12",
 		Severity:        notifpub.SeverityInfo,
@@ -114,7 +114,7 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 	}
 
 	// -------------------------------------------------------------------------
-	// 2. 4NF Preferences: Global vs Team Inheritance, OptOutRequired, Fail-Closed Membership, Reset
+	// 2. 4NF Preferences: Global vs Tenant Inheritance, OptOutRequired, Fail-Closed Membership, Reset
 	// -------------------------------------------------------------------------
 	// Required SECURITY category cannot be disabled.
 	_, mandErr := notifClient.UpdatePreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.UpdatePreferencesRequest{
@@ -126,11 +126,11 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 	})
 	harness.AssertCode(t, mandErr, connect.CodeInvalidArgument, notifpub.CodeMandatoryCategory)
 
-	// Fail-closed team membership check: Carol cannot access Dave's team preferences.
-	_, crossTeamPrefErr := notifClient.GetPreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.GetPreferencesRequest{
-		ScopeTeamId: &daveTeamStr,
+	// Fail-closed tenant membership check: Carol cannot access Dave's tenant preferences.
+	_, crossTenantPrefErr := notifClient.GetPreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.GetPreferencesRequest{
+		ScopeTenantId: &daveTenantStr,
 	})
-	harness.AssertCode(t, crossTeamPrefErr, connect.CodePermissionDenied, "")
+	harness.AssertCode(t, crossTenantPrefErr, connect.CodePermissionDenied, "")
 
 	// Disable ACCOUNT/in_app globally -> global ACCOUNT inbox item skipped by preference.
 	updGlobal, err := notifClient.UpdatePreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.UpdatePreferencesRequest{
@@ -158,9 +158,9 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 		t.Fatalf("expected SKIPPED_BY_PREFERENCE, got res=%+v err=%v", skippedRes, err)
 	}
 
-	// Re-enable ACCOUNT/in_app at Carol's team scope -> team-scoped ACCOUNT item persists.
-	updTeam, err := notifClient.UpdatePreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.UpdatePreferencesRequest{
-		ScopeTeamId: &carolTeamStr,
+	// Re-enable ACCOUNT/in_app at Carol's tenant scope -> tenant-scoped ACCOUNT item persists.
+	updTenant, err := notifClient.UpdatePreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.UpdatePreferencesRequest{
+		ScopeTenantId: &carolTenantStr,
 		Patches: []*notificationsv1.ChannelPreferencePatch{{
 			Category: string(notifpub.CategoryAccount),
 			Channel:  string(notifpub.ChannelInApp),
@@ -168,35 +168,35 @@ func TestNotificationsPersonalInboxAnd4NFPreferencesPG18Integration(t *testing.T
 		}},
 	})
 	if err != nil {
-		t.Fatalf("UpdatePreferences(team ACCOUNT in_app=true): %v", err)
+		t.Fatalf("UpdatePreferences(tenant ACCOUNT in_app=true): %v", err)
 	}
-	assertE2EInAppPref(t, updTeam.GetPreferences(), string(notifpub.CategoryAccount), true, false)
+	assertE2EInAppPref(t, updTenant.GetPreferences(), string(notifpub.CategoryAccount), true, false)
 
-	teamAllowedRes, err := asm.Notifications.InAppWriter().CreateInboxItem(ctx, notifpub.CreateInboxItemInput{
+	tenantAllowedRes, err := asm.Notifications.InAppWriter().CreateInboxItem(ctx, notifpub.CreateInboxItemInput{
 		RecipientUserID: carolUUID,
-		ScopeTeamID:     &carolTeamUUID,
+		ScopeTenantID:   &carolTenantUUID,
 		Category:        notifpub.CategoryAccount,
 		Severity:        notifpub.SeverityInfo,
 		Locale:          notifpub.LocaleEnUS,
-		Title:           "Team account update",
-		Body:            "Allowed by team override",
+		Title:           "Tenant account update",
+		Body:            "Allowed by tenant override",
 	})
-	if err != nil || teamAllowedRes.Outcome != notifpub.InboxOutcomeCreated || teamAllowedRes.Item == nil {
-		t.Fatalf("expected team override item CREATED, got res=%+v err=%v", teamAllowedRes, err)
+	if err != nil || tenantAllowedRes.Outcome != notifpub.InboxOutcomeCreated || tenantAllowedRes.Item == nil {
+		t.Fatalf("expected tenant override item CREATED, got res=%+v err=%v", tenantAllowedRes, err)
 	}
 
-	// ResetPreferences at Carol's team scope falls back to global false (Inherited=true).
-	resetTeam, err := notifClient.ResetPreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.ResetPreferencesRequest{
-		ScopeTeamId: &carolTeamStr,
-		Category:    new(string(notifpub.CategoryAccount)),
+	// ResetPreferences at Carol's tenant scope falls back to global false (Inherited=true).
+	resetTenant, err := notifClient.ResetPreferences(customerContext(ctx, carol.SessionCookie, pubSrv.URL, ""), &notificationsv1.ResetPreferencesRequest{
+		ScopeTenantId: &carolTenantStr,
+		Category:      new(string(notifpub.CategoryAccount)),
 	})
 	if err != nil {
-		t.Fatalf("ResetPreferences(team ACCOUNT): %v", err)
+		t.Fatalf("ResetPreferences(tenant ACCOUNT): %v", err)
 	}
-	assertE2EInAppPref(t, resetTeam.GetPreferences(), string(notifpub.CategoryAccount), false, true)
+	assertE2EInAppPref(t, resetTenant.GetPreferences(), string(notifpub.CategoryAccount), false, true)
 
-	// Verify real IAM IsTeamMember authorization across non-owner MEMBER, removed member, and deleted team.
-	assertTeamScopedPreferenceMembershipEnforcement(t, pool, pubSrv.URL, pubIAM, notifClient, carol, dave)
+	// Verify real IAM IsTenantMember authorization across non-owner MEMBER, removed member, and deleted tenant.
+	assertTenantScopedPreferenceMembershipEnforcement(t, pool, pubSrv.URL, pubIAM, notifClient, carol, dave)
 
 	// -------------------------------------------------------------------------
 	// 3. Domain Events over River: iam.security.alert.v1 -> inbox & iam.user.deleted.v1 -> erasure
@@ -303,31 +303,31 @@ VALUES ($1, $2, $3, 'SYSTEM', 'INFO', 'en-US', 'Retired Snapshot Title', 'Retire
 	})
 
 	// -------------------------------------------------------------------------
-	// 5. Team-Deleted Orphan Cleanup via River & Periodic Retention TTL Purge
+	// 5. Tenant-Deleted Orphan Cleanup via River & Periodic Retention TTL Purge
 	// -------------------------------------------------------------------------
-	assertTeamDeletedCleanupAndRetentionPurge(t, app, adminRO, pubIAM)
+	assertTenantDeletedCleanupAndRetentionPurge(t, app, adminRO, pubIAM)
 }
 
-func assertTeamDeletedCleanupAndRetentionPurge(t *testing.T, app *harness.OSSApp, adminRO *db.Pool, pubIAM harness.PublicClients) {
+func assertTenantDeletedCleanupAndRetentionPurge(t *testing.T, app *harness.OSSApp, adminRO *db.Pool, pubIAM harness.PublicClients) {
 	t.Helper()
 	ctx := t.Context()
 	pool := app.Deps.Pool
 	asm := app.Assembly
 
-	doomed := provisionTeamViaConnectRPC(t, pool, app.Public.URL, pubIAM, "grace-doomed@acme.example.com", "Grace Doomed", "acme-doomed", "Acme Doomed")
+	doomed := provisionTenantViaConnectRPC(t, pool, app.Public.URL, pubIAM, "grace-doomed@acme.example.com", "Grace Doomed", "acme-doomed", "Acme Doomed")
 	doomedUserUUID := doomed.User.ID.UUID()
-	doomedTeamUUID := doomed.Team.ID.UUID()
+	doomedTenantUUID := doomed.Tenant.ID.UUID()
 
 	if _, err := asm.Notifications.InAppWriter().CreateInboxItem(ctx, notifpub.CreateInboxItemInput{
 		RecipientUserID: doomedUserUUID,
-		ScopeTeamID:     &doomedTeamUUID,
-		Category:        notifpub.CategoryTeam,
+		ScopeTenantID:   &doomedTenantUUID,
+		Category:        notifpub.CategoryTenant,
 		Severity:        notifpub.SeverityInfo,
 		Locale:          notifpub.LocaleEnUS,
-		Title:           "Doomed team notice",
-		Body:            "Should be cleaned up on iam.team.deleted.v1",
+		Title:           "Doomed tenant notice",
+		Body:            "Should be cleaned up on iam.tenant.deleted.v1",
 	}); err != nil {
-		t.Fatalf("seed doomed team inbox item: %v", err)
+		t.Fatalf("seed doomed tenant inbox item: %v", err)
 	}
 	if _, err := asm.Notifications.InAppWriter().CreateInboxItem(ctx, notifpub.CreateInboxItemInput{
 		RecipientUserID: doomedUserUUID,
@@ -335,42 +335,42 @@ func assertTeamDeletedCleanupAndRetentionPurge(t *testing.T, app *harness.OSSApp
 		Severity:        notifpub.SeverityInfo,
 		Locale:          notifpub.LocaleEnUS,
 		Title:           "Global surviving notice",
-		Body:            "Must survive team deletion",
+		Body:            "Must survive tenant deletion",
 	}); err != nil {
 		t.Fatalf("seed surviving global inbox item: %v", err)
 	}
-	if err := asm.Notifications.ChannelPreferenceWriter().SetChannelEnabled(ctx, doomedUserUUID, &doomedTeamUUID, notifpub.CategoryTeam, notifpub.ChannelInApp, false); err != nil {
-		t.Fatalf("seed doomed team preference: %v", err)
+	if err := asm.Notifications.ChannelPreferenceWriter().SetChannelEnabled(ctx, doomedUserUUID, &doomedTenantUUID, notifpub.CategoryTenant, notifpub.ChannelInApp, false); err != nil {
+		t.Fatalf("seed doomed tenant preference: %v", err)
 	}
 	if err := asm.Notifications.ChannelPreferenceWriter().SetChannelEnabled(ctx, doomedUserUUID, nil, notifpub.CategoryAccount, notifpub.ChannelInApp, false); err != nil {
 		t.Fatalf("seed surviving global preference: %v", err)
 	}
 
-	if pubErr := pool.WithinTeamTx(ctx, doomedTeamUUID, nil, func(txCtx context.Context, tx db.Tx) error {
+	if pubErr := pool.WithinTenantTx(ctx, doomedTenantUUID, nil, func(txCtx context.Context, tx db.Tx) error {
 		return asm.Publisher.PublishTx(txCtx, tx, events.Envelope{
-			ID:      uuid.NewV7(),
-			Source:  iampub.EventSource,
-			Type:    iampub.EventTeamDeletedV1,
-			Scope:   events.ScopeTenant,
-			TeamID:  doomedTeamUUID,
-			Subject: doomed.Team.ID.String(),
-			Data: iampub.TeamDeletedV1{
-				TeamID:    doomedTeamUUID,
+			ID:       uuid.NewV7(),
+			Source:   iampub.EventSource,
+			Type:     iampub.EventTenantDeletedV1,
+			Scope:    events.ScopeTenant,
+			TenantID: doomedTenantUUID,
+			Subject:  doomed.Tenant.ID.String(),
+			Data: iampub.TenantDeletedV1{
+				TenantID:  doomedTenantUUID,
 				DeletedAt: time.Now().UTC(),
 			},
 		})
 	}); pubErr != nil {
-		t.Fatalf("publish iam.team.deleted.v1: %v", pubErr)
+		t.Fatalf("publish iam.tenant.deleted.v1: %v", pubErr)
 	}
 
-	harness.Eventually(t, "doomed team inbox items and preferences cleaned up via River", func() bool {
+	harness.Eventually(t, "doomed tenant inbox items and preferences cleaned up via River", func() bool {
 		var doomedItems, doomedPrefs int
-		_ = adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_inbox_items WHERE scope_team_id = $1`, doomedTeamUUID).Scan(&doomedItems)
-		_ = adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_preferences WHERE scope_team_id = $1`, doomedTeamUUID).Scan(&doomedPrefs)
+		_ = adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_inbox_items WHERE scope_tenant_id = $1`, doomedTenantUUID).Scan(&doomedItems)
+		_ = adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_preferences WHERE scope_tenant_id = $1`, doomedTenantUUID).Scan(&doomedPrefs)
 		return doomedItems == 0 && doomedPrefs == 0
 	})
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_inbox_items WHERE recipient_user_id = $1 AND scope_team_id IS NULL`, doomedUserUUID), 1)
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_preferences WHERE user_id = $1 AND scope_team_id IS NULL`, doomedUserUUID), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_inbox_items WHERE recipient_user_id = $1 AND scope_tenant_id IS NULL`, doomedUserUUID), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_preferences WHERE user_id = $1 AND scope_tenant_id IS NULL`, doomedUserUUID), 1)
 
 	// Periodic Inbox Retention TTL Purge via Worker Registry (role_worker + WithinGlobalTx).
 	agedID := uuid.NewV7()
@@ -414,7 +414,7 @@ VALUES ($1, $2, $3, 'SYSTEM', 'INFO', 'en-US', 'Aged item', 'Older than 90d rete
 		t.Fatalf("RunPeriodic(%s): %v", notifications.PeriodicInboxPurgeID, runErr)
 	}
 	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_inbox_items WHERE id = $1`, agedID), 0)
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_inbox_items WHERE recipient_user_id = $1 AND scope_team_id IS NULL`, doomedUserUUID), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.notif_inbox_items WHERE recipient_user_id = $1 AND scope_tenant_id IS NULL`, doomedUserUUID), 1)
 }
 
 func assertE2EInAppPref(
@@ -442,33 +442,33 @@ func assertE2EInAppPref(
 	t.Fatalf("preference (%s, %s) not found", category, channel)
 }
 
-func assertTeamScopedPreferenceMembershipEnforcement(
+func assertTenantScopedPreferenceMembershipEnforcement(
 	t *testing.T,
 	pool *db.Pool,
 	pubURL string,
 	pubIAM harness.PublicClients,
 	notifClient notificationsv1connect.NotificationServiceClient,
-	ownerTeam, otherTeam bootstrappedTeam,
+	ownerTenant, otherTenant bootstrappedTenant,
 ) {
 	t.Helper()
 	ctx := t.Context()
-	teamUUID := ownerTeam.Team.ID.UUID()
-	teamStr := ownerTeam.Team.ID.String()
+	tenantUUID := ownerTenant.Tenant.ID.UUID()
+	tenantStr := ownerTenant.Tenant.ID.String()
 
-	// 1. Add non-owner MEMBER (Eve) to ownerTeam.
+	// 1. Add non-owner MEMBER (Eve) to ownerTenant.
 	eve := insertTestUser(t, pool, "eve-member@acme.example.com", "Eve Member")
 	eveCookie := harness.IssueCustomerSessionCookie(t, pool, eve.ID, iampub.LocalSessionCookieName)
 	addTx, err := pool.RawPool().Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin add member tx: %v", err)
 	}
-	if _, setErr := addTx.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, teamUUID.String()); setErr != nil {
+	if _, setErr := addTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantUUID.String()); setErr != nil {
 		_ = addTx.Rollback(ctx)
-		t.Fatalf("set_config app.team_id: %v", setErr)
+		t.Fatalf("set_config app.tenant_id: %v", setErr)
 	}
 	if _, insErr := addTx.Exec(ctx, `
-INSERT INTO public.iam_team_members (team_id, user_id, role, joined_at)
-VALUES ($1, $2, 'MEMBER', $3)`, teamUUID, eve.ID.UUID(), time.Now().UTC()); insErr != nil {
+INSERT INTO public.iam_tenant_members (tenant_id, user_id, role, joined_at)
+VALUES ($1, $2, 'MEMBER', $3)`, tenantUUID, eve.ID.UUID(), time.Now().UTC()); insErr != nil {
 		_ = addTx.Rollback(ctx)
 		t.Fatalf("insert non-owner member: %v", insErr)
 	}
@@ -476,9 +476,9 @@ VALUES ($1, $2, 'MEMBER', $3)`, teamUUID, eve.ID.UUID(), time.Now().UTC()); insE
 		t.Fatalf("commit add member tx: %v", commitErr)
 	}
 
-	// 2. Non-owner MEMBER succeeds on Get/Update/ResetPreferences WITHOUT X-Team-Id header (AUTH_SCOPE_ACCOUNT).
+	// 2. Non-owner MEMBER succeeds on Get/Update/ResetPreferences WITHOUT X-Tenant-Id header (AUTH_SCOPE_ACCOUNT).
 	getMemberResp, err := notifClient.GetPreferences(customerContext(ctx, eveCookie, pubURL, ""), &notificationsv1.GetPreferencesRequest{
-		ScopeTeamId: &teamStr,
+		ScopeTenantId: &tenantStr,
 	})
 	if err != nil {
 		t.Fatalf("GetPreferences(non-owner MEMBER) failed: %v", err)
@@ -487,7 +487,7 @@ VALUES ($1, $2, 'MEMBER', $3)`, teamUUID, eve.ID.UUID(), time.Now().UTC()); insE
 	assertE2EInAppPref(t, getMemberResp.GetPreferences(), string(notifpub.CategorySecurity), true, true)
 
 	updMemberResp, err := notifClient.UpdatePreferences(customerContext(ctx, eveCookie, pubURL, ""), &notificationsv1.UpdatePreferencesRequest{
-		ScopeTeamId: &teamStr,
+		ScopeTenantId: &tenantStr,
 		Patches: []*notificationsv1.ChannelPreferencePatch{{
 			Category: string(notifpub.CategoryAccount),
 			Channel:  string(notifpub.ChannelInApp),
@@ -500,17 +500,17 @@ VALUES ($1, $2, 'MEMBER', $3)`, teamUUID, eve.ID.UUID(), time.Now().UTC()); insE
 	assertE2EInAppPref(t, updMemberResp.GetPreferences(), string(notifpub.CategoryAccount), false, false)
 
 	resetMemberResp, err := notifClient.ResetPreferences(customerContext(ctx, eveCookie, pubURL, ""), &notificationsv1.ResetPreferencesRequest{
-		ScopeTeamId: &teamStr,
-		Category:    new(string(notifpub.CategoryAccount)),
+		ScopeTenantId: &tenantStr,
+		Category:      new(string(notifpub.CategoryAccount)),
 	})
 	if err != nil {
 		t.Fatalf("ResetPreferences(non-owner MEMBER) failed: %v", err)
 	}
 	assertE2EInAppPref(t, resetMemberResp.GetPreferences(), string(notifpub.CategoryAccount), true, true)
 
-	// 3. Non-member (otherTeam's owner) gets PERMISSION_DENIED on team-scoped preferences.
-	_, nonMemberErr := notifClient.UpdatePreferences(customerContext(ctx, otherTeam.SessionCookie, pubURL, ""), &notificationsv1.UpdatePreferencesRequest{
-		ScopeTeamId: &teamStr,
+	// 3. Non-member (otherTenant's owner) gets PERMISSION_DENIED on tenant-scoped preferences.
+	_, nonMemberErr := notifClient.UpdatePreferences(customerContext(ctx, otherTenant.SessionCookie, pubURL, ""), &notificationsv1.UpdatePreferencesRequest{
+		ScopeTenantId: &tenantStr,
 		Patches: []*notificationsv1.ChannelPreferencePatch{{
 			Category: string(notifpub.CategoryAccount),
 			Channel:  string(notifpub.ChannelInApp),
@@ -519,18 +519,18 @@ VALUES ($1, $2, 'MEMBER', $3)`, teamUUID, eve.ID.UUID(), time.Now().UTC()); insE
 	})
 	harness.AssertCode(t, nonMemberErr, connect.CodePermissionDenied, "")
 
-	// 4. Remove Eve from ownerTeam -> immediate PERMISSION_DENIED on Get/UpdatePreferences.
-	if _, remErr := pubIAM.RemoveTeamMember(customerContext(ctx, ownerTeam.SessionCookie, pubURL, teamStr), &iamv1.RemoveTeamMemberRequest{
+	// 4. Remove Eve from ownerTenant -> immediate PERMISSION_DENIED on Get/UpdatePreferences.
+	if _, remErr := pubIAM.RemoveTenantMember(customerContext(ctx, ownerTenant.SessionCookie, pubURL, tenantStr), &iamv1.RemoveTenantMemberRequest{
 		UserId: eve.ID.String(),
 	}); remErr != nil {
-		t.Fatalf("RemoveTeamMember(eve): %v", remErr)
+		t.Fatalf("RemoveTenantMember(eve): %v", remErr)
 	}
 	_, removedGetErr := notifClient.GetPreferences(customerContext(ctx, eveCookie, pubURL, ""), &notificationsv1.GetPreferencesRequest{
-		ScopeTeamId: &teamStr,
+		ScopeTenantId: &tenantStr,
 	})
 	harness.AssertCode(t, removedGetErr, connect.CodePermissionDenied, "")
 	_, removedUpdErr := notifClient.UpdatePreferences(customerContext(ctx, eveCookie, pubURL, ""), &notificationsv1.UpdatePreferencesRequest{
-		ScopeTeamId: &teamStr,
+		ScopeTenantId: &tenantStr,
 		Patches: []*notificationsv1.ChannelPreferencePatch{{
 			Category: string(notifpub.CategoryAccount),
 			Channel:  string(notifpub.ChannelInApp),
@@ -539,27 +539,27 @@ VALUES ($1, $2, 'MEMBER', $3)`, teamUUID, eve.ID.UUID(), time.Now().UTC()); insE
 	})
 	harness.AssertCode(t, removedUpdErr, connect.CodePermissionDenied, "")
 
-	// 5. Deleted/inactive team denies even its primary owner on team-scoped preferences.
-	ephemeral := provisionTeamViaConnectRPC(t, pool, pubURL, pubIAM, "frank-deleted@acme.example.com", "Frank Ephemeral", "acme-ephemeral", "Acme Ephemeral")
-	ephemeralTeamStr := ephemeral.Team.ID.String()
+	// 5. Deleted/inactive tenant denies even its primary owner on tenant-scoped preferences.
+	ephemeral := provisionTenantViaConnectRPC(t, pool, pubURL, pubIAM, "frank-deleted@acme.example.com", "Frank Ephemeral", "acme-ephemeral", "Acme Ephemeral")
+	ephemeralTenantStr := ephemeral.Tenant.ID.String()
 	delTx, delTxErr := pool.RawPool().Begin(ctx)
 	if delTxErr != nil {
-		t.Fatalf("begin mark ephemeral team DELETED tx: %v", delTxErr)
+		t.Fatalf("begin mark ephemeral tenant DELETED tx: %v", delTxErr)
 	}
-	if _, setErr := delTx.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, ephemeral.Team.ID.UUID().String()); setErr != nil {
+	if _, setErr := delTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, ephemeral.Tenant.ID.UUID().String()); setErr != nil {
 		_ = delTx.Rollback(ctx)
-		t.Fatalf("set_config app.team_id: %v", setErr)
+		t.Fatalf("set_config app.tenant_id: %v", setErr)
 	}
-	tag, delErr := delTx.Exec(ctx, `UPDATE public.iam_teams SET status = 'DELETED' WHERE id = $1`, ephemeral.Team.ID.UUID())
+	tag, delErr := delTx.Exec(ctx, `UPDATE public.iam_tenants SET status = 'DELETED' WHERE id = $1`, ephemeral.Tenant.ID.UUID())
 	if delErr != nil || tag.RowsAffected() != 1 {
 		_ = delTx.Rollback(ctx)
-		t.Fatalf("mark ephemeral team DELETED: rows=%d err=%v", tag.RowsAffected(), delErr)
+		t.Fatalf("mark ephemeral tenant DELETED: rows=%d err=%v", tag.RowsAffected(), delErr)
 	}
 	if commitErr := delTx.Commit(ctx); commitErr != nil {
-		t.Fatalf("commit mark ephemeral team DELETED tx: %v", commitErr)
+		t.Fatalf("commit mark ephemeral tenant DELETED tx: %v", commitErr)
 	}
-	_, deletedTeamErr := notifClient.GetPreferences(customerContext(ctx, ephemeral.SessionCookie, pubURL, ""), &notificationsv1.GetPreferencesRequest{
-		ScopeTeamId: &ephemeralTeamStr,
+	_, deletedTenantErr := notifClient.GetPreferences(customerContext(ctx, ephemeral.SessionCookie, pubURL, ""), &notificationsv1.GetPreferencesRequest{
+		ScopeTenantId: &ephemeralTenantStr,
 	})
-	harness.AssertCode(t, deletedTeamErr, connect.CodePermissionDenied, "")
+	harness.AssertCode(t, deletedTenantErr, connect.CodePermissionDenied, "")
 }

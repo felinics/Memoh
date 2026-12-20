@@ -14,43 +14,43 @@ import (
 )
 
 var (
-	// ErrInvalidTeamRole indicates a team role specification is missing a canonical name or references an unknown role.
-	ErrInvalidTeamRole = errors.New("iam spi: invalid team role")
-	// ErrDuplicateTeamRole indicates a team role name has already been registered.
-	ErrDuplicateTeamRole = errors.New("iam spi: team role already registered")
+	// ErrInvalidTenantRole indicates a tenant role specification is missing a canonical name or references an unknown role.
+	ErrInvalidTenantRole = errors.New("iam spi: invalid tenant role")
+	// ErrDuplicateTenantRole indicates a tenant role name has already been registered.
+	ErrDuplicateTenantRole = errors.New("iam spi: tenant role already registered")
 	// ErrOwnerRoleInvariant indicates an attempt to register iampub.RoleOwner without ownership privileges.
 	ErrOwnerRoleInvariant = errors.New("iam spi: OWNER role must preserve ownership invariant")
 )
 
-// TeamRoleSpec describes one team membership role registered in a TeamRolePolicy.
-type TeamRoleSpec struct {
-	// Role is the canonical uppercase team role identifier (for example OWNER, ADMIN, MEMBER, or a custom role).
+// TenantRoleSpec describes one tenant membership role registered in a TenantRolePolicy.
+type TenantRoleSpec struct {
+	// Role is the canonical uppercase tenant role identifier (for example OWNER, ADMIN, MEMBER, or a custom role).
 	Role iampub.Role
 	// Permissions lists the baseline tenant-scoped permissions granted to members holding this role.
 	Permissions []authctx.Permission
-	// IsOwner reports whether this role satisfies the team ownership invariant (always true for iampub.RoleOwner).
+	// IsOwner reports whether this role satisfies the tenant ownership invariant (always true for iampub.RoleOwner).
 	IsOwner bool
 }
 
-// TeamRolePolicy is an open-set, concurrency-safe registry of team membership roles
+// TenantRolePolicy is an open-set, concurrency-safe registry of tenant membership roles
 // that strictly preserves the iampub.RoleOwner ownership invariant.
-type TeamRolePolicy struct {
+type TenantRolePolicy struct {
 	mu    sync.RWMutex
-	roles map[iampub.Role]TeamRoleSpec
+	roles map[iampub.Role]TenantRoleSpec
 }
 
 // PermissionContributor contributes additional RBAC permissions into the customer IAM policy matrix.
 type PermissionContributor interface {
-	// ExtraTeamPermissions returns additional tenant-scoped permissions granted to role.
-	ExtraTeamPermissions(role iampub.Role) []authctx.Permission
+	// ExtraTenantPermissions returns additional tenant-scoped permissions granted to role.
+	ExtraTenantPermissions(role iampub.Role) []authctx.Permission
 	// ExtraAccountPermissions returns additional account-scoped permissions granted to customer sessions.
 	ExtraAccountPermissions() []authctx.Permission
-	// SuspendedLifelinePermissions returns additional tenant permissions allowed while a team is suspended.
+	// SuspendedLifelinePermissions returns additional tenant permissions allowed while a tenant is suspended.
 	SuspendedLifelinePermissions() []authctx.Permission
 }
 
 type staticPermissionContributor struct {
-	teamRoles         map[iampub.Role][]authctx.Permission
+	tenantRoles       map[iampub.Role][]authctx.Permission
 	accountPerms      []authctx.Permission
 	suspendedLifeline []authctx.Permission
 }
@@ -59,9 +59,9 @@ type mergedPermissionContributor struct {
 	contributors []PermissionContributor
 }
 
-// NewTeamRolePolicy constructs a TeamRolePolicy and registers any initial specs.
-func NewTeamRolePolicy(specs ...TeamRoleSpec) (*TeamRolePolicy, error) {
-	p := &TeamRolePolicy{roles: make(map[iampub.Role]TeamRoleSpec, len(specs))}
+// NewTenantRolePolicy constructs a TenantRolePolicy and registers any initial specs.
+func NewTenantRolePolicy(specs ...TenantRoleSpec) (*TenantRolePolicy, error) {
+	p := &TenantRolePolicy{roles: make(map[iampub.Role]TenantRoleSpec, len(specs))}
 	for _, spec := range specs {
 		if err := p.Register(spec); err != nil {
 			return nil, err
@@ -70,11 +70,11 @@ func NewTeamRolePolicy(specs ...TeamRoleSpec) (*TeamRolePolicy, error) {
 	return p, nil
 }
 
-// Register adds a team role specification to the policy while preserving the OWNER invariant.
-func (p *TeamRolePolicy) Register(spec TeamRoleSpec) error {
+// Register adds a tenant role specification to the policy while preserving the OWNER invariant.
+func (p *TenantRolePolicy) Register(spec TenantRoleSpec) error {
 	role := iampub.Role(normalizeRoleName(string(spec.Role)))
 	if role == "" {
-		return fmt.Errorf("%w: empty role name", ErrInvalidTeamRole)
+		return fmt.Errorf("%w: empty role name", ErrInvalidTenantRole)
 	}
 	if role == iampub.RoleOwner && !spec.IsOwner {
 		return ErrOwnerRoleInvariant
@@ -85,27 +85,27 @@ func (p *TeamRolePolicy) Register(spec TeamRoleSpec) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if _, exists := p.roles[role]; exists {
-		return fmt.Errorf("%w: %q", ErrDuplicateTeamRole, role)
+		return fmt.Errorf("%w: %q", ErrDuplicateTenantRole, role)
 	}
 	p.roles[role] = spec
 	return nil
 }
 
 // MustRegister registers spec and panics if registration fails.
-func (p *TeamRolePolicy) MustRegister(spec TeamRoleSpec) {
+func (p *TenantRolePolicy) MustRegister(spec TenantRoleSpec) {
 	if err := p.Register(spec); err != nil {
 		panic(err)
 	}
 }
 
-// GrantPermissions appends deduplicated permissions to an already-registered team role.
-func (p *TeamRolePolicy) GrantPermissions(role iampub.Role, perms ...authctx.Permission) error {
+// GrantPermissions appends deduplicated permissions to an already-registered tenant role.
+func (p *TenantRolePolicy) GrantPermissions(role iampub.Role, perms ...authctx.Permission) error {
 	name := iampub.Role(normalizeRoleName(string(role)))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	spec, ok := p.roles[name]
 	if !ok {
-		return fmt.Errorf("%w: %q", ErrInvalidTeamRole, role)
+		return fmt.Errorf("%w: %q", ErrInvalidTenantRole, role)
 	}
 	spec.Permissions = appendUniquePerms(spec.Permissions, perms)
 	p.roles[name] = spec
@@ -113,7 +113,7 @@ func (p *TeamRolePolicy) GrantPermissions(role iampub.Role, perms ...authctx.Per
 }
 
 // Valid reports whether role is registered in p.
-func (p *TeamRolePolicy) Valid(role iampub.Role) bool {
+func (p *TenantRolePolicy) Valid(role iampub.Role) bool {
 	if p == nil {
 		return false
 	}
@@ -124,8 +124,8 @@ func (p *TeamRolePolicy) Valid(role iampub.Role) bool {
 	return ok
 }
 
-// IsOwnerRole reports whether role satisfies the team ownership invariant.
-func (p *TeamRolePolicy) IsOwnerRole(role iampub.Role) bool {
+// IsOwnerRole reports whether role satisfies the tenant ownership invariant.
+func (p *TenantRolePolicy) IsOwnerRole(role iampub.Role) bool {
 	name := iampub.Role(normalizeRoleName(string(role)))
 	if name == iampub.RoleOwner {
 		return true
@@ -140,7 +140,7 @@ func (p *TeamRolePolicy) IsOwnerRole(role iampub.Role) bool {
 }
 
 // Permissions returns a defensive copy of the permissions granted to role.
-func (p *TeamRolePolicy) Permissions(role iampub.Role) []authctx.Permission {
+func (p *TenantRolePolicy) Permissions(role iampub.Role) []authctx.Permission {
 	if p == nil {
 		return nil
 	}
@@ -154,20 +154,20 @@ func (p *TeamRolePolicy) Permissions(role iampub.Role) []authctx.Permission {
 	return slices.Clone(spec.Permissions)
 }
 
-// List returns defensive copies of all registered team role specifications sorted by role name.
-func (p *TeamRolePolicy) List() []TeamRoleSpec {
+// List returns defensive copies of all registered tenant role specifications sorted by role name.
+func (p *TenantRolePolicy) List() []TenantRoleSpec {
 	if p == nil {
 		return nil
 	}
 	p.mu.RLock()
-	out := make([]TeamRoleSpec, 0, len(p.roles))
+	out := make([]TenantRoleSpec, 0, len(p.roles))
 	for _, spec := range p.roles {
 		spec.Permissions = slices.Clone(spec.Permissions)
 		out = append(out, spec)
 	}
 	p.mu.RUnlock()
 
-	slices.SortFunc(out, func(a, b TeamRoleSpec) int {
+	slices.SortFunc(out, func(a, b TenantRoleSpec) int {
 		return cmp.Compare(a.Role, b.Role)
 	})
 	return out
@@ -176,13 +176,13 @@ func (p *TeamRolePolicy) List() []TeamRoleSpec {
 // FromRolePermissionSet adapts a kernel app.RolePermissionSet into a PermissionContributor.
 func FromRolePermissionSet(set app.RolePermissionSet) PermissionContributor {
 	c := &staticPermissionContributor{
-		teamRoles:         make(map[iampub.Role][]authctx.Permission, len(set.TenantRoles)),
+		tenantRoles:       make(map[iampub.Role][]authctx.Permission, len(set.TenantRoles)),
 		accountPerms:      dedupePermissions(set.AccountPerms),
 		suspendedLifeline: dedupePermissions(set.SuspendedLifeline),
 	}
 	for role, perms := range set.TenantRoles {
 		if norm := iampub.Role(normalizeRoleName(role)); norm != "" {
-			c.teamRoles[norm] = appendUniquePerms(c.teamRoles[norm], perms)
+			c.tenantRoles[norm] = appendUniquePerms(c.tenantRoles[norm], perms)
 		}
 	}
 	return c
@@ -210,8 +210,8 @@ func MergePermissionContributors(contributors ...PermissionContributor) Permissi
 	return merged
 }
 
-func (c *staticPermissionContributor) ExtraTeamPermissions(role iampub.Role) []authctx.Permission {
-	return slices.Clone(c.teamRoles[iampub.Role(normalizeRoleName(string(role)))])
+func (c *staticPermissionContributor) ExtraTenantPermissions(role iampub.Role) []authctx.Permission {
+	return slices.Clone(c.tenantRoles[iampub.Role(normalizeRoleName(string(role)))])
 }
 
 func (c *staticPermissionContributor) ExtraAccountPermissions() []authctx.Permission {
@@ -222,10 +222,10 @@ func (c *staticPermissionContributor) SuspendedLifelinePermissions() []authctx.P
 	return slices.Clone(c.suspendedLifeline)
 }
 
-func (m *mergedPermissionContributor) ExtraTeamPermissions(role iampub.Role) []authctx.Permission {
+func (m *mergedPermissionContributor) ExtraTenantPermissions(role iampub.Role) []authctx.Permission {
 	var out []authctx.Permission
 	for _, c := range m.contributors {
-		out = appendUniquePerms(out, c.ExtraTeamPermissions(role))
+		out = appendUniquePerms(out, c.ExtraTenantPermissions(role))
 	}
 	return out
 }

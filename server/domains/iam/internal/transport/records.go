@@ -73,8 +73,8 @@ func toProtoUser(u public.User) *iamv1.User {
 	}
 }
 
-func toProtoTeam(t public.Team) *iamv1.Team {
-	return &iamv1.Team{
+func toProtoTenant(t public.Tenant) *iamv1.Tenant {
+	return &iamv1.Tenant{
 		Id:          t.ID.String(),
 		Slug:        t.Slug,
 		DisplayName: t.DisplayName,
@@ -87,9 +87,9 @@ func toProtoTeam(t public.Team) *iamv1.Team {
 	}
 }
 
-func toProtoTeamMember(m public.TeamMember) *iamv1.TeamMember {
-	return &iamv1.TeamMember{
-		TeamId:      m.TeamID.String(),
+func toProtoTenantMember(m public.TenantMember) *iamv1.TenantMember {
+	return &iamv1.TenantMember{
+		TenantId:    m.TenantID.String(),
 		UserId:      m.UserID.String(),
 		Role:        string(m.Role),
 		JoinedAt:    timestamppb.New(m.JoinedAt),
@@ -99,8 +99,8 @@ func toProtoTeamMember(m public.TeamMember) *iamv1.TeamMember {
 	}
 }
 
-func toProtoMembership(m public.Membership) *iamv1.TeamMembership {
-	return &iamv1.TeamMembership{Team: toProtoTeam(m.Team), Member: toProtoTeamMember(m.Member)}
+func toProtoMembership(m public.Membership) *iamv1.TenantMembership {
+	return &iamv1.TenantMembership{Tenant: toProtoTenant(m.Tenant), Member: toProtoTenantMember(m.Member)}
 }
 
 func toProtoSession(s public.SessionView) *iamv1.Session {
@@ -110,9 +110,9 @@ func toProtoSession(s public.SessionView) *iamv1.Session {
 	}
 }
 
-func toProtoInvitation(i public.TeamInvitation) *iamv1.TeamInvitation {
-	msg := &iamv1.TeamInvitation{
-		Id: i.ID.String(), TeamId: i.TeamID.String(), Email: i.EmailNormalized, Role: string(i.Role), InvitedByUserId: i.InvitedByUserID.String(),
+func toProtoInvitation(i public.TenantInvitation) *iamv1.TenantInvitation {
+	msg := &iamv1.TenantInvitation{
+		Id: i.ID.String(), TenantId: i.TenantID.String(), Email: i.EmailNormalized, Role: string(i.Role), InvitedByUserId: i.InvitedByUserID.String(),
 		Status: string(i.Status), ExpiresAt: timestamppb.New(i.ExpiresAt), AcceptedByUserId: idString(i.AcceptedByUserID),
 		AcceptedAt: timestamp(i.AcceptedAt), CreatedAt: timestamppb.New(i.CreatedAt),
 	}
@@ -122,17 +122,17 @@ func toProtoInvitation(i public.TeamInvitation) *iamv1.TeamInvitation {
 	return msg
 }
 
-func toProtoTeamKey(k public.TeamAPIKey) *iamv1.TeamAPIKey {
-	return &iamv1.TeamAPIKey{
-		Id: public.FormatTeamAPIKeyID(k.ID), TeamId: k.TeamID.String(), Name: k.Name, KeyPrefix: k.KeyPrefix, Scopes: k.Scopes, Environment: k.Environment,
+func toProtoTenantKey(k public.TenantAPIKey) *iamv1.TenantAPIKey {
+	return &iamv1.TenantAPIKey{
+		Id: public.FormatTenantAPIKeyID(k.ID), TenantId: k.TenantID.String(), Name: k.Name, KeyPrefix: k.KeyPrefix, Scopes: k.Scopes, Environment: k.Environment,
 		CreatedByUserId: k.CreatedByUserID.String(), ExpiresAt: timestamp(k.ExpiresAt), GraceEndsAt: timestamp(k.GraceEndsAt),
-		RotatedFromId: formatOptionalUUID(k.RotatedFromID, public.FormatTeamAPIKeyID), LastUsedAt: timestamp(k.LastUsedAt), RevokedAt: timestamp(k.RevokedAt), CreatedAt: timestamppb.New(k.CreatedAt),
+		RotatedFromId: formatOptionalUUID(k.RotatedFromID, public.FormatTenantAPIKeyID), LastUsedAt: timestamp(k.LastUsedAt), RevokedAt: timestamp(k.RevokedAt), CreatedAt: timestamppb.New(k.CreatedAt),
 	}
 }
 
 func toProtoPAT(p public.PersonalAccessToken) *iamv1.PersonalAccessToken {
 	return &iamv1.PersonalAccessToken{
-		Id: public.FormatPersonalAccessTokenID(p.ID), UserId: p.UserID.String(), Name: p.Name, TokenPrefix: p.TokenPrefix, Scopes: p.Scopes, ScopedTeamId: idString(p.ScopedTeamID),
+		Id: public.FormatPersonalAccessTokenID(p.ID), UserId: p.UserID.String(), Name: p.Name, TokenPrefix: p.TokenPrefix, Scopes: p.Scopes, ScopedTenantId: idString(p.ScopedTenantID),
 		Environment: p.Environment, ExpiresAt: timestamppb.New(p.ExpiresAt), GraceEndsAt: timestamp(p.GraceEndsAt), RotatedFromId: formatOptionalUUID(p.RotatedFromID, public.FormatPersonalAccessTokenID),
 		LastUsedAt: timestamp(p.LastUsedAt), RevokedAt: timestamp(p.RevokedAt), CreatedAt: timestamppb.New(p.CreatedAt),
 	}
@@ -183,18 +183,18 @@ func fromProtoAcceptedLegalDocuments(items []*iamv1.AcceptedLegalDocument) []pub
 	return out
 }
 
-func toProtoSignupTeamMode(mode public.SignupTeamMode) iamv1.SignupTeamMode {
+func toProtoSignupTenantMode(mode public.SignupTenantMode) iamv1.SignupTenantMode {
 	switch mode {
-	case public.SignupTeamModeCreatePersonal:
-		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_CREATE_PERSONAL
-	case public.SignupTeamModeJoinInvitedTeam:
-		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM
-	case public.SignupTeamModeBootstrapInstance:
-		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE
-	case public.SignupTeamModeJoinDefaultTeam:
-		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM
+	case public.SignupTenantModeCreatePersonal:
+		return iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_CREATE_PERSONAL
+	case public.SignupTenantModeJoinInvitedTenant:
+		return iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_JOIN_INVITED_TENANT
+	case public.SignupTenantModeBootstrapInstance:
+		return iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE
+	case public.SignupTenantModeJoinDefaultTenant:
+		return iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_JOIN_DEFAULT_TENANT
 	default:
-		return iamv1.SignupTeamMode_SIGNUP_TEAM_MODE_UNSPECIFIED
+		return iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_UNSPECIFIED
 	}
 }
 
@@ -204,9 +204,9 @@ func toProtoPendingSignup(p public.PendingSignup) *iamv1.PendingSignup {
 		AuthMethod:             p.AuthMethod,
 		OauthProvider:          p.OAuthProvider,
 		SuggestedDisplayName:   p.SuggestedDisplayName,
-		SuggestedTeamName:      p.SuggestedTeamName,
-		TeamMode:               toProtoSignupTeamMode(p.TeamMode),
-		InvitedTeamName:        p.InvitedTeamName,
+		SuggestedTenantName:    p.SuggestedTenantName,
+		TenantMode:             toProtoSignupTenantMode(p.TenantMode),
+		InvitedTenantName:      p.InvitedTenantName,
 		InvitedRole:            string(p.InvitedRole),
 		Locale:                 p.Locale,
 		ReturnTo:               p.ReturnTo,
@@ -230,19 +230,19 @@ func sensitiveResponse[T any](ctx context.Context, msg *T) *T {
 	return noStore(ctx, msg)
 }
 
-func backfillWideEventAuth(ctx context.Context, plane authctx.Plane, actorID, teamID uuid.UUID) {
+func backfillWideEventAuth(ctx context.Context, plane authctx.Plane, actorID, tenantID uuid.UUID) {
 	we := telemetry.WideEventFromContext(ctx)
 	if we == nil {
 		return
 	}
-	var actorStr, teamStr string
+	var actorStr, tenantStr string
 	if actorID != uuid.Nil() {
 		actorStr = actorID.String()
 	}
-	if teamID != uuid.Nil() {
-		teamStr = teamID.String()
+	if tenantID != uuid.Nil() {
+		tenantStr = tenantID.String()
 	}
-	we.SetAuth(string(plane), actorStr, teamStr)
+	we.SetAuth(string(plane), actorStr, tenantStr)
 }
 
 func setCustomerSessionCookie(ctx context.Context, opts Options, token string, expires time.Time) {
@@ -405,48 +405,48 @@ func userActor(ctx context.Context) public.UserID {
 
 func customerUserPrincipal(ctx context.Context) (public.UserID, error) {
 	ac, ok := authctx.FromContext(ctx)
-	if !ok || ac.Plane != authctx.PlaneCustomer || ac.ActorID == uuid.Nil() || ac.CredentialKind == authctx.CredentialTeamAPIKey {
-		return public.UserID{}, apperr.New(apperr.KindPermissionDenied, public.CodeTeamForbidden, "a user principal is required")
+	if !ok || ac.Plane != authctx.PlaneCustomer || ac.ActorID == uuid.Nil() || ac.CredentialKind == authctx.CredentialTenantAPIKey {
+		return public.UserID{}, apperr.New(apperr.KindPermissionDenied, public.CodeTenantForbidden, "a user principal is required")
 	}
 	return public.UserIDFromUUID(ac.ActorID), nil
 }
 
-func teamActor(ctx context.Context) (public.TeamActor, error) {
-	ac, err := authctx.RequireTeam(ctx)
+func tenantActor(ctx context.Context) (public.TenantActor, error) {
+	ac, err := authctx.RequireTenant(ctx)
 	if err != nil {
-		return public.TeamActor{}, err
+		return public.TenantActor{}, err
 	}
-	return public.TeamActor{TeamID: public.TeamIDFromUUID(ac.TeamID), ActorID: public.UserIDFromUUID(ac.ActorID)}, nil
+	return public.TenantActor{TenantID: public.TenantIDFromUUID(ac.TenantID), ActorID: public.UserIDFromUUID(ac.ActorID)}, nil
 }
 
-func userTeamActor(ctx context.Context) (public.TeamActor, error) {
+func userTenantActor(ctx context.Context) (public.TenantActor, error) {
 	ac, _ := authctx.FromContext(ctx)
-	if ac.CredentialKind == authctx.CredentialTeamAPIKey {
-		return public.TeamActor{}, apperr.New(apperr.KindPermissionDenied, public.CodeTeamForbidden, "a user principal is required")
+	if ac.CredentialKind == authctx.CredentialTenantAPIKey {
+		return public.TenantActor{}, apperr.New(apperr.KindPermissionDenied, public.CodeTenantForbidden, "a user principal is required")
 	}
-	return teamActor(ctx)
+	return tenantActor(ctx)
 }
 
-func browserTeamActor(ctx context.Context) (public.TeamActor, error) {
-	ac, _ := authctx.FromContext(ctx)
-	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
-		return public.TeamActor{}, apperr.New(apperr.KindPermissionDenied, public.CodeTeamForbidden, "browser session is required")
-	}
-	return teamActor(ctx)
-}
-
-func keyMutationSessionActor(ctx context.Context) (public.TeamActor, uuid.UUID, error) {
+func browserTenantActor(ctx context.Context) (public.TenantActor, error) {
 	ac, _ := authctx.FromContext(ctx)
 	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
-		return public.TeamActor{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "browser session required to manage team keys")
+		return public.TenantActor{}, apperr.New(apperr.KindPermissionDenied, public.CodeTenantForbidden, "browser session is required")
+	}
+	return tenantActor(ctx)
+}
+
+func keyMutationSessionActor(ctx context.Context) (public.TenantActor, uuid.UUID, error) {
+	ac, _ := authctx.FromContext(ctx)
+	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
+		return public.TenantActor{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "browser session required to manage tenant keys")
 	}
 	id, err := public.ParseSessionUUID(ac.SessionID)
 	if err != nil || ac.ActorID == uuid.Nil() {
-		return public.TeamActor{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
+		return public.TenantActor{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
 	}
-	actor, err := teamActor(ctx)
+	actor, err := tenantActor(ctx)
 	if err != nil {
-		return public.TeamActor{}, uuid.Nil(), err
+		return public.TenantActor{}, uuid.Nil(), err
 	}
 	return actor, id, nil
 }
@@ -467,30 +467,30 @@ func parseMemberUserID(rawUser string) (public.UserID, error) {
 	return parseUserIDParam(rawUser)
 }
 
-func teamMemberInput(ctx context.Context, rawUser string) (public.TeamMemberInput, error) {
-	actor, err := userTeamActor(ctx)
+func tenantMemberInput(ctx context.Context, rawUser string) (public.TenantMemberInput, error) {
+	actor, err := userTenantActor(ctx)
 	if err != nil {
-		return public.TeamMemberInput{}, err
+		return public.TenantMemberInput{}, err
 	}
 	uid, err := parseMemberUserID(rawUser)
-	return public.TeamMemberInput{TeamActor: actor, UserID: uid}, err
+	return public.TenantMemberInput{TenantActor: actor, UserID: uid}, err
 }
 
-func browserTeamMemberInput(ctx context.Context, rawUser string) (public.TeamMemberInput, error) {
-	actor, err := browserTeamActor(ctx)
+func browserTenantMemberInput(ctx context.Context, rawUser string) (public.TenantMemberInput, error) {
+	actor, err := browserTenantActor(ctx)
 	if err != nil {
-		return public.TeamMemberInput{}, err
+		return public.TenantMemberInput{}, err
 	}
 	uid, err := parseMemberUserID(rawUser)
-	return public.TeamMemberInput{TeamActor: actor, UserID: uid}, err
+	return public.TenantMemberInput{TenantActor: actor, UserID: uid}, err
 }
 
-func parseTeamIDParam(raw string) (public.TeamID, error) {
-	id, err := public.ParseTeamUUID(raw)
+func parseTenantIDParam(raw string) (public.TenantID, error) {
+	id, err := public.ParseTenantUUID(raw)
 	if err != nil {
-		return public.TeamID{}, err
+		return public.TenantID{}, err
 	}
-	return public.TeamIDFromUUID(id), nil
+	return public.TenantIDFromUUID(id), nil
 }
 
 func parseUserIDParam(raw string) (public.UserID, error) {
@@ -501,20 +501,20 @@ func parseUserIDParam(raw string) (public.UserID, error) {
 	return public.UserIDFromUUID(id), nil
 }
 
-func optionalScopedTeam(raw string) (public.TeamID, bool, error) {
+func optionalScopedTenant(raw string) (public.TenantID, bool, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return public.TeamID{}, false, nil
+		return public.TenantID{}, false, nil
 	}
-	id, err := public.ParseTeamUUID(trimmed)
+	id, err := public.ParseTenantUUID(trimmed)
 	if err != nil {
-		return public.TeamID{}, false, wrapFieldErrorFrom(err, "scoped_team_id", "valid scoped_team_id is required")
+		return public.TenantID{}, false, wrapFieldErrorFrom(err, "scoped_tenant_id", "valid scoped_tenant_id is required")
 	}
-	return public.TeamIDFromUUID(id), true, nil
+	return public.TenantIDFromUUID(id), true, nil
 }
 
-func optionalTeamPtr(raw string) (*public.TeamID, error) {
-	id, ok, err := optionalScopedTeam(raw)
+func optionalTenantPtr(raw string) (*public.TenantID, error) {
+	id, ok, err := optionalScopedTenant(raw)
 	if err != nil || !ok {
 		return nil, err
 	}

@@ -25,11 +25,11 @@ var (
 )
 
 type prefCellKey struct {
-	userID      uuid.UUID
-	hasTeam     bool
-	scopeTeamID uuid.UUID
-	category    public.Category
-	channel     public.Channel
+	userID        uuid.UUID
+	hasTenant     bool
+	scopeTenantID uuid.UUID
+	category      public.Category
+	channel       public.Channel
 }
 
 // StoreSnapshot captures a deep copy of MemStore collections for simulated transaction rollback.
@@ -121,7 +121,7 @@ func (s *MemStore) SeedPreference(entry public.ChannelPreferenceEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cp := clonePrefEntry(entry)
-	s.prefs[makePrefKey(cp.UserID, cp.ScopeTeamID, cp.Category, cp.Channel)] = cp
+	s.prefs[makePrefKey(cp.UserID, cp.ScopeTenantID, cp.Category, cp.Channel)] = cp
 }
 
 // InboxItems returns a snapshot copy of all stored personal inbox item snapshots.
@@ -190,17 +190,17 @@ func (s *MemStore) InsertInboxItem(
 	return cloneStoredInboxItem(cp), false, nil
 }
 
-func (s *MemStore) CountUnreadInboxItems(_ context.Context, _ db.GlobalReader, recipientUserID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error) {
+func (s *MemStore) CountUnreadInboxItems(_ context.Context, _ db.GlobalReader, recipientUserID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var count int64
 	for _, row := range s.inboxItems {
 		it := row.Item
 		if it.RecipientUserID != recipientUserID || it.ReadAt != nil {
 			continue
 		}
-		if normTeam != nil && !uuidPtrEqual(it.ScopeTeamID, normTeam) {
+		if normTenant != nil && !uuidPtrEqual(it.ScopeTenantID, normTenant) {
 			continue
 		}
 		count++
@@ -254,20 +254,20 @@ func (s *MemStore) MarkInboxItemRead(_ context.Context, _ db.GlobalExec, recipie
 	return ports.StoredInboxItem{}, apperr.New(apperr.KindNotFound, public.CodeInboxItemNotFound, "inbox item not found")
 }
 
-func (s *MemStore) MarkAllInboxRead(_ context.Context, _ db.GlobalExec, recipientUserID uuid.UUID, scopeTeamID *uuid.UUID, readAt time.Time) (int64, error) {
+func (s *MemStore) MarkAllInboxRead(_ context.Context, _ db.GlobalExec, recipientUserID uuid.UUID, scopeTenantID *uuid.UUID, readAt time.Time) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.writeErr != nil {
 		return 0, s.writeErr
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var marked int64
 	ts := readAt.UTC()
 	for i := range s.inboxItems {
 		if s.inboxItems[i].Item.RecipientUserID != recipientUserID || s.inboxItems[i].Item.ReadAt != nil {
 			continue
 		}
-		if normTeam != nil && !uuidPtrEqual(s.inboxItems[i].Item.ScopeTeamID, normTeam) {
+		if normTenant != nil && !uuidPtrEqual(s.inboxItems[i].Item.ScopeTenantID, normTenant) {
 			continue
 		}
 		cp := ts
@@ -300,16 +300,16 @@ func (s *MemStore) DeleteInboxItem(_ context.Context, _ db.GlobalExec, recipient
 
 // --- ports.InboxStore (4NF Preferences) ---
 
-func (s *MemStore) ListUserPreferencesForScopes(_ context.Context, _ db.GlobalReader, userID uuid.UUID, scopeTeamID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
+func (s *MemStore) ListUserPreferencesForScopes(_ context.Context, _ db.GlobalReader, userID uuid.UUID, scopeTenantID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var out []public.ChannelPreferenceEntry
 	for _, entry := range s.prefs {
 		if entry.UserID != userID {
 			continue
 		}
-		if entry.ScopeTeamID == nil || (normTeam != nil && uuidPtrEqual(entry.ScopeTeamID, normTeam)) {
+		if entry.ScopeTenantID == nil || (normTenant != nil && uuidPtrEqual(entry.ScopeTenantID, normTenant)) {
 			out = append(out, clonePrefEntry(entry))
 		}
 	}
@@ -317,13 +317,13 @@ func (s *MemStore) ListUserPreferencesForScopes(_ context.Context, _ db.GlobalRe
 	return out, nil
 }
 
-func (s *MemStore) ListScopePreferences(_ context.Context, _ db.GlobalReader, userID uuid.UUID, scopeTeamID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
+func (s *MemStore) ListScopePreferences(_ context.Context, _ db.GlobalReader, userID uuid.UUID, scopeTenantID *uuid.UUID) ([]public.ChannelPreferenceEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var out []public.ChannelPreferenceEntry
 	for _, entry := range s.prefs {
-		if entry.UserID == userID && uuidPtrEqual(entry.ScopeTeamID, normTeam) {
+		if entry.UserID == userID && uuidPtrEqual(entry.ScopeTenantID, normTenant) {
 			out = append(out, clonePrefEntry(entry))
 		}
 	}
@@ -335,15 +335,15 @@ func (s *MemStore) GetEffectiveChannelPreference(
 	_ context.Context,
 	_ db.GlobalReader,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 	channel public.Channel,
 ) (public.ChannelPreferenceEntry, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
-	if normTeam != nil {
-		if entry, ok := s.prefs[makePrefKey(userID, normTeam, category, channel)]; ok {
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
+	if normTenant != nil {
+		if entry, ok := s.prefs[makePrefKey(userID, normTenant, category, channel)]; ok {
 			return clonePrefEntry(entry), true, nil
 		}
 	}
@@ -360,12 +360,12 @@ func (s *MemStore) UpsertChannelPreference(_ context.Context, _ db.GlobalExec, e
 		return public.ChannelPreferenceEntry{}, s.writeErr
 	}
 	cp := clonePrefEntry(entry)
-	cp.ScopeTeamID = domain.NormalizeOptionalUUID(cp.ScopeTeamID)
+	cp.ScopeTenantID = domain.NormalizeOptionalUUID(cp.ScopeTenantID)
 	if cp.ID == uuid.Nil() {
 		cp.ID = uuid.NewV7()
 	}
 	cp.UpdatedAt = cp.UpdatedAt.UTC()
-	k := makePrefKey(cp.UserID, cp.ScopeTeamID, cp.Category, cp.Channel)
+	k := makePrefKey(cp.UserID, cp.ScopeTenantID, cp.Category, cp.Channel)
 	if existing, ok := s.prefs[k]; ok {
 		cp.ID = existing.ID
 	}
@@ -377,7 +377,7 @@ func (s *MemStore) DeleteChannelPreference(
 	_ context.Context,
 	_ db.GlobalExec,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 	channel public.Channel,
 ) (bool, error) {
@@ -386,7 +386,7 @@ func (s *MemStore) DeleteChannelPreference(
 	if s.writeErr != nil {
 		return false, s.writeErr
 	}
-	k := makePrefKey(userID, scopeTeamID, category, channel)
+	k := makePrefKey(userID, scopeTenantID, category, channel)
 	if _, ok := s.prefs[k]; !ok {
 		return false, nil
 	}
@@ -398,7 +398,7 @@ func (s *MemStore) DeleteCategoryScopePreferences(
 	_ context.Context,
 	_ db.GlobalExec,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 ) (int64, error) {
 	s.mu.Lock()
@@ -406,10 +406,10 @@ func (s *MemStore) DeleteCategoryScopePreferences(
 	if s.writeErr != nil {
 		return 0, s.writeErr
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var deleted int64
 	for k, entry := range s.prefs {
-		if entry.UserID == userID && entry.Category == category && uuidPtrEqual(entry.ScopeTeamID, normTeam) {
+		if entry.UserID == userID && entry.Category == category && uuidPtrEqual(entry.ScopeTenantID, normTenant) {
 			delete(s.prefs, k)
 			deleted++
 		}
@@ -417,16 +417,16 @@ func (s *MemStore) DeleteCategoryScopePreferences(
 	return deleted, nil
 }
 
-func (s *MemStore) DeleteScopePreferences(_ context.Context, _ db.GlobalExec, userID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error) {
+func (s *MemStore) DeleteScopePreferences(_ context.Context, _ db.GlobalExec, userID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.writeErr != nil {
 		return 0, s.writeErr
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var deleted int64
 	for k, entry := range s.prefs {
-		if entry.UserID == userID && uuidPtrEqual(entry.ScopeTeamID, normTeam) {
+		if entry.UserID == userID && uuidPtrEqual(entry.ScopeTenantID, normTenant) {
 			delete(s.prefs, k)
 			deleted++
 		}
@@ -506,7 +506,7 @@ func (s *MemStore) PurgeAgedInboxItems(_ context.Context, _ db.GlobalTx, before 
 	return int64(len(doomed)), nil
 }
 
-func (s *MemStore) DeleteTeamInboxItems(_ context.Context, _ db.GlobalTx, teamID uuid.UUID, batchLimit int32) (int64, error) {
+func (s *MemStore) DeleteTenantInboxItems(_ context.Context, _ db.GlobalTx, tenantID uuid.UUID, batchLimit int32) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.writeErr != nil {
@@ -517,7 +517,7 @@ func (s *MemStore) DeleteTeamInboxItems(_ context.Context, _ db.GlobalTx, teamID
 	}
 	doomedSet := make(map[public.InboxItemID]struct{})
 	for _, row := range s.inboxItems {
-		if row.Item.ScopeTeamID != nil && *row.Item.ScopeTeamID == teamID {
+		if row.Item.ScopeTenantID != nil && *row.Item.ScopeTenantID == tenantID {
 			doomedSet[row.Item.ID] = struct{}{}
 			if len(doomedSet) >= int(batchLimit) {
 				break
@@ -539,7 +539,7 @@ func (s *MemStore) DeleteTeamInboxItems(_ context.Context, _ db.GlobalTx, teamID
 	return int64(len(doomedSet)), nil
 }
 
-func (s *MemStore) DeleteTeamPreferences(_ context.Context, _ db.GlobalTx, teamID uuid.UUID, batchLimit int32) (int64, error) {
+func (s *MemStore) DeleteTenantPreferences(_ context.Context, _ db.GlobalTx, tenantID uuid.UUID, batchLimit int32) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.writeErr != nil {
@@ -550,7 +550,7 @@ func (s *MemStore) DeleteTeamPreferences(_ context.Context, _ db.GlobalTx, teamI
 	}
 	var deleted int64
 	for k, entry := range s.prefs {
-		if entry.ScopeTeamID != nil && *entry.ScopeTeamID == teamID {
+		if entry.ScopeTenantID != nil && *entry.ScopeTenantID == tenantID {
 			delete(s.prefs, k)
 			deleted++
 			if deleted >= int64(batchLimit) {
@@ -565,7 +565,7 @@ func matchesInboxQuery(it public.InboxItem, q ports.InboxListQuery) bool {
 	if it.RecipientUserID != q.RecipientUserID || !matchesInboxReadState(it, q.ReadState) {
 		return false
 	}
-	if q.ScopeTeamID != nil && !uuidPtrEqual(it.ScopeTeamID, q.ScopeTeamID) {
+	if q.ScopeTenantID != nil && !uuidPtrEqual(it.ScopeTenantID, q.ScopeTenantID) {
 		return false
 	}
 	if len(q.Categories) > 0 && !slices.Contains(q.Categories, string(it.Category)) {
@@ -614,16 +614,16 @@ func matchesInboxCursor(it public.InboxItem, cursorTS *time.Time, cursorID *uuid
 	return true
 }
 
-func makePrefKey(userID uuid.UUID, scopeTeamID *uuid.UUID, category public.Category, channel public.Channel) prefCellKey {
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+func makePrefKey(userID uuid.UUID, scopeTenantID *uuid.UUID, category public.Category, channel public.Channel) prefCellKey {
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	k := prefCellKey{
 		userID:   userID,
 		category: category,
 		channel:  channel,
 	}
-	if normTeam != nil {
-		k.hasTeam = true
-		k.scopeTeamID = *normTeam
+	if normTenant != nil {
+		k.hasTenant = true
+		k.scopeTenantID = *normTenant
 	}
 	return k
 }
@@ -635,8 +635,8 @@ func comparePrefEntry(a, b public.ChannelPreferenceEntry) int {
 	if c := cmp.Compare(a.Channel, b.Channel); c != 0 {
 		return c
 	}
-	aHas := a.ScopeTeamID != nil
-	bHas := b.ScopeTeamID != nil
+	aHas := a.ScopeTenantID != nil
+	bHas := b.ScopeTenantID != nil
 	if aHas != bHas {
 		if aHas {
 			return -1
@@ -658,9 +658,9 @@ func uuidPtrEqual(a, b *uuid.UUID) bool {
 
 func cloneInboxItem(it public.InboxItem) public.InboxItem {
 	cp := it
-	if it.ScopeTeamID != nil {
-		u := *it.ScopeTeamID
-		cp.ScopeTeamID = &u
+	if it.ScopeTenantID != nil {
+		u := *it.ScopeTenantID
+		cp.ScopeTenantID = &u
 	}
 	if it.ReadAt != nil {
 		t := *it.ReadAt
@@ -695,9 +695,9 @@ func cloneStoredInboxMap(src map[string]ports.StoredInboxItem) map[string]ports.
 
 func clonePrefEntry(entry public.ChannelPreferenceEntry) public.ChannelPreferenceEntry {
 	cp := entry
-	if entry.ScopeTeamID != nil {
-		u := *entry.ScopeTeamID
-		cp.ScopeTeamID = &u
+	if entry.ScopeTenantID != nil {
+		u := *entry.ScopeTenantID
+		cp.ScopeTenantID = &u
 	}
 	return cp
 }

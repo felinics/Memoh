@@ -182,7 +182,7 @@ func TestCamelToSnake(t *testing.T) {
 
 	cases := map[string]string{
 		"unitAmountMinor": "unit_amount_minor",
-		"teamID":          "team_id",
+		"tenantID":        "tenant_id",
 		"userURLPath":     "user_url_path",
 		"already_snake":   "already_snake",
 		"email":           "email",

@@ -353,7 +353,7 @@ func TestRegisterRedirectOpenRedirectProtectionAndCookieHardening(t *testing.T) 
 
 	allowedTargets := []string{
 		"/app/overview?welcome=1",
-		"https://console.example.com/teams/select",
+		"https://console.example.com/tenants/select",
 	}
 	for _, good := range allowedTargets {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/auth/oidc/callback", nil)
@@ -415,7 +415,7 @@ func TestRawHTTPAndRedirectEnforceUnifiedStaffAuthorization(t *testing.T) {
 	customerAC := &authctx.AuthContext{
 		Plane:       authctx.PlaneCustomer,
 		ActorID:     uuid.NewV7(),
-		TeamID:      uuid.NewV7(),
+		TenantID:    uuid.NewV7(),
 		Permissions: []authctx.Permission{authctx.StaffReadOnly, authctx.StaffWrite},
 	}
 	staffNoPerms := &authctx.AuthContext{

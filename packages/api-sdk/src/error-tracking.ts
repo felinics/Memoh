@@ -186,7 +186,7 @@ export function createErrorTracker(
 
       const actorId = nonEmpty(principal.actorId);
       isolationScope.setUser(actorId ? { id: actorId } : null);
-      setOrUnsetScopeTag(isolationScope, "tenant.id", nonEmpty(principal.teamId));
+      setOrUnsetScopeTag(isolationScope, "tenant.id", nonEmpty(principal.tenantId));
       setOrUnsetScopeTag(isolationScope, "auth.plane", nonEmpty(principal.plane));
     },
 

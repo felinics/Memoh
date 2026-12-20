@@ -289,8 +289,8 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     }
 
     expect(formatScopeDomainLabel('iam', { locale: 'en-US' })).toBe(getMessages('en-US').credential_scopeGroup_iam());
-    expect(formatScopeLabel('iam:team:read', { locale: 'zh-CN' })).toBe(
-      getMessages('zh-CN').credential_scope_iam_team_read(),
+    expect(formatScopeLabel('iam:tenant:read', { locale: 'zh-CN' })).toBe(
+      getMessages('zh-CN').credential_scope_iam_tenant_read(),
     );
     expect(formatScopeLabel('notifications:inbox:write', { locale: 'ja-JP' })).toBe(
       getMessages('ja-JP').credential_scope_notifications_inbox_write(),
@@ -325,7 +325,7 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     });
     const twoArgScopeResolver = vi.fn<(scope: string, locale: Locale) => string | undefined>((scope, locale) => {
       if (scope === 'acme:widgets:read') return `Read widgets (${locale})`;
-      if (scope === 'iam:team:read') return 'Custom team read';
+      if (scope === 'iam:tenant:read') return 'Custom tenant read';
       if (scope === 'iam:self:read') return '';
       return undefined;
     });
@@ -351,8 +351,8 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     expect(twoArgScopeResolver).toHaveBeenCalledWith('acme:widgets:read', 'ja-JP');
 
     // Host resolver can override a built-in OSS scope.
-    expect(formatScopeLabel('iam:team:read', { locale: 'en-US', resolveScopeLabel: twoArgScopeResolver })).toBe(
-      'Custom team read',
+    expect(formatScopeLabel('iam:tenant:read', { locale: 'en-US', resolveScopeLabel: twoArgScopeResolver })).toBe(
+      'Custom tenant read',
     );
     // Blank resolver output falls through cleanly to built-in OSS Map.
     expect(formatScopeLabel('iam:self:read', { locale: 'en-US', resolveScopeLabel: twoArgScopeResolver })).toBe(

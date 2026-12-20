@@ -21,7 +21,7 @@ type (
 	}
 
 	safeSealedJobArgs struct {
-		TeamID    uuid.UUID                    `json:"team_id"`
+		TenantID  uuid.UUID                    `json:"tenant_id"`
 		CreatedAt time.Time                    `json:"created_at"`
 		Secret    Sealed[sealedSecretPayload]  `json:"secret"`
 		OptSecret *Sealed[sealedSecretPayload] `json:"opt_secret,omitzero"`
@@ -146,7 +146,7 @@ func TestSealedRoundTripWithBearerAndKeyRotation(t *testing.T) {
 		MagicLink: kcrypto.NewBearer("https://app.example/verify?t=secret-token-xyz"),
 		RawBlob:   []byte{1, 2, 3, 4},
 	}
-	aad := "team:team-42:kind:test.safe_sealed"
+	aad := "tenant:tenant-42:kind:test.safe_sealed"
 
 	sealed, err := Seal(krV1, secret, aad)
 	if err != nil {
@@ -160,7 +160,7 @@ func TestSealedRoundTripWithBearerAndKeyRotation(t *testing.T) {
 	}
 
 	args := safeSealedJobArgs{
-		TeamID:    uuid.NewV7(),
+		TenantID:  uuid.NewV7(),
 		CreatedAt: time.Now().UTC(),
 		Secret:    sealed,
 	}
@@ -193,7 +193,7 @@ func TestSealedRoundTripWithBearerAndKeyRotation(t *testing.T) {
 	}
 
 	// Wrong AAD must fail decryption.
-	if _, openErr := decoded.Secret.Open(krV2, "team:wrong-tenant"); openErr == nil {
+	if _, openErr := decoded.Secret.Open(krV2, "tenant:wrong-tenant"); openErr == nil {
 		t.Fatal("expected Open with mismatched AAD to fail")
 	}
 

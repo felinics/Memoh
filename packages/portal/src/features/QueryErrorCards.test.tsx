@@ -6,14 +6,14 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PersonalTokensCard } from '#features/account/PersonalTokensCard';
 import { NotificationsPanel } from '#features/notifications/NotificationsPanel';
-import { TeamApiKeysCard } from '#features/team/TeamApiKeysCard';
-import { TeamInvitationsCard } from '#features/team/TeamInvitationsCard';
-import { TeamMembersCard } from '#features/team/TeamMembersCard';
-import { TeamSection } from '#features/team/TeamSection';
+import { TenantApiKeysCard } from '#features/tenant/TenantApiKeysCard';
+import { TenantInvitationsCard } from '#features/tenant/TenantInvitationsCard';
+import { TenantMembersCard } from '#features/tenant/TenantMembersCard';
+import { TenantSection } from '#features/tenant/TenantSection';
 import { StepUpCanceledError } from '#shared/api/errors';
 import { StepUpContext } from '#shared/auth/stepUpContext';
 import { setActiveLocale } from '#shared/i18n';
-import { setActiveTeamId } from '#shared/session/teamStore';
+import { setActiveTenantId } from '#shared/session/tenantStore';
 
 const mocks = vi.hoisted(() => ({
   toastError: vi.fn<(msg: unknown) => void>(),
@@ -21,11 +21,11 @@ const mocks = vi.hoisted(() => ({
   listInboxItems: vi.fn<(req: unknown) => Promise<unknown>>(),
   getPreferences: vi.fn<() => Promise<unknown>>(),
   listPersonalAccessTokens: vi.fn<(req: unknown) => Promise<unknown>>(),
-  listTeamMembers: vi.fn<(req: unknown) => Promise<unknown>>(),
-  transferTeamOwnership: vi.fn<(req: unknown) => Promise<unknown>>(),
-  listTeamAPIKeys: vi.fn<(req: unknown) => Promise<unknown>>(),
-  listTeamInvitations: vi.fn<(req: unknown) => Promise<unknown>>(),
-  getCurrentTeam: vi.fn<() => Promise<unknown>>(),
+  listTenantMembers: vi.fn<(req: unknown) => Promise<unknown>>(),
+  transferTenantOwnership: vi.fn<(req: unknown) => Promise<unknown>>(),
+  listTenantAPIKeys: vi.fn<(req: unknown) => Promise<unknown>>(),
+  listTenantInvitations: vi.fn<(req: unknown) => Promise<unknown>>(),
+  getCurrentTenant: vi.fn<() => Promise<unknown>>(),
   getMe: vi.fn<() => Promise<unknown>>(),
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
 }));
@@ -52,27 +52,27 @@ vi.mock('#shared/api/clients', () => ({
     createPersonalAccessToken: vi.fn<() => Promise<unknown>>(),
     rotatePersonalAccessToken: vi.fn<() => Promise<unknown>>(),
     revokePersonalAccessToken: vi.fn<() => Promise<unknown>>(),
-    listTeamAPIKeys: mocks.listTeamAPIKeys,
-    createTeamAPIKey: vi.fn<() => Promise<unknown>>(),
-    rotateTeamAPIKey: vi.fn<() => Promise<unknown>>(),
-    revokeTeamAPIKey: vi.fn<() => Promise<unknown>>(),
+    listTenantAPIKeys: mocks.listTenantAPIKeys,
+    createTenantAPIKey: vi.fn<() => Promise<unknown>>(),
+    rotateTenantAPIKey: vi.fn<() => Promise<unknown>>(),
+    revokeTenantAPIKey: vi.fn<() => Promise<unknown>>(),
   },
-  teamClient: {
-    listTeamMembers: mocks.listTeamMembers,
-    updateTeamMemberRole: vi.fn<() => Promise<unknown>>(),
-    removeTeamMember: vi.fn<() => Promise<unknown>>(),
-    transferTeamOwnership: mocks.transferTeamOwnership,
-    listTeamInvitations: mocks.listTeamInvitations,
-    createTeamInvitation: vi.fn<() => Promise<unknown>>(),
-    resendTeamInvitation: vi.fn<() => Promise<unknown>>(),
-    revokeTeamInvitation: vi.fn<() => Promise<unknown>>(),
-    getCurrentTeam: mocks.getCurrentTeam,
-    listMyTeams: vi.fn<() => Promise<unknown>>().mockResolvedValue({ items: [] }),
-    updateTeam: vi.fn<() => Promise<unknown>>(),
-    createTeam: vi.fn<() => Promise<unknown>>(),
-    scheduleTeamDeletion: vi.fn<() => Promise<unknown>>(),
-    restoreTeam: vi.fn<() => Promise<unknown>>(),
-    leaveTeam: vi.fn<() => Promise<unknown>>(),
+  tenantClient: {
+    listTenantMembers: mocks.listTenantMembers,
+    updateTenantMemberRole: vi.fn<() => Promise<unknown>>(),
+    removeTenantMember: vi.fn<() => Promise<unknown>>(),
+    transferTenantOwnership: mocks.transferTenantOwnership,
+    listTenantInvitations: mocks.listTenantInvitations,
+    createTenantInvitation: vi.fn<() => Promise<unknown>>(),
+    resendTenantInvitation: vi.fn<() => Promise<unknown>>(),
+    revokeTenantInvitation: vi.fn<() => Promise<unknown>>(),
+    getCurrentTenant: mocks.getCurrentTenant,
+    listMyTenants: vi.fn<() => Promise<unknown>>().mockResolvedValue({ items: [] }),
+    updateTenant: vi.fn<() => Promise<unknown>>(),
+    createTenant: vi.fn<() => Promise<unknown>>(),
+    scheduleTenantDeletion: vi.fn<() => Promise<unknown>>(),
+    restoreTenant: vi.fn<() => Promise<unknown>>(),
+    leaveTenant: vi.fn<() => Promise<unknown>>(),
   },
   accountClient: {
     getMe: mocks.getMe,
@@ -124,7 +124,7 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
-    setActiveTeamId('team_1');
+    setActiveTenantId('tenant_1');
     vi.clearAllMocks();
     mocks.getMe.mockResolvedValue({ user: { id: 'user_owner', email: 'owner@example.com' } });
     mocks.getSiteMeta.mockResolvedValue({
@@ -141,7 +141,7 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
   });
 
   afterEach(() => {
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     cleanup();
   });
 
@@ -251,12 +251,12 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
     expect(mocks.listPersonalAccessTokens).toHaveBeenLastCalledWith({ pageSize: 20, pageToken: '' });
   });
 
-  it('TeamMembersCard renders error state on list failure and suppresses error toast when Step-Up is canceled', async () => {
-    mocks.listTeamMembers.mockRejectedValueOnce(makeApiError());
+  it('TenantMembersCard renders error state on list failure and suppresses error toast when Step-Up is canceled', async () => {
+    mocks.listTenantMembers.mockRejectedValueOnce(makeApiError());
 
     const onOpenInvite = vi.fn<() => void>();
     const { unmount } = renderWithProviders(
-      <TeamMembersCard myUserId="user_owner" myRole="OWNER" canManageTeam onOpenInvite={onOpenInvite} />,
+      <TenantMembersCard myUserId="user_owner" myRole="OWNER" canManageTenant onOpenInvite={onOpenInvite} />,
     );
 
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -264,7 +264,7 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
     unmount();
 
     // Now return members and simulate StepUpCanceledError on Transfer Ownership.
-    mocks.listTeamMembers.mockResolvedValueOnce({
+    mocks.listTenantMembers.mockResolvedValueOnce({
       items: [
         { userId: 'user_owner', email: 'owner@example.com', displayName: 'Owner', role: 'OWNER' },
         { userId: 'user_bob', email: 'bob@example.com', displayName: 'Bob', role: 'ADMIN' },
@@ -275,7 +275,7 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
 
     renderWithProviders(
       <StepUpContext.Provider value={canceledStepUpContext}>
-        <TeamMembersCard myUserId="user_owner" myRole="OWNER" canManageTeam onOpenInvite={onOpenInvite} />
+        <TenantMembersCard myUserId="user_owner" myRole="OWNER" canManageTenant onOpenInvite={onOpenInvite} />
       </StepUpContext.Provider>,
     );
 
@@ -292,16 +292,16 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
     });
   });
 
-  it('TeamApiKeysCard renders loading skeleton while pending and QueryErrorState instead of empty state on error', async () => {
+  it('TenantApiKeysCard renders loading skeleton while pending and QueryErrorState instead of empty state on error', async () => {
     let rejectKeys!: (err: unknown) => void;
-    mocks.listTeamAPIKeys.mockImplementationOnce(
+    mocks.listTenantAPIKeys.mockImplementationOnce(
       () =>
         new Promise((_resolve, reject) => {
           rejectKeys = reject;
         }),
     );
 
-    renderWithProviders(<TeamApiKeysCard canManageTeam />);
+    renderWithProviders(<TenantApiKeysCard canManageTenant />);
 
     // While pending, does NOT flash "Nothing here yet".
     expect(screen.queryByText('Nothing here yet')).toBeNull();
@@ -312,9 +312,9 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
     expect(screen.queryByText('Nothing here yet')).toBeNull();
   });
 
-  it('TeamInvitationsCard renders loading skeleton while pending and QueryErrorState instead of empty state on error', async () => {
+  it('TenantInvitationsCard renders loading skeleton while pending and QueryErrorState instead of empty state on error', async () => {
     let rejectInvites!: (err: unknown) => void;
-    mocks.listTeamInvitations.mockImplementationOnce(
+    mocks.listTenantInvitations.mockImplementationOnce(
       () =>
         new Promise((_resolve, reject) => {
           rejectInvites = reject;
@@ -323,7 +323,7 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
 
     const onInviteOpenChange = vi.fn<(open: boolean) => void>();
     renderWithProviders(
-      <TeamInvitationsCard canManageTeam inviteOpen={false} onInviteOpenChange={onInviteOpenChange} />,
+      <TenantInvitationsCard canManageTenant inviteOpen={false} onInviteOpenChange={onInviteOpenChange} />,
     );
 
     // While pending, does NOT flash "No pending invitations.".
@@ -335,10 +335,10 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
     expect(screen.queryByText('No pending invitations.')).toBeNull();
   });
 
-  it('TeamSection renders QueryErrorState when getCurrentTeam fails instead of rendering broken blank cards', async () => {
-    mocks.getCurrentTeam.mockRejectedValueOnce(makeApiError());
+  it('TenantSection renders QueryErrorState when getCurrentTenant fails instead of rendering broken blank cards', async () => {
+    mocks.getCurrentTenant.mockRejectedValueOnce(makeApiError());
 
-    renderWithProviders(<TeamSection />);
+    renderWithProviders(<TenantSection />);
 
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByText('req_card_500')).toBeTruthy();

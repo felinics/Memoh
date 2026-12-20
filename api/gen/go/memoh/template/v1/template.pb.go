@@ -23,11 +23,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Item represents a team-scoped resource in the golden-path template domain.
+// Item represents a tenant-scoped resource in the golden-path template domain.
 type Item struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	TeamId        string                 `protobuf:"bytes,2,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	CreatedBy     string                 `protobuf:"bytes,4,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -72,9 +72,9 @@ func (x *Item) GetId() string {
 	return ""
 }
 
-func (x *Item) GetTeamId() string {
+func (x *Item) GetTenantId() string {
 	if x != nil {
-		return x.TeamId
+		return x.TenantId
 	}
 	return ""
 }
@@ -100,7 +100,7 @@ func (x *Item) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// GetStatusRequest queries the status of the template domain for the active team.
+// GetStatusRequest queries the status of the template domain for the active tenant.
 type GetStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -137,11 +137,11 @@ func (*GetStatusRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_template_v1_template_proto_rawDescGZIP(), []int{1}
 }
 
-// GetStatusResponse returns the status and optional sample items for the active team.
+// GetStatusResponse returns the status and optional sample items for the active tenant.
 type GetStatusResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Status        string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	TeamId        string                 `protobuf:"bytes,2,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	Items         []*Item                `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -184,9 +184,9 @@ func (x *GetStatusResponse) GetStatus() string {
 	return ""
 }
 
-func (x *GetStatusResponse) GetTeamId() string {
+func (x *GetStatusResponse) GetTenantId() string {
 	if x != nil {
-		return x.TeamId
+		return x.TenantId
 	}
 	return ""
 }
@@ -202,19 +202,19 @@ var File_memoh_template_v1_template_proto protoreflect.FileDescriptor
 
 const file_memoh_template_v1_template_proto_rawDesc = "" +
 	"\n" +
-	" memoh/template/v1/template.proto\x12\x11memoh.template.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"\x9d\x01\n" +
+	" memoh/template/v1/template.proto\x12\x11memoh.template.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"\xa1\x01\n" +
 	"\x04Item\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
-	"\ateam_id\x18\x02 \x01(\tR\x06teamId\x12\x12\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"created_by\x18\x04 \x01(\tR\tcreatedBy\x129\n" +
 	"\n" +
 	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\x12\n" +
-	"\x10GetStatusRequest\"s\n" +
+	"\x10GetStatusRequest\"w\n" +
 	"\x11GetStatusResponse\x12\x16\n" +
-	"\x06status\x18\x01 \x01(\tR\x06status\x12\x17\n" +
-	"\ateam_id\x18\x02 \x01(\tR\x06teamId\x12-\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12-\n" +
 	"\x05items\x18\x03 \x03(\v2\x17.memoh.template.v1.ItemR\x05items2\x8f\x01\n" +
 	"\x0fTemplateService\x12t\n" +
 	"\tGetStatus\x12#.memoh.template.v1.GetStatusRequest\x1a$.memoh.template.v1.GetStatusResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rtemplate:read\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BFZDgithub.com/felinics/memoh/v2/api/gen/go/memoh/template/v1;templatev1b\x06proto3"

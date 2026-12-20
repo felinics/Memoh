@@ -29,7 +29,7 @@ func TestKeyringEncryptDecryptRotationAndJSONRoundTrip(t *testing.T) {
 	keyV1[0] ^= 0xFF
 
 	plaintext := []byte(`{"otp":"123456"}`)
-	env1, err := krV1.Encrypt("jobs.sealed.v1", plaintext, "team:123")
+	env1, err := krV1.Encrypt("jobs.sealed.v1", plaintext, "tenant:123")
 	if err != nil {
 		t.Fatalf("Encrypt(v1): %v", err)
 	}
@@ -38,7 +38,7 @@ func TestKeyringEncryptDecryptRotationAndJSONRoundTrip(t *testing.T) {
 	}
 
 	// Nonces must be freshly generated per Encrypt call.
-	env1Again, err := krV1.Encrypt("jobs.sealed.v1", plaintext, "team:123")
+	env1Again, err := krV1.Encrypt("jobs.sealed.v1", plaintext, "tenant:123")
 	if err != nil {
 		t.Fatalf("Encrypt(v1 second): %v", err)
 	}
@@ -61,7 +61,7 @@ func TestKeyringEncryptDecryptRotationAndJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewKeyring(v2): %v", err)
 	}
-	got, err := krV2.Decrypt("jobs.sealed.v1", decoded, "team:123")
+	got, err := krV2.Decrypt("jobs.sealed.v1", decoded, "tenant:123")
 	if err != nil {
 		t.Fatalf("Decrypt(k1 envelope on krV2): %v", err)
 	}

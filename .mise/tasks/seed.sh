@@ -30,7 +30,7 @@ args=(-config "${cfg}" -profile="${PROFILE:-rich}" -oidc-out="${oidc_out}")
 [ -n "${ADMINS:-}" ] && args+=(-admins="${ADMINS}")
 [ -n "${MEMBERS:-}" ] && args+=(-members="${MEMBERS}")
 [ -n "${EXTRA_USERS:-}" ] && args+=(-extra-users="${EXTRA_USERS}")
-[ -n "${EXTRA_TEAMS:-}" ] && args+=(-extra-teams="${EXTRA_TEAMS}")
+[ -n "${EXTRA_TENANTS:-}" ] && args+=(-extra-tenants="${EXTRA_TENANTS}")
 [ -n "${SECURITY_EVENTS:-}" ] && args+=(-security-events="${SECURITY_EVENTS}")
 [ -n "${INBOX_ITEMS:-}" ] && args+=(-inbox-items="${INBOX_ITEMS}")
 if [ "${JSON:-0}" = "1" ]; then

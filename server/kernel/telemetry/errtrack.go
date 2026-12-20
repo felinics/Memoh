@@ -247,12 +247,12 @@ type (
 		reporter ErrorReporter
 	}
 	principalContext struct {
-		plane   string
-		actorID string
-		teamID  string
-		reqID   string
-		route   string
-		method  string
+		plane    string
+		actorID  string
+		tenantID string
+		reqID    string
+		route    string
+		method   string
 	}
 )
 
@@ -458,8 +458,8 @@ func extractPrincipalContext(ctx context.Context) principalContext {
 		if ac.ActorID != uuid.Nil() {
 			p.actorID = ac.ActorID.String()
 		}
-		if ac.TeamID != uuid.Nil() {
-			p.teamID = ac.TeamID.String()
+		if ac.TenantID != uuid.Nil() {
+			p.tenantID = ac.TenantID.String()
 		}
 	}
 	if we := WideEventFromContext(ctx); we != nil {
@@ -476,8 +476,8 @@ func mergeWideEventPrincipal(p *principalContext, attrs map[string]any) {
 	if p.actorID == "" {
 		p.actorID, _ = attrs[logFieldActorID].(string)
 	}
-	if p.teamID == "" {
-		p.teamID, _ = attrs[logFieldTeamID].(string)
+	if p.tenantID == "" {
+		p.tenantID, _ = attrs[logFieldTenantID].(string)
 	}
 	p.reqID, _ = attrs["request_id"].(string)
 	p.route, _ = attrs["http_route"].(string)

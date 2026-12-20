@@ -293,10 +293,10 @@ func validateProtoCustomerMethod(proc string, ext *commonv1.MethodAuthRule) stri
 			return ""
 		}
 		return validateProtoCustomerPermission(proc, perm)
-	case commonv1.AuthScope_AUTH_SCOPE_TEAM:
+	case commonv1.AuthScope_AUTH_SCOPE_TENANT:
 		return validateProtoCustomerPermission(proc, perm)
 	case commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED:
-		return fmt.Sprintf("PLANE_CUSTOMER procedure %s requires AUTH_SCOPE_ACCOUNT or AUTH_SCOPE_TEAM", proc)
+		return fmt.Sprintf("PLANE_CUSTOMER procedure %s requires AUTH_SCOPE_ACCOUNT or AUTH_SCOPE_TENANT", proc)
 	default:
 		return fmt.Sprintf("PLANE_CUSTOMER procedure %s has unsupported scope %v", proc, ext.GetScope())
 	}

@@ -238,7 +238,7 @@ import (
 
 func checkLimit(cause error, limit int) error {
 	if cause != nil {
-		return apperr.Wrap(cause, apperr.KindInternal, "iam.db_failed", "unable to load team")
+		return apperr.Wrap(cause, apperr.KindInternal, "iam.db_failed", "unable to load tenant")
 	}
 	return apperr.FieldError("iam.limit", fmt.Sprintf("exceeded max seats (%d)", limit), "seats", apperr.ViolationMaxValue, "exceeded max seats")
 }
@@ -455,7 +455,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 type Module struct{}
-func (m *Module) RecordTeamEventTx(ctx context.Context, tx db.Tx) error { return nil }
+func (m *Module) RecordTenantEventTx(ctx context.Context, tx db.Tx) error { return nil }
 `,
 			},
 			wantRule: "rule5_no_cross_domain_db_tx",

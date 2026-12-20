@@ -38,7 +38,7 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	t.Parallel()
 
 	killSwitchFlags := flags.NewStore([]flags.KillSwitchRule{
-		{Key: public.FlagTeamCreationPaused, Active: true},
+		{Key: public.FlagTenantCreationPaused, Active: true},
 	}, nil)
 	cfg := iam.DefaultConfig()
 	cfg.Tenancy.Mode = public.TenancyModeMulti
@@ -49,14 +49,14 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	if err := mod.RegisterFlags(flagReg); err != nil {
 		t.Fatalf("RegisterFlags failed: %v", err)
 	}
-	if _, ok := flagReg.LookupKillSwitch(public.FlagTeamCreationPaused); !ok {
-		t.Fatal("expected FlagTeamCreationPaused to be registered")
+	if _, ok := flagReg.LookupKillSwitch(public.FlagTenantCreationPaused); !ok {
+		t.Fatal("expected FlagTenantCreationPaused to be registered")
 	}
 	if _, ok := flagReg.LookupKillSwitch("iam.registration.mode"); ok {
 		t.Fatal("iam.registration.mode must not be registered in global flags registry")
 	}
-	if got := mod.ResolveAdmissionPolicy(t.Context()); got.OpenSignup || got.WaitlistEnabled || !got.AllowTeamInviteSignup {
-		t.Fatalf("ResolveAdmissionPolicy() = %+v, want {OpenSignup:false WaitlistEnabled:false AllowTeamInviteSignup:true}", got)
+	if got := mod.ResolveAdmissionPolicy(t.Context()); got.OpenSignup || got.WaitlistEnabled || !got.AllowTenantInviteSignup {
+		t.Fatalf("ResolveAdmissionPolicy() = %+v, want {OpenSignup:false WaitlistEnabled:false AllowTenantInviteSignup:true}", got)
 	}
 
 	// RegisterWorkers registers Type 1 purge task + Type 2 periodic cleanup on maintenance queue.
@@ -111,29 +111,29 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"BeginEmailChange": reqRule(""), "GetPendingEmailChange": reqRule(""),
 		"ConfirmEmailChange": reqRule(""), "AbortPendingEmailChange": reqRule(""), "CancelEmailChange": pubRule,
 	}
-	teamRules := map[string]expectedRule{
-		"GetCurrentTeam": reqRule(public.PermTeamRead), "ListMyTeams": reqRule(authctx.SelfRead), "CreateTeam": reqRule(""),
-		"UpdateTeam": reqRule(public.PermTeamWrite), "ScheduleTeamDeletion": reqRule(public.PermTeamDelete), "RestoreTeam": reqRule(public.PermTeamDelete),
-		"LeaveTeam": reqRule(public.PermTeamRead), "TransferTeamOwnership": reqRule(public.PermTeamTransfer),
-		"ListTeamMembers": reqRule(public.PermMemberRead), "UpdateTeamMemberRole": reqRule(public.PermMemberManage), "RemoveTeamMember": reqRule(public.PermMemberManage),
-		"CreateTeamInvitation": reqRule(public.PermInvitationManage), "ListTeamInvitations": reqRule(public.PermMemberRead),
-		"ResendTeamInvitation": reqRule(public.PermInvitationManage), "RevokeTeamInvitation": reqRule(public.PermInvitationManage),
-		"InspectTeamInvitation": pubRule, "AcceptTeamInvitation": reqRule(""), "DeclineTeamInvitation": reqRule(""),
+	tenantRules := map[string]expectedRule{
+		"GetCurrentTenant": reqRule(public.PermTenantRead), "ListMyTenants": reqRule(authctx.SelfRead), "CreateTenant": reqRule(""),
+		"UpdateTenant": reqRule(public.PermTenantWrite), "ScheduleTenantDeletion": reqRule(public.PermTenantDelete), "RestoreTenant": reqRule(public.PermTenantDelete),
+		"LeaveTenant": reqRule(public.PermTenantRead), "TransferTenantOwnership": reqRule(public.PermTenantTransfer),
+		"ListTenantMembers": reqRule(public.PermMemberRead), "UpdateTenantMemberRole": reqRule(public.PermMemberManage), "RemoveTenantMember": reqRule(public.PermMemberManage),
+		"CreateTenantInvitation": reqRule(public.PermInvitationManage), "ListTenantInvitations": reqRule(public.PermMemberRead),
+		"ResendTenantInvitation": reqRule(public.PermInvitationManage), "RevokeTenantInvitation": reqRule(public.PermInvitationManage),
+		"InspectTenantInvitation": pubRule, "AcceptTenantInvitation": reqRule(""), "DeclineTenantInvitation": reqRule(""),
 	}
 	credentialRules := map[string]expectedRule{
 		"GetGrantableScopes": reqRule(authctx.SelfRead),
-		"CreateTeamAPIKey":   reqRule(public.PermTeamKeyManage), "ListTeamAPIKeys": reqRule(public.PermTeamRead),
-		"RotateTeamAPIKey": reqRule(public.PermTeamKeyManage), "RevokeTeamAPIKey": reqRule(public.PermTeamKeyManage),
+		"CreateTenantAPIKey": reqRule(public.PermTenantKeyManage), "ListTenantAPIKeys": reqRule(public.PermTenantRead),
+		"RotateTenantAPIKey": reqRule(public.PermTenantKeyManage), "RevokeTenantAPIKey": reqRule(public.PermTenantKeyManage),
 		"CreatePersonalAccessToken": reqRule(""), "ListPersonalAccessTokens": reqRule(""),
 		"RotatePersonalAccessToken": reqRule(""), "RevokePersonalAccessToken": reqRule(""),
 	}
 	internalRules := map[string]expectedRule{
-		"ResolveAccess":         reqRule(""),
-		"GetTeamLifecycleState": reqRule(""),
-		"GetUserLifecycleState": reqRule(""),
+		"ResolveAccess":           reqRule(""),
+		"GetTenantLifecycleState": reqRule(""),
+		"GetUserLifecycleState":   reqRule(""),
 	}
 
-	wantPublicTotal := len(authRules) + len(accountRules) + len(teamRules) + len(credentialRules)
+	wantPublicTotal := len(authRules) + len(accountRules) + len(tenantRules) + len(credentialRules)
 	if total := len(pubReg.Procedures()); total != wantPublicTotal {
 		t.Fatalf("public registrar: got %d procedures, want %d", total, wantPublicTotal)
 	}
@@ -142,11 +142,11 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	}
 
 	for _, legacy := range []string{
-		"/iam.v1.TeamService/AddTeamMember",
-		"/iam.v1.IAMService/GetCurrentTeam",
+		"/iam.v1.TenantService/AddTenantMember",
+		"/iam.v1.IAMService/GetCurrentTenant",
 		"/iam.v1.InternalIAMService/ResolveAccess",
 		"/iam.v1.InternalCredentialService/ResolveAccess",
-		"/memoh.iam.v1.TeamService/AddTeamMember",
+		"/memoh.iam.v1.TenantService/AddTenantMember",
 		"/memoh.iam.v1.AuthService/SubmitWaitlist",
 	} {
 		if _, exists := pubReg.RuleForProcedure(legacy); exists {
@@ -165,7 +165,7 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	}{
 		{"memoh.iam.v1.AuthService", pubReg, authRules, commonv1.Plane_PLANE_CUSTOMER},
 		{"memoh.iam.v1.AccountService", pubReg, accountRules, commonv1.Plane_PLANE_CUSTOMER},
-		{"memoh.iam.v1.TeamService", pubReg, teamRules, commonv1.Plane_PLANE_CUSTOMER},
+		{"memoh.iam.v1.TenantService", pubReg, tenantRules, commonv1.Plane_PLANE_CUSTOMER},
 		{"memoh.iam.v1.CredentialService", pubReg, credentialRules, commonv1.Plane_PLANE_CUSTOMER},
 		{"memoh.iam.authz.v1.AuthzService", internalReg, internalRules, commonv1.Plane_PLANE_INTERNAL},
 	} {
@@ -179,7 +179,7 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	}
 
 	authClient := iamv1connect.NewAuthServiceClient(pubSrv.ConnectClient())
-	teamClient := iamv1connect.NewTeamServiceClient(pubSrv.ConnectClient())
+	tenantClient := iamv1connect.NewTenantServiceClient(pubSrv.ConnectClient())
 
 	// Invalid email on public RegisterWithPassword -> CodeInvalidArgument + ErrorDetail iam.invalid_input.
 	_, err := authClient.RegisterWithPassword(t.Context(), &iamv1.RegisterWithPasswordRequest{
@@ -189,33 +189,33 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	})
 	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 
-	// Valid CreateTeam when kill-switch flag is active -> CodePermissionDenied + ErrorDetail iam.registration_disabled.
+	// Valid CreateTenant when kill-switch flag is active -> CodePermissionDenied + ErrorDetail iam.registration_disabled.
 	createCtx, createInfo := connect.NewClientContext(t.Context())
 	createInfo.RequestHeader().Set("Authorization", "Bearer member-only")
-	_, err = teamClient.CreateTeam(createCtx, &iamv1.CreateTeamRequest{Slug: "ada-team", DisplayName: "Ada Team"})
+	_, err = tenantClient.CreateTenant(createCtx, &iamv1.CreateTenantRequest{Slug: "ada-tenant", DisplayName: "Ada Tenant"})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, public.CodeRegistrationDisabled)
 
-	// Unauthenticated GetCurrentTeam -> CodeUnauthenticated.
-	_, err = teamClient.GetCurrentTeam(t.Context(), &iamv1.GetCurrentTeamRequest{})
+	// Unauthenticated GetCurrentTenant -> CodeUnauthenticated.
+	_, err = tenantClient.GetCurrentTenant(t.Context(), &iamv1.GetCurrentTenantRequest{})
 	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, "")
 
-	// MEMBER role calling CreateTeamInvitation -> CodePermissionDenied + required_permission=iam:invitation:manage.
+	// MEMBER role calling CreateTenantInvitation -> CodePermissionDenied + required_permission=iam:invitation:manage.
 	inviteCtx, inviteInfo := connect.NewClientContext(t.Context())
 	inviteInfo.RequestHeader().Set("Authorization", "Bearer member-only")
-	_, err = teamClient.CreateTeamInvitation(inviteCtx, &iamv1.CreateTeamInvitationRequest{Email: "colleague@example.com", Role: "MEMBER"})
+	_, err = tenantClient.CreateTenantInvitation(inviteCtx, &iamv1.CreateTenantInvitationRequest{Email: "colleague@example.com", Role: "MEMBER"})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
 	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetMetadata()["required_permission"] != string(public.PermInvitationManage) {
 		t.Fatalf("expected required_permission=%s in ErrorDetail, got %+v", public.PermInvitationManage, ed)
 	}
 
-	// MEMBER role calling UpdateTeam -> CodePermissionDenied + required_permission=iam:team:write.
+	// MEMBER role calling UpdateTenant -> CodePermissionDenied + required_permission=iam:tenant:write.
 	newName := "Renamed"
 	updateCtx, updateInfo := connect.NewClientContext(t.Context())
 	updateInfo.RequestHeader().Set("Authorization", "Bearer member-only")
-	_, err = teamClient.UpdateTeam(updateCtx, &iamv1.UpdateTeamRequest{DisplayName: &newName})
+	_, err = tenantClient.UpdateTenant(updateCtx, &iamv1.UpdateTenantRequest{DisplayName: &newName})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
-	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetMetadata()["required_permission"] != string(public.PermTeamWrite) {
-		t.Fatalf("expected required_permission=%s in ErrorDetail, got %+v", public.PermTeamWrite, ed)
+	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetMetadata()["required_permission"] != string(public.PermTenantWrite) {
+		t.Fatalf("expected required_permission=%s in ErrorDetail, got %+v", public.PermTenantWrite, ed)
 	}
 }
 
@@ -291,11 +291,11 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	fullCfg := cfg
 	fullCfg.Tenancy.Mode = public.TenancyModeMulti
 	fullCfg.Admission.OpenSignup = false
-	fullCfg.Admission.AllowTeamInviteSignup = false
+	fullCfg.Admission.AllowTenantInviteSignup = false
 	fullCfg.LocalPassword.Enabled = true
 	fullCfg.OTPPepper = config.NewSecret("test-otp-pepper-minimum-16-chars")
 	hook := iamtest.NewFakeSignupAdmissionHook()
-	hook.SetPolicyOverride(&public.AdmissionPolicy{OpenSignup: false, WaitlistEnabled: true, AllowTeamInviteSignup: false})
+	hook.SetPolicyOverride(&public.AdmissionPolicy{OpenSignup: false, WaitlistEnabled: true, AllowTenantInviteSignup: false})
 	withMailerMod := iam.New(fullCfg, iam.Dependencies{
 		Jobs: jobstest.NewFakeEnqueuer(jobs.NewRegistry()),
 		Extension: iamspi.Extension{
@@ -310,12 +310,12 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	if got := withMailerMod.CustomerAuthMethods(); !slices.Equal(got, wantWithMailer) {
 		t.Fatalf("CustomerAuthMethods() with Mailer+Jobs+OTPPepper+Password = %v, want %v", got, wantWithMailer)
 	}
-	wantFullFeatures := []string{"iam.email_change", "iam.invite_email", "iam.multi_team", "iam.passkey", "iam.totp"}
+	wantFullFeatures := []string{"iam.email_change", "iam.invite_email", "iam.multi_tenant", "iam.passkey", "iam.totp"}
 	if got := withMailerMod.SiteFeatures(); !slices.Equal(got, wantFullFeatures) {
 		t.Fatalf("SiteFeatures() multi-tenant with Mailer = %v, want %v", got, wantFullFeatures)
 	}
-	wantStaticPolicy := public.AdmissionPolicy{OpenSignup: false, AllowTeamInviteSignup: false}
-	wantEffectivePolicy := public.AdmissionPolicy{OpenSignup: false, WaitlistEnabled: true, AllowTeamInviteSignup: false}
+	wantStaticPolicy := public.AdmissionPolicy{OpenSignup: false, AllowTenantInviteSignup: false}
+	wantEffectivePolicy := public.AdmissionPolicy{OpenSignup: false, WaitlistEnabled: true, AllowTenantInviteSignup: false}
 	if withMailerMod.TenancyMode() != public.TenancyModeMulti ||
 		withMailerMod.AdmissionPolicy() != wantStaticPolicy ||
 		withMailerMod.ResolveAdmissionPolicy(t.Context()) != wantEffectivePolicy {
@@ -432,12 +432,12 @@ func TestModuleDoesNotPromoteTenantPoolToSystemReader(t *testing.T) {
 		Pool: &db.Pool{},
 	})
 
-	// Pool (role_app_tenant) must NEVER be promoted to SystemReader/GlobalReader for cross-tenant team reads.
-	if _, err := mod.SearchTeamsAdmin(t.Context(), "acme", 10); err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Fatalf("expected cross-tenant team search not configured when SystemReader/GlobalReader absent, got err=%v", err)
+	// Pool (role_app_tenant) must NEVER be promoted to SystemReader/GlobalReader for cross-tenant reads.
+	if _, err := mod.SearchTenantsAdmin(t.Context(), "acme", 10); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("expected cross-tenant search not configured when SystemReader/GlobalReader absent, got err=%v", err)
 	}
-	if _, err := mod.ListTeamsBySlugsGlobal(t.Context(), []string{"acme"}); err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Fatalf("expected cross-tenant team slug lookup not configured when SystemReader/GlobalReader absent, got err=%v", err)
+	if _, err := mod.ListTenantsBySlugsGlobal(t.Context(), []string{"acme"}); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("expected cross-tenant slug lookup not configured when SystemReader/GlobalReader absent, got err=%v", err)
 	}
 }
 

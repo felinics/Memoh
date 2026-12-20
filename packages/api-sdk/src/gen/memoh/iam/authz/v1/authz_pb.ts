@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/authz/v1/authz.proto.
  */
 export const file_memoh_iam_authz_v1_authz: GenFile = /*@__PURE__*/
-  fileDesc("Ch5tZW1vaC9pYW0vYXV0aHovdjEvYXV0aHoucHJvdG8SEm1lbW9oLmlhbS5hdXRoei52MSJ0ChRSZXNvbHZlQWNjZXNzUmVxdWVzdBIUCgxiZWFyZXJfdG9rZW4YASABKAkSFwoPY3JlZGVudGlhbF9raW5kGAIgASgJEg8KB3RlYW1faWQYAyABKAkSHAoUcmVxdWlyZWRfcGVybWlzc2lvbnMYBCADKAki8wEKFVJlc29sdmVBY2Nlc3NSZXNwb25zZRINCgV2YWxpZBgBIAEoCBIPCgdhbGxvd2VkGAIgASgIEg0KBXBsYW5lGAMgASgJEhcKD2NyZWRlbnRpYWxfa2luZBgEIAEoCRIVCg1jcmVkZW50aWFsX2lkGAUgASgJEhAKCGFjdG9yX2lkGAYgASgJEg8KB3RlYW1faWQYByABKAkSEwoLdXNlcl9zdGF0dXMYCCABKAkSEwoLdGVhbV9zdGF0dXMYCSABKAkSEwoLcGVybWlzc2lvbnMYCiADKAkSGQoRY2FjaGVfdHRsX3NlY29uZHMYCyABKAUiLwocR2V0VGVhbUxpZmVjeWNsZVN0YXRlUmVxdWVzdBIPCgd0ZWFtX2lkGAEgASgJIqMCCh1HZXRUZWFtTGlmZWN5Y2xlU3RhdGVSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIPCgd0ZWFtX2lkGAIgASgJEg4KBnN0YXR1cxgDIAEoCRIRCglzdXNwZW5kZWQYBCABKAgSNQoMc3VzcGVuZGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgAiAEBEjUKDGRlbGV0ZV9hZnRlchgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAYgBARIvCgtyZXNvbHZlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCDwoNX3N1c3BlbmRlZF9hdEIPCg1fZGVsZXRlX2FmdGVyIi8KHEdldFVzZXJMaWZlY3ljbGVTdGF0ZVJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCSLbAQodR2V0VXNlckxpZmVjeWNsZVN0YXRlUmVzcG9uc2USDQoFZm91bmQYASABKAgSDwoHdXNlcl9pZBgCIAEoCRIOCgZzdGF0dXMYAyABKAkSEQoJc3VzcGVuZGVkGAQgASgIEjUKDHN1c3BlbmRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAIgBARIvCgtyZXNvbHZlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCDwoNX3N1c3BlbmRlZF9hdDKbAwoMQXV0aHpTZXJ2aWNlEm8KDVJlc29sdmVBY2Nlc3MSKC5tZW1vaC5pYW0uYXV0aHoudjEuUmVzb2x2ZUFjY2Vzc1JlcXVlc3QaKS5tZW1vaC5pYW0uYXV0aHoudjEuUmVzb2x2ZUFjY2Vzc1Jlc3BvbnNlIgmQAgGKtRgCCAIShwEKFUdldFRlYW1MaWZlY3ljbGVTdGF0ZRIwLm1lbW9oLmlhbS5hdXRoei52MS5HZXRUZWFtTGlmZWN5Y2xlU3RhdGVSZXF1ZXN0GjEubWVtb2guaWFtLmF1dGh6LnYxLkdldFRlYW1MaWZlY3ljbGVTdGF0ZVJlc3BvbnNlIgmQAgGKtRgCCAIShwEKFUdldFVzZXJMaWZlY3ljbGVTdGF0ZRIwLm1lbW9oLmlhbS5hdXRoei52MS5HZXRVc2VyTGlmZWN5Y2xlU3RhdGVSZXF1ZXN0GjEubWVtb2guaWFtLmF1dGh6LnYxLkdldFVzZXJMaWZlY3ljbGVTdGF0ZVJlc3BvbnNlIgmQAgGKtRgCCAIaBoq1GAIIA0JHWkVnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvaWFtL2F1dGh6L3YxO2lhbWF1dGh6djFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
+  fileDesc("Ch5tZW1vaC9pYW0vYXV0aHovdjEvYXV0aHoucHJvdG8SEm1lbW9oLmlhbS5hdXRoei52MSJ2ChRSZXNvbHZlQWNjZXNzUmVxdWVzdBIUCgxiZWFyZXJfdG9rZW4YASABKAkSFwoPY3JlZGVudGlhbF9raW5kGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRIcChRyZXF1aXJlZF9wZXJtaXNzaW9ucxgEIAMoCSL3AQoVUmVzb2x2ZUFjY2Vzc1Jlc3BvbnNlEg0KBXZhbGlkGAEgASgIEg8KB2FsbG93ZWQYAiABKAgSDQoFcGxhbmUYAyABKAkSFwoPY3JlZGVudGlhbF9raW5kGAQgASgJEhUKDWNyZWRlbnRpYWxfaWQYBSABKAkSEAoIYWN0b3JfaWQYBiABKAkSEQoJdGVuYW50X2lkGAcgASgJEhMKC3VzZXJfc3RhdHVzGAggASgJEhUKDXRlbmFudF9zdGF0dXMYCSABKAkSEwoLcGVybWlzc2lvbnMYCiADKAkSGQoRY2FjaGVfdHRsX3NlY29uZHMYCyABKAUiMwoeR2V0VGVuYW50TGlmZWN5Y2xlU3RhdGVSZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCSKnAgofR2V0VGVuYW50TGlmZWN5Y2xlU3RhdGVSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIRCgl0ZW5hbnRfaWQYAiABKAkSDgoGc3RhdHVzGAMgASgJEhEKCXN1c3BlbmRlZBgEIAEoCBI1CgxzdXNwZW5kZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQESNQoMZGVsZXRlX2FmdGVyGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgBiAEBEi8KC3Jlc29sdmVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIPCg1fc3VzcGVuZGVkX2F0Qg8KDV9kZWxldGVfYWZ0ZXIiLwocR2V0VXNlckxpZmVjeWNsZVN0YXRlUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJItsBCh1HZXRVc2VyTGlmZWN5Y2xlU3RhdGVSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIPCgd1c2VyX2lkGAIgASgJEg4KBnN0YXR1cxgDIAEoCRIRCglzdXNwZW5kZWQYBCABKAgSNQoMc3VzcGVuZGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgAiAEBEi8KC3Jlc29sdmVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIPCg1fc3VzcGVuZGVkX2F0MqEDCgxBdXRoelNlcnZpY2USbwoNUmVzb2x2ZUFjY2VzcxIoLm1lbW9oLmlhbS5hdXRoei52MS5SZXNvbHZlQWNjZXNzUmVxdWVzdBopLm1lbW9oLmlhbS5hdXRoei52MS5SZXNvbHZlQWNjZXNzUmVzcG9uc2UiCZACAYq1GAIIAhKNAQoXR2V0VGVuYW50TGlmZWN5Y2xlU3RhdGUSMi5tZW1vaC5pYW0uYXV0aHoudjEuR2V0VGVuYW50TGlmZWN5Y2xlU3RhdGVSZXF1ZXN0GjMubWVtb2guaWFtLmF1dGh6LnYxLkdldFRlbmFudExpZmVjeWNsZVN0YXRlUmVzcG9uc2UiCZACAYq1GAIIAhKHAQoVR2V0VXNlckxpZmVjeWNsZVN0YXRlEjAubWVtb2guaWFtLmF1dGh6LnYxLkdldFVzZXJMaWZlY3ljbGVTdGF0ZVJlcXVlc3QaMS5tZW1vaC5pYW0uYXV0aHoudjEuR2V0VXNlckxpZmVjeWNsZVN0YXRlUmVzcG9uc2UiCZACAYq1GAIIAhoGirUYAggDQkdaRWdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9pYW0vYXV0aHovdjE7aWFtYXV0aHp2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
 
 /**
  * @generated from message memoh.iam.authz.v1.ResolveAccessRequest
@@ -30,9 +30,9 @@ export type ResolveAccessRequest = Message<"memoh.iam.authz.v1.ResolveAccessRequ
   credentialKind: string;
 
   /**
-   * @generated from field: string team_id = 3;
+   * @generated from field: string tenant_id = 3;
    */
-  teamId: string;
+  tenantId: string;
 
   /**
    * @generated from field: repeated string required_permissions = 4;
@@ -82,9 +82,9 @@ export type ResolveAccessResponse = Message<"memoh.iam.authz.v1.ResolveAccessRes
   actorId: string;
 
   /**
-   * @generated from field: string team_id = 7;
+   * @generated from field: string tenant_id = 7;
    */
-  teamId: string;
+  tenantId: string;
 
   /**
    * @generated from field: string user_status = 8;
@@ -92,9 +92,9 @@ export type ResolveAccessResponse = Message<"memoh.iam.authz.v1.ResolveAccessRes
   userStatus: string;
 
   /**
-   * @generated from field: string team_status = 9;
+   * @generated from field: string tenant_status = 9;
    */
-  teamStatus: string;
+  tenantStatus: string;
 
   /**
    * @generated from field: repeated string permissions = 10;
@@ -115,58 +115,58 @@ export const ResolveAccessResponseSchema: GenMessage<ResolveAccessResponse> = /*
   messageDesc(file_memoh_iam_authz_v1_authz, 1);
 
 /**
- * @generated from message memoh.iam.authz.v1.GetTeamLifecycleStateRequest
+ * @generated from message memoh.iam.authz.v1.GetTenantLifecycleStateRequest
  */
-export type GetTeamLifecycleStateRequest = Message<"memoh.iam.authz.v1.GetTeamLifecycleStateRequest"> & {
+export type GetTenantLifecycleStateRequest = Message<"memoh.iam.authz.v1.GetTenantLifecycleStateRequest"> & {
   /**
-   * Team identifier (canonical TypeID "tm_...").
+   * Tenant identifier (canonical TypeID "tnt_...").
    *
-   * @generated from field: string team_id = 1;
+   * @generated from field: string tenant_id = 1;
    */
-  teamId: string;
+  tenantId: string;
 };
 
 /**
- * Describes the message memoh.iam.authz.v1.GetTeamLifecycleStateRequest.
- * Use `create(GetTeamLifecycleStateRequestSchema)` to create a new message.
+ * Describes the message memoh.iam.authz.v1.GetTenantLifecycleStateRequest.
+ * Use `create(GetTenantLifecycleStateRequestSchema)` to create a new message.
  */
-export const GetTeamLifecycleStateRequestSchema: GenMessage<GetTeamLifecycleStateRequest> = /*@__PURE__*/
+export const GetTenantLifecycleStateRequestSchema: GenMessage<GetTenantLifecycleStateRequest> = /*@__PURE__*/
   messageDesc(file_memoh_iam_authz_v1_authz, 2);
 
 /**
- * @generated from message memoh.iam.authz.v1.GetTeamLifecycleStateResponse
+ * @generated from message memoh.iam.authz.v1.GetTenantLifecycleStateResponse
  */
-export type GetTeamLifecycleStateResponse = Message<"memoh.iam.authz.v1.GetTeamLifecycleStateResponse"> & {
+export type GetTenantLifecycleStateResponse = Message<"memoh.iam.authz.v1.GetTenantLifecycleStateResponse"> & {
   /**
-   * True when a team record exists for team_id.
+   * True when a tenant record exists for tenant_id.
    *
    * @generated from field: bool found = 1;
    */
   found: boolean;
 
   /**
-   * Canonical team TypeID ("tm_...").
+   * Canonical tenant TypeID ("tnt_...").
    *
-   * @generated from field: string team_id = 2;
+   * @generated from field: string tenant_id = 2;
    */
-  teamId: string;
+  tenantId: string;
 
   /**
-   * Team lifecycle status ("ACTIVE", "PENDING_DELETION", or "DELETED"), or empty when not found.
+   * Tenant lifecycle status ("ACTIVE", "PENDING_DELETION", or "DELETED"), or empty when not found.
    *
    * @generated from field: string status = 3;
    */
   status: string;
 
   /**
-   * True when the team is currently under administrative suspension.
+   * True when the tenant is currently under administrative suspension.
    *
    * @generated from field: bool suspended = 4;
    */
   suspended: boolean;
 
   /**
-   * UTC timestamp when the team was suspended, if currently suspended.
+   * UTC timestamp when the tenant was suspended, if currently suspended.
    *
    * @generated from field: optional google.protobuf.Timestamp suspended_at = 5;
    */
@@ -188,10 +188,10 @@ export type GetTeamLifecycleStateResponse = Message<"memoh.iam.authz.v1.GetTeamL
 };
 
 /**
- * Describes the message memoh.iam.authz.v1.GetTeamLifecycleStateResponse.
- * Use `create(GetTeamLifecycleStateResponseSchema)` to create a new message.
+ * Describes the message memoh.iam.authz.v1.GetTenantLifecycleStateResponse.
+ * Use `create(GetTenantLifecycleStateResponseSchema)` to create a new message.
  */
-export const GetTeamLifecycleStateResponseSchema: GenMessage<GetTeamLifecycleStateResponse> = /*@__PURE__*/
+export const GetTenantLifecycleStateResponseSchema: GenMessage<GetTenantLifecycleStateResponse> = /*@__PURE__*/
   messageDesc(file_memoh_iam_authz_v1_authz, 3);
 
 /**
@@ -274,7 +274,7 @@ export const GetUserLifecycleStateResponseSchema: GenMessage<GetUserLifecycleSta
  */
 export const AuthzService: GenService<{
   /**
-   * ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
+   * ResolveAccess verifies a bearer credential and optional tenant_id scope on the internal workload plane.
    *
    * @generated from rpc memoh.iam.authz.v1.AuthzService.ResolveAccess
    */
@@ -284,14 +284,14 @@ export const AuthzService: GenService<{
     output: typeof ResolveAccessResponseSchema;
   },
   /**
-   * GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
+   * GetTenantLifecycleState reads authoritative tenant lifecycle status without requiring a customer bearer credential.
    *
-   * @generated from rpc memoh.iam.authz.v1.AuthzService.GetTeamLifecycleState
+   * @generated from rpc memoh.iam.authz.v1.AuthzService.GetTenantLifecycleState
    */
-  getTeamLifecycleState: {
+  getTenantLifecycleState: {
     methodKind: "unary";
-    input: typeof GetTeamLifecycleStateRequestSchema;
-    output: typeof GetTeamLifecycleStateResponseSchema;
+    input: typeof GetTenantLifecycleStateRequestSchema;
+    output: typeof GetTenantLifecycleStateResponseSchema;
   },
   /**
    * GetUserLifecycleState reads authoritative user lifecycle status without requiring a customer bearer credential.

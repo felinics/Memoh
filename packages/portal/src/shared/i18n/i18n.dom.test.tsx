@@ -9,7 +9,7 @@ function LocaleProbe() {
     <div>
       <span data-testid="locale">{locale}</span>
       <span data-testid="save-label">{m.common_save()}</span>
-      <span data-testid="join-label">{m.auth_signupCompleteJoinTeamSubtitle({ team: 'Acme' })}</span>
+      <span data-testid="join-label">{m.auth_signupCompleteJoinTenantSubtitle({ tenant: 'Acme' })}</span>
       <button type="button" onClick={() => setLocale('zh-CN')}>
         to-zh
       </button>

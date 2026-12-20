@@ -49,7 +49,7 @@ func TestIAMLifecycleCleanupPostgres18(t *testing.T) {
 		harness.WithEventSubscribers(func(reg *events.SubscriberRegistry) {
 			reg.Register(events.Subscriber{
 				Name:       "test.oss_lifecycle_audit_capture",
-				EventTypes: []string{iampub.EventTeamAuditRecordedV1},
+				EventTypes: []string{iampub.EventTenantAuditRecordedV1},
 				Handler: events.TxHandler(func(_ context.Context, _ db.Tx, _ events.StoredEvent) error {
 					return nil
 				}),
@@ -65,7 +65,7 @@ func TestIAMLifecycleCleanupPostgres18(t *testing.T) {
 	}
 	t.Run("strong_email_change_rotates_and_freezes", live.strongEmailChange)
 	t.Run("aal1_email_change_and_collision", live.aal1EmailChangeAndCollision)
-	t.Run("team_grace_restore_and_purge", live.teamLifecycle)
+	t.Run("tenant_grace_restore_and_purge", live.tenantLifecycle)
 	t.Run("account_erasure", live.accountErasure)
 }
 
@@ -235,95 +235,95 @@ func (f lifecycleFixture) aal1EmailChangeAndCollision(t *testing.T) {
 	harness.AssertCount(t, f.pg.QueryRow(ctx, `SELECT count(*) FROM iam_email_change_requests WHERE id=$1 AND attempts=max_attempts`, racedChangeUUID), 1)
 }
 
-func (f lifecycleFixture) teamLifecycle(t *testing.T) {
+func (f lifecycleFixture) tenantLifecycle(t *testing.T) {
 	ctx := t.Context()
-	const email = "lifecycle-team@example.com"
+	const email = "lifecycle-tenant@example.com"
 	owner, other := harness.NewBrowser(t, f.server), harness.NewBrowser(t, f.server)
 	login := harness.LoginWithMailer(t, owner, f.mailer, email, "")
-	team := login.GetActiveTeamId()
-	teamID := customerTeamUUID(t, team)
-	const memberEmail = "lifecycle-team-member@example.com"
+	tenant := login.GetActiveTenantId()
+	tenantID := customerTenantUUID(t, tenant)
+	const memberEmail = "lifecycle-tenant-member@example.com"
 	_ = harness.LoginWithMailer(t, other, f.mailer, memberEmail, "").GetUser()
-	inviteAndAccept(t, owner, other, team, memberEmail, "ADMIN", f.mailer)
-	_, err := owner.ScheduleTeamDeletion(harness.TeamContext(ctx, team), &iamv1.ScheduleTeamDeletionRequest{})
+	inviteAndAccept(t, owner, other, tenant, memberEmail, "ADMIN", f.mailer)
+	_, err := owner.ScheduleTenantDeletion(harness.TenantContext(ctx, tenant), &iamv1.ScheduleTenantDeletionRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeStepUpRequired)
 	f.emailStepUp(t, owner, email)
-	keyRequest := &iamv1.CreateTeamAPIKeyRequest{Name: "before grace", Scopes: []string{string(iampub.PermTeamRead)}}
-	issued, err := owner.CreateTeamAPIKey(harness.TeamContext(ctx, team), keyRequest)
+	keyRequest := &iamv1.CreateTenantAPIKeyRequest{Name: "before grace", Scopes: []string{string(iampub.PermTenantRead)}}
+	issued, err := owner.CreateTenantAPIKey(harness.TenantContext(ctx, tenant), keyRequest)
 	key := harness.Must(t, issued, err)
-	invite, err := owner.CreateTeamInvitation(harness.TeamContext(ctx, team), &iamv1.CreateTeamInvitationRequest{Email: "lifecycle-team-invite@example.net", Role: "MEMBER"})
+	invite, err := owner.CreateTenantInvitation(harness.TenantContext(ctx, tenant), &iamv1.CreateTenantInvitationRequest{Email: "lifecycle-tenant-invite@example.net", Role: "MEMBER"})
 	invitation := harness.Must(t, invite, err).GetInvitation()
 	machine := harness.NewBrowser(t, f.server)
-	accessTeam := func() error {
-		_, getErr := machine.GetCurrentTeam(harness.MachineContext(ctx, key.GetRawKey(), team), &iamv1.GetCurrentTeamRequest{})
+	accessTenant := func() error {
+		_, getErr := machine.GetCurrentTenant(harness.MachineContext(ctx, key.GetRawKey(), tenant), &iamv1.GetCurrentTenantRequest{})
 		return getErr
 	}
-	if accessErr := accessTeam(); accessErr != nil {
+	if accessErr := accessTenant(); accessErr != nil {
 		t.Fatal(accessErr)
 	}
 	schedule := func() {
 		t.Helper()
-		pending, schedErr := owner.ScheduleTeamDeletion(harness.TeamContext(ctx, team), &iamv1.ScheduleTeamDeletionRequest{})
-		if got := harness.Must(t, pending, schedErr).GetTeam(); got.GetStatus() != string(iampub.TeamPendingDeletion) || !got.GetDeleteAfter().AsTime().After(time.Now()) {
+		pending, schedErr := owner.ScheduleTenantDeletion(harness.TenantContext(ctx, tenant), &iamv1.ScheduleTenantDeletionRequest{})
+		if got := harness.Must(t, pending, schedErr).GetTenant(); got.GetStatus() != string(iampub.TenantPendingDeletion) || !got.GetDeleteAfter().AsTime().After(time.Now()) {
 			t.Fatal("schedule did not start a future grace window")
 		}
 	}
 	schedule()
-	harness.AssertCode(t, accessTeam(), connect.CodeUnauthenticated, "")
-	_, err = owner.CreateTeamAPIKey(harness.TeamContext(ctx, team), keyRequest)
+	harness.AssertCode(t, accessTenant(), connect.CodeUnauthenticated, "")
+	_, err = owner.CreateTenantAPIKey(harness.TenantContext(ctx, tenant), keyRequest)
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = owner.CreateTeamInvitation(harness.TeamContext(ctx, team), &iamv1.CreateTeamInvitationRequest{Email: "lifecycle-team-blocked@example.net", Role: "MEMBER"})
+	_, err = owner.CreateTenantInvitation(harness.TenantContext(ctx, tenant), &iamv1.CreateTenantInvitationRequest{Email: "lifecycle-tenant-blocked@example.net", Role: "MEMBER"})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = other.RestoreTeam(harness.TeamContext(ctx, team), &iamv1.RestoreTeamRequest{})
+	_, err = other.RestoreTenant(harness.TenantContext(ctx, tenant), &iamv1.RestoreTenantRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
 	admin := f.adminRO.RawPool()
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'team_id'=$2 AND args->>'event_type'='iam.team.deleted.v1'`, events.OutboxEventJobKind, teamID.String()), 0)
-	restored, err := owner.RestoreTeam(harness.TeamContext(ctx, team), &iamv1.RestoreTeamRequest{})
-	if got := harness.Must(t, restored, err).GetTeam(); got.GetStatus() != string(iampub.TeamActive) || got.GetDeleteAfter() != nil {
-		t.Fatal("restore did not reactivate the team and clear its deadline")
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'tenant_id'=$2 AND args->>'event_type'='iam.tenant.deleted.v1'`, events.OutboxEventJobKind, tenantID.String()), 0)
+	restored, err := owner.RestoreTenant(harness.TenantContext(ctx, tenant), &iamv1.RestoreTenantRequest{})
+	if got := harness.Must(t, restored, err).GetTenant(); got.GetStatus() != string(iampub.TenantActive) || got.GetDeleteAfter() != nil {
+		t.Fatal("restore did not reactivate the tenant and clear its deadline")
 	}
-	if accessErr := accessTeam(); accessErr != nil {
-		t.Fatalf("restoring a team should preserve its key: %v", accessErr)
+	if accessErr := accessTenant(); accessErr != nil {
+		t.Fatalf("restoring a tenant should preserve its key: %v", accessErr)
 	}
-	f.runPurgeJobNow(t, teamID)
-	harness.Eventually(t, "stale purge job to complete without deleting the restored team", func() bool {
-		return f.completedPurgeJobs(t, teamID) == 1
+	f.runPurgeJobNow(t, tenantID)
+	harness.Eventually(t, "stale purge job to complete without deleting the restored tenant", func() bool {
+		return f.completedPurgeJobs(t, tenantID) == 1
 	})
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_teams WHERE id=$1 AND status='ACTIVE'`, teamID), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_tenants WHERE id=$1 AND status='ACTIVE'`, tenantID), 1)
 
 	schedule()
-	f.execTeam(t, teamID, `UPDATE iam_teams SET delete_after=now()-interval '1 second' WHERE id=$1`, teamID)
-	_, err = owner.RestoreTeam(harness.TeamContext(ctx, team), &iamv1.RestoreTeamRequest{})
-	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeTeamRestoreUnavailable)
-	f.runPurgeJobNow(t, teamID)
-	harness.Eventually(t, "River to finalize team deletion", func() bool {
-		return f.completedPurgeJobs(t, teamID) == 2
+	f.execTenant(t, tenantID, `UPDATE iam_tenants SET delete_after=now()-interval '1 second' WHERE id=$1`, tenantID)
+	_, err = owner.RestoreTenant(harness.TenantContext(ctx, tenant), &iamv1.RestoreTenantRequest{})
+	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeTenantRestoreUnavailable)
+	f.runPurgeJobNow(t, tenantID)
+	harness.Eventually(t, "River to finalize tenant deletion", func() bool {
+		return f.completedPurgeJobs(t, tenantID) == 2
 	})
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_teams WHERE id=$1 AND status='DELETED'`, teamID), 1)
-	keyUUID, err := iampub.ParseTeamAPIKeyUUID(key.GetKey().GetId())
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_tenants WHERE id=$1 AND status='DELETED'`, tenantID), 1)
+	keyUUID, err := iampub.ParseTenantAPIKeyUUID(key.GetKey().GetId())
 	if err != nil {
-		t.Fatalf("ParseTeamAPIKeyUUID(%q): %v", key.GetKey().GetId(), err)
+		t.Fatalf("ParseTenantAPIKeyUUID(%q): %v", key.GetKey().GetId(), err)
 	}
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_team_api_keys WHERE id=$1 AND revoked_at IS NOT NULL`, keyUUID), 1)
-	invitationUUID, err := iampub.ParseTeamInvitationUUID(invitation.GetId())
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_tenant_api_keys WHERE id=$1 AND revoked_at IS NOT NULL`, keyUUID), 1)
+	invitationUUID, err := iampub.ParseTenantInvitationUUID(invitation.GetId())
 	if err != nil {
-		t.Fatalf("ParseTeamInvitationUUID(%q): %v", invitation.GetId(), err)
+		t.Fatalf("ParseTenantInvitationUUID(%q): %v", invitation.GetId(), err)
 	}
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations WHERE id=$1 AND status='REVOKED'`, invitationUUID), 1)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'team_id'=$2 AND args->>'event_type'='iam.team.deleted.v1'`, events.OutboxEventJobKind, teamID.String()), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_tenant_invitations WHERE id=$1 AND status='REVOKED'`, invitationUUID), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'tenant_id'=$2 AND args->>'event_type'='iam.tenant.deleted.v1'`, events.OutboxEventJobKind, tenantID.String()), 1)
 	keyHash := crypto.SHA256Sum(key.GetRawKey())
-	f.assertLocatorAbsent(t, authctx.CredentialTeamAPIKey, keyHash[:])
+	f.assertLocatorAbsent(t, authctx.CredentialTenantAPIKey, keyHash[:])
 }
 
-func (f lifecycleFixture) runPurgeJobNow(t *testing.T, teamID uuid.UUID) {
+func (f lifecycleFixture) runPurgeJobNow(t *testing.T, tenantID uuid.UUID) {
 	t.Helper()
-	f.exec(t, `UPDATE river_job SET scheduled_at=now()-interval '1 second' WHERE kind='iam.team.purge' AND args->>'team_id'=$1 AND state='scheduled'`, teamID.String())
+	f.exec(t, `UPDATE river_job SET scheduled_at=now()-interval '1 second' WHERE kind='iam.tenant.purge' AND args->>'tenant_id'=$1 AND state='scheduled'`, tenantID.String())
 }
 
-func (f lifecycleFixture) completedPurgeJobs(t *testing.T, teamID uuid.UUID) int {
+func (f lifecycleFixture) completedPurgeJobs(t *testing.T, tenantID uuid.UUID) int {
 	t.Helper()
 	var count int
-	if err := f.pg.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind='iam.team.purge' AND args->>'team_id'=$1 AND state='completed'`, teamID.String()).Scan(&count); err != nil {
+	if err := f.pg.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind='iam.tenant.purge' AND args->>'tenant_id'=$1 AND state='completed'`, tenantID.String()).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count
@@ -338,13 +338,13 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 	challenge.UserDisplayName = name
 	login := harness.Complete(t, owner, challenge)
 	userID := customerUserUUID(t, login.GetUser())
-	team := login.GetActiveTeamId()
-	teamID := customerTeamUUID(t, team)
+	tenant := login.GetActiveTenantId()
+	tenantID := customerTenantUUID(t, tenant)
 	const otherEmail = "lifecycle-transferee@example.com"
 	otherLogin := harness.LoginWithMailer(t, other, f.mailer, otherEmail, "")
-	otherTeam := otherLogin.GetActiveTeamId()
-	inviteAndAccept(t, other, owner, otherTeam, email, "MEMBER", f.mailer)
-	invite, err := other.CreateTeamInvitation(harness.TeamContext(ctx, otherTeam), &iamv1.CreateTeamInvitationRequest{Email: "pending-second-invite@example.com", Role: "MEMBER"})
+	otherTenant := otherLogin.GetActiveTenantId()
+	inviteAndAccept(t, other, owner, otherTenant, email, "MEMBER", f.mailer)
+	invite, err := other.CreateTenantInvitation(harness.TenantContext(ctx, otherTenant), &iamv1.CreateTenantInvitationRequest{Email: "pending-second-invite@example.com", Role: "MEMBER"})
 	harness.Must(t, invite, err)
 
 	_, err = owner.DeleteMyAccount(harness.BrowserContext(ctx, owner), &iamv1.DeleteMyAccountRequest{})
@@ -367,16 +367,16 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 	f.seedErasureRecords(t, userID, email, name)
 
 	_, err = owner.DeleteMyAccount(harness.BrowserContext(ctx, owner), &iamv1.DeleteMyAccountRequest{})
-	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeSoleOwnerMustTransferOrDeleteTeam)
+	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeSoleOwnerMustTransferOrDeleteTenant)
 	detail, _ := rpckit.ExtractErrorDetail(err)
-	if detail.GetMetadata()["team_id"] != team {
-		t.Fatalf("sole-owner guard returned the wrong team: %v", detail.GetMetadata())
+	if detail.GetMetadata()["tenant_id"] != tenant {
+		t.Fatalf("sole-owner guard returned the wrong tenant: %v", detail.GetMetadata())
 	}
 	admin := f.adminRO.RawPool()
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM "iam_team_members" WHERE user_id=$1`, userID), 2)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.team.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$2`, events.OutboxEventJobKind, userID), 0)
-	inviteAndAccept(t, owner, other, team, otherEmail, "MEMBER", f.mailer)
-	transfer, err := owner.TransferTeamOwnership(harness.TeamContext(ctx, team), &iamv1.TransferTeamOwnershipRequest{UserId: otherLogin.GetUser().GetId()})
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM "iam_tenant_members" WHERE user_id=$1`, userID), 2)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.tenant.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$2`, events.OutboxEventJobKind, userID), 0)
+	inviteAndAccept(t, owner, other, tenant, otherEmail, "MEMBER", f.mailer)
+	transfer, err := owner.TransferTenantOwnership(harness.TenantContext(ctx, tenant), &iamv1.TransferTenantOwnershipRequest{UserId: otherLogin.GetUser().GetId()})
 	harness.Must(t, transfer, err)
 	delCtx, delInfo := connect.NewClientContext(ctx)
 	deleted, err := owner.DeleteMyAccount(harness.BrowserContext(delCtx, owner), &iamv1.DeleteMyAccountRequest{})
@@ -394,8 +394,8 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, "")
 	f.assertLocatorAbsent(t, authctx.CredentialPAT, patDigest[:])
 	f.assertErasedAccount(t, userID, email, name, mustEmailChangeUUID(t, change.GetRequestId()))
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM "iam_team_members" WHERE user_id=$1`, userID), 0)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.team.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$2`, events.OutboxEventJobKind, userID), 2)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM "iam_tenant_members" WHERE user_id=$1`, userID), 0)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.tenant.audit.v1' AND args->'payload'->>'action'='iam.member.removed_on_account_delete' AND args->'payload'->>'actor_id'=$2`, events.OutboxEventJobKind, userID), 2)
 	eventuallyCount(
 		t,
 		admin,
@@ -403,14 +403,14 @@ func (f lifecycleFixture) accountErasure(t *testing.T) {
 		 JOIN public.sys_event_inbox i ON i.event_id::text = j.args->>'event_id' AND i.consumer_name = $1
 		 WHERE j.kind = $2
 		   AND j.state = 'completed'
-		   AND j.args->>'event_type' = 'iam.team.audit.v1'
+		   AND j.args->>'event_type' = 'iam.tenant.audit.v1'
 		   AND j.args->'payload'->>'action' = 'iam.member.removed_on_account_delete'
 		   AND j.args->'payload'->>'actor_id' = $3`,
 		2,
 		"test.oss_lifecycle_audit_capture", events.OutboxEventJobKind, userID,
 	)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_teams WHERE id=$1 AND created_by=$2 AND status='ACTIVE'`, teamID, userID), 1)
-	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations WHERE email_normalized=$1`, email), 0)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_tenants WHERE id=$1 AND created_by=$2 AND status='ACTIVE'`, tenantID, userID), 1)
+	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM iam_tenant_invitations WHERE email_normalized=$1`, email), 0)
 	harness.AssertCount(t, admin.QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'event_type'='iam.user.deleted.v1' AND args->>'subject'=$2 AND args->'payload'->>'user_id'=$2`, events.OutboxEventJobKind, userID), 1)
 	reregistered := harness.LoginWithMailer(t, harness.NewBrowser(t, f.server), f.mailer, email, "")
 	if customerUserUUID(t, reregistered.GetUser()) == userID {
@@ -460,9 +460,9 @@ func eventuallyCount(t *testing.T, db rowCounter, query string, want int, args .
 	})
 }
 
-func (f lifecycleFixture) execTeam(t *testing.T, teamID uuid.UUID, query string, args ...any) {
+func (f lifecycleFixture) execTenant(t *testing.T, tenantID uuid.UUID, query string, args ...any) {
 	t.Helper()
-	f.execScoped(t, `SELECT set_config('app.team_id', $1, true)`, teamID.String(), query, args...)
+	f.execScoped(t, `SELECT set_config('app.tenant_id', $1, true)`, tenantID.String(), query, args...)
 }
 
 func (f lifecycleFixture) execActor(t *testing.T, actorID, query string, args ...any) {
@@ -498,13 +498,13 @@ func mustEmailChangeUUID(t *testing.T, id string) uuid.UUID {
 	return parsed
 }
 
-func customerTeamUUID(t *testing.T, id string) uuid.UUID {
+func customerTenantUUID(t *testing.T, id string) uuid.UUID {
 	t.Helper()
-	team, err := iampub.ParseTeamID(id)
+	tenant, err := iampub.ParseTenantID(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return team.UUID()
+	return tenant.UUID()
 }
 
 func (f lifecycleFixture) beginChange(t *testing.T, browser harness.Browser, email string) (*iamv1.BeginEmailChangeResponse, int) {

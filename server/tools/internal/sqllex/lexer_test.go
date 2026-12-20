@@ -239,13 +239,13 @@ func TestParseForeignKeyColumnList(t *testing.T) {
 	}{
 		{
 			name: "temporal_period_column",
-			sql:  `team_id, PERIOD valid_range`,
-			want: []string{"team_id", "valid_range"},
+			sql:  `tenant_id, PERIOD valid_range`,
+			want: []string{"tenant_id", "valid_range"},
 		},
 		{
 			name: "temporal_period_quoted_column",
-			sql:  `team_id, period "Valid_Range"`,
-			want: []string{"team_id", "valid_range"},
+			sql:  `tenant_id, period "Valid_Range"`,
+			want: []string{"tenant_id", "valid_range"},
 		},
 		{
 			name: "single_temporal_period_column",
@@ -254,13 +254,13 @@ func TestParseForeignKeyColumnList(t *testing.T) {
 		},
 		{
 			name: "column_literally_named_period",
-			sql:  `team_id, period`,
-			want: []string{"team_id", "period"},
+			sql:  `tenant_id, period`,
+			want: []string{"tenant_id", "period"},
 		},
 		{
 			name: "quoted_column_named_period",
-			sql:  `team_id, "period"`,
-			want: []string{"team_id", "period"},
+			sql:  `tenant_id, "period"`,
+			want: []string{"tenant_id", "period"},
 		},
 	}
 
@@ -275,8 +275,8 @@ func TestParseForeignKeyColumnList(t *testing.T) {
 	}
 
 	// Temporal PRIMARY KEY / UNIQUE uses "<col> WITHOUT OVERLAPS" via ParseIdentList, even if column is named period.
-	pkCols := ParseIdentList(Tokenize(`team_id, period WITHOUT OVERLAPS`, Options{}))
-	if !slices.Equal(pkCols, []string{"team_id", "period"}) {
-		t.Fatalf("ParseIdentList temporal PK = %v, want [team_id period]", pkCols)
+	pkCols := ParseIdentList(Tokenize(`tenant_id, period WITHOUT OVERLAPS`, Options{}))
+	if !slices.Equal(pkCols, []string{"tenant_id", "period"}) {
+		t.Fatalf("ParseIdentList temporal PK = %v, want [tenant_id period]", pkCols)
 	}
 }

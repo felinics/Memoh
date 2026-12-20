@@ -1,4 +1,4 @@
-// Package iam implements identity, team isolation, and role-based membership management.
+// Package iam implements identity, tenant isolation, and role-based membership management.
 package iam
 
 import (
@@ -21,22 +21,22 @@ import (
 )
 
 const (
-	defaultPublicBaseURL       = "http://localhost:18080"
-	defaultFrontendBaseURL     = "http://localhost:3000"
-	defaultSessionTTLHours     = 168
-	defaultOTPTTLMinutes       = 10
-	defaultOTPMaxAttempts      = 5
-	defaultPATExpiryDays       = 90
-	maxPATTTLDays              = 365
-	defaultTeamDeleteGraceDays = 7
-	defaultDisplayBrandName    = "Memoh"
-	defaultStepUpWindowMinutes = 5
-	defaultCleanupTimeout      = 30 * time.Second
+	defaultPublicBaseURL         = "http://localhost:18080"
+	defaultFrontendBaseURL       = "http://localhost:3000"
+	defaultSessionTTLHours       = 168
+	defaultOTPTTLMinutes         = 10
+	defaultOTPMaxAttempts        = 5
+	defaultPATExpiryDays         = 90
+	maxPATTTLDays                = 365
+	defaultTenantDeleteGraceDays = 7
+	defaultDisplayBrandName      = "Memoh"
+	defaultStepUpWindowMinutes   = 5
+	defaultCleanupTimeout        = 30 * time.Second
 
 	minOTPPepperLen               = 16
 	minTOTPEncryptionKeyLen       = 32
 	defaultTOTPKeyID              = "v1"
-	maxTeamDisplayNameLen         = 255
+	maxTenantDisplayNameLen       = 255
 	defaultSignupTicketTTLMinutes = 15
 	maxSignupTicketTTLMinutes     = 60
 	maxLegalDocVersionLen         = 64
@@ -47,13 +47,13 @@ var legalDocTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
 // RoutesConfig defines external client redirect paths and backend callback routes rendered into links.
 type RoutesConfig struct {
-	LoginPath             string `json:"login_path" doc:"Frontend relative path for customer sign-in redirects"`
-	MFAPath               string `json:"mfa_path" doc:"Frontend relative path for second-factor MFA challenge redirects"`
-	SignupCompletePath    string `json:"signup_complete_path,omitzero" doc:"Frontend relative path for pre-signup consent and account confirmation redirects"`
-	DeviceVerifyPath      string `json:"device_verify_path" doc:"Frontend relative path for RFC 8628 CLI device authorization verification"`
-	TeamInvitePathPrefix  string `json:"team_invite_path_prefix" doc:"Frontend relative path prefix prepended to team invitation tokens in email links"`
-	EmailChangeCancelPath string `json:"email_change_cancel_path" doc:"Public backend relative path handling emergency email change cancellation links"`
-	EmailChangeResultPath string `json:"email_change_result_path" doc:"Frontend relative path displaying email change cancellation status"`
+	LoginPath              string `json:"login_path" doc:"Frontend relative path for customer sign-in redirects"`
+	MFAPath                string `json:"mfa_path" doc:"Frontend relative path for second-factor MFA challenge redirects"`
+	SignupCompletePath     string `json:"signup_complete_path,omitzero" doc:"Frontend relative path for pre-signup consent and account confirmation redirects"`
+	DeviceVerifyPath       string `json:"device_verify_path" doc:"Frontend relative path for RFC 8628 CLI device authorization verification"`
+	TenantInvitePathPrefix string `json:"tenant_invite_path_prefix" doc:"Frontend relative path prefix prepended to tenant invitation tokens in email links"`
+	EmailChangeCancelPath  string `json:"email_change_cancel_path" doc:"Public backend relative path handling emergency email change cancellation links"`
+	EmailChangeResultPath  string `json:"email_change_result_path" doc:"Frontend relative path displaying email change cancellation status"`
 }
 
 // WebAuthnConfig defines the relying party, permitted browser origins, and algorithm policy.
@@ -64,22 +64,22 @@ type WebAuthnConfig struct {
 	AllowLegacyES256 *bool    `json:"allow_legacy_es256,omitempty" doc:"Whether to append legacy ES256 (-7) at the end of WebAuthn pubKeyCredParams for older authenticators (defaults to true; set false to enforce PQC/CNSA 2.0-only algorithms)"`
 }
 
-// SingleTenantConfig configures default team naming for single-tenant first-run setup.
+// SingleTenantConfig configures default tenant naming for single-tenant first-run setup.
 type SingleTenantConfig struct {
-	DefaultTeamName string `json:"default_team_name,omitzero" doc:"Display name for the unique default team created during single-tenant first-run setup (defaults to Default Team)"`
-	DefaultTeamSlug string `json:"default_team_slug,omitzero" doc:"URL-safe slug for the unique default team created during single-tenant first-run setup (defaults to default)"`
+	DefaultTenantName string `json:"default_tenant_name,omitzero" doc:"Display name for the unique default tenant created during single-tenant first-run setup (defaults to Default Team)"`
+	DefaultTenantSlug string `json:"default_tenant_slug,omitzero" doc:"URL-safe slug for the unique default tenant created during single-tenant first-run setup (defaults to default)"`
 }
 
-// TenancyConfig controls whether the deployment runs as a single shared default team or multi-tenant teams.
+// TenancyConfig controls whether the deployment runs as a single shared default tenant or multiple isolated tenants.
 type TenancyConfig struct {
-	Mode         public.TenancyMode `json:"mode" schema:"enum=single_tenant|multi_tenant" doc:"Tenant topology mode: single_tenant (one shared default team) or multi_tenant"`
-	SingleTenant SingleTenantConfig `json:"single_tenant,omitzero" doc:"Default team naming applied during single-tenant first-run setup"`
+	Mode         public.TenancyMode `json:"mode" schema:"enum=single_tenant|multi_tenant" doc:"Tenant topology mode: single_tenant (one shared default tenant) or multi_tenant"`
+	SingleTenant SingleTenantConfig `json:"single_tenant,omitzero" doc:"Default tenant naming applied during single-tenant first-run setup"`
 }
 
 // AdmissionConfig configures customer signup admission switches for self-hosted deployments.
 type AdmissionConfig struct {
-	OpenSignup            bool `json:"open_signup" doc:"Whether anyone with a verified identity may sign up without an invitation"`
-	AllowTeamInviteSignup bool `json:"allow_team_invite_signup" doc:"Whether a valid pending team invitation permits creating a new customer identity when open_signup is false"`
+	OpenSignup              bool `json:"open_signup" doc:"Whether anyone with a verified identity may sign up without an invitation"`
+	AllowTenantInviteSignup bool `json:"allow_tenant_invite_signup" doc:"Whether a valid pending tenant invitation permits creating a new customer identity when open_signup is false"`
 }
 
 // LegalDocumentConfig defines one server-required legal agreement shown during pre-signup consent.
@@ -91,7 +91,7 @@ type LegalDocumentConfig struct {
 
 // SignupConfig configures optional pre-signup confirmation and Clickwrap legal consent requirements.
 type SignupConfig struct {
-	RequireSignupConfirmation bool                  `json:"require_signup_confirmation,omitzero" doc:"Whether new OAuth and email OTP signups pause for explicit confirmation before provisioning a user and team"`
+	RequireSignupConfirmation bool                  `json:"require_signup_confirmation,omitzero" doc:"Whether new OAuth and email OTP signups pause for explicit confirmation before provisioning a user and tenant"`
 	RequiredLegalDocuments    []LegalDocumentConfig `json:"required_legal_documents,omitzero" doc:"Server-required legal documents that prospective users must explicitly accept before account creation"`
 }
 
@@ -121,28 +121,28 @@ type ValidateOptions struct {
 type Config struct {
 	PublicBaseURL             string                   `json:"public_base_url"`
 	FrontendBaseURL           string                   `json:"frontend_base_url"`
-	Tenancy                   TenancyConfig            `json:"tenancy,omitzero" doc:"Tenant topology mode (single_tenant or multi_tenant) and single-tenant default team settings"`
+	Tenancy                   TenancyConfig            `json:"tenancy,omitzero" doc:"Tenant topology mode (single_tenant or multi_tenant) and single-tenant default tenant settings"`
 	LocalPassword             LocalPasswordConfig      `json:"local_password,omitzero" doc:"Optional customer local email+password authentication settings (Argon2id)"`
 	OAuth                     CustomerOAuthConfig      `json:"oauth,omitzero"`
 	SessionCookieName         string                   `json:"session_cookie_name"`
 	SessionTTLHours           int                      `json:"session_ttl_hours"`
-	MaxTeamsPerUser           int                      `json:"max_teams_per_user,omitzero" doc:"Optional maximum owned active teams per user (0 means unlimited)"`
-	CredentialEnvironment     string                   `json:"credential_environment,omitzero" doc:"Active credential environment enforced for PAT and Team API key issuance/resolution (defaults to live)"`
-	Admission                 AdmissionConfig          `json:"admission,omitzero" doc:"Customer signup admission switches (open_signup, allow_team_invite_signup)"`
+	MaxTenantsPerUser         int                      `json:"max_tenants_per_user,omitzero" doc:"Optional maximum owned active tenants per user (0 means unlimited)"`
+	CredentialEnvironment     string                   `json:"credential_environment,omitzero" doc:"Active credential environment enforced for PAT and Tenant API key issuance/resolution (defaults to live)"`
+	Admission                 AdmissionConfig          `json:"admission,omitzero" doc:"Customer signup admission switches (open_signup, allow_tenant_invite_signup)"`
 	Signup                    SignupConfig             `json:"signup,omitzero" doc:"Optional pre-signup confirmation ceremony and required legal agreement configuration"`
 	OTPPepper                 config.Secret            `json:"otp_pepper" doc:"Required to enable email OTP; provision a secret shared by API replicas"`
 	OTPTTLMinutes             int                      `json:"otp_ttl_minutes"`
 	OTPMaxAttempts            int32                    `json:"otp_max_attempts"`
 	DefaultPATExpiryDays      int                      `json:"pat_default_ttl_days"`
 	MaxPATExpiryDays          int                      `json:"pat_max_ttl_days"`
-	TeamDeleteGraceDays       int                      `json:"team_deletion_grace_days"`
+	TenantDeleteGraceDays     int                      `json:"tenant_deletion_grace_days"`
 	WebAuthn                  WebAuthnConfig           `json:"webauthn"`
 	TOTPIssuer                string                   `json:"totp_issuer"`
 	TOTPEncryptionKey         config.Secret            `json:"totp_encryption_key" doc:"32+ char secret key used to derive AES-256-GCM key for TOTP secrets at rest"`
 	TOTPKeyID                 string                   `json:"totp_key_id,omitzero" doc:"Active key identifier (kid) for TOTP secret AEAD encryption (defaults to v1)"`
 	PreviousTOTPKeys          map[string]config.Secret `json:"previous_totp_keys,omitzero" doc:"Optional prior TOTP encryption secrets keyed by kid for zero-downtime key rotation"`
 	StepUpWindowMinutes       int                      `json:"step_up_window_minutes"`
-	DefaultPersonalTeamName   string                   `json:"default_personal_team_name"`
+	DefaultPersonalTenantName string                   `json:"default_personal_tenant_name"`
 	DefaultCLIClientName      string                   `json:"default_cli_client_name"`
 	DefaultPasskeyNickname    string                   `json:"default_passkey_nickname"`
 	InvitationTTLHours        int                      `json:"invitation_ttl_hours"`
@@ -169,8 +169,8 @@ type Config struct {
 // Policy converts static AdmissionConfig switches into a runtime public.AdmissionPolicy snapshot.
 func (a AdmissionConfig) Policy() public.AdmissionPolicy {
 	return public.AdmissionPolicy{
-		OpenSignup:            a.OpenSignup,
-		AllowTeamInviteSignup: a.AllowTeamInviteSignup,
+		OpenSignup:              a.OpenSignup,
+		AllowTenantInviteSignup: a.AllowTenantInviteSignup,
 	}
 }
 
@@ -208,20 +208,20 @@ func (w WebAuthnConfig) allowLegacyES256() bool {
 
 func defaultAdmissionConfig() AdmissionConfig {
 	return AdmissionConfig{
-		OpenSignup:            false,
-		AllowTeamInviteSignup: true,
+		OpenSignup:              false,
+		AllowTenantInviteSignup: true,
 	}
 }
 
 func defaultRoutesConfig() RoutesConfig {
 	return RoutesConfig{
-		LoginPath:             shared.DefaultLoginPath,
-		MFAPath:               shared.DefaultMFAPath,
-		SignupCompletePath:    shared.DefaultSignupCompletePath,
-		DeviceVerifyPath:      shared.DefaultDeviceVerifyPath,
-		TeamInvitePathPrefix:  shared.DefaultTeamInvitePathPrefix,
-		EmailChangeCancelPath: public.EmailChangeCancelPath,
-		EmailChangeResultPath: shared.DefaultEmailChangeResultPath,
+		LoginPath:              shared.DefaultLoginPath,
+		MFAPath:                shared.DefaultMFAPath,
+		SignupCompletePath:     shared.DefaultSignupCompletePath,
+		DeviceVerifyPath:       shared.DefaultDeviceVerifyPath,
+		TenantInvitePathPrefix: shared.DefaultTenantInvitePathPrefix,
+		EmailChangeCancelPath:  public.EmailChangeCancelPath,
+		EmailChangeResultPath:  shared.DefaultEmailChangeResultPath,
 	}
 }
 
@@ -244,7 +244,7 @@ func (r RoutesConfig) withDefaults() RoutesConfig {
 	defaultString(&r.MFAPath, d.MFAPath)
 	defaultString(&r.SignupCompletePath, d.SignupCompletePath)
 	defaultString(&r.DeviceVerifyPath, d.DeviceVerifyPath)
-	defaultString(&r.TeamInvitePathPrefix, d.TeamInvitePathPrefix)
+	defaultString(&r.TenantInvitePathPrefix, d.TenantInvitePathPrefix)
 	defaultString(&r.EmailChangeCancelPath, d.EmailChangeCancelPath)
 	defaultString(&r.EmailChangeResultPath, d.EmailChangeResultPath)
 	return r
@@ -266,8 +266,8 @@ func DefaultConfig() Config {
 		Tenancy: TenancyConfig{
 			Mode: public.TenancyModeSingle,
 			SingleTenant: SingleTenantConfig{
-				DefaultTeamName: shared.DefaultSingleTenantTeamName,
-				DefaultTeamSlug: shared.DefaultSingleTenantTeamSlug,
+				DefaultTenantName: shared.DefaultSingleTenantName,
+				DefaultTenantSlug: shared.DefaultSingleTenantSlug,
 			},
 		},
 		LocalPassword: LocalPasswordConfig{
@@ -278,7 +278,7 @@ func DefaultConfig() Config {
 		OAuth:                 defaultCustomerOAuth(),
 		SessionCookieName:     public.HostSessionCookieName,
 		SessionTTLHours:       defaultSessionTTLHours,
-		MaxTeamsPerUser:       0,
+		MaxTenantsPerUser:     0,
 		CredentialEnvironment: public.EnvLive,
 		Admission:             defaultAdmissionConfig(),
 		OTPPepper:             config.NewSecret(""),
@@ -286,7 +286,7 @@ func DefaultConfig() Config {
 		OTPMaxAttempts:        defaultOTPMaxAttempts,
 		DefaultPATExpiryDays:  defaultPATExpiryDays,
 		MaxPATExpiryDays:      maxPATTTLDays,
-		TeamDeleteGraceDays:   defaultTeamDeleteGraceDays,
+		TenantDeleteGraceDays: defaultTenantDeleteGraceDays,
 		WebAuthn: WebAuthnConfig{
 			AllowLegacyES256: new(true),
 		},
@@ -294,7 +294,7 @@ func DefaultConfig() Config {
 		TOTPEncryptionKey:         config.NewSecret(""),
 		TOTPKeyID:                 defaultTOTPKeyID,
 		StepUpWindowMinutes:       defaultStepUpWindowMinutes,
-		DefaultPersonalTeamName:   shared.DefaultPersonalTeamName,
+		DefaultPersonalTenantName: shared.DefaultPersonalTenantName,
 		DefaultCLIClientName:      shared.DefaultCLIClientName,
 		DefaultPasskeyNickname:    shared.DefaultPasskeyNickname,
 		InvitationTTLHours:        shared.DefaultInvitationTTLHours,
@@ -395,11 +395,11 @@ func (c Config) validateNonDevSecrets(opts ValidateOptions) error {
 
 func (c Config) withOperationalDefaults() Config {
 	d := DefaultConfig()
-	defaultString(&c.Tenancy.SingleTenant.DefaultTeamName, d.Tenancy.SingleTenant.DefaultTeamName)
-	defaultString(&c.Tenancy.SingleTenant.DefaultTeamSlug, d.Tenancy.SingleTenant.DefaultTeamSlug)
+	defaultString(&c.Tenancy.SingleTenant.DefaultTenantName, d.Tenancy.SingleTenant.DefaultTenantName)
+	defaultString(&c.Tenancy.SingleTenant.DefaultTenantSlug, d.Tenancy.SingleTenant.DefaultTenantSlug)
 	defaultZero(&c.LocalPassword.MinLength, d.LocalPassword.MinLength)
 	defaultZero(&c.LocalPassword.MaxLength, d.LocalPassword.MaxLength)
-	defaultString(&c.DefaultPersonalTeamName, d.DefaultPersonalTeamName)
+	defaultString(&c.DefaultPersonalTenantName, d.DefaultPersonalTenantName)
 	defaultString(&c.DefaultCLIClientName, d.DefaultCLIClientName)
 	defaultString(&c.DefaultPasskeyNickname, d.DefaultPasskeyNickname)
 	defaultString(&c.CredentialEnvironment, d.CredentialEnvironment)
@@ -453,8 +453,8 @@ func (c Config) validateCoreSettings(opts ValidateOptions) error {
 	if c.SessionTTLHours <= 0 {
 		return errors.New("iam: session_ttl_hours must be positive")
 	}
-	if c.MaxTeamsPerUser < 0 {
-		return errors.New("iam: max_teams_per_user must be non-negative")
+	if c.MaxTenantsPerUser < 0 {
+		return errors.New("iam: max_tenants_per_user must be non-negative")
 	}
 	if err := c.validateTenancyAndPassword(); err != nil {
 		return err
@@ -481,15 +481,15 @@ func (c Config) validateTenancyAndPassword() error {
 		return errors.New("iam: tenancy.mode must be single_tenant or multi_tenant")
 	}
 	if c.Tenancy.Mode == public.TenancyModeSingle {
-		if c.MaxTeamsPerUser > 0 {
-			return errors.New("iam: max_teams_per_user must be 0 when tenancy.mode is single_tenant")
+		if c.MaxTenantsPerUser > 0 {
+			return errors.New("iam: max_tenants_per_user must be 0 when tenancy.mode is single_tenant")
 		}
-		if _, err := domain.NormalizeSlug(c.Tenancy.SingleTenant.DefaultTeamSlug); err != nil {
-			return fmt.Errorf("iam: tenancy.single_tenant.default_team_slug is invalid: %w", err)
+		if _, err := domain.NormalizeSlug(c.Tenancy.SingleTenant.DefaultTenantSlug); err != nil {
+			return fmt.Errorf("iam: tenancy.single_tenant.default_tenant_slug is invalid: %w", err)
 		}
-		name := strings.TrimSpace(c.Tenancy.SingleTenant.DefaultTeamName)
-		if name == "" || len(name) > maxTeamDisplayNameLen || strings.ContainsFunc(name, unicode.IsControl) {
-			return errors.New("iam: tenancy.single_tenant.default_team_name must be 1 to 255 printable characters")
+		name := strings.TrimSpace(c.Tenancy.SingleTenant.DefaultTenantName)
+		if name == "" || len(name) > maxTenantDisplayNameLen || strings.ContainsFunc(name, unicode.IsControl) {
+			return errors.New("iam: tenancy.single_tenant.default_tenant_name must be 1 to 255 printable characters")
 		}
 	}
 	if c.LocalPassword.MinLength < domain.MinPasswordMinLength {
@@ -502,8 +502,8 @@ func (c Config) validateTenancyAndPassword() error {
 }
 
 func (c Config) validateOperationalSettings() error {
-	if c.TeamDeleteGraceDays <= 0 {
-		return errors.New("iam: team_deletion_grace_days must be positive")
+	if c.TenantDeleteGraceDays <= 0 {
+		return errors.New("iam: tenant_deletion_grace_days must be positive")
 	}
 	if c.StepUpWindowMinutes <= 0 {
 		return errors.New("iam: step_up_window_minutes must be positive")
@@ -542,7 +542,7 @@ func (c Config) validateRoutesAndSecurity() error {
 		{"mfa_path", c.Routes.MFAPath},
 		{"signup_complete_path", c.Routes.SignupCompletePath},
 		{"device_verify_path", c.Routes.DeviceVerifyPath},
-		{"team_invite_path_prefix", c.Routes.TeamInvitePathPrefix},
+		{"tenant_invite_path_prefix", c.Routes.TenantInvitePathPrefix},
 		{"email_change_cancel_path", c.Routes.EmailChangeCancelPath},
 		{"email_change_result_path", c.Routes.EmailChangeResultPath},
 	} {

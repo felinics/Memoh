@@ -45,7 +45,7 @@ server/domains/_template/
   - Cluster-internal S2S plane (when needed): `api/proto-internal/memoh/<domain>/<capability>/v1/` (`package memoh.<domain>.<capability>.v1;`, `PLANE_INTERNAL`)
 - Hard package naming rules: NEVER use cross-language reserved keywords (`internal`, `private`, `public`, `protected`, `default`, `class`, `interface`, `enum`, `std`) as Protobuf package segments, and ZERO `buf:lint:ignore RPC_REQUEST_STANDARD_NAME` or `buf:lint:ignore RPC_RESPONSE_STANDARD_NAME` suppressions are permitted.
 - Annotate every RPC with 4-axis `(memoh.common.v1.method_auth)` (`auth`, `scope`, `allow_machine`, `permission`) and verify `ValidateAllAnnotated()` on plane-bound `rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)`.
-- Mirror 1 Service 1 File inside `internal/transport/` (`template.go`, plus shared constructor/mappers in `rpc.go`), reading verified `TeamID`/`ActorID` solely from `authctx.RequireTeam(ctx)`.
+- Mirror 1 Service 1 File inside `internal/transport/` (`template.go`, plus shared constructor/mappers in `rpc.go`), reading verified `TenantID`/`ActorID` solely from `authctx.RequireTenant(ctx)`.
 
 ## Keyset Pagination & Filtering (`server/kernel/pagination`)
 

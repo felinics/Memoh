@@ -779,10 +779,10 @@ func applyScopedJobArgsTags[T JobArgs](ctx context.Context, args T) {
 	if !ok {
 		return
 	}
-	teamID, userID := scoped.LogScope()
+	tenantID, userID := scoped.LogScope()
 	tags := make(map[string]string, 2)
-	if trimmed := strings.TrimSpace(teamID); trimmed != "" {
-		tags["team_id"] = trimmed
+	if trimmed := strings.TrimSpace(tenantID); trimmed != "" {
+		tags["tenant_id"] = trimmed
 	}
 	if trimmed := strings.TrimSpace(userID); trimmed != "" {
 		tags["user_id"] = trimmed

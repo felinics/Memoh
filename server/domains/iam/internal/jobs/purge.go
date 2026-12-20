@@ -26,12 +26,12 @@ const (
 	defaultCleanupMaxBatches    = 10
 )
 
-var errTeamPurgeSweeperEnqueuerUnconfigured = errors.New("iam: team purge sweeper enqueuer is not configured")
+var errTenantPurgeSweeperEnqueuerUnconfigured = errors.New("iam: tenant purge sweeper enqueuer is not configured")
 
-// TeamPurger finalizes a scheduled team deletion after its grace period expires and scans overdue teams for recovery.
-type TeamPurger interface {
-	PurgeExpiredTeam(ctx context.Context, teamID public.TeamID) error
-	ScanExpiredPendingDeletionTeams(ctx context.Context, now time.Time, cursor ports.TeamPurgeCursor, limit int) ([]public.TeamID, ports.TeamPurgeCursor, bool, error)
+// TenantPurger finalizes a scheduled tenant deletion after its grace period expires and scans overdue tenants for recovery.
+type TenantPurger interface {
+	PurgeExpiredTenant(ctx context.Context, tenantID public.TenantID) error
+	ScanExpiredPendingDeletionTenants(ctx context.Context, now time.Time, cursor ports.TenantPurgeCursor, limit int) ([]public.TenantID, ports.TenantPurgeCursor, bool, error)
 }
 
 // OperationalCleaner deletes one bounded batch of expired ephemeral IAM auth artifacts.
@@ -56,40 +56,40 @@ type Options struct {
 type unconfiguredEnqueuer struct{}
 
 func (unconfiguredEnqueuer) Insert(context.Context, kerneljobs.JobArgs, *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
-	return kerneljobs.InsertResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
+	return kerneljobs.InsertResult{}, errTenantPurgeSweeperEnqueuerUnconfigured
 }
 
 func (unconfiguredEnqueuer) InsertTx(context.Context, db.WriteTx, kerneljobs.JobArgs, *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
-	return kerneljobs.InsertResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
+	return kerneljobs.InsertResult{}, errTenantPurgeSweeperEnqueuerUnconfigured
 }
 
 func (unconfiguredEnqueuer) InsertMany(context.Context, []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
-	return kerneljobs.BatchResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
+	return kerneljobs.BatchResult{}, errTenantPurgeSweeperEnqueuerUnconfigured
 }
 
 func (unconfiguredEnqueuer) InsertManyTx(context.Context, db.WriteTx, []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
-	return kerneljobs.BatchResult{}, errTeamPurgeSweeperEnqueuerUnconfigured
+	return kerneljobs.BatchResult{}, errTenantPurgeSweeperEnqueuerUnconfigured
 }
 
-// Register mounts IAM's team purge task on the default queue, its Type 3 periodic recovery sweeper
+// Register mounts IAM's tenant purge task on the default queue, its Type 3 periodic recovery sweeper
 // on the scheduler queue, and Type 2 batched operational artifact cleanup on the maintenance queue.
-func Register(reg *kerneljobs.Registry, purger TeamPurger, cleaner OperationalCleaner, opts Options) {
+func Register(reg *kerneljobs.Registry, purger TenantPurger, cleaner OperationalCleaner, opts Options) {
 	if reg == nil {
 		return
 	}
 	app.RegisterStandardQueues(reg)
 	if purger != nil {
-		kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.TeamPurgeJobArgs]{
+		kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.TenantPurgeJobArgs]{
 			Timeout: defaultPurgeTimeout,
 			Recovery: kerneljobs.Recovery{
 				Kind:      kerneljobs.RecoverySweeper,
-				ScannerID: ports.TeamPurgeSweeperID,
+				ScannerID: ports.TenantPurgeSweeperID,
 			},
-			Handle: func(ctx context.Context, job kerneljobs.Job[ports.TeamPurgeJobArgs]) error {
-				return purger.PurgeExpiredTeam(ctx, public.TeamIDFromUUID(job.Args.TeamID))
+			Handle: func(ctx context.Context, job kerneljobs.Job[ports.TenantPurgeJobArgs]) error {
+				return purger.PurgeExpiredTenant(ctx, public.TenantIDFromUUID(job.Args.TenantID))
 			},
 		})
-		kerneljobs.RegisterFanoutScanner(reg, BuildTeamPurgeSweeperSpec(purger, opts))
+		kerneljobs.RegisterFanoutScanner(reg, BuildTenantPurgeSweeperSpec(purger, opts))
 	}
 	if cleaner == nil {
 		return
@@ -122,12 +122,12 @@ func Register(reg *kerneljobs.Registry, purger TeamPurger, cleaner OperationalCl
 	})
 }
 
-// BuildTeamPurgeSweeperSpec constructs the Type 3 periodic FanoutSpec that scans overdue PENDING_DELETION teams
-// and re-enqueues deduplicated TeamPurgeJobArgs recovery jobs.
-func BuildTeamPurgeSweeperSpec(
-	purger TeamPurger,
+// BuildTenantPurgeSweeperSpec constructs the Type 3 periodic FanoutSpec that scans overdue PENDING_DELETION tenants
+// and re-enqueues deduplicated TenantPurgeJobArgs recovery jobs.
+func BuildTenantPurgeSweeperSpec(
+	purger TenantPurger,
 	opts Options,
-) kerneljobs.FanoutSpec[ports.TeamPurgeCursor, public.TeamID, ports.TeamPurgeJobArgs] {
+) kerneljobs.FanoutSpec[ports.TenantPurgeCursor, public.TenantID, ports.TenantPurgeJobArgs] {
 	interval := opts.PurgeSweeperInterval
 	if interval <= 0 {
 		interval = defaultPurgeSweeperInterval
@@ -148,8 +148,8 @@ func BuildTeamPurgeSweeperSpec(
 	if enqueuer == nil {
 		enqueuer = unconfiguredEnqueuer{}
 	}
-	return kerneljobs.FanoutSpec[ports.TeamPurgeCursor, public.TeamID, ports.TeamPurgeJobArgs]{
-		ID:       ports.TeamPurgeSweeperID,
+	return kerneljobs.FanoutSpec[ports.TenantPurgeCursor, public.TenantID, ports.TenantPurgeJobArgs]{
+		ID:       ports.TenantPurgeSweeperID,
 		Queue:    app.QueueScheduler,
 		Interval: interval,
 		Timeout:  timeout,
@@ -157,9 +157,9 @@ func BuildTeamPurgeSweeperSpec(
 		MaxEmit:  maxEmit,
 		Enqueuer: enqueuer,
 		Now:      opts.Now,
-		ScanPage: purger.ScanExpiredPendingDeletionTeams,
-		BuildJob: func(teamID public.TeamID) (ports.TeamPurgeJobArgs, *kerneljobs.InsertOpts) {
-			return ports.TeamPurgeJobArgs{TeamID: teamID.UUID()}, nil
+		ScanPage: purger.ScanExpiredPendingDeletionTenants,
+		BuildJob: func(tenantID public.TenantID) (ports.TenantPurgeJobArgs, *kerneljobs.InsertOpts) {
+			return ports.TenantPurgeJobArgs{TenantID: tenantID.UUID()}, nil
 		},
 	}
 }

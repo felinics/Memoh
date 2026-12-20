@@ -37,7 +37,7 @@ const PeriodicInboxPurgeID = "notifications.inbox.purge_aged"
 const (
 	subUserErasure   = "notifications.inbox.user_erasure"
 	subSecurityAlert = "notifications.inbox.security_alert"
-	subTeamCleanup   = "notifications.inbox.team_cleanup"
+	subTenantCleanup = "notifications.inbox.tenant_cleanup"
 )
 
 var (
@@ -66,8 +66,8 @@ type Dependencies struct {
 	Now func() time.Time
 	// Users resolves customer user locale by ID for zero-PII security alert inbox subscribers.
 	Users iampub.DirectoryReader
-	// Teams verifies team membership for team-scoped preference reads and mutations (fail-closed).
-	Teams iampub.TeamReader
+	// Tenants verifies tenant membership for tenant-scoped preference reads and mutations (fail-closed).
+	Tenants iampub.TenantReader
 	// CursorSealer seals and authenticates opaque AEAD keyset pagination cursors.
 	CursorSealer *pagination.Sealer
 	// Extension plugs custom inbox template packs, programmatic templates, categories, and 4NF preference channels.
@@ -114,21 +114,21 @@ func New(cfg Config, deps Dependencies) *Module {
 		inbox.Dependencies{
 			GlobalTx: globalTx, ActorRead: actorRead, Store: st, Templates: tmplEngine,
 			Categories: categories, Channels: channels, Metrics: metricsRec, LocaleMatcher: localeMatcher,
-			Users: deps.Users, Teams: deps.Teams, CursorSealer: deps.CursorSealer,
+			Users: deps.Users, Tenants: deps.Tenants, CursorSealer: deps.CursorSealer,
 			Logger: deps.Logger, Now: deps.Now,
 		},
 	)
 
 	eventsSvc := notifevents.New(notifevents.Dependencies{
-		GlobalTx:              workerTx,
-		Store:                 st,
-		Inbox:                 inboxSvc,
-		Users:                 deps.Users,
-		LocaleMatcher:         localeMatcher,
-		Logger:                deps.Logger,
-		Now:                   deps.Now,
-		InboxRetention:        cfg.InboxRetention,
-		TeamCleanupBatchLimit: clampCleanupBatchLimit(cfg.CleanupBatchLimit),
+		GlobalTx:                workerTx,
+		Store:                   st,
+		Inbox:                   inboxSvc,
+		Users:                   deps.Users,
+		LocaleMatcher:           localeMatcher,
+		Logger:                  deps.Logger,
+		Now:                     deps.Now,
+		InboxRetention:          cfg.InboxRetention,
+		TenantCleanupBatchLimit: clampCleanupBatchLimit(cfg.CleanupBatchLimit),
 	})
 
 	return &Module{
@@ -275,9 +275,9 @@ func (m *Module) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
 		Handler:    events.EffectHandler(m.events.HandleSecurityAlert),
 	})
 	reg.Register(events.Subscriber{
-		Name:       subTeamCleanup,
-		EventTypes: []string{iampub.EventTeamDeletedV1},
-		Handler:    events.EffectHandler(m.events.HandleTeamDeleted),
+		Name:       subTenantCleanup,
+		EventTypes: []string{iampub.EventTenantDeletedV1},
+		Handler:    events.EffectHandler(m.events.HandleTenantDeleted),
 	})
 }
 

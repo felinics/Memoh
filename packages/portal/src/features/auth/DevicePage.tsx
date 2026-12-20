@@ -12,7 +12,7 @@ import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTransientLoadError } from '#shared/api/errors';
 import { useScopeLabels } from '#shared/api/scopeContext';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
-import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { useMyTenantsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
@@ -40,7 +40,7 @@ export function DevicePage() {
   const initialCode = (searchParams.get('user_code') ?? searchParams.get('code') ?? '').trim().toUpperCase();
 
   const [activeCode, setActiveCode] = useState(initialCode);
-  const [overrideTeamId, setOverrideTeamId] = useState('');
+  const [overrideTenantId, setOverrideTenantId] = useState('');
   const [completedState, setCompletedState] = useState<'approved' | 'denied' | null>(null);
 
   const requiredMessage = m.error_violation_required();
@@ -59,9 +59,9 @@ export function DevicePage() {
   const watchedCode = useWatch({ control, name: 'code' }) ?? '';
 
   const siteMetaQuery = useSiteMetaQuery();
-  const teamsQuery = useMyTeamsQuery();
+  const tenantsQuery = useMyTenantsQuery();
   const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
-  const teams = teamsQuery.data?.items ?? [];
+  const tenants = tenantsQuery.data?.items ?? [];
 
   const inspectQuery = useQuery({
     queryKey: ['auth', 'device', 'inspect', activeCode],
@@ -74,7 +74,7 @@ export function DevicePage() {
     mutationFn: () =>
       authClient.approveDeviceAuthorization({
         userCode: activeCode,
-        scopedTeamId: overrideTeamId || inspectQuery.data?.scopedTeamId || '',
+        scopedTenantId: overrideTenantId || inspectQuery.data?.scopedTenantId || '',
       }),
     onSuccess() {
       setCompletedState('approved');
@@ -227,20 +227,20 @@ export function DevicePage() {
             </div>
           </div>
 
-          {multiTenant && !details.scopedTeamId && teams.length > 0 && (
-            <FieldStack label={<span data-sentry-unmask="">{m.auth_deviceScopedTeam()}</span>}>
+          {multiTenant && !details.scopedTenantId && tenants.length > 0 && (
+            <FieldStack label={<span data-sentry-unmask="">{m.auth_deviceScopedTenant()}</span>}>
               <Select
-                aria-label={m.auth_deviceScopedTeam()}
-                value={overrideTeamId}
+                aria-label={m.auth_deviceScopedTenant()}
+                value={overrideTenantId}
                 disabled={approveMutation.isPending || denyMutation.isPending}
-                onValueChange={setOverrideTeamId}
+                onValueChange={setOverrideTenantId}
                 options={[
-                  { value: '', label: m.auth_deviceAllTeams() },
-                  ...teams
-                    .filter((entry) => Boolean(entry.team?.id))
+                  { value: '', label: m.auth_deviceAllTenants() },
+                  ...tenants
+                    .filter((entry) => Boolean(entry.tenant?.id))
                     .map((entry) => ({
-                      value: entry.team?.id ?? '',
-                      label: entry.team?.displayName || entry.team?.slug || entry.team?.id || '',
+                      value: entry.tenant?.id ?? '',
+                      label: entry.tenant?.displayName || entry.tenant?.slug || entry.tenant?.id || '',
                     })),
                 ]}
               />

@@ -12,7 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
-func TestOpenSetTeamRolesAndPermissions(t *testing.T) {
+func TestOpenSetTenantRolesAndPermissions(t *testing.T) {
 	t.Parallel()
 
 	for _, valid := range []iampub.Role{iampub.RoleOwner, iampub.RoleAdmin, iampub.RoleMember, "AUDITOR_2"} {
@@ -27,13 +27,13 @@ func TestOpenSetTeamRolesAndPermissions(t *testing.T) {
 	}
 
 	if iampub.PermSelfRead != "iam:self:read" ||
-		iampub.PermTeamRead != "iam:team:read" ||
-		iampub.PermTeamWrite != "iam:team:write" ||
-		iampub.PermTeamDelete != "iam:team:delete" ||
-		iampub.PermTeamTransfer != "iam:team:transfer" ||
+		iampub.PermTenantRead != "iam:tenant:read" ||
+		iampub.PermTenantWrite != "iam:tenant:write" ||
+		iampub.PermTenantDelete != "iam:tenant:delete" ||
+		iampub.PermTenantTransfer != "iam:tenant:transfer" ||
 		iampub.PermMemberWrite != "iam:member:write" ||
 		iampub.PermInvitationManage != "iam:invitation:manage" ||
-		iampub.PermTeamKeyManage != "iam:team_key:manage" {
+		iampub.PermTenantKeyManage != "iam:tenant_key:manage" {
 		t.Fatal("IAM permission constants drifted from proto contract")
 	}
 }
@@ -54,10 +54,10 @@ func TestOpenSetEnvironmentAndMachineCredentialKind(t *testing.T) {
 
 	tkToken, _, _, err := crypto.GenerateStructuredToken("mc_tk_staging", 0)
 	if err != nil {
-		t.Fatalf("GenerateStructuredToken team key: %v", err)
+		t.Fatalf("GenerateStructuredToken tenant key: %v", err)
 	}
-	if got := iampub.MachineCredentialKind(tkToken); got != authctx.CredentialTeamAPIKey {
-		t.Fatalf("MachineCredentialKind(mc_tk_staging) = %q, want %q", got, authctx.CredentialTeamAPIKey)
+	if got := iampub.MachineCredentialKind(tkToken); got != authctx.CredentialTenantAPIKey {
+		t.Fatalf("MachineCredentialKind(mc_tk_staging) = %q, want %q", got, authctx.CredentialTenantAPIKey)
 	}
 
 	patToken, _, _, err := crypto.GenerateStructuredToken("mc_pat_sandbox", 0)
@@ -130,7 +130,7 @@ func TestPasswordAndInviteDTOsRedactSecretsInJSON(t *testing.T) {
 	}{
 		{
 			name:   "RegisterWithPasswordInput",
-			value:  iampub.RegisterWithPasswordInput{Email: "a@example.test", Password: secretPass, SignupInviteCode: secretCode, TeamInvitationToken: secretToken},
+			value:  iampub.RegisterWithPasswordInput{Email: "a@example.test", Password: secretPass, SignupInviteCode: secretCode, TenantInvitationToken: secretToken},
 			secret: secretPass,
 		},
 		{
@@ -139,8 +139,8 @@ func TestPasswordAndInviteDTOsRedactSecretsInJSON(t *testing.T) {
 			secret: secretCode,
 		},
 		{
-			name:   "RegisterWithPasswordInput.TeamInvitationToken",
-			value:  iampub.RegisterWithPasswordInput{Email: "a@example.test", TeamInvitationToken: secretToken},
+			name:   "RegisterWithPasswordInput.TenantInvitationToken",
+			value:  iampub.RegisterWithPasswordInput{Email: "a@example.test", TenantInvitationToken: secretToken},
 			secret: secretToken,
 		},
 		{
@@ -149,8 +149,8 @@ func TestPasswordAndInviteDTOsRedactSecretsInJSON(t *testing.T) {
 			secret: secretCode,
 		},
 		{
-			name:   "SendEmailOTPInput.TeamInvitationToken",
-			value:  iampub.SendEmailOTPInput{Email: "a@example.test", TeamInvitationToken: secretToken},
+			name:   "SendEmailOTPInput.TenantInvitationToken",
+			value:  iampub.SendEmailOTPInput{Email: "a@example.test", TenantInvitationToken: secretToken},
 			secret: secretToken,
 		},
 		{
@@ -159,18 +159,18 @@ func TestPasswordAndInviteDTOsRedactSecretsInJSON(t *testing.T) {
 			secret: secretCode,
 		},
 		{
-			name:   "VerifyEmailOTPInput.TeamInvitationToken",
-			value:  iampub.VerifyEmailOTPInput{Email: "a@example.test", TeamInvitationToken: secretToken},
+			name:   "VerifyEmailOTPInput.TenantInvitationToken",
+			value:  iampub.VerifyEmailOTPInput{Email: "a@example.test", TenantInvitationToken: secretToken},
 			secret: secretToken,
 		},
 		{
-			name:   "InspectTeamInvitationInput.Token",
-			value:  iampub.InspectTeamInvitationInput{Token: secretToken},
+			name:   "InspectTenantInvitationInput.Token",
+			value:  iampub.InspectTenantInvitationInput{Token: secretToken},
 			secret: secretToken,
 		},
 		{
-			name:   "RespondTeamInvitationInput.Token",
-			value:  iampub.RespondTeamInvitationInput{Token: secretToken},
+			name:   "RespondTenantInvitationInput.Token",
+			value:  iampub.RespondTenantInvitationInput{Token: secretToken},
 			secret: secretToken,
 		},
 		{
@@ -194,8 +194,8 @@ func TestPasswordAndInviteDTOsRedactSecretsInJSON(t *testing.T) {
 			secret: secretPass,
 		},
 		{
-			name: "IssuedTeamInvitation",
-			value: iampub.IssuedTeamInvitation{
+			name: "IssuedTenantInvitation",
+			value: iampub.IssuedTenantInvitation{
 				DeliveryMode:     iampub.InvitationDeliveryModeManualLink,
 				ManualInvitePath: secretPath,
 			},
@@ -214,42 +214,42 @@ func TestPasswordAndInviteDTOsRedactSecretsInJSON(t *testing.T) {
 	}
 }
 
-func TestTeamInvitationHelpersAndTeamSuspension(t *testing.T) {
+func TestTenantInvitationHelpersAndTenantSuspension(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UTC()
-	teamToken, _, _, err := crypto.GenerateStructuredToken(iampub.TeamInvitationTokenPrefix, 0)
+	tenantToken, _, _, err := crypto.GenerateStructuredToken(iampub.TenantInvitationTokenPrefix, 0)
 	if err != nil {
-		t.Fatalf("GenerateStructuredToken(%q): %v", iampub.TeamInvitationTokenPrefix, err)
+		t.Fatalf("GenerateStructuredToken(%q): %v", iampub.TenantInvitationTokenPrefix, err)
 	}
-	if !iampub.IsTeamInvitationTokenShape(teamToken) {
-		t.Fatalf("IsTeamInvitationTokenShape(%q) = false, want true", teamToken)
+	if !iampub.IsTenantInvitationTokenShape(tenantToken) {
+		t.Fatalf("IsTenantInvitationTokenShape(%q) = false, want true", tenantToken)
 	}
-	if iampub.IsTeamInvitationTokenShape("mc_ecc_" + strings.Repeat("A", 38)) {
-		t.Fatal("IsTeamInvitationTokenShape accepted wrong prefix")
+	if iampub.IsTenantInvitationTokenShape("mc_ecc_" + strings.Repeat("A", 38)) {
+		t.Fatal("IsTenantInvitationTokenShape accepted wrong prefix")
 	}
 
-	for _, valid := range []iampub.TeamInvitationStatus{
-		iampub.TeamInvitationPending,
-		iampub.TeamInvitationAccepted,
-		iampub.TeamInvitationRevoked,
-		iampub.TeamInvitationExpired,
+	for _, valid := range []iampub.TenantInvitationStatus{
+		iampub.TenantInvitationPending,
+		iampub.TenantInvitationAccepted,
+		iampub.TenantInvitationRevoked,
+		iampub.TenantInvitationExpired,
 	} {
 		if !valid.Valid() {
-			t.Errorf("TeamInvitationStatus(%q).Valid() = false, want true", valid)
+			t.Errorf("TenantInvitationStatus(%q).Valid() = false, want true", valid)
 		}
 	}
-	if iampub.TeamInvitationStatus("ACTIVE").Valid() {
-		t.Error("TeamInvitationStatus(ACTIVE).Valid() = true, want false")
+	if iampub.TenantInvitationStatus("ACTIVE").Valid() {
+		t.Error("TenantInvitationStatus(ACTIVE).Valid() = true, want false")
 	}
 
-	var activeTeam iampub.Team
-	if activeTeam.IsSuspended() {
-		t.Fatal("Team without SuspendedAt reported IsSuspended() = true")
+	var activeTenant iampub.Tenant
+	if activeTenant.IsSuspended() {
+		t.Fatal("Tenant without SuspendedAt reported IsSuspended() = true")
 	}
-	activeTeam.SuspendedAt = &now
-	if !activeTeam.IsSuspended() {
-		t.Fatal("Team with SuspendedAt reported IsSuspended() = false")
+	activeTenant.SuspendedAt = &now
+	if !activeTenant.IsSuspended() {
+		t.Fatal("Tenant with SuspendedAt reported IsSuspended() = false")
 	}
 }
 
@@ -260,8 +260,8 @@ func TestKillSwitchDefinitionsLeaveDefaultDescriptionEmpty(t *testing.T) {
 	if len(defs) != 1 {
 		t.Fatalf("len(KillSwitchDefinitions()) = %d, want 1", len(defs))
 	}
-	if defs[0].Key != iampub.FlagTeamCreationPaused {
-		t.Fatalf("defs[0].Key = %q, want %q", defs[0].Key, iampub.FlagTeamCreationPaused)
+	if defs[0].Key != iampub.FlagTenantCreationPaused {
+		t.Fatalf("defs[0].Key = %q, want %q", defs[0].Key, iampub.FlagTenantCreationPaused)
 	}
 	if defs[0].Description != "" {
 		t.Fatalf("defs[0].Description = %q, want empty default description", defs[0].Description)

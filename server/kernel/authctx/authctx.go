@@ -18,7 +18,7 @@ const (
 	PlaneCustomer Plane = "customer"
 	// PlaneStaff indicates an authenticated platform staff session on the admin plane.
 	PlaneStaff Plane = "staff"
-	// PlaneMachine indicates a machine credential (PAT or team API key).
+	// PlaneMachine indicates a machine credential (PAT or tenant API key).
 	PlaneMachine Plane = "machine"
 )
 
@@ -28,8 +28,8 @@ const (
 	CredentialSession CredentialKind = "session"
 	// CredentialPAT identifies a personal access token.
 	CredentialPAT CredentialKind = "pat"
-	// CredentialTeamAPIKey identifies a team-scoped API key.
-	CredentialTeamAPIKey CredentialKind = "team_api_key" // #nosec G101 -- public credential-kind discriminator, not secret material.
+	// CredentialTenantAPIKey identifies a tenant-scoped API key.
+	CredentialTenantAPIKey CredentialKind = "tenant_api_key" // #nosec G101 -- public credential-kind discriminator, not secret material.
 	// CredentialStaffSession identifies an admin-plane staff session.
 	CredentialStaffSession CredentialKind = "staff_session"
 	// CredentialStaffPAT identifies an admin-plane personal access token bound to a human staff user.
@@ -55,8 +55,8 @@ const (
 	CodeUnauthenticated = "auth.unauthenticated"
 	// CodeWrongPlane is returned when the authenticated principal plane cannot access the target route.
 	CodeWrongPlane = "auth.wrong_plane"
-	// CodeTeamRequired is returned when a tenant-scoped route lacks an active team context.
-	CodeTeamRequired = "auth.team_required"
+	// CodeTenantRequired is returned when a tenant-scoped route lacks an active tenant context.
+	CodeTenantRequired = "auth.tenant_required"
 	// CodeMissingRoutePermission is returned when a route lacks explicit authorization metadata.
 	CodeMissingRoutePermission = "auth.missing_route_permission"
 	// CodeCustomerOnly is returned when a customer browser session is required.
@@ -67,12 +67,12 @@ const (
 	CodeStaffOnly = "auth.staff_only"
 	// CodeStaffRequired is returned when an admin service operation requires staff authorization.
 	CodeStaffRequired = "auth.staff_required"
-	// CodeTeamSuspended is returned when a team is suspended and the route is not on the lifeline allowlist.
-	CodeTeamSuspended = "auth.team_suspended"
+	// CodeTenantSuspended is returned when a tenant is suspended and the route is not on the lifeline allowlist.
+	CodeTenantSuspended = "auth.tenant_suspended"
 	// CodeInvalidToken is returned when a presented session, PAT, or API key token is malformed or revoked.
 	CodeInvalidToken = "auth.invalid_token" //nolint:gosec // Public error code identifier, not a credential.
-	// CodeInvalidTeamHeader is returned when the team selection header cannot be parsed or is unauthorized.
-	CodeInvalidTeamHeader = "auth.invalid_team_header"
+	// CodeInvalidTenantHeader is returned when the tenant selection header cannot be parsed or is unauthorized.
+	CodeInvalidTenantHeader = "auth.invalid_tenant_header"
 	// CodeInvalidInternalToken is returned when an internal service-to-service token fails verification.
 	CodeInvalidInternalToken = "auth.invalid_internal_token" //nolint:gosec // Public error code identifier, not a credential.
 	// CodeInternalOnly is returned when an internal RPC procedure is invoked outside the internal plane.
@@ -94,7 +94,7 @@ type CredentialKind string
 // Permission is a compile-time typed route capability requirement.
 type Permission string
 
-// AuthContext carries verified principal and team scope for the lifetime of a request.
+// AuthContext carries verified principal and tenant scope for the lifetime of a request.
 type AuthContext struct {
 	// Plane identifies the physical authentication plane of the principal.
 	Plane Plane
@@ -104,12 +104,12 @@ type AuthContext struct {
 	CredentialID string
 	// ActorID is the authenticated user or staff actor UUID.
 	ActorID uuid.UUID
-	// TeamID is the active tenant team UUID when scoped to a team.
-	TeamID uuid.UUID
-	// TeamStatus is the lifecycle status of the active team (e.g. ACTIVE or PENDING_DELETION).
-	TeamStatus string
-	// TeamSuspended reports whether the active team is under administrative suspension, orthogonal to TeamStatus.
-	TeamSuspended bool
+	// TenantID is the active tenant UUID when scoped to a tenant.
+	TenantID uuid.UUID
+	// TenantStatus is the lifecycle status of the active tenant (e.g. ACTIVE or PENDING_DELETION).
+	TenantStatus string
+	// TenantSuspended reports whether the active tenant is under administrative suspension, orthogonal to TenantStatus.
+	TenantSuspended bool
 	// SessionID is the active session identifier when authenticated via a session.
 	SessionID string
 	// StaffRole holds the staff operator role on the admin plane.
@@ -150,7 +150,7 @@ func IsStaffMachineCredential(k CredentialKind) bool {
 
 // IsCustomerActor reports whether ac represents a human customer identity authenticated via
 // either an interactive customer browser session or a user-bound personal access token
-// (explicitly excluding non-human team API keys, staff principals, and anonymous callers).
+// (explicitly excluding non-human tenant API keys, staff principals, and anonymous callers).
 func (ac AuthContext) IsCustomerActor() bool {
 	if ac.ActorID == uuid.Nil() {
 		return false
@@ -162,7 +162,7 @@ func (ac AuthContext) IsCustomerActor() bool {
 }
 
 // RequireCustomerActor enforces an authenticated human customer principal (session or user-bound PAT)
-// with a non-nil ActorID, rejecting non-human team API keys, staff principals, and anonymous callers.
+// with a non-nil ActorID, rejecting non-human tenant API keys, staff principals, and anonymous callers.
 func RequireCustomerActor(ctx context.Context) (AuthContext, error) {
 	ac, ok := FromContext(ctx)
 	if !ok {
@@ -174,8 +174,8 @@ func RequireCustomerActor(ctx context.Context) (AuthContext, error) {
 	return ac, nil
 }
 
-// RequireTeam enforces a verified Customer or Machine principal bound to a non-nil TeamID.
-func RequireTeam(ctx context.Context) (AuthContext, error) {
+// RequireTenant enforces a verified Customer or Machine principal bound to a non-nil TenantID.
+func RequireTenant(ctx context.Context) (AuthContext, error) {
 	ac, ok := FromContext(ctx)
 	if !ok {
 		return AuthContext{}, apperr.New(apperr.KindUnauthenticated, CodeUnauthenticated, "authentication required")
@@ -183,8 +183,8 @@ func RequireTeam(ctx context.Context) (AuthContext, error) {
 	if ac.Plane != PlaneCustomer && !IsMachinePlane(ac.Plane) {
 		return AuthContext{}, apperr.New(apperr.KindPermissionDenied, CodeWrongPlane, "principal plane not allowed on tenant endpoint")
 	}
-	if ac.TeamID == uuid.Nil() {
-		return AuthContext{}, apperr.New(apperr.KindPermissionDenied, CodeTeamRequired, "active team context required")
+	if ac.TenantID == uuid.Nil() {
+		return AuthContext{}, apperr.New(apperr.KindPermissionDenied, CodeTenantRequired, "active tenant context required")
 	}
 	return ac, nil
 }
@@ -245,7 +245,7 @@ func AuthorizeStaff(ctx context.Context, required Permission) error {
 	return nil
 }
 
-// AuthorizeAccount enforces an authenticated customer-plane principal without requiring a TeamID.
+// AuthorizeAccount enforces an authenticated customer-plane principal without requiring a TenantID.
 // When allowMachine is false, only interactive PlaneCustomer sessions are permitted.
 // When required is non-empty, ac.Permissions must contain required uniformly across all planes.
 func AuthorizeAccount(ctx context.Context, allowMachine bool, required Permission) error {
@@ -263,10 +263,10 @@ func AuthorizeAccount(ctx context.Context, allowMachine bool, required Permissio
 	return nil
 }
 
-// AuthorizeTeam enforces an authenticated customer-plane principal bound to a non-nil TeamID
-// and uniformly checks that ac.Permissions contains required (reporting CodeTeamSuspended when
-// a suspended team lacks the non-lifeline permission).
-func AuthorizeTeam(ctx context.Context, allowMachine bool, required Permission) error {
+// AuthorizeTenant enforces an authenticated customer-plane principal bound to a non-nil TenantID
+// and uniformly checks that ac.Permissions contains required (reporting CodeTenantSuspended when
+// a suspended tenant lacks the non-lifeline permission).
+func AuthorizeTenant(ctx context.Context, allowMachine bool, required Permission) error {
 	if required == "" {
 		return apperr.New(apperr.KindInternal, CodeMissingRoutePermission, "route registered without explicit permission")
 	}
@@ -274,15 +274,15 @@ func AuthorizeTeam(ctx context.Context, allowMachine bool, required Permission) 
 	if err != nil {
 		return err
 	}
-	if ac.TeamID == uuid.Nil() {
-		return apperr.New(apperr.KindPermissionDenied, CodeTeamRequired, "active team context required")
+	if ac.TenantID == uuid.Nil() {
+		return apperr.New(apperr.KindPermissionDenied, CodeTenantRequired, "active tenant context required")
 	}
 	if !slices.Contains(ac.Permissions, required) {
-		if ac.TeamSuspended {
-			return apperr.New(apperr.KindPermissionDenied, CodeTeamSuspended, "team is suspended").
+		if ac.TenantSuspended {
+			return apperr.New(apperr.KindPermissionDenied, CodeTenantSuspended, "tenant is suspended").
 				WithField(fieldRequiredPermission, string(required))
 		}
-		return apperr.New(apperr.KindPermissionDenied, CodeForbidden, "insufficient team permissions").
+		return apperr.New(apperr.KindPermissionDenied, CodeForbidden, "insufficient tenant permissions").
 			WithField(fieldRequiredPermission, string(required))
 	}
 	return nil
@@ -290,7 +290,7 @@ func AuthorizeTeam(ctx context.Context, allowMachine bool, required Permission) 
 
 // Authorize enforces single-permission complete mediation with zero magic bypasses:
 // staff:* permissions route uniformly through AuthorizeStaff, and all other non-empty
-// permissions route through AuthorizeTeam.
+// permissions route through AuthorizeTenant.
 func Authorize(ctx context.Context, required Permission) error {
 	if required == "" {
 		return apperr.New(apperr.KindInternal, CodeMissingRoutePermission, "route registered without explicit permission")
@@ -298,7 +298,7 @@ func Authorize(ctx context.Context, required Permission) error {
 	if strings.HasPrefix(string(required), StaffPermissionPrefix) {
 		return AuthorizeStaff(ctx, required)
 	}
-	return AuthorizeTeam(ctx, true, required)
+	return AuthorizeTenant(ctx, true, required)
 }
 
 func requireCustomerOrMachine(ctx context.Context, allowMachine bool, wrongPlaneMsg string) (AuthContext, error) {

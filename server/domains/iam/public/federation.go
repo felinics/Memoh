@@ -103,8 +103,8 @@ type DeviceStartInput struct {
 	ClientIP string
 	// Scopes lists the permission strings requested for the issued token.
 	Scopes []string
-	// ScopedTeamID optionally pins the resulting credential to a single team.
-	ScopedTeamID *TeamID
+	// ScopedTenantID optionally pins the resulting credential to a single tenant.
+	ScopedTenantID *TenantID
 }
 
 // DeviceStart contains the two one-time codes and device polling parameters.
@@ -125,8 +125,8 @@ type DeviceDetails struct {
 	ClientName string
 	// RequestedScopes lists the permissions requested by the device grant.
 	RequestedScopes []string
-	// ScopedTeamID optionally identifies the pre-selected target team.
-	ScopedTeamID *TeamID
+	// ScopedTenantID optionally identifies the pre-selected target tenant.
+	ScopedTenantID *TenantID
 	// ExpiresAt records when the device authorization code expires in UTC.
 	ExpiresAt time.Time
 }

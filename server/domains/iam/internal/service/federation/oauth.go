@@ -339,14 +339,14 @@ func (s *Service) completeCustomerOAuthLogin(
 				suggestedName = strings.TrimSpace(decision.FallbackDisplayName)
 			}
 			signupRes, signupErr := s.identitySvc.IssueSignupTicket(ctx, identity.IssueSignupTicketInput{
-				Email:                decision.Email,
-				AuthMethod:           primaryMethodOAuth,
-				SuggestedDisplayName: suggestedName,
-				TeamInvitationToken:  stateRow.InviteToken,
-				SignupInviteCode:     stateRow.SignupInviteCode,
-				Locale:               decision.Locale,
-				ReturnTo:             stateRow.ReturnTo,
-				Client:               client,
+				Email:                 decision.Email,
+				AuthMethod:            primaryMethodOAuth,
+				SuggestedDisplayName:  suggestedName,
+				TenantInvitationToken: stateRow.InviteToken,
+				SignupInviteCode:      stateRow.SignupInviteCode,
+				Locale:                decision.Locale,
+				ReturnTo:              stateRow.ReturnTo,
+				Client:                client,
 				PendingOAuth: &domain.PendingOAuthSignupRecord{
 					Provider:      provider.Name(),
 					Subject:       ext.Subject,
@@ -510,11 +510,11 @@ func (s *Service) oauthSignup(
 	client public.LoginClient,
 ) identity.VerifiedSignup {
 	return identity.VerifiedSignup{
-		Client:              client,
-		TeamInvitationToken: stateRow.InviteToken,
-		SignupInviteCode:    stateRow.SignupInviteCode,
-		UserDisplayName:     ext.DisplayName,
-		AuthMethod:          primaryMethodOAuth,
+		Client:                client,
+		TenantInvitationToken: stateRow.InviteToken,
+		SignupInviteCode:      stateRow.SignupInviteCode,
+		UserDisplayName:       ext.DisplayName,
+		AuthMethod:            primaryMethodOAuth,
 		Validate: func(ctx context.Context, tx db.Tx, _ string) error {
 			if err := s.oauth.LockOAuthSubject(ctx, tx, providerName, ext.Subject); err != nil {
 				return err

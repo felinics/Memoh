@@ -45,7 +45,7 @@ func (s *Service) StartDeviceAuthorization(ctx context.Context, in public.Device
 	if clientName == "" {
 		clientName = s.settings.DefaultCLIClientNameOrDefault()
 	}
-	normalizedScopes, err := s.normalizeDeviceScopes(in.Scopes, in.ScopedTeamID != nil)
+	normalizedScopes, err := s.normalizeDeviceScopes(in.Scopes, in.ScopedTenantID != nil)
 	if err != nil {
 		return public.DeviceStart{}, err
 	}
@@ -55,7 +55,7 @@ func (s *Service) StartDeviceAuthorization(ctx context.Context, in public.Device
 	}
 	lifetime := s.settings.DeviceLifetimeOrDefault()
 	interval := s.settings.DevicePollIntervalOrDefault()
-	userCode, err := s.allocateDeviceUserCode(ctx, codeDigest[:], clientName, normalizedScopes, in.ScopedTeamID, interval, lifetime)
+	userCode, err := s.allocateDeviceUserCode(ctx, codeDigest[:], clientName, normalizedScopes, in.ScopedTenantID, interval, lifetime)
 	if err != nil {
 		return public.DeviceStart{}, err
 	}
@@ -95,7 +95,7 @@ func (s *Service) InspectDeviceAuthorization(ctx context.Context, actor public.S
 		details = public.DeviceDetails{
 			ClientName:      rec.ClientName,
 			RequestedScopes: rec.Scopes,
-			ScopedTeamID:    rec.ScopedTeamID,
+			ScopedTenantID:  rec.ScopedTenantID,
 			ExpiresAt:       rec.ExpiresAt,
 		}
 		return nil
@@ -104,7 +104,7 @@ func (s *Service) InspectDeviceAuthorization(ctx context.Context, actor public.S
 }
 
 // ApproveDeviceAuthorization records authenticated customer approval on a pending CLI device grant.
-func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode string, overrideTeam *public.TeamID, clientIP string) error {
+func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode string, overrideTenant *public.TenantID, clientIP string) error {
 	if err := s.rates.AllowBucket(ctx, rateLimitDeviceApprove+":ip", domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return err
 	}
@@ -115,8 +115,8 @@ func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.S
 	if err != nil {
 		return err
 	}
-	if overrideTeam != nil && overrideTeam.IsZero() {
-		return domain.FieldError("scoped_team_id", apperr.ViolationInvalidFormat, "valid scoped_team_id is required")
+	if overrideTenant != nil && overrideTenant.IsZero() {
+		return domain.FieldError("scoped_tenant_id", apperr.ViolationInvalidFormat, "valid scoped_tenant_id is required")
 	}
 	if s.deviceAuth == nil {
 		return shared.NotConfigured("device auth repository")
@@ -127,20 +127,20 @@ func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.S
 		if lockErr != nil {
 			return lockErr
 		}
-		targetTeam := rec.ScopedTeamID
-		if overrideTeam != nil {
-			targetTeam = overrideTeam
+		targetTenant := rec.ScopedTenantID
+		if overrideTenant != nil {
+			targetTenant = overrideTenant
 		}
-		if targetTeam != nil {
-			if err := s.verifyApproverTeamScopes(txCtx, tx, user.ID, *targetTeam, rec.Scopes); err != nil {
+		if targetTenant != nil {
+			if err := s.verifyApproverTenantScopes(txCtx, tx, user.ID, *targetTenant, rec.Scopes); err != nil {
 				return err
 			}
 		}
 		agg := domain.RehydrateDeviceAuthorization(rec)
-		if err := agg.Approve(user.ID, targetTeam, now); err != nil {
+		if err := agg.Approve(user.ID, targetTenant, now); err != nil {
 			return err
 		}
-		if err := s.deviceAuth.ApproveDeviceAuthorization(txCtx, tx, rec.ID, user.ID, targetTeam, now); err != nil {
+		if err := s.deviceAuth.ApproveDeviceAuthorization(txCtx, tx, rec.ID, user.ID, targetTenant, now); err != nil {
 			return err
 		}
 		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
@@ -334,8 +334,8 @@ func (s *Service) redeemApprovedDeviceTx(
 		return public.IssuedPersonalAccessToken{}, domain.DeviceExpired("device_code")
 	}
 	approverID := approver.ID
-	if rec.ScopedTeamID != nil {
-		if err := s.verifyApproverTeamScopes(txCtx, tx, approverID, *rec.ScopedTeamID, rec.Scopes); err != nil {
+	if rec.ScopedTenantID != nil {
+		if err := s.verifyApproverTenantScopes(txCtx, tx, approverID, *rec.ScopedTenantID, rec.Scopes); err != nil {
 			return public.IssuedPersonalAccessToken{}, err
 		}
 	}
@@ -347,37 +347,37 @@ func (s *Service) redeemApprovedDeviceTx(
 		patTTL = 30 * 24 * time.Hour
 	}
 	return s.credSvc.CreatePATTx(txCtx, tx, public.PersonalAccessToken{
-		UserID:       approverID,
-		Name:         domain.DeviceClientLabelPrefix + rec.ClientName + domain.DeviceClientLabelSuffix,
-		Scopes:       rec.Scopes,
-		ScopedTeamID: rec.ScopedTeamID,
-		Environment:  s.policy.ActiveCredentialEnvironment(),
-		ExpiresAt:    now.Add(patTTL),
-		CreatedAt:    now,
+		UserID:         approverID,
+		Name:           domain.DeviceClientLabelPrefix + rec.ClientName + domain.DeviceClientLabelSuffix,
+		Scopes:         rec.Scopes,
+		ScopedTenantID: rec.ScopedTenantID,
+		Environment:    s.policy.ActiveCredentialEnvironment(),
+		ExpiresAt:      now.Add(patTTL),
+		CreatedAt:      now,
 	})
 }
 
-func (s *Service) verifyApproverTeamScopes(ctx context.Context, tx db.GlobalTx, userID public.UserID, teamID public.TeamID, scopes []string) error {
-	if s.teams == nil || s.teamMembers == nil {
-		return shared.NotConfigured("team repository")
+func (s *Service) verifyApproverTenantScopes(ctx context.Context, tx db.GlobalTx, userID public.UserID, tenantID public.TenantID, scopes []string) error {
+	if s.tenants == nil || s.tenantMembers == nil {
+		return shared.NotConfigured("tenant repository")
 	}
-	return db.WithTeamScope(ctx, tx, teamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
-		team, err := s.teams.GetTeamByID(teamCtx, teamTx, teamID)
+	return db.WithTenantScope(ctx, tx, tenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
+		tenant, err := s.tenants.GetTenantByID(tenantCtx, tenantTx, tenantID)
 		if err != nil {
 			return err
 		}
-		if team.Status != public.TeamActive || team.IsSuspended() {
-			return domain.TeamForbidden()
+		if tenant.Status != public.TenantActive || tenant.IsSuspended() {
+			return domain.TenantForbidden()
 		}
-		member, err := s.teamMembers.GetTeamMember(teamCtx, teamTx, teamID, userID)
+		member, err := s.tenantMembers.GetTenantMember(tenantCtx, tenantTx, tenantID, userID)
 		if err != nil {
 			if shared.HasCode(err, public.CodeMemberNotFound) {
-				return domain.TeamForbidden()
+				return domain.TenantForbidden()
 			}
 			return err
 		}
-		// Team-scoped device PATs may only hold the approver's team role permissions plus SelfRead,
-		// preventing single-team tokens from inheriting account-wide or cross-team AccountPerms.
+		// Tenant-scoped device PATs may only hold the approver's tenant role permissions plus SelfRead,
+		// preventing single-tenant tokens from inheriting account-wide or cross-tenant AccountPerms.
 		allowed := slices.Clone(s.policy.RolePermissions(member.Role))
 		if !slices.Contains(allowed, authctx.SelfRead) {
 			allowed = append(allowed, authctx.SelfRead)
@@ -408,13 +408,13 @@ func formatUserCode(normalized string) string {
 	return normalized[:domain.UserCodeGroupLen] + "-" + normalized[domain.UserCodeGroupLen:]
 }
 
-func (s *Service) normalizeDeviceScopes(scopes []string, teamScoped bool) ([]string, error) {
+func (s *Service) normalizeDeviceScopes(scopes []string, tenantScoped bool) ([]string, error) {
 	if len(scopes) == 0 {
-		scopes = []string{string(authctx.SelfRead), string(public.PermTeamRead)}
+		scopes = []string{string(authctx.SelfRead), string(public.PermTenantRead)}
 	}
 	allowed := slices.Clone(s.policy.RolePermissions(public.RoleOwner))
 	accountPerms := s.policy.AccountPerms()
-	if teamScoped {
+	if tenantScoped {
 		accountPerms = []authctx.Permission{authctx.SelfRead}
 	}
 	for _, p := range accountPerms {
@@ -430,7 +430,7 @@ func (s *Service) allocateDeviceUserCode(
 	codeDigest []byte,
 	clientName string,
 	scopes []string,
-	scopedTeamID *public.TeamID,
+	scopedTenantID *public.TenantID,
 	interval int32,
 	lifetime time.Duration,
 ) (string, error) {
@@ -444,7 +444,7 @@ func (s *Service) allocateDeviceUserCode(
 		}
 		devAgg, aggErr := domain.NewDeviceAuthorization(
 			uuid.NewV7(), codeDigest, rawCode, clientName,
-			scopes, scopedTeamID, interval, lifetime, s.clock.Now(),
+			scopes, scopedTenantID, interval, lifetime, s.clock.Now(),
 		)
 		if aggErr != nil {
 			return "", aggErr

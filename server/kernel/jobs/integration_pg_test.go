@@ -32,9 +32,9 @@ import (
 
 type (
 	pgScopedJobArgs struct {
-		Key    string `json:"key"`
-		TeamID string `json:"team_id"`
-		UserID string `json:"user_id"`
+		Key      string `json:"key"`
+		TenantID string `json:"tenant_id"`
+		UserID   string `json:"user_id"`
 	}
 
 	pgUniqueJobArgs struct {
@@ -107,7 +107,7 @@ func (pgScopedJobArgs) InsertPolicy() InsertOpts {
 }
 
 func (a pgScopedJobArgs) LogScope() (string, string) {
-	return a.TeamID, a.UserID
+	return a.TenantID, a.UserID
 }
 
 func (pgUniqueJobArgs) InsertPolicy() InsertOpts {
@@ -735,9 +735,9 @@ func TestClientRuntimeControlsSnoozeBackoffDiscardAndPanicStackPostgres18(t *tes
 	}
 
 	// 2. Enqueue scoped, snooze, custom backoff, cancel-discard, error-discard, and panic-discard jobs.
-	teamID := uuid.NewV7().String()
+	tenantID := uuid.NewV7().String()
 	userID := uuid.NewV7().String()
-	scopedRes, err := client.Insert(ctx, pgScopedJobArgs{Key: "s1", TeamID: teamID, UserID: userID}, nil)
+	scopedRes, err := client.Insert(ctx, pgScopedJobArgs{Key: "s1", TenantID: tenantID, UserID: userID}, nil)
 	if err != nil {
 		t.Fatalf("Insert scoped: %v", err)
 	}
@@ -835,7 +835,7 @@ func TestClientRuntimeControlsSnoozeBackoffDiscardAndPanicStackPostgres18(t *tes
 		}
 		if sp.Name == "river.work/test.pg_scoped" {
 			for _, kv := range sp.Attributes {
-				if kv.Key == telemetry.AttrTenantID && kv.Value.AsString() == teamID {
+				if kv.Key == telemetry.AttrTenantID && kv.Value.AsString() == tenantID {
 					sawScopedTenant = true
 				}
 			}
@@ -845,10 +845,10 @@ func TestClientRuntimeControlsSnoozeBackoffDiscardAndPanicStackPostgres18(t *tes
 		t.Fatal("expected original triggerPG18BusinessPanic frame in OTel exception stacktrace on PG18 worker")
 	}
 	if !sawScopedTenant {
-		t.Fatalf("expected tenant.id=%s on river.work/test.pg_scoped span", teamID)
+		t.Fatalf("expected tenant.id=%s on river.work/test.pg_scoped span", tenantID)
 	}
-	if !strings.Contains(logBuf.String(), `"team_id":"`+teamID+`"`) || !strings.Contains(logBuf.String(), `"user_id":"`+userID+`"`) {
-		t.Fatalf("expected team_id and user_id in river_job_executed log via ScopedJobArgs, got: %s", logBuf.String())
+	if !strings.Contains(logBuf.String(), `"tenant_id":"`+tenantID+`"`) || !strings.Contains(logBuf.String(), `"user_id":"`+userID+`"`) {
+		t.Fatalf("expected tenant_id and user_id in river_job_executed log via ScopedJobArgs, got: %s", logBuf.String())
 	}
 
 	// 3. Queue controls: GetQueue, ListQueues, PauseQueue, ResumeQueue, ErrQueueNotFound.

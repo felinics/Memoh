@@ -22,16 +22,16 @@ import (
 )
 
 type stubAuthzServer struct {
-	teamResp *iamauthzv1.GetTeamLifecycleStateResponse
-	userResp *iamauthzv1.GetUserLifecycleStateResponse
+	tenantResp *iamauthzv1.GetTenantLifecycleStateResponse
+	userResp   *iamauthzv1.GetUserLifecycleStateResponse
 }
 
 func (s *stubAuthzServer) ResolveAccess(context.Context, *iamauthzv1.ResolveAccessRequest) (*iamauthzv1.ResolveAccessResponse, error) {
 	return &iamauthzv1.ResolveAccessResponse{}, nil
 }
 
-func (s *stubAuthzServer) GetTeamLifecycleState(context.Context, *iamauthzv1.GetTeamLifecycleStateRequest) (*iamauthzv1.GetTeamLifecycleStateResponse, error) {
-	return s.teamResp, nil
+func (s *stubAuthzServer) GetTenantLifecycleState(context.Context, *iamauthzv1.GetTenantLifecycleStateRequest) (*iamauthzv1.GetTenantLifecycleStateResponse, error) {
+	return s.tenantResp, nil
 }
 
 func (s *stubAuthzServer) GetUserLifecycleState(context.Context, *iamauthzv1.GetUserLifecycleStateRequest) (*iamauthzv1.GetUserLifecycleStateResponse, error) {
@@ -44,14 +44,14 @@ func TestClientLifecycleReadRoundTrip(t *testing.T) {
 	now := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
 	suspAt := now.Add(-time.Hour)
 	delAfter := now.Add(7 * 24 * time.Hour)
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	userID := public.NewUserID()
 
 	stub := &stubAuthzServer{
-		teamResp: &iamauthzv1.GetTeamLifecycleStateResponse{
+		tenantResp: &iamauthzv1.GetTenantLifecycleStateResponse{
 			Found:       true,
-			TeamId:      teamID.String(),
-			Status:      string(public.TeamPendingDeletion),
+			TenantId:    tenantID.String(),
+			Status:      string(public.TenantPendingDeletion),
 			Suspended:   true,
 			SuspendedAt: timestamppb.New(suspAt),
 			DeleteAfter: timestamppb.New(delAfter),
@@ -87,18 +87,18 @@ func TestClientLifecycleReadRoundTrip(t *testing.T) {
 	}
 
 	// Verify zero ID validation fails fast locally.
-	_, err = cli.GetTeamLifecycleState(t.Context(), public.TeamID{})
+	_, err = cli.GetTenantLifecycleState(t.Context(), public.TenantID{})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	_, err = cli.GetUserLifecycleState(t.Context(), public.UserID{})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	gotTeam, err := cli.GetTeamLifecycleState(t.Context(), teamID)
-	if err != nil || !gotTeam.Found || gotTeam.TeamID != teamID ||
-		gotTeam.Status != public.TeamPendingDeletion || !gotTeam.Suspended ||
-		gotTeam.SuspendedAt == nil || !gotTeam.SuspendedAt.Equal(suspAt) ||
-		gotTeam.DeleteAfter == nil || !gotTeam.DeleteAfter.Equal(delAfter) ||
-		!gotTeam.ResolvedAt.Equal(now) {
-		t.Fatalf("GetTeamLifecycleState unexpected result: (%+v, %v)", gotTeam, err)
+	gotTenant, err := cli.GetTenantLifecycleState(t.Context(), tenantID)
+	if err != nil || !gotTenant.Found || gotTenant.TenantID != tenantID ||
+		gotTenant.Status != public.TenantPendingDeletion || !gotTenant.Suspended ||
+		gotTenant.SuspendedAt == nil || !gotTenant.SuspendedAt.Equal(suspAt) ||
+		gotTenant.DeleteAfter == nil || !gotTenant.DeleteAfter.Equal(delAfter) ||
+		!gotTenant.ResolvedAt.Equal(now) {
+		t.Fatalf("GetTenantLifecycleState unexpected result: (%+v, %v)", gotTenant, err)
 	}
 
 	gotUser, err := cli.GetUserLifecycleState(t.Context(), userID)
@@ -110,9 +110,9 @@ func TestClientLifecycleReadRoundTrip(t *testing.T) {
 	}
 
 	// Bare UUID returned on the wire is strictly rejected.
-	stub.teamResp.TeamId = teamID.UUID().String()
-	if _, bareErr := cli.GetTeamLifecycleState(t.Context(), teamID); bareErr == nil {
-		t.Fatal("expected GetTeamLifecycleState to reject bare UUID in response team_id")
+	stub.tenantResp.TenantId = tenantID.UUID().String()
+	if _, bareErr := cli.GetTenantLifecycleState(t.Context(), tenantID); bareErr == nil {
+		t.Fatal("expected GetTenantLifecycleState to reject bare UUID in response tenant_id")
 	}
 	stub.userResp.UserId = userID.UUID().String()
 	if _, bareErr := cli.GetUserLifecycleState(t.Context(), userID); bareErr == nil {

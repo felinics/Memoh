@@ -28,10 +28,10 @@ const (
 )
 
 type securityReport struct {
-	Email  string      `json:"email"`
-	UserID string      `json:"user_id"`
-	TeamID string      `json:"team_id"`
-	Steps  []stepTrace `json:"steps"`
+	Email    string      `json:"email"`
+	UserID   string      `json:"user_id"`
+	TenantID string      `json:"tenant_id"`
+	Steps    []stepTrace `json:"steps"`
 }
 
 type securityClients struct {
@@ -40,10 +40,10 @@ type securityClients struct {
 	rawHTTP    *http.Client
 	auth       iamv1connect.AuthServiceClient
 	account    iamv1connect.AccountServiceClient
-	team       iamv1connect.TeamServiceClient
+	tenant     iamv1connect.TenantServiceClient
 	cred       iamv1connect.CredentialServiceClient
 	notif      notificationsv1connect.NotificationServiceClient
-	machine    iamv1connect.TeamServiceClient
+	machine    iamv1connect.TenantServiceClient
 }
 
 type simSeedCreds struct {
@@ -72,10 +72,10 @@ func newSecurityClients(baseURL string) (securityClients, error) {
 		rawHTTP:    rawHTTP,
 		auth:       iamv1connect.NewAuthServiceClient(browserRPC),
 		account:    iamv1connect.NewAccountServiceClient(browserRPC),
-		team:       iamv1connect.NewTeamServiceClient(browserRPC),
+		tenant:     iamv1connect.NewTenantServiceClient(browserRPC),
 		cred:       iamv1connect.NewCredentialServiceClient(browserRPC),
 		notif:      notificationsv1connect.NewNotificationServiceClient(browserRPC),
-		machine:    iamv1connect.NewTeamServiceClient(rawRPC),
+		machine:    iamv1connect.NewTenantServiceClient(rawRPC),
 	}, nil
 }
 
@@ -93,7 +93,7 @@ func runSecurityScenario(ctx context.Context, opts simOptions) (securityReport, 
 	}
 
 	var report securityReport
-	if err := runSecurityAuthAndTeamChecks(ctx, clients, &report); err != nil {
+	if err := runSecurityAuthAndTenantChecks(ctx, clients, &report); err != nil {
 		return report, err
 	}
 	if err := runSecurityEdgeAndHygieneChecks(ctx, clients, &report); err != nil {
@@ -102,7 +102,7 @@ func runSecurityScenario(ctx context.Context, opts simOptions) (securityReport, 
 	return report, nil
 }
 
-func runSecurityAuthAndTeamChecks(
+func runSecurityAuthAndTenantChecks(
 	ctx context.Context,
 	c securityClients,
 	report *securityReport,
@@ -113,18 +113,18 @@ func runSecurityAuthAndTeamChecks(
 	}
 	report.Steps = append(report.Steps, stepMailDisabled)
 
-	userID, email, teamID, stepSession, err := stepVerifySeededCustomerSession(ctx, c.account, c.team)
+	userID, email, tenantID, stepSession, err := stepVerifySeededCustomerSession(ctx, c.account, c.tenant)
 	if err != nil {
 		return err
 	}
-	report.UserID, report.Email, report.TeamID = userID, email, teamID
+	report.UserID, report.Email, report.TenantID = userID, email, tenantID
 	report.Steps = append(report.Steps, stepSession)
 
-	stepTeam, err := stepVerifyCurrentTeamAndMembers(ctx, c.team, report.TeamID, report.Email)
+	stepTenant, err := stepVerifyCurrentTenantAndMembers(ctx, c.tenant, report.TenantID, report.Email)
 	if err != nil {
 		return err
 	}
-	report.Steps = append(report.Steps, stepTeam)
+	report.Steps = append(report.Steps, stepTenant)
 	return nil
 }
 
@@ -135,12 +135,12 @@ func runSecurityEdgeAndHygieneChecks(
 ) error {
 	steps := []func() (stepTrace, error){
 		func() (stepTrace, error) {
-			return stepVerifyNarrowPATDenial(ctx, c, report.TeamID)
+			return stepVerifyNarrowPATDenial(ctx, c, report.TenantID)
 		},
 		func() (stepTrace, error) { return stepVerifyCSRFRejected(ctx, c) },
 		func() (stepTrace, error) { return stepVerifyUnregisteredRoute404(ctx, c) },
 		func() (stepTrace, error) { return stepVerifyNULByteRejected(ctx, c.account) },
-		func() (stepTrace, error) { return stepVerifyNegativeLimitRejected(ctx, c.team, report.TeamID) },
+		func() (stepTrace, error) { return stepVerifyNegativeLimitRejected(ctx, c.tenant, report.TenantID) },
 		func() (stepTrace, error) { return stepVerifyFabricatedChannelRejected(ctx, c.notif) },
 		func() (stepTrace, error) { return stepVerifyMandatoryCategoryProtected(ctx, c.notif) },
 	}
@@ -172,66 +172,66 @@ func stepVerifyEmailOTPUnavailable(ctx context.Context, authClient iamv1connect.
 	}, nil
 }
 
-func stepVerifyCurrentTeamAndMembers(
+func stepVerifyCurrentTenantAndMembers(
 	ctx context.Context,
-	teamClient iamv1connect.TeamServiceClient,
-	teamID, email string,
+	tenantClient iamv1connect.TenantServiceClient,
+	tenantID, email string,
 ) (stepTrace, error) {
 	start := time.Now()
-	teamCtx, teamInfo := connect.NewClientContext(ctx)
-	teamInfo.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
-	teamInfo.RequestHeader().Set(httpkit.HeaderRequestID, simlib.SpoofedRequestID)
-	teamResp, err := teamClient.GetCurrentTeam(teamCtx, &iamv1.GetCurrentTeamRequest{})
+	tenantCtx, tenantInfo := connect.NewClientContext(ctx)
+	tenantInfo.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
+	tenantInfo.RequestHeader().Set(httpkit.HeaderRequestID, simlib.SpoofedRequestID)
+	tenantResp, err := tenantClient.GetCurrentTenant(tenantCtx, &iamv1.GetCurrentTenantRequest{})
 	if err != nil {
-		return stepTrace{}, fmt.Errorf("security GetCurrentTeam: %w", err)
+		return stepTrace{}, fmt.Errorf("security GetCurrentTenant: %w", err)
 	}
-	reqID, traceID, corrErr := simlib.RequireResponseCorrelation(teamInfo.ResponseHeader(), simlib.SpoofedRequestID, "GetCurrentTeam")
+	reqID, traceID, corrErr := simlib.RequireResponseCorrelation(tenantInfo.ResponseHeader(), simlib.SpoofedRequestID, "GetCurrentTenant")
 	if corrErr != nil {
 		return stepTrace{}, corrErr
 	}
-	if valErr := validateCurrentTeamResponse(teamResp, teamID); valErr != nil {
+	if valErr := validateCurrentTenantResponse(tenantResp, tenantID); valErr != nil {
 		return stepTrace{}, valErr
 	}
 
 	memCtx, memInfo := connect.NewClientContext(ctx)
-	memInfo.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
-	memResp, err := teamClient.ListTeamMembers(memCtx, &iamv1.ListTeamMembersRequest{PageSize: 20})
+	memInfo.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
+	memResp, err := tenantClient.ListTenantMembers(memCtx, &iamv1.ListTenantMembersRequest{PageSize: 20})
 	if err != nil {
-		return stepTrace{}, fmt.Errorf("security ListTeamMembers: %w", err)
+		return stepTrace{}, fmt.Errorf("security ListTenantMembers: %w", err)
 	}
 	if valErr := validateHydratedOwnerMember(memResp.GetItems(), email); valErr != nil {
 		return stepTrace{}, valErr
 	}
 	return stepTrace{
-		Name:       "TeamAndMemberHydration",
+		Name:       "TenantAndMemberHydration",
 		DurationMS: time.Since(start).Milliseconds(),
 		TraceID:    traceID,
-		Note:       fmt.Sprintf("role=%s perms=%d req=%s", teamResp.GetMyRole(), len(teamResp.GetPermissions()), reqID),
+		Note:       fmt.Sprintf("role=%s perms=%d req=%s", tenantResp.GetMyRole(), len(tenantResp.GetPermissions()), reqID),
 	}, nil
 }
 
-func validateCurrentTeamResponse(msg *iamv1.GetCurrentTeamResponse, teamID string) error {
-	gotID := msg.GetTeam().GetId()
-	if !strings.HasPrefix(gotID, "tm_") || gotID != teamID {
-		return fmt.Errorf("security GetCurrentTeam id = %q, want tm_ prefix matching %q", gotID, teamID)
+func validateCurrentTenantResponse(msg *iamv1.GetCurrentTenantResponse, tenantID string) error {
+	gotID := msg.GetTenant().GetId()
+	if !strings.HasPrefix(gotID, "tnt_") || gotID != tenantID {
+		return fmt.Errorf("security GetCurrentTenant id = %q, want tnt_ prefix matching %q", gotID, tenantID)
 	}
 	if msg.GetMyRole() != string(iampub.RoleOwner) {
-		return fmt.Errorf("security GetCurrentTeam my_role = %q, want OWNER", msg.GetMyRole())
+		return fmt.Errorf("security GetCurrentTenant my_role = %q, want OWNER", msg.GetMyRole())
 	}
-	if !slices.Contains(msg.GetPermissions(), string(iampub.PermTeamRead)) {
-		return fmt.Errorf("security GetCurrentTeam permissions missing %s: %v", iampub.PermTeamRead, msg.GetPermissions())
+	if !slices.Contains(msg.GetPermissions(), string(iampub.PermTenantRead)) {
+		return fmt.Errorf("security GetCurrentTenant permissions missing %s: %v", iampub.PermTenantRead, msg.GetPermissions())
 	}
 	return nil
 }
 
-func validateHydratedOwnerMember(items []*iamv1.TeamMember, email string) error {
+func validateHydratedOwnerMember(items []*iamv1.TenantMember, email string) error {
 	for _, m := range items {
 		if strings.EqualFold(m.GetEmail(), email) {
 			if strings.TrimSpace(m.GetDisplayName()) == "" || m.GetUserStatus() != string(iampub.UserActive) {
-				return fmt.Errorf("security TeamMember hydration incomplete: %+v", m)
+				return fmt.Errorf("security TenantMember hydration incomplete: %+v", m)
 			}
 			return nil
 		}
 	}
-	return fmt.Errorf("security ListTeamMembers missing owner %s (got %d items)", email, len(items))
+	return fmt.Errorf("security ListTenantMembers missing owner %s (got %d items)", email, len(items))
 }

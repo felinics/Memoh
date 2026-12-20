@@ -29,7 +29,7 @@ CREATE INDEX idx_iam_users_email_trgm
 CREATE INDEX idx_iam_users_display_name_trgm
     ON public.iam_users USING gin (lower(display_name) public.gin_trgm_ops);
 
-CREATE TABLE public.iam_teams (
+CREATE TABLE public.iam_tenants (
     id UUID PRIMARY KEY,
     slug TEXT NOT NULL UNIQUE CHECK (slug = lower(slug)),
     display_name TEXT NOT NULL,
@@ -42,80 +42,80 @@ CREATE TABLE public.iam_teams (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_iam_teams_created
-    ON public.iam_teams (created_at DESC, id DESC);
-CREATE INDEX idx_iam_teams_status_created
-    ON public.iam_teams (status, created_at DESC, id DESC);
-CREATE INDEX idx_iam_teams_suspended_at
-    ON public.iam_teams (suspended_at DESC, id DESC)
+CREATE INDEX idx_iam_tenants_created
+    ON public.iam_tenants (created_at DESC, id DESC);
+CREATE INDEX idx_iam_tenants_status_created
+    ON public.iam_tenants (status, created_at DESC, id DESC);
+CREATE INDEX idx_iam_tenants_suspended_at
+    ON public.iam_tenants (suspended_at DESC, id DESC)
     WHERE suspended_at IS NOT NULL;
-CREATE INDEX idx_iam_teams_delete_after
-    ON public.iam_teams (delete_after ASC, id ASC)
+CREATE INDEX idx_iam_tenants_delete_after
+    ON public.iam_tenants (delete_after ASC, id ASC)
     WHERE delete_after IS NOT NULL;
-CREATE INDEX idx_iam_teams_delete_after_null
-    ON public.iam_teams (id ASC)
+CREATE INDEX idx_iam_tenants_delete_after_null
+    ON public.iam_tenants (id ASC)
     WHERE delete_after IS NULL;
-CREATE INDEX idx_iam_teams_display_name_order
-    ON public.iam_teams (lower(display_name) ASC, id ASC);
-CREATE INDEX idx_iam_teams_slug_trgm
-    ON public.iam_teams USING gin (slug public.gin_trgm_ops);
-CREATE INDEX idx_iam_teams_display_name_trgm
-    ON public.iam_teams USING gin (lower(display_name) public.gin_trgm_ops);
+CREATE INDEX idx_iam_tenants_display_name_order
+    ON public.iam_tenants (lower(display_name) ASC, id ASC);
+CREATE INDEX idx_iam_tenants_slug_trgm
+    ON public.iam_tenants USING gin (slug public.gin_trgm_ops);
+CREATE INDEX idx_iam_tenants_display_name_trgm
+    ON public.iam_tenants USING gin (lower(display_name) public.gin_trgm_ops);
 
-CREATE TABLE public.iam_team_members (
-    team_id UUID NOT NULL REFERENCES public.iam_teams(id),
+CREATE TABLE public.iam_tenant_members (
+    tenant_id UUID NOT NULL REFERENCES public.iam_tenants(id),
     user_id UUID NOT NULL REFERENCES public.iam_users(id),
     role TEXT NOT NULL CHECK (role ~ '^[A-Z][A-Z0-9_]{1,63}$'),
     joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (team_id, user_id)
+    PRIMARY KEY (tenant_id, user_id)
 );
 
-CREATE INDEX idx_iam_team_members_team_joined
-    ON public.iam_team_members (team_id, joined_at ASC, user_id ASC);
-CREATE INDEX idx_iam_team_members_user_joined
-    ON public.iam_team_members (user_id, joined_at ASC, team_id ASC);
+CREATE INDEX idx_iam_tenant_members_tenant_joined
+    ON public.iam_tenant_members (tenant_id, joined_at ASC, user_id ASC);
+CREATE INDEX idx_iam_tenant_members_user_joined
+    ON public.iam_tenant_members (user_id, joined_at ASC, tenant_id ASC);
 
-ALTER TABLE public.iam_teams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.iam_teams FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenants FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY iam_teams_read ON public.iam_teams FOR SELECT
+CREATE POLICY iam_tenants_read ON public.iam_tenants FOR SELECT
     USING (
-        id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid)
+        id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)
         OR (
             (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid) IS NOT NULL
             AND EXISTS (
-                SELECT 1 FROM public.iam_team_members AS m
-                WHERE m.team_id = iam_teams.id
+                SELECT 1 FROM public.iam_tenant_members AS m
+                WHERE m.tenant_id = iam_tenants.id
                   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
             )
         )
     );
-CREATE POLICY iam_teams_insert ON public.iam_teams FOR INSERT
-    WITH CHECK (id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-CREATE POLICY iam_teams_update ON public.iam_teams FOR UPDATE
-    USING (id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid))
-    WITH CHECK (id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-CREATE POLICY iam_teams_delete ON public.iam_teams FOR DELETE
-    USING (id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
+CREATE POLICY iam_tenants_insert ON public.iam_tenants FOR INSERT
+    WITH CHECK (id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+CREATE POLICY iam_tenants_update ON public.iam_tenants FOR UPDATE
+    USING (id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+    WITH CHECK (id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+CREATE POLICY iam_tenants_delete ON public.iam_tenants FOR DELETE
+    USING (id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
 
-ALTER TABLE public.iam_team_members ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.iam_team_members FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_members FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY iam_team_members_read ON public.iam_team_members FOR SELECT
+CREATE POLICY iam_tenant_members_read ON public.iam_tenant_members FOR SELECT
     USING (
         CASE
-            WHEN team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid) THEN true
+            WHEN tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid) THEN true
             WHEN user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid) THEN true
             ELSE false
         END
     );
-CREATE POLICY iam_team_members_insert ON public.iam_team_members FOR INSERT
-    WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-CREATE POLICY iam_team_members_update ON public.iam_team_members FOR UPDATE
-    USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid))
-    WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-CREATE POLICY iam_team_members_delete ON public.iam_team_members FOR DELETE
-    USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
+CREATE POLICY iam_tenant_members_insert ON public.iam_tenant_members FOR INSERT
+    WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+CREATE POLICY iam_tenant_members_update ON public.iam_tenant_members FOR UPDATE
+    USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+    WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+CREATE POLICY iam_tenant_members_delete ON public.iam_tenant_members FOR DELETE
+    USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
 
 CREATE TABLE public.iam_otp_challenges (
     id UUID PRIMARY KEY,
@@ -136,9 +136,9 @@ CREATE INDEX idx_iam_otp_challenges_email_created
 CREATE INDEX idx_iam_otp_challenges_expires
     ON public.iam_otp_challenges (expires_at);
 
-CREATE TABLE public.iam_team_invitations (
+CREATE TABLE public.iam_tenant_invitations (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL REFERENCES public.iam_teams(id),
+    tenant_id UUID NOT NULL REFERENCES public.iam_tenants(id),
     email_normalized TEXT NOT NULL CHECK (email_normalized = lower(btrim(email_normalized))),
     role TEXT NOT NULL CHECK (role ~ '^[A-Z][A-Z0-9_]{1,63}$' AND role <> 'OWNER'),
     token_sha256 BYTEA NOT NULL UNIQUE,
@@ -151,18 +151,18 @@ CREATE TABLE public.iam_team_invitations (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_iam_team_invitations_team_id
-    ON public.iam_team_invitations (team_id, created_at DESC, id DESC);
-CREATE INDEX idx_iam_team_invitations_pending_expires
-    ON public.iam_team_invitations (expires_at) WHERE status = 'PENDING';
-CREATE INDEX idx_iam_team_invitations_email_normalized
-    ON public.iam_team_invitations (email_normalized);
-CREATE INDEX idx_iam_team_invitations_team_email_pending
-    ON public.iam_team_invitations (team_id, email_normalized, expires_at DESC)
+CREATE INDEX idx_iam_tenant_invitations_tenant_id
+    ON public.iam_tenant_invitations (tenant_id, created_at DESC, id DESC);
+CREATE INDEX idx_iam_tenant_invitations_pending_expires
+    ON public.iam_tenant_invitations (expires_at) WHERE status = 'PENDING';
+CREATE INDEX idx_iam_tenant_invitations_email_normalized
+    ON public.iam_tenant_invitations (email_normalized);
+CREATE INDEX idx_iam_tenant_invitations_tenant_email_pending
+    ON public.iam_tenant_invitations (tenant_id, email_normalized, expires_at DESC)
     WHERE status = 'PENDING';
 
-ALTER TABLE public.iam_team_invitations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.iam_team_invitations FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_invitations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_invitations FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.iam_sessions (
     id UUID PRIMARY KEY,
@@ -183,9 +183,9 @@ CREATE INDEX idx_iam_sessions_user_id
 CREATE INDEX idx_iam_sessions_expires
     ON public.iam_sessions (expires_at);
 
-CREATE TABLE public.iam_team_api_keys (
+CREATE TABLE public.iam_tenant_api_keys (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL REFERENCES public.iam_teams(id),
+    tenant_id UUID NOT NULL REFERENCES public.iam_tenants(id),
     name TEXT NOT NULL,
     key_prefix TEXT NOT NULL,
     token_sha256 BYTEA NOT NULL UNIQUE,
@@ -194,17 +194,17 @@ CREATE TABLE public.iam_team_api_keys (
     created_by_user_id UUID NOT NULL REFERENCES public.iam_users(id),
     expires_at TIMESTAMPTZ,
     grace_ends_at TIMESTAMPTZ,
-    rotated_from_id UUID REFERENCES public.iam_team_api_keys(id),
+    rotated_from_id UUID REFERENCES public.iam_tenant_api_keys(id),
     last_used_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_iam_team_api_keys_team_id
-    ON public.iam_team_api_keys (team_id, created_at DESC, id DESC);
+CREATE INDEX idx_iam_tenant_api_keys_tenant_id
+    ON public.iam_tenant_api_keys (tenant_id, created_at DESC, id DESC);
 
-ALTER TABLE public.iam_team_api_keys ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.iam_team_api_keys FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_api_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_api_keys FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.iam_personal_access_tokens (
     id UUID PRIMARY KEY,
@@ -213,7 +213,7 @@ CREATE TABLE public.iam_personal_access_tokens (
     token_prefix TEXT NOT NULL,
     token_sha256 BYTEA NOT NULL UNIQUE,
     scopes TEXT[] NOT NULL CHECK (cardinality(scopes) >= 1),
-    scoped_team_id UUID,
+    scoped_tenant_id UUID,
     environment TEXT NOT NULL DEFAULT 'live' CHECK (environment ~ '^[a-z][a-z0-9_-]{1,31}$'),
     expires_at TIMESTAMPTZ NOT NULL,
     grace_ends_at TIMESTAMPTZ,
@@ -232,7 +232,7 @@ CREATE TABLE public.iam_auth_security_events (
     actor_type TEXT NOT NULL,
     actor_id UUID,
     impersonator_staff_id UUID,
-    context_team_id UUID,
+    context_tenant_id UUID,
     action TEXT NOT NULL,
     target_type TEXT NOT NULL DEFAULT '',
     target_id TEXT NOT NULL DEFAULT '',
@@ -250,9 +250,9 @@ CREATE INDEX idx_iam_auth_security_events_occurred
 CREATE INDEX idx_iam_auth_security_events_actor
     ON public.iam_auth_security_events (actor_id, occurred_at DESC, id DESC)
     WHERE actor_id IS NOT NULL;
-CREATE INDEX idx_iam_auth_security_events_team
-    ON public.iam_auth_security_events (context_team_id, occurred_at DESC, id DESC)
-    WHERE context_team_id IS NOT NULL;
+CREATE INDEX idx_iam_auth_security_events_tenant
+    ON public.iam_auth_security_events (context_tenant_id, occurred_at DESC, id DESC)
+    WHERE context_tenant_id IS NOT NULL;
 CREATE INDEX idx_iam_auth_security_events_action
     ON public.iam_auth_security_events (action, occurred_at DESC, id DESC);
 CREATE INDEX idx_iam_auth_security_events_request_id
@@ -338,7 +338,7 @@ CREATE TABLE public.iam_device_authorizations (
     user_code_normalized TEXT NOT NULL UNIQUE,
     client_name TEXT NOT NULL DEFAULT 'Memoh CLI',
     requested_scopes TEXT[] NOT NULL CHECK (cardinality(requested_scopes) >= 1),
-    scoped_team_id UUID,
+    scoped_tenant_id UUID,
     status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'DENIED', 'CONSUMED', 'EXPIRED')),
     approved_by_user_id UUID REFERENCES public.iam_users(id),
     poll_interval_seconds INT NOT NULL DEFAULT 5,
@@ -381,7 +381,7 @@ CREATE INDEX idx_iam_email_change_new_email
 
 CREATE TABLE public.iam_instance_state (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-    default_team_id UUID NOT NULL REFERENCES public.iam_teams(id) ON DELETE RESTRICT,
+    default_tenant_id UUID NOT NULL REFERENCES public.iam_tenants(id) ON DELETE RESTRICT,
     initialized_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -392,7 +392,7 @@ CREATE POLICY iam_instance_state_read ON public.iam_instance_state
     FOR SELECT USING (true);
 CREATE POLICY iam_instance_state_global_insert ON public.iam_instance_state
     FOR INSERT WITH CHECK (
-        (SELECT NULLIF(current_setting('app.team_id', true), '') IS NULL AND current_setting('app.global_tx', true) = 'on')
+        (SELECT NULLIF(current_setting('app.tenant_id', true), '') IS NULL AND current_setting('app.global_tx', true) = 'on')
     );
 
 CREATE TABLE public.iam_user_passwords (
@@ -411,17 +411,17 @@ DECLARE
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_app_tenant') THEN
         GRANT SELECT, INSERT, UPDATE ON public.iam_users TO role_app_tenant;
-        GRANT SELECT, INSERT, UPDATE (slug, display_name, status, delete_after, updated_at) ON public.iam_teams TO role_app_tenant;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON public.iam_team_members TO role_app_tenant;
+        GRANT SELECT, INSERT, UPDATE (slug, display_name, status, delete_after, updated_at) ON public.iam_tenants TO role_app_tenant;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON public.iam_tenant_members TO role_app_tenant;
         GRANT SELECT, INSERT ON public.iam_otp_challenges, public.iam_sessions,
-            public.iam_team_invitations, public.iam_team_api_keys, public.iam_personal_access_tokens,
+            public.iam_tenant_invitations, public.iam_tenant_api_keys, public.iam_personal_access_tokens,
             public.iam_auth_security_events
             TO role_app_tenant;
         GRANT UPDATE (attempts, consumed_at, expires_at) ON public.iam_otp_challenges TO role_app_tenant;
         GRANT UPDATE (token_sha256, aal, step_up_verified_at, last_seen_at, revoked_at) ON public.iam_sessions TO role_app_tenant;
-        GRANT UPDATE (token_sha256, status, expires_at, accepted_by_user_id, accepted_at, updated_at) ON public.iam_team_invitations TO role_app_tenant;
-        GRANT UPDATE (grace_ends_at, last_used_at, revoked_at) ON public.iam_team_api_keys, public.iam_personal_access_tokens TO role_app_tenant;
-        GRANT DELETE ON public.iam_otp_challenges, public.iam_team_invitations,
+        GRANT UPDATE (token_sha256, status, expires_at, accepted_by_user_id, accepted_at, updated_at) ON public.iam_tenant_invitations TO role_app_tenant;
+        GRANT UPDATE (grace_ends_at, last_used_at, revoked_at) ON public.iam_tenant_api_keys, public.iam_personal_access_tokens TO role_app_tenant;
+        GRANT DELETE ON public.iam_otp_challenges, public.iam_tenant_invitations,
             public.iam_sessions, public.iam_personal_access_tokens
             TO role_app_tenant;
         GRANT SELECT, INSERT, UPDATE, DELETE ON public.iam_passkey_credentials,
@@ -433,15 +433,15 @@ BEGIN
             USING (user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid))
             WITH CHECK (user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid));
 
-        -- Combine team-scoped, invite-token lookup, and customer account-erasure reads into
+        -- Combine tenant-scoped, invite-token lookup, and customer account-erasure reads into
         -- a single SELECT policy so PostgreSQL avoids BitmapOr across permissive policies.
-        CREATE POLICY iam_team_invitations_tenant_read ON public.iam_team_invitations FOR SELECT TO role_app_tenant
+        CREATE POLICY iam_tenant_invitations_read ON public.iam_tenant_invitations FOR SELECT TO role_app_tenant
             USING (
                 CASE
-                    WHEN team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid) THEN true
+                    WHEN tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid) THEN true
                     WHEN token_sha256 = (
                         SELECT CASE
-                            WHEN NULLIF(current_setting('app.team_id', true), '') IS NULL
+                            WHEN NULLIF(current_setting('app.tenant_id', true), '') IS NULL
                                 THEN decode(NULLIF(current_setting('app.invite_token_sha256', true), ''), 'hex')
                             ELSE NULL::bytea
                         END
@@ -455,17 +455,17 @@ BEGIN
                     ELSE false
                 END
             );
-        CREATE POLICY iam_team_invitations_insert ON public.iam_team_invitations FOR INSERT TO role_app_tenant
-            WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-        CREATE POLICY iam_team_invitations_update ON public.iam_team_invitations FOR UPDATE TO role_app_tenant
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid))
-            WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_invitations_insert ON public.iam_tenant_invitations FOR INSERT TO role_app_tenant
+            WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_invitations_update ON public.iam_tenant_invitations FOR UPDATE TO role_app_tenant
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+            WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
         -- Account erasure may remove invitations addressed to the current customer
-        -- without requiring membership in the inviting team.
-        CREATE POLICY iam_team_invitations_tenant_delete ON public.iam_team_invitations FOR DELETE TO role_app_tenant
+        -- without requiring membership in the inviting tenant.
+        CREATE POLICY iam_tenant_invitations_delete ON public.iam_tenant_invitations FOR DELETE TO role_app_tenant
             USING (
                 CASE
-                    WHEN team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid) THEN true
+                    WHEN tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid) THEN true
                     WHEN email_normalized = (
                         SELECT u.email_normalized
                         FROM public.iam_users AS u
@@ -476,27 +476,27 @@ BEGIN
                 END
             );
 
-        CREATE POLICY iam_team_api_keys_tenant_read ON public.iam_team_api_keys FOR SELECT TO role_app_tenant
+        CREATE POLICY iam_tenant_api_keys_read ON public.iam_tenant_api_keys FOR SELECT TO role_app_tenant
             USING (
                 CASE
-                    WHEN (SELECT NULLIF(current_setting('app.team_id', true), '')) IS NOT NULL
-                        THEN team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid)
+                    WHEN (SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NOT NULL
+                        THEN tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)
                     ELSE token_sha256 = (SELECT decode(NULLIF(current_setting('app.api_key_sha256', true), ''), 'hex'))
                 END
             );
-        CREATE POLICY iam_team_api_keys_insert ON public.iam_team_api_keys FOR INSERT TO role_app_tenant
-            WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-        CREATE POLICY iam_team_api_keys_update ON public.iam_team_api_keys FOR UPDATE TO role_app_tenant
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid))
-            WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-        CREATE POLICY iam_team_api_keys_delete ON public.iam_team_api_keys FOR DELETE TO role_app_tenant
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_api_keys_insert ON public.iam_tenant_api_keys FOR INSERT TO role_app_tenant
+            WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_api_keys_update ON public.iam_tenant_api_keys FOR UPDATE TO role_app_tenant
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+            WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_api_keys_delete ON public.iam_tenant_api_keys FOR DELETE TO role_app_tenant
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_admin_rw') THEN
-        GRANT SELECT, UPDATE ON public.iam_users, public.iam_teams TO role_admin_rw;
-        GRANT SELECT, UPDATE (role) ON public.iam_team_members TO role_admin_rw;
-        GRANT SELECT, UPDATE (revoked_at) ON public.iam_sessions, public.iam_team_api_keys TO role_admin_rw;
+        GRANT SELECT, UPDATE ON public.iam_users, public.iam_tenants TO role_admin_rw;
+        GRANT SELECT, UPDATE (role) ON public.iam_tenant_members TO role_admin_rw;
+        GRANT SELECT, UPDATE (revoked_at) ON public.iam_sessions, public.iam_tenant_api_keys TO role_admin_rw;
         GRANT SELECT (id, user_id, token_sha256, revoked_at),
             UPDATE (revoked_at)
             ON public.iam_personal_access_tokens TO role_admin_rw;
@@ -511,74 +511,74 @@ BEGIN
         GRANT SELECT, INSERT ON public.iam_auth_security_events TO role_admin_rw;
         GRANT SELECT ON public.iam_instance_state TO role_admin_rw;
 
-        CREATE POLICY iam_team_api_keys_admin_rw_read ON public.iam_team_api_keys FOR SELECT TO role_admin_rw
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-        CREATE POLICY iam_team_api_keys_admin_rw_update ON public.iam_team_api_keys FOR UPDATE TO role_admin_rw
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid))
-            WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_api_keys_admin_rw_read ON public.iam_tenant_api_keys FOR SELECT TO role_admin_rw
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_api_keys_admin_rw_update ON public.iam_tenant_api_keys FOR UPDATE TO role_admin_rw
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+            WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_worker') THEN
-        GRANT SELECT ON public.iam_users, public.iam_team_members, public.iam_instance_state TO role_worker;
-        GRANT SELECT, UPDATE (status, delete_after, updated_at) ON public.iam_teams TO role_worker;
+        GRANT SELECT ON public.iam_users, public.iam_tenant_members, public.iam_instance_state TO role_worker;
+        GRANT SELECT, UPDATE (status, delete_after, updated_at) ON public.iam_tenants TO role_worker;
         GRANT SELECT, INSERT ON public.iam_auth_security_events TO role_worker;
         GRANT SELECT (id, expires_at), DELETE ON public.iam_otp_challenges TO role_worker;
         GRANT SELECT (id, expires_at), DELETE ON public.iam_sessions TO role_worker;
         GRANT SELECT (id, expires_at), DELETE ON public.iam_device_authorizations TO role_worker;
         GRANT SELECT (id, status, expires_at), DELETE ON public.iam_email_change_requests TO role_worker;
-        GRANT SELECT (team_id, revoked_at, token_sha256), UPDATE (revoked_at) ON public.iam_team_api_keys TO role_worker;
-        GRANT SELECT (id, team_id, status, expires_at), UPDATE (status, updated_at) ON public.iam_team_invitations TO role_worker;
+        GRANT SELECT (tenant_id, revoked_at, token_sha256), UPDATE (revoked_at) ON public.iam_tenant_api_keys TO role_worker;
+        GRANT SELECT (id, tenant_id, status, expires_at), UPDATE (status, updated_at) ON public.iam_tenant_invitations TO role_worker;
         GRANT SELECT (user_id, updated_at) ON public.iam_user_passwords TO role_worker;
 
         CREATE POLICY iam_user_passwords_worker_select ON public.iam_user_passwords FOR SELECT TO role_worker
             USING (true);
 
-        CREATE POLICY iam_team_api_keys_worker_select ON public.iam_team_api_keys FOR SELECT TO role_worker
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-        CREATE POLICY iam_team_invitations_worker_select ON public.iam_team_invitations FOR SELECT TO role_worker
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid)
-                   OR ((SELECT NULLIF(current_setting('app.team_id', true), '')) IS NULL
+        CREATE POLICY iam_tenant_api_keys_worker_select ON public.iam_tenant_api_keys FOR SELECT TO role_worker
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_invitations_worker_select ON public.iam_tenant_invitations FOR SELECT TO role_worker
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                   OR ((SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
                        AND status IN ('PENDING', 'EXPIRED') AND expires_at <= now()));
-        CREATE POLICY iam_team_api_keys_worker_purge ON public.iam_team_api_keys FOR UPDATE TO role_worker
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid))
-            WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
-        CREATE POLICY iam_team_invitations_worker_purge ON public.iam_team_invitations FOR UPDATE TO role_worker
-            USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid)
-                   OR ((SELECT NULLIF(current_setting('app.team_id', true), '')) IS NULL
+        CREATE POLICY iam_tenant_api_keys_worker_purge ON public.iam_tenant_api_keys FOR UPDATE TO role_worker
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+            WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
+        CREATE POLICY iam_tenant_invitations_worker_purge ON public.iam_tenant_invitations FOR UPDATE TO role_worker
+            USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                   OR ((SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
                        AND status = 'PENDING' AND expires_at <= now()))
-            WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid)
-                        OR ((SELECT NULLIF(current_setting('app.team_id', true), '')) IS NULL AND status = 'EXPIRED'));
+            WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        OR ((SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL AND status = 'EXPIRED'));
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_admin_ro') THEN
-        GRANT SELECT ON public.iam_users, public.iam_teams, public.iam_team_members,
+        GRANT SELECT ON public.iam_users, public.iam_tenants, public.iam_tenant_members,
             public.iam_auth_security_events, public.iam_instance_state TO role_admin_ro;
         GRANT SELECT (user_id, updated_at) ON public.iam_user_passwords TO role_admin_ro;
-        GRANT SELECT (id, team_id, email_normalized, role, invited_by_user_id, status,
-            expires_at, accepted_by_user_id, accepted_at, created_at, updated_at) ON public.iam_team_invitations TO role_admin_ro;
-        GRANT SELECT (id, team_id, name, key_prefix, scopes, environment, created_by_user_id,
+        GRANT SELECT (id, tenant_id, email_normalized, role, invited_by_user_id, status,
+            expires_at, accepted_by_user_id, accepted_at, created_at, updated_at) ON public.iam_tenant_invitations TO role_admin_ro;
+        GRANT SELECT (id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id,
             expires_at, grace_ends_at, rotated_from_id, last_used_at, revoked_at, created_at)
-            ON public.iam_team_api_keys TO role_admin_ro;
-        CREATE POLICY iam_teams_admin_read ON public.iam_teams FOR SELECT TO role_admin_ro USING (true);
-        CREATE POLICY iam_team_members_admin_read ON public.iam_team_members FOR SELECT TO role_admin_ro USING (true);
-        CREATE POLICY iam_team_invitations_admin_read ON public.iam_team_invitations FOR SELECT TO role_admin_ro USING (true);
-        CREATE POLICY iam_team_api_keys_admin_read ON public.iam_team_api_keys FOR SELECT TO role_admin_ro USING (true);
+            ON public.iam_tenant_api_keys TO role_admin_ro;
+        CREATE POLICY iam_tenants_admin_read ON public.iam_tenants FOR SELECT TO role_admin_ro USING (true);
+        CREATE POLICY iam_tenant_members_admin_read ON public.iam_tenant_members FOR SELECT TO role_admin_ro USING (true);
+        CREATE POLICY iam_tenant_invitations_admin_read ON public.iam_tenant_invitations FOR SELECT TO role_admin_ro USING (true);
+        CREATE POLICY iam_tenant_api_keys_admin_read ON public.iam_tenant_api_keys FOR SELECT TO role_admin_ro USING (true);
         CREATE POLICY iam_user_passwords_admin_read ON public.iam_user_passwords FOR SELECT TO role_admin_ro USING (true);
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_system_ro') THEN
-        GRANT SELECT ON public.iam_users, public.iam_teams, public.iam_team_members,
+        GRANT SELECT ON public.iam_users, public.iam_tenants, public.iam_tenant_members,
             public.iam_auth_security_events, public.iam_instance_state TO role_system_ro;
         GRANT SELECT (user_id, updated_at) ON public.iam_user_passwords TO role_system_ro;
-        GRANT SELECT (id, team_id, email_normalized, role, invited_by_user_id, status,
-            expires_at, accepted_by_user_id, accepted_at, created_at, updated_at) ON public.iam_team_invitations TO role_system_ro;
-        GRANT SELECT (id, team_id, name, key_prefix, scopes, environment, created_by_user_id,
+        GRANT SELECT (id, tenant_id, email_normalized, role, invited_by_user_id, status,
+            expires_at, accepted_by_user_id, accepted_at, created_at, updated_at) ON public.iam_tenant_invitations TO role_system_ro;
+        GRANT SELECT (id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id,
             expires_at, grace_ends_at, rotated_from_id, last_used_at, revoked_at, created_at)
-            ON public.iam_team_api_keys TO role_system_ro;
-        CREATE POLICY iam_teams_system_read ON public.iam_teams FOR SELECT TO role_system_ro USING (true);
-        CREATE POLICY iam_team_members_system_read ON public.iam_team_members FOR SELECT TO role_system_ro USING (true);
-        CREATE POLICY iam_team_invitations_system_read ON public.iam_team_invitations FOR SELECT TO role_system_ro USING (true);
-        CREATE POLICY iam_team_api_keys_system_read ON public.iam_team_api_keys FOR SELECT TO role_system_ro USING (true);
+            ON public.iam_tenant_api_keys TO role_system_ro;
+        CREATE POLICY iam_tenants_system_read ON public.iam_tenants FOR SELECT TO role_system_ro USING (true);
+        CREATE POLICY iam_tenant_members_system_read ON public.iam_tenant_members FOR SELECT TO role_system_ro USING (true);
+        CREATE POLICY iam_tenant_invitations_system_read ON public.iam_tenant_invitations FOR SELECT TO role_system_ro USING (true);
+        CREATE POLICY iam_tenant_api_keys_system_read ON public.iam_tenant_api_keys FOR SELECT TO role_system_ro USING (true);
         CREATE POLICY iam_user_passwords_system_read ON public.iam_user_passwords FOR SELECT TO role_system_ro USING (true);
     END IF;
 
@@ -587,7 +587,7 @@ BEGIN
             backup_eligible, backup_state, nickname, created_at, last_used_at) ON public.iam_passkey_credentials TO %I', target_role);
         EXECUTE format('GRANT SELECT (id, user_id, provider, provider_subject, provider_email, email_verified,
             created_at, last_used_at) ON public.iam_oauth_identities TO %I', target_role);
-        EXECUTE format('GRANT SELECT (id, user_code_normalized, client_name, requested_scopes, scoped_team_id, status,
+        EXECUTE format('GRANT SELECT (id, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status,
             approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at,
             expires_at, created_at) ON public.iam_device_authorizations TO %I', target_role);
     END LOOP;
@@ -611,11 +611,11 @@ DROP TRIGGER IF EXISTS trg_iam_auth_security_events_immutable ON public.iam_auth
 DROP TABLE IF EXISTS public.iam_auth_security_events;
 DROP FUNCTION IF EXISTS public.iam_forbid_mutation();
 DROP TABLE IF EXISTS public.iam_personal_access_tokens;
-DROP TABLE IF EXISTS public.iam_team_api_keys;
+DROP TABLE IF EXISTS public.iam_tenant_api_keys;
 DROP TABLE IF EXISTS public.iam_sessions;
-DROP TABLE IF EXISTS public.iam_team_invitations;
+DROP TABLE IF EXISTS public.iam_tenant_invitations;
 DROP TABLE IF EXISTS public.iam_otp_challenges;
-DROP POLICY IF EXISTS iam_teams_read ON public.iam_teams;
-DROP TABLE IF EXISTS public.iam_team_members;
-DROP TABLE IF EXISTS public.iam_teams;
+DROP POLICY IF EXISTS iam_tenants_read ON public.iam_tenants;
+DROP TABLE IF EXISTS public.iam_tenant_members;
+DROP TABLE IF EXISTS public.iam_tenants;
 DROP TABLE IF EXISTS public.iam_users;

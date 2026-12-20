@@ -8,7 +8,7 @@ export const AUTH_METHOD_OAUTH_PREFIX = 'oauth_';
 export const FEATURE_IAM_EMAIL_CHANGE = 'iam.email_change';
 export const FEATURE_IAM_INVITE_EMAIL = 'iam.invite_email';
 export const FEATURE_IAM_INVITE_LINK = 'iam.invite_link';
-export const FEATURE_IAM_MULTI_TEAM = 'iam.multi_team';
+export const FEATURE_IAM_MULTI_TENANT = 'iam.multi_tenant';
 export const FEATURE_IAM_PASSKEY = 'iam.passkey';
 export const FEATURE_IAM_TOTP = 'iam.totp';
 export const FEATURE_NOTIFICATIONS_IN_APP = 'notifications.in_app';
@@ -25,7 +25,7 @@ export interface ParsedAuthCapabilities {
   readonly needsInitialSetup: boolean;
   readonly openSignup: boolean;
   readonly waitlistEnabled: boolean;
-  readonly allowTeamInviteSignup: boolean;
+  readonly allowTenantInviteSignup: boolean;
   readonly requireSignupConfirmation: boolean;
   readonly requiredLegalDocuments: readonly SiteLegalDocument[];
 }
@@ -74,7 +74,7 @@ export function parseAuthCapabilities(
     needsInitialSetup: Boolean(capabilities?.needsInitialSetup),
     openSignup: Boolean(capabilities?.openSignup),
     waitlistEnabled: Boolean(capabilities?.waitlistEnabled),
-    allowTeamInviteSignup: Boolean(capabilities?.allowTeamInviteSignup),
+    allowTenantInviteSignup: Boolean(capabilities?.allowTenantInviteSignup),
     requireSignupConfirmation: Boolean(capabilities?.requireSignupConfirmation),
     requiredLegalDocuments: capabilities?.requiredLegalDocuments ?? [],
   };
@@ -99,7 +99,7 @@ export function isSingleTenantDeployment(capabilities: SiteCapabilities | undefi
 
 export function isMultiTenantDeployment(capabilities: SiteCapabilities | undefined): boolean {
   if (!capabilities) return false;
-  return capabilities.tenancyMode === TenancyMode.MULTI || hasSiteFeature(capabilities, FEATURE_IAM_MULTI_TEAM);
+  return capabilities.tenancyMode === TenancyMode.MULTI || hasSiteFeature(capabilities, FEATURE_IAM_MULTI_TENANT);
 }
 
 export function matchesRequiredRole(

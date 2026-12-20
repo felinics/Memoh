@@ -1,7 +1,7 @@
 // Package flags provides zero-external-service, in-memory kill-switch and release-flag evaluation.
 //
-// Operational kill switches (permanent emergency stops with optional team exemptions and static
-// config precedence) and gradual release flags (expiring team/user rollouts with cohorts and
+// Operational kill switches (permanent emergency stops with optional tenant exemptions and static
+// config precedence) and gradual release flags (expiring tenant/user rollouts with cohorts and
 // allow/block lists) are modeled as orthogonal types with separate registries, validation rules,
 // and evaluation pipelines.
 package flags
@@ -26,8 +26,8 @@ const (
 	// MaxRolloutBasisPoints represents a 100% release flag rollout in basis points.
 	MaxRolloutBasisPoints uint16 = 10_000
 
-	// ScopeTeam hashes TeamID deterministically across 0..9999 basis points.
-	ScopeTeam Scope = "TEAM"
+	// ScopeTenant hashes TenantID deterministically across 0..9999 basis points.
+	ScopeTenant Scope = "TENANT"
 	// ScopeUser hashes UserID deterministically across 0..9999 basis points.
 	ScopeUser Scope = "USER"
 
@@ -64,10 +64,10 @@ type ValidationError struct {
 	Violations []apperr.FieldViolation
 }
 
-// EvalContext supplies explicit team and user subjects for flag evaluation.
+// EvalContext supplies explicit tenant and user subjects for flag evaluation.
 type EvalContext struct {
-	// TeamID is the target tenant team identifier.
-	TeamID uuid.UUID
+	// TenantID is the target tenant identifier.
+	TenantID uuid.UUID
 	// UserID is the target user identifier.
 	UserID uuid.UUID
 }
@@ -79,7 +79,7 @@ type KillSwitchDefinition struct {
 	Key string
 	// DefaultActive sets the fallback active state when no persisted rule overrides it.
 	DefaultActive bool
-	// AllowExemptions reports whether operators may configure exempt_team_ids to bypass the kill switch.
+	// AllowExemptions reports whether operators may configure exempt_tenant_ids to bypass the kill switch.
 	AllowExemptions bool
 	// ClientVisible controls whether the evaluated boolean state may be exposed in client bootstrap responses.
 	ClientVisible bool
@@ -95,8 +95,8 @@ type KillSwitchRule struct {
 	Key string `json:"key"`
 	// Active reports whether the kill switch is manually engaged.
 	Active bool `json:"active"`
-	// ExemptTeamIDs lists teams exempted when Active is true and the definition permits exemptions.
-	ExemptTeamIDs []uuid.UUID `json:"exempt_team_ids,omitzero"`
+	// ExemptTenantIDs lists tenants exempted when Active is true and the definition permits exemptions.
+	ExemptTenantIDs []uuid.UUID `json:"exempt_tenant_ids,omitzero"`
 	// Description documents the override context or incident note.
 	Description string `json:"description,omitzero"`
 	// UpdatedByStaffID identifies the staff actor who last updated the kill switch.
@@ -110,7 +110,7 @@ type KillSwitchRule struct {
 type ReleaseDefinition struct {
 	// Key is the unique dotted release flag identifier.
 	Key string
-	// Scope selects the subject dimension used for percentage bucketing (TEAM or USER).
+	// Scope selects the subject dimension used for percentage bucketing (TENANT or USER).
 	Scope Scope
 	// DefaultEnabled sets the fallback enabled state when no persisted rule overrides it.
 	DefaultEnabled bool
@@ -128,16 +128,16 @@ type ReleaseDefinition struct {
 type ReleaseRule struct {
 	// Key is the unique dotted release flag identifier matching a registered ReleaseDefinition.
 	Key string `json:"key"`
-	// Scope selects the subject dimension used for percentage bucketing (TEAM or USER).
+	// Scope selects the subject dimension used for percentage bucketing (TENANT or USER).
 	Scope Scope `json:"scope,omitzero"`
 	// Enabled is the master on/off switch for the release flag.
 	Enabled bool `json:"enabled"`
 	// Segments lists reusable cohort segment keys matched during allow-tier evaluation.
 	Segments []string `json:"segments,omitzero"`
-	// AllowTeamIDs explicitly enables the flag for the listed teams.
-	AllowTeamIDs []uuid.UUID `json:"allow_team_ids,omitzero"`
-	// BlockTeamIDs explicitly disables the flag for the listed teams.
-	BlockTeamIDs []uuid.UUID `json:"block_team_ids,omitzero"`
+	// AllowTenantIDs explicitly enables the flag for the listed tenants.
+	AllowTenantIDs []uuid.UUID `json:"allow_tenant_ids,omitzero"`
+	// BlockTenantIDs explicitly disables the flag for the listed tenants.
+	BlockTenantIDs []uuid.UUID `json:"block_tenant_ids,omitzero"`
 	// AllowUserIDs explicitly enables the flag for the listed users.
 	AllowUserIDs []uuid.UUID `json:"allow_user_ids,omitzero"`
 	// BlockUserIDs explicitly disables the flag for the listed users.
@@ -154,14 +154,14 @@ type ReleaseRule struct {
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 }
 
-// Segment defines a reusable cohort of teams and users referenced by release flag rules.
+// Segment defines a reusable cohort of tenants and users referenced by release flag rules.
 type Segment struct {
 	// Key is the unique segment identifier.
 	Key string `json:"segment_key"`
 	// Description documents the cohort criteria.
 	Description string `json:"description,omitzero"`
-	// TeamIDs lists explicit member team UUIDs in the cohort.
-	TeamIDs []uuid.UUID `json:"team_ids,omitzero"`
+	// TenantIDs lists explicit member tenant UUIDs in the cohort.
+	TenantIDs []uuid.UUID `json:"tenant_ids,omitzero"`
 	// UserIDs lists explicit member user UUIDs in the cohort.
 	UserIDs []uuid.UUID `json:"user_ids,omitzero"`
 	// UpdatedByStaffID identifies the staff actor who last updated the segment.
@@ -186,16 +186,16 @@ type ClientFlagsSnapshot struct {
 	KillSwitches map[string]bool
 	// ReleaseFlags maps client-visible non-expired gradual release flag keys to their enabled state.
 	ReleaseFlags map[string]bool
-	// EvaluatedTeamID records the team UUID applied during evaluation (uuid.Nil when account-only).
-	EvaluatedTeamID uuid.UUID
+	// EvaluatedTenantID records the tenant UUID applied during evaluation (uuid.Nil when account-only).
+	EvaluatedTenantID uuid.UUID
 }
 
 // Evaluator evaluates kill switches and gradual release flags in memory with zero external I/O.
 type Evaluator interface {
-	// IsKillSwitchActive reports whether operational kill switch key is active for teamID.
-	IsKillSwitchActive(ctx context.Context, key string, teamID uuid.UUID) bool
-	// IsReleaseEnabled evaluates gradual release flag key for teamID with fallback defaultVal.
-	IsReleaseEnabled(ctx context.Context, key string, teamID uuid.UUID, defaultVal bool) bool
+	// IsKillSwitchActive reports whether operational kill switch key is active for tenantID.
+	IsKillSwitchActive(ctx context.Context, key string, tenantID uuid.UUID) bool
+	// IsReleaseEnabled evaluates gradual release flag key for tenantID with fallback defaultVal.
+	IsReleaseEnabled(ctx context.Context, key string, tenantID uuid.UUID, defaultVal bool) bool
 }
 
 // ClientEvaluator exposes client-visible flag snapshots for frontend bootstrap queries.
@@ -282,7 +282,7 @@ func MergeStrings(vals []string) []string {
 
 // Valid reports whether s is a supported release flag rollout scope.
 func (s Scope) Valid() bool {
-	return s == ScopeTeam || s == ScopeUser
+	return s == ScopeTenant || s == ScopeUser
 }
 
 // Error implements the standard error interface.
@@ -447,15 +447,15 @@ func (r *Registry) ValidateKillSwitchRule(rule KillSwitchRule) (KillSwitchRule, 
 		return KillSwitchRule{}, err
 	}
 	normalized := cloneKillSwitchRule(rule)
-	normalized.ExemptTeamIDs = MergeUUIDs(normalized.ExemptTeamIDs)
-	if !def.AllowExemptions && len(normalized.ExemptTeamIDs) > 0 {
+	normalized.ExemptTenantIDs = MergeUUIDs(normalized.ExemptTenantIDs)
+	if !def.AllowExemptions && len(normalized.ExemptTenantIDs) > 0 {
 		return KillSwitchRule{}, newValidationError(
 			ErrInvalidFlagRule,
-			"kill switch does not permit team exemptions",
+			"kill switch does not permit tenant exemptions",
 			apperr.FieldViolation{
-				Field:       "exempt_team_ids",
+				Field:       "exempt_tenant_ids",
 				Code:        apperr.ViolationNotAllowed,
-				Description: "this kill switch does not allow team exemptions",
+				Description: "this kill switch does not allow tenant exemptions",
 			},
 		)
 	}
@@ -605,7 +605,7 @@ func validateReleaseDefinition(d ReleaseDefinition) error {
 		violations = append(violations, apperr.FieldViolation{
 			Field:       "scope",
 			Code:        apperr.ViolationInvalidEnum,
-			Description: "must be TEAM or USER",
+			Description: "must be TENANT or USER",
 		})
 	}
 	if d.DefaultRolloutPt > MaxRolloutBasisPoints {

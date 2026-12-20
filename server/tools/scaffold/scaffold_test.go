@@ -242,7 +242,7 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 		"option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};",
 		"option (memoh.common.v1.method_auth) = {",
 		"auth: AUTH_REQUIREMENT_REQUIRED",
-		"scope: AUTH_SCOPE_TEAM",
+		"scope: AUTH_SCOPE_TENANT",
 		"allow_machine: true",
 		`permission: "bot:read"`,
 	)
@@ -327,7 +327,7 @@ func TestScaffoldFallbackProtosUseMemohPackagesAndFourAxisAuth(t *testing.T) {
 		"package memoh.widget.v1;",
 		"option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};",
 		"option (memoh.common.v1.method_auth) = {",
-		"scope: AUTH_SCOPE_TEAM",
+		"scope: AUTH_SCOPE_TENANT",
 		"allow_machine: true",
 		`permission: "widget:read"`,
 	)

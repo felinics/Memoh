@@ -41,11 +41,11 @@ func TestWideEventEmitIncludesFlagsAndTraceCorrelation(t *testing.T) {
 	var telBuf bytes.Buffer
 	telLogger := telemetry.NewLogger(&telBuf, slog.LevelInfo)
 
-	spanCtx, span := p.TracerProvider.Tracer("test").Start(t.Context(), "GET /api/v1/teams")
+	spanCtx, span := p.TracerProvider.Tracer("test").Start(t.Context(), "GET /api/v1/tenants")
 	defer span.End()
 
 	ctx, we := telemetry.NewWideEvent(spanCtx)
-	we.Set("route", "GET /api/v1/teams")
+	we.Set("route", "GET /api/v1/tenants")
 	telemetry.WideEventFromContext(ctx).RecordFlag("new_planner", true)
 	we.Emit(ctx, plainLogger, "http_request", 200, 12*time.Millisecond)
 	we.Emit(ctx, telLogger, "http_request", 200, 12*time.Millisecond)
@@ -91,7 +91,7 @@ func TestWideEventStreamingErrorPromotesLogLevelAndStampsRootSpan(t *testing.T) 
 	spanCtx, span := p.TracerProvider.Tracer("test").Start(t.Context(), "POST /stream")
 	ctx, we := telemetry.NewWideEvent(spanCtx)
 	we.SetRootSpan(span)
-	we.SetAuth("customer", "usr_1", "tm_1")
+	we.SetAuth("customer", "usr_1", "tnt_1")
 	we.SetError("stream.internal", "internal", http.StatusInternalServerError)
 	we.Emit(ctx, logger, "http_request", http.StatusOK, 15*time.Millisecond)
 	span.End()
@@ -103,7 +103,7 @@ func TestWideEventStreamingErrorPromotesLogLevelAndStampsRootSpan(t *testing.T) 
 		ErrorCode       string `json:"error_code"`
 		Plane           string `json:"plane"`
 		ActorID         string `json:"actor_id"`
-		TeamID          string `json:"team_id"`
+		TenantID        string `json:"tenant_id"`
 	}
 	if err := json.Unmarshal(buf.Bytes(), &logged); err != nil {
 		t.Fatalf("unmarshal wide event JSON: %v (%s)", err, buf.String())
@@ -111,7 +111,7 @@ func TestWideEventStreamingErrorPromotesLogLevelAndStampsRootSpan(t *testing.T) 
 	if logged.Level != "ERROR" || logged.HTTPStatus != http.StatusOK || logged.ErrorHTTPStatus != http.StatusInternalServerError {
 		t.Fatalf("unexpected streaming error log record: %+v", logged)
 	}
-	if logged.ErrorCode != "stream.internal" || logged.Plane != "customer" || logged.ActorID != "usr_1" || logged.TeamID != "tm_1" {
+	if logged.ErrorCode != "stream.internal" || logged.Plane != "customer" || logged.ActorID != "usr_1" || logged.TenantID != "tnt_1" {
 		t.Fatalf("unexpected correlation fields on wide event: %+v", logged)
 	}
 
@@ -123,7 +123,7 @@ func TestWideEventStreamingErrorPromotesLogLevelAndStampsRootSpan(t *testing.T) 
 	for _, kv := range spans[0].Attributes {
 		gotAttrs[string(kv.Key)] = kv.Value.AsString()
 	}
-	if gotAttrs["auth.plane"] != "customer" || gotAttrs["actor.id"] != "usr_1" || gotAttrs["tenant.id"] != "tm_1" {
+	if gotAttrs["auth.plane"] != "customer" || gotAttrs["actor.id"] != "usr_1" || gotAttrs["tenant.id"] != "tnt_1" {
 		t.Fatalf("expected correlation attributes stamped on root span, got %+v", gotAttrs)
 	}
 }
@@ -233,7 +233,7 @@ func TestAllowlistExporterSanitizesSecretURLsQueriesAndParameterizedRoutes(t *te
 			attribute.String("user.name", "role_app_tenant"),
 			attribute.String("iam.method", "passkey"),
 			attribute.String("notifications.provider", "webhook-provider"),
-			attribute.String("events.type", "iam.team.created.v1"),
+			attribute.String("events.type", "iam.tenant.created.v1"),
 			attribute.String("ratelimit.bucket", "otp"),
 			attribute.String("ext.provider", "acme"),
 			attribute.String("partner.method", "dispatch"),
@@ -923,7 +923,7 @@ func TestTraceLogHandlerInjectsWideEventAttrsWithoutDuplication(t *testing.T) {
 
 	ctx, we := telemetry.NewWideEvent(t.Context())
 	we.Set("request_id", "req-42")
-	we.SetAuth("customer", "usr_123", "tm_456")
+	we.SetAuth("customer", "usr_123", "tnt_456")
 	we.SetCredentialKind("pat")
 
 	// 1. Auto-inject all WideEvent correlation attrs on normal InfoContext logs.
@@ -937,7 +937,7 @@ func TestTraceLogHandlerInjectsWideEventAttrsWithoutDuplication(t *testing.T) {
 		"request_id":      "req-42",
 		"plane":           "customer",
 		"actor_id":        "usr_123",
-		"team_id":         "tm_456",
+		"tenant_id":       "tnt_456",
 		"credential_kind": "pat",
 		"step":            "validate",
 	} {
@@ -948,14 +948,14 @@ func TestTraceLogHandlerInjectsWideEventAttrsWithoutDuplication(t *testing.T) {
 
 	// 2. Explicit attrs on the record or via With(...) must NOT be duplicated.
 	buf.Reset()
-	logger.With(slog.String("team_id", "explicit-team")).InfoContext(
+	logger.With(slog.String("tenant_id", "explicit-tenant")).InfoContext(
 		ctx,
 		"domain_override",
 		slog.String("actor_id", "explicit-actor"),
 		slog.String("credential_kind", "session"),
 	)
 	line2 := strings.TrimSpace(buf.String())
-	for _, key := range []string{"request_id", "plane", "actor_id", "team_id", "credential_kind"} {
+	for _, key := range []string{"request_id", "plane", "actor_id", "tenant_id", "credential_kind"} {
 		if got := strings.Count(line2, `"`+key+`"`); got != 1 {
 			t.Fatalf("key %q appeared %d times (want 1) in: %s", key, got, line2)
 		}
@@ -964,7 +964,7 @@ func TestTraceLogHandlerInjectsWideEventAttrsWithoutDuplication(t *testing.T) {
 	if err := json.Unmarshal([]byte(line2), &rec2); err != nil {
 		t.Fatalf("unmarshal override record: %v (%s)", err, line2)
 	}
-	if rec2["team_id"] != "explicit-team" || rec2["actor_id"] != "explicit-actor" || rec2["credential_kind"] != "session" {
+	if rec2["tenant_id"] != "explicit-tenant" || rec2["actor_id"] != "explicit-actor" || rec2["credential_kind"] != "session" {
 		t.Fatalf("explicit attrs were not preserved: %v", rec2)
 	}
 
@@ -972,7 +972,7 @@ func TestTraceLogHandlerInjectsWideEventAttrsWithoutDuplication(t *testing.T) {
 	buf.Reset()
 	we.Emit(ctx, logger, "http_request", http.StatusOK, 5*time.Millisecond)
 	line3 := strings.TrimSpace(buf.String())
-	for _, key := range []string{"request_id", "plane", "actor_id", "team_id", "credential_kind"} {
+	for _, key := range []string{"request_id", "plane", "actor_id", "tenant_id", "credential_kind"} {
 		if got := strings.Count(line3, `"`+key+`"`); got != 1 {
 			t.Fatalf("WideEvent.Emit key %q appeared %d times (want 1) in: %s", key, got, line3)
 		}
@@ -990,12 +990,12 @@ func TestRecordAdminReadTargetPopulatesWideEventSafely(t *testing.T) {
 	t.Parallel()
 
 	// No-op when no WideEvent is bound.
-	telemetry.RecordAdminReadTarget(t.Context(), "TEAM", "tm_1", "tm_1")
+	telemetry.RecordAdminReadTarget(t.Context(), "TENANT", "tnt_1", "tnt_1")
 
 	ctx, we := telemetry.NewWideEvent(t.Context())
-	telemetry.RecordAdminReadTarget(ctx, "TEAM", "tm_123", "tm_123")
+	telemetry.RecordAdminReadTarget(ctx, "TENANT", "tnt_123", "tnt_123")
 	attrs, _ := we.Snapshot()
-	if attrs["admin_target_type"] != "TEAM" || attrs["admin_target_id"] != "tm_123" || attrs["admin_target_team_id"] != "tm_123" {
+	if attrs["admin_target_type"] != "TENANT" || attrs["admin_target_id"] != "tnt_123" || attrs["admin_target_tenant_id"] != "tnt_123" {
 		t.Fatalf("unexpected admin target attrs: %+v", attrs)
 	}
 
@@ -1005,7 +1005,7 @@ func TestRecordAdminReadTargetPopulatesWideEventSafely(t *testing.T) {
 	if attrs2["admin_target_type"] != "USER" || attrs2["admin_target_id"] != "*" {
 		t.Fatalf("unexpected wildcard admin target attrs: %+v", attrs2)
 	}
-	if _, exists := attrs2["admin_target_team_id"]; exists {
-		t.Fatalf("empty targetTeamID must not populate admin_target_team_id: %+v", attrs2)
+	if _, exists := attrs2["admin_target_tenant_id"]; exists {
+		t.Fatalf("empty targetTenantID must not populate admin_target_tenant_id: %+v", attrs2)
 	}
 }

@@ -2,8 +2,8 @@ import { create } from '@bufbuild/protobuf';
 import {
   MemohApiError,
   SiteCapabilitiesSchema,
-  TeamMembershipSchema,
-  TeamSchema,
+  TenantMembershipSchema,
+  TenantSchema,
   TenancyMode,
   UserSchema,
 } from '@memoh/api-sdk';
@@ -22,7 +22,12 @@ import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getMessages, setActiveLocale } from '#shared/i18n';
-import { getActiveTeamId, readUserLastTeamId, setActiveTeamId, writeUserLastTeamId } from '#shared/session/teamStore';
+import {
+  getActiveTenantId,
+  readUserLastTenantId,
+  setActiveTenantId,
+  writeUserLastTenantId,
+} from '#shared/session/tenantStore';
 import { AuthGuard } from './AuthGuard';
 import { RouteFallback } from './RoutePrimitives';
 import { UserAccountMenu } from './UserAccountMenu';
@@ -30,13 +35,13 @@ import { UserAccountMenu } from './UserAccountMenu';
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   getMe: vi.fn<() => Promise<unknown>>(),
-  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listMyTenants: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
   accountClient: { getMe: mocks.getMe },
-  teamClient: { listMyTeams: mocks.listMyTeams },
+  tenantClient: { listMyTenants: mocks.listMyTenants },
 }));
 
 function renderGuardedRoute() {
@@ -77,17 +82,17 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     window.localStorage.clear();
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     setActiveLocale('en-US');
     vi.clearAllMocks();
   });
 
   afterEach(() => {
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     cleanup();
   });
 
-  it('awaits siteMetaQuery before rendering protected outlet and handles teamsQuery errors with Retry', async () => {
+  it('awaits siteMetaQuery before rendering protected outlet and handles tenantsQuery errors with Retry', async () => {
     const user = userEvent.setup();
     let resolveSiteMeta!: (val: unknown) => void;
     mocks.getSiteMeta.mockImplementationOnce(
@@ -97,8 +102,8 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
         }),
     );
     mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'alice@example.com' } });
-    mocks.listMyTeams.mockRejectedValueOnce(new Error('teams down')).mockResolvedValueOnce({
-      items: [{ team: { id: 'team_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
+    mocks.listMyTenants.mockRejectedValueOnce(new Error('tenants down')).mockResolvedValueOnce({
+      items: [{ tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
     });
 
     renderGuardedRoute();
@@ -111,7 +116,7 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
       capabilities: { tenancyMode: TenancyMode.SINGLE, authMethods: ['password'], features: [] },
     });
 
-    // Teams query error displays Retry instead of falling through to outlet.
+    // Tenants query error displays Retry instead of falling through to outlet.
     const retryBtn = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.queryByTestId('protected-content')).toBeNull();
 
@@ -139,10 +144,10 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
       <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
         <UserAccountMenu
           user={create(UserSchema, { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice' })}
-          teams={[]}
-          activeTeamId="team_1"
+          tenants={[]}
+          activeTenantId="tenant_1"
           capabilities={undefined}
-          onSwitchTeam={() => undefined}
+          onSwitchTenant={() => undefined}
           onOpenSettings={() => undefined}
           onLogout={onLogout}
         />
@@ -182,10 +187,10 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
       <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
         <UserAccountMenu
           user={create(UserSchema, { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice' })}
-          teams={[]}
-          activeTeamId="team_1"
+          tenants={[]}
+          activeTenantId="tenant_1"
           capabilities={undefined}
-          onSwitchTeam={() => undefined}
+          onSwitchTenant={() => undefined}
           onOpenSettings={() => undefined}
           onLogout={onLogout}
         />
@@ -211,16 +216,16 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     });
   });
 
-  it('renders a scrollable team submenu with active-team trigger, team switch, and create-team action in multi-tenant mode', async () => {
+  it('renders a scrollable tenant submenu with active-tenant trigger, tenant switch, and create-tenant action in multi-tenant mode', async () => {
     const user = userEvent.setup();
-    const onSwitchTeam = vi.fn<(teamId: string) => void>();
+    const onSwitchTenant = vi.fn<(tenantId: string) => void>();
     const onOpenSettings = vi.fn<(section?: string, query?: unknown) => void>();
-    const teams = Array.from({ length: 12 }, (_, idx) =>
-      create(TeamMembershipSchema, {
-        team: create(TeamSchema, {
-          id: `team_${idx + 1}`,
-          slug: `team-${idx + 1}`,
-          displayName: `Team ${idx + 1}`,
+    const tenants = Array.from({ length: 12 }, (_, idx) =>
+      create(TenantMembershipSchema, {
+        tenant: create(TenantSchema, {
+          id: `tenant_${idx + 1}`,
+          slug: `tenant-${idx + 1}`,
+          displayName: `Tenant ${idx + 1}`,
         }),
       }),
     );
@@ -229,13 +234,13 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
       <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
         <UserAccountMenu
           user={create(UserSchema, { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice' })}
-          teams={teams}
-          activeTeamId="team_1"
+          tenants={tenants}
+          activeTenantId="tenant_1"
           capabilities={create(SiteCapabilitiesSchema, {
             tenancyMode: TenancyMode.MULTI,
-            features: ['iam.multi_team'],
+            features: ['iam.multi_tenant'],
           })}
-          onSwitchTeam={onSwitchTeam}
+          onSwitchTenant={onSwitchTenant}
           onOpenSettings={onOpenSettings}
           onLogout={() => undefined}
         />
@@ -243,54 +248,57 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Alice' }));
-    // Flat inline team items must not crowd the main user menu.
-    expect(screen.queryByRole('menuitem', { name: 'Team 2' })).toBeNull();
+    // Flat inline tenant items must not crowd the main user menu.
+    expect(screen.queryByRole('menuitem', { name: 'Tenant 2' })).toBeNull();
 
-    const submenuTrigger = await screen.findByRole('menuitem', { name: 'Team 1' });
+    const submenuTrigger = await screen.findByRole('menuitem', { name: 'Tenant 1' });
     await user.click(submenuTrigger);
 
-    const team2Item = await screen.findByRole('menuitem', { name: 'Team 2' });
-    const submenuPopup = team2Item.closest('[role="menu"]');
+    const tenant2Item = await screen.findByRole('menuitem', { name: 'Tenant 2' });
+    const submenuPopup = tenant2Item.closest('[role="menu"]');
     expect(submenuPopup?.className).toContain('w-64');
     expect(submenuPopup?.className).toContain('max-h-72');
     expect(submenuPopup?.className).toContain('overflow-y-auto');
 
-    await user.click(team2Item);
-    expect(onSwitchTeam).toHaveBeenCalledWith('team_2');
+    await user.click(tenant2Item);
+    expect(onSwitchTenant).toHaveBeenCalledWith('tenant_2');
     await waitFor(() => {
-      expect(screen.queryByRole('menuitem', { name: 'Team 2' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Tenant 2' })).toBeNull();
     });
 
     await user.click(screen.getByRole('button', { name: 'Alice' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Team 1' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Tenant 1' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Create team' }));
     expect(onOpenSettings).toHaveBeenCalledWith('team', { modal: 'create-team' });
   });
 
   it('reconciles explicit ?team_id= before rendering outlet and strips the one-shot query parameter via router', async () => {
-    const observedTeams: (string | null)[] = [];
+    const observedTenants: (string | null)[] = [];
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
 
-    writeUserLastTeamId('usr_1', 'team_2');
+    writeUserLastTenantId('usr_1', 'tenant_2');
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
     });
     mocks.getMe.mockResolvedValue({
       user: { id: 'usr_1', email: 'alice@example.com' },
     });
-    mocks.listMyTeams.mockResolvedValue({
+    mocks.listMyTenants.mockResolvedValue({
       items: [
-        { team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
-        { team: { id: 'team_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
-        { team: { id: 'team_3', slug: 'three', displayName: 'Three', status: 'ACTIVE' }, member: { role: 'MEMBER' } },
+        { tenant: { id: 'tenant_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
+        { tenant: { id: 'tenant_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
+        {
+          tenant: { id: 'tenant_3', slug: 'three', displayName: 'Three', status: 'ACTIVE' },
+          member: { role: 'MEMBER' },
+        },
       ],
     });
 
     function ChildProbe() {
-      observedTeams.push(getActiveTeamId());
-      return <div data-testid="team-probe">{getActiveTeamId()}</div>;
+      observedTenants.push(getActiveTenantId());
+      return <div data-testid="tenant-probe">{getActiveTenantId()}</div>;
     }
 
     const rootRoute = createRootRoute({ component: () => <Outlet /> });
@@ -298,7 +306,7 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     const homeRoute = createRoute({ getParentRoute: () => authRoute, path: '/', component: ChildProbe });
     const router = createRouter({
       routeTree: rootRoute.addChildren([authRoute.addChildren([homeRoute])]),
-      history: createMemoryHistory({ initialEntries: ['/?team_id=team_3&tab=overview'] }),
+      history: createMemoryHistory({ initialEntries: ['/?team_id=tenant_3&tab=overview'] }),
     });
 
     render(
@@ -307,93 +315,95 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
       </QueryClientProvider>,
     );
 
-    expect((await screen.findByTestId('team-probe')).textContent).toBe('team_3');
-    // Child component must NEVER have mounted with null or stale team ID.
-    expect(observedTeams).toEqual(['team_3']);
+    expect((await screen.findByTestId('tenant-probe')).textContent).toBe('tenant_3');
+    // Child component must NEVER have mounted with null or stale tenant ID.
+    expect(observedTenants).toEqual(['tenant_3']);
     // One-shot ?team_id= is stripped from router location while preserving other query params and usr_1's local preference.
     expect(router.state.location.searchStr).toBe('?tab=overview');
-    expect(readUserLastTeamId('usr_1')).toBe('team_2');
+    expect(readUserLastTenantId('usr_1')).toBe('tenant_2');
   });
 
-  it('recalls same-browser localStorage preference for matching user and clears activeTeamId on zero teams', async () => {
+  it('recalls same-browser localStorage preference for matching user and clears activeTenantId on zero tenants', async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
 
-    writeUserLastTeamId('usr_1', 'team_2');
+    writeUserLastTenantId('usr_1', 'tenant_2');
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
     });
     mocks.getMe.mockResolvedValue({
       user: { id: 'usr_1', email: 'alice@example.com' },
     });
-    mocks.listMyTeams.mockResolvedValueOnce({
+    mocks.listMyTenants.mockResolvedValueOnce({
       items: [
-        { team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
-        { team: { id: 'team_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
+        { tenant: { id: 'tenant_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
+        { tenant: { id: 'tenant_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
       ],
     });
 
     renderGuardedRoute();
     expect(await screen.findByTestId('protected-content')).toBeTruthy();
-    expect(getActiveTeamId()).toBe('team_2');
+    expect(getActiveTenantId()).toBe('tenant_2');
 
-    // When a user has zero teams, AuthGuard clears activeTeamId to null and still renders the protected route.
+    // When a user has zero tenants, AuthGuard clears activeTenantId to null and still renders the protected route.
     cleanup();
-    setActiveTeamId('team_2', { userId: 'usr_1' });
-    mocks.listMyTeams.mockResolvedValueOnce({ items: [] });
+    setActiveTenantId('tenant_2', { userId: 'usr_1' });
+    mocks.listMyTenants.mockResolvedValueOnce({ items: [] });
 
     renderGuardedRoute();
     expect(await screen.findByTestId('protected-content')).toBeTruthy();
-    expect(getActiveTeamId()).toBeNull();
+    expect(getActiveTenantId()).toBeNull();
     qc.clear();
   });
 
-  it('recovers without spinner deadlock when activeTeamId is mutated to null or unknown post-mount', async () => {
+  it('recovers without spinner deadlock when activeTenantId is mutated to null or unknown post-mount', async () => {
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
     });
     mocks.getMe.mockResolvedValue({
       user: { id: 'usr_1', email: 'alice@example.com' },
     });
-    mocks.listMyTeams.mockResolvedValue({
-      items: [{ team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } }],
+    mocks.listMyTenants.mockResolvedValue({
+      items: [
+        { tenant: { id: 'tenant_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
+      ],
     });
 
     renderGuardedRoute();
     expect(await screen.findByTestId('protected-content')).toBeTruthy();
-    expect(getActiveTeamId()).toBe('team_1');
+    expect(getActiveTenantId()).toBe('tenant_1');
 
     act(() => {
-      setActiveTeamId(null);
+      setActiveTenantId(null);
     });
     expect(await screen.findByTestId('protected-content')).toBeTruthy();
-    expect(getActiveTeamId()).toBe('team_1');
+    expect(getActiveTenantId()).toBe('tenant_1');
 
     act(() => {
-      setActiveTeamId('team_removed', { userId: 'usr_1' });
+      setActiveTenantId('tenant_removed', { userId: 'usr_1' });
     });
     expect(await screen.findByTestId('protected-content')).toBeTruthy();
-    expect(getActiveTeamId()).toBe('team_1');
+    expect(getActiveTenantId()).toBe('tenant_1');
   });
 
-  it('fails closed on inaccessible ?team_id=, keeps current valid team, scrubs query param, and emits localized warning toast', async () => {
+  it('fails closed on inaccessible ?team_id=, keeps current valid tenant, scrubs query param, and emits localized warning toast', async () => {
     const toastWarningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => 'toast-id');
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
 
-    setActiveTeamId('team_1', { userId: 'usr_1' });
+    setActiveTenantId('tenant_1', { userId: 'usr_1' });
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'], features: [] },
     });
     mocks.getMe.mockResolvedValue({
       user: { id: 'usr_1', email: 'alice@example.com' },
     });
-    mocks.listMyTeams.mockResolvedValue({
+    mocks.listMyTenants.mockResolvedValue({
       items: [
-        { team: { id: 'team_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
-        { team: { id: 'team_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
+        { tenant: { id: 'tenant_1', slug: 'one', displayName: 'One', status: 'ACTIVE' }, member: { role: 'OWNER' } },
+        { tenant: { id: 'tenant_2', slug: 'two', displayName: 'Two', status: 'ACTIVE' }, member: { role: 'ADMIN' } },
       ],
     });
 
@@ -402,11 +412,11 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
     const homeRoute = createRoute({
       getParentRoute: () => authRoute,
       path: '/',
-      component: () => <div data-testid="team-probe">{getActiveTeamId()}</div>,
+      component: () => <div data-testid="tenant-probe">{getActiveTenantId()}</div>,
     });
     const router = createRouter({
       routeTree: rootRoute.addChildren([authRoute.addChildren([homeRoute])]),
-      history: createMemoryHistory({ initialEntries: ['/?team_id=team_foreign_999&tab=security'] }),
+      history: createMemoryHistory({ initialEntries: ['/?team_id=tenant_foreign_999&tab=security'] }),
     });
 
     try {
@@ -416,20 +426,20 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
         </QueryClientProvider>,
       );
 
-      expect((await screen.findByTestId('team-probe')).textContent).toBe('team_1');
-      expect(getActiveTeamId()).toBe('team_1');
+      expect((await screen.findByTestId('tenant-probe')).textContent).toBe('tenant_1');
+      expect(getActiveTenantId()).toBe('tenant_1');
       expect(router.state.location.searchStr).toBe('?tab=security');
       expect(toastWarningSpy).toHaveBeenCalledTimes(1);
-      expect(toastWarningSpy).toHaveBeenCalledWith(getMessages('en-US').team_deepLinkAccessDenied());
+      expect(toastWarningSpy).toHaveBeenCalledWith(getMessages('en-US').tenant_deepLinkAccessDenied());
     } finally {
       toastWarningSpy.mockRestore();
       qc.clear();
     }
   });
 
-  it('starts ListMyTeams in parallel with GetMe before GetMe resolves', async () => {
+  it('starts ListMyTenants in parallel with GetMe before GetMe resolves', async () => {
     let resolveMe!: (val: unknown) => void;
-    let resolveTeams!: (val: unknown) => void;
+    let resolveTenants!: (val: unknown) => void;
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: { tenancyMode: TenancyMode.SINGLE, authMethods: ['password'], features: [] },
     });
@@ -439,32 +449,32 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
           resolveMe = resolve;
         }),
     );
-    mocks.listMyTeams.mockImplementationOnce(
+    mocks.listMyTenants.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          resolveTeams = resolve;
+          resolveTenants = resolve;
         }),
     );
 
     renderGuardedRoute();
 
-    // Both GetMe and ListMyTeams must be in flight concurrently without waiting on GetMe.
+    // Both GetMe and ListMyTenants must be in flight concurrently without waiting on GetMe.
     await waitFor(() => {
       expect(mocks.getMe).toHaveBeenCalledTimes(1);
-      expect(mocks.listMyTeams).toHaveBeenCalledTimes(1);
+      expect(mocks.listMyTenants).toHaveBeenCalledTimes(1);
     });
     expect(screen.queryByTestId('protected-content')).toBeNull();
 
-    resolveTeams({
-      items: [{ team: { id: 'team_parallel', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
+    resolveTenants({
+      items: [{ tenant: { id: 'tenant_parallel', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
     });
     resolveMe({ user: { id: 'usr_parallel', email: 'alice@example.com' } });
 
     expect(await screen.findByTestId('protected-content')).toBeTruthy();
-    expect(getActiveTeamId()).toBe('team_parallel');
+    expect(getActiveTenantId()).toBe('tenant_parallel');
   });
 
-  it('redirects cleanly to /login when parallel GetMe and ListMyTeams both return 401', async () => {
+  it('redirects cleanly to /login when parallel GetMe and ListMyTenants both return 401', async () => {
     const unauthError = new MemohApiError({
       kind: 'unauthenticated',
       code: 'iam.unauthenticated',
@@ -482,7 +492,7 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
       capabilities: { tenancyMode: TenancyMode.SINGLE, authMethods: ['password'], features: [] },
     });
     mocks.getMe.mockRejectedValueOnce(unauthError);
-    mocks.listMyTeams.mockRejectedValueOnce(unauthError);
+    mocks.listMyTenants.mockRejectedValueOnce(unauthError);
 
     renderGuardedRoute();
 

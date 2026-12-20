@@ -47,10 +47,10 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 	rawClient := iamauthzv1connect.NewAuthzServiceClient(internalSrv.ConnectClient())
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, unauthTeamErr := rawClient.GetTeamLifecycleState(callCtx, &iamauthzv1.GetTeamLifecycleStateRequest{
-		TeamId: public.NewTeamID().String(),
+	_, unauthTenantErr := rawClient.GetTenantLifecycleState(callCtx, &iamauthzv1.GetTenantLifecycleStateRequest{
+		TenantId: public.NewTenantID().String(),
 	})
-	rpckittest.RequireCode(t, unauthTeamErr, connect.CodeUnauthenticated, "")
+	rpckittest.RequireCode(t, unauthTenantErr, connect.CodeUnauthenticated, "")
 	_, unauthUserErr := rawClient.GetUserLifecycleState(callCtx, &iamauthzv1.GetUserLifecycleStateRequest{
 		UserId: public.NewUserID().String(),
 	})
@@ -62,11 +62,11 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 	cli, err := rpcclient.New(cliCfg)
 	okResult(t, err)
 
-	// Seed user and team through the store under role_app_tenant RLS.
+	// Seed user and tenant through the store under role_app_tenant RLS.
 	st := store.New()
 	userID := public.NewUserID()
-	teamID := public.NewTeamID()
-	okResult(t, tenantPool.WithinTeamTx(ctx, teamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+	tenantID := public.NewTenantID()
+	okResult(t, tenantPool.WithinTenantTx(ctx, tenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
 		email := "headless-" + uuid.NewV7().String() + "@example.test"
 		if _, uErr := st.InsertUser(txCtx, tx, public.User{
 			ID:          userID,
@@ -78,12 +78,12 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 		}); uErr != nil {
 			return uErr
 		}
-		if _, tErr := st.InsertTeam(txCtx, tx, public.Team{
-			ID:          teamID,
+		if _, tErr := st.InsertTenant(txCtx, tx, public.Tenant{
+			ID:          tenantID,
 			Slug:        "headless-" + uuid.NewV4().String()[:8],
-			DisplayName: "Headless Team",
+			DisplayName: "Headless Tenant",
 			CreatedBy:   userID,
-			Status:      public.TeamActive,
+			Status:      public.TenantActive,
 			CreatedAt:   fixedNow.Add(-time.Hour),
 		}); tErr != nil {
 			return tErr
@@ -91,7 +91,7 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 		return nil
 	}))
 
-	// 1. Active user & active team snapshots (verified across both :19090 rpcclient and in-process Module LifecycleReader).
+	// 1. Active user & active tenant snapshots (verified across both :19090 rpcclient and in-process Module LifecycleReader).
 	gotUser, err := cli.GetUserLifecycleState(ctx, userID)
 	okResult(t, err)
 	if !gotUser.Found || gotUser.UserID != userID || gotUser.Status != public.UserActive ||
@@ -103,32 +103,32 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 	if inProcUser != gotUser {
 		t.Fatalf("in-process Module.GetUserLifecycleState mismatch: inProc=%+v rpc=%+v", inProcUser, gotUser)
 	}
-	gotTeam, err := cli.GetTeamLifecycleState(ctx, teamID)
+	gotTenant, err := cli.GetTenantLifecycleState(ctx, tenantID)
 	okResult(t, err)
-	if !gotTeam.Found || gotTeam.TeamID != teamID || gotTeam.Status != public.TeamActive ||
-		gotTeam.Suspended || gotTeam.SuspendedAt != nil || gotTeam.DeleteAfter != nil || !gotTeam.ResolvedAt.Equal(fixedNow) {
-		t.Fatalf("unexpected active team snapshot: %+v", gotTeam)
+	if !gotTenant.Found || gotTenant.TenantID != tenantID || gotTenant.Status != public.TenantActive ||
+		gotTenant.Suspended || gotTenant.SuspendedAt != nil || gotTenant.DeleteAfter != nil || !gotTenant.ResolvedAt.Equal(fixedNow) {
+		t.Fatalf("unexpected active tenant snapshot: %+v", gotTenant)
 	}
-	inProcTeam, err := mod.GetTeamLifecycleState(ctx, teamID)
+	inProcTenant, err := mod.GetTenantLifecycleState(ctx, tenantID)
 	okResult(t, err)
-	if inProcTeam != gotTeam {
-		t.Fatalf("in-process Module.GetTeamLifecycleState mismatch: inProc=%+v rpc=%+v", inProcTeam, gotTeam)
+	if inProcTenant != gotTenant {
+		t.Fatalf("in-process Module.GetTenantLifecycleState mismatch: inProc=%+v rpc=%+v", inProcTenant, gotTenant)
 	}
 
-	// 2. Suspend user & suspend team via HostAdminAdapter on role_admin_rw, and schedule team deletion.
+	// 2. Suspend user & suspend tenant via HostAdminAdapter on role_admin_rw, and schedule tenant deletion.
 	suspAt := fixedNow.Add(-10 * time.Minute)
 	delAfter := fixedNow.Add(7 * 24 * time.Hour)
 	okResult(t, adminWriter.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		if _, _, sErr := mod.HostAdminAdapter().SuspendUserTx(txCtx, tx, userID, suspAt); sErr != nil {
 			return sErr
 		}
-		if _, _, sErr := mod.HostAdminAdapter().SuspendTeamTx(txCtx, tx, teamID, suspAt); sErr != nil {
+		if _, _, sErr := mod.HostAdminAdapter().SuspendTenantTx(txCtx, tx, tenantID, suspAt); sErr != nil {
 			return sErr
 		}
 		return nil
 	}))
-	okResult(t, tenantPool.WithinTeamTx(ctx, teamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-		_, dErr := st.UpdateTeamStatus(txCtx, tx, teamID, public.TeamPendingDeletion, &delAfter, fixedNow)
+	okResult(t, tenantPool.WithinTenantTx(ctx, tenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+		_, dErr := st.UpdateTenantStatus(txCtx, tx, tenantID, public.TenantPendingDeletion, &delAfter, fixedNow)
 		return dErr
 	}))
 
@@ -138,36 +138,36 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 		gotSuspUser.SuspendedAt == nil || !gotSuspUser.SuspendedAt.Equal(suspAt) {
 		t.Fatalf("unexpected suspended user snapshot: %+v", gotSuspUser)
 	}
-	gotSuspTeam, err := cli.GetTeamLifecycleState(ctx, teamID)
+	gotSuspTenant, err := cli.GetTenantLifecycleState(ctx, tenantID)
 	okResult(t, err)
-	if !gotSuspTeam.Found || gotSuspTeam.Status != public.TeamPendingDeletion || !gotSuspTeam.Suspended ||
-		gotSuspTeam.SuspendedAt == nil || !gotSuspTeam.SuspendedAt.Equal(suspAt) ||
-		gotSuspTeam.DeleteAfter == nil || !gotSuspTeam.DeleteAfter.Equal(delAfter) {
-		t.Fatalf("unexpected pending-deletion suspended team snapshot: %+v", gotSuspTeam)
+	if !gotSuspTenant.Found || gotSuspTenant.Status != public.TenantPendingDeletion || !gotSuspTenant.Suspended ||
+		gotSuspTenant.SuspendedAt == nil || !gotSuspTenant.SuspendedAt.Equal(suspAt) ||
+		gotSuspTenant.DeleteAfter == nil || !gotSuspTenant.DeleteAfter.Equal(delAfter) {
+		t.Fatalf("unexpected pending-deletion suspended tenant snapshot: %+v", gotSuspTenant)
 	}
 
-	// 3. Purged DELETED team tombstone remains readable by role_app_tenant via forced-RLS SingleTeamRead.
-	okResult(t, tenantPool.WithinTeamTx(ctx, teamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-		_, dErr := st.UpdateTeamStatus(txCtx, tx, teamID, public.TeamDeleted, nil, fixedNow)
+	// 3. Purged DELETED tenant tombstone remains readable by role_app_tenant via forced-RLS SingleTenantRead.
+	okResult(t, tenantPool.WithinTenantTx(ctx, tenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+		_, dErr := st.UpdateTenantStatus(txCtx, tx, tenantID, public.TenantDeleted, nil, fixedNow)
 		return dErr
 	}))
-	gotDeletedTeam, err := cli.GetTeamLifecycleState(ctx, teamID)
+	gotDeletedTenant, err := cli.GetTenantLifecycleState(ctx, tenantID)
 	okResult(t, err)
-	if !gotDeletedTeam.Found || gotDeletedTeam.Status != public.TeamDeleted || gotDeletedTeam.DeleteAfter != nil {
-		t.Fatalf("unexpected deleted team snapshot: %+v", gotDeletedTeam)
+	if !gotDeletedTenant.Found || gotDeletedTenant.Status != public.TenantDeleted || gotDeletedTenant.DeleteAfter != nil {
+		t.Fatalf("unexpected deleted tenant snapshot: %+v", gotDeletedTenant)
 	}
 
-	// 4. Unknown user & team return Found=false without error.
+	// 4. Unknown user & tenant return Found=false without error.
 	missingUser := public.NewUserID()
 	gotMissingUser, err := cli.GetUserLifecycleState(ctx, missingUser)
 	okResult(t, err)
 	if gotMissingUser.Found || gotMissingUser.UserID != missingUser || gotMissingUser.Status != "" {
 		t.Fatalf("unexpected missing user snapshot: %+v", gotMissingUser)
 	}
-	missingTeam := public.NewTeamID()
-	gotMissingTeam, err := cli.GetTeamLifecycleState(ctx, missingTeam)
+	missingTenant := public.NewTenantID()
+	gotMissingTenant, err := cli.GetTenantLifecycleState(ctx, missingTenant)
 	okResult(t, err)
-	if gotMissingTeam.Found || gotMissingTeam.TeamID != missingTeam || gotMissingTeam.Status != "" {
-		t.Fatalf("unexpected missing team snapshot: %+v", gotMissingTeam)
+	if gotMissingTenant.Found || gotMissingTenant.TenantID != missingTenant || gotMissingTenant.Status != "" {
+		t.Fatalf("unexpected missing tenant snapshot: %+v", gotMissingTenant)
 	}
 }

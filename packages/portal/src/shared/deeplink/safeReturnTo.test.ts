@@ -9,8 +9,8 @@ describe('sanitizeReturnTo and sanitizeActionPath', () => {
     expect(sanitizeReturnTo('/teams/invites/tok_123')).toBe('/teams/invites/tok_123');
     expect(sanitizeReturnTo('/device?user_code=ABCD-1234')).toBe('/device?user_code=ABCD-1234');
     expect(sanitizeReturnTo('/')).toBe('/');
-    expect(sanitizeActionPath('/settings/team?team_id=tm_1&focus=team.members')).toBe(
-      '/settings/team?team_id=tm_1&focus=team.members',
+    expect(sanitizeActionPath('/settings/team?team_id=tnt_1&focus=team.members')).toBe(
+      '/settings/team?team_id=tnt_1&focus=team.members',
     );
     expect(sanitizeActionPath('/')).toBe('/');
   });

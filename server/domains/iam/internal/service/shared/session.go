@@ -40,20 +40,20 @@ const (
 // SessionHelper centralizes customer locking, live session validation, browser session issuance,
 // and enrolled factor snapshots so feature services stay small and consistent.
 type SessionHelper struct {
-	globalTx    db.GlobalTransactor
-	users       ports.UserCoreRepository
-	passkeys    ports.PasskeyRepository
-	mfa         ports.MFARepository
-	passwords   ports.PasswordRepository
-	teamMembers ports.TeamMemberRepository
-	sessions    ports.SessionRepository
-	oauth       ports.OAuthRepository
-	providers   *iamspi.IdentityProviderRegistry
-	security    *SecurityRecorder
-	mailer      *OutboundMailer
-	rates       *RateGuard
-	clock       Clock
-	settings    CustomerSettings
+	globalTx      db.GlobalTransactor
+	users         ports.UserCoreRepository
+	passkeys      ports.PasskeyRepository
+	mfa           ports.MFARepository
+	passwords     ports.PasswordRepository
+	tenantMembers ports.TenantMemberRepository
+	sessions      ports.SessionRepository
+	oauth         ports.OAuthRepository
+	providers     *iamspi.IdentityProviderRegistry
+	security      *SecurityRecorder
+	mailer        *OutboundMailer
+	rates         *RateGuard
+	clock         Clock
+	settings      CustomerSettings
 }
 
 // NewSessionHelper constructs a SessionHelper from narrow repository ports.
@@ -67,19 +67,19 @@ func NewSessionHelper(
 	settings CustomerSettings,
 ) *SessionHelper {
 	return &SessionHelper{
-		globalTx:    globalTx,
-		users:       repos.Users,
-		passkeys:    repos.Passkeys,
-		mfa:         repos.MFA,
-		passwords:   repos.Passwords,
-		teamMembers: repos.TeamMembers,
-		sessions:    repos.Sessions,
-		oauth:       repos.OAuth,
-		security:    security,
-		mailer:      mailer,
-		rates:       rates,
-		clock:       clock,
-		settings:    settings,
+		globalTx:      globalTx,
+		users:         repos.Users,
+		passkeys:      repos.Passkeys,
+		mfa:           repos.MFA,
+		passwords:     repos.Passwords,
+		tenantMembers: repos.TenantMembers,
+		sessions:      repos.Sessions,
+		oauth:         repos.OAuth,
+		security:      security,
+		mailer:        mailer,
+		rates:         rates,
+		clock:         clock,
+		settings:      settings,
 	}
 }
 
@@ -385,16 +385,16 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 	}, nil
 }
 
-// CompleteSessionLogin lists visible/restorable teams (matching ListMyTeams), resolves a healthy default landing team,
+// CompleteSessionLogin lists visible/restorable tenants (matching ListMyTenants), resolves a healthy default landing tenant,
 // and issues a browser session.
 func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx, user public.User, client public.LoginClient, assurance SessionAssurance) (public.LoginResult, error) {
-	if h == nil || h.teamMembers == nil {
-		return public.LoginResult{}, NotConfigured("team member repository")
+	if h == nil || h.tenantMembers == nil {
+		return public.LoginResult{}, NotConfigured("tenant member repository")
 	}
-	var teams []public.Membership
+	var tenants []public.Membership
 	if err := db.WithActorScope(ctx, tx, user.ID.UUID(), func(aCtx context.Context) error {
 		var listErr error
-		teams, listErr = h.teamMembers.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{
+		tenants, listErr = h.tenantMembers.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{
 			UserID:      user.ID,
 			VisibleOnly: true,
 			Limit:       pagination.MaxPageSize,
@@ -403,18 +403,18 @@ func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx
 	}); err != nil {
 		return public.LoginResult{}, err
 	}
-	visibleTeams := slices.DeleteFunc(teams, func(m public.Membership) bool {
-		return !domain.RehydrateTeam(m.Team, nil).IsSelectableBy(m.Member.Role)
+	visibleTenants := slices.DeleteFunc(tenants, func(m public.Membership) bool {
+		return !domain.RehydrateTenant(m.Tenant, nil).IsSelectableBy(m.Member.Role)
 	})
 	var landing *public.Membership
-	if resolved, ok := domain.ResolveDefaultMembership(visibleTeams); ok {
+	if resolved, ok := domain.ResolveDefaultMembership(visibleTenants); ok {
 		landing = &resolved
 	}
 	out, err := h.IssueBrowserSession(ctx, tx, user, landing, client, assurance)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
-	out.Teams = visibleTeams
+	out.Tenants = visibleTenants
 	return out, nil
 }
 

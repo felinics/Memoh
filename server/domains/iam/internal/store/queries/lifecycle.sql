@@ -62,11 +62,11 @@ UPDATE public.iam_sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at
 UPDATE public.iam_otp_challenges SET expires_at = sqlc.arg(expired_at)
 WHERE email_normalized = $1 AND consumed_at IS NULL AND expires_at > sqlc.arg(expired_at);
 
--- name: RevokeTeamKeysForDeletion :many
-UPDATE public.iam_team_api_keys SET revoked_at = $2 WHERE team_id = $1 AND revoked_at IS NULL RETURNING token_sha256;
+-- name: RevokeTenantKeysForDeletion :many
+UPDATE public.iam_tenant_api_keys SET revoked_at = $2 WHERE tenant_id = $1 AND revoked_at IS NULL RETURNING token_sha256;
 
--- name: RevokeTeamInvitationsForDeletion :exec
-UPDATE public.iam_team_invitations SET status = 'REVOKED', updated_at = now() WHERE team_id = $1 AND status = 'PENDING';
+-- name: RevokeTenantInvitationsForDeletion :exec
+UPDATE public.iam_tenant_invitations SET status = 'REVOKED', updated_at = now() WHERE tenant_id = $1 AND status = 'PENDING';
 
 -- name: EraseCustomerDeviceAuthorizations :exec
 DELETE FROM public.iam_device_authorizations WHERE approved_by_user_id = $1;
@@ -99,7 +99,7 @@ DELETE FROM public.iam_otp_challenges WHERE email_normalized = $1;
 SELECT set_config('app.iam_erasure_email', $1::text, true);
 
 -- name: EraseEmailInvitations :exec
-DELETE FROM public.iam_team_invitations WHERE email_normalized = $1;
+DELETE FROM public.iam_tenant_invitations WHERE email_normalized = $1;
 
 -- name: TombstoneCustomer :exec
 UPDATE public.iam_users

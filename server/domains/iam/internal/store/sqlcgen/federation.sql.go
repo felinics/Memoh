@@ -16,14 +16,14 @@ const approveDeviceAuthorization = `-- name: ApproveDeviceAuthorization :exec
 UPDATE public.iam_device_authorizations
 SET status = 'APPROVED',
     approved_by_user_id = $1,
-    scoped_team_id = $2,
+    scoped_tenant_id = $2,
     approved_at = $3::timestamptz
 WHERE id = $4
 `
 
 type ApproveDeviceAuthorizationParams struct {
 	ApprovedByUserID *uuid.UUID
-	ScopedTeamID     *uuid.UUID
+	ScopedTenantID   *uuid.UUID
 	Now              time.Time
 	ID               uuid.UUID
 }
@@ -31,7 +31,7 @@ type ApproveDeviceAuthorizationParams struct {
 func (q *Queries) ApproveDeviceAuthorization(ctx context.Context, db DBTX, arg ApproveDeviceAuthorizationParams) error {
 	_, err := db.Exec(ctx, approveDeviceAuthorization,
 		arg.ApprovedByUserID,
-		arg.ScopedTeamID,
+		arg.ScopedTenantID,
 		arg.Now,
 		arg.ID,
 	)
@@ -69,7 +69,7 @@ func (q *Queries) ConsumeDeviceAuthorization(ctx context.Context, db DBTX, arg C
 
 const createDeviceAuthorization = `-- name: CreateDeviceAuthorization :exec
 INSERT INTO public.iam_device_authorizations (id, device_code_sha256, user_code_normalized, client_name, requested_scopes,
-    scoped_team_id, status, poll_interval_seconds, expires_at)
+    scoped_tenant_id, status, poll_interval_seconds, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8)
 `
 
@@ -79,7 +79,7 @@ type CreateDeviceAuthorizationParams struct {
 	UserCodeNormalized  string
 	ClientName          string
 	RequestedScopes     []string
-	ScopedTeamID        *uuid.UUID
+	ScopedTenantID      *uuid.UUID
 	PollIntervalSeconds int32
 	ExpiresAt           time.Time
 }
@@ -91,7 +91,7 @@ func (q *Queries) CreateDeviceAuthorization(ctx context.Context, db DBTX, arg Cr
 		arg.UserCodeNormalized,
 		arg.ClientName,
 		arg.RequestedScopes,
-		arg.ScopedTeamID,
+		arg.ScopedTenantID,
 		arg.PollIntervalSeconds,
 		arg.ExpiresAt,
 	)
@@ -163,11 +163,11 @@ func (q *Queries) DenyDeviceAuthorization(ctx context.Context, db DBTX, id uuid.
 }
 
 const expirePastDueInvitations = `-- name: ExpirePastDueInvitations :execrows
-UPDATE public.iam_team_invitations
+UPDATE public.iam_tenant_invitations
 SET status = 'EXPIRED',
     updated_at = $1::timestamptz
 WHERE id IN (
-    SELECT id FROM public.iam_team_invitations
+    SELECT id FROM public.iam_tenant_invitations
     WHERE status = 'PENDING' AND expires_at <= $1::timestamptz
     LIMIT $2::int
 )
@@ -212,7 +212,7 @@ func (q *Queries) FindOAuthIdentity(ctx context.Context, db DBTX, arg FindOAuthI
 }
 
 const getDeviceAuthorizationByHash = `-- name: GetDeviceAuthorizationByHash :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1
 `
 
 func (q *Queries) GetDeviceAuthorizationByHash(ctx context.Context, db DBTX, deviceCodeSha256 []byte) (IamDeviceAuthorization, error) {
@@ -224,7 +224,7 @@ func (q *Queries) GetDeviceAuthorizationByHash(ctx context.Context, db DBTX, dev
 		&i.UserCodeNormalized,
 		&i.ClientName,
 		&i.RequestedScopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.Status,
 		&i.ApprovedByUserID,
 		&i.PollIntervalSeconds,
@@ -238,7 +238,7 @@ func (q *Queries) GetDeviceAuthorizationByHash(ctx context.Context, db DBTX, dev
 }
 
 const getPendingDeviceAuthorization = `-- name: GetPendingDeviceAuthorization :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
 WHERE user_code_normalized = $1
   AND status = 'PENDING'
   AND expires_at > $2::timestamptz
@@ -258,7 +258,7 @@ func (q *Queries) GetPendingDeviceAuthorization(ctx context.Context, db DBTX, ar
 		&i.UserCodeNormalized,
 		&i.ClientName,
 		&i.RequestedScopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.Status,
 		&i.ApprovedByUserID,
 		&i.PollIntervalSeconds,
@@ -309,7 +309,7 @@ func (q *Queries) ListOAuthIdentities(ctx context.Context, db DBTX, userID uuid.
 }
 
 const lockDeviceAuthorizationByHash = `-- name: LockDeviceAuthorizationByHash :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1 FOR UPDATE
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1 FOR UPDATE
 `
 
 func (q *Queries) LockDeviceAuthorizationByHash(ctx context.Context, db DBTX, deviceCodeSha256 []byte) (IamDeviceAuthorization, error) {
@@ -321,7 +321,7 @@ func (q *Queries) LockDeviceAuthorizationByHash(ctx context.Context, db DBTX, de
 		&i.UserCodeNormalized,
 		&i.ClientName,
 		&i.RequestedScopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.Status,
 		&i.ApprovedByUserID,
 		&i.PollIntervalSeconds,
@@ -344,7 +344,7 @@ func (q *Queries) LockOAuthSubject(ctx context.Context, db DBTX, identity string
 }
 
 const lockPendingDeviceAuthorization = `-- name: LockPendingDeviceAuthorization :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
 WHERE user_code_normalized = $1
   AND status = 'PENDING'
   AND expires_at > $2::timestamptz
@@ -365,7 +365,7 @@ func (q *Queries) LockPendingDeviceAuthorization(ctx context.Context, db DBTX, a
 		&i.UserCodeNormalized,
 		&i.ClientName,
 		&i.RequestedScopes,
-		&i.ScopedTeamID,
+		&i.ScopedTenantID,
 		&i.Status,
 		&i.ApprovedByUserID,
 		&i.PollIntervalSeconds,

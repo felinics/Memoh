@@ -12,13 +12,13 @@ Clients query `memoh.site.v1.SiteService/GetSiteMeta` to inspect active sign-in 
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `tenancy_mode` | `TENANCY_MODE_SINGLE` \| `TENANCY_MODE_MULTI` | Single shared default team (OSS default) or multi-tenant teams. |
+| `tenancy_mode` | `TENANCY_MODE_SINGLE` \| `TENANCY_MODE_MULTI` | Single shared default tenant (OSS default) or multiple isolated tenants (displayed as teams in the customer UI). |
 | `open_signup` | `bool` | Mirrors `iam.admission.open_signup`. When `true`, anyone with a verified identity can sign up without an invitation. |
-| `allow_team_invite_signup` | `bool` | Mirrors `iam.admission.allow_team_invite_signup`. When `true`, a valid pending team invitation lets a new user sign up while `open_signup` is `false`. |
+| `allow_tenant_invite_signup` | `bool` | Mirrors `iam.admission.allow_tenant_invite_signup`. When `true`, a valid pending tenant invitation lets a new user sign up while `open_signup` is `false`. |
 | `needs_initial_setup` | `bool` | Returns `true` on an uninitialized single-tenant instance waiting for its first owner. Turns `false` permanently after setup, and is always `false` in `multi_tenant` mode. |
 | `auth_methods` | `repeated string` | Active customer sign-in methods: `"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, and `"oauth_oidc"`. Omits `"email_otp"` when no outbound mailer is configured. |
 | `oauth_provider_display_names` | `map<string, string>` | Optional custom display labels declared by configured OAuth or OIDC providers, keyed by provider name (such as `"oidc"`). Omitted when empty. |
-| `features` | `repeated string` | Sorted runtime feature tags contributed via `server/kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_team`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
+| `features` | `repeated string` | Sorted runtime feature tags contributed via `server/kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_tenant`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
 | `require_signup_confirmation` | `bool` | Mirrors `iam.signup.require_signup_confirmation`. When `true`, new OAuth, OIDC, and Email OTP signups pause for explicit confirmation before account creation. |
 | `required_legal_documents` | `repeated LegalDocument` | Lists active legal documents (`type`, `version`, and `url`) that new accounts must accept during signup. |
 
@@ -41,11 +41,11 @@ iam:
   tenancy:
     mode: single_tenant
     single_tenant:
-      default_team_name: "Default Team"
-      default_team_slug: "default"
+      default_tenant_name: "Default Team"
+      default_tenant_slug: "default"
   admission:
     open_signup: false
-    allow_team_invite_signup: true
+    allow_tenant_invite_signup: true
   local_password:
     enabled: true
     min_length: 12 # minimum allowed: 8
@@ -54,7 +54,7 @@ iam:
 
 ### First-run web setup
 
-While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default team. Registration can use `AuthService/RegisterWithPassword`, Email OTP (`AuthService/SendEmailOTP` and `AuthService/VerifyEmailOTP` when an outbound mailer is wired), or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one default team.
+While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default tenant (displayed as `Default Team` in the customer UI). Registration can use `AuthService/RegisterWithPassword`, Email OTP (`AuthService/SendEmailOTP` and `AuthService/VerifyEmailOTP` when an outbound mailer is wired), or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one default tenant.
 
 First-run setup ignores the admission switches. After setup completes, `iam.admission.*` controls every later signup.
 
@@ -84,8 +84,8 @@ Two static config switches under `iam.admission` decide who can create an accoun
 
 | Config key | Environment variable | Default | Effect |
 | --- | --- | --- | --- |
-| `iam.admission.open_signup` | `MEMOH_IAM__ADMISSION__OPEN_SIGNUP` | `false` | Anyone with a verified identity can sign up. In `single_tenant` mode, new users join the default team as `MEMBER`. |
-| `iam.admission.allow_team_invite_signup` | `MEMOH_IAM__ADMISSION__ALLOW_TEAM_INVITE_SIGNUP` | `true` | While `open_signup` is `false`, a valid pending team invitation lets the invitee create a new account. |
+| `iam.admission.open_signup` | `MEMOH_IAM__ADMISSION__OPEN_SIGNUP` | `false` | Anyone with a verified identity can sign up. In `single_tenant` mode, new users join the default tenant as `MEMBER`. |
+| `iam.admission.allow_tenant_invite_signup` | `MEMOH_IAM__ADMISSION__ALLOW_TENANT_INVITE_SIGNUP` | `true` | While `open_signup` is `false`, a valid pending tenant invitation lets the invitee create a new account. |
 
 With both defaults, your instance is invite-only. A signup attempt without a matching invitation returns the `AUTH_OUTCOME_INVITE_REQUIRED` outcome. If you set both switches to `false`, only existing users can sign in, and new accounts can come only from `memoh-oss` first-run setup.
 
@@ -128,16 +128,16 @@ Pre-signup confirmation enforces five runtime rules:
 - Clients complete or cancel the ceremony over `POST` with `AuthService/GetPendingSignup`, `AuthService/CompleteSignup`, and `AuthService/CancelPendingSignup`. `CompleteSignup` validates inputs and checks `accepted_agreements` against the live server document list before consuming the ticket. If document versions change mid-signup, `CompleteSignup` returns `iam.legal_acceptance_required` without consuming the ticket. Refetch `GetPendingSignup` and resubmit.
 - Completed signups write each accepted document to `public.iam_legal_acceptances` inside the account creation transaction. Database triggers block updates and deletes on this table, and account deletion tombstones `public.iam_users` while retaining pseudonymized acceptance records.
 
-## Team invitations
+## Tenant invitations
 
 Invitation delivery depends on whether a host outbound mailer is configured:
 
 | Delivery mode | When active | Behavior | `SiteCapabilities.features` tag |
 | --- | --- | --- | --- |
-| `INVITATION_DELIVERY_MODE_MANUAL_LINK` | No `OutboundMailer` wired (standalone `memoh-oss`) | `TeamService/CreateTeamInvitation` and `TeamService/ResendTeamInvitation` store only the SHA-256 hash of the token in PostgreSQL, skip email enqueueing, and return a one-time relative `manual_invite_path`. Copy it and share it out of band. | `"iam.invite_link"` |
+| `INVITATION_DELIVERY_MODE_MANUAL_LINK` | No `OutboundMailer` wired (standalone `memoh-oss`) | `TenantService/CreateTenantInvitation` and `TenantService/ResendTenantInvitation` store only the SHA-256 hash of the token in PostgreSQL, skip email enqueueing, and return a one-time relative `manual_invite_path` (`/teams/invites/...`). Copy it and share it out of band. | `"iam.invite_link"` |
 | `INVITATION_DELIVERY_MODE_EMAIL` | Host-injected `OutboundMailer` configured | Enqueues transactional email atomically inside the database transaction and returns an empty `manual_invite_path`. | `"iam.invite_email"` |
 
-Invitees can redeem the token during `AuthService/RegisterWithPassword`, customer OAuth or OIDC signup, or Email OTP signup. Signed-in users redeem it with `TeamService/AcceptTeamInvitation` or `memoh team invite accept`.
+Invitees can redeem the token during `AuthService/RegisterWithPassword`, customer OAuth or OIDC signup, or Email OTP signup. Signed-in users redeem it with `TenantService/AcceptTenantInvitation` or `memoh team invite accept`.
 
 ## Email OTP with a host OutboundMailer
 
@@ -185,7 +185,7 @@ MFA and step-up verification follow four rules:
 - TOTP secrets are encrypted at rest with AES-256-GCM using `iam.totp_encryption_key` (or a key derived from `security.secret_key` via HKDF). Rotate keys without downtime using `iam.totp_key_id` and `iam.previous_totp_keys`; backup recovery code verification checks `iam.otp_pepper` (when set) as well as active and previous TOTP keys so key rotation and enabling SMTP never invalidate existing codes.
 - Enrolling the first strong factor (passkey or TOTP) atomically issues 10 one-time hashed recovery codes once when the account has none remaining (returned with `Cache-Control: no-store`); enrolling additional passkeys or TOTP preserves existing unused codes. Accounts with any active strong factor can also generate or regenerate recovery codes after step-up verification, and removing the last strong factor purges remaining unused codes.
 - Users cannot remove their final usable primary login factor (`iam.anti_lockout`). TOTP alone does not count as a primary login factor, disabled WebAuthn passkeys and unregistered OAuth providers are excluded from anti-lockout checks, and passkey-only accounts must retain at least two passkeys so losing a single device cannot make backup recovery codes unreachable. If an account still loses every MFA factor and recovery code, an operator can reset MFA with `memoh-oss reset-mfa -email user@example.com`.
-- If a team's sole `OWNER` is permanently unreachable, an operator can transfer ownership to another active team member with `memoh-oss transfer-team-owner -team <team_id_or_slug> -email new_owner@example.com` (omit `-team` in `single_tenant` mode to target the default team).
+- If a tenant's sole `OWNER` is permanently unreachable, an operator can transfer ownership to another active tenant member with `memoh-oss transfer-tenant-owner -tenant <tenant_id_or_slug> -email new_owner@example.com` (omit `-tenant` in `single_tenant` mode to target the default tenant).
 
 ## Customer OAuth and generic OIDC
 
@@ -242,14 +242,14 @@ For local development, `mise run dev` starts a local Dex mock OIDC server at `ht
 
 Memoh supports static machine tokens for scripts, CI jobs, and the `memoh` CLI.
 
-### Personal access tokens and team API keys
+### Personal access tokens and tenant API keys
 
 Choose the credential type that fits your workload:
 
 | Credential type | Prefix | Scope and lifetime |
 | --- | --- | --- |
-| Personal access token | `mc_pat_live_*` | User-scoped. Effective permissions on a team equal the intersection of the user's team role permissions and the token's scopes. Default TTL is `iam.pat_default_ttl_days` (90 days). Maximum is `iam.pat_max_ttl_days` (365 days). |
-| Team API key | `mc_tk_live_*` | Team-scoped non-human credential bound to one team and an explicit permission allowlist. |
+| Personal access token | `mc_pat_live_*` | User-scoped. Effective permissions on a tenant equal the intersection of the user's tenant role permissions and the token's scopes. Default TTL is `iam.pat_default_ttl_days` (90 days). Maximum is `iam.pat_max_ttl_days` (365 days). |
+| Tenant API key | `mc_tk_live_*` | Tenant-scoped non-human credential bound to one tenant and an explicit permission allowlist. |
 
 Set `iam.pat_rotation_grace_minutes` (default `5`) to keep the previous secret valid briefly during key rotation. Set `0` for immediate cutover.
 
@@ -257,10 +257,10 @@ Send credentials in HTTP request headers:
 
 ```http
 Authorization: Bearer your_access_token
-X-Memoh-Team-ID: tm_your_team_id
+X-Memoh-Tenant-ID: tnt_your_tenant_id
 ```
 
-In `single_tenant` mode, `X-Memoh-Team-ID` is optional. Omitting it resolves to the default team under `FORCE ROW LEVEL SECURITY` and membership checks.
+In `single_tenant` mode, `X-Memoh-Tenant-ID` is optional. Omitting it resolves to the default tenant under `FORCE ROW LEVEL SECURITY` and membership checks.
 
 ### RFC 8628 device authorization flow
 
@@ -283,7 +283,7 @@ Override profile settings for one command with flags or environment variables:
 | --- | --- | --- | --- |
 | `--server` | `MEMOH_SERVER` | `http://127.0.0.1:18080` | Target Memoh API origin. |
 | `--token` | `MEMOH_TOKEN` | From active profile | Bearer credential (`mc_pat_*` or `mc_tk_*`). |
-| `--team` | `MEMOH_TEAM` | From active profile | Team ID sent in `X-Memoh-Team-ID`. Optional in `single_tenant` mode. |
+| `--team` | `MEMOH_TEAM` | From active profile | Tenant ID (`tnt_*`) sent in `X-Memoh-Tenant-ID`. Optional in `single_tenant` mode. |
 | `--profile` | `MEMOH_PROFILE` | `default` | Named profile in `config.json`. |
 | `--output` | None | `table` | Output format: `table` or `json` (shorthand `--json`). |
 
@@ -314,7 +314,7 @@ The CLI covers account, team, credential, and inbox tasks:
 | `memoh site` | `meta` prints `SiteService/GetSiteMeta` capabilities |
 | `memoh version` | Prints the CLI build version |
 
-Table output adapts to your terminal and honors `NO_COLOR`. List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
+Table output adapts to your terminal and honors `NO_COLOR`. Interactive entrypoints (`memoh team`, `memoh team-key`, `--team`, `MEMOH_TEAM`, help text, and the custom `memoh team switch` view) use `Team` wording matching the web portal, while generic unary table headers (such as `TENANT.ID` and `TENANT.SLUG`), RPC-derived flags (such as `--scoped-tenant-id` and `--scope-tenant-id`), and machine output (`--json` / `--jsonl`) pass through the underlying API contract fields (`tenant_id`, `tnt_*`) directly. List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
 
 ### Exit codes
 

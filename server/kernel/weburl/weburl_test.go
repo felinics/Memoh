@@ -61,7 +61,7 @@ func TestSanitizeReturnTo(t *testing.T) {
 		{"reject_protocol_relative", "//evil.example/path", "/"},
 		{"reject_triple_slash", "///evil.example/path", "/"},
 		{"reject_slash_backslash", `/\evil.example/path`, "/"},
-		{"reject_interior_backslash", `/settings\team`, "/"},
+		{"reject_interior_backslash", `/settings\tenant`, "/"},
 		{"reject_encoded_slash_open_redirect", "/%2fevil.example", "/"},
 		{"reject_encoded_backslash", "/%5cevil.example", "/"},
 		{"reject_userinfo_authority", "//user@evil.example/path", "/"},

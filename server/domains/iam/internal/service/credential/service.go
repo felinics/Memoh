@@ -1,4 +1,4 @@
-// Package credential implements Team API keys, Personal Access Tokens, and inbound credential resolution.
+// Package credential implements Tenant API keys, Personal Access Tokens, and inbound credential resolution.
 package credential
 
 import (
@@ -30,47 +30,47 @@ type credentialTouches struct {
 
 // Deps bundles the narrow dependencies required by the credential service.
 type Deps struct {
-	Tx           db.TeamTransactor
-	GlobalTx     db.GlobalTransactor
-	GlobalRead   db.GlobalReader
-	GlobalExec   db.GlobalExec
-	Teams        ports.TeamCoreRepository
-	TeamMembers  ports.TeamMemberRepository
-	SessionRepo  ports.SessionRepository
-	TeamAPIKeys  ports.TeamAPIKeyRepository
-	PATs         ports.PATRepository
-	NegCache     public.NegativeCache
-	Sessions     *shared.SessionHelper
-	Security     *shared.SecurityRecorder
-	Policy       *shared.Policy
-	Metrics      *metrics.Recorder
-	CursorSealer *pagination.Sealer
-	Logger       *slog.Logger
-	Clock        shared.Clock
-	Settings     shared.CustomerSettings
+	Tx            db.TenantTransactor
+	GlobalTx      db.GlobalTransactor
+	GlobalRead    db.GlobalReader
+	GlobalExec    db.GlobalExec
+	Tenants       ports.TenantCoreRepository
+	TenantMembers ports.TenantMemberRepository
+	SessionRepo   ports.SessionRepository
+	TenantAPIKeys ports.TenantAPIKeyRepository
+	PATs          ports.PATRepository
+	NegCache      public.NegativeCache
+	Sessions      *shared.SessionHelper
+	Security      *shared.SecurityRecorder
+	Policy        *shared.Policy
+	Metrics       *metrics.Recorder
+	CursorSealer  *pagination.Sealer
+	Logger        *slog.Logger
+	Clock         shared.Clock
+	Settings      shared.CustomerSettings
 }
 
-// Service orchestrates Team API keys, Personal Access Tokens, and inbound credential/access resolution.
+// Service orchestrates Tenant API keys, Personal Access Tokens, and inbound credential/access resolution.
 type Service struct {
-	tx           db.TeamTransactor
-	globalTx     db.GlobalTransactor
-	globalRead   db.GlobalReader
-	globalExec   db.GlobalExec
-	teams        ports.TeamCoreRepository
-	teamMembers  ports.TeamMemberRepository
-	sessionRepo  ports.SessionRepository
-	teamAPIKeys  ports.TeamAPIKeyRepository
-	pats         ports.PATRepository
-	negCache     public.NegativeCache
-	sessions     *shared.SessionHelper
-	security     *shared.SecurityRecorder
-	policy       *shared.Policy
-	metrics      *metrics.Recorder
-	cursorSealer *pagination.Sealer
-	logger       *slog.Logger
-	clock        shared.Clock
-	settings     shared.CustomerSettings
-	lastUsed     credentialTouches
+	tx            db.TenantTransactor
+	globalTx      db.GlobalTransactor
+	globalRead    db.GlobalReader
+	globalExec    db.GlobalExec
+	tenants       ports.TenantCoreRepository
+	tenantMembers ports.TenantMemberRepository
+	sessionRepo   ports.SessionRepository
+	tenantAPIKeys ports.TenantAPIKeyRepository
+	pats          ports.PATRepository
+	negCache      public.NegativeCache
+	sessions      *shared.SessionHelper
+	security      *shared.SecurityRecorder
+	policy        *shared.Policy
+	metrics       *metrics.Recorder
+	cursorSealer  *pagination.Sealer
+	logger        *slog.Logger
+	clock         shared.Clock
+	settings      shared.CustomerSettings
+	lastUsed      credentialTouches
 }
 
 func (t *credentialTouches) allow(digest [sha256.Size]byte, now time.Time) bool {
@@ -109,23 +109,23 @@ func (t *credentialTouches) forget(digest []byte) {
 // New constructs a credential Service.
 func New(d Deps) *Service {
 	return &Service{
-		tx:           d.Tx,
-		globalTx:     d.GlobalTx,
-		globalRead:   d.GlobalRead,
-		globalExec:   d.GlobalExec,
-		teams:        d.Teams,
-		teamMembers:  d.TeamMembers,
-		sessionRepo:  d.SessionRepo,
-		teamAPIKeys:  d.TeamAPIKeys,
-		pats:         d.PATs,
-		negCache:     d.NegCache,
-		sessions:     d.Sessions,
-		security:     d.Security,
-		policy:       d.Policy,
-		metrics:      d.Metrics,
-		cursorSealer: d.CursorSealer,
-		logger:       d.Logger,
-		clock:        d.Clock,
-		settings:     d.Settings,
+		tx:            d.Tx,
+		globalTx:      d.GlobalTx,
+		globalRead:    d.GlobalRead,
+		globalExec:    d.GlobalExec,
+		tenants:       d.Tenants,
+		tenantMembers: d.TenantMembers,
+		sessionRepo:   d.SessionRepo,
+		tenantAPIKeys: d.TenantAPIKeys,
+		pats:          d.PATs,
+		negCache:      d.NegCache,
+		sessions:      d.Sessions,
+		security:      d.Security,
+		policy:        d.Policy,
+		metrics:       d.Metrics,
+		cursorSealer:  d.CursorSealer,
+		logger:        d.Logger,
+		clock:         d.Clock,
+		settings:      d.Settings,
 	}
 }

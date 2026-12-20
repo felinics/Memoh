@@ -19,7 +19,7 @@ import { DevicePage } from './DevicePage';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
-  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listMyTenants: vi.fn<() => Promise<unknown>>(),
   inspectDeviceAuthorization: vi.fn<(req: unknown) => Promise<unknown>>(),
   approveDeviceAuthorization: vi.fn<(req: unknown) => Promise<unknown>>(),
   denyDeviceAuthorization: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -29,8 +29,8 @@ vi.mock('#shared/api/clients', () => ({
   siteClient: {
     getSiteMeta: mocks.getSiteMeta,
   },
-  teamClient: {
-    listMyTeams: mocks.listMyTeams,
+  tenantClient: {
+    listMyTenants: mocks.listMyTenants,
   },
   authClient: {
     inspectDeviceAuthorization: mocks.inspectDeviceAuthorization,
@@ -88,7 +88,7 @@ describe('DevicePage', () => {
         features: [],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({ items: [] });
+    mocks.listMyTenants.mockResolvedValue({ items: [] });
   });
 
   afterEach(() => {
@@ -98,8 +98,8 @@ describe('DevicePage', () => {
   it('inspects a query-provided user_code and approves the CLI device request', async () => {
     mocks.inspectDeviceAuthorization.mockResolvedValue({
       clientName: 'memoh-cli',
-      requestedScopes: ['team:read', 'agent:run'],
-      scopedTeamId: '',
+      requestedScopes: ['tenant:read', 'agent:run'],
+      scopedTenantId: '',
       expiresAt: create(TimestampSchema, { seconds: 1_900_000_000n, nanos: 0 }),
     });
     mocks.approveDeviceAuthorization.mockResolvedValue({});
@@ -107,7 +107,7 @@ describe('DevicePage', () => {
     renderDevicePage('/device?user_code=ABCD-1234');
 
     expect(await screen.findByText('memoh-cli')).toBeTruthy();
-    expect(screen.getByText('team:read')).toBeTruthy();
+    expect(screen.getByText('tenant:read')).toBeTruthy();
     expect(screen.getByText('agent:run')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve access' }));
@@ -115,7 +115,7 @@ describe('DevicePage', () => {
     await waitFor(() => {
       expect(mocks.approveDeviceAuthorization).toHaveBeenCalledWith({
         userCode: 'ABCD-1234',
-        scopedTeamId: '',
+        scopedTenantId: '',
       });
     });
     expect(await screen.findByText('Device authorized. You can return to your terminal.')).toBeTruthy();
@@ -124,8 +124,8 @@ describe('DevicePage', () => {
   it('accepts manual user code lookup and supports denying the request', async () => {
     mocks.inspectDeviceAuthorization.mockResolvedValue({
       clientName: 'memoh-cli',
-      requestedScopes: ['team:read'],
-      scopedTeamId: '',
+      requestedScopes: ['tenant:read'],
+      scopedTenantId: '',
       expiresAt: create(TimestampSchema, { seconds: 1_900_000_000n, nanos: 0 }),
     });
     mocks.denyDeviceAuthorization.mockResolvedValue({});
@@ -152,7 +152,7 @@ describe('DevicePage', () => {
     mocks.inspectDeviceAuthorization.mockResolvedValue({
       clientName: 'memoh-cli',
       requestedScopes: ['iam:self:read', 'acme:widgets:read', 'agent:run'],
-      scopedTeamId: '',
+      scopedTenantId: '',
       expiresAt: create(TimestampSchema, { seconds: 1_900_000_000n, nanos: 0 }),
     });
 

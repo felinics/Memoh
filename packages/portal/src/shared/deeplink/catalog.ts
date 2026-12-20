@@ -6,11 +6,11 @@ export const PORTAL_ROUTE_PATHS = {
   loginHelp: '/login/help',
   signupComplete: '/signup/complete',
   device: '/device',
-  teamInvite: '/teams/invites/:token',
+  tenantInvite: '/teams/invites/:token',
   settingsEmailChange: '/settings/email-change',
   notifications: '/notifications',
   settingsAccount: '/settings/account',
-  settingsTeam: '/settings/team',
+  settingsTenant: '/settings/team',
   settingsNotifications: '/settings/notifications',
   settingsAppearance: '/settings/appearance',
   settingsAbout: '/settings/about',
@@ -18,7 +18,7 @@ export const PORTAL_ROUTE_PATHS = {
 export type PortalRoutePath = (typeof PORTAL_ROUTE_PATHS)[keyof typeof PORTAL_ROUTE_PATHS];
 
 export const SETTINGS_PATH_PREFIX = '/settings';
-export const TEAM_INVITE_PATH_PREFIX = '/teams/invites/';
+export const TENANT_INVITE_PATH_PREFIX = '/teams/invites/';
 export const PUBLIC_SETTINGS_PATHS = [PORTAL_ROUTE_PATHS.settingsEmailChange] as const;
 
 export const OSS_SETTINGS_SECTIONS = ['account', 'team', 'notifications', 'appearance', 'about'] as const;
@@ -38,8 +38,8 @@ export type OssNotificationsFilter = (typeof OSS_NOTIFICATIONS_FILTERS)[number];
 export const OSS_ACCOUNT_MODALS = ['mfa-setup'] as const;
 export type OssAccountModal = (typeof OSS_ACCOUNT_MODALS)[number];
 
-export const OSS_TEAM_MODALS = ['invite', 'create-team'] as const;
-export type OssTeamModal = (typeof OSS_TEAM_MODALS)[number];
+export const OSS_TENANT_MODALS = ['invite', 'create-team'] as const;
+export type OssTenantModal = (typeof OSS_TENANT_MODALS)[number];
 
 export const OSS_LOGIN_HELP_TOPICS = [
   'otp',
@@ -61,13 +61,13 @@ const ACCOUNT_ANCHORS = [
   'account.security.sessions',
   'account.tokens',
 ] as const;
-const TEAM_ANCHORS = ['team.general', 'team.members'] as const;
+const TENANT_ANCHORS = ['team.general', 'team.members'] as const;
 const APPEARANCE_ANCHORS = ['appearance.theme', 'appearance.locale'] as const;
 
 export const OSS_DEEP_LINK_ANCHORS = [
   ...NOTIFICATIONS_ANCHORS,
   ...ACCOUNT_ANCHORS,
-  ...TEAM_ANCHORS,
+  ...TENANT_ANCHORS,
   ...APPEARANCE_ANCHORS,
 ] as const;
 export type OssDeepLinkAnchor = (typeof OSS_DEEP_LINK_ANCHORS)[number];
@@ -98,9 +98,9 @@ export interface AccountSettingsSearch {
   readonly oauth_linked?: string;
 }
 
-export interface TeamSettingsSearch {
-  readonly modal?: OssTeamModal;
-  readonly focus?: (typeof TEAM_ANCHORS)[number];
+export interface TenantSettingsSearch {
+  readonly modal?: OssTenantModal;
+  readonly focus?: (typeof TENANT_ANCHORS)[number];
   readonly team_id?: string;
 }
 
@@ -250,27 +250,27 @@ export function parseAccountSettingsSearch(search: Record<string, unknown>): Acc
   const tab = sanitizeEnumParam(search.tab, OSS_ACCOUNT_TABS);
   const modal = sanitizeEnumParam(search.modal, OSS_ACCOUNT_MODALS);
   const focus = sanitizeEnumParam(search.focus, ACCOUNT_ANCHORS);
-  const teamId = readSearchString(search.team_id);
+  const tenantId = readSearchString(search.team_id);
   const error = readPatternParam(search.error, ERROR_CODE_PATTERN);
   const oauthLinked = readPatternParam(search.oauth_linked, PROVIDER_ID_PATTERN);
   return {
     ...(tab !== undefined ? { tab } : {}),
     ...(modal !== undefined ? { modal } : {}),
     ...(focus !== undefined ? { focus } : {}),
-    ...(teamId !== undefined ? { team_id: teamId } : {}),
+    ...(tenantId !== undefined ? { team_id: tenantId } : {}),
     ...(error !== undefined ? { error } : {}),
     ...(oauthLinked !== undefined ? { oauth_linked: oauthLinked } : {}),
   };
 }
 
-export function parseTeamSettingsSearch(search: Record<string, unknown>): TeamSettingsSearch {
-  const modal = sanitizeEnumParam(search.modal, OSS_TEAM_MODALS);
-  const focus = sanitizeEnumParam(search.focus, TEAM_ANCHORS);
-  const teamId = readSearchString(search.team_id);
+export function parseTenantSettingsSearch(search: Record<string, unknown>): TenantSettingsSearch {
+  const modal = sanitizeEnumParam(search.modal, OSS_TENANT_MODALS);
+  const focus = sanitizeEnumParam(search.focus, TENANT_ANCHORS);
+  const tenantId = readSearchString(search.team_id);
   return {
     ...(modal !== undefined ? { modal } : {}),
     ...(focus !== undefined ? { focus } : {}),
-    ...(teamId !== undefined ? { team_id: teamId } : {}),
+    ...(tenantId !== undefined ? { team_id: tenantId } : {}),
   };
 }
 
@@ -278,21 +278,21 @@ export function parseNotificationsSearch(search: Record<string, unknown>): Notif
   const tab = sanitizeEnumParam(search.tab, OSS_NOTIFICATIONS_TABS);
   const filter = sanitizeEnumParam(search.filter, OSS_NOTIFICATIONS_FILTERS);
   const focus = sanitizeEnumParam(search.focus, NOTIFICATIONS_ANCHORS);
-  const teamId = readSearchString(search.team_id);
+  const tenantId = readSearchString(search.team_id);
   return {
     ...(tab !== undefined ? { tab } : {}),
     ...(filter !== undefined ? { filter } : {}),
     ...(focus !== undefined ? { focus } : {}),
-    ...(teamId !== undefined ? { team_id: teamId } : {}),
+    ...(tenantId !== undefined ? { team_id: tenantId } : {}),
   };
 }
 
 export function parseAppearanceSettingsSearch(search: Record<string, unknown>): AppearanceSettingsSearch {
   const focus = sanitizeEnumParam(search.focus, APPEARANCE_ANCHORS);
-  const teamId = readSearchString(search.team_id);
+  const tenantId = readSearchString(search.team_id);
   return {
     ...(focus !== undefined ? { focus } : {}),
-    ...(teamId !== undefined ? { team_id: teamId } : {}),
+    ...(tenantId !== undefined ? { team_id: tenantId } : {}),
   };
 }
 
@@ -414,8 +414,8 @@ export const ossPortalHref = {
   device(query?: DeviceHrefQuery): string {
     return buildDeepLinkUrl(PORTAL_ROUTE_PATHS.device, query);
   },
-  teamInvite(token: string): string {
-    return PORTAL_ROUTE_PATHS.teamInvite.replace(':token', encodeURIComponent(token.trim()));
+  tenantInvite(token: string): string {
+    return PORTAL_ROUTE_PATHS.tenantInvite.replace(':token', encodeURIComponent(token.trim()));
   },
   emailChange(status?: 'canceled' | 'invalid' | (string & {})): string {
     return buildDeepLinkUrl(PORTAL_ROUTE_PATHS.settingsEmailChange, status ? { status } : undefined);
@@ -467,7 +467,7 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
   },
   {
     id: 'team.invite',
-    path: PORTAL_ROUTE_PATHS.teamInvite,
+    path: PORTAL_ROUTE_PATHS.tenantInvite,
     allowedParams: [],
     anchors: [],
     modals: [],
@@ -495,10 +495,10 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
   },
   {
     id: 'settings.team',
-    path: PORTAL_ROUTE_PATHS.settingsTeam,
+    path: PORTAL_ROUTE_PATHS.settingsTenant,
     allowedParams: ['team_id', 'modal', 'focus'],
-    anchors: TEAM_ANCHORS,
-    modals: OSS_TEAM_MODALS,
+    anchors: TENANT_ANCHORS,
+    modals: OSS_TENANT_MODALS,
   },
   {
     id: 'settings.notifications',

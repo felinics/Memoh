@@ -19,7 +19,7 @@ func NormalizeMeta(in sitepub.Meta) sitepub.Meta {
 		Capabilities: sitepub.Capabilities{
 			OpenSignup:                in.Capabilities.OpenSignup,
 			WaitlistEnabled:           in.Capabilities.WaitlistEnabled,
-			AllowTeamInviteSignup:     in.Capabilities.AllowTeamInviteSignup,
+			AllowTenantInviteSignup:   in.Capabilities.AllowTenantInviteSignup,
 			AuthMethods:               dedupOrderedStrings(in.Capabilities.AuthMethods),
 			Features:                  dedupSortedStrings(in.Capabilities.Features),
 			TenancyMode:               sitepub.TenancyMode(strings.TrimSpace(string(in.Capabilities.TenancyMode))),
@@ -100,7 +100,7 @@ func CloneMeta(m sitepub.Meta) sitepub.Meta {
 		Capabilities: sitepub.Capabilities{
 			OpenSignup:                m.Capabilities.OpenSignup,
 			WaitlistEnabled:           m.Capabilities.WaitlistEnabled,
-			AllowTeamInviteSignup:     m.Capabilities.AllowTeamInviteSignup,
+			AllowTenantInviteSignup:   m.Capabilities.AllowTenantInviteSignup,
 			AuthMethods:               slices.Clone(m.Capabilities.AuthMethods),
 			Features:                  slices.Clone(m.Capabilities.Features),
 			TenancyMode:               m.Capabilities.TenancyMode,

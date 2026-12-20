@@ -42,7 +42,7 @@ func TestPortalBuilders(t *testing.T) {
 		{"signup_complete_plain", portal.SignupComplete(""), "/signup/complete"},
 		{"device", portal.Device(), "/device"},
 		{"device_with_code", portal.DeviceWithCode("BCDF-GHJK"), "/device?user_code=BCDF-GHJK"},
-		{"team_invite_escaped", portal.TeamInvite("tok/with spaces?x=1"), "/teams/invites/tok%2Fwith%20spaces%3Fx=1"},
+		{"tenant_invite_escaped", portal.TenantInvite("tok/with spaces?x=1"), "/teams/invites/tok%2Fwith%20spaces%3Fx=1"},
 		{"email_change_cancel_status", portal.EmailChangeCancelStatus("canceled"), "/settings/email-change?status=canceled"},
 		{"notifications", portal.Notifications(), "/notifications"},
 	}
@@ -73,7 +73,7 @@ func TestContractSamples(t *testing.T) {
 		{name: "signup_complete", got: portal.SignupComplete("/settings/account"), want: "/signup/complete?return_to=%2Fsettings%2Faccount"},                                                 // contract-url
 		{name: "device", got: portal.Device(), want: "/device"},                                                                                                                              // contract-url
 		{name: "device_with_code", got: portal.DeviceWithCode("ABCD-1234"), want: "/device?user_code=ABCD-1234"},                                                                             // contract-url
-		{name: "team_invite", got: portal.TeamInvite("tok_sample123"), want: "/teams/invites/tok_sample123"},                                                                                 // contract-url
+		{name: "tenant_invite", got: portal.TenantInvite("tok_sample123"), want: "/teams/invites/tok_sample123"},                                                                             // contract-url
 		{name: "email_change_cancel_status", got: portal.EmailChangeCancelStatus("cancelled"), want: "/settings/email-change?status=cancelled"},                                              // contract-url
 		{name: "notifications", got: portal.Notifications(), want: "/notifications"},                                                                                                         // contract-url
 	}

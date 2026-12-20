@@ -27,8 +27,8 @@ const (
 	MailKindEmailChangeConfirm MailKind = "email_change_confirm"
 	// MailKindSecurityAlert identifies a captured account security alert mail.
 	MailKindSecurityAlert MailKind = "security_alert"
-	// MailKindTeamInvitation identifies a captured team invitation mail.
-	MailKindTeamInvitation MailKind = "team_invitation"
+	// MailKindTenantInvitation identifies a captured tenant invitation mail.
+	MailKindTenantInvitation MailKind = "tenant_invitation"
 )
 
 var _ iamspi.OutboundMailer = (*MemoryMailer)(nil)
@@ -52,10 +52,10 @@ type CapturedMail struct {
 	AlertKind      iampub.SecurityAlertKind `json:"alert_kind,omitempty"`
 	Provider       string                   `json:"provider,omitempty"`
 	OccurredAtUTC  string                   `json:"occurred_at_utc,omitempty"`
-	TeamName       string                   `json:"team_name,omitempty"`
+	TenantName     string                   `json:"tenant_name,omitempty"`
 	InviterName    string                   `json:"inviter_name,omitempty"`
 	ActionPath     string                   `json:"action_path,omitempty"`
-	ScopeTeamID    uuid.UUID                `json:"scope_team_id,omitzero"`
+	ScopeTenantID  uuid.UUID                `json:"scope_tenant_id,omitzero"`
 }
 
 type capturedMailJobArgs struct {
@@ -158,17 +158,17 @@ func (m *MemoryMailer) PrepareSecurityAlert(_ context.Context, mail iamspi.Secur
 	})
 }
 
-// PrepareTeamInvitation seals a TeamInvitationMail intent into a transactional River batch item.
-func (m *MemoryMailer) PrepareTeamInvitation(_ context.Context, mail iamspi.TeamInvitationMail) (jobs.BatchItem, error) {
+// PrepareTenantInvitation seals a TenantInvitationMail intent into a transactional River batch item.
+func (m *MemoryMailer) PrepareTenantInvitation(_ context.Context, mail iamspi.TenantInvitationMail) (jobs.BatchItem, error) {
 	return m.sealItem(CapturedMail{
-		Kind:        MailKindTeamInvitation,
-		DedupKey:    mail.DedupKey,
-		ToEmail:     mail.ToEmail,
-		Locale:      mail.Locale,
-		TeamName:    mail.TeamName,
-		InviterName: mail.InviterName,
-		ActionPath:  mail.ActionPath.Reveal(),
-		ScopeTeamID: mail.ScopeTeamID,
+		Kind:          MailKindTenantInvitation,
+		DedupKey:      mail.DedupKey,
+		ToEmail:       mail.ToEmail,
+		Locale:        mail.Locale,
+		TenantName:    mail.TenantName,
+		InviterName:   mail.InviterName,
+		ActionPath:    mail.ActionPath.Reveal(),
+		ScopeTenantID: mail.ScopeTenantID,
 	})
 }
 
@@ -232,11 +232,11 @@ func (m *MemoryMailer) WaitSecurityAlert(t *testing.T, after int, email string, 
 	})
 }
 
-// WaitTeamInvitation waits for a captured team invitation mail addressed to email at index >= after.
-func (m *MemoryMailer) WaitTeamInvitation(t *testing.T, after int, email string) CapturedMail {
+// WaitTenantInvitation waits for a captured tenant invitation mail addressed to email at index >= after.
+func (m *MemoryMailer) WaitTenantInvitation(t *testing.T, after int, email string) CapturedMail {
 	t.Helper()
-	return m.Wait(t, after, "team invitation mail to "+email, func(c CapturedMail) bool {
-		return c.Kind == MailKindTeamInvitation && strings.EqualFold(c.ToEmail, email) && c.ActionPath != ""
+	return m.Wait(t, after, "tenant invitation mail to "+email, func(c CapturedMail) bool {
+		return c.Kind == MailKindTenantInvitation && strings.EqualFold(c.ToEmail, email) && c.ActionPath != ""
 	})
 }
 

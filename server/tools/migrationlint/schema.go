@@ -21,7 +21,7 @@ func collectMigrationRLSStateAST(stmts []parsedMigrationStmt, displayPath string
 				continue
 			}
 			tableName := rangeVarRef(cs.GetRelation()).QualifiedKey()
-			if createStmtHasTeamIDUUID(cs) && !isExemptFromTenantRLS(tableName) {
+			if createStmtHasTenantIDUUID(cs) && !isExemptFromTenantRLS(tableName) {
 				markTenantTable(tables, tableName, displayPath)
 			}
 			continue
@@ -32,10 +32,10 @@ func collectMigrationRLSStateAST(stmts []parsedMigrationStmt, displayPath string
 	}
 }
 
-func createStmtHasTeamIDUUID(cs *pg_query.CreateStmt) bool {
+func createStmtHasTenantIDUUID(cs *pg_query.CreateStmt) bool {
 	for _, elt := range cs.GetTableElts() {
 		col := elt.GetColumnDef()
-		if col != nil && strings.EqualFold(col.GetColname(), "team_id") && isUUIDTypeName(col.GetTypeName()) {
+		if col != nil && strings.EqualFold(col.GetColname(), "tenant_id") && isUUIDTypeName(col.GetTypeName()) {
 			return true
 		}
 	}
@@ -52,7 +52,7 @@ func applyAlterTableRLSAST(ats *pg_query.AlterTableStmt, displayPath string, tab
 		switch cmd.GetSubtype() {
 		case pg_query.AlterTableType_AT_AddColumn:
 			if col := cmd.GetDef().GetColumnDef(); col != nil &&
-				strings.EqualFold(col.GetColname(), "team_id") &&
+				strings.EqualFold(col.GetColname(), "tenant_id") &&
 				isUUIDTypeName(col.GetTypeName()) &&
 				!isExemptFromTenantRLS(tableName) {
 				markTenantTable(tables, tableName, displayPath)
@@ -84,7 +84,7 @@ func markTenantTable(tables map[string]*tenantTableState, tableName, displayPath
 	if st.createdFile == "" {
 		st.createdFile = displayPath
 	}
-	st.hasTeamID = true
+	st.hasTenantID = true
 }
 
 func checkMigrationSchemaIsolationAST(

@@ -20,13 +20,13 @@ import (
 )
 
 const (
-	credKindTeamKey              = "tk"
+	credKindTenantKey            = "tk"
 	credKindPAT                  = "pat"
 	structuredTokenAppPrefix     = "mc_"
 	credStatusActive             = "ACTIVE"
 	credStatusRevoked            = "REVOKED"
 	credStatusExpired            = "EXPIRED"
-	procListTeamAPIKeys          = "/memoh.iam.v1.CredentialService/ListTeamAPIKeys"          //nolint:gosec // G101: ConnectRPC procedure path constant, not a credential.
+	procListTenantAPIKeys        = "/memoh.iam.v1.CredentialService/ListTenantAPIKeys"        //nolint:gosec // G101: ConnectRPC procedure path constant, not a credential.
 	procListPersonalAccessTokens = "/memoh.iam.v1.CredentialService/ListPersonalAccessTokens" //nolint:gosec // G101: ConnectRPC procedure path constant, not a credential.
 )
 
@@ -34,10 +34,10 @@ const (
 // is authorized to grant to a new credential of the requested kind.
 func (s *Service) GetGrantableScopes(ctx context.Context, in public.GetGrantableScopesInput) ([]string, error) {
 	switch in.Kind {
-	case public.CredentialKindTeamAPIKey:
-		return s.teamKeyGrantableScopes(ctx, public.TeamActor{TeamID: in.TeamID, ActorID: in.UserID})
+	case public.CredentialKindTenantAPIKey:
+		return s.tenantKeyGrantableScopes(ctx, public.TenantActor{TenantID: in.TenantID, ActorID: in.UserID})
 	case public.CredentialKindPersonalAccessToken:
-		return s.patGrantableScopes(ctx, in.UserID, in.ScopedTeamID)
+		return s.patGrantableScopes(ctx, in.UserID, in.ScopedTenantID)
 	default:
 		if strings.TrimSpace(string(in.Kind)) == "" {
 			return nil, domain.FieldError("kind", apperr.ViolationRequired, "kind is required")
@@ -46,64 +46,64 @@ func (s *Service) GetGrantableScopes(ctx context.Context, in public.GetGrantable
 	}
 }
 
-// CreateTeamAPIKey issues a team-owned key with no permissions beyond the issuing member's,
+// CreateTenantAPIKey issues a tenant-owned key with no permissions beyond the issuing member's,
 // authoritatively stamped with the deployment's active credential environment.
-func (s *Service) CreateTeamAPIKey(ctx context.Context, in public.CreateTeamAPIKeyInput) (public.IssuedTeamAPIKey, error) {
-	if s.teamAPIKeys == nil {
-		return public.IssuedTeamAPIKey{}, shared.NotConfigured("team API key store")
+func (s *Service) CreateTenantAPIKey(ctx context.Context, in public.CreateTenantAPIKeyInput) (public.IssuedTenantAPIKey, error) {
+	if s.tenantAPIKeys == nil {
+		return public.IssuedTenantAPIKey{}, shared.NotConfigured("tenant API key store")
 	}
 	now := s.clock.Now()
 	if _, err := domain.ValidateCredentialMetadata(in.CreateCredentialInput, now); err != nil {
-		return public.IssuedTeamAPIKey{}, err
+		return public.IssuedTenantAPIKey{}, err
 	}
 	env := s.policy.ActiveCredentialEnvironment()
-	token, prefix, digest, err := mintCredential(credKindTeamKey, env)
+	token, prefix, digest, err := mintCredential(credKindTenantKey, env)
 	if err != nil {
-		return public.IssuedTeamAPIKey{}, err
+		return public.IssuedTenantAPIKey{}, err
 	}
-	var key public.TeamAPIKey
-	err = s.withLockedTeamForMutation(ctx, in.TeamActor, in.SessionID, func(txCtx context.Context, tx db.Tx, team public.Team) error {
-		if team.Status != public.TeamActive || team.IsSuspended() {
-			return domain.TeamForbidden()
+	var key public.TenantAPIKey
+	err = s.withLockedTenantForMutation(ctx, in.TenantActor, in.SessionID, func(txCtx context.Context, tx db.Tx, tenant public.Tenant) error {
+		if tenant.Status != public.TenantActive || tenant.IsSuspended() {
+			return domain.TenantForbidden()
 		}
-		grantable, grantErr := s.authorizedTeamKeyGrantable(txCtx, tx, in.TeamActor)
+		grantable, grantErr := s.authorizedTenantKeyGrantable(txCtx, tx, in.TenantActor)
 		if grantErr != nil {
 			return grantErr
 		}
-		keyAgg, aggErr := domain.NewTeamAPIKey(uuid.NewV7(), in.TeamID, in.ActorID, prefix, env, in, grantable, now)
+		keyAgg, aggErr := domain.NewTenantAPIKey(uuid.NewV7(), in.TenantID, in.ActorID, prefix, env, in, grantable, now)
 		if aggErr != nil {
 			return aggErr
 		}
 		var createErr error
-		key, createErr = s.teamAPIKeys.CreateTeamAPIKey(txCtx, tx, keyAgg.Record, digest[:])
+		key, createErr = s.tenantAPIKeys.CreateTenantAPIKey(txCtx, tx, keyAgg.Record, digest[:])
 		if createErr != nil {
 			return createErr
 		}
-		return s.security.RecordTeamAudit(txCtx, tx, in.TeamID, in.ActorID, shared.AuditTeamKeyCreate, shared.AuditTargetTeamAPIKey, public.FormatTeamAPIKeyID(key.ID), nil)
+		return s.security.RecordTenantAudit(txCtx, tx, in.TenantID, in.ActorID, shared.AuditTenantKeyCreate, shared.AuditTargetTenantAPIKey, public.FormatTenantAPIKeyID(key.ID), nil)
 	})
 	if err != nil {
-		return public.IssuedTeamAPIKey{}, err
+		return public.IssuedTenantAPIKey{}, err
 	}
-	return public.IssuedTeamAPIKey{Key: key, Token: token}, nil
+	return public.IssuedTenantAPIKey{Key: key, Token: token}, nil
 }
 
-// ListTeamAPIKeys returns filtered, keyset-paginated key metadata in the selected team.
-func (s *Service) ListTeamAPIKeys(ctx context.Context, in public.ListTeamAPIKeysInput) (public.ListTeamAPIKeysResult, error) {
-	if s.teamAPIKeys == nil {
-		return public.ListTeamAPIKeysResult{}, shared.NotConfigured("team API key store")
+// ListTenantAPIKeys returns filtered, keyset-paginated key metadata in the selected tenant.
+func (s *Service) ListTenantAPIKeys(ctx context.Context, in public.ListTenantAPIKeysInput) (public.ListTenantAPIKeysResult, error) {
+	if s.tenantAPIKeys == nil {
+		return public.ListTenantAPIKeysResult{}, shared.NotConfigured("tenant API key store")
 	}
 	pageSize, err := pagination.ValidatePageSize(in.PageSize, defaultCredListPageSize, maxCredListPageSize)
 	if err != nil {
-		return public.ListTeamAPIKeysResult{}, err
+		return public.ListTenantAPIKeysResult{}, err
 	}
-	baseFilter, digest, err := s.buildTeamAPIKeyListFilter(in, pageSize)
+	baseFilter, digest, err := s.buildTenantAPIKeyListFilter(in, pageSize)
 	if err != nil {
-		return public.ListTeamAPIKeysResult{}, err
+		return public.ListTenantAPIKeysResult{}, err
 	}
 
-	var page pagination.PageResult[public.TeamAPIKey]
-	err = s.withTeamReadPermission(ctx, in.TeamActor, public.PermTeamRead, func(txCtx context.Context, tx db.Reader, _ public.Team) error {
-		scope, scopeErr := pagination.BindScope(procListTeamAPIKeys, pagination.PrincipalTeam(in.TeamID.UUID()), "created_at", pagination.SortDesc, digest)
+	var page pagination.PageResult[public.TenantAPIKey]
+	err = s.withTenantReadPermission(ctx, in.TenantActor, public.PermTenantRead, func(txCtx context.Context, tx db.Reader, _ public.Tenant) error {
+		scope, scopeErr := pagination.BindScope(procListTenantAPIKeys, pagination.PrincipalTenant(in.TenantID.UUID()), "created_at", pagination.SortDesc, digest)
 		if scopeErr != nil {
 			return scopeErr
 		}
@@ -113,55 +113,55 @@ func (s *Service) ListTeamAPIKeys(ctx context.Context, in public.ListTeamAPIKeys
 		}
 		seekFilter := baseFilter
 		seekFilter.CursorTs, seekFilter.CursorID, seekFilter.Backward = cursorTs, cursorID, cursor.IsBackward()
-		rows, listErr := s.teamAPIKeys.ListTeamAPIKeys(txCtx, tx, seekFilter)
+		rows, listErr := s.tenantAPIKeys.ListTenantAPIKeys(txCtx, tx, seekFilter)
 		if listErr != nil {
 			return listErr
 		}
 		var finErr error
 		page, finErr = pagination.FinalizePageWithFallback(
 			txCtx, s.cursorSealer, scope, cursor, rows, pageSize,
-			func(k public.TeamAPIKey) pagination.Cursor { return pagination.TimeUUIDCursor(k.CreatedAt, k.ID) },
-			func(fbCtx context.Context) ([]public.TeamAPIKey, error) {
-				return s.teamAPIKeys.ListTeamAPIKeys(fbCtx, tx, baseFilter)
+			func(k public.TenantAPIKey) pagination.Cursor { return pagination.TimeUUIDCursor(k.CreatedAt, k.ID) },
+			func(fbCtx context.Context) ([]public.TenantAPIKey, error) {
+				return s.tenantAPIKeys.ListTenantAPIKeys(fbCtx, tx, baseFilter)
 			},
 		)
 		return finErr
 	})
 	if err != nil {
-		return public.ListTeamAPIKeysResult{}, err
+		return public.ListTenantAPIKeysResult{}, err
 	}
-	return public.ListTeamAPIKeysResult{
+	return public.ListTenantAPIKeysResult{
 		Items:         page.Items,
 		NextPageToken: page.NextPageToken,
 		PrevPageToken: page.PrevPageToken,
 	}, nil
 }
 
-// RotateTeamAPIKey issues the single successor and optionally leaves a bounded predecessor overlap.
-func (s *Service) RotateTeamAPIKey(ctx context.Context, actor public.TeamActor, in public.RotateCredentialInput) (public.IssuedTeamAPIKey, error) {
-	if s.teamAPIKeys == nil {
-		return public.IssuedTeamAPIKey{}, shared.NotConfigured("team API key store")
+// RotateTenantAPIKey issues the single successor and optionally leaves a bounded predecessor overlap.
+func (s *Service) RotateTenantAPIKey(ctx context.Context, actor public.TenantActor, in public.RotateCredentialInput) (public.IssuedTenantAPIKey, error) {
+	if s.tenantAPIKeys == nil {
+		return public.IssuedTenantAPIKey{}, shared.NotConfigured("tenant API key store")
 	}
 	if in.ID == uuid.Nil() {
-		return public.IssuedTeamAPIKey{}, domain.FieldError("key_id", apperr.ViolationRequired, "key_id is required")
+		return public.IssuedTenantAPIKey{}, domain.FieldError("key_id", apperr.ViolationRequired, "key_id is required")
 	}
 	now := s.clock.Now()
 	graceEnd, err := domain.ComputeRotationGrace(in.Grace, s.settings.PATRotationGraceOrDefault(), s.settings.PATMaxRotationGraceOrDefault(), now)
 	if err != nil {
-		return public.IssuedTeamAPIKey{}, err
+		return public.IssuedTenantAPIKey{}, err
 	}
-	var key public.TeamAPIKey
+	var key public.TenantAPIKey
 	var oldDigest []byte
 	var token string
-	err = s.withLockedTeamForMutation(ctx, actor, in.SessionID, func(txCtx context.Context, tx db.Tx, team public.Team) error {
-		if team.Status != public.TeamActive || team.IsSuspended() {
-			return domain.TeamForbidden()
+	err = s.withLockedTenantForMutation(ctx, actor, in.SessionID, func(txCtx context.Context, tx db.Tx, tenant public.Tenant) error {
+		if tenant.Status != public.TenantActive || tenant.IsSuspended() {
+			return domain.TenantForbidden()
 		}
-		grantable, grantErr := s.authorizedTeamKeyGrantable(txCtx, tx, actor)
+		grantable, grantErr := s.authorizedTenantKeyGrantable(txCtx, tx, actor)
 		if grantErr != nil {
 			return grantErr
 		}
-		old, getErr := s.teamAPIKeys.GetTeamAPIKeyForUpdate(txCtx, tx, actor.TeamID, in.ID)
+		old, getErr := s.tenantAPIKeys.GetTenantAPIKeyForUpdate(txCtx, tx, actor.TenantID, in.ID)
 		if getErr != nil {
 			return getErr
 		}
@@ -171,50 +171,50 @@ func (s *Service) RotateTeamAPIKey(ctx context.Context, actor public.TeamActor, 
 		if _, scopeErr := domain.ValidateScopes(old.Scopes, grantable); scopeErr != nil {
 			return scopeErr
 		}
-		raw, prefix, digest, mintErr := mintCredential(credKindTeamKey, old.Environment)
+		raw, prefix, digest, mintErr := mintCredential(credKindTenantKey, old.Environment)
 		if mintErr != nil {
 			return mintErr
 		}
-		oldAgg := domain.RehydrateTeamAPIKey(old)
+		oldAgg := domain.RehydrateTenantAPIKey(old)
 		succ, rotErr := oldAgg.Rotate(uuid.NewV7(), prefix, graceEnd, now)
 		if rotErr != nil {
 			return rotErr
 		}
-		key, oldDigest, rotErr = s.teamAPIKeys.RotateTeamAPIKey(txCtx, tx, actor.TeamID, in.ID, actor.ActorID, ports.CredentialRotation{
+		key, oldDigest, rotErr = s.tenantAPIKeys.RotateTenantAPIKey(txCtx, tx, actor.TenantID, in.ID, actor.ActorID, ports.CredentialRotation{
 			NewID: succ.Record.ID, Prefix: prefix, TokenSHA256: digest[:], At: now, GraceEndsAt: graceEnd,
 		})
 		if rotErr != nil {
 			return rotErr
 		}
 		token = raw
-		return s.security.RecordTeamAudit(txCtx, tx, actor.TeamID, actor.ActorID, shared.AuditTeamKeyRotate, shared.AuditTargetTeamAPIKey, public.FormatTeamAPIKeyID(key.ID), nil)
+		return s.security.RecordTenantAudit(txCtx, tx, actor.TenantID, actor.ActorID, shared.AuditTenantKeyRotate, shared.AuditTargetTenantAPIKey, public.FormatTenantAPIKeyID(key.ID), nil)
 	})
 	if err != nil {
-		return public.IssuedTeamAPIKey{}, err
+		return public.IssuedTenantAPIKey{}, err
 	}
 	s.lastUsed.forget(oldDigest)
-	return public.IssuedTeamAPIKey{Key: key, Token: token}, nil
+	return public.IssuedTenantAPIKey{Key: key, Token: token}, nil
 }
 
-// RevokeTeamAPIKey immediately disables a selected team's key.
-func (s *Service) RevokeTeamAPIKey(ctx context.Context, actor public.TeamActor, id uuid.UUID) error {
-	if s.teamAPIKeys == nil {
-		return shared.NotConfigured("team API key store")
+// RevokeTenantAPIKey immediately disables a selected tenant's key.
+func (s *Service) RevokeTenantAPIKey(ctx context.Context, actor public.TenantActor, id uuid.UUID) error {
+	if s.tenantAPIKeys == nil {
+		return shared.NotConfigured("tenant API key store")
 	}
 	if id == uuid.Nil() {
 		return domain.FieldError("key_id", apperr.ViolationRequired, "key_id is required")
 	}
 	var digest []byte
-	err := s.withLockedTeamForMutation(ctx, actor, uuid.Nil(), func(txCtx context.Context, tx db.Tx, _ public.Team) error {
-		if err := s.requireMemberPermission(txCtx, tx, actor, public.PermTeamKeyManage); err != nil {
+	err := s.withLockedTenantForMutation(ctx, actor, uuid.Nil(), func(txCtx context.Context, tx db.Tx, _ public.Tenant) error {
+		if err := s.requireMemberPermission(txCtx, tx, actor, public.PermTenantKeyManage); err != nil {
 			return err
 		}
 		var err error
-		digest, err = s.teamAPIKeys.RevokeTeamAPIKey(txCtx, tx, actor.TeamID, id, s.clock.Now())
+		digest, err = s.tenantAPIKeys.RevokeTenantAPIKey(txCtx, tx, actor.TenantID, id, s.clock.Now())
 		if err != nil {
 			return err
 		}
-		return s.security.RecordTeamAudit(txCtx, tx, actor.TeamID, actor.ActorID, shared.AuditTeamKeyRevoke, shared.AuditTargetTeamAPIKey, public.FormatTeamAPIKeyID(id), nil)
+		return s.security.RecordTenantAudit(txCtx, tx, actor.TenantID, actor.ActorID, shared.AuditTenantKeyRevoke, shared.AuditTargetTenantAPIKey, public.FormatTenantAPIKeyID(id), nil)
 	})
 	if err == nil {
 		s.lastUsed.forget(digest)
@@ -222,42 +222,42 @@ func (s *Service) RevokeTeamAPIKey(ctx context.Context, actor public.TeamActor, 
 	return err
 }
 
-func (s *Service) authorizedTeamKeyGrantable(ctx context.Context, r db.Reader, actor public.TeamActor) ([]authctx.Permission, error) {
-	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTeamKeyManage); err != nil {
+func (s *Service) authorizedTenantKeyGrantable(ctx context.Context, r db.Reader, actor public.TenantActor) ([]authctx.Permission, error) {
+	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTenantKeyManage); err != nil {
 		return nil, err
 	}
-	member, err := s.teamMembers.GetTeamMember(ctx, r, actor.TeamID, actor.ActorID)
+	member, err := s.tenantMembers.GetTenantMember(ctx, r, actor.TenantID, actor.ActorID)
 	if shared.HasCode(err, public.CodeMemberNotFound) {
-		return nil, domain.TeamForbidden()
+		return nil, domain.TenantForbidden()
 	}
 	if err != nil {
 		return nil, err
 	}
 	rolePerms := s.policy.RolePermissions(member.Role)
-	if !slices.Contains(rolePerms, public.PermTeamKeyManage) {
-		return nil, domain.TeamForbidden()
+	if !slices.Contains(rolePerms, public.PermTenantKeyManage) {
+		return nil, domain.TenantForbidden()
 	}
 	return rolePerms, nil
 }
 
-func (s *Service) teamKeyGrantableScopes(ctx context.Context, actor public.TeamActor) ([]string, error) {
-	if err := s.checkTeamActor(actor); err != nil {
+func (s *Service) tenantKeyGrantableScopes(ctx context.Context, actor public.TenantActor) ([]string, error) {
+	if err := s.checkTenantActor(actor); err != nil {
 		return nil, err
 	}
 	var grantable []authctx.Permission
-	err := s.tx.WithinTeamRead(ctx, actor.TeamID.UUID(), func(txCtx context.Context, tx db.Reader) error {
-		team, getErr := s.teams.GetTeamByID(txCtx, tx, actor.TeamID)
+	err := s.tx.WithinTenantRead(ctx, actor.TenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
+		tenant, getErr := s.tenants.GetTenantByID(txCtx, tx, actor.TenantID)
 		if getErr != nil {
 			return getErr
 		}
-		if !domain.RehydrateTeam(team, nil).IsVisible() {
-			if team.Status == public.TeamDeleted {
-				return domain.TeamNotFound()
+		if !domain.RehydrateTenant(tenant, nil).IsVisible() {
+			if tenant.Status == public.TenantDeleted {
+				return domain.TenantNotFound()
 			}
-			return domain.TeamForbidden()
+			return domain.TenantForbidden()
 		}
 		var grantErr error
-		grantable, grantErr = s.authorizedTeamKeyGrantable(txCtx, tx, actor)
+		grantable, grantErr = s.authorizedTenantKeyGrantable(txCtx, tx, actor)
 		return grantErr
 	})
 	if err != nil {
@@ -266,7 +266,7 @@ func (s *Service) teamKeyGrantableScopes(ctx context.Context, actor public.TeamA
 	return sortedUniqueScopeStrings(grantable), nil
 }
 
-func (s *Service) patGrantableScopes(ctx context.Context, userID public.UserID, scopedTeamID *public.TeamID) ([]string, error) {
+func (s *Service) patGrantableScopes(ctx context.Context, userID public.UserID, scopedTenantID *public.TenantID) ([]string, error) {
 	if userID.IsZero() {
 		return nil, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
@@ -276,7 +276,7 @@ func (s *Service) patGrantableScopes(ctx context.Context, userID public.UserID, 
 	}); err != nil {
 		return nil, err
 	}
-	grantable, err := s.patGrantable(ctx, userID, scopedTeamID)
+	grantable, err := s.patGrantable(ctx, userID, scopedTenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func (s *Service) CreatePersonalAccessToken(ctx context.Context, in public.Creat
 	if _, err := domain.ValidateCredentialMetadata(in.CreateCredentialInput, now); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
-	grantable, err := s.patGrantable(ctx, in.UserID, in.ScopedTeamID)
+	grantable, err := s.patGrantable(ctx, in.UserID, in.ScopedTenantID)
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
@@ -364,22 +364,22 @@ func (s *Service) CreatePATTx(ctx context.Context, tx db.GlobalTx, pat public.Pe
 	return public.IssuedPersonalAccessToken{PAT: pat, Token: token}, nil
 }
 
-func (s *Service) patGrantable(ctx context.Context, userID public.UserID, scopedTeamID *public.TeamID) ([]authctx.Permission, error) {
+func (s *Service) patGrantable(ctx context.Context, userID public.UserID, scopedTenantID *public.TenantID) ([]authctx.Permission, error) {
 	role := public.RoleOwner
-	if scopedTeamID != nil {
-		if scopedTeamID.IsZero() {
-			return nil, domain.FieldError("scoped_team_id", apperr.ViolationInvalidFormat, "valid scoped_team_id is required")
+	if scopedTenantID != nil {
+		if scopedTenantID.IsZero() {
+			return nil, domain.FieldError("scoped_tenant_id", apperr.ViolationInvalidFormat, "valid scoped_tenant_id is required")
 		}
 		var err error
-		role, err = s.currentTeamRole(ctx, userID, *scopedTeamID)
+		role, err = s.currentTenantRole(ctx, userID, *scopedTenantID)
 		if err != nil {
 			return nil, err
 		}
-		if !s.policy.ValidTeamRole(role) {
-			return nil, domain.TeamForbidden()
+		if !s.policy.ValidTenantRole(role) {
+			return nil, domain.TenantForbidden()
 		}
-		// Team-scoped PATs are confined to one team and may only hold that team's role permissions
-		// plus read-only self-inspection (never cross-team or account-wide AccountPerms).
+		// Tenant-scoped PATs are confined to one tenant and may only hold that tenant's role permissions
+		// plus read-only self-inspection (never cross-tenant or account-wide AccountPerms).
 		perms := slices.Clone(s.policy.RolePermissions(role))
 		if !slices.Contains(perms, authctx.SelfRead) {
 			perms = append(perms, authctx.SelfRead)
@@ -556,26 +556,26 @@ func (s *Service) recordPAT(ctx context.Context, tx db.GlobalTx, user public.Use
 	})
 }
 
-func (s *Service) checkTeamActor(in public.TeamActor) error {
-	if in.TeamID.IsZero() {
-		return domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+func (s *Service) checkTenantActor(in public.TenantActor) error {
+	if in.TenantID.IsZero() {
+		return domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
 	if in.ActorID.IsZero() {
 		return domain.FieldError("actor_id", apperr.ViolationRequired, "actor_id is required")
 	}
-	if s.tx == nil || s.teams == nil || s.teamMembers == nil {
-		return shared.NotConfigured("team database ports")
+	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+		return shared.NotConfigured("tenant database ports")
 	}
 	return nil
 }
 
-func (s *Service) withLockedTeamForMutation(
+func (s *Service) withLockedTenantForMutation(
 	ctx context.Context,
-	in public.TeamActor,
+	in public.TenantActor,
 	explicitSessionID uuid.UUID,
-	fn func(context.Context, db.Tx, public.Team) error,
+	fn func(context.Context, db.Tx, public.Tenant) error,
 ) error {
-	if err := s.checkTeamActor(in); err != nil {
+	if err := s.checkTenantActor(in); err != nil {
 		return err
 	}
 	sessionID, hasSession, err := shared.ResolveCallerSession(ctx, in.ActorID, explicitSessionID)
@@ -583,8 +583,8 @@ func (s *Service) withLockedTeamForMutation(
 		return err
 	}
 	// Always lock the active customer row (and interactive browser session when present)
-	// before team scope so foreign-key checks on iam_team_api_keys.created_by_user_id and
-	// concurrent logout/revocation preserve the canonical iam_users -> iam_sessions -> iam_teams lock order.
+	// before tenant scope so foreign-key checks on iam_tenant_api_keys.created_by_user_id and
+	// concurrent logout/revocation preserve the canonical iam_users -> iam_sessions -> iam_tenants lock order.
 	return s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		if _, activeErr := s.sessions.LockActiveCustomer(txCtx, tx, in.ActorID); activeErr != nil {
 			return activeErr
@@ -592,71 +592,71 @@ func (s *Service) withLockedTeamForMutation(
 		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, in.ActorID, sessionID, hasSession); sessErr != nil {
 			return sessErr
 		}
-		return db.WithTeamScope(txCtx, tx, in.TeamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
-			team, lockErr := s.teams.GetTeamForUpdate(teamCtx, teamTx, in.TeamID)
+		return db.WithTenantScope(txCtx, tx, in.TenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
+			tenant, lockErr := s.tenants.GetTenantForUpdate(tenantCtx, tenantTx, in.TenantID)
 			if lockErr != nil {
 				return lockErr
 			}
-			if !domain.RehydrateTeam(team, nil).IsVisible() {
-				return domain.TeamNotFound()
+			if !domain.RehydrateTenant(tenant, nil).IsVisible() {
+				return domain.TenantNotFound()
 			}
-			return fn(teamCtx, teamTx, team)
+			return fn(tenantCtx, tenantTx, tenant)
 		})
 	})
 }
 
-func (s *Service) withTeamReadPermission(
+func (s *Service) withTenantReadPermission(
 	ctx context.Context,
-	in public.TeamActor,
+	in public.TenantActor,
 	perm authctx.Permission,
-	fn func(context.Context, db.Reader, public.Team) error,
+	fn func(context.Context, db.Reader, public.Tenant) error,
 ) error {
-	if err := s.checkTeamActor(in); err != nil {
+	if err := s.checkTenantActor(in); err != nil {
 		return err
 	}
 	if err := s.policy.CheckMachinePermUpperBound(ctx, perm); err != nil {
 		return err
 	}
 	ac, hasAuth := authctx.FromContext(ctx)
-	isTeamKey := hasAuth && ac.CredentialKind == authctx.CredentialTeamAPIKey
-	return s.tx.WithinTeamRead(ctx, in.TeamID.UUID(), func(txCtx context.Context, tx db.Reader) error {
+	isTenantKey := hasAuth && ac.CredentialKind == authctx.CredentialTenantAPIKey
+	return s.tx.WithinTenantRead(ctx, in.TenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
 		var (
-			team public.Team
-			role public.Role
-			err  error
+			tenant public.Tenant
+			role   public.Role
+			err    error
 		)
-		if isTeamKey {
-			team, err = s.teams.GetTeamByID(txCtx, tx, in.TeamID)
+		if isTenantKey {
+			tenant, err = s.tenants.GetTenantByID(txCtx, tx, in.TenantID)
 		} else {
-			team, role, err = s.teams.GetTeamWithMemberRole(txCtx, tx, in.TeamID, in.ActorID)
+			tenant, role, err = s.tenants.GetTenantWithMemberRole(txCtx, tx, in.TenantID, in.ActorID)
 		}
 		if err != nil {
 			return err
 		}
-		if !domain.RehydrateTeam(team, nil).IsReadableInLifeline() {
-			return domain.TeamNotFound()
+		if !domain.RehydrateTenant(tenant, nil).IsReadableInLifeline() {
+			return domain.TenantNotFound()
 		}
-		if isTeamKey {
-			if ac.Plane != authctx.PlaneMachine || ac.TeamID != in.TeamID.UUID() || !slices.Contains(ac.Permissions, perm) {
-				return domain.TeamForbidden()
+		if isTenantKey {
+			if ac.Plane != authctx.PlaneMachine || ac.TenantID != in.TenantID.UUID() || !slices.Contains(ac.Permissions, perm) {
+				return domain.TenantForbidden()
 			}
 		} else if role == "" || !slices.Contains(s.policy.RolePermissions(role), perm) {
-			return domain.TeamForbidden()
+			return domain.TenantForbidden()
 		}
-		return fn(txCtx, tx, team)
+		return fn(txCtx, tx, tenant)
 	})
 }
 
-func (s *Service) requireMemberPermission(ctx context.Context, tx db.Reader, in public.TeamActor, perm authctx.Permission) error {
+func (s *Service) requireMemberPermission(ctx context.Context, tx db.Reader, in public.TenantActor, perm authctx.Permission) error {
 	if err := s.policy.CheckMachinePermUpperBound(ctx, perm); err != nil {
 		return err
 	}
-	member, err := s.teamMembers.GetTeamMember(ctx, tx, in.TeamID, in.ActorID)
+	member, err := s.tenantMembers.GetTenantMember(ctx, tx, in.TenantID, in.ActorID)
 	if err != nil && !shared.HasCode(err, public.CodeMemberNotFound) {
 		return err
 	}
 	if err != nil || !slices.Contains(s.policy.RolePermissions(member.Role), perm) {
-		return domain.TeamForbidden()
+		return domain.TenantForbidden()
 	}
 	return nil
 }
@@ -688,18 +688,18 @@ func normalizeCredentialStatusFilter(statuses []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *Service) buildTeamAPIKeyListFilter(in public.ListTeamAPIKeysInput, pageSize int32) (ports.ListTeamAPIKeysFilter, string, error) {
+func (s *Service) buildTenantAPIKeyListFilter(in public.ListTenantAPIKeysInput, pageSize int32) (ports.ListTenantAPIKeysFilter, string, error) {
 	statuses, err := normalizeCredentialStatusFilter(in.Statuses)
 	if err != nil {
-		return ports.ListTeamAPIKeysFilter{}, "", err
+		return ports.ListTenantAPIKeysFilter{}, "", err
 	}
 	trimmedQuery := strings.TrimSpace(in.Query)
 	digest := pagination.NewFilterHasher().
 		StringSet("statuses", statuses).
 		String("query", trimmedQuery).
 		Hex()
-	return ports.ListTeamAPIKeysFilter{
-		TeamID:    in.TeamID,
+	return ports.ListTenantAPIKeysFilter{
+		TenantID:  in.TenantID,
 		Statuses:  statuses,
 		Now:       s.clock.Now(),
 		QueryLike: pagination.EscapeLike(trimmedQuery),
@@ -712,26 +712,26 @@ func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pa
 	if err != nil {
 		return ports.ListPATsFilter{}, "", err
 	}
-	var scopedTeam *uuid.UUID
-	if in.ScopedTeamID != nil {
-		if in.ScopedTeamID.IsZero() {
-			return ports.ListPATsFilter{}, "", domain.FieldError("scoped_team_id", apperr.ViolationInvalidFormat, "valid scoped_team_id is required")
+	var scopedTenant *uuid.UUID
+	if in.ScopedTenantID != nil {
+		if in.ScopedTenantID.IsZero() {
+			return ports.ListPATsFilter{}, "", domain.FieldError("scoped_tenant_id", apperr.ViolationInvalidFormat, "valid scoped_tenant_id is required")
 		}
-		scopedTeam = new(in.ScopedTeamID.UUID())
+		scopedTenant = new(in.ScopedTenantID.UUID())
 	}
 	trimmedQuery := strings.TrimSpace(in.Query)
 	digest := pagination.NewFilterHasher().
 		StringSet("statuses", statuses).
-		UUID("scoped_team_id", scopedTeam).
+		UUID("scoped_tenant_id", scopedTenant).
 		String("query", trimmedQuery).
 		Hex()
 	return ports.ListPATsFilter{
-		UserID:       in.UserID,
-		Statuses:     statuses,
-		Now:          s.clock.Now(),
-		ScopedTeamID: scopedTeam,
-		QueryLike:    pagination.EscapeLike(trimmedQuery),
-		Limit:        pageSize + 1,
+		UserID:         in.UserID,
+		Statuses:       statuses,
+		Now:            s.clock.Now(),
+		ScopedTenantID: scopedTenant,
+		QueryLike:      pagination.EscapeLike(trimmedQuery),
+		Limit:          pageSize + 1,
 	}, digest, nil
 }
 

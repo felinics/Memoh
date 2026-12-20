@@ -14,7 +14,7 @@ func SignupTicketInvalid() error {
 	return apperr.New(apperr.KindPermissionDenied, public.CodeSignupTicketInvalid, "invalid or expired signup confirmation ticket")
 }
 
-// ValidateOptionalDisplayName trims and validates an optional display name or team display name.
+// ValidateOptionalDisplayName trims and validates an optional display name or tenant display name.
 func ValidateOptionalDisplayName(raw, field string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

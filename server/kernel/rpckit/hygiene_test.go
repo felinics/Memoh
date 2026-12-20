@@ -282,14 +282,14 @@ func TestAuthInterceptorInputHygieneUnaryStreamingAndAuthOrdering(t *testing.T) 
 				Name: "PrivateEcho",
 				Auth: &commonv1.MethodAuthRule{
 					Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-					Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+					Scope:        commonv1.AuthScope_AUTH_SCOPE_TENANT,
 					AllowMachine: true,
 					Permission:   "resource:read",
 				},
 			},
 			{
 				Name:            "PrivateStream",
-				Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM, AllowMachine: true, Permission: "resource:read"},
+				Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT, AllowMachine: true, Permission: "resource:read"},
 				ServerStreaming: true,
 			},
 		},
@@ -320,7 +320,7 @@ func TestAuthInterceptorInputHygieneUnaryStreamingAndAuthOrdering(t *testing.T) 
 				Plane:          authctx.PlaneCustomer,
 				CredentialKind: authctx.CredentialSession,
 				ActorID:        uuid.NewV7(),
-				TeamID:         uuid.NewV7(),
+				TenantID:       uuid.NewV7(),
 				Permissions:    []authctx.Permission{"resource:read"},
 			}, nil
 		}

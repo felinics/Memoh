@@ -421,7 +421,7 @@ func (h *IngressHandler) parseDeliverRequest(
 	if err != nil {
 		return OutboxEventJobArgs{}, err
 	}
-	scope, teamID, scopeErr := parseProtoScopeAndTeam(req.GetScope(), req.GetTeamId())
+	scope, tenantID, scopeErr := parseProtoScopeAndTenant(req.GetScope(), req.GetTenantId())
 	if scopeErr != nil {
 		return OutboxEventJobArgs{}, scopeErr
 	}
@@ -439,7 +439,7 @@ func (h *IngressHandler) parseDeliverRequest(
 		Source:            source,
 		EventType:         eventType,
 		Scope:             scope,
-		TeamID:            teamID,
+		TenantID:          tenantID,
 		Subject:           strings.TrimSpace(req.GetSubject()),
 		OccurredAt:        occurredAt,
 		TraceParent:       CaptureTraceParent(ctx, req.GetTraceParent()),
@@ -535,20 +535,20 @@ func (h *IngressHandler) recordMetric(ctx context.Context, peer, eventType, outc
 	)
 }
 
-func parseProtoScopeAndTeam(protoScope eventsingressv1.EventScope, rawTeamID string) (Scope, uuid.UUID, error) {
-	trimmedTeam := strings.TrimSpace(rawTeamID)
+func parseProtoScopeAndTenant(protoScope eventsingressv1.EventScope, rawTenantID string) (Scope, uuid.UUID, error) {
+	trimmedTenant := strings.TrimSpace(rawTenantID)
 	switch protoScope {
 	case eventsingressv1.EventScope_EVENT_SCOPE_TENANT:
-		parsed, err := uuid.Parse(trimmedTeam)
+		parsed, err := uuid.Parse(trimmedTenant)
 		if err != nil || parsed == uuid.Nil() {
-			return ScopeUnspecified, uuid.Nil(), apperr.FieldError(codeIngressInvalidInput, "tenant event requires valid team_id", "team_id", apperr.ViolationInvalidFormat, "must be a non-nil UUID when scope is TENANT")
+			return ScopeUnspecified, uuid.Nil(), apperr.FieldError(codeIngressInvalidInput, "tenant event requires valid tenant_id", "tenant_id", apperr.ViolationInvalidFormat, "must be a non-nil UUID when scope is TENANT")
 		}
 		return ScopeTenant, parsed, nil
 	case eventsingressv1.EventScope_EVENT_SCOPE_GLOBAL:
-		if trimmedTeam != "" {
-			parsed, err := uuid.Parse(trimmedTeam)
+		if trimmedTenant != "" {
+			parsed, err := uuid.Parse(trimmedTenant)
 			if err != nil || parsed != uuid.Nil() {
-				return ScopeUnspecified, uuid.Nil(), apperr.FieldError(codeIngressInvalidInput, "global event must not carry team_id", "team_id", apperr.ViolationNotAllowed, "must be empty when scope is GLOBAL")
+				return ScopeUnspecified, uuid.Nil(), apperr.FieldError(codeIngressInvalidInput, "global event must not carry tenant_id", "tenant_id", apperr.ViolationNotAllowed, "must be empty when scope is GLOBAL")
 			}
 		}
 		return ScopeGlobal, uuid.Nil(), nil
@@ -562,12 +562,12 @@ func parseProtoScopeAndTeam(protoScope eventsingressv1.EventScope, rawTeamID str
 func deliverRequestFromStoredEvent(evt StoredEvent) (*eventsingressv1.DeliverRequest, error) {
 	var (
 		protoScope eventsingressv1.EventScope
-		teamID     string
+		tenantID   string
 	)
 	switch evt.Scope {
 	case ScopeTenant:
 		protoScope = eventsingressv1.EventScope_EVENT_SCOPE_TENANT
-		teamID = evt.TeamID.String()
+		tenantID = evt.TenantID.String()
 	case ScopeGlobal:
 		protoScope = eventsingressv1.EventScope_EVENT_SCOPE_GLOBAL
 	case ScopeUnspecified:
@@ -585,7 +585,7 @@ func deliverRequestFromStoredEvent(evt StoredEvent) (*eventsingressv1.DeliverReq
 		Source:          evt.Source,
 		EventType:       evt.Type,
 		Scope:           protoScope,
-		TeamId:          teamID,
+		TenantId:        tenantID,
 		Subject:         evt.Subject,
 		OccurredAt:      occurred,
 		TraceParent:     evt.TraceParent,

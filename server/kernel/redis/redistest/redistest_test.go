@@ -29,12 +29,12 @@ func TestFakeRateLimiterDecisionsErrorsAndConcurrency(t *testing.T) {
 
 	rl.RetryAfter = 35 * time.Second
 	rl.SetAllow(false)
-	res, err = rl.Allow(t.Context(), "invite:team:1", 5, time.Minute)
+	res, err = rl.Allow(t.Context(), "invite:tenant:1", 5, time.Minute)
 	if err != nil || res.Allowed || res.Remaining != 0 || res.RetryAfter != 35*time.Second {
 		t.Fatalf("Allow(allowed=false) = (%+v, %v), want denied with RetryAfter=35s", res, err)
 	}
-	if rl.Calls() != 2 || rl.LastKey() != "invite:team:1" {
-		t.Fatalf("Calls=%d LastKey=%q, want 2 and invite:team:1", rl.Calls(), rl.LastKey())
+	if rl.Calls() != 2 || rl.LastKey() != "invite:tenant:1" {
+		t.Fatalf("Calls=%d LastKey=%q, want 2 and invite:tenant:1", rl.Calls(), rl.LastKey())
 	}
 
 	injected := errors.New("redis down")

@@ -348,8 +348,8 @@ func beginMFALogin(t *testing.T, browser harness.Browser, mailer *harness.Memory
 	callCtx, info := connect.NewClientContext(t.Context())
 	resp, err := browser.VerifyEmailOTP(harness.BrowserContext(callCtx, browser), challenge)
 	login := harness.Must(t, resp, err)
-	if login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED || login.GetUser() != nil || len(login.GetTeams()) != 0 || login.GetActiveTeamId() != "" {
-		t.Fatalf("expected MFA_REQUIRED without account/team, got %+v", login)
+	if login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED || login.GetUser() != nil || len(login.GetTenants()) != 0 || login.GetActiveTenantId() != "" {
+		t.Fatalf("expected MFA_REQUIRED without account/tenant, got %+v", login)
 	}
 	cookies := harness.ResponseCookies(info)
 	if len(cookies) != 1 || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].Value != login.GetMfaTicket() || iampub.IsSessionTokenShape(cookies[0].Value) {
@@ -400,7 +400,7 @@ func loginPasskey(t *testing.T, pg *pgx.Conn, browser harness.Browser, a *testAu
 	proof := discoverableProof(t, browser, a, testWebAuthnOrigin, count)
 	callCtx, info := connect.NewClientContext(t.Context())
 	resp, err := browser.FinishPasskeyLogin(harness.BrowserContext(callCtx, browser), proof)
-	if login := harness.Must(t, resp, err); login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || login.GetActiveTeamId() == "" {
+	if login := harness.Must(t, resp, err); login.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || login.GetActiveTenantId() == "" {
 		t.Fatal("passkey did not directly authenticate the customer")
 	}
 	assertBrowserLoginCookie(t, info)

@@ -17,13 +17,13 @@ import (
 const (
 	maxCredentialNameBytes = 128
 	wildcardScope          = "*"
-	teamKeyTokenPrefix     = "mc_tk_"
+	tenantKeyTokenPrefix   = "mc_tk_"
 	patTokenPrefix         = "mc_pat_"
 )
 
-// TeamAPIKey is the aggregate guarding team API key issuance, rotation grace, and revocation.
-type TeamAPIKey struct {
-	Record public.TeamAPIKey
+// TenantAPIKey is the aggregate guarding tenant API key issuance, rotation grace, and revocation.
+type TenantAPIKey struct {
+	Record public.TenantAPIKey
 }
 
 // PersonalAccessToken is the aggregate guarding user-owned PAT issuance, rotation grace, and revocation.
@@ -62,7 +62,7 @@ func MachineCredentialEnvironment(token string) string {
 	if !ok {
 		return ""
 	}
-	if env, cut := strings.CutPrefix(prefix, teamKeyTokenPrefix); cut && public.ValidEnvironment(env) {
+	if env, cut := strings.CutPrefix(prefix, tenantKeyTokenPrefix); cut && public.ValidEnvironment(env) {
 		return env
 	}
 	if env, cut := strings.CutPrefix(prefix, patTokenPrefix); cut && public.ValidEnvironment(env) {
@@ -125,24 +125,24 @@ func ComputePATExpiry(requested *time.Time, defaultTTL, maxTTL time.Duration, no
 	return requested.UTC(), nil
 }
 
-// NewTeamAPIKey validates metadata/scopes and constructs a TeamAPIKey aggregate stamped with the active environment.
-func NewTeamAPIKey(
+// NewTenantAPIKey validates metadata/scopes and constructs a TenantAPIKey aggregate stamped with the active environment.
+func NewTenantAPIKey(
 	id uuid.UUID,
-	teamID public.TeamID,
+	tenantID public.TenantID,
 	createdBy public.UserID,
 	prefix string,
 	environment string,
-	in public.CreateTeamAPIKeyInput,
+	in public.CreateTenantAPIKeyInput,
 	grantable []authctx.Permission,
 	now time.Time,
-) (*TeamAPIKey, error) {
+) (*TenantAPIKey, error) {
 	env := strings.TrimSpace(environment)
-	v := apperr.NewValidator(public.CodeInvalidInput, "key id, team_id, creator, and environment are required")
+	v := apperr.NewValidator(public.CodeInvalidInput, "key id, tenant_id, creator, and environment are required")
 	if id == uuid.Nil() {
 		v.Add("key_id", apperr.ViolationRequired, "key_id is required")
 	}
-	if teamID.IsZero() {
-		v.Add("team_id", apperr.ViolationRequired, "team_id is required")
+	if tenantID.IsZero() {
+		v.Add("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
 	if createdBy.IsZero() {
 		v.Add("created_by_user_id", apperr.ViolationRequired, "created_by_user_id is required")
@@ -161,10 +161,10 @@ func NewTeamAPIKey(
 	if err != nil {
 		return nil, err
 	}
-	return &TeamAPIKey{
-		Record: public.TeamAPIKey{
+	return &TenantAPIKey{
+		Record: public.TenantAPIKey{
 			ID:              id,
-			TeamID:          teamID,
+			TenantID:        tenantID,
 			Name:            name,
 			KeyPrefix:       prefix,
 			Scopes:          scopes,
@@ -176,13 +176,13 @@ func NewTeamAPIKey(
 	}, nil
 }
 
-// RehydrateTeamAPIKey reconstructs a TeamAPIKey aggregate from persistence.
-func RehydrateTeamAPIKey(record public.TeamAPIKey) *TeamAPIKey {
-	return &TeamAPIKey{Record: record}
+// RehydrateTenantAPIKey reconstructs a TenantAPIKey aggregate from persistence.
+func RehydrateTenantAPIKey(record public.TenantAPIKey) *TenantAPIKey {
+	return &TenantAPIKey{Record: record}
 }
 
 // CanRotate checks that the key is active, unrevoked, not already superseded, and still valid at now.
-func (k *TeamAPIKey) CanRotate(now time.Time) error {
+func (k *TenantAPIKey) CanRotate(now time.Time) error {
 	ts := now.UTC()
 	if k.Record.RevokedAt != nil || k.Record.GraceEndsAt != nil || (k.Record.ExpiresAt != nil && !k.Record.ExpiresAt.After(ts)) {
 		return apperr.New(apperr.KindPrecondition, public.CodeKeyNotRotatable, "credential cannot be rotated")
@@ -190,17 +190,17 @@ func (k *TeamAPIKey) CanRotate(now time.Time) error {
 	return nil
 }
 
-// Rotate sets the predecessor grace deadline and produces the successor TeamAPIKey.
-func (k *TeamAPIKey) Rotate(newID uuid.UUID, newPrefix string, graceEnd, now time.Time) (*TeamAPIKey, error) {
+// Rotate sets the predecessor grace deadline and produces the successor TenantAPIKey.
+func (k *TenantAPIKey) Rotate(newID uuid.UUID, newPrefix string, graceEnd, now time.Time) (*TenantAPIKey, error) {
 	if err := k.CanRotate(now); err != nil {
 		return nil, err
 	}
 	k.Record.GraceEndsAt = &graceEnd
 	rotatedFrom := k.Record.ID
-	return &TeamAPIKey{
-		Record: public.TeamAPIKey{
+	return &TenantAPIKey{
+		Record: public.TenantAPIKey{
 			ID:              newID,
-			TeamID:          k.Record.TeamID,
+			TenantID:        k.Record.TenantID,
 			Name:            k.Record.Name,
 			KeyPrefix:       newPrefix,
 			Scopes:          slices.Clone(k.Record.Scopes),
@@ -252,15 +252,15 @@ func NewPersonalAccessToken(
 	}
 	return &PersonalAccessToken{
 		Record: public.PersonalAccessToken{
-			ID:           id,
-			UserID:       userID,
-			Name:         name,
-			TokenPrefix:  prefix,
-			Scopes:       scopes,
-			ScopedTeamID: in.ScopedTeamID,
-			Environment:  env,
-			ExpiresAt:    expiry,
-			CreatedAt:    now.UTC(),
+			ID:             id,
+			UserID:         userID,
+			Name:           name,
+			TokenPrefix:    prefix,
+			Scopes:         scopes,
+			ScopedTenantID: in.ScopedTenantID,
+			Environment:    env,
+			ExpiresAt:      expiry,
+			CreatedAt:      now.UTC(),
 		},
 	}, nil
 }
@@ -288,16 +288,16 @@ func (p *PersonalAccessToken) Rotate(newID uuid.UUID, newPrefix string, graceEnd
 	rotatedFrom := p.Record.ID
 	return &PersonalAccessToken{
 		Record: public.PersonalAccessToken{
-			ID:            newID,
-			UserID:        p.Record.UserID,
-			Name:          p.Record.Name,
-			TokenPrefix:   newPrefix,
-			Scopes:        slices.Clone(p.Record.Scopes),
-			ScopedTeamID:  p.Record.ScopedTeamID,
-			Environment:   p.Record.Environment,
-			ExpiresAt:     p.Record.ExpiresAt,
-			RotatedFromID: &rotatedFrom,
-			CreatedAt:     now.UTC(),
+			ID:             newID,
+			UserID:         p.Record.UserID,
+			Name:           p.Record.Name,
+			TokenPrefix:    newPrefix,
+			Scopes:         slices.Clone(p.Record.Scopes),
+			ScopedTenantID: p.Record.ScopedTenantID,
+			Environment:    p.Record.Environment,
+			ExpiresAt:      p.Record.ExpiresAt,
+			RotatedFromID:  &rotatedFrom,
+			CreatedAt:      now.UTC(),
 		},
 	}, nil
 }

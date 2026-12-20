@@ -67,7 +67,7 @@ func newSecurityE2EFixture(t *testing.T) securityE2EFixture {
 		harness.WithWorker(),
 		harness.WithConfigMutator(func(apiCfg *bootstrap.APIConfig) {
 			cfg := &apiCfg.IAM
-			cfg.MaxTeamsPerUser = 4
+			cfg.MaxTenantsPerUser = 4
 			cfg.PublicRateLimitPerIP = secRateLimitPerIP
 			cfg.PublicRateLimitPerEmail = secRateLimitPerEmail
 			cfg.PublicBaseURL = "https://api.example.com"
@@ -212,7 +212,7 @@ func (f securityE2EFixture) testOAuthInviteAndEmailChange(t *testing.T) {
 	ch.UserDisplayName = victimName
 	signed := harness.Complete(t, owner, ch)
 	victimUUID := customerUserUUID(t, signed.GetUser())
-	teamID := signed.GetActiveTeamId()
+	tenantID := signed.GetActiveTenantId()
 
 	// 1. Unverified-email OAuth identity CANNOT silently link/take over existing account; tampered state rejected.
 	startGoogle := func() oauthCeremony {
@@ -277,79 +277,79 @@ func (f securityE2EFixture) testOAuthInviteAndEmailChange(t *testing.T) {
 		t.Fatal("AbortPendingEmailChange unexpectedly invalidated active session or altered email")
 	}
 
-	// 3. Duplicate PENDING invitation -> CodeAlreadyExists; ResendTeamInvitation rotates token & invalidates old token.
+	// 3. Duplicate PENDING invitation -> CodeAlreadyExists; ResendTenantInvitation rotates token & invalidates old token.
 	const inviteeEmail = "sec-invitee@example.com"
 	const inviteeName = "Invited Teammate"
 	beforeFirst := f.mailer.Count()
-	invResp, err := owner.CreateTeamInvitation(harness.BrowserTeamContext(ctx, owner, teamID), &iamv1.CreateTeamInvitationRequest{
+	invResp, err := owner.CreateTenantInvitation(harness.BrowserTenantContext(ctx, owner, tenantID), &iamv1.CreateTenantInvitationRequest{
 		Email: inviteeEmail, Role: string(iampub.RoleMember), Locale: "en-US",
 	})
 	invID := harness.Must(t, invResp, err).GetInvitation().GetId()
-	oldToken := extractInviteToken(t, f.mailer.WaitTeamInvitation(t, beforeFirst, inviteeEmail).ActionPath)
+	oldToken := extractInviteToken(t, f.mailer.WaitTenantInvitation(t, beforeFirst, inviteeEmail).ActionPath)
 
-	_, err = owner.CreateTeamInvitation(harness.BrowserTeamContext(ctx, owner, teamID), &iamv1.CreateTeamInvitationRequest{
+	_, err = owner.CreateTenantInvitation(harness.BrowserTenantContext(ctx, owner, tenantID), &iamv1.CreateTenantInvitationRequest{
 		Email: strings.ToUpper(inviteeEmail), Role: string(iampub.RoleAdmin), Locale: "en-US",
 	})
-	harness.AssertCode(t, err, connect.CodeAlreadyExists, iampub.CodeTeamInvitationAlreadyPending)
+	harness.AssertCode(t, err, connect.CodeAlreadyExists, iampub.CodeTenantInvitationAlreadyPending)
 
 	beforeResend := f.mailer.Count()
-	resendResp, err := owner.ResendTeamInvitation(harness.BrowserTeamContext(ctx, owner, teamID), &iamv1.ResendTeamInvitationRequest{
+	resendResp, err := owner.ResendTenantInvitation(harness.BrowserTenantContext(ctx, owner, tenantID), &iamv1.ResendTenantInvitationRequest{
 		InvitationId: invID, Locale: "en-US",
 	})
 	harness.Must(t, resendResp, err)
-	newToken := extractInviteToken(t, f.mailer.WaitTeamInvitation(t, beforeResend, inviteeEmail).ActionPath)
+	newToken := extractInviteToken(t, f.mailer.WaitTenantInvitation(t, beforeResend, inviteeEmail).ActionPath)
 	if newToken == "" || newToken == oldToken {
-		t.Fatalf("ResendTeamInvitation did not rotate invitation token (old=%q new=%q)", oldToken, newToken)
+		t.Fatalf("ResendTenantInvitation did not rotate invitation token (old=%q new=%q)", oldToken, newToken)
 	}
 
-	_, err = owner.InspectTeamInvitation(harness.BrowserContext(ctx, owner), &iamv1.InspectTeamInvitationRequest{Token: oldToken})
-	harness.AssertCode(t, err, connect.CodeNotFound, iampub.CodeTeamInvitationNotFound)
-	inspectNew, err := owner.InspectTeamInvitation(harness.BrowserContext(ctx, owner), &iamv1.InspectTeamInvitationRequest{Token: newToken})
-	if st := harness.Must(t, inspectNew, err).GetStatus(); st != string(iampub.TeamInvitationPending) {
-		t.Fatalf("InspectTeamInvitation(newToken) status = %q, want PENDING", st)
+	_, err = owner.InspectTenantInvitation(harness.BrowserContext(ctx, owner), &iamv1.InspectTenantInvitationRequest{Token: oldToken})
+	harness.AssertCode(t, err, connect.CodeNotFound, iampub.CodeTenantInvitationNotFound)
+	inspectNew, err := owner.InspectTenantInvitation(harness.BrowserContext(ctx, owner), &iamv1.InspectTenantInvitationRequest{Token: newToken})
+	if st := harness.Must(t, inspectNew, err).GetStatus(); st != string(iampub.TenantInvitationPending) {
+		t.Fatalf("InspectTenantInvitation(newToken) status = %q, want PENDING", st)
 	}
 
 	invitee := harness.NewBrowser(t, f.public)
 	invCh := harness.ChallengeWithMailer(t, invitee, f.mailer, inviteeEmail, "")
 	invCh.UserDisplayName = inviteeName
 	harness.Complete(t, invitee, invCh)
-	_, err = invitee.AcceptTeamInvitation(harness.BrowserContext(ctx, invitee), &iamv1.AcceptTeamInvitationRequest{Token: oldToken})
-	harness.AssertCode(t, err, connect.CodeNotFound, iampub.CodeTeamInvitationNotFound)
-	acceptedResp, err := invitee.AcceptTeamInvitation(harness.BrowserContext(ctx, invitee), &iamv1.AcceptTeamInvitationRequest{Token: newToken})
+	_, err = invitee.AcceptTenantInvitation(harness.BrowserContext(ctx, invitee), &iamv1.AcceptTenantInvitationRequest{Token: oldToken})
+	harness.AssertCode(t, err, connect.CodeNotFound, iampub.CodeTenantInvitationNotFound)
+	acceptedResp, err := invitee.AcceptTenantInvitation(harness.BrowserContext(ctx, invitee), &iamv1.AcceptTenantInvitationRequest{Token: newToken})
 	harness.Must(t, acceptedResp, err)
 
-	// 4. TeamMember hydration & GetCurrentTeam (my_role + permissions[]).
-	membersResp, err := owner.ListTeamMembers(harness.BrowserTeamContext(ctx, owner, teamID), &iamv1.ListTeamMembersRequest{PageSize: 20})
+	// 4. TenantMember hydration & GetCurrentTenant (my_role + permissions[]).
+	membersResp, err := owner.ListTenantMembers(harness.BrowserTenantContext(ctx, owner, tenantID), &iamv1.ListTenantMembersRequest{PageSize: 20})
 	members := harness.Must(t, membersResp, err).GetItems()
 	if len(members) != 2 {
-		t.Fatalf("ListTeamMembers count = %d, want 2", len(members))
+		t.Fatalf("ListTenantMembers count = %d, want 2", len(members))
 	}
-	hydratedByEmail := make(map[string]*iamv1.TeamMember, len(members))
+	hydratedByEmail := make(map[string]*iamv1.TenantMember, len(members))
 	for _, m := range members {
 		hydratedByEmail[m.GetEmail()] = m
 	}
 	for wantEmail, wantName := range map[string]string{victimEmail: victimName, inviteeEmail: inviteeName} {
 		m, ok := hydratedByEmail[wantEmail]
 		if !ok || m.GetDisplayName() != wantName || m.GetUserStatus() != string(iampub.UserActive) {
-			t.Fatalf("TeamMember hydration mismatch for %s: got %+v", wantEmail, m)
+			t.Fatalf("TenantMember hydration mismatch for %s: got %+v", wantEmail, m)
 		}
 	}
 
-	ownerTeamResp, err := owner.GetCurrentTeam(harness.BrowserTeamContext(ctx, owner, teamID), &iamv1.GetCurrentTeamRequest{})
-	ownerTeam := harness.Must(t, ownerTeamResp, err)
-	if !strings.HasPrefix(ownerTeam.GetTeam().GetId(), "tm_") || ownerTeam.GetMyRole() != string(iampub.RoleOwner) ||
-		!slices.Contains(ownerTeam.GetPermissions(), string(iampub.PermTeamRead)) ||
-		!slices.Contains(ownerTeam.GetPermissions(), string(iampub.PermInvitationManage)) ||
-		!slices.Contains(ownerTeam.GetPermissions(), string(iampub.PermTeamDelete)) {
-		t.Fatalf("unexpected OWNER GetCurrentTeam response: team=%s role=%q perms=%v", ownerTeam.GetTeam().GetId(), ownerTeam.GetMyRole(), ownerTeam.GetPermissions())
+	ownerTenantResp, err := owner.GetCurrentTenant(harness.BrowserTenantContext(ctx, owner, tenantID), &iamv1.GetCurrentTenantRequest{})
+	ownerTenant := harness.Must(t, ownerTenantResp, err)
+	if !strings.HasPrefix(ownerTenant.GetTenant().GetId(), "tnt_") || ownerTenant.GetMyRole() != string(iampub.RoleOwner) ||
+		!slices.Contains(ownerTenant.GetPermissions(), string(iampub.PermTenantRead)) ||
+		!slices.Contains(ownerTenant.GetPermissions(), string(iampub.PermInvitationManage)) ||
+		!slices.Contains(ownerTenant.GetPermissions(), string(iampub.PermTenantDelete)) {
+		t.Fatalf("unexpected OWNER GetCurrentTenant response: tenant=%s role=%q perms=%v", ownerTenant.GetTenant().GetId(), ownerTenant.GetMyRole(), ownerTenant.GetPermissions())
 	}
 
-	memberTeamResp, err := invitee.GetCurrentTeam(harness.BrowserTeamContext(ctx, invitee, teamID), &iamv1.GetCurrentTeamRequest{})
-	memberTeam := harness.Must(t, memberTeamResp, err)
-	if memberTeam.GetMyRole() != string(iampub.RoleMember) ||
-		!slices.Contains(memberTeam.GetPermissions(), string(iampub.PermTeamRead)) ||
-		slices.Contains(memberTeam.GetPermissions(), string(iampub.PermInvitationManage)) {
-		t.Fatalf("unexpected MEMBER GetCurrentTeam response: role=%q perms=%v", memberTeam.GetMyRole(), memberTeam.GetPermissions())
+	memberTenantResp, err := invitee.GetCurrentTenant(harness.BrowserTenantContext(ctx, invitee, tenantID), &iamv1.GetCurrentTenantRequest{})
+	memberTenant := harness.Must(t, memberTenantResp, err)
+	if memberTenant.GetMyRole() != string(iampub.RoleMember) ||
+		!slices.Contains(memberTenant.GetPermissions(), string(iampub.PermTenantRead)) ||
+		slices.Contains(memberTenant.GetPermissions(), string(iampub.PermInvitationManage)) {
+		t.Fatalf("unexpected MEMBER GetCurrentTenant response: role=%q perms=%v", memberTenant.GetMyRole(), memberTenant.GetPermissions())
 	}
 }
 
@@ -358,66 +358,66 @@ func (f securityE2EFixture) testCredentialsCSRFHygieneAndNotifications(t *testin
 
 	userA := harness.NewBrowser(t, f.public)
 	signedA := harness.LoginWithMailer(t, userA, f.mailer, "sec-pat-a@example.com", "")
-	userAID, teamA := signedA.GetUser().GetId(), signedA.GetActiveTeamId()
+	userAID, tenantA := signedA.GetUser().GetId(), signedA.GetActiveTenantId()
 	parsedUserAID, err := iampub.ParseUserID(userAID)
 	if err != nil {
 		t.Fatalf("ParseUserID(%q): %v", userAID, err)
 	}
-	parsedTeamA, err := iampub.ParseTeamID(teamA)
+	parsedTenantA, err := iampub.ParseTenantID(tenantA)
 	if err != nil {
-		t.Fatalf("ParseTeamID(%q): %v", teamA, err)
+		t.Fatalf("ParseTenantID(%q): %v", tenantA, err)
 	}
 
 	userB := harness.NewBrowser(t, f.public)
 	signedB := harness.LoginWithMailer(t, userB, f.mailer, "sec-pat-b@example.com", "")
-	teamB := signedB.GetActiveTeamId()
+	tenantB := signedB.GetActiveTenantId()
 
-	// 1. Narrow-scope PAT (iam:team:read only) & cross-team denial.
+	// 1. Narrow-scope PAT (iam:tenant:read only) & cross-tenant denial.
 	readPATResp, err := userA.CreatePersonalAccessToken(harness.BrowserContext(ctx, userA), &iamv1.CreatePersonalAccessTokenRequest{
-		Name: "narrow-team-read", ScopedTeamId: teamA, Scopes: []string{string(iampub.PermTeamRead)},
+		Name: "narrow-tenant-read", ScopedTenantId: tenantA, Scopes: []string{string(iampub.PermTenantRead)},
 	})
 	readPAT := harness.Must(t, readPATResp, err).GetRawToken()
 	selfPATResp, err := userA.CreatePersonalAccessToken(harness.BrowserContext(ctx, userA), &iamv1.CreatePersonalAccessTokenRequest{
-		Name: "self-and-team-read", ScopedTeamId: teamA, Scopes: []string{string(iampub.PermSelfRead), string(iampub.PermTeamRead)},
+		Name: "self-and-tenant-read", ScopedTenantId: tenantA, Scopes: []string{string(iampub.PermSelfRead), string(iampub.PermTenantRead)},
 	})
 	selfPAT := harness.Must(t, selfPATResp, err).GetRawToken()
 
 	machine := harness.NewPublicClients(f.public.Client(), f.public.URL)
-	gotTeamA, err := machine.GetCurrentTeam(harness.MachineContext(ctx, readPAT, teamA), &iamv1.GetCurrentTeamRequest{})
-	if harness.Must(t, gotTeamA, err).GetTeam().GetId() != teamA {
-		t.Fatal("narrow-scope PAT failed to read its own scoped team")
+	gotTenantA, err := machine.GetCurrentTenant(harness.MachineContext(ctx, readPAT, tenantA), &iamv1.GetCurrentTenantRequest{})
+	if harness.Must(t, gotTenantA, err).GetTenant().GetId() != tenantA {
+		t.Fatal("narrow-scope PAT failed to read its own scoped tenant")
 	}
-	_, err = machine.UpdateTeam(harness.MachineContext(ctx, readPAT, teamA), &iamv1.UpdateTeamRequest{DisplayName: new("Should Fail")})
+	_, err = machine.UpdateTenant(harness.MachineContext(ctx, readPAT, tenantA), &iamv1.UpdateTenantRequest{DisplayName: new("Should Fail")})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = machine.CreateTeamInvitation(harness.MachineContext(ctx, readPAT, teamA), &iamv1.CreateTeamInvitationRequest{Email: "pat-denied@example.com", Role: string(iampub.RoleMember)})
+	_, err = machine.CreateTenantInvitation(harness.MachineContext(ctx, readPAT, tenantA), &iamv1.CreateTenantInvitationRequest{Email: "pat-denied@example.com", Role: string(iampub.RoleMember)})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = machine.GetCurrentTeam(harness.MachineContext(ctx, readPAT, teamB), &iamv1.GetCurrentTeamRequest{})
+	_, err = machine.GetCurrentTenant(harness.MachineContext(ctx, readPAT, tenantB), &iamv1.GetCurrentTenantRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
 
-	// 2. Suspending team (orthogonal flag) or user via HostAdminAdapter IMMEDIATELY invalidates existing PATs.
+	// 2. Suspending tenant (orthogonal flag) or user via HostAdminAdapter IMMEDIATELY invalidates existing PATs.
 	hostAdmin := f.iam.HostAdminAdapter()
 	now := time.Now().UTC()
-	var suspTeam iampub.Team
+	var suspTenant iampub.Tenant
 	if txErr := f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var sErr error
-		suspTeam, _, sErr = hostAdmin.SuspendTeamTx(txCtx, tx, parsedTeamA, now)
+		suspTenant, _, sErr = hostAdmin.SuspendTenantTx(txCtx, tx, parsedTenantA, now)
 		return sErr
-	}); txErr != nil || suspTeam.Status != iampub.TeamActive || !suspTeam.IsSuspended() {
-		t.Fatalf("SuspendTeamTx did not set orthogonal suspension on active team: %+v err=%v", suspTeam, txErr)
+	}); txErr != nil || suspTenant.Status != iampub.TenantActive || !suspTenant.IsSuspended() {
+		t.Fatalf("SuspendTenantTx did not set orthogonal suspension on active tenant: %+v err=%v", suspTenant, txErr)
 	}
-	_, err = machine.GetCurrentTeam(harness.MachineContext(ctx, readPAT, teamA), &iamv1.GetCurrentTeamRequest{})
+	_, err = machine.GetCurrentTenant(harness.MachineContext(ctx, readPAT, tenantA), &iamv1.GetCurrentTenantRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
 
-	var unsuspTeam iampub.Team
+	var unsuspTenant iampub.Tenant
 	if txErr := f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var uErr error
-		unsuspTeam, uErr = hostAdmin.UnsuspendTeamTx(txCtx, tx, parsedTeamA, now)
+		unsuspTenant, uErr = hostAdmin.UnsuspendTenantTx(txCtx, tx, parsedTenantA, now)
 		return uErr
-	}); txErr != nil || unsuspTeam.Status != iampub.TeamActive || unsuspTeam.IsSuspended() {
-		t.Fatalf("UnsuspendTeamTx did not clear orthogonal suspension: %+v err=%v", unsuspTeam, txErr)
+	}); txErr != nil || unsuspTenant.Status != iampub.TenantActive || unsuspTenant.IsSuspended() {
+		t.Fatalf("UnsuspendTenantTx did not clear orthogonal suspension: %+v err=%v", unsuspTenant, txErr)
 	}
-	restoredTeamResp, err := machine.GetCurrentTeam(harness.MachineContext(ctx, readPAT, teamA), &iamv1.GetCurrentTeamRequest{})
-	harness.Must(t, restoredTeamResp, err)
+	restoredTenantResp, err := machine.GetCurrentTenant(harness.MachineContext(ctx, readPAT, tenantA), &iamv1.GetCurrentTenantRequest{})
+	harness.Must(t, restoredTenantResp, err)
 
 	var suspUser iampub.User
 	if txErr := f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
@@ -427,7 +427,7 @@ func (f securityE2EFixture) testCredentialsCSRFHygieneAndNotifications(t *testin
 	}); txErr != nil || suspUser.Status != iampub.UserSuspended {
 		t.Fatalf("SuspendUserTx did not transition user to SUSPENDED: %+v err=%v", suspUser, txErr)
 	}
-	_, err = machine.GetCurrentTeam(harness.MachineContext(ctx, readPAT, teamA), &iamv1.GetCurrentTeamRequest{})
+	_, err = machine.GetCurrentTenant(harness.MachineContext(ctx, readPAT, tenantA), &iamv1.GetCurrentTenantRequest{})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, "")
 	_, err = machine.GetMe(harness.MachineContext(ctx, selfPAT, ""), &iamv1.GetMeRequest{})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, "")
@@ -448,13 +448,13 @@ func (f securityE2EFixture) testCredentialsCSRFHygieneAndNotifications(t *testin
 		DisplayName: new("alice\x00evil"),
 	})
 	harness.AssertCode(t, err, connect.CodeInvalidArgument, rpckit.CodeInvalidString)
-	_, err = userB.CreateTeam(harness.BrowserContext(ctx, userB), &iamv1.CreateTeamRequest{
-		Slug: "nul-wire-check", DisplayName: "team\x00evil",
+	_, err = userB.CreateTenant(harness.BrowserContext(ctx, userB), &iamv1.CreateTenantRequest{
+		Slug: "nul-wire-check", DisplayName: "tenant\x00evil",
 	})
 	harness.AssertCode(t, err, connect.CodeInvalidArgument, rpckit.CodeInvalidString)
 
 	// 7. Negative page_size -> CodeInvalidArgument (pagination.invalid_page_size).
-	_, err = userB.ListTeamMembers(harness.BrowserTeamContext(ctx, userB, teamB), &iamv1.ListTeamMembersRequest{PageSize: -1})
+	_, err = userB.ListTenantMembers(harness.BrowserTenantContext(ctx, userB, tenantB), &iamv1.ListTenantMembersRequest{PageSize: -1})
 	harness.AssertCode(t, err, connect.CodeInvalidArgument, pagination.CodeInvalidPageSize)
 
 	// 8. Notifications hardening: fabricated channel key, mandatory category protection, and per-user preference isolation.
@@ -557,7 +557,7 @@ func (f securityE2EFixture) assertNotificationsHardening(t *testing.T, userB har
 	_, err := notifB.UpdatePreferences(harness.BrowserContext(ctx, userB), &notificationsv1.UpdatePreferencesRequest{
 		Patches: []*notificationsv1.ChannelPreferencePatch{
 			{
-				Category: string(notifpub.CategoryTeam),
+				Category: string(notifpub.CategoryTenant),
 				Channel:  "evil_key",
 				Action:   &notificationsv1.ChannelPreferencePatch_Enabled{Enabled: true},
 			},
@@ -577,30 +577,30 @@ func (f securityE2EFixture) assertNotificationsHardening(t *testing.T, userB har
 	})
 	harness.AssertCode(t, err, connect.CodeInvalidArgument, notifpub.CodeMandatoryCategory)
 
-	// User B disabling TEAM in_app preference MUST NOT affect User C (actor RLS isolation).
+	// User B disabling TENANT in_app preference MUST NOT affect User C (actor RLS isolation).
 	updatedB, err := notifB.UpdatePreferences(harness.BrowserContext(ctx, userB), &notificationsv1.UpdatePreferencesRequest{
 		Patches: []*notificationsv1.ChannelPreferencePatch{
 			{
-				Category: string(notifpub.CategoryTeam),
+				Category: string(notifpub.CategoryTenant),
 				Channel:  string(notifpub.ChannelInApp),
 				Action:   &notificationsv1.ChannelPreferencePatch_Enabled{Enabled: false},
 			},
 		},
 	})
-	if findChannelEnabled(t, harness.Must(t, updatedB, err).GetPreferences(), string(notifpub.CategoryTeam), string(notifpub.ChannelInApp)) {
-		t.Fatal("User B TEAM/in_app preference remained enabled after disabling")
+	if findChannelEnabled(t, harness.Must(t, updatedB, err).GetPreferences(), string(notifpub.CategoryTenant), string(notifpub.ChannelInApp)) {
+		t.Fatal("User B TENANT/in_app preference remained enabled after disabling")
 	}
 
 	prefsC, err := notifC.GetPreferences(harness.BrowserContext(ctx, userC), &notificationsv1.GetPreferencesRequest{})
-	if !findChannelEnabled(t, harness.Must(t, prefsC, err).GetPreferences(), string(notifpub.CategoryTeam), string(notifpub.ChannelInApp)) {
-		t.Fatal("User C TEAM/in_app preference unexpectedly changed after User B update")
+	if !findChannelEnabled(t, harness.Must(t, prefsC, err).GetPreferences(), string(notifpub.CategoryTenant), string(notifpub.ChannelInApp)) {
+		t.Fatal("User C TENANT/in_app preference unexpectedly changed after User B update")
 	}
 
 	resetB, err := notifB.ResetPreferences(harness.BrowserContext(ctx, userB), &notificationsv1.ResetPreferencesRequest{
-		Category: new(string(notifpub.CategoryTeam)),
+		Category: new(string(notifpub.CategoryTenant)),
 	})
-	if !findChannelEnabled(t, harness.Must(t, resetB, err).GetPreferences(), string(notifpub.CategoryTeam), string(notifpub.ChannelInApp)) {
-		t.Fatal("User B TEAM/in_app preference did not reset to default enabled")
+	if !findChannelEnabled(t, harness.Must(t, resetB, err).GetPreferences(), string(notifpub.CategoryTenant), string(notifpub.ChannelInApp)) {
+		t.Fatal("User B TENANT/in_app preference did not reset to default enabled")
 	}
 }
 

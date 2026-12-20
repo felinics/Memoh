@@ -19,7 +19,7 @@ var reMigrationFileFormat = regexp.MustCompile(`^(\d{14})_[a-z0-9_]+\.sql$`)
 
 type tenantTableState struct {
 	createdFile string
-	hasTeamID   bool
+	hasTenantID bool
 	enableRLS   bool
 	forceRLS    bool
 }
@@ -603,7 +603,7 @@ func verifyTenantForceRLS(groupOrder []string, rlsByGroup map[string]map[string]
 
 		for _, name := range names {
 			st := tables[name]
-			if !st.hasTeamID {
+			if !st.hasTenantID {
 				continue
 			}
 			if !st.enableRLS || !st.forceRLS {
@@ -611,7 +611,7 @@ func verifyTenantForceRLS(groupOrder []string, rlsByGroup map[string]map[string]
 					Check: "check1_tenant_force_rls",
 					File:  st.createdFile,
 					Message: fmt.Sprintf(
-						"tenant table %q (with team_id UUID) must have both ENABLE ROW LEVEL SECURITY and FORCE ROW LEVEL SECURITY (enable=%v, force=%v)",
+						"tenant table %q (with tenant_id UUID) must have both ENABLE ROW LEVEL SECURITY and FORCE ROW LEVEL SECURITY (enable=%v, force=%v)",
 						name, st.enableRLS, st.forceRLS,
 					),
 				})

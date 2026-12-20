@@ -32,7 +32,7 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useScopeLabels } from '#shared/api/scopeContext';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { CredentialScopePicker, resolveExpiryOptionLabel } from '#shared/auth/scopePicker';
-import { useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { useMyTenantsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import {
   PAT_DEFAULT_SCOPES,
@@ -68,19 +68,19 @@ export function PersonalTokensCard() {
   const { lookupScope } = useScopeLabels();
   const queryClient = useQueryClient();
   const patNameId = useId();
-  const patTeamScopeId = useId();
+  const patTenantScopeId = useId();
   const patExpiryId = useId();
   const [renderedAtMs] = useState(() => Date.now());
 
   const siteMetaQuery = useSiteMetaQuery();
   const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
-  const myTeamsQuery = useMyTeamsQuery({ enabled: multiTenant });
+  const myTenantsQuery = useMyTenantsQuery({ enabled: multiTenant });
 
   const [pageToken, setPageToken] = useState('');
   const [patDialogOpen, setPatDialogOpen] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
   const [revealedSecretSource, setRevealedSecretSource] = useState<'create' | 'rotate'>('create');
-  const [scopedTeamId, setScopedTeamId] = useState('');
+  const [scopedTenantId, setScopedTenantId] = useState('');
   const [draftScopes, setDraftScopes] = useState<readonly string[] | null>(null);
   const [scopesTouched, setScopesTouched] = useState(false);
   const [syncedGrantableKey, setSyncedGrantableKey] = useState<string | null>(null);
@@ -114,21 +114,21 @@ export function PersonalTokensCard() {
     placeholderData: keepPreviousData,
   });
 
-  const effectiveScopedTeamId = multiTenant ? scopedTeamId : '';
+  const effectiveScopedTenantId = multiTenant ? scopedTenantId : '';
 
   const grantableScopesQuery = useQuery({
-    queryKey: portalQueryKeys.grantableScopes(CredentialKind.PERSONAL_ACCESS_TOKEN, effectiveScopedTeamId),
+    queryKey: portalQueryKeys.grantableScopes(CredentialKind.PERSONAL_ACCESS_TOKEN, effectiveScopedTenantId),
     queryFn: () =>
       credentialClient.getGrantableScopes({
         kind: CredentialKind.PERSONAL_ACCESS_TOKEN,
-        scopedTeamId: effectiveScopedTeamId,
+        scopedTenantId: effectiveScopedTenantId,
       }),
     enabled: patDialogOpen && !revealedSecret,
   });
 
   const grantableScopes = grantableScopesQuery.data?.scopes ?? [];
   const defaultScopes = computeDefaultScopes(grantableScopes, PAT_DEFAULT_SCOPES);
-  const grantableKey = grantableScopesQuery.data ? `${effectiveScopedTeamId}:${grantableScopes.join(',')}` : null;
+  const grantableKey = grantableScopesQuery.data ? `${effectiveScopedTenantId}:${grantableScopes.join(',')}` : null;
   if (grantableKey !== null && grantableKey !== syncedGrantableKey) {
     setSyncedGrantableKey(grantableKey);
     if (draftScopes !== null) {
@@ -148,24 +148,24 @@ export function PersonalTokensCard() {
     mutationFn: ({
       values,
       scopes,
-      teamId,
+      tenantId,
     }: {
       readonly values: CreatePatFormValues;
       readonly scopes: string[];
-      readonly teamId: string;
+      readonly tenantId: string;
     }) => {
       const expiresAt = computeExpiryTimestamp(values.expiry);
       return credentialClient.createPersonalAccessToken({
         name: values.name,
         scopes,
         ...(expiresAt ? { expiresAt } : {}),
-        ...(teamId ? { scopedTeamId: teamId } : {}),
+        ...(tenantId ? { scopedTenantId: tenantId } : {}),
       });
     },
     onSuccess(resp) {
       setRevealedSecret(resp.rawToken);
       reset({ name: '', expiry: '90d' });
-      setScopedTeamId('');
+      setScopedTenantId('');
       setDraftScopes(null);
       setScopesTouched(false);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.patsRoot });
@@ -231,22 +231,22 @@ export function PersonalTokensCard() {
   const prevPageToken = patsQuery.data?.prevPageToken ?? '';
   const rowBusy = rotatePatMutation.isPending || revokePatMutation.isPending;
 
-  const teams = myTeamsQuery.data?.items ?? [];
-  const teamNamesById = new Map<string, string>();
-  for (const entry of teams) {
-    const team = entry.team;
-    if (team?.id) {
-      teamNamesById.set(team.id, team.displayName || team.slug || team.id);
+  const tenants = myTenantsQuery.data?.items ?? [];
+  const tenantNamesById = new Map<string, string>();
+  for (const entry of tenants) {
+    const tenant = entry.tenant;
+    if (tenant?.id) {
+      tenantNamesById.set(tenant.id, tenant.displayName || tenant.slug || tenant.id);
     }
   }
 
-  const teamScopeOptions = [
-    { value: '', label: m.credential_teamScopeAll() },
-    ...teams
-      .filter((entry) => Boolean(entry.team?.id))
+  const tenantScopeOptions = [
+    { value: '', label: m.credential_tenantScopeAll() },
+    ...tenants
+      .filter((entry) => Boolean(entry.tenant?.id))
       .map((entry) => ({
-        value: entry.team?.id ?? '',
-        label: entry.team?.displayName || entry.team?.slug || entry.team?.id || '',
+        value: entry.tenant?.id ?? '',
+        label: entry.tenant?.displayName || entry.tenant?.slug || entry.tenant?.id || '',
       })),
   ];
 
@@ -266,7 +266,7 @@ export function PersonalTokensCard() {
     setRevealedSecretSource('create');
     setRevealedSecret(null);
     reset({ name: '', expiry: '90d' });
-    setScopedTeamId('');
+    setScopedTenantId('');
     setDraftScopes(null);
     setScopesTouched(false);
     setSyncedGrantableKey(null);
@@ -281,7 +281,7 @@ export function PersonalTokensCard() {
       setScopesTouched(true);
       return;
     }
-    createPatMutation.mutate({ values, scopes: effectiveScopes, teamId: effectiveScopedTeamId });
+    createPatMutation.mutate({ values, scopes: effectiveScopes, tenantId: effectiveScopedTenantId });
   }
 
   return (
@@ -360,8 +360,8 @@ export function PersonalTokensCard() {
                   const expiryText = pat.expiresAt
                     ? m.credential_expiresOn({ date: formatDate(pat.expiresAt, locale) })
                     : m.credential_expiryNever();
-                  const scopedTeamName = pat.scopedTeamId
-                    ? (teamNamesById.get(pat.scopedTeamId) ?? pat.scopedTeamId)
+                  const scopedTenantName = pat.scopedTenantId
+                    ? (tenantNamesById.get(pat.scopedTenantId) ?? pat.scopedTenantId)
                     : null;
                   const { visible, overflowCount } = summarizeVisibleScopes(pat.scopes);
                   const rotatingThis =
@@ -385,8 +385,8 @@ export function PersonalTokensCard() {
                           <Badge tone={statusTone} data-sentry-unmask="">
                             {statusLabel}
                           </Badge>
-                          {scopedTeamName && (
-                            <Badge tone="accent">{m.credential_teamScopeLocked({ team: scopedTeamName })}</Badge>
+                          {scopedTenantName && (
+                            <Badge tone="accent">{m.credential_tenantScopeLocked({ tenant: scopedTenantName })}</Badge>
                           )}
                         </span>
                       }
@@ -563,19 +563,19 @@ export function PersonalTokensCard() {
 
               {multiTenant && (
                 <FieldStack
-                  label={<span data-sentry-unmask="">{m.credential_teamScopeLabel()}</span>}
-                  htmlFor={patTeamScopeId}
+                  label={<span data-sentry-unmask="">{m.credential_tenantScopeLabel()}</span>}
+                  htmlFor={patTenantScopeId}
                 >
-                  {myTeamsQuery.isPending ? (
+                  {myTenantsQuery.isPending ? (
                     <Skeleton className="h-9 w-full" />
                   ) : (
                     <Select
-                      id={patTeamScopeId}
-                      aria-label={m.credential_teamScopeLabel()}
-                      value={scopedTeamId}
+                      id={patTenantScopeId}
+                      aria-label={m.credential_tenantScopeLabel()}
+                      value={scopedTenantId}
                       disabled={createPatMutation.isPending}
-                      options={teamScopeOptions}
-                      onValueChange={setScopedTeamId}
+                      options={tenantScopeOptions}
+                      onValueChange={setScopedTenantId}
                     />
                   )}
                 </FieldStack>

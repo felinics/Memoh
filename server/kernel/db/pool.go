@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	gucTeamID   = "app.team_id"
+	gucTenantID = "app.tenant_id"
 	gucGlobalTx = "app.global_tx"
 	gucActorID  = "app.actor_id"
 )
@@ -33,11 +33,11 @@ var (
 )
 
 type scopedGUCSnapshot struct {
-	customNames         []string
-	allNames            []string
-	scopeResetSQL       string
-	teamScopeReadSQL    string
-	teamScopeRestoreSQL string
+	customNames           []string
+	allNames              []string
+	scopeResetSQL         string
+	tenantScopeReadSQL    string
+	tenantScopeRestoreSQL string
 }
 
 // Pool wraps a *pgxpool.Pool without exposing raw Exec/Query methods outside kernel/db/raw.
@@ -156,7 +156,7 @@ func buildPoolGUCSnapshot(extraNames []string) (*scopedGUCSnapshot, error) {
 		if !scopedGUCRegex.MatchString(name) {
 			return nil, fmt.Errorf("%w: %q must match ^app\\.[a-z][a-z0-9_]{1,62}$", ErrInvalidScopedGUC, name)
 		}
-		if name == gucTeamID || name == gucGlobalTx || name == gucActorID {
+		if name == gucTenantID || name == gucGlobalTx || name == gucActorID {
 			continue
 		}
 		if _, dup := seen[name]; dup {
@@ -174,12 +174,12 @@ func buildPoolGUCSnapshot(extraNames []string) (*scopedGUCSnapshot, error) {
 
 func buildScopedGUCSnapshot(customNames []string) *scopedGUCSnapshot {
 	allNames := make([]string, 0, 3+len(customNames))
-	allNames = append(allNames, gucTeamID, gucGlobalTx, gucActorID)
+	allNames = append(allNames, gucTenantID, gucGlobalTx, gucActorID)
 	allNames = append(allNames, customNames...)
 
 	resetParts := make([]string, 0, len(allNames))
 	resetParts = append(resetParts,
-		fmt.Sprintf("set_config('%s', $1, true)", gucTeamID),
+		fmt.Sprintf("set_config('%s', $1, true)", gucTenantID),
 		fmt.Sprintf("set_config('%s', $2, true)", gucGlobalTx),
 		fmt.Sprintf("set_config('%s', $3, true)", gucActorID),
 	)
@@ -195,11 +195,11 @@ func buildScopedGUCSnapshot(customNames []string) *scopedGUCSnapshot {
 	}
 
 	return &scopedGUCSnapshot{
-		customNames:         slices.Clone(customNames),
-		allNames:            allNames,
-		scopeResetSQL:       "SELECT " + strings.Join(resetParts, ", "),
-		teamScopeReadSQL:    "SELECT " + strings.Join(readParts, ", "),
-		teamScopeRestoreSQL: "SELECT " + strings.Join(restoreParts, ", "),
+		customNames:           slices.Clone(customNames),
+		allNames:              allNames,
+		scopeResetSQL:         "SELECT " + strings.Join(resetParts, ", "),
+		tenantScopeReadSQL:    "SELECT " + strings.Join(readParts, ", "),
+		tenantScopeRestoreSQL: "SELECT " + strings.Join(restoreParts, ", "),
 	}
 }
 

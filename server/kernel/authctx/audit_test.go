@@ -210,54 +210,54 @@ func TestAuditReasonAndInputViolations(t *testing.T) {
 	_ = apperrtest.RequireViolation(t, missingErr, "target_id", apperr.ViolationRequired)
 }
 
-func TestResolveTeamAuditActorAndEnrichMetadata(t *testing.T) {
+func TestResolveTenantAuditActorAndEnrichMetadata(t *testing.T) {
 	t.Parallel()
 
 	fallbackUserID := uuid.NewV7()
 	sessionUserID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	keyID := uuid.NewV7()
 	patID := uuid.NewV7()
 
 	// 1. No AuthContext falls back to customer + fallbackActorID without touching metadata.
 	origMeta := map[string]any{"k": "v"}
-	noCtxActor := authctx.ResolveTeamAuditActor(t.Context(), fallbackUserID)
+	noCtxActor := authctx.ResolveTenantAuditActor(t.Context(), fallbackUserID)
 	if noCtxActor.ActorType != string(authctx.PlaneCustomer) || noCtxActor.ActorID != fallbackUserID || noCtxActor.CredentialKind != "" || noCtxActor.OwnerUserID != uuid.Nil() {
 		t.Fatalf("unexpected fallback actor: %+v", noCtxActor)
 	}
-	if got := authctx.EnrichTeamAuditMetadata(origMeta, noCtxActor, nil); len(got) != 1 || got["k"] != "v" {
+	if got := authctx.EnrichTenantAuditMetadata(origMeta, noCtxActor, nil); len(got) != 1 || got["k"] != "v" {
 		t.Fatalf("customer metadata should remain unchanged: %+v", got)
 	}
 
 	// 2. Customer browser session preserves customer actor type and user UUID.
-	custCtx := authctxtest.WithCustomer(t.Context(), sessionUserID, teamID)
-	custActor := authctx.ResolveTeamAuditActor(custCtx, uuid.Nil())
+	custCtx := authctxtest.WithCustomer(t.Context(), sessionUserID, tenantID)
+	custActor := authctx.ResolveTenantAuditActor(custCtx, uuid.Nil())
 	if custActor.ActorType != string(authctx.PlaneCustomer) || custActor.ActorID != sessionUserID || custActor.OwnerUserID != uuid.Nil() {
 		t.Fatalf("unexpected customer session actor: %+v", custActor)
 	}
 
-	// 3. Team API Key emits machine actor with key UUID and credential_kind="team_api_key".
+	// 3. Tenant API Key emits machine actor with key UUID and credential_kind="tenant_api_key".
 	keyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTeamAPIKey,
+		CredentialKind: authctx.CredentialTenantAPIKey,
 		CredentialID:   typeid.FromUUID[testCredPrefix](keyID).String(),
 		ActorID:        keyID,
-		TeamID:         teamID,
+		TenantID:       tenantID,
 	})
-	keyActor := authctx.ResolveTeamAuditActor(keyCtx, fallbackUserID)
+	keyActor := authctx.ResolveTenantAuditActor(keyCtx, fallbackUserID)
 	if keyActor.ActorType != string(authctx.PlaneMachine) || keyActor.ActorID != keyID ||
-		keyActor.CredentialKind != authctx.CredentialTeamAPIKey || keyActor.OwnerUserID != uuid.Nil() {
-		t.Fatalf("unexpected team API key actor: %+v", keyActor)
+		keyActor.CredentialKind != authctx.CredentialTenantAPIKey || keyActor.OwnerUserID != uuid.Nil() {
+		t.Fatalf("unexpected tenant API key actor: %+v", keyActor)
 	}
-	keyMeta := authctx.EnrichTeamAuditMetadata(origMeta, keyActor, nil)
-	if keyMeta["credential_kind"] != string(authctx.CredentialTeamAPIKey) || keyMeta["k"] != "v" {
-		t.Fatalf("unexpected team API key metadata: %+v", keyMeta)
+	keyMeta := authctx.EnrichTenantAuditMetadata(origMeta, keyActor, nil)
+	if keyMeta["credential_kind"] != string(authctx.CredentialTenantAPIKey) || keyMeta["k"] != "v" {
+		t.Fatalf("unexpected tenant API key metadata: %+v", keyMeta)
 	}
 	if _, hasOwner := keyMeta["owner_user_id"]; hasOwner {
-		t.Fatalf("team API key metadata must not include owner_user_id: %+v", keyMeta)
+		t.Fatalf("tenant API key metadata must not include owner_user_id: %+v", keyMeta)
 	}
 	if _, mutated := origMeta["credential_kind"]; mutated {
-		t.Fatalf("EnrichTeamAuditMetadata must not mutate caller metadata map: %+v", origMeta)
+		t.Fatalf("EnrichTenantAuditMetadata must not mutate caller metadata map: %+v", origMeta)
 	}
 
 	// 4. PAT emits machine actor with PAT UUID, credential_kind="pat", and formatted owner_user_id.
@@ -266,15 +266,15 @@ func TestResolveTeamAuditActorAndEnrichMetadata(t *testing.T) {
 		CredentialKind: authctx.CredentialPAT,
 		CredentialID:   typeid.FromUUID[testCredPrefix](patID).String(),
 		ActorID:        sessionUserID,
-		TeamID:         teamID,
+		TenantID:       tenantID,
 	})
-	patActor := authctx.ResolveTeamAuditActor(patCtx, sessionUserID)
+	patActor := authctx.ResolveTenantAuditActor(patCtx, sessionUserID)
 	if patActor.ActorType != string(authctx.PlaneMachine) || patActor.ActorID != patID ||
 		patActor.CredentialKind != authctx.CredentialPAT || patActor.OwnerUserID != sessionUserID {
 		t.Fatalf("unexpected PAT actor: %+v", patActor)
 	}
 	wantOwnerID := typeid.FromUUID[testActorPrefix](sessionUserID).String()
-	patMeta := authctx.EnrichTeamAuditMetadata(nil, patActor, func(u uuid.UUID) string {
+	patMeta := authctx.EnrichTenantAuditMetadata(nil, patActor, func(u uuid.UUID) string {
 		return typeid.FromUUID[testActorPrefix](u).String()
 	})
 	if patMeta["credential_kind"] != string(authctx.CredentialPAT) || patMeta["owner_user_id"] != wantOwnerID {
@@ -287,17 +287,17 @@ func TestResolveTeamAuditActorAndEnrichMetadata(t *testing.T) {
 		CredentialKind: authctx.CredentialPAT,
 		CredentialID:   patID.String(),
 		ActorID:        sessionUserID,
-		TeamID:         teamID,
+		TenantID:       tenantID,
 	})
-	bareActor := authctx.ResolveTeamAuditActor(bareUUIDCtx, fallbackUserID)
+	bareActor := authctx.ResolveTenantAuditActor(bareUUIDCtx, fallbackUserID)
 	if bareActor.ActorType != string(authctx.PlaneMachine) || bareActor.ActorID != sessionUserID || bareActor.OwnerUserID != uuid.Nil() {
 		t.Fatalf("expected bare UUID CredentialID to be ignored in favor of ActorID, got %+v", bareActor)
 	}
 
 	// 6. Machine AuthContext without CredentialID falls back to ac.ActorID.
-	noCredIDCtx := authctxtest.WithMachine(t.Context(), keyID, teamID, authctx.CredentialTeamAPIKey)
-	noCredActor := authctx.ResolveTeamAuditActor(noCredIDCtx, fallbackUserID)
-	if noCredActor.ActorType != string(authctx.PlaneMachine) || noCredActor.ActorID != keyID || noCredActor.CredentialKind != authctx.CredentialTeamAPIKey {
+	noCredIDCtx := authctxtest.WithMachine(t.Context(), keyID, tenantID, authctx.CredentialTenantAPIKey)
+	noCredActor := authctx.ResolveTenantAuditActor(noCredIDCtx, fallbackUserID)
+	if noCredActor.ActorType != string(authctx.PlaneMachine) || noCredActor.ActorID != keyID || noCredActor.CredentialKind != authctx.CredentialTenantAPIKey {
 		t.Fatalf("unexpected machine fallback actor: %+v", noCredActor)
 	}
 }

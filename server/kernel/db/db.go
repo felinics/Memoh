@@ -29,8 +29,8 @@ const (
 var (
 	// ErrNestedTx is returned when a Within* runner is called inside an active transaction.
 	ErrNestedTx = errors.New("db: nested transaction is not allowed")
-	// ErrInvalidTeamID is returned when a team-scoped transaction or scope is requested with a nil TeamID.
-	ErrInvalidTeamID = errors.New("db: team ID must not be nil")
+	// ErrInvalidTenantID is returned when a tenant-scoped transaction or scope is requested with a nil TenantID.
+	ErrInvalidTenantID = errors.New("db: tenant ID must not be nil")
 	// ErrInvalidActorID is returned when an actor-scoped read or scope is requested with a nil ActorID.
 	ErrInvalidActorID = errors.New("db: actor ID must not be nil")
 	// ErrInvalidScopedGUC is returned when a configured ExtraResetGUCs name violates ^app\.[a-z][a-z0-9_]{1,62}$.
@@ -40,20 +40,20 @@ var (
 )
 
 type (
-	// Tx is an opaque read-write team-scoped FORCE RLS transaction token.
+	// Tx is an opaque read-write tenant-scoped FORCE RLS transaction token.
 	Tx = raw.Tx
 	// GlobalTx is an opaque read-write transaction token for non-RLS global tables.
 	GlobalTx = raw.GlobalTx
 	// WriteTx is satisfied exclusively by active read-write transactions (Tx and GlobalTx), never bare *Pool.
 	WriteTx = raw.WriteTx
-	// Reader is satisfied exclusively by team-scoped Tx and read-only team transaction tokens.
+	// Reader is satisfied exclusively by tenant-scoped Tx and read-only tenant transaction tokens.
 	Reader = raw.Reader
-	// GlobalReader is satisfied by *Pool, GlobalHandle, GlobalTx, Tx, and read-only team/global/system transaction tokens.
+	// GlobalReader is satisfied by *Pool, GlobalHandle, GlobalTx, Tx, and read-only tenant/global/system transaction tokens.
 	GlobalReader = raw.GlobalReader
 	// GlobalExec is satisfied by *Pool, GlobalHandle, GlobalTx, and Tx for auto-commit-safe non-RLS writes.
 	GlobalExec = raw.GlobalExec
 	// ScopedReader is satisfied exclusively by Tx and GlobalTx tokens for read-only global queries and
-	// temporary read-only team scope switching via WithTeamReadScope without exposing write methods.
+	// temporary read-only tenant scope switching via WithTenantReadScope without exposing write methods.
 	ScopedReader = raw.ScopedReader
 )
 
@@ -72,17 +72,17 @@ type TxOptions struct {
 	StatementTimeout time.Duration
 }
 
-// TeamTransactor is the minimal port domain services depend on for team-scoped FORCE RLS operations.
-type TeamTransactor interface {
-	// WithinTeamTx executes fn inside a read-write team-scoped FORCE RLS transaction.
-	WithinTeamTx(ctx context.Context, teamID uuid.UUID, opts *TxOptions, fn func(ctx context.Context, tx Tx) error) error
-	// WithinTeamRead executes fn inside a read-only team-scoped FORCE RLS transaction.
-	WithinTeamRead(ctx context.Context, teamID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
+// TenantTransactor is the minimal port domain services depend on for tenant-scoped FORCE RLS operations.
+type TenantTransactor interface {
+	// WithinTenantTx executes fn inside a read-write tenant-scoped FORCE RLS transaction.
+	WithinTenantTx(ctx context.Context, tenantID uuid.UUID, opts *TxOptions, fn func(ctx context.Context, tx Tx) error) error
+	// WithinTenantRead executes fn inside a read-only tenant-scoped FORCE RLS transaction.
+	WithinTenantRead(ctx context.Context, tenantID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
 }
 
 // GlobalReadRunner executes read-only global transactions with app.global_tx='on' and optional isolation level (e.g. IsoRepeatableRead).
 type GlobalReadRunner interface {
-	// WithinGlobalRead executes fn inside a READ ONLY transaction with app.team_id cleared and app.global_tx='on'.
+	// WithinGlobalRead executes fn inside a READ ONLY transaction with app.tenant_id cleared and app.global_tx='on'.
 	WithinGlobalRead(ctx context.Context, opts *TxOptions, fn func(ctx context.Context, r GlobalReader) error) error
 }
 
@@ -106,9 +106,9 @@ type GlobalTransactor interface {
 	WithinGlobalTx(ctx context.Context, opts *TxOptions, fn func(ctx context.Context, tx GlobalTx) error) error
 }
 
-// Transactor combines team-scoped transactions, global transactions, actor reads, and non-RLS global reads (implemented by *Pool).
+// Transactor combines tenant-scoped transactions, global transactions, actor reads, and non-RLS global reads (implemented by *Pool).
 type Transactor interface {
-	TeamTransactor
+	TenantTransactor
 	GlobalTransactor
 	ActorReadRunner
 	GlobalReader
@@ -138,8 +138,8 @@ type (
 		reader GlobalReader
 	}
 
-	singleTeamReadRunner interface {
-		singleTeamRead(ctx context.Context, teamID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
+	singleTenantReadRunner interface {
+		singleTenantRead(ctx context.Context, tenantID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
 	}
 	singleActorReadRunner interface {
 		singleActorRead(ctx context.Context, actorID uuid.UUID, fn func(ctx context.Context, r GlobalReader) error) error
@@ -149,19 +149,19 @@ type (
 	}
 )
 
-// SingleTeamRead executes a single-statement READ ONLY team-scoped FORCE RLS query.
+// SingleTenantRead executes a single-statement READ ONLY tenant-scoped FORCE RLS query.
 // When tx is backed by *Pool, BEGIN READ ONLY, scope set_config, the query, and COMMIT are pipelined
 // into a single network round trip; attempting a second SQL statement returns ErrSingleQueryReadExceeded.
-func SingleTeamRead(
+func SingleTenantRead(
 	ctx context.Context,
-	tx TeamTransactor,
-	teamID uuid.UUID,
+	tx TenantTransactor,
+	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	if sr, ok := tx.(singleTeamReadRunner); ok {
-		return sr.singleTeamRead(ctx, teamID, fn)
+	if sr, ok := tx.(singleTenantReadRunner); ok {
+		return sr.singleTenantRead(ctx, tenantID, fn)
 	}
-	return tx.WithinTeamRead(ctx, teamID, fn)
+	return tx.WithinTenantRead(ctx, tenantID, fn)
 }
 
 // SingleActorRead executes a single-statement READ ONLY actor-scoped FORCE RLS query in one DB round trip

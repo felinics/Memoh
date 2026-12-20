@@ -206,7 +206,7 @@ func (q *Queries) GetSessionByID(ctx context.Context, db DBTX, arg GetSessionByI
 }
 
 const insertAuthSecurityEvent = `-- name: InsertAuthSecurityEvent :exec
-INSERT INTO public.iam_auth_security_events (id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_team_id,
+INSERT INTO public.iam_auth_security_events (id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_tenant_id,
                                       action, target_type, target_id, outcome, ip_masked, user_agent_summary, reason,
                                       request_id, trace_id, metadata)
 VALUES ($1, $2, $3, $4, $5,
@@ -221,7 +221,7 @@ type InsertAuthSecurityEventParams struct {
 	ActorType           string
 	ActorID             *uuid.UUID
 	ImpersonatorStaffID *uuid.UUID
-	ContextTeamID       *uuid.UUID
+	ContextTenantID     *uuid.UUID
 	Action              string
 	TargetType          string
 	TargetID            string
@@ -241,7 +241,7 @@ func (q *Queries) InsertAuthSecurityEvent(ctx context.Context, db DBTX, arg Inse
 		arg.ActorType,
 		arg.ActorID,
 		arg.ImpersonatorStaffID,
-		arg.ContextTeamID,
+		arg.ContextTenantID,
 		arg.Action,
 		arg.TargetType,
 		arg.TargetID,
@@ -494,39 +494,39 @@ func (q *Queries) ResolveSession(ctx context.Context, db DBTX, tokenSha256 []byt
 	return i, err
 }
 
-const resolveSessionWithTeam = `-- name: ResolveSessionWithTeam :one
+const resolveSessionWithTenant = `-- name: ResolveSessionWithTenant :one
 SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
        u.status AS user_status,
-       coalesce(t.status, '')::text AS team_status,
-       t.suspended_at AS team_suspended_at,
-       coalesce(m.role, '')::text AS team_role
+       coalesce(t.status, '')::text AS tenant_status,
+       t.suspended_at AS tenant_suspended_at,
+       coalesce(m.role, '')::text AS tenant_role
 FROM public.iam_sessions AS s
 JOIN public.iam_users AS u ON u.id = s.user_id
-LEFT JOIN public.iam_teams AS t ON t.id = $1
-LEFT JOIN public.iam_team_members AS m ON m.team_id = $1 AND m.user_id = s.user_id
+LEFT JOIN public.iam_tenants AS t ON t.id = $1
+LEFT JOIN public.iam_tenant_members AS m ON m.tenant_id = $1 AND m.user_id = s.user_id
 WHERE s.token_sha256 = $2
 `
 
-type ResolveSessionWithTeamParams struct {
-	TeamID      uuid.UUID
+type ResolveSessionWithTenantParams struct {
+	TenantID    uuid.UUID
 	TokenSha256 []byte
 }
 
-type ResolveSessionWithTeamRow struct {
-	ID              uuid.UUID
-	UserID          uuid.UUID
-	LastSeenAt      time.Time
-	ExpiresAt       time.Time
-	RevokedAt       *time.Time
-	UserStatus      string
-	TeamStatus      string
-	TeamSuspendedAt *time.Time
-	TeamRole        string
+type ResolveSessionWithTenantRow struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	RevokedAt         *time.Time
+	UserStatus        string
+	TenantStatus      string
+	TenantSuspendedAt *time.Time
+	TenantRole        string
 }
 
-func (q *Queries) ResolveSessionWithTeam(ctx context.Context, db DBTX, arg ResolveSessionWithTeamParams) (ResolveSessionWithTeamRow, error) {
-	row := db.QueryRow(ctx, resolveSessionWithTeam, arg.TeamID, arg.TokenSha256)
-	var i ResolveSessionWithTeamRow
+func (q *Queries) ResolveSessionWithTenant(ctx context.Context, db DBTX, arg ResolveSessionWithTenantParams) (ResolveSessionWithTenantRow, error) {
+	row := db.QueryRow(ctx, resolveSessionWithTenant, arg.TenantID, arg.TokenSha256)
+	var i ResolveSessionWithTenantRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -534,9 +534,9 @@ func (q *Queries) ResolveSessionWithTeam(ctx context.Context, db DBTX, arg Resol
 		&i.ExpiresAt,
 		&i.RevokedAt,
 		&i.UserStatus,
-		&i.TeamStatus,
-		&i.TeamSuspendedAt,
-		&i.TeamRole,
+		&i.TenantStatus,
+		&i.TenantSuspendedAt,
+		&i.TenantRole,
 	)
 	return i, err
 }

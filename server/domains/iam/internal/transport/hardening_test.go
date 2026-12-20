@@ -29,32 +29,32 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
 
-func TestTransferTeamOwnershipForbidsPATAndAllowsBrowserSession(t *testing.T) {
+func TestTransferTenantOwnershipForbidsPATAndAllowsBrowserSession(t *testing.T) {
 	t.Parallel()
 
 	stub := &stubTransportService{}
 	h := transport.New(stub.services(nil), transport.Options{})
 
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	ownerID := public.NewUserID()
 	targetID := public.NewUserID()
-	browserAC := authctxtest.Customer(ownerID.UUID(), teamID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
+	browserAC := authctxtest.Customer(ownerID.UUID(), tenantID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
 	browserAC.SessionID = public.NewSessionID().String()
 	srv := rpckittest.NewEdgeServer(
 		t,
 		h.RegisterPublic,
 		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
 		rpckittest.WithHeaderAuth("Authorization", map[string]authctx.AuthContext{
-			"Bearer pat":     authctxtest.Machine(ownerID.UUID(), teamID.UUID(), authctx.CredentialPAT, public.PermissionsForRole(public.RoleOwner)...),
+			"Bearer pat":     authctxtest.Machine(ownerID.UUID(), tenantID.UUID(), authctx.CredentialPAT, public.PermissionsForRole(public.RoleOwner)...),
 			"Bearer browser": browserAC,
 		}),
 	)
 
-	client := iamv1connect.NewTeamServiceClient(srv.ConnectClient())
+	client := iamv1connect.NewTenantServiceClient(srv.ConnectClient())
 
 	patCtx, patInfo := connect.NewClientContext(t.Context())
 	patInfo.RequestHeader().Set("Authorization", "Bearer pat")
-	_, err := client.TransferTeamOwnership(patCtx, &iamv1.TransferTeamOwnershipRequest{UserId: targetID.String()})
+	_, err := client.TransferTenantOwnership(patCtx, &iamv1.TransferTenantOwnershipRequest{UserId: targetID.String()})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
 	if stub.transferCalls != 0 {
 		t.Fatalf("expected 0 service calls for PAT, got %d", stub.transferCalls)
@@ -62,9 +62,9 @@ func TestTransferTeamOwnershipForbidsPATAndAllowsBrowserSession(t *testing.T) {
 
 	browserCtx, browserInfo := connect.NewClientContext(t.Context())
 	browserInfo.RequestHeader().Set("Authorization", "Bearer browser")
-	resp, err := client.TransferTeamOwnership(browserCtx, &iamv1.TransferTeamOwnershipRequest{UserId: targetID.String()})
+	resp, err := client.TransferTenantOwnership(browserCtx, &iamv1.TransferTenantOwnershipRequest{UserId: targetID.String()})
 	if err != nil || resp.GetMember().GetUserId() != targetID.String() || stub.transferCalls != 1 {
-		t.Fatalf("browser TransferTeamOwnership failed: resp=%+v calls=%d err=%v", resp, stub.transferCalls, err)
+		t.Fatalf("browser TransferTenantOwnership failed: resp=%+v calls=%d err=%v", resp, stub.transferCalls, err)
 	}
 }
 
@@ -540,7 +540,7 @@ func TestSignupCeremonyCookiesRedirectAndRetryablePreservation(t *testing.T) {
 	}
 
 	userID := public.NewUserID()
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	stub := &stubTransportService{
 		loginResult: public.LoginResult{
 			Outcome:      public.AuthOutcomeSignupRequired,
@@ -555,7 +555,7 @@ func TestSignupCeremonyCookiesRedirectAndRetryablePreservation(t *testing.T) {
 		pendingSignup: public.PendingSignup{
 			Email:      "signup@example.com",
 			AuthMethod: "EMAIL_OTP",
-			TeamMode:   public.SignupTeamModeCreatePersonal,
+			TenantMode: public.SignupTenantModeCreatePersonal,
 			ReturnTo:   "/dashboard",
 			RequiredLegalDocuments: []public.LegalDocument{
 				{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
@@ -566,7 +566,7 @@ func TestSignupCeremonyCookiesRedirectAndRetryablePreservation(t *testing.T) {
 			LoginResult: public.LoginResult{
 				Outcome:      public.AuthOutcomeAuthenticated,
 				User:         public.User{ID: userID, Email: "signup@example.com", DisplayName: "Signup User", Status: public.UserActive},
-				Teams:        []public.Membership{{Team: public.Team{ID: teamID, Slug: "personal", DisplayName: "Personal", Status: public.TeamActive}, Member: public.TeamMember{TeamID: teamID, UserID: userID, Role: public.RoleOwner}}},
+				Tenants:      []public.Membership{{Tenant: public.Tenant{ID: tenantID, Slug: "personal", DisplayName: "Personal", Status: public.TenantActive}, Member: public.TenantMember{TenantID: tenantID, UserID: userID, Role: public.RoleOwner}}},
 				Session:      public.Session{ID: uuid.NewV7(), UserID: userID, ExpiresAt: time.Now().UTC().Add(time.Hour)},
 				SessionToken: sessionTok,
 			},
@@ -778,11 +778,11 @@ func assertSignupCeremonyCompleteOutcomes(
 	// 4b. CompleteSignup clears cookie on ANY post-GetDel terminal error (even non-allowlisted codes) so no dead cookie remains.
 	stub.lastCompleteSignup = public.CompleteSignupInput{}
 	stub.completeSignupConsumed = true
-	stub.completeSignupErr = apperr.New(apperr.KindPermissionDenied, public.CodeTeamForbidden, "admission rejected")
+	stub.completeSignupErr = apperr.New(apperr.KindPermissionDenied, public.CodeTenantForbidden, "admission rejected")
 	ctxConsumedErr, infoConsumedErr := connect.NewClientContext(t.Context())
 	infoConsumedErr.RequestHeader().Set(httpkit.HeaderCookie, cookieHeader)
 	_, err = authClient.CompleteSignup(ctxConsumedErr, &iamv1.CompleteSignupRequest{})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, public.CodeTeamForbidden)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, public.CodeTenantForbidden)
 	if stub.lastCompleteSignup.SignupTicket != rawTicket {
 		t.Fatalf("CompleteSignup consumed error ticket = %q, want %q", stub.lastCompleteSignup.SignupTicket, rawTicket)
 	}
@@ -856,7 +856,7 @@ func TestCustomerOAuthPreservesReturnToAcrossIntermediateOutcomes(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	const deepReturnTo = "/settings/team?modal=invite&team_id=tm_0195#team.members"
+	const deepReturnTo = "/settings/team?modal=invite&team_id=tnt_0195#team.members"
 
 	cases := []struct {
 		name             string

@@ -2,25 +2,25 @@ import type { GetMeResponse, GetSiteMetaResponse } from '@memoh/api-sdk';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { accountClient, authClient, notificationClient, siteClient, teamClient } from '#shared/api/clients';
+import { accountClient, authClient, notificationClient, siteClient, tenantClient } from '#shared/api/clients';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { describePortalError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
-import { resetPortalTeamQueries } from '#shared/auth/teamLifecycle';
+import { resetPortalTenantQueries } from '#shared/auth/tenantLifecycle';
 import { getMessages } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import {
-  getActiveTeamId,
-  getActiveTeamUserId,
-  selectDefaultTeamId,
-  setActiveTeamId,
-  stripExplicitTeamIdFromLocation,
-  useActiveTeamId,
-} from '#shared/session/teamStore';
+  getActiveTenantId,
+  getActiveTenantUserId,
+  selectDefaultTenantId,
+  setActiveTenantId,
+  stripExplicitTenantIdFromLocation,
+  useActiveTenantId,
+} from '#shared/session/tenantStore';
 
 export { portalQueryKeys as authQueryKeys };
 
@@ -42,20 +42,20 @@ export function useMeQuery(options?: { readonly enabled?: boolean }) {
   });
 }
 
-export function useMyTeamsQuery(options?: { readonly enabled?: boolean }) {
+export function useMyTenantsQuery(options?: { readonly enabled?: boolean }) {
   return useQuery({
-    queryKey: portalQueryKeys.myTeams,
-    queryFn: () => teamClient.listMyTeams({ pageSize: 100 }),
+    queryKey: portalQueryKeys.myTenants,
+    queryFn: () => tenantClient.listMyTenants({ pageSize: 100 }),
     enabled: options?.enabled ?? true,
   });
 }
 
-export function useCurrentTeamQuery(options?: { readonly enabled?: boolean }) {
-  const activeTeamId = useActiveTeamId();
+export function useCurrentTenantQuery(options?: { readonly enabled?: boolean }) {
+  const activeTenantId = useActiveTenantId();
   return useQuery({
-    queryKey: portalQueryKeys.currentTeam(activeTeamId),
-    queryFn: () => teamClient.getCurrentTeam({}),
-    enabled: Boolean(activeTeamId) && (options?.enabled ?? true),
+    queryKey: portalQueryKeys.currentTenant(activeTenantId),
+    queryFn: () => tenantClient.getCurrentTenant({}),
+    enabled: Boolean(activeTenantId) && (options?.enabled ?? true),
   });
 }
 
@@ -70,53 +70,53 @@ export function useUnreadCountQuery(options?: { readonly enabled?: boolean }) {
 
 export function usePortalAccess() {
   const siteMetaQuery = useSiteMetaQuery();
-  const teamsQuery = useMyTeamsQuery();
-  const activeTeamId = useActiveTeamId();
+  const tenantsQuery = useMyTenantsQuery();
+  const activeTenantId = useActiveTenantId();
 
   const capabilities = siteMetaQuery.data?.capabilities;
-  const teams = teamsQuery.data?.items ?? [];
+  const tenants = tenantsQuery.data?.items ?? [];
   const activeMembership =
-    teams.find((item) => item.team?.id === activeTeamId) ??
+    tenants.find((item) => item.tenant?.id === activeTenantId) ??
     (() => {
-      const fallbackId = selectDefaultTeamId(teams);
-      return fallbackId ? teams.find((item) => item.team?.id === fallbackId) : undefined;
+      const fallbackId = selectDefaultTenantId(tenants);
+      return fallbackId ? tenants.find((item) => item.tenant?.id === fallbackId) : undefined;
     })();
   const currentRole = activeMembership?.member?.role;
 
   return {
     capabilities,
-    teams,
-    activeTeamId,
+    tenants,
+    activeTenantId,
     activeMembership,
     currentRole,
-    isPending: siteMetaQuery.isPending || teamsQuery.isPending,
+    isPending: siteMetaQuery.isPending || tenantsQuery.isPending,
   };
 }
 
-export interface UseSwitchTeamOptions {
-  readonly onTeamChanged?: (teamId: string) => void;
+export interface UseSwitchTenantOptions {
+  readonly onTenantChanged?: (tenantId: string) => void;
 }
 
-export function useSwitchTeam(options?: UseSwitchTeamOptions) {
+export function useSwitchTenant(options?: UseSwitchTenantOptions) {
   const qc = useQueryClient();
   const lifecycle = usePortalLifecycle();
   const router = useRouter({ warn: false }) as
     | { navigate?: (opts: { href: string; replace?: boolean }) => Promise<void> }
     | undefined;
-  return (nextTeamId: string) => {
-    const normalized = nextTeamId.trim();
+  return (nextTenantId: string) => {
+    const normalized = nextTenantId.trim();
     if (!normalized) return;
 
-    const prevTeamId = getActiveTeamId();
-    const userId = qc.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id ?? getActiveTeamUserId();
+    const prevTenantId = getActiveTenantId();
+    const userId = qc.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id ?? getActiveTenantUserId();
     const capabilities = qc.getQueryData<GetSiteMetaResponse>(portalQueryKeys.siteMeta)?.capabilities;
     const multiTenant = Boolean(capabilities && isMultiTenantDeployment(capabilities));
 
-    setActiveTeamId(normalized, {
+    setActiveTenantId(normalized, {
       userId,
       persistPreference: multiTenant,
     });
-    stripExplicitTeamIdFromLocation(
+    stripExplicitTenantIdFromLocation(
       router?.navigate
         ? (nextHref) => {
             void router.navigate?.({ href: nextHref, replace: true });
@@ -124,10 +124,10 @@ export function useSwitchTeam(options?: UseSwitchTeamOptions) {
         : undefined,
     );
 
-    if (prevTeamId !== normalized) {
-      resetPortalTeamQueries(qc);
-      lifecycle.onTeamChanged?.(normalized);
-      options?.onTeamChanged?.(normalized);
+    if (prevTenantId !== normalized) {
+      resetPortalTenantQueries(qc);
+      lifecycle.onTenantChanged?.(normalized);
+      options?.onTenantChanged?.(normalized);
     }
   };
 }
@@ -158,7 +158,7 @@ export function useLogoutMutation(options?: UseLogoutMutationOptions) {
       }
     },
     async onSuccess() {
-      setActiveTeamId(null);
+      setActiveTenantId(null);
       clearPendingMfaChallenge();
       resetLoginLocaleState('logout');
       setErrorTrackingPrincipal(null);

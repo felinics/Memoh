@@ -17,8 +17,8 @@ import (
 // Deps bundles the narrow dependencies required by the federation service.
 type Deps struct {
 	Users            ports.UserCoreRepository
-	Teams            ports.TeamCoreRepository
-	TeamMembers      ports.TeamMemberRepository
+	Tenants          ports.TenantCoreRepository
+	TenantMembers    ports.TenantMemberRepository
 	OAuth            ports.OAuthRepository
 	Ceremonies       ports.CeremonyStore
 	DeviceAuth       ports.DeviceAuthRepository
@@ -42,8 +42,8 @@ type Deps struct {
 // Service orchestrates customer OAuth/OIDC login and linking and RFC 8628 CLI device authorization.
 type Service struct {
 	users            ports.UserCoreRepository
-	teams            ports.TeamCoreRepository
-	teamMembers      ports.TeamMemberRepository
+	tenants          ports.TenantCoreRepository
+	tenantMembers    ports.TenantMemberRepository
 	oauth            ports.OAuthRepository
 	ceremonies       ports.CeremonyStore
 	deviceAuth       ports.DeviceAuthRepository
@@ -76,8 +76,8 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		users:            d.Users,
-		teams:            d.Teams,
-		teamMembers:      d.TeamMembers,
+		tenants:          d.Tenants,
+		tenantMembers:    d.TenantMembers,
 		oauth:            d.OAuth,
 		ceremonies:       d.Ceremonies,
 		deviceAuth:       d.DeviceAuth,

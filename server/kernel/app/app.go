@@ -89,7 +89,7 @@ type RolePermissionSet struct {
 	StaffRoles map[string][]authctx.Permission
 	// AccountPerms lists account-scoped permissions granted to authenticated customer sessions.
 	AccountPerms []authctx.Permission
-	// SuspendedLifeline lists team-scoped permissions permitted while a tenant is suspended.
+	// SuspendedLifeline lists tenant-scoped permissions permitted while a tenant is suspended.
 	SuspendedLifeline []authctx.Permission
 }
 

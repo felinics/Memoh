@@ -87,7 +87,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 	s := New()
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	owner, recipient := public.NewUserID(), public.NewUserID()
-	team, otherTeam := public.NewTeamID(), public.NewTeamID()
+	tenant, otherTenant := public.NewTenantID(), public.NewTenantID()
 	email := recipient.String() + "@example.test"
 	issuer := public.User{ID: owner, Email: owner.String() + "@example.test", DisplayName: "Owner User", CreatedAt: at}
 	_, err = s.InsertUserGlobal(ctx, pool, issuer)
@@ -98,36 +98,36 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		t.Fatalf("incorrect normalized email/status/locale: %+v", user)
 	}
 	for _, fixture := range []struct {
-		teamID public.TeamID
-		userID public.UserID
-	}{{team, owner}, {otherTeam, recipient}} {
-		mustSucceed(t, pool.WithinTeamTx(ctx, fixture.teamID.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
-			_, err := s.InsertTeam(ctx, tx, public.Team{ID: fixture.teamID, Slug: fixture.teamID.String(), DisplayName: "Team " + fixture.teamID.String()[:8], CreatedBy: fixture.userID, CreatedAt: at})
+		tenantID public.TenantID
+		userID   public.UserID
+	}{{tenant, owner}, {otherTenant, recipient}} {
+		mustSucceed(t, pool.WithinTenantTx(ctx, fixture.tenantID.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
+			_, err := s.InsertTenant(ctx, tx, public.Tenant{ID: fixture.tenantID, Slug: fixture.tenantID.String(), DisplayName: "Tenant " + fixture.tenantID.String()[:8], CreatedBy: fixture.userID, CreatedAt: at})
 			if err != nil {
 				return err
 			}
-			_, err = s.InsertTeamMember(ctx, tx, public.TeamMember{TeamID: fixture.teamID, UserID: fixture.userID, Role: public.RoleOwner, JoinedAt: at})
+			_, err = s.InsertTenantMember(ctx, tx, public.TenantMember{TenantID: fixture.tenantID, UserID: fixture.userID, Role: public.RoleOwner, JoinedAt: at})
 			return err
 		}))
 	}
 
 	t.Run("actor and digest scopes", func(t *testing.T) {
 		ctx := t.Context()
-		inv := public.TeamInvitation{
-			ID: public.NewTeamInvitationID(), TeamID: team, EmailNormalized: email,
+		inv := public.TenantInvitation{
+			ID: public.NewTenantInvitationID(), TenantID: tenant, EmailNormalized: email,
 			Role: public.RoleMember, InvitedByUserID: owner, ExpiresAt: at.Add(time.Hour), CreatedAt: at,
 		}
-		key := public.TeamAPIKey{
-			ID: uuid.NewV7(), TeamID: team, Name: "test key", KeyPrefix: "test", Scopes: []string{string(public.PermTeamRead)},
+		key := public.TenantAPIKey{
+			ID: uuid.NewV7(), TenantID: tenant, Name: "test key", KeyPrefix: "test", Scopes: []string{string(public.PermTenantRead)},
 			Environment: public.EnvLive, CreatedByUserID: owner, CreatedAt: at,
 		}
 		invUUID := inv.ID.UUID()
 		invDigest, keyDigest := sha256.Sum256(invUUID[:]), sha256.Sum256(key.ID[:])
-		mustSucceed(t, pool.WithinTeamTx(ctx, team.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
-			if _, err := s.InsertTeamInvitation(ctx, tx, inv, invDigest[:]); err != nil {
+		mustSucceed(t, pool.WithinTenantTx(ctx, tenant.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
+			if _, err := s.InsertTenantInvitation(ctx, tx, inv, invDigest[:]); err != nil {
 				return err
 			}
-			_, err := s.CreateTeamAPIKey(ctx, tx, key, keyDigest[:])
+			_, err := s.CreateTenantAPIKey(ctx, tx, key, keyDigest[:])
 			return err
 		}))
 
@@ -137,7 +137,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 				if err != nil {
 					return err
 				}
-				if len(memberships) != 1 || memberships[0].Team.ID != team || memberships[0].Member.UserID != owner {
+				if len(memberships) != 1 || memberships[0].Tenant.ID != tenant || memberships[0].Member.UserID != owner {
 					return fmt.Errorf("actor did not see exactly its own joined membership: %+v", memberships)
 				}
 				other, err := s.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{UserID: recipient, Limit: 50})
@@ -145,39 +145,39 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 					return fmt.Errorf("actor scope leaked another user's membership: %v (err %w)", other, err)
 				}
 				pg := raw.UnwrapGlobalTx(tx)
-				// Actor-derived visibility must not authorize team writes.
-				if tag, writeErr := pg.Exec(aCtx, `UPDATE iam_teams SET display_name = 'wrong' WHERE id = $1`, team.UUID()); writeErr != nil || tag.RowsAffected() != 0 {
-					return fmt.Errorf("actor-only scope wrote a visible team: %v (err %w)", tag, writeErr)
+				// Actor-derived visibility must not authorize tenant writes.
+				if tag, writeErr := pg.Exec(aCtx, `UPDATE iam_tenants SET display_name = 'wrong' WHERE id = $1`, tenant.UUID()); writeErr != nil || tag.RowsAffected() != 0 {
+					return fmt.Errorf("actor-only scope wrote a visible tenant: %v (err %w)", tag, writeErr)
 				}
 				return nil
 			}); err != nil {
 				return err
 			}
 			pg := raw.UnwrapGlobalTx(tx)
-			foundKey, err := s.GetTeamAPIKeyByHash(ctx, tx, keyDigest[:])
+			foundKey, err := s.GetTenantAPIKeyByHash(ctx, tx, keyDigest[:])
 			if err != nil || foundKey.ID != key.ID {
 				return fmt.Errorf("key digest discovery returned %v (err %w)", foundKey.ID, err)
 			}
 			var visible int
-			if scanErr := pg.QueryRow(ctx, `SELECT count(*) FROM iam_team_api_keys`).Scan(&visible); scanErr != nil || visible != 0 {
-				return fmt.Errorf("key digest scope was not cleared after GetTeamAPIKeyByHash: %d (err %w)", visible, scanErr)
+			if scanErr := pg.QueryRow(ctx, `SELECT count(*) FROM iam_tenant_api_keys`).Scan(&visible); scanErr != nil || visible != 0 {
+				return fmt.Errorf("key digest scope was not cleared after GetTenantAPIKeyByHash: %d (err %w)", visible, scanErr)
 			}
-			if scanErr := pg.QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations`).Scan(&visible); scanErr != nil || visible != 0 {
+			if scanErr := pg.QueryRow(ctx, `SELECT count(*) FROM iam_tenant_invitations`).Scan(&visible); scanErr != nil || visible != 0 {
 				return fmt.Errorf("key scope leaked invitation rows: %d (err %w)", visible, scanErr)
 			}
-			foundInvite, err := s.DiscoverTeamInvitationByHash(ctx, tx, invDigest[:])
+			foundInvite, err := s.DiscoverTenantInvitationByHash(ctx, tx, invDigest[:])
 			if err != nil || foundInvite.ID != inv.ID {
 				return fmt.Errorf("invitation digest discovery returned %v (err %w)", foundInvite.ID, err)
 			}
-			if scanErr := pg.QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations`).Scan(&visible); scanErr != nil || visible != 0 {
-				return fmt.Errorf("invitation digest scope was not cleared after DiscoverTeamInvitationByHash: %d (err %w)", visible, scanErr)
+			if scanErr := pg.QueryRow(ctx, `SELECT count(*) FROM iam_tenant_invitations`).Scan(&visible); scanErr != nil || visible != 0 {
+				return fmt.Errorf("invitation digest scope was not cleared after DiscoverTenantInvitationByHash: %d (err %w)", visible, scanErr)
 			}
-			if tag, err := pg.Exec(ctx, `UPDATE iam_team_invitations SET status = 'REVOKED' WHERE id = $1`, inv.ID); err != nil || tag.RowsAffected() != 0 {
+			if tag, err := pg.Exec(ctx, `UPDATE iam_tenant_invitations SET status = 'REVOKED' WHERE id = $1`, inv.ID); err != nil || tag.RowsAffected() != 0 {
 				return fmt.Errorf("digest-only scope wrote a visible invitation: %v (err %w)", tag, err)
 			}
 			return nil
 		}))
-		mustSucceed(t, pool.WithinTeamTx(ctx, otherTeam.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
+		mustSucceed(t, pool.WithinTenantTx(ctx, otherTenant.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
 			pg := raw.UnwrapTx(tx)
 			if err := s.q.SetInviteTokenSHA256(ctx, pg, invDigest[:]); err != nil {
 				return err
@@ -186,63 +186,63 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 				return err
 			}
 			var visible int
-			if err := pg.QueryRow(ctx, `SELECT (SELECT count(*) FROM iam_team_api_keys) + (SELECT count(*) FROM iam_team_invitations)`).Scan(&visible); err != nil || visible != 0 {
-				return fmt.Errorf("digest scope widened an explicit team scope: %d (err %w)", visible, err)
+			if err := pg.QueryRow(ctx, `SELECT (SELECT count(*) FROM iam_tenant_api_keys) + (SELECT count(*) FROM iam_tenant_invitations)`).Scan(&visible); err != nil || visible != 0 {
+				return fmt.Errorf("digest scope widened an explicit tenant scope: %d (err %w)", visible, err)
 			}
 			return nil
 		}))
 		mustSucceed(t, pool.WithinGlobalTx(ctx, nil, func(ctx context.Context, tx db.GlobalTx) error {
 			var visible int
-			err := raw.UnwrapGlobalTx(tx).QueryRow(ctx, `SELECT (SELECT count(*) FROM iam_team_api_keys)
-+ (SELECT count(*) FROM iam_team_invitations) + (SELECT count(*) FROM iam_team_members)`).Scan(&visible)
+			err := raw.UnwrapGlobalTx(tx).QueryRow(ctx, `SELECT (SELECT count(*) FROM iam_tenant_api_keys)
++ (SELECT count(*) FROM iam_tenant_invitations) + (SELECT count(*) FROM iam_tenant_members)`).Scan(&visible)
 			if err != nil || visible != 0 {
 				return fmt.Errorf("transaction-local scope escaped: %d (err %w)", visible, err)
 			}
 			return nil
 		}))
-		mustSucceed(t, pool.WithinTeamTx(ctx, team.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
-			if _, err := s.GetTeamInvitationForUpdate(ctx, tx, team, invDigest[:]); err != nil {
+		mustSucceed(t, pool.WithinTenantTx(ctx, tenant.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
+			if _, err := s.GetTenantInvitationForUpdate(ctx, tx, tenant, invDigest[:]); err != nil {
 				return err
 			}
-			_, respErr := s.RespondTeamInvitation(ctx, tx, team, inv.ID, owner, at, true)
-			_ = apperrtest.RequireCode(t, respErr, public.CodeTeamInvitationNotFound)
-			res, err := s.RespondTeamInvitation(ctx, tx, team, inv.ID, recipient, at, true)
-			if err != nil || res.AcceptedByUserID == nil || *res.AcceptedByUserID != recipient || res.Status != public.TeamInvitationAccepted {
+			_, respErr := s.RespondTenantInvitation(ctx, tx, tenant, inv.ID, owner, at, true)
+			_ = apperrtest.RequireCode(t, respErr, public.CodeTenantInvitationNotFound)
+			res, err := s.RespondTenantInvitation(ctx, tx, tenant, inv.ID, recipient, at, true)
+			if err != nil || res.AcceptedByUserID == nil || *res.AcceptedByUserID != recipient || res.Status != public.TenantInvitationAccepted {
 				return fmt.Errorf("targeted recipient could not accept: %+v (err %w)", res, err)
 			}
-			// Verify filtered paginated team queries under FORCE RLS.
-			members, err := s.ListTeamMembersPaginated(ctx, tx, ports.ListTeamMembersFilter{
-				TeamID: team,
-				Roles:  []string{string(public.RoleOwner)},
-				Limit:  10,
+			// Verify filtered paginated tenant queries under FORCE RLS.
+			members, err := s.ListTenantMembersPaginated(ctx, tx, ports.ListTenantMembersFilter{
+				TenantID: tenant,
+				Roles:    []string{string(public.RoleOwner)},
+				Limit:    10,
 			})
 			if err != nil || len(members) != 1 || members[0].UserID != owner {
-				return fmt.Errorf("ListTeamMembersPaginated failed: %+v (err %w)", members, err)
+				return fmt.Errorf("ListTenantMembersPaginated failed: %+v (err %w)", members, err)
 			}
-			invs, err := s.ListTeamInvitations(ctx, tx, ports.ListTeamInvitationsFilter{
-				TeamID:   team,
-				Statuses: []string{string(public.TeamInvitationAccepted)},
+			invs, err := s.ListTenantInvitations(ctx, tx, ports.ListTenantInvitationsFilter{
+				TenantID: tenant,
+				Statuses: []string{string(public.TenantInvitationAccepted)},
 				Limit:    10,
 			})
 			if err != nil || len(invs) != 1 || invs[0].ID != inv.ID {
-				return fmt.Errorf("ListTeamInvitations failed: %+v (err %w)", invs, err)
+				return fmt.Errorf("ListTenantInvitations failed: %+v (err %w)", invs, err)
 			}
-			keys, err := s.ListTeamAPIKeys(ctx, tx, ports.ListTeamAPIKeysFilter{
-				TeamID:   team,
+			keys, err := s.ListTenantAPIKeys(ctx, tx, ports.ListTenantAPIKeysFilter{
+				TenantID: tenant,
 				Statuses: []string{"ACTIVE"},
 				Now:      at,
 				Limit:    10,
 			})
 			if err != nil || len(keys) != 1 || keys[0].ID != key.ID {
-				return fmt.Errorf("ListTeamAPIKeys failed: %+v (err %w)", keys, err)
+				return fmt.Errorf("ListTenantAPIKeys failed: %+v (err %w)", keys, err)
 			}
 			return nil
 		}))
 		assertSingleRotation(t, func(ctx context.Context, rotation ports.CredentialRotation) error {
-			return pool.WithinTeamTx(ctx, team.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
-				next, oldDigest, err := s.RotateTeamAPIKey(ctx, tx, team, key.ID, owner, rotation)
-				if err == nil && (!bytes.Equal(oldDigest, keyDigest[:]) || next.RotatedFromID == nil || *next.RotatedFromID != key.ID || next.TeamID != team) {
-					return errors.New("team key rotation lost predecessor digest, linkage, or ownership")
+			return pool.WithinTenantTx(ctx, tenant.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
+				next, oldDigest, err := s.RotateTenantAPIKey(ctx, tx, tenant, key.ID, owner, rotation)
+				if err == nil && (!bytes.Equal(oldDigest, keyDigest[:]) || next.RotatedFromID == nil || *next.RotatedFromID != key.ID || next.TenantID != tenant) {
+					return errors.New("tenant key rotation lost predecessor digest, linkage, or ownership")
 				}
 				return err
 			})
@@ -253,11 +253,11 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		ctx := t.Context()
 		pat := public.PersonalAccessToken{
 			ID: uuid.NewV7(), UserID: owner, Name: "test PAT", TokenPrefix: "test", Scopes: []string{string(authctx.SelfRead)},
-			Environment: public.EnvLive, CreatedAt: at, ExpiresAt: at.Add(time.Hour), ScopedTeamID: new(public.NewTeamID()),
+			Environment: public.EnvLive, CreatedAt: at, ExpiresAt: at.Add(time.Hour), ScopedTenantID: new(public.NewTenantID()),
 		}
 		patDigest := sha256.Sum256(pat.ID[:])
 		_, err := s.CreatePAT(ctx, pool, pat, patDigest[:])
-		mustSucceed(t, err) // deliberately scoped to a UUID with no corresponding team
+		mustSucceed(t, err) // deliberately scoped to a UUID with no corresponding tenant
 		listedPATs, err := s.ListPATs(ctx, pool, ports.ListPATsFilter{
 			UserID:   owner,
 			Statuses: []string{"ACTIVE"},
@@ -273,7 +273,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		assertSingleRotation(t, func(ctx context.Context, rotation ports.CredentialRotation) error {
 			return pool.WithinGlobalTx(ctx, nil, func(ctx context.Context, tx db.GlobalTx) error {
 				next, oldDigest, rotErr := s.RotatePAT(ctx, tx, owner, pat.ID, rotation)
-				if rotErr == nil && (!bytes.Equal(oldDigest, patDigest[:]) || next.ScopedTeamID == nil || *next.ScopedTeamID != *pat.ScopedTeamID || next.UserID != owner) {
+				if rotErr == nil && (!bytes.Equal(oldDigest, patDigest[:]) || next.ScopedTenantID == nil || *next.ScopedTenantID != *pat.ScopedTenantID || next.UserID != owner) {
 					return errors.New("PAT rotation lost predecessor digest, scope, or ownership")
 				}
 				return rotErr
@@ -311,22 +311,22 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		}))
 	})
 
-	t.Run("team profile, email change cancel, global batch reads, and cleanup", func(t *testing.T) {
+	t.Run("tenant profile, email change cancel, global batch reads, and cleanup", func(t *testing.T) {
 		ctx := t.Context()
 
-		// UpdateTeamProfile updates display_name/slug and maps unique slug conflict to CodeTeamSlugTaken.
-		mustSucceed(t, pool.WithinTeamTx(ctx, team.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-			updated, updErr := s.UpdateTeamProfile(txCtx, tx, team, "Updated Team", "updated-slug-"+team.String()[3:11], at.Add(time.Minute))
-			if updErr != nil || updated.DisplayName != "Updated Team" {
-				return fmt.Errorf("UpdateTeamProfile failed: team=%+v err=%w", updated, updErr)
+		// UpdateTenantProfile updates display_name/slug and maps unique slug conflict to CodeTenantSlugTaken.
+		mustSucceed(t, pool.WithinTenantTx(ctx, tenant.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+			updated, updErr := s.UpdateTenantProfile(txCtx, tx, tenant, "Updated Tenant", "updated-slug-"+tenant.String()[3:11], at.Add(time.Minute))
+			if updErr != nil || updated.DisplayName != "Updated Tenant" {
+				return fmt.Errorf("UpdateTenantProfile failed: tenant=%+v err=%w", updated, updErr)
 			}
 			return nil
 		}))
-		conflictErr := pool.WithinTeamTx(ctx, team.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-			_, updErr := s.UpdateTeamProfile(txCtx, tx, team, "Clash", otherTeam.String(), at.Add(2*time.Minute))
+		conflictErr := pool.WithinTenantTx(ctx, tenant.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+			_, updErr := s.UpdateTenantProfile(txCtx, tx, tenant, "Clash", otherTenant.String(), at.Add(2*time.Minute))
 			return updErr
 		})
-		_ = apperrtest.RequireError(t, conflictErr, apperr.KindConflict, public.CodeTeamSlugTaken)
+		_ = apperrtest.RequireError(t, conflictErr, apperr.KindConflict, public.CodeTenantSlugTaken)
 
 		// GetPendingEmailChangeByUser returns active unexpired row, false past expiry, and CancelEmailChange transitions to CANCELED.
 		_, found, err := s.GetPendingEmailChangeByUser(ctx, pool, owner, at)
@@ -388,15 +388,15 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		}
 
 		if adminWriter != nil && adminReader != nil {
-			batchTeams, err := s.ListTeamsByIDs(ctx, adminReader, []public.TeamID{team, otherTeam})
+			batchTenants, err := s.ListTenantsByIDs(ctx, adminReader, []public.TenantID{tenant, otherTenant})
 			mustSucceed(t, err)
-			if len(batchTeams) != 2 {
-				t.Fatalf("ListTeamsByIDs returned %d teams, want 2", len(batchTeams))
+			if len(batchTenants) != 2 {
+				t.Fatalf("ListTenantsByIDs returned %d tenants, want 2", len(batchTenants))
 			}
-			teamsPage, err := s.SearchTeamsDirectory(ctx, adminReader, "updated team", nil, 10)
+			tenantsPage, err := s.SearchTenantsDirectory(ctx, adminReader, "updated tenant", nil, 10)
 			mustSucceed(t, err)
-			if len(teamsPage) != 1 || teamsPage[0].ID != team {
-				t.Fatalf("SearchTeamsDirectory returned %+v", teamsPage)
+			if len(tenantsPage) != 1 || tenantsPage[0].ID != tenant {
+				t.Fatalf("SearchTenantsDirectory returned %+v", tenantsPage)
 			}
 			secEvtID := uuid.NewV7()
 			mustSucceed(t, s.InsertAuthSecurityEvent(ctx, adminWriter, ports.AuthSecurityEvent{

@@ -143,11 +143,11 @@ func (c EdgeConfig) ValidateEnvWithTransport(isDev, allowPrivateNetwork bool) er
 	return errors.Join(errs...)
 }
 
-func (c EdgeConfig) teamHeader() string {
-	if trimmed := strings.TrimSpace(c.TeamHeader); trimmed != "" {
+func (c EdgeConfig) tenantHeader() string {
+	if trimmed := strings.TrimSpace(c.TenantHeader); trimmed != "" {
 		return trimmed
 	}
-	return DefaultTeamHeader
+	return DefaultTenantHeader
 }
 
 func authenticateEdgeRequest(
@@ -192,14 +192,14 @@ func authenticateEdgeRequest(
 // stampWideEventAuth records the authenticated principal, credential kind, and staff provenance
 // attributes on the request wide event.
 func stampWideEventAuth(we *telemetry.WideEvent, ac authctx.AuthContext) {
-	var actorIDStr, teamIDStr string
+	var actorIDStr, tenantIDStr string
 	if ac.ActorID != uuid.Nil() {
 		actorIDStr = ac.ActorID.String()
 	}
-	if ac.TeamID != uuid.Nil() {
-		teamIDStr = ac.TeamID.String()
+	if ac.TenantID != uuid.Nil() {
+		tenantIDStr = ac.TenantID.String()
 	}
-	we.SetAuth(string(ac.Plane), actorIDStr, teamIDStr)
+	we.SetAuth(string(ac.Plane), actorIDStr, tenantIDStr)
 	if ac.CredentialKind != "" {
 		we.SetCredentialKind(string(ac.CredentialKind))
 	}
@@ -245,7 +245,7 @@ func shouldRejectAuthAtEdge(r *http.Request, err error) bool {
 		return true
 	}
 	// Stale browser cookies must still fall back to anonymous on PLANE_PUBLIC endpoints, whereas
-	// dependency outages, malformed X-Memoh-Team-ID headers, or wrong-plane denials reject immediately.
+	// dependency outages, malformed X-Memoh-Tenant-ID headers, or wrong-plane denials reject immediately.
 	return ae.Kind != apperr.KindUnauthenticated
 }
 

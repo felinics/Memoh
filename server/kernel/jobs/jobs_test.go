@@ -34,8 +34,8 @@ type (
 	}
 
 	scopedSampleJobArgs struct {
-		TeamID string `json:"team_id"`
-		UserID string `json:"user_id"`
+		TenantID string `json:"tenant_id"`
+		UserID   string `json:"user_id"`
 	}
 
 	panicDiscardArgs struct {
@@ -73,7 +73,7 @@ func (scopedSampleJobArgs) InsertPolicy() InsertOpts {
 }
 
 func (a scopedSampleJobArgs) LogScope() (string, string) {
-	return a.TeamID, a.UserID
+	return a.TenantID, a.UserID
 }
 
 func (panicDiscardArgs) Kind() string { return "test.panic_discard" }
@@ -939,10 +939,10 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 	var logBuf bytes.Buffer
 	mw := newOTelWorkerMiddleware(prov.MeterProvider, prov.TracerProvider, telemetry.NewLogger(&logBuf, slog.LevelInfo))
 
-	teamA := uuid.NewV7()
-	teamB := uuid.NewV7()
+	tenantA := uuid.NewV7()
+	tenantB := uuid.NewV7()
 	userB := uuid.NewV7()
-	teamC := uuid.NewV7()
+	tenantC := uuid.NewV7()
 	userC := uuid.NewV7()
 
 	scopedWorker := &taskWorker[scopedSampleJobArgs]{
@@ -952,11 +952,11 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 	}
 
 	cases := []struct {
-		name       string
-		job        *rivertype.JobRow
-		work       func(context.Context) error
-		wantTeamID string
-		wantUserID string
+		name         string
+		job          *rivertype.JobRow
+		work         func(context.Context) error
+		wantTenantID string
+		wantUserID   string
 	}{
 		{
 			name: "raw_encoded_args_json_is_never_peeked",
@@ -966,14 +966,14 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 				Queue:       testDomainEventsQueue,
 				Attempt:     1,
 				MaxAttempts: 3,
-				EncodedArgs: []byte(`{"team_id":"` + teamA.String() + `","scope_team_id":"` + teamA.String() + `","user_id":"` + userB.String() + `"}`),
+				EncodedArgs: []byte(`{"tenant_id":"` + tenantA.String() + `","scope_tenant_id":"` + tenantA.String() + `","user_id":"` + userB.String() + `"}`),
 			},
-			work:       func(context.Context) error { return nil },
-			wantTeamID: "",
-			wantUserID: "",
+			work:         func(context.Context) error { return nil },
+			wantTenantID: "",
+			wantUserID:   "",
 		},
 		{
-			name: "scoped_job_args_populates_team_and_user_via_task_worker",
+			name: "scoped_job_args_populates_tenant_and_user_via_task_worker",
 			job: &rivertype.JobRow{
 				ID:          102,
 				Kind:        "test.scoped_job",
@@ -984,11 +984,11 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 			work: func(ctx context.Context) error {
 				return scopedWorker.Work(ctx, &river.Job[scopedSampleJobArgs]{
 					JobRow: &rivertype.JobRow{ID: 102, Kind: "test.scoped_job", Queue: testDomainEventsQueue, Attempt: 1, MaxAttempts: 3},
-					Args:   scopedSampleJobArgs{TeamID: teamB.String(), UserID: userB.String()},
+					Args:   scopedSampleJobArgs{TenantID: tenantB.String(), UserID: userB.String()},
 				})
 			},
-			wantTeamID: teamB.String(),
-			wantUserID: userB.String(),
+			wantTenantID: tenantB.String(),
+			wantUserID:   userB.String(),
 		},
 		{
 			name: "diagnostic_tag_fallback",
@@ -1001,13 +1001,13 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 			},
 			work: func(ctx context.Context) error {
 				telemetry.SetDiagnosticTags(ctx, map[string]string{
-					"team_id": teamC.String(),
-					"user_id": userC.String(),
+					"tenant_id": tenantC.String(),
+					"user_id":   userC.String(),
 				})
 				return nil
 			},
-			wantTeamID: teamC.String(),
-			wantUserID: userC.String(),
+			wantTenantID: tenantC.String(),
+			wantUserID:   userC.String(),
 		},
 		{
 			name: "invalid_and_nil_uuids_ignored",
@@ -1020,8 +1020,8 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 			},
 			work: func(ctx context.Context) error {
 				telemetry.SetDiagnosticTags(ctx, map[string]string{
-					"team_id": "00000000-0000-0000-0000-000000000000",
-					"user_id": "not-a-uuid",
+					"tenant_id": "00000000-0000-0000-0000-000000000000",
+					"user_id":   "not-a-uuid",
 				})
 				return nil
 			},
@@ -1044,8 +1044,8 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 		if !ok {
 			t.Fatalf("%s: missing river_job_executed log", tc.name)
 		}
-		if rec.TeamID != tc.wantTeamID || rec.UserID != tc.wantUserID {
-			t.Fatalf("%s: log scope = (team=%q user=%q), want (team=%q user=%q)", tc.name, rec.TeamID, rec.UserID, tc.wantTeamID, tc.wantUserID)
+		if rec.TenantID != tc.wantTenantID || rec.UserID != tc.wantUserID {
+			t.Fatalf("%s: log scope = (tenant=%q user=%q), want (tenant=%q user=%q)", tc.name, rec.TenantID, rec.UserID, tc.wantTenantID, tc.wantUserID)
 		}
 		var gotSpanTenant string
 		for _, kv := range spans[i].Attributes {
@@ -1053,28 +1053,28 @@ func TestOTelWorkerMiddlewareUsesScopedJobArgsAndDiagnosticTagsWithoutPeekingRaw
 				gotSpanTenant = kv.Value.AsString()
 			}
 		}
-		if gotSpanTenant != tc.wantTeamID {
-			t.Fatalf("%s: span tenant.id = %q, want %q", tc.name, gotSpanTenant, tc.wantTeamID)
+		if gotSpanTenant != tc.wantTenantID {
+			t.Fatalf("%s: span tenant.id = %q, want %q", tc.name, gotSpanTenant, tc.wantTenantID)
 		}
 	}
 }
 
 func decodeJobScopeLogs(t *testing.T, raw string) map[string]struct {
-	JobKind string `json:"job_kind"`
-	TeamID  string `json:"team_id"`
-	UserID  string `json:"user_id"`
+	JobKind  string `json:"job_kind"`
+	TenantID string `json:"tenant_id"`
+	UserID   string `json:"user_id"`
 } {
 	t.Helper()
 	type recType struct {
-		Msg     string `json:"msg"`
-		JobKind string `json:"job_kind"`
-		TeamID  string `json:"team_id"`
-		UserID  string `json:"user_id"`
+		Msg      string `json:"msg"`
+		JobKind  string `json:"job_kind"`
+		TenantID string `json:"tenant_id"`
+		UserID   string `json:"user_id"`
 	}
 	out := make(map[string]struct {
-		JobKind string `json:"job_kind"`
-		TeamID  string `json:"team_id"`
-		UserID  string `json:"user_id"`
+		JobKind  string `json:"job_kind"`
+		TenantID string `json:"tenant_id"`
+		UserID   string `json:"user_id"`
 	})
 	dec := jsontext.NewDecoder(strings.NewReader(raw))
 	for {
@@ -1086,10 +1086,10 @@ func decodeJobScopeLogs(t *testing.T, raw string) map[string]struct {
 		}
 		if rec.Msg == "river_job_executed" {
 			out[rec.JobKind] = struct {
-				JobKind string `json:"job_kind"`
-				TeamID  string `json:"team_id"`
-				UserID  string `json:"user_id"`
-			}{JobKind: rec.JobKind, TeamID: rec.TeamID, UserID: rec.UserID}
+				JobKind  string `json:"job_kind"`
+				TenantID string `json:"tenant_id"`
+				UserID   string `json:"user_id"`
+			}{JobKind: rec.JobKind, TenantID: rec.TenantID, UserID: rec.UserID}
 		}
 	}
 	if len(out) == 0 {

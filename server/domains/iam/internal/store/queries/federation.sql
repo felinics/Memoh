@@ -25,33 +25,33 @@ DELETE FROM public.iam_oauth_identities WHERE user_id = $1 AND provider = $2 RET
 
 -- name: CreateDeviceAuthorization :exec
 INSERT INTO public.iam_device_authorizations (id, device_code_sha256, user_code_normalized, client_name, requested_scopes,
-    scoped_team_id, status, poll_interval_seconds, expires_at)
+    scoped_tenant_id, status, poll_interval_seconds, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8);
 
 -- name: GetPendingDeviceAuthorization :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
 WHERE user_code_normalized = sqlc.arg(user_code_normalized)
   AND status = 'PENDING'
   AND expires_at > sqlc.arg(now)::timestamptz;
 
 -- name: LockPendingDeviceAuthorization :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations
 WHERE user_code_normalized = sqlc.arg(user_code_normalized)
   AND status = 'PENDING'
   AND expires_at > sqlc.arg(now)::timestamptz
 FOR UPDATE;
 
 -- name: GetDeviceAuthorizationByHash :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1;
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1;
 
 -- name: LockDeviceAuthorizationByHash :one
-SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_team_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1 FOR UPDATE;
+SELECT id, device_code_sha256, user_code_normalized, client_name, requested_scopes, scoped_tenant_id, status, approved_by_user_id, poll_interval_seconds, last_polled_at, approved_at, consumed_at, expires_at, created_at FROM public.iam_device_authorizations WHERE device_code_sha256 = $1 FOR UPDATE;
 
 -- name: ApproveDeviceAuthorization :exec
 UPDATE public.iam_device_authorizations
 SET status = 'APPROVED',
     approved_by_user_id = sqlc.narg(approved_by_user_id),
-    scoped_team_id = sqlc.narg(scoped_team_id),
+    scoped_tenant_id = sqlc.narg(scoped_tenant_id),
     approved_at = sqlc.arg(now)::timestamptz
 WHERE id = sqlc.arg(id);
 
@@ -106,11 +106,11 @@ WHERE id IN (
 );
 
 -- name: ExpirePastDueInvitations :execrows
-UPDATE public.iam_team_invitations
+UPDATE public.iam_tenant_invitations
 SET status = 'EXPIRED',
     updated_at = sqlc.arg(before)::timestamptz
 WHERE id IN (
-    SELECT id FROM public.iam_team_invitations
+    SELECT id FROM public.iam_tenant_invitations
     WHERE status = 'PENDING' AND expires_at <= sqlc.arg(before)::timestamptz
     LIMIT sqlc.arg(batch_limit)::int
 );

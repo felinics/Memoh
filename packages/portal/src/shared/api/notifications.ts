@@ -8,7 +8,7 @@ export const OSS_NOTIFICATION_CATEGORIES = [
   'SECURITY',
   'SERVICE_MANDATORY',
   'ACCOUNT',
-  'TEAM',
+  'TENANT',
   'SYSTEM',
   'OPERATIONAL',
 ] as const;
@@ -59,7 +59,7 @@ const CATEGORY_MESSAGE_MAP: Readonly<Record<OssNotificationCategory, (m: PortalM
   SECURITY: (m) => m.notifications_category_security(),
   SERVICE_MANDATORY: (m) => m.notifications_category_service_mandatory(),
   ACCOUNT: (m) => m.notifications_category_account(),
-  TEAM: (m) => m.notifications_category_team(),
+  TENANT: (m) => m.notifications_category_tenant(),
   SYSTEM: (m) => m.notifications_category_system(),
   OPERATIONAL: (m) => m.notifications_category_operational(),
 };

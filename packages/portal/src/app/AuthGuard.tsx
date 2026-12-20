@@ -6,22 +6,22 @@ import { toast } from 'sonner';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { resetPortalTeamQueries } from '#shared/auth/teamLifecycle';
-import { useMeQuery, useMyTeamsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { resetPortalTenantQueries } from '#shared/auth/tenantLifecycle';
+import { useMeQuery, useMyTenantsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { PORTAL_ROUTE_PATHS } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
 import {
-  buildHrefWithoutTeamId,
-  getActiveTeamId,
-  getActiveTeamUserId,
-  readExplicitTeamIdFromSearch,
-  readUserLastTeamId,
-  resolveTargetTeam,
-  setActiveTeamId,
-  useActiveTeamId,
-  useActiveTeamUserId,
-} from '#shared/session/teamStore';
+  buildHrefWithoutTenantId,
+  getActiveTenantId,
+  getActiveTenantUserId,
+  readExplicitTenantIdFromSearch,
+  readUserLastTenantId,
+  resolveTargetTenant,
+  setActiveTenantId,
+  useActiveTenantId,
+  useActiveTenantUserId,
+} from '#shared/session/tenantStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 export function AuthGuard() {
@@ -35,18 +35,18 @@ export function AuthGuard() {
   const meQuery = useMeQuery();
   const userId = meQuery.data?.user?.id ?? null;
   const authenticated = Boolean(userId);
-  // Start ListMyTeams in parallel with GetMe to eliminate the sequential auth-to-teams waterfall.
+  // Start ListMyTenants in parallel with GetMe to eliminate the sequential auth-to-tenants waterfall.
   // An expected 401 on the parallel probe while logged out is deduplicated by createPortalQueryClient.
-  const teamsQuery = useMyTeamsQuery();
+  const tenantsQuery = useMyTenantsQuery();
 
-  const activeTeamId = useActiveTeamId();
-  const activeTeamUserId = useActiveTeamUserId();
-  const lastDeniedTeamKeyRef = useRef<string | null>(null);
+  const activeTenantId = useActiveTenantId();
+  const activeTenantUserId = useActiveTenantUserId();
+  const lastDeniedTenantKeyRef = useRef<string | null>(null);
   const loginRedirectStartedRef = useRef(false);
 
   const unauthenticated =
     (meQuery.isError && isUnauthenticatedError(meQuery.error)) ||
-    (!meQuery.isPending && !meQuery.isError && teamsQuery.isError && isUnauthenticatedError(teamsQuery.error));
+    (!meQuery.isPending && !meQuery.isError && tenantsQuery.isError && isUnauthenticatedError(tenantsQuery.error));
 
   useEffect(() => {
     if (!unauthenticated) {
@@ -63,80 +63,83 @@ export function AuthGuard() {
     }
   }, [location.href, navigate, unauthenticated]);
 
-  const explicitTeamParam = readExplicitTeamIdFromSearch(location.searchStr);
-  const strippedHref = buildHrefWithoutTeamId(location.href);
+  const explicitTenantParam = readExplicitTenantIdFromSearch(location.searchStr);
+  const strippedHref = buildHrefWithoutTenantId(location.href);
 
   const readyToReconcile =
     authenticated &&
     !meQuery.isPending &&
     !meQuery.isError &&
-    !teamsQuery.isPending &&
-    !teamsQuery.isError &&
+    !tenantsQuery.isPending &&
+    !tenantsQuery.isError &&
     !siteMetaQuery.isPending &&
     !siteMetaQuery.isError &&
-    Boolean(teamsQuery.data);
+    Boolean(tenantsQuery.data);
 
   const multiTenant = isMultiTenantDeployment(siteMetaQuery.data?.capabilities);
-  const teamItems = teamsQuery.data?.items;
+  const tenantItems = tenantsQuery.data?.items;
 
   const resolvedTarget =
-    readyToReconcile && teamItems
-      ? resolveTargetTeam({
+    readyToReconcile && tenantItems
+      ? resolveTargetTenant({
           userId,
-          teams: teamItems,
+          tenants: tenantItems,
           multiTenant,
-          currentActiveTeamId: activeTeamId,
-          currentOwnerUserId: activeTeamUserId,
-          explicitTeamId: explicitTeamParam,
-          localLastTeamId: readUserLastTeamId(userId),
+          currentActiveTenantId: activeTenantId,
+          currentOwnerUserId: activeTenantUserId,
+          explicitTenantId: explicitTenantParam,
+          localLastTenantId: readUserLastTenantId(userId),
         })
-      : { teamId: activeTeamId, explicitTeamDenied: false };
+      : { tenantId: activeTenantId, explicitTenantDenied: false };
 
-  const resolvedTeamId = resolvedTarget.teamId;
-  const teamChanged = readyToReconcile && activeTeamId !== resolvedTeamId;
-  const ownerNeedsBind = readyToReconcile && resolvedTeamId !== null && Boolean(userId) && activeTeamUserId !== userId;
-  const needsTeamReconcile = teamChanged || ownerNeedsBind || (readyToReconcile && strippedHref !== null);
+  const resolvedTenantId = resolvedTarget.tenantId;
+  const tenantChanged = readyToReconcile && activeTenantId !== resolvedTenantId;
+  const ownerNeedsBind =
+    readyToReconcile && resolvedTenantId !== null && Boolean(userId) && activeTenantUserId !== userId;
+  const needsTenantReconcile = tenantChanged || ownerNeedsBind || (readyToReconcile && strippedHref !== null);
 
   useEffect(() => {
-    if (!explicitTeamParam) {
-      lastDeniedTeamKeyRef.current = null;
+    if (!explicitTenantParam) {
+      lastDeniedTenantKeyRef.current = null;
     }
-    if (!readyToReconcile || !teamItems) return;
+    if (!readyToReconcile || !tenantItems) return;
 
-    const liveTeamId = getActiveTeamId();
-    const liveOwnerId = getActiveTeamUserId();
+    const liveTenantId = getActiveTenantId();
+    const liveOwnerId = getActiveTenantUserId();
 
-    const { teamId: liveResolved, explicitTeamDenied } = resolveTargetTeam({
+    const { tenantId: liveResolved, explicitTenantDenied } = resolveTargetTenant({
       userId,
-      teams: teamItems,
+      tenants: tenantItems,
       multiTenant,
-      currentActiveTeamId: liveTeamId,
+      currentActiveTenantId: liveTenantId,
       currentOwnerUserId: liveOwnerId,
-      explicitTeamId: explicitTeamParam,
-      localLastTeamId: readUserLastTeamId(userId),
+      explicitTenantId: explicitTenantParam,
+      localLastTenantId: readUserLastTenantId(userId),
     });
 
-    const liveTeamChanged = liveTeamId !== liveResolved;
+    const liveTenantChanged = liveTenantId !== liveResolved;
     const liveOwnerNeedsBind = liveResolved !== null && Boolean(userId) && liveOwnerId !== userId;
 
-    if (liveTeamChanged || liveOwnerNeedsBind) {
-      const appliedExplicit = Boolean(explicitTeamParam && !explicitTeamDenied && liveResolved === explicitTeamParam);
-      setActiveTeamId(liveResolved, {
+    if (liveTenantChanged || liveOwnerNeedsBind) {
+      const appliedExplicit = Boolean(
+        explicitTenantParam && !explicitTenantDenied && liveResolved === explicitTenantParam,
+      );
+      setActiveTenantId(liveResolved, {
         userId,
         persistPreference: Boolean(liveResolved && multiTenant && !appliedExplicit),
       });
 
-      if (liveTeamChanged && liveTeamId !== null) {
-        resetPortalTeamQueries(queryClient);
-        lifecycle.onTeamChanged?.(liveResolved ?? '');
+      if (liveTenantChanged && liveTenantId !== null) {
+        resetPortalTenantQueries(queryClient);
+        lifecycle.onTenantChanged?.(liveResolved ?? '');
       }
     }
 
-    if (explicitTeamDenied && explicitTeamParam) {
-      const dedupeKey = `${location.href}:${explicitTeamParam}`;
-      if (lastDeniedTeamKeyRef.current !== dedupeKey) {
-        lastDeniedTeamKeyRef.current = dedupeKey;
-        toast.warning(liveResolved ? m.team_deepLinkAccessDenied() : m.team_deepLinkAccessDeniedNoTeam());
+    if (explicitTenantDenied && explicitTenantParam) {
+      const dedupeKey = `${location.href}:${explicitTenantParam}`;
+      if (lastDeniedTenantKeyRef.current !== dedupeKey) {
+        lastDeniedTenantKeyRef.current = dedupeKey;
+        toast.warning(liveResolved ? m.tenant_deepLinkAccessDenied() : m.tenant_deepLinkAccessDeniedNoTenant());
       }
     }
 
@@ -144,9 +147,9 @@ export function AuthGuard() {
       void navigate({ href: strippedHref, replace: true });
     }
   }, [
-    activeTeamId,
-    activeTeamUserId,
-    explicitTeamParam,
+    activeTenantId,
+    activeTenantUserId,
+    explicitTenantParam,
     lifecycle,
     location.href,
     m,
@@ -155,7 +158,7 @@ export function AuthGuard() {
     queryClient,
     readyToReconcile,
     strippedHref,
-    teamItems,
+    tenantItems,
     userId,
   ]);
 
@@ -187,7 +190,7 @@ export function AuthGuard() {
     );
   }
 
-  if (teamsQuery.isPending || siteMetaQuery.isPending || needsTeamReconcile) {
+  if (tenantsQuery.isPending || siteMetaQuery.isPending || needsTenantReconcile) {
     return (
       <div className="flex h-dvh w-full items-center justify-center bg-page text-ink-3">
         <output className="flex items-center gap-2.5 text-[13.5px]">
@@ -198,16 +201,16 @@ export function AuthGuard() {
     );
   }
 
-  if (teamsQuery.isError || siteMetaQuery.isError) {
-    const retrying = teamsQuery.isFetching || siteMetaQuery.isFetching;
+  if (tenantsQuery.isError || siteMetaQuery.isError) {
+    const retrying = tenantsQuery.isFetching || siteMetaQuery.isFetching;
     return (
       <div className="flex h-dvh w-full items-center justify-center bg-page p-6">
         <QueryErrorState
-          error={siteMetaQuery.isError ? siteMetaQuery.error : teamsQuery.error}
+          error={siteMetaQuery.isError ? siteMetaQuery.error : tenantsQuery.error}
           fallback={siteMetaQuery.isError ? m.auth_siteMetaLoadError() : m.common_unknownError()}
           onRetry={() => {
             if (siteMetaQuery.isError) void siteMetaQuery.refetch();
-            if (teamsQuery.isError) void teamsQuery.refetch();
+            if (tenantsQuery.isError) void tenantsQuery.refetch();
           }}
           retrying={retrying}
           className="w-full max-w-md"

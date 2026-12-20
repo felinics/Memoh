@@ -52,7 +52,7 @@ function makeSiteMeta(captcha?: CaptchaConfigView) {
     capabilities: {
       openSignup: true,
       waitlistEnabled: false,
-      allowTeamInviteSignup: false,
+      allowTenantInviteSignup: false,
       authMethods: ['email_otp', 'password'],
       features: [],
       tenancyMode: TenancyMode.SINGLE,

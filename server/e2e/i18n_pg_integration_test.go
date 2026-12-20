@@ -68,7 +68,7 @@ func TestI18nPostgres18RedisRiverIntegration(t *testing.T) {
 		}
 	})
 
-	t.Run("team_invitation_uses_registered_invitee_locale_and_inviter_fallback", func(t *testing.T) {
+	t.Run("tenant_invitation_uses_registered_invitee_locale_and_inviter_fallback", func(t *testing.T) {
 		app.Flags.ReplaceSnapshot(nil, nil, nil)
 
 		inviteeBrowser := app.NewBrowser(t)
@@ -90,19 +90,19 @@ func TestI18nPostgres18RedisRiverIntegration(t *testing.T) {
 
 		inviterBrowser := app.NewBrowser(t)
 		inviterLogin := harness.LoginWithMailer(t, inviterBrowser, app.Mailer, "inviter-en@example.com", "")
-		teamID := inviterLogin.GetActiveTeamId()
+		tenantID := inviterLogin.GetActiveTenantId()
 
 		beforeInv1 := app.Mailer.Count()
 		inv1Ctx, inv1Info := connect.NewClientContext(t.Context())
 		inv1Info.RequestHeader().Set("Accept-Language", "en-US")
-		inv1Resp, err := inviterBrowser.CreateTeamInvitation(harness.BrowserTeamContext(inv1Ctx, inviterBrowser, teamID), &iamv1.CreateTeamInvitationRequest{
+		inv1Resp, err := inviterBrowser.CreateTenantInvitation(harness.BrowserTenantContext(inv1Ctx, inviterBrowser, tenantID), &iamv1.CreateTenantInvitationRequest{
 			Email: inviteeEmail,
 			Role:  string(iampub.RoleMember),
 		})
 		if harness.Must(t, inv1Resp, err).GetInvitation().GetId() == "" {
 			t.Fatal("expected invitation id")
 		}
-		invMail1 := app.Mailer.WaitTeamInvitation(t, beforeInv1, inviteeEmail)
+		invMail1 := app.Mailer.WaitTenantInvitation(t, beforeInv1, inviteeEmail)
 		if invMail1.Locale != "zh-CN" {
 			t.Fatalf("registered invitee invitation locale = %q, want zh-CN", invMail1.Locale)
 		}
@@ -114,14 +114,14 @@ func TestI18nPostgres18RedisRiverIntegration(t *testing.T) {
 
 		const unknownEmail = "unregistered-invitee@example.com"
 		beforeInv2 := app.Mailer.Count()
-		inv2Resp, err := inviterBrowser.CreateTeamInvitation(harness.BrowserTeamContext(t.Context(), inviterBrowser, teamID), &iamv1.CreateTeamInvitationRequest{
+		inv2Resp, err := inviterBrowser.CreateTenantInvitation(harness.BrowserTenantContext(t.Context(), inviterBrowser, tenantID), &iamv1.CreateTenantInvitationRequest{
 			Email: unknownEmail,
 			Role:  string(iampub.RoleMember),
 		})
 		if harness.Must(t, inv2Resp, err).GetInvitation().GetId() == "" {
 			t.Fatal("expected second invitation id")
 		}
-		invMail2 := app.Mailer.WaitTeamInvitation(t, beforeInv2, unknownEmail)
+		invMail2 := app.Mailer.WaitTenantInvitation(t, beforeInv2, unknownEmail)
 		if invMail2.Locale != "zh-CN" {
 			t.Fatalf("unregistered invitee fallback invitation locale = %q, want zh-CN", invMail2.Locale)
 		}

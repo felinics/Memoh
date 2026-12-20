@@ -34,16 +34,16 @@ FROM public.iam_sessions AS s
 JOIN public.iam_users AS u ON u.id = s.user_id
 WHERE s.token_sha256 = $1;
 
--- name: ResolveSessionWithTeam :one
+-- name: ResolveSessionWithTenant :one
 SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
        u.status AS user_status,
-       coalesce(t.status, '')::text AS team_status,
-       t.suspended_at AS team_suspended_at,
-       coalesce(m.role, '')::text AS team_role
+       coalesce(t.status, '')::text AS tenant_status,
+       t.suspended_at AS tenant_suspended_at,
+       coalesce(m.role, '')::text AS tenant_role
 FROM public.iam_sessions AS s
 JOIN public.iam_users AS u ON u.id = s.user_id
-LEFT JOIN public.iam_teams AS t ON t.id = sqlc.arg(team_id)
-LEFT JOIN public.iam_team_members AS m ON m.team_id = sqlc.arg(team_id) AND m.user_id = s.user_id
+LEFT JOIN public.iam_tenants AS t ON t.id = sqlc.arg(tenant_id)
+LEFT JOIN public.iam_tenant_members AS m ON m.tenant_id = sqlc.arg(tenant_id) AND m.user_id = s.user_id
 WHERE s.token_sha256 = sqlc.arg(token_sha256);
 
 -- name: ListSessionsFirst :many
@@ -97,11 +97,11 @@ WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL
   AND last_seen_at <= sqlc.arg(cutoff)::timestamptz;
 
 -- name: InsertAuthSecurityEvent :exec
-INSERT INTO public.iam_auth_security_events (id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_team_id,
+INSERT INTO public.iam_auth_security_events (id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_tenant_id,
                                       action, target_type, target_id, outcome, ip_masked, user_agent_summary, reason,
                                       request_id, trace_id, metadata)
 VALUES (sqlc.arg(id), sqlc.arg(occurred_at), sqlc.arg(actor_type), sqlc.narg(actor_id), sqlc.narg(impersonator_staff_id),
-        sqlc.narg(context_team_id), sqlc.arg(action), sqlc.arg(target_type), sqlc.arg(target_id), sqlc.arg(outcome),
+        sqlc.narg(context_tenant_id), sqlc.arg(action), sqlc.arg(target_type), sqlc.arg(target_id), sqlc.arg(outcome),
         sqlc.arg(ip_masked), sqlc.arg(user_agent_summary), sqlc.arg(reason),
         sqlc.arg(request_id), sqlc.arg(trace_id), coalesce(sqlc.narg(metadata)::jsonb, '{}'::jsonb));
 

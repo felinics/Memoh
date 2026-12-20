@@ -81,7 +81,7 @@ type DeliverRequest struct {
 	Source          string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	EventType       string                 `protobuf:"bytes,4,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
 	Scope           EventScope             `protobuf:"varint,5,opt,name=scope,proto3,enum=memoh.events.ingress.v1.EventScope" json:"scope,omitempty"`
-	TeamId          string                 `protobuf:"bytes,6,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	TenantId        string                 `protobuf:"bytes,6,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	Subject         string                 `protobuf:"bytes,7,opt,name=subject,proto3" json:"subject,omitempty"`
 	OccurredAt      *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
 	TraceParent     string                 `protobuf:"bytes,9,opt,name=trace_parent,json=traceParent,proto3" json:"trace_parent,omitempty"`
@@ -158,9 +158,9 @@ func (x *DeliverRequest) GetScope() EventScope {
 	return EventScope_EVENT_SCOPE_UNSPECIFIED
 }
 
-func (x *DeliverRequest) GetTeamId() string {
+func (x *DeliverRequest) GetTenantId() string {
 	if x != nil {
-		return x.TeamId
+		return x.TenantId
 	}
 	return ""
 }
@@ -263,15 +263,15 @@ var File_memoh_events_ingress_v1_ingress_proto protoreflect.FileDescriptor
 
 const file_memoh_events_ingress_v1_ingress_proto_rawDesc = "" +
 	"\n" +
-	"%memoh/events/ingress/v1/ingress.proto\x12\x17memoh.events.ingress.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"\xe2\x03\n" +
+	"%memoh/events/ingress/v1/ingress.proto\x12\x17memoh.events.ingress.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"\xe6\x03\n" +
 	"\x0eDeliverRequest\x12!\n" +
 	"\fspec_version\x18\x01 \x01(\tR\vspecVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12\x16\n" +
 	"\x06source\x18\x03 \x01(\tR\x06source\x12\x1d\n" +
 	"\n" +
 	"event_type\x18\x04 \x01(\tR\teventType\x129\n" +
-	"\x05scope\x18\x05 \x01(\x0e2#.memoh.events.ingress.v1.EventScopeR\x05scope\x12\x17\n" +
-	"\ateam_id\x18\x06 \x01(\tR\x06teamId\x12\x18\n" +
+	"\x05scope\x18\x05 \x01(\x0e2#.memoh.events.ingress.v1.EventScopeR\x05scope\x12\x1b\n" +
+	"\ttenant_id\x18\x06 \x01(\tR\btenantId\x12\x18\n" +
 	"\asubject\x18\a \x01(\tR\asubject\x12;\n" +
 	"\voccurred_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"occurredAt\x12!\n" +

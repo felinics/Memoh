@@ -17,7 +17,7 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveLocale } from '#shared/i18n';
 import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
-import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { AppShellFrame, type AppShellFrameProps } from './AppShellFrame';
 import { PortalProviders } from './PortalProviders';
 import { createSettingsRoutes } from './RoutePrimitives';
@@ -25,7 +25,7 @@ import { createSettingsRoutes } from './RoutePrimitives';
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   getMe: vi.fn<() => Promise<unknown>>(),
-  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listMyTenants: vi.fn<() => Promise<unknown>>(),
   getUnreadCount: vi.fn<() => Promise<unknown>>(),
   logout: vi.fn<() => Promise<unknown>>(),
 }));
@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
   accountClient: { getMe: mocks.getMe },
-  teamClient: { listMyTeams: mocks.listMyTeams },
+  tenantClient: { listMyTenants: mocks.listMyTenants },
   notificationClient: { getUnreadCount: mocks.getUnreadCount },
   authClient: { logout: mocks.logout },
 }));
@@ -51,7 +51,7 @@ function LocationEcho() {
 function renderAppShellFrame(options?: {
   readonly initialEntry?: string;
   readonly shellProps?: AppShellFrameProps;
-  readonly onProviderTeamChanged?: (teamId: string) => void;
+  readonly onProviderTenantChanged?: (tenantId: string) => void;
   readonly onProviderLoggedOut?: () => void;
 }) {
   const qc = new QueryClient({
@@ -100,7 +100,7 @@ function renderAppShellFrame(options?: {
     ...render(
       <PortalProviders
         queryClient={qc}
-        onTeamChanged={options?.onProviderTeamChanged}
+        onTenantChanged={options?.onProviderTenantChanged}
         onLoggedOut={options?.onProviderLoggedOut}
       >
         <RouterProvider router={router} />
@@ -113,7 +113,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
-    setActiveTeamId('team_1');
+    setActiveTenantId('tenant_1');
     vi.clearAllMocks();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
@@ -129,15 +129,15 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     mocks.getMe.mockResolvedValue({
       user: { id: 'user_1', email: 'alice@example.com', displayName: 'Alice' },
     });
-    mocks.listMyTeams.mockResolvedValue({
-      items: [{ team: { id: 'team_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
+    mocks.listMyTenants.mockResolvedValue({
+      items: [{ tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
     });
     mocks.getUnreadCount.mockResolvedValue({ unreadCount: 3n });
     mocks.logout.mockResolvedValue({});
   });
 
   afterEach(() => {
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     cleanup();
   });
 
@@ -166,9 +166,9 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(screen.getByTestId('hash').textContent).toBe('');
     });
 
-    // Inside SettingsOverlay, switching to Team & Members updates canonical path to /settings/team.
-    const teamTab = await screen.findByRole('button', { name: 'Team & Members' });
-    await user.click(teamTab);
+    // Inside SettingsOverlay, switching to Tenant & Members updates canonical path to /settings/team.
+    const tenantTab = await screen.findByRole('button', { name: 'Team & Members' });
+    await user.click(tenantTab);
 
     await waitFor(() => {
       expect(screen.getByTestId('pathname').textContent).toBe('/settings/team');
@@ -233,8 +233,8 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
   it('fails closed with a localized access-denied panel inside SettingsOverlay for gated sections instead of redirecting', async () => {
     const user = userEvent.setup();
-    mocks.listMyTeams.mockResolvedValue({
-      items: [{ team: { id: 'team_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'MEMBER' } }],
+    mocks.listMyTenants.mockResolvedValue({
+      items: [{ tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'MEMBER' } }],
     });
 
     renderAppShellFrame({
@@ -274,7 +274,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     });
   });
 
-  it('notifies both PortalProviders and AppShellFrame lifecycle hooks on team switch and logout', async () => {
+  it('notifies both PortalProviders and AppShellFrame lifecycle hooks on tenant switch and logout', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
@@ -284,48 +284,48 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       capabilities: {
         tenancyMode: TenancyMode.MULTI,
         authMethods: ['password'],
-        features: ['iam.multi_team'],
+        features: ['iam.multi_tenant'],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({
+    mocks.listMyTenants.mockResolvedValue({
       items: [
-        { team: { id: 'team_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } },
-        { team: { id: 'team_2', slug: 'beta', displayName: 'Beta Lab' }, member: { role: 'ADMIN' } },
+        { tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } },
+        { tenant: { id: 'tenant_2', slug: 'beta', displayName: 'Beta Lab' }, member: { role: 'ADMIN' } },
       ],
     });
 
-    const onProviderTeamChanged = vi.fn<(teamId: string) => void>();
-    const onShellTeamChanged = vi.fn<(teamId: string) => void>();
+    const onProviderTenantChanged = vi.fn<(tenantId: string) => void>();
+    const onShellTenantChanged = vi.fn<(tenantId: string) => void>();
     const onProviderLoggedOut = vi.fn<() => void>();
     const onShellLoggedOut = vi.fn<() => void>();
 
     const { router } = renderAppShellFrame({
       initialEntry: '/',
-      onProviderTeamChanged,
+      onProviderTenantChanged,
       onProviderLoggedOut,
       shellProps: {
-        onTeamChanged: onShellTeamChanged,
+        onTenantChanged: onShellTenantChanged,
         onLoggedOut: onShellLoggedOut,
       },
     });
 
     const accountTrigger = await screen.findByRole('button', { name: 'Alice' });
-    // Sidebar stays free of any redundant top-of-rail team dropdown button.
+    // Sidebar stays free of any redundant top-of-rail tenant dropdown button.
     expect(screen.queryByRole('button', { name: 'Acme' })).toBeNull();
 
     await user.click(accountTrigger);
-    const teamSubmenuTrigger = await screen.findByRole('menuitem', { name: 'Acme' });
-    await user.click(teamSubmenuTrigger);
+    const tenantSubmenuTrigger = await screen.findByRole('menuitem', { name: 'Acme' });
+    await user.click(tenantSubmenuTrigger);
     await user.click(await screen.findByRole('menuitem', { name: 'Beta Lab' }));
 
     await waitFor(() => {
-      expect(getActiveTeamId()).toBe('team_2');
-      expect(onProviderTeamChanged).toHaveBeenCalledWith('team_2');
-      expect(onShellTeamChanged).toHaveBeenCalledWith('team_2');
+      expect(getActiveTenantId()).toBe('tenant_2');
+      expect(onProviderTenantChanged).toHaveBeenCalledWith('tenant_2');
+      expect(onShellTenantChanged).toHaveBeenCalledWith('tenant_2');
       expect(screen.queryByRole('menuitem', { name: 'Beta Lab' })).toBeNull();
     });
 
-    // Team submenu also offers "+ Create team" opening /settings/team?modal=create-team.
+    // Tenant submenu also offers "+ Create tenant" opening /settings/team?modal=create-team.
     await user.click(screen.getByRole('button', { name: 'Alice' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Beta Lab' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Create team' }));
@@ -351,7 +351,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     });
   });
 
-  it('unmasks static shell chrome and unblocks the brand logo while keeping user identity and team names masked', async () => {
+  it('unmasks static shell chrome and unblocks the brand logo while keeping user identity and tenant names masked', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
@@ -361,20 +361,20 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       capabilities: {
         tenancyMode: TenancyMode.MULTI,
         authMethods: ['password'],
-        features: ['iam.multi_team'],
+        features: ['iam.multi_tenant'],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({
+    mocks.listMyTenants.mockResolvedValue({
       items: [
-        { team: { id: 'team_1', slug: 'acme', displayName: 'Acme Secret Team' }, member: { role: 'OWNER' } },
-        { team: { id: 'team_2', slug: 'beta', displayName: 'Beta Private Lab' }, member: { role: 'ADMIN' } },
+        { tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme Secret Tenant' }, member: { role: 'OWNER' } },
+        { tenant: { id: 'tenant_2', slug: 'beta', displayName: 'Beta Private Lab' }, member: { role: 'ADMIN' } },
       ],
     });
 
     const { container } = renderAppShellFrame({ initialEntry: '/notifications' });
 
     const accountBtn = await screen.findByRole('button', { name: 'Alice' });
-    expect(screen.queryByRole('button', { name: 'Acme Secret Team' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Acme Secret Tenant' })).toBeNull();
     const logoImgs = Array.from(container.querySelectorAll('img'));
     expect(logoImgs.length).toBeGreaterThan(0);
     for (const img of logoImgs) {
@@ -390,36 +390,36 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     // Dynamic user identity remains masked by default.
     expect(screen.getByText('Alice').closest('[data-sentry-unmask]')).toBeNull();
 
-    // Open user menu and verify static navigation items are unmasked while team entries stay masked
+    // Open user menu and verify static navigation items are unmasked while tenant entries stay masked
     // and redundant email header is omitted.
     await user.click(accountBtn);
     const settingsItem = await screen.findByRole('menuitem', { name: /Settings/ });
     const helpItem = screen.getByRole('menuitem', { name: 'Help & support' });
     const logoutItem = screen.getByRole('menuitem', { name: 'Sign out' });
-    const teamSubmenuTrigger = await screen.findByRole('menuitem', { name: 'Acme Secret Team' });
+    const tenantSubmenuTrigger = await screen.findByRole('menuitem', { name: 'Acme Secret Tenant' });
 
     expect(screen.queryByText('alice@example.com')).toBeNull();
     expect(settingsItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
     expect(helpItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
     expect(logoutItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
     expect(logoutItem.className).not.toContain('text-danger');
-    expect(teamSubmenuTrigger.closest('[data-sentry-unmask]')).toBeNull();
-    expect(teamSubmenuTrigger.querySelector('[data-sentry-unmask]')).toBeNull();
+    expect(tenantSubmenuTrigger.closest('[data-sentry-unmask]')).toBeNull();
+    expect(tenantSubmenuTrigger.querySelector('[data-sentry-unmask]')).toBeNull();
 
-    await user.click(teamSubmenuTrigger);
-    const switchTeamLabel = await screen.findByText('Switch team');
-    const menuTeamItem = await screen.findByRole('menuitem', { name: 'Beta Private Lab' });
-    const createTeamItem = screen.getByRole('menuitem', { name: 'Create team' });
+    await user.click(tenantSubmenuTrigger);
+    const switchTenantLabel = await screen.findByText('Switch team');
+    const menuTenantItem = await screen.findByRole('menuitem', { name: 'Beta Private Lab' });
+    const createTenantItem = screen.getByRole('menuitem', { name: 'Create team' });
 
-    expect(switchTeamLabel.closest('[data-sentry-unmask]')).toBeTruthy();
-    expect(createTeamItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
-    expect(menuTeamItem.closest('[data-sentry-unmask]')).toBeNull();
-    expect(menuTeamItem.querySelector('[data-sentry-unmask]')).toBeNull();
+    expect(switchTenantLabel.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(createTenantItem.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    expect(menuTenantItem.closest('[data-sentry-unmask]')).toBeNull();
+    expect(menuTenantItem.querySelector('[data-sentry-unmask]')).toBeNull();
 
     // Open SettingsOverlay and verify static sidebar group & item labels are unmasked.
     await user.click(settingsItem);
-    const teamNavBtn = await screen.findByRole('button', { name: 'Team & Members' });
-    expect(teamNavBtn.querySelector('[data-sentry-unmask]')).toBeTruthy();
+    const tenantNavBtn = await screen.findByRole('button', { name: 'Team & Members' });
+    expect(tenantNavBtn.querySelector('[data-sentry-unmask]')).toBeTruthy();
   });
 
   it('renders the sidebar account entry as a flat rail row and a round tooltip trigger when collapsed', async () => {
@@ -537,7 +537,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       await waitFor(() => {
         expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
         expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
-        expect(getActiveTeamId()).toBeNull();
+        expect(getActiveTenantId()).toBeNull();
         expect(screen.getByTestId('login-route')).toBeTruthy();
       });
       expect(toastErrorSpy).not.toHaveBeenCalled();
@@ -586,7 +586,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       });
       expect(toastErrorSpy.mock.calls[0]?.[0]).toContain('You may still be signed in. Try signing out again.');
       expect(toastErrorSpy.mock.calls[0]?.[0]).toContain('req_logout_500');
-      expect(getActiveTeamId()).toBe('team_1');
+      expect(getActiveTenantId()).toBe('tenant_1');
       expect(onProviderLoggedOut).not.toHaveBeenCalled();
       expect(onShellLoggedOut).not.toHaveBeenCalled();
       expect(window.localStorage.getItem(PORTAL_LOGOUT_STORAGE_KEY)).toBeNull();
@@ -599,7 +599,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       await waitFor(() => {
         expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
         expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
-        expect(getActiveTeamId()).toBeNull();
+        expect(getActiveTenantId()).toBeNull();
         expect(screen.getByTestId('login-route')).toBeTruthy();
       });
     } finally {
@@ -686,7 +686,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
     try {
       const shellProps: AppShellFrameProps = {
-        extraOverlays: ({ activeTeamId }) => <div data-testid="host-overlay">overlay:{activeTeamId}</div>,
+        extraOverlays: ({ activeTenantId }) => <div data-testid="host-overlay">overlay:{activeTenantId}</div>,
         settingsGroups: ({ coreGroups }) =>
           coreGroups.map((group) =>
             group.id === 'system'
@@ -711,7 +711,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       // Desktop viewport: extraOverlays renders, mobileOnly item is hidden from desktop sidebar and not preloaded.
       renderAppShellFrame({ initialEntry: '/settings/account', shellProps });
       expect(await screen.findByTestId('host-overlay')).toBeTruthy();
-      expect(screen.getByTestId('host-overlay').textContent).toBe('overlay:team_1');
+      expect(screen.getByTestId('host-overlay').textContent).toBe('overlay:tenant_1');
       const desktopDialog = await screen.findByRole('dialog');
       expect(within(desktopDialog).queryByRole('button', { name: 'Quick Action' })).toBeNull();
       expect(onPreloadAction).not.toHaveBeenCalled();

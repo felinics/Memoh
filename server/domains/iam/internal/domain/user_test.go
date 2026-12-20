@@ -109,10 +109,10 @@ func TestUserAggregateLifecycleAndAntiLockout(t *testing.T) {
 	// When PrimaryEmailLoginAvailable is false and no passkey/oauth exists, TOTP cannot be disabled.
 	_ = apperrtest.RequireError(t, tombstoneEmailUser.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorTOTP}), apperr.KindPrecondition, public.CodeAntiLockout)
 
-	// Tombstone blocks when user is sole owner of any team.
-	soleTeam := public.NewTeamID()
-	_, err = user.Tombstone([]public.TeamID{soleTeam}, now.Add(3*time.Minute))
-	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeSoleOwnerMustTransferOrDeleteTeam)
+	// Tombstone blocks when user is sole owner of any tenant.
+	soleTenant := public.NewTenantID()
+	_, err = user.Tombstone([]public.TenantID{soleTenant}, now.Add(3*time.Minute))
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeSoleOwnerMustTransferOrDeleteTenant)
 
 	delEvt, err := user.Tombstone(nil, now.Add(4*time.Minute))
 	if err != nil {

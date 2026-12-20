@@ -23,15 +23,15 @@ func TestSingleScopedReadGuardsAndSpans(t *testing.T) {
 		tracer:   tp.Tracer(dbScopeName),
 	}
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 	nestedCtx := markInTx(t.Context())
 
-	if err := SingleTeamRead(t.Context(), p, uuid.Nil(), func(context.Context, Reader) error { return nil }); !errors.Is(err, ErrInvalidTeamID) {
-		t.Fatalf("SingleTeamRead(nil) = %v, want ErrInvalidTeamID", err)
+	if err := SingleTenantRead(t.Context(), p, uuid.Nil(), func(context.Context, Reader) error { return nil }); !errors.Is(err, ErrInvalidTenantID) {
+		t.Fatalf("SingleTenantRead(nil) = %v, want ErrInvalidTenantID", err)
 	}
-	if err := SingleTeamRead(nestedCtx, p, teamID, func(context.Context, Reader) error { return nil }); !errors.Is(err, ErrNestedTx) {
-		t.Fatalf("SingleTeamRead(nested) = %v, want ErrNestedTx", err)
+	if err := SingleTenantRead(nestedCtx, p, tenantID, func(context.Context, Reader) error { return nil }); !errors.Is(err, ErrNestedTx) {
+		t.Fatalf("SingleTenantRead(nested) = %v, want ErrNestedTx", err)
 	}
 	if err := SingleActorRead(t.Context(), p, uuid.Nil(), func(context.Context, GlobalReader) error { return nil }); !errors.Is(err, ErrInvalidActorID) {
 		t.Fatalf("SingleActorRead(nil) = %v, want ErrInvalidActorID", err)
@@ -45,8 +45,8 @@ func TestSingleScopedReadGuardsAndSpans(t *testing.T) {
 
 	spans := memExp.GetSpans()
 	wantNames := []string{
-		"db.WithinTeamRead",
-		"db.WithinTeamRead",
+		"db.WithinTenantRead",
+		"db.WithinTenantRead",
 		"db.WithinActorRead",
 		"db.WithinActorRead",
 		"db.WithinGlobalRead",

@@ -76,7 +76,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
       }
 
       const { rerender } = render(
-        <SectionErrorBoundary ref={boundaryRef} featureName="team-members" resetKey="team_1">
+        <SectionErrorBoundary ref={boundaryRef} featureName="tenant-members" resetKey="tenant_1">
           <DynamicThrower />
         </SectionErrorBoundary>,
       );
@@ -88,7 +88,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
       // Verify single-capture metadata integration with createReactRootErrorHandlers.
       expect(boundaryRef.current?.getErrorTrackingMetadata()).toEqual({
         boundary: 'section',
-        feature: 'team-members',
+        feature: 'tenant-members',
       });
 
       const captureException = vi.fn<(err: unknown, ctx?: CaptureErrorContext) => string | undefined>();
@@ -111,7 +111,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
       expect(captureException).toHaveBeenCalledWith(
         expect.any(Error),
         expect.objectContaining({
-          tags: { boundary: 'section', feature: 'team-members' },
+          tags: { boundary: 'section', feature: 'tenant-members' },
         }),
       );
 
@@ -120,17 +120,17 @@ describe('Portal error boundaries, route errors, query error states, and offline
       fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
       expect(screen.getByTestId('healthy-content')).toBeTruthy();
 
-      // Recovery via resetKey change (for example switching teams).
+      // Recovery via resetKey change (for example switching tenants).
       boom = true;
       rerender(
-        <SectionErrorBoundary ref={boundaryRef} featureName="team-members" resetKey="team_1">
+        <SectionErrorBoundary ref={boundaryRef} featureName="tenant-members" resetKey="tenant_1">
           <ThrowOnRender shouldThrow />
         </SectionErrorBoundary>,
       );
       expect(screen.getByText("This section couldn't load")).toBeTruthy();
 
       rerender(
-        <SectionErrorBoundary ref={boundaryRef} featureName="team-members" resetKey="team_2">
+        <SectionErrorBoundary ref={boundaryRef} featureName="tenant-members" resetKey="tenant_2">
           <ThrowOnRender shouldThrow={false} />
         </SectionErrorBoundary>,
       );
@@ -140,7 +140,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
     }
   });
 
-  it('SettingsOverlay isolates a crashing section inside SectionErrorBoundary and recovers on section or team change', () => {
+  it('SettingsOverlay isolates a crashing section inside SectionErrorBoundary and recovers on section or tenant change', () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const groups: readonly SettingsNavGroup[] = [
@@ -172,7 +172,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
             open
             section="broken"
             groups={groups}
-            sectionResetKey="team_1"
+            sectionResetKey="tenant_1"
             onClose={onClose}
             onSelectSection={onSelectSection}
           />
@@ -192,7 +192,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
             open
             section="healthy"
             groups={groups}
-            sectionResetKey="team_1"
+            sectionResetKey="tenant_1"
             onClose={onClose}
             onSelectSection={onSelectSection}
           />
@@ -264,7 +264,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
       undefined,
       undefined,
       makeApiError({
-        code: 'iam.team_not_found',
+        code: 'iam.tenant_not_found',
         kind: 'not_found',
         status: 404,
         requestId: 'req_wrapped_404',
@@ -289,7 +289,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
 
     const { rerender } = render(
       <PortalErrorProvider
-        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Team temporarily paused.' : undefined)}
+        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Tenant temporarily paused.' : undefined)}
       >
         <QueryErrorState error={invalidPageErr} onRetry={onRetry} onResetPage={onResetPage} />
       </PortalErrorProvider>,
@@ -305,7 +305,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
     // 5xx error displays copyable Reference ID and hides Back to First Page CTA.
     rerender(
       <PortalErrorProvider
-        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Team temporarily paused.' : undefined)}
+        resolveErrorCode={(code) => (code === 'custom.paused' ? 'Tenant temporarily paused.' : undefined)}
       >
         <QueryErrorState
           error={makeApiError({ code: 'custom.paused', kind: 'dependency', status: 503, requestId: 'req_503_show' })}
@@ -314,7 +314,7 @@ describe('Portal error boundaries, route errors, query error states, and offline
         />
       </PortalErrorProvider>,
     );
-    expect(screen.getByText('Team temporarily paused.')).toBeTruthy();
+    expect(screen.getByText('Tenant temporarily paused.')).toBeTruthy();
     const alert = screen.getByRole('alert');
     expect(alert.className).toContain('border-card-border');
     expect(alert.className).toContain('bg-surface');

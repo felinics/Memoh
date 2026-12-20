@@ -25,46 +25,46 @@ type liveIAMPort struct {
 	mod *iam.Module
 }
 
-func (r *liveIAMPort) GetTeamSummary(ctx context.Context, teamID iampub.TeamID) (iampub.TeamSummary, error) {
+func (r *liveIAMPort) GetTenantSummary(ctx context.Context, tenantID iampub.TenantID) (iampub.TenantSummary, error) {
 	if r.mod == nil {
-		return iampub.TeamSummary{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+		return iampub.TenantSummary{}, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.GetTeamSummary(ctx, teamID)
+	return r.mod.GetTenantSummary(ctx, tenantID)
 }
 
-func (r *liveIAMPort) GetTeamByIDGlobal(ctx context.Context, teamID iampub.TeamID) (iampub.Team, error) {
+func (r *liveIAMPort) GetTenantByIDGlobal(ctx context.Context, tenantID iampub.TenantID) (iampub.Tenant, error) {
 	if r.mod == nil {
-		return iampub.Team{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+		return iampub.Tenant{}, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.GetTeamByIDGlobal(ctx, teamID)
+	return r.mod.GetTenantByIDGlobal(ctx, tenantID)
 }
 
-func (r *liveIAMPort) ListTeamsByIDsGlobal(ctx context.Context, teamIDs []iampub.TeamID) (map[iampub.TeamID]iampub.Team, error) {
+func (r *liveIAMPort) ListTenantsByIDsGlobal(ctx context.Context, tenantIDs []iampub.TenantID) (map[iampub.TenantID]iampub.Tenant, error) {
 	if r.mod == nil {
 		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.ListTeamsByIDsGlobal(ctx, teamIDs)
+	return r.mod.ListTenantsByIDsGlobal(ctx, tenantIDs)
 }
 
-func (r *liveIAMPort) GetTeamPrimaryOwner(ctx context.Context, teamID iampub.TeamID) (iampub.UserID, error) {
+func (r *liveIAMPort) GetTenantPrimaryOwner(ctx context.Context, tenantID iampub.TenantID) (iampub.UserID, error) {
 	if r.mod == nil {
 		return iampub.UserID{}, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.GetTeamPrimaryOwner(ctx, teamID)
+	return r.mod.GetTenantPrimaryOwner(ctx, tenantID)
 }
 
-func (r *liveIAMPort) ListOwnedActiveTeams(ctx context.Context, ownerUserID iampub.UserID) ([]iampub.Team, error) {
+func (r *liveIAMPort) ListOwnedActiveTenants(ctx context.Context, ownerUserID iampub.UserID) ([]iampub.Tenant, error) {
 	if r.mod == nil {
 		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.ListOwnedActiveTeams(ctx, ownerUserID)
+	return r.mod.ListOwnedActiveTenants(ctx, ownerUserID)
 }
 
-func (r *liveIAMPort) IsTeamMember(ctx context.Context, teamID iampub.TeamID, userID iampub.UserID) (bool, error) {
+func (r *liveIAMPort) IsTenantMember(ctx context.Context, tenantID iampub.TenantID, userID iampub.UserID) (bool, error) {
 	if r.mod == nil {
 		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.IsTeamMember(ctx, teamID, userID)
+	return r.mod.IsTenantMember(ctx, tenantID, userID)
 }
 
 func (r *liveIAMPort) GetUserByIDGlobal(ctx context.Context, userID iampub.UserID) (iampub.User, error) {
@@ -95,36 +95,36 @@ func (r *liveIAMPort) ListUsersByEmailsGlobal(ctx context.Context, emails []stri
 	return r.mod.ListUsersByEmailsGlobal(ctx, emails)
 }
 
-func (r *liveIAMPort) ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]iampub.Team, error) {
+func (r *liveIAMPort) ListTenantsBySlugsGlobal(ctx context.Context, slugs []string) ([]iampub.Tenant, error) {
 	if r.mod == nil {
 		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.ListTeamsBySlugsGlobal(ctx, slugs)
+	return r.mod.ListTenantsBySlugsGlobal(ctx, slugs)
 }
 
-func (r *liveIAMPort) SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]iampub.Team, error) {
+func (r *liveIAMPort) SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]iampub.Tenant, error) {
 	if r.mod == nil {
 		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.SearchTeamsAdmin(ctx, query, limit)
+	return r.mod.SearchTenantsAdmin(ctx, query, limit)
 }
 
-func (r *liveIAMPort) TeamActiveChecker() iamspi.TeamActiveChecker {
+func (r *liveIAMPort) TenantActiveChecker() iamspi.TenantActiveChecker {
 	return r
 }
 
-func (r *liveIAMPort) IsTeamActiveTx(ctx context.Context, reader db.Reader, teamID iampub.TeamID) (bool, error) {
+func (r *liveIAMPort) IsTenantActiveTx(ctx context.Context, reader db.Reader, tenantID iampub.TenantID) (bool, error) {
 	if r.mod == nil {
 		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.TeamActiveChecker().IsTeamActiveTx(ctx, reader, teamID)
+	return r.mod.TenantActiveChecker().IsTenantActiveTx(ctx, reader, tenantID)
 }
 
-func (r *liveIAMPort) IsTeamPendingDeletionOrDeletedTx(ctx context.Context, reader db.Reader, teamID iampub.TeamID) (bool, error) {
+func (r *liveIAMPort) IsTenantPendingDeletionOrDeletedTx(ctx context.Context, reader db.Reader, tenantID iampub.TenantID) (bool, error) {
 	if r.mod == nil {
 		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.TeamActiveChecker().IsTeamPendingDeletionOrDeletedTx(ctx, reader, teamID)
+	return r.mod.TenantActiveChecker().IsTenantPendingDeletionOrDeletedTx(ctx, reader, tenantID)
 }
 
 func (r *liveIAMPort) HostAdminAdapter() iamspi.HostAdminAdapter {
@@ -159,11 +159,11 @@ func (r *liveIAMPort) ResetUserMFATx(ctx context.Context, tx db.GlobalTx, userID
 	return r.mod.HostAdminAdapter().ResetUserMFATx(ctx, tx, userID, now)
 }
 
-func (r *liveIAMPort) ForceTransferTeamOwnershipTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, newOwnerUserID iampub.UserID, now time.Time) (iampub.TeamOwnershipTransferResult, error) {
+func (r *liveIAMPort) ForceTransferTenantOwnershipTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, newOwnerUserID iampub.UserID, now time.Time) (iampub.TenantOwnershipTransferResult, error) {
 	if r.mod == nil {
-		return iampub.TeamOwnershipTransferResult{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+		return iampub.TenantOwnershipTransferResult{}, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.HostAdminAdapter().ForceTransferTeamOwnershipTx(ctx, tx, teamID, newOwnerUserID, now)
+	return r.mod.HostAdminAdapter().ForceTransferTenantOwnershipTx(ctx, tx, tenantID, newOwnerUserID, now)
 }
 
 func (r *liveIAMPort) AdminChangeUserEmailTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, newEmail string, now time.Time) (iampub.AdminEmailChangeResult, error) {
@@ -173,25 +173,25 @@ func (r *liveIAMPort) AdminChangeUserEmailTx(ctx context.Context, tx db.GlobalTx
 	return r.mod.HostAdminAdapter().AdminChangeUserEmailTx(ctx, tx, userID, newEmail, now)
 }
 
-func (r *liveIAMPort) SuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, now time.Time) (iampub.Team, [][]byte, error) {
+func (r *liveIAMPort) SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, now time.Time) (iampub.Tenant, [][]byte, error) {
 	if r.mod == nil {
-		return iampub.Team{}, nil, errors.New("bootstrap: IAM port called before bootstrap completed")
+		return iampub.Tenant{}, nil, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.HostAdminAdapter().SuspendTeamTx(ctx, tx, teamID, now)
+	return r.mod.HostAdminAdapter().SuspendTenantTx(ctx, tx, tenantID, now)
 }
 
-func (r *liveIAMPort) UnsuspendTeamTx(ctx context.Context, tx db.GlobalTx, teamID iampub.TeamID, at time.Time) (iampub.Team, error) {
+func (r *liveIAMPort) UnsuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, at time.Time) (iampub.Tenant, error) {
 	if r.mod == nil {
-		return iampub.Team{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+		return iampub.Tenant{}, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.HostAdminAdapter().UnsuspendTeamTx(ctx, tx, teamID, at)
+	return r.mod.HostAdminAdapter().UnsuspendTenantTx(ctx, tx, tenantID, at)
 }
 
-func (r *liveIAMPort) InvalidateTeamAPIKeyDigests(ctx context.Context, digests [][]byte) {
+func (r *liveIAMPort) InvalidateTenantAPIKeyDigests(ctx context.Context, digests [][]byte) {
 	if r.mod == nil {
 		return
 	}
-	r.mod.HostAdminAdapter().InvalidateTeamAPIKeyDigests(ctx, digests)
+	r.mod.HostAdminAdapter().InvalidateTenantAPIKeyDigests(ctx, digests)
 }
 
 func (r *liveIAMPort) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in iamspi.HostSecurityEventInput) error {

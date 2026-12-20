@@ -6,20 +6,20 @@ Memoh ships with a self-hosted personal in-app inbox and a 4NF per-channel prefe
 
 The `server/domains/notifications` module enforces three design boundaries:
 
-- Personal in-app inbox (`public.notif_inbox_items`). Stores actor-isolated alerts and notices (`InboxItemID` prefix `ntfi_`). Supports optional `scope_team_id`, idempotent `dedup_key`, relative `action_path` validation, keyset pagination, and read-state filters (`READ_STATE_FILTER_UNSPECIFIED` for all, `READ_STATE_FILTER_UNREAD`, and `READ_STATE_FILTER_READ`).
-- 4NF per-channel preferences (`public.notif_preferences`). Stores atomic single-channel override rows keyed by `(user_id, scope_team_id, category, channel)` using PostgreSQL 18 `UNIQUE NULLS NOT DISTINCT`. Account-global defaults use `scope_team_id IS NULL`, and updating one channel never alters sibling channels or their inheritance state.
+- Personal in-app inbox (`public.notif_inbox_items`). Stores actor-isolated alerts and notices (`InboxItemID` prefix `ntfi_`). Supports optional `scope_tenant_id`, idempotent `dedup_key`, relative `action_path` validation, keyset pagination, and read-state filters (`READ_STATE_FILTER_UNSPECIFIED` for all, `READ_STATE_FILTER_UNREAD`, and `READ_STATE_FILTER_READ`).
+- 4NF per-channel preferences (`public.notif_preferences`). Stores atomic single-channel override rows keyed by `(user_id, scope_tenant_id, category, channel)` using PostgreSQL 18 `UNIQUE NULLS NOT DISTINCT`. Account-global defaults use `scope_tenant_id IS NULL`, and updating one channel never alters sibling channels or their inheritance state.
 - Account-scoped API only. `memoh-oss` exposes only `memoh.notifications.v1.NotificationService` (8 account-scoped RPCs) and advertises `"notifications.in_app"` in `SiteService/GetSiteMeta` (`capabilities.features`) via `server/kernel/app.FeatureProvider`. Outbound transactional email and site-wide announcements stay decoupled behind `server/domains/iam/spi.OutboundMailer` and `server/domains/notifications/spi.Extension`.
 
 ## Customer ConnectRPC API
 
-All 8 RPCs in `memoh.notifications.v1.NotificationService` run on the public `:18080` listener with `PLANE_CUSTOMER`, `AUTH_SCOPE_ACCOUNT`, and `allow_machine: true`. Read RPCs require `notifications:inbox:read` and mutating RPCs require `notifications:inbox:write` (granted to customer browser sessions and unscoped personal access tokens; team-scoped PATs and team API keys are rejected):
+All 8 RPCs in `memoh.notifications.v1.NotificationService` run on the public `:18080` listener with `PLANE_CUSTOMER`, `AUTH_SCOPE_ACCOUNT`, and `allow_machine: true`. Read RPCs require `notifications:inbox:read` and mutating RPCs require `notifications:inbox:write` (granted to customer browser sessions and unscoped personal access tokens; tenant-scoped PATs and tenant API keys are rejected):
 
 | RPC | Purpose |
 | --- | --- |
-| `GetUnreadCount` | Returns the unread inbox badge count, either account-wide or filtered by `scope_team_id`. |
-| `ListInboxItems` | Returns a keyset-paginated inbox page filtered by `read_state`, `categories`, `severities`, and `scope_team_id`. Re-renders templated rows into the caller's active locale with snapshot fallback. |
+| `GetUnreadCount` | Returns the unread inbox badge count, either account-wide or filtered by `scope_tenant_id`. |
+| `ListInboxItems` | Returns a keyset-paginated inbox page filtered by `read_state`, `categories`, `severities`, and `scope_tenant_id`. Re-renders templated rows into the caller's active locale with snapshot fallback. |
 | `MarkInboxItemRead` | Marks one owned inbox item as read (`read_at = now()`) and returns the item rendered for the caller's active locale. |
-| `MarkAllInboxRead` | Marks all unread inbox items as read, globally or within one `scope_team_id`. |
+| `MarkAllInboxRead` | Marks all unread inbox items as read, globally or within one `scope_tenant_id`. |
 | `DeleteInboxItem` | Deletes one owned personal inbox item. |
 | `GetPreferences` | Resolves effective per-channel toggles, category defaults, and `inherited` flags across all registered categories and channels. |
 | `UpdatePreferences` | Applies up to 64 atomic `ChannelPreferencePatch` entries (`oneof action { bool enabled; bool reset_to_default; }`) to `OPT_OUT_POLICY_CONFIGURABLE` categories. |
@@ -31,9 +31,9 @@ The `memoh` CLI wraps these RPCs with `memoh inbox list`, `unread`, `read`, `rea
 
 Personal inbox items and preferences enforce five rules:
 
-1. Required categories (`OPT_OUT_POLICY_REQUIRED`) cannot be disabled. Mutations on `SECURITY` or `SERVICE_MANDATORY` fail with `notifications.mandatory_category`. Configurable categories (`ACCOUNT`, `TEAM`, `SYSTEM`, and `OPERATIONAL`) use `OPT_OUT_POLICY_CONFIGURABLE` and enable `in_app` by default.
-2. Each channel inherits independently. Resolution checks the team override, then the global override (`scope_team_id IS NULL`), then the category and channel default. Each channel tracks its own `inherited` flag.
-3. Team scope verification fails closed. Any preference read or write with a non-null `scope_team_id` verifies active membership in that team first. Missing membership dependencies fail the request rather than bypassing checks.
+1. Required categories (`OPT_OUT_POLICY_REQUIRED`) cannot be disabled. Mutations on `SECURITY` or `SERVICE_MANDATORY` fail with `notifications.mandatory_category`. Configurable categories (`ACCOUNT`, `TENANT`, `SYSTEM`, and `OPERATIONAL`) use `OPT_OUT_POLICY_CONFIGURABLE` and enable `in_app` by default.
+2. Each channel inherits independently. Resolution checks the tenant override, then the global override (`scope_tenant_id IS NULL`), then the category and channel default. Each channel tracks its own `inherited` flag.
+3. Tenant scope verification fails closed. Any preference read or write with a non-null `scope_tenant_id` verifies active membership in that tenant first. Missing membership dependencies fail the request rather than bypassing checks.
 4. User erasure removes notification rows. Consuming `iam.user.deleted.v1` idempotently deletes the user's rows in `public.notif_inbox_items` and `public.notif_preferences`.
 5. Security alerts write to the inbox without mail. Consuming `iam.security.alert.v1` creates localized personal inbox alerts independently of any external email transport.
 

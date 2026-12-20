@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// TenancyMode describes whether the deployment operates as a single shared default team or multi-tenant teams.
+// TenancyMode describes whether the deployment operates as a single shared default tenant or multiple isolated tenants.
 type TenancyMode int32
 
 const (
@@ -138,7 +138,7 @@ type SiteCapabilities struct {
 	state                     protoimpl.MessageState `protogen:"open.v1"`
 	OpenSignup                bool                   `protobuf:"varint,1,opt,name=open_signup,json=openSignup,proto3" json:"open_signup,omitempty"`
 	WaitlistEnabled           bool                   `protobuf:"varint,2,opt,name=waitlist_enabled,json=waitlistEnabled,proto3" json:"waitlist_enabled,omitempty"`
-	AllowTeamInviteSignup     bool                   `protobuf:"varint,3,opt,name=allow_team_invite_signup,json=allowTeamInviteSignup,proto3" json:"allow_team_invite_signup,omitempty"`
+	AllowTenantInviteSignup   bool                   `protobuf:"varint,3,opt,name=allow_tenant_invite_signup,json=allowTenantInviteSignup,proto3" json:"allow_tenant_invite_signup,omitempty"`
 	AuthMethods               []string               `protobuf:"bytes,4,rep,name=auth_methods,json=authMethods,proto3" json:"auth_methods,omitempty"`
 	Features                  []string               `protobuf:"bytes,5,rep,name=features,proto3" json:"features,omitempty"`
 	TenancyMode               TenancyMode            `protobuf:"varint,6,opt,name=tenancy_mode,json=tenancyMode,proto3,enum=memoh.site.v1.TenancyMode" json:"tenancy_mode,omitempty"`
@@ -194,9 +194,9 @@ func (x *SiteCapabilities) GetWaitlistEnabled() bool {
 	return false
 }
 
-func (x *SiteCapabilities) GetAllowTeamInviteSignup() bool {
+func (x *SiteCapabilities) GetAllowTenantInviteSignup() bool {
 	if x != nil {
-		return x.AllowTeamInviteSignup
+		return x.AllowTenantInviteSignup
 	}
 	return false
 }
@@ -595,12 +595,12 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\rLegalDocument\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x10\n" +
-	"\x03url\x18\x03 \x01(\tR\x03url\"\xac\x05\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\xb0\x05\n" +
 	"\x10SiteCapabilities\x12\x1f\n" +
 	"\vopen_signup\x18\x01 \x01(\bR\n" +
 	"openSignup\x12)\n" +
-	"\x10waitlist_enabled\x18\x02 \x01(\bR\x0fwaitlistEnabled\x127\n" +
-	"\x18allow_team_invite_signup\x18\x03 \x01(\bR\x15allowTeamInviteSignup\x12!\n" +
+	"\x10waitlist_enabled\x18\x02 \x01(\bR\x0fwaitlistEnabled\x12;\n" +
+	"\x1aallow_tenant_invite_signup\x18\x03 \x01(\bR\x17allowTenantInviteSignup\x12!\n" +
 	"\fauth_methods\x18\x04 \x03(\tR\vauthMethods\x12\x1a\n" +
 	"\bfeatures\x18\x05 \x03(\tR\bfeatures\x12=\n" +
 	"\ftenancy_mode\x18\x06 \x01(\x0e2\x1a.memoh.site.v1.TenancyModeR\vtenancyMode\x12.\n" +

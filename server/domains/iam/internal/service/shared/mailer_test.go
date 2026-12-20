@@ -56,8 +56,8 @@ func TestOutboundMailerFailSafeWhenNilOrMissingJobsAndNeverLogsSecrets(t *testin
 	if !adapterOnly.Configured() || adapterOnly.CanEnqueue() {
 		t.Fatalf("adapterOnly Configured=%v CanEnqueue=%v, want true/false", adapterOnly.Configured(), adapterOnly.CanEnqueue())
 	}
-	err = adapterOnly.EnqueueTeamInvitationTx(t.Context(), tx, "create_team_invitation", iamspi.TeamInvitationMail{
-		DedupKey: "inv:1", ToEmail: "guest@example.com", ScopeTeamID: uuid.NewV7(), ActionPath: crypto.NewBearer("/teams/invites/secret-tok"),
+	err = adapterOnly.EnqueueTenantInvitationTx(t.Context(), tx, "create_tenant_invitation", iamspi.TenantInvitationMail{
+		DedupKey: "inv:1", ToEmail: "guest@example.com", ScopeTenantID: uuid.NewV7(), ActionPath: crypto.NewBearer("/teams/invites/secret-tok"),
 	})
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeEmailDeliveryUnavailable)
 

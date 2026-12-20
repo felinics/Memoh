@@ -5,13 +5,13 @@ import "context"
 
 // Supported deployment tenancy topology modes advertised by SiteService.
 const (
-	// TenancyModeSingle operates the deployment as a single shared default team.
+	// TenancyModeSingle operates the deployment as a single shared default tenant.
 	TenancyModeSingle TenancyMode = "single_tenant"
-	// TenancyModeMulti allows users to create and belong to multiple isolated tenant teams.
+	// TenancyModeMulti allows users to create and belong to multiple isolated tenants.
 	TenancyModeMulti TenancyMode = "multi_tenant"
 )
 
-// TenancyMode describes whether the deployment operates as a single shared default team or multi-tenant teams.
+// TenancyMode describes whether the deployment operates as a single shared default tenant or multiple isolated tenants.
 type TenancyMode string
 
 // LegalDocument advertises a public legal agreement required during account signup.
@@ -30,8 +30,8 @@ type Capabilities struct {
 	OpenSignup bool
 	// WaitlistEnabled reports whether prospective customers may submit waitlist applications.
 	WaitlistEnabled bool
-	// AllowTeamInviteSignup reports whether a valid pending team invitation permits creating a new customer identity.
-	AllowTeamInviteSignup bool
+	// AllowTenantInviteSignup reports whether a valid pending tenant invitation permits creating a new customer identity.
+	AllowTenantInviteSignup bool
 	// AuthMethods lists enabled authentication methods advertised to clients (e.g. password, email_otp, passkey, oauth_google).
 	AuthMethods []string
 	// Features lists deduplicated, sorted runtime capability feature identifiers contributed by active modules.

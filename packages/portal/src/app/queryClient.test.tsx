@@ -3,7 +3,7 @@ import { MutationObserver, onlineManager } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
-import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { createPortalQueryClient, isPublicAuthPath } from './queryClient';
 
 function makeApiError(overrides: Partial<ConstructorParameters<typeof MemohApiError>[0]>): MemohApiError {
@@ -35,18 +35,18 @@ function makeUnauthenticatedError(): MemohApiError {
 describe('createPortalQueryClient', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    setActiveTeamId('team_active');
+    setActiveTenantId('tenant_active');
     window.history.replaceState(null, '', '/');
     onlineManager.setOnline(true);
   });
 
   afterEach(() => {
     window.history.replaceState(null, '', '/');
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     onlineManager.setOnline(true);
   });
 
-  it('clears active team and cache, broadcasts session end, notifies onUnauthenticated, and redirects with return_to on 401', async () => {
+  it('clears active tenant and cache, broadcasts session end, notifies onUnauthenticated, and redirects with return_to on 401', async () => {
     window.history.replaceState(null, '', '/settings/account?tab=sessions');
     const onNavigate = vi.fn<(url: string) => void>();
     const onUnauthenticated = vi.fn<() => void>();
@@ -64,14 +64,14 @@ describe('createPortalQueryClient', () => {
       }),
     ).rejects.toThrow('Session expired');
 
-    expect(getActiveTeamId()).toBeNull();
+    expect(getActiveTenantId()).toBeNull();
     expect(qc.getQueryData(['site', 'meta'])).toBeUndefined();
     expect(window.localStorage.getItem(PORTAL_LOGOUT_STORAGE_KEY)).toContain('unauthenticated');
     expect(onUnauthenticated).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount%3Ftab%3Dsessions');
   });
 
-  it('deduplicates redirect, callback, and logout broadcast when parallel GetMe and ListMyTeams both return 401', async () => {
+  it('deduplicates redirect, callback, and logout broadcast when parallel GetMe and ListMyTenants both return 401', async () => {
     window.history.replaceState(null, '', '/');
     const onNavigate = vi.fn<(url: string) => void>();
     const onUnauthenticated = vi.fn<() => void>();
@@ -89,7 +89,7 @@ describe('createPortalQueryClient', () => {
           retry: false,
         }),
         qc.fetchQuery({
-          queryKey: portalQueryKeys.myTeams,
+          queryKey: portalQueryKeys.myTenants,
           queryFn: () => Promise.reject(makeUnauthenticatedError()),
           retry: false,
         }),
@@ -118,7 +118,7 @@ describe('createPortalQueryClient', () => {
     const onNavigate = vi.fn<(url: string) => void>();
     const qc = createPortalQueryClient({ onUnauthenticatedNavigate: onNavigate });
 
-    setActiveTeamId('team_keep');
+    setActiveTenantId('tenant_keep');
     window.history.replaceState(null, '', publicPath);
     await expect(
       qc.fetchQuery({
@@ -128,7 +128,7 @@ describe('createPortalQueryClient', () => {
       }),
     ).rejects.toThrow('Session expired');
 
-    expect(getActiveTeamId()).toBe('team_keep');
+    expect(getActiveTenantId()).toBe('tenant_keep');
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
@@ -222,57 +222,57 @@ describe('createPortalQueryClient', () => {
     expect(onlineManager.isOnline()).toBe(true);
   });
 
-  it('centrally invalidates myTeams on auth.team_required with dedupe, ignoring auth.forbidden and PENDING_DELETION teams', async () => {
+  it('centrally invalidates myTenants on auth.tenant_required with dedupe, ignoring auth.forbidden and PENDING_DELETION tenants', async () => {
     const qc = createPortalQueryClient();
     const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
-    setActiveTeamId('tm_revoked', { userId: 'usr_1' });
-    qc.setQueryData(portalQueryKeys.myTeams, {
-      items: [{ team: { id: 'tm_revoked', status: 'ACTIVE' } }],
+    setActiveTenantId('tnt_revoked', { userId: 'usr_1' });
+    qc.setQueryData(portalQueryKeys.myTenants, {
+      items: [{ tenant: { id: 'tnt_revoked', status: 'ACTIVE' } }],
     });
 
-    const revokedErr = makeApiError({ code: 'auth.team_required', kind: 'permission_denied', status: 403 });
+    const revokedErr = makeApiError({ code: 'auth.tenant_required', kind: 'permission_denied', status: 403 });
     await expect(
       qc.fetchQuery({
-        queryKey: ['support', 'tickets', 'tm_revoked'],
+        queryKey: ['support', 'tickets', 'tnt_revoked'],
         queryFn: () => Promise.reject(revokedErr),
         retry: false,
       }),
     ).rejects.toBe(revokedErr);
 
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.myTeams });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.myTenants });
 
-    // Second failure within cooldown for the same team is deduped.
+    // Second failure within cooldown for the same tenant is deduped.
     await expect(
       qc.fetchQuery({
-        queryKey: ['billing', 'summary', 'tm_revoked'],
+        queryKey: ['billing', 'summary', 'tnt_revoked'],
         queryFn: () => Promise.reject(revokedErr),
         retry: false,
       }),
     ).rejects.toBe(revokedErr);
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
 
-    // Generic role permission denial (auth.forbidden) does not trigger myTeams invalidation.
+    // Generic role permission denial (auth.forbidden) does not trigger myTenants invalidation.
     invalidateSpy.mockClear();
-    setActiveTeamId('tm_other', { userId: 'usr_1' });
+    setActiveTenantId('tnt_other', { userId: 'usr_1' });
     const forbiddenErr = makeApiError({ code: 'auth.forbidden', kind: 'permission_denied', status: 403 });
     await expect(
       qc.fetchQuery({
-        queryKey: ['audit', 'events', 'tm_other'],
+        queryKey: ['audit', 'events', 'tnt_other'],
         queryFn: () => Promise.reject(forbiddenErr),
         retry: false,
       }),
     ).rejects.toBe(forbiddenErr);
     expect(invalidateSpy).not.toHaveBeenCalled();
 
-    // Known PENDING_DELETION team does not loop myTeams invalidation on auth.team_required.
-    setActiveTeamId('tm_pending', { userId: 'usr_1' });
-    qc.setQueryData(portalQueryKeys.myTeams, {
-      items: [{ team: { id: 'tm_pending', status: 'PENDING_DELETION' } }],
+    // Known PENDING_DELETION tenant does not loop myTenants invalidation on auth.tenant_required.
+    setActiveTenantId('tnt_pending', { userId: 'usr_1' });
+    qc.setQueryData(portalQueryKeys.myTenants, {
+      items: [{ tenant: { id: 'tnt_pending', status: 'PENDING_DELETION' } }],
     });
     await expect(
       qc.fetchQuery({
-        queryKey: ['team', 'current', 'tm_pending'],
+        queryKey: ['tenant', 'current', 'tnt_pending'],
         queryFn: () => Promise.reject(revokedErr),
         retry: false,
       }),

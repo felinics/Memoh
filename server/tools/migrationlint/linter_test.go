@@ -50,36 +50,36 @@ SET statement_timeout = '30s';
 CREATE TABLE public.sys_event_inbox (
     consumer_name TEXT NOT NULL,
     event_id UUID NOT NULL,
-    team_id UUID,
+    tenant_id UUID,
     PRIMARY KEY (consumer_name, event_id)
 );
 
 CREATE TABLE public.river_job (
     id BIGINT PRIMARY KEY,
-    team_id UUID
+    tenant_id UUID
 );
 
 CREATE TABLE public.iam_members (
-    team_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
     user_id UUID NOT NULL,
-    PRIMARY KEY (team_id, user_id)
+    PRIMARY KEY (tenant_id, user_id)
 );
 
 ALTER TABLE public.iam_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.iam_members FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE public.audit_team_events (
+CREATE TABLE public.audit_tenant_events (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL
+    tenant_id UUID NOT NULL
 );
 
-ALTER TABLE public.audit_team_events ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.audit_team_events FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_tenant_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_tenant_events FORCE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_app_tenant') THEN
-        GRANT SELECT, INSERT ON public.audit_team_events TO role_app_tenant;
+        GRANT SELECT, INSERT ON public.audit_tenant_events TO role_app_tenant;
     END IF;
 END
 $$;
@@ -88,7 +88,7 @@ $$;
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-DROP TABLE IF EXISTS public.audit_team_events;
+DROP TABLE IF EXISTS public.audit_tenant_events;
 `,
 			},
 		},
@@ -101,7 +101,7 @@ SET statement_timeout = '30s';
 
 CREATE TABLE public.bot_agents (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL
+    tenant_id UUID NOT NULL
 );
 `,
 				"product/20261201000002_rls_bots.sql": `-- +goose Up
@@ -248,7 +248,7 @@ SET statement_timeout = '30s';
 
 CREATE TABLE public.sub_wallets (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
     balance BIGINT NOT NULL DEFAULT 0
 );
 
@@ -258,7 +258,7 @@ ALTER TABLE public.sub_wallets ENABLE ROW LEVEL SECURITY;
 			wantCheckMatch: "check1_tenant_force_rls",
 		},
 		{
-			name: "valid_user_scoped_table_with_optional_scope_team_id_uuid",
+			name: "valid_user_scoped_table_with_optional_scope_tenant_id_uuid",
 			files: map[string]string{
 				"platform/20261201000001_user_inbox.sql": `-- +goose Up
 SET lock_timeout = '2s';
@@ -268,7 +268,7 @@ CREATE TABLE public.notif_inbox_items (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     id UUID NOT NULL,
     recipient_user_id UUID NOT NULL,
-    scope_team_id UUID,
+    scope_tenant_id UUID,
     PRIMARY KEY (created_at, id)
 );
 `,
@@ -281,7 +281,7 @@ CREATE TABLE public.notif_inbox_items (
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-GRANT SELECT, INSERT, UPDATE ON public.audit_team_events TO role_app_tenant;
+GRANT SELECT, INSERT, UPDATE ON public.audit_tenant_events TO role_app_tenant;
 `,
 			},
 			wantCheckMatch: "check1_immutable_audit_grants",
@@ -342,21 +342,21 @@ CREATE TABLE public.iam_users (
     id UUID PRIMARY KEY
 );
 
-CREATE TABLE public.iam_teams (
+CREATE TABLE public.iam_tenants (
     id UUID PRIMARY KEY,
     created_by UUID NOT NULL REFERENCES public.iam_users(id)
 );
 
-CREATE TABLE public.iam_team_members (
-    team_id UUID NOT NULL,
+CREATE TABLE public.iam_tenant_members (
+    tenant_id UUID NOT NULL,
     user_id UUID NOT NULL,
-    PRIMARY KEY (team_id, user_id),
-    CONSTRAINT fk_member_team FOREIGN KEY (team_id) REFERENCES public.iam_teams(id)
+    PRIMARY KEY (tenant_id, user_id),
+    CONSTRAINT fk_member_tenant FOREIGN KEY (tenant_id) REFERENCES public.iam_tenants(id)
 );
 
-ALTER TABLE public.iam_team_members ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.iam_team_members FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.iam_team_members ADD CONSTRAINT fk_member_user FOREIGN KEY (user_id) REFERENCES public.iam_users(id);
+ALTER TABLE public.iam_tenant_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_members FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_tenant_members ADD CONSTRAINT fk_member_user FOREIGN KEY (user_id) REFERENCES public.iam_users(id);
 `,
 			},
 		},
@@ -368,7 +368,7 @@ SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
 CREATE TABLE public.sub_subscriptions (
-    team_id UUID PRIMARY KEY REFERENCES public.iam_teams(id),
+    tenant_id UUID PRIMARY KEY REFERENCES public.iam_tenants(id),
     plan_code TEXT NOT NULL DEFAULT 'free'
 );
 
@@ -387,7 +387,7 @@ SET statement_timeout = '30s';
 
 CREATE TABLE public.agt_sessions (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
     actor_id UUID NOT NULL,
     FOREIGN KEY (actor_id) REFERENCES public.iam_users(id)
 );
@@ -407,12 +407,12 @@ SET statement_timeout = '30s';
 
 CREATE TABLE public.sub_invoices (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL
+    tenant_id UUID NOT NULL
 );
 
 ALTER TABLE public.sub_invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sub_invoices FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.sub_invoices ADD CONSTRAINT fk_sub_team FOREIGN KEY (team_id) REFERENCES public.iam_teams(id);
+ALTER TABLE public.sub_invoices ADD CONSTRAINT fk_sub_tenant FOREIGN KEY (tenant_id) REFERENCES public.iam_tenants(id);
 `,
 			},
 			wantCheckMatch: "check4_cross_domain_fk",
@@ -428,7 +428,7 @@ SET statement_timeout = '30s';
 CREATE SCHEMA IF NOT EXISTS extension;
 
 CREATE TABLE extension.sub_subscriptions (
-    team_id UUID PRIMARY KEY,
+    tenant_id UUID PRIMARY KEY,
     plan_code TEXT NOT NULL DEFAULT 'free'
 );
 
@@ -446,7 +446,7 @@ SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
 CREATE TABLE sub_subscriptions (
-    team_id UUID PRIMARY KEY
+    tenant_id UUID PRIMARY KEY
 );
 
 ALTER TABLE sub_subscriptions ENABLE ROW LEVEL SECURITY;
@@ -463,7 +463,7 @@ SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
 CREATE TABLE extension.sub_subscriptions (
-    team_id UUID PRIMARY KEY
+    tenant_id UUID PRIMARY KEY
 );
 
 ALTER TABLE extension.sub_subscriptions ENABLE ROW LEVEL SECURITY;
@@ -567,7 +567,7 @@ CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
 				"20261201000001_second.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
-CREATE TABLE public.iam_teams (id UUID PRIMARY KEY);
+CREATE TABLE public.iam_tenants (id UUID PRIMARY KEY);
 `,
 			},
 			wantCheckMatch: "check1_migration_filename",
@@ -584,7 +584,7 @@ CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
 				"group_b/20261201000001_second.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
-CREATE TABLE public.iam_teams (id UUID PRIMARY KEY);
+CREATE TABLE public.iam_tenants (id UUID PRIMARY KEY);
 `,
 			},
 		},
@@ -755,7 +755,7 @@ $$;
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-CREATE TABLE public.iam_teams (
+CREATE TABLE public.iam_tenants (
     id UUID PRIMARY KEY,
     created_by UUID NOT NULL REFERENCES iam_users(id)
 );
@@ -799,7 +799,7 @@ GRANT SELECT ON public.sys_event_inbox TO role_app_tenant;
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-CREATE TABLE public.sys_kernel_state (id UUID PRIMARY KEY, team_id UUID NOT NULL);
+CREATE TABLE public.sys_kernel_state (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
 ALTER TABLE public.sys_kernel_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sys_kernel_state FORCE ROW LEVEL SECURITY;
 CREATE POLICY sys_kernel_state_global_insert ON public.sys_kernel_state FOR INSERT WITH CHECK (true);
@@ -818,9 +818,9 @@ GRANT SELECT, INSERT ON public.sys_event_inbox TO role_worker;
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-CREATE FUNCTION cloud.bill_bad_lookup(p_team_id uuid) RETURNS boolean LANGUAGE plpgsql AS $$
+CREATE FUNCTION cloud.bill_bad_lookup(p_tenant_id uuid) RETURNS boolean LANGUAGE plpgsql AS $$
 BEGIN
-    RETURN EXISTS (SELECT 1 FROM public.iam_team_members m WHERE m.team_id = p_team_id);
+    RETURN EXISTS (SELECT 1 FROM public.iam_tenant_members m WHERE m.tenant_id = p_tenant_id);
 END;
 $$;
 `,
@@ -863,7 +863,7 @@ $$;
 			wantCheckMatch: "check8_cross_domain_sql_reference",
 		},
 		{
-			name: "invalid_alter_table_add_column_team_id_missing_force_rls",
+			name: "invalid_alter_table_add_column_tenant_id_missing_force_rls",
 			files: map[string]string{
 				"platform/20261201000001_create_items.sql": `-- +goose Up
 SET lock_timeout = '2s';
@@ -873,18 +873,18 @@ CREATE TABLE public.iam_items (
     id UUID PRIMARY KEY
 );
 `,
-				"platform/20261201000002_add_team_id.sql": `-- +goose Up
+				"platform/20261201000002_add_tenant_id.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-ALTER TABLE public.iam_items ADD COLUMN team_id UUID NOT NULL;
+ALTER TABLE public.iam_items ADD COLUMN tenant_id UUID NOT NULL;
 ALTER TABLE public.iam_items ENABLE ROW LEVEL SECURITY;
 `,
 			},
 			wantCheckMatch: "check1_tenant_force_rls",
 		},
 		{
-			name: "valid_alter_table_add_column_team_id_with_force_rls",
+			name: "valid_alter_table_add_column_tenant_id_with_force_rls",
 			files: map[string]string{
 				"platform/20261201000001_create_items.sql": `-- +goose Up
 SET lock_timeout = '2s';
@@ -894,11 +894,11 @@ CREATE TABLE public.iam_items (
     id UUID PRIMARY KEY
 );
 `,
-				"platform/20261201000002_add_team_id.sql": `-- +goose Up
+				"platform/20261201000002_add_tenant_id.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-ALTER TABLE public.iam_items ADD COLUMN IF NOT EXISTS team_id UUID NOT NULL;
+ALTER TABLE public.iam_items ADD COLUMN IF NOT EXISTS tenant_id UUID NOT NULL;
 ALTER TABLE public.iam_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.iam_items FORCE ROW LEVEL SECURITY;
 `,
@@ -1063,7 +1063,7 @@ SET statement_timeout = '30s';
 
 CREATE TABLE public.sub_wallets (
     id UUID PRIMARY KEY,
-    team_id pg_catalog.uuid NOT NULL
+    tenant_id pg_catalog.uuid NOT NULL
 );
 
 ALTER TABLE public.sub_wallets ENABLE ROW LEVEL SECURITY;
@@ -1072,7 +1072,7 @@ ALTER TABLE public.sub_wallets ENABLE ROW LEVEL SECURITY;
 			wantCheckMatch: "check1_tenant_force_rls",
 		},
 		{
-			name: "invalid_alter_table_add_team_id_pg_catalog_uuid_missing_force_rls",
+			name: "invalid_alter_table_add_tenant_id_pg_catalog_uuid_missing_force_rls",
 			files: map[string]string{
 				"platform/20261201000001_create_items.sql": `-- +goose Up
 SET lock_timeout = '2s';
@@ -1084,7 +1084,7 @@ CREATE TABLE public.iam_items (id UUID PRIMARY KEY);
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
-ALTER TABLE public.iam_items ADD COLUMN team_id pg_catalog.uuid NOT NULL;
+ALTER TABLE public.iam_items ADD COLUMN tenant_id pg_catalog.uuid NOT NULL;
 ALTER TABLE public.iam_items ENABLE ROW LEVEL SECURITY;
 `,
 			},
@@ -1099,7 +1099,7 @@ SET statement_timeout = '30s';
 
 CREATE TABLE public.sub_wallets (
     id UUID PRIMARY KEY,
-    team_id pg_catalog.uuid NOT NULL
+    tenant_id pg_catalog.uuid NOT NULL
 );
 
 ALTER TABLE public.sub_wallets ENABLE ROW LEVEL SECURITY;
@@ -1132,7 +1132,7 @@ SET statement_timeout = '30s';
 
 DO $$
 BEGIN
-    EXECUTE pg_catalog.format('GRANT UPDATE ON extension.%I TO %I', 'audit_team_events', 'role_worker');
+    EXECUTE pg_catalog.format('GRANT UPDATE ON extension.%I TO %I', 'audit_tenant_events', 'role_worker');
 END
 $$;
 `,
@@ -1150,7 +1150,7 @@ DO $$
 DECLARE
     tbl TEXT;
 BEGIN
-    FOREACH tbl IN ARRAY ARRAY['sub_wallets', 'audit_team_events']
+    FOREACH tbl IN ARRAY ARRAY['sub_wallets', 'audit_tenant_events']
     LOOP
         EXECUTE format('GRANT DELETE ON extension.%I TO role_worker', tbl);
     END LOOP;
@@ -1238,7 +1238,7 @@ DO $$
 DECLARE
     tbl TEXT;
 BEGIN
-    FOREACH tbl IN ARRAY ARRAY['audit_team_events', 'audit_staff_events']
+    FOREACH tbl IN ARRAY ARRAY['audit_tenant_events', 'audit_staff_events']
     LOOP
         EXECUTE format('GRANT SELECT, INSERT ON extension.%I TO role_worker', tbl);
     END LOOP;
@@ -1307,14 +1307,14 @@ func TestLintDomainsCases(t *testing.T) {
 			config: `{"domains":{"subscriptions":{"prefix":"sub_"}}}`,
 			files: map[string]string{
 				"_template/internal/store/queries/sample.sql": `-- _template uses public.template_* tables
-SELECT id FROM public.template_items WHERE team_id = $1;
+SELECT id FROM public.template_items WHERE tenant_id = $1;
 `,
 				"subscriptions/internal/store/queries/subscriptions.sql": `-- name: UpsertSubscription :one
 WITH
   prior_sub AS (
     SELECT id, plan_code
     FROM public.sub_subscriptions
-    WHERE team_id = $1
+    WHERE tenant_id = $1
     FOR UPDATE
   ),
   inbox_dedup AS MATERIALIZED (
@@ -1323,22 +1323,22 @@ WITH
     ON CONFLICT (consumer_name, event_id) DO NOTHING
     RETURNING event_id
   )
-INSERT INTO public.sub_subscriptions (id, team_id, plan_code)
+INSERT INTO public.sub_subscriptions (id, tenant_id, plan_code)
 VALUES ($3, $1, $4)
-ON CONFLICT (team_id) DO UPDATE SET plan_code = EXCLUDED.plan_code
+ON CONFLICT (tenant_id) DO UPDATE SET plan_code = EXCLUDED.plan_code
 RETURNING OLD.plan_code AS old_plan, NEW.plan_code AS new_plan;
 
 -- name: ListInvoices :many
 SELECT i.id, EXTRACT(EPOCH FROM i.created_at) AS ts
 FROM public.sub_invoices i
 JOIN public.sub_invoice_lines l ON l.invoice_id = i.id
-WHERE i.team_id = $1
+WHERE i.tenant_id = $1
   AND i.status IS DISTINCT FROM $2
   AND i.id = ANY(SELECT * FROM unnest($3::uuid[]))
 LIMIT 100;
 `,
-				"webhook/internal/store/queries/endpoints.sql":        `DELETE FROM public.wh_endpoints WHERE team_id = $1 AND id = $2;`,
-				"notifications/internal/store/queries/deliveries.sql": `UPDATE public.notif_deliveries SET status = 'sent' WHERE team_id = $1 AND id = $2;`,
+				"webhook/internal/store/queries/endpoints.sql":        `DELETE FROM public.wh_endpoints WHERE tenant_id = $1 AND id = $2;`,
+				"notifications/internal/store/queries/deliveries.sql": `UPDATE public.notif_deliveries SET status = 'sent' WHERE tenant_id = $1 AND id = $2;`,
 			},
 		},
 		{
@@ -1351,14 +1351,14 @@ LIMIT 100;
 		{
 			name: "invalid_template_domain_unqualified_table_ref",
 			files: map[string]string{
-				"_template/internal/store/queries/unqualified.sql": `SELECT id FROM template_items WHERE team_id = $1;`,
+				"_template/internal/store/queries/unqualified.sql": `SELECT id FROM template_items WHERE tenant_id = $1;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name: "invalid_cross_domain_select_from",
 			files: map[string]string{
-				"iam/internal/store/queries/bad.sql": `SELECT id FROM public.sub_subscriptions WHERE team_id = $1;`,
+				"iam/internal/store/queries/bad.sql": `SELECT id FROM public.sub_subscriptions WHERE tenant_id = $1;`,
 			},
 			wantCheckMatch: "check2_cross_domain_table",
 		},
@@ -1372,7 +1372,7 @@ LIMIT 100;
 		{
 			name: "invalid_cross_domain_insert_into",
 			files: map[string]string{
-				"llm/internal/store/queries/bad_insert.sql": `INSERT INTO public.audit_team_events (id, team_id) VALUES ($1, $2);`,
+				"llm/internal/store/queries/bad_insert.sql": `INSERT INTO public.audit_tenant_events (id, tenant_id) VALUES ($1, $2);`,
 			},
 			wantCheckMatch: "check2_cross_domain_table",
 		},
@@ -1380,7 +1380,7 @@ LIMIT 100;
 			name: "invalid_cross_domain_update_inside_cte",
 			files: map[string]string{
 				"iam/internal/store/queries/bad_cte.sql": `WITH mutated AS (
-    UPDATE public.wh_endpoints SET active = false WHERE team_id = $1 RETURNING id
+    UPDATE public.wh_endpoints SET active = false WHERE tenant_id = $1 RETURNING id
 )
 SELECT id FROM mutated;`,
 			},
@@ -1396,7 +1396,7 @@ SELECT id FROM mutated;`,
 		{
 			name: "invalid_row_to_json_new_in_domain_query",
 			files: map[string]string{
-				"iam/internal/store/queries/bad_returning.sql": `UPDATE public.iam_teams SET slug = $2 WHERE id = $1 RETURNING row_to_json(NEW);`,
+				"iam/internal/store/queries/bad_returning.sql": `UPDATE public.iam_tenants SET slug = $2 WHERE id = $1 RETURNING row_to_json(NEW);`,
 			},
 			wantCheckMatch: "check3_no_wildcard_row_json",
 		},
@@ -1410,7 +1410,7 @@ SELECT id FROM mutated;`,
 		{
 			name: "invalid_oss_domain_referencing_extension_schema",
 			files: map[string]string{
-				"iam/internal/store/queries/bad_extension_ref.sql": `SELECT team_id FROM extension.sub_subscriptions WHERE team_id = $1;`,
+				"iam/internal/store/queries/bad_extension_ref.sql": `SELECT tenant_id FROM extension.sub_subscriptions WHERE tenant_id = $1;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
@@ -1439,7 +1439,7 @@ SELECT id FROM mutated;`,
 		{
 			name: "invalid_cross_domain_implicit_comma_join_after_subquery",
 			files: map[string]string{
-				"iam/internal/store/queries/bad_comma_sub.sql": `SELECT s.id FROM (SELECT id FROM public.iam_users) s, public.wh_endpoints w WHERE s.id = w.team_id;`,
+				"iam/internal/store/queries/bad_comma_sub.sql": `SELECT s.id FROM (SELECT id FROM public.iam_users) s, public.wh_endpoints w WHERE s.id = w.tenant_id;`,
 			},
 			wantCheckMatch: "check2_cross_domain_table",
 		},
@@ -1473,7 +1473,7 @@ DELETE FROM public.notif_deliveries WHERE user_id IN (SELECT id FROM cte);`,
 		{
 			name: "invalid_cross_domain_delete_using_comma_list",
 			files: map[string]string{
-				"iam/internal/store/queries/bad_del_using_list.sql": `DELETE FROM public.iam_users u USING public.iam_teams t, public.wh_endpoints w WHERE u.id = t.owner_id;`,
+				"iam/internal/store/queries/bad_del_using_list.sql": `DELETE FROM public.iam_users u USING public.iam_tenants t, public.wh_endpoints w WHERE u.id = t.owner_id;`,
 			},
 			wantCheckMatch: "check2_cross_domain_table",
 		},
@@ -1499,11 +1499,11 @@ DELETE FROM public.notif_deliveries WHERE user_id IN (SELECT id FROM cte);`,
 )
 UPDATE public.iam_users SET updated_at = now() WHERE id IN (SELECT id FROM target);
 
-DELETE FROM public.iam_users u USING public.iam_teams t WHERE u.id = t.owner_id;
+DELETE FROM public.iam_users u USING public.iam_tenants t WHERE u.id = t.owner_id;
 
 SELECT u.id
 FROM public.iam_users u
-JOIN public.iam_team_members m USING (user_id)
+JOIN public.iam_tenant_members m USING (user_id)
 WHERE u.id = $1;`,
 			},
 		},
@@ -1513,7 +1513,7 @@ WHERE u.id = $1;`,
 				"iam/internal/store/queries/lock_alias.sql": `-- name: LockUser :one
 SELECT u.id
 FROM public.iam_users AS u
-JOIN public.iam_teams AS t ON t.owner_id = u.id
+JOIN public.iam_tenants AS t ON t.owner_id = u.id
 WHERE u.id = $1
 FOR UPDATE OF u;
 `,
@@ -1521,12 +1521,12 @@ FOR UPDATE OF u;
 		},
 		{
 			name:   "valid_cloud_mirror_domain_readonly_select_whitelisted_public_table",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
 				"iam/internal/store/queries/mirror_read.sql": `SELECT p.id, t.slug, COUNT(*) AS member_count
 FROM cloud.iam_sso_providers p
-JOIN public.iam_teams t ON t.id = p.team_id
-WHERE p.team_id = $1
+JOIN public.iam_tenants t ON t.id = p.tenant_id
+WHERE p.tenant_id = $1
 GROUP BY p.id, t.slug;`,
 			},
 		},
@@ -1534,13 +1534,13 @@ GROUP BY p.id, t.slug;`,
 			name:   "invalid_cloud_mirror_domain_fail_closed_without_mirror_read_tables",
 			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_"}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_denied_default.sql": `SELECT t.id, t.slug FROM public.iam_teams t WHERE t.id = $1;`,
+				"iam/internal/store/queries/mirror_denied_default.sql": `SELECT t.id, t.slug FROM public.iam_tenants t WHERE t.id = $1;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_same_prefix_table_not_whitelisted",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
 				"iam/internal/store/queries/mirror_unlisted_sessions.sql": `SELECT s.id, s.token_sha256 FROM public.iam_sessions s WHERE s.user_id = $1;`,
 			},
@@ -1548,63 +1548,63 @@ GROUP BY p.id, t.slug;`,
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_wildcard_select_star",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_star.sql": `SELECT t.* FROM cloud.iam_sso_providers p JOIN public.iam_teams t ON t.id = p.team_id;`,
+				"iam/internal/store/queries/mirror_star.sql": `SELECT t.* FROM cloud.iam_sso_providers p JOIN public.iam_tenants t ON t.id = p.tenant_id;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_wildcard_select_all_star",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_all_star.sql": `SELECT ALL * FROM public.iam_teams;`,
+				"iam/internal/store/queries/mirror_all_star.sql": `SELECT ALL * FROM public.iam_tenants;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_wildcard_sqlc_embed",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_sqlc_embed.sql": `SELECT sqlc.embed(t) FROM public.iam_teams t WHERE t.id = $1;`,
+				"iam/internal/store/queries/mirror_sqlc_embed.sql": `SELECT sqlc.embed(t) FROM public.iam_tenants t WHERE t.id = $1;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_row_lock_for_update",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_lock.sql": `SELECT p.id, t.slug FROM cloud.iam_sso_providers p JOIN public.iam_teams t ON t.id = p.team_id FOR UPDATE;`,
+				"iam/internal/store/queries/mirror_lock.sql": `SELECT p.id, t.slug FROM cloud.iam_sso_providers p JOIN public.iam_tenants t ON t.id = p.tenant_id FOR UPDATE;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_row_lock_for_key_share",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_key_share.sql": `SELECT p.id, t.slug FROM cloud.iam_sso_providers p JOIN public.iam_teams t ON t.id = p.team_id FOR KEY SHARE;`,
+				"iam/internal/store/queries/mirror_key_share.sql": `SELECT p.id, t.slug FROM cloud.iam_sso_providers p JOIN public.iam_tenants t ON t.id = p.tenant_id FOR KEY SHARE;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_dml_cte_on_public",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_dml_cte.sql": `WITH mutated AS (UPDATE public.iam_teams SET slug = 'x' RETURNING id) SELECT id FROM mutated;`,
+				"iam/internal/store/queries/mirror_dml_cte.sql": `WITH mutated AS (UPDATE public.iam_tenants SET slug = 'x' RETURNING id) SELECT id FROM mutated;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_insert_select_from_public",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
-				"iam/internal/store/queries/mirror_ins_sel.sql": `INSERT INTO cloud.iam_sso_providers (team_id) SELECT id FROM public.iam_teams;`,
+				"iam/internal/store/queries/mirror_ins_sel.sql": `INSERT INTO cloud.iam_sso_providers (tenant_id) SELECT id FROM public.iam_tenants;`,
 			},
 			wantCheckMatch: "check5_schema_isolation",
 		},
 		{
 			name:   "invalid_cloud_mirror_domain_cross_domain_public_table",
-			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_teams"]}}}`,
+			config: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_tenants"]}}}`,
 			files: map[string]string{
 				"iam/internal/store/queries/mirror_other_domain.sql": `SELECT d.id FROM cloud.iam_sso_providers p JOIN public.notif_deliveries d ON d.id = p.id;`,
 			},
@@ -1638,7 +1638,7 @@ func TestLoadConfigMirrorReadTablesValidation(t *testing.T) {
 	}{
 		{
 			name:    "valid_non_public_same_prefix_mirror_tables",
-			content: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_users","iam_teams"]}}}`,
+			content: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["iam_users","iam_tenants"]}}}`,
 		},
 		{
 			name:    "rejects_mirror_tables_on_explicit_public_schema",
@@ -1720,8 +1720,8 @@ SELECT count(*)::bigint FROM public.iam_users;
 		},
 		{
 			name: "valid_readonly_select_for_update_and_no_key_update",
-			querySQL: `-- name: GetTeamForUpdate :one
-SELECT id FROM public.iam_teams WHERE id = $1 FOR UPDATE;
+			querySQL: `-- name: GetTenantForUpdate :one
+SELECT id FROM public.iam_tenants WHERE id = $1 FOR UPDATE;
 
 -- name: FindSessionForNoKeyUpdate :one
 SELECT id FROM public.iam_sessions WHERE id = $1 FOR NO KEY UPDATE SKIP LOCKED;
@@ -1785,8 +1785,8 @@ DELETE FROM iam_sessions WHERE user_id = $1 RETURNING id;
 		},
 		{
 			name: "invalid_find_query_with_top_level_insert",
-			querySQL: `-- name: FindOrCreateTeam :one
-INSERT INTO iam_teams (id) VALUES ($1) RETURNING id;
+			querySQL: `-- name: FindOrCreateTenant :one
+INSERT INTO iam_tenants (id) VALUES ($1) RETURNING id;
 `,
 			wantCheckMatch: "check_readonly_query_no_dml",
 		},
@@ -2058,7 +2058,7 @@ SELECT id FROM doomed;
 			name: "valid_single_row_equality_delete",
 			querySQL: `-- name: DeleteSession :execrows
 DELETE FROM public.iam_sessions
-WHERE id = $1 AND team_id = $2;
+WHERE id = $1 AND tenant_id = $2;
 `,
 		},
 		{
@@ -2077,10 +2077,10 @@ WHERE user_id = sqlc.arg(user_id)::uuid
 `,
 		},
 		{
-			name: "valid_team_equality_delete_with_range_guard",
-			querySQL: `-- name: RemoveTeamExpiredInvites :execrows
-DELETE FROM public.iam_team_invitations
-WHERE team_id = $1 AND expires_at <= $2;
+			name: "valid_tenant_equality_delete_with_range_guard",
+			querySQL: `-- name: RemoveTenantExpiredInvites :execrows
+DELETE FROM public.iam_tenant_invitations
+WHERE tenant_id = $1 AND expires_at <= $2;
 `,
 		},
 		{
@@ -2113,16 +2113,16 @@ DELETE FROM iam_sessions WHERE created_at < now() - INTERVAL '30 days';
 			wantCheckMatch: "check_retention_delete_bounded",
 		},
 		{
-			name: "invalid_prune_prefix_without_limit_even_with_team_id",
-			querySQL: `-- name: PruneTeamSessions :execrows
-DELETE FROM iam_sessions WHERE team_id = $1;
+			name: "invalid_prune_prefix_without_limit_even_with_tenant_id",
+			querySQL: `-- name: PruneTenantSessions :execrows
+DELETE FROM iam_sessions WHERE tenant_id = $1;
 `,
 			wantCheckMatch: "check_retention_delete_bounded",
 		},
 		{
 			name: "invalid_cleanup_prefix_without_limit",
 			querySQL: `-- name: CleanupPendingInvites :execrows
-DELETE FROM iam_team_invitations WHERE status = 'EXPIRED';
+DELETE FROM iam_tenant_invitations WHERE status = 'EXPIRED';
 `,
 			wantCheckMatch: "check_retention_delete_bounded",
 		},
@@ -2286,10 +2286,10 @@ SET statement_timeout = '30s';
 			name: "valid_top_level_scalar_initplan_and_case_when",
 			bodySQL: `CREATE POLICY iam_items_select ON public.iam_items FOR SELECT
     USING (
-        team_id = (
+        tenant_id = (
             SELECT CASE
-                WHEN NULLIF(current_setting('app.team_id', true), '') IS NOT NULL
-                    THEN NULLIF(current_setting('app.team_id', true), '')::uuid
+                WHEN NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL
+                    THEN NULLIF(current_setting('app.tenant_id', true), '')::uuid
                 WHEN current_setting('app.global_tx', true) = 'on'
                     THEN '00000000-0000-0000-0000-000000000000'::uuid
                 ELSE NULL::uuid
@@ -2297,20 +2297,20 @@ SET statement_timeout = '30s';
         )
     );
 CREATE POLICY iam_items_write ON public.iam_items FOR UPDATE
-    USING (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid))
-    WITH CHECK (team_id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid));
+    USING (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+    WITH CHECK (tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
 `,
 		},
 		{
 			name: "valid_correlated_exists_with_inner_scalar_initplan",
-			bodySQL: `CREATE POLICY iam_teams_read ON public.iam_teams FOR SELECT
+			bodySQL: `CREATE POLICY iam_tenants_read ON public.iam_tenants FOR SELECT
     USING (
-        id = (SELECT NULLIF(current_setting('app.team_id', true), '')::uuid)
+        id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)
         OR (
             (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid) IS NOT NULL
             AND EXISTS (
-                SELECT 1 FROM public.iam_team_members AS m
-                WHERE m.team_id = iam_teams.id
+                SELECT 1 FROM public.iam_tenant_members AS m
+                WHERE m.tenant_id = iam_tenants.id
                   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
             )
         )
@@ -2327,7 +2327,7 @@ CREATE POLICY iam_items_write ON public.iam_items FOR UPDATE
             WHERE u.id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
               AND u.email_normalized = (SELECT NULLIF(current_setting('app.iam_erasure_email', true), ''))
         )
-        OR (SELECT (NULLIF(current_setting('app.team_id', true), '') IS NULL AND current_setting('app.global_tx', true) = 'on') OR NULLIF(current_setting('app.team_id', true), '') IS NOT NULL)
+        OR (SELECT (NULLIF(current_setting('app.tenant_id', true), '') IS NULL AND current_setting('app.global_tx', true) = 'on') OR NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL)
     );
 `,
 		},
@@ -2340,11 +2340,11 @@ BEGIN
     FOREACH tbl IN ARRAY ARRAY['iam_a', 'iam_b']
     LOOP
         EXECUTE format(
-            'CREATE POLICY %I ON public.%I USING (team_id = (SELECT NULLIF(current_setting(''app.team_id'', true), '''')::uuid)) WITH CHECK (team_id = (SELECT NULLIF(current_setting(''app.team_id'', true), '''')::uuid))',
+            'CREATE POLICY %I ON public.%I USING (tenant_id = (SELECT NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid)) WITH CHECK (tenant_id = (SELECT NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid))',
             tbl || '_isolation', tbl
         );
         EXECUTE format(
-            'CREATE POLICY %I ON public.%I FOR UPDATE USING ((SELECT (NULLIF(current_setting(''app.team_id'', true), '''') IS NULL AND current_setting(''app.global_tx'', true) = ''on'') OR NULLIF(current_setting(''app.team_id'', true), '''') IS NOT NULL))',
+            'CREATE POLICY %I ON public.%I FOR UPDATE USING ((SELECT (NULLIF(current_setting(''app.tenant_id'', true), '''') IS NULL AND current_setting(''app.global_tx'', true) = ''on'') OR NULLIF(current_setting(''app.tenant_id'', true), '''') IS NOT NULL))',
             tbl || '_update', tbl
         );
     END LOOP;
@@ -2354,24 +2354,24 @@ $$;
 		},
 		{
 			name: "valid_current_setting_in_plpgsql_function_and_policy_comments_or_strings",
-			bodySQL: `CREATE FUNCTION public.iam_current_team() RETURNS text LANGUAGE plpgsql AS $$
+			bodySQL: `CREATE FUNCTION public.iam_current_tenant() RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
-    previous_team TEXT := current_setting('app.team_id', true);
+    previous_tenant TEXT := current_setting('app.tenant_id', true);
 BEGIN
-    RETURN previous_team;
+    RETURN previous_tenant;
 END;
 $$;
 
 CREATE POLICY iam_items_note ON public.iam_items FOR SELECT
-    -- bare current_setting('app.team_id', true) in comment must be ignored
-    USING (note = 'current_setting(''app.team_id'', true)');
+    -- bare current_setting('app.tenant_id', true) in comment must be ignored
+    USING (note = 'current_setting(''app.tenant_id'', true)');
 `,
 		},
 		{
 			name: "valid_bare_current_setting_with_whitelist_above_policy",
 			bodySQL: `-- migrationlint:allow-bare-current-setting intentional benchmark fixture
 CREATE POLICY iam_items_legacy ON public.iam_items FOR SELECT
-    USING (team_id = NULLIF(current_setting('app.team_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 `,
 		},
 		{
@@ -2384,7 +2384,7 @@ BEGIN
     LOOP
         -- migrationlint:allow-bare-current-setting intentional dynamic exception
         EXECUTE format(
-            'CREATE POLICY %I ON public.%I USING (team_id = NULLIF(current_setting(''app.team_id'', true), '''')::uuid)',
+            'CREATE POLICY %I ON public.%I USING (tenant_id = NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid)',
             tbl || '_isolation', tbl
         );
     END LOOP;
@@ -2395,31 +2395,31 @@ $$;
 		{
 			name: "invalid_bare_current_setting_in_using",
 			bodySQL: `CREATE POLICY iam_items_bad_using ON iam_items FOR SELECT
-    USING (team_id = NULLIF(current_setting('app.team_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 `,
 			wantCheckMatch: "check_rls_initplan",
 		},
 		{
 			name: "invalid_bare_current_setting_in_with_check",
 			bodySQL: `CREATE POLICY iam_items_bad_check ON iam_items FOR INSERT
-    WITH CHECK (team_id = current_setting('app.team_id', true)::uuid);
+    WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
 `,
 			wantCheckMatch: "check_rls_initplan",
 		},
 		{
 			name: "invalid_bare_pg_catalog_current_setting",
 			bodySQL: `CREATE POLICY iam_items_bad_catalog ON iam_items FOR SELECT
-    USING (team_id = NULLIF(pg_catalog.current_setting('app.team_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(pg_catalog.current_setting('app.tenant_id', true), '')::uuid);
 `,
 			wantCheckMatch: "check_rls_initplan",
 		},
 		{
 			name: "invalid_bare_current_setting_inside_correlated_exists",
-			bodySQL: `CREATE POLICY iam_teams_bad_exists ON iam_teams FOR SELECT
+			bodySQL: `CREATE POLICY iam_tenants_bad_exists ON iam_tenants FOR SELECT
     USING (
         EXISTS (
-            SELECT 1 FROM iam_team_members AS m
-            WHERE m.team_id = iam_teams.id
+            SELECT 1 FROM iam_tenant_members AS m
+            WHERE m.tenant_id = iam_tenants.id
               AND m.user_id = NULLIF(current_setting('app.actor_id', true), '')::uuid
         )
     );
@@ -2445,7 +2445,7 @@ $$;
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_app_tenant') THEN
         CREATE POLICY iam_items_bad_do ON iam_items FOR SELECT TO role_app_tenant
-            USING (team_id = NULLIF(current_setting('app.team_id', true), '')::uuid);
+            USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
     END IF;
 END
 $$;
@@ -2461,7 +2461,7 @@ BEGIN
     FOREACH tbl IN ARRAY ARRAY['iam_a']
     LOOP
         EXECUTE format(
-            'CREATE POLICY %I ON %I USING (team_id = NULLIF(current_setting(''app.team_id'', true), '''')::uuid)',
+            'CREATE POLICY %I ON %I USING (tenant_id = NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid)',
             tbl || '_isolation', tbl
         );
     END LOOP;
@@ -2475,8 +2475,8 @@ $$;
 			bodySQL: `DO $$
 BEGIN
     EXECUTE format(
-        'CREATE POLICY %I ON %I FOR SELECT USING (EXISTS (SELECT 1 FROM iam_team_members AS m WHERE m.user_id = current_setting(''app.actor_id'', true)::uuid))',
-        'iam_teams_bad', 'iam_teams'
+        'CREATE POLICY %I ON %I FOR SELECT USING (EXISTS (SELECT 1 FROM iam_tenant_members AS m WHERE m.user_id = current_setting(''app.actor_id'', true)::uuid))',
+        'iam_tenants_bad', 'iam_tenants'
     );
 END
 $$;
@@ -2489,7 +2489,7 @@ $$;
 DECLARE
     tbl TEXT := 'iam_items';
 BEGIN
-    EXECUTE 'CREATE POLICY iam_dyn ON ' || tbl || ' USING (team_id = current_setting(''app.team_id'', true)::uuid)';
+    EXECUTE 'CREATE POLICY iam_dyn ON ' || tbl || ' USING (tenant_id = current_setting(''app.tenant_id'', true)::uuid)';
 END
 $$;
 `,
@@ -2498,7 +2498,7 @@ $$;
 		{
 			name: "invalid_bare_current_setting_in_alter_policy",
 			bodySQL: `ALTER POLICY iam_items_sel ON iam_items
-    USING (team_id = NULLIF(current_setting('app.team_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 `,
 			wantCheckMatch: "check_rls_initplan",
 		},
@@ -2506,7 +2506,7 @@ $$;
 			name: "invalid_bare_current_setting_with_empty_whitelist_reason",
 			bodySQL: `-- migrationlint:allow-bare-current-setting
 CREATE POLICY iam_items_no_reason ON iam_items FOR SELECT
-    USING (team_id = NULLIF(current_setting('app.team_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 `,
 			wantCheckMatch: "check_rls_initplan",
 		},
@@ -2514,9 +2514,9 @@ CREATE POLICY iam_items_no_reason ON iam_items FOR SELECT
 			name: "invalid_second_policy_after_whitelisted_policy_still_caught",
 			bodySQL: `-- migrationlint:allow-bare-current-setting only policy A is exempt
 CREATE POLICY iam_items_a ON iam_items FOR SELECT
-    USING (team_id = NULLIF(current_setting('app.team_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 CREATE POLICY iam_items_b ON iam_items FOR SELECT
-    USING (team_id = NULLIF(current_setting('app.team_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 `,
 			wantCheckMatch: "check_rls_initplan",
 		},
@@ -2524,7 +2524,7 @@ CREATE POLICY iam_items_b ON iam_items FOR SELECT
 			name: "invalid_bare_current_setting_in_dynamic_execute_escape_string",
 			bodySQL: `DO $$
 BEGIN
-    EXECUTE E'CREATE POLICY iam_esc ON iam_items USING (team_id = NULLIF(current_setting(\'app.team_id\', true), \'\')::uuid)';
+    EXECUTE E'CREATE POLICY iam_esc ON iam_items USING (tenant_id = NULLIF(current_setting(\'app.tenant_id\', true), \'\')::uuid)';
 END
 $$;
 `,
@@ -2599,45 +2599,45 @@ LIMIT sqlc.arg(page_limit);
 		},
 		{
 			name: "valid_single_partition_nullable_queries_and_aggregate_order_by_case",
-			querySQL: `-- name: ListTeamsByDeleteAfterNonNullAscFirst :many
+			querySQL: `-- name: ListTenantsByDeleteAfterNonNullAscFirst :many
 SELECT id, delete_after
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE delete_after IS NOT NULL
 ORDER BY delete_after ASC, id ASC
 LIMIT sqlc.arg(page_limit);
 
--- name: ListTeamsByDeleteAfterNullAscFirst :many
+-- name: ListTenantsByDeleteAfterNullAscFirst :many
 SELECT id, delete_after
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE delete_after IS NULL
 ORDER BY id ASC
 LIMIT sqlc.arg(page_limit);
 
--- name: ListTeamsOrderedByDeletePresence :many
+-- name: ListTenantsOrderedByDeletePresence :many
 SELECT id, delete_after
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE owner_id = $1
 ORDER BY (delete_after IS NOT NULL) ASC, id ASC
 LIMIT $2;
 
--- name: ListTeamRolesSummary :many
-SELECT team_id,
+-- name: ListTenantRolesSummary :many
+SELECT tenant_id,
        ARRAY_AGG(role ORDER BY CASE role WHEN 'OWNER' THEN 0 ELSE 1 END) AS roles,
-       ROW_NUMBER() OVER (ORDER BY CASE WHEN team_id IS NOT NULL THEN 0 ELSE 1 END) AS rn
-FROM public.iam_team_members
-GROUP BY team_id
-ORDER BY team_id ASC
+       ROW_NUMBER() OVER (ORDER BY CASE WHEN tenant_id IS NOT NULL THEN 0 ELSE 1 END) AS rn
+FROM public.iam_tenant_members
+GROUP BY tenant_id
+ORDER BY tenant_id ASC
 LIMIT $1;
 `,
 		},
 		{
 			name: "valid_union_all_without_is_null_order_by_and_window_is_null",
-			querySQL: `-- name: ListCombinedTeamsByCreated :many
+			querySQL: `-- name: ListCombinedTenantsByCreated :many
 SELECT id, created_at, ROW_NUMBER() OVER (ORDER BY (delete_after IS NULL) ASC) AS rn
 FROM (
-    SELECT id, created_at, delete_after FROM public.iam_teams WHERE status = 'ACTIVE'
+    SELECT id, created_at, delete_after FROM public.iam_tenants WHERE status = 'ACTIVE'
     UNION ALL
-    SELECT id, created_at, delete_after FROM public.iam_teams WHERE status = 'SUSPENDED'
+    SELECT id, created_at, delete_after FROM public.iam_tenants WHERE status = 'SUSPENDED'
 ) AS combined
 ORDER BY created_at DESC, id DESC
 LIMIT $1;
@@ -2645,12 +2645,12 @@ LIMIT $1;
 		},
 		{
 			name: "invalid_union_all_order_by_is_null",
-			querySQL: `-- name: ListTeamsByDeleteAfterAscFirst :many
+			querySQL: `-- name: ListTenantsByDeleteAfterAscFirst :many
 SELECT id, delete_after
 FROM (
-    (SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NOT NULL ORDER BY delete_after ASC, id ASC LIMIT sqlc.arg(page_limit))
+    (SELECT id, delete_after FROM public.iam_tenants WHERE delete_after IS NOT NULL ORDER BY delete_after ASC, id ASC LIMIT sqlc.arg(page_limit))
     UNION ALL
-    (SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NULL ORDER BY id ASC LIMIT sqlc.arg(page_limit))
+    (SELECT id, delete_after FROM public.iam_tenants WHERE delete_after IS NULL ORDER BY id ASC LIMIT sqlc.arg(page_limit))
 ) AS page
 ORDER BY (delete_after IS NULL) ASC, delete_after ASC NULLS LAST, id ASC
 LIMIT sqlc.arg(page_limit);
@@ -2659,12 +2659,12 @@ LIMIT sqlc.arg(page_limit);
 		},
 		{
 			name: "invalid_cte_union_all_order_by_is_not_null",
-			querySQL: `-- name: ListTeamsByDeleteAfterDescFirst :many
+			querySQL: `-- name: ListTenantsByDeleteAfterDescFirst :many
 WITH non_null AS (
-    SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NOT NULL ORDER BY delete_after DESC, id DESC LIMIT $1
+    SELECT id, delete_after FROM public.iam_tenants WHERE delete_after IS NOT NULL ORDER BY delete_after DESC, id DESC LIMIT $1
 ),
 null_tail AS (
-    SELECT id, delete_after FROM public.iam_teams WHERE delete_after IS NULL ORDER BY id DESC LIMIT $1
+    SELECT id, delete_after FROM public.iam_tenants WHERE delete_after IS NULL ORDER BY id DESC LIMIT $1
 )
 SELECT id, delete_after FROM non_null
 UNION ALL
@@ -2723,8 +2723,8 @@ LIMIT $1;
 		},
 		{
 			name: "invalid_cursor_null_sqlc_arg",
-			querySQL: `-- name: ListTeamsCursorNull :many
-SELECT id FROM public.iam_teams
+			querySQL: `-- name: ListTenantsCursorNull :many
+SELECT id FROM public.iam_tenants
 WHERE sqlc.arg(cursor_null)::boolean = false
 ORDER BY id ASC
 LIMIT $1;
@@ -2876,28 +2876,28 @@ SELECT id FROM public.iam_users WHERE id = ANY($1::uuid[]);
 			name: "valid_like_with_rhs_text_cast_and_non_predicate_is_null_assignment",
 			querySQL: `-- name: ListUsersBySearch :many
 SELECT id, (delete_after IS NULL) AS is_active
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE (sqlc.arg(query_like)::text = '' OR lower(display_name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\')
   AND delete_after IS NULL
 ORDER BY created_at DESC, id DESC
 LIMIT $1;
 
--- name: SyncTeamActiveFlag :exec
-UPDATE public.iam_teams
+-- name: SyncTenantActiveFlag :exec
+UPDATE public.iam_tenants
 SET is_active = (delete_after IS NULL)
 WHERE id = $1;
 
 -- name: MatchParamTextLike :one
-SELECT id FROM public.iam_teams
-WHERE sqlc.arg(prefix)::text LIKE 'team%'
+SELECT id FROM public.iam_tenants
+WHERE sqlc.arg(prefix)::text LIKE 'tenant%'
   AND id = $1;
 `,
 		},
 		{
 			name: "valid_index_breaking_predicate_with_whitelist_reason",
 			querySQL: `-- migrationlint:allow-index-breaking-predicate tiny static fixture table
--- name: ListTeamsLegacyCast :many
-SELECT id FROM public.iam_teams
+-- name: ListTenantsLegacyCast :many
+SELECT id FROM public.iam_tenants
 WHERE id::text LIKE $1
 LIMIT 50;
 `,
@@ -2940,8 +2940,8 @@ LIMIT 50;
 		},
 		{
 			name: "invalid_is_null_equals_param_in_where",
-			querySQL: `-- name: ListTeamsByDeleteFlag :many
-SELECT id FROM public.iam_teams
+			querySQL: `-- name: ListTenantsByDeleteFlag :many
+SELECT id FROM public.iam_tenants
 WHERE (delete_after IS NULL) = sqlc.arg(only_active)::boolean
 ORDER BY id DESC
 LIMIT 50;
@@ -2950,8 +2950,8 @@ LIMIT 50;
 		},
 		{
 			name: "invalid_param_equals_is_not_null_in_where",
-			querySQL: `-- name: ListTeamsByFlagFlipped :many
-SELECT id FROM public.iam_teams
+			querySQL: `-- name: ListTenantsByFlagFlipped :many
+SELECT id FROM public.iam_tenants
 WHERE sqlc.arg(only_deleted)::boolean = (delete_after IS NOT NULL)
 ORDER BY id DESC
 LIMIT 50;
@@ -2960,8 +2960,8 @@ LIMIT 50;
 		},
 		{
 			name: "invalid_is_null_cast_bool_not_equals_in_where",
-			querySQL: `-- name: ListTeamsByCastBoolNotEq :many
-SELECT id FROM public.iam_teams
+			querySQL: `-- name: ListTenantsByCastBoolNotEq :many
+SELECT id FROM public.iam_tenants
 WHERE (delete_after IS NULL)::boolean <> false
 ORDER BY id DESC
 LIMIT 50;
@@ -2970,9 +2970,9 @@ LIMIT 50;
 		},
 		{
 			name: "invalid_is_null_distinct_from_in_join_on",
-			querySQL: `-- name: ListTeamsJoinNullCmp :many
+			querySQL: `-- name: ListTenantsJoinNullCmp :many
 SELECT t.id
-FROM public.iam_teams AS t
+FROM public.iam_tenants AS t
 JOIN public.iam_users AS u ON u.id = t.owner_id AND (t.delete_after IS NULL) IS DISTINCT FROM $1::boolean
 LIMIT 50;
 `,
@@ -2981,8 +2981,8 @@ LIMIT 50;
 		{
 			name: "invalid_index_breaking_predicate_with_empty_whitelist_reason",
 			querySQL: `-- migrationlint:allow-index-breaking-predicate
--- name: ListTeamsBadWhitelist :many
-SELECT id FROM public.iam_teams WHERE id::text LIKE $1 LIMIT 50;
+-- name: ListTenantsBadWhitelist :many
+SELECT id FROM public.iam_tenants WHERE id::text LIKE $1 LIMIT 50;
 `,
 			wantCheckMatch: checkCodeNoIndexBreakingPredicates,
 		},
@@ -3239,7 +3239,7 @@ SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 DO $$
 BEGIN
-    EXECUTE format('CREATE POLICY %I ON public.iam_teams USING (team_id = current_setting(''app.team_id'', true)::uuid)', 'my policy');
+    EXECUTE format('CREATE POLICY %I ON public.iam_tenants USING (tenant_id = current_setting(''app.tenant_id'', true)::uuid)', 'my policy');
 END
 $$;
 `,
@@ -3319,13 +3319,13 @@ WHERE id <> ANY (SELECT id FROM public.iam_sessions WHERE expires_at < $1 LIMIT 
 		},
 		{
 			name: "valid_single_table_null_sort_with_unrelated_union_in_where",
-			querySQL: `-- name: ListTeamsWhereUnion :many
+			querySQL: `-- name: ListTenantsWhereUnion :many
 SELECT id, deleted_at
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE id IN (
-    SELECT id FROM public.iam_teams WHERE slug = 'a'
+    SELECT id FROM public.iam_tenants WHERE slug = 'a'
     UNION
-    SELECT id FROM public.iam_teams WHERE slug = 'b'
+    SELECT id FROM public.iam_tenants WHERE slug = 'b'
 )
 ORDER BY (deleted_at IS NULL), id DESC
 LIMIT 50;
@@ -3333,11 +3333,11 @@ LIMIT 50;
 		},
 		{
 			name: "invalid_cte_union_sorted_by_null_test",
-			querySQL: `-- name: ListTeamsCTEUnionNullSort :many
+			querySQL: `-- name: ListTenantsCTEUnionNullSort :many
 WITH combined AS (
-    SELECT id, deleted_at FROM public.iam_teams WHERE deleted_at IS NOT NULL
+    SELECT id, deleted_at FROM public.iam_tenants WHERE deleted_at IS NOT NULL
     UNION ALL
-    SELECT id, deleted_at FROM public.iam_teams WHERE deleted_at IS NULL
+    SELECT id, deleted_at FROM public.iam_tenants WHERE deleted_at IS NULL
 )
 SELECT id, deleted_at
 FROM combined

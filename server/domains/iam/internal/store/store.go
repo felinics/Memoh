@@ -30,12 +30,12 @@ var (
 	_ ports.MFARepository             = (*Store)(nil)
 	_ ports.PasswordRepository        = (*Store)(nil)
 	_ ports.InstanceStateRepository   = (*Store)(nil)
-	_ ports.TeamCoreRepository        = (*Store)(nil)
-	_ ports.TeamMemberRepository      = (*Store)(nil)
-	_ ports.TeamPurgeRepository       = (*Store)(nil)
+	_ ports.TenantCoreRepository      = (*Store)(nil)
+	_ ports.TenantMemberRepository    = (*Store)(nil)
+	_ ports.TenantPurgeRepository     = (*Store)(nil)
 	_ ports.InvitationRepository      = (*Store)(nil)
 	_ ports.SessionRepository         = (*Store)(nil)
-	_ ports.TeamAPIKeyRepository      = (*Store)(nil)
+	_ ports.TenantAPIKeyRepository    = (*Store)(nil)
 	_ ports.PATRepository             = (*Store)(nil)
 	_ ports.OTPRepository             = (*Store)(nil)
 	_ ports.EmailChangeRepository     = (*Store)(nil)
@@ -64,12 +64,12 @@ func (s *Store) Repositories() ports.Repositories {
 		MFA:              s,
 		Passwords:        s,
 		InstanceState:    s,
-		Teams:            s,
-		TeamMembers:      s,
-		TeamPurge:        s,
+		Tenants:          s,
+		TenantMembers:    s,
+		TenantPurge:      s,
 		Invitations:      s,
 		Sessions:         s,
-		TeamAPIKeys:      s,
+		TenantAPIKeys:    s,
 		PATs:             s,
 		OTP:              s,
 		EmailChanges:     s,
@@ -84,7 +84,7 @@ func (s *Store) InsertUser(ctx context.Context, tx db.Tx, user public.User) (pub
 	return s.InsertUserGlobal(ctx, tx, user)
 }
 
-// InsertUserGlobal persists a customer user inside a global or team transaction.
+// InsertUserGlobal persists a customer user inside a global or tenant transaction.
 func (s *Store) InsertUserGlobal(ctx context.Context, exec db.GlobalExec, user public.User) (public.User, error) {
 	row, err := s.q.InsertUser(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.InsertUserParams{
 		ID:          user.ID.UUID(),
@@ -167,49 +167,49 @@ func (s *Store) UpdateUserProfile(ctx context.Context, exec db.GlobalExec, id pu
 	return toDomainUser(row), nil
 }
 
-// InsertTeam persists a new tenant team in iam_teams inside a team-scoped RLS transaction.
-func (s *Store) InsertTeam(ctx context.Context, tx db.Tx, team public.Team) (public.Team, error) {
+// InsertTenant persists a new tenant in iam_tenants inside a tenant-scoped RLS transaction.
+func (s *Store) InsertTenant(ctx context.Context, tx db.Tx, tenant public.Tenant) (public.Tenant, error) {
 	pgxTx := raw.UnwrapTx(tx)
-	row, err := s.q.InsertTeam(ctx, pgxTx, sqlcgen.InsertTeamParams{
-		ID:          team.ID.UUID(),
-		Slug:        team.Slug,
-		DisplayName: team.DisplayName,
-		CreatedBy:   team.CreatedBy.UUID(),
-		CreatedAt:   team.CreatedAt,
+	row, err := s.q.InsertTenant(ctx, pgxTx, sqlcgen.InsertTenantParams{
+		ID:          tenant.ID.UUID(),
+		Slug:        tenant.Slug,
+		DisplayName: tenant.DisplayName,
+		CreatedBy:   tenant.CreatedBy.UUID(),
+		CreatedAt:   tenant.CreatedAt,
 	})
 	if err != nil {
 		if isPgCode(err, pgerrcode.UniqueViolation) {
-			return public.Team{}, apperr.Wrap(err, apperr.KindConflict, public.CodeTeamSlugTaken, "team slug is already taken")
+			return public.Tenant{}, apperr.Wrap(err, apperr.KindConflict, public.CodeTenantSlugTaken, "tenant slug is already taken")
 		}
 		if isPgCode(err, pgerrcode.ForeignKeyViolation) {
-			return public.Team{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeUserNotFound, "creator user not found")
+			return public.Tenant{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeUserNotFound, "creator user not found")
 		}
-		return public.Team{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to create team")
+		return public.Tenant{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to create tenant")
 	}
-	return toDomainTeam(row), nil
+	return toDomainTenant(row), nil
 }
 
-// GetTeamByID fetches a team inside a team-scoped FORCE RLS read transaction.
-func (s *Store) GetTeamByID(ctx context.Context, r db.Reader, id public.TeamID) (public.Team, error) {
-	return s.getTeamByID(ctx, raw.UnwrapReader(r), id)
+// GetTenantByID fetches a tenant inside a tenant-scoped FORCE RLS read transaction.
+func (s *Store) GetTenantByID(ctx context.Context, r db.Reader, id public.TenantID) (public.Tenant, error) {
+	return s.getTenantByID(ctx, raw.UnwrapReader(r), id)
 }
 
-// GetTeamWithMemberRole fetches a team and the caller's membership role (empty when not a member)
-// in a single team-scoped FORCE RLS read query without joining iam_users.
-func (s *Store) GetTeamWithMemberRole(
+// GetTenantWithMemberRole fetches a tenant and the caller's membership role (empty when not a member)
+// in a single tenant-scoped FORCE RLS read query without joining iam_users.
+func (s *Store) GetTenantWithMemberRole(
 	ctx context.Context,
 	r db.Reader,
-	teamID public.TeamID,
+	tenantID public.TenantID,
 	userID public.UserID,
-) (public.Team, public.Role, error) {
-	row, err := s.q.GetTeamWithMemberRole(ctx, raw.UnwrapReader(r), sqlcgen.GetTeamWithMemberRoleParams{
-		UserID: userID.UUID(),
-		TeamID: teamID.UUID(),
+) (public.Tenant, public.Role, error) {
+	row, err := s.q.GetTenantWithMemberRole(ctx, raw.UnwrapReader(r), sqlcgen.GetTenantWithMemberRoleParams{
+		UserID:   userID.UUID(),
+		TenantID: tenantID.UUID(),
 	})
 	if err != nil {
-		return public.Team{}, "", notFoundOrStoreError(err, public.CodeTeamNotFound, "team not found", "failed to query team")
+		return public.Tenant{}, "", notFoundOrStoreError(err, public.CodeTenantNotFound, "tenant not found", "failed to query tenant")
 	}
-	team := toDomainTeam(sqlcgen.IamTeam{
+	tenant := toDomainTenant(sqlcgen.IamTenant{
 		ID:          row.ID,
 		Slug:        row.Slug,
 		DisplayName: row.DisplayName,
@@ -220,16 +220,16 @@ func (s *Store) GetTeamWithMemberRole(
 		CreatedAt:   row.CreatedAt,
 		UpdatedAt:   row.UpdatedAt,
 	})
-	return team, public.Role(row.MemberRole), nil
+	return tenant, public.Role(row.MemberRole), nil
 }
 
-// GetTeamByIDGlobal fetches a team across teams using an isolated global/system read handle.
-func (s *Store) GetTeamByIDGlobal(ctx context.Context, r db.GlobalReader, id public.TeamID) (public.Team, error) {
-	return s.getTeamByID(ctx, raw.UnwrapGlobalReader(r), id)
+// GetTenantByIDGlobal fetches a tenant across tenants using an isolated global/system read handle.
+func (s *Store) GetTenantByIDGlobal(ctx context.Context, r db.GlobalReader, id public.TenantID) (public.Tenant, error) {
+	return s.getTenantByID(ctx, raw.UnwrapGlobalReader(r), id)
 }
 
-// ListTeamsByIDs batch-fetches teams by ID on a global/system read handle without N+1 queries.
-func (s *Store) ListTeamsByIDs(ctx context.Context, r db.GlobalReader, ids []public.TeamID) ([]public.Team, error) {
+// ListTenantsByIDs batch-fetches tenants by ID on a global/system read handle without N+1 queries.
+func (s *Store) ListTenantsByIDs(ctx context.Context, r db.GlobalReader, ids []public.TenantID) ([]public.Tenant, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -239,17 +239,17 @@ func (s *Store) ListTeamsByIDs(ctx context.Context, r db.GlobalReader, ids []pub
 	}
 	const q = `
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE id = ANY($1::uuid[])`
 	rows, err := raw.UnwrapGlobalReader(r).Query(ctx, q, rawIDs)
 	if err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list teams by id")
+		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list tenants by id")
 	}
 	defer rows.Close()
 
-	out := make([]public.Team, 0, len(rawIDs))
+	out := make([]public.Tenant, 0, len(rawIDs))
 	for rows.Next() {
-		var row sqlcgen.IamTeam
+		var row sqlcgen.IamTenant
 		if scanErr := rows.Scan(
 			&row.ID,
 			&row.Slug,
@@ -261,99 +261,99 @@ WHERE id = ANY($1::uuid[])`
 			&row.CreatedAt,
 			&row.UpdatedAt,
 		); scanErr != nil {
-			return nil, apperr.Wrap(scanErr, apperr.KindInternal, public.CodeStoreFailed, "failed to scan team row")
+			return nil, apperr.Wrap(scanErr, apperr.KindInternal, public.CodeStoreFailed, "failed to scan tenant row")
 		}
-		out = append(out, toDomainTeam(row))
+		out = append(out, toDomainTenant(row))
 	}
 	if err := rows.Err(); err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to iterate team rows")
+		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to iterate tenant rows")
 	}
 	return out, nil
 }
 
-// ListTeamsBySlugs fetches non-deleted teams matching lowercased slugs using a cross-tenant read handle.
-func (s *Store) ListTeamsBySlugs(ctx context.Context, r db.GlobalReader, slugs []string) ([]public.Team, error) {
+// ListTenantsBySlugs fetches non-deleted tenants matching lowercased slugs using a cross-tenant read handle.
+func (s *Store) ListTenantsBySlugs(ctx context.Context, r db.GlobalReader, slugs []string) ([]public.Tenant, error) {
 	if len(slugs) == 0 {
 		return nil, nil
 	}
-	rows, err := s.q.ListTeamsBySlugs(ctx, raw.UnwrapGlobalReader(r), slugs)
+	rows, err := s.q.ListTenantsBySlugs(ctx, raw.UnwrapGlobalReader(r), slugs)
 	if err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list teams by slugs")
+		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list tenants by slugs")
 	}
-	out := make([]public.Team, 0, len(rows))
+	out := make([]public.Tenant, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toDomainTeam(row))
+		out = append(out, toDomainTenant(row))
 	}
 	return out, nil
 }
 
-// SearchTeamsDirectory searches non-deleted teams by slug, display name, or exact UUID using a cross-tenant read handle.
-func (s *Store) SearchTeamsDirectory(ctx context.Context, r db.GlobalReader, queryLike string, queryID *uuid.UUID, limit int32) ([]public.Team, error) {
-	rows, err := s.q.SearchTeamsDirectory(ctx, raw.UnwrapGlobalReader(r), sqlcgen.SearchTeamsDirectoryParams{
+// SearchTenantsDirectory searches non-deleted tenants by slug, display name, or exact UUID using a cross-tenant read handle.
+func (s *Store) SearchTenantsDirectory(ctx context.Context, r db.GlobalReader, queryLike string, queryID *uuid.UUID, limit int32) ([]public.Tenant, error) {
+	rows, err := s.q.SearchTenantsDirectory(ctx, raw.UnwrapGlobalReader(r), sqlcgen.SearchTenantsDirectoryParams{
 		QueryID:   queryID,
 		QueryLike: queryLike,
 		PageLimit: limit,
 	})
 	if err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to search teams")
+		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to search tenants")
 	}
-	out := make([]public.Team, 0, len(rows))
+	out := make([]public.Tenant, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toDomainTeam(row))
+		out = append(out, toDomainTenant(row))
 	}
 	return out, nil
 }
 
-// InsertTeamMember binds a user to a team inside a team-scoped FORCE RLS transaction.
-func (s *Store) InsertTeamMember(ctx context.Context, tx db.Tx, member public.TeamMember) (public.TeamMember, error) {
+// InsertTenantMember binds a user to a tenant inside a tenant-scoped FORCE RLS transaction.
+func (s *Store) InsertTenantMember(ctx context.Context, tx db.Tx, member public.TenantMember) (public.TenantMember, error) {
 	pgxTx := raw.UnwrapTx(tx)
-	row, err := s.q.InsertTeamMember(ctx, pgxTx, sqlcgen.InsertTeamMemberParams{
-		TeamID:   member.TeamID.UUID(),
+	row, err := s.q.InsertTenantMember(ctx, pgxTx, sqlcgen.InsertTenantMemberParams{
+		TenantID: member.TenantID.UUID(),
 		UserID:   member.UserID.UUID(),
 		Role:     string(member.Role),
 		JoinedAt: member.JoinedAt,
 	})
 	if err != nil {
 		if isPgCode(err, pgerrcode.UniqueViolation) {
-			return public.TeamMember{}, apperr.Wrap(err, apperr.KindConflict, public.CodeMemberAlreadyExists, "user is already a member of this team")
+			return public.TenantMember{}, apperr.Wrap(err, apperr.KindConflict, public.CodeMemberAlreadyExists, "user is already a member of this tenant")
 		}
 		if isPgCode(err, pgerrcode.ForeignKeyViolation) {
-			return public.TeamMember{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeUserNotFound, "referenced user or team does not exist")
+			return public.TenantMember{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeUserNotFound, "referenced user or tenant does not exist")
 		}
-		return public.TeamMember{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to add team member")
+		return public.TenantMember{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to add tenant member")
 	}
-	return toDomainHydratedMember(row.TeamID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.UserStatus), nil
+	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.UserStatus), nil
 }
 
-// ListTeamMembers returns all members of a team inside a FORCE RLS read transaction.
-func (s *Store) ListTeamMembers(ctx context.Context, r db.Reader, teamID public.TeamID) ([]public.TeamMember, error) {
-	return s.listTeamMembers(ctx, raw.UnwrapReader(r), teamID)
+// ListTenantMembers returns all members of a tenant inside a FORCE RLS read transaction.
+func (s *Store) ListTenantMembers(ctx context.Context, r db.Reader, tenantID public.TenantID) ([]public.TenantMember, error) {
+	return s.listTenantMembers(ctx, raw.UnwrapReader(r), tenantID)
 }
 
-// ListTeamMembersGlobal returns all members of a team via a cross-tenant read handle.
-func (s *Store) ListTeamMembersGlobal(ctx context.Context, r db.GlobalReader, teamID public.TeamID) ([]public.TeamMember, error) {
-	return s.listTeamMembers(ctx, raw.UnwrapGlobalReader(r), teamID)
+// ListTenantMembersGlobal returns all members of a tenant via a cross-tenant read handle.
+func (s *Store) ListTenantMembersGlobal(ctx context.Context, r db.GlobalReader, tenantID public.TenantID) ([]public.TenantMember, error) {
+	return s.listTenantMembers(ctx, raw.UnwrapGlobalReader(r), tenantID)
 }
 
-func (s *Store) getTeamByID(ctx context.Context, dbtx sqlcgen.DBTX, id public.TeamID) (public.Team, error) {
-	row, err := s.q.GetTeamByID(ctx, dbtx, id.UUID())
+func (s *Store) getTenantByID(ctx context.Context, dbtx sqlcgen.DBTX, id public.TenantID) (public.Tenant, error) {
+	row, err := s.q.GetTenantByID(ctx, dbtx, id.UUID())
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return public.Team{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeTeamNotFound, "team not found")
+			return public.Tenant{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeTenantNotFound, "tenant not found")
 		}
-		return public.Team{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to query team")
+		return public.Tenant{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to query tenant")
 	}
-	return toDomainTeam(row), nil
+	return toDomainTenant(row), nil
 }
 
-func (s *Store) listTeamMembers(ctx context.Context, dbtx sqlcgen.DBTX, teamID public.TeamID) ([]public.TeamMember, error) {
-	rows, err := s.q.ListTeamMembers(ctx, dbtx, teamID.UUID())
+func (s *Store) listTenantMembers(ctx context.Context, dbtx sqlcgen.DBTX, tenantID public.TenantID) ([]public.TenantMember, error) {
+	rows, err := s.q.ListTenantMembers(ctx, dbtx, tenantID.UUID())
 	if err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list team members")
+		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list tenant members")
 	}
-	out := make([]public.TeamMember, 0, len(rows))
+	out := make([]public.TenantMember, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toDomainHydratedMember(row.TeamID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.UserStatus))
+		out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.UserStatus))
 	}
 	return out, nil
 }
@@ -372,13 +372,13 @@ func toDomainUser(row sqlcgen.IamUser) public.User {
 	}
 }
 
-func toDomainTeam(row sqlcgen.IamTeam) public.Team {
-	return public.Team{
-		ID:          public.TeamIDFromUUID(row.ID),
+func toDomainTenant(row sqlcgen.IamTenant) public.Tenant {
+	return public.Tenant{
+		ID:          public.TenantIDFromUUID(row.ID),
 		Slug:        row.Slug,
 		DisplayName: row.DisplayName,
 		CreatedBy:   public.UserIDFromUUID(row.CreatedBy),
-		Status:      public.TeamStatus(row.Status),
+		Status:      public.TenantStatus(row.Status),
 		SuspendedAt: row.SuspendedAt,
 		DeleteAfter: row.DeleteAfter,
 		CreatedAt:   row.CreatedAt,
@@ -386,18 +386,18 @@ func toDomainTeam(row sqlcgen.IamTeam) public.Team {
 	}
 }
 
-func toDomainMember(row sqlcgen.IamTeamMember) public.TeamMember {
-	return public.TeamMember{
-		TeamID:   public.TeamIDFromUUID(row.TeamID),
+func toDomainMember(row sqlcgen.IamTenantMember) public.TenantMember {
+	return public.TenantMember{
+		TenantID: public.TenantIDFromUUID(row.TenantID),
 		UserID:   public.UserIDFromUUID(row.UserID),
 		Role:     public.Role(row.Role),
 		JoinedAt: row.JoinedAt,
 	}
 }
 
-func toDomainHydratedMember(teamID, userID uuid.UUID, role string, joinedAt time.Time, email, displayName, userStatus string) public.TeamMember {
-	return public.TeamMember{
-		TeamID:      public.TeamIDFromUUID(teamID),
+func toDomainHydratedMember(tenantID, userID uuid.UUID, role string, joinedAt time.Time, email, displayName, userStatus string) public.TenantMember {
+	return public.TenantMember{
+		TenantID:    public.TenantIDFromUUID(tenantID),
 		UserID:      public.UserIDFromUUID(userID),
 		Role:        public.Role(role),
 		JoinedAt:    joinedAt,

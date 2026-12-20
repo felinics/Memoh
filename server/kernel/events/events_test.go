@@ -54,14 +54,14 @@ func TestTxPublisherAlwaysEnqueuesSingleCanonicalOutboxJob(t *testing.T) {
 	enq := &jobstest.FakeEnqueuer{}
 
 	pub := events.NewTxPublisher(enq)
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	if err := pub.PublishTx(t.Context(), tx, events.Envelope{
-		Source:  "domains/iam",
-		Type:    "iam.team.created.v1",
-		Scope:   events.ScopeTenant,
-		TeamID:  teamID,
-		Subject: teamID.String(),
-		Data:    map[string]string{"slug": "acme"},
+		Source:   "domains/iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Subject:  tenantID.String(),
+		Data:     map[string]string{"slug": "acme"},
 	}); err != nil {
 		t.Fatalf("PublishTx(tenant) failed: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestTxPublisherAlwaysEnqueuesSingleCanonicalOutboxJob(t *testing.T) {
 		Type:    "iam.user.created.v1",
 		Scope:   events.ScopeGlobal,
 		Subject: uuid.NewV7().String(),
-		Data:    map[string]string{"kind": "global_in_team_tx"},
+		Data:    map[string]string{"kind": "global_in_tenant_tx"},
 	}); err != nil {
 		t.Fatalf("PublishTx(global in db.Tx) failed: %v", err)
 	}
@@ -112,14 +112,14 @@ func TestTxPublisherAlwaysEnqueuesSingleCanonicalOutboxJob(t *testing.T) {
 	if !ok0 || !ok1 || !ok2 {
 		t.Fatalf("unexpected enqueued arg types: %T, %T, %T", enq.Items[0].Args, enq.Items[1].Args, enq.Items[2].Args)
 	}
-	if first.Scope != events.ScopeTenant || first.TeamID != teamID {
-		t.Fatalf("first outbox job = %+v, want ScopeTenant + teamID", first)
+	if first.Scope != events.ScopeTenant || first.TenantID != tenantID {
+		t.Fatalf("first outbox job = %+v, want ScopeTenant + tenantID", first)
 	}
-	if second.Scope != events.ScopeGlobal || second.TeamID != uuid.Nil() {
-		t.Fatalf("second outbox job = %+v, want ScopeGlobal + nil team", second)
+	if second.Scope != events.ScopeGlobal || second.TenantID != uuid.Nil() {
+		t.Fatalf("second outbox job = %+v, want ScopeGlobal + nil tenant", second)
 	}
-	if third.Scope != events.ScopeGlobal || third.TeamID != uuid.Nil() {
-		t.Fatalf("third outbox job = %+v, want ScopeGlobal + nil team", third)
+	if third.Scope != events.ScopeGlobal || third.TenantID != uuid.Nil() {
+		t.Fatalf("third outbox job = %+v, want ScopeGlobal + nil tenant", third)
 	}
 }
 
@@ -128,19 +128,19 @@ func TestTxPublisherScopeValidationFailClosed(t *testing.T) {
 
 	enq := &jobstest.FakeEnqueuer{}
 	pub := events.NewTxPublisher(enq)
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	cases := []struct {
 		name string
 		env  events.Envelope
 	}{
 		{
-			name: "unspecified_scope_with_team",
+			name: "unspecified_scope_with_tenant",
 			env: events.Envelope{
-				Source: "domains/iam",
-				Type:   "iam.team.created.v1",
-				TeamID: teamID,
-				Data:   map[string]string{"k": "v"},
+				Source:   "domains/iam",
+				Type:     "iam.tenant.created.v1",
+				TenantID: tenantID,
+				Data:     map[string]string{"k": "v"},
 			},
 		},
 		{
@@ -152,32 +152,32 @@ func TestTxPublisherScopeValidationFailClosed(t *testing.T) {
 			},
 		},
 		{
-			name: "tenant_scope_missing_team",
+			name: "tenant_scope_missing_tenant",
 			env: events.Envelope{
 				Source: "domains/iam",
-				Type:   "iam.team.created.v1",
+				Type:   "iam.tenant.created.v1",
 				Scope:  events.ScopeTenant,
 				Data:   map[string]string{"k": "v"},
 			},
 		},
 		{
-			name: "global_scope_with_team",
+			name: "global_scope_with_tenant",
 			env: events.Envelope{
-				Source: "domains/iam",
-				Type:   "iam.user.deleted.v1",
-				Scope:  events.ScopeGlobal,
-				TeamID: teamID,
-				Data:   map[string]string{"k": "v"},
+				Source:   "domains/iam",
+				Type:     "iam.user.deleted.v1",
+				Scope:    events.ScopeGlobal,
+				TenantID: tenantID,
+				Data:     map[string]string{"k": "v"},
 			},
 		},
 		{
 			name: "unknown_scope_value",
 			env: events.Envelope{
-				Source: "domains/iam",
-				Type:   "iam.team.created.v1",
-				Scope:  events.Scope(99),
-				TeamID: teamID,
-				Data:   map[string]string{"k": "v"},
+				Source:   "domains/iam",
+				Type:     "iam.tenant.created.v1",
+				Scope:    events.Scope(99),
+				TenantID: tenantID,
+				Data:     map[string]string{"k": "v"},
 			},
 		},
 	}
@@ -217,7 +217,7 @@ func TestTxPublisherCapturesTraceContextAndInlinePayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseTraceState: %v", err)
 	}
-	spanCtx, span := tp.Tracer("iam").Start(telemetry.WithRequestID(t.Context(), wantReqID), "create_team")
+	spanCtx, span := tp.Tracer("iam").Start(telemetry.WithRequestID(t.Context(), wantReqID), "create_tenant")
 	defer span.End()
 	spanCtx = trace.ContextWithSpanContext(spanCtx, span.SpanContext().WithTraceState(ts))
 
@@ -226,14 +226,14 @@ func TestTxPublisherCapturesTraceContextAndInlinePayload(t *testing.T) {
 	enq := &jobstest.FakeEnqueuer{}
 	pub := events.NewTxPublisher(enq)
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	if pubErr := pub.PublishTx(spanCtx, tx, events.Envelope{
-		Source:  "domains/iam",
-		Type:    "iam.team.created.v1",
-		Scope:   events.ScopeTenant,
-		TeamID:  teamID,
-		Subject: teamID.String(),
-		Data:    map[string]string{"slug": "acme"},
+		Source:   "domains/iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Subject:  tenantID.String(),
+		Data:     map[string]string{"slug": "acme"},
 	}); pubErr != nil {
 		t.Fatalf("PublishTx failed: %v", pubErr)
 	}
@@ -251,7 +251,7 @@ func TestTxPublisherCapturesTraceContextAndInlinePayload(t *testing.T) {
 	if outbox.TraceState != "vendor1=opaque1" {
 		t.Fatalf("OutboxEventJobArgs.TraceState = %q, want vendor1=opaque1", outbox.TraceState)
 	}
-	if outbox.Source != "domains/iam" || outbox.Subject != teamID.String() || outbox.OccurredAt.IsZero() || outbox.RequestID != wantReqID {
+	if outbox.Source != "domains/iam" || outbox.Subject != tenantID.String() || outbox.OccurredAt.IsZero() || outbox.RequestID != wantReqID {
 		t.Fatalf("unexpected metadata in OutboxEventJobArgs: %+v", outbox)
 	}
 	if string(outbox.Payload) != `{"slug":"acme"}` {
@@ -275,19 +275,19 @@ func TestTxPublisherRejectsPayloadExceedingMaxPayloadBytes(t *testing.T) {
 
 	oversized := map[string]string{"blob": strings.Repeat("x", events.MaxPayloadBytes)}
 	exactData := map[string]string{"b": strings.Repeat("x", events.MaxPayloadBytes-8)}
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	recTx := &recordingPgxTx{}
 	enq := &jobstest.FakeEnqueuer{}
 	pub := events.NewTxPublisher(enq)
 
 	err := pub.PublishTx(t.Context(), raw.NewTx(recTx), events.Envelope{
-		Source:  "domains/iam",
-		Type:    "iam.team.created.v1",
-		Scope:   events.ScopeTenant,
-		TeamID:  teamID,
-		Subject: teamID.String(),
-		Data:    oversized,
+		Source:   "domains/iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Subject:  tenantID.String(),
+		Data:     oversized,
 	})
 	if !errors.Is(err, events.ErrPayloadTooLarge) {
 		t.Fatalf("tenant PublishTx oversized err = %v, want ErrPayloadTooLarge", err)
@@ -309,12 +309,12 @@ func TestTxPublisherRejectsPayloadExceedingMaxPayloadBytes(t *testing.T) {
 
 	// Boundary check: payload equal to exact MaxPayloadBytes must succeed.
 	if err := pub.PublishTx(t.Context(), raw.NewTx(recTx), events.Envelope{
-		Source:  "domains/iam",
-		Type:    "iam.team.created.v1",
-		Scope:   events.ScopeTenant,
-		TeamID:  teamID,
-		Subject: teamID.String(),
-		Data:    exactData,
+		Source:   "domains/iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Subject:  tenantID.String(),
+		Data:     exactData,
 	}); err != nil {
 		t.Fatalf("PublishTx exact MaxPayloadBytes failed: %v", err)
 	}
@@ -331,7 +331,7 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 	t.Parallel()
 
 	fixedTime := time.Date(2026, 12, 3, 15, 30, 0, 0, time.UTC)
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	t.Run("zero_targets_completes_without_secondary_writes", func(t *testing.T) {
 		t.Parallel()
@@ -343,11 +343,11 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 		pub := events.NewTxPublisher(enq, events.WithPublisherClock(func() time.Time { return fixedTime }))
 
 		if err := pub.PublishTx(t.Context(), raw.NewTx(stub), events.Envelope{
-			Source: "domains/demo",
-			Type:   "demo.unsubscribed.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"ok": "yes"},
+			Source:   "domains/demo",
+			Type:     "demo.unsubscribed.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"ok": "yes"},
 		}); err != nil {
 			t.Fatalf("PublishTx: %v", err)
 		}
@@ -377,22 +377,22 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 		reg := events.NewSubscriberRegistry()
 		txCalls := 0
 		reg.Register(events.Subscriber{
-			Name:       "audit.team_events",
-			EventTypes: []string{"iam.team.audit.v1"},
+			Name:       "audit.tenant_events",
+			EventTypes: []string{"iam.tenant.audit.v1"},
 			Handler: events.TxHandler(func(ctx context.Context, tx db.Tx, evt events.StoredEvent) error {
 				txCalls++
-				_, execErr := raw.UnwrapTx(tx).Exec(ctx, `INSERT INTO test_projection VALUES ($1, $2)`, evt.TeamID, "audited")
+				_, execErr := raw.UnwrapTx(tx).Exec(ctx, `INSERT INTO test_projection VALUES ($1, $2)`, evt.TenantID, "audited")
 				return execErr
 			}),
 		})
 
 		pub := events.NewTxPublisher(enq)
 		if err := pub.PublishTx(t.Context(), raw.NewTx(stub), events.Envelope{
-			Source: "domains/iam",
-			Type:   "iam.team.audit.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"action": "team.updated"},
+			Source:   "domains/iam",
+			Type:     "iam.tenant.audit.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"action": "tenant.updated"},
 		}); err != nil {
 			t.Fatalf("PublishTx: %v", err)
 		}
@@ -405,7 +405,7 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 		if err != nil || executed != 1 {
 			t.Fatalf("Drain(1-hop inline TxHandler) = (%d, %v), want (1, nil)", executed, err)
 		}
-		if txCalls != 1 || stub.state[teamID] != "audited" {
+		if txCalls != 1 || stub.state[tenantID] != "audited" {
 			t.Fatalf("inline TxHandler state mismatch: calls=%d state=%v", txCalls, stub.state)
 		}
 		// Zero secondary DeliverEventJobArgs enqueued!
@@ -433,11 +433,11 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 
 		pub := events.NewTxPublisher(enq)
 		if err := pub.PublishTx(t.Context(), raw.NewTx(stub), events.Envelope{
-			Source: "domains/demo",
-			Type:   "demo.effect.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"ok": "yes"},
+			Source:   "domains/demo",
+			Type:     "demo.effect.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"ok": "yes"},
 		}); err != nil {
 			t.Fatalf("PublishTx: %v", err)
 		}
@@ -497,11 +497,11 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 		// 1. Local publish fans out BOTH DeliverEventJobArgs and PeerDeliverJobArgs.
 		pub := events.NewTxPublisher(enq)
 		if err := pub.PublishTx(t.Context(), raw.NewTx(stub), events.Envelope{
-			Source: "domains/orders",
-			Type:   "orders.created.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"id": "ord_1"},
+			Source:   "domains/orders",
+			Type:     "orders.created.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"id": "ord_1"},
 		}); err != nil {
 			t.Fatalf("PublishTx: %v", err)
 		}
@@ -517,7 +517,7 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 			Source:     "remote-agent",
 			EventType:  "orders.created.v1",
 			Scope:      events.ScopeTenant,
-			TeamID:     teamID,
+			TenantID:   tenantID,
 			OccurredAt: fixedTime,
 			LocalOnly:  true,
 			Payload:    []byte(`{"id":"ord_2"}`),
@@ -534,14 +534,14 @@ func TestRelayWorkerSingleHopInlineVsFanoutAndLoopPrevention(t *testing.T) {
 func TestTxPublisherFailClosedWhenMisconfigured(t *testing.T) {
 	t.Parallel()
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	env := events.Envelope{
-		Source:  "domains/iam",
-		Type:    "iam.team.created.v1",
-		Scope:   events.ScopeTenant,
-		TeamID:  teamID,
-		Subject: teamID.String(),
-		Data:    map[string]string{"slug": "acme"},
+		Source:   "domains/iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Subject:  tenantID.String(),
+		Data:     map[string]string{"slug": "acme"},
 	}
 
 	pub := events.NewTxPublisher(nil)
@@ -576,20 +576,20 @@ func TestDeliverWorkerTerminalCancelsAndMissingSubscriberRetries(t *testing.T) {
 		}),
 	})
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	stub := newInboxPgxStub()
 	runner := &stubTransactor{pgxStub: stub}
 	enq := &jobstest.FakeEnqueuer{}
 	pub := events.NewTxPublisher(enq)
 	if err := pub.PublishTx(t.Context(), raw.NewTx(stub), events.Envelope{
-		ID:      eventID,
-		Source:  "domains/demo",
-		Type:    "demo.failed.v1",
-		Scope:   events.ScopeTenant,
-		TeamID:  teamID,
-		Subject: teamID.String(),
-		Data:    map[string]string{"k": "v"},
+		ID:       eventID,
+		Source:   "domains/demo",
+		Type:     "demo.failed.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Subject:  tenantID.String(),
+		Data:     map[string]string{"k": "v"},
 	}); err != nil {
 		t.Fatalf("PublishTx failed: %v", err)
 	}
@@ -718,7 +718,7 @@ func TestConfigValidateAndJobArgsLogScope(t *testing.T) {
 		Peers: []events.OutboundPeerConfig{{
 			Name:              "agent-core",
 			Client:            validClientCfg,
-			EventTypePrefixes: []string{"iam.team."},
+			EventTypePrefixes: []string{"iam.tenant."},
 		}},
 		IngressPeers: []events.IngressPeerPolicy{{
 			Name:                "agent-core",
@@ -730,18 +730,18 @@ func TestConfigValidateAndJobArgsLogScope(t *testing.T) {
 		t.Fatalf("valid multi-peer Config.Validate() failed: %v", err)
 	}
 
-	teamID := uuid.NewV7()
-	if gotTeam, gotUser := (events.OutboxEventJobArgs{TeamID: teamID}).LogScope(); gotTeam != teamID.String() || gotUser != "" {
-		t.Fatalf("OutboxEventJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTeam, gotUser, teamID.String())
+	tenantID := uuid.NewV7()
+	if gotTenant, gotUser := (events.OutboxEventJobArgs{TenantID: tenantID}).LogScope(); gotTenant != tenantID.String() || gotUser != "" {
+		t.Fatalf("OutboxEventJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTenant, gotUser, tenantID.String())
 	}
-	if gotTeam, gotUser := (events.DeliverEventJobArgs{TeamID: teamID}).LogScope(); gotTeam != teamID.String() || gotUser != "" {
-		t.Fatalf("DeliverEventJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTeam, gotUser, teamID.String())
+	if gotTenant, gotUser := (events.DeliverEventJobArgs{TenantID: tenantID}).LogScope(); gotTenant != tenantID.String() || gotUser != "" {
+		t.Fatalf("DeliverEventJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTenant, gotUser, tenantID.String())
 	}
-	if gotTeam, gotUser := (events.PeerDeliverJobArgs{TeamID: teamID}).LogScope(); gotTeam != teamID.String() || gotUser != "" {
-		t.Fatalf("PeerDeliverJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTeam, gotUser, teamID.String())
+	if gotTenant, gotUser := (events.PeerDeliverJobArgs{TenantID: tenantID}).LogScope(); gotTenant != tenantID.String() || gotUser != "" {
+		t.Fatalf("PeerDeliverJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTenant, gotUser, tenantID.String())
 	}
-	if gotTeam, gotUser := (events.DeliverEventJobArgs{}).LogScope(); gotTeam != "" || gotUser != "" {
-		t.Fatalf("global DeliverEventJobArgs.LogScope() = (%q, %q), want (\"\", \"\")", gotTeam, gotUser)
+	if gotTenant, gotUser := (events.DeliverEventJobArgs{}).LogScope(); gotTenant != "" || gotUser != "" {
+		t.Fatalf("global DeliverEventJobArgs.LogScope() = (%q, %q), want (\"\", \"\")", gotTenant, gotUser)
 	}
 }
 
@@ -795,7 +795,7 @@ func TestIngressPeerPolicyRejectsUntrimmedWhitespaceInputs(t *testing.T) {
 func TestWorkerHydrationCompactsJSONBExpandedPayloadsAndStillEnforcesCompactCeiling(t *testing.T) {
 	t.Parallel()
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	// Simulate PostgreSQL jsonb canonicalization inserting spaces after ':' and ',':
 	// exact 4096 B compact JSON expands to 4097 B when read back from jsonb.
 	exactCompact := `{"p":"` + strings.Repeat("a", events.MaxPayloadBytes-8) + `"}`
@@ -892,7 +892,7 @@ func TestWorkerHydrationCompactsJSONBExpandedPayloadsAndStillEnforcesCompactCeil
 				Source:     "memoh.agentcore",
 				EventType:  "agentcore.boundary.4096.v1",
 				Scope:      events.ScopeTenant,
-				TeamID:     teamID,
+				TenantID:   tenantID,
 				OccurredAt: time.Now().UTC(),
 				Payload:    jsontext.Value(tc.expanded),
 			}
@@ -969,7 +969,7 @@ func TestWorkerHydrationCompactsJSONBExpandedPayloadsAndStillEnforcesCompactCeil
 				Source:     "memoh.agentcore",
 				EventType:  "agentcore.boundary.4097.v1",
 				Scope:      events.ScopeTenant,
-				TeamID:     teamID,
+				TenantID:   tenantID,
 				OccurredAt: time.Now().UTC(),
 				Payload:    jsontext.Value(oversizedExpanded),
 			},
@@ -986,7 +986,7 @@ func TestWorkerHydrationCompactsJSONBExpandedPayloadsAndStillEnforcesCompactCeil
 				Source:       "memoh.agentcore",
 				EventType:    "agentcore.boundary.4097.v1",
 				Scope:        events.ScopeTenant,
-				TeamID:       teamID,
+				TenantID:     tenantID,
 				OccurredAt:   time.Now().UTC(),
 				Payload:      jsontext.Value(oversizedExpanded),
 			},
@@ -1010,7 +1010,7 @@ func TestWorkerHydrationCompactsJSONBExpandedPayloadsAndStillEnforcesCompactCeil
 				Source:     "memoh.agentcore",
 				EventType:  "agentcore.boundary.4097.v1",
 				Scope:      events.ScopeTenant,
-				TeamID:     teamID,
+				TenantID:   tenantID,
 				OccurredAt: time.Now().UTC(),
 				Payload:    jsontext.Value(oversizedExpanded),
 			},
@@ -1025,36 +1025,36 @@ func TestRelayWorkerRollingUpgradeSkewSnoozesInsteadOfDropping(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	// vN topology knows only txSub on existing.v1 and has zero subscribers on brand_new.v1.
 	regV1 := events.NewSubscriberRegistry()
 	var v1InlineCalls int
 	regV1.Register(events.Subscriber{
 		Name:       "sub.tx",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
 			v1InlineCalls++
 			return nil
 		}),
 	})
 
-	// vN+1 topology adds sub.eff to iam.team.created.v1 and introduces workspace.brand_new.v1 + peer-b.
+	// vN+1 topology adds sub.eff to iam.tenant.created.v1 and introduces workspace.brand_new.v1 + peer-b.
 	regV2 := events.NewSubscriberRegistry()
 	regV2.Register(events.Subscriber{
 		Name:       "sub.tx",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler:    events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error { return nil }),
 	})
 	regV2.Register(events.Subscriber{
 		Name:       "sub.eff",
-		EventTypes: []string{"iam.team.created.v1", "workspace.brand_new.v1"},
+		EventTypes: []string{"iam.tenant.created.v1", "workspace.brand_new.v1"},
 		Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 	})
 	peerV2 := events.OutboundPeerConfig{
 		Name:              "peer-b",
 		Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19090"},
-		EventTypePrefixes: []string{"iam.team.created.v1"},
+		EventTypePrefixes: []string{"iam.tenant.created.v1"},
 	}
 
 	// 1. vN+1 producer stamps ExpectedConsumers + ExpectedPeers on OutboxEventJobArgs.
@@ -1062,20 +1062,20 @@ func TestRelayWorkerRollingUpgradeSkewSnoozesInsteadOfDropping(t *testing.T) {
 	pubV2 := events.NewTxPublisher(enqPub, events.WithPublisherTopology(regV2, []events.OutboundPeerConfig{peerV2}))
 	txStub := raw.NewTx(&recordingPgxTx{})
 	if err := pubV2.PublishTx(ctx, txStub, events.Envelope{
-		Source: "memoh.iam",
-		Type:   "iam.team.created.v1",
-		Scope:  events.ScopeTenant,
-		TeamID: teamID,
-		Data:   map[string]string{"k": "v"},
+		Source:   "memoh.iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Data:     map[string]string{"k": "v"},
 	}); err != nil {
 		t.Fatalf("PublishTx(existing): %v", err)
 	}
 	if err := pubV2.PublishTx(ctx, txStub, events.Envelope{
-		Source: "memoh.workspace",
-		Type:   "workspace.brand_new.v1",
-		Scope:  events.ScopeTenant,
-		TeamID: teamID,
-		Data:   map[string]string{"k": "v"},
+		Source:   "memoh.workspace",
+		Type:     "workspace.brand_new.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Data:     map[string]string{"k": "v"},
 	}); err != nil {
 		t.Fatalf("PublishTx(brand_new): %v", err)
 	}
@@ -1135,11 +1135,11 @@ func TestRelayWorkerRollingUpgradeSkewSnoozesInsteadOfDropping(t *testing.T) {
 	enqPubV1 := &jobstest.FakeEnqueuer{}
 	pubV1 := events.NewTxPublisher(enqPubV1, events.WithPublisherTopology(regV1, nil))
 	if err := pubV1.PublishTx(ctx, txStub, events.Envelope{
-		Source: "memoh.iam",
-		Type:   "iam.team.created.v1",
-		Scope:  events.ScopeTenant,
-		TeamID: teamID,
-		Data:   map[string]string{"k": "v"},
+		Source:   "memoh.iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Data:     map[string]string{"k": "v"},
 	}); err != nil {
 		t.Fatalf("PublishTx(v1): %v", err)
 	}
@@ -1161,14 +1161,14 @@ func TestRelayWorkerTopologySkewRemovalAndRollbackFansOutLiveTargets(t *testing.
 	t.Parallel()
 
 	ctx := t.Context()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	runner := &stubTransactor{pgxStub: newInboxPgxStub()}
 
 	var inlineCalls int
 	regLiveOnly := events.NewSubscriberRegistry()
 	regLiveOnly.Register(events.Subscriber{
 		Name:       "sub.live",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
 			inlineCalls++
 			return nil
@@ -1177,7 +1177,7 @@ func TestRelayWorkerTopologySkewRemovalAndRollbackFansOutLiveTargets(t *testing.
 	peerLive := events.OutboundPeerConfig{
 		Name:              "peer-live",
 		Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19090"},
-		EventTypePrefixes: []string{"iam.team."},
+		EventTypePrefixes: []string{"iam.tenant."},
 	}
 
 	// Event stamped by older topology (before sub.removed / peer-removed were decommissioned) OR
@@ -1185,9 +1185,9 @@ func TestRelayWorkerTopologySkewRemovalAndRollbackFansOutLiveTargets(t *testing.
 	outboxArgs := events.OutboxEventJobArgs{
 		EventID:           uuid.NewV7(),
 		Source:            "memoh.iam",
-		EventType:         "iam.team.created.v1",
+		EventType:         "iam.tenant.created.v1",
 		Scope:             events.ScopeTenant,
-		TeamID:            teamID,
+		TenantID:          tenantID,
 		OccurredAt:        time.Now().UTC(),
 		ExpectedConsumers: []string{"sub.live", "sub.removed"},
 		ExpectedPeers:     []string{"peer-live", "peer-removed"},

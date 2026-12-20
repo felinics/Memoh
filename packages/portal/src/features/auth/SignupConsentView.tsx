@@ -1,4 +1,4 @@
-import { AuthOutcome, SignupTeamMode, parseApiError, type PendingSignup } from '@memoh/api-sdk';
+import { AuthOutcome, SignupTenantMode, parseApiError, type PendingSignup } from '@memoh/api-sdk';
 import { Button, CalloutBanner, Select, Spinner } from '@memoh/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -16,10 +16,10 @@ import {
   isUserCanceledError,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { formatTeamRoleLabel } from '#shared/auth/labels';
+import { formatTenantRoleLabel } from '#shared/auth/labels';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { prepareAuthenticatedSession } from '#shared/auth/teamLifecycle';
+import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
 import { AuthShell, prefersReducedMotion } from './AuthShell';
@@ -54,22 +54,22 @@ function resolvePostSignupDestination(
 }
 
 /**
- * Compact identity subtitle placed directly beneath the heading so the email and invited team
+ * Compact identity subtitle placed directly beneath the heading so the email and invited tenant
  * stay clear without rendering a vestigial read-only input box or redundant multi-line subtitle.
  */
 export function SignupIdentitySubtitle({
   email,
   verified = false,
-  joiningTeamName,
-  joiningTeamRole,
+  joiningTenantName,
+  joiningTenantRole,
 }: {
   readonly email?: string;
   readonly verified?: boolean;
-  readonly joiningTeamName?: string;
-  readonly joiningTeamRole?: string;
+  readonly joiningTenantName?: string;
+  readonly joiningTenantRole?: string;
 }) {
   const m = useMessages();
-  if (!email && !joiningTeamName) {
+  if (!email && !joiningTenantName) {
     return null;
   }
 
@@ -85,14 +85,14 @@ export function SignupIdentitySubtitle({
           <span className="min-w-0 truncate select-text">{email}</span>
         </div>
       )}
-      {joiningTeamName && (
+      {joiningTenantName && (
         <div className="inline-flex max-w-full items-center justify-center gap-x-2 text-[12.5px] text-ink-3">
           <span data-sentry-unmask="" className="shrink-0">
-            {m.auth_signupJoiningTeamLabel()}
+            {m.auth_signupJoiningTenantLabel()}
           </span>
           <span className="truncate font-medium text-ink-2">
-            {joiningTeamName}
-            {joiningTeamRole ? ` (${formatTeamRoleLabel(joiningTeamRole, m)})` : ''}
+            {joiningTenantName}
+            {joiningTenantRole ? ` (${formatTenantRoleLabel(joiningTenantRole, m)})` : ''}
           </span>
         </div>
       )}
@@ -270,11 +270,11 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
   });
 
   const pending: PendingSignup | undefined = pendingQuery.data?.pendingSignup;
-  const isBootstrap = pending?.teamMode === SignupTeamMode.BOOTSTRAP_INSTANCE;
-  const isJoinInvited = pending?.teamMode === SignupTeamMode.JOIN_INVITED_TEAM;
+  const isBootstrap = pending?.tenantMode === SignupTenantMode.BOOTSTRAP_INSTANCE;
+  const isJoinInvited = pending?.tenantMode === SignupTenantMode.JOIN_INVITED_TENANT;
   const requiredDocuments = pending?.requiredLegalDocuments ?? [];
   const hasRequiredDocuments = requiredDocuments.length > 0;
-  const invitedTeamName = pending?.invitedTeamName.trim() ?? '';
+  const invitedTenantName = pending?.invitedTenantName.trim() ?? '';
   const busy = submitting || canceling || exiting;
 
   function dismissFlow() {
@@ -284,12 +284,12 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
 
   async function finishAuthenticated(
     destination: string,
-    activeTeamId: string | undefined,
+    activeTenantId: string | undefined,
     user: { readonly id?: string; readonly locale?: string } | undefined,
   ) {
     queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
     prepareAuthenticatedSession(queryClient, {
-      activeTeamId,
+      activeTenantId,
       userId: user?.id,
       onResetSession: lifecycle.onLoggedOut,
     });
@@ -325,7 +325,7 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
     try {
       const resp = await authClient.completeSignup({
         displayName: '',
-        teamDisplayName: '',
+        tenantDisplayName: '',
         locale,
         acceptedAgreements: [...toAcceptedAgreements(requiredDocuments)],
       });
@@ -333,7 +333,7 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
       switch (resp.outcome) {
         case AuthOutcome.AUTHENTICATED: {
           const destination = resolvePostSignupDestination(resp.returnTo, pending.returnTo, fallbackReturnTo);
-          await finishAuthenticated(destination, resp.activeTeamId, resp.user);
+          await finishAuthenticated(destination, resp.activeTenantId, resp.user);
           return;
         }
         case AuthOutcome.INVITE_REQUIRED:
@@ -522,13 +522,13 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
     );
   } else {
     flowKey = 'confirm';
-    const hasIdentity = Boolean(pending.email || (isJoinInvited && invitedTeamName));
+    const hasIdentity = Boolean(pending.email || (isJoinInvited && invitedTenantName));
     description = hasIdentity ? (
       <SignupIdentitySubtitle
         email={pending.email}
         verified
-        joiningTeamName={isJoinInvited && invitedTeamName ? invitedTeamName : undefined}
-        joiningTeamRole={isJoinInvited && invitedTeamName ? pending.invitedRole : undefined}
+        joiningTenantName={isJoinInvited && invitedTenantName ? invitedTenantName : undefined}
+        joiningTenantRole={isJoinInvited && invitedTenantName ? pending.invitedRole : undefined}
       />
     ) : undefined;
     unmaskDescription = false;

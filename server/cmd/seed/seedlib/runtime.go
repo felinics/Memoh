@@ -21,9 +21,9 @@ const (
 	EnvPrefix = "MEMOH_"
 	// ProfileMinimal seeds the minimal runnable identity and credential set.
 	ProfileMinimal = Profile("minimal")
-	// ProfileRich seeds expanded multi-user, multi-team, and rich domain fixtures.
+	// ProfileRich seeds expanded multi-user, multi-tenant, and rich domain fixtures.
 	ProfileRich = Profile("rich")
-	// ProfileScale seeds large-volume multi-user and multi-team fixtures for pagination and load checks.
+	// ProfileScale seeds large-volume multi-user and multi-tenant fixtures for pagination and load checks.
 	ProfileScale = Profile("scale")
 
 	// DefaultWebPortalURL is the default local customer Web Portal URL.
@@ -187,7 +187,7 @@ func ResolveWebPortalURL(frontendBaseURL string) string {
 	return DefaultWebPortalURL
 }
 
-// FormatSeedIDs converts founder user and dev team UUIDs into canonical TypeID strings.
-func FormatSeedIDs(userID, teamID uuid.UUID) (string, string) {
-	return iampub.UserIDFromUUID(userID).String(), iampub.TeamIDFromUUID(teamID).String()
+// FormatSeedIDs converts founder user and dev tenant UUIDs into canonical TypeID strings.
+func FormatSeedIDs(userID, tenantID uuid.UUID) (string, string) {
+	return iampub.UserIDFromUUID(userID).String(), iampub.TenantIDFromUUID(tenantID).String()
 }

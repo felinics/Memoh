@@ -1,0 +1,331 @@
+syntax = "proto3";
+
+package memoh.iam.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+import "memoh/iam/v1/types.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1";
+
+// GetCurrentTenantRequest queries the caller's active tenant.
+message GetCurrentTenantRequest {}
+
+// GetCurrentTenantResponse wraps the active tenant record alongside the caller's role and effective permissions.
+message GetCurrentTenantResponse {
+  Tenant tenant = 1;
+  string my_role = 2;
+  repeated string permissions = 3;
+}
+
+message ListMyTenantsRequest {
+  repeated string statuses = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListMyTenantsResponse {
+  repeated TenantMembership items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message CreateTenantRequest {
+  // Optional URL-safe tenant slug; when empty, derived from display_name with a collision-resistant suffix.
+  string slug = 1;
+  string display_name = 2;
+}
+
+message CreateTenantResponse {
+  TenantMembership membership = 1;
+}
+
+message UpdateTenantRequest {
+  optional string display_name = 1;
+  optional string slug = 2;
+}
+
+message UpdateTenantResponse {
+  Tenant tenant = 1;
+}
+
+message ScheduleTenantDeletionRequest {}
+
+message ScheduleTenantDeletionResponse {
+  Tenant tenant = 1;
+}
+
+message RestoreTenantRequest {}
+
+message RestoreTenantResponse {
+  Tenant tenant = 1;
+}
+
+message LeaveTenantRequest {}
+
+message LeaveTenantResponse {}
+
+message TransferTenantOwnershipRequest {
+  string user_id = 1;
+}
+
+message TransferTenantOwnershipResponse {
+  TenantMember member = 1;
+}
+
+message ListTenantMembersRequest {
+  repeated string roles = 1;
+  string query = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListTenantMembersResponse {
+  repeated TenantMember items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message UpdateTenantMemberRoleRequest {
+  string user_id = 1;
+  string role = 2;
+}
+
+message UpdateTenantMemberRoleResponse {
+  TenantMember member = 1;
+}
+
+message RemoveTenantMemberRequest {
+  string user_id = 1;
+}
+
+message RemoveTenantMemberResponse {}
+
+message CreateTenantInvitationRequest {
+  string email = 1;
+  string role = 2;
+  string locale = 3;
+}
+
+message CreateTenantInvitationResponse {
+  TenantInvitation invitation = 1;
+  InvitationDeliveryMode delivery_mode = 2;
+  string manual_invite_path = 3;
+}
+
+message ListTenantInvitationsRequest {
+  repeated string statuses = 1;
+  string query = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListTenantInvitationsResponse {
+  repeated TenantInvitation items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message RevokeTenantInvitationRequest {
+  string invitation_id = 1;
+}
+
+message RevokeTenantInvitationResponse {
+  TenantInvitation invitation = 1;
+}
+
+message ResendTenantInvitationRequest {
+  string invitation_id = 1;
+  string locale = 2;
+}
+
+message ResendTenantInvitationResponse {
+  TenantInvitation invitation = 1;
+  InvitationDeliveryMode delivery_mode = 2;
+  string manual_invite_path = 3;
+}
+
+message InspectTenantInvitationRequest {
+  string token = 1;
+}
+
+message InspectTenantInvitationResponse {
+  string tenant_name = 1;
+  string tenant_slug = 2;
+  string role = 3;
+  string masked_email = 4;
+  string status = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message AcceptTenantInvitationRequest {
+  string token = 1;
+}
+
+message AcceptTenantInvitationResponse {
+  TenantMembership membership = 1;
+}
+
+message DeclineTenantInvitationRequest {
+  string token = 1;
+}
+
+message DeclineTenantInvitationResponse {}
+
+// TenantService exposes customer-plane tenant lifecycle, membership, and invitation RPCs.
+service TenantService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // GetCurrentTenant returns the authenticated principal's active tenant.
+  rpc GetCurrentTenant(GetCurrentTenantRequest) returns (GetCurrentTenantResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:tenant:read"
+    };
+  }
+
+  rpc ListMyTenants(ListMyTenantsRequest) returns (ListMyTenantsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:self:read"
+    };
+  }
+
+  rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc UpdateTenant(UpdateTenantRequest) returns (UpdateTenantResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:tenant:write"
+    };
+  }
+
+  rpc ScheduleTenantDeletion(ScheduleTenantDeletionRequest) returns (ScheduleTenantDeletionResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "iam:tenant:delete"
+    };
+  }
+
+  rpc RestoreTenant(RestoreTenantRequest) returns (RestoreTenantResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "iam:tenant:delete"
+    };
+  }
+
+  rpc LeaveTenant(LeaveTenantRequest) returns (LeaveTenantResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "iam:tenant:read"
+    };
+  }
+
+  rpc TransferTenantOwnership(TransferTenantOwnershipRequest) returns (TransferTenantOwnershipResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "iam:tenant:transfer"
+    };
+  }
+
+  rpc ListTenantMembers(ListTenantMembersRequest) returns (ListTenantMembersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:member:read"
+    };
+  }
+
+  rpc UpdateTenantMemberRole(UpdateTenantMemberRoleRequest) returns (UpdateTenantMemberRoleResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:member:manage"
+    };
+  }
+
+  rpc RemoveTenantMember(RemoveTenantMemberRequest) returns (RemoveTenantMemberResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:member:manage"
+    };
+  }
+
+  rpc CreateTenantInvitation(CreateTenantInvitationRequest) returns (CreateTenantInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:invitation:manage"
+    };
+  }
+
+  rpc ListTenantInvitations(ListTenantInvitationsRequest) returns (ListTenantInvitationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:member:read"
+    };
+  }
+
+  rpc RevokeTenantInvitation(RevokeTenantInvitationRequest) returns (RevokeTenantInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:invitation:manage"
+    };
+  }
+
+  rpc ResendTenantInvitation(ResendTenantInvitationRequest) returns (ResendTenantInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:invitation:manage"
+    };
+  }
+
+  rpc InspectTenantInvitation(InspectTenantInvitationRequest) returns (InspectTenantInvitationResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc AcceptTenantInvitation(AcceptTenantInvitationRequest) returns (AcceptTenantInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc DeclineTenantInvitation(DeclineTenantInvitationRequest) returns (DeclineTenantInvitationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+}

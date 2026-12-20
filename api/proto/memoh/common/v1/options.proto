@@ -25,7 +25,7 @@ enum AuthRequirement {
 enum AuthScope {
   AUTH_SCOPE_UNSPECIFIED = 0;
   AUTH_SCOPE_ACCOUNT = 1;
-  AUTH_SCOPE_TEAM = 2;
+  AUTH_SCOPE_TENANT = 2;
 }
 
 // ServiceAuthRule declares the mandatory physical plane for every ConnectRPC service.

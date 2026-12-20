@@ -172,7 +172,7 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 			RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
 				reg.Register(events.Subscriber{
 					Name:       "ext.webhook_notifier",
-					EventTypes: []string{iampub.EventTeamCreatedV1},
+					EventTypes: []string{iampub.EventTenantCreatedV1},
 					Handler:    events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error { return nil }),
 				})
 			},
@@ -182,7 +182,7 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		t.Fatalf("AssembleWorkersWithExtension(custom subscriber): %v", err)
 	}
 	t.Cleanup(func() { _ = customWA.Close() })
-	if _, ok := customWA.EventSubscribers.Lookup("ext.webhook_notifier", iampub.EventTeamCreatedV1); !ok {
+	if _, ok := customWA.EventSubscribers.Lookup("ext.webhook_notifier", iampub.EventTenantCreatedV1); !ok {
 		t.Fatal("expected custom subscriber ext.webhook_notifier registered on WorkerAssembly")
 	}
 
@@ -207,7 +207,7 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 	if metaResp.GetEdition() != "oss" ||
 		caps.GetOpenSignup() ||
 		caps.GetWaitlistEnabled() ||
-		!caps.GetAllowTeamInviteSignup() ||
+		!caps.GetAllowTenantInviteSignup() ||
 		caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_SINGLE ||
 		!slices.Equal(caps.GetAuthMethods(), []string{"password"}) ||
 		!slices.Equal(caps.GetFeatures(), []string{"iam.invite_link", "notifications.in_app"}) ||
@@ -237,8 +237,8 @@ func validateRegistrarProcedures(
 		if p.Plane != commonv1.Plane_PLANE_CUSTOMER {
 			t.Errorf("[%s] public registrar procedure %s must declare PLANE_CUSTOMER, got %v", regName, p.Procedure, p.Plane)
 		}
-		if p.Auth == commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED && p.Scope == commonv1.AuthScope_AUTH_SCOPE_TEAM && strings.TrimSpace(string(p.Permission)) == "" {
-			t.Errorf("[%s] team-scoped procedure %s must declare an explicit permission", regName, p.Procedure)
+		if p.Auth == commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED && p.Scope == commonv1.AuthScope_AUTH_SCOPE_TENANT && strings.TrimSpace(string(p.Permission)) == "" {
+			t.Errorf("[%s] tenant-scoped procedure %s must declare an explicit permission", regName, p.Procedure)
 		}
 	}
 }
@@ -293,11 +293,11 @@ func TestGlobalDomainErrorCodeUniqueness(t *testing.T) {
 	explicitCodes := []string{
 		iampub.CodeInvalidInput,
 		iampub.CodeEmailTaken,
-		iampub.CodeTeamSlugTaken,
-		iampub.CodeTeamNotFound,
+		iampub.CodeTenantSlugTaken,
+		iampub.CodeTenantNotFound,
 		iampub.CodeUserNotFound,
 		iampub.CodeMemberAlreadyExists,
-		iampub.CodeTeamForbidden,
+		iampub.CodeTenantForbidden,
 		iampub.CodeRegistrationDisabled,
 		iampub.CodeEmailDeliveryUnavailable,
 		iampub.CodeStoreFailed,
@@ -483,59 +483,59 @@ func TestPublicAuthenticatorRejectsSyntheticDevTokensEvenInLocalEnv(t *testing.T
 	pubAuth := bootstrap.NewPublicAuthenticator(devCfg, nil)
 
 	const (
-		actorUUID = "01950000-0000-7000-8000-000000000001"
-		teamUUID  = "01950000-0000-7000-8000-000000000010"
+		actorUUID  = "01950000-0000-7000-8000-000000000001"
+		tenantUUID = "01950000-0000-7000-8000-000000000010"
 	)
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
-	req.Header.Set("Authorization", "Bearer dev:"+actorUUID+":"+teamUUID+":OWNER")
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
+	req.Header.Set("Authorization", "Bearer dev:"+actorUUID+":"+tenantUUID+":OWNER")
 	if _, err := pubAuth.Authenticate(req); err == nil {
 		t.Fatal("expected synthetic Bearer dev:... customer token to be rejected even in env=local")
 	}
 
-	staffReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	staffReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	staffReq.Header.Set("Authorization", "Bearer dev-staff:"+actorUUID+":SUPERADMIN")
 	if _, err := pubAuth.Authenticate(staffReq); err == nil {
 		t.Fatal("expected synthetic Bearer dev-staff:... token to be rejected on public plane")
 	}
 }
 
-func TestPublicAuthenticatorHonorsConfiguredTeamHeader(t *testing.T) {
+func TestPublicAuthenticatorHonorsConfiguredTenantHeader(t *testing.T) {
 	t.Parallel()
 
 	cfg := bootstrap.DefaultAPIConfig()
 	cfg.Env = "prod"
-	cfg.Edge.TeamHeader = "X-Custom-Tenant-Id"
+	cfg.Edge.TenantHeader = "X-Custom-Tenant-Id"
 
 	pat, _, _, err := crypto.GenerateStructuredToken("mc_pat_live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 
 	authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
-		if !in.TeamSupplied || in.TeamID != teamID {
-			t.Errorf("expected custom team header %s to resolve team %s, got supplied=%v id=%s", cfg.Edge.TeamHeader, teamID, in.TeamSupplied, in.TeamID)
+		if !in.TenantSupplied || in.TenantID != tenantID {
+			t.Errorf("expected custom tenant header %s to resolve tenant %s, got supplied=%v id=%s", cfg.Edge.TenantHeader, tenantID, in.TenantSupplied, in.TenantID)
 		}
 		return authctx.AuthContext{
 			Plane:          authctx.PlaneMachine,
 			ActorID:        actorID,
-			TeamID:         teamID,
+			TenantID:       tenantID,
 			CredentialKind: authctx.CredentialPAT,
-			Permissions:    []authctx.Permission{iampub.PermTeamRead},
+			Permissions:    []authctx.Permission{iampub.PermTenantRead},
 		}, nil
 	}))
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	req.Header.Set("Authorization", "Bearer "+pat)
-	req.Header.Set("X-Custom-Tenant-Id", iampub.TeamIDFromUUID(teamID).String())
+	req.Header.Set("X-Custom-Tenant-Id", iampub.TenantIDFromUUID(tenantID).String())
 	ac, err := authn.Authenticate(req)
 	if err != nil {
-		t.Fatalf("Authenticate with custom TeamHeader failed: %v", err)
+		t.Fatalf("Authenticate with custom TenantHeader failed: %v", err)
 	}
-	if ac.TeamID != teamID {
-		t.Fatalf("resolved TeamID = %s, want %s", ac.TeamID, teamID)
+	if ac.TenantID != tenantID {
+		t.Fatalf("resolved TenantID = %s, want %s", ac.TenantID, tenantID)
 	}
 }
 
@@ -543,7 +543,7 @@ func (f credentialResolverFunc) ResolveCredential(ctx context.Context, in iampub
 	return f(ctx, in)
 }
 
-func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
+func TestPublicAuthCredentialSourcesAndTenantBinding(t *testing.T) {
 	t.Parallel()
 	key, _, _, err := crypto.GenerateStructuredToken("mc_tk_live", 0)
 	if err != nil {
@@ -553,7 +553,7 @@ func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invite, _, _, err := crypto.GenerateStructuredToken(iampub.TeamInvitationTokenPrefix, 0)
+	invite, _, _, err := crypto.GenerateStructuredToken(iampub.TenantInvitationTokenPrefix, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,16 +562,16 @@ func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
 	const local = "memoh_sid"
 	session := strings.Repeat("A", iampub.SessionTokenLength)
 	localSession := strings.Repeat("b", iampub.SessionTokenLength)
-	team := uuid.NewV4()
+	tenant := uuid.NewV4()
 	mismatch := uuid.NewV4()
 	actor := uuid.NewV4()
 
 	for _, tc := range []struct {
-		name, auth, cookie, header   string
-		local, supplied, reject      bool
-		kind                         authctx.CredentialKind
-		token                        string
-		requestedTeam, effectiveTeam uuid.UUID
+		name, auth, cookie, header       string
+		local, supplied, reject          bool
+		kind                             authctx.CredentialKind
+		token                            string
+		requestedTenant, effectiveTenant uuid.UUID
 	}{
 		{name: "none"},
 		{name: "secure cookie", cookie: secure + "=" + session, kind: authctx.CredentialSession, token: session},
@@ -582,20 +582,20 @@ func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
 		{name: "machine cookie", cookie: secure + "=" + key, reject: true},
 		{name: "explicit empty bearer", auth: "Bearer", cookie: secure + "=" + session, reject: true},
 		{name: "malformed bearer", auth: "Bearer " + tampered, cookie: secure + "=" + session, reject: true},
-		{name: "invalid team key CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(key), reject: true},
+		{name: "invalid tenant key CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(key), reject: true},
 		{name: "invalid PAT CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(pat), reject: true},
 		{name: "unrecognized structured token", auth: "Bearer " + invite, reject: true},
-		{name: "key bearer overrides cookie", auth: "bEaReR " + key, cookie: secure + "=" + session, kind: authctx.CredentialTeamAPIKey, token: key, effectiveTeam: team},
-		{name: "key mismatched team", auth: "Bearer " + key, header: iampub.FormatTeamID(mismatch), supplied: true, requestedTeam: mismatch, kind: authctx.CredentialTeamAPIKey, token: key},
-		{name: "key bare UUID team rejected", auth: "Bearer " + key, header: team.String(), supplied: true, reject: true},
-		{name: "key wrong prefix team rejected", auth: "Bearer " + key, header: iampub.FormatUserID(team), supplied: true, reject: true},
-		{name: "key malformed team rejected", auth: "Bearer " + key, header: "bad", supplied: true, reject: true},
-		{name: "key explicit empty team rejected", auth: "Bearer " + key, header: " ", supplied: true, reject: true},
-		{name: "PAT matching team", auth: "Bearer " + pat, header: iampub.FormatTeamID(team), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialPAT, token: pat},
-		{name: "PAT bare UUID team rejected", auth: "Bearer " + pat, header: team.String(), supplied: true, reject: true},
-		{name: "PAT no implicit team", auth: "Bearer " + pat, kind: authctx.CredentialPAT, token: pat},
-		{name: "team ID returned by RPC", auth: "Bearer " + pat, header: iampub.TeamIDFromUUID(team).String(), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialPAT, token: pat},
-		{name: "session explicit team", cookie: secure + "=" + session, header: iampub.FormatTeamID(team), supplied: true, requestedTeam: team, effectiveTeam: team, kind: authctx.CredentialSession, token: session},
+		{name: "key bearer overrides cookie", auth: "bEaReR " + key, cookie: secure + "=" + session, kind: authctx.CredentialTenantAPIKey, token: key, effectiveTenant: tenant},
+		{name: "key mismatched tenant", auth: "Bearer " + key, header: iampub.FormatTenantID(mismatch), supplied: true, requestedTenant: mismatch, kind: authctx.CredentialTenantAPIKey, token: key},
+		{name: "key bare UUID tenant rejected", auth: "Bearer " + key, header: tenant.String(), supplied: true, reject: true},
+		{name: "key wrong prefix tenant rejected", auth: "Bearer " + key, header: iampub.FormatUserID(tenant), supplied: true, reject: true},
+		{name: "key malformed tenant rejected", auth: "Bearer " + key, header: "bad", supplied: true, reject: true},
+		{name: "key explicit empty tenant rejected", auth: "Bearer " + key, header: " ", supplied: true, reject: true},
+		{name: "PAT matching tenant", auth: "Bearer " + pat, header: iampub.FormatTenantID(tenant), supplied: true, requestedTenant: tenant, effectiveTenant: tenant, kind: authctx.CredentialPAT, token: pat},
+		{name: "PAT bare UUID tenant rejected", auth: "Bearer " + pat, header: tenant.String(), supplied: true, reject: true},
+		{name: "PAT no implicit tenant", auth: "Bearer " + pat, kind: authctx.CredentialPAT, token: pat},
+		{name: "tenant ID returned by RPC", auth: "Bearer " + pat, header: iampub.TenantIDFromUUID(tenant).String(), supplied: true, requestedTenant: tenant, effectiveTenant: tenant, kind: authctx.CredentialPAT, token: pat},
+		{name: "session explicit tenant", cookie: secure + "=" + session, header: iampub.FormatTenantID(tenant), supplied: true, requestedTenant: tenant, effectiveTenant: tenant, kind: authctx.CredentialSession, token: session},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -604,14 +604,14 @@ func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
 			cfg.Env = "prod"
 			authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
 				calls++
-				if in.Kind != tc.kind || in.Token != tc.token || in.TeamSupplied != tc.supplied || in.TeamID != tc.requestedTeam {
-					t.Error("resolver received incorrect credential source, kind, or requested team")
+				if in.Kind != tc.kind || in.Token != tc.token || in.TenantSupplied != tc.supplied || in.TenantID != tc.requestedTenant {
+					t.Error("resolver received incorrect credential source, kind, or requested tenant")
 				}
 				plane := authctx.PlaneMachine
 				if in.Kind == authctx.CredentialSession {
 					plane = authctx.PlaneCustomer
 				}
-				return authctx.AuthContext{Plane: plane, ActorID: actor, TeamID: team, CredentialKind: in.Kind, Permissions: []authctx.Permission{iampub.PermTeamRead}}, nil
+				return authctx.AuthContext{Plane: plane, ActorID: actor, TenantID: tenant, CredentialKind: in.Kind, Permissions: []authctx.Permission{iampub.PermTenantRead}}, nil
 			}))
 			ctx := httpkit.WithRequestMeta(t.Context(), httpkit.RequestMeta{LocalPlainHTTP: tc.local})
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
@@ -622,7 +622,7 @@ func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
 				req.Header.Set("Authorization", tc.auth)
 			}
 			if tc.supplied {
-				req.Header.Set("X-Memoh-Team-Id", tc.header)
+				req.Header.Set("X-Memoh-Tenant-Id", tc.header)
 			}
 			ac, err := authn.Authenticate(req)
 			if tc.reject {
@@ -640,7 +640,7 @@ func TestPublicAuthCredentialSourcesAndTeamBinding(t *testing.T) {
 				}
 				return
 			}
-			if calls != 1 || ac.CredentialKind != tc.kind || ac.TeamID != tc.effectiveTeam || (ac.TeamID == uuid.Nil() && len(ac.Permissions) != 0) {
+			if calls != 1 || ac.CredentialKind != tc.kind || ac.TenantID != tc.effectiveTenant || (ac.TenantID == uuid.Nil() && len(ac.Permissions) != 0) {
 				t.Fatalf("unexpected resolved context: %+v, calls=%d", ac, calls)
 			}
 		})
@@ -670,10 +670,10 @@ func TestPublicAuthProtectedConnectPrecheck(t *testing.T) {
 	}))
 	srv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(asm.PublicRouter, cfg.Edge, authn, nil))
 	srv.Start()
-	client := iamv1connect.NewTeamServiceClient(rpckit.NewClient(srv.Client(), srv.URL))
+	client := iamv1connect.NewTenantServiceClient(rpckit.NewClient(srv.Client(), srv.URL))
 	ctx, info := connect.NewClientContext(t.Context())
 	info.RequestHeader().Set("Authorization", "Bearer mc_tk_live_bad_checksum")
-	if _, err := client.GetCurrentTeam(ctx, &iamv1.GetCurrentTeamRequest{}); connect.CodeOf(err) != connect.CodeUnauthenticated || calls.Load() != 0 {
+	if _, err := client.GetCurrentTenant(ctx, &iamv1.GetCurrentTenantRequest{}); connect.CodeOf(err) != connect.CodeUnauthenticated || calls.Load() != 0 {
 		t.Fatalf("invalid key: calls=%d err=%v", calls.Load(), err)
 	}
 }
@@ -751,14 +751,14 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 		t.Fatalf("AssembleWithExtension: %v", err)
 	}
 
-	if _, ok := extFlagReg.LookupKillSwitch(iampub.FlagTeamCreationPaused); !ok {
-		t.Fatal("expected external FlagRegistry to receive FlagTeamCreationPaused")
+	if _, ok := extFlagReg.LookupKillSwitch(iampub.FlagTenantCreationPaused); !ok {
+		t.Fatal("expected external FlagRegistry to receive FlagTenantCreationPaused")
 	}
 	if _, ok := extFlagReg.LookupKillSwitch("iam.registration.mode"); ok {
 		t.Fatal("iam.registration.mode must not be registered in global FlagRegistry")
 	}
-	if got := asm.IAM.ResolveAdmissionPolicy(t.Context()); got.OpenSignup || got.WaitlistEnabled || !got.AllowTeamInviteSignup {
-		t.Fatalf("asm.IAM.ResolveAdmissionPolicy() = %+v, want {OpenSignup:false WaitlistEnabled:false AllowTeamInviteSignup:true}", got)
+	if got := asm.IAM.ResolveAdmissionPolicy(t.Context()); got.OpenSignup || got.WaitlistEnabled || !got.AllowTenantInviteSignup {
+		t.Fatalf("asm.IAM.ResolveAdmissionPolicy() = %+v, want {OpenSignup:false WaitlistEnabled:false AllowTenantInviteSignup:true}", got)
 	}
 
 	for _, want := range []string{
@@ -948,7 +948,7 @@ func TestNonDevConfigValidationFailClosed(t *testing.T) {
 		cfg.Redis.TLSEnabled = true
 		cfg.InternalRPC.SharedSecret = config.NewSecret("prod-internal-rpc-secret-minimum-length")
 		cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
-		cfg.IAM.Admission = iam.AdmissionConfig{OpenSignup: true, AllowTeamInviteSignup: true}
+		cfg.IAM.Admission = iam.AdmissionConfig{OpenSignup: true, AllowTenantInviteSignup: true}
 		cfg.IAM.PublicBaseURL = "https://api.memoh.example"
 		cfg.IAM.FrontendBaseURL = "https://app.memoh.example"
 		cfg.IAM.WebAuthn.RPID = "app.memoh.example"
@@ -1072,7 +1072,7 @@ func TestNonDevConfigValidationFailClosed(t *testing.T) {
 	}
 }
 
-func TestDuplicateAndMalformedTeamHeaderReturns400(t *testing.T) {
+func TestDuplicateAndMalformedTenantHeaderReturns400(t *testing.T) {
 	t.Parallel()
 
 	cfg := bootstrap.DefaultAPIConfig()
@@ -1080,29 +1080,29 @@ func TestDuplicateAndMalformedTeamHeaderReturns400(t *testing.T) {
 	authn := bootstrap.NewPublicAuthenticator(cfg, nil)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	req.Header.Add("X-Memoh-Team-Id", iampub.NewTeamID().String())
-	req.Header.Add("X-Memoh-Team-Id", iampub.NewTeamID().String())
+	req.Header.Add("X-Memoh-Tenant-Id", iampub.NewTenantID().String())
+	req.Header.Add("X-Memoh-Tenant-Id", iampub.NewTenantID().String())
 	_, err := authn.Authenticate(req)
-	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
-	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationDuplicate)
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_tenant_header")
+	apperrtest.RequireViolation(t, err, "x_memoh_tenant_id", apperr.ViolationDuplicate)
 
 	emptyReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	emptyReq.Header.Set("X-Memoh-Team-Id", "   ")
+	emptyReq.Header.Set("X-Memoh-Tenant-Id", "   ")
 	_, err = authn.Authenticate(emptyReq)
-	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
-	apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationRequired)
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_tenant_header")
+	apperrtest.RequireViolation(t, err, "x_memoh_tenant_id", apperr.ViolationRequired)
 
 	for _, bad := range []string{
-		"not-a-team-id",
+		"not-a-tenant-id",
 		uuid.NewV4().String(),
 		iampub.NewUserID().String(),
-		"tm_00000000000000000000000000",
+		"tnt_00000000000000000000000000",
 	} {
 		badReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-		badReq.Header.Set("X-Memoh-Team-Id", bad)
+		badReq.Header.Set("X-Memoh-Tenant-Id", bad)
 		_, err = authn.Authenticate(badReq)
-		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_team_header")
-		apperrtest.RequireViolation(t, err, "x_memoh_team_id", apperr.ViolationInvalidFormat)
+		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_tenant_header")
+		apperrtest.RequireViolation(t, err, "x_memoh_tenant_id", apperr.ViolationInvalidFormat)
 	}
 }
 
@@ -1310,7 +1310,7 @@ func TestAssembleWorkersReturnsClosableAssemblyAndReusesSharedBreakerRegistry(t 
 	}
 	for _, gaugeName := range []string{
 		circuitbreaker.MetricState,
-		"iam.teams.count",
+		"iam.tenants.count",
 	} {
 		if prov.HasMetric(t, gaugeName) {
 			t.Fatalf("unexpected state gauge %s remaining after closing API assembly", gaugeName)
@@ -1403,11 +1403,11 @@ func TestNewHTTPServersPropagatesAssemblyTelemetryProviders(t *testing.T) {
 	}
 }
 
-func TestPublicAuthenticatorSingleTenantImplicitAndForeignTeamGuard(t *testing.T) {
+func TestPublicAuthenticatorSingleTenantImplicitAndForeignTenantGuard(t *testing.T) {
 	t.Parallel()
 
-	defaultTeam := uuid.NewV7()
-	foreignTeam := uuid.NewV7()
+	defaultTenant := uuid.NewV7()
+	foreignTenant := uuid.NewV7()
 	actorID := uuid.NewV7()
 	validSession := strings.Repeat("S", iampub.SessionTokenLength)
 
@@ -1428,61 +1428,61 @@ func TestPublicAuthenticatorSingleTenantImplicitAndForeignTeamGuard(t *testing.T
 			CredentialKind: authctx.CredentialSession,
 			Permissions:    []authctx.Permission{authctx.SelfRead},
 		}
-		if in.TeamSupplied && in.TeamID == defaultTeam {
-			ac.TeamID = defaultTeam
-			ac.Permissions = append(ac.Permissions, iampub.PermTeamRead)
+		if in.TenantSupplied && in.TenantID == defaultTenant {
+			ac.TenantID = defaultTenant
+			ac.Permissions = append(ac.Permissions, iampub.PermTenantRead)
 		}
 		return ac, nil
 	})
-	authn := bootstrap.NewPublicAuthenticator(cfg, resolver, bootstrap.WithDefaultTeamResolver(func(context.Context) (uuid.UUID, bool, error) {
-		return defaultTeam, initialized, nil
+	authn := bootstrap.NewPublicAuthenticator(cfg, resolver, bootstrap.WithDefaultTenantResolver(func(context.Context) (uuid.UUID, bool, error) {
+		return defaultTenant, initialized, nil
 	}))
 
-	reqOmitted := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqOmitted := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	reqOmitted.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
 	ac, err := authn.Authenticate(reqOmitted)
 	if err != nil {
-		t.Fatalf("Authenticate(omitted team header) failed: %v", err)
+		t.Fatalf("Authenticate(omitted tenant header) failed: %v", err)
 	}
-	if !observedReq.TeamSupplied || observedReq.TeamID != defaultTeam || ac.TeamID != defaultTeam {
-		t.Fatalf("expected implicit defaultTeam=%s, observed=%+v ac=%+v", defaultTeam, observedReq, ac)
+	if !observedReq.TenantSupplied || observedReq.TenantID != defaultTenant || ac.TenantID != defaultTenant {
+		t.Fatalf("expected implicit defaultTenant=%s, observed=%+v ac=%+v", defaultTenant, observedReq, ac)
 	}
 
-	reqMatching := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqMatching := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	reqMatching.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
-	reqMatching.Header.Set(httpkit.DefaultTeamHeader, iampub.TeamIDFromUUID(defaultTeam).String())
+	reqMatching.Header.Set(httpkit.DefaultTenantHeader, iampub.TenantIDFromUUID(defaultTenant).String())
 	acMatch, err := authn.Authenticate(reqMatching)
-	if err != nil || acMatch.TeamID != defaultTeam {
-		t.Fatalf("Authenticate(matching team header) = (%+v, %v), want TeamID=%s", acMatch, err, defaultTeam)
+	if err != nil || acMatch.TenantID != defaultTenant {
+		t.Fatalf("Authenticate(matching tenant header) = (%+v, %v), want TenantID=%s", acMatch, err, defaultTenant)
 	}
 
-	reqForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	reqForeign.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
-	reqForeign.Header.Set(httpkit.DefaultTeamHeader, iampub.TeamIDFromUUID(foreignTeam).String())
+	reqForeign.Header.Set(httpkit.DefaultTenantHeader, iampub.TenantIDFromUUID(foreignTenant).String())
 	_, err = authn.Authenticate(reqForeign)
 	ae, ok := errors.AsType[*apperr.Error](err)
 	if !ok || ae.Kind != apperr.KindPermissionDenied {
-		t.Fatalf("expected PermissionDenied for foreign team header in single_tenant, got %v", err)
+		t.Fatalf("expected PermissionDenied for foreign tenant header in single_tenant, got %v", err)
 	}
 
-	reqStaleForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TeamServiceGetCurrentTeamProcedure, nil)
+	reqStaleForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	reqStaleForeign.Header.Set("Cookie", "__Host-memoh_sid="+strings.Repeat("Z", iampub.SessionTokenLength))
-	reqStaleForeign.Header.Set(httpkit.DefaultTeamHeader, iampub.TeamIDFromUUID(foreignTeam).String())
+	reqStaleForeign.Header.Set(httpkit.DefaultTenantHeader, iampub.TenantIDFromUUID(foreignTenant).String())
 	_, err = authn.Authenticate(reqStaleForeign)
 	aeStale, ok := errors.AsType[*apperr.Error](err)
 	if !ok || aeStale.Kind != apperr.KindUnauthenticated {
-		t.Fatalf("expected Unauthenticated for invalid cookie + foreign team header, got %v", err)
+		t.Fatalf("expected Unauthenticated for invalid cookie + foreign tenant header, got %v", err)
 	}
 
 	initialized = false
 	acPreInit, err := authn.Authenticate(reqOmitted)
-	if err != nil || acPreInit.TeamID != uuid.Nil() {
-		t.Fatalf("pre-init omitted header = (%+v, %v), want nil TeamID", acPreInit, err)
+	if err != nil || acPreInit.TenantID != uuid.Nil() {
+		t.Fatalf("pre-init omitted header = (%+v, %v), want nil TenantID", acPreInit, err)
 	}
 	_, err = authn.Authenticate(reqMatching)
 	aePreInit, ok := errors.AsType[*apperr.Error](err)
 	if !ok || aePreInit.Kind != apperr.KindPermissionDenied {
-		t.Fatalf("expected PermissionDenied for explicit team header before single-tenant init, got %v", err)
+		t.Fatalf("expected PermissionDenied for explicit tenant header before single-tenant init, got %v", err)
 	}
 }
 
@@ -1603,7 +1603,7 @@ func TestAssembleWorkersMergesSharedFlagRegistryAndConfigLocks(t *testing.T) {
 	}
 	workerOnlyRel := flags.ReleaseDefinition{
 		Key:                 "dep.worker_only.beta",
-		Scope:               flags.ScopeTeam,
+		Scope:               flags.ScopeTenant,
 		DefaultExpiresAfter: 24 * time.Hour,
 	}
 
@@ -1775,7 +1775,7 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 		{
 			Name:              "cfg-peer",
 			Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19090"},
-			EventTypePrefixes: []string{"iam.team."},
+			EventTypePrefixes: []string{"iam.tenant."},
 		},
 	}
 
@@ -1785,8 +1785,8 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	}, bootstrap.Extension{
 		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
 			reg.Register(events.Subscriber{
-				Name:       "ext.base.team_sub",
-				EventTypes: []string{"iam.team.created.v1"},
+				Name:       "ext.base.tenant_sub",
+				EventTypes: []string{"iam.tenant.created.v1"},
 				Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 			})
 		},
@@ -1794,8 +1794,8 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 			return bootstrap.Extension{
 				RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
 					reg.Register(events.Subscriber{
-						Name:       "ext.overlay.team_sub",
-						EventTypes: []string{"iam.team.created.v1"},
+						Name:       "ext.overlay.tenant_sub",
+						EventTypes: []string{"iam.tenant.created.v1"},
 						Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 					})
 				},
@@ -1807,14 +1807,14 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	}
 	t.Cleanup(func() { _ = asm.Close() })
 
-	teamID := uuid.NewV7()
-	if pubErr := (&dbtest.FakeTeamTransactor{}).WithinTeamTx(t.Context(), teamID, nil, func(txCtx context.Context, tx db.Tx) error {
+	tenantID := uuid.NewV7()
+	if pubErr := (&dbtest.FakeTenantTransactor{}).WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		return asm.Publisher.PublishTx(txCtx, tx, events.Envelope{
-			Source: "memoh.iam",
-			Type:   "iam.team.created.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"team_id": teamID.String()},
+			Source:   "memoh.iam",
+			Type:     "iam.tenant.created.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"tenant_id": tenantID.String()},
 		})
 	}); pubErr != nil {
 		t.Fatalf("PublishTx(cfg.Events): %v", pubErr)
@@ -1826,8 +1826,8 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	if !ok {
 		t.Fatalf("enqueued args type = %T, want OutboxEventJobArgs", fakeEnq.Items[0].Args)
 	}
-	if !slices.Contains(args.ExpectedConsumers, "ext.base.team_sub") || !slices.Contains(args.ExpectedConsumers, "ext.overlay.team_sub") {
-		t.Fatalf("ExpectedConsumers = %v, want ext.base.team_sub and ext.overlay.team_sub included", args.ExpectedConsumers)
+	if !slices.Contains(args.ExpectedConsumers, "ext.base.tenant_sub") || !slices.Contains(args.ExpectedConsumers, "ext.overlay.tenant_sub") {
+		t.Fatalf("ExpectedConsumers = %v, want ext.base.tenant_sub and ext.overlay.tenant_sub included", args.ExpectedConsumers)
 	}
 	if !slices.Equal(args.ExpectedPeers, []string{"cfg-peer"}) {
 		t.Fatalf("ExpectedPeers = %v, want [cfg-peer]", args.ExpectedPeers)
@@ -1840,7 +1840,7 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 			{
 				Name:              "deps-peer",
 				Client:            rpckit.ClientConfig{BaseURL: "http://127.0.0.1:19091"},
-				EventTypePrefixes: []string{"iam.team."},
+				EventTypePrefixes: []string{"iam.tenant."},
 			},
 		},
 	}
@@ -1853,13 +1853,13 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	}
 	t.Cleanup(func() { _ = asmOverride.Close() })
 
-	if pubErr := (&dbtest.FakeTeamTransactor{}).WithinTeamTx(t.Context(), teamID, nil, func(txCtx context.Context, tx db.Tx) error {
+	if pubErr := (&dbtest.FakeTenantTransactor{}).WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		return asmOverride.Publisher.PublishTx(txCtx, tx, events.Envelope{
-			Source: "memoh.iam",
-			Type:   "iam.team.created.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"team_id": teamID.String()},
+			Source:   "memoh.iam",
+			Type:     "iam.tenant.created.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"tenant_id": tenantID.String()},
 		})
 	}); pubErr != nil {
 		t.Fatalf("PublishTx(deps.Events): %v", pubErr)
@@ -1873,7 +1873,7 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	}
 }
 
-func TestBuildOverlayLiveIAMPortExposesListTeamsBySlugsGlobal(t *testing.T) {
+func TestBuildOverlayLiveIAMPortExposesListTenantsBySlugsGlobal(t *testing.T) {
 	t.Parallel()
 
 	cfg := bootstrap.DefaultAPIConfig()
@@ -1887,7 +1887,7 @@ func TestBuildOverlayLiveIAMPortExposesListTeamsBySlugsGlobal(t *testing.T) {
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
 		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
 			capturedPort = rt.IAM
-			_, earlyErr = capturedPort.ListTeamsBySlugsGlobal(t.Context(), []string{"acme"})
+			_, earlyErr = capturedPort.ListTenantsBySlugsGlobal(t.Context(), []string{"acme"})
 			return bootstrap.Extension{}
 		},
 	})
@@ -1897,14 +1897,14 @@ func TestBuildOverlayLiveIAMPortExposesListTeamsBySlugsGlobal(t *testing.T) {
 	t.Cleanup(func() { _ = asm.Close() })
 
 	if earlyErr == nil || !strings.Contains(earlyErr.Error(), "before bootstrap completed") {
-		t.Fatalf("ListTeamsBySlugsGlobal during BuildOverlay err = %v, want before-bootstrap error", earlyErr)
+		t.Fatalf("ListTenantsBySlugsGlobal during BuildOverlay err = %v, want before-bootstrap error", earlyErr)
 	}
-	// After bootstrap completes, liveIAMPort delegates directly to iam.Module.ListTeamsBySlugsGlobal.
-	emptyHits, emptyErr := capturedPort.ListTeamsBySlugsGlobal(t.Context(), []string{"  ", ""})
+	// After bootstrap completes, liveIAMPort delegates directly to iam.Module.ListTenantsBySlugsGlobal.
+	emptyHits, emptyErr := capturedPort.ListTenantsBySlugsGlobal(t.Context(), []string{"  ", ""})
 	if emptyErr != nil || len(emptyHits) != 0 {
-		t.Fatalf("ListTeamsBySlugsGlobal(blank slugs) = (%+v, %v), want (nil, nil)", emptyHits, emptyErr)
+		t.Fatalf("ListTenantsBySlugsGlobal(blank slugs) = (%+v, %v), want (nil, nil)", emptyHits, emptyErr)
 	}
-	if _, err := capturedPort.ListTeamsBySlugsGlobal(t.Context(), []string{"acme"}); err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Fatalf("ListTeamsBySlugsGlobal after bootstrap without SystemReader err = %v, want not-configured error from iam.Module", err)
+	if _, err := capturedPort.ListTenantsBySlugsGlobal(t.Context(), []string{"acme"}); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("ListTenantsBySlugsGlobal after bootstrap without SystemReader err = %v, want not-configured error from iam.Module", err)
 	}
 }

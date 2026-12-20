@@ -100,9 +100,9 @@ func (f federationFixture) testSocialLogin(t *testing.T) {
 	uid := customerUserUUID(t, harness.Must(t, me, err).GetUser())
 	assertBrowserSession(t, f.pg, founder, "AAL1", true)
 	harness.AssertCount(t, f.pg.QueryRow(t.Context(), `SELECT count(*) FROM iam_oauth_identities WHERE user_id=$1 AND provider='google' AND last_used_at IS NOT NULL`, uid), 1)
-	teams, err := founder.ListMyTeams(harness.BrowserContext(t.Context(), founder), &iamv1.ListMyTeamsRequest{})
-	if len(harness.Must(t, teams, err).GetItems()) != 1 {
-		t.Fatal("OAuth signup must create an initial team")
+	tenants, err := founder.ListMyTenants(harness.BrowserContext(t.Context(), founder), &iamv1.ListMyTenantsRequest{})
+	if len(harness.Must(t, tenants, err).GetItems()) != 1 {
+		t.Fatal("OAuth signup must create an initial tenant")
 	}
 
 	badNonce := f.startCustomer(t, "google", "/")
@@ -188,7 +188,7 @@ func (f federationFixture) testOAuthAdmission(t *testing.T) {
 			cfg.PublicBaseURL = "https://api.example.com"
 			cfg.FrontendBaseURL = "https://app.example.com"
 			cfg.Admission.OpenSignup = false
-			cfg.Admission.AllowTeamInviteSignup = true
+			cfg.Admission.AllowTenantInviteSignup = true
 			closedProvider = newTestOAuthProvider(t, cfg)
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
@@ -212,32 +212,32 @@ func (f federationFixture) testOAuthAdmission(t *testing.T) {
 	}
 	harness.AssertCount(t, closedPG.QueryRow(t.Context(), `SELECT count(*) FROM iam_users WHERE email_normalized=$1`, email), 0)
 
-	// Provision founding team and invite the user via team invitation token.
+	// Provision founding tenant and invite the user via tenant invitation token.
 	founder := insertTestUser(t, closedApp.Deps.Pool, "fed-inviter@example.com", "Fed Inviter")
 	founderCookie := harness.IssueCustomerSessionCookie(t, closedApp.Deps.Pool, founder.ID, customerSessionCookie)
 	pubClients := harness.NewPublicClients(closedApp.Public.Client(), closedApp.Public.URL)
-	teamResp, err := pubClients.CreateTeam(
+	tenantResp, err := pubClients.CreateTenant(
 		customerContext(t.Context(), founderCookie, closedApp.Public.URL, ""),
-		&iamv1.CreateTeamRequest{Slug: "fed-invite-team", DisplayName: "Fed Invite Team"},
+		&iamv1.CreateTenantRequest{Slug: "fed-invite-tenant", DisplayName: "Fed Invite Tenant"},
 	)
-	team := harness.Must(t, teamResp, err).GetMembership().GetTeam().GetId()
+	tenant := harness.Must(t, tenantResp, err).GetMembership().GetTenant().GetId()
 
 	before := closedApp.Mailer.Count()
-	inv, err := pubClients.CreateTeamInvitation(
-		customerContext(t.Context(), founderCookie, closedApp.Public.URL, team),
-		&iamv1.CreateTeamInvitationRequest{Email: email, Role: string(iampub.RoleMember)},
+	inv, err := pubClients.CreateTenantInvitation(
+		customerContext(t.Context(), founderCookie, closedApp.Public.URL, tenant),
+		&iamv1.CreateTenantInvitationRequest{Email: email, Role: string(iampub.RoleMember)},
 	)
 	harness.Must(t, inv, err)
-	token := extractInviteToken(t, closedApp.Mailer.WaitTeamInvitation(t, before, email).ActionPath)
+	token := extractInviteToken(t, closedApp.Mailer.WaitTenantInvitation(t, before, email).ActionPath)
 
-	invited := startClosedGoogle("/teams", token)
-	cookie := assertOAuthLogin(t, invited.finish(t, claims), closedCfg.FrontendBaseURL+"/teams")
+	invited := startClosedGoogle("/tenants", token)
+	cookie := assertOAuthLogin(t, invited.finish(t, claims), closedCfg.FrontendBaseURL+"/tenants")
 	member := harness.NewBrowser(t, closedApp.Public)
 	member.Cookies.SetCookies(member.Origin, []*http.Cookie{cookie})
-	listed, err := member.ListMyTeams(harness.BrowserContext(t.Context(), member), &iamv1.ListMyTeamsRequest{})
-	teams := harness.Must(t, listed, err).GetItems()
-	if len(teams) != 1 || teams[0].GetTeam().GetId() != team || teams[0].GetMember().GetRole() != string(iampub.RoleMember) {
-		t.Fatal("invitation did not bypass gate into the existing team only")
+	listed, err := member.ListMyTenants(harness.BrowserContext(t.Context(), member), &iamv1.ListMyTenantsRequest{})
+	tenants := harness.Must(t, listed, err).GetItems()
+	if len(tenants) != 1 || tenants[0].GetTenant().GetId() != tenant || tenants[0].GetMember().GetRole() != string(iampub.RoleMember) {
+		t.Fatal("invitation did not bypass gate into the existing tenant only")
 	}
 }
 
@@ -477,7 +477,7 @@ func assertOAuthLogin(t *testing.T, res oauthResponse, location string) *http.Co
 func (f federationFixture) testDevice(t *testing.T) {
 	owner := harness.NewBrowser(t, f.public)
 	signed := harness.LoginWithMailer(t, owner, f.mailer, "fed-device-owner@example.com", "")
-	team, ownerID := signed.GetActiveTeamId(), signed.GetUser().GetId()
+	tenant, ownerID := signed.GetActiveTenantId(), signed.GetUser().GetId()
 	ownerUUID := customerUserUUID(t, signed.GetUser())
 	other := harness.NewBrowser(t, f.public)
 	const otherEmail = "fed-device-other@example.com"
@@ -489,9 +489,9 @@ func (f federationFixture) testDevice(t *testing.T) {
 		_, err := cli.StartDeviceAuthorization(ctx, &iamv1.StartDeviceAuthorizationRequest{Scopes: []string{bad}})
 		harness.AssertCode(t, err, connect.CodeInvalidArgument, iampub.CodeInvalidInput)
 	}
-	scopes := []string{"iam:self:read", "iam:team:read", string(iampub.PermInvitationManage)}
+	scopes := []string{"iam:self:read", "iam:tenant:read", string(iampub.PermInvitationManage)}
 	startCtx, startInfo := connect.NewClientContext(ctx)
-	starting, err := cli.StartDeviceAuthorization(startCtx, &iamv1.StartDeviceAuthorizationRequest{ClientName: "CLI test", Scopes: scopes, ScopedTeamId: team})
+	starting, err := cli.StartDeviceAuthorization(startCtx, &iamv1.StartDeviceAuthorizationRequest{ClientName: "CLI test", Scopes: scopes, ScopedTenantId: tenant})
 	start := harness.Must(t, starting, err)
 	if !strings.HasPrefix(start.GetDeviceCode(), "mc_dev_") || !regexp.MustCompile(`^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$`).MatchString(start.GetUserCode()) ||
 		start.GetInterval() != 5 || start.GetExpiresIn() != 600 || start.GetVerificationUri() != f.cfg.FrontendBaseURL+"/device" ||
@@ -517,12 +517,12 @@ func (f federationFixture) testDevice(t *testing.T) {
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, "")
 	looked, err := owner.InspectDeviceAuthorization(harness.BrowserContext(ctx, owner), inspect)
 	details := harness.Must(t, looked, err)
-	if details.GetClientName() != "CLI test" || details.GetScopedTeamId() != team || !slices.Equal(scopes, details.GetRequestedScopes()) || !details.GetExpiresAt().AsTime().After(time.Now()) {
+	if details.GetClientName() != "CLI test" || details.GetScopedTenantId() != tenant || !slices.Equal(scopes, details.GetRequestedScopes()) || !details.GetExpiresAt().AsTime().After(time.Now()) {
 		t.Fatal("device inspection metadata mismatch")
 	}
 	approval := &iamv1.ApproveDeviceAuthorizationRequest{UserCode: start.GetUserCode()}
 	_, err = other.ApproveDeviceAuthorization(harness.BrowserContext(ctx, other), approval)
-	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeTeamForbidden)
+	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeTenantForbidden)
 	approved, err := owner.ApproveDeviceAuthorization(harness.BrowserContext(ctx, owner), approval)
 	harness.Must(t, approved, err)
 	var deviceAuthUUID uuid.UUID
@@ -537,7 +537,7 @@ func (f federationFixture) testDevice(t *testing.T) {
 	}
 	issued := pollDeviceOnce(t, cli, poll)
 	token := issued.GetAccessToken()
-	if issued.GetTokenType() != "Bearer" || !strings.HasPrefix(token, "mc_pat_live_") || issued.GetPat().GetScopedTeamId() != team || issued.GetPat().GetName() != "CLI (CLI test)" ||
+	if issued.GetTokenType() != "Bearer" || !strings.HasPrefix(token, "mc_pat_live_") || issued.GetPat().GetScopedTenantId() != tenant || issued.GetPat().GetName() != "CLI (CLI test)" ||
 		!issued.GetExpiresAt().AsTime().Equal(issued.GetPat().GetExpiresAt().AsTime()) || !slices.Equal(issued.GetPat().GetScopes(), scopes) {
 		t.Fatal("device poll returned an invalid PAT")
 	}
@@ -552,21 +552,21 @@ func (f federationFixture) testDevice(t *testing.T) {
 	if harness.Must(t, me, err).GetUser().GetId() != ownerID {
 		t.Fatal("device PAT could not authenticate GetMe")
 	}
-	teamResp, err := cli.GetCurrentTeam(harness.MachineContext(ctx, token, team), &iamv1.GetCurrentTeamRequest{})
-	if harness.Must(t, teamResp, err).GetTeam().GetId() != team {
-		t.Fatal("expected scoped team access")
+	tenantResp, err := cli.GetCurrentTenant(harness.MachineContext(ctx, token, tenant), &iamv1.GetCurrentTenantRequest{})
+	if harness.Must(t, tenantResp, err).GetTenant().GetId() != tenant {
+		t.Fatal("expected scoped tenant access")
 	}
-	_, err = cli.GetCurrentTeam(harness.MachineContext(ctx, token, second.GetActiveTeamId()), &iamv1.GetCurrentTeamRequest{})
+	_, err = cli.GetCurrentTenant(harness.MachineContext(ctx, token, second.GetActiveTenantId()), &iamv1.GetCurrentTenantRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = cli.ListTeamMembers(harness.MachineContext(ctx, token, team), &iamv1.ListTeamMembersRequest{})
+	_, err = cli.ListTenantMembers(harness.MachineContext(ctx, token, tenant), &iamv1.ListTenantMembersRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "") // Role permits it; token scopes do not.
 
 	beforeInv := f.mailer.Count()
-	invReq := &iamv1.CreateTeamInvitationRequest{Email: otherEmail, Role: string(iampub.RoleMember)}
-	invited, err := cli.CreateTeamInvitation(harness.MachineContext(ctx, token, team), invReq)
+	invReq := &iamv1.CreateTenantInvitationRequest{Email: otherEmail, Role: string(iampub.RoleMember)}
+	invited, err := cli.CreateTenantInvitation(harness.MachineContext(ctx, token, tenant), invReq)
 	harness.Must(t, invited, err)
-	invToken := extractInviteToken(t, f.mailer.WaitTeamInvitation(t, beforeInv, otherEmail).ActionPath)
-	accepted, err := other.AcceptTeamInvitation(harness.BrowserContext(ctx, other), &iamv1.AcceptTeamInvitationRequest{Token: invToken})
+	invToken := extractInviteToken(t, f.mailer.WaitTenantInvitation(t, beforeInv, otherEmail).ActionPath)
+	accepted, err := other.AcceptTenantInvitation(harness.BrowserContext(ctx, other), &iamv1.AcceptTenantInvitationRequest{Token: invToken})
 	harness.Must(t, accepted, err)
 	beforeStepUp := f.mailer.Count()
 	stepReq, err := owner.BeginStepUp(harness.BrowserContext(ctx, owner), &iamv1.BeginStepUpRequest{})
@@ -574,11 +574,11 @@ func (f federationFixture) testDevice(t *testing.T) {
 	stepCode := f.mailer.WaitAuthOTP(t, beforeStepUp, "fed-device-owner@example.com").Code
 	stepVerified, err := owner.VerifyStepUp(harness.BrowserContext(ctx, owner), &iamv1.VerifyStepUpRequest{ChallengeId: stepChallenge.GetChallengeId(), OtpCode: stepCode})
 	harness.Must(t, stepVerified, err)
-	transferred, err := owner.TransferTeamOwnership(harness.TeamContext(ctx, team), &iamv1.TransferTeamOwnershipRequest{UserId: anotherID})
+	transferred, err := owner.TransferTenantOwnership(harness.TenantContext(ctx, tenant), &iamv1.TransferTenantOwnershipRequest{UserId: anotherID})
 	harness.Must(t, transferred, err)
-	demoted, err := other.UpdateTeamMemberRole(harness.TeamContext(ctx, team), &iamv1.UpdateTeamMemberRoleRequest{UserId: ownerID, Role: string(iampub.RoleMember)})
+	demoted, err := other.UpdateTenantMemberRole(harness.TenantContext(ctx, tenant), &iamv1.UpdateTenantMemberRoleRequest{UserId: ownerID, Role: string(iampub.RoleMember)})
 	harness.Must(t, demoted, err)
-	_, err = cli.CreateTeamInvitation(harness.MachineContext(ctx, token, team), &iamv1.CreateTeamInvitationRequest{Email: "fed-device-denied@example.com", Role: string(iampub.RoleMember)})
+	_, err = cli.CreateTenantInvitation(harness.MachineContext(ctx, token, tenant), &iamv1.CreateTenantInvitationRequest{Email: "fed-device-denied@example.com", Role: string(iampub.RoleMember)})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "") // Token scopes permit it; current role does not.
 	f.testDeviceTerminal(t, cli, owner)
 }
@@ -620,7 +620,7 @@ func (f federationFixture) testDeviceTerminal(t *testing.T, cli harness.PublicCl
 	started, err := cli.StartDeviceAuthorization(ctx, &iamv1.StartDeviceAuthorizationRequest{})
 	denied := harness.Must(t, started, err)
 	inspected, err := owner.InspectDeviceAuthorization(harness.BrowserContext(ctx, owner), &iamv1.InspectDeviceAuthorizationRequest{UserCode: denied.GetUserCode()})
-	if !slices.Equal(harness.Must(t, inspected, err).GetRequestedScopes(), []string{"iam:self:read", "iam:team:read"}) {
+	if !slices.Equal(harness.Must(t, inspected, err).GetRequestedScopes(), []string{"iam:self:read", "iam:tenant:read"}) {
 		t.Fatal("invalid device grant default scopes")
 	}
 	result, err := owner.DenyDeviceAuthorization(harness.BrowserContext(ctx, owner), &iamv1.DenyDeviceAuthorizationRequest{UserCode: denied.GetUserCode()})

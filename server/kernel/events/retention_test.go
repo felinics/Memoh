@@ -49,8 +49,8 @@ func (f *fakeRetentionTx) Exec(_ context.Context, sql string, args ...any) (pgco
 	return pgconn.NewCommandTag(fmt.Sprintf("DELETE %d", rows)), nil
 }
 
-func (*fakeRetentionTransactor) WithinTeamTx(context.Context, uuid.UUID, *db.TxOptions, func(context.Context, db.Tx) error) error {
-	return errors.New("unexpected WithinTeamTx call during retention purge")
+func (*fakeRetentionTransactor) WithinTenantTx(context.Context, uuid.UUID, *db.TxOptions, func(context.Context, db.Tx) error) error {
+	return errors.New("unexpected WithinTenantTx call during retention purge")
 }
 
 func (f *fakeRetentionTransactor) WithinGlobalTx(

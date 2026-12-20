@@ -27,10 +27,10 @@ const (
 	explainTerminalSessionCount = 10000
 	explainDueSessionCount      = 50
 	explainPATCount             = 10000
-	explainAPIKeysPerTeam       = 20
+	explainAPIKeysPerTenant     = 20
 	explainActiveOTPCount       = 12000
 	explainDueOTPCount          = 50
-	explainInvitationsPerTeam   = 20
+	explainInvitationsPerTenant = 20
 	explainDueInviteCount       = 50
 	explainInboxPerUser         = 10
 	explainTargetUserExtraInbox = 200
@@ -39,49 +39,49 @@ const (
 )
 
 const (
-	sqlResolveSessionWithTeam = `
+	sqlResolveSessionWithTenant = `
 SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
        u.status AS user_status,
-       coalesce(t.status, '')::text AS team_status,
-       coalesce(m.role, '')::text AS team_role
+       coalesce(t.status, '')::text AS tenant_status,
+       coalesce(m.role, '')::text AS tenant_role
 FROM iam_sessions AS s
 JOIN iam_users AS u ON u.id = s.user_id
-LEFT JOIN iam_teams AS t ON t.id = $1
-LEFT JOIN iam_team_members AS m ON m.team_id = $1 AND m.user_id = s.user_id
+LEFT JOIN iam_tenants AS t ON t.id = $1
+LEFT JOIN iam_tenant_members AS m ON m.tenant_id = $1 AND m.user_id = s.user_id
 WHERE s.token_sha256 = $2`
 
-	sqlResolvePATWithTeam = `
-SELECT p.id, p.user_id, p.scopes, p.scoped_team_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
+	sqlResolvePATWithTenant = `
+SELECT p.id, p.user_id, p.scopes, p.scoped_tenant_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
        u.status AS user_status,
-       coalesce(t.status, '')::text AS team_status,
-       coalesce(m.role, '')::text AS team_role
+       coalesce(t.status, '')::text AS tenant_status,
+       coalesce(m.role, '')::text AS tenant_role
 FROM iam_personal_access_tokens AS p
 JOIN iam_users AS u ON u.id = p.user_id
-LEFT JOIN iam_teams AS t ON t.id = $1
-LEFT JOIN iam_team_members AS m ON m.team_id = $1 AND m.user_id = p.user_id
+LEFT JOIN iam_tenants AS t ON t.id = $1
+LEFT JOIN iam_tenant_members AS m ON m.tenant_id = $1 AND m.user_id = p.user_id
 WHERE p.token_sha256 = $2`
 
-	sqlResolveTeamAPIKey = `
-SELECT k.id, k.team_id, k.name, k.key_prefix, k.scopes, k.environment, k.created_by_user_id,
+	sqlResolveTenantAPIKey = `
+SELECT k.id, k.tenant_id, k.name, k.key_prefix, k.scopes, k.environment, k.created_by_user_id,
        k.expires_at, k.grace_ends_at, k.rotated_from_id, k.last_used_at, k.revoked_at, k.created_at,
-       t.status AS team_status
-FROM iam_team_api_keys AS k
-JOIN iam_teams AS t ON t.id = k.team_id
-WHERE k.team_id = $1 AND k.token_sha256 = $2`
+       t.status AS tenant_status
+FROM iam_tenant_api_keys AS k
+JOIN iam_tenants AS t ON t.id = k.tenant_id
+WHERE k.tenant_id = $1 AND k.token_sha256 = $2`
 
-	sqlGetTeamAPIKeyByHash = `
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+	sqlGetTenantAPIKeyByHash = `
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM iam_team_api_keys
+FROM iam_tenant_api_keys
 WHERE token_sha256 = $1
-  AND (SELECT NULLIF(current_setting('app.team_id', true), '')) IS NULL
+  AND (SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
   AND token_sha256 = (SELECT decode(NULLIF(current_setting('app.api_key_sha256', true), ''), 'hex'))`
 
-	sqlListTeamAPIKeysFirst = `
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+	sqlListTenantAPIKeysFirst = `
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM iam_team_api_keys
-WHERE team_id = $1
+FROM iam_tenant_api_keys
+WHERE tenant_id = $1
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('REVOKED' = ANY($2::text[]) AND revoked_at IS NOT NULL)
@@ -101,11 +101,11 @@ WHERE team_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT $5`
 
-	sqlListTeamInvitationsFirst = `
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+	sqlListTenantInvitationsFirst = `
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at
-FROM iam_team_invitations
-WHERE team_id = $1
+FROM iam_tenant_invitations
+WHERE tenant_id = $1
   AND (COALESCE(cardinality($2::text[]), 0) = 0 OR status = ANY($2::text[]))
   AND (
     $3::text = ''
@@ -114,42 +114,42 @@ WHERE team_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT $4`
 
-	sqlGetTeamByID = `
+	sqlGetTenantByID = `
 SELECT id, slug, display_name, status, delete_after, created_by, created_at, updated_at
-FROM iam_teams
+FROM iam_tenants
 WHERE id = $1`
 
-	sqlGetTeamWithMemberRole = `
+	sqlGetTenantWithMemberRole = `
 SELECT t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after,
        t.created_by, t.created_at, t.updated_at,
        coalesce(m.role, '')::text AS member_role
-FROM iam_teams AS t
-LEFT JOIN iam_team_members AS m
-       ON m.team_id = t.id AND m.user_id = $1::uuid
+FROM iam_tenants AS t
+LEFT JOIN iam_tenant_members AS m
+       ON m.tenant_id = t.id AND m.user_id = $1::uuid
 WHERE t.id = $2::uuid`
 
-	sqlGetTeamMember = `
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+	sqlGetTenantMember = `
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM iam_team_members AS m
+FROM iam_tenant_members AS m
 JOIN iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1 AND m.user_id = $2`
+WHERE m.tenant_id = $1 AND m.user_id = $2`
 
 	sqlListUserMembershipsFirst = `
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        t.id, t.slug, t.display_name, t.status, t.delete_after, t.created_by, t.created_at, t.updated_at,
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM iam_team_members AS m
-JOIN iam_teams AS t ON t.id = m.team_id
+FROM iam_tenant_members AS m
+JOIN iam_tenants AS t ON t.id = m.tenant_id
 JOIN iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = $1
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
   AND (COALESCE(cardinality($2::text[]), 0) = 0 OR t.status = ANY($2::text[]))
-ORDER BY m.joined_at ASC, m.team_id ASC
+ORDER BY m.joined_at ASC, m.tenant_id ASC
 LIMIT $3`
 
 	sqlListInboxItemsFirst = `
-SELECT created_at, id, recipient_user_id, scope_team_id, category, severity, locale,
+SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
        title, body, template_id, template_params, action_path, read_at, dedup_key
 FROM public.notif_inbox_items
 WHERE recipient_user_id = $1
@@ -158,14 +158,14 @@ WHERE recipient_user_id = $1
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
 ORDER BY created_at DESC, id DESC
 LIMIT $6`
 
 	sqlListInboxItemsDescSeek = `
-SELECT created_at, id, recipient_user_id, scope_team_id, category, severity, locale,
+SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
        title, body, template_id, template_params, action_path, read_at, dedup_key
 FROM public.notif_inbox_items
 WHERE recipient_user_id = $1
@@ -174,7 +174,7 @@ WHERE recipient_user_id = $1
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
   AND (created_at, id) < ($6::timestamptz, $7::uuid)
@@ -182,7 +182,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT $8`
 
 	sqlListInboxItemsAscSeek = `
-SELECT created_at, id, recipient_user_id, scope_team_id, category, severity, locale,
+SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
        title, body, template_id, template_params, action_path, read_at, dedup_key
 FROM public.notif_inbox_items
 WHERE recipient_user_id = $1
@@ -191,7 +191,7 @@ WHERE recipient_user_id = $1
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
   AND (created_at, id) > ($6::timestamptz, $7::uuid)
@@ -203,17 +203,17 @@ SELECT count(*)
 FROM public.notif_inbox_items
 WHERE recipient_user_id = $1
   AND read_at IS NULL
-  AND ($2::uuid IS NULL OR scope_team_id = $2::uuid)`
+  AND ($2::uuid IS NULL OR scope_tenant_id = $2::uuid)`
 
 	sqlListUserPreferencesForScopes = `
-SELECT id, user_id, scope_team_id, category, channel, enabled, updated_at
+SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 FROM public.notif_preferences
 WHERE user_id = $1
   AND (
-    scope_team_id IS NULL
-    OR ($2::uuid IS NOT NULL AND scope_team_id = $2::uuid)
+    scope_tenant_id IS NULL
+    OR ($2::uuid IS NOT NULL AND scope_tenant_id = $2::uuid)
   )
-ORDER BY category ASC, channel ASC, (scope_team_id IS NOT NULL) ASC`
+ORDER BY category ASC, channel ASC, (scope_tenant_id IS NOT NULL) ASC`
 
 	sqlPurgeExpiredOTPChallenges = `
 DELETE FROM iam_otp_challenges
@@ -232,28 +232,28 @@ WHERE id IN (
 )`
 
 	sqlExpirePastDueInvitations = `
-UPDATE iam_team_invitations
+UPDATE iam_tenant_invitations
 SET status = 'EXPIRED'
 WHERE id IN (
-    SELECT id FROM iam_team_invitations
+    SELECT id FROM iam_tenant_invitations
     WHERE status = 'PENDING' AND expires_at <= $1::timestamptz
     LIMIT $2::int
 )`
 
-	sqlListExpiredPendingDeletionTeamsFirst = `
+	sqlListExpiredPendingDeletionTenantsFirst = `
 SELECT id, delete_after
-FROM iam_teams
+FROM iam_tenants
 WHERE status = 'PENDING_DELETION'
   AND delete_after IS NOT NULL
   AND delete_after <= $1::timestamptz
 ORDER BY delete_after ASC, id ASC
 LIMIT $2`
 
-	sqlListTeamAPIKeysDescSeek = `
-SELECT id, team_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
+	sqlListTenantAPIKeysDescSeek = `
+SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at
-FROM iam_team_api_keys
-WHERE team_id = $1::uuid
+FROM iam_tenant_api_keys
+WHERE tenant_id = $1::uuid
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('REVOKED' = ANY($2::text[]) AND revoked_at IS NOT NULL)
@@ -274,11 +274,11 @@ WHERE team_id = $1::uuid
 ORDER BY created_at DESC, id DESC
 LIMIT $7::int`
 
-	sqlListTeamInvitationsDescSeek = `
-SELECT id, team_id, email_normalized, role, invited_by_user_id, status, expires_at,
+	sqlListTenantInvitationsDescSeek = `
+SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
        accepted_by_user_id, accepted_at, created_at
-FROM iam_team_invitations
-WHERE team_id = $1::uuid
+FROM iam_tenant_invitations
+WHERE tenant_id = $1::uuid
   AND (
     COALESCE(cardinality($2::text[]), 0) = 0
     OR ('EXPIRED' = ANY($2::text[]) AND (status = 'EXPIRED' OR (status = 'PENDING' AND expires_at <= $3::timestamptz)))
@@ -294,11 +294,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT $7::int`
 
 	sqlListUserMembershipsAscSeek = `
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        t.id, t.slug, t.display_name, t.status, t.delete_after, t.created_by, t.created_at, t.updated_at,
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM iam_team_members AS m
-JOIN iam_teams AS t ON t.id = m.team_id
+FROM iam_tenant_members AS m
+JOIN iam_tenants AS t ON t.id = m.tenant_id
 JOIN iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = $1::uuid
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
@@ -308,12 +308,12 @@ WHERE m.user_id = $1::uuid
     OR t.status = 'ACTIVE'
     OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
   )
-  AND (m.joined_at, m.team_id) > ($4::timestamptz, $5::uuid)
-ORDER BY m.joined_at ASC, m.team_id ASC
+  AND (m.joined_at, m.tenant_id) > ($4::timestamptz, $5::uuid)
+ORDER BY m.joined_at ASC, m.tenant_id ASC
 LIMIT $6::int`
 
 	sqlListInboxItemsGenericDescSeek = `
-SELECT created_at, id, recipient_user_id, scope_team_id, category, severity, locale,
+SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
        title, body, template_id, template_params, action_path, read_at, dedup_key
 FROM public.notif_inbox_items
 WHERE recipient_user_id = $1::uuid
@@ -322,7 +322,7 @@ WHERE recipient_user_id = $1::uuid
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
   AND (created_at, id) < ($6::timestamptz, $7::uuid)
@@ -330,7 +330,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT $8::int`
 
 	sqlListInboxItemsGenericAscSeek = `
-SELECT created_at, id, recipient_user_id, scope_team_id, category, severity, locale,
+SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
        title, body, template_id, template_params, action_path, read_at, dedup_key
 FROM public.notif_inbox_items
 WHERE recipient_user_id = $1::uuid
@@ -339,25 +339,25 @@ WHERE recipient_user_id = $1::uuid
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
   AND (created_at, id) > ($6::timestamptz, $7::uuid)
 ORDER BY created_at ASC, id ASC
 LIMIT $8::int`
 
-	sqlListTeamsDeleteAfterAscUnionAllSeek = `
+	sqlListTenantsDeleteAfterAscUnionAllSeek = `
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
 FROM (
     (SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
-     FROM public.iam_teams
+     FROM public.iam_tenants
      WHERE delete_after IS NOT NULL
        AND (delete_after, id) > ($1::timestamptz, $2::uuid)
      ORDER BY delete_after ASC, id ASC
      LIMIT $3::int)
     UNION ALL
     (SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
-     FROM public.iam_teams
+     FROM public.iam_tenants
      WHERE delete_after IS NULL
      ORDER BY id ASC
      LIMIT $3::int)
@@ -366,7 +366,7 @@ ORDER BY (delete_after IS NULL) ASC, delete_after ASC NULLS LAST, id ASC
 LIMIT $3::int`
 
 	sqlListAuthSecurityEventsGenericDescSeek = `
-SELECT id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_team_id,
+SELECT id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_tenant_id,
        action, target_type, target_id, outcome, ip_masked, user_agent_summary, reason,
        request_id, trace_id, metadata
 FROM iam_auth_security_events
@@ -375,13 +375,13 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT $3::int`
 
 	sqlListAuthSecurityEventsFirst = `
-SELECT id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_team_id,
+SELECT id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_tenant_id,
        action, target_type, target_id, outcome, ip_masked, user_agent_summary, reason,
        request_id, trace_id, metadata
 FROM iam_auth_security_events
 WHERE ($1::text = '' OR actor_type = $1::text)
   AND ($2::uuid IS NULL OR actor_id = $2::uuid)
-  AND ($3::uuid IS NULL OR context_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR context_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR action = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR outcome = ANY($5::text[]))
   AND ($6::text = '' OR lower(target_type) = lower($6::text))
@@ -396,8 +396,8 @@ LIMIT $12`
 
 type explainSeedFixture struct {
 	now                    time.Time
-	targetTeamID           uuid.UUID
-	otherTeamID            uuid.UUID
+	targetTenantID         uuid.UUID
+	otherTenantID          uuid.UUID
 	targetUserID           uuid.UUID
 	targetUserEmail        string
 	targetSessionDigest    []byte
@@ -513,17 +513,17 @@ func assertOSSGenericPlanKeysetSeeks(t *testing.T, fx explainSeedFixture, appPoo
 			},
 		},
 		{
-			name:      "ListTeamAPIKeys_DescSeek",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "ListTenantAPIKeys_DescSeek",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainGenericPlanTeamRead(ctx, appPool, fx.targetTeamID, sqlListTeamAPIKeysDescSeek)
+				return harness.ExplainGenericPlanTenantRead(ctx, appPool, fx.targetTenantID, sqlListTenantAPIKeysDescSeek)
 			},
 		},
 		{
-			name:      "ListTeamInvitations_DescSeek",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "ListTenantInvitations_DescSeek",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainGenericPlanTeamRead(ctx, appPool, fx.targetTeamID, sqlListTeamInvitationsDescSeek)
+				return harness.ExplainGenericPlanTenantRead(ctx, appPool, fx.targetTenantID, sqlListTenantInvitationsDescSeek)
 			},
 		},
 		{
@@ -534,13 +534,13 @@ func assertOSSGenericPlanKeysetSeeks(t *testing.T, fx explainSeedFixture, appPoo
 			},
 		},
 		{
-			name:      "Teams_DeleteAfterAsc_TwoPhaseUnionAll",
+			name:      "Tenants_DeleteAfterAsc_TwoPhaseUnionAll",
 			roleScope: "role_admin_ro/WithinGlobalRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainGenericPlanGlobalRead(ctx, adminROPool, nil, sqlListTeamsDeleteAfterAscUnionAllSeek)
+				return harness.ExplainGenericPlanGlobalRead(ctx, adminROPool, nil, sqlListTenantsDeleteAfterAscUnionAllSeek)
 			},
 			allowUnionMerge: true,
-			requiredIndexes: []string{"idx_iam_teams_delete_after", "idx_iam_teams_delete_after_null"},
+			requiredIndexes: []string{"idx_iam_tenants_delete_after", "idx_iam_tenants_delete_after_null"},
 		},
 		{
 			name:      "AuthSecurityEvents_OccurredAtDescSeek",
@@ -587,10 +587,10 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 
 	return []explainPlanCase{
 		{
-			name:      "ResolveSessionWithTeam",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "ResolveSessionWithTenant",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(ctx, appPool, fx.targetTeamID, sqlResolveSessionWithTeam, fx.targetTeamID, fx.targetSessionDigest)
+				return harness.ExplainTenantRead(ctx, appPool, fx.targetTenantID, sqlResolveSessionWithTenant, fx.targetTenantID, fx.targetSessionDigest)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,
@@ -601,10 +601,10 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "ResolvePATWithTeam",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "ResolvePATWithTenant",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(ctx, appPool, fx.targetTeamID, sqlResolvePATWithTeam, fx.targetTeamID, fx.targetPATDigest)
+				return harness.ExplainTenantRead(ctx, appPool, fx.targetTenantID, sqlResolvePATWithTenant, fx.targetTenantID, fx.targetPATDigest)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,
@@ -615,10 +615,10 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "ResolveTeamAPIKey",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "ResolveTenantAPIKey",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(ctx, appPool, fx.targetTeamID, sqlResolveTeamAPIKey, fx.targetTeamID, fx.targetAPIKeyDigest)
+				return harness.ExplainTenantRead(ctx, appPool, fx.targetTenantID, sqlResolveTenantAPIKey, fx.targetTenantID, fx.targetAPIKeyDigest)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,
@@ -629,12 +629,12 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "GetTeamAPIKeyByHash",
+			name:      "GetTenantAPIKeyByHash",
 			roleScope: "role_app_tenant/WithinGlobalRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
 				return harness.ExplainGlobalRead(
 					ctx, appPool, map[string]string{"app.api_key_sha256": apiKeyHex},
-					sqlGetTeamAPIKeyByHash, fx.targetAPIKeyDigest,
+					sqlGetTenantAPIKeyByHash, fx.targetAPIKeyDigest,
 				)
 			},
 			checkNoSeqScan:           true,
@@ -646,12 +646,12 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "ListTeamAPIKeys",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "ListTenantAPIKeys",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(
-					ctx, appPool, fx.targetTeamID, sqlListTeamAPIKeysFirst,
-					fx.targetTeamID, noTags, fx.now, "", int32(25),
+				return harness.ExplainTenantRead(
+					ctx, appPool, fx.targetTenantID, sqlListTenantAPIKeysFirst,
+					fx.targetTenantID, noTags, fx.now, "", int32(25),
 				)
 			},
 			checkNoSeqScan:           true,
@@ -663,12 +663,12 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "ListTeamInvitations",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "ListTenantInvitations",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(
-					ctx, appPool, fx.targetTeamID, sqlListTeamInvitationsFirst,
-					fx.targetTeamID, noTags, "", int32(25),
+				return harness.ExplainTenantRead(
+					ctx, appPool, fx.targetTenantID, sqlListTenantInvitationsFirst,
+					fx.targetTenantID, noTags, "", int32(25),
 				)
 			},
 			checkNoSeqScan:           true,
@@ -680,10 +680,10 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "GetCurrentTeam_GetTeamByID",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "GetCurrentTenant_GetTenantByID",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(ctx, appPool, fx.targetTeamID, sqlGetTeamByID, fx.targetTeamID)
+				return harness.ExplainTenantRead(ctx, appPool, fx.targetTenantID, sqlGetTenantByID, fx.targetTenantID)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,
@@ -694,10 +694,10 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "GetCurrentTeam_GetTeamWithMemberRole",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "GetCurrentTenant_GetTenantWithMemberRole",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(ctx, appPool, fx.targetTeamID, sqlGetTeamWithMemberRole, fx.targetUserID, fx.targetTeamID)
+				return harness.ExplainTenantRead(ctx, appPool, fx.targetTenantID, sqlGetTenantWithMemberRole, fx.targetUserID, fx.targetTenantID)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,
@@ -708,10 +708,10 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          5,
 		},
 		{
-			name:      "GetCurrentTeam_GetTeamMember",
-			roleScope: "role_app_tenant/WithinTeamRead",
+			name:      "GetCurrentTenant_GetTenantMember",
+			roleScope: "role_app_tenant/WithinTenantRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainTeamRead(ctx, appPool, fx.targetTeamID, sqlGetTeamMember, fx.targetTeamID, fx.targetUserID)
+				return harness.ExplainTenantRead(ctx, appPool, fx.targetTenantID, sqlGetTenantMember, fx.targetTenantID, fx.targetUserID)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,
@@ -804,8 +804,8 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			name:      "ListUserPreferencesForScopes",
 			roleScope: "role_app_tenant/WithinActorRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				targetTeam := fx.targetTeamID
-				return harness.ExplainActorRead(ctx, appPool, fx.targetUserID, sqlListUserPreferencesForScopes, fx.targetUserID, &targetTeam)
+				targetTenant := fx.targetTenantID
+				return harness.ExplainActorRead(ctx, appPool, fx.targetUserID, sqlListUserPreferencesForScopes, fx.targetUserID, &targetTenant)
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,
@@ -851,11 +851,11 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			maxFilteredRows:          10,
 		},
 		{
-			name:      "IAM_ListExpiredPendingDeletionTeams",
+			name:      "IAM_ListExpiredPendingDeletionTenants",
 			roleScope: "role_worker/WithinSystemRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
 				return harness.ExplainSystemRead(
-					ctx, workerPool, sqlListExpiredPendingDeletionTeamsFirst,
+					ctx, workerPool, sqlListExpiredPendingDeletionTenantsFirst,
 					fx.now, int32(100),
 				)
 			},
@@ -898,7 +898,7 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
 				return harness.ExplainGlobalRead(
 					ctx, adminROPool, nil, sqlListAuthSecurityEventsFirst,
-					"", nilUUID, nilUUID, noTags, noTags, "team_api_key", noTags, "", "", nilTime, nilTime, int32(25),
+					"", nilUUID, nilUUID, noTags, noTags, "tenant_api_key", noTags, "", "", nilTime, nilTime, int32(25),
 				)
 			},
 			checkNoSeqScan:  true,
@@ -916,35 +916,35 @@ func seedOSSExplainFixture(ctx context.Context, conn *pgx.Conn) (explainSeedFixt
 	for i := range users {
 		users[i] = uuid.NewV7()
 	}
-	teams := make([]uuid.UUID, explainTenantCount)
-	for i := range teams {
-		teams[i] = uuid.NewV7()
+	tenants := make([]uuid.UUID, explainTenantCount)
+	for i := range tenants {
+		tenants[i] = uuid.NewV7()
 	}
 
 	fx := explainSeedFixture{
 		now:             now,
-		targetTeamID:    teams[0],
-		otherTeamID:     teams[1],
+		targetTenantID:  tenants[0],
+		otherTenantID:   tenants[1],
 		targetUserID:    users[0],
 		targetUserEmail: "user-00000@example.test",
 	}
 
-	if err := seedIAMCoreTables(ctx, conn, now, users, teams); err != nil {
+	if err := seedIAMCoreTables(ctx, conn, now, users, tenants); err != nil {
 		return explainSeedFixture{}, err
 	}
-	if err := seedIAMCredentialTables(ctx, conn, now, users, teams, &fx); err != nil {
+	if err := seedIAMCredentialTables(ctx, conn, now, users, tenants, &fx); err != nil {
 		return explainSeedFixture{}, err
 	}
-	if err := seedNotificationTables(ctx, conn, now, users, teams, &fx); err != nil {
+	if err := seedNotificationTables(ctx, conn, now, users, tenants, &fx); err != nil {
 		return explainSeedFixture{}, err
 	}
-	if err := seedIAMAuthSecurityEventRows(ctx, conn, now, users, teams, &fx); err != nil {
+	if err := seedIAMAuthSecurityEventRows(ctx, conn, now, users, tenants, &fx); err != nil {
 		return explainSeedFixture{}, err
 	}
 	return fx, nil
 }
 
-func seedIAMCoreTables(ctx context.Context, conn *pgx.Conn, now time.Time, users, teams []uuid.UUID) error {
+func seedIAMCoreTables(ctx context.Context, conn *pgx.Conn, now time.Time, users, tenants []uuid.UUID) error {
 	userRows := make([][]any, len(users))
 	for i, uid := range users {
 		email := fmt.Sprintf("user-%05d@example.test", i)
@@ -960,27 +960,27 @@ func seedIAMCoreTables(ctx context.Context, conn *pgx.Conn, now time.Time, users
 		return fmt.Errorf("copy iam_users: %w", err)
 	}
 
-	teamRows := make([][]any, len(teams))
-	for i, tid := range teams {
+	tenantRows := make([][]any, len(tenants))
+	for i, tid := range tenants {
 		status := "ACTIVE"
 		var (
 			suspendedAt *time.Time
 			deleteAfter *time.Time
 		)
 		switch {
-		case i >= len(teams)-5:
+		case i >= len(tenants)-5:
 			status = "PENDING_DELETION"
-			dt := now.Add(-time.Duration(i-(len(teams)-5)+1) * time.Hour)
+			dt := now.Add(-time.Duration(i-(len(tenants)-5)+1) * time.Hour)
 			deleteAfter = &dt
-		case i >= len(teams)-10:
+		case i >= len(tenants)-10:
 			st := now.Add(-time.Hour)
 			suspendedAt = &st
 		}
 		created := now.Add(-time.Duration(i+1) * time.Hour)
-		teamRows[i] = []any{
+		tenantRows[i] = []any{
 			tid,
-			fmt.Sprintf("team-%04d", i),
-			fmt.Sprintf("Team %d", i),
+			fmt.Sprintf("tenant-%04d", i),
+			fmt.Sprintf("Tenant %d", i),
 			status,
 			suspendedAt,
 			deleteAfter,
@@ -991,32 +991,32 @@ func seedIAMCoreTables(ctx context.Context, conn *pgx.Conn, now time.Time, users
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
-		pgx.Identifier{"iam_teams"},
+		pgx.Identifier{"iam_tenants"},
 		[]string{"id", "slug", "display_name", "status", "suspended_at", "delete_after", "created_by", "created_at", "updated_at"},
-		pgx.CopyFromRows(teamRows),
+		pgx.CopyFromRows(tenantRows),
 	); err != nil {
-		return fmt.Errorf("copy iam_teams: %w", err)
+		return fmt.Errorf("copy iam_tenants: %w", err)
 	}
 
 	memberRows := make([][]any, 0, len(users)*explainMembersPerUser)
 	for uIdx, uid := range users {
-		baseTeam := uIdx % len(teams)
+		baseTenant := uIdx % len(tenants)
 		for m := range explainMembersPerUser {
-			tIdx := (baseTeam + m*7) % len(teams)
+			tIdx := (baseTenant + m*7) % len(tenants)
 			role := "MEMBER"
 			if m == 0 {
 				role = "OWNER"
 			}
-			memberRows = append(memberRows, []any{teams[tIdx], uid, role, now.Add(-time.Duration(uIdx+m+1) * time.Minute)})
+			memberRows = append(memberRows, []any{tenants[tIdx], uid, role, now.Add(-time.Duration(uIdx+m+1) * time.Minute)})
 		}
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
-		pgx.Identifier{"iam_team_members"},
-		[]string{"team_id", "user_id", "role", "joined_at"},
+		pgx.Identifier{"iam_tenant_members"},
+		[]string{"tenant_id", "user_id", "role", "joined_at"},
 		pgx.CopyFromRows(memberRows),
 	); err != nil {
-		return fmt.Errorf("copy iam_team_members: %w", err)
+		return fmt.Errorf("copy iam_tenant_members: %w", err)
 	}
 	return nil
 }
@@ -1026,7 +1026,7 @@ func seedIAMCredentialTables(
 	conn *pgx.Conn,
 	now time.Time,
 	users []uuid.UUID,
-	teams []uuid.UUID,
+	tenants []uuid.UUID,
 	fx *explainSeedFixture,
 ) error {
 	totalSessions := explainActiveSessionCount + explainTerminalSessionCount + explainDueSessionCount
@@ -1062,7 +1062,7 @@ func seedIAMCredentialTables(
 	}
 
 	patRows := make([][]any, explainPATCount)
-	scopes := []string{"iam:team:read"}
+	scopes := []string{"iam:tenant:read"}
 	for i := range explainPATCount {
 		digest := deterministicDigest("pat", i)
 		if i == 0 {
@@ -1081,17 +1081,17 @@ func seedIAMCredentialTables(
 	if _, err := conn.CopyFrom(
 		ctx,
 		pgx.Identifier{"iam_personal_access_tokens"},
-		[]string{"id", "user_id", "name", "token_prefix", "token_sha256", "scopes", "scoped_team_id", "environment", "expires_at", "last_used_at", "revoked_at", "created_at"},
+		[]string{"id", "user_id", "name", "token_prefix", "token_sha256", "scopes", "scoped_tenant_id", "environment", "expires_at", "last_used_at", "revoked_at", "created_at"},
 		pgx.CopyFromRows(patRows),
 	); err != nil {
 		return fmt.Errorf("copy iam_personal_access_tokens: %w", err)
 	}
 
-	keyRows := make([][]any, 0, len(teams)*explainAPIKeysPerTeam)
+	keyRows := make([][]any, 0, len(tenants)*explainAPIKeysPerTenant)
 	keyIdx := 0
-	for tIdx, tid := range teams {
+	for tIdx, tid := range tenants {
 		owner := users[tIdx%len(users)]
-		for k := range explainAPIKeysPerTeam {
+		for k := range explainAPIKeysPerTenant {
 			digest := deterministicDigest("apikey", keyIdx)
 			if keyIdx == 0 {
 				fx.targetAPIKeyDigest = digest
@@ -1109,14 +1109,14 @@ func seedIAMCredentialTables(
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
-		pgx.Identifier{"iam_team_api_keys"},
-		[]string{"id", "team_id", "name", "key_prefix", "token_sha256", "scopes", "environment", "created_by_user_id", "expires_at", "last_used_at", "revoked_at", "created_at"},
+		pgx.Identifier{"iam_tenant_api_keys"},
+		[]string{"id", "tenant_id", "name", "key_prefix", "token_sha256", "scopes", "environment", "created_by_user_id", "expires_at", "last_used_at", "revoked_at", "created_at"},
 		pgx.CopyFromRows(keyRows),
 	); err != nil {
-		return fmt.Errorf("copy iam_team_api_keys: %w", err)
+		return fmt.Errorf("copy iam_tenant_api_keys: %w", err)
 	}
 
-	return seedIAMChallengeAndInviteTables(ctx, conn, now, users, teams, fx)
+	return seedIAMChallengeAndInviteTables(ctx, conn, now, users, tenants, fx)
 }
 
 func seedIAMChallengeAndInviteTables(
@@ -1124,7 +1124,7 @@ func seedIAMChallengeAndInviteTables(
 	conn *pgx.Conn,
 	now time.Time,
 	users []uuid.UUID,
-	teams []uuid.UUID,
+	tenants []uuid.UUID,
 	fx *explainSeedFixture,
 ) error {
 	totalOTP := explainActiveOTPCount + explainDueOTPCount
@@ -1153,11 +1153,11 @@ func seedIAMChallengeAndInviteTables(
 		return fmt.Errorf("copy iam_otp_challenges: %w", err)
 	}
 
-	inviteRows := make([][]any, 0, len(teams)*explainInvitationsPerTeam+explainDueInviteCount)
+	inviteRows := make([][]any, 0, len(tenants)*explainInvitationsPerTenant+explainDueInviteCount)
 	invIdx := 0
-	for tIdx, tid := range teams {
+	for tIdx, tid := range tenants {
 		inviter := users[tIdx%len(users)]
-		for j := range explainInvitationsPerTeam {
+		for j := range explainInvitationsPerTenant {
 			status := "EXPIRED"
 			expiresAt := now.Add(-48 * time.Hour)
 			if j < 2 {
@@ -1180,7 +1180,7 @@ func seedIAMChallengeAndInviteTables(
 		}
 	}
 	for d := range explainDueInviteCount {
-		tid := teams[d%len(teams)]
+		tid := tenants[d%len(tenants)]
 		inviter := users[d%len(users)]
 		inviteRows = append(inviteRows, []any{
 			uuid.NewV7(), tid, fmt.Sprintf("due-invite-%d@example.test", d), "MEMBER",
@@ -1189,11 +1189,11 @@ func seedIAMChallengeAndInviteTables(
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
-		pgx.Identifier{"iam_team_invitations"},
-		[]string{"id", "team_id", "email_normalized", "role", "token_sha256", "invited_by_user_id", "status", "expires_at", "created_at"},
+		pgx.Identifier{"iam_tenant_invitations"},
+		[]string{"id", "tenant_id", "email_normalized", "role", "token_sha256", "invited_by_user_id", "status", "expires_at", "created_at"},
 		pgx.CopyFromRows(inviteRows),
 	); err != nil {
-		return fmt.Errorf("copy iam_team_invitations: %w", err)
+		return fmt.Errorf("copy iam_tenant_invitations: %w", err)
 	}
 	return nil
 }
@@ -1203,13 +1203,13 @@ func seedNotificationTables(
 	conn *pgx.Conn,
 	now time.Time,
 	users []uuid.UUID,
-	teams []uuid.UUID,
+	tenants []uuid.UUID,
 	fx *explainSeedFixture,
 ) error {
 	wideBody := strings.Repeat("notification payload detail text for wide row check; ", 64)
 	inboxRows := make([][]any, 0, len(users)*explainInboxPerUser+explainTargetUserExtraInbox)
 	for uIdx, uid := range users {
-		tid := teams[uIdx%len(teams)]
+		tid := tenants[uIdx%len(tenants)]
 		for j := range explainInboxPerUser {
 			created := now.Add(-time.Duration(uIdx*10+j+1) * time.Minute)
 			var readAt *time.Time
@@ -1218,12 +1218,12 @@ func seedNotificationTables(
 				readAt = &r
 			}
 			inboxRows = append(inboxRows, []any{
-				created, uuid.NewV7(), uid, &tid, "TEAM", "INFO", "en-US",
-				fmt.Sprintf("Inbox notice %d", j), "Short summary body", "/team", readAt, (*string)(nil),
+				created, uuid.NewV7(), uid, &tid, "TENANT", "INFO", "en-US",
+				fmt.Sprintf("Inbox notice %d", j), "Short summary body", "/tenant", readAt, (*string)(nil),
 			})
 		}
 	}
-	targetTeam := fx.targetTeamID
+	targetTenant := fx.targetTenantID
 	for j := range explainTargetUserExtraInbox {
 		created := now.Add(-time.Duration(j+1) * time.Second)
 		itemID := uuid.NewV7()
@@ -1237,14 +1237,14 @@ func seedNotificationTables(
 			fx.targetInboxCursorID = itemID
 		}
 		inboxRows = append(inboxRows, []any{
-			created, itemID, fx.targetUserID, &targetTeam, "TEAM", "INFO", "en-US",
-			fmt.Sprintf("Wide inbox notice %d", j), wideBody, "/team/inbox", readAt, (*string)(nil),
+			created, itemID, fx.targetUserID, &targetTenant, "TENANT", "INFO", "en-US",
+			fmt.Sprintf("Wide inbox notice %d", j), wideBody, "/tenant/inbox", readAt, (*string)(nil),
 		})
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
 		pgx.Identifier{"notif_inbox_items"},
-		[]string{"created_at", "id", "recipient_user_id", "scope_team_id", "category", "severity", "locale", "title", "body", "action_path", "read_at", "dedup_key"},
+		[]string{"created_at", "id", "recipient_user_id", "scope_tenant_id", "category", "severity", "locale", "title", "body", "action_path", "read_at", "dedup_key"},
 		pgx.CopyFromRows(inboxRows),
 	); err != nil {
 		return fmt.Errorf("copy notif_inbox_items: %w", err)
@@ -1252,16 +1252,16 @@ func seedNotificationTables(
 
 	prefRows := make([][]any, 0, len(users)*2)
 	for uIdx, uid := range users {
-		tid := teams[uIdx%len(teams)]
+		tid := tenants[uIdx%len(tenants)]
 		prefRows = append(prefRows,
 			[]any{uuid.NewV7(), uid, (*uuid.UUID)(nil), "ACCOUNT", "in_app", true, now},
-			[]any{uuid.NewV7(), uid, &tid, "TEAM", "in_app", uIdx%2 == 0, now},
+			[]any{uuid.NewV7(), uid, &tid, "TENANT", "in_app", uIdx%2 == 0, now},
 		)
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
 		pgx.Identifier{"notif_preferences"},
-		[]string{"id", "user_id", "scope_team_id", "category", "channel", "enabled", "updated_at"},
+		[]string{"id", "user_id", "scope_tenant_id", "category", "channel", "enabled", "updated_at"},
 		pgx.CopyFromRows(prefRows),
 	); err != nil {
 		return fmt.Errorf("copy notif_preferences: %w", err)
@@ -1274,7 +1274,7 @@ func seedIAMAuthSecurityEventRows(
 	conn *pgx.Conn,
 	now time.Time,
 	users []uuid.UUID,
-	teams []uuid.UUID,
+	tenants []uuid.UUID,
 	fx *explainSeedFixture,
 ) error {
 	rows := make([][]any, explainAuthSecurityCount)
@@ -1286,7 +1286,7 @@ func seedIAMAuthSecurityEventRows(
 	}
 	for i := range explainAuthSecurityCount {
 		uid := users[i%len(users)]
-		tid := teams[i%len(teams)]
+		tid := tenants[i%len(tenants)]
 		occ := now.Add(-time.Duration(i+1) * time.Second)
 		reqID := telemetry.NewRequestID().String()
 		traceID := fmt.Sprintf("%032x", i+1)
@@ -1294,7 +1294,7 @@ func seedIAMAuthSecurityEventRows(
 		if i == 0 {
 			fx.targetAuthSecRequestID = reqID
 			fx.targetAuthSecTraceID = traceID
-			targetType = "TEAM_API_KEY"
+			targetType = "TENANT_API_KEY"
 		}
 		rows[i] = []any{
 			uuid.NewV7(), occ, "customer", &uid, nil, &tid,
@@ -1306,7 +1306,7 @@ func seedIAMAuthSecurityEventRows(
 		ctx,
 		pgx.Identifier{"iam_auth_security_events"},
 		[]string{
-			"id", "occurred_at", "actor_type", "actor_id", "impersonator_staff_id", "context_team_id",
+			"id", "occurred_at", "actor_type", "actor_id", "impersonator_staff_id", "context_tenant_id",
 			"action", "target_type", "target_id", "outcome", "ip_masked", "user_agent_summary", "reason",
 			"request_id", "trace_id", "metadata",
 		},
@@ -1361,7 +1361,7 @@ func assertOSSRLSPolicyEquivalence(t *testing.T, appPool *db.Pool, fx explainSee
 		}
 		defer func() { _ = tx.Rollback(t.Context()) }()
 
-		for _, name := range []string{"app.team_id", "app.global_tx", "app.actor_id", "app.api_key_sha256", "app.invite_token_sha256", "app.iam_erasure_email"} {
+		for _, name := range []string{"app.tenant_id", "app.global_tx", "app.actor_id", "app.api_key_sha256", "app.invite_token_sha256", "app.iam_erasure_email"} {
 			if _, err := tx.Exec(t.Context(), "SELECT set_config($1, $2, true)", name, gucs[name]); err != nil {
 				t.Fatalf("set_config(%q): %v", name, err)
 			}
@@ -1373,61 +1373,61 @@ func assertOSSRLSPolicyEquivalence(t *testing.T, appPool *db.Pool, fx explainSee
 		return count
 	}
 
-	// 1. iam_team_members_read: verify team-only, actor-only, combined team+actor (WithActorScope), and empty scopes.
-	const expectedTeamMembers = (explainUserCount * explainMembersPerUser) / explainTenantCount
-	if got := countWithGUCs(map[string]string{"app.team_id": fx.otherTeamID.String()}, `SELECT count(*) FROM iam_team_members`); got != expectedTeamMembers {
-		t.Fatalf("iam_team_members(team_id=other) = %d, want %d", got, expectedTeamMembers)
+	// 1. iam_tenant_members_read: verify tenant-only, actor-only, combined tenant+actor (WithActorScope), and empty scopes.
+	const expectedTenantMembers = (explainUserCount * explainMembersPerUser) / explainTenantCount
+	if got := countWithGUCs(map[string]string{"app.tenant_id": fx.otherTenantID.String()}, `SELECT count(*) FROM iam_tenant_members`); got != expectedTenantMembers {
+		t.Fatalf("iam_tenant_members(tenant_id=other) = %d, want %d", got, expectedTenantMembers)
 	}
-	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_team_members`); got != explainMembersPerUser {
-		t.Fatalf("iam_team_members(actor_id=U) = %d, want %d", got, explainMembersPerUser)
+	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_tenant_members`); got != explainMembersPerUser {
+		t.Fatalf("iam_tenant_members(actor_id=U) = %d, want %d", got, explainMembersPerUser)
 	}
-	// targetUserID is not a member of otherTeamID (teams[1]), so union must be exact sum.
-	wantUnionMembers := int64(expectedTeamMembers + explainMembersPerUser)
-	if got := countWithGUCs(map[string]string{"app.team_id": fx.otherTeamID.String(), "app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_team_members`); got != wantUnionMembers {
-		t.Fatalf("iam_team_members(team_id=other, actor_id=U) = %d, want %d", got, wantUnionMembers)
+	// targetUserID is not a member of otherTenantID (tenants[1]), so union must be exact sum.
+	wantUnionMembers := int64(expectedTenantMembers + explainMembersPerUser)
+	if got := countWithGUCs(map[string]string{"app.tenant_id": fx.otherTenantID.String(), "app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_tenant_members`); got != wantUnionMembers {
+		t.Fatalf("iam_tenant_members(tenant_id=other, actor_id=U) = %d, want %d", got, wantUnionMembers)
 	}
-	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_team_members`); got != 0 {
-		t.Fatalf("iam_team_members(empty) = %d, want 0", got)
-	}
-
-	// 2. iam_teams_read: verify team-only, actor-only, combined team+actor, and empty scopes.
-	if got := countWithGUCs(map[string]string{"app.team_id": fx.otherTeamID.String()}, `SELECT count(*) FROM iam_teams`); got != 1 {
-		t.Fatalf("iam_teams(team_id=other) = %d, want 1", got)
-	}
-	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_teams`); got != explainMembersPerUser {
-		t.Fatalf("iam_teams(actor_id=U) = %d, want %d", got, explainMembersPerUser)
-	}
-	if got := countWithGUCs(map[string]string{"app.team_id": fx.otherTeamID.String(), "app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_teams`); got != explainMembersPerUser+1 {
-		t.Fatalf("iam_teams(team_id=other, actor_id=U) = %d, want %d", got, explainMembersPerUser+1)
-	}
-	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_teams`); got != 0 {
-		t.Fatalf("iam_teams(empty) = %d, want 0", got)
+	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_tenant_members`); got != 0 {
+		t.Fatalf("iam_tenant_members(empty) = %d, want 0", got)
 	}
 
-	// 3. iam_team_api_keys_tenant_read: team scope excludes token_sha256 fallback; global token lookup sees 1 row.
+	// 2. iam_tenants_read: verify tenant-only, actor-only, combined tenant+actor, and empty scopes.
+	if got := countWithGUCs(map[string]string{"app.tenant_id": fx.otherTenantID.String()}, `SELECT count(*) FROM iam_tenants`); got != 1 {
+		t.Fatalf("iam_tenants(tenant_id=other) = %d, want 1", got)
+	}
+	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_tenants`); got != explainMembersPerUser {
+		t.Fatalf("iam_tenants(actor_id=U) = %d, want %d", got, explainMembersPerUser)
+	}
+	if got := countWithGUCs(map[string]string{"app.tenant_id": fx.otherTenantID.String(), "app.actor_id": fx.targetUserID.String()}, `SELECT count(*) FROM iam_tenants`); got != explainMembersPerUser+1 {
+		t.Fatalf("iam_tenants(tenant_id=other, actor_id=U) = %d, want %d", got, explainMembersPerUser+1)
+	}
+	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_tenants`); got != 0 {
+		t.Fatalf("iam_tenants(empty) = %d, want 0", got)
+	}
+
+	// 3. iam_tenant_api_keys_read: tenant scope excludes token_sha256 fallback; global token lookup sees 1 row.
 	otherKeyHex := hex.EncodeToString(fx.otherAPIKeyDigest)
-	if got := countWithGUCs(map[string]string{"app.team_id": fx.targetTeamID.String(), "app.api_key_sha256": otherKeyHex}, `SELECT count(*) FROM iam_team_api_keys`); got != explainAPIKeysPerTeam {
-		t.Fatalf("iam_team_api_keys(team_id=T, other api_key_sha256) = %d, want %d", got, explainAPIKeysPerTeam)
+	if got := countWithGUCs(map[string]string{"app.tenant_id": fx.targetTenantID.String(), "app.api_key_sha256": otherKeyHex}, `SELECT count(*) FROM iam_tenant_api_keys`); got != explainAPIKeysPerTenant {
+		t.Fatalf("iam_tenant_api_keys(tenant_id=T, other api_key_sha256) = %d, want %d", got, explainAPIKeysPerTenant)
 	}
-	if got := countWithGUCs(map[string]string{"app.api_key_sha256": otherKeyHex}, `SELECT count(*) FROM iam_team_api_keys`); got != 1 {
-		t.Fatalf("iam_team_api_keys(api_key_sha256=H) = %d, want 1", got)
+	if got := countWithGUCs(map[string]string{"app.api_key_sha256": otherKeyHex}, `SELECT count(*) FROM iam_tenant_api_keys`); got != 1 {
+		t.Fatalf("iam_tenant_api_keys(api_key_sha256=H) = %d, want 1", got)
 	}
-	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_team_api_keys`); got != 0 {
-		t.Fatalf("iam_team_api_keys(empty) = %d, want 0", got)
+	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_tenant_api_keys`); got != 0 {
+		t.Fatalf("iam_tenant_api_keys(empty) = %d, want 0", got)
 	}
 
-	// 4. iam_team_invitations_tenant_read: team, token, erasure, and empty scopes.
+	// 4. iam_tenant_invitations_read: tenant, token, erasure, and empty scopes.
 	inviteHex := hex.EncodeToString(fx.targetInviteDigest)
-	if got := countWithGUCs(map[string]string{"app.invite_token_sha256": inviteHex}, `SELECT count(*) FROM iam_team_invitations`); got != 1 {
-		t.Fatalf("iam_team_invitations(invite_token_sha256=H) = %d, want 1", got)
+	if got := countWithGUCs(map[string]string{"app.invite_token_sha256": inviteHex}, `SELECT count(*) FROM iam_tenant_invitations`); got != 1 {
+		t.Fatalf("iam_tenant_invitations(invite_token_sha256=H) = %d, want 1", got)
 	}
-	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String(), "app.iam_erasure_email": fx.targetUserEmail}, `SELECT count(*) FROM iam_team_invitations`); got != 1 {
-		t.Fatalf("iam_team_invitations(erasure actor+email) = %d, want 1", got)
+	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String(), "app.iam_erasure_email": fx.targetUserEmail}, `SELECT count(*) FROM iam_tenant_invitations`); got != 1 {
+		t.Fatalf("iam_tenant_invitations(erasure actor+email) = %d, want 1", got)
 	}
-	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String(), "app.iam_erasure_email": "someone-else@example.test"}, `SELECT count(*) FROM iam_team_invitations`); got != 0 {
-		t.Fatalf("iam_team_invitations(mismatched erasure email) = %d, want 0", got)
+	if got := countWithGUCs(map[string]string{"app.actor_id": fx.targetUserID.String(), "app.iam_erasure_email": "someone-else@example.test"}, `SELECT count(*) FROM iam_tenant_invitations`); got != 0 {
+		t.Fatalf("iam_tenant_invitations(mismatched erasure email) = %d, want 0", got)
 	}
-	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_team_invitations`); got != 0 {
-		t.Fatalf("iam_team_invitations(empty) = %d, want 0", got)
+	if got := countWithGUCs(map[string]string{}, `SELECT count(*) FROM iam_tenant_invitations`); got != 0 {
+		t.Fatalf("iam_tenant_invitations(empty) = %d, want 0", got)
 	}
 }

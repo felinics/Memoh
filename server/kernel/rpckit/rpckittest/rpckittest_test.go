@@ -116,10 +116,10 @@ func TestNewEdgeServerHeaderAuthAndStaticAuth(t *testing.T) {
 				Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
 			},
 			{
-				Name: "TeamEcho",
+				Name: "TenantEcho",
 				Auth: &commonv1.MethodAuthRule{
 					Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-					Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+					Scope:        commonv1.AuthScope_AUTH_SCOPE_TENANT,
 					AllowMachine: true,
 					Permission:   string(permRead),
 				},
@@ -139,20 +139,20 @@ func TestNewEdgeServerHeaderAuthAndStaticAuth(t *testing.T) {
 	}
 
 	actorID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	principals := map[string]authctx.AuthContext{
 		"ok-token": {
 			Plane:          authctx.PlaneCustomer,
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        actorID,
-			TeamID:         teamID,
+			TenantID:       tenantID,
 			Permissions:    []authctx.Permission{permRead},
 		},
 		"noperm-token": {
 			Plane:          authctx.PlaneCustomer,
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        actorID,
-			TeamID:         teamID,
+			TenantID:       tenantID,
 			Permissions:    []authctx.Permission{"other:read"},
 		},
 	}
@@ -184,31 +184,31 @@ func TestNewEdgeServerHeaderAuthAndStaticAuth(t *testing.T) {
 	}
 
 	// Missing or unknown header fails closed on authenticated procedure.
-	_, err = callEcho(t.Context(), cli, prefix+"TeamEcho", "denied")
+	_, err = callEcho(t.Context(), cli, prefix+"TenantEcho", "denied")
 	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, authctx.CodeUnauthenticated)
 
-	unknownTeamCtx, unknownTeamInfo := connect.NewClientContext(t.Context())
-	unknownTeamInfo.RequestHeader().Set("X-Test-Auth", "unknown-token")
-	_, err = callEcho(unknownTeamCtx, cli, prefix+"TeamEcho", "denied")
+	unknownTenantCtx, unknownTenantInfo := connect.NewClientContext(t.Context())
+	unknownTenantInfo.RequestHeader().Set("X-Test-Auth", "unknown-token")
+	_, err = callEcho(unknownTenantCtx, cli, prefix+"TenantEcho", "denied")
 	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, authctx.CodeUnauthenticated)
 
 	// Missing permission fails closed with CodePermissionDenied + auth.forbidden.
 	noPermCtx, noPermInfo := connect.NewClientContext(t.Context())
 	noPermInfo.RequestHeader().Set("X-Test-Auth", "noperm-token")
-	_, err = callEcho(noPermCtx, cli, prefix+"TeamEcho", "denied")
+	_, err = callEcho(noPermCtx, cli, prefix+"TenantEcho", "denied")
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 
 	// Authorized call succeeds and structured apperr errors propagate ErrorDetail.
 	okCtx, okInfo := connect.NewClientContext(t.Context())
 	okInfo.RequestHeader().Set("X-Test-Auth", "ok-token")
-	teamResp, err := callEcho(okCtx, cli, prefix+"TeamEcho", "hello")
-	if got := rpckittest.Must(t, teamResp, err).GetValue(); got != actorID.String()+":hello" {
-		t.Fatalf("TeamEcho authorized = %q, want %s:hello", got, actorID)
+	tenantResp, err := callEcho(okCtx, cli, prefix+"TenantEcho", "hello")
+	if got := rpckittest.Must(t, tenantResp, err).GetValue(); got != actorID.String()+":hello" {
+		t.Fatalf("TenantEcho authorized = %q, want %s:hello", got, actorID)
 	}
 
 	conflictCtx, conflictInfo := connect.NewClientContext(t.Context())
 	conflictInfo.RequestHeader().Set("X-Test-Auth", "ok-token")
-	_, err = callEcho(conflictCtx, cli, prefix+"TeamEcho", "conflict")
+	_, err = callEcho(conflictCtx, cli, prefix+"TenantEcho", "conflict")
 	rpckittest.RequireCode(t, err, connect.CodeAlreadyExists, "demo.conflict")
 
 	// Standalone HeaderAuth defaults empty header to Authorization.
@@ -242,14 +242,14 @@ func TestNewEdgeServerHeaderAuthAndStaticAuth(t *testing.T) {
 			Plane:          authctx.PlaneCustomer,
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        actorID,
-			TeamID:         teamID,
+			TenantID:       tenantID,
 			Permissions:    []authctx.Permission{permRead},
 		}),
 	)
 	staticCli := staticSrv.ConnectClient()
-	staticResp, err := callEcho(t.Context(), staticCli, prefix+"TeamEcho", "static")
+	staticResp, err := callEcho(t.Context(), staticCli, prefix+"TenantEcho", "static")
 	if got := rpckittest.Must(t, staticResp, err).GetValue(); got != actorID.String()+":static" {
-		t.Fatalf("WithStaticAuth TeamEcho = %q, want %s:static", got, actorID)
+		t.Fatalf("WithStaticAuth TenantEcho = %q, want %s:static", got, actorID)
 	}
 }
 

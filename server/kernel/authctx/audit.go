@@ -42,8 +42,8 @@ var (
 
 // AdminAuditInput describes a high-sensitivity staff read/export or staff mutation requiring fail-closed auditing.
 type AdminAuditInput struct {
-	// TargetTeamID optionally identifies the customer team affected by the staff action.
-	TargetTeamID *uuid.UUID
+	// TargetTenantID optionally identifies the customer tenant affected by the staff action.
+	TargetTenantID *uuid.UUID
 	// ImpersonatorStaffID optionally identifies an impersonating staff operator.
 	ImpersonatorStaffID *uuid.UUID
 	// Action is the stable dot-separated audit event name.
@@ -93,16 +93,16 @@ type StaffAuditCommitObserver interface {
 	RecordStaffAuditCommitted(ctx context.Context, receipt AdminAuditReceipt)
 }
 
-// TeamAuditActor describes the resolved acting principal for a team-visible audit event.
-type TeamAuditActor struct {
+// TenantAuditActor describes the resolved acting principal for a tenant-visible audit event.
+type TenantAuditActor struct {
 	// ActorType is "customer" for interactive customer sessions (and fallback calls without AuthContext)
-	// and "machine" for PlaneMachine credentials (PAT or team API key).
+	// and "machine" for PlaneMachine credentials (PAT or tenant API key).
 	ActorType string
 	// ActorID is the acting user UUID for customer sessions or the machine credential UUID
-	// (team API key ID or PAT ID, falling back to AuthContext.ActorID when CredentialID is empty)
+	// (tenant API key ID or PAT ID, falling back to AuthContext.ActorID when CredentialID is empty)
 	// for machine principals.
 	ActorID uuid.UUID
-	// CredentialKind records the machine credential mechanism ("team_api_key" or "pat") when ActorType is "machine".
+	// CredentialKind records the machine credential mechanism ("tenant_api_key" or "pat") when ActorType is "machine".
 	CredentialKind CredentialKind
 	// OwnerUserID records the owning user UUID when a user-owned machine credential (such as a PAT)
 	// acted on behalf of a user and ActorID carries the credential UUID.
@@ -121,18 +121,18 @@ func NewDefaultAdminAuditor() AdminAuditor {
 	return defaultAdminAuditor{}
 }
 
-// ResolveTeamAuditActor resolves the canonical team audit actor from ctx, distinguishing
-// PlaneMachine credentials (team API keys and PATs) from interactive customer sessions.
+// ResolveTenantAuditActor resolves the canonical tenant audit actor from ctx, distinguishing
+// PlaneMachine credentials (tenant API keys and PATs) from interactive customer sessions.
 // When ctx carries no AuthContext, it falls back to ("customer", fallbackActorID).
-func ResolveTeamAuditActor(ctx context.Context, fallbackActorID uuid.UUID) TeamAuditActor {
+func ResolveTenantAuditActor(ctx context.Context, fallbackActorID uuid.UUID) TenantAuditActor {
 	ac, ok := FromContext(ctx)
 	if !ok {
-		return TeamAuditActor{
+		return TenantAuditActor{
 			ActorType: string(PlaneCustomer),
 			ActorID:   fallbackActorID,
 		}
 	}
-	if IsMachinePlane(ac.Plane) || ac.CredentialKind == CredentialTeamAPIKey || ac.CredentialKind == CredentialPAT {
+	if IsMachinePlane(ac.Plane) || ac.CredentialKind == CredentialTenantAPIKey || ac.CredentialKind == CredentialPAT {
 		actorID := parseOptionalAuditUUID(ac.CredentialID)
 		if actorID == uuid.Nil() {
 			actorID = ac.ActorID
@@ -144,7 +144,7 @@ func ResolveTeamAuditActor(ctx context.Context, fallbackActorID uuid.UUID) TeamA
 		if ac.CredentialKind == CredentialPAT && ac.ActorID != uuid.Nil() && ac.ActorID != actorID {
 			ownerUserID = ac.ActorID
 		}
-		return TeamAuditActor{
+		return TenantAuditActor{
 			ActorType:      string(PlaneMachine),
 			ActorID:        actorID,
 			CredentialKind: ac.CredentialKind,
@@ -155,18 +155,18 @@ func ResolveTeamAuditActor(ctx context.Context, fallbackActorID uuid.UUID) TeamA
 	if actorID == uuid.Nil() {
 		actorID = ac.ActorID
 	}
-	return TeamAuditActor{
+	return TenantAuditActor{
 		ActorType: string(PlaneCustomer),
 		ActorID:   actorID,
 	}
 }
 
-// EnrichTeamAuditMetadata returns a shallow copy of metadata annotated with machine credential
+// EnrichTenantAuditMetadata returns a shallow copy of metadata annotated with machine credential
 // provenance ("credential_kind" and, for user-owned credentials like PATs, "owner_user_id")
 // when actor is a machine principal. For non-machine actors it returns metadata unchanged.
-func EnrichTeamAuditMetadata(
+func EnrichTenantAuditMetadata(
 	metadata map[string]any,
-	actor TeamAuditActor,
+	actor TenantAuditActor,
 	formatOwnerUser func(uuid.UUID) string,
 ) map[string]any {
 	if actor.ActorType != string(PlaneMachine) {
@@ -342,13 +342,13 @@ func WithinAuditedGlobalTxWithOpts(
 	return runAuditedGlobalTx(ctx, auditor, writer, opts, in, fn)
 }
 
-// WithinAuditedTeamTx executes fn inside a team-scoped RLS block and persists the staff audit event inside the same
+// WithinAuditedTenantTx executes fn inside a tenant-scoped RLS block and persists the staff audit event inside the same
 // outer global transaction, committing or rolling back both atomically.
-func WithinAuditedTeamTx(
+func WithinAuditedTenantTx(
 	ctx context.Context,
 	auditor AdminAuditor,
 	writer db.Transactor,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	in AdminAuditInput,
 	fn func(context.Context, db.Tx) error,
 ) error {
@@ -358,11 +358,11 @@ func WithinAuditedTeamTx(
 	if _, _, err := validateStaffAuditInput(ctx, in); err != nil {
 		return err
 	}
-	if teamID == uuid.Nil() {
-		return db.ErrInvalidTeamID
+	if tenantID == uuid.Nil() {
+		return db.ErrInvalidTenantID
 	}
 	return runAuditedGlobalTx(ctx, auditor, writer, nil, in, func(txCtx context.Context, g db.GlobalTx) error {
-		return db.WithTeamScope(txCtx, g, teamID, fn)
+		return db.WithTenantScope(txCtx, g, tenantID, fn)
 	})
 }
 

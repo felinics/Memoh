@@ -24,7 +24,7 @@ const (
 	publicSchema                  = "public"
 	credEnvLive                   = "live"
 	colCreatedAt                  = "created_at"
-	colTeamID                     = "team_id"
+	colTenantID                   = "tenant_id"
 	colExpiresAt                  = "expires_at"
 	colStatus                     = "status"
 	colUserID                     = "user_id"
@@ -35,20 +35,20 @@ const (
 type SeededTenant struct {
 	// UserID is the owner user UUID.
 	UserID uuid.UUID
-	// TeamID is the tenant team UUID.
-	TeamID uuid.UUID
-	// TeamIDStr is the canonical tm_ TypeID string sent in X-Memoh-Team-ID.
-	TeamIDStr string
+	// TenantID is the tenant UUID.
+	TenantID uuid.UUID
+	// TenantIDStr is the canonical tnt_ TypeID string sent in X-Memoh-Tenant-ID.
+	TenantIDStr string
 	// Email is the owner email address.
 	Email string
-	// Slug is the unique team slug.
+	// Slug is the unique tenant slug.
 	Slug string
 	// SessionToken is the raw session token for Cookie authentication.
 	SessionToken string
 	// PATToken is the raw personal access token (mc_pat_live_...) for Bearer authentication.
 	PATToken string
-	// TeamKeyToken is the raw team API key (mc_tk_live_...) for Bearer authentication.
-	TeamKeyToken string
+	// TenantKeyToken is the raw tenant API key (mc_tk_live_...) for Bearer authentication.
+	TenantKeyToken string
 }
 
 // OSSTenantSeed holds all seeded tenants and invalid probe tokens for OSS and host-module scenarios.
@@ -57,13 +57,13 @@ type OSSTenantSeed struct {
 	Tenants []SeededTenant
 	// InvalidTokens holds valid-shape structured tokens absent from the database to hit Redis negative cache.
 	InvalidTokens []string
-	// ActiveCredentialCount is the total number of active credentials inserted across sessions, PATs, and team API keys.
+	// ActiveCredentialCount is the total number of active credentials inserted across sessions, PATs, and tenant API keys.
 	ActiveCredentialCount int
 }
 
 // OSSSeedConfig controls bulk COPY tenant seeding behavior.
 type OSSSeedConfig struct {
-	// Prefix namespaces emails and team slugs to avoid collisions across runs.
+	// Prefix namespaces emails and tenant slugs to avoid collisions across runs.
 	Prefix string
 	// TenantCount is the number of tenants to create.
 	TenantCount int
@@ -76,14 +76,14 @@ type OSSSeedConfig struct {
 }
 
 type ossSeedTables struct {
-	users    [][]any
-	teams    [][]any
-	members  [][]any
-	sessions [][]any
-	pats     [][]any
-	teamKeys [][]any
-	inbox    [][]any
-	invites  [][]any
+	users      [][]any
+	tenants    [][]any
+	members    [][]any
+	sessions   [][]any
+	pats       [][]any
+	tenantKeys [][]any
+	inbox      [][]any
+	invites    [][]any
 }
 
 type tenantCredDigests struct {
@@ -127,16 +127,16 @@ func SeedOSSTenants(ctx context.Context, superDSN string, cfg OSSSeedConfig) (OS
 func buildOSSTenantRows(prefix string, cfg OSSSeedConfig, now time.Time) (OSSTenantSeed, ossSeedTables, error) {
 	n := cfg.TenantCount
 	t := ossSeedTables{
-		users:    make([][]any, 0, n),
-		teams:    make([][]any, 0, n),
-		members:  make([][]any, 0, n),
-		sessions: make([][]any, 0, n),
-		pats:     make([][]any, 0, n),
-		teamKeys: make([][]any, 0, n),
+		users:      make([][]any, 0, n),
+		tenants:    make([][]any, 0, n),
+		members:    make([][]any, 0, n),
+		sessions:   make([][]any, 0, n),
+		pats:       make([][]any, 0, n),
+		tenantKeys: make([][]any, 0, n),
 	}
 	tenants := make([]SeededTenant, n)
-	patScopes := []string{string(iampub.PermTeamRead), string(iampub.PermTeamWrite)}
-	keyScopes := []string{string(iampub.PermTeamRead)}
+	patScopes := []string{string(iampub.PermTenantRead), string(iampub.PermTenantWrite)}
+	keyScopes := []string{string(iampub.PermTenantRead)}
 
 	for i := range n {
 		st, err := appendSingleTenantRows(prefix, i, now, patScopes, keyScopes, cfg, &t)
@@ -146,7 +146,7 @@ func buildOSSTenantRows(prefix string, cfg OSSSeedConfig, now time.Time) (OSSTen
 		tenants[i] = st
 	}
 
-	activeCreds := len(t.sessions) + len(t.pats) + len(t.teamKeys)
+	activeCreds := len(t.sessions) + len(t.pats) + len(t.tenantKeys)
 	if cfg.MinActiveCredentials > activeCreds {
 		extra := cfg.MinActiveCredentials - activeCreds
 		if err := appendExtraActiveCredentials(tenants, extra, now, keyScopes, &t); err != nil {
@@ -179,8 +179,8 @@ func appendSingleTenantRows(
 		return SeededTenant{}, err
 	}
 	t.users = append(t.users, []any{st.UserID, st.Email, st.Email, fmt.Sprintf("Bench User %d", idx), "ACTIVE", "en-US", now, now})
-	t.teams = append(t.teams, []any{st.TeamID, st.Slug, fmt.Sprintf("Bench Team %d", idx), "ACTIVE", (*time.Time)(nil), st.UserID, now, now})
-	t.members = append(t.members, []any{st.TeamID, st.UserID, "OWNER", now})
+	t.tenants = append(t.tenants, []any{st.TenantID, st.Slug, fmt.Sprintf("Bench Tenant %d", idx), "ACTIVE", (*time.Time)(nil), st.UserID, now, now})
+	t.members = append(t.members, []any{st.TenantID, st.UserID, "OWNER", now})
 	t.sessions = append(t.sessions, []any{
 		uuid.NewV7(), st.UserID, digests.sess[:], "bench-agent", "127.0.0.0", "AAL1",
 		now, now, now.Add(24 * time.Hour), (*time.Time)(nil),
@@ -189,8 +189,8 @@ func appendSingleTenantRows(
 		uuid.NewV7(), st.UserID, fmt.Sprintf("bench-pat-%d", idx), digests.patPrefix, digests.pat[:],
 		patScopes, credEnvLive, now.Add(24 * time.Hour), now, now,
 	})
-	t.teamKeys = append(t.teamKeys, []any{
-		uuid.NewV7(), st.TeamID, fmt.Sprintf("bench-key-%d", idx), digests.keyPrefix, digests.key[:],
+	t.tenantKeys = append(t.tenantKeys, []any{
+		uuid.NewV7(), st.TenantID, fmt.Sprintf("bench-key-%d", idx), digests.keyPrefix, digests.key[:],
 		keyScopes, credEnvLive, st.UserID, now, now,
 	})
 	appendOptionalTenantFixtures(prefix, idx, st, now, cfg, t)
@@ -210,17 +210,17 @@ func mintTenantCredentials(prefix string, idx int) (SeededTenant, tenantCredDige
 	}
 	keyTok, keyPrefix, keyDigest, err := crypto.GenerateStructuredToken("mc_tk_live", 0)
 	if err != nil {
-		return SeededTenant{}, tenantCredDigests{}, fmt.Errorf("benchlib: generate team API key: %w", err)
+		return SeededTenant{}, tenantCredDigests{}, fmt.Errorf("benchlib: generate tenant API key: %w", err)
 	}
 	st := SeededTenant{
-		UserID:       uid,
-		TeamID:       tid,
-		TeamIDStr:    iampub.TeamIDFromUUID(tid).String(),
-		Email:        fmt.Sprintf("%s-u%05d@bench.memoh.test", prefix, idx),
-		Slug:         fmt.Sprintf("%s-t%05d", prefix, idx),
-		SessionToken: sessTok,
-		PATToken:     patTok,
-		TeamKeyToken: keyTok,
+		UserID:         uid,
+		TenantID:       tid,
+		TenantIDStr:    iampub.TenantIDFromUUID(tid).String(),
+		Email:          fmt.Sprintf("%s-u%05d@bench.memoh.test", prefix, idx),
+		Slug:           fmt.Sprintf("%s-t%05d", prefix, idx),
+		SessionToken:   sessTok,
+		PATToken:       patTok,
+		TenantKeyToken: keyTok,
 	}
 	digests := tenantCredDigests{
 		sess:      crypto.SHA256Sum(sessTok),
@@ -234,16 +234,16 @@ func mintTenantCredentials(prefix string, idx int) (SeededTenant, tenantCredDige
 
 func appendOptionalTenantFixtures(prefix string, idx int, st SeededTenant, now time.Time, cfg OSSSeedConfig, t *ossSeedTables) {
 	if cfg.SeedInboxItems {
-		tid := st.TeamID
+		tid := st.TenantID
 		t.inbox = append(t.inbox, []any{
-			now.Add(-time.Minute), uuid.NewV7(), st.UserID, &tid, "TEAM", "INFO", "en-US",
-			"Bench Inbox Item", "Benchmark fixture inbox message", "/team", (*time.Time)(nil), (*string)(nil),
+			now.Add(-time.Minute), uuid.NewV7(), st.UserID, &tid, "TENANT", "INFO", "en-US",
+			"Bench Inbox Item", "Benchmark fixture inbox message", "/tenant", (*time.Time)(nil), (*string)(nil),
 		})
 	}
 	if cfg.SeedIdleMaintenanceRows {
 		invDigest := sha256.Sum256(fmt.Appendf(nil, "%s-inv-%d", prefix, idx))
 		t.invites = append(t.invites, []any{
-			uuid.NewV7(), st.TeamID, fmt.Sprintf("%s-inv-%05d@bench.memoh.test", prefix, idx), "MEMBER",
+			uuid.NewV7(), st.TenantID, fmt.Sprintf("%s-inv-%05d@bench.memoh.test", prefix, idx), "MEMBER",
 			invDigest[:], st.UserID, "PENDING", now.Add(48 * time.Hour), now,
 		})
 	}
@@ -256,8 +256,8 @@ func appendExtraActiveCredentials(tenants []SeededTenant, extra int, now time.Ti
 		if err != nil {
 			return fmt.Errorf("benchlib: generate extra active credential: %w", err)
 		}
-		t.teamKeys = append(t.teamKeys, []any{
-			uuid.NewV7(), tenant.TeamID, fmt.Sprintf("bench-extra-key-%d", i), keyPrefix, keyDigest[:],
+		t.tenantKeys = append(t.tenantKeys, []any{
+			uuid.NewV7(), tenant.TenantID, fmt.Sprintf("bench-extra-key-%d", i), keyPrefix, keyDigest[:],
 			keyScopes, credEnvLive, tenant.UserID, now, now,
 		})
 	}
@@ -292,13 +292,13 @@ func copyOSSTenantRows(ctx context.Context, conn *pgx.Conn, t ossSeedTables) err
 			t.users,
 		},
 		{
-			pgx.Identifier{publicSchema, "iam_teams"},
+			pgx.Identifier{publicSchema, "iam_tenants"},
 			[]string{"id", "slug", "display_name", colStatus, "delete_after", "created_by", colCreatedAt, "updated_at"},
-			t.teams,
+			t.tenants,
 		},
 		{
-			pgx.Identifier{publicSchema, "iam_team_members"},
-			[]string{colTeamID, colUserID, "role", "joined_at"},
+			pgx.Identifier{publicSchema, "iam_tenant_members"},
+			[]string{colTenantID, colUserID, "role", "joined_at"},
 			t.members,
 		},
 		{
@@ -312,18 +312,18 @@ func copyOSSTenantRows(ctx context.Context, conn *pgx.Conn, t ossSeedTables) err
 			t.pats,
 		},
 		{
-			pgx.Identifier{publicSchema, "iam_team_api_keys"},
-			[]string{"id", colTeamID, "name", "key_prefix", colTokenSHA256, "scopes", "environment", "created_by_user_id", "last_used_at", colCreatedAt},
-			t.teamKeys,
+			pgx.Identifier{publicSchema, "iam_tenant_api_keys"},
+			[]string{"id", colTenantID, "name", "key_prefix", colTokenSHA256, "scopes", "environment", "created_by_user_id", "last_used_at", colCreatedAt},
+			t.tenantKeys,
 		},
 		{
 			pgx.Identifier{publicSchema, "notif_inbox_items"},
-			[]string{colCreatedAt, "id", "recipient_user_id", "scope_team_id", "category", "severity", "locale", "title", "body", "action_path", "read_at", "dedup_key"},
+			[]string{colCreatedAt, "id", "recipient_user_id", "scope_tenant_id", "category", "severity", "locale", "title", "body", "action_path", "read_at", "dedup_key"},
 			t.inbox,
 		},
 		{
-			pgx.Identifier{publicSchema, "iam_team_invitations"},
-			[]string{"id", colTeamID, "email_normalized", "role", colTokenSHA256, "invited_by_user_id", colStatus, colExpiresAt, colCreatedAt},
+			pgx.Identifier{publicSchema, "iam_tenant_invitations"},
+			[]string{"id", colTenantID, "email_normalized", "role", colTokenSHA256, "invited_by_user_id", colStatus, colExpiresAt, colCreatedAt},
 			t.invites,
 		},
 	}

@@ -115,25 +115,25 @@ func (s *Store) ResolveSession(ctx context.Context, r db.GlobalReader, digest []
 	}, nil
 }
 
-// ResolveSessionWithTeam resolves a session's digest joined with user status, team status, and membership role in a single team-scoped read.
-func (s *Store) ResolveSessionWithTeam(ctx context.Context, r db.Reader, teamID public.TeamID, digest []byte) (ports.ResolvedUserCredential, error) {
-	row, err := s.q.ResolveSessionWithTeam(ctx, raw.UnwrapReader(r), sqlcgen.ResolveSessionWithTeamParams{
-		TeamID:      teamID.UUID(),
+// ResolveSessionWithTenant resolves a session's digest joined with user status, tenant status, and membership role in a single tenant-scoped read.
+func (s *Store) ResolveSessionWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ports.ResolvedUserCredential, error) {
+	row, err := s.q.ResolveSessionWithTenant(ctx, raw.UnwrapReader(r), sqlcgen.ResolveSessionWithTenantParams{
+		TenantID:    tenantID.UUID(),
 		TokenSha256: digest,
 	})
 	if err != nil {
 		return ports.ResolvedUserCredential{}, sessionError(err, "failed to query session")
 	}
 	return ports.ResolvedUserCredential{
-		ID:            row.ID,
-		UserID:        public.UserIDFromUUID(row.UserID),
-		UserStatus:    public.UserStatus(row.UserStatus),
-		ExpiresAt:     row.ExpiresAt,
-		LastUsedAt:    &row.LastSeenAt,
-		RevokedAt:     row.RevokedAt,
-		TeamStatus:    public.TeamStatus(row.TeamStatus),
-		TeamSuspended: row.TeamSuspendedAt != nil,
-		TeamRole:      public.Role(row.TeamRole),
+		ID:              row.ID,
+		UserID:          public.UserIDFromUUID(row.UserID),
+		UserStatus:      public.UserStatus(row.UserStatus),
+		ExpiresAt:       row.ExpiresAt,
+		LastUsedAt:      &row.LastSeenAt,
+		RevokedAt:       row.RevokedAt,
+		TenantStatus:    public.TenantStatus(row.TenantStatus),
+		TenantSuspended: row.TenantSuspendedAt != nil,
+		TenantRole:      public.Role(row.TenantRole),
 	}, nil
 }
 
@@ -236,7 +236,7 @@ func (s *Store) UpdateUserStatus(ctx context.Context, exec db.GlobalExec, id pub
 func (s *Store) InsertAuthSecurityEvent(ctx context.Context, exec db.GlobalExec, event ports.AuthSecurityEvent) error {
 	err := s.q.InsertAuthSecurityEvent(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.InsertAuthSecurityEventParams{
 		ID: event.ID, OccurredAt: event.OccurredAt, ActorType: event.ActorType, ActorID: event.ActorID,
-		ImpersonatorStaffID: event.ImpersonatorStaffID, ContextTeamID: event.ContextTeamID, Action: event.Action,
+		ImpersonatorStaffID: event.ImpersonatorStaffID, ContextTenantID: event.ContextTenantID, Action: event.Action,
 		TargetType: event.TargetType, TargetID: event.TargetID, Outcome: event.Outcome, IpMasked: event.IPMasked,
 		UserAgentSummary: event.UserAgentSummary, Reason: event.Reason,
 		RequestID: event.RequestID, TraceID: event.TraceID, Metadata: event.Metadata,

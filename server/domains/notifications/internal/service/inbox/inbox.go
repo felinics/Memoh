@@ -94,15 +94,15 @@ func (s *Service) CreateTemplatedInboxItemInTx(
 }
 
 // GetUnreadCount returns the unread personal inbox badge count for userID.
-func (s *Service) GetUnreadCount(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error) {
+func (s *Service) GetUnreadCount(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error) {
 	if userID == uuid.Nil() {
 		return 0, apperr.FieldError(public.CodeInvalidInput, "user_id is required", "user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var count int64
 	err := s.withSingleActorRead(ctx, userID, func(txCtx context.Context, r db.GlobalReader) error {
 		var countErr error
-		count, countErr = s.store.CountUnreadInboxItems(txCtx, r, userID, normTeam)
+		count, countErr = s.store.CountUnreadInboxItems(txCtx, r, userID, normTenant)
 		return countErr
 	})
 	return count, err
@@ -186,15 +186,15 @@ func (s *Service) MarkInboxItemRead(ctx context.Context, userID uuid.UUID, itemI
 }
 
 // MarkAllInboxRead transitions all unread personal inbox items for userID to read.
-func (s *Service) MarkAllInboxRead(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error) {
+func (s *Service) MarkAllInboxRead(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error) {
 	if userID == uuid.Nil() {
 		return 0, apperr.FieldError(public.CodeInvalidInput, "user_id is required", "user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var n int64
 	err := s.withActorTx(ctx, userID, func(txCtx context.Context, tx db.GlobalTx) error {
 		var markErr error
-		n, markErr = s.store.MarkAllInboxRead(txCtx, tx, userID, normTeam, s.now())
+		n, markErr = s.store.MarkAllInboxRead(txCtx, tx, userID, normTenant, s.now())
 		return markErr
 	})
 	if err != nil {
@@ -258,10 +258,10 @@ func (s *Service) buildInboxListQuery(params public.ListInboxItemsParams) (ports
 		return ports.InboxListQuery{}, pagination.Scope{}, nil, 0, err
 	}
 
-	normTeam := domain.NormalizeOptionalUUID(params.ScopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(params.ScopeTenantID)
 	filterDigest := pagination.NewFilterHasher().
 		String("read_state", string(readState)).
-		UUID("scope_team_id", normTeam).
+		UUID("scope_tenant_id", normTenant).
 		StringSet("categories", categories).
 		StringSet("severities", severities).
 		Hex()
@@ -277,7 +277,7 @@ func (s *Service) buildInboxListQuery(params public.ListInboxItemsParams) (ports
 	query := ports.InboxListQuery{
 		RecipientUserID: params.RecipientUserID,
 		ReadState:       readState,
-		ScopeTeamID:     normTeam,
+		ScopeTenantID:   normTenant,
 		Categories:      categories,
 		Severities:      severities,
 		PageLimit:       pageSize + 1,
@@ -335,7 +335,7 @@ func (s *Service) prepareTemplatedInboxItem(
 	}
 	item, spec, err := s.prepareInboxItem(public.CreateInboxItemInput{
 		RecipientUserID: in.RecipientUserID,
-		ScopeTeamID:     in.ScopeTeamID,
+		ScopeTenantID:   in.ScopeTenantID,
 		Category:        in.Category,
 		Severity:        in.Severity,
 		Locale:          loc,
@@ -404,7 +404,7 @@ func (s *Service) insertIfInAppAllowed(
 ) (public.CreateInboxItemResult, error) {
 	item := stored.Item
 	if spec.OptOutPolicy != public.OptOutRequired {
-		enabled, err := s.resolveChannelEnabledReader(ctx, tx, item.RecipientUserID, item.ScopeTeamID, spec, public.ChannelInApp)
+		enabled, err := s.resolveChannelEnabledReader(ctx, tx, item.RecipientUserID, item.ScopeTenantID, spec, public.ChannelInApp)
 		if err != nil {
 			return public.CreateInboxItemResult{}, err
 		}

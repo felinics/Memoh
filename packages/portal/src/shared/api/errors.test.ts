@@ -18,7 +18,7 @@ import {
   SIGNUP_TICKET_INVALID_CODE,
   STEP_UP_REQUIRED_CODE,
   StepUpCanceledError,
-  TEAM_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITATION_NOT_FOUND_CODE,
   applyFormApiError,
   describePortalError,
   formatErrorCodeMessage,
@@ -30,7 +30,7 @@ import {
   isSignupTicketInvalidError,
   isStepUpCanceledError,
   isStepUpRequiredError,
-  isTeamAccessRevokedError,
+  isTenantAccessRevokedError,
   isUnauthenticatedError,
   isUserCanceledError,
   isWebAuthnCanceledError,
@@ -58,10 +58,10 @@ const ALL_KINDS: readonly ApiErrorKind[] = [
 const ALL_LOCALES: readonly Locale[] = ['en-US', 'zh-CN', 'ja-JP'];
 
 function hostQuotaResolver(code: string, _err: MemohApiError, locale: Locale): string | undefined {
-  if (code !== 'team.quota_paused') return undefined;
+  if (code !== 'tenant.quota_paused') return undefined;
   if (locale === 'zh-CN') return '[zh-CN] custom quota paused';
   if (locale === 'ja-JP') return '[ja-JP] custom quota paused';
-  return 'Team quota is paused.';
+  return 'Tenant quota is paused.';
 }
 
 function makeApiError(overrides: Partial<ConstructorParameters<typeof MemohApiError>[0]> = {}): MemohApiError {
@@ -221,9 +221,9 @@ describe('Portal multi-locale error catalog and formatter', () => {
       COMMON_ERROR_CODES.invalidPageToken,
       'http.csrf_rejected',
       'http.payload_too_large',
-      'auth.team_suspended',
+      'auth.tenant_suspended',
       'iam.email_taken',
-      'iam.team_slug_taken',
+      'iam.tenant_slug_taken',
       'iam.invalid_credentials',
       'iam.weak_password',
       'iam.last_owner',
@@ -307,14 +307,14 @@ describe('Portal multi-locale error catalog and formatter', () => {
 
   it('supports composable host resolveErrorCode overrides per locale', () => {
     const customErr = makeApiError({
-      code: 'team.quota_paused',
+      code: 'tenant.quota_paused',
       kind: 'failed_precondition',
       status: 409,
       message: 'raw host message',
     });
 
     expect(formatErrorMessage(customErr, undefined, { locale: 'en-US', resolveErrorCode: hostQuotaResolver })).toBe(
-      'Team quota is paused.',
+      'Tenant quota is paused.',
     );
     expect(formatErrorMessage(customErr, undefined, { locale: 'zh-CN', resolveErrorCode: hostQuotaResolver })).toBe(
       '[zh-CN] custom quota paused',
@@ -440,8 +440,8 @@ describe('Portal multi-locale error catalog and formatter', () => {
       expect(formatErrorCodeMessage('vendor.unknown_code', 'fallback', { locale })).toBe('fallback');
       expect(formatErrorCodeMessage('  ', undefined, { locale })).toBe(m.common_unknownError());
       expect(
-        formatErrorCodeMessage('team.quota_paused', 'fallback', { locale, resolveErrorCode: hostQuotaResolver }),
-      ).toBe(hostQuotaResolver('team.quota_paused', makeApiError(), locale));
+        formatErrorCodeMessage('tenant.quota_paused', 'fallback', { locale, resolveErrorCode: hostQuotaResolver }),
+      ).toBe(hostQuotaResolver('tenant.quota_paused', makeApiError(), locale));
     }
   });
 
@@ -473,14 +473,14 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(isStepUpRequiredError(new Error('unrelated'))).toBe(false);
   });
 
-  it('treats auth.team_required and team forbidden/not-found errors as revoked team access (excluding generic auth.forbidden)', () => {
-    for (const code of ['auth.team_required', 'iam.team_not_found', 'iam.team_forbidden']) {
-      expect(isTeamAccessRevokedError(makeApiError({ code, kind: 'permission_denied', status: 403 }))).toBe(true);
+  it('treats auth.tenant_required and tenant forbidden/not-found errors as revoked tenant access (excluding generic auth.forbidden)', () => {
+    for (const code of ['auth.tenant_required', 'iam.tenant_not_found', 'iam.tenant_forbidden']) {
+      expect(isTenantAccessRevokedError(makeApiError({ code, kind: 'permission_denied', status: 403 }))).toBe(true);
     }
     expect(
-      isTeamAccessRevokedError(makeApiError({ code: 'auth.forbidden', kind: 'permission_denied', status: 403 })),
+      isTenantAccessRevokedError(makeApiError({ code: 'auth.forbidden', kind: 'permission_denied', status: 403 })),
     ).toBe(false);
-    expect(isTeamAccessRevokedError(makeApiError({ code: 'internal_error', kind: 'internal', status: 500 }))).toBe(
+    expect(isTenantAccessRevokedError(makeApiError({ code: 'internal_error', kind: 'internal', status: 500 }))).toBe(
       false,
     );
   });
@@ -548,9 +548,9 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(setError).not.toHaveBeenCalled();
   });
 
-  it('classifies team invitation and registration admission errors separately from expired signup tickets', () => {
+  it('classifies tenant invitation and registration admission errors separately from expired signup tickets', () => {
     const inviteNotFound = makeApiError({
-      code: TEAM_INVITATION_NOT_FOUND_CODE,
+      code: TENANT_INVITATION_NOT_FOUND_CODE,
       kind: 'not_found',
       status: 404,
     });

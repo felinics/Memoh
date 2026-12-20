@@ -52,8 +52,8 @@ func TestParseExplainJSONAndPredicates(t *testing.T) {
 					{
 						"Node Type": "Index Scan",
 						"Parent Relationship": "Inner",
-						"Relation Name": "iam_teams",
-						"Index Name": "iam_teams_pkey",
+						"Relation Name": "iam_tenants",
+						"Index Name": "iam_tenants_pkey",
 						"Filter": "(id = $0)",
 						"Actual Rows": 0.5,
 						"Actual Loops": 2,
@@ -139,11 +139,11 @@ func TestTableStatsDiffAndBudgetAssertions(t *testing.T) {
 
 	before := map[string]TableStats{
 		"public.iam_sessions": {SchemaName: "public", RelName: "iam_sessions", Ins: 10, Upd: 2, Del: 1, HotUpd: 1, SeqScan: 0},
-		"public.iam_teams":    {SchemaName: "public", RelName: "iam_teams", Ins: 5, Upd: 0, Del: 0, HotUpd: 0, SeqScan: 1},
+		"public.iam_tenants":  {SchemaName: "public", RelName: "iam_tenants", Ins: 5, Upd: 0, Del: 0, HotUpd: 0, SeqScan: 1},
 	}
 	after := map[string]TableStats{
 		"public.iam_sessions": {SchemaName: "public", RelName: "iam_sessions", Ins: 10, Upd: 3, Del: 3, HotUpd: 2, SeqScan: 0},
-		"public.iam_teams":    {SchemaName: "public", RelName: "iam_teams", Ins: 5, Upd: 0, Del: 0, HotUpd: 0, SeqScan: 1},
+		"public.iam_tenants":  {SchemaName: "public", RelName: "iam_tenants", Ins: 5, Upd: 0, Del: 0, HotUpd: 0, SeqScan: 1},
 		"public.notif_inbox":  {SchemaName: "public", RelName: "notif_inbox", Ins: 2, Upd: 0, Del: 0, HotUpd: 0, SeqScan: 0},
 	}
 
@@ -163,14 +163,14 @@ func TestTableStatsDiffAndBudgetAssertions(t *testing.T) {
 
 	spans := tracetest.SpanStubs{
 		{
-			Name:                 SpanWithinTeamRead,
+			Name:                 SpanWithinTenantRead,
 			InstrumentationScope: instrumentation.Scope{Name: kernelDBScopeName},
-			Attributes:           []attribute.KeyValue{attribute.String("tenant.id", "team-1")},
+			Attributes:           []attribute.KeyValue{attribute.String("tenant.id", "tenant-1")},
 		},
 		{
-			Name:                 SpanWithinTeamTx,
+			Name:                 SpanWithinTenantTx,
 			InstrumentationScope: instrumentation.Scope{Name: kernelDBScopeName},
-			Attributes:           []attribute.KeyValue{attribute.String("tenant.id", "team-2")},
+			Attributes:           []attribute.KeyValue{attribute.String("tenant.id", "tenant-2")},
 		},
 		{
 			Name:                 "pool.acquire",
@@ -195,8 +195,8 @@ func TestTableStatsDiffAndBudgetAssertions(t *testing.T) {
 	}
 
 	snap := BudgetSnapshot{Spans: spans, Before: before, After: after, Deltas: deltas}
-	if got := CountTxSpans(spans, SpanWithinTeamRead); got != 1 {
-		t.Fatalf("CountTxSpans(WithinTeamRead) = %d, want 1", got)
+	if got := CountTxSpans(spans, SpanWithinTenantRead); got != 1 {
+		t.Fatalf("CountTxSpans(WithinTenantRead) = %d, want 1", got)
 	}
 	if got := snap.TotalTxCount(); got != 2 {
 		t.Fatalf("TotalTxCount = %d, want 2", got)
@@ -204,12 +204,12 @@ func TestTableStatsDiffAndBudgetAssertions(t *testing.T) {
 	if got := CountSQLSpans(spans); got != 2 {
 		t.Fatalf("CountSQLSpans = %d, want 2", got)
 	}
-	if ids := snap.TenantIDsInTxSpans(SpanWithinTeamRead); len(ids) != 1 || ids[0] != "team-1" {
-		t.Fatalf("TenantIDsInTxSpans = %v, want [team-1]", ids)
+	if ids := snap.TenantIDsInTxSpans(SpanWithinTenantRead); len(ids) != 1 || ids[0] != "tenant-1" {
+		t.Fatalf("TenantIDsInTxSpans = %v, want [tenant-1]", ids)
 	}
 	snap.AssertMaxWrites(t, 5)
 	snap.AssertZeroIdleWrites(t, "iam_sessions", "notif_inbox")
-	snap.AssertMaxTx(t, SpanWithinTeamRead, 1)
+	snap.AssertMaxTx(t, SpanWithinTenantRead, 1)
 	snap.AssertMaxTotalTx(t, 2)
 	snap.AssertMaxSQLQueries(t, 2)
 	if snap.Summary() == "" {
@@ -231,7 +231,7 @@ func TestMemoryMailerSealsAndCapturesAllIAMMailTypesThroughRiver(t *testing.T) {
 
 	enq := jobstest.NewFakeEnqueuer(reg)
 	ctx := t.Context()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	items := make([]jobs.BatchItem, 0, 4)
 	it1, err := mailer.PrepareAuthOTP(ctx, iamspi.AuthOTPMail{
@@ -261,13 +261,13 @@ func TestMemoryMailerSealsAndCapturesAllIAMMailTypesThroughRiver(t *testing.T) {
 	}
 	items = append(items, it3)
 
-	it5, err := mailer.PrepareTeamInvitation(ctx, iamspi.TeamInvitationMail{
+	it5, err := mailer.PrepareTenantInvitation(ctx, iamspi.TenantInvitationMail{
 		DedupKey: "inv:1", ToEmail: "guest@example.com", Locale: "ja-JP",
-		TeamName: "Alpha", InviterName: "Alice", ScopeTeamID: teamID,
+		TenantName: "Alpha", InviterName: "Alice", ScopeTenantID: tenantID,
 		ActionPath: crypto.NewBearer("/teams/invites/mc_tinv_abc"),
 	})
 	if err != nil {
-		t.Fatalf("PrepareTeamInvitation: %v", err)
+		t.Fatalf("PrepareTenantInvitation: %v", err)
 	}
 	items = append(items, it5)
 
@@ -290,8 +290,8 @@ func TestMemoryMailerSealsAndCapturesAllIAMMailTypesThroughRiver(t *testing.T) {
 	if got := mailer.WaitSecurityAlert(t, 0, "old@example.com", iampub.SecurityAlertEmailChanged); got.NewEmailMasked != "n***@example.com" {
 		t.Fatalf("unexpected SecurityAlert capture: %+v", got)
 	}
-	if got := mailer.WaitTeamInvitation(t, 0, "guest@example.com"); got.ActionPath != "/teams/invites/mc_tinv_abc" || got.ScopeTeamID != teamID {
-		t.Fatalf("unexpected TeamInvitation capture: %+v", got)
+	if got := mailer.WaitTenantInvitation(t, 0, "guest@example.com"); got.ActionPath != "/teams/invites/mc_tinv_abc" || got.ScopeTenantID != tenantID {
+		t.Fatalf("unexpected TenantInvitation capture: %+v", got)
 	}
 }
 
@@ -317,8 +317,8 @@ func TestAssertNoTableSortAllowsBoundedUnionAllMerge(t *testing.T) {
 												"Plans": [
 													{
 														"Node Type": "Index Scan",
-														"Relation Name": "iam_teams",
-														"Index Name": "idx_iam_teams_delete_after",
+														"Relation Name": "iam_tenants",
+														"Index Name": "idx_iam_tenants_delete_after",
 														"Index Cond": "(ROW(delete_after, id) < ROW($1, $2))"
 													}
 												]
@@ -333,8 +333,8 @@ func TestAssertNoTableSortAllowsBoundedUnionAllMerge(t *testing.T) {
 												"Plans": [
 													{
 														"Node Type": "Index Scan",
-														"Relation Name": "iam_teams",
-														"Index Name": "idx_iam_teams_delete_after_null"
+														"Relation Name": "iam_tenants",
+														"Index Name": "idx_iam_tenants_delete_after_null"
 													}
 												]
 											}
@@ -353,8 +353,8 @@ func TestAssertNoTableSortAllowsBoundedUnionAllMerge(t *testing.T) {
 		t.Fatalf("ParseExplainJSON(union): %v", err)
 	}
 	AssertHasIndexCondScan(t, plan)
-	AssertUsesIndex(t, plan, "idx_iam_teams_delete_after")
-	AssertUsesIndex(t, plan, "idx_iam_teams_delete_after_null")
+	AssertUsesIndex(t, plan, "idx_iam_tenants_delete_after")
+	AssertUsesIndex(t, plan, "idx_iam_tenants_delete_after_null")
 	AssertNoSeqScan(t, plan)
 	AssertNoTableSort(t, plan)
 }

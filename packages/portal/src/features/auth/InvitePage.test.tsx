@@ -12,7 +12,7 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TEAM_INVITATION_NOT_FOUND_CODE } from '#shared/api/errors';
+import { TENANT_INVITATION_NOT_FOUND_CODE } from '#shared/api/errors';
 import { getMessages, setActiveLocale } from '#shared/i18n';
 import { InvitePage } from './InvitePage';
 
@@ -20,19 +20,19 @@ const mocks = vi.hoisted(() => ({
   getMe: vi.fn<() => Promise<unknown>>(),
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   logout: vi.fn<() => Promise<unknown>>(),
-  inspectTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
-  acceptTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
-  declineTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
+  inspectTenantInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
+  acceptTenantInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
+  declineTenantInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
   accountClient: { getMe: mocks.getMe },
   authClient: { logout: mocks.logout },
   siteClient: { getSiteMeta: mocks.getSiteMeta },
-  teamClient: {
-    inspectTeamInvitation: mocks.inspectTeamInvitation,
-    acceptTeamInvitation: mocks.acceptTeamInvitation,
-    declineTeamInvitation: mocks.declineTeamInvitation,
+  tenantClient: {
+    inspectTenantInvitation: mocks.inspectTenantInvitation,
+    acceptTenantInvitation: mocks.acceptTenantInvitation,
+    declineTenantInvitation: mocks.declineTenantInvitation,
   },
 }));
 
@@ -104,9 +104,9 @@ describe('InvitePage session resolution', () => {
       capabilities: { tenancyMode: TenancyMode.MULTI, authMethods: ['password'] },
     });
     mocks.logout.mockResolvedValue({});
-    mocks.inspectTeamInvitation.mockResolvedValue({
-      teamName: 'Acme Corp',
-      teamSlug: 'acme',
+    mocks.inspectTenantInvitation.mockResolvedValue({
+      tenantName: 'Acme Corp',
+      tenantSlug: 'acme',
       role: 'MEMBER',
       status: 'PENDING',
       maskedEmail: 'a***@example.com',
@@ -148,7 +148,7 @@ describe('InvitePage session resolution', () => {
       mocks.getMe
         .mockResolvedValueOnce({ user: { id: 'usr_1', email: 'alice@example.com' } })
         .mockRejectedValueOnce(unauthenticated());
-      mocks.acceptTeamInvitation.mockRejectedValueOnce(unauthenticated());
+      mocks.acceptTenantInvitation.mockRejectedValueOnce(unauthenticated());
 
       renderInvitePage();
 
@@ -169,7 +169,7 @@ describe('InvitePage session resolution', () => {
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     try {
       mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'alice@example.com' } });
-      mocks.acceptTeamInvitation.mockRejectedValueOnce(apiError({}));
+      mocks.acceptTenantInvitation.mockRejectedValueOnce(apiError({}));
 
       renderInvitePage();
 
@@ -219,9 +219,9 @@ describe('InvitePage session resolution', () => {
   });
 
   it('blocks non-pending invitations from entering /login with a stale invite_token', async () => {
-    mocks.inspectTeamInvitation.mockResolvedValue({
-      teamName: 'Acme Corp',
-      teamSlug: 'acme',
+    mocks.inspectTenantInvitation.mockResolvedValue({
+      tenantName: 'Acme Corp',
+      tenantSlug: 'acme',
       role: 'MEMBER',
       status: 'EXPIRED',
       maskedEmail: 'a***@example.com',
@@ -240,9 +240,9 @@ describe('InvitePage session resolution', () => {
   });
 
   it('shows accepted status and routes signed-in users home without accept or decline buttons', async () => {
-    mocks.inspectTeamInvitation.mockResolvedValue({
-      teamName: 'Acme Corp',
-      teamSlug: 'acme',
+    mocks.inspectTenantInvitation.mockResolvedValue({
+      tenantName: 'Acme Corp',
+      tenantSlug: 'acme',
       role: 'MEMBER',
       status: 'ACCEPTED',
       maskedEmail: 'a***@example.com',
@@ -259,16 +259,16 @@ describe('InvitePage session resolution', () => {
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
-  it('renders an inline account-mismatch notice and refreshes preview when accepting returns iam.team_invitation_not_found', async () => {
+  it('renders an inline account-mismatch notice and refreshes preview when accepting returns iam.tenant_invitation_not_found', async () => {
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     try {
       mocks.getMe.mockResolvedValue({ user: { id: 'usr_1', email: 'wrong@example.com' } });
-      mocks.acceptTeamInvitation.mockRejectedValueOnce(
+      mocks.acceptTenantInvitation.mockRejectedValueOnce(
         apiError({
           kind: 'not_found',
-          code: TEAM_INVITATION_NOT_FOUND_CODE,
+          code: TENANT_INVITATION_NOT_FOUND_CODE,
           status: 404,
-          message: 'team invitation not found or no longer eligible',
+          message: 'tenant invitation not found or no longer eligible',
         }),
       );
 
@@ -281,7 +281,7 @@ describe('InvitePage session resolution', () => {
       expect(toastErrorSpy).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: 'Sign in with another account' })).toBeTruthy();
       await waitFor(() => {
-        expect(mocks.inspectTeamInvitation).toHaveBeenCalledTimes(2);
+        expect(mocks.inspectTenantInvitation).toHaveBeenCalledTimes(2);
       });
 
       // Navigating to another invitation token clears the previous mismatch banner.

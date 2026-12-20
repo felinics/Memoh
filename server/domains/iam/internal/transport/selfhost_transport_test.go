@@ -25,7 +25,7 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 
 	now := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
 	userID := public.NewUserID()
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	sessID := uuid.NewV4()
 	sessionToken := strings.Repeat("S", public.SessionTokenLength)
 
@@ -33,9 +33,9 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 		loginResult: public.LoginResult{
 			Outcome: public.AuthOutcomeAuthenticated,
 			User:    public.User{ID: userID, Email: "owner@example.com", DisplayName: "Owner", Status: public.UserActive, CreatedAt: now},
-			Teams: []public.Membership{{
-				Team:   public.Team{ID: teamID, Slug: "default", DisplayName: "Default Team", Status: public.TeamActive, CreatedAt: now},
-				Member: public.TeamMember{TeamID: teamID, UserID: userID, Role: public.RoleOwner, JoinedAt: now},
+			Tenants: []public.Membership{{
+				Tenant: public.Tenant{ID: tenantID, Slug: "default", DisplayName: "Default Team", Status: public.TenantActive, CreatedAt: now},
+				Member: public.TenantMember{TenantID: tenantID, UserID: userID, Role: public.RoleOwner, JoinedAt: now},
 			}},
 			Session:      public.Session{ID: sessID, UserID: userID, ExpiresAt: now.Add(24 * time.Hour)},
 			SessionToken: sessionToken,
@@ -50,7 +50,7 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 		FrontendBaseURL:    "https://app.example.com",
 		EmailChangeEnabled: false,
 	})
-	custAuth := authctxtest.Customer(userID.UUID(), teamID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
+	custAuth := authctxtest.Customer(userID.UUID(), tenantID.UUID(), public.PermissionsForRole(public.RoleOwner)...)
 	custAuth.CredentialKind = authctx.CredentialSession
 	custAuth.SessionID = public.FormatSessionID(sessID)
 	srv := rpckittest.NewEdgeServer(t, h.RegisterPublic,
@@ -63,7 +63,7 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 	cli := srv.ConnectClient()
 	authClient := iamv1connect.NewAuthServiceClient(cli)
 	acctClient := iamv1connect.NewAccountServiceClient(cli)
-	teamClient := iamv1connect.NewTeamServiceClient(cli)
+	tenantClient := iamv1connect.NewTenantServiceClient(cli)
 
 	// 1. RegisterWithPassword sets session cookie and Cache-Control: no-store on AUTHENTICATED.
 	regCtx, regInfo := connect.NewClientContext(t.Context())
@@ -76,7 +76,7 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 		t.Fatalf("RegisterWithPassword RPC failed: %v", err)
 	}
 	if regResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED ||
-		regResp.GetActiveTeamId() != teamID.String() ||
+		regResp.GetActiveTenantId() != tenantID.String() ||
 		regInfo.ResponseHeader().Get(httpkit.HeaderCacheControl) != httpkit.CacheControlNoStore ||
 		!strings.Contains(strings.Join(regInfo.ResponseHeader().Values(httpkit.HeaderSetCookie), ";"), sessionToken) {
 		t.Fatalf("unexpected RegisterWithPassword response: msg=%+v headers=%+v", regResp, regInfo.ResponseHeader())
@@ -139,23 +139,23 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 		t.Fatalf("ChangePassword did not forward input: %+v", stub.lastChangePWIn)
 	}
 
-	// 5. CreateTeamInvitation and ResendTeamInvitation forward MANUAL_LINK + ManualInvitePath with Cache-Control: no-store.
+	// 5. CreateTenantInvitation and ResendTenantInvitation forward MANUAL_LINK + ManualInvitePath with Cache-Control: no-store.
 	ciCtx, ciInfo := connect.NewClientContext(t.Context())
 	ciInfo.RequestHeader().Set("Authorization", "Bearer sess")
-	ciResp, err := teamClient.CreateTeamInvitation(ciCtx, &iamv1.CreateTeamInvitationRequest{Email: "guest@example.com", Role: "MEMBER"})
+	ciResp, err := tenantClient.CreateTenantInvitation(ciCtx, &iamv1.CreateTenantInvitationRequest{Email: "guest@example.com", Role: "MEMBER"})
 	if err != nil || ciResp.GetDeliveryMode() != iamv1.InvitationDeliveryMode_INVITATION_DELIVERY_MODE_MANUAL_LINK ||
 		ciResp.GetManualInvitePath() != stub.manualInvitePath ||
 		ciInfo.ResponseHeader().Get(httpkit.HeaderCacheControl) != httpkit.CacheControlNoStore {
-		t.Fatalf("unexpected CreateTeamInvitation response: msg=%+v headers=%+v err=%v", ciResp, ciInfo.ResponseHeader(), err)
+		t.Fatalf("unexpected CreateTenantInvitation response: msg=%+v headers=%+v err=%v", ciResp, ciInfo.ResponseHeader(), err)
 	}
 
 	riCtx, riInfo := connect.NewClientContext(t.Context())
 	riInfo.RequestHeader().Set("Authorization", "Bearer sess")
-	riResp, err := teamClient.ResendTeamInvitation(riCtx, &iamv1.ResendTeamInvitationRequest{InvitationId: public.NewTeamInvitationID().String(), Locale: "en-US"})
+	riResp, err := tenantClient.ResendTenantInvitation(riCtx, &iamv1.ResendTenantInvitationRequest{InvitationId: public.NewTenantInvitationID().String(), Locale: "en-US"})
 	if err != nil || riResp.GetDeliveryMode() != iamv1.InvitationDeliveryMode_INVITATION_DELIVERY_MODE_MANUAL_LINK ||
 		riResp.GetManualInvitePath() != stub.manualInvitePath ||
 		riInfo.ResponseHeader().Get(httpkit.HeaderCacheControl) != httpkit.CacheControlNoStore {
-		t.Fatalf("unexpected ResendTeamInvitation response: msg=%+v headers=%+v err=%v", riResp, riInfo.ResponseHeader(), err)
+		t.Fatalf("unexpected ResendTenantInvitation response: msg=%+v headers=%+v err=%v", riResp, riInfo.ResponseHeader(), err)
 	}
 
 	// 6. When EmailChangeEnabled == false (no Mailer), /auth/email-change/cancel MUST NOT be mounted (404).

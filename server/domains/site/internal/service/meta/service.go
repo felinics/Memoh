@@ -12,9 +12,9 @@ var _ ports.MetaService = (*Service)(nil)
 
 // AdmissionState carries the three orthogonal customer signup admission booleans resolved per request.
 type AdmissionState struct {
-	OpenSignup            bool
-	WaitlistEnabled       bool
-	AllowTeamInviteSignup bool
+	OpenSignup              bool
+	WaitlistEnabled         bool
+	AllowTenantInviteSignup bool
 }
 
 // Options supplies optional dynamic resolvers and metrics for constructing Service.
@@ -58,7 +58,7 @@ func (s *Service) GetSiteMeta(ctx context.Context) (sitepub.Meta, error) {
 		state := s.admission(ctx)
 		out.Capabilities.OpenSignup = state.OpenSignup
 		out.Capabilities.WaitlistEnabled = state.WaitlistEnabled
-		out.Capabilities.AllowTeamInviteSignup = state.AllowTeamInviteSignup
+		out.Capabilities.AllowTenantInviteSignup = state.AllowTenantInviteSignup
 	}
 	if s.needsInitialSetup != nil {
 		needsSetup, err := s.needsInitialSetup(ctx)

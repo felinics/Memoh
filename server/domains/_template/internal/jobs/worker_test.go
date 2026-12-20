@@ -13,12 +13,12 @@ import (
 )
 
 type fakeSyncHandler struct {
-	gotTeamID uuid.UUID
-	gotItemID uuid.UUID
+	gotTenantID uuid.UUID
+	gotItemID   uuid.UUID
 }
 
-func (f *fakeSyncHandler) SyncItem(_ context.Context, teamID, itemID uuid.UUID) error {
-	f.gotTeamID = teamID
+func (f *fakeSyncHandler) SyncItem(_ context.Context, tenantID, itemID uuid.UUID) error {
+	f.gotTenantID = tenantID
 	f.gotItemID = itemID
 	return nil
 }
@@ -40,15 +40,15 @@ func TestRegisterMountsQueueTaskAndExecutesViaFacade(t *testing.T) {
 		t.Fatalf("expected kind %q in %v", ports.SyncItemJobKind, reg.Kinds())
 	}
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	itemID := uuid.NewV7()
 	if err := reg.Execute(t.Context(), ports.SyncItemJobArgs{
-		TeamID: teamID,
-		ItemID: itemID,
+		TenantID: tenantID,
+		ItemID:   itemID,
 	}, kerneljobs.ExecMeta{}); err != nil {
 		t.Fatalf("reg.Execute failed: %v", err)
 	}
-	if handler.gotTeamID != teamID || handler.gotItemID != itemID {
-		t.Fatalf("unexpected SyncItem args: team=%s item=%s", handler.gotTeamID, handler.gotItemID)
+	if handler.gotTenantID != tenantID || handler.gotItemID != itemID {
+		t.Fatalf("unexpected SyncItem args: tenant=%s item=%s", handler.gotTenantID, handler.gotItemID)
 	}
 }

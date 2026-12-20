@@ -231,8 +231,8 @@ func authorizeCustomerProcedure(ctx context.Context, rule MethodRule) error {
 			return ToConnectError(ctx, err)
 		}
 		return nil
-	case commonv1.AuthScope_AUTH_SCOPE_TEAM:
-		if err := authctx.AuthorizeTeam(ctx, rule.AllowMachine, rule.Permission); err != nil {
+	case commonv1.AuthScope_AUTH_SCOPE_TENANT:
+		if err := authctx.AuthorizeTenant(ctx, rule.AllowMachine, rule.Permission); err != nil {
 			return ToConnectError(ctx, err)
 		}
 		return nil

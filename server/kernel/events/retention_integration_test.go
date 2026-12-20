@@ -153,7 +153,7 @@ func TestRelayWorkerRollingUpgradeSkewPostgres18(t *testing.T) {
 	regV2 := events.NewSubscriberRegistry()
 	regV2.Register(events.Subscriber{
 		Name:       "sub.tx",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
 			txHits.Add(1)
 			return nil
@@ -161,7 +161,7 @@ func TestRelayWorkerRollingUpgradeSkewPostgres18(t *testing.T) {
 	})
 	regV2.Register(events.Subscriber{
 		Name:       "sub.eff",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error {
 			effHits.Add(1)
 			return nil
@@ -173,7 +173,7 @@ func TestRelayWorkerRollingUpgradeSkewPostgres18(t *testing.T) {
 	var v1TxHits atomic.Int32
 	regV1.Register(events.Subscriber{
 		Name:       "sub.tx",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
 			v1TxHits.Add(1)
 			return nil
@@ -182,16 +182,16 @@ func TestRelayWorkerRollingUpgradeSkewPostgres18(t *testing.T) {
 
 	// Publish from vN+1 API topology.
 	pubV2 := events.NewTxPublisher(enq, events.WithPublisherTopology(regV2, nil))
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	if pubErr := pools.Worker.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		return pubV2.PublishTx(txCtx, tx, events.Envelope{
-			ID:     eventID,
-			Source: "memoh.iam",
-			Type:   "iam.team.created.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"team": teamID.String()},
+			ID:       eventID,
+			Source:   "memoh.iam",
+			Type:     "iam.tenant.created.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"tenant": tenantID.String()},
 		})
 	}); pubErr != nil {
 		t.Fatalf("PublishTx(vN+1): %v", pubErr)
@@ -322,12 +322,12 @@ func TestRelayWorkerRemovalAndRollbackDeliverLiveSubscriberPG18(t *testing.T) {
 	regPub := events.NewSubscriberRegistry()
 	regPub.Register(events.Subscriber{
 		Name:       "sub.live",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler:    events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error { return nil }),
 	})
 	regPub.Register(events.Subscriber{
 		Name:       "sub.removed",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 	})
 
@@ -336,7 +336,7 @@ func TestRelayWorkerRemovalAndRollbackDeliverLiveSubscriberPG18(t *testing.T) {
 	regActive := events.NewSubscriberRegistry()
 	regActive.Register(events.Subscriber{
 		Name:       "sub.live",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
 			liveHits.Add(1)
 			return nil
@@ -344,16 +344,16 @@ func TestRelayWorkerRemovalAndRollbackDeliverLiveSubscriberPG18(t *testing.T) {
 	})
 
 	pub := events.NewTxPublisher(enq, events.WithPublisherTopology(regPub, nil))
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	if pubErr := pools.Worker.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		return pub.PublishTx(txCtx, tx, events.Envelope{
-			ID:     eventID,
-			Source: "memoh.iam",
-			Type:   "iam.team.created.v1",
-			Scope:  events.ScopeTenant,
-			TeamID: teamID,
-			Data:   map[string]string{"team": teamID.String()},
+			ID:       eventID,
+			Source:   "memoh.iam",
+			Type:     "iam.tenant.created.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Data:     map[string]string{"tenant": tenantID.String()},
 		})
 	}); pubErr != nil {
 		t.Fatalf("PublishTx: %v", pubErr)

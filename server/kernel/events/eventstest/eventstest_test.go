@@ -21,7 +21,7 @@ func TestFakePublisherRecordErrorsScopeSnapshotAndReset(t *testing.T) {
 	var _ events.Publisher = (*eventstest.FakePublisher)(nil)
 
 	pub := &eventstest.FakePublisher{}
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	tp := sdktrace.NewTracerProvider()
 	t.Cleanup(func() { _ = tp.Shutdown(t.Context()) })
@@ -34,10 +34,10 @@ func TestFakePublisherRecordErrorsScopeSnapshotAndReset(t *testing.T) {
 	tracedCtx = trace.ContextWithSpanContext(tracedCtx, span.SpanContext().WithTraceState(ts))
 
 	if err := pub.PublishTx(tracedCtx, dbtest.FakeTx(), events.Envelope{
-		Source: "test.domain",
-		Type:   "test.item.created.v1",
-		Scope:  events.ScopeTenant,
-		TeamID: teamID,
+		Source:   "test.domain",
+		Type:     "test.item.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
 	}); err != nil {
 		t.Fatalf("PublishTx(tenant): %v", err)
 	}
@@ -52,9 +52,9 @@ func TestFakePublisherRecordErrorsScopeSnapshotAndReset(t *testing.T) {
 
 	// Unspecified scope fails closed.
 	if err := pub.PublishTx(t.Context(), dbtest.FakeTx(), events.Envelope{
-		Source: "test.domain",
-		Type:   "test.missing_scope.v1",
-		TeamID: teamID,
+		Source:   "test.domain",
+		Type:     "test.missing_scope.v1",
+		TenantID: tenantID,
 	}); !errors.Is(err, events.ErrInvalidScope) {
 		t.Fatalf("PublishTx(unspecified scope) err = %v, want ErrInvalidScope", err)
 	}
@@ -75,7 +75,7 @@ func TestFakePublisherRecordErrorsScopeSnapshotAndReset(t *testing.T) {
 	// Err affects PublishTx for both tenant and global events.
 	pubErr := errors.New("outbox unavailable")
 	pub.Err = pubErr
-	if err := pub.PublishTx(t.Context(), dbtest.FakeTx(), events.Envelope{Type: "test.fail2.v1", Scope: events.ScopeTenant, TeamID: teamID}); !errors.Is(err, pubErr) {
+	if err := pub.PublishTx(t.Context(), dbtest.FakeTx(), events.Envelope{Type: "test.fail2.v1", Scope: events.ScopeTenant, TenantID: tenantID}); !errors.Is(err, pubErr) {
 		t.Fatalf("PublishTx err = %v, want %v", err, pubErr)
 	}
 	if err := pub.PublishTx(t.Context(), dbtest.FakeGlobalTx(), events.Envelope{Type: "test.fail3.v1", Scope: events.ScopeGlobal}); !errors.Is(err, pubErr) {
@@ -87,7 +87,7 @@ func TestFakePublisherRecordErrorsScopeSnapshotAndReset(t *testing.T) {
 	if pub.Len() != 0 || len(pub.Snapshot()) != 0 || len(pub.Events) != 0 {
 		t.Fatalf("Reset did not clear events: len=%d", pub.Len())
 	}
-	if err := pub.PublishTx(t.Context(), dbtest.FakeTx(), events.Envelope{Type: "still.err.v1", Scope: events.ScopeTenant, TeamID: teamID}); !errors.Is(err, pubErr) {
+	if err := pub.PublishTx(t.Context(), dbtest.FakeTx(), events.Envelope{Type: "still.err.v1", Scope: events.ScopeTenant, TenantID: tenantID}); !errors.Is(err, pubErr) {
 		t.Fatalf("Reset must preserve Err: err=%v, want %v", err, pubErr)
 	}
 }
@@ -96,12 +96,12 @@ func TestFakePublisherConcurrentRaceFree(t *testing.T) {
 	t.Parallel()
 
 	pub := &eventstest.FakePublisher{}
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {
-			_ = pub.PublishTx(t.Context(), dbtest.FakeTx(), events.Envelope{Type: "test.team.v1", Scope: events.ScopeTenant, TeamID: teamID})
+			_ = pub.PublishTx(t.Context(), dbtest.FakeTx(), events.Envelope{Type: "test.tenant.v1", Scope: events.ScopeTenant, TenantID: tenantID})
 			_ = pub.PublishTx(t.Context(), dbtest.FakeGlobalTx(), events.Envelope{Type: "test.global.v1", Scope: events.ScopeGlobal})
 			_ = pub.Len()
 			_ = pub.Snapshot()

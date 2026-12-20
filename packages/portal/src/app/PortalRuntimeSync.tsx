@@ -10,7 +10,7 @@ import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { initLocale } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
-import { removeUserLastTeamId, setActiveTeamId, useActiveTeamId } from '#shared/session/teamStore';
+import { removeUserLastTenantId, setActiveTenantId, useActiveTenantId } from '#shared/session/tenantStore';
 import { initThemeMode } from '#shared/theme/colorMode';
 import { isPublicAuthPath } from './queryClient';
 
@@ -47,7 +47,7 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
   const getMe = useCallback(() => queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me), [queryClient]);
   const siteMeta = usePassiveQuerySnapshot(queryClient, getSiteMeta);
   const me = usePassiveQuerySnapshot(queryClient, getMe);
-  const activeTeamId = useActiveTeamId();
+  const activeTenantId = useActiveTenantId();
 
   useEffect(() => {
     initThemeMode();
@@ -67,13 +67,13 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
     if (userId) {
       setErrorTrackingPrincipal({
         actorId: userId,
-        teamId: activeTeamId ?? undefined,
+        tenantId: activeTenantId ?? undefined,
         plane: 'customer',
       });
     } else {
       setErrorTrackingPrincipal(null);
     }
-  }, [activeTeamId, userId]);
+  }, [activeTenantId, userId]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -101,9 +101,9 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
 
       const currentUserId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
       if (event.reason === 'account_deleted' && currentUserId) {
-        removeUserLastTeamId(currentUserId);
+        removeUserLastTenantId(currentUserId);
       }
-      setActiveTeamId(null);
+      setActiveTenantId(null);
       clearPendingMfaChallenge();
       resetLoginLocaleState(event.reason);
       setErrorTrackingPrincipal(null);

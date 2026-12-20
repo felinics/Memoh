@@ -66,7 +66,7 @@ func TestWorkerMiddlewareSnoozePanicErrorFilteringAndPreMiddlewareHandler(t *tes
 	_ = mw.Work(t.Context(), &rivertype.JobRow{ID: 5, Kind: "k.internal", Queue: "critical", Attempt: 1, MaxAttempts: 5, Metadata: reqMeta}, func(ctx context.Context) error {
 		telemetry.SetDiagnosticTags(ctx, map[string]string{
 			"events.consumer": "billing.sync",
-			"events.type":     "iam.team.created.v1",
+			"events.type":     "iam.tenant.created.v1",
 			"events.id":       "evt-123",
 		})
 		return apperr.Wrap(errors.New("unexpected nil"), apperr.KindInternal, "job.bug", "internal bug")

@@ -543,14 +543,14 @@ func (r *DeviceAuthRepo) LockDeviceAuthorization(_ context.Context, _ db.GlobalT
 	return domain.DeviceAuthorizationRecord{}, apperr.New(apperr.KindNotFound, public.CodeDeviceExpiredToken, errMsgNotFound)
 }
 
-func (r *DeviceAuthRepo) ApproveDeviceAuthorization(_ context.Context, _ db.GlobalTx, id uuid.UUID, userID public.UserID, teamID *public.TeamID, at time.Time) error {
+func (r *DeviceAuthRepo) ApproveDeviceAuthorization(_ context.Context, _ db.GlobalTx, id uuid.UUID, userID public.UserID, tenantID *public.TenantID, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if dev, ok := r.items[id]; ok {
 		dev.Status = domain.DeviceStatusApproved
 		dev.ApprovedBy = new(userID.UUID())
 		dev.ApprovedAt = new(at.UTC())
-		dev.ScopedTeamID = teamID
+		dev.ScopedTenantID = tenantID
 		r.items[id] = dev
 	}
 	return nil

@@ -127,7 +127,7 @@ func TestHandleSecurityAlertWritesLocalizedInboxOutsideNestedSystemRead(t *testi
 	}
 }
 
-func TestHandleTeamDeletedCleansUpOrphanedItemsAndPreferencesInBatches(t *testing.T) {
+func TestHandleTenantDeletedCleansUpOrphanedItemsAndPreferencesInBatches(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -135,48 +135,48 @@ func TestHandleTeamDeletedCleansUpOrphanedItemsAndPreferencesInBatches(t *testin
 	tx := st.NewRollbackTransactor()
 	userA := uuid.NewV7()
 	userB := uuid.NewV7()
-	deletedTeam := uuid.NewV7()
-	survivingTeam := uuid.NewV7()
+	deletedTenant := uuid.NewV7()
+	survivingTenant := uuid.NewV7()
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
-	// Seed 3 orphaned inbox items across 2 users for deletedTeam (exceeding batch limit 2) + surviving rows.
+	// Seed 3 orphaned inbox items across 2 users for deletedTenant (exceeding batch limit 2) + surviving rows.
 	st.SeedInboxItems(
-		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userA, ScopeTeamID: &deletedTeam, Category: public.CategoryTeam, Severity: public.SeverityInfo, Title: "D1", Body: "B1", CreatedAt: now},
-		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userA, ScopeTeamID: &deletedTeam, Category: public.CategoryTeam, Severity: public.SeverityInfo, Title: "D2", Body: "B2", CreatedAt: now.Add(time.Second)},
-		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userB, ScopeTeamID: &deletedTeam, Category: public.CategoryTeam, Severity: public.SeverityInfo, Title: "D3", Body: "B3", CreatedAt: now.Add(2 * time.Second)},
-		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userA, ScopeTeamID: &survivingTeam, Category: public.CategoryTeam, Severity: public.SeverityInfo, Title: "KeepTeam", Body: "Keep", CreatedAt: now},
+		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userA, ScopeTenantID: &deletedTenant, Category: public.CategoryTenant, Severity: public.SeverityInfo, Title: "D1", Body: "B1", CreatedAt: now},
+		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userA, ScopeTenantID: &deletedTenant, Category: public.CategoryTenant, Severity: public.SeverityInfo, Title: "D2", Body: "B2", CreatedAt: now.Add(time.Second)},
+		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userB, ScopeTenantID: &deletedTenant, Category: public.CategoryTenant, Severity: public.SeverityInfo, Title: "D3", Body: "B3", CreatedAt: now.Add(2 * time.Second)},
+		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userA, ScopeTenantID: &survivingTenant, Category: public.CategoryTenant, Severity: public.SeverityInfo, Title: "KeepTenant", Body: "Keep", CreatedAt: now},
 		public.InboxItem{ID: public.NewInboxItemID(), RecipientUserID: userA, Category: public.CategoryAccount, Severity: public.SeverityInfo, Title: "KeepGlobal", Body: "Keep", CreatedAt: now},
 	)
-	// Seed 3 orphaned team preferences (exceeding batch limit 2) + surviving team and global preferences.
-	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userA, ScopeTeamID: &deletedTeam, Category: public.CategoryTeam, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
-	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userA, ScopeTeamID: &deletedTeam, Category: public.CategoryAccount, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
-	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userB, ScopeTeamID: &deletedTeam, Category: public.CategoryTeam, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
-	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userA, ScopeTeamID: &survivingTeam, Category: public.CategoryTeam, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
+	// Seed 3 orphaned tenant preferences (exceeding batch limit 2) + surviving tenant and global preferences.
+	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userA, ScopeTenantID: &deletedTenant, Category: public.CategoryTenant, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
+	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userA, ScopeTenantID: &deletedTenant, Category: public.CategoryAccount, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
+	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userB, ScopeTenantID: &deletedTenant, Category: public.CategoryTenant, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
+	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userA, ScopeTenantID: &survivingTenant, Category: public.CategoryTenant, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
 	st.SeedPreference(public.ChannelPreferenceEntry{ID: uuid.NewV7(), UserID: userA, Category: public.CategoryAccount, Channel: public.ChannelInApp, Enabled: false, UpdatedAt: now})
 
 	svc := notifevents.New(notifevents.Dependencies{
-		GlobalTx:              tx,
-		Store:                 st,
-		TeamCleanupBatchLimit: 2,
+		GlobalTx:                tx,
+		Store:                   st,
+		TenantCleanupBatchLimit: 2,
 	})
-	rawPayload, err := json.Marshal(iampub.TeamDeletedV1{TeamID: deletedTeam, DeletedAt: now})
+	rawPayload, err := json.Marshal(iampub.TenantDeletedV1{TenantID: deletedTenant, DeletedAt: now})
 	if err != nil {
-		t.Fatalf("marshal TeamDeletedV1: %v", err)
+		t.Fatalf("marshal TenantDeletedV1: %v", err)
 	}
 	evt := kernelevents.StoredEvent{
-		ID:      uuid.NewV7(),
-		Type:    iampub.EventTeamDeletedV1,
-		TeamID:  deletedTeam,
-		Subject: iampub.TeamIDFromUUID(deletedTeam).String(),
-		Payload: rawPayload,
+		ID:       uuid.NewV7(),
+		Type:     iampub.EventTenantDeletedV1,
+		TenantID: deletedTenant,
+		Subject:  iampub.TenantIDFromUUID(deletedTenant).String(),
+		Payload:  rawPayload,
 	}
 
-	if err := svc.HandleTeamDeleted(ctx, evt); err != nil {
-		t.Fatalf("HandleTeamDeleted: %v", err)
+	if err := svc.HandleTenantDeleted(ctx, evt); err != nil {
+		t.Fatalf("HandleTenantDeleted: %v", err)
 	}
 	// Idempotent second execution succeeds with 0 rows.
-	if err := svc.HandleTeamDeleted(ctx, evt); err != nil {
-		t.Fatalf("HandleTeamDeleted(repeat): %v", err)
+	if err := svc.HandleTenantDeleted(ctx, evt); err != nil {
+		t.Fatalf("HandleTenantDeleted(repeat): %v", err)
 	}
 
 	items := st.InboxItems()
@@ -184,8 +184,8 @@ func TestHandleTeamDeletedCleansUpOrphanedItemsAndPreferencesInBatches(t *testin
 		t.Fatalf("expected 2 surviving inbox items, got %d: %+v", len(items), items)
 	}
 	for _, it := range items {
-		if it.ScopeTeamID != nil && *it.ScopeTeamID == deletedTeam {
-			t.Fatalf("found undeleted team inbox item: %+v", it)
+		if it.ScopeTenantID != nil && *it.ScopeTenantID == deletedTenant {
+			t.Fatalf("found undeleted tenant inbox item: %+v", it)
 		}
 	}
 	prefs := st.Preferences()
@@ -193,8 +193,8 @@ func TestHandleTeamDeletedCleansUpOrphanedItemsAndPreferencesInBatches(t *testin
 		t.Fatalf("expected 2 surviving preferences, got %d: %+v", len(prefs), prefs)
 	}
 	for _, pref := range prefs {
-		if pref.ScopeTeamID != nil && *pref.ScopeTeamID == deletedTeam {
-			t.Fatalf("found undeleted team preference: %+v", pref)
+		if pref.ScopeTenantID != nil && *pref.ScopeTenantID == deletedTenant {
+			t.Fatalf("found undeleted tenant preference: %+v", pref)
 		}
 	}
 }

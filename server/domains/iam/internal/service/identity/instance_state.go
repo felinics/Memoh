@@ -11,7 +11,7 @@ import (
 )
 
 // NeedsInitialSetup reports whether the deployment is running in single_tenant mode
-// and has not yet bootstrapped its initial owner and default team.
+// and has not yet bootstrapped its initial owner and default tenant.
 // Once initialized, the cached state is monotonic and avoids further database lookups.
 func (s *Service) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	if !s.settings.IsSingleTenant() {
@@ -35,19 +35,19 @@ func (s *Service) NeedsInitialSetup(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if found {
-		s.recordInstanceInitialized(state.DefaultTeamID)
+		s.recordInstanceInitialized(state.DefaultTenantID)
 		return false, nil
 	}
 	return true, nil
 }
 
-// DefaultTeamID returns the unique default team UUID in single_tenant mode once initialized.
+// DefaultTenantID returns the unique default tenant UUID in single_tenant mode once initialized.
 // Returns (uuid.Nil(), false, nil) in multi_tenant mode or before first-user bootstrap completes.
-func (s *Service) DefaultTeamID(ctx context.Context) (uuid.UUID, bool, error) {
+func (s *Service) DefaultTenantID(ctx context.Context) (uuid.UUID, bool, error) {
 	if !s.settings.IsSingleTenant() {
 		return uuid.Nil(), false, nil
 	}
-	if cached := s.defaultTeamID.Load(); cached != nil && *cached != uuid.Nil() {
+	if cached := s.defaultTenantID.Load(); cached != nil && *cached != uuid.Nil() {
 		return *cached, true, nil
 	}
 	if s.instanceState == nil {
@@ -64,19 +64,19 @@ func (s *Service) DefaultTeamID(ctx context.Context) (uuid.UUID, bool, error) {
 	}); err != nil {
 		return uuid.Nil(), false, err
 	}
-	if !found || state.DefaultTeamID.IsZero() {
+	if !found || state.DefaultTenantID.IsZero() {
 		return uuid.Nil(), false, nil
 	}
-	s.recordInstanceInitialized(state.DefaultTeamID)
-	return state.DefaultTeamID.UUID(), true, nil
+	s.recordInstanceInitialized(state.DefaultTenantID)
+	return state.DefaultTenantID.UUID(), true, nil
 }
 
-func (s *Service) recordInstanceInitialized(teamID public.TeamID) {
-	if teamID.IsZero() {
+func (s *Service) recordInstanceInitialized(tenantID public.TenantID) {
+	if tenantID.IsZero() {
 		return
 	}
-	id := teamID.UUID()
-	s.defaultTeamID.Store(&id)
+	id := tenantID.UUID()
+	s.defaultTenantID.Store(&id)
 	s.instanceInitialized.Store(true)
 }
 
@@ -88,8 +88,8 @@ func (s *Service) getInstanceStateInTx(ctx context.Context, r db.GlobalReader) (
 	if err != nil {
 		return ports.InstanceState{}, false, err
 	}
-	if found && !state.DefaultTeamID.IsZero() {
-		s.recordInstanceInitialized(state.DefaultTeamID)
+	if found && !state.DefaultTenantID.IsZero() {
+		s.recordInstanceInitialized(state.DefaultTenantID)
 	}
 	return state, found, nil
 }

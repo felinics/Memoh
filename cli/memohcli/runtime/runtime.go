@@ -113,7 +113,7 @@ func (rt *Runtime) GlobalFlags() []clikit.FlagSpec {
 			Name:        FlagTeam,
 			Type:        clikit.FlagString,
 			EnvVar:      EnvTeam,
-			Description: "Active team ID sent via " + httpkit.DefaultTeamHeader,
+			Description: "Active team ID (tenant tnt_...) sent via " + httpkit.DefaultTenantHeader,
 		},
 		{
 			Name:        FlagProfile,
@@ -199,7 +199,7 @@ func (rt *Runtime) PublicRPC(_ context.Context, inv *clikit.Invocation) (*clikit
 func (rt *Runtime) NewRPCWith(inv *clikit.Invocation, baseURL, token, teamID string) (*clikit.RPC, error) {
 	headers := map[string]string{}
 	if teamID != "" {
-		headers[httpkit.DefaultTeamHeader] = teamID
+		headers[httpkit.DefaultTenantHeader] = teamID
 	}
 	return inv.NewRPC(clikit.ClientConfig{
 		BaseURL:   baseURL,

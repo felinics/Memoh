@@ -12,39 +12,39 @@ import (
 	"uuid"
 )
 
-const countTeamMembersByRole = `-- name: CountTeamMembersByRole :one
-SELECT count(*) FROM public.iam_team_members
-WHERE team_id = $1 AND role = $2
+const countTenantMembersByRole = `-- name: CountTenantMembersByRole :one
+SELECT count(*) FROM public.iam_tenant_members
+WHERE tenant_id = $1 AND role = $2
 `
 
-type CountTeamMembersByRoleParams struct {
-	TeamID uuid.UUID
-	Role   string
+type CountTenantMembersByRoleParams struct {
+	TenantID uuid.UUID
+	Role     string
 }
 
-func (q *Queries) CountTeamMembersByRole(ctx context.Context, db DBTX, arg CountTeamMembersByRoleParams) (int64, error) {
-	row := db.QueryRow(ctx, countTeamMembersByRole, arg.TeamID, arg.Role)
+func (q *Queries) CountTenantMembersByRole(ctx context.Context, db DBTX, arg CountTenantMembersByRoleParams) (int64, error) {
+	row := db.QueryRow(ctx, countTenantMembersByRole, arg.TenantID, arg.Role)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const deleteTeamMember = `-- name: DeleteTeamMember :one
-DELETE FROM public.iam_team_members
-WHERE team_id = $1 AND user_id = $2
-RETURNING team_id, user_id, role, joined_at
+const deleteTenantMember = `-- name: DeleteTenantMember :one
+DELETE FROM public.iam_tenant_members
+WHERE tenant_id = $1 AND user_id = $2
+RETURNING tenant_id, user_id, role, joined_at
 `
 
-type DeleteTeamMemberParams struct {
-	TeamID uuid.UUID
-	UserID uuid.UUID
+type DeleteTenantMemberParams struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
 }
 
-func (q *Queries) DeleteTeamMember(ctx context.Context, db DBTX, arg DeleteTeamMemberParams) (IamTeamMember, error) {
-	row := db.QueryRow(ctx, deleteTeamMember, arg.TeamID, arg.UserID)
-	var i IamTeamMember
+func (q *Queries) DeleteTenantMember(ctx context.Context, db DBTX, arg DeleteTenantMemberParams) (IamTenantMember, error) {
+	row := db.QueryRow(ctx, deleteTenantMember, arg.TenantID, arg.UserID)
+	var i IamTenantMember
 	err := row.Scan(
-		&i.TeamID,
+		&i.TenantID,
 		&i.UserID,
 		&i.Role,
 		&i.JoinedAt,
@@ -53,7 +53,7 @@ func (q *Queries) DeleteTeamMember(ctx context.Context, db DBTX, arg DeleteTeamM
 }
 
 const getInstanceState = `-- name: GetInstanceState :one
-SELECT singleton, default_team_id, initialized_at
+SELECT singleton, default_tenant_id, initialized_at
 FROM public.iam_instance_state
 WHERE singleton = TRUE
 `
@@ -61,18 +61,18 @@ WHERE singleton = TRUE
 func (q *Queries) GetInstanceState(ctx context.Context, db DBTX) (IamInstanceState, error) {
 	row := db.QueryRow(ctx, getInstanceState)
 	var i IamInstanceState
-	err := row.Scan(&i.Singleton, &i.DefaultTeamID, &i.InitializedAt)
+	err := row.Scan(&i.Singleton, &i.DefaultTenantID, &i.InitializedAt)
 	return i, err
 }
 
-const getTeamByID = `-- name: GetTeamByID :one
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+const getTenantByID = `-- name: GetTenantByID :one
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE id = $1
 `
 
-func (q *Queries) GetTeamByID(ctx context.Context, db DBTX, id uuid.UUID) (IamTeam, error) {
-	row := db.QueryRow(ctx, getTeamByID, id)
-	var i IamTeam
+func (q *Queries) GetTenantByID(ctx context.Context, db DBTX, id uuid.UUID) (IamTenant, error) {
+	row := db.QueryRow(ctx, getTenantByID, id)
+	var i IamTenant
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
@@ -87,15 +87,15 @@ func (q *Queries) GetTeamByID(ctx context.Context, db DBTX, id uuid.UUID) (IamTe
 	return i, err
 }
 
-const getTeamForUpdate = `-- name: GetTeamForUpdate :one
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+const getTenantForUpdate = `-- name: GetTenantForUpdate :one
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE id = $1
 FOR UPDATE
 `
 
-func (q *Queries) GetTeamForUpdate(ctx context.Context, db DBTX, id uuid.UUID) (IamTeam, error) {
-	row := db.QueryRow(ctx, getTeamForUpdate, id)
-	var i IamTeam
+func (q *Queries) GetTenantForUpdate(ctx context.Context, db DBTX, id uuid.UUID) (IamTenant, error) {
+	row := db.QueryRow(ctx, getTenantForUpdate, id)
+	var i IamTenant
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
@@ -110,21 +110,21 @@ func (q *Queries) GetTeamForUpdate(ctx context.Context, db DBTX, id uuid.UUID) (
 	return i, err
 }
 
-const getTeamMember = `-- name: GetTeamMember :one
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+const getTenantMember = `-- name: GetTenantMember :one
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1 AND m.user_id = $2
+WHERE m.tenant_id = $1 AND m.user_id = $2
 `
 
-type GetTeamMemberParams struct {
-	TeamID uuid.UUID
-	UserID uuid.UUID
+type GetTenantMemberParams struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
 }
 
-type GetTeamMemberRow struct {
-	TeamID      uuid.UUID
+type GetTenantMemberRow struct {
+	TenantID    uuid.UUID
 	UserID      uuid.UUID
 	Role        string
 	JoinedAt    time.Time
@@ -133,11 +133,11 @@ type GetTeamMemberRow struct {
 	UserStatus  string
 }
 
-func (q *Queries) GetTeamMember(ctx context.Context, db DBTX, arg GetTeamMemberParams) (GetTeamMemberRow, error) {
-	row := db.QueryRow(ctx, getTeamMember, arg.TeamID, arg.UserID)
-	var i GetTeamMemberRow
+func (q *Queries) GetTenantMember(ctx context.Context, db DBTX, arg GetTenantMemberParams) (GetTenantMemberRow, error) {
+	row := db.QueryRow(ctx, getTenantMember, arg.TenantID, arg.UserID)
+	var i GetTenantMemberRow
 	err := row.Scan(
-		&i.TeamID,
+		&i.TenantID,
 		&i.UserID,
 		&i.Role,
 		&i.JoinedAt,
@@ -148,22 +148,22 @@ func (q *Queries) GetTeamMember(ctx context.Context, db DBTX, arg GetTeamMemberP
 	return i, err
 }
 
-const getTeamWithMemberRole = `-- name: GetTeamWithMemberRole :one
+const getTenantWithMemberRole = `-- name: GetTenantWithMemberRole :one
 SELECT t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after,
        t.created_by, t.created_at, t.updated_at,
        coalesce(m.role, '')::text AS member_role
-FROM public.iam_teams AS t
-LEFT JOIN public.iam_team_members AS m
-       ON m.team_id = t.id AND m.user_id = $1::uuid
+FROM public.iam_tenants AS t
+LEFT JOIN public.iam_tenant_members AS m
+       ON m.tenant_id = t.id AND m.user_id = $1::uuid
 WHERE t.id = $2::uuid
 `
 
-type GetTeamWithMemberRoleParams struct {
-	UserID uuid.UUID
-	TeamID uuid.UUID
+type GetTenantWithMemberRoleParams struct {
+	UserID   uuid.UUID
+	TenantID uuid.UUID
 }
 
-type GetTeamWithMemberRoleRow struct {
+type GetTenantWithMemberRoleRow struct {
 	ID          uuid.UUID
 	Slug        string
 	DisplayName string
@@ -176,9 +176,9 @@ type GetTeamWithMemberRoleRow struct {
 	MemberRole  string
 }
 
-func (q *Queries) GetTeamWithMemberRole(ctx context.Context, db DBTX, arg GetTeamWithMemberRoleParams) (GetTeamWithMemberRoleRow, error) {
-	row := db.QueryRow(ctx, getTeamWithMemberRole, arg.UserID, arg.TeamID)
-	var i GetTeamWithMemberRoleRow
+func (q *Queries) GetTenantWithMemberRole(ctx context.Context, db DBTX, arg GetTenantWithMemberRoleParams) (GetTenantWithMemberRoleRow, error) {
+	row := db.QueryRow(ctx, getTenantWithMemberRole, arg.UserID, arg.TenantID)
+	var i GetTenantWithMemberRoleRow
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
@@ -253,30 +253,30 @@ func (q *Queries) HasActiveUserByNormalizedEmail(ctx context.Context, db DBTX, e
 }
 
 const insertInstanceState = `-- name: InsertInstanceState :one
-INSERT INTO public.iam_instance_state (singleton, default_team_id, initialized_at)
+INSERT INTO public.iam_instance_state (singleton, default_tenant_id, initialized_at)
 VALUES (TRUE, $1::uuid, $2::timestamptz)
-RETURNING singleton, default_team_id, initialized_at
+RETURNING singleton, default_tenant_id, initialized_at
 `
 
 type InsertInstanceStateParams struct {
-	DefaultTeamID uuid.UUID
-	InitializedAt time.Time
+	DefaultTenantID uuid.UUID
+	InitializedAt   time.Time
 }
 
 func (q *Queries) InsertInstanceState(ctx context.Context, db DBTX, arg InsertInstanceStateParams) (IamInstanceState, error) {
-	row := db.QueryRow(ctx, insertInstanceState, arg.DefaultTeamID, arg.InitializedAt)
+	row := db.QueryRow(ctx, insertInstanceState, arg.DefaultTenantID, arg.InitializedAt)
 	var i IamInstanceState
-	err := row.Scan(&i.Singleton, &i.DefaultTeamID, &i.InitializedAt)
+	err := row.Scan(&i.Singleton, &i.DefaultTenantID, &i.InitializedAt)
 	return i, err
 }
 
-const insertTeam = `-- name: InsertTeam :one
-INSERT INTO public.iam_teams (id, slug, display_name, created_by, created_at)
+const insertTenant = `-- name: InsertTenant :one
+INSERT INTO public.iam_tenants (id, slug, display_name, created_by, created_at)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
 `
 
-type InsertTeamParams struct {
+type InsertTenantParams struct {
 	ID          uuid.UUID
 	Slug        string
 	DisplayName string
@@ -284,15 +284,15 @@ type InsertTeamParams struct {
 	CreatedAt   time.Time
 }
 
-func (q *Queries) InsertTeam(ctx context.Context, db DBTX, arg InsertTeamParams) (IamTeam, error) {
-	row := db.QueryRow(ctx, insertTeam,
+func (q *Queries) InsertTenant(ctx context.Context, db DBTX, arg InsertTenantParams) (IamTenant, error) {
+	row := db.QueryRow(ctx, insertTenant,
 		arg.ID,
 		arg.Slug,
 		arg.DisplayName,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
-	var i IamTeam
+	var i IamTenant
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
@@ -307,27 +307,27 @@ func (q *Queries) InsertTeam(ctx context.Context, db DBTX, arg InsertTeamParams)
 	return i, err
 }
 
-const insertTeamMember = `-- name: InsertTeamMember :one
+const insertTenantMember = `-- name: InsertTenantMember :one
 WITH inserted AS (
-    INSERT INTO public.iam_team_members (team_id, user_id, role, joined_at)
+    INSERT INTO public.iam_tenant_members (tenant_id, user_id, role, joined_at)
     VALUES ($1, $2, $3, $4)
-    RETURNING team_id, user_id, role, joined_at
+    RETURNING tenant_id, user_id, role, joined_at
 )
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
 FROM inserted AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 `
 
-type InsertTeamMemberParams struct {
-	TeamID   uuid.UUID
+type InsertTenantMemberParams struct {
+	TenantID uuid.UUID
 	UserID   uuid.UUID
 	Role     string
 	JoinedAt time.Time
 }
 
-type InsertTeamMemberRow struct {
-	TeamID      uuid.UUID
+type InsertTenantMemberRow struct {
+	TenantID    uuid.UUID
 	UserID      uuid.UUID
 	Role        string
 	JoinedAt    time.Time
@@ -336,16 +336,16 @@ type InsertTeamMemberRow struct {
 	UserStatus  string
 }
 
-func (q *Queries) InsertTeamMember(ctx context.Context, db DBTX, arg InsertTeamMemberParams) (InsertTeamMemberRow, error) {
-	row := db.QueryRow(ctx, insertTeamMember,
-		arg.TeamID,
+func (q *Queries) InsertTenantMember(ctx context.Context, db DBTX, arg InsertTenantMemberParams) (InsertTenantMemberRow, error) {
+	row := db.QueryRow(ctx, insertTenantMember,
+		arg.TenantID,
 		arg.UserID,
 		arg.Role,
 		arg.JoinedAt,
 	)
-	var i InsertTeamMemberRow
+	var i InsertTenantMemberRow
 	err := row.Scan(
-		&i.TeamID,
+		&i.TenantID,
 		&i.UserID,
 		&i.Role,
 		&i.JoinedAt,
@@ -397,9 +397,9 @@ func (q *Queries) InsertUser(ctx context.Context, db DBTX, arg InsertUserParams)
 	return i, err
 }
 
-const listExpiredPendingDeletionTeamsFirst = `-- name: ListExpiredPendingDeletionTeamsFirst :many
+const listExpiredPendingDeletionTenantsFirst = `-- name: ListExpiredPendingDeletionTenantsFirst :many
 SELECT id, delete_after
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE status = 'PENDING_DELETION'
   AND delete_after IS NOT NULL
   AND delete_after <= $1::timestamptz
@@ -407,25 +407,25 @@ ORDER BY delete_after ASC, id ASC
 LIMIT $2
 `
 
-type ListExpiredPendingDeletionTeamsFirstParams struct {
+type ListExpiredPendingDeletionTenantsFirstParams struct {
 	NowAt     time.Time
 	PageLimit int32
 }
 
-type ListExpiredPendingDeletionTeamsFirstRow struct {
+type ListExpiredPendingDeletionTenantsFirstRow struct {
 	ID          uuid.UUID
 	DeleteAfter *time.Time
 }
 
-func (q *Queries) ListExpiredPendingDeletionTeamsFirst(ctx context.Context, db DBTX, arg ListExpiredPendingDeletionTeamsFirstParams) ([]ListExpiredPendingDeletionTeamsFirstRow, error) {
-	rows, err := db.Query(ctx, listExpiredPendingDeletionTeamsFirst, arg.NowAt, arg.PageLimit)
+func (q *Queries) ListExpiredPendingDeletionTenantsFirst(ctx context.Context, db DBTX, arg ListExpiredPendingDeletionTenantsFirstParams) ([]ListExpiredPendingDeletionTenantsFirstRow, error) {
+	rows, err := db.Query(ctx, listExpiredPendingDeletionTenantsFirst, arg.NowAt, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListExpiredPendingDeletionTeamsFirstRow{}
+	items := []ListExpiredPendingDeletionTenantsFirstRow{}
 	for rows.Next() {
-		var i ListExpiredPendingDeletionTeamsFirstRow
+		var i ListExpiredPendingDeletionTenantsFirstRow
 		if err := rows.Scan(&i.ID, &i.DeleteAfter); err != nil {
 			return nil, err
 		}
@@ -437,9 +437,9 @@ func (q *Queries) ListExpiredPendingDeletionTeamsFirst(ctx context.Context, db D
 	return items, nil
 }
 
-const listExpiredPendingDeletionTeamsSeek = `-- name: ListExpiredPendingDeletionTeamsSeek :many
+const listExpiredPendingDeletionTenantsSeek = `-- name: ListExpiredPendingDeletionTenantsSeek :many
 SELECT id, delete_after
-FROM public.iam_teams
+FROM public.iam_tenants
 WHERE status = 'PENDING_DELETION'
   AND delete_after IS NOT NULL
   AND delete_after <= $1::timestamptz
@@ -448,32 +448,32 @@ ORDER BY delete_after ASC, id ASC
 LIMIT $4
 `
 
-type ListExpiredPendingDeletionTeamsSeekParams struct {
+type ListExpiredPendingDeletionTenantsSeekParams struct {
 	NowAt             time.Time
 	CursorDeleteAfter time.Time
-	CursorTeamID      uuid.UUID
+	CursorTenantID    uuid.UUID
 	PageLimit         int32
 }
 
-type ListExpiredPendingDeletionTeamsSeekRow struct {
+type ListExpiredPendingDeletionTenantsSeekRow struct {
 	ID          uuid.UUID
 	DeleteAfter *time.Time
 }
 
-func (q *Queries) ListExpiredPendingDeletionTeamsSeek(ctx context.Context, db DBTX, arg ListExpiredPendingDeletionTeamsSeekParams) ([]ListExpiredPendingDeletionTeamsSeekRow, error) {
-	rows, err := db.Query(ctx, listExpiredPendingDeletionTeamsSeek,
+func (q *Queries) ListExpiredPendingDeletionTenantsSeek(ctx context.Context, db DBTX, arg ListExpiredPendingDeletionTenantsSeekParams) ([]ListExpiredPendingDeletionTenantsSeekRow, error) {
+	rows, err := db.Query(ctx, listExpiredPendingDeletionTenantsSeek,
 		arg.NowAt,
 		arg.CursorDeleteAfter,
-		arg.CursorTeamID,
+		arg.CursorTenantID,
 		arg.PageLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListExpiredPendingDeletionTeamsSeekRow{}
+	items := []ListExpiredPendingDeletionTenantsSeekRow{}
 	for rows.Next() {
-		var i ListExpiredPendingDeletionTeamsSeekRow
+		var i ListExpiredPendingDeletionTenantsSeekRow
 		if err := rows.Scan(&i.ID, &i.DeleteAfter); err != nil {
 			return nil, err
 		}
@@ -485,36 +485,36 @@ func (q *Queries) ListExpiredPendingDeletionTeamsSeek(ctx context.Context, db DB
 	return items, nil
 }
 
-const listOwnedActiveTeamIDsInTx = `-- name: ListOwnedActiveTeamIDsInTx :many
-SELECT m.team_id
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+const listOwnedActiveTenantIDsInTx = `-- name: ListOwnedActiveTenantIDsInTx :many
+SELECT m.tenant_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 WHERE m.user_id = $1
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
   AND m.role = ANY($2::text[])
   AND t.status <> 'DELETED'
-ORDER BY m.joined_at ASC, m.team_id ASC
+ORDER BY m.joined_at ASC, m.tenant_id ASC
 `
 
-type ListOwnedActiveTeamIDsInTxParams struct {
+type ListOwnedActiveTenantIDsInTxParams struct {
 	UserID     uuid.UUID
 	OwnerRoles []string
 }
 
 // migrationlint:allow-unbounded-list internal actor-scoped ownership guard inside advisory lock tx
-func (q *Queries) ListOwnedActiveTeamIDsInTx(ctx context.Context, db DBTX, arg ListOwnedActiveTeamIDsInTxParams) ([]uuid.UUID, error) {
-	rows, err := db.Query(ctx, listOwnedActiveTeamIDsInTx, arg.UserID, arg.OwnerRoles)
+func (q *Queries) ListOwnedActiveTenantIDsInTx(ctx context.Context, db DBTX, arg ListOwnedActiveTenantIDsInTxParams) ([]uuid.UUID, error) {
+	rows, err := db.Query(ctx, listOwnedActiveTenantIDsInTx, arg.UserID, arg.OwnerRoles)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	items := []uuid.UUID{}
 	for rows.Next() {
-		var team_id uuid.UUID
-		if err := rows.Scan(&team_id); err != nil {
+		var tenant_id uuid.UUID
+		if err := rows.Scan(&tenant_id); err != nil {
 			return nil, err
 		}
-		items = append(items, team_id)
+		items = append(items, tenant_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -522,17 +522,17 @@ func (q *Queries) ListOwnedActiveTeamIDsInTx(ctx context.Context, db DBTX, arg L
 	return items, nil
 }
 
-const listTeamMembers = `-- name: ListTeamMembers :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+const listTenantMembers = `-- name: ListTenantMembers :many
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1
+WHERE m.tenant_id = $1
 ORDER BY m.joined_at ASC, m.user_id ASC
 `
 
-type ListTeamMembersRow struct {
-	TeamID      uuid.UUID
+type ListTenantMembersRow struct {
+	TenantID    uuid.UUID
 	UserID      uuid.UUID
 	Role        string
 	JoinedAt    time.Time
@@ -541,18 +541,18 @@ type ListTeamMembersRow struct {
 	UserStatus  string
 }
 
-// migrationlint:allow-unbounded-list internal single-team aggregate member hydration
-func (q *Queries) ListTeamMembers(ctx context.Context, db DBTX, teamID uuid.UUID) ([]ListTeamMembersRow, error) {
-	rows, err := db.Query(ctx, listTeamMembers, teamID)
+// migrationlint:allow-unbounded-list internal single-tenant aggregate member hydration
+func (q *Queries) ListTenantMembers(ctx context.Context, db DBTX, tenantID uuid.UUID) ([]ListTenantMembersRow, error) {
+	rows, err := db.Query(ctx, listTenantMembers, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamMembersRow{}
+	items := []ListTenantMembersRow{}
 	for rows.Next() {
-		var i ListTeamMembersRow
+		var i ListTenantMembersRow
 		if err := rows.Scan(
-			&i.TeamID,
+			&i.TenantID,
 			&i.UserID,
 			&i.Role,
 			&i.JoinedAt,
@@ -570,12 +570,12 @@ func (q *Queries) ListTeamMembers(ctx context.Context, db DBTX, teamID uuid.UUID
 	return items, nil
 }
 
-const listTeamMembersPaginatedAscSeek = `-- name: ListTeamMembersPaginatedAscSeek :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+const listTenantMembersPaginatedAscSeek = `-- name: ListTenantMembersPaginatedAscSeek :many
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1
+WHERE m.tenant_id = $1
   AND (COALESCE(cardinality($2::text[]), 0) = 0 OR m.role = ANY($2::text[]))
   AND (
     $3::text = ''
@@ -587,8 +587,8 @@ ORDER BY m.joined_at ASC, m.user_id ASC
 LIMIT $6
 `
 
-type ListTeamMembersPaginatedAscSeekParams struct {
-	TeamID       uuid.UUID
+type ListTenantMembersPaginatedAscSeekParams struct {
+	TenantID     uuid.UUID
 	Roles        []string
 	QueryLike    string
 	CursorTs     time.Time
@@ -596,8 +596,8 @@ type ListTeamMembersPaginatedAscSeekParams struct {
 	PageLimit    int32
 }
 
-type ListTeamMembersPaginatedAscSeekRow struct {
-	TeamID      uuid.UUID
+type ListTenantMembersPaginatedAscSeekRow struct {
+	TenantID    uuid.UUID
 	UserID      uuid.UUID
 	Role        string
 	JoinedAt    time.Time
@@ -606,9 +606,9 @@ type ListTeamMembersPaginatedAscSeekRow struct {
 	UserStatus  string
 }
 
-func (q *Queries) ListTeamMembersPaginatedAscSeek(ctx context.Context, db DBTX, arg ListTeamMembersPaginatedAscSeekParams) ([]ListTeamMembersPaginatedAscSeekRow, error) {
-	rows, err := db.Query(ctx, listTeamMembersPaginatedAscSeek,
-		arg.TeamID,
+func (q *Queries) ListTenantMembersPaginatedAscSeek(ctx context.Context, db DBTX, arg ListTenantMembersPaginatedAscSeekParams) ([]ListTenantMembersPaginatedAscSeekRow, error) {
+	rows, err := db.Query(ctx, listTenantMembersPaginatedAscSeek,
+		arg.TenantID,
 		arg.Roles,
 		arg.QueryLike,
 		arg.CursorTs,
@@ -619,11 +619,11 @@ func (q *Queries) ListTeamMembersPaginatedAscSeek(ctx context.Context, db DBTX, 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamMembersPaginatedAscSeekRow{}
+	items := []ListTenantMembersPaginatedAscSeekRow{}
 	for rows.Next() {
-		var i ListTeamMembersPaginatedAscSeekRow
+		var i ListTenantMembersPaginatedAscSeekRow
 		if err := rows.Scan(
-			&i.TeamID,
+			&i.TenantID,
 			&i.UserID,
 			&i.Role,
 			&i.JoinedAt,
@@ -641,12 +641,12 @@ func (q *Queries) ListTeamMembersPaginatedAscSeek(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
-const listTeamMembersPaginatedDescSeek = `-- name: ListTeamMembersPaginatedDescSeek :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+const listTenantMembersPaginatedDescSeek = `-- name: ListTenantMembersPaginatedDescSeek :many
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1
+WHERE m.tenant_id = $1
   AND (COALESCE(cardinality($2::text[]), 0) = 0 OR m.role = ANY($2::text[]))
   AND (
     $3::text = ''
@@ -658,8 +658,8 @@ ORDER BY m.joined_at DESC, m.user_id DESC
 LIMIT $6
 `
 
-type ListTeamMembersPaginatedDescSeekParams struct {
-	TeamID       uuid.UUID
+type ListTenantMembersPaginatedDescSeekParams struct {
+	TenantID     uuid.UUID
 	Roles        []string
 	QueryLike    string
 	CursorTs     time.Time
@@ -667,8 +667,8 @@ type ListTeamMembersPaginatedDescSeekParams struct {
 	PageLimit    int32
 }
 
-type ListTeamMembersPaginatedDescSeekRow struct {
-	TeamID      uuid.UUID
+type ListTenantMembersPaginatedDescSeekRow struct {
+	TenantID    uuid.UUID
 	UserID      uuid.UUID
 	Role        string
 	JoinedAt    time.Time
@@ -677,9 +677,9 @@ type ListTeamMembersPaginatedDescSeekRow struct {
 	UserStatus  string
 }
 
-func (q *Queries) ListTeamMembersPaginatedDescSeek(ctx context.Context, db DBTX, arg ListTeamMembersPaginatedDescSeekParams) ([]ListTeamMembersPaginatedDescSeekRow, error) {
-	rows, err := db.Query(ctx, listTeamMembersPaginatedDescSeek,
-		arg.TeamID,
+func (q *Queries) ListTenantMembersPaginatedDescSeek(ctx context.Context, db DBTX, arg ListTenantMembersPaginatedDescSeekParams) ([]ListTenantMembersPaginatedDescSeekRow, error) {
+	rows, err := db.Query(ctx, listTenantMembersPaginatedDescSeek,
+		arg.TenantID,
 		arg.Roles,
 		arg.QueryLike,
 		arg.CursorTs,
@@ -690,11 +690,11 @@ func (q *Queries) ListTeamMembersPaginatedDescSeek(ctx context.Context, db DBTX,
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamMembersPaginatedDescSeekRow{}
+	items := []ListTenantMembersPaginatedDescSeekRow{}
 	for rows.Next() {
-		var i ListTeamMembersPaginatedDescSeekRow
+		var i ListTenantMembersPaginatedDescSeekRow
 		if err := rows.Scan(
-			&i.TeamID,
+			&i.TenantID,
 			&i.UserID,
 			&i.Role,
 			&i.JoinedAt,
@@ -712,12 +712,12 @@ func (q *Queries) ListTeamMembersPaginatedDescSeek(ctx context.Context, db DBTX,
 	return items, nil
 }
 
-const listTeamMembersPaginatedFirst = `-- name: ListTeamMembersPaginatedFirst :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at,
+const listTenantMembersPaginatedFirst = `-- name: ListTenantMembersPaginatedFirst :many
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
        u.email, u.display_name, u.status AS user_status
-FROM public.iam_team_members AS m
+FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
-WHERE m.team_id = $1
+WHERE m.tenant_id = $1
   AND (COALESCE(cardinality($2::text[]), 0) = 0 OR m.role = ANY($2::text[]))
   AND (
     $3::text = ''
@@ -728,15 +728,15 @@ ORDER BY m.joined_at ASC, m.user_id ASC
 LIMIT $4
 `
 
-type ListTeamMembersPaginatedFirstParams struct {
-	TeamID    uuid.UUID
+type ListTenantMembersPaginatedFirstParams struct {
+	TenantID  uuid.UUID
 	Roles     []string
 	QueryLike string
 	PageLimit int32
 }
 
-type ListTeamMembersPaginatedFirstRow struct {
-	TeamID      uuid.UUID
+type ListTenantMembersPaginatedFirstRow struct {
+	TenantID    uuid.UUID
 	UserID      uuid.UUID
 	Role        string
 	JoinedAt    time.Time
@@ -745,9 +745,9 @@ type ListTeamMembersPaginatedFirstRow struct {
 	UserStatus  string
 }
 
-func (q *Queries) ListTeamMembersPaginatedFirst(ctx context.Context, db DBTX, arg ListTeamMembersPaginatedFirstParams) ([]ListTeamMembersPaginatedFirstRow, error) {
-	rows, err := db.Query(ctx, listTeamMembersPaginatedFirst,
-		arg.TeamID,
+func (q *Queries) ListTenantMembersPaginatedFirst(ctx context.Context, db DBTX, arg ListTenantMembersPaginatedFirstParams) ([]ListTenantMembersPaginatedFirstRow, error) {
+	rows, err := db.Query(ctx, listTenantMembersPaginatedFirst,
+		arg.TenantID,
 		arg.Roles,
 		arg.QueryLike,
 		arg.PageLimit,
@@ -756,11 +756,11 @@ func (q *Queries) ListTeamMembersPaginatedFirst(ctx context.Context, db DBTX, ar
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTeamMembersPaginatedFirstRow{}
+	items := []ListTenantMembersPaginatedFirstRow{}
 	for rows.Next() {
-		var i ListTeamMembersPaginatedFirstRow
+		var i ListTenantMembersPaginatedFirstRow
 		if err := rows.Scan(
-			&i.TeamID,
+			&i.TenantID,
 			&i.UserID,
 			&i.Role,
 			&i.JoinedAt,
@@ -778,23 +778,23 @@ func (q *Queries) ListTeamMembersPaginatedFirst(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
-const listTeamsBySlugs = `-- name: ListTeamsBySlugs :many
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+const listTenantsBySlugs = `-- name: ListTenantsBySlugs :many
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE status <> 'DELETED'
   AND slug = ANY($1::text[])
 ORDER BY created_at DESC, id DESC
 `
 
 // migrationlint:allow-unbounded-list batch hydration bounded by caller-provided slug array
-func (q *Queries) ListTeamsBySlugs(ctx context.Context, db DBTX, slugs []string) ([]IamTeam, error) {
-	rows, err := db.Query(ctx, listTeamsBySlugs, slugs)
+func (q *Queries) ListTenantsBySlugs(ctx context.Context, db DBTX, slugs []string) ([]IamTenant, error) {
+	rows, err := db.Query(ctx, listTenantsBySlugs, slugs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []IamTeam{}
+	items := []IamTenant{}
 	for rows.Next() {
-		var i IamTeam
+		var i IamTenant
 		if err := rows.Scan(
 			&i.ID,
 			&i.Slug,
@@ -817,10 +817,10 @@ func (q *Queries) ListTeamsBySlugs(ctx context.Context, db DBTX, slugs []string)
 }
 
 const listUserMembershipsAscSeek = `-- name: ListUserMembershipsAscSeek :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at,
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at,
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = $1
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
@@ -830,8 +830,8 @@ WHERE m.user_id = $1
     OR t.status = 'ACTIVE'
     OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
   )
-  AND (m.joined_at, m.team_id) > ($4::timestamptz, $5::uuid)
-ORDER BY m.joined_at ASC, m.team_id ASC
+  AND (m.joined_at, m.tenant_id) > ($4::timestamptz, $5::uuid)
+ORDER BY m.joined_at ASC, m.tenant_id ASC
 LIMIT $6
 `
 
@@ -845,8 +845,8 @@ type ListUserMembershipsAscSeekParams struct {
 }
 
 type ListUserMembershipsAscSeekRow struct {
-	IamTeamMember   IamTeamMember
-	IamTeam         IamTeam
+	IamTenantMember IamTenantMember
+	IamTenant       IamTenant
 	UserEmail       string
 	UserDisplayName string
 	UserStatus      string
@@ -869,19 +869,19 @@ func (q *Queries) ListUserMembershipsAscSeek(ctx context.Context, db DBTX, arg L
 	for rows.Next() {
 		var i ListUserMembershipsAscSeekRow
 		if err := rows.Scan(
-			&i.IamTeamMember.TeamID,
-			&i.IamTeamMember.UserID,
-			&i.IamTeamMember.Role,
-			&i.IamTeamMember.JoinedAt,
-			&i.IamTeam.ID,
-			&i.IamTeam.Slug,
-			&i.IamTeam.DisplayName,
-			&i.IamTeam.Status,
-			&i.IamTeam.SuspendedAt,
-			&i.IamTeam.DeleteAfter,
-			&i.IamTeam.CreatedBy,
-			&i.IamTeam.CreatedAt,
-			&i.IamTeam.UpdatedAt,
+			&i.IamTenantMember.TenantID,
+			&i.IamTenantMember.UserID,
+			&i.IamTenantMember.Role,
+			&i.IamTenantMember.JoinedAt,
+			&i.IamTenant.ID,
+			&i.IamTenant.Slug,
+			&i.IamTenant.DisplayName,
+			&i.IamTenant.Status,
+			&i.IamTenant.SuspendedAt,
+			&i.IamTenant.DeleteAfter,
+			&i.IamTenant.CreatedBy,
+			&i.IamTenant.CreatedAt,
+			&i.IamTenant.UpdatedAt,
 			&i.UserEmail,
 			&i.UserDisplayName,
 			&i.UserStatus,
@@ -897,10 +897,10 @@ func (q *Queries) ListUserMembershipsAscSeek(ctx context.Context, db DBTX, arg L
 }
 
 const listUserMembershipsDescSeek = `-- name: ListUserMembershipsDescSeek :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at,
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at,
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = $1
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
@@ -910,8 +910,8 @@ WHERE m.user_id = $1
     OR t.status = 'ACTIVE'
     OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
   )
-  AND (m.joined_at, m.team_id) < ($4::timestamptz, $5::uuid)
-ORDER BY m.joined_at DESC, m.team_id DESC
+  AND (m.joined_at, m.tenant_id) < ($4::timestamptz, $5::uuid)
+ORDER BY m.joined_at DESC, m.tenant_id DESC
 LIMIT $6
 `
 
@@ -925,8 +925,8 @@ type ListUserMembershipsDescSeekParams struct {
 }
 
 type ListUserMembershipsDescSeekRow struct {
-	IamTeamMember   IamTeamMember
-	IamTeam         IamTeam
+	IamTenantMember IamTenantMember
+	IamTenant       IamTenant
 	UserEmail       string
 	UserDisplayName string
 	UserStatus      string
@@ -949,19 +949,19 @@ func (q *Queries) ListUserMembershipsDescSeek(ctx context.Context, db DBTX, arg 
 	for rows.Next() {
 		var i ListUserMembershipsDescSeekRow
 		if err := rows.Scan(
-			&i.IamTeamMember.TeamID,
-			&i.IamTeamMember.UserID,
-			&i.IamTeamMember.Role,
-			&i.IamTeamMember.JoinedAt,
-			&i.IamTeam.ID,
-			&i.IamTeam.Slug,
-			&i.IamTeam.DisplayName,
-			&i.IamTeam.Status,
-			&i.IamTeam.SuspendedAt,
-			&i.IamTeam.DeleteAfter,
-			&i.IamTeam.CreatedBy,
-			&i.IamTeam.CreatedAt,
-			&i.IamTeam.UpdatedAt,
+			&i.IamTenantMember.TenantID,
+			&i.IamTenantMember.UserID,
+			&i.IamTenantMember.Role,
+			&i.IamTenantMember.JoinedAt,
+			&i.IamTenant.ID,
+			&i.IamTenant.Slug,
+			&i.IamTenant.DisplayName,
+			&i.IamTenant.Status,
+			&i.IamTenant.SuspendedAt,
+			&i.IamTenant.DeleteAfter,
+			&i.IamTenant.CreatedBy,
+			&i.IamTenant.CreatedAt,
+			&i.IamTenant.UpdatedAt,
 			&i.UserEmail,
 			&i.UserDisplayName,
 			&i.UserStatus,
@@ -977,10 +977,10 @@ func (q *Queries) ListUserMembershipsDescSeek(ctx context.Context, db DBTX, arg 
 }
 
 const listUserMembershipsFirst = `-- name: ListUserMembershipsFirst :many
-SELECT m.team_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at,
+SELECT m.tenant_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at,
        u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM public.iam_team_members AS m
-JOIN public.iam_teams AS t ON t.id = m.team_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.user_id = $1
   AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
@@ -990,7 +990,7 @@ WHERE m.user_id = $1
     OR t.status = 'ACTIVE'
     OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
   )
-ORDER BY m.joined_at ASC, m.team_id ASC
+ORDER BY m.joined_at ASC, m.tenant_id ASC
 LIMIT $4
 `
 
@@ -1002,8 +1002,8 @@ type ListUserMembershipsFirstParams struct {
 }
 
 type ListUserMembershipsFirstRow struct {
-	IamTeamMember   IamTeamMember
-	IamTeam         IamTeam
+	IamTenantMember IamTenantMember
+	IamTenant       IamTenant
 	UserEmail       string
 	UserDisplayName string
 	UserStatus      string
@@ -1024,19 +1024,19 @@ func (q *Queries) ListUserMembershipsFirst(ctx context.Context, db DBTX, arg Lis
 	for rows.Next() {
 		var i ListUserMembershipsFirstRow
 		if err := rows.Scan(
-			&i.IamTeamMember.TeamID,
-			&i.IamTeamMember.UserID,
-			&i.IamTeamMember.Role,
-			&i.IamTeamMember.JoinedAt,
-			&i.IamTeam.ID,
-			&i.IamTeam.Slug,
-			&i.IamTeam.DisplayName,
-			&i.IamTeam.Status,
-			&i.IamTeam.SuspendedAt,
-			&i.IamTeam.DeleteAfter,
-			&i.IamTeam.CreatedBy,
-			&i.IamTeam.CreatedAt,
-			&i.IamTeam.UpdatedAt,
+			&i.IamTenantMember.TenantID,
+			&i.IamTenantMember.UserID,
+			&i.IamTenantMember.Role,
+			&i.IamTenantMember.JoinedAt,
+			&i.IamTenant.ID,
+			&i.IamTenant.Slug,
+			&i.IamTenant.DisplayName,
+			&i.IamTenant.Status,
+			&i.IamTenant.SuspendedAt,
+			&i.IamTenant.DeleteAfter,
+			&i.IamTenant.CreatedBy,
+			&i.IamTenant.CreatedAt,
+			&i.IamTenant.UpdatedAt,
 			&i.UserEmail,
 			&i.UserDisplayName,
 			&i.UserStatus,
@@ -1130,26 +1130,26 @@ func (q *Queries) LockInstanceBootstrap(ctx context.Context, db DBTX) error {
 	return err
 }
 
-const lockTeamLifecycle = `-- name: LockTeamLifecycle :exec
-SELECT pg_advisory_xact_lock(hashtextextended('memoh:team_lifecycle:' || $1::text, 0))
+const lockTenantLifecycle = `-- name: LockTenantLifecycle :exec
+SELECT pg_advisory_xact_lock(hashtextextended('memoh:tenant_lifecycle:' || $1::text, 0))
 `
 
-func (q *Queries) LockTeamLifecycle(ctx context.Context, db DBTX, teamID string) error {
-	_, err := db.Exec(ctx, lockTeamLifecycle, teamID)
+func (q *Queries) LockTenantLifecycle(ctx context.Context, db DBTX, tenantID string) error {
+	_, err := db.Exec(ctx, lockTenantLifecycle, tenantID)
 	return err
 }
 
-const lockTeamOwner = `-- name: LockTeamOwner :exec
-SELECT pg_advisory_xact_lock(hashtextextended('memoh:team_owner:' || $1::text, 0))
+const lockTenantOwner = `-- name: LockTenantOwner :exec
+SELECT pg_advisory_xact_lock(hashtextextended('memoh:tenant_owner:' || $1::text, 0))
 `
 
-func (q *Queries) LockTeamOwner(ctx context.Context, db DBTX, ownerID string) error {
-	_, err := db.Exec(ctx, lockTeamOwner, ownerID)
+func (q *Queries) LockTenantOwner(ctx context.Context, db DBTX, ownerID string) error {
+	_, err := db.Exec(ctx, lockTenantOwner, ownerID)
 	return err
 }
 
-const searchTeamsDirectory = `-- name: SearchTeamsDirectory :many
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_teams
+const searchTenantsDirectory = `-- name: SearchTenantsDirectory :many
+SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at FROM public.iam_tenants
 WHERE status <> 'DELETED'
   AND ($1::uuid IS NULL OR id = $1::uuid)
   AND (
@@ -1161,21 +1161,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT $3
 `
 
-type SearchTeamsDirectoryParams struct {
+type SearchTenantsDirectoryParams struct {
 	QueryID   *uuid.UUID
 	QueryLike string
 	PageLimit int32
 }
 
-func (q *Queries) SearchTeamsDirectory(ctx context.Context, db DBTX, arg SearchTeamsDirectoryParams) ([]IamTeam, error) {
-	rows, err := db.Query(ctx, searchTeamsDirectory, arg.QueryID, arg.QueryLike, arg.PageLimit)
+func (q *Queries) SearchTenantsDirectory(ctx context.Context, db DBTX, arg SearchTenantsDirectoryParams) ([]IamTenant, error) {
+	rows, err := db.Query(ctx, searchTenantsDirectory, arg.QueryID, arg.QueryLike, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []IamTeam{}
+	items := []IamTenant{}
 	for rows.Next() {
-		var i IamTeam
+		var i IamTenant
 		if err := rows.Scan(
 			&i.ID,
 			&i.Slug,
@@ -1224,26 +1224,26 @@ func (q *Queries) SetInviteTokenSHA256(ctx context.Context, db DBTX, tokenSha256
 	return err
 }
 
-const updateTeamMemberRole = `-- name: UpdateTeamMemberRole :one
+const updateTenantMemberRole = `-- name: UpdateTenantMemberRole :one
 WITH updated AS (
-    UPDATE public.iam_team_members SET role = $1
-    WHERE team_id = $2 AND user_id = $3
-    RETURNING team_id, user_id, role, joined_at
+    UPDATE public.iam_tenant_members SET role = $1
+    WHERE tenant_id = $2 AND user_id = $3
+    RETURNING tenant_id, user_id, role, joined_at
 )
-SELECT m.team_id, m.user_id, m.role, joined_at,
+SELECT m.tenant_id, m.user_id, m.role, joined_at,
        u.email, u.display_name, u.status AS user_status
 FROM updated AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 `
 
-type UpdateTeamMemberRoleParams struct {
-	Role   string
-	TeamID uuid.UUID
-	UserID uuid.UUID
+type UpdateTenantMemberRoleParams struct {
+	Role     string
+	TenantID uuid.UUID
+	UserID   uuid.UUID
 }
 
-type UpdateTeamMemberRoleRow struct {
-	TeamID      uuid.UUID
+type UpdateTenantMemberRoleRow struct {
+	TenantID    uuid.UUID
 	UserID      uuid.UUID
 	Role        string
 	JoinedAt    time.Time
@@ -1252,11 +1252,11 @@ type UpdateTeamMemberRoleRow struct {
 	UserStatus  string
 }
 
-func (q *Queries) UpdateTeamMemberRole(ctx context.Context, db DBTX, arg UpdateTeamMemberRoleParams) (UpdateTeamMemberRoleRow, error) {
-	row := db.QueryRow(ctx, updateTeamMemberRole, arg.Role, arg.TeamID, arg.UserID)
-	var i UpdateTeamMemberRoleRow
+func (q *Queries) UpdateTenantMemberRole(ctx context.Context, db DBTX, arg UpdateTenantMemberRoleParams) (UpdateTenantMemberRoleRow, error) {
+	row := db.QueryRow(ctx, updateTenantMemberRole, arg.Role, arg.TenantID, arg.UserID)
+	var i UpdateTenantMemberRoleRow
 	err := row.Scan(
-		&i.TeamID,
+		&i.TenantID,
 		&i.UserID,
 		&i.Role,
 		&i.JoinedAt,
@@ -1267,8 +1267,8 @@ func (q *Queries) UpdateTeamMemberRole(ctx context.Context, db DBTX, arg UpdateT
 	return i, err
 }
 
-const updateTeamProfile = `-- name: UpdateTeamProfile :one
-UPDATE public.iam_teams
+const updateTenantProfile = `-- name: UpdateTenantProfile :one
+UPDATE public.iam_tenants
 SET display_name = $1,
     slug = $2,
     updated_at = $3
@@ -1276,21 +1276,21 @@ WHERE id = $4
 RETURNING id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
 `
 
-type UpdateTeamProfileParams struct {
+type UpdateTenantProfileParams struct {
 	DisplayName string
 	Slug        string
 	UpdatedAt   time.Time
 	ID          uuid.UUID
 }
 
-func (q *Queries) UpdateTeamProfile(ctx context.Context, db DBTX, arg UpdateTeamProfileParams) (IamTeam, error) {
-	row := db.QueryRow(ctx, updateTeamProfile,
+func (q *Queries) UpdateTenantProfile(ctx context.Context, db DBTX, arg UpdateTenantProfileParams) (IamTenant, error) {
+	row := db.QueryRow(ctx, updateTenantProfile,
 		arg.DisplayName,
 		arg.Slug,
 		arg.UpdatedAt,
 		arg.ID,
 	)
-	var i IamTeam
+	var i IamTenant
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
@@ -1305,28 +1305,28 @@ func (q *Queries) UpdateTeamProfile(ctx context.Context, db DBTX, arg UpdateTeam
 	return i, err
 }
 
-const updateTeamStatus = `-- name: UpdateTeamStatus :one
-UPDATE public.iam_teams
+const updateTenantStatus = `-- name: UpdateTenantStatus :one
+UPDATE public.iam_tenants
 SET status = $1, delete_after = $2, updated_at = $3
 WHERE id = $4
 RETURNING id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
 `
 
-type UpdateTeamStatusParams struct {
+type UpdateTenantStatusParams struct {
 	Status      string
 	DeleteAfter *time.Time
 	UpdatedAt   time.Time
 	ID          uuid.UUID
 }
 
-func (q *Queries) UpdateTeamStatus(ctx context.Context, db DBTX, arg UpdateTeamStatusParams) (IamTeam, error) {
-	row := db.QueryRow(ctx, updateTeamStatus,
+func (q *Queries) UpdateTenantStatus(ctx context.Context, db DBTX, arg UpdateTenantStatusParams) (IamTenant, error) {
+	row := db.QueryRow(ctx, updateTenantStatus,
 		arg.Status,
 		arg.DeleteAfter,
 		arg.UpdatedAt,
 		arg.ID,
 	)
-	var i IamTeam
+	var i IamTenant
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
@@ -1341,8 +1341,8 @@ func (q *Queries) UpdateTeamStatus(ctx context.Context, db DBTX, arg UpdateTeamS
 	return i, err
 }
 
-const updateTeamSuspension = `-- name: UpdateTeamSuspension :one
-UPDATE public.iam_teams
+const updateTenantSuspension = `-- name: UpdateTenantSuspension :one
+UPDATE public.iam_tenants
 SET suspended_at = $1::timestamptz,
     updated_at = $2::timestamptz
 WHERE id = $3
@@ -1350,15 +1350,15 @@ WHERE id = $3
 RETURNING id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
 `
 
-type UpdateTeamSuspensionParams struct {
+type UpdateTenantSuspensionParams struct {
 	SuspendedAt *time.Time
 	UpdatedAt   time.Time
 	ID          uuid.UUID
 }
 
-func (q *Queries) UpdateTeamSuspension(ctx context.Context, db DBTX, arg UpdateTeamSuspensionParams) (IamTeam, error) {
-	row := db.QueryRow(ctx, updateTeamSuspension, arg.SuspendedAt, arg.UpdatedAt, arg.ID)
-	var i IamTeam
+func (q *Queries) UpdateTenantSuspension(ctx context.Context, db DBTX, arg UpdateTenantSuspensionParams) (IamTenant, error) {
+	row := db.QueryRow(ctx, updateTenantSuspension, arg.SuspendedAt, arg.UpdatedAt, arg.ID)
+	var i IamTenant
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
@@ -1442,30 +1442,30 @@ func (q *Queries) UpdateUserStatus(ctx context.Context, db DBTX, arg UpdateUserS
 	return i, err
 }
 
-const upsertTeamMember = `-- name: UpsertTeamMember :one
-INSERT INTO public.iam_team_members (team_id, user_id, role, joined_at)
+const upsertTenantMember = `-- name: UpsertTenantMember :one
+INSERT INTO public.iam_tenant_members (tenant_id, user_id, role, joined_at)
 VALUES ($1, $2, $3, $4)
-ON CONFLICT (team_id, user_id) DO UPDATE SET role = EXCLUDED.role
-RETURNING team_id, user_id, role, joined_at
+ON CONFLICT (tenant_id, user_id) DO UPDATE SET role = EXCLUDED.role
+RETURNING tenant_id, user_id, role, joined_at
 `
 
-type UpsertTeamMemberParams struct {
-	TeamID   uuid.UUID
+type UpsertTenantMemberParams struct {
+	TenantID uuid.UUID
 	UserID   uuid.UUID
 	Role     string
 	JoinedAt time.Time
 }
 
-func (q *Queries) UpsertTeamMember(ctx context.Context, db DBTX, arg UpsertTeamMemberParams) (IamTeamMember, error) {
-	row := db.QueryRow(ctx, upsertTeamMember,
-		arg.TeamID,
+func (q *Queries) UpsertTenantMember(ctx context.Context, db DBTX, arg UpsertTenantMemberParams) (IamTenantMember, error) {
+	row := db.QueryRow(ctx, upsertTenantMember,
+		arg.TenantID,
 		arg.UserID,
 		arg.Role,
 		arg.JoinedAt,
 	)
-	var i IamTeamMember
+	var i IamTenantMember
 	err := row.Scan(
-		&i.TeamID,
+		&i.TenantID,
 		&i.UserID,
 		&i.Role,
 		&i.JoinedAt,

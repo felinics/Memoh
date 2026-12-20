@@ -8,7 +8,7 @@ import {
   parseNotificationsSearch,
   parseSettingsPathname,
   parseSettingsRouteSearch,
-  parseTeamSettingsSearch,
+  parseTenantSettingsSearch,
   sanitizeReturnTo,
   searchStrToRecord,
 } from '@memoh/portal';
@@ -143,9 +143,9 @@ describe('OSS backend URL contract against real createOssRouter', () => {
         } else if (settingsPath.section === 'team') {
           collectDroppedParams(
             rawUrl,
-            'parseTeamSettingsSearch',
+            'parseTenantSettingsSearch',
             parsed.searchParams,
-            parseTeamSettingsSearch(searchRecord) as Record<string, unknown>,
+            parseTenantSettingsSearch(searchRecord) as Record<string, unknown>,
             violations,
           );
         } else if (settingsPath.section === 'notifications') {

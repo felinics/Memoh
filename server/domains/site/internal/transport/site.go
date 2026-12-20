@@ -56,7 +56,7 @@ func (h *Handler) GetSiteMeta(
 		Capabilities: &sitev1.SiteCapabilities{
 			OpenSignup:                meta.Capabilities.OpenSignup,
 			WaitlistEnabled:           meta.Capabilities.WaitlistEnabled,
-			AllowTeamInviteSignup:     meta.Capabilities.AllowTeamInviteSignup,
+			AllowTenantInviteSignup:   meta.Capabilities.AllowTenantInviteSignup,
 			AuthMethods:               slices.Clone(meta.Capabilities.AuthMethods),
 			Features:                  slices.Clone(meta.Capabilities.Features),
 			TenancyMode:               toProtoTenancyMode(meta.Capabilities.TenancyMode),

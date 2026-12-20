@@ -35,7 +35,7 @@ const (
 	explainSeedTimeout         = 2 * time.Minute
 	explainSeedCloseTimeout    = 15 * time.Second
 	explainTemplateDBName      = "seeded_template_db"
-	explainResetGUCsSQL        = "SELECT set_config('app.team_id', $1, true), set_config('app.global_tx', $2, true), set_config('app.actor_id', $3, true)"
+	explainResetGUCsSQL        = "SELECT set_config('app.tenant_id', $1, true), set_config('app.global_tx', $2, true), set_config('app.actor_id', $3, true)"
 	explainSetExtraGUCSQL      = "SELECT set_config($1, $2, true)"
 	explainSetSystemRoleSQL    = "SET LOCAL ROLE role_system_ro"
 	explainVerifyRoleQuerySQL  = "SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
@@ -185,13 +185,13 @@ func ExplainGenericPlanQuery(ctx context.Context, tx pgx.Tx, query string) (Expl
 	return ParseExplainJSON(results[0].Rows[0][0])
 }
 
-// ExplainGenericPlanTeamRead runs ExplainGenericPlanQuery inside a READ ONLY transaction with app.team_id set
+// ExplainGenericPlanTenantRead runs ExplainGenericPlanQuery inside a READ ONLY transaction with app.tenant_id set
 // on a verified non-bypass runtime role pool.
-func ExplainGenericPlanTeamRead(ctx context.Context, pool *db.Pool, teamID uuid.UUID, query string) (ExplainPlan, error) {
-	if teamID == uuid.Nil() {
-		return ExplainPlan{}, db.ErrInvalidTeamID
+func ExplainGenericPlanTenantRead(ctx context.Context, pool *db.Pool, tenantID uuid.UUID, query string) (ExplainPlan, error) {
+	if tenantID == uuid.Nil() {
+		return ExplainPlan{}, db.ErrInvalidTenantID
 	}
-	return runScopedGenericExplain(ctx, pool, teamID.String(), "", "", nil, query)
+	return runScopedGenericExplain(ctx, pool, tenantID.String(), "", "", nil, query)
 }
 
 // ExplainGenericPlanActorRead runs ExplainGenericPlanQuery inside a READ ONLY transaction with app.actor_id set
@@ -214,12 +214,12 @@ func ExplainGenericPlanGlobalRead(
 	return runScopedGenericExplain(ctx, pool, "", "on", "", extraGUCs, query)
 }
 
-// ExplainTeamRead runs ExplainQuery inside a READ ONLY transaction with app.team_id set on a non-bypass role pool.
-func ExplainTeamRead(ctx context.Context, pool *db.Pool, teamID uuid.UUID, query string, args ...any) (ExplainPlan, error) {
-	if teamID == uuid.Nil() {
-		return ExplainPlan{}, db.ErrInvalidTeamID
+// ExplainTenantRead runs ExplainQuery inside a READ ONLY transaction with app.tenant_id set on a non-bypass role pool.
+func ExplainTenantRead(ctx context.Context, pool *db.Pool, tenantID uuid.UUID, query string, args ...any) (ExplainPlan, error) {
+	if tenantID == uuid.Nil() {
+		return ExplainPlan{}, db.ErrInvalidTenantID
 	}
-	return runScopedExplain(ctx, pool, pgx.ReadOnly, teamID.String(), "", "", nil, false, query, args...)
+	return runScopedExplain(ctx, pool, pgx.ReadOnly, tenantID.String(), "", "", nil, false, query, args...)
 }
 
 // ExplainActorRead runs ExplainQuery inside a READ ONLY transaction with app.actor_id set on a non-bypass role pool.
@@ -469,7 +469,7 @@ func runTemplateSeed(t *testing.T, superDSN string, seed func(context.Context, *
 func runScopedGenericExplain(
 	ctx context.Context,
 	pool *db.Pool,
-	teamID string,
+	tenantID string,
 	globalTx string,
 	actorID string,
 	extraGUCs map[string]string,
@@ -485,7 +485,7 @@ func runScopedGenericExplain(
 	}
 	defer rollbackExplainTx(ctx, tx)
 
-	if err := applyExplainTxScope(ctx, tx, teamID, globalTx, actorID, extraGUCs, false); err != nil {
+	if err := applyExplainTxScope(ctx, tx, tenantID, globalTx, actorID, extraGUCs, false); err != nil {
 		return ExplainPlan{}, err
 	}
 	if err := verifyNonBypassExplainRole(ctx, tx); err != nil {
@@ -534,7 +534,7 @@ func runScopedExplain(
 	ctx context.Context,
 	pool *db.Pool,
 	accessMode pgx.TxAccessMode,
-	teamID string,
+	tenantID string,
 	globalTx string,
 	actorID string,
 	extraGUCs map[string]string,
@@ -552,7 +552,7 @@ func runScopedExplain(
 	}
 	defer rollbackExplainTx(ctx, tx)
 
-	if err := applyExplainTxScope(ctx, tx, teamID, globalTx, actorID, extraGUCs, useSystemRole); err != nil {
+	if err := applyExplainTxScope(ctx, tx, tenantID, globalTx, actorID, extraGUCs, useSystemRole); err != nil {
 		return ExplainPlan{}, err
 	}
 	if err := verifyNonBypassExplainRole(ctx, tx); err != nil {
@@ -564,13 +564,13 @@ func runScopedExplain(
 func applyExplainTxScope(
 	ctx context.Context,
 	tx pgx.Tx,
-	teamID string,
+	tenantID string,
 	globalTx string,
 	actorID string,
 	extraGUCs map[string]string,
 	useSystemRole bool,
 ) error {
-	if _, err := tx.Exec(ctx, explainResetGUCsSQL, teamID, globalTx, actorID); err != nil {
+	if _, err := tx.Exec(ctx, explainResetGUCsSQL, tenantID, globalTx, actorID); err != nil {
 		return fmt.Errorf("harness: set explain scope GUCs: %w", err)
 	}
 	for name, val := range extraGUCs {

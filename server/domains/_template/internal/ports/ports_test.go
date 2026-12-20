@@ -12,8 +12,8 @@ func TestSyncItemJobArgsContract(t *testing.T) {
 	t.Parallel()
 
 	in := ports.SyncItemJobArgs{
-		TeamID: uuid.NewV7(),
-		ItemID: uuid.NewV7(),
+		TenantID: uuid.NewV7(),
+		ItemID:   uuid.NewV7(),
 	}
 	if in.Kind() != ports.SyncItemJobKind {
 		t.Fatalf("Kind() = %q, want %q", in.Kind(), ports.SyncItemJobKind)
@@ -22,11 +22,11 @@ func TestSyncItemJobArgsContract(t *testing.T) {
 	if policy.Queue != ports.QueueName || policy.MaxAttempts != ports.SyncItemMaxAttempts {
 		t.Fatalf("InsertPolicy() = %+v, want queue=%q maxAttempts=%d", policy, ports.QueueName, ports.SyncItemMaxAttempts)
 	}
-	if gotTeam, gotUser := in.LogScope(); gotTeam != in.TeamID.String() || gotUser != "" {
-		t.Fatalf("LogScope() = (%q, %q), want (%q, \"\")", gotTeam, gotUser, in.TeamID.String())
+	if gotTenant, gotUser := in.LogScope(); gotTenant != in.TenantID.String() || gotUser != "" {
+		t.Fatalf("LogScope() = (%q, %q), want (%q, \"\")", gotTenant, gotUser, in.TenantID.String())
 	}
-	if gotTeam, gotUser := (ports.SyncItemJobArgs{}).LogScope(); gotTeam != "" || gotUser != "" {
-		t.Fatalf("zero LogScope() = (%q, %q), want (\"\", \"\")", gotTeam, gotUser)
+	if gotTenant, gotUser := (ports.SyncItemJobArgs{}).LogScope(); gotTenant != "" || gotUser != "" {
+		t.Fatalf("zero LogScope() = (%q, %q), want (\"\", \"\")", gotTenant, gotUser)
 	}
 
 	raw, err := json.Marshal(in)

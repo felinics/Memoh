@@ -143,7 +143,7 @@ describe('MfaPage', () => {
     });
     mocks.verifyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_1',
+      activeTenantId: 'tenant_1',
     });
 
     renderMfaPage('/login/mfa');
@@ -171,7 +171,7 @@ describe('MfaPage', () => {
   it('sanitizes unsafe query return_to to / and preserves valid return_to on Back navigation', async () => {
     mocks.verifyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_1',
+      activeTenantId: 'tenant_1',
     });
 
     renderMfaPage('/login/mfa?methods=totp&return_to=%2F%2Fevil.example%2Fphish');
@@ -198,7 +198,7 @@ describe('MfaPage', () => {
   it('supports cookie-bound MFA with empty mfaTicket and recovery code toggle', async () => {
     mocks.verifyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_2',
+      activeTenantId: 'tenant_2',
     });
 
     renderMfaPage('/login/mfa?methods=totp,recovery_code&return_to=%2Fnotifications');
@@ -227,7 +227,7 @@ describe('MfaPage', () => {
     mocks.performPasskeyAssertion.mockResolvedValue('{"id":"cred_1"}');
     mocks.finishPasskeyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_3',
+      activeTenantId: 'tenant_3',
     });
 
     renderMfaPage('/login/mfa?methods=passkey,totp');
@@ -340,7 +340,7 @@ describe('MfaPage', () => {
   it('renders Passkey-first UI without TOTP inputs for passkey+recovery_code accounts and toggles cleanly to recovery code', async () => {
     mocks.verifyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_4',
+      activeTenantId: 'tenant_4',
     });
 
     const { container } = renderMfaPage('/login/mfa?methods=passkey,recovery_code');
@@ -389,7 +389,7 @@ describe('MfaPage', () => {
     mocks.supportsWebAuthn.mockReturnValue(false);
     mocks.verifyMFAChallenge.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_5',
+      activeTenantId: 'tenant_5',
     });
 
     renderMfaPage('/login/mfa?methods=passkey,recovery_code');
@@ -515,7 +515,7 @@ describe('MfaPage', () => {
     const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '');
     mocks.verifyMFAChallenge.mockResolvedValueOnce({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_1',
+      activeTenantId: 'tenant_1',
       usedRecoveryCode: true,
       recoveryCodesRemaining: 0,
     });
@@ -592,7 +592,7 @@ describe('MfaPage', () => {
     const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '');
     mocks.verifyMFAChallenge.mockResolvedValueOnce({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_1',
+      activeTenantId: 'tenant_1',
       usedRecoveryCode: true,
       recoveryCodesRemaining: 8,
     });
@@ -627,7 +627,7 @@ describe('MfaPage', () => {
       warningSpy.mockClear();
       mocks.verifyMFAChallenge.mockResolvedValueOnce({
         outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_1',
+        activeTenantId: 'tenant_1',
         usedRecoveryCode: true,
         recoveryCodesRemaining: 1,
       });

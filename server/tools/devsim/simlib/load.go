@@ -28,10 +28,10 @@ import (
 const (
 	// SimLoadEmail is the dedicated synthetic email used by bounded continuous load tests.
 	SimLoadEmail = "sim-load@dev.memoh.local"
-	// SimLoadTeamSlug is the dedicated isolated tenant slug used by bounded continuous load tests.
-	SimLoadTeamSlug = "sim-load"
-	// SimLoadTeamName is the display name of the dedicated continuous load tenant.
-	SimLoadTeamName = "DevSim Isolated Load Tenant"
+	// SimLoadTenantSlug is the dedicated isolated tenant slug used by bounded continuous load tests.
+	SimLoadTenantSlug = "sim-load"
+	// SimLoadTenantName is the display name of the dedicated continuous load tenant.
+	SimLoadTenantName = "DevSim Isolated Load Tenant"
 	// InvalidInviteProbeArg is the intentionally invalid invitation token used to exercise 4xx observability paths.
 	InvalidInviteProbeArg = "invalid-devsim-load-probe"
 )
@@ -40,8 +40,8 @@ const (
 type LoadReport struct {
 	// TenantSlug is the isolated load-test tenant slug.
 	TenantSlug string `json:"tenant_slug"`
-	// TenantTeamID is the isolated load-test team TypeID.
-	TenantTeamID string `json:"tenant_team_id,omitzero"`
+	// TenantID is the isolated load-test tenant TypeID.
+	TenantID string `json:"tenant_id,omitzero"`
 	// TargetRPS is the configured request rate per second.
 	TargetRPS float64 `json:"target_rps"`
 	// AchievedRPS is the realized request rate per second.
@@ -70,8 +70,8 @@ type LoadClients struct {
 	HTTPClient *http.Client
 	// Auth calls IAM AuthService RPCs.
 	Auth iamv1connect.AuthServiceClient
-	// Team calls IAM TeamService RPCs.
-	Team iamv1connect.TeamServiceClient
+	// Tenant calls IAM TenantService RPCs.
+	Tenant iamv1connect.TenantServiceClient
 	// Notif calls Notifications NotificationService RPCs.
 	Notif notificationsv1connect.NotificationServiceClient
 	// Site calls SiteService RPCs.
@@ -79,7 +79,7 @@ type LoadClients struct {
 }
 
 // LoadOpFunc executes one request tick for sequence number seq and reports whether a 4xx error was intentional.
-type LoadOpFunc func(ctx context.Context, clients LoadClients, teamID string, seq int) (expected4xx bool, err error)
+type LoadOpFunc func(ctx context.Context, clients LoadClients, tenantID string, seq int) (expected4xx bool, err error)
 
 // NewLoadClients constructs cookie-jar backed RPC clients targeting baseURL.
 func NewLoadClients(baseURL string) (LoadClients, error) {
@@ -92,7 +92,7 @@ func NewLoadClients(baseURL string) (LoadClients, error) {
 	return LoadClients{
 		HTTPClient: httpClient,
 		Auth:       iamv1connect.NewAuthServiceClient(rpcClient),
-		Team:       iamv1connect.NewTeamServiceClient(rpcClient),
+		Tenant:     iamv1connect.NewTenantServiceClient(rpcClient),
 		Notif:      notificationsv1connect.NewNotificationServiceClient(rpcClient),
 		Site:       sitev1connect.NewSiteServiceClient(rpcClient),
 	}, nil
@@ -151,7 +151,7 @@ func RunContinuousLoadWithSession(
 	if attachErr := AttachSessionCookie(clients.HTTPClient.Jar, baseURL, sessionToken); attachErr != nil {
 		return LoadReport{}, attachErr
 	}
-	teamID, err := bootstrapSeededLoadTenant(ctx, clients, quotaOpts)
+	tenantID, err := bootstrapSeededLoadTenant(ctx, clients, quotaOpts)
 	if err != nil {
 		return LoadReport{}, fmt.Errorf("bootstrap seeded sim-load tenant: %w", err)
 	}
@@ -163,7 +163,7 @@ func RunContinuousLoadWithSession(
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	return runLoadLoop(runCtx, ticker, clients, teamID, targetRPS, op), nil
+	return runLoadLoop(runCtx, ticker, clients, tenantID, targetRPS, op), nil
 }
 
 func bootstrapSeededLoadTenant(
@@ -171,27 +171,27 @@ func bootstrapSeededLoadTenant(
 	clients LoadClients,
 	quotaOpts AuthOnboardingOptions,
 ) (string, error) {
-	listed, err := clients.Team.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{})
+	listed, err := clients.Tenant.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{})
 	if err != nil {
-		return "", fmt.Errorf("ListMyTeams: %w", err)
+		return "", fmt.Errorf("ListMyTenants: %w", err)
 	}
-	var fallbackTeamID string
+	var fallbackTenantID string
 	for _, item := range listed.GetItems() {
-		team := item.GetTeam()
-		if team.GetSlug() == SimLoadTeamSlug {
-			return team.GetId(), nil
+		tenant := item.GetTenant()
+		if tenant.GetSlug() == SimLoadTenantSlug {
+			return tenant.GetId(), nil
 		}
-		if fallbackTeamID == "" && team.GetId() != "" {
-			fallbackTeamID = team.GetId()
+		if fallbackTenantID == "" && tenant.GetId() != "" {
+			fallbackTenantID = tenant.GetId()
 		}
 	}
-	if teamID, _, createErr := StepCreateTeam(ctx, clients.Team, SimLoadTeamSlug, SimLoadTeamName, fallbackTeamID, quotaOpts); createErr == nil && teamID != "" {
-		return teamID, nil
+	if tenantID, _, createErr := StepCreateTenant(ctx, clients.Tenant, SimLoadTenantSlug, SimLoadTenantName, fallbackTenantID, quotaOpts); createErr == nil && tenantID != "" {
+		return tenantID, nil
 	}
-	if fallbackTeamID == "" {
-		return "", errors.New("seeded customer session has no active team")
+	if fallbackTenantID == "" {
+		return "", errors.New("seeded customer session has no active tenant")
 	}
-	return fallbackTeamID, nil
+	return fallbackTenantID, nil
 }
 
 // RunContinuousLoad bootstraps the isolated sim-load tenant and executes op at targetRPS for duration.
@@ -218,7 +218,7 @@ func RunContinuousLoad(
 	if err != nil {
 		return LoadReport{}, err
 	}
-	teamID, err := bootstrapSimLoadTenant(ctx, clients, mp, quotaOpts)
+	tenantID, err := bootstrapSimLoadTenant(ctx, clients, mp, quotaOpts)
 	if err != nil {
 		return LoadReport{}, fmt.Errorf("bootstrap sim-load tenant: %w", err)
 	}
@@ -230,14 +230,14 @@ func RunContinuousLoad(
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	return runLoadLoop(runCtx, ticker, clients, teamID, targetRPS, op), nil
+	return runLoadLoop(runCtx, ticker, clients, tenantID, targetRPS, op), nil
 }
 
 func runLoadLoop(
 	runCtx context.Context,
 	ticker *time.Ticker,
 	clients LoadClients,
-	teamID string,
+	tenantID string,
 	targetRPS float64,
 	op LoadOpFunc,
 ) LoadReport {
@@ -253,11 +253,11 @@ func runLoadLoop(
 		select {
 		case <-runCtx.Done():
 			elapsed := time.Since(started).Seconds()
-			return BuildLoadReport(teamID, targetRPS, elapsed, latencies, succeeded, expected4xx, unexpectedErrors)
+			return BuildLoadReport(tenantID, targetRPS, elapsed, latencies, succeeded, expected4xx, unexpectedErrors)
 		case <-ticker.C:
 			seq++
 			reqStart := time.Now()
-			exp4xx, reqErr := op(runCtx, clients, teamID, seq)
+			exp4xx, reqErr := op(runCtx, clients, tenantID, seq)
 			if errors.Is(reqErr, context.Canceled) || errors.Is(reqErr, context.DeadlineExceeded) {
 				continue
 			}
@@ -288,27 +288,27 @@ func bootstrapSimLoadTenant(
 	if err != nil {
 		return "", err
 	}
-	_, activeTeamID, _, err := verifyEmailOTP(ctx, clients.Auth, SimLoadEmail, challengeID, code, SimLoadTeamName)
+	_, activeTenantID, _, err := verifyEmailOTP(ctx, clients.Auth, SimLoadEmail, challengeID, code, SimLoadTenantName)
 	if err != nil {
 		return "", err
 	}
-	if teamID, _, createErr := StepCreateTeam(ctx, clients.Team, SimLoadTeamSlug, SimLoadTeamName, activeTeamID, quotaOpts); createErr == nil && teamID != "" {
-		return teamID, nil
+	if tenantID, _, createErr := StepCreateTenant(ctx, clients.Tenant, SimLoadTenantSlug, SimLoadTenantName, activeTenantID, quotaOpts); createErr == nil && tenantID != "" {
+		return tenantID, nil
 	}
-	return activeTeamID, nil
+	return activeTenantID, nil
 }
 
 // DefaultOSSLoadOp executes the standard OSS mixed read and 5% intentional 4xx workload.
-func DefaultOSSLoadOp(ctx context.Context, clients LoadClients, teamID string, seq int) (bool, error) {
+func DefaultOSSLoadOp(ctx context.Context, clients LoadClients, tenantID string, seq int) (bool, error) {
 	slot := seq % 20
 	switch {
 	case slot == 19:
-		_, err := clients.Team.InspectTeamInvitation(ctx, &iamv1.InspectTeamInvitationRequest{
+		_, err := clients.Tenant.InspectTenantInvitation(ctx, &iamv1.InspectTenantInvitationRequest{
 			Token: InvalidInviteProbeArg,
 		})
 		return true, err
 	case slot >= 16:
-		_, err := clients.Notif.GetUnreadCount(ctx, &notifv1.GetUnreadCountRequest{ScopeTeamId: &teamID})
+		_, err := clients.Notif.GetUnreadCount(ctx, &notifv1.GetUnreadCountRequest{ScopeTenantId: &tenantID})
 		return false, err
 	case slot%4 == 0:
 		_, err := clients.Site.GetSiteMeta(ctx, &sitev1.GetSiteMetaRequest{})
@@ -321,8 +321,8 @@ func DefaultOSSLoadOp(ctx context.Context, clients LoadClients, teamID string, s
 		return false, err
 	default:
 		callCtx, info := connect.NewClientContext(ctx)
-		info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
-		_, err := clients.Team.GetCurrentTeam(callCtx, &iamv1.GetCurrentTeamRequest{})
+		info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
+		_, err := clients.Tenant.GetCurrentTenant(callCtx, &iamv1.GetCurrentTenantRequest{})
 		return false, err
 	}
 }
@@ -342,7 +342,7 @@ func IsClient4xxConnectError(err error) bool {
 
 // BuildLoadReport computes throughput and latency percentile statistics from raw request latencies.
 func BuildLoadReport(
-	teamID string,
+	tenantID string,
 	targetRPS, elapsedSec float64,
 	latencies []float64,
 	succeeded, expected4xx, unexpectedErrors int,
@@ -355,8 +355,8 @@ func BuildLoadReport(
 	sorted := slices.Clone(latencies)
 	slices.Sort(sorted)
 	return LoadReport{
-		TenantSlug:       SimLoadTeamSlug,
-		TenantTeamID:     teamID,
+		TenantSlug:       SimLoadTenantSlug,
+		TenantID:         tenantID,
 		TargetRPS:        targetRPS,
 		AchievedRPS:      Round2(achieved),
 		ElapsedSeconds:   Round2(elapsedSec),

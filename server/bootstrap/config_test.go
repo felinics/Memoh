@@ -46,7 +46,7 @@ func loadHardenedNonDevAllInOneConfig(t *testing.T) AllInOneConfig {
 	cfg.Redis.Addrs = []string{"redis.memoh.example:6379"}
 	cfg.Redis.TLSEnabled = true
 	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
-	cfg.IAM.Admission = iam.AdmissionConfig{OpenSignup: true, AllowTeamInviteSignup: true}
+	cfg.IAM.Admission = iam.AdmissionConfig{OpenSignup: true, AllowTenantInviteSignup: true}
 	cfg.IAM.PublicBaseURL = "https://api.memoh.example"
 	cfg.IAM.FrontendBaseURL = "https://app.memoh.example"
 	cfg.IAM.WebAuthn.RPID = "app.memoh.example"
@@ -657,7 +657,7 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 					Name:              "agent-core",
 					Client:            cliCfg,
 					PeerToken:         config.NewSecret("prod-outbound-peer-token-2026-strong"),
-					EventTypePrefixes: []string{"iam.team."},
+					EventTypePrefixes: []string{"iam.tenant."},
 				}},
 				IngressPeers: []events.IngressPeerPolicy{{
 					Name:                "agent-core",

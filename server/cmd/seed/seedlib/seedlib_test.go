@@ -141,13 +141,13 @@ func TestCoreSpecResolutionPrecedenceAndValidation(t *testing.T) {
 	}
 	richSpec := DefaultCoreSpec(ProfileRich)
 	if richSpec.Actors.Owners != 2 || richSpec.Actors.Admins != 2 || richSpec.Actors.Members != 2 ||
-		richSpec.Actors.ExtraUsers != RichExtraUserCount || richSpec.Actors.ExtraTeams != RichExtraTeamCount ||
+		richSpec.Actors.ExtraUsers != RichExtraUserCount || richSpec.Actors.ExtraTenants != RichExtraTenantCount ||
 		richSpec.Volumes.SecurityEvents != SecurityEventSeedCount || richSpec.Volumes.InboxItems != DefaultRichInboxItems {
 		t.Fatalf("unexpected rich preset: %+v", richSpec)
 	}
 	scaleSpec := DefaultCoreSpec(ProfileScale)
 	if scaleSpec.Actors.Owners != 3 || scaleSpec.Actors.Admins != 3 || scaleSpec.Actors.Members != 5 ||
-		scaleSpec.Actors.ExtraUsers != 120 || scaleSpec.Actors.ExtraTeams != 45 ||
+		scaleSpec.Actors.ExtraUsers != 120 || scaleSpec.Actors.ExtraTenants != 45 ||
 		scaleSpec.Volumes.SecurityEvents != 120 || scaleSpec.Volumes.InboxItems != 120 {
 		t.Fatalf("unexpected scale preset: %+v", scaleSpec)
 	}
@@ -172,7 +172,7 @@ host_extension_block:
 		ProfileMinimal,
 		yamlSpec,
 		WithAdmins(3),
-		WithExtraTeams(7),
+		WithExtraTenants(7),
 	)
 	if err != nil {
 		t.Fatalf("ResolveCoreSpec: %v", err)
@@ -185,7 +185,7 @@ host_extension_block:
 		t.Fatalf("unexpected resolved actors: %+v", resolved.Actors)
 	}
 	// Bulk volumes are multiplied by scale=2.
-	if resolved.Actors.ExtraUsers != 20 || resolved.Actors.ExtraTeams != 14 ||
+	if resolved.Actors.ExtraUsers != 20 || resolved.Actors.ExtraTenants != 14 ||
 		resolved.Volumes.SecurityEvents != 30 || resolved.Volumes.InboxItems != 24 {
 		t.Fatalf("unexpected scaled bulk volumes: %+v", resolved)
 	}

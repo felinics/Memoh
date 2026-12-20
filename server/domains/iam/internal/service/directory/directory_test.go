@@ -22,20 +22,20 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
 )
 
-func TestSuspendUserRevokesPATsAndDeviceAuthorizationsAndBlocksTeamUnsuspend(t *testing.T) {
+func TestSuspendUserRevokesPATsAndDeviceAuthorizationsAndBlocksTenantUnsuspend(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	owner := iamtest.NewTestUser()
-	team := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+	tenant := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) {
 		tm.SuspendedAt = new(now.Add(-time.Minute))
 	})
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(owner)
-	st.Teams.SeedTeam(team)
-	st.Teams.SeedMember(public.TeamMember{
-		TeamID:     team.ID,
+	st.Tenants.SeedTenant(tenant)
+	st.Tenants.SeedMember(public.TenantMember{
+		TenantID:   tenant.ID,
 		UserID:     owner.ID,
 		Role:       public.RoleOwner,
 		UserStatus: public.UserActive,
@@ -44,14 +44,14 @@ func TestSuspendUserRevokesPATsAndDeviceAuthorizationsAndBlocksTeamUnsuspend(t *
 
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	svc := directory.New(directory.Deps{
-		GlobalTx:    globalTx,
-		Users:       st.Users,
-		Teams:       st.Teams,
-		TeamMembers: st.Teams,
-		TeamAPIKeys: st.TeamAPIKeys,
-		PATs:        st.PATs,
-		DeviceAuth:  st.DeviceAuth,
-		SessionRepo: st.Sessions,
+		GlobalTx:      globalTx,
+		Users:         st.Users,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		DeviceAuth:    st.DeviceAuth,
+		SessionRepo:   st.Sessions,
 	})
 
 	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
@@ -139,12 +139,12 @@ func TestSuspendUserRevokesPATsAndDeviceAuthorizationsAndBlocksTeamUnsuspend(t *
 			t.Fatalf("expected second approved device grant DENIED by SuspendUserTx, got (%+v, %v)", devRec2, err)
 		}
 
-		// 3. UnsuspendTeamTx re-reads locked owner status and rejects unsuspending a team with no active owner,
+		// 3. UnsuspendTenantTx re-reads locked owner status and rejects unsuspending a tenant with no active owner,
 		// even if the cached member row still carries stale UserStatus=ACTIVE.
-		_, err = svc.UnsuspendTeamTx(txCtx, tx, team.ID, now.Add(3*time.Second))
-		_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeTeamNoActiveOwner)
+		_, err = svc.UnsuspendTenantTx(txCtx, tx, tenant.ID, now.Add(3*time.Second))
+		_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeTenantNoActiveOwner)
 
-		// 4. Unsuspending the owner allows UnsuspendTeamTx, while previously revoked PAT stays revoked.
+		// 4. Unsuspending the owner allows UnsuspendTenantTx, while previously revoked PAT stays revoked.
 		if _, err = svc.UnsuspendUserTx(txCtx, tx, owner.ID, now.Add(4*time.Second)); err != nil {
 			t.Fatalf("UnsuspendUserTx: %v", err)
 		}
@@ -152,9 +152,9 @@ func TestSuspendUserRevokesPATsAndDeviceAuthorizationsAndBlocksTeamUnsuspend(t *
 		if err != nil || len(patsAfter) != 1 || patsAfter[0].RevokedAt == nil {
 			t.Fatalf("expected revoked PAT to remain revoked after UnsuspendUserTx, got (%+v, %v)", patsAfter, err)
 		}
-		unsuspendedTeam, err := svc.UnsuspendTeamTx(txCtx, tx, team.ID, now.Add(5*time.Second))
-		if err != nil || unsuspendedTeam.IsSuspended() {
-			t.Fatalf("UnsuspendTeamTx after owner unsuspended = (%+v, %v)", unsuspendedTeam, err)
+		unsuspendedTenant, err := svc.UnsuspendTenantTx(txCtx, tx, tenant.ID, now.Add(5*time.Second))
+		if err != nil || unsuspendedTenant.IsSuspended() {
+			t.Fatalf("UnsuspendTenantTx after owner unsuspended = (%+v, %v)", unsuspendedTenant, err)
 		}
 		return nil
 	}); err != nil {
@@ -258,39 +258,39 @@ func TestResetUserMFAByEmailRemovesFactorsRevokesSessionsAndAlerts(t *testing.T)
 	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeUserNotFound)
 }
 
-func TestListTeamsBySlugsGlobalExactBatchMatch(t *testing.T) {
+func TestListTenantsBySlugsGlobalExactBatchMatch(t *testing.T) {
 	t.Parallel()
 
 	owner := iamtest.NewTestUser()
-	exact := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) { tm.Slug = "acme" })
-	deleted := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+	exact := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) { tm.Slug = "acme" })
+	deleted := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) {
 		tm.Slug = "gone"
-		tm.Status = public.TeamDeleted
+		tm.Status = public.TenantDeleted
 	})
 	st := iamtest.NewMemStore()
-	st.Teams.SeedTeam(exact)
-	st.Teams.SeedTeam(deleted)
+	st.Tenants.SeedTenant(exact)
+	st.Tenants.SeedTenant(deleted)
 	for i := range 15 {
-		sub := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+		sub := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) {
 			tm.Slug = "acme-extra-" + string(rune('a'+i))
 		})
-		st.Teams.SeedTeam(sub)
+		st.Tenants.SeedTenant(sub)
 	}
 
 	var dir public.DirectoryReader = directory.New(directory.Deps{
 		SystemReader: &dbtest.FakeSystemReadRunner{},
-		Teams:        st.Teams,
+		Tenants:      st.Tenants,
 	})
 
-	hits, err := dir.ListTeamsBySlugsGlobal(t.Context(), []string{"  ACME ", "acme", "gone", "missing"})
+	hits, err := dir.ListTenantsBySlugsGlobal(t.Context(), []string{"  ACME ", "acme", "gone", "missing"})
 	if err != nil {
-		t.Fatalf("ListTeamsBySlugsGlobal: %v", err)
+		t.Fatalf("ListTenantsBySlugsGlobal: %v", err)
 	}
 	if len(hits) != 1 || hits[0].ID != exact.ID {
-		t.Fatalf("ListTeamsBySlugsGlobal = %+v, want only exact non-deleted team %s", hits, exact.ID)
+		t.Fatalf("ListTenantsBySlugsGlobal = %+v, want only exact non-deleted tenant %s", hits, exact.ID)
 	}
-	empty, err := dir.ListTeamsBySlugsGlobal(t.Context(), []string{"", "   "})
+	empty, err := dir.ListTenantsBySlugsGlobal(t.Context(), []string{"", "   "})
 	if err != nil || len(empty) != 0 {
-		t.Fatalf("ListTeamsBySlugsGlobal(blank) = (%+v, %v), want (nil, nil)", empty, err)
+		t.Fatalf("ListTenantsBySlugsGlobal(blank) = (%+v, %v), want (nil, nil)", empty, err)
 	}
 }

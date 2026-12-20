@@ -47,8 +47,8 @@ vi.mock('#shared/api/clients', () => ({
   siteClient: {
     getSiteMeta: mocks.getSiteMeta,
   },
-  teamClient: {
-    listMyTeams: vi.fn<() => Promise<unknown>>().mockResolvedValue({ items: [] }),
+  tenantClient: {
+    listMyTenants: vi.fn<() => Promise<unknown>>().mockResolvedValue({ items: [] }),
   },
 }));
 
@@ -72,7 +72,7 @@ function renderPanel() {
 
 function providerCategoryResolver(category: string): string | undefined {
   if (category === 'QUOTA_ALERTS') return 'Provider Quota Alerts';
-  if (category === 'TEAM') return 'Provider Team';
+  if (category === 'TENANT') return 'Provider Tenant';
   return undefined;
 }
 
@@ -83,7 +83,7 @@ function providerChannelResolver(channel: string): string | undefined {
 }
 
 function localCategoryResolver(category: string): string | undefined {
-  if (category === 'TEAM') return 'Local Team Override';
+  if (category === 'TENANT') return 'Local Tenant Override';
   return undefined;
 }
 
@@ -282,7 +282,7 @@ describe('NotificationsPanel localized categories and channels', () => {
           ],
         },
         {
-          category: 'TEAM',
+          category: 'TENANT',
           optOutPolicy: OptOutPolicy.CONFIGURABLE,
           channels: [
             { channel: 'in_app', enabled: true, defaultEnabled: true, inherited: true },
@@ -321,7 +321,7 @@ describe('NotificationsPanel localized categories and channels', () => {
 
     // Switch to Preferences tab and inspect localized categories and channels.
     fireEvent.click(screen.getByRole('tab', { name: en.notifications_preferencesTab() }));
-    expect(await screen.findByText(en.notifications_category_team())).toBeTruthy();
+    expect(await screen.findByText(en.notifications_category_tenant())).toBeTruthy();
     expect(screen.getByText(en.notifications_category_service_mandatory())).toBeTruthy();
     expect(screen.getAllByText(en.notifications_channel_in_app())).toHaveLength(2);
     expect(screen.getByText(en.notifications_channel_email())).toBeTruthy();
@@ -330,7 +330,7 @@ describe('NotificationsPanel localized categories and channels', () => {
     expect(screen.queryByText('in_app')).toBeNull();
     expect(screen.queryByText('email')).toBeNull();
     expect(screen.queryByText('push_mobile')).toBeNull();
-    expect(screen.queryByText('TEAM')).toBeNull();
+    expect(screen.queryByText('TENANT')).toBeNull();
 
     // Mandatory switches must visibly present disabled state and ignore clicks.
     const switches = screen.getAllByRole('switch');
@@ -344,18 +344,18 @@ describe('NotificationsPanel localized categories and channels', () => {
     }
     expect(mocks.updatePreferences).not.toHaveBeenCalled();
 
-    // Toggling the configurable TEAM / in_app switch must still submit raw wire codes.
-    const teamInAppSwitch = switches[2];
-    expect(teamInAppSwitch).toBeTruthy();
-    if (teamInAppSwitch) {
-      fireEvent.click(teamInAppSwitch);
+    // Toggling the configurable TENANT / in_app switch must still submit raw wire codes.
+    const tenantInAppSwitch = switches[2];
+    expect(tenantInAppSwitch).toBeTruthy();
+    if (tenantInAppSwitch) {
+      fireEvent.click(tenantInAppSwitch);
     }
 
     await waitFor(() => {
       expect(mocks.updatePreferences).toHaveBeenCalledWith({
         patches: [
           {
-            category: 'TEAM',
+            category: 'TENANT',
             channel: 'in_app',
             action: { case: 'enabled', value: false },
           },
@@ -368,7 +368,7 @@ describe('NotificationsPanel localized categories and channels', () => {
       setActiveLocale('zh-CN');
     });
     const zh = getMessages('zh-CN');
-    expect(await screen.findByText(zh.notifications_category_team())).toBeTruthy();
+    expect(await screen.findByText(zh.notifications_category_tenant())).toBeTruthy();
     expect(screen.getByText(zh.notifications_category_service_mandatory())).toBeTruthy();
     expect(screen.getAllByText(zh.notifications_channel_in_app())).toHaveLength(2);
     expect(screen.getByText(zh.notifications_channel_email())).toBeTruthy();
@@ -377,7 +377,7 @@ describe('NotificationsPanel localized categories and channels', () => {
       setActiveLocale('ja-JP');
     });
     const ja = getMessages('ja-JP');
-    expect(await screen.findByText(ja.notifications_category_team())).toBeTruthy();
+    expect(await screen.findByText(ja.notifications_category_tenant())).toBeTruthy();
     expect(screen.getByText(ja.notifications_category_service_mandatory())).toBeTruthy();
     expect(screen.getAllByText(ja.notifications_channel_in_app())).toHaveLength(2);
     expect(screen.getByText(ja.notifications_channel_email())).toBeTruthy();
@@ -401,7 +401,7 @@ describe('NotificationsPanel localized categories and channels', () => {
 
     // Preferences tab applies local override > PortalProviders > built-in OSS catalog.
     fireEvent.click(screen.getByRole('tab', { name: getMessages('en-US').notifications_preferencesTab() }));
-    expect(await screen.findByText('Local Team Override')).toBeTruthy();
+    expect(await screen.findByText('Local Tenant Override')).toBeTruthy();
     expect(screen.getByText('Local Email Override')).toBeTruthy();
     expect(screen.getByText('Provider Mobile Push')).toBeTruthy();
     expect(screen.getAllByText(getMessages('en-US').notifications_channel_in_app())).toHaveLength(2);

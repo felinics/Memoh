@@ -25,7 +25,7 @@ const (
 // GetUnreadCountRequest queries the unread personal inbox badge count for the authenticated user.
 type GetUnreadCountRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ScopeTeamId   *string                `protobuf:"bytes,1,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId *string                `protobuf:"bytes,1,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -60,9 +60,9 @@ func (*GetUnreadCountRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_notifications_v1_notification_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *GetUnreadCountRequest) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *GetUnreadCountRequest) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -116,7 +116,7 @@ func (x *GetUnreadCountResponse) GetUnreadCount() int64 {
 type ListInboxItemsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ReadState     ReadStateFilter        `protobuf:"varint,1,opt,name=read_state,json=readState,proto3,enum=memoh.notifications.v1.ReadStateFilter" json:"read_state,omitempty"`
-	ScopeTeamId   *string                `protobuf:"bytes,2,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId *string                `protobuf:"bytes,2,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	Categories    []string               `protobuf:"bytes,3,rep,name=categories,proto3" json:"categories,omitempty"`
 	Severities    []Severity             `protobuf:"varint,4,rep,packed,name=severities,proto3,enum=memoh.notifications.v1.Severity" json:"severities,omitempty"`
 	PageSize      int32                  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
@@ -162,9 +162,9 @@ func (x *ListInboxItemsRequest) GetReadState() ReadStateFilter {
 	return ReadStateFilter_READ_STATE_FILTER_UNSPECIFIED
 }
 
-func (x *ListInboxItemsRequest) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *ListInboxItemsRequest) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -351,7 +351,7 @@ func (x *MarkInboxItemReadResponse) GetItem() *InboxItem {
 // MarkAllInboxReadRequest marks all unread personal inbox items as read.
 type MarkAllInboxReadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ScopeTeamId   *string                `protobuf:"bytes,1,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId *string                `protobuf:"bytes,1,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -386,9 +386,9 @@ func (*MarkAllInboxReadRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_notifications_v1_notification_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *MarkAllInboxReadRequest) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *MarkAllInboxReadRequest) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -523,7 +523,7 @@ func (*DeleteInboxItemResponse) Descriptor() ([]byte, []int) {
 // GetPreferencesRequest queries effective notification preferences for the authenticated user.
 type GetPreferencesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ScopeTeamId   *string                `protobuf:"bytes,1,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId *string                `protobuf:"bytes,1,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -558,9 +558,9 @@ func (*GetPreferencesRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_notifications_v1_notification_proto_rawDescGZIP(), []int{10}
 }
 
-func (x *GetPreferencesRequest) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *GetPreferencesRequest) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -613,7 +613,7 @@ func (x *GetPreferencesResponse) GetPreferences() []*CategoryPreference {
 // UpdatePreferencesRequest applies atomic per-channel preference patches for the authenticated user.
 type UpdatePreferencesRequest struct {
 	state         protoimpl.MessageState    `protogen:"open.v1"`
-	ScopeTeamId   *string                   `protobuf:"bytes,1,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId *string                   `protobuf:"bytes,1,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	Patches       []*ChannelPreferencePatch `protobuf:"bytes,2,rep,name=patches,proto3" json:"patches,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -649,9 +649,9 @@ func (*UpdatePreferencesRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_notifications_v1_notification_proto_rawDescGZIP(), []int{12}
 }
 
-func (x *UpdatePreferencesRequest) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *UpdatePreferencesRequest) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -711,7 +711,7 @@ func (x *UpdatePreferencesResponse) GetPreferences() []*CategoryPreference {
 // ResetPreferencesRequest removes persisted preference overrides at the requested scope (all categories or one category).
 type ResetPreferencesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ScopeTeamId   *string                `protobuf:"bytes,1,opt,name=scope_team_id,json=scopeTeamId,proto3,oneof" json:"scope_team_id,omitempty"`
+	ScopeTenantId *string                `protobuf:"bytes,1,opt,name=scope_tenant_id,json=scopeTenantId,proto3,oneof" json:"scope_tenant_id,omitempty"`
 	Category      *string                `protobuf:"bytes,2,opt,name=category,proto3,oneof" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -747,9 +747,9 @@ func (*ResetPreferencesRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_notifications_v1_notification_proto_rawDescGZIP(), []int{14}
 }
 
-func (x *ResetPreferencesRequest) GetScopeTeamId() string {
-	if x != nil && x.ScopeTeamId != nil {
-		return *x.ScopeTeamId
+func (x *ResetPreferencesRequest) GetScopeTenantId() string {
+	if x != nil && x.ScopeTenantId != nil {
+		return *x.ScopeTenantId
 	}
 	return ""
 }
@@ -810,16 +810,16 @@ var File_memoh_notifications_v1_notification_proto protoreflect.FileDescriptor
 
 const file_memoh_notifications_v1_notification_proto_rawDesc = "" +
 	"\n" +
-	")memoh/notifications/v1/notification.proto\x12\x16memoh.notifications.v1\x1a\x1dmemoh/common/v1/options.proto\x1a\"memoh/notifications/v1/types.proto\"R\n" +
-	"\x15GetUnreadCountRequest\x12'\n" +
-	"\rscope_team_id\x18\x01 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01B\x10\n" +
-	"\x0e_scope_team_id\";\n" +
+	")memoh/notifications/v1/notification.proto\x12\x16memoh.notifications.v1\x1a\x1dmemoh/common/v1/options.proto\x1a\"memoh/notifications/v1/types.proto\"X\n" +
+	"\x15GetUnreadCountRequest\x12+\n" +
+	"\x0fscope_tenant_id\x18\x01 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01B\x12\n" +
+	"\x10_scope_tenant_id\";\n" +
 	"\x16GetUnreadCountResponse\x12!\n" +
-	"\funread_count\x18\x01 \x01(\x03R\vunreadCount\"\xb8\x02\n" +
+	"\funread_count\x18\x01 \x01(\x03R\vunreadCount\"\xbe\x02\n" +
 	"\x15ListInboxItemsRequest\x12F\n" +
 	"\n" +
-	"read_state\x18\x01 \x01(\x0e2'.memoh.notifications.v1.ReadStateFilterR\treadState\x12'\n" +
-	"\rscope_team_id\x18\x02 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01\x12\x1e\n" +
+	"read_state\x18\x01 \x01(\x0e2'.memoh.notifications.v1.ReadStateFilterR\treadState\x12+\n" +
+	"\x0fscope_tenant_id\x18\x02 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01\x12\x1e\n" +
 	"\n" +
 	"categories\x18\x03 \x03(\tR\n" +
 	"categories\x12@\n" +
@@ -828,8 +828,8 @@ const file_memoh_notifications_v1_notification_proto_rawDesc = "" +
 	"severities\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageTokenB\x10\n" +
-	"\x0e_scope_team_id\"\xa1\x01\n" +
+	"page_token\x18\x06 \x01(\tR\tpageTokenB\x12\n" +
+	"\x10_scope_tenant_id\"\xa1\x01\n" +
 	"\x16ListInboxItemsResponse\x127\n" +
 	"\x05items\x18\x01 \x03(\v2!.memoh.notifications.v1.InboxItemR\x05items\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12&\n" +
@@ -837,30 +837,30 @@ const file_memoh_notifications_v1_notification_proto_rawDesc = "" +
 	"\x18MarkInboxItemReadRequest\x12\x17\n" +
 	"\aitem_id\x18\x01 \x01(\tR\x06itemId\"R\n" +
 	"\x19MarkInboxItemReadResponse\x125\n" +
-	"\x04item\x18\x01 \x01(\v2!.memoh.notifications.v1.InboxItemR\x04item\"T\n" +
-	"\x17MarkAllInboxReadRequest\x12'\n" +
-	"\rscope_team_id\x18\x01 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01B\x10\n" +
-	"\x0e_scope_team_id\"=\n" +
+	"\x04item\x18\x01 \x01(\v2!.memoh.notifications.v1.InboxItemR\x04item\"Z\n" +
+	"\x17MarkAllInboxReadRequest\x12+\n" +
+	"\x0fscope_tenant_id\x18\x01 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01B\x12\n" +
+	"\x10_scope_tenant_id\"=\n" +
 	"\x18MarkAllInboxReadResponse\x12!\n" +
 	"\fmarked_count\x18\x01 \x01(\x03R\vmarkedCount\"1\n" +
 	"\x16DeleteInboxItemRequest\x12\x17\n" +
 	"\aitem_id\x18\x01 \x01(\tR\x06itemId\"\x19\n" +
-	"\x17DeleteInboxItemResponse\"R\n" +
-	"\x15GetPreferencesRequest\x12'\n" +
-	"\rscope_team_id\x18\x01 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01B\x10\n" +
-	"\x0e_scope_team_id\"f\n" +
+	"\x17DeleteInboxItemResponse\"X\n" +
+	"\x15GetPreferencesRequest\x12+\n" +
+	"\x0fscope_tenant_id\x18\x01 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01B\x12\n" +
+	"\x10_scope_tenant_id\"f\n" +
 	"\x16GetPreferencesResponse\x12L\n" +
-	"\vpreferences\x18\x01 \x03(\v2*.memoh.notifications.v1.CategoryPreferenceR\vpreferences\"\x9f\x01\n" +
-	"\x18UpdatePreferencesRequest\x12'\n" +
-	"\rscope_team_id\x18\x01 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01\x12H\n" +
-	"\apatches\x18\x02 \x03(\v2..memoh.notifications.v1.ChannelPreferencePatchR\apatchesB\x10\n" +
-	"\x0e_scope_team_id\"i\n" +
+	"\vpreferences\x18\x01 \x03(\v2*.memoh.notifications.v1.CategoryPreferenceR\vpreferences\"\xa5\x01\n" +
+	"\x18UpdatePreferencesRequest\x12+\n" +
+	"\x0fscope_tenant_id\x18\x01 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01\x12H\n" +
+	"\apatches\x18\x02 \x03(\v2..memoh.notifications.v1.ChannelPreferencePatchR\apatchesB\x12\n" +
+	"\x10_scope_tenant_id\"i\n" +
 	"\x19UpdatePreferencesResponse\x12L\n" +
-	"\vpreferences\x18\x01 \x03(\v2*.memoh.notifications.v1.CategoryPreferenceR\vpreferences\"\x82\x01\n" +
-	"\x17ResetPreferencesRequest\x12'\n" +
-	"\rscope_team_id\x18\x01 \x01(\tH\x00R\vscopeTeamId\x88\x01\x01\x12\x1f\n" +
-	"\bcategory\x18\x02 \x01(\tH\x01R\bcategory\x88\x01\x01B\x10\n" +
-	"\x0e_scope_team_idB\v\n" +
+	"\vpreferences\x18\x01 \x03(\v2*.memoh.notifications.v1.CategoryPreferenceR\vpreferences\"\x88\x01\n" +
+	"\x17ResetPreferencesRequest\x12+\n" +
+	"\x0fscope_tenant_id\x18\x01 \x01(\tH\x00R\rscopeTenantId\x88\x01\x01\x12\x1f\n" +
+	"\bcategory\x18\x02 \x01(\tH\x01R\bcategory\x88\x01\x01B\x12\n" +
+	"\x10_scope_tenant_idB\v\n" +
 	"\t_category\"h\n" +
 	"\x18ResetPreferencesResponse\x12L\n" +
 	"\vpreferences\x18\x01 \x03(\v2*.memoh.notifications.v1.CategoryPreferenceR\vpreferences2\x8c\n" +

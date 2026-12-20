@@ -60,7 +60,7 @@ func NewDeviceAuthorization(
 	userCode string,
 	clientName string,
 	scopes []string,
-	scopedTeamID *public.TeamID,
+	scopedTenantID *public.TenantID,
 	intervalSeconds int32,
 	lifetime time.Duration,
 	now time.Time,
@@ -75,8 +75,8 @@ func NewDeviceAuthorization(
 	if len(DeviceClientLabelPrefix+name+DeviceClientLabelSuffix) > maxDeviceClientLabelBytes || strings.ContainsFunc(name, unicode.IsControl) {
 		return nil, FieldError("client_name", apperr.ViolationInvalidFormat, "invalid client_name")
 	}
-	if scopedTeamID != nil && scopedTeamID.IsZero() {
-		return nil, FieldError("scoped_team_id", apperr.ViolationInvalidFormat, "valid scoped_team_id is required")
+	if scopedTenantID != nil && scopedTenantID.IsZero() {
+		return nil, FieldError("scoped_tenant_id", apperr.ViolationInvalidFormat, "valid scoped_tenant_id is required")
 	}
 	if intervalSeconds <= 0 {
 		return nil, FieldError("interval", apperr.ViolationMinValue, "positive poll interval is required")
@@ -96,7 +96,7 @@ func NewDeviceAuthorization(
 			UserCode:         userCode,
 			ClientName:       name,
 			Scopes:           scopes,
-			ScopedTeamID:     scopedTeamID,
+			ScopedTenantID:   scopedTenantID,
 			Interval:         intervalSeconds,
 			Status:           DeviceStatusPending,
 			ExpiresAt:        now.UTC().Add(lifetime),
@@ -142,8 +142,8 @@ func (d *DeviceAuthorization) CanInspect(now time.Time) error {
 	return nil
 }
 
-// Approve transitions a pending unexpired grant to APPROVED for the approving user and optional scoped team.
-func (d *DeviceAuthorization) Approve(approver public.UserID, scopedTeam *public.TeamID, now time.Time) error {
+// Approve transitions a pending unexpired grant to APPROVED for the approving user and optional scoped tenant.
+func (d *DeviceAuthorization) Approve(approver public.UserID, scopedTenant *public.TenantID, now time.Time) error {
 	if approver.IsZero() {
 		return FieldError("user_id", apperr.ViolationRequired, "approver user_id is required")
 	}
@@ -155,7 +155,7 @@ func (d *DeviceAuthorization) Approve(approver public.UserID, scopedTeam *public
 	d.Record.Status = DeviceStatusApproved
 	d.Record.ApprovedBy = &uid
 	d.Record.ApprovedAt = &approvedAt
-	d.Record.ScopedTeamID = scopedTeam
+	d.Record.ScopedTenantID = scopedTenant
 	return nil
 }
 

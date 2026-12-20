@@ -67,8 +67,8 @@ type SecurityAlertMail struct {
 	CancelURL crypto.Bearer
 }
 
-// TeamInvitationMail carries pure IAM intent for a team membership invitation email.
-type TeamInvitationMail struct {
+// TenantInvitationMail carries pure IAM intent for a tenant membership invitation email.
+type TenantInvitationMail struct {
 	// DedupKey uniquely identifies this invitation delivery attempt across retries.
 	DedupKey string
 	// RecipientUserID identifies the registered IAM user matching ToEmail, or nil for non-account invitees.
@@ -77,12 +77,12 @@ type TeamInvitationMail struct {
 	ToEmail string
 	// Locale is the preferred BCP-47 locale for message localization.
 	Locale string
-	// TeamName is the invited team display name.
-	TeamName string
+	// TenantName is the invited tenant display name.
+	TenantName string
 	// InviterName is the inviting member display name.
 	InviterName string
-	// ScopeTeamID identifies the inviting team for preference scoping.
-	ScopeTeamID uuid.UUID
+	// ScopeTenantID identifies the inviting tenant for preference scoping.
+	ScopeTenantID uuid.UUID
 	// ActionPath holds the bearer relative invitation acceptance path.
 	ActionPath crypto.Bearer
 }
@@ -96,6 +96,6 @@ type OutboundMailer interface {
 	PrepareEmailChangeConfirm(ctx context.Context, mail EmailChangeConfirmMail) (jobs.BatchItem, error)
 	// PrepareSecurityAlert prepares a critical River job item for a direct account security alert email.
 	PrepareSecurityAlert(ctx context.Context, mail SecurityAlertMail) (jobs.BatchItem, error)
-	// PrepareTeamInvitation prepares a standard River job item for a team membership invitation email.
-	PrepareTeamInvitation(ctx context.Context, mail TeamInvitationMail) (jobs.BatchItem, error)
+	// PrepareTenantInvitation prepares a standard River job item for a tenant membership invitation email.
+	PrepareTenantInvitation(ctx context.Context, mail TenantInvitationMail) (jobs.BatchItem, error)
 }

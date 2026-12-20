@@ -22,7 +22,7 @@ func TestRecorderInstrumentsRecordCountersAndHistograms(t *testing.T) {
 	ctx := t.Context()
 	rec.RecordAuthEvent(ctx, "iam.session.authenticated", metrics.OutcomeSuccess)
 	rec.RecordRateLimit(ctx, "iam:otp.send:ip", metrics.OutcomeRateLimited)
-	rec.RecordTeamLifecycle(ctx, "create", metrics.OutcomeSuccess)
+	rec.RecordTenantLifecycle(ctx, "create", metrics.OutcomeSuccess)
 	rec.RecordAuthnResult(ctx, metrics.AuthnMethodEmailOTP, public.AuthOutcomeAuthenticated, nil)
 	rec.RecordDevicePollAttempt(ctx, domain.PollActionPending, nil)
 	rec.RecordAccessResolve(ctx, "session", metrics.AccessOutcomeAllowed, "miss", 5*time.Millisecond)
@@ -31,7 +31,7 @@ func TestRecorderInstrumentsRecordCountersAndHistograms(t *testing.T) {
 	for _, want := range []string{
 		"iam.auth.events",
 		"iam.rate_limits",
-		"iam.team.lifecycle",
+		"iam.tenant.lifecycle",
 		"iam.authn.attempts",
 		"iam.access_resolve.outcomes",
 		"iam.access_resolve.duration",

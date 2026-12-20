@@ -126,7 +126,7 @@ func TestDocsPolicyFixtures(t *testing.T) {
 		"Self-hosted Memoh 2.0 platform with PostgreSQL 18",
 		"Generic OIDC provider (Keycloak, Okta, Zitadel)",
 		"Configure personal inbox templates and locale overrides",
-		"Operators can resend a pending team invitation",
+		"Operators can resend a pending tenant invitation",
 	} {
 		if match := findForbiddenOSSDocTerm(clean); match != "" {
 			t.Errorf("unexpected forbidden term %q in clean text %q", match, clean)

@@ -23,7 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/federation"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/webauthn"
@@ -49,14 +49,14 @@ var (
 	_ app.WorkerRegistrar         = (*Module)(nil)
 	_ app.FlagRegistrar           = (*Module)(nil)
 	_ app.FeatureProvider         = (*Module)(nil)
-	_ public.TeamReader           = (*Module)(nil)
+	_ public.TenantReader         = (*Module)(nil)
 	_ public.DirectoryReader      = (*Module)(nil)
 	_ public.EmailDirectoryReader = (*Module)(nil)
 	_ public.LifecycleReader      = (*Module)(nil)
 )
 
 type resolvedInfra struct {
-	teamTx     db.TeamTransactor
+	tenantTx   db.TenantTransactor
 	globalTx   db.GlobalTransactor
 	globalRead db.GlobalReader
 	globalExec db.GlobalExec
@@ -83,7 +83,7 @@ type serviceWiringDeps struct {
 }
 
 type wiredServices struct {
-	team       *team.Service
+	tenant     *tenant.Service
 	factor     *factor.Service
 	credential *credential.Service
 	identity   *identity.Service
@@ -127,7 +127,7 @@ type Dependencies struct {
 	Logger *slog.Logger
 	// Now optionally overrides the UTC clock (defaults to time.Now().UTC()).
 	Now func() time.Time
-	// Extension injects SPI team admission middlewares, signup admission hook, extra identity providers,
+	// Extension injects SPI tenant admission middlewares, signup admission hook, extra identity providers,
 	// permission contributors, and outbound transactional mailer.
 	Extension iamspi.Extension
 }
@@ -146,7 +146,7 @@ type Module struct {
 	clock                     shared.Clock
 	policy                    *shared.Policy
 	providers                 *iamspi.IdentityProviderRegistry
-	teamSvc                   *team.Service
+	tenantSvc                 *tenant.Service
 	credSvc                   *credential.Service
 	identitySvc               *identity.Service
 	federationSvc             *federation.Service
@@ -187,7 +187,7 @@ func New(cfg Config, deps Dependencies) *Module {
 	handlers := transport.New(transport.Services{
 		AuthIdentity: svcs.identity, AuthFactor: svcs.factor, AuthFederation: svcs.federation,
 		AccountIdentity: svcs.identity, AccountFactor: svcs.factor, AccountFederation: svcs.federation,
-		Team: svcs.team, Credential: svcs.credential,
+		Tenant: svcs.tenant, Credential: svcs.credential,
 		Authz: svcs.credential, Providers: providers,
 	}, transportOpts)
 
@@ -204,7 +204,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		clock:                     clock,
 		policy:                    policy,
 		providers:                 providers,
-		teamSvc:                   svcs.team,
+		tenantSvc:                 svcs.tenant,
 		credSvc:                   svcs.credential,
 		identitySvc:               svcs.identity,
 		federationSvc:             svcs.federation,
@@ -226,7 +226,7 @@ func resolveInfra(deps Dependencies) resolvedInfra {
 		negCache:  deps.NegativeCache,
 	}
 	if deps.Pool != nil {
-		out.teamTx = deps.Pool
+		out.tenantTx = deps.Pool
 		out.globalTx = deps.Pool
 		out.globalRead = deps.Pool
 		out.globalExec = deps.Pool
@@ -245,11 +245,11 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	ephemeral := redis.NewEphemeralStore(w.deps.Redis, redis.WithEphemeralClock(w.clock.Now))
 	ceremonies := store.NewCeremonyStore(ephemeral, w.clock.Now)
 
-	teamSvc := team.New(team.Deps{
-		Tx: w.infra.teamTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
-		Users: w.repos.Users, Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers, TeamPurge: w.repos.TeamPurge, Invitations: w.repos.Invitations,
+	tenantSvc := tenant.New(tenant.Deps{
+		Tx: w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
+		Users: w.repos.Users, Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers, TenantPurge: w.repos.TenantPurge, Invitations: w.repos.Invitations,
 		SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
-		Middlewares: w.deps.Extension.TeamMiddlewares, Sessions: w.sessions, Security: w.security,
+		Middlewares: w.deps.Extension.TenantMiddlewares, Sessions: w.sessions, Security: w.security,
 		Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
@@ -260,25 +260,25 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		Mailer: w.mailer, Rates: w.rates, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
 	credSvc := credential.New(credential.Deps{
-		Tx: w.infra.teamTx, GlobalTx: w.infra.globalTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
-		Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
-		SessionRepo: w.repos.Sessions, TeamAPIKeys: w.repos.TeamAPIKeys, PATs: w.repos.PATs, NegCache: w.infra.negCache,
+		Tx: w.infra.tenantTx, GlobalTx: w.infra.globalTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
+		Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
+		SessionRepo: w.repos.Sessions, TenantAPIKeys: w.repos.TenantAPIKeys, PATs: w.repos.PATs, NegCache: w.infra.negCache,
 		Sessions: w.sessions, Security: w.security, Policy: w.policy, Metrics: w.metrics, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
 	identitySvc := identity.New(identity.Deps{
-		Tx: w.infra.teamTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
+		Tx: w.infra.tenantTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
 		Users: w.repos.Users, LegalAcceptances: w.repos.LegalAcceptances, Passwords: w.repos.Passwords, InstanceState: w.repos.InstanceState,
-		Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
+		Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
 		SessionRepo: w.repos.Sessions, OTP: w.repos.OTP, OAuth: w.repos.OAuth, Ceremonies: ceremonies,
 		EmailChanges: w.repos.EmailChanges, Maintenance: w.repos.Maintenance,
-		Events: w.deps.Events, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TeamMiddlewares,
-		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
+		Events: w.deps.Events, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TenantMiddlewares,
+		TenantSvc: tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
 	fedSvc := federation.New(federation.Deps{
-		Users: w.repos.Users, Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
+		Users: w.repos.Users, Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
 		OAuth: w.repos.OAuth, DeviceAuth: w.repos.DeviceAuth, Ceremonies: ceremonies,
 		Providers: w.providers, FactorSvc: factorSvc, CredSvc: credSvc, IdentitySvc: identitySvc,
 		Sessions: w.sessions, Security: w.security, Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics,
@@ -286,15 +286,15 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	})
 	dirSvc := directory.New(directory.Deps{
 		SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader, GlobalTx: w.infra.globalTx,
-		Users: w.repos.Users, Teams: w.repos.Teams, TeamMembers: w.repos.TeamMembers,
-		TeamAPIKeys: w.repos.TeamAPIKeys, PATs: w.repos.PATs, DeviceAuth: w.repos.DeviceAuth,
+		Users: w.repos.Users, Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
+		TenantAPIKeys: w.repos.TenantAPIKeys, PATs: w.repos.PATs, DeviceAuth: w.repos.DeviceAuth,
 		SessionRepo: w.repos.Sessions, Passkeys: w.repos.Passkeys, MFA: w.repos.MFA,
 		EmailChanges: w.repos.EmailChanges, OTP: w.repos.OTP, InstanceState: w.repos.InstanceState,
 		Events: w.deps.Events, Mailer: w.mailer, Locale: w.deps.LocaleMatcher, TenancyMode: w.cfg.Tenancy.Mode,
 		NegCache: w.infra.negCache, Security: w.security,
 	})
 	return wiredServices{
-		team: teamSvc, factor: factorSvc, credential: credSvc,
+		tenant: tenantSvc, factor: factorSvc, credential: credSvc,
 		identity: identitySvc, federation: fedSvc, directory: dirSvc,
 	}
 }
@@ -321,8 +321,8 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 	cust := shared.CustomerSettings{
 		PublicBaseURL:             cfg.PublicBaseURL,
 		TenancyMode:               cfg.Tenancy.Mode,
-		SingleTenantTeamName:      cfg.Tenancy.SingleTenant.DefaultTeamName,
-		SingleTenantTeamSlug:      cfg.Tenancy.SingleTenant.DefaultTeamSlug,
+		SingleTenantName:          cfg.Tenancy.SingleTenant.DefaultTenantName,
+		SingleTenantSlug:          cfg.Tenancy.SingleTenant.DefaultTenantSlug,
 		Admission:                 cfg.Admission.Policy(),
 		RequireSignupConfirmation: cfg.Signup.RequireSignupConfirmation,
 		RequiredLegalDocuments:    cfg.Signup.LegalDocuments(),
@@ -336,7 +336,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		OTPTTL:                    time.Duration(cfg.OTPTTLMinutes) * time.Minute,
 		OTPMaxAttempts:            cfg.OTPMaxAttempts,
 		SessionTTL:                time.Duration(cfg.SessionTTLHours) * time.Hour,
-		TeamDeletionGrace:         time.Duration(cfg.TeamDeleteGraceDays) * shared.HoursPerDay * time.Hour,
+		TenantDeletionGrace:       time.Duration(cfg.TenantDeleteGraceDays) * shared.HoursPerDay * time.Hour,
 		PATDefaultTTL:             time.Duration(cfg.DefaultPATExpiryDays) * shared.HoursPerDay * time.Hour,
 		PATMaxTTL:                 time.Duration(cfg.MaxPATExpiryDays) * shared.HoursPerDay * time.Hour,
 		PATRotationGrace:          time.Duration(cfg.patRotationGraceMinutes()) * time.Minute,
@@ -347,7 +347,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		PreviousTOTPKeys:          sortedPreviousTOTPKeys(cfg.PreviousTOTPKeys),
 		TOTPKeyring:               buildTOTPKeyring(cfg),
 		StepUpWindow:              time.Duration(cfg.StepUpWindowMinutes) * time.Minute,
-		DefaultPersonalTeamName:   cfg.DefaultPersonalTeamName,
+		DefaultPersonalTenantName: cfg.DefaultPersonalTenantName,
 		DefaultPasskeyNickname:    cfg.DefaultPasskeyNickname,
 		InvitationTTL:             time.Duration(cfg.InvitationTTLHours) * time.Hour,
 		EmailChangeTTL:            time.Duration(cfg.EmailChangeTTLMinutes) * time.Minute,
@@ -355,9 +355,9 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		FirstFactorWindow:         time.Duration(cfg.FirstFactorWindowMinutes) * time.Minute,
 		FactorAlertTTL:            time.Duration(cfg.FactorAlertTTLHours) * time.Hour,
 		LoginPath:                 cfg.Routes.LoginPath,
-		TeamInvitePathPrefix:      cfg.Routes.TeamInvitePathPrefix,
+		TenantInvitePathPrefix:    cfg.Routes.TenantInvitePathPrefix,
 		EmailChangeCancelPath:     cfg.Routes.EmailChangeCancelPath,
-		MaxTeamsPerUser:           cfg.MaxTeamsPerUser,
+		MaxTenantsPerUser:         cfg.MaxTenantsPerUser,
 	}
 	rates := shared.RateLimitSettings{
 		PublicPerIP:    cfg.PublicRateLimitPerIP,
@@ -414,7 +414,7 @@ func (m *Module) CredentialResolver() public.CredentialResolver {
 }
 
 // HostAdminAdapter returns the same-transaction SPI adapter allowing an authorized host governance plane
-// to execute customer/team lifecycle mutations inside OSS IAM without cross-schema DML.
+// to execute customer/tenant lifecycle mutations inside OSS IAM without cross-schema DML.
 func (m *Module) HostAdminAdapter() iamspi.HostAdminAdapter {
 	return m.directorySvc
 }
@@ -473,7 +473,7 @@ func (m *Module) ValidatePrimaryAuth() error {
 	return errors.New("iam: at least one primary customer authentication method must be enabled (configure an outbound mailer for email_otp, enable iam.local_password, or configure a customer OAuth/OIDC provider)")
 }
 
-// NeedsInitialSetup reports whether a single_tenant deployment has not yet bootstrapped its initial owner and default team.
+// NeedsInitialSetup reports whether a single_tenant deployment has not yet bootstrapped its initial owner and default tenant.
 func (m *Module) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	if m == nil || m.identitySvc == nil {
 		return false, nil
@@ -481,12 +481,12 @@ func (m *Module) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	return m.identitySvc.NeedsInitialSetup(ctx)
 }
 
-// DefaultTeamID returns the unique default team UUID in single_tenant mode once initialized.
-func (m *Module) DefaultTeamID(ctx context.Context) (uuid.UUID, bool, error) {
+// DefaultTenantID returns the unique default tenant UUID in single_tenant mode once initialized.
+func (m *Module) DefaultTenantID(ctx context.Context) (uuid.UUID, bool, error) {
 	if m == nil || m.identitySvc == nil {
 		return uuid.Nil(), false, nil
 	}
-	return m.identitySvc.DefaultTeamID(ctx)
+	return m.identitySvc.DefaultTenantID(ctx)
 }
 
 // ResetPasswordByEmail replaces a customer's local password and revokes all active browser sessions.
@@ -508,14 +508,14 @@ func (m *Module) ResetUserMFAByEmail(ctx context.Context, email string) (public.
 	return m.directorySvc.ResetUserMFAByEmail(ctx, email, m.clock.Now())
 }
 
-// ForceTransferTeamOwnership transfers ownership of the team identified by teamRef (ID, slug, or empty
-// for the default team in single-tenant mode) to the active team member identified by newOwnerEmail.
-// Intended for operator CLI recovery workflows such as `memoh-oss transfer-team-owner`.
-func (m *Module) ForceTransferTeamOwnership(ctx context.Context, teamRef, newOwnerEmail string) (public.TeamOwnershipTransferResult, error) {
+// ForceTransferTenantOwnership transfers ownership of the tenant identified by tenantRef (ID, slug, or empty
+// for the default tenant in single-tenant mode) to the active tenant member identified by newOwnerEmail.
+// Intended for operator CLI recovery workflows such as `memoh-oss transfer-tenant-owner`.
+func (m *Module) ForceTransferTenantOwnership(ctx context.Context, tenantRef, newOwnerEmail string) (public.TenantOwnershipTransferResult, error) {
 	if m == nil || m.directorySvc == nil {
-		return public.TeamOwnershipTransferResult{}, shared.NotConfigured("directory service")
+		return public.TenantOwnershipTransferResult{}, shared.NotConfigured("directory service")
 	}
-	return m.directorySvc.ForceTransferTeamOwnershipByRef(ctx, teamRef, newOwnerEmail, m.clock.Now())
+	return m.directorySvc.ForceTransferTenantOwnershipByRef(ctx, tenantRef, newOwnerEmail, m.clock.Now())
 }
 
 // SiteFeatures implements app.FeatureProvider and reports the active customer-discoverable IAM capability identifiers.
@@ -530,7 +530,7 @@ func (m *Module) SiteFeatures() []string {
 		features = append(features, "iam.invite_link")
 	}
 	if m.tenancyMode == public.TenancyModeMulti {
-		features = append(features, "iam.multi_team")
+		features = append(features, "iam.multi_tenant")
 	}
 	if m.webAuthnEnabled {
 		features = append(features, "iam.passkey")
@@ -586,40 +586,40 @@ func (m *Module) ResolveAdmissionPolicy(ctx context.Context) public.AdmissionPol
 	return m.admissionPolicy
 }
 
-// GetTeamSummary retrieves both the Team record and its primary OWNER inside a single team-scoped FORCE RLS read transaction.
-func (m *Module) GetTeamSummary(ctx context.Context, teamID public.TeamID) (public.TeamSummary, error) {
-	return m.teamSvc.GetTeamSummary(ctx, teamID)
+// GetTenantSummary retrieves both the Tenant record and its primary OWNER inside a single tenant-scoped FORCE RLS read transaction.
+func (m *Module) GetTenantSummary(ctx context.Context, tenantID public.TenantID) (public.TenantSummary, error) {
+	return m.tenantSvc.GetTenantSummary(ctx, tenantID)
 }
 
-// TeamActiveChecker returns a read-only same-transaction SPI guard for peer domains to verify
-// team active status after acquiring the shared team lifecycle advisory lock.
-func (m *Module) TeamActiveChecker() iamspi.TeamActiveChecker {
-	return m.teamSvc
+// TenantActiveChecker returns a read-only same-transaction SPI guard for peer domains to verify
+// tenant active status after acquiring the shared tenant lifecycle advisory lock.
+func (m *Module) TenantActiveChecker() iamspi.TenantActiveChecker {
+	return m.tenantSvc
 }
 
-// GetTeamByIDGlobal retrieves any Team by ID.
-func (m *Module) GetTeamByIDGlobal(ctx context.Context, teamID public.TeamID) (public.Team, error) {
-	return m.teamSvc.GetTeamByIDGlobal(ctx, teamID)
+// GetTenantByIDGlobal retrieves any Tenant by ID.
+func (m *Module) GetTenantByIDGlobal(ctx context.Context, tenantID public.TenantID) (public.Tenant, error) {
+	return m.tenantSvc.GetTenantByIDGlobal(ctx, tenantID)
 }
 
-// ListTeamsByIDsGlobal batch-fetches teams by ID without N+1 queries.
-func (m *Module) ListTeamsByIDsGlobal(ctx context.Context, teamIDs []public.TeamID) (map[public.TeamID]public.Team, error) {
-	return m.teamSvc.ListTeamsByIDsGlobal(ctx, teamIDs)
+// ListTenantsByIDsGlobal batch-fetches tenants by ID without N+1 queries.
+func (m *Module) ListTenantsByIDsGlobal(ctx context.Context, tenantIDs []public.TenantID) (map[public.TenantID]public.Tenant, error) {
+	return m.tenantSvc.ListTenantsByIDsGlobal(ctx, tenantIDs)
 }
 
-// GetTeamPrimaryOwner returns the primary OWNER UserID for teamID.
-func (m *Module) GetTeamPrimaryOwner(ctx context.Context, teamID public.TeamID) (public.UserID, error) {
-	return m.teamSvc.GetTeamPrimaryOwner(ctx, teamID)
+// GetTenantPrimaryOwner returns the primary OWNER UserID for tenantID.
+func (m *Module) GetTenantPrimaryOwner(ctx context.Context, tenantID public.TenantID) (public.UserID, error) {
+	return m.tenantSvc.GetTenantPrimaryOwner(ctx, tenantID)
 }
 
-// IsTeamMember reports whether userID is an active member of an ACTIVE teamID.
-func (m *Module) IsTeamMember(ctx context.Context, teamID public.TeamID, userID public.UserID) (bool, error) {
-	return m.teamSvc.IsTeamMember(ctx, teamID, userID)
+// IsTenantMember reports whether userID is an active member of an ACTIVE tenantID.
+func (m *Module) IsTenantMember(ctx context.Context, tenantID public.TenantID, userID public.UserID) (bool, error) {
+	return m.tenantSvc.IsTenantMember(ctx, tenantID, userID)
 }
 
-// ListOwnedActiveTeams returns all non-deleted teams owned by ownerUserID using actor-scoped RLS.
-func (m *Module) ListOwnedActiveTeams(ctx context.Context, ownerUserID public.UserID) ([]public.Team, error) {
-	return m.teamSvc.ListOwnedActiveTeams(ctx, ownerUserID)
+// ListOwnedActiveTenants returns all non-deleted tenants owned by ownerUserID using actor-scoped RLS.
+func (m *Module) ListOwnedActiveTenants(ctx context.Context, ownerUserID public.UserID) ([]public.Tenant, error) {
+	return m.tenantSvc.ListOwnedActiveTenants(ctx, ownerUserID)
 }
 
 // GetUserByIDGlobal fetches a customer profile by UserID using the cross-tenant read handle.
@@ -642,22 +642,22 @@ func (m *Module) ListUsersByEmailsGlobal(ctx context.Context, emails []string) (
 	return m.directorySvc.ListUsersByEmailsGlobal(ctx, emails)
 }
 
-// SearchTeamsAdmin searches non-deleted teams by slug or display name on the cross-tenant read handle.
-func (m *Module) SearchTeamsAdmin(ctx context.Context, query string, limit int32) ([]public.Team, error) {
-	return m.directorySvc.SearchTeamsAdmin(ctx, query, limit)
+// SearchTenantsAdmin searches non-deleted tenants by slug or display name on the cross-tenant read handle.
+func (m *Module) SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]public.Tenant, error) {
+	return m.directorySvc.SearchTenantsAdmin(ctx, query, limit)
 }
 
-// ListTeamsBySlugsGlobal batch-fetches non-deleted teams matching slugs on the cross-tenant read handle.
-func (m *Module) ListTeamsBySlugsGlobal(ctx context.Context, slugs []string) ([]public.Team, error) {
-	return m.directorySvc.ListTeamsBySlugsGlobal(ctx, slugs)
+// ListTenantsBySlugsGlobal batch-fetches non-deleted tenants matching slugs on the cross-tenant read handle.
+func (m *Module) ListTenantsBySlugsGlobal(ctx context.Context, slugs []string) ([]public.Tenant, error) {
+	return m.directorySvc.ListTenantsBySlugsGlobal(ctx, slugs)
 }
 
-// GetTeamLifecycleState returns the authoritative secret-free lifecycle snapshot for teamID.
-func (m *Module) GetTeamLifecycleState(ctx context.Context, teamID public.TeamID) (public.TeamLifecycleState, error) {
+// GetTenantLifecycleState returns the authoritative secret-free lifecycle snapshot for tenantID.
+func (m *Module) GetTenantLifecycleState(ctx context.Context, tenantID public.TenantID) (public.TenantLifecycleState, error) {
 	if m == nil || m.identitySvc == nil {
-		return public.TeamLifecycleState{}, shared.NotConfigured("identity service")
+		return public.TenantLifecycleState{}, shared.NotConfigured("identity service")
 	}
-	return m.identitySvc.GetTeamLifecycleState(ctx, teamID)
+	return m.identitySvc.GetTenantLifecycleState(ctx, tenantID)
 }
 
 // GetUserLifecycleState returns the authoritative secret-free lifecycle snapshot for userID.
@@ -668,7 +668,7 @@ func (m *Module) GetUserLifecycleState(ctx context.Context, userID public.UserID
 	return m.identitySvc.GetUserLifecycleState(ctx, userID)
 }
 
-// RegisterPublic mounts customer-plane memoh.iam.v1 AuthService, AccountService, TeamService, and CredentialService procedures.
+// RegisterPublic mounts customer-plane memoh.iam.v1 AuthService, AccountService, TenantService, and CredentialService procedures.
 func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	m.handlers.RegisterPublic(reg, router)
 }
@@ -678,9 +678,9 @@ func (m *Module) RegisterInternal(reg *rpckit.ServiceRegistrar, router *httpkit.
 	m.handlers.RegisterInternal(reg, router)
 }
 
-// RegisterWorkers registers IAM's deferred team purge task and Type 2 periodic maintenance cleanup.
+// RegisterWorkers registers IAM's deferred tenant purge task and Type 2 periodic maintenance cleanup.
 func (m *Module) RegisterWorkers(reg *jobs.Registry) {
-	iamjobs.Register(reg, m.teamSvc, m.identitySvc, m.jobOpts)
+	iamjobs.Register(reg, m.tenantSvc, m.identitySvc, m.jobOpts)
 }
 
 // RegisterFlags registers IAM operational kill-switch definitions.

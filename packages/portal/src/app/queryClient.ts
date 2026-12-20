@@ -1,19 +1,19 @@
-import { apiRetryDelay, shouldRetryApiError, type ListMyTeamsResponse } from '@memoh/api-sdk';
+import { apiRetryDelay, shouldRetryApiError, type ListMyTenantsResponse } from '@memoh/api-sdk';
 import { MutationCache, QueryCache, QueryClient, onlineManager } from '@tanstack/react-query';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
-import { isTeamAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
+import { isTenantAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
-import { PORTAL_ROUTE_PATHS, TEAM_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
+import { PORTAL_ROUTE_PATHS, TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
-import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 
 const PUBLIC_AUTH_PREFIXES = [
   PORTAL_ROUTE_PATHS.login,
   '/signup',
-  TEAM_INVITE_PATH_PREFIX,
+  TENANT_INVITE_PATH_PREFIX,
   PORTAL_ROUTE_PATHS.settingsEmailChange,
 ] as const;
 
@@ -61,26 +61,26 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
   ensureOnlineManagerSync();
 
   let redirecting = false;
-  let lastRevokedTeamId: string | null = null;
+  let lastRevokedTenantId: string | null = null;
   let lastRevokedAt = 0;
   let client: QueryClient;
 
-  function handleTeamAccessRevoked(error: unknown) {
-    if (!isTeamAccessRevokedError(error)) return;
-    const activeTeamId = getActiveTeamId();
-    if (!activeTeamId) return;
-    const teams = client.getQueryData<ListMyTeamsResponse>(portalQueryKeys.myTeams)?.items;
-    const activeMembership = teams?.find((entry) => entry.team?.id === activeTeamId);
-    if (activeMembership?.team?.status?.toUpperCase() === 'PENDING_DELETION') {
+  function handleTenantAccessRevoked(error: unknown) {
+    if (!isTenantAccessRevokedError(error)) return;
+    const activeTenantId = getActiveTenantId();
+    if (!activeTenantId) return;
+    const tenants = client.getQueryData<ListMyTenantsResponse>(portalQueryKeys.myTenants)?.items;
+    const activeMembership = tenants?.find((entry) => entry.tenant?.id === activeTenantId);
+    if (activeMembership?.tenant?.status?.toUpperCase() === 'PENDING_DELETION') {
       return;
     }
     const now = Date.now();
-    if (lastRevokedTeamId === activeTeamId && now - lastRevokedAt < 5000) {
+    if (lastRevokedTenantId === activeTenantId && now - lastRevokedAt < 5000) {
       return;
     }
-    lastRevokedTeamId = activeTeamId;
+    lastRevokedTenantId = activeTenantId;
     lastRevokedAt = now;
-    void client.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
+    void client.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
   }
 
   function handleUnauthenticated(error: unknown) {
@@ -91,9 +91,9 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     if (redirecting) return;
 
     redirecting = true;
-    lastRevokedTeamId = null;
+    lastRevokedTenantId = null;
     lastRevokedAt = 0;
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     clearPendingMfaChallenge();
     resetLoginLocaleState('unauthenticated');
     setErrorTrackingPrincipal(null);
@@ -120,7 +120,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     queryCache: new QueryCache({
       onError(error) {
         handleUnauthenticated(error);
-        handleTeamAccessRevoked(error);
+        handleTenantAccessRevoked(error);
       },
     }),
     mutationCache: new MutationCache({

@@ -25,7 +25,7 @@ Follow these steps to start a 2-container instance:
    docker compose -f deploy/compose.yaml up -d
    ```
 
-3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default team (`Default Team`).
+3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default tenant (displayed as `Default Team` in the UI).
 
 4. Optionally, sign in from a terminal with the `memoh` CLI. See [CLI sign-in with memoh](authentication.md#cli-sign-in-with-memoh).
 
@@ -105,12 +105,12 @@ You can start with single-tenant private-network defaults and opt into multi-ten
 
 Review how tenancy and signup admission settings interact:
 
-- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default team, recorded in `public.iam_instance_state`, named `Default Team` (`iam.tenancy.single_tenant.default_team_name`) with slug `default` (`default_team_slug`).
-- Authenticated requests in single-tenant mode may omit `X-Memoh-Team-ID`. The server resolves requests to `default_team_id` under full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and membership checks, and rejects any foreign `team_id` with `PermissionDenied`.
-- Multi-team mutation RPCs (`CreateTeam`, `ScheduleTeamDeletion`, `RestoreTeam`, and `LeaveTeam`) return `iam.single_tenant_mode` while single-tenant mode is active.
-- After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_team_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default team as `MEMBER`.
+- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default tenant, recorded in `public.iam_instance_state`, with display name `Default Team` (`iam.tenancy.single_tenant.default_tenant_name`) and slug `default` (`default_tenant_slug`). The customer UI and `memoh team` CLI present tenants as teams.
+- Authenticated requests in single-tenant mode may omit `X-Memoh-Tenant-ID`. The server resolves requests to `default_tenant_id` under full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and membership checks, and rejects any foreign `tenant_id` with `PermissionDenied`.
+- Multi-tenant mutation RPCs (`CreateTenant`, `ScheduleTenantDeletion`, `RestoreTenant`, and `LeaveTenant`) return `iam.single_tenant_mode` while single-tenant mode is active.
+- After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_tenant_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default tenant as `MEMBER`.
 - Admission switches are static configuration. To change them, edit the YAML file or `MEMOH_IAM__ADMISSION__*` environment variables and restart `memoh-oss`. See [Signup admission](authentication.md#signup-admission).
-- Switch to `iam.tenancy.mode: multi_tenant` (or `MEMOH_IAM__TENANCY__MODE=multi_tenant`) at any time with zero data migration, because `default_team_id` is already a standard `public.iam_teams` row. Setting `max_teams_per_user > 0` is valid only in `multi_tenant` mode.
+- Switch to `iam.tenancy.mode: multi_tenant` (or `MEMOH_IAM__TENANCY__MODE=multi_tenant`) at any time with zero data migration, because `default_tenant_id` is already a standard `public.iam_tenants` row. Setting `max_tenants_per_user > 0` is valid only in `multi_tenant` mode.
 
 ### Transport security modes
 
@@ -131,7 +131,7 @@ Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared 
 
 `memoh-oss` loads configuration in four layers, where later layers override earlier ones:
 
-1. Built-in defaults (`env: production`, `security.transport_mode: private_network`, `iam.tenancy.mode: single_tenant`, `iam.admission.open_signup: false`, `iam.admission.allow_team_invite_signup: true`, `iam.local_password.enabled: true`, `internal_rpc.enabled: false`, empty `redis.addrs`).
+1. Built-in defaults (`env: production`, `security.transport_mode: private_network`, `iam.tenancy.mode: single_tenant`, `iam.admission.open_signup: false`, `iam.admission.allow_tenant_invite_signup: true`, `iam.local_password.enabled: true`, `internal_rpc.enabled: false`, empty `redis.addrs`).
 2. Optional YAML file passed with `-config`.
 3. `MEMOH_*` environment variables, using double underscores (`__`) to separate nested keys.
 4. `MEMOH_*_FILE` environment variables pointing to mounted secret files.
@@ -161,7 +161,7 @@ iam:
     mode: single_tenant # single_tenant | multi_tenant
   admission:
     open_signup: false
-    allow_team_invite_signup: true
+    allow_tenant_invite_signup: true
   local_password:
     enabled: true
 ```
@@ -227,7 +227,7 @@ For multi-tenant or high-assurance production deployments, split database access
 | Role | Config block | Purpose |
 | --- | --- | --- |
 | `role_migrator` | `migrator.dsn` | Schema DDL owner that runs Goose and River migrations on startup or in a dedicated init job. |
-| `role_app_tenant` | `db.dsn` | Public API connection pool constrained by transaction-local `app.team_id` and `app.actor_id` RLS policies. |
+| `role_app_tenant` | `db.dsn` | Public API connection pool constrained by transaction-local `app.tenant_id` and `app.actor_id` RLS policies. |
 | `role_worker` | `worker_db.dsn` | Background River workers (`domain_events`, `default`, `scheduler`, `maintenance`). |
 | `role_system_ro` | Granted `INHERIT FALSE` to `role_worker` (`NOLOGIN`) | Scoped `SET LOCAL ROLE role_system_ro` inside `READ ONLY` transactions for cross-tenant background scans and event consumers. Excludes `password_hash`. |
 
@@ -289,7 +289,7 @@ iam:
     mode: multi_tenant
   admission:
     open_signup: true
-    allow_team_invite_signup: true
+    allow_tenant_invite_signup: true
   local_password:
     enabled: false # set false when using OIDC, social OAuth, or host-injected OutboundMailer
   session_cookie_name: "__Host-memoh_sid"
@@ -361,5 +361,5 @@ Standard transactional migrations roll back automatically without leaving a dirt
 
 ## Next steps
 
-- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, team invitations, and the `memoh` CLI in [Authentication and access control](authentication.md).
+- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, tenant invitations, and the `memoh` CLI in [Authentication and access control](authentication.md).
 - Configure personal inbox preferences, plain-text templates, and locales in [Personal inbox, preferences, and localization](notifications-and-inbox.md).

@@ -27,8 +27,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
-// DefaultTeamHeader is the canonical HTTP request header selecting an explicit team scope.
-const DefaultTeamHeader = "X-Memoh-Team-ID"
+// DefaultTenantHeader is the canonical HTTP request header selecting an explicit tenant scope.
+const DefaultTenantHeader = "X-Memoh-Tenant-ID"
 
 const (
 	upgradeWebSocket = "websocket"
@@ -70,8 +70,8 @@ type EdgeConfig struct {
 	TrustedOrigins []string `json:"trusted_origins,omitzero"`
 	// TrustedProxyCIDRs lists reverse-proxy CIDR ranges allowed to supply X-Forwarded-For client IPs.
 	TrustedProxyCIDRs []string `json:"trusted_proxy_cidrs,omitzero" doc:"Reverse-proxy CIDR ranges trusted to supply X-Forwarded-For client IP hops"`
-	// TeamHeader overrides DefaultTeamHeader when selecting an explicit team scope.
-	TeamHeader string `json:"team_header,omitzero"`
+	// TenantHeader overrides DefaultTenantHeader when selecting an explicit tenant scope.
+	TenantHeader string `json:"tenant_header,omitzero"`
 	// AllowLocalPlainHTTP explicitly opts local loopback plain-HTTP development requests into LocalPlainHTTP metadata
 	// and non-Secure redirect cookie downgrade; forbidden outside development environments.
 	AllowLocalPlainHTTP bool `json:"allow_local_plain_http,omitzero" doc:"Allow loopback plain HTTP to downgrade Secure cookies in local development only"`
@@ -122,7 +122,7 @@ type edgeRuntime struct {
 
 // DefaultEdgeConfig returns a zero-trust EdgeConfig with no cross-origin browser exemptions.
 func DefaultEdgeConfig() EdgeConfig {
-	return EdgeConfig{TeamHeader: DefaultTeamHeader}
+	return EdgeConfig{TenantHeader: DefaultTenantHeader}
 }
 
 // WithCeremonyCookies attaches only preselected, short-lived ceremony values.
@@ -151,7 +151,7 @@ func RequestMetaFromContext(ctx context.Context) RequestMeta {
 	return meta
 }
 
-// RecordRoute stamps a matched low-cardinality route pattern (e.g. "/webhooks/provider" or "/memoh.iam.v1.TeamService/GetTeam")
+// RecordRoute stamps a matched low-cardinality route pattern (e.g. "/webhooks/provider" or "/memoh.iam.v1.TenantService/GetTenant")
 // onto the otelhttp metric Labeler, the edge HTTP server Span, and the canonical request WideEvent.
 func RecordRoute(ctx context.Context, method, routePattern string) {
 	if ctx == nil || routePattern == "" {

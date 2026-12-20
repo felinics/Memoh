@@ -34,11 +34,11 @@ type AuthHandler struct {
 func (h *AuthHandler) SendEmailOTP(ctx context.Context, req *iamv1.SendEmailOTPRequest) (*iamv1.SendEmailOTPResponse, error) {
 	meta := httpkit.RequestMetaFromContext(ctx)
 	out, err := h.identity.SendEmailOTP(ctx, public.SendEmailOTPInput{
-		Email:               req.GetEmail(),
-		TeamInvitationToken: req.GetTeamInvitationToken(),
-		SignupInviteCode:    req.GetSignupInviteCode(),
-		Locale:              req.GetLocale(),
-		ClientIP:            meta.ClientIP,
+		Email:                 req.GetEmail(),
+		TenantInvitationToken: req.GetTenantInvitationToken(),
+		SignupInviteCode:      req.GetSignupInviteCode(),
+		Locale:                req.GetLocale(),
+		ClientIP:              meta.ClientIP,
 	}, meta.AcceptLanguage)
 	if err != nil {
 		return nil, err
@@ -54,15 +54,15 @@ func (h *AuthHandler) VerifyEmailOTP(ctx context.Context, req *iamv1.VerifyEmail
 	meta := httpkit.RequestMetaFromContext(ctx)
 	challengeID, _ := public.ParseChallengeUUID(req.GetChallengeId()) // Invalid and unknown challenges share the service's generic failure.
 	out, err := h.identity.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
-		ChallengeID:         challengeID,
-		Email:               req.GetEmail(),
-		Code:                req.GetCode(),
-		TeamInvitationToken: req.GetTeamInvitationToken(),
-		SignupInviteCode:    req.GetSignupInviteCode(),
-		UserDisplayName:     req.GetUserDisplayName(),
-		TeamDisplayName:     req.GetTeamDisplayName(),
-		ClientIP:            meta.ClientIP,
-		UserAgent:           meta.UserAgent,
+		ChallengeID:           challengeID,
+		Email:                 req.GetEmail(),
+		Code:                  req.GetCode(),
+		TenantInvitationToken: req.GetTenantInvitationToken(),
+		SignupInviteCode:      req.GetSignupInviteCode(),
+		UserDisplayName:       req.GetUserDisplayName(),
+		TenantDisplayName:     req.GetTenantDisplayName(),
+		ClientIP:              meta.ClientIP,
+		UserAgent:             meta.UserAgent,
 	})
 	if err != nil {
 		return nil, err
@@ -103,15 +103,15 @@ func (h *AuthHandler) RegisterWithPassword(
 	req *iamv1.RegisterWithPasswordRequest,
 ) (*iamv1.RegisterWithPasswordResponse, error) {
 	out, err := h.identity.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
-		Email:               req.GetEmail(),
-		Password:            req.GetPassword(),
-		DisplayName:         req.GetDisplayName(),
-		TeamDisplayName:     req.GetTeamDisplayName(),
-		TeamInvitationToken: req.GetTeamInvitationToken(),
-		SignupInviteCode:    req.GetSignupInviteCode(),
-		Locale:              req.GetLocale(),
-		AcceptedAgreements:  fromProtoAcceptedLegalDocuments(req.GetAcceptedAgreements()),
-		Client:              loginClient(ctx),
+		Email:                 req.GetEmail(),
+		Password:              req.GetPassword(),
+		DisplayName:           req.GetDisplayName(),
+		TenantDisplayName:     req.GetTenantDisplayName(),
+		TenantInvitationToken: req.GetTenantInvitationToken(),
+		SignupInviteCode:      req.GetSignupInviteCode(),
+		Locale:                req.GetLocale(),
+		AcceptedAgreements:    fromProtoAcceptedLegalDocuments(req.GetAcceptedAgreements()),
+		Client:                loginClient(ctx),
 	})
 	if err != nil {
 		return nil, err
@@ -126,8 +126,8 @@ func (h *AuthHandler) RegisterWithPassword(
 		}
 		resp.Outcome = login.GetOutcome()
 		resp.User = login.GetUser()
-		resp.Teams = login.GetTeams()
-		resp.ActiveTeamId = login.GetActiveTeamId()
+		resp.Tenants = login.GetTenants()
+		resp.ActiveTenantId = login.GetActiveTenantId()
 	case public.AuthOutcomeWaitlistRequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
 	case public.AuthOutcomeInviteRequired:
@@ -161,8 +161,8 @@ func (h *AuthHandler) LoginWithPassword(
 		}
 		resp.Outcome = login.GetOutcome()
 		resp.User = login.GetUser()
-		resp.Teams = login.GetTeams()
-		resp.ActiveTeamId = login.GetActiveTeamId()
+		resp.Tenants = login.GetTenants()
+		resp.ActiveTenantId = login.GetActiveTenantId()
 	case public.AuthOutcomeMFARequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED
 		resp.MfaTicket = out.MFATicket
@@ -198,10 +198,10 @@ func (h *AuthHandler) FinishPasskeyLogin(ctx context.Context, req *iamv1.FinishP
 		return nil, err
 	}
 	return &iamv1.FinishPasskeyLoginResponse{
-		Outcome:      login.GetOutcome(),
-		User:         login.GetUser(),
-		Teams:        login.GetTeams(),
-		ActiveTeamId: login.GetActiveTeamId(),
+		Outcome:        login.GetOutcome(),
+		User:           login.GetUser(),
+		Tenants:        login.GetTenants(),
+		ActiveTenantId: login.GetActiveTenantId(),
 	}, nil
 }
 
@@ -229,8 +229,8 @@ func (h *AuthHandler) VerifyMFAChallenge(ctx context.Context, req *iamv1.VerifyM
 	return &iamv1.VerifyMFAChallengeResponse{
 		Outcome:                login.GetOutcome(),
 		User:                   login.GetUser(),
-		Teams:                  login.GetTeams(),
-		ActiveTeamId:           login.GetActiveTeamId(),
+		Tenants:                login.GetTenants(),
+		ActiveTenantId:         login.GetActiveTenantId(),
 		RecoveryCodesRemaining: out.RecoveryCodesRemaining,
 		UsedRecoveryCode:       out.UsedRecoveryCode,
 	}, nil
@@ -271,10 +271,10 @@ func (h *AuthHandler) FinishPasskeyMFAChallenge(ctx context.Context, req *iamv1.
 		clearMFATicketCookie(ctx, h.options)
 	}
 	return &iamv1.FinishPasskeyMFAChallengeResponse{
-		Outcome:      login.GetOutcome(),
-		User:         login.GetUser(),
-		Teams:        login.GetTeams(),
-		ActiveTeamId: login.GetActiveTeamId(),
+		Outcome:        login.GetOutcome(),
+		User:           login.GetUser(),
+		Tenants:        login.GetTenants(),
+		ActiveTenantId: login.GetActiveTenantId(),
 	}, nil
 }
 
@@ -293,15 +293,15 @@ func (h *AuthHandler) Logout(ctx context.Context, _ *iamv1.LogoutRequest) (*iamv
 
 // StartDeviceAuthorization returns the device code and browser verification links.
 func (h *AuthHandler) StartDeviceAuthorization(ctx context.Context, req *iamv1.StartDeviceAuthorizationRequest) (*iamv1.StartDeviceAuthorizationResponse, error) {
-	team, err := optionalTeamPtr(req.GetScopedTeamId())
+	tenant, err := optionalTenantPtr(req.GetScopedTenantId())
 	if err != nil {
 		return nil, err
 	}
 	out, err := h.federation.StartDeviceAuthorization(ctx, public.DeviceStartInput{
-		ClientName:   req.GetClientName(),
-		Scopes:       req.GetScopes(),
-		ScopedTeamID: team,
-		ClientIP:     httpkit.RequestMetaFromContext(ctx).ClientIP,
+		ClientName:     req.GetClientName(),
+		Scopes:         req.GetScopes(),
+		ScopedTenantID: tenant,
+		ClientIP:       httpkit.RequestMetaFromContext(ctx).ClientIP,
 	})
 	if err != nil {
 		return nil, err
@@ -337,8 +337,8 @@ func (h *AuthHandler) InspectDeviceAuthorization(ctx context.Context, req *iamv1
 		RequestedScopes: out.RequestedScopes,
 		ExpiresAt:       timestamppb.New(out.ExpiresAt),
 	}
-	if out.ScopedTeamID != nil {
-		msg.ScopedTeamId = out.ScopedTeamID.String()
+	if out.ScopedTenantID != nil {
+		msg.ScopedTenantId = out.ScopedTenantID.String()
 	}
 	return noStore(ctx, msg), nil
 }
@@ -349,11 +349,11 @@ func (h *AuthHandler) ApproveDeviceAuthorization(ctx context.Context, req *iamv1
 	if err != nil {
 		return nil, err
 	}
-	team, err := optionalTeamPtr(req.GetScopedTeamId())
+	tenant, err := optionalTenantPtr(req.GetScopedTenantId())
 	if err != nil {
 		return nil, err
 	}
-	if err := h.federation.ApproveDeviceAuthorization(ctx, actor, req.GetUserCode(), team, loginClient(ctx).ClientIP); err != nil {
+	if err := h.federation.ApproveDeviceAuthorization(ctx, actor, req.GetUserCode(), tenant, loginClient(ctx).ClientIP); err != nil {
 		return nil, err
 	}
 	return &iamv1.ApproveDeviceAuthorizationResponse{}, nil
@@ -408,7 +408,7 @@ func (h *AuthHandler) CompleteSignup(ctx context.Context, req *iamv1.CompleteSig
 	out, consumed, err := h.identity.CompleteSignup(ctx, public.CompleteSignupInput{
 		SignupTicket:       ticket,
 		DisplayName:        req.GetDisplayName(),
-		TeamDisplayName:    req.GetTeamDisplayName(),
+		TenantDisplayName:  req.GetTenantDisplayName(),
 		Locale:             req.GetLocale(),
 		AcceptedAgreements: fromProtoAcceptedLegalDocuments(req.GetAcceptedAgreements()),
 		Client:             loginClient(ctx),
@@ -430,8 +430,8 @@ func (h *AuthHandler) CompleteSignup(ctx context.Context, req *iamv1.CompleteSig
 		clearSignupTicketCookie(ctx, h.options)
 		resp.Outcome = login.GetOutcome()
 		resp.User = login.GetUser()
-		resp.Teams = login.GetTeams()
-		resp.ActiveTeamId = login.GetActiveTeamId()
+		resp.Tenants = login.GetTenants()
+		resp.ActiveTenantId = login.GetActiveTenantId()
 	case public.AuthOutcomeWaitlistRequired:
 		clearSignupTicketCookie(ctx, h.options)
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
@@ -460,13 +460,13 @@ func (h *AuthHandler) authenticatedLogin(ctx context.Context, out public.LoginRe
 	if out.Outcome != public.AuthOutcomeAuthenticated || out.User.ID.IsZero() || !public.IsSessionTokenShape(out.SessionToken) {
 		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid authenticated login result")
 	}
-	activeTeamID := activeTeamIDFromLogin(out)
-	backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTeamUUIDFromLogin(out))
+	activeTenantID := activeTenantIDFromLogin(out)
+	backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTenantUUIDFromLogin(out))
 	msg := &iamv1.VerifyEmailOTPResponse{
-		Outcome:      iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED,
-		User:         toProtoUser(out.User),
-		Teams:        mapItems(out.Teams, toProtoMembership),
-		ActiveTeamId: activeTeamID,
+		Outcome:        iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED,
+		User:           toProtoUser(out.User),
+		Tenants:        mapItems(out.Tenants, toProtoMembership),
+		ActiveTenantId: activeTenantID,
 	}
 	setNoStoreHeader(ctx)
 	setCustomerSessionCookie(ctx, h.options, out.SessionToken, out.Session.ExpiresAt)

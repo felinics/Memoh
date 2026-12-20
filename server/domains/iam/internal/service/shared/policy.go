@@ -12,10 +12,10 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-// Policy wraps IAM's SPI-driven open-set team role registry, account permissions,
-// suspended-team lifeline permissions, and active credential environment.
+// Policy wraps IAM's SPI-driven open-set tenant role registry, account permissions,
+// suspended-tenant lifeline permissions, and active credential environment.
 type Policy struct {
-	TeamRoles             *iamspi.TeamRolePolicy
+	TenantRoles           *iamspi.TenantRolePolicy
 	AccountPermissions    []authctx.Permission
 	SuspendedLifeline     []authctx.Permission
 	CredentialEnvironment string
@@ -27,40 +27,40 @@ func NewPolicy(contributors []iamspi.PermissionContributor, credEnv string) *Pol
 		credEnv = public.EnvLive
 	}
 	merged := iamspi.MergePermissionContributors(contributors...)
-	teamPolicy := buildTeamRolePolicy(merged)
+	tenantPolicy := buildTenantRolePolicy(merged)
 	var extraAccount, extraLifeline []authctx.Permission
 	if merged != nil {
 		extraAccount = merged.ExtraAccountPermissions()
 		extraLifeline = merged.SuspendedLifelinePermissions()
 	}
 	return &Policy{
-		TeamRoles:             teamPolicy,
+		TenantRoles:           tenantPolicy,
 		AccountPermissions:    appendUniquePermissions([]authctx.Permission{authctx.SelfRead}, extraAccount),
-		SuspendedLifeline:     appendUniquePermissions([]authctx.Permission{public.PermTeamRead, authctx.SelfRead}, extraLifeline),
+		SuspendedLifeline:     appendUniquePermissions([]authctx.Permission{public.PermTenantRead, authctx.SelfRead}, extraLifeline),
 		CredentialEnvironment: credEnv,
 	}
 }
 
-func buildTeamRolePolicy(merged iamspi.PermissionContributor) *iamspi.TeamRolePolicy {
-	teamPolicy, err := iamspi.NewTeamRolePolicy(
-		iamspi.TeamRoleSpec{Role: public.RoleOwner, Permissions: public.PermissionsForRole(public.RoleOwner), IsOwner: true},
-		iamspi.TeamRoleSpec{Role: public.RoleAdmin, Permissions: public.PermissionsForRole(public.RoleAdmin)},
-		iamspi.TeamRoleSpec{Role: public.RoleMember, Permissions: public.PermissionsForRole(public.RoleMember)},
+func buildTenantRolePolicy(merged iamspi.PermissionContributor) *iamspi.TenantRolePolicy {
+	tenantPolicy, err := iamspi.NewTenantRolePolicy(
+		iamspi.TenantRoleSpec{Role: public.RoleOwner, Permissions: public.PermissionsForRole(public.RoleOwner), IsOwner: true},
+		iamspi.TenantRoleSpec{Role: public.RoleAdmin, Permissions: public.PermissionsForRole(public.RoleAdmin)},
+		iamspi.TenantRoleSpec{Role: public.RoleMember, Permissions: public.PermissionsForRole(public.RoleMember)},
 	)
 	if err != nil {
-		panic(fmt.Sprintf("iam: init built-in team role policy: %v", err))
+		panic(fmt.Sprintf("iam: init built-in tenant role policy: %v", err))
 	}
 	if merged == nil {
-		return teamPolicy
+		return tenantPolicy
 	}
 	for _, role := range []public.Role{public.RoleOwner, public.RoleAdmin, public.RoleMember} {
-		if extra := merged.ExtraTeamPermissions(role); len(extra) > 0 {
-			if grantErr := teamPolicy.GrantPermissions(role, extra...); grantErr != nil {
-				panic(fmt.Sprintf("iam: grant extra team permissions for role %q: %v", role, grantErr))
+		if extra := merged.ExtraTenantPermissions(role); len(extra) > 0 {
+			if grantErr := tenantPolicy.GrantPermissions(role, extra...); grantErr != nil {
+				panic(fmt.Sprintf("iam: grant extra tenant permissions for role %q: %v", role, grantErr))
 			}
 		}
 	}
-	return teamPolicy
+	return tenantPolicy
 }
 
 func appendUniquePermissions(base, extra []authctx.Permission) []authctx.Permission {
@@ -87,37 +87,37 @@ func ResolveAdmissionPolicy(
 	return hook.EffectivePolicyTx(ctx, r, fallback)
 }
 
-// RolePermissions returns all permissions granted to team role (OSS + SPI extensions).
+// RolePermissions returns all permissions granted to tenant role (OSS + SPI extensions).
 func (p *Policy) RolePermissions(role public.Role) []authctx.Permission {
-	if p != nil && p.TeamRoles != nil {
-		return p.TeamRoles.Permissions(role)
+	if p != nil && p.TenantRoles != nil {
+		return p.TenantRoles.Permissions(role)
 	}
 	return public.PermissionsForRole(role)
 }
 
-// ValidTeamRole reports whether role is registered in the team role policy.
-func (p *Policy) ValidTeamRole(role public.Role) bool {
-	if p != nil && p.TeamRoles != nil {
-		return p.TeamRoles.Valid(role)
+// ValidTenantRole reports whether role is registered in the tenant role policy.
+func (p *Policy) ValidTenantRole(role public.Role) bool {
+	if p != nil && p.TenantRoles != nil {
+		return p.TenantRoles.Valid(role)
 	}
 	return role.Valid()
 }
 
 // IsOwnerRole reports whether role holds ownership semantics.
 func (p *Policy) IsOwnerRole(role public.Role) bool {
-	if p != nil && p.TeamRoles != nil {
-		return p.TeamRoles.IsOwnerRole(role)
+	if p != nil && p.TenantRoles != nil {
+		return p.TenantRoles.IsOwnerRole(role)
 	}
 	return role == public.RoleOwner
 }
 
-// OwnerRoles returns all registered team roles that hold ownership semantics (always including OWNER).
+// OwnerRoles returns all registered tenant roles that hold ownership semantics (always including OWNER).
 func (p *Policy) OwnerRoles() []string {
-	if p == nil || p.TeamRoles == nil {
+	if p == nil || p.TenantRoles == nil {
 		return []string{string(public.RoleOwner)}
 	}
 	var out []string
-	for _, spec := range p.TeamRoles.List() {
+	for _, spec := range p.TenantRoles.List() {
 		if spec.IsOwner {
 			out = append(out, string(spec.Role))
 		}
@@ -128,9 +128,9 @@ func (p *Policy) OwnerRoles() []string {
 	return out
 }
 
-// ValidOrdinaryTeamRole reports whether role is assignable via normal membership/invitation flows.
-func (p *Policy) ValidOrdinaryTeamRole(role public.Role) bool {
-	return p.ValidTeamRole(role) && !p.IsOwnerRole(role)
+// ValidOrdinaryTenantRole reports whether role is assignable via normal membership/invitation flows.
+func (p *Policy) ValidOrdinaryTenantRole(role public.Role) bool {
+	return p.ValidTenantRole(role) && !p.IsOwnerRole(role)
 }
 
 // AccountPerms returns a cloned slice of baseline account-scoped permissions (SelfRead + extensions).
@@ -141,7 +141,7 @@ func (p *Policy) AccountPerms() []authctx.Permission {
 	return slices.Clone(p.AccountPermissions)
 }
 
-// FilterSuspendedLifeline keeps only permissions permitted while a team is SUSPENDED.
+// FilterSuspendedLifeline keeps only permissions permitted while a tenant is SUSPENDED.
 func (p *Policy) FilterSuspendedLifeline(perms []authctx.Permission) []authctx.Permission {
 	var out []authctx.Permission
 	for _, perm := range perms {
@@ -152,16 +152,16 @@ func (p *Policy) FilterSuspendedLifeline(perms []authctx.Permission) []authctx.P
 	return out
 }
 
-// CheckMachinePermUpperBound enforces that machine credentials (PAT / TeamAPIKey) never exceed
+// CheckMachinePermUpperBound enforces that machine credentials (PAT / TenantAPIKey) never exceed
 // the scoped permissions embedded in their AuthContext (defense-in-depth).
 func (p *Policy) CheckMachinePermUpperBound(ctx context.Context, perm authctx.Permission) error {
 	ac, ok := authctx.FromContext(ctx)
 	if !ok {
 		return nil
 	}
-	if ac.CredentialKind == authctx.CredentialPAT || ac.CredentialKind == authctx.CredentialTeamAPIKey {
+	if ac.CredentialKind == authctx.CredentialPAT || ac.CredentialKind == authctx.CredentialTenantAPIKey {
 		if !slices.Contains(ac.Permissions, perm) {
-			return domain.TeamForbidden()
+			return domain.TenantForbidden()
 		}
 	}
 	return nil
@@ -176,7 +176,7 @@ func (p *Policy) ActiveCredentialEnvironment() string {
 }
 
 func (p *Policy) isLifeline(perm authctx.Permission) bool {
-	if perm == public.PermTeamRead || perm == authctx.SelfRead {
+	if perm == public.PermTenantRead || perm == authctx.SelfRead {
 		return true
 	}
 	if p == nil {

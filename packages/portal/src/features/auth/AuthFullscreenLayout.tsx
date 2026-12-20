@@ -13,7 +13,7 @@ export interface AuthFullscreenLayoutProps {
 
 /**
  * Full-screen responsive auth shell used by standalone secondary auth pages
- * (team invitations, device authorization, and email-change cancellation).
+ * (tenant invitations, device authorization, and email-change cancellation).
  * Mobile renders borderless edge-to-edge on bg-page; desktop centers a rounded surface card.
  */
 export function AuthFullscreenLayout({

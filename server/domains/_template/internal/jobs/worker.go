@@ -17,7 +17,7 @@ const (
 
 // SyncHandler processes asynchronous reconciliation for a single template item.
 type SyncHandler interface {
-	SyncItem(ctx context.Context, teamID, itemID uuid.UUID) error
+	SyncItem(ctx context.Context, tenantID, itemID uuid.UUID) error
 }
 
 // Register mounts template domain queues and guarded background tasks onto reg.
@@ -33,7 +33,7 @@ func Register(reg *kerneljobs.Registry, handler SyncHandler) {
 			Reason: "reference template sync is best-effort and idempotent",
 		},
 		Handle: func(ctx context.Context, job kerneljobs.Job[ports.SyncItemJobArgs]) error {
-			return handler.SyncItem(ctx, job.Args.TeamID, job.Args.ItemID)
+			return handler.SyncItem(ctx, job.Args.TenantID, job.Args.ItemID)
 		},
 	})
 }

@@ -10,7 +10,7 @@ const (
 	CodeNotFound = "template.not_found"
 	// CodeConflict indicates a state or uniqueness conflict on a template item.
 	CodeConflict = "template.conflict"
-	// CodeQuotaExceeded indicates the team has reached its template item quota.
+	// CodeQuotaExceeded indicates the tenant has reached its template item quota.
 	CodeQuotaExceeded = "template.quota_exceeded"
 	// CodeFeatureBlocked indicates the template feature flag is disabled for this caller.
 	CodeFeatureBlocked = "template.feature_disabled"

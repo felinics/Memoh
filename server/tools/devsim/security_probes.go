@@ -32,15 +32,15 @@ import (
 func stepVerifyNarrowPATDenial(
 	ctx context.Context,
 	c securityClients,
-	teamID string,
+	tenantID string,
 ) (stepTrace, error) {
 	start := time.Now()
 	createCtx, createInfo := connect.NewClientContext(ctx)
 	createInfo.RequestHeader().Set(httpkit.HeaderOrigin, simlib.DefaultOrigin)
 	created, err := c.cred.CreatePersonalAccessToken(createCtx, &iamv1.CreatePersonalAccessTokenRequest{
-		Name:         "devsim-sec-narrow-read",
-		ScopedTeamId: teamID,
-		Scopes:       []string{string(iampub.PermTeamRead)},
+		Name:           "devsim-sec-narrow-read",
+		ScopedTenantId: tenantID,
+		Scopes:         []string{string(iampub.PermTenantRead)},
 	})
 	if err != nil {
 		return stepTrace{}, fmt.Errorf("security CreatePersonalAccessToken: %w", err)
@@ -54,15 +54,15 @@ func stepVerifyNarrowPATDenial(
 
 	readCtx, readInfo := connect.NewClientContext(ctx)
 	readInfo.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer "+rawPAT)
-	readInfo.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
-	if _, err := c.machine.GetCurrentTeam(readCtx, &iamv1.GetCurrentTeamRequest{}); err != nil {
-		return stepTrace{}, fmt.Errorf("security narrow PAT GetCurrentTeam failed: %w", err)
+	readInfo.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
+	if _, err := c.machine.GetCurrentTenant(readCtx, &iamv1.GetCurrentTenantRequest{}); err != nil {
+		return stepTrace{}, fmt.Errorf("security narrow PAT GetCurrentTenant failed: %w", err)
 	}
 
 	mutCtx, mutInfo := connect.NewClientContext(ctx)
 	mutInfo.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer "+rawPAT)
-	mutInfo.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
-	_, mutErr := c.machine.CreateTeamInvitation(mutCtx, &iamv1.CreateTeamInvitationRequest{
+	mutInfo.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
+	_, mutErr := c.machine.CreateTenantInvitation(mutCtx, &iamv1.CreateTenantInvitationRequest{
 		Email: "sim-sec-pat-denied@dev.memoh.local",
 		Role:  string(iampub.RoleMember),
 	})
@@ -215,14 +215,14 @@ func stepVerifyNULByteRejected(ctx context.Context, acct iamv1connect.AccountSer
 
 func stepVerifyNegativeLimitRejected(
 	ctx context.Context,
-	teamClient iamv1connect.TeamServiceClient,
-	teamID string,
+	tenantClient iamv1connect.TenantServiceClient,
+	tenantID string,
 ) (stepTrace, error) {
 	start := time.Now()
 	callCtx, info := connect.NewClientContext(ctx)
-	info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
+	info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
 	info.RequestHeader().Set(httpkit.HeaderRequestID, simlib.SpoofedRequestID)
-	_, err := teamClient.ListTeamMembers(callCtx, &iamv1.ListTeamMembersRequest{PageSize: -1})
+	_, err := tenantClient.ListTenantMembers(callCtx, &iamv1.ListTenantMembersRequest{PageSize: -1})
 	detail, checkErr := simlib.RequireConnectViolation(err, info.ResponseHeader(), simlib.ConnectViolationCheck{
 		Label:            "negative pagination page_size",
 		Code:             connect.CodeInvalidArgument,
@@ -253,7 +253,7 @@ func stepVerifyFabricatedChannelRejected(
 	_, err := notifClient.UpdatePreferences(callCtx, &notifv1.UpdatePreferencesRequest{
 		Patches: []*notifv1.ChannelPreferencePatch{
 			{
-				Category: string(notifpub.CategoryTeam),
+				Category: string(notifpub.CategoryTenant),
 				Channel:  "evil_key",
 				Action:   &notifv1.ChannelPreferencePatch_Enabled{Enabled: true},
 			},

@@ -105,7 +105,7 @@ type PoolConfig struct {
 	// DisablePoolStats skips registering periodic pgxpool.Stat() OTel callbacks (useful for short-lived migration pools).
 	DisablePoolStats bool `json:"disable_pool_stats,omitzero"`
 	// ExtraResetGUCs lists additional domain-specific transaction-local PostgreSQL GUCs matching ^app\.[a-z][a-z0-9_]{1,62}$
-	// that are cleared on transaction entry and saved/restored across WithTeamScope transitions.
+	// that are cleared on transaction entry and saved/restored across WithTenantScope transitions.
 	ExtraResetGUCs []string `json:"extra_reset_gucs,omitzero"`
 	// TLSAllowTLS12 relaxes minimum TLS version from TLS 1.3 to TLS 1.2 for legacy PostgreSQL servers when TLS is negotiated.
 	TLSAllowTLS12 bool `json:"tls_allow_tls12,omitzero"`

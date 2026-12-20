@@ -24,62 +24,62 @@ const (
 )
 
 type forcedOwnershipTransferOutcome struct {
-	result       public.TeamOwnershipTransferResult
+	result       public.TenantOwnershipTransferResult
 	alertTargets []public.User
 	demotedIDs   []public.UserID
 }
 
-// ForceTransferTeamOwnershipTx implements iamspi.HostAdminAdapter.
-func (s *Service) ForceTransferTeamOwnershipTx(
+// ForceTransferTenantOwnershipTx implements iamspi.HostAdminAdapter.
+func (s *Service) ForceTransferTenantOwnershipTx(
 	ctx context.Context,
 	tx db.GlobalTx,
-	teamID public.TeamID,
+	tenantID public.TenantID,
 	newOwnerUserID public.UserID,
 	now time.Time,
-) (public.TeamOwnershipTransferResult, error) {
-	if s.users == nil || s.teams == nil || s.teamMembers == nil || s.security == nil {
-		return public.TeamOwnershipTransferResult{}, shared.NotConfigured("user, team, member, and security repositories")
+) (public.TenantOwnershipTransferResult, error) {
+	if s.users == nil || s.tenants == nil || s.tenantMembers == nil || s.security == nil {
+		return public.TenantOwnershipTransferResult{}, shared.NotConfigured("user, tenant, member, and security repositories")
 	}
-	if teamID.IsZero() {
-		return public.TeamOwnershipTransferResult{}, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+	if tenantID.IsZero() {
+		return public.TenantOwnershipTransferResult{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
 	if newOwnerUserID.IsZero() {
-		return public.TeamOwnershipTransferResult{}, domain.FieldError("user_id", apperr.ViolationRequired, "new owner user_id is required")
+		return public.TenantOwnershipTransferResult{}, domain.FieldError("user_id", apperr.ViolationRequired, "new owner user_id is required")
 	}
 	ts := now.UTC()
 	var outcome forcedOwnershipTransferOutcome
-	err := db.WithTeamScope(ctx, tx, teamID.UUID(), func(teamCtx context.Context, teamTx db.Tx) error {
+	err := db.WithTenantScope(ctx, tx, tenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
 		var scopeErr error
-		outcome, scopeErr = s.forceTransferTeamOwnershipScopedTx(teamCtx, teamTx, teamID, newOwnerUserID, ts)
+		outcome, scopeErr = s.forceTransferTenantOwnershipScopedTx(tenantCtx, tenantTx, tenantID, newOwnerUserID, ts)
 		return scopeErr
 	})
 	if err != nil {
-		return public.TeamOwnershipTransferResult{}, err
+		return public.TenantOwnershipTransferResult{}, err
 	}
 	if auditErr := s.recordForcedOwnershipTransferAlertsTx(
-		ctx, tx, teamID, outcome.result.PreviousOwnerUserID, newOwnerUserID, outcome.demotedIDs, outcome.alertTargets, ts,
+		ctx, tx, tenantID, outcome.result.PreviousOwnerUserID, newOwnerUserID, outcome.demotedIDs, outcome.alertTargets, ts,
 	); auditErr != nil {
-		return public.TeamOwnershipTransferResult{}, auditErr
+		return public.TenantOwnershipTransferResult{}, auditErr
 	}
 	return outcome.result, nil
 }
 
-func (s *Service) forceTransferTeamOwnershipScopedTx(
-	teamCtx context.Context,
-	teamTx db.Tx,
-	teamID public.TeamID,
+func (s *Service) forceTransferTenantOwnershipScopedTx(
+	tenantCtx context.Context,
+	tenantTx db.Tx,
+	tenantID public.TenantID,
 	newOwnerUserID public.UserID,
 	ts time.Time,
 ) (forcedOwnershipTransferOutcome, error) {
-	lockedUsers, err := s.lockForceTransferParticipantsTx(teamCtx, teamTx, teamID, newOwnerUserID)
+	lockedUsers, err := s.lockForceTransferParticipantsTx(tenantCtx, tenantTx, tenantID, newOwnerUserID)
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
-	team, err := s.teams.GetTeamForUpdate(teamCtx, teamTx, teamID)
+	tenant, err := s.tenants.GetTenantForUpdate(tenantCtx, tenantTx, tenantID)
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
-	members, err := s.teamMembers.ListTeamMembers(teamCtx, teamTx, teamID)
+	members, err := s.tenantMembers.ListTenantMembers(tenantCtx, tenantTx, tenantID)
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
@@ -93,20 +93,20 @@ func (s *Service) forceTransferTeamOwnershipScopedTx(
 	if err = domain.RehydrateUser(targetUser, domain.EnrolledFactors{}).RequireActive(); err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
-	demoted, promoted, prevOwner, evt, err := domain.RehydrateTeam(team, members).ForceTransferOwnership(newOwnerUserID, ts)
+	demoted, promoted, prevOwner, evt, err := domain.RehydrateTenant(tenant, members).ForceTransferOwnership(newOwnerUserID, ts)
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
-	newOwnerMember, demotedIDs, alertTargets, err := s.applyForcedOwnershipRoleChangesTx(teamCtx, teamTx, teamID, promoted, demoted, lockedUsers, targetUser)
+	newOwnerMember, demotedIDs, alertTargets, err := s.applyForcedOwnershipRoleChangesTx(tenantCtx, tenantTx, tenantID, promoted, demoted, lockedUsers, targetUser)
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
-	if err = s.publishTeamOwnershipTransferredTx(teamCtx, teamTx, teamID, evt); err != nil {
+	if err = s.publishTenantOwnershipTransferredTx(tenantCtx, tenantTx, tenantID, evt); err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
 	return forcedOwnershipTransferOutcome{
-		result: public.TeamOwnershipTransferResult{
-			Team:                team,
+		result: public.TenantOwnershipTransferResult{
+			Tenant:              tenant,
 			PreviousOwnerUserID: prevOwner,
 			NewOwner:            newOwnerMember,
 		},
@@ -115,36 +115,36 @@ func (s *Service) forceTransferTeamOwnershipScopedTx(
 	}, nil
 }
 
-func verifyCurrentOwnersLocked(members []public.TeamMember, lockedUsers map[public.UserID]public.User) error {
+func verifyCurrentOwnersLocked(members []public.TenantMember, lockedUsers map[public.UserID]public.User) error {
 	for _, m := range members {
 		if m.Role != public.RoleOwner {
 			continue
 		}
 		if _, ok := lockedUsers[m.UserID]; !ok {
-			return apperr.New(apperr.KindConflict, public.CodeTeamInvalidState, "team ownership changed concurrently; retry transfer")
+			return apperr.New(apperr.KindConflict, public.CodeTenantInvalidState, "tenant ownership changed concurrently; retry transfer")
 		}
 	}
 	return nil
 }
 
 func (s *Service) applyForcedOwnershipRoleChangesTx(
-	teamCtx context.Context,
-	teamTx db.Tx,
-	teamID public.TeamID,
-	promoted public.TeamMember,
-	demoted []public.TeamMember,
+	tenantCtx context.Context,
+	tenantTx db.Tx,
+	tenantID public.TenantID,
+	promoted public.TenantMember,
+	demoted []public.TenantMember,
 	lockedUsers map[public.UserID]public.User,
 	targetUser public.User,
-) (public.TeamMember, []public.UserID, []public.User, error) {
-	newOwnerMember, err := s.teamMembers.UpdateTeamMemberRole(teamCtx, teamTx, teamID, promoted.UserID, promoted.Role)
+) (public.TenantMember, []public.UserID, []public.User, error) {
+	newOwnerMember, err := s.tenantMembers.UpdateTenantMemberRole(tenantCtx, tenantTx, tenantID, promoted.UserID, promoted.Role)
 	if err != nil {
-		return public.TeamMember{}, nil, nil, err
+		return public.TenantMember{}, nil, nil, err
 	}
 	demotedIDs := make([]public.UserID, 0, len(demoted))
 	alertTargets := make([]public.User, 0, len(demoted)+1)
 	for _, prev := range demoted {
-		if _, demoteErr := s.teamMembers.UpdateTeamMemberRole(teamCtx, teamTx, teamID, prev.UserID, prev.Role); demoteErr != nil {
-			return public.TeamMember{}, nil, nil, demoteErr
+		if _, demoteErr := s.tenantMembers.UpdateTenantMemberRole(tenantCtx, tenantTx, tenantID, prev.UserID, prev.Role); demoteErr != nil {
+			return public.TenantMember{}, nil, nil, demoteErr
 		}
 		demotedIDs = append(demotedIDs, prev.UserID)
 		if u, found := lockedUsers[prev.UserID]; found && u.Status == public.UserActive {
@@ -155,18 +155,18 @@ func (s *Service) applyForcedOwnershipRoleChangesTx(
 	return newOwnerMember, demotedIDs, alertTargets, nil
 }
 
-func (s *Service) publishTeamOwnershipTransferredTx(
-	teamCtx context.Context,
-	teamTx db.Tx,
-	teamID public.TeamID,
-	evt public.TeamOwnershipTransferredV1,
+func (s *Service) publishTenantOwnershipTransferredTx(
+	tenantCtx context.Context,
+	tenantTx db.Tx,
+	tenantID public.TenantID,
+	evt public.TenantOwnershipTransferredV1,
 ) error {
 	if s.events == nil {
 		return nil
 	}
-	return s.events.PublishTx(teamCtx, teamTx, events.Envelope{
-		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamOwnershipTransferredV1,
-		Scope: events.ScopeTenant, TeamID: teamID.UUID(), Subject: teamID.String(), Time: evt.TransferredAt,
+	return s.events.PublishTx(tenantCtx, tenantTx, events.Envelope{
+		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTenantOwnershipTransferredV1,
+		Scope: events.ScopeTenant, TenantID: tenantID.UUID(), Subject: tenantID.String(), Time: evt.TransferredAt,
 		Data: evt,
 	})
 }
@@ -174,10 +174,10 @@ func (s *Service) publishTeamOwnershipTransferredTx(
 func (s *Service) lockForceTransferParticipantsTx(
 	ctx context.Context,
 	tx db.Tx,
-	teamID public.TeamID,
+	tenantID public.TenantID,
 	newOwnerUserID public.UserID,
 ) (map[public.UserID]public.User, error) {
-	initialMembers, err := s.teamMembers.ListTeamMembers(ctx, tx, teamID)
+	initialMembers, err := s.tenantMembers.ListTenantMembers(ctx, tx, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (s *Service) lockForceTransferParticipantsTx(
 		return strings.Compare(a.String(), b.String())
 	})
 	for _, uid := range userIDs {
-		if lockErr := s.teams.LockTeamOwner(ctx, tx, uid); lockErr != nil {
+		if lockErr := s.tenants.LockTenantOwner(ctx, tx, uid); lockErr != nil {
 			return nil, lockErr
 		}
 	}
@@ -206,7 +206,7 @@ func (s *Service) lockForceTransferParticipantsTx(
 		}
 		locked[uid] = user
 	}
-	if lockErr := s.teams.LockTeamLifecycle(ctx, tx, teamID); lockErr != nil {
+	if lockErr := s.tenants.LockTenantLifecycle(ctx, tx, tenantID); lockErr != nil {
 		return nil, lockErr
 	}
 	return locked, nil
@@ -215,7 +215,7 @@ func (s *Service) lockForceTransferParticipantsTx(
 func (s *Service) recordForcedOwnershipTransferAlertsTx(
 	ctx context.Context,
 	tx db.GlobalTx,
-	teamID public.TeamID,
+	tenantID public.TenantID,
 	prevOwnerID, newOwnerID public.UserID,
 	demotedIDs []public.UserID,
 	alertTargets []public.User,
@@ -238,23 +238,23 @@ func (s *Service) recordForcedOwnershipTransferAlertsTx(
 	if marshalErr != nil {
 		return apperr.Wrap(marshalErr, apperr.KindInternal, public.CodeStoreFailed, "failed to marshal ownership transfer audit metadata")
 	}
-	teamUUID := teamID.UUID()
+	tenantUUID := tenantID.UUID()
 	if err := s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
-		ID:            uuid.NewV7(),
-		OccurredAt:    ts,
-		ActorType:     shared.SecurityActorSystem,
-		ContextTeamID: &teamUUID,
-		Action:        shared.AuditTeamTransferOwnershipForced,
-		TargetType:    shared.AuditTargetTeam,
-		TargetID:      teamID.String(),
-		Outcome:       shared.SecurityOutcomeSuccess,
-		Metadata:      rawMeta,
+		ID:              uuid.NewV7(),
+		OccurredAt:      ts,
+		ActorType:       shared.SecurityActorSystem,
+		ContextTenantID: &tenantUUID,
+		Action:          shared.AuditTenantTransferOwnershipForced,
+		TargetType:      shared.AuditTargetTenant,
+		TargetID:        tenantID.String(),
+		Outcome:         shared.SecurityOutcomeSuccess,
+		Metadata:        rawMeta,
 	}); err != nil {
 		return err
 	}
 	for _, recipient := range alertTargets {
 		if alertErr := s.security.PublishSecurityAlert(
-			ctx, tx, recipient, uuid.NewV7(), public.SecurityAlertTeamOwnershipTransferred, "", "", ts,
+			ctx, tx, recipient, uuid.NewV7(), public.SecurityAlertTenantOwnershipTransferred, "", "", ts,
 		); alertErr != nil {
 			return alertErr
 		}
@@ -262,80 +262,80 @@ func (s *Service) recordForcedOwnershipTransferAlertsTx(
 	return nil
 }
 
-// ForceTransferTeamOwnershipByRef resolves a team (by ID, slug, or single-tenant default when empty)
-// and a target member by email, then executes ForceTransferTeamOwnershipTx in a single global transaction.
-func (s *Service) ForceTransferTeamOwnershipByRef(
+// ForceTransferTenantOwnershipByRef resolves a tenant (by ID, slug, or single-tenant default when empty)
+// and a target member by email, then executes ForceTransferTenantOwnershipTx in a single global transaction.
+func (s *Service) ForceTransferTenantOwnershipByRef(
 	ctx context.Context,
-	teamRef, newOwnerEmail string,
+	tenantRef, newOwnerEmail string,
 	now time.Time,
-) (public.TeamOwnershipTransferResult, error) {
+) (public.TenantOwnershipTransferResult, error) {
 	normEmail, err := domain.NormalizeEmail(newOwnerEmail)
 	if err != nil {
-		return public.TeamOwnershipTransferResult{}, err
+		return public.TenantOwnershipTransferResult{}, err
 	}
-	if s.globalTx == nil || s.users == nil || s.teams == nil {
-		return public.TeamOwnershipTransferResult{}, shared.NotConfigured("global transaction runner, user, and team repositories")
+	if s.globalTx == nil || s.users == nil || s.tenants == nil {
+		return public.TenantOwnershipTransferResult{}, shared.NotConfigured("global transaction runner, user, and tenant repositories")
 	}
-	var out public.TeamOwnershipTransferResult
+	var out public.TenantOwnershipTransferResult
 	err = s.globalTx.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		targetUser, findErr := s.users.GetUserByNormalizedEmail(txCtx, tx, normEmail)
 		if findErr != nil {
 			return findErr
 		}
-		teamID, resolveErr := s.resolveOperatorTeamIDTx(txCtx, tx, teamRef, targetUser.ID)
+		tenantID, resolveErr := s.resolveOperatorTenantIDTx(txCtx, tx, tenantRef, targetUser.ID)
 		if resolveErr != nil {
 			return resolveErr
 		}
 		var transferErr error
-		out, transferErr = s.ForceTransferTeamOwnershipTx(txCtx, tx, teamID, targetUser.ID, now)
+		out, transferErr = s.ForceTransferTenantOwnershipTx(txCtx, tx, tenantID, targetUser.ID, now)
 		return transferErr
 	})
 	if err != nil {
-		return public.TeamOwnershipTransferResult{}, err
+		return public.TenantOwnershipTransferResult{}, err
 	}
 	return out, nil
 }
 
-func (s *Service) resolveOperatorTeamIDTx(
+func (s *Service) resolveOperatorTenantIDTx(
 	ctx context.Context,
 	tx db.GlobalTx,
-	rawTeamRef string,
+	rawTenantRef string,
 	memberUserID public.UserID,
-) (public.TeamID, error) {
-	trimmed := strings.TrimSpace(rawTeamRef)
+) (public.TenantID, error) {
+	trimmed := strings.TrimSpace(rawTenantRef)
 	if trimmed == "" {
 		if s.tenancyMode != public.TenancyModeSingle {
-			return public.TeamID{}, domain.FieldError("team", apperr.ViolationRequired, "team ID or slug is required in multi-tenant mode")
+			return public.TenantID{}, domain.FieldError("tenant", apperr.ViolationRequired, "tenant ID or slug is required in multi-tenant mode")
 		}
 		if s.instanceState == nil {
-			return public.TeamID{}, shared.NotConfigured("instance state repository")
+			return public.TenantID{}, shared.NotConfigured("instance state repository")
 		}
 		state, ok, err := s.instanceState.GetInstanceState(ctx, tx)
 		if err != nil {
-			return public.TeamID{}, err
+			return public.TenantID{}, err
 		}
-		if !ok || state.DefaultTeamID.IsZero() {
-			return public.TeamID{}, domain.TeamNotFound()
+		if !ok || state.DefaultTenantID.IsZero() {
+			return public.TenantID{}, domain.TenantNotFound()
 		}
-		return state.DefaultTeamID, nil
+		return state.DefaultTenantID, nil
 	}
-	if parsed, err := public.ParseTeamID(trimmed); err == nil && !parsed.IsZero() {
+	if parsed, err := public.ParseTenantID(trimmed); err == nil && !parsed.IsZero() {
 		return parsed, nil
 	}
 	slug := strings.ToLower(trimmed)
-	var teams []public.Team
-	// Actor scope lets role_app_tenant resolve teams where the target member belongs without bypassing FORCE RLS.
+	var tenants []public.Tenant
+	// Actor scope lets role_app_tenant resolve tenants where the target member belongs without bypassing FORCE RLS.
 	if err := db.WithActorScope(ctx, tx, memberUserID.UUID(), func(actorCtx context.Context) error {
 		var listErr error
-		teams, listErr = s.teams.ListTeamsBySlugs(actorCtx, tx, []string{slug})
+		tenants, listErr = s.tenants.ListTenantsBySlugs(actorCtx, tx, []string{slug})
 		return listErr
 	}); err != nil {
-		return public.TeamID{}, err
+		return public.TenantID{}, err
 	}
-	if len(teams) == 0 {
-		return public.TeamID{}, domain.TeamNotFound()
+	if len(tenants) == 0 {
+		return public.TenantID{}, domain.TenantNotFound()
 	}
-	return teams[0].ID, nil
+	return tenants[0].ID, nil
 }
 
 // AdminChangeUserEmailTx implements iamspi.HostAdminAdapter.

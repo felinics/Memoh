@@ -28,7 +28,7 @@ const (
 
 	serviceNameAuth       = "AuthService"
 	serviceNameAccount    = "AccountService"
-	serviceNameTeam       = "TeamService"
+	serviceNameTenant     = "TenantService"
 	serviceNameCredential = "CredentialService"
 	serviceNameAuthz      = "AuthzService"
 )
@@ -62,7 +62,7 @@ type AuthFederationService interface {
 	FinishOAuth(ctx context.Context, in public.OAuthCallbackInput) (result public.OAuthLogin, consumed bool, err error)
 	StartDeviceAuthorization(ctx context.Context, in public.DeviceStartInput) (public.DeviceStart, error)
 	InspectDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) (public.DeviceDetails, error)
-	ApproveDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode string, overrideTeam *public.TeamID, clientIP string) error
+	ApproveDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode string, overrideTenant *public.TenantID, clientIP string) error
 	DenyDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) error
 	PollDeviceToken(ctx context.Context, rawDeviceCode, clientIP string) (public.IssuedPersonalAccessToken, error)
 }
@@ -108,35 +108,35 @@ type AccountFederationService interface {
 	UnlinkOAuthIdentity(ctx context.Context, actor public.SessionActor, providerName string) error
 }
 
-// TeamService is the narrow team sub-service contract used by TeamHandler.
-type TeamService interface {
-	GetCurrentTeam(ctx context.Context, teamID public.TeamID) (public.Team, public.Role, error)
-	ListMyTeams(ctx context.Context, in public.ListMyTeamsInput) (public.ListMyTeamsResult, error)
-	CreateTeam(ctx context.Context, in public.CreateTeamInput) (public.Membership, error)
-	UpdateTeam(ctx context.Context, in public.UpdateTeamInput) (public.Team, error)
-	ScheduleTeamDeletion(ctx context.Context, actor public.TeamActor) (public.Team, error)
-	RestoreTeam(ctx context.Context, actor public.TeamActor) (public.Team, error)
-	LeaveTeam(ctx context.Context, actor public.TeamActor) error
-	TransferOwnership(ctx context.Context, in public.TeamMemberInput) (public.TeamMember, error)
-	ListTeamMembers(ctx context.Context, in public.ListTeamMembersInput) (public.ListTeamMembersResult, error)
-	UpdateMemberRole(ctx context.Context, in public.UpdateMemberRoleInput) (public.TeamMember, error)
-	RemoveMember(ctx context.Context, in public.TeamMemberInput) error
-	CreateInvitation(ctx context.Context, in public.CreateTeamInvitationInput) (public.IssuedTeamInvitation, error)
-	ListInvitations(ctx context.Context, in public.ListTeamInvitationsInput) (public.ListTeamInvitationsResult, error)
-	ResendInvitation(ctx context.Context, in public.ResendTeamInvitationInput) (public.IssuedTeamInvitation, error)
-	RevokeInvitation(ctx context.Context, in public.RevokeTeamInvitationInput) (public.TeamInvitation, error)
-	InspectTeamInvitation(ctx context.Context, in public.InspectTeamInvitationInput) (public.TeamInvitationPreview, error)
-	AcceptTeamInvitation(ctx context.Context, in public.RespondTeamInvitationInput) (public.Membership, error)
-	DeclineTeamInvitation(ctx context.Context, in public.RespondTeamInvitationInput) error
+// TenantService is the narrow tenant sub-service contract used by TenantHandler.
+type TenantService interface {
+	GetCurrentTenant(ctx context.Context, tenantID public.TenantID) (public.Tenant, public.Role, error)
+	ListMyTenants(ctx context.Context, in public.ListMyTenantsInput) (public.ListMyTenantsResult, error)
+	CreateTenant(ctx context.Context, in public.CreateTenantInput) (public.Membership, error)
+	UpdateTenant(ctx context.Context, in public.UpdateTenantInput) (public.Tenant, error)
+	ScheduleTenantDeletion(ctx context.Context, actor public.TenantActor) (public.Tenant, error)
+	RestoreTenant(ctx context.Context, actor public.TenantActor) (public.Tenant, error)
+	LeaveTenant(ctx context.Context, actor public.TenantActor) error
+	TransferOwnership(ctx context.Context, in public.TenantMemberInput) (public.TenantMember, error)
+	ListTenantMembers(ctx context.Context, in public.ListTenantMembersInput) (public.ListTenantMembersResult, error)
+	UpdateMemberRole(ctx context.Context, in public.UpdateMemberRoleInput) (public.TenantMember, error)
+	RemoveMember(ctx context.Context, in public.TenantMemberInput) error
+	CreateInvitation(ctx context.Context, in public.CreateTenantInvitationInput) (public.IssuedTenantInvitation, error)
+	ListInvitations(ctx context.Context, in public.ListTenantInvitationsInput) (public.ListTenantInvitationsResult, error)
+	ResendInvitation(ctx context.Context, in public.ResendTenantInvitationInput) (public.IssuedTenantInvitation, error)
+	RevokeInvitation(ctx context.Context, in public.RevokeTenantInvitationInput) (public.TenantInvitation, error)
+	InspectTenantInvitation(ctx context.Context, in public.InspectTenantInvitationInput) (public.TenantInvitationPreview, error)
+	AcceptTenantInvitation(ctx context.Context, in public.RespondTenantInvitationInput) (public.Membership, error)
+	DeclineTenantInvitation(ctx context.Context, in public.RespondTenantInvitationInput) error
 }
 
 // CredentialService is the narrow credential sub-service contract used by CredentialHandler.
 type CredentialService interface {
 	GetGrantableScopes(ctx context.Context, in public.GetGrantableScopesInput) ([]string, error)
-	CreateTeamAPIKey(ctx context.Context, in public.CreateTeamAPIKeyInput) (public.IssuedTeamAPIKey, error)
-	ListTeamAPIKeys(ctx context.Context, in public.ListTeamAPIKeysInput) (public.ListTeamAPIKeysResult, error)
-	RotateTeamAPIKey(ctx context.Context, actor public.TeamActor, in public.RotateCredentialInput) (public.IssuedTeamAPIKey, error)
-	RevokeTeamAPIKey(ctx context.Context, actor public.TeamActor, id uuid.UUID) error
+	CreateTenantAPIKey(ctx context.Context, in public.CreateTenantAPIKeyInput) (public.IssuedTenantAPIKey, error)
+	ListTenantAPIKeys(ctx context.Context, in public.ListTenantAPIKeysInput) (public.ListTenantAPIKeysResult, error)
+	RotateTenantAPIKey(ctx context.Context, actor public.TenantActor, in public.RotateCredentialInput) (public.IssuedTenantAPIKey, error)
+	RevokeTenantAPIKey(ctx context.Context, actor public.TenantActor, id uuid.UUID) error
 	CreatePersonalAccessToken(ctx context.Context, in public.CreatePersonalAccessTokenInput) (public.IssuedPersonalAccessToken, error)
 	ListPersonalAccessTokens(ctx context.Context, in public.ListPersonalAccessTokensInput) (public.ListPersonalAccessTokensResult, error)
 	RotatePersonalAccessToken(ctx context.Context, user public.UserID, in public.RotateCredentialInput) (public.IssuedPersonalAccessToken, error)
@@ -156,7 +156,7 @@ type Services struct {
 	AccountIdentity   AccountIdentityService
 	AccountFactor     AccountFactorService
 	AccountFederation AccountFederationService
-	Team              TeamService
+	Tenant            TenantService
 	Credential        CredentialService
 	Authz             AuthzService
 	Providers         *iamspi.IdentityProviderRegistry
@@ -184,7 +184,7 @@ type Options struct {
 type Handlers struct {
 	Auth       *AuthHandler
 	Account    *AccountHandler
-	Team       *TeamHandler
+	Tenant     *TenantHandler
 	Credential *CredentialHandler
 	Authz      *AuthzHandler
 
@@ -198,7 +198,7 @@ func New(svcs Services, opts Options) *Handlers {
 	h := &Handlers{
 		Auth:       &AuthHandler{identity: svcs.AuthIdentity, factor: svcs.AuthFactor, federation: svcs.AuthFederation, options: opts},
 		Account:    &AccountHandler{identity: svcs.AccountIdentity, factor: svcs.AccountFactor, federation: svcs.AccountFederation, options: opts},
-		Team:       &TeamHandler{svc: svcs.Team},
+		Tenant:     &TenantHandler{svc: svcs.Tenant},
 		Credential: &CredentialHandler{svc: svcs.Credential},
 		Authz:      &AuthzHandler{svc: svcs.Authz, lifecycle: svcs.AuthIdentity},
 		oauth:      &customerOAuthRoutes{federation: svcs.AuthFederation, providers: svcs.Providers, options: opts},
@@ -223,8 +223,8 @@ func (h *Handlers) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.
 	reg.MountRouter(router, iamv1.File_memoh_iam_v1_account_proto.Services().ByName(serviceNameAccount), func(srv *connect.Server) {
 		iamv1connect.RegisterAccountServiceHandler(srv, h.Account)
 	})
-	reg.MountRouter(router, iamv1.File_memoh_iam_v1_team_proto.Services().ByName(serviceNameTeam), func(srv *connect.Server) {
-		iamv1connect.RegisterTeamServiceHandler(srv, h.Team)
+	reg.MountRouter(router, iamv1.File_memoh_iam_v1_tenant_proto.Services().ByName(serviceNameTenant), func(srv *connect.Server) {
+		iamv1connect.RegisterTenantServiceHandler(srv, h.Tenant)
 	})
 	reg.MountRouter(router, iamv1.File_memoh_iam_v1_credential_proto.Services().ByName(serviceNameCredential), func(srv *connect.Server) {
 		iamv1connect.RegisterCredentialServiceHandler(srv, h.Credential)

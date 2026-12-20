@@ -46,9 +46,9 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		{
 			SchemaName:    "public",
 			TableName:     "items",
-			IndexName:     "idx_items_team",
-			KeyDefs:       []string{"team_id"},
-			AllDefs:       []string{"team_id"},
+			IndexName:     "idx_items_tenant",
+			KeyDefs:       []string{"tenant_id"},
+			AllDefs:       []string{"tenant_id"},
 			KeyOptions:    []int16{optAscNullsLast},
 			KeyOpclasses:  []string{"2994"},
 			KeyCollations: []string{"0"},
@@ -57,9 +57,9 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		{
 			SchemaName:    "public",
 			TableName:     "items",
-			IndexName:     "idx_items_team_created",
-			KeyDefs:       []string{"team_id", "created_at"},
-			AllDefs:       []string{"team_id", "created_at"},
+			IndexName:     "idx_items_tenant_created",
+			KeyDefs:       []string{"tenant_id", "created_at"},
+			AllDefs:       []string{"tenant_id", "created_at"},
 			KeyOptions:    []int16{optAscNullsLast, optDescNullsFirst},
 			KeyOpclasses:  []string{"2994", "3128"},
 			KeyCollations: []string{"0", "0"},
@@ -103,10 +103,10 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		{
 			SchemaName:    "public",
 			TableName:     "items",
-			IndexName:     "idx_items_team_pending",
+			IndexName:     "idx_items_tenant_pending",
 			PredExpr:      "(status = 'PENDING'::text)",
-			KeyDefs:       []string{"team_id"},
-			AllDefs:       []string{"team_id"},
+			KeyDefs:       []string{"tenant_id"},
+			AllDefs:       []string{"tenant_id"},
 			KeyOptions:    []int16{optAscNullsLast},
 			KeyOpclasses:  []string{"2994"},
 			KeyCollations: []string{"0"},
@@ -116,10 +116,10 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		{
 			SchemaName:    "public",
 			TableName:     "items",
-			IndexName:     "idx_items_team_include_status",
-			KeyDefs:       []string{"team_id"},
+			IndexName:     "idx_items_tenant_include_status",
+			KeyDefs:       []string{"tenant_id"},
 			IncludeDefs:   []string{"status"},
-			AllDefs:       []string{"team_id", "status"},
+			AllDefs:       []string{"tenant_id", "status"},
 			KeyOptions:    []int16{optAscNullsLast},
 			KeyOpclasses:  []string{"2994"},
 			KeyCollations: []string{"0"},
@@ -129,9 +129,9 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		{
 			SchemaName:    "public",
 			TableName:     "orders",
-			IndexName:     "idx_a_orders_team",
-			KeyDefs:       []string{"team_id"},
-			AllDefs:       []string{"team_id"},
+			IndexName:     "idx_a_orders_tenant",
+			KeyDefs:       []string{"tenant_id"},
+			AllDefs:       []string{"tenant_id"},
 			KeyOptions:    []int16{optAscNullsLast},
 			KeyOpclasses:  []string{"2994"},
 			KeyCollations: []string{"0"},
@@ -140,10 +140,10 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		{
 			SchemaName:    "public",
 			TableName:     "orders",
-			IndexName:     "idx_z_orders_team_covering",
-			KeyDefs:       []string{"team_id"},
+			IndexName:     "idx_z_orders_tenant_covering",
+			KeyDefs:       []string{"tenant_id"},
 			IncludeDefs:   []string{"status"},
-			AllDefs:       []string{"team_id", "status"},
+			AllDefs:       []string{"tenant_id", "status"},
 			KeyOptions:    []int16{optAscNullsLast},
 			KeyOpclasses:  []string{"2994"},
 			KeyCollations: []string{"0"},
@@ -223,9 +223,9 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 	}
 	want := map[string]string{
 		"idx_items_id_created":            "items_pkey",
-		"idx_items_team":                  "idx_items_team_created",
+		"idx_items_tenant":                "idx_items_tenant_created",
 		"idx_items_created_desc":          "idx_items_created_asc_id_asc",
-		"idx_a_orders_team":               "idx_z_orders_team_covering",
+		"idx_a_orders_tenant":             "idx_z_orders_tenant_covering",
 		"uq_a_orders_code":                "uq_z_orders_code_covering",
 		"idx_profiles_handle_asc_created": "uq_profiles_handle",
 	}
@@ -254,16 +254,16 @@ func TestFindRedundantBTreeIndexesPostgres18Catalog(t *testing.T) {
 CREATE SCHEMA idx_hygiene_test;
 CREATE TABLE idx_hygiene_test.samples (
 	id UUID PRIMARY KEY,
-	team_id UUID NOT NULL,
+	tenant_id UUID NOT NULL,
 	nullable_code TEXT UNIQUE,
 	nonnull_code TEXT NOT NULL UNIQUE,
 	status TEXT NOT NULL,
 	created_at TIMESTAMPTZ NOT NULL
 );
 
--- Redundant: leading prefix of idx_samples_team_created.
-CREATE INDEX idx_samples_team ON idx_hygiene_test.samples (team_id);
-CREATE INDEX idx_samples_team_created ON idx_hygiene_test.samples (team_id, created_at DESC, id DESC);
+-- Redundant: leading prefix of idx_samples_tenant_created.
+CREATE INDEX idx_samples_tenant ON idx_hygiene_test.samples (tenant_id);
+CREATE INDEX idx_samples_tenant_created ON idx_hygiene_test.samples (tenant_id, created_at DESC, id DESC);
 
 -- Redundant: single-column NOT NULL UNIQUE already identifies at most 1 row.
 CREATE INDEX idx_samples_nonnull_code_created ON idx_hygiene_test.samples (nonnull_code, created_at DESC);
@@ -275,7 +275,7 @@ CREATE INDEX idx_samples_nullable_code_created ON idx_hygiene_test.samples (null
 CREATE INDEX idx_samples_nonnull_code_pattern ON idx_hygiene_test.samples (nonnull_code text_pattern_ops);
 
 -- Non-redundant: partial predicate differs from non-partial wider index.
-CREATE INDEX idx_samples_team_failed ON idx_hygiene_test.samples (team_id) WHERE status = 'FAILED';
+CREATE INDEX idx_samples_tenant_failed ON idx_hygiene_test.samples (tenant_id) WHERE status = 'FAILED';
 
 -- Non-redundant: mixed direction cannot be served by forward/backward scan of (created_at DESC, id DESC).
 CREATE INDEX idx_samples_created_desc_id_desc ON idx_hygiene_test.samples (created_at DESC, id DESC);
@@ -294,7 +294,7 @@ CREATE INDEX idx_samples_created_desc_id_asc ON idx_hygiene_test.samples (create
 		got[f.IndexName] = true
 	}
 	want := map[string]bool{
-		"idx_samples_team":                 true,
+		"idx_samples_tenant":               true,
 		"idx_samples_nonnull_code_created": true,
 	}
 	if len(got) != len(want) {

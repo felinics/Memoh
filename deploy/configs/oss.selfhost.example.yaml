@@ -23,7 +23,7 @@ iam:
     mode: single_tenant
   admission:
     open_signup: false
-    allow_team_invite_signup: true
+    allow_tenant_invite_signup: true
   local_password:
     enabled: true
   # Optional generic OIDC provider (Keycloak, Authelia, Pocket ID, Zitadel, etc.):

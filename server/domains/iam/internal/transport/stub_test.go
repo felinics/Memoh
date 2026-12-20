@@ -23,16 +23,16 @@ type stubTransportService struct {
 	transport.AccountIdentityService
 	transport.AccountFactorService
 	transport.AccountFederationService
-	transport.TeamService
+	transport.TenantService
 	transport.CredentialService
 	transport.AuthzService
 
 	users                  []public.User
-	teams                  map[public.TeamID]public.Team
+	tenants                map[public.TenantID]public.Tenant
 	stepUpExpiresAt        *time.Time
 	pendingChange          *public.PendingEmailChange
 	abortedChange          bool
-	resentInviteID         public.TeamInvitationID
+	resentInviteID         public.TenantInvitationID
 	inviteDeliveryMode     public.InvitationDeliveryMode
 	manualInvitePath       string
 	lastRegisterPWIn       public.RegisterWithPasswordInput
@@ -43,11 +43,11 @@ type stubTransportService struct {
 	mfaStatus              public.MFAStatus
 	passkeyRecoveryCodes   []string
 	declinedToken          string
-	lastMyTeamsIn          public.ListMyTeamsInput
+	lastMyTenantsIn        public.ListMyTenantsInput
 	lastSessionsIn         public.ListSessionsInput
-	lastMembersIn          public.ListTeamMembersInput
-	lastInvitesIn          public.ListTeamInvitationsInput
-	lastTeamKeysIn         public.ListTeamAPIKeysInput
+	lastMembersIn          public.ListTenantMembersInput
+	lastInvitesIn          public.ListTenantInvitationsInput
+	lastTenantKeysIn       public.ListTenantAPIKeysInput
 	lastPATsIn             public.ListPersonalAccessTokensInput
 	lastGrantableIn        public.GetGrantableScopesInput
 	grantableScopes        []string
@@ -211,14 +211,14 @@ func (s *stubTransportService) ConfirmEmailChange(_ context.Context, _ public.Se
 	return public.RotatedSession{Token: "rotated", ExpiresAt: time.Now().UTC().Add(time.Hour)}, nil
 }
 
-func (s *stubTransportService) RotateTeamAPIKey(_ context.Context, actor public.TeamActor, in public.RotateCredentialInput) (public.IssuedTeamAPIKey, error) {
-	return public.IssuedTeamAPIKey{
-		Key:   public.TeamAPIKey{ID: uuid.NewV7(), TeamID: actor.TeamID, CreatedByUserID: actor.ActorID, RotatedFromID: &in.ID, CreatedAt: time.Now().UTC()},
+func (s *stubTransportService) RotateTenantAPIKey(_ context.Context, actor public.TenantActor, in public.RotateCredentialInput) (public.IssuedTenantAPIKey, error) {
+	return public.IssuedTenantAPIKey{
+		Key:   public.TenantAPIKey{ID: uuid.NewV7(), TenantID: actor.TenantID, CreatedByUserID: actor.ActorID, RotatedFromID: &in.ID, CreatedAt: time.Now().UTC()},
 		Token: "mc_tk_live_rotated",
 	}, nil
 }
 
-func (s *stubTransportService) RevokeTeamAPIKey(_ context.Context, _ public.TeamActor, _ uuid.UUID) error {
+func (s *stubTransportService) RevokeTenantAPIKey(_ context.Context, _ public.TenantActor, _ uuid.UUID) error {
 	return nil
 }
 
@@ -281,24 +281,24 @@ func (s *stubTransportService) CancelEmailChange(_ context.Context, token, _ str
 	return s.cancelErr
 }
 
-func (s *stubTransportService) CreateTeam(_ context.Context, in public.CreateTeamInput) (public.Membership, error) {
+func (s *stubTransportService) CreateTenant(_ context.Context, in public.CreateTenantInput) (public.Membership, error) {
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-	tm := public.Team{
-		ID:          public.NewTeamID(),
+	tm := public.Tenant{
+		ID:          public.NewTenantID(),
 		Slug:        in.Slug,
 		DisplayName: in.DisplayName,
 		CreatedBy:   in.OwnerID,
-		Status:      public.TeamActive,
+		Status:      public.TenantActive,
 		CreatedAt:   now,
 	}
-	if s.teams == nil {
-		s.teams = make(map[public.TeamID]public.Team)
+	if s.tenants == nil {
+		s.tenants = make(map[public.TenantID]public.Tenant)
 	}
-	s.teams[tm.ID] = tm
+	s.tenants[tm.ID] = tm
 	return public.Membership{
-		Team: tm,
-		Member: public.TeamMember{
-			TeamID:   tm.ID,
+		Tenant: tm,
+		Member: public.TenantMember{
+			TenantID: tm.ID,
 			UserID:   in.OwnerID,
 			Role:     public.RoleOwner,
 			JoinedAt: now,
@@ -306,10 +306,10 @@ func (s *stubTransportService) CreateTeam(_ context.Context, in public.CreateTea
 	}, nil
 }
 
-func (s *stubTransportService) GetCurrentTeam(_ context.Context, teamID public.TeamID) (public.Team, public.Role, error) {
-	tm, ok := s.teams[teamID]
+func (s *stubTransportService) GetCurrentTenant(_ context.Context, tenantID public.TenantID) (public.Tenant, public.Role, error) {
+	tm, ok := s.tenants[tenantID]
 	if !ok {
-		return public.Team{}, "", apperr.New(apperr.KindNotFound, public.CodeTeamNotFound, "team not found")
+		return public.Tenant{}, "", apperr.New(apperr.KindNotFound, public.CodeTenantNotFound, "tenant not found")
 	}
 	return tm, public.RoleOwner, nil
 }
@@ -330,26 +330,26 @@ func (s *stubTransportService) ListSessions(_ context.Context, in public.ListSes
 	}, nil
 }
 
-func (s *stubTransportService) ListMyTeams(_ context.Context, in public.ListMyTeamsInput) (public.ListMyTeamsResult, error) {
-	s.lastMyTeamsIn = in
-	out := make([]public.Membership, 0, len(s.teams))
-	for _, tm := range s.teams {
+func (s *stubTransportService) ListMyTenants(_ context.Context, in public.ListMyTenantsInput) (public.ListMyTenantsResult, error) {
+	s.lastMyTenantsIn = in
+	out := make([]public.Membership, 0, len(s.tenants))
+	for _, tm := range s.tenants {
 		out = append(out, public.Membership{
-			Team:   tm,
-			Member: public.TeamMember{TeamID: tm.ID, UserID: in.ActorID, Role: public.RoleOwner, JoinedAt: tm.CreatedAt},
+			Tenant: tm,
+			Member: public.TenantMember{TenantID: tm.ID, UserID: in.ActorID, Role: public.RoleOwner, JoinedAt: tm.CreatedAt},
 		})
 	}
-	return public.ListMyTeamsResult{
+	return public.ListMyTenantsResult{
 		Items:         out,
-		NextPageToken: "next-teams",
-		PrevPageToken: "prev-teams",
+		NextPageToken: "next-tenants",
+		PrevPageToken: "prev-tenants",
 	}, nil
 }
 
-func (s *stubTransportService) UpdateTeam(_ context.Context, in public.UpdateTeamInput) (public.Team, error) {
-	tm, ok := s.teams[in.TeamID]
+func (s *stubTransportService) UpdateTenant(_ context.Context, in public.UpdateTenantInput) (public.Tenant, error) {
+	tm, ok := s.tenants[in.TenantID]
 	if !ok {
-		return public.Team{}, apperr.New(apperr.KindNotFound, public.CodeTeamNotFound, "team not found")
+		return public.Tenant{}, apperr.New(apperr.KindNotFound, public.CodeTenantNotFound, "tenant not found")
 	}
 	if in.DisplayName != nil {
 		tm.DisplayName = *in.DisplayName
@@ -357,20 +357,20 @@ func (s *stubTransportService) UpdateTeam(_ context.Context, in public.UpdateTea
 	if in.Slug != nil {
 		tm.Slug = *in.Slug
 	}
-	s.teams[in.TeamID] = tm
+	s.tenants[in.TenantID] = tm
 	return tm, nil
 }
 
-func (s *stubTransportService) TransferOwnership(_ context.Context, in public.TeamMemberInput) (public.TeamMember, error) {
+func (s *stubTransportService) TransferOwnership(_ context.Context, in public.TenantMemberInput) (public.TenantMember, error) {
 	s.transferCalls++
-	return public.TeamMember{TeamID: in.TeamID, UserID: in.UserID, Role: public.RoleOwner, JoinedAt: time.Now().UTC()}, nil
+	return public.TenantMember{TenantID: in.TenantID, UserID: in.UserID, Role: public.RoleOwner, JoinedAt: time.Now().UTC()}, nil
 }
 
-func (s *stubTransportService) ListTeamMembers(_ context.Context, in public.ListTeamMembersInput) (public.ListTeamMembersResult, error) {
+func (s *stubTransportService) ListTenantMembers(_ context.Context, in public.ListTenantMembersInput) (public.ListTenantMembersResult, error) {
 	s.lastMembersIn = in
-	return public.ListTeamMembersResult{
-		Items: []public.TeamMember{{
-			TeamID: in.TeamID, UserID: in.ActorID, Role: public.RoleOwner,
+	return public.ListTenantMembersResult{
+		Items: []public.TenantMember{{
+			TenantID: in.TenantID, UserID: in.ActorID, Role: public.RoleOwner,
 			JoinedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 			Email:    "ada@memoh.ai", DisplayName: "Ada Lovelace", UserStatus: public.UserActive,
 		}},
@@ -379,16 +379,16 @@ func (s *stubTransportService) ListTeamMembers(_ context.Context, in public.List
 	}, nil
 }
 
-func (s *stubTransportService) CreateInvitation(_ context.Context, in public.CreateTeamInvitationInput) (public.IssuedTeamInvitation, error) {
+func (s *stubTransportService) CreateInvitation(_ context.Context, in public.CreateTenantInvitationInput) (public.IssuedTenantInvitation, error) {
 	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	mode := s.inviteDeliveryMode
 	if mode == "" {
 		mode = public.InvitationDeliveryModeEmail
 	}
-	return public.IssuedTeamInvitation{
-		Invitation: public.TeamInvitation{
-			ID: public.NewTeamInvitationID(), TeamID: in.TeamID, EmailNormalized: in.Email, Role: in.Role,
-			InvitedByUserID: in.ActorID, Status: public.TeamInvitationPending,
+	return public.IssuedTenantInvitation{
+		Invitation: public.TenantInvitation{
+			ID: public.NewTenantInvitationID(), TenantID: in.TenantID, EmailNormalized: in.Email, Role: in.Role,
+			InvitedByUserID: in.ActorID, Status: public.TenantInvitationPending,
 			ExpiresAt: now.Add(7 * 24 * time.Hour), CreatedAt: now,
 		},
 		DeliveryMode:     mode,
@@ -396,17 +396,17 @@ func (s *stubTransportService) CreateInvitation(_ context.Context, in public.Cre
 	}, nil
 }
 
-func (s *stubTransportService) ResendInvitation(_ context.Context, in public.ResendTeamInvitationInput) (public.IssuedTeamInvitation, error) {
+func (s *stubTransportService) ResendInvitation(_ context.Context, in public.ResendTenantInvitationInput) (public.IssuedTenantInvitation, error) {
 	s.resentInviteID = in.InvitationID
 	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	mode := s.inviteDeliveryMode
 	if mode == "" {
 		mode = public.InvitationDeliveryModeEmail
 	}
-	return public.IssuedTeamInvitation{
-		Invitation: public.TeamInvitation{
-			ID: in.InvitationID, TeamID: in.TeamID, EmailNormalized: "guest@example.com", Role: public.RoleMember,
-			InvitedByUserID: in.ActorID, Status: public.TeamInvitationPending,
+	return public.IssuedTenantInvitation{
+		Invitation: public.TenantInvitation{
+			ID: in.InvitationID, TenantID: in.TenantID, EmailNormalized: "guest@example.com", Role: public.RoleMember,
+			InvitedByUserID: in.ActorID, Status: public.TenantInvitationPending,
 			ExpiresAt: now.Add(7 * 24 * time.Hour), CreatedAt: now,
 		},
 		DeliveryMode:     mode,
@@ -414,12 +414,12 @@ func (s *stubTransportService) ResendInvitation(_ context.Context, in public.Res
 	}, nil
 }
 
-func (s *stubTransportService) ListInvitations(_ context.Context, in public.ListTeamInvitationsInput) (public.ListTeamInvitationsResult, error) {
+func (s *stubTransportService) ListInvitations(_ context.Context, in public.ListTenantInvitationsInput) (public.ListTenantInvitationsResult, error) {
 	s.lastInvitesIn = in
-	return public.ListTeamInvitationsResult{
-		Items: []public.TeamInvitation{{
-			ID: public.NewTeamInvitationID(), TeamID: in.TeamID, EmailNormalized: "guest@example.com", Role: public.RoleMember,
-			InvitedByUserID: in.ActorID, Status: public.TeamInvitationPending,
+	return public.ListTenantInvitationsResult{
+		Items: []public.TenantInvitation{{
+			ID: public.NewTenantInvitationID(), TenantID: in.TenantID, EmailNormalized: "guest@example.com", Role: public.RoleMember,
+			InvitedByUserID: in.ActorID, Status: public.TenantInvitationPending,
 			ExpiresAt: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		}},
 		NextPageToken: "next-invites",
@@ -427,21 +427,21 @@ func (s *stubTransportService) ListInvitations(_ context.Context, in public.List
 	}, nil
 }
 
-func (s *stubTransportService) InspectTeamInvitation(_ context.Context, in public.InspectTeamInvitationInput) (public.TeamInvitationPreview, error) {
+func (s *stubTransportService) InspectTenantInvitation(_ context.Context, in public.InspectTenantInvitationInput) (public.TenantInvitationPreview, error) {
 	if in.Token == "bad" {
-		return public.TeamInvitationPreview{}, apperr.New(apperr.KindNotFound, public.CodeTeamInvitationNotFound, "invitation not found")
+		return public.TenantInvitationPreview{}, apperr.New(apperr.KindNotFound, public.CodeTenantInvitationNotFound, "invitation not found")
 	}
-	return public.TeamInvitationPreview{
-		TeamName:    "Ada Labs",
-		TeamSlug:    "ada-labs",
+	return public.TenantInvitationPreview{
+		TenantName:  "Ada Labs",
+		TenantSlug:  "ada-labs",
 		Role:        public.RoleMember,
 		MaskedEmail: "b***@example.com",
-		Status:      public.TeamInvitationPending,
+		Status:      public.TenantInvitationPending,
 		ExpiresAt:   time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
 	}, nil
 }
 
-func (s *stubTransportService) DeclineTeamInvitation(_ context.Context, in public.RespondTeamInvitationInput) error {
+func (s *stubTransportService) DeclineTenantInvitation(_ context.Context, in public.RespondTenantInvitationInput) error {
 	s.declinedToken = in.Token
 	return nil
 }
@@ -454,12 +454,12 @@ func (s *stubTransportService) GetGrantableScopes(_ context.Context, in public.G
 	return s.grantableScopes, nil
 }
 
-func (s *stubTransportService) ListTeamAPIKeys(_ context.Context, in public.ListTeamAPIKeysInput) (public.ListTeamAPIKeysResult, error) {
-	s.lastTeamKeysIn = in
+func (s *stubTransportService) ListTenantAPIKeys(_ context.Context, in public.ListTenantAPIKeysInput) (public.ListTenantAPIKeysResult, error) {
+	s.lastTenantKeysIn = in
 	prevID := uuid.NewV7()
-	return public.ListTeamAPIKeysResult{
-		Items: []public.TeamAPIKey{{
-			ID: uuid.NewV7(), TeamID: in.TeamID, Name: "CI", KeyPrefix: "mc_tk_live_123", Environment: public.EnvLive,
+	return public.ListTenantAPIKeysResult{
+		Items: []public.TenantAPIKey{{
+			ID: uuid.NewV7(), TenantID: in.TenantID, Name: "CI", KeyPrefix: "mc_tk_live_123", Environment: public.EnvLive,
 			CreatedByUserID: in.ActorID, RotatedFromID: &prevID, CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		}},
 		NextPageToken: "next-keys",
@@ -482,22 +482,22 @@ func (s *stubTransportService) ListPersonalAccessTokens(_ context.Context, in pu
 }
 
 func (s *stubTransportService) ResolveAccess(_ context.Context, in ports.ResolveAccessInput) (ports.ResolveAccessResult, error) {
-	keyID := public.NewTeamAPIKeyID().String()
+	keyID := public.NewTenantAPIKeyID().String()
 	return ports.ResolveAccessResult{
 		Valid: true, Allowed: in.BearerToken == "good", Plane: authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTeamAPIKey, CredentialID: keyID, ActorID: keyID,
-		TeamID: in.TeamID.String(), TeamStatus: string(public.TeamActive), Permissions: []string{string(public.PermTeamRead)},
+		CredentialKind: authctx.CredentialTenantAPIKey, CredentialID: keyID, ActorID: keyID,
+		TenantID: in.TenantID.String(), TenantStatus: string(public.TenantActive), Permissions: []string{string(public.PermTenantRead)},
 		CacheTTLSeconds: 15,
 	}, nil
 }
 
-func (s *stubTransportService) GetTeamLifecycleState(_ context.Context, teamID public.TeamID) (public.TeamLifecycleState, error) {
+func (s *stubTransportService) GetTenantLifecycleState(_ context.Context, tenantID public.TenantID) (public.TenantLifecycleState, error) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	delAfter := now.Add(7 * 24 * time.Hour)
-	return public.TeamLifecycleState{
+	return public.TenantLifecycleState{
 		Found:       true,
-		TeamID:      teamID,
-		Status:      public.TeamPendingDeletion,
+		TenantID:    tenantID,
+		Status:      public.TenantPendingDeletion,
 		Suspended:   false,
 		DeleteAfter: &delAfter,
 		ResolvedAt:  now,
@@ -525,7 +525,7 @@ func (s *stubTransportService) services(providers *iamspi.IdentityProviderRegist
 		AccountIdentity:   s,
 		AccountFactor:     s,
 		AccountFederation: s,
-		Team:              s,
+		Tenant:            s,
 		Credential:        s,
 		Authz:             s,
 		Providers:         providers,

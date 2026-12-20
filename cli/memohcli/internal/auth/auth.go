@@ -357,9 +357,9 @@ func loginDevice(
 	}
 	authClient := iamv1connect.NewAuthServiceClient(rpc.Conn())
 	startRes, err := authClient.StartDeviceAuthorization(ctx, &iamv1.StartDeviceAuthorizationRequest{
-		ClientName:   clientName,
-		Scopes:       scopes,
-		ScopedTeamId: scopedTeam,
+		ClientName:     clientName,
+		Scopes:         scopes,
+		ScopedTenantId: scopedTeam,
 	})
 	if err != nil {
 		return err
@@ -454,9 +454,9 @@ func loginPrompt(
 		return err
 	}
 	minted, err := iamv1connect.NewCredentialServiceClient(conn).CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{
-		Name:         clientName,
-		Scopes:       scopes,
-		ScopedTeamId: scopedTeam,
+		Name:           clientName,
+		Scopes:         scopes,
+		ScopedTenantId: scopedTeam,
 	})
 	if err != nil {
 		return err
@@ -526,7 +526,7 @@ func authenticatePromptSession(
 		if err != nil {
 			return "", "", err
 		}
-		return res.GetActiveTeamId(), res.GetMfaTicket(), nil
+		return res.GetActiveTenantId(), res.GetMfaTicket(), nil
 	}
 	sent, err := authClient.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: email})
 	if err != nil {
@@ -544,7 +544,7 @@ func authenticatePromptSession(
 	if err != nil {
 		return "", "", err
 	}
-	return ver.GetActiveTeamId(), ver.GetMfaTicket(), nil
+	return ver.GetActiveTenantId(), ver.GetMfaTicket(), nil
 }
 
 func completeMFAPrompt(
@@ -564,7 +564,7 @@ func completeMFAPrompt(
 	if err != nil {
 		return "", err
 	}
-	return mfaRes.GetActiveTeamId(), nil
+	return mfaRes.GetActiveTenantId(), nil
 }
 
 func saveMintedToken(

@@ -42,22 +42,22 @@ type LoginDecision struct {
 	Email                     string
 	Locale                    string
 	FallbackDisplayName       string
-	Invite                    public.TeamInvitation
+	Invite                    public.TenantInvitation
 	AdmissionGrantID          uuid.UUID
 	MFAGate                   factor.MFAGate
 	Result                    public.LoginResult
 	SingleTenantBootstrap     bool
-	SingleTenantJoinTeamID    public.TeamID
+	SingleTenantJoinTenantID  public.TenantID
 	RequireSignupConfirmation bool
 }
 
 // VerifiedSignup describes callbacks for atomically provisioning a newly verified customer identity.
 type VerifiedSignup struct {
 	Client                 public.LoginClient
-	TeamInvitationToken    string
+	TenantInvitationToken  string
 	SignupInviteCode       string
 	UserDisplayName        string
-	TeamDisplayName        string
+	TenantDisplayName      string
 	AuthMethod             string
 	AcceptedLegalDocuments []public.LegalDocument
 	Validate               func(context.Context, db.Tx, string) error
@@ -156,7 +156,7 @@ func (s *Service) resolveSendOTPLocaleAndAdmission(
 		return s.locale.ResolveForUserRequest(ctx, in.Locale, locked.Locale, acceptLang), false, nil
 	}
 	locale := s.locale.ResolveForAnonymousRequest(ctx, in.Locale, acceptLang)
-	suppressed, err := s.shouldSuppressAnonymousOTP(ctx, tx, email, in.TeamInvitationToken, in.SignupInviteCode, now)
+	suppressed, err := s.shouldSuppressAnonymousOTP(ctx, tx, email, in.TenantInvitationToken, in.SignupInviteCode, now)
 	if err != nil || suppressed {
 		return "", suppressed, err
 	}
@@ -180,8 +180,8 @@ func (s *Service) shouldSuppressAnonymousOTP(
 	if err != nil || needsSetup {
 		return false, err
 	}
-	if policy.AllowTeamInviteSignup {
-		invite, invErr := s.teamSvc.DiscoverInvitation(ctx, tx, inviteToken, email, now)
+	if policy.AllowTenantInviteSignup {
+		invite, invErr := s.tenantSvc.DiscoverInvitation(ctx, tx, inviteToken, email, now)
 		if invErr != nil || !invite.ID.IsZero() {
 			return false, invErr
 		}
@@ -307,15 +307,15 @@ func (s *Service) finalizeVerifiedOTPDecision(ctx context.Context, out LoginDeci
 	if out.RequireSignupConfirmation {
 		client := public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent}
 		signupRes, signupErr := s.IssueSignupTicket(ctx, IssueSignupTicketInput{
-			Email:                out.Email,
-			AuthMethod:           primaryMethodEmailOTP,
-			SuggestedDisplayName: firstNonEmpty(in.UserDisplayName, out.FallbackDisplayName),
-			SuggestedTeamName:    in.TeamDisplayName,
-			TeamInvitationToken:  in.TeamInvitationToken,
-			SignupInviteCode:     in.SignupInviteCode,
-			Locale:               out.Locale,
-			ReturnTo:             "/",
-			Client:               client,
+			Email:                 out.Email,
+			AuthMethod:            primaryMethodEmailOTP,
+			SuggestedDisplayName:  firstNonEmpty(in.UserDisplayName, out.FallbackDisplayName),
+			SuggestedTenantName:   in.TenantDisplayName,
+			TenantInvitationToken: in.TenantInvitationToken,
+			SignupInviteCode:      in.SignupInviteCode,
+			Locale:                out.Locale,
+			ReturnTo:              "/",
+			Client:                client,
 		})
 		if signupErr != nil {
 			return LoginDecision{}, signupErr
@@ -338,7 +338,7 @@ func (s *Service) decideVerifiedLogin(ctx context.Context, tx db.GlobalTx, email
 	if known {
 		return s.completeKnownOTPLogin(ctx, tx, user, email, in)
 	}
-	decision, err := s.DecideVerifiedSignup(ctx, tx, email, in.TeamInvitationToken, in.SignupInviteCode, in.UserDisplayName, challengeLocale)
+	decision, err := s.DecideVerifiedSignup(ctx, tx, email, in.TenantInvitationToken, in.SignupInviteCode, in.UserDisplayName, challengeLocale)
 	if err != nil {
 		return LoginDecision{}, err
 	}
@@ -387,7 +387,7 @@ func (s *Service) completeKnownOTPLogin(ctx context.Context, tx db.GlobalTx, use
 }
 
 // DecideVerifiedSignup evaluates single-tenant bootstrap, orthogonal admission switches,
-// team invitations, waitlist approvals, and signup invitation codes for a brand-new verified email.
+// tenant invitations, waitlist approvals, and signup invitation codes for a brand-new verified email.
 // Read-only: never consumes a signup invitation use here (atomic consumption occurs in ProvisionVerifiedUser).
 func (s *Service) DecideVerifiedSignup(
 	ctx context.Context,
@@ -398,7 +398,7 @@ func (s *Service) DecideVerifiedSignup(
 	signupInviteCode = strings.TrimSpace(signupInviteCode)
 	now := s.clock.Now()
 
-	bootstrapDecision, singleTenantDefaultTeam, handled, err := s.resolveSingleTenantSignupContext(ctx, tx, email, token, signupInviteCode, locale)
+	bootstrapDecision, singleTenantDefaultTenant, handled, err := s.resolveSingleTenantSignupContext(ctx, tx, email, token, signupInviteCode, locale)
 	if err != nil || handled {
 		return bootstrapDecision, err
 	}
@@ -407,64 +407,64 @@ func (s *Service) DecideVerifiedSignup(
 	if err != nil {
 		return LoginDecision{}, err
 	}
-	invite, err := s.teamSvc.DiscoverInvitation(ctx, tx, token, email, now)
+	invite, err := s.tenantSvc.DiscoverInvitation(ctx, tx, token, email, now)
 	if err != nil {
 		return LoginDecision{}, err
 	}
 
 	// 1. Open signup: allow directly and NEVER burn a signup invitation use.
 	if policy.OpenSignup {
-		return decideOpenSignup(email, locale, token, invite, singleTenantDefaultTeam)
+		return decideOpenSignup(email, locale, token, invite, singleTenantDefaultTenant)
 	}
 
-	// 2. Team invitation signup (when allowed by allow_team_invite_signup).
-	if !invite.ID.IsZero() && policy.AllowTeamInviteSignup {
+	// 2. Tenant invitation signup (when allowed by allow_tenant_invite_signup).
+	if !invite.ID.IsZero() && policy.AllowTenantInviteSignup {
 		return LoginDecision{Email: email, Locale: locale, Invite: invite}, nil
 	}
 
 	// 3–4. Signup admission grant (approved waitlist or signup invitation code) or restricted fallback.
-	return s.decideRestrictedSignup(ctx, tx, policy, email, token, signupInviteCode, displayName, locale, invite, singleTenantDefaultTeam, now)
+	return s.decideRestrictedSignup(ctx, tx, policy, email, token, signupInviteCode, displayName, locale, invite, singleTenantDefaultTenant, now)
 }
 
 func (s *Service) resolveSingleTenantSignupContext(
 	ctx context.Context,
 	tx db.GlobalTx,
 	email, token, signupInviteCode, locale string,
-) (LoginDecision, public.TeamID, bool, error) {
+) (LoginDecision, public.TenantID, bool, error) {
 	if !s.settings.IsSingleTenant() {
-		return LoginDecision{}, public.TeamID{}, false, nil
+		return LoginDecision{}, public.TenantID{}, false, nil
 	}
 	state, initialized, err := s.getInstanceStateInTx(ctx, tx)
 	if err != nil {
-		return LoginDecision{}, public.TeamID{}, false, err
+		return LoginDecision{}, public.TenantID{}, false, err
 	}
 	if initialized {
-		return LoginDecision{}, state.DefaultTeamID, false, nil
+		return LoginDecision{}, state.DefaultTenantID, false, nil
 	}
 	if token != "" {
-		return LoginDecision{}, public.TeamID{}, false, domain.InvitationUnavailable()
+		return LoginDecision{}, public.TenantID{}, false, domain.InvitationUnavailable()
 	}
 	if signupInviteCode != "" {
-		return LoginDecision{}, public.TeamID{}, false, domain.SignupInvitationInvalid()
+		return LoginDecision{}, public.TenantID{}, false, domain.SignupInvitationInvalid()
 	}
 	return LoginDecision{
 		Email:                 email,
 		Locale:                locale,
 		SingleTenantBootstrap: true,
-	}, public.TeamID{}, true, nil
+	}, public.TenantID{}, true, nil
 }
 
 func decideOpenSignup(
 	email, locale, token string,
-	invite public.TeamInvitation,
-	singleTenantDefaultTeam public.TeamID,
+	invite public.TenantInvitation,
+	singleTenantDefaultTenant public.TenantID,
 ) (LoginDecision, error) {
 	if token != "" && invite.ID.IsZero() {
 		return LoginDecision{}, domain.InvitationUnavailable()
 	}
 	out := LoginDecision{Email: email, Locale: locale, Invite: invite}
-	if invite.ID.IsZero() && !singleTenantDefaultTeam.IsZero() {
-		out.SingleTenantJoinTeamID = singleTenantDefaultTeam
+	if invite.ID.IsZero() && !singleTenantDefaultTenant.IsZero() {
+		out.SingleTenantJoinTenantID = singleTenantDefaultTenant
 	}
 	return out, nil
 }
@@ -474,20 +474,20 @@ func (s *Service) decideRestrictedSignup(
 	tx db.GlobalTx,
 	policy public.AdmissionPolicy,
 	email, token, signupInviteCode, displayName, locale string,
-	invite public.TeamInvitation,
-	singleTenantDefaultTeam public.TeamID,
+	invite public.TenantInvitation,
+	singleTenantDefaultTenant public.TenantID,
 	now time.Time,
 ) (LoginDecision, error) {
 	if s.signupAdmission != nil {
 		dec, err := s.signupAdmission.DecideRestrictedSignupTx(ctx, tx, iamspi.RestrictedSignupInput{
-			Policy:                      policy,
-			EmailNormalized:             email,
-			DisplayName:                 displayName,
-			Locale:                      locale,
-			SignupInviteCode:            signupInviteCode,
-			TeamInvitationTokenProvided: token != "",
-			TeamInvitationMatched:       !invite.ID.IsZero(),
-			Now:                         now,
+			Policy:                        policy,
+			EmailNormalized:               email,
+			DisplayName:                   displayName,
+			Locale:                        locale,
+			SignupInviteCode:              signupInviteCode,
+			TenantInvitationTokenProvided: token != "",
+			TenantInvitationMatched:       !invite.ID.IsZero(),
+			Now:                           now,
 		})
 		if err != nil {
 			return LoginDecision{}, err
@@ -505,16 +505,16 @@ func (s *Service) decideRestrictedSignup(
 			Invite:              invite,
 			AdmissionGrantID:    dec.GrantID,
 		}
-		if invite.ID.IsZero() && !singleTenantDefaultTeam.IsZero() {
-			out.SingleTenantJoinTeamID = singleTenantDefaultTeam
+		if invite.ID.IsZero() && !singleTenantDefaultTenant.IsZero() {
+			out.SingleTenantJoinTenantID = singleTenantDefaultTenant
 		}
 		return out, nil
 	}
 	if signupInviteCode != "" {
 		return LoginDecision{}, domain.SignupInvitationInvalid()
 	}
-	if !invite.ID.IsZero() && !policy.AllowTeamInviteSignup {
-		return LoginDecision{}, domain.TeamInviteSignupDisabled()
+	if !invite.ID.IsZero() && !policy.AllowTenantInviteSignup {
+		return LoginDecision{}, domain.TenantInviteSignupDisabled()
 	}
 	if policy.WaitlistEnabled {
 		return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeWaitlistRequired}}, nil
@@ -524,12 +524,12 @@ func (s *Service) decideRestrictedSignup(
 
 func (s *Service) otpSignup(in public.VerifyEmailOTPInput) VerifiedSignup {
 	return VerifiedSignup{
-		Client:              public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent},
-		TeamInvitationToken: strings.TrimSpace(in.TeamInvitationToken),
-		SignupInviteCode:    strings.TrimSpace(in.SignupInviteCode),
-		UserDisplayName:     in.UserDisplayName,
-		TeamDisplayName:     in.TeamDisplayName,
-		AuthMethod:          primaryMethodEmailOTP,
+		Client:                public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent},
+		TenantInvitationToken: strings.TrimSpace(in.TenantInvitationToken),
+		SignupInviteCode:      strings.TrimSpace(in.SignupInviteCode),
+		UserDisplayName:       in.UserDisplayName,
+		TenantDisplayName:     in.TenantDisplayName,
+		AuthMethod:            primaryMethodEmailOTP,
 		Validate: func(ctx context.Context, tx db.Tx, email string) error {
 			return s.revalidateChallenge(ctx, tx, in, email)
 		},
@@ -539,8 +539,8 @@ func (s *Service) otpSignup(in public.VerifyEmailOTPInput) VerifiedSignup {
 	}
 }
 
-// ProvisionVerifiedUser atomically provisions a new user, initial team (or single-tenant/invite membership), and browser session.
-// Passes active tx directly into SPI CreateTeam middlewares in multi-tenant mode.
+// ProvisionVerifiedUser atomically provisions a new user, initial tenant (or single-tenant/invite membership), and browser session.
+// Passes active tx directly into SPI CreateTenant middlewares in multi-tenant mode.
 func (s *Service) ProvisionVerifiedUser(ctx context.Context, in VerifiedSignup, decision LoginDecision) (public.LoginResult, error) {
 	if s.events == nil {
 		return public.LoginResult{}, shared.NotConfigured("event publisher")
@@ -549,30 +549,30 @@ func (s *Service) ProvisionVerifiedUser(ctx context.Context, in VerifiedSignup, 
 		return s.provisionSingleTenantBootstrap(ctx, in, decision)
 	}
 	if s.tx == nil {
-		return public.LoginResult{}, shared.NotConfigured("team database transactor")
+		return public.LoginResult{}, shared.NotConfigured("tenant database transactor")
 	}
 	userID := public.NewUserID()
-	teamID := decision.Invite.TeamID
-	if teamID.IsZero() && !decision.SingleTenantJoinTeamID.IsZero() {
-		teamID = decision.SingleTenantJoinTeamID
+	tenantID := decision.Invite.TenantID
+	if tenantID.IsZero() && !decision.SingleTenantJoinTenantID.IsZero() {
+		tenantID = decision.SingleTenantJoinTenantID
 	}
-	if teamID.IsZero() {
-		teamID = public.NewTeamID()
+	if tenantID.IsZero() {
+		tenantID = public.NewTenantID()
 	}
 	var out public.LoginResult
 	provision := func(txCtx context.Context, tx db.Tx) error {
 		var err error
-		out, err = s.provisionInTeam(txCtx, tx, in, decision, userID, teamID)
+		out, err = s.provisionInTenant(txCtx, tx, in, decision, userID, tenantID)
 		return err
 	}
 	var err error
 	switch {
 	case !decision.Invite.ID.IsZero():
-		err = s.tx.WithinTeamTx(ctx, teamID.UUID(), nil, provision)
-	case !decision.SingleTenantJoinTeamID.IsZero():
-		err = s.tx.WithinTeamTx(ctx, teamID.UUID(), nil, provision)
+		err = s.tx.WithinTenantTx(ctx, tenantID.UUID(), nil, provision)
+	case !decision.SingleTenantJoinTenantID.IsZero():
+		err = s.tx.WithinTenantTx(ctx, tenantID.UUID(), nil, provision)
 	default:
-		err = s.provisionNewTeamUserWithSlugRetry(ctx, userID, teamID, provision)
+		err = s.provisionNewTenantUserWithSlugRetry(ctx, userID, tenantID, provision)
 	}
 	if err != nil {
 		return public.LoginResult{}, err
@@ -585,16 +585,16 @@ func (s *Service) provisionSingleTenantBootstrap(ctx context.Context, in Verifie
 		return public.LoginResult{}, shared.NotConfigured("instance state repository")
 	}
 	userID := public.NewUserID()
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	var (
 		out              public.LoginResult
-		racedInitialized public.TeamID
+		racedInitialized public.TenantID
 	)
 	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, gtx db.GlobalTx) error {
 		out = public.LoginResult{}
-		racedInitialized = public.TeamID{}
+		racedInitialized = public.TenantID{}
 		var txErr error
-		out, racedInitialized, txErr = s.executeSingleTenantBootstrapTx(txCtx, gtx, in, decision, userID, teamID)
+		out, racedInitialized, txErr = s.executeSingleTenantBootstrapTx(txCtx, gtx, in, decision, userID, tenantID)
 		return txErr
 	})
 	if err != nil {
@@ -603,13 +603,13 @@ func (s *Service) provisionSingleTenantBootstrap(ctx context.Context, in Verifie
 		}
 		return public.LoginResult{}, err
 	}
-	s.recordInstanceInitialized(teamID)
+	s.recordInstanceInitialized(tenantID)
 	authMethod := in.AuthMethod
 	if authMethod == "" {
 		authMethod = "verified_signup"
 	}
 	s.logger.InfoContext(ctx, "iam single-tenant instance bootstrapped",
-		slog.String("default_team_id", teamID.String()),
+		slog.String("default_tenant_id", tenantID.String()),
 		slog.String("owner_user_id", userID.String()),
 		slog.String("auth_method", authMethod),
 	)
@@ -622,29 +622,29 @@ func (s *Service) executeSingleTenantBootstrapTx(
 	in VerifiedSignup,
 	decision LoginDecision,
 	userID public.UserID,
-	teamID public.TeamID,
-) (public.LoginResult, public.TeamID, error) {
+	tenantID public.TenantID,
+) (public.LoginResult, public.TenantID, error) {
 	if lockErr := s.instanceState.LockInstanceBootstrap(txCtx, gtx); lockErr != nil {
-		return public.LoginResult{}, public.TeamID{}, lockErr
+		return public.LoginResult{}, public.TenantID{}, lockErr
 	}
 	existing, initialized, stateErr := s.instanceState.GetInstanceState(txCtx, gtx)
 	if stateErr != nil {
-		return public.LoginResult{}, public.TeamID{}, stateErr
+		return public.LoginResult{}, public.TenantID{}, stateErr
 	}
 	if initialized {
-		return public.LoginResult{}, existing.DefaultTeamID, ErrAdmissionChanged
+		return public.LoginResult{}, existing.DefaultTenantID, ErrAdmissionChanged
 	}
 	var out public.LoginResult
-	if scopeErr := db.WithTeamScope(txCtx, gtx, teamID.UUID(), func(teamCtx context.Context, tx db.Tx) error {
+	if scopeErr := db.WithTenantScope(txCtx, gtx, tenantID.UUID(), func(tenantCtx context.Context, tx db.Tx) error {
 		var provErr error
-		out, provErr = s.provisionInTeam(teamCtx, tx, in, decision, userID, teamID)
+		out, provErr = s.provisionInTenant(tenantCtx, tx, in, decision, userID, tenantID)
 		return provErr
 	}); scopeErr != nil {
-		return public.LoginResult{}, public.TeamID{}, scopeErr
+		return public.LoginResult{}, public.TenantID{}, scopeErr
 	}
 	now := s.clock.Now()
-	if _, insErr := s.instanceState.InsertInstanceState(txCtx, gtx, teamID, now); insErr != nil {
-		return public.LoginResult{}, public.TeamID{}, insErr
+	if _, insErr := s.instanceState.InsertInstanceState(txCtx, gtx, tenantID, now); insErr != nil {
+		return public.LoginResult{}, public.TenantID{}, insErr
 	}
 	err := s.security.RecordEvent(txCtx, gtx, ports.AuthSecurityEvent{
 		ID:               uuid.NewV7(),
@@ -652,52 +652,52 @@ func (s *Service) executeSingleTenantBootstrapTx(
 		ActorType:        shared.SecurityActorCustomer,
 		ActorID:          new(userID.UUID()),
 		Action:           shared.AuditInstanceBootstrap,
-		TargetType:       shared.AuditTargetTeam,
-		TargetID:         teamID.String(),
+		TargetType:       shared.AuditTargetTenant,
+		TargetID:         tenantID.String(),
 		Outcome:          shared.SecurityOutcomeSuccess,
 		IPMasked:         domain.MaskIP(in.Client.ClientIP),
 		UserAgentSummary: domain.SummarizeUserAgent(in.Client.UserAgent),
 	})
-	return out, public.TeamID{}, err
+	return out, public.TenantID{}, err
 }
 
-func (s *Service) provisionNewTeamUserWithSlugRetry(
+func (s *Service) provisionNewTenantUserWithSlugRetry(
 	ctx context.Context,
 	userID public.UserID,
-	teamID public.TeamID,
+	tenantID public.TenantID,
 	provision func(context.Context, db.Tx) error,
 ) error {
 	var err error
 	for range maxGeneratedSlugAttempts {
-		err = s.provisionNewTeamUser(ctx, userID, teamID, provision)
-		if !shared.HasCode(err, public.CodeTeamSlugTaken) {
+		err = s.provisionNewTenantUser(ctx, userID, tenantID, provision)
+		if !shared.HasCode(err, public.CodeTenantSlugTaken) {
 			return err
 		}
 	}
 	return err
 }
 
-func (s *Service) provisionNewTeamUser(
+func (s *Service) provisionNewTenantUser(
 	ctx context.Context,
 	userID public.UserID,
-	teamID public.TeamID,
+	tenantID public.TenantID,
 	provision func(context.Context, db.Tx) error,
 ) error {
-	return s.tx.WithinTeamTx(ctx, teamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-		var ownedTeamIDs []public.TeamID
-		if s.teams != nil && s.teamMembers != nil {
-			if lockErr := s.teams.LockTeamOwner(txCtx, tx, userID); lockErr != nil {
+	return s.tx.WithinTenantTx(ctx, tenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+		var ownedTenantIDs []public.TenantID
+		if s.tenants != nil && s.tenantMembers != nil {
+			if lockErr := s.tenants.LockTenantOwner(txCtx, tx, userID); lockErr != nil {
 				return lockErr
 			}
 			if listErr := db.WithActorScope(txCtx, tx, userID.UUID(), func(aCtx context.Context) error {
 				var err error
-				ownedTeamIDs, err = s.teamMembers.ListOwnedActiveTeamIDsInTx(aCtx, tx, userID, s.policy.OwnerRoles())
+				ownedTenantIDs, err = s.tenantMembers.ListOwnedActiveTenantIDsInTx(aCtx, tx, userID, s.policy.OwnerRoles())
 				return err
 			}); listErr != nil {
 				return listErr
 			}
 		}
-		return s.middlewares.RunCreateTeam(txCtx, tx, userID, ownedTeamIDs, func(mwCtx context.Context) error {
+		return s.middlewares.RunCreateTenant(txCtx, tx, userID, ownedTenantIDs, func(mwCtx context.Context) error {
 			if ctxErr := mwCtx.Err(); ctxErr != nil {
 				return ctxErr
 			}
@@ -706,8 +706,8 @@ func (s *Service) provisionNewTeamUser(
 	})
 }
 
-func (s *Service) provisionInTeam(ctx context.Context, tx db.Tx, in VerifiedSignup, decision LoginDecision, userID public.UserID, teamID public.TeamID) (public.LoginResult, error) {
-	teamRec, invite, prepared, err := s.prepareSignupInTeam(ctx, tx, in, decision, teamID)
+func (s *Service) provisionInTenant(ctx context.Context, tx db.Tx, in VerifiedSignup, decision LoginDecision, userID public.UserID, tenantID public.TenantID) (public.LoginResult, error) {
+	tenantRec, invite, prepared, err := s.prepareSignupInTenant(ctx, tx, in, decision, tenantID)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -731,24 +731,24 @@ func (s *Service) provisionInTeam(ctx context.Context, tx db.Tx, in VerifiedSign
 	if legalErr := s.recordLegalAcceptancesTx(ctx, tx, user.ID, in.AcceptedLegalDocuments, in.Client, in.AuthMethod, now); legalErr != nil {
 		return public.LoginResult{}, legalErr
 	}
-	membership, err := s.joinInitialTeam(ctx, tx, user, teamID, teamRec, invite, decision, in.TeamDisplayName, now)
+	membership, err := s.joinInitialTenant(ctx, tx, user, tenantID, tenantRec, invite, decision, in.TenantDisplayName, now)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
 	if s.signupAdmission != nil {
-		if convErr := s.signupAdmission.FinalizeSignupInTeamTx(ctx, tx, decision.Email, now); convErr != nil {
+		if convErr := s.signupAdmission.FinalizeSignupInTenantTx(ctx, tx, decision.Email, now); convErr != nil {
 			return public.LoginResult{}, convErr
 		}
 	}
 	if pubErr := s.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventUserCreatedV1,
-		Scope: events.ScopeGlobal, TeamID: uuid.Nil(), Subject: user.ID.String(), Time: now,
+		Scope: events.ScopeGlobal, TenantID: uuid.Nil(), Subject: user.ID.String(), Time: now,
 		Data: userCreatedEvt,
 	}); pubErr != nil {
 		return public.LoginResult{}, pubErr
 	}
 	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, signupSessionAssurance(in.AuthMethod))
-	result.Teams = []public.Membership{membership}
+	result.Tenants = []public.Membership{membership}
 	return result, err
 }
 
@@ -759,67 +759,67 @@ func signupSessionAssurance(authMethod string) shared.SessionAssurance {
 	return shared.AssuranceAAL1
 }
 
-func (s *Service) prepareSignupInTeam(
+func (s *Service) prepareSignupInTenant(
 	ctx context.Context,
 	tx db.Tx,
 	in VerifiedSignup,
 	decision LoginDecision,
-	teamID public.TeamID,
-) (public.Team, public.TeamInvitation, iamspi.TeamSignupPrepared, error) {
+	tenantID public.TenantID,
+) (public.Tenant, public.TenantInvitation, iamspi.TenantSignupPrepared, error) {
 	if err := in.Validate(ctx, tx, decision.Email); err != nil {
-		return public.Team{}, public.TeamInvitation{}, iamspi.TeamSignupPrepared{}, err
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
 	}
 	if s.users != nil {
 		if err := s.users.LockAdmissionEmail(ctx, tx, decision.Email); err != nil {
-			return public.Team{}, public.TeamInvitation{}, iamspi.TeamSignupPrepared{}, err
+			return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
 		}
 	}
 	known, _, err := s.sessions.FindUser(ctx, tx, decision.Email)
 	if err != nil {
-		return public.Team{}, public.TeamInvitation{}, iamspi.TeamSignupPrepared{}, err
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
 	}
 	if known {
-		return public.Team{}, public.TeamInvitation{}, iamspi.TeamSignupPrepared{}, ErrConcurrentSignup
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, ErrConcurrentSignup
 	}
-	var teamRec public.Team
-	var invite public.TeamInvitation
+	var tenantRec public.Tenant
+	var invite public.TenantInvitation
 	if !decision.Invite.ID.IsZero() {
-		teamRec, invite, err = s.teamSvc.LockInvitation(ctx, tx, teamID, in.TeamInvitationToken, decision.Email)
+		tenantRec, invite, err = s.tenantSvc.LockInvitation(ctx, tx, tenantID, in.TenantInvitationToken, decision.Email)
 		if err != nil {
-			return public.Team{}, public.TeamInvitation{}, iamspi.TeamSignupPrepared{}, err
+			return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
 		}
 	}
-	prepared, err := s.prepareAdmissionGrantInTeam(ctx, tx, in, decision, invite)
+	prepared, err := s.prepareAdmissionGrantInTenant(ctx, tx, in, decision, invite)
 	if err != nil {
-		return public.Team{}, public.TeamInvitation{}, iamspi.TeamSignupPrepared{}, err
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
 	}
-	return teamRec, invite, prepared, nil
+	return tenantRec, invite, prepared, nil
 }
 
-func (s *Service) prepareAdmissionGrantInTeam(
+func (s *Service) prepareAdmissionGrantInTenant(
 	ctx context.Context,
 	tx db.Tx,
 	in VerifiedSignup,
 	decision LoginDecision,
-	invite public.TeamInvitation,
-) (iamspi.TeamSignupPrepared, error) {
+	invite public.TenantInvitation,
+) (iamspi.TenantSignupPrepared, error) {
 	grantRequired := false
 	if !decision.SingleTenantBootstrap {
 		policy, err := s.effectiveAdmissionPolicyInTx(ctx, tx)
 		if err != nil {
-			return iamspi.TeamSignupPrepared{}, err
+			return iamspi.TenantSignupPrepared{}, err
 		}
-		if !policy.OpenSignup && (invite.ID.IsZero() || !policy.AllowTeamInviteSignup) {
+		if !policy.OpenSignup && (invite.ID.IsZero() || !policy.AllowTenantInviteSignup) {
 			grantRequired = true
 		}
 	}
 	if s.signupAdmission == nil {
 		if grantRequired {
-			return iamspi.TeamSignupPrepared{}, ErrAdmissionChanged
+			return iamspi.TenantSignupPrepared{}, ErrAdmissionChanged
 		}
-		return iamspi.TeamSignupPrepared{}, nil
+		return iamspi.TenantSignupPrepared{}, nil
 	}
-	prepared, err := s.signupAdmission.PrepareSignupInTeamTx(ctx, tx, iamspi.TeamSignupPrepareInput{
+	prepared, err := s.signupAdmission.PrepareSignupInTenantTx(ctx, tx, iamspi.TenantSignupPrepareInput{
 		EmailNormalized:  decision.Email,
 		GrantRequired:    grantRequired,
 		GrantID:          decision.AdmissionGrantID,
@@ -827,7 +827,7 @@ func (s *Service) prepareAdmissionGrantInTeam(
 		Now:              s.clock.Now(),
 	})
 	if errors.Is(err, iamspi.ErrSignupAdmissionChanged) {
-		return iamspi.TeamSignupPrepared{}, ErrAdmissionChanged
+		return iamspi.TenantSignupPrepared{}, ErrAdmissionChanged
 	}
 	return prepared, err
 }
@@ -842,46 +842,46 @@ func (s *Service) resolveSignupLocale(challengeOrStateLocale, waitlistLocale str
 	return s.locale.DefaultLocale()
 }
 
-func (s *Service) joinInitialTeam(
+func (s *Service) joinInitialTenant(
 	ctx context.Context,
 	tx db.Tx,
 	user public.User,
-	teamID public.TeamID,
-	teamRec public.Team,
-	invite public.TeamInvitation,
+	tenantID public.TenantID,
+	tenantRec public.Tenant,
+	invite public.TenantInvitation,
 	decision LoginDecision,
 	name string,
 	now time.Time,
 ) (public.Membership, error) {
 	if !invite.ID.IsZero() {
-		member, err := s.teamSvc.AcceptInvitationTx(ctx, tx, teamRec, invite, user.ID, now)
-		return public.Membership{Team: teamRec, Member: member}, err
+		member, err := s.tenantSvc.AcceptInvitationTx(ctx, tx, tenantRec, invite, user.ID, now)
+		return public.Membership{Tenant: tenantRec, Member: member}, err
 	}
-	if !decision.SingleTenantJoinTeamID.IsZero() {
-		return s.teamSvc.AddMemberToExistingTeamTx(ctx, tx, decision.SingleTenantJoinTeamID, user.ID, public.RoleMember, now)
+	if !decision.SingleTenantJoinTenantID.IsZero() {
+		return s.tenantSvc.AddMemberToExistingTenantTx(ctx, tx, decision.SingleTenantJoinTenantID, user.ID, public.RoleMember, now)
 	}
 	displayName := strings.TrimSpace(name)
 	var slug string
 	if decision.SingleTenantBootstrap {
-		slug = s.settings.SingleTenantTeamSlugOrDefault()
+		slug = s.settings.SingleTenantSlugOrDefault()
 		if displayName == "" {
-			displayName = s.settings.SingleTenantTeamNameOrDefault()
+			displayName = s.settings.SingleTenantNameOrDefault()
 		}
 	} else {
 		if displayName == "" {
-			displayName = s.settings.PersonalTeamNameOrDefault()
+			displayName = s.settings.PersonalTenantNameOrDefault()
 		}
 		var slugErr error
-		slug, slugErr = domain.GenerateTeamSlug(displayName)
+		slug, slugErr = domain.GenerateTenantSlug(displayName)
 		if slugErr != nil {
 			return public.Membership{}, slugErr
 		}
 	}
-	teamAgg, createdEvt, err := domain.NewTeam(teamID, slug, displayName, user.ID, now)
+	tenantAgg, createdEvt, err := domain.NewTenant(tenantID, slug, displayName, user.ID, now)
 	if err != nil {
 		return public.Membership{}, err
 	}
-	return s.teamSvc.PersistNewTeam(ctx, tx, teamAgg, createdEvt)
+	return s.tenantSvc.PersistNewTenant(ctx, tx, tenantAgg, createdEvt)
 }
 
 func (s *Service) revalidateChallenge(ctx context.Context, tx db.Tx, in public.VerifyEmailOTPInput, email string) error {

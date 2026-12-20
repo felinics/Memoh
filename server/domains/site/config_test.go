@@ -129,7 +129,7 @@ func TestConfigValidateStandaloneAndErrors(t *testing.T) {
 	validModes.TenancyMode = sitepub.TenancyModeSingle
 	validModes.OpenSignup = false
 	validModes.WaitlistEnabled = true
-	validModes.AllowTeamInviteSignup = true
+	validModes.AllowTenantInviteSignup = true
 	if err := validModes.Validate(); err != nil {
 		t.Fatalf("Validate with valid modes failed: %v", err)
 	}

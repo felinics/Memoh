@@ -60,7 +60,7 @@ func TestSeedCLIArgsAndRenderOIDCOnly(t *testing.T) {
 			"-owners=3",
 			"-admins=1",
 			"-users=8",
-			"-teams=4",
+			"-tenants=4",
 			"-render-oidc-only",
 		})
 		if err != nil {
@@ -107,8 +107,8 @@ func TestSeedCLIArgsAndRenderOIDCOnly(t *testing.T) {
 			t.Fatal("expected conflicting -users/-extra-users to fail")
 		}
 		fs2 := flag.NewFlagSet("seed", flag.ContinueOnError)
-		if _, err := parseCLIFlags(fs2, []string{"-teams=3", "-extra-teams=6"}); err == nil {
-			t.Fatal("expected conflicting -teams/-extra-teams to fail")
+		if _, err := parseCLIFlags(fs2, []string{"-tenants=3", "-extra-tenants=6"}); err == nil {
+			t.Fatal("expected conflicting -tenants/-extra-tenants to fail")
 		}
 	})
 
@@ -271,7 +271,7 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 		}
 		if !iampub.IsSessionTokenShape(first.Credentials.CustomerSessionToken) ||
 			first.Credentials.PersonalAccessToken == "" ||
-			first.Credentials.TeamAPIKey == "" {
+			first.Credentials.TenantAPIKey == "" {
 			t.Fatalf("minimal seed produced invalid credential shapes: %+v", first.Credentials)
 		}
 	})
@@ -375,11 +375,11 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 			"Local Password (default): founder@dev.memoh.ai / " + seedlib.DefaultLocalPassword,
 			"TOTP MFA / Step-Up:",
 			rep1.MFAAccount.TOTPSecret,
-			"Team Invite Link:",
+			"Tenant Invite Link:",
 			rep1.PendingInvitation.URL,
 			rep1.Credentials.CustomerSessionCookie,
 			rep1.Credentials.PersonalAccessToken,
-			rep1.Credentials.TeamAPIKey,
+			rep1.Credentials.TenantAPIKey,
 		} {
 			if !strings.Contains(cheat, want) {
 				t.Errorf("cheat sheet missing %q\ncheat:\n%s", want, cheat)
@@ -392,14 +392,14 @@ func TestSeedMinimalAndRichIdempotentJSONAndLiveAuthPG18(t *testing.T) {
 	t.Run("custom_spec_and_scale_pg18", func(t *testing.T) {
 		t.Parallel()
 		const (
-			scaleFactor    = 2
-			owners         = 3
-			admins         = 2
-			members        = 1
-			baseExtraUsers = 6
-			baseExtraTeams = 5
-			baseSecEvents  = 10
-			baseInboxItems = 12
+			scaleFactor      = 2
+			owners           = 3
+			admins           = 2
+			members          = 1
+			baseExtraUsers   = 6
+			baseExtraTenants = 5
+			baseSecEvents    = 10
+			baseInboxItems   = 12
 		)
 		buildSpecYAML := func(scale int) string {
 			return fmt.Sprintf(`
@@ -412,12 +412,12 @@ actors:
   admins: %d
   members: %d
   extra_users: %d
-  extra_teams: %d
+  extra_tenants: %d
   include_suspended_user: true
 volumes:
   security_events: %d
   inbox_items: %d
-`, scale, owners, admins, members, baseExtraUsers, baseExtraTeams, baseSecEvents, baseInboxItems)
+`, scale, owners, admins, members, baseExtraUsers, baseExtraTenants, baseSecEvents, baseInboxItems)
 		}
 		runCustomSeed := func(scale int) seedReport {
 			t.Helper()
@@ -450,15 +450,15 @@ volumes:
 			t.Fatalf("named customer counts changed under scale: base=%d scaled=%d want=%d", len(base.Customers), len(scaled.Customers), namedUsers)
 		}
 		// Minimal profile with include_suspended_user=true seeds named users + 1 suspended anchor + scaled extra_users,
-		// and 1 primary team + scaled extra_teams.
+		// and 1 primary tenant + scaled extra_tenants.
 		if base.Counts.Users != namedUsers+1+baseExtraUsers ||
-			base.Counts.Teams != 1+baseExtraTeams ||
+			base.Counts.Tenants != 1+baseExtraTenants ||
 			base.Counts.SecurityEvents != baseSecEvents ||
 			base.Counts.InboxItems != baseInboxItems {
 			t.Fatalf("unexpected baseline custom counts: %+v", base.Counts)
 		}
 		if scaled.Counts.Users-base.Counts.Users != baseExtraUsers*(scaleFactor-1) ||
-			scaled.Counts.Teams-base.Counts.Teams != baseExtraTeams*(scaleFactor-1) ||
+			scaled.Counts.Tenants-base.Counts.Tenants != baseExtraTenants*(scaleFactor-1) ||
 			scaled.Counts.SecurityEvents != base.Counts.SecurityEvents*scaleFactor ||
 			scaled.Counts.InboxItems != base.Counts.InboxItems*scaleFactor {
 			t.Fatalf("custom counts did not scale proportionally (scale=%d): base=%+v scaled=%+v", scaleFactor, base.Counts, scaled.Counts)
@@ -501,20 +501,20 @@ volumes:
 		if !bytes.Equal(out1.Bytes(), out2.Bytes()) {
 			t.Fatalf("non-idempotent novice seed report:\nfirst=%s\nsecond=%s", out1.String(), out2.String())
 		}
-		if rep1.Counts.Teams != 1 || rep1.URLs.InternalRPC != "" {
+		if rep1.Counts.Tenants != 1 || rep1.URLs.InternalRPC != "" {
 			t.Fatalf("unexpected novice single-tenant seed report: %+v", rep1)
 		}
-		// Single-tenant mode must attach every ACTIVE user to the default team (no orphan active accounts).
+		// Single-tenant mode must attach every ACTIVE user to the default tenant (no orphan active accounts).
 		adminRO := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 2)
 		var orphanActive int
 		if err := adminRO.RawPool().QueryRow(t.Context(), `
 			SELECT count(*) FROM public.iam_users u
 			WHERE u.status = 'ACTIVE'
-			  AND NOT EXISTS (SELECT 1 FROM public.iam_team_members m WHERE m.user_id = u.id)`).Scan(&orphanActive); err != nil {
+			  AND NOT EXISTS (SELECT 1 FROM public.iam_tenant_members m WHERE m.user_id = u.id)`).Scan(&orphanActive); err != nil {
 			t.Fatalf("query single-tenant orphan active users: %v", err)
 		}
 		if orphanActive != 0 {
-			t.Fatalf("single-tenant mode left %d ACTIVE users outside default team", orphanActive)
+			t.Fatalf("single-tenant mode left %d ACTIVE users outside default tenant", orphanActive)
 		}
 
 		verifyLiveNoviceSeededCredentials(t, testDB, cfgPath, rep1)
@@ -529,9 +529,9 @@ func assertMinimalOSSSeedCounts(t *testing.T, spec seedlib.CoreSpec, rep seedRep
 		t.Fatalf("unexpected minimal named customers: got=%d want=%d", len(rep.Customers), namedUsers)
 	}
 	// Baseline minimal entities must be populated while keeping rich demo noise at zero.
-	if c.Users != namedUsers || c.Teams != 1 || c.Memberships < namedUsers ||
+	if c.Users != namedUsers || c.Tenants != 1 || c.Memberships < namedUsers ||
 		c.OAuthIdentities != namedUsers || c.Sessions != namedUsers ||
-		c.PATs <= 0 || c.TeamAPIKeys <= 0 || c.LocalPasswords != namedUsers {
+		c.PATs <= 0 || c.TenantAPIKeys <= 0 || c.LocalPasswords != namedUsers {
 		t.Fatalf("unexpected minimal baseline counts: %+v", c)
 	}
 	if c.Invitations != 0 || c.TOTPFactors != 0 || c.RecoveryCodes != 0 ||
@@ -549,9 +549,9 @@ func assertRichOSSSeedCounts(t *testing.T, rep seedReport) {
 	if namedUsers <= 0 || len(rep.Customers) != namedUsers {
 		t.Fatalf("unexpected rich named customers: got=%d want=%d", len(rep.Customers), namedUsers)
 	}
-	if c.Users <= namedUsers || c.Teams <= 1 || c.Memberships < c.Teams ||
+	if c.Users <= namedUsers || c.Tenants <= 1 || c.Memberships < c.Tenants ||
 		c.OAuthIdentities != namedUsers || c.Sessions < namedUsers ||
-		c.Invitations <= 0 || c.TeamAPIKeys <= 0 || c.PATs <= 0 ||
+		c.Invitations <= 0 || c.TenantAPIKeys <= 0 || c.PATs <= 0 ||
 		c.LocalPasswords < namedUsers || c.TOTPFactors <= 0 ||
 		rep.MFAAccount == nil || len(rep.MFAAccount.RecoveryCodes) == 0 || c.RecoveryCodes != len(rep.MFAAccount.RecoveryCodes) ||
 		c.SecurityEvents <= 0 || c.SecurityEvents != rep.Spec.Volumes.SecurityEvents ||
@@ -590,37 +590,37 @@ func verifyRichDiversityInDB(t *testing.T, testDB *dbtest.TestDatabase, rep seed
 		t.Fatalf("expected JIT customer %s to remain unseeded in DB, found %d", seedlib.JITCustomerEmail, jitCount)
 	}
 
-	// Verify team lifecycle diversity across anchor + extra teams (ACTIVE, SUSPENDED, PENDING_DELETION, DELETED).
-	var activeTeams, suspTeams, deletingTeams, deletedTeams int
+	// Verify tenant lifecycle diversity across anchor + extra tenants (ACTIVE, SUSPENDED, PENDING_DELETION, DELETED).
+	var activeTenants, suspTenants, deletingTenants, deletedTenants int
 	if err := adminRO.RawPool().QueryRow(ctx, `
 		SELECT
 			count(*) FILTER (WHERE status = 'ACTIVE' AND suspended_at IS NULL),
 			count(*) FILTER (WHERE status = 'ACTIVE' AND suspended_at IS NOT NULL),
 			count(*) FILTER (WHERE status = 'PENDING_DELETION'),
 			count(*) FILTER (WHERE status = 'DELETED')
-		FROM public.iam_teams`,
-	).Scan(&activeTeams, &suspTeams, &deletingTeams, &deletedTeams); err != nil {
-		t.Fatalf("query iam_teams statuses: %v", err)
+		FROM public.iam_tenants`,
+	).Scan(&activeTenants, &suspTenants, &deletingTenants, &deletedTenants); err != nil {
+		t.Fatalf("query iam_tenants statuses: %v", err)
 	}
-	if activeTeams <= 0 || suspTeams <= 0 || deletingTeams <= 0 || deletedTeams <= 0 || activeTeams+suspTeams+deletingTeams+deletedTeams != rep.Counts.Teams {
-		t.Fatalf("insufficient team status diversity: active=%d suspended=%d pending_deletion=%d deleted=%d total=%d",
-			activeTeams, suspTeams, deletingTeams, deletedTeams, rep.Counts.Teams)
+	if activeTenants <= 0 || suspTenants <= 0 || deletingTenants <= 0 || deletedTenants <= 0 || activeTenants+suspTenants+deletingTenants+deletedTenants != rep.Counts.Tenants {
+		t.Fatalf("insufficient tenant status diversity: active=%d suspended=%d pending_deletion=%d deleted=%d total=%d",
+			activeTenants, suspTenants, deletingTenants, deletedTenants, rep.Counts.Tenants)
 	}
 
 	verifyOSSSeedInvariantsInDB(t, testDB)
 
-	// Verify extra teams are NOT hollow: multiple teams have >= 2 members and multiple teams have API keys.
-	var multiMemberTeams, keyTeams int
+	// Verify extra tenants are NOT hollow: multiple tenants have >= 2 members and multiple tenants have API keys.
+	var multiMemberTenants, keyTenants int
 	if err := adminRO.RawPool().QueryRow(ctx, `
-		SELECT count(*) FROM (SELECT team_id FROM public.iam_team_members GROUP BY team_id HAVING count(*) >= 2) s`,
-	).Scan(&multiMemberTeams); err != nil {
-		t.Fatalf("query multi-member teams: %v", err)
+		SELECT count(*) FROM (SELECT tenant_id FROM public.iam_tenant_members GROUP BY tenant_id HAVING count(*) >= 2) s`,
+	).Scan(&multiMemberTenants); err != nil {
+		t.Fatalf("query multi-member tenants: %v", err)
 	}
-	if err := adminRO.RawPool().QueryRow(ctx, `SELECT count(DISTINCT team_id) FROM public.iam_team_api_keys`).Scan(&keyTeams); err != nil {
-		t.Fatalf("query team api key spread: %v", err)
+	if err := adminRO.RawPool().QueryRow(ctx, `SELECT count(DISTINCT tenant_id) FROM public.iam_tenant_api_keys`).Scan(&keyTenants); err != nil {
+		t.Fatalf("query tenant api key spread: %v", err)
 	}
-	if multiMemberTeams <= 1 || keyTeams <= 1 {
-		t.Fatalf("expected non-hollow extra teams: multiMemberTeams=%d keyTeams=%d", multiMemberTeams, keyTeams)
+	if multiMemberTenants <= 1 || keyTenants <= 1 {
+		t.Fatalf("expected non-hollow extra tenants: multiMemberTenants=%d keyTenants=%d", multiMemberTenants, keyTenants)
 	}
 
 	// Verify security events span both LAST_1H and LAST_30D, multiple users, and multiple outcomes.
@@ -759,34 +759,34 @@ func verifyLiveSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase, rep 
 		t.Fatal("expected non-empty 4NF notification preferences")
 	}
 
-	teamClient := iamv1connect.NewTeamServiceClient(pubCli)
-	patResp, err := teamClient.GetCurrentTeam(withHeaders(
+	tenantClient := iamv1connect.NewTenantServiceClient(pubCli)
+	patResp, err := tenantClient.GetCurrentTenant(withHeaders(
 		"Authorization", "Bearer "+rep.Credentials.PersonalAccessToken,
-		httpkit.DefaultTeamHeader, rep.DevTeamID,
-	), &iamv1.GetCurrentTeamRequest{})
+		httpkit.DefaultTenantHeader, rep.DevTenantID,
+	), &iamv1.GetCurrentTenantRequest{})
 	if err != nil {
-		t.Fatalf("PAT GetCurrentTeam failed: %v", err)
+		t.Fatalf("PAT GetCurrentTenant failed: %v", err)
 	}
-	if patResp.GetTeam().GetSlug() != devTeamSlug {
-		t.Fatalf("PAT GetCurrentTeam slug = %q, want %q", patResp.GetTeam().GetSlug(), devTeamSlug)
+	if patResp.GetTenant().GetSlug() != devTenantSlug {
+		t.Fatalf("PAT GetCurrentTenant slug = %q, want %q", patResp.GetTenant().GetSlug(), devTenantSlug)
 	}
 
-	tkResp, err := teamClient.GetCurrentTeam(withHeaders("Authorization", "Bearer "+rep.Credentials.TeamAPIKey), &iamv1.GetCurrentTeamRequest{})
+	tkResp, err := tenantClient.GetCurrentTenant(withHeaders("Authorization", "Bearer "+rep.Credentials.TenantAPIKey), &iamv1.GetCurrentTenantRequest{})
 	if err != nil {
-		t.Fatalf("Team API Key GetCurrentTeam failed: %v", err)
+		t.Fatalf("Tenant API Key GetCurrentTenant failed: %v", err)
 	}
-	if tkResp.GetTeam().GetSlug() != devTeamSlug {
-		t.Fatalf("Team API Key GetCurrentTeam slug = %q, want %q", tkResp.GetTeam().GetSlug(), devTeamSlug)
+	if tkResp.GetTenant().GetSlug() != devTenantSlug {
+		t.Fatalf("Tenant API Key GetCurrentTenant slug = %q, want %q", tkResp.GetTenant().GetSlug(), devTenantSlug)
 	}
 
 	verifyLiveLocalPasswordAndMFA(t, pubCli, rep)
 
-	badReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, pubSrv.URL+iamv1connect.TeamServiceGetCurrentTeamProcedure, strings.NewReader("{}"))
+	badReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, pubSrv.URL+iamv1connect.TenantServiceGetCurrentTenantProcedure, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	badReq.Header.Set("Content-Type", "application/json")
-	badReq.Header.Set("Authorization", "Bearer dev:"+rep.FounderUserUUID.String()+":"+rep.DevTeamUUID.String()+":OWNER")
+	badReq.Header.Set("Authorization", "Bearer dev:"+rep.FounderUserUUID.String()+":"+rep.DevTenantUUID.String()+":OWNER")
 	badResp, err := pubSrv.Client().Do(badReq)
 	if err != nil {
 		t.Fatal(err)
@@ -808,7 +808,7 @@ func verifyLiveNoviceSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase
 	appPool := testDB.OpenRolePool(t, dbtest.RoleAppTenant, 8)
 
 	var stateCount int
-	if scanErr := appPool.RawPool().QueryRow(t.Context(), `SELECT count(*) FROM public.iam_instance_state WHERE default_team_id = $1`, rep.DevTeamUUID).Scan(&stateCount); scanErr != nil {
+	if scanErr := appPool.RawPool().QueryRow(t.Context(), `SELECT count(*) FROM public.iam_instance_state WHERE default_tenant_id = $1`, rep.DevTenantUUID).Scan(&stateCount); scanErr != nil {
 		t.Fatalf("query iam_instance_state: %v", scanErr)
 	}
 	if stateCount != 1 {
@@ -842,15 +842,15 @@ func verifyLiveNoviceSeededCredentials(t *testing.T, testDB *dbtest.TestDatabase
 
 	pubCli := rpckit.NewClient(pubSrv.Client(), pubSrv.URL)
 
-	teamClient := iamv1connect.NewTeamServiceClient(pubCli)
-	teamCtx, teamInfo := connect.NewClientContext(t.Context())
-	teamInfo.RequestHeader().Set("Cookie", rep.Credentials.CustomerSessionCookie)
-	teamResp, err := teamClient.GetCurrentTeam(teamCtx, &iamv1.GetCurrentTeamRequest{})
+	tenantClient := iamv1connect.NewTenantServiceClient(pubCli)
+	tenantCtx, tenantInfo := connect.NewClientContext(t.Context())
+	tenantInfo.RequestHeader().Set("Cookie", rep.Credentials.CustomerSessionCookie)
+	tenantResp, err := tenantClient.GetCurrentTenant(tenantCtx, &iamv1.GetCurrentTenantRequest{})
 	if err != nil {
-		t.Fatalf("novice implicit-team GetCurrentTeam failed: %v", err)
+		t.Fatalf("novice implicit-tenant GetCurrentTenant failed: %v", err)
 	}
-	if teamResp.GetTeam().GetId() != rep.DevTeamID || teamResp.GetTeam().GetSlug() != devTeamSlug {
-		t.Fatalf("novice GetCurrentTeam = %+v, want team %s (%s)", teamResp.GetTeam(), rep.DevTeamID, devTeamSlug)
+	if tenantResp.GetTenant().GetId() != rep.DevTenantID || tenantResp.GetTenant().GetSlug() != devTenantSlug {
+		t.Fatalf("novice GetCurrentTenant = %+v, want tenant %s (%s)", tenantResp.GetTenant(), rep.DevTenantID, devTenantSlug)
 	}
 
 	notifClient := notificationsv1connect.NewNotificationServiceClient(pubCli)
@@ -929,15 +929,15 @@ func verifyLiveLocalPasswordAndMFA(t *testing.T, pubCli *connect.Client, rep see
 		t.Fatalf("VerifyMFAChallenge(recovery_code) = (%+v, %v), want AUTHENTICATED with used_recovery_code=true", rcVerify, err)
 	}
 
-	teamClient := iamv1connect.NewTeamServiceClient(pubCli)
-	invResp, err := teamClient.InspectTeamInvitation(t.Context(), &iamv1.InspectTeamInvitationRequest{
+	tenantClient := iamv1connect.NewTenantServiceClient(pubCli)
+	invResp, err := tenantClient.InspectTenantInvitation(t.Context(), &iamv1.InspectTenantInvitationRequest{
 		Token: rep.PendingInvitation.Token,
 	})
 	if err != nil {
-		t.Fatalf("InspectTeamInvitation(pending) failed: %v", err)
+		t.Fatalf("InspectTenantInvitation(pending) failed: %v", err)
 	}
-	if invResp.GetTeamSlug() != devTeamSlug || invResp.GetStatus() != "PENDING" || invResp.GetRole() != string(iampub.RoleMember) {
-		t.Fatalf("InspectTeamInvitation(pending) = %+v, want memoh-dev PENDING MEMBER", invResp)
+	if invResp.GetTenantSlug() != devTenantSlug || invResp.GetStatus() != "PENDING" || invResp.GetRole() != string(iampub.RoleMember) {
+		t.Fatalf("InspectTenantInvitation(pending) = %+v, want memoh-dev PENDING MEMBER", invResp)
 	}
 }
 
@@ -1019,15 +1019,15 @@ func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
 	}
 	checks := []invCheck{
 		{
-			"sole_owner_per_team", adminRO,
+			"sole_owner_per_tenant", adminRO,
 			`SELECT count(*) FROM (
-				SELECT team_id FROM public.iam_team_members WHERE role = 'OWNER' GROUP BY team_id HAVING count(*) <> 1
+				SELECT tenant_id FROM public.iam_tenant_members WHERE role = 'OWNER' GROUP BY tenant_id HAVING count(*) <> 1
 			) s`,
 		},
 		{
-			"no_active_api_keys_on_suspended_or_deleted_teams", adminRO,
-			`SELECT count(*) FROM public.iam_team_api_keys k
-			 JOIN public.iam_teams t ON t.id = k.team_id
+			"no_active_api_keys_on_suspended_or_deleted_tenants", adminRO,
+			`SELECT count(*) FROM public.iam_tenant_api_keys k
+			 JOIN public.iam_tenants t ON t.id = k.tenant_id
 			 WHERE (t.suspended_at IS NOT NULL OR t.status = 'DELETED') AND k.revoked_at IS NULL`,
 		},
 		{
@@ -1037,9 +1037,9 @@ func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
 			    OR (status = 'DELETED_TOMBSTONE' AND (email NOT LIKE 'deleted+%@tombstone.invalid' OR display_name <> 'Deleted User'))`,
 		},
 		{
-			"team_scoped_pats_never_hold_account_inbox_scopes", migRO,
+			"tenant_scoped_pats_never_hold_account_inbox_scopes", migRO,
 			`SELECT count(*) FROM public.iam_personal_access_tokens
-			 WHERE scoped_team_id IS NOT NULL
+			 WHERE scoped_tenant_id IS NOT NULL
 			   AND (scopes && ARRAY['notifications:inbox:read', 'notifications:inbox:write'])`,
 		},
 		{
@@ -1062,8 +1062,8 @@ func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
 		},
 		{
 			"invitations_valid_lifecycle_and_timestamps", adminRO,
-			`SELECT count(*) FROM public.iam_team_invitations i
-			 JOIN public.iam_teams t ON t.id = i.team_id
+			`SELECT count(*) FROM public.iam_tenant_invitations i
+			 JOIN public.iam_tenants t ON t.id = i.tenant_id
 			 WHERE i.created_at < t.created_at
 			    OR i.expires_at <= i.created_at
 			    OR i.updated_at < i.created_at
@@ -1071,9 +1071,9 @@ func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
 			    OR (t.status = 'DELETED' AND i.status = 'PENDING')`,
 		},
 		{
-			"members_joined_after_team_and_user_created", adminRO,
-			`SELECT count(*) FROM public.iam_team_members m
-			 JOIN public.iam_teams t ON t.id = m.team_id
+			"members_joined_after_tenant_and_user_created", adminRO,
+			`SELECT count(*) FROM public.iam_tenant_members m
+			 JOIN public.iam_tenants t ON t.id = m.tenant_id
 			 JOIN public.iam_users u ON u.id = m.user_id
 			 WHERE m.joined_at < t.created_at OR m.joined_at < u.created_at`,
 		},
@@ -1082,7 +1082,7 @@ func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
 			`SELECT count(*) FROM public.iam_auth_security_events e
 			 LEFT JOIN public.iam_users u ON u.id = e.actor_id
 			 WHERE e.ip_masked <> '127.0.0.0/24'
-			    OR e.context_team_id IS NOT NULL
+			    OR e.context_tenant_id IS NOT NULL
 			    OR e.metadata <> '{}'::jsonb
 			    OR (u.id IS NOT NULL AND e.occurred_at < u.created_at)`,
 		},
@@ -1092,7 +1092,7 @@ func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
 			 JOIN public.iam_users u ON u.id = i.recipient_user_id
 			 WHERE i.created_at < u.created_at
 			    OR (i.read_at IS NOT NULL AND (i.read_at <= i.created_at OR i.read_at > now() + interval '1 second'))
-			    OR i.action_path IN ('/settings/security', '/settings/tokens', '/status', '/teams/memoh-dev', '/teams/memoh-dev/members')`,
+			    OR i.action_path IN ('/settings/security', '/settings/tokens', '/status', '/tenants/memoh-dev', '/tenants/memoh-dev/members')`,
 		},
 		{
 			"has_expired_and_valid_rotated_pats", migRO,
@@ -1106,14 +1106,14 @@ func verifyOSSSeedInvariantsInDB(t *testing.T, testDB *dbtest.TestDatabase) {
 			 THEN 0 ELSE 1 END`,
 		},
 		{
-			"has_expired_and_valid_rotated_team_keys_and_templated_inbox", adminRO,
+			"has_expired_and_valid_rotated_tenant_keys_and_templated_inbox", adminRO,
 			`SELECT CASE WHEN
-				(SELECT count(*) FROM public.iam_team_api_keys WHERE revoked_at IS NULL AND expires_at < now()) > 0
-				AND (SELECT count(*) FROM public.iam_team_api_keys s
-					 JOIN public.iam_team_api_keys p ON p.id = s.rotated_from_id
+				(SELECT count(*) FROM public.iam_tenant_api_keys WHERE revoked_at IS NULL AND expires_at < now()) > 0
+				AND (SELECT count(*) FROM public.iam_tenant_api_keys s
+					 JOIN public.iam_tenant_api_keys p ON p.id = s.rotated_from_id
 					 WHERE p.grace_ends_at IS NOT NULL AND p.rotated_from_id IS NULL
 					   AND s.grace_ends_at IS NULL AND s.created_at > p.created_at) > 0
-				AND (SELECT count(*) FROM public.iam_team_api_keys WHERE rotated_from_id IS NOT NULL AND grace_ends_at IS NOT NULL) = 0
+				AND (SELECT count(*) FROM public.iam_tenant_api_keys WHERE rotated_from_id IS NOT NULL AND grace_ends_at IS NOT NULL) = 0
 				AND (SELECT count(*) FROM public.notif_inbox_items WHERE template_id = 'inbox.security_alert.v1') > 0
 			 THEN 0 ELSE 1 END`,
 		},

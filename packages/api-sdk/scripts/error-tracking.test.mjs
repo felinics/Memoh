@@ -102,7 +102,7 @@ test("empty or missing SiteMeta.errorTracking returns Noop tracker with 0 transp
   );
   assert.equal(noopFromWhitespace.enabled, false);
 
-  noopFromMissing.setPrincipal({ actorId: "actor-1", teamId: "team-1", plane: "customer" });
+  noopFromMissing.setPrincipal({ actorId: "actor-1", tenantId: "tenant-1", plane: "customer" });
   noopFromMissing.addBreadcrumb({ category: "ui", message: "clicked" });
   const eventId = noopFromMissing.captureException(new Error("boom"));
   assert.equal(eventId, undefined);
@@ -168,7 +168,7 @@ test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and st
 
   tracker.setPrincipal({
     actorId: "usr_01j8examp1eaccnt0000000001",
-    teamId: "tm_01j8examp1eteam1d000000001",
+    tenantId: "tnt_01j8examp1eteam1d000000001",
     plane: "customer",
   });
 
@@ -192,7 +192,7 @@ test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and st
   assert.equal(event.release, "v2.1.0");
   assert.equal(event.tags?.edition, "cloud");
   assert.equal(event.tags?.cell_id, "cell-us-west-1");
-  assert.equal(event.tags?.["tenant.id"], "tm_01j8examp1eteam1d000000001");
+  assert.equal(event.tags?.["tenant.id"], "tnt_01j8examp1eteam1d000000001");
   assert.equal(event.tags?.["auth.plane"], "customer");
   assert.equal(event.tags?.safe_tag, "ok");
   assert.equal(event.tags?.api_token, "[REDACTED]");
@@ -697,7 +697,7 @@ test("createLazyErrorTracker replays pending principal, merges default redactors
     transport: mock.transport,
   });
 
-  controller.setPrincipal({ actorId: "user_1", teamId: "team_9", plane: "customer" });
+  controller.setPrincipal({ actorId: "user_1", tenantId: "tenant_9", plane: "customer" });
   const initPromise = controller.initFromSiteMeta({
     edition: "cloud",
     cellId: "cell-1",
@@ -711,7 +711,7 @@ test("createLazyErrorTracker replays pending principal, merges default redactors
   assert.equal(controller.tracker.enabled, false);
 
   // Fresh init succeeds and applies both pending principal and default pathRedactors.
-  controller.setPrincipal({ actorId: "user_2", teamId: "team_42", plane: "customer" });
+  controller.setPrincipal({ actorId: "user_2", tenantId: "tenant_42", plane: "customer" });
   await controller.initFromSiteMeta({
     edition: "cloud",
     cellId: "cell-1",
@@ -723,7 +723,7 @@ test("createLazyErrorTracker replays pending principal, merges default redactors
   await controller.tracker.flush(1000);
   assert.equal(mock.events.length, 1);
   assert.equal(mock.events[0].user?.id, "user_2");
-  assert.equal(mock.events[0].tags?.["tenant.id"], "team_42");
+  assert.equal(mock.events[0].tags?.["tenant.id"], "tenant_42");
   assert.equal(mock.events[0].exception?.values?.[0]?.value, "failed at https://api.test[REDACTED]/run");
 
   await controller.tracker.close(1000);

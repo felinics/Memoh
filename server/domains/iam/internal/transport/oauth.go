@@ -159,7 +159,7 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 	case out.Outcome == public.AuthOutcomeWaitlistRequired || out.Outcome == public.AuthOutcomeInviteRequired:
 		response.Location = base + o.restrictedSignupRedirect(string(out.Outcome), out.ReturnTo)
 	case out.Outcome == public.AuthOutcomeAuthenticated && public.IsSessionTokenShape(out.SessionToken):
-		backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTeamUUIDFromLogin(out.LoginResult))
+		backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTenantUUIDFromLogin(out.LoginResult))
 		response.Location = base + weburl.SanitizeReturnTo(out.ReturnTo)
 		response.Cookies = append(response.Cookies, customerSessionCookies(ctx, o.options, out.SessionToken, out.Session.ExpiresAt)...)
 	default:
@@ -320,8 +320,8 @@ func redirectableOAuthErrorCode(err error) (string, bool) {
 		public.CodeAdmissionDenied,
 		public.CodeRegistrationDisabled,
 		public.CodeSignupInvitationInvalid,
-		public.CodeTeamInvitationNotFound,
-		public.CodeTeamInviteSignupDisabled,
+		public.CodeTenantInvitationNotFound,
+		public.CodeTenantInviteSignupDisabled,
 		public.CodeRateLimited:
 		return ae.Code, true
 	default:
@@ -333,22 +333,22 @@ func sanitizeOperationSegment(name string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "_", "-")
 }
 
-func activeTeamIDFromLogin(out public.LoginResult) string {
+func activeTenantIDFromLogin(out public.LoginResult) string {
 	if out.Membership != nil {
-		return out.Membership.Team.ID.String()
+		return out.Membership.Tenant.ID.String()
 	}
-	if len(out.Teams) > 0 {
-		return out.Teams[0].Team.ID.String()
+	if len(out.Tenants) > 0 {
+		return out.Tenants[0].Tenant.ID.String()
 	}
 	return ""
 }
 
-func activeTeamUUIDFromLogin(out public.LoginResult) uuid.UUID {
+func activeTenantUUIDFromLogin(out public.LoginResult) uuid.UUID {
 	if out.Membership != nil {
-		return out.Membership.Team.ID.UUID()
+		return out.Membership.Tenant.ID.UUID()
 	}
-	if len(out.Teams) > 0 {
-		return out.Teams[0].Team.ID.UUID()
+	if len(out.Tenants) > 0 {
+		return out.Tenants[0].Tenant.ID.UUID()
 	}
 	return uuid.Nil()
 }

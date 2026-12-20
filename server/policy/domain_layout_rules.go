@@ -26,7 +26,7 @@ var forbiddenCrossDomainDBTypes = map[string]bool{
 	"ScopedReader":      true,
 	"GlobalHandle":      true,
 	"Pool":              true,
-	"TeamTransactor":    true,
+	"TenantTransactor":  true,
 	"GlobalTransactor":  true,
 	"GlobalReadRunner":  true,
 	"GlobalReadPool":    true,

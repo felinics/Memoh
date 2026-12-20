@@ -152,10 +152,10 @@ func TestTOTPCryptoKeyringRotationAndEnvelopeOnly(t *testing.T) {
 
 	// IntersectPermissions preserves order and deduplicates.
 	got := domain.IntersectPermissions(
-		[]authctx.Permission{public.PermTeamRead, public.PermTeamWrite, public.PermTeamRead},
-		[]string{string(public.PermTeamWrite), string(public.PermMemberRead)},
+		[]authctx.Permission{public.PermTenantRead, public.PermTenantWrite, public.PermTenantRead},
+		[]string{string(public.PermTenantWrite), string(public.PermMemberRead)},
 	)
-	if len(got) != 1 || got[0] != public.PermTeamWrite {
-		t.Fatalf("IntersectPermissions = %v, want [%s]", got, public.PermTeamWrite)
+	if len(got) != 1 || got[0] != public.PermTenantWrite {
+		t.Fatalf("IntersectPermissions = %v, want [%s]", got, public.PermTenantWrite)
 	}
 }

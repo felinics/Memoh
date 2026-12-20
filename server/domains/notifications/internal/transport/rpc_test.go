@@ -34,7 +34,7 @@ func customerCtx(ctx context.Context, userID uuid.UUID) context.Context {
 	})
 }
 
-func newTestHandler(t *testing.T, userID, teamID uuid.UUID) (*transport.Handler, *inbox.Service) {
+func newTestHandler(t *testing.T, userID, tenantID uuid.UUID) (*transport.Handler, *inbox.Service) {
 	t.Helper()
 	st := notiftest.NewMemStore()
 	eng, err := templates.NewEngine(templates.Options{AppName: "Memoh"})
@@ -48,11 +48,11 @@ func newTestHandler(t *testing.T, userID, teamID uuid.UUID) (*transport.Handler,
 	if err != nil {
 		t.Fatalf("NewChannelRegistry: %v", err)
 	}
-	teams := notiftest.NewFakeTeamReader(iampub.TeamSummary{
-		Team:         iampub.Team{ID: iampub.TeamIDFromUUID(teamID), Status: iampub.TeamActive},
+	tenants := notiftest.NewFakeTenantReader(iampub.TenantSummary{
+		Tenant:       iampub.Tenant{ID: iampub.TenantIDFromUUID(tenantID), Status: iampub.TenantActive},
 		PrimaryOwner: iampub.UserIDFromUUID(userID),
 	})
-	teams.SetMember(iampub.TeamIDFromUUID(teamID), iampub.UserIDFromUUID(userID), true)
+	tenants.SetMember(iampub.TenantIDFromUUID(tenantID), iampub.UserIDFromUUID(userID), true)
 
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	svc := inbox.New(inbox.Options{DefaultPageSize: 10, MaxPageSize: 50}, inbox.Dependencies{
@@ -61,7 +61,7 @@ func newTestHandler(t *testing.T, userID, teamID uuid.UUID) (*transport.Handler,
 		Templates:    eng,
 		Categories:   domain.MustDefaultCategoryRegistry(),
 		Channels:     channels,
-		Teams:        teams,
+		Tenants:      tenants,
 		CursorSealer: notiftest.NewTestCursorSealer(),
 		Now:          func() time.Time { return now },
 	})
@@ -73,17 +73,17 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 
 	baseCtx := t.Context()
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
-	teamIDStr := iampub.FormatTeamID(teamID)
+	tenantID := uuid.NewV7()
+	tenantIDStr := iampub.FormatTenantID(tenantID)
 	ctx := customerCtx(baseCtx, userID)
 
-	h, svc := newTestHandler(t, userID, teamID)
+	h, svc := newTestHandler(t, userID, tenantID)
 
 	// Unauthenticated request rejected.
 	_, unauthErr := h.GetUnreadCount(baseCtx, &notificationsv1.GetUnreadCountRequest{})
 	_ = apperrtest.RequireError(t, unauthErr, apperr.KindUnauthenticated, authctx.CodeUnauthenticated)
 
-	// Seed 2 inbox items (1 global CRITICAL, 1 team WARNING).
+	// Seed 2 inbox items (1 global CRITICAL, 1 tenant WARNING).
 	r1, err := svc.CreateInboxItem(ctx, public.CreateInboxItemInput{
 		RecipientUserID: userID,
 		Category:        public.CategorySecurity,
@@ -97,26 +97,26 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 	}
 	r2, err := svc.CreateInboxItem(ctx, public.CreateInboxItemInput{
 		RecipientUserID: userID,
-		ScopeTeamID:     &teamID,
-		Category:        public.CategoryTeam,
+		ScopeTenantID:   &tenantID,
+		Category:        public.CategoryTenant,
 		Severity:        public.SeverityWarning,
-		Title:           "Team notice",
+		Title:           "Tenant notice",
 		Body:            "Seat limit near capacity",
 	})
 	if err != nil {
 		t.Fatalf("seed item 2: %v", err)
 	}
 
-	// GetUnreadCount (all vs team scoped).
+	// GetUnreadCount (all vs tenant scoped).
 	cntResp, err := h.GetUnreadCount(ctx, &notificationsv1.GetUnreadCountRequest{})
 	if err != nil || cntResp.GetUnreadCount() != 2 {
 		t.Fatalf("GetUnreadCount(all) = (%d, %v), want (2, nil)", cntResp.GetUnreadCount(), err)
 	}
-	teamCntResp, err := h.GetUnreadCount(ctx, &notificationsv1.GetUnreadCountRequest{
-		ScopeTeamId: &teamIDStr,
+	tenantCntResp, err := h.GetUnreadCount(ctx, &notificationsv1.GetUnreadCountRequest{
+		ScopeTenantId: &tenantIDStr,
 	})
-	if err != nil || teamCntResp.GetUnreadCount() != 1 {
-		t.Fatalf("GetUnreadCount(team) = (%d, %v), want (1, nil)", teamCntResp.GetUnreadCount(), err)
+	if err != nil || tenantCntResp.GetUnreadCount() != 1 {
+		t.Fatalf("GetUnreadCount(tenant) = (%d, %v), want (1, nil)", tenantCntResp.GetUnreadCount(), err)
 	}
 
 	// ListInboxItems with severity filter & unspecified rejection.
@@ -126,15 +126,15 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 	_ = apperrtest.RequireError(t, badSevErr, apperr.KindInvalidInput, public.CodeInvalidInput)
 	_ = apperrtest.RequireViolation(t, badSevErr, "severities[0]", apperr.ViolationRequired)
 
-	for _, badScope := range []string{"not-a-team-id", teamID.String(), iampub.FormatUserID(teamID)} {
-		_, badScopeErr := h.GetUnreadCount(ctx, &notificationsv1.GetUnreadCountRequest{ScopeTeamId: &badScope})
-		_ = apperrtest.RequireViolation(t, badScopeErr, "scope_team_id", apperr.ViolationInvalidFormat)
+	for _, badScope := range []string{"not-a-tenant-id", tenantID.String(), iampub.FormatUserID(tenantID)} {
+		_, badScopeErr := h.GetUnreadCount(ctx, &notificationsv1.GetUnreadCountRequest{ScopeTenantId: &badScope})
+		_ = apperrtest.RequireViolation(t, badScopeErr, "scope_tenant_id", apperr.ViolationInvalidFormat)
 	}
 
 	_, badItemErr := h.MarkInboxItemRead(ctx, &notificationsv1.MarkInboxItemReadRequest{ItemId: ""})
 	_ = apperrtest.RequireViolation(t, badItemErr, "item_id", apperr.ViolationRequired)
 
-	for _, badItem := range []string{"not-an-item-id", r1.Item.ID.UUID().String(), iampub.FormatTeamID(r1.Item.ID.UUID()), "ntfi_00000000000000000000000000"} {
+	for _, badItem := range []string{"not-an-item-id", r1.Item.ID.UUID().String(), iampub.FormatTenantID(r1.Item.ID.UUID()), "ntfi_00000000000000000000000000"} {
 		_, badMarkErr := h.MarkInboxItemRead(ctx, &notificationsv1.MarkInboxItemReadRequest{ItemId: badItem})
 		_ = apperrtest.RequireViolation(t, badMarkErr, "item_id", apperr.ViolationInvalidFormat)
 		_, badDelErr := h.DeleteInboxItem(ctx, &notificationsv1.DeleteInboxItemRequest{ItemId: badItem})
@@ -152,8 +152,8 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 	if gotItem.GetId() != r1.Item.ID.String() || gotItem.GetSeverity() != notificationsv1.Severity_SEVERITY_CRITICAL {
 		t.Fatalf("unexpected proto InboxItem: %+v", gotItem)
 	}
-	if gotItem.GetScopeTeamId() != "" || gotItem.GetActionPath() != "/settings/security" {
-		t.Fatalf("unexpected optional fields on item 1: scope=%q action=%q", gotItem.GetScopeTeamId(), gotItem.GetActionPath())
+	if gotItem.GetScopeTenantId() != "" || gotItem.GetActionPath() != "/settings/security" {
+		t.Fatalf("unexpected optional fields on item 1: scope=%q action=%q", gotItem.GetScopeTenantId(), gotItem.GetActionPath())
 	}
 
 	// MarkInboxItemRead, MarkAllInboxRead, DeleteInboxItem.
@@ -164,7 +164,7 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 		t.Fatalf("MarkInboxItemRead failed: resp=%+v err=%v", markResp, err)
 	}
 	markAllResp, err := h.MarkAllInboxRead(ctx, &notificationsv1.MarkAllInboxReadRequest{
-		ScopeTeamId: &teamIDStr,
+		ScopeTenantId: &tenantIDStr,
 	})
 	if err != nil || markAllResp.GetMarkedCount() != 1 {
 		t.Fatalf("MarkAllInboxRead = (%d, %v), want (1, nil)", markAllResp.GetMarkedCount(), err)
@@ -177,7 +177,7 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 
 	// GetPreferences / UpdatePreferences / ResetPreferences (4NF oneof action).
 	getPrefResp, err := h.GetPreferences(ctx, &notificationsv1.GetPreferencesRequest{
-		ScopeTeamId: &teamIDStr,
+		ScopeTenantId: &tenantIDStr,
 	})
 	if err != nil || len(getPrefResp.GetPreferences()) == 0 {
 		t.Fatalf("GetPreferences failed: resp=%+v err=%v", getPrefResp, err)
@@ -205,7 +205,7 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 
 	// Valid single-channel update leaves sibling channel inherited.
 	updResp, err := h.UpdatePreferences(ctx, &notificationsv1.UpdatePreferencesRequest{
-		ScopeTeamId: &teamIDStr,
+		ScopeTenantId: &tenantIDStr,
 		Patches: []*notificationsv1.ChannelPreferencePatch{{
 			Category: string(public.CategoryAccount),
 			Channel:  string(public.ChannelInApp),
@@ -220,8 +220,8 @@ func TestNotificationServiceRPCsEndToEnd(t *testing.T) {
 
 	// ResetPreferences for single category ACCOUNT restores inheritance.
 	resetResp, err := h.ResetPreferences(ctx, &notificationsv1.ResetPreferencesRequest{
-		ScopeTeamId: &teamIDStr,
-		Category:    new(string(public.CategoryAccount)),
+		ScopeTenantId: &tenantIDStr,
+		Category:      new(string(public.CategoryAccount)),
 	})
 	if err != nil {
 		t.Fatalf("ResetPreferences(ACCOUNT) failed: %v", err)
@@ -233,9 +233,9 @@ func TestNotificationServiceRenderAtReadAcceptLanguage(t *testing.T) {
 	t.Parallel()
 
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	ctx := customerCtx(t.Context(), userID)
-	h, svc := newTestHandler(t, userID, teamID)
+	h, svc := newTestHandler(t, userID, tenantID)
 
 	created, err := svc.CreateTemplatedInboxItem(ctx, public.CreateTemplatedInboxItemInput{
 		RecipientUserID: userID,
@@ -255,7 +255,7 @@ func TestNotificationServiceRenderAtReadAcceptLanguage(t *testing.T) {
 		t,
 		h.RegisterPublic,
 		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
-		rpckittest.WithStaticAuth(authctxtest.Customer(userID, teamID, public.PermInboxRead, public.PermInboxWrite)),
+		rpckittest.WithStaticAuth(authctxtest.Customer(userID, tenantID, public.PermInboxRead, public.PermInboxWrite)),
 	)
 	cli := notificationsv1connect.NewNotificationServiceClient(srv.ConnectClient())
 
@@ -282,12 +282,12 @@ func TestNotificationServiceRenderAtReadAcceptLanguage(t *testing.T) {
 	}
 }
 
-func TestNotificationServicePATScopesAndTeamKeyRejection(t *testing.T) {
+func TestNotificationServicePATScopesAndTenantKeyRejection(t *testing.T) {
 	t.Parallel()
 
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
-	h, svc := newTestHandler(t, userID, teamID)
+	tenantID := uuid.NewV7()
+	h, svc := newTestHandler(t, userID, tenantID)
 
 	created, err := svc.CreateTemplatedInboxItem(customerCtx(t.Context(), userID), public.CreateTemplatedInboxItemInput{
 		RecipientUserID: userID,
@@ -315,11 +315,11 @@ func TestNotificationServicePATScopesAndTeamKeyRejection(t *testing.T) {
 		ActorID:        userID,
 		Permissions:    []authctx.Permission{public.PermInboxRead, public.PermInboxWrite},
 	}
-	teamKey := authctx.AuthContext{
+	tenantKey := authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTeamAPIKey,
+		CredentialKind: authctx.CredentialTenantAPIKey,
 		ActorID:        uuid.NewV7(),
-		TeamID:         teamID,
+		TenantID:       tenantID,
 		Permissions:    []authctx.Permission{public.PermInboxRead, public.PermInboxWrite},
 	}
 
@@ -328,9 +328,9 @@ func TestNotificationServicePATScopesAndTeamKeyRejection(t *testing.T) {
 		h.RegisterPublic,
 		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
 		rpckittest.WithHeaderAuth("X-Test-Auth", map[string]authctx.AuthContext{
-			"pat-read":  patRead,
-			"pat-write": patWrite,
-			"team-key":  teamKey,
+			"pat-read":   patRead,
+			"pat-write":  patWrite,
+			"tenant-key": tenantKey,
 		}),
 	)
 	cli := notificationsv1connect.NewNotificationServiceClient(srv.ConnectClient())
@@ -354,7 +354,7 @@ func TestNotificationServicePATScopesAndTeamKeyRejection(t *testing.T) {
 	}
 
 	tkCtx, tkInfo := connect.NewClientContext(t.Context())
-	tkInfo.RequestHeader().Set("X-Test-Auth", "team-key")
+	tkInfo.RequestHeader().Set("X-Test-Auth", "tenant-key")
 	_, err = cli.GetUnreadCount(tkCtx, &notificationsv1.GetUnreadCountRequest{})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
 }

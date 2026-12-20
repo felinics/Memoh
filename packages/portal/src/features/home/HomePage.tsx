@@ -2,25 +2,25 @@ import { Button } from '@memoh/ui';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
-import { CreateTeamDialog } from '#shared/auth/CreateTeamDialog';
+import { CreateTenantDialog } from '#shared/auth/CreateTenantDialog';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalAccess } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 
 /**
  * Minimal home skeleton canvas matching Memoh's calm empty home state
- * prior to selecting a conversation or agent runtime, with guided team creation
- * when a multi-tenant user currently belongs to zero teams.
+ * prior to selecting a conversation or agent runtime, with guided tenant creation
+ * when a multi-tenant user currently belongs to zero tenants.
  */
 export function HomePage() {
   const m = useMessages();
-  const { capabilities, teams, activeTeamId, isPending } = usePortalAccess();
-  const [createTeamOpen, setCreateTeamOpen] = useState(false);
+  const { capabilities, tenants, activeTenantId, isPending } = usePortalAccess();
+  const [createTenantOpen, setCreateTenantOpen] = useState(false);
 
   const multiTenant = isMultiTenantDeployment(capabilities);
-  const showNoTeamEmpty = !isPending && multiTenant && teams.length === 0 && !activeTeamId;
+  const showNoTenantEmpty = !isPending && multiTenant && tenants.length === 0 && !activeTenantId;
 
-  if (showNoTeamEmpty) {
+  if (showNoTenantEmpty) {
     return (
       <>
         <div className="flex min-h-full w-full flex-col items-center justify-center px-6 py-16 text-center">
@@ -33,20 +33,20 @@ export function HomePage() {
               className="size-11 opacity-85 select-none"
             />
             <h1 data-sentry-unmask="" className="text-[18px] font-medium tracking-[-0.02em] text-ink">
-              {m.home_noTeamTitle()}
+              {m.home_noTenantTitle()}
             </h1>
             <p data-sentry-unmask="" className="text-[13px] leading-relaxed text-ink-3">
-              {m.home_noTeamDesc()}
+              {m.home_noTenantDesc()}
             </p>
             <div className="pt-1">
-              <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => setCreateTeamOpen(true)}>
+              <Button variant="primary" size="sm" data-sentry-unmask="" onClick={() => setCreateTenantOpen(true)}>
                 <Plus size={14} aria-hidden="true" />
-                {m.team_createTeam()}
+                {m.tenant_createTenant()}
               </Button>
             </div>
           </div>
         </div>
-        <CreateTeamDialog open={createTeamOpen} onOpenChange={setCreateTeamOpen} />
+        <CreateTenantDialog open={createTenantOpen} onOpenChange={setCreateTenantOpen} />
       </>
     );
   }

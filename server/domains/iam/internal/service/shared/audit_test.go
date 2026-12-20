@@ -81,43 +81,43 @@ func TestSecurityRecorderPopulatesRequestAndTraceIDs(t *testing.T) {
 		t.Fatalf("explicit event IDs overwritten = (%q, %q), want (%q, %q)", evts[1].RequestID, evts[1].TraceID, explicitReq, explicitTrace)
 	}
 
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	actorID := public.NewUserID()
-	if auditErr := rec.RecordTeamAudit(ctx, dbtest.FakeTx(), teamID, actorID, shared.AuditTeamUpdate, shared.AuditTargetTeam, teamID.String(), nil); auditErr != nil {
+	if auditErr := rec.RecordTenantAudit(ctx, dbtest.FakeTx(), tenantID, actorID, shared.AuditTenantUpdate, shared.AuditTargetTenant, tenantID.String(), nil); auditErr != nil {
 		t.Fatal(auditErr)
 	}
 	published := pub.Snapshot()
 	if len(published) != 1 {
 		t.Fatalf("got %d published outbox events, want 1", len(published))
 	}
-	payload, ok := published[0].Data.(public.TeamAuditRecordedV1)
+	payload, ok := published[0].Data.(public.TenantAuditRecordedV1)
 	if !ok {
-		t.Fatalf("published payload type = %T, want TeamAuditRecordedV1", published[0].Data)
+		t.Fatalf("published payload type = %T, want TenantAuditRecordedV1", published[0].Data)
 	}
 	if payload.RequestID != reqID || payload.TraceID != traceID.String() {
-		t.Fatalf("TeamAuditRecordedV1 IDs = (%q, %q), want (%q, %q)", payload.RequestID, payload.TraceID, reqID, traceID.String())
+		t.Fatalf("TenantAuditRecordedV1 IDs = (%q, %q), want (%q, %q)", payload.RequestID, payload.TraceID, reqID, traceID.String())
 	}
-	if payload.TargetType != "TEAM" {
-		t.Fatalf("TeamAuditRecordedV1 TargetType = %q, want TEAM", payload.TargetType)
+	if payload.TargetType != "TENANT" {
+		t.Fatalf("TenantAuditRecordedV1 TargetType = %q, want TENANT", payload.TargetType)
 	}
 }
 
-func TestRecordTeamAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
+func TestRecordTenantAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	pub := &eventstest.FakePublisher{}
 	rec := shared.NewSecurityRecorder(iamtest.NewSecurityEventRepo(), pub, nil, nil, shared.NewClock(func() time.Time { return now }))
 
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 	userID := public.NewUserID()
 	patID := uuid.NewV7()
 	keyID := uuid.NewV7()
 
 	// 1. Interactive browser session emits actor_type="customer" with user UUID.
-	sessCtx := authctxtest.WithCustomer(t.Context(), userID.UUID(), teamID.UUID())
-	if err := rec.RecordTeamAudit(sessCtx, dbtest.FakeTx(), teamID, userID, shared.AuditTeamUpdate, shared.AuditTargetTeam, teamID.String(), map[string]any{"field": "slug"}); err != nil {
-		t.Fatalf("RecordTeamAudit(session) failed: %v", err)
+	sessCtx := authctxtest.WithCustomer(t.Context(), userID.UUID(), tenantID.UUID())
+	if err := rec.RecordTenantAudit(sessCtx, dbtest.FakeTx(), tenantID, userID, shared.AuditTenantUpdate, shared.AuditTargetTenant, tenantID.String(), map[string]any{"field": "slug"}); err != nil {
+		t.Fatalf("RecordTenantAudit(session) failed: %v", err)
 	}
 
 	// 2. PAT emits actor_type="machine" with PAT UUID + credential_kind="pat" + owner_user_id.
@@ -126,22 +126,22 @@ func TestRecordTeamAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 		CredentialKind: authctx.CredentialPAT,
 		CredentialID:   public.FormatPersonalAccessTokenID(patID),
 		ActorID:        userID.UUID(),
-		TeamID:         teamID.UUID(),
+		TenantID:       tenantID.UUID(),
 	})
-	if err := rec.RecordTeamAudit(patCtx, dbtest.FakeTx(), teamID, userID, shared.AuditInvitationCreate, shared.AuditTargetInvitation, "tinv_1", map[string]any{"delivery_mode": "EMAIL"}); err != nil {
-		t.Fatalf("RecordTeamAudit(pat) failed: %v", err)
+	if err := rec.RecordTenantAudit(patCtx, dbtest.FakeTx(), tenantID, userID, shared.AuditInvitationCreate, shared.AuditTargetInvitation, "tinv_1", map[string]any{"delivery_mode": "EMAIL"}); err != nil {
+		t.Fatalf("RecordTenantAudit(pat) failed: %v", err)
 	}
 
-	// 3. Team API Key emits actor_type="machine" with key UUID + credential_kind="team_api_key".
+	// 3. Tenant API Key emits actor_type="machine" with key UUID + credential_kind="tenant_api_key".
 	keyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTeamAPIKey,
-		CredentialID:   public.FormatTeamAPIKeyID(keyID),
+		CredentialKind: authctx.CredentialTenantAPIKey,
+		CredentialID:   public.FormatTenantAPIKeyID(keyID),
 		ActorID:        keyID,
-		TeamID:         teamID.UUID(),
+		TenantID:       tenantID.UUID(),
 	})
-	if err := rec.RecordTeamAudit(keyCtx, dbtest.FakeTx(), teamID, public.UserIDFromUUID(keyID), shared.AuditMemberUpdateRole, shared.AuditTargetUser, userID.String(), nil); err != nil {
-		t.Fatalf("RecordTeamAudit(team_api_key) failed: %v", err)
+	if err := rec.RecordTenantAudit(keyCtx, dbtest.FakeTx(), tenantID, public.UserIDFromUUID(keyID), shared.AuditMemberUpdateRole, shared.AuditTargetUser, userID.String(), nil); err != nil {
+		t.Fatalf("RecordTenantAudit(tenant_api_key) failed: %v", err)
 	}
 
 	published := pub.Snapshot()
@@ -149,12 +149,12 @@ func TestRecordTeamAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 		t.Fatalf("got %d published events, want 3", len(published))
 	}
 
-	sessEvt, ok := published[0].Data.(public.TeamAuditRecordedV1)
+	sessEvt, ok := published[0].Data.(public.TenantAuditRecordedV1)
 	if !ok || sessEvt.ActorType != shared.SecurityActorCustomer || sessEvt.ActorID != userID.UUID() || sessEvt.Metadata["credential_kind"] != nil {
 		t.Fatalf("unexpected session audit event: ok=%v evt=%+v", ok, sessEvt)
 	}
 
-	patEvt, ok := published[1].Data.(public.TeamAuditRecordedV1)
+	patEvt, ok := published[1].Data.(public.TenantAuditRecordedV1)
 	if !ok || patEvt.ActorType != string(authctx.PlaneMachine) || patEvt.ActorID != patID ||
 		patEvt.Metadata["credential_kind"] != string(authctx.CredentialPAT) ||
 		patEvt.Metadata["owner_user_id"] != userID.String() ||
@@ -162,10 +162,10 @@ func TestRecordTeamAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 		t.Fatalf("unexpected PAT audit event: ok=%v evt=%+v", ok, patEvt)
 	}
 
-	keyEvt, ok := published[2].Data.(public.TeamAuditRecordedV1)
+	keyEvt, ok := published[2].Data.(public.TenantAuditRecordedV1)
 	if !ok || keyEvt.ActorType != string(authctx.PlaneMachine) || keyEvt.ActorID != keyID ||
-		keyEvt.Metadata["credential_kind"] != string(authctx.CredentialTeamAPIKey) ||
+		keyEvt.Metadata["credential_kind"] != string(authctx.CredentialTenantAPIKey) ||
 		keyEvt.Metadata["owner_user_id"] != nil {
-		t.Fatalf("unexpected Team API Key audit event: ok=%v evt=%+v", ok, keyEvt)
+		t.Fatalf("unexpected Tenant API Key audit event: ok=%v evt=%+v", ok, keyEvt)
 	}
 }

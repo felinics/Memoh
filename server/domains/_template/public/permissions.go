@@ -10,7 +10,7 @@ const (
 	PermWrite authctx.Permission = "template:write"
 )
 
-// DefaultOwnerPermissions lists the template capabilities granted to a team OWNER or ADMIN.
+// DefaultOwnerPermissions lists the template capabilities granted to a tenant OWNER or ADMIN.
 func DefaultOwnerPermissions() []authctx.Permission {
 	return []authctx.Permission{PermRead, PermWrite}
 }

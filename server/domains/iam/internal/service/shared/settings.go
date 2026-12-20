@@ -14,9 +14,9 @@ import (
 // Canonical IAM operational and route defaults shared by domain config, services, and transport.
 const (
 	HoursPerDay                      = 24
-	DefaultPersonalTeamName          = "Personal Team"
-	DefaultSingleTenantTeamName      = "Default Team"
-	DefaultSingleTenantTeamSlug      = "default"
+	DefaultPersonalTenantName        = "Personal Tenant"
+	DefaultSingleTenantName          = "Default Team"
+	DefaultSingleTenantSlug          = "default"
 	DefaultPasskeyNickname           = "Passkey"
 	DefaultCLIClientName             = "Memoh CLI"
 	DefaultInvitationTTLHours        = 7 * HoursPerDay
@@ -35,12 +35,12 @@ const (
 	DefaultAuthActionRateLimit       = 10
 	DefaultInviteRateLimit           = 30
 
-	DefaultLoginPath             = portalurl.PathLogin
-	DefaultMFAPath               = portalurl.PathLoginMFA
-	DefaultSignupCompletePath    = portalurl.PathSignupComplete
-	DefaultDeviceVerifyPath      = portalurl.PathDevice
-	DefaultTeamInvitePathPrefix  = portalurl.PathTeamInvitePrefix
-	DefaultEmailChangeResultPath = portalurl.PathEmailChange
+	DefaultLoginPath              = portalurl.PathLogin
+	DefaultMFAPath                = portalurl.PathLoginMFA
+	DefaultSignupCompletePath     = portalurl.PathSignupComplete
+	DefaultDeviceVerifyPath       = portalurl.PathDevice
+	DefaultTenantInvitePathPrefix = portalurl.PathTenantInvitePrefix
+	DefaultEmailChangeResultPath  = portalurl.PathEmailChange
 
 	defaultInvitationTTL       = DefaultInvitationTTLHours * time.Hour
 	defaultEmailChangeTTL      = DefaultEmailChangeTTLMinutes * time.Minute
@@ -70,8 +70,8 @@ type RateLimitSettings struct {
 type CustomerSettings struct {
 	PublicBaseURL             string
 	TenancyMode               public.TenancyMode
-	SingleTenantTeamName      string
-	SingleTenantTeamSlug      string
+	SingleTenantName          string
+	SingleTenantSlug          string
 	LocalPasswordEnabled      bool
 	WebAuthnEnabled           bool
 	PasswordMinLength         int
@@ -85,7 +85,7 @@ type CustomerSettings struct {
 	OTPTTL                    time.Duration
 	OTPMaxAttempts            int32
 	SessionTTL                time.Duration
-	TeamDeletionGrace         time.Duration
+	TenantDeletionGrace       time.Duration
 	PATDefaultTTL             time.Duration
 	PATMaxTTL                 time.Duration
 	PATRotationGrace          time.Duration
@@ -96,7 +96,7 @@ type CustomerSettings struct {
 	PreviousTOTPKeys          []config.Secret
 	TOTPKeyring               *kcrypto.Keyring
 	StepUpWindow              time.Duration
-	DefaultPersonalTeamName   string
+	DefaultPersonalTenantName string
 	DefaultPasskeyNickname    string
 	InvitationTTL             time.Duration
 	EmailChangeTTL            time.Duration
@@ -104,9 +104,9 @@ type CustomerSettings struct {
 	FirstFactorWindow         time.Duration
 	FactorAlertTTL            time.Duration
 	LoginPath                 string
-	TeamInvitePathPrefix      string
+	TenantInvitePathPrefix    string
 	EmailChangeCancelPath     string
-	MaxTeamsPerUser           int
+	MaxTenantsPerUser         int
 }
 
 // FederationSettings holds immutable OAuth/OIDC and RFC 8628 CLI device-flow parameters.
@@ -145,11 +145,11 @@ func (s RateLimitSettings) InviteOrDefault() int64 {
 	return DefaultInviteRateLimit
 }
 
-func (s CustomerSettings) PersonalTeamNameOrDefault() string {
-	if v := strings.TrimSpace(s.DefaultPersonalTeamName); v != "" {
+func (s CustomerSettings) PersonalTenantNameOrDefault() string {
+	if v := strings.TrimSpace(s.DefaultPersonalTenantName); v != "" {
 		return v
 	}
-	return DefaultPersonalTeamName
+	return DefaultPersonalTenantName
 }
 
 // IsSingleTenant reports whether the deployment runs in single_tenant topology mode.
@@ -157,20 +157,20 @@ func (s CustomerSettings) IsSingleTenant() bool {
 	return s.TenancyMode == public.TenancyModeSingle
 }
 
-// SingleTenantTeamNameOrDefault returns the configured default team display name for single-tenant bootstrap.
-func (s CustomerSettings) SingleTenantTeamNameOrDefault() string {
-	if v := strings.TrimSpace(s.SingleTenantTeamName); v != "" {
+// SingleTenantNameOrDefault returns the configured default tenant display name for single-tenant bootstrap.
+func (s CustomerSettings) SingleTenantNameOrDefault() string {
+	if v := strings.TrimSpace(s.SingleTenantName); v != "" {
 		return v
 	}
-	return DefaultSingleTenantTeamName
+	return DefaultSingleTenantName
 }
 
-// SingleTenantTeamSlugOrDefault returns the configured default team slug for single-tenant bootstrap.
-func (s CustomerSettings) SingleTenantTeamSlugOrDefault() string {
-	if v := strings.TrimSpace(s.SingleTenantTeamSlug); v != "" {
+// SingleTenantSlugOrDefault returns the configured default tenant slug for single-tenant bootstrap.
+func (s CustomerSettings) SingleTenantSlugOrDefault() string {
+	if v := strings.TrimSpace(s.SingleTenantSlug); v != "" {
 		return v
 	}
-	return DefaultSingleTenantTeamSlug
+	return DefaultSingleTenantSlug
 }
 
 func (s CustomerSettings) PasskeyNicknameOrDefault() string {
@@ -243,11 +243,11 @@ func (s CustomerSettings) LoginPathOrDefault() string {
 	return DefaultLoginPath
 }
 
-func (s CustomerSettings) TeamInvitePathPrefixOrDefault() string {
-	if v := strings.TrimSpace(s.TeamInvitePathPrefix); v != "" {
+func (s CustomerSettings) TenantInvitePathPrefixOrDefault() string {
+	if v := strings.TrimSpace(s.TenantInvitePathPrefix); v != "" {
 		return v
 	}
-	return DefaultTeamInvitePathPrefix
+	return DefaultTenantInvitePathPrefix
 }
 
 func (s CustomerSettings) EmailChangeCancelPathOrDefault() string {

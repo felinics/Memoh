@@ -42,7 +42,7 @@ type Dependencies struct {
 	Metrics       ports.MetricsRecorder
 	LocaleMatcher *i18n.Matcher
 	Users         iampub.DirectoryReader
-	Teams         iampub.TeamReader
+	Tenants       iampub.TenantReader
 	CursorSealer  *pagination.Sealer
 	Logger        *slog.Logger
 	Now           func() time.Time
@@ -60,7 +60,7 @@ type Service struct {
 	metrics       ports.MetricsRecorder
 	localeMatcher *i18n.Matcher
 	users         iampub.DirectoryReader
-	teams         iampub.TeamReader
+	tenants       iampub.TenantReader
 	cursorSealer  *pagination.Sealer
 	logger        *slog.Logger
 	now           func() time.Time
@@ -115,7 +115,7 @@ func New(opts Options, deps Dependencies) *Service {
 		metrics:       metricsRec,
 		localeMatcher: matcher,
 		users:         deps.Users,
-		teams:         deps.Teams,
+		tenants:       deps.Tenants,
 		cursorSealer:  deps.CursorSealer,
 		logger:        logger,
 		now:           nowFn,

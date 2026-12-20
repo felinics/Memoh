@@ -19,29 +19,29 @@ import (
 func TestPrincipalAndContextBuilders(t *testing.T) {
 	t.Parallel()
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	userID := uuid.NewV7()
 	staffID := uuid.NewV7()
 	machineID := uuid.NewV7()
 
-	// Customer auto-generates nil ActorID and preserves nil/explicit TeamID + permissions.
+	// Customer auto-generates nil ActorID and preserves nil/explicit TenantID + permissions.
 	custAuto := authctxtest.Customer(uuid.Nil(), uuid.Nil(), authctx.SelfRead)
 	if custAuto.Plane != authctx.PlaneCustomer || custAuto.CredentialKind != authctx.CredentialSession {
 		t.Fatalf("unexpected Customer plane/kind: %+v", custAuto)
 	}
-	if custAuto.ActorID == uuid.Nil() || custAuto.TeamID != uuid.Nil() {
-		t.Fatalf("unexpected Customer IDs: actor=%s team=%s", custAuto.ActorID, custAuto.TeamID)
+	if custAuto.ActorID == uuid.Nil() || custAuto.TenantID != uuid.Nil() {
+		t.Fatalf("unexpected Customer IDs: actor=%s tenant=%s", custAuto.ActorID, custAuto.TenantID)
 	}
 	if !slices.Equal(custAuto.Permissions, []authctx.Permission{authctx.SelfRead}) {
 		t.Fatalf("unexpected Customer perms: %v", custAuto.Permissions)
 	}
 
-	custCtx := authctxtest.WithCustomer(t.Context(), userID, teamID, "iam:team:read")
+	custCtx := authctxtest.WithCustomer(t.Context(), userID, tenantID, "iam:tenant:read")
 	gotCust, ok := authctx.FromContext(custCtx)
-	if !ok || gotCust.ActorID != userID || gotCust.TeamID != teamID || gotCust.Plane != authctx.PlaneCustomer {
+	if !ok || gotCust.ActorID != userID || gotCust.TenantID != tenantID || gotCust.Plane != authctx.PlaneCustomer {
 		t.Fatalf("WithCustomer round-trip mismatch: ok=%v ac=%+v", ok, gotCust)
 	}
-	if err := authctx.Authorize(custCtx, "iam:team:read"); err != nil {
+	if err := authctx.Authorize(custCtx, "iam:tenant:read"); err != nil {
 		t.Fatalf("expected Customer ctx to authorize granted perm: %v", err)
 	}
 
@@ -72,15 +72,15 @@ func TestPrincipalAndContextBuilders(t *testing.T) {
 		t.Fatalf("unexpected Machine defaults: %+v", machDefault)
 	}
 
-	machCtx := authctxtest.WithMachine(t.Context(), machineID, teamID, authctx.CredentialTeamAPIKey, "iam:team:read")
+	machCtx := authctxtest.WithMachine(t.Context(), machineID, tenantID, authctx.CredentialTenantAPIKey, "iam:tenant:read")
 	gotMach, ok := authctx.FromContext(machCtx)
-	if !ok || gotMach.ActorID != machineID || gotMach.TeamID != teamID || gotMach.CredentialKind != authctx.CredentialTeamAPIKey {
+	if !ok || gotMach.ActorID != machineID || gotMach.TenantID != tenantID || gotMach.CredentialKind != authctx.CredentialTenantAPIKey {
 		t.Fatalf("WithMachine round-trip mismatch: ok=%v ac=%+v", ok, gotMach)
 	}
-	if err := authctx.AuthorizeTeam(machCtx, true, "iam:team:read"); err != nil {
+	if err := authctx.AuthorizeTenant(machCtx, true, "iam:tenant:read"); err != nil {
 		t.Fatalf("expected Machine ctx to pass machine-allowed route: %v", err)
 	}
-	_ = apperrtest.RequireCode(t, authctx.AuthorizeTeam(machCtx, false, "iam:team:read"), authctx.CodeCustomerOnly)
+	_ = apperrtest.RequireCode(t, authctx.AuthorizeTenant(machCtx, false, "iam:tenant:read"), authctx.CodeCustomerOnly)
 }
 
 func TestFakeAdminAuditorContractsAndLifecycle(t *testing.T) {
@@ -88,15 +88,15 @@ func TestFakeAdminAuditorContractsAndLifecycle(t *testing.T) {
 
 	staffID := uuid.NewV7()
 	staffCtx := authctxtest.WithStaff(t.Context(), staffID, "ADMIN", authctx.StaffWrite)
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	meta := map[string]any{"k": "v1"}
 	validIn := authctx.AdminAuditInput{
-		TargetTeamID: &teamID,
-		Action:       "iam.staff.setting.update",
-		TargetType:   "SETTING",
-		TargetID:     "setting-1",
-		Reason:       "ticket #42",
-		Metadata:     meta,
+		TargetTenantID: &tenantID,
+		Action:         "iam.staff.setting.update",
+		TargetType:     "SETTING",
+		TargetID:       "setting-1",
+		Reason:         "ticket #42",
+		Metadata:       meta,
 	}
 
 	aud := &authctxtest.FakeAdminAuditor{RequireReason: true}

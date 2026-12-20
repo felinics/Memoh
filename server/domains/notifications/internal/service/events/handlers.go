@@ -67,64 +67,64 @@ func (s *Service) HandleUserDeletedTx(ctx context.Context, tx db.GlobalTx, evt k
 	return nil
 }
 
-// HandleTeamDeleted idempotently cleans up orphaned team-scoped personal inbox items
-// and 4NF preferences in bounded global transactions on iam.team.deleted.v1.
-func (s *Service) HandleTeamDeleted(ctx context.Context, evt kernelevents.StoredEvent) error {
-	var payload iampub.TeamDeletedV1
+// HandleTenantDeleted idempotently cleans up orphaned tenant-scoped personal inbox items
+// and 4NF preferences in bounded global transactions on iam.tenant.deleted.v1.
+func (s *Service) HandleTenantDeleted(ctx context.Context, evt kernelevents.StoredEvent) error {
+	var payload iampub.TenantDeletedV1
 	if len(evt.Payload) > 0 {
 		if err := json.Unmarshal(evt.Payload, &payload); err != nil {
-			s.logger.WarnContext(ctx, "notifications_team_deleted_payload_invalid",
+			s.logger.WarnContext(ctx, "notifications_tenant_deleted_payload_invalid",
 				slog.String("event_id", evt.ID.String()),
 				slog.String("error", err.Error()),
 			)
 			return apperr.WrapFieldError(
 				err,
 				public.CodeInvalidInput,
-				"invalid iam.team.deleted.v1 payload",
+				"invalid iam.tenant.deleted.v1 payload",
 				"payload",
 				apperr.ViolationInvalidSyntax,
 				"must be valid JSON",
 			)
 		}
 	}
-	teamID := resolveTeamID(payload.TeamID, evt.TeamID, evt.Subject)
-	if teamID == uuid.Nil() {
+	tenantID := resolveTenantID(payload.TenantID, evt.TenantID, evt.Subject)
+	if tenantID == uuid.Nil() {
 		return apperr.FieldError(
 			public.CodeInvalidInput,
-			"team_deleted event missing team_id",
-			"team_id",
+			"tenant_deleted event missing tenant_id",
+			"tenant_id",
 			apperr.ViolationRequired,
-			"team_id is required",
+			"tenant_id is required",
 		)
 	}
 	if s.store == nil || s.globalTx == nil {
 		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "notification persistence is not configured")
 	}
 
-	deletedItems, err := s.drainTeamCleanup(ctx, func(txCtx context.Context, tx db.GlobalTx) (int64, error) {
-		return s.store.DeleteTeamInboxItems(txCtx, tx, teamID, s.teamCleanupBatchLimit)
+	deletedItems, err := s.drainTenantCleanup(ctx, func(txCtx context.Context, tx db.GlobalTx) (int64, error) {
+		return s.store.DeleteTenantInboxItems(txCtx, tx, tenantID, s.tenantCleanupBatchLimit)
 	})
 	if err != nil {
-		s.logger.ErrorContext(ctx, "notifications_team_inbox_cleanup_failed",
-			slog.String("team_id", teamID.String()),
+		s.logger.ErrorContext(ctx, "notifications_tenant_inbox_cleanup_failed",
+			slog.String("tenant_id", tenantID.String()),
 			slog.String("error", err.Error()),
 		)
 		return err
 	}
 
-	deletedPrefs, err := s.drainTeamCleanup(ctx, func(txCtx context.Context, tx db.GlobalTx) (int64, error) {
-		return s.store.DeleteTeamPreferences(txCtx, tx, teamID, s.teamCleanupBatchLimit)
+	deletedPrefs, err := s.drainTenantCleanup(ctx, func(txCtx context.Context, tx db.GlobalTx) (int64, error) {
+		return s.store.DeleteTenantPreferences(txCtx, tx, tenantID, s.tenantCleanupBatchLimit)
 	})
 	if err != nil {
-		s.logger.ErrorContext(ctx, "notifications_team_preferences_cleanup_failed",
-			slog.String("team_id", teamID.String()),
+		s.logger.ErrorContext(ctx, "notifications_tenant_preferences_cleanup_failed",
+			slog.String("tenant_id", tenantID.String()),
 			slog.String("error", err.Error()),
 		)
 		return err
 	}
 
-	s.logger.InfoContext(ctx, "notifications_team_deleted_cleaned_up",
-		slog.String("team_id", teamID.String()),
+	s.logger.InfoContext(ctx, "notifications_tenant_deleted_cleaned_up",
+		slog.String("tenant_id", tenantID.String()),
 		slog.Int64("deleted_inbox_items", deletedItems),
 		slog.Int64("deleted_preferences", deletedPrefs),
 	)
@@ -256,12 +256,12 @@ func (s *Service) resolvePreferredLocale(primary, fallback string) string {
 	return s.localeMatcher.Normalize(fallback)
 }
 
-func (s *Service) drainTeamCleanup(
+func (s *Service) drainTenantCleanup(
 	ctx context.Context,
 	deleteBatch func(context.Context, db.GlobalTx) (int64, error),
 ) (int64, error) {
 	var total int64
-	limit := int64(s.teamCleanupBatchLimit)
+	limit := int64(s.tenantCleanupBatchLimit)
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
@@ -293,15 +293,15 @@ func resolveUserID(payloadID uuid.UUID, subject string) uuid.UUID {
 	return uuid.Nil()
 }
 
-func resolveTeamID(payloadID, eventTeamID uuid.UUID, subject string) uuid.UUID {
+func resolveTenantID(payloadID, eventTenantID uuid.UUID, subject string) uuid.UUID {
 	if payloadID != uuid.Nil() {
 		return payloadID
 	}
-	if eventTeamID != uuid.Nil() {
-		return eventTeamID
+	if eventTenantID != uuid.Nil() {
+		return eventTenantID
 	}
 	if strings.TrimSpace(subject) != "" {
-		if parsed, err := iampub.ParseTeamUUID(subject); err == nil {
+		if parsed, err := iampub.ParseTenantUUID(subject); err == nil {
 			return parsed
 		}
 	}

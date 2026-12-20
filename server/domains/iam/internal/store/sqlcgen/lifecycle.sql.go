@@ -198,7 +198,7 @@ func (q *Queries) EraseCustomerTOTP(ctx context.Context, db DBTX, userID uuid.UU
 }
 
 const eraseEmailInvitations = `-- name: EraseEmailInvitations :exec
-DELETE FROM public.iam_team_invitations WHERE email_normalized = $1
+DELETE FROM public.iam_tenant_invitations WHERE email_normalized = $1
 `
 
 func (q *Queries) EraseEmailInvitations(ctx context.Context, db DBTX, emailNormalized string) error {
@@ -397,26 +397,26 @@ func (q *Queries) RevokeAllCustomerSessions(ctx context.Context, db DBTX, arg Re
 	return items, nil
 }
 
-const revokeTeamInvitationsForDeletion = `-- name: RevokeTeamInvitationsForDeletion :exec
-UPDATE public.iam_team_invitations SET status = 'REVOKED', updated_at = now() WHERE team_id = $1 AND status = 'PENDING'
+const revokeTenantInvitationsForDeletion = `-- name: RevokeTenantInvitationsForDeletion :exec
+UPDATE public.iam_tenant_invitations SET status = 'REVOKED', updated_at = now() WHERE tenant_id = $1 AND status = 'PENDING'
 `
 
-func (q *Queries) RevokeTeamInvitationsForDeletion(ctx context.Context, db DBTX, teamID uuid.UUID) error {
-	_, err := db.Exec(ctx, revokeTeamInvitationsForDeletion, teamID)
+func (q *Queries) RevokeTenantInvitationsForDeletion(ctx context.Context, db DBTX, tenantID uuid.UUID) error {
+	_, err := db.Exec(ctx, revokeTenantInvitationsForDeletion, tenantID)
 	return err
 }
 
-const revokeTeamKeysForDeletion = `-- name: RevokeTeamKeysForDeletion :many
-UPDATE public.iam_team_api_keys SET revoked_at = $2 WHERE team_id = $1 AND revoked_at IS NULL RETURNING token_sha256
+const revokeTenantKeysForDeletion = `-- name: RevokeTenantKeysForDeletion :many
+UPDATE public.iam_tenant_api_keys SET revoked_at = $2 WHERE tenant_id = $1 AND revoked_at IS NULL RETURNING token_sha256
 `
 
-type RevokeTeamKeysForDeletionParams struct {
-	TeamID    uuid.UUID
+type RevokeTenantKeysForDeletionParams struct {
+	TenantID  uuid.UUID
 	RevokedAt *time.Time
 }
 
-func (q *Queries) RevokeTeamKeysForDeletion(ctx context.Context, db DBTX, arg RevokeTeamKeysForDeletionParams) ([][]byte, error) {
-	rows, err := db.Query(ctx, revokeTeamKeysForDeletion, arg.TeamID, arg.RevokedAt)
+func (q *Queries) RevokeTenantKeysForDeletion(ctx context.Context, db DBTX, arg RevokeTenantKeysForDeletionParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, revokeTenantKeysForDeletion, arg.TenantID, arg.RevokedAt)
 	if err != nil {
 		return nil, err
 	}

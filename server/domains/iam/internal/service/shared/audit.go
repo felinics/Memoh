@@ -18,57 +18,57 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
-// Audit tokens persisted in iam_auth_security_events and team audit trails.
+// Audit tokens persisted in iam_auth_security_events and tenant audit trails.
 const (
-	AuditTeamDeletionScheduled        = "iam.team.deletion_scheduled"
-	AuditTeamRestore                  = "iam.team.restore"
-	AuditTeamTransferOwnership        = "iam.team.transfer_ownership"
-	AuditTeamTransferOwnershipForced  = "iam.team.transfer_ownership_forced"
-	AuditTeamUpdate                   = "iam.team.update"
-	AuditTeamKeyCreate                = "iam.team_key.create"
-	AuditTeamKeyRotate                = "iam.team_key.rotate"
-	AuditTeamKeyRevoke                = "iam.team_key.revoke"
-	AuditPATCreate                    = "iam.pat.create"
-	AuditPATRotate                    = "iam.pat.rotate"
-	AuditPATRevoke                    = "iam.pat.revoke"
-	AuditOAuthLink                    = "iam.oauth.link"
-	AuditOAuthUnlink                  = "iam.oauth.unlink"
-	AuditUserDeletedTombstone         = "iam.user.deleted_tombstone"
-	AuditUserEmailChanged             = "iam.user.email_changed"
-	AuditUserEmailAdminChanged        = "iam.user.email_admin_changed"
-	AuditUserEmailChangeCanceled      = "iam.user.email_change_canceled"
-	AuditUserEmailChangeAborted       = "iam.user.email_change_aborted"
-	AuditMemberRemovedOnAccountDelete = "iam.member.removed_on_account_delete"
-	AuditMemberUpdateRole             = "iam.member.update_role"
-	AuditMemberRemove                 = "iam.member.remove"
-	AuditMemberLeave                  = "iam.member.leave"
-	AuditDeviceApprove                = "iam.device.approve"
-	AuditTOTPEnable                   = "iam.totp.enable"
-	AuditTOTPDisable                  = "iam.totp.disable"
-	AuditRecoveryCodeConsume          = "iam.recovery_code.consume"
-	AuditRecoveryCodeRegenerate       = "iam.recovery_code.regenerate"
-	AuditMFAVerify                    = "iam.mfa.verify"
-	AuditStepUpVerify                 = "iam.step_up.verify"
-	AuditMFAReset                     = "iam.mfa.reset"
-	AuditInvitationCreate             = "iam.invitation.create"
-	AuditInvitationResend             = "iam.invitation.resend"
-	AuditInvitationRevoke             = "iam.invitation.revoke"
-	AuditInvitationDecline            = "iam.invitation.decline"
-	AuditInvitationAccept             = "iam.invitation.accept"
-	AuditPasskeyRegister              = "iam.passkey.register"       // #nosec G101 -- Audit vocabulary, not a credential.
-	AuditPasskeyDelete                = "iam.passkey.delete"         // #nosec G101 -- Audit vocabulary, not a credential.
-	AuditPasskeyCloneDetected         = "iam.passkey.clone_detected" // #nosec G101 -- Audit vocabulary, not a credential.
-	AuditOTPVerify                    = "iam.otp.verify"
-	AuditPasswordRegister             = "iam.password.register"
-	AuditPasswordLogin                = "iam.password.login"
-	AuditPasswordChange               = "iam.password.change"
-	AuditPasswordReset                = "iam.password.reset"
-	AuditInstanceBootstrap            = "iam.instance.bootstrap"
-	AuditSessionRevoke                = "iam.session.revoke"
-	AuditSessionRevokeOthers          = "iam.session.revoke_others"
-	AuditSessionLogout                = "iam.session.logout"
-	AuditSessionAuthenticated         = "iam.session.authenticated"
-	AuditSignupCompleted              = "iam.signup.completed"
+	AuditTenantDeletionScheduled       = "iam.tenant.deletion_scheduled"
+	AuditTenantRestore                 = "iam.tenant.restore"
+	AuditTenantTransferOwnership       = "iam.tenant.transfer_ownership"
+	AuditTenantTransferOwnershipForced = "iam.tenant.transfer_ownership_forced"
+	AuditTenantUpdate                  = "iam.tenant.update"
+	AuditTenantKeyCreate               = "iam.tenant_key.create"
+	AuditTenantKeyRotate               = "iam.tenant_key.rotate"
+	AuditTenantKeyRevoke               = "iam.tenant_key.revoke"
+	AuditPATCreate                     = "iam.pat.create"
+	AuditPATRotate                     = "iam.pat.rotate"
+	AuditPATRevoke                     = "iam.pat.revoke"
+	AuditOAuthLink                     = "iam.oauth.link"
+	AuditOAuthUnlink                   = "iam.oauth.unlink"
+	AuditUserDeletedTombstone          = "iam.user.deleted_tombstone"
+	AuditUserEmailChanged              = "iam.user.email_changed"
+	AuditUserEmailAdminChanged         = "iam.user.email_admin_changed"
+	AuditUserEmailChangeCanceled       = "iam.user.email_change_canceled"
+	AuditUserEmailChangeAborted        = "iam.user.email_change_aborted"
+	AuditMemberRemovedOnAccountDelete  = "iam.member.removed_on_account_delete"
+	AuditMemberUpdateRole              = "iam.member.update_role"
+	AuditMemberRemove                  = "iam.member.remove"
+	AuditMemberLeave                   = "iam.member.leave"
+	AuditDeviceApprove                 = "iam.device.approve"
+	AuditTOTPEnable                    = "iam.totp.enable"
+	AuditTOTPDisable                   = "iam.totp.disable"
+	AuditRecoveryCodeConsume           = "iam.recovery_code.consume"
+	AuditRecoveryCodeRegenerate        = "iam.recovery_code.regenerate"
+	AuditMFAVerify                     = "iam.mfa.verify"
+	AuditStepUpVerify                  = "iam.step_up.verify"
+	AuditMFAReset                      = "iam.mfa.reset"
+	AuditInvitationCreate              = "iam.invitation.create"
+	AuditInvitationResend              = "iam.invitation.resend"
+	AuditInvitationRevoke              = "iam.invitation.revoke"
+	AuditInvitationDecline             = "iam.invitation.decline"
+	AuditInvitationAccept              = "iam.invitation.accept"
+	AuditPasskeyRegister               = "iam.passkey.register"       // #nosec G101 -- Audit vocabulary, not a credential.
+	AuditPasskeyDelete                 = "iam.passkey.delete"         // #nosec G101 -- Audit vocabulary, not a credential.
+	AuditPasskeyCloneDetected          = "iam.passkey.clone_detected" // #nosec G101 -- Audit vocabulary, not a credential.
+	AuditOTPVerify                     = "iam.otp.verify"
+	AuditPasswordRegister              = "iam.password.register"
+	AuditPasswordLogin                 = "iam.password.login"
+	AuditPasswordChange                = "iam.password.change"
+	AuditPasswordReset                 = "iam.password.reset"
+	AuditInstanceBootstrap             = "iam.instance.bootstrap"
+	AuditSessionRevoke                 = "iam.session.revoke"
+	AuditSessionRevokeOthers           = "iam.session.revoke_others"
+	AuditSessionLogout                 = "iam.session.logout"
+	AuditSessionAuthenticated          = "iam.session.authenticated"
+	AuditSignupCompleted               = "iam.signup.completed"
 
 	SecurityActorCustomer    = "customer"
 	SecurityActorAnonymous   = "anonymous"
@@ -77,10 +77,10 @@ const (
 	SecurityOutcomeFailure   = "failure"
 	SecurityOutcomeDenied    = "denied"
 	AuditTargetUser          = "USER"
-	AuditTargetTeam          = "TEAM"
+	AuditTargetTenant        = "TENANT"
 	AuditTargetSession       = "SESSION"
 	AuditTargetInvitation    = "INVITATION"
-	AuditTargetTeamAPIKey    = "TEAM_API_KEY" // #nosec G101 -- Audit vocabulary, not a credential.
+	AuditTargetTenantAPIKey  = "TENANT_API_KEY" // #nosec G101 -- Audit vocabulary, not a credential.
 	AuditTargetOAuthIdentity = "OAUTH_IDENTITY"
 	AuditTargetTOTPFactor    = "TOTP_FACTOR"
 	AuditTargetRecoveryCode  = "RECOVERY_CODE"
@@ -139,21 +139,21 @@ func (r *SecurityRecorder) RecordEvent(ctx context.Context, exec db.GlobalExec, 
 	return nil
 }
 
-// RecordTeamAudit publishes a TeamAuditRecordedV1 outbox event inside an active team transaction,
-// resolving PlaneMachine credentials (PAT or team API key) to actor_type="machine" with the
+// RecordTenantAudit publishes a TenantAuditRecordedV1 outbox event inside an active tenant transaction,
+// resolving PlaneMachine credentials (PAT or tenant API key) to actor_type="machine" with the
 // credential UUID as actor_id while keeping interactive customer sessions as actor_type="customer".
-func (r *SecurityRecorder) RecordTeamAudit(ctx context.Context, tx db.Tx, team public.TeamID, actor public.UserID, action, targetType, targetID string, metadata map[string]any) error {
+func (r *SecurityRecorder) RecordTenantAudit(ctx context.Context, tx db.Tx, tenant public.TenantID, actor public.UserID, action, targetType, targetID string, metadata map[string]any) error {
 	if r == nil || r.events == nil {
 		return nil
 	}
 	now := r.clock.Now()
-	resolved := authctx.ResolveTeamAuditActor(ctx, actor.UUID())
-	enrichedMeta := authctx.EnrichTeamAuditMetadata(metadata, resolved, public.FormatUserID)
+	resolved := authctx.ResolveTenantAuditActor(ctx, actor.UUID())
+	enrichedMeta := authctx.EnrichTenantAuditMetadata(metadata, resolved, public.FormatUserID)
 	return r.events.PublishTx(ctx, tx, events.Envelope{
-		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTeamAuditRecordedV1,
-		Scope: events.ScopeTenant, TeamID: team.UUID(), Subject: team.String(), Time: now,
-		Data: public.TeamAuditRecordedV1{
-			TeamID: team.UUID(), ActorType: resolved.ActorType, ActorID: resolved.ActorID,
+		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventTenantAuditRecordedV1,
+		Scope: events.ScopeTenant, TenantID: tenant.UUID(), Subject: tenant.String(), Time: now,
+		Data: public.TenantAuditRecordedV1{
+			TenantID: tenant.UUID(), ActorType: resolved.ActorType, ActorID: resolved.ActorID,
 			Action: action, TargetType: targetType, TargetID: targetID, Metadata: enrichedMeta,
 			RequestID: telemetry.RequestIDFromContext(ctx), TraceID: traceIDFromContext(ctx), OccurredAt: now,
 		},

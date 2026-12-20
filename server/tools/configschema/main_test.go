@@ -84,8 +84,8 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	}
 	if admissionProps := doc.Defs["IamAdmissionConfig"].Properties; admissionProps["open_signup"] == nil || admissionProps["open_signup"].Type != "boolean" ||
 		admissionProps["waitlist_enabled"] != nil ||
-		admissionProps["allow_team_invite_signup"] == nil || admissionProps["allow_team_invite_signup"].Type != "boolean" {
-		t.Fatalf("expected IAM admission 2 boolean switches (open_signup, allow_team_invite_signup) in OSS schema, got %+v", admissionProps)
+		admissionProps["allow_tenant_invite_signup"] == nil || admissionProps["allow_tenant_invite_signup"].Type != "boolean" {
+		t.Fatalf("expected IAM admission 2 boolean switches (open_signup, allow_tenant_invite_signup) in OSS schema, got %+v", admissionProps)
 	}
 	if tenancy := doc.Defs["IamTenancyConfig"].Properties["mode"]; tenancy == nil || !slices.Equal(tenancy.Enum, []string{"single_tenant", "multi_tenant"}) {
 		t.Fatalf("expected IAM tenancy.mode enum, got %+v", tenancy)

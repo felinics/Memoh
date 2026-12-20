@@ -3,7 +3,7 @@ import { SiteCapabilitiesSchema, SiteLegalDocumentSchema, TenancyMode } from '@m
 import { describe, expect, it } from 'vitest';
 import {
   FEATURE_IAM_EMAIL_CHANGE,
-  FEATURE_IAM_MULTI_TEAM,
+  FEATURE_IAM_MULTI_TENANT,
   FEATURE_NOTIFICATIONS_IN_APP,
   hasAllSiteFeatures,
   hasFeatureRoleAccess,
@@ -47,7 +47,7 @@ describe('site capabilities helpers', () => {
       needsInitialSetup: true,
       openSignup: false,
       waitlistEnabled: true,
-      allowTeamInviteSignup: true,
+      allowTenantInviteSignup: true,
       requireSignupConfirmation: true,
       requiredLegalDocuments: [termsDoc],
     });
@@ -62,7 +62,7 @@ describe('site capabilities helpers', () => {
     expect(withWebAuthn.needsInitialSetup).toBe(true);
     expect(withWebAuthn.openSignup).toBe(false);
     expect(withWebAuthn.waitlistEnabled).toBe(true);
-    expect(withWebAuthn.allowTeamInviteSignup).toBe(true);
+    expect(withWebAuthn.allowTenantInviteSignup).toBe(true);
     expect(withWebAuthn.requireSignupConfirmation).toBe(true);
     expect(withWebAuthn.requiredLegalDocuments).toHaveLength(1);
     expect(withWebAuthn.requiredLegalDocuments[0]?.type).toBe('terms_of_service');
@@ -111,13 +111,13 @@ describe('site capabilities helpers', () => {
 
     const multiCaps = create(SiteCapabilitiesSchema, {
       tenancyMode: TenancyMode.MULTI,
-      features: [FEATURE_IAM_MULTI_TEAM],
+      features: [FEATURE_IAM_MULTI_TENANT],
     });
     expect(isSingleTenantDeployment(multiCaps)).toBe(false);
     expect(isMultiTenantDeployment(multiCaps)).toBe(true);
   });
 
-  it('matches required team roles case-insensitively', () => {
+  it('matches required tenant roles case-insensitively', () => {
     expect(matchesRequiredRole(undefined, undefined)).toBe(true);
     expect(matchesRequiredRole('MEMBER', [])).toBe(true);
     expect(matchesRequiredRole('owner', ['OWNER', 'ADMIN'])).toBe(true);
@@ -128,7 +128,7 @@ describe('site capabilities helpers', () => {
 
   it('evaluates combined feature and role gates via hasFeatureRoleAccess', () => {
     const caps = create(SiteCapabilitiesSchema, {
-      features: [FEATURE_NOTIFICATIONS_IN_APP, FEATURE_IAM_MULTI_TEAM],
+      features: [FEATURE_NOTIFICATIONS_IN_APP, FEATURE_IAM_MULTI_TENANT],
     });
     expect(hasFeatureRoleAccess({}, caps, undefined)).toBe(true);
     expect(

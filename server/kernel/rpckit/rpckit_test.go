@@ -208,22 +208,22 @@ func TestCompleteMediationUnaryAndStreamingErrorDetailAndOTel(t *testing.T) {
 				Name: "CustomerEcho",
 				Auth: &commonv1.MethodAuthRule{
 					Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-					Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+					Scope:        commonv1.AuthScope_AUTH_SCOPE_TENANT,
 					AllowMachine: true,
 					Permission:   string(permCustomerRead),
 				},
 			},
 			{
-				Name: "CustomerHumanTeamDelete",
+				Name: "CustomerHumanTenantDelete",
 				Auth: &commonv1.MethodAuthRule{
 					Auth:       commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-					Scope:      commonv1.AuthScope_AUTH_SCOPE_TEAM,
+					Scope:      commonv1.AuthScope_AUTH_SCOPE_TENANT,
 					Permission: string(permCustomerDelete),
 				},
 			},
 			{
 				Name:            "CustomerStream",
-				Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM, AllowMachine: true, Permission: string(permCustomerRead)},
+				Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT, AllowMachine: true, Permission: string(permCustomerRead)},
 				ServerStreaming: true,
 			},
 		},
@@ -313,7 +313,7 @@ func TestCompleteMediationUnaryAndStreamingErrorDetailAndOTel(t *testing.T) {
 		registerUnaryString(srv, custPrefix+"AccountSessionOnly", echoUnary)
 		registerUnaryString(srv, custPrefix+"AccountMachineRead", echoUnary)
 		registerUnaryString(srv, custPrefix+"CustomerEcho", echoUnary)
-		registerUnaryString(srv, custPrefix+"CustomerHumanTeamDelete", echoUnary)
+		registerUnaryString(srv, custPrefix+"CustomerHumanTenantDelete", echoUnary)
 		registerServerStreamString(srv, custPrefix+"CustomerStream", echoStream)
 	})
 
@@ -339,21 +339,21 @@ func TestCompleteMediationUnaryAndStreamingErrorDetailAndOTel(t *testing.T) {
 		t.Fatalf("staffReg.Procedures() len = %d, want 5", len(procs))
 	}
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 	tokens := map[string]authctx.AuthContext{
 		"tok_customer_ok": {
 			Plane:          authctx.PlaneCustomer,
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        actorID,
-			TeamID:         teamID,
+			TenantID:       tenantID,
 			Permissions:    []authctx.Permission{permAccountRead, permCustomerRead, permCustomerDelete},
 		},
 		"tok_customer_noperm": {
 			Plane:          authctx.PlaneCustomer,
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        actorID,
-			TeamID:         teamID,
+			TenantID:       tenantID,
 			Permissions:    []authctx.Permission{"other:read"},
 		},
 		"tok_customer_noteam": {
@@ -363,19 +363,19 @@ func TestCompleteMediationUnaryAndStreamingErrorDetailAndOTel(t *testing.T) {
 			Permissions:    []authctx.Permission{permAccountRead},
 		},
 		"tok_customer_suspended": {
-			Plane:          authctx.PlaneCustomer,
-			CredentialKind: authctx.CredentialSession,
-			ActorID:        actorID,
-			TeamID:         teamID,
-			TeamStatus:     "ACTIVE",
-			TeamSuspended:  true,
-			Permissions:    []authctx.Permission{permCustomerRead},
+			Plane:           authctx.PlaneCustomer,
+			CredentialKind:  authctx.CredentialSession,
+			ActorID:         actorID,
+			TenantID:        tenantID,
+			TenantStatus:    "ACTIVE",
+			TenantSuspended: true,
+			Permissions:     []authctx.Permission{permCustomerRead},
 		},
 		"tok_machine_ok": {
 			Plane:          authctx.PlaneMachine,
 			CredentialKind: authctx.CredentialPAT,
 			ActorID:        actorID,
-			TeamID:         teamID,
+			TenantID:       tenantID,
 			Permissions:    []authctx.Permission{permAccountRead, permCustomerRead, permCustomerDelete},
 		},
 		"tok_staff_noperm": {
@@ -461,7 +461,7 @@ func TestCompleteMediationUnaryAndStreamingErrorDetailAndOTel(t *testing.T) {
 		t.Fatalf("AccountMachineRead customer without perm code = %v, want permission_denied", connect.CodeOf(callErr))
 	}
 
-	// ③ Customer-plane AUTH_SCOPE_TEAM (allow_machine=true vs allow_machine=false + suspended lifeline).
+	// ③ Customer-plane AUTH_SCOPE_TENANT (allow_machine=true vs allow_machine=false + suspended lifeline).
 	if _, callErr := callUnary(custSrv, custPrefix+"CustomerEcho", "", "hi"); connect.CodeOf(callErr) != connect.CodeUnauthenticated {
 		t.Fatalf("CustomerEcho anonymous code = %v, want unauthenticated", connect.CodeOf(callErr))
 	}
@@ -477,21 +477,21 @@ func TestCompleteMediationUnaryAndStreamingErrorDetailAndOTel(t *testing.T) {
 	if val, callErr := callUnary(custSrv, custPrefix+"CustomerEcho", "tok_customer_ok", "tenant"); callErr != nil || val != "ok:tenant" {
 		t.Fatalf("CustomerEcho authorized = (%q, %v), want (ok:tenant, nil)", val, callErr)
 	}
-	// Human-only team RPC rejects machine credentials even when carrying the permission!
-	if _, callErr := callUnary(custSrv, custPrefix+"CustomerHumanTeamDelete", "tok_machine_ok", "del"); connect.CodeOf(callErr) != connect.CodePermissionDenied {
-		t.Fatalf("CustomerHumanTeamDelete machine code = %v, want permission_denied", connect.CodeOf(callErr))
+	// Human-only tenant RPC rejects machine credentials even when carrying the permission!
+	if _, callErr := callUnary(custSrv, custPrefix+"CustomerHumanTenantDelete", "tok_machine_ok", "del"); connect.CodeOf(callErr) != connect.CodePermissionDenied {
+		t.Fatalf("CustomerHumanTenantDelete machine code = %v, want permission_denied", connect.CodeOf(callErr))
 	}
-	if val, callErr := callUnary(custSrv, custPrefix+"CustomerHumanTeamDelete", "tok_customer_ok", "del"); callErr != nil || val != "ok:del" {
-		t.Fatalf("CustomerHumanTeamDelete customer = (%q, %v), want ok:del", val, callErr)
+	if val, callErr := callUnary(custSrv, custPrefix+"CustomerHumanTenantDelete", "tok_customer_ok", "del"); callErr != nil || val != "ok:del" {
+		t.Fatalf("CustomerHumanTenantDelete customer = (%q, %v), want ok:del", val, callErr)
 	}
-	// Suspended team lifeline vs non-lifeline error code.
+	// Suspended tenant lifeline vs non-lifeline error code.
 	if val, callErr := callUnary(custSrv, custPrefix+"CustomerEcho", "tok_customer_suspended", "life"); callErr != nil || val != "ok:life" {
 		t.Fatalf("CustomerEcho suspended lifeline = (%q, %v), want ok:life", val, callErr)
 	}
-	if _, callErr := callUnary(custSrv, custPrefix+"CustomerHumanTeamDelete", "tok_customer_suspended", "del"); connect.CodeOf(callErr) != connect.CodePermissionDenied {
-		t.Fatalf("CustomerHumanTeamDelete suspended code = %v, want permission_denied", connect.CodeOf(callErr))
-	} else if ed, ok := rpckit.ExtractErrorDetail(callErr); !ok || ed.GetCode() != authctx.CodeTeamSuspended {
-		t.Fatalf("expected %s ErrorDetail, got %+v (ok=%v)", authctx.CodeTeamSuspended, ed, ok)
+	if _, callErr := callUnary(custSrv, custPrefix+"CustomerHumanTenantDelete", "tok_customer_suspended", "del"); connect.CodeOf(callErr) != connect.CodePermissionDenied {
+		t.Fatalf("CustomerHumanTenantDelete suspended code = %v, want permission_denied", connect.CodeOf(callErr))
+	} else if ed, ok := rpckit.ExtractErrorDetail(callErr); !ok || ed.GetCode() != authctx.CodeTenantSuspended {
+		t.Fatalf("expected %s ErrorDetail, got %+v (ok=%v)", authctx.CodeTenantSuspended, ed, ok)
 	}
 
 	if _, callErr := callStream(custSrv, custPrefix+"CustomerStream", "", "hi"); connect.CodeOf(callErr) != connect.CodeUnauthenticated {
@@ -685,11 +685,11 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 				{Name: "AccountMachineNoPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT, AllowMachine: true}},
 				{Name: "AccountMachineStaffPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT, AllowMachine: true, Permission: "staff:read"}},
 				{Name: "AccountMachineReservedAuth", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT, AllowMachine: true, Permission: "authenticated"}},
-				{Name: "TeamNoPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM}},
-				{Name: "TeamPublicPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM, Permission: "public"}},
-				{Name: "TeamAuthPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM, Permission: "authenticated"}},
-				{Name: "TeamStaffPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM, Permission: "staff:read"}},
-				{Name: "WhitespacePerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM, Permission: " resource:read "}},
+				{Name: "TenantNoPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT}},
+				{Name: "TenantPublicPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT, Permission: "public"}},
+				{Name: "TenantAuthPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT, Permission: "authenticated"}},
+				{Name: "TenantStaffPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT, Permission: "staff:read"}},
+				{Name: "WhitespacePerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT, Permission: " resource:read "}},
 			},
 		})
 
@@ -749,7 +749,7 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 			Methods: []rpckittest.MethodSpec{
 				{Name: "StaffWithScope", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT}},
 				{Name: "StaffWithMachine", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, AllowMachine: true}},
-				{Name: "StaffNonStaffPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "iam:team:read"}},
+				{Name: "StaffNonStaffPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "iam:tenant:read"}},
 				{Name: "StaffBarePrefix", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "staff:"}},
 			},
 		})
@@ -772,7 +772,7 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 			Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_INTERNAL},
 			Methods: []rpckittest.MethodSpec{
 				{Name: "InternalPublic", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC}},
-				{Name: "InternalWithScope", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TEAM}},
+				{Name: "InternalWithScope", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT}},
 				{Name: "InternalWithMachine", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, AllowMachine: true}},
 				{Name: "InternalWithPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "internal:run"}},
 			},
@@ -998,8 +998,8 @@ func TestInternalPlaneFailsClosedOnEmptySecretAndRejectsPlaneMachineShortcut(t *
 		return authctx.AuthContext{
 			Plane:          authctx.PlaneMachine,
 			ActorID:        uuid.NewV7(),
-			TeamID:         uuid.NewV7(),
-			CredentialKind: authctx.CredentialTeamAPIKey,
+			TenantID:       uuid.NewV7(),
+			CredentialKind: authctx.CredentialTenantAPIKey,
 		}, nil
 	})
 	machineSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(machineRt, httpkit.DefaultEdgeConfig(), machineAuth, nil))
@@ -1038,9 +1038,9 @@ func TestPreInterceptorAndCanonicalErrorDetailParity(t *testing.T) {
 		registerUnaryString(srv, prefix+"Echo", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
 			switch req.GetValue() {
 			case "soft_locked":
-				return nil, apperr.New(apperr.KindSoftLocked, "billing.soft_locked", "team is soft locked")
+				return nil, apperr.New(apperr.KindSoftLocked, "billing.soft_locked", "tenant is soft locked")
 			case "precondition":
-				return nil, apperr.New(apperr.KindPrecondition, "team.invalid_state", "team cannot be modified in current state")
+				return nil, apperr.New(apperr.KindPrecondition, "tenant.invalid_state", "tenant cannot be modified in current state")
 			case "dependency":
 				return nil, apperr.New(apperr.KindDependency, "upstream.down", "upstream unavailable").WithRetryAfter(4 * time.Second)
 			case "canceled":
@@ -1149,7 +1149,7 @@ func TestPreInterceptorAndCanonicalErrorDetailParity(t *testing.T) {
 	if connect.CodeOf(preErr) != connect.CodeFailedPrecondition {
 		t.Fatalf("precondition code = %v, want failed_precondition", connect.CodeOf(preErr))
 	}
-	if ed, ok := rpckit.ExtractErrorDetail(preErr); !ok || ed.GetCode() != "team.invalid_state" || ed.GetKind() != "failed_precondition" || ed.GetHttpStatus() != http.StatusConflict {
+	if ed, ok := rpckit.ExtractErrorDetail(preErr); !ok || ed.GetCode() != "tenant.invalid_state" || ed.GetKind() != "failed_precondition" || ed.GetHttpStatus() != http.StatusConflict {
 		t.Fatalf("unexpected precondition ErrorDetail: %+v (ok=%v)", ed, ok)
 	}
 
@@ -1729,14 +1729,14 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_account"},
 				},
 				{
-					Name: "MachineTeamWithCaptcha",
+					Name: "MachineTenantWithCaptcha",
 					Auth: &commonv1.MethodAuthRule{
 						Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
-						Scope:        commonv1.AuthScope_AUTH_SCOPE_TEAM,
+						Scope:        commonv1.AuthScope_AUTH_SCOPE_TENANT,
 						AllowMachine: true,
-						Permission:   "iam:team:write",
+						Permission:   "iam:tenant:write",
 					},
-					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_team"},
+					Captcha: &commonv1.CaptchaRule{Action: "bad_machine_tenant"},
 				},
 				{
 					Name:            "ServerStreamWithCaptcha",

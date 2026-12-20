@@ -145,14 +145,14 @@ func (s *Store) ExpireEmailOTPChallenges(ctx context.Context, tx db.GlobalTx, no
 	}), "failed to expire email OTP challenges")
 }
 
-// RevokeTeamCredentialsForDeletion disables keys and pending invites in the deleted team.
-func (s *Store) RevokeTeamCredentialsForDeletion(ctx context.Context, tx db.Tx, id public.TeamID, now time.Time) ([][]byte, error) {
+// RevokeTenantCredentialsForDeletion disables keys and pending invites in the deleted tenant.
+func (s *Store) RevokeTenantCredentialsForDeletion(ctx context.Context, tx db.Tx, id public.TenantID, now time.Time) ([][]byte, error) {
 	conn := raw.UnwrapTx(tx)
-	digests, err := s.q.RevokeTeamKeysForDeletion(ctx, conn, sqlcgen.RevokeTeamKeysForDeletionParams{TeamID: id.UUID(), RevokedAt: &now})
+	digests, err := s.q.RevokeTenantKeysForDeletion(ctx, conn, sqlcgen.RevokeTenantKeysForDeletionParams{TenantID: id.UUID(), RevokedAt: &now})
 	if err != nil {
-		return nil, storeError(err, "failed to revoke deleted team keys")
+		return nil, storeError(err, "failed to revoke deleted tenant keys")
 	}
-	return digests, storeError(s.q.RevokeTeamInvitationsForDeletion(ctx, conn, id.UUID()), "failed to revoke deleted team invitations")
+	return digests, storeError(s.q.RevokeTenantInvitationsForDeletion(ctx, conn, id.UUID()), "failed to revoke deleted tenant invitations")
 }
 
 // EraseCustomerCredentials removes credentials and their dependent rows in foreign-key order.
@@ -235,7 +235,7 @@ func (s *Store) PurgeExpiredOperationalStateBatch(ctx context.Context, exec db.G
 		{"expired customer sessions", func() (int64, error) {
 			return s.q.PurgeExpiredCustomerSessions(ctx, conn, sqlcgen.PurgeExpiredCustomerSessionsParams{Before: before, BatchLimit: batchLimit})
 		}},
-		{"past-due team invitations", func() (int64, error) {
+		{"past-due tenant invitations", func() (int64, error) {
 			return s.q.ExpirePastDueInvitations(ctx, conn, sqlcgen.ExpirePastDueInvitationsParams{Before: before, BatchLimit: batchLimit})
 		}},
 	}

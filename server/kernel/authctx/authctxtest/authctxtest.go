@@ -57,7 +57,7 @@ type FakeAdminAuditor struct {
 
 // Customer builds a PlaneCustomer AuthContext with CredentialSession.
 // When userID is zero, a fresh UUIDv7 is generated automatically.
-func Customer(userID, teamID uuid.UUID, perms ...authctx.Permission) authctx.AuthContext {
+func Customer(userID, tenantID uuid.UUID, perms ...authctx.Permission) authctx.AuthContext {
 	if userID == uuid.Nil() {
 		userID = uuid.NewV7()
 	}
@@ -65,7 +65,7 @@ func Customer(userID, teamID uuid.UUID, perms ...authctx.Permission) authctx.Aut
 		Plane:          authctx.PlaneCustomer,
 		CredentialKind: authctx.CredentialSession,
 		ActorID:        userID,
-		TeamID:         teamID,
+		TenantID:       tenantID,
 		Permissions:    slices.Clone(perms),
 	}
 }
@@ -92,7 +92,7 @@ func Staff(staffID uuid.UUID, role string, perms ...authctx.Permission) authctx.
 // Machine builds a PlaneMachine AuthContext with the provided CredentialKind.
 // When actorID is zero, a fresh UUIDv7 is generated automatically.
 // When kind is empty, it defaults to authctx.CredentialPAT.
-func Machine(actorID, teamID uuid.UUID, kind authctx.CredentialKind, perms ...authctx.Permission) authctx.AuthContext {
+func Machine(actorID, tenantID uuid.UUID, kind authctx.CredentialKind, perms ...authctx.Permission) authctx.AuthContext {
 	if actorID == uuid.Nil() {
 		actorID = uuid.NewV7()
 	}
@@ -103,14 +103,14 @@ func Machine(actorID, teamID uuid.UUID, kind authctx.CredentialKind, perms ...au
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: kind,
 		ActorID:        actorID,
-		TeamID:         teamID,
+		TenantID:       tenantID,
 		Permissions:    slices.Clone(perms),
 	}
 }
 
 // WithCustomer attaches a Customer AuthContext built by Customer onto ctx.
-func WithCustomer(ctx context.Context, userID, teamID uuid.UUID, perms ...authctx.Permission) context.Context {
-	return authctx.WithContext(ctx, Customer(userID, teamID, perms...))
+func WithCustomer(ctx context.Context, userID, tenantID uuid.UUID, perms ...authctx.Permission) context.Context {
+	return authctx.WithContext(ctx, Customer(userID, tenantID, perms...))
 }
 
 // WithStaff attaches a Staff AuthContext built by Staff onto ctx.
@@ -119,8 +119,8 @@ func WithStaff(ctx context.Context, staffID uuid.UUID, role string, perms ...aut
 }
 
 // WithMachine attaches a Machine AuthContext built by Machine onto ctx.
-func WithMachine(ctx context.Context, actorID, teamID uuid.UUID, kind authctx.CredentialKind, perms ...authctx.Permission) context.Context {
-	return authctx.WithContext(ctx, Machine(actorID, teamID, kind, perms...))
+func WithMachine(ctx context.Context, actorID, tenantID uuid.UUID, kind authctx.CredentialKind, perms ...authctx.Permission) context.Context {
+	return authctx.WithContext(ctx, Machine(actorID, tenantID, kind, perms...))
 }
 
 // WithAdminAuditScope records in, attaches a generated AdminAuditReceipt onto ctx, and invokes fn.
@@ -336,9 +336,9 @@ func buildReceipt(ctx context.Context, action string, receiptID uuid.UUID, durab
 
 func cloneAuditInput(in authctx.AdminAuditInput) authctx.AdminAuditInput {
 	out := in
-	if in.TargetTeamID != nil {
-		id := *in.TargetTeamID
-		out.TargetTeamID = &id
+	if in.TargetTenantID != nil {
+		id := *in.TargetTenantID
+		out.TargetTenantID = &id
 	}
 	if in.ImpersonatorStaffID != nil {
 		id := *in.ImpersonatorStaffID

@@ -46,32 +46,32 @@ func NewFromClient(conn *connect.Client) *Client {
 	}
 }
 
-// GetTeamLifecycleState fetches the authoritative team lifecycle snapshot over internal ConnectRPC.
-func (c *Client) GetTeamLifecycleState(ctx context.Context, teamID public.TeamID) (public.TeamLifecycleState, error) {
+// GetTenantLifecycleState fetches the authoritative tenant lifecycle snapshot over internal ConnectRPC.
+func (c *Client) GetTenantLifecycleState(ctx context.Context, tenantID public.TenantID) (public.TenantLifecycleState, error) {
 	if c == nil || c.authz == nil {
-		return public.TeamLifecycleState{}, apperr.New(apperr.KindDependency, public.CodeStoreFailed, "iam rpcclient is not initialized")
+		return public.TenantLifecycleState{}, apperr.New(apperr.KindDependency, public.CodeStoreFailed, "iam rpcclient is not initialized")
 	}
-	if teamID.IsZero() {
-		return public.TeamLifecycleState{}, apperr.FieldError(public.CodeInvalidInput, "team_id is required", "team_id", apperr.ViolationRequired, "team_id is required")
+	if tenantID.IsZero() {
+		return public.TenantLifecycleState{}, apperr.FieldError(public.CodeInvalidInput, "tenant_id is required", "tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	resp, err := c.authz.GetTeamLifecycleState(ctx, &iamauthzv1.GetTeamLifecycleStateRequest{
-		TeamId: teamID.String(),
+	resp, err := c.authz.GetTenantLifecycleState(ctx, &iamauthzv1.GetTenantLifecycleStateRequest{
+		TenantId: tenantID.String(),
 	})
 	if err != nil {
-		return public.TeamLifecycleState{}, fmt.Errorf("iam rpcclient GetTeamLifecycleState: %w", err)
+		return public.TenantLifecycleState{}, fmt.Errorf("iam rpcclient GetTenantLifecycleState: %w", err)
 	}
-	resolvedTeamID := teamID
-	if resp.GetTeamId() != "" {
-		parsed, parseErr := public.ParseTeamUUID(resp.GetTeamId())
+	resolvedTenantID := tenantID
+	if resp.GetTenantId() != "" {
+		parsed, parseErr := public.ParseTenantUUID(resp.GetTenantId())
 		if parseErr != nil {
-			return public.TeamLifecycleState{}, fmt.Errorf("iam rpcclient GetTeamLifecycleState invalid team_id: %w", parseErr)
+			return public.TenantLifecycleState{}, fmt.Errorf("iam rpcclient GetTenantLifecycleState invalid tenant_id: %w", parseErr)
 		}
-		resolvedTeamID = public.TeamIDFromUUID(parsed)
+		resolvedTenantID = public.TenantIDFromUUID(parsed)
 	}
-	return public.TeamLifecycleState{
+	return public.TenantLifecycleState{
 		Found:       resp.GetFound(),
-		TeamID:      resolvedTeamID,
-		Status:      public.TeamStatus(resp.GetStatus()),
+		TenantID:    resolvedTenantID,
+		Status:      public.TenantStatus(resp.GetStatus()),
 		Suspended:   resp.GetSuspended(),
 		SuspendedAt: protoTimePtr(resp.GetSuspendedAt()),
 		DeleteAfter: protoTimePtr(resp.GetDeleteAfter()),

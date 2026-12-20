@@ -11,11 +11,11 @@ import (
 )
 
 // ErrSignupAdmissionChanged signals that the effective signup admission policy or admission grant
-// changed between primary challenge verification and atomic user/team provisioning, triggering a bounded retry.
+// changed between primary challenge verification and atomic user/tenant provisioning, triggering a bounded retry.
 var ErrSignupAdmissionChanged = errors.New("iam spi: signup admission changed during provisioning")
 
 // RestrictedSignupInput carries verified prospective user context for evaluating restricted signup admission
-// when OpenSignup is false and no allowed team invitation matched.
+// when OpenSignup is false and no allowed tenant invitation matched.
 type RestrictedSignupInput struct {
 	// Policy is the effective admission policy resolved inside the active transaction.
 	Policy iampub.AdmissionPolicy
@@ -27,10 +27,10 @@ type RestrictedSignupInput struct {
 	Locale string
 	// SignupInviteCode is the trimmed optional signup invitation code submitted by the caller.
 	SignupInviteCode string `json:"-"`
-	// TeamInvitationTokenProvided reports whether the caller submitted a non-empty team invitation token.
-	TeamInvitationTokenProvided bool
-	// TeamInvitationMatched reports whether the submitted team invitation token matched a valid pending invitation.
-	TeamInvitationMatched bool
+	// TenantInvitationTokenProvided reports whether the caller submitted a non-empty tenant invitation token.
+	TenantInvitationTokenProvided bool
+	// TenantInvitationMatched reports whether the submitted tenant invitation token matched a valid pending invitation.
+	TenantInvitationMatched bool
 	// Now is the transaction evaluation timestamp in UTC.
 	Now time.Time
 }
@@ -47,9 +47,9 @@ type RestrictedSignupDecision struct {
 	FallbackDisplayName string
 }
 
-// TeamSignupPrepareInput carries same-transaction inputs for verifying and consuming a signup admission grant
-// inside the initial team provisioning transaction before inserting the customer user record.
-type TeamSignupPrepareInput struct {
+// TenantSignupPrepareInput carries same-transaction inputs for verifying and consuming a signup admission grant
+// inside the initial tenant provisioning transaction before inserting the customer user record.
+type TenantSignupPrepareInput struct {
 	// EmailNormalized is the canonical normalized email address being provisioned.
 	EmailNormalized string
 	// GrantRequired reports whether restricted admission requires an active waitlist approval or signup invitation grant.
@@ -62,8 +62,8 @@ type TeamSignupPrepareInput struct {
 	Now time.Time
 }
 
-// TeamSignupPrepared carries optional fallback profile attributes loaded from a prior admission application.
-type TeamSignupPrepared struct {
+// TenantSignupPrepared carries optional fallback profile attributes loaded from a prior admission application.
+type TenantSignupPrepared struct {
 	// FallbackDisplayName holds an optional display name captured on a prior admission entry.
 	FallbackDisplayName string
 	// FallbackLocale holds an optional BCP-47 locale tag captured on a prior admission entry.
@@ -86,11 +86,11 @@ type SignupAdmissionHook interface {
 	ValidateSignupInviteForKnownEmailTx(ctx context.Context, tx db.GlobalTx, normalizedEmail, signupInviteCode string, now time.Time) (bool, error)
 	// DecideRestrictedSignupTx evaluates restricted signup admission (waitlist approval, signup invitation code, or waitlist enqueue).
 	DecideRestrictedSignupTx(ctx context.Context, tx db.GlobalTx, in RestrictedSignupInput) (RestrictedSignupDecision, error)
-	// PrepareSignupInTeamTx locks any admission state in tx, consumes a required signup invitation grant when GrantRequired is true,
+	// PrepareSignupInTenantTx locks any admission state in tx, consumes a required signup invitation grant when GrantRequired is true,
 	// and returns optional fallback profile attributes (or ErrSignupAdmissionChanged if the grant is no longer valid).
-	PrepareSignupInTeamTx(ctx context.Context, tx db.Tx, in TeamSignupPrepareInput) (TeamSignupPrepared, error)
-	// FinalizeSignupInTeamTx marks any pending or approved admission record for emailNormalized as converted inside tx.
-	FinalizeSignupInTeamTx(ctx context.Context, tx db.Tx, emailNormalized string, now time.Time) error
+	PrepareSignupInTenantTx(ctx context.Context, tx db.Tx, in TenantSignupPrepareInput) (TenantSignupPrepared, error)
+	// FinalizeSignupInTenantTx marks any pending or approved admission record for emailNormalized as converted inside tx.
+	FinalizeSignupInTenantTx(ctx context.Context, tx db.Tx, emailNormalized string, now time.Time) error
 	// EraseCustomerAdmissionTx erases any email-keyed admission records for userID and emailNormalized during account erasure.
 	EraseCustomerAdmissionTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, emailNormalized string) error
 }

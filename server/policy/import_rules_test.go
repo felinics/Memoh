@@ -405,7 +405,7 @@ import (
 				"server/domains/orders/module.go": `package orders
 import iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 type Module struct{}
-func (m *Module) TeamAdmissionMiddlewares() iamspi.TeamAdmissionMiddlewares { return iamspi.TeamAdmissionMiddlewares{} }
+func (m *Module) TenantAdmissionMiddlewares() iamspi.TenantAdmissionMiddlewares { return iamspi.TenantAdmissionMiddlewares{} }
 `,
 			},
 		},

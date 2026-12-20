@@ -37,7 +37,7 @@ SET statement_timeout = '30s';
 
 CREATE TABLE sys_feature_flags (
     key TEXT PRIMARY KEY,
-    allow_team_ids UUID[] NOT NULL DEFAULT '{}'
+    allow_tenant_ids UUID[] NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE sys_event_inbox (
@@ -52,14 +52,14 @@ CREATE TABLE iam_users (
     legacy_col TEXT
 );
 
-CREATE TABLE iam_teams (
+CREATE TABLE iam_tenants (
     id UUID PRIMARY KEY,
     created_by UUID NOT NULL REFERENCES iam_users(id) ON DELETE RESTRICT,
     status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'ACTIVE'))
 );
-ALTER TABLE iam_teams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE iam_teams FORCE ROW LEVEL SECURITY;
-CREATE POLICY iam_teams_old_pol ON iam_teams USING (true);
+ALTER TABLE iam_tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE iam_tenants FORCE ROW LEVEL SECURITY;
+CREATE POLICY iam_tenants_old_pol ON iam_tenants USING (true);
 
 CREATE TABLE iam_sessions (
     id UUID PRIMARY KEY,
@@ -69,7 +69,7 @@ CREATE TABLE iam_sessions (
 -- Unclassified future iam_* table must land in Cluster 3 fallback bucket.
 CREATE TABLE iam_future_scim_tokens (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL REFERENCES iam_teams(id),
+    tenant_id UUID NOT NULL REFERENCES iam_tenants(id),
     pattern TEXT NOT NULL CHECK (pattern ~ '^(A|B):.+$')
 );
 
@@ -83,16 +83,16 @@ CREATE TABLE notif_deliveries_default PARTITION OF notif_deliveries DEFAULT;
 CREATE TABLE notif_deliveries_2026_12 PARTITION OF notif_deliveries
     FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
 
-CREATE TABLE audit_team_events (
+CREATE TABLE audit_tenant_events (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL
+    tenant_id UUID NOT NULL
 );
 CREATE TRIGGER trg_audit_immutable
-    BEFORE UPDATE OR DELETE ON audit_team_events
+    BEFORE UPDATE OR DELETE ON audit_tenant_events
     FOR EACH ROW EXECUTE FUNCTION audit_forbid_mutation();
 
 -- +goose Down
-DROP TABLE audit_team_events;
+DROP TABLE audit_tenant_events;
 `,
 		"002_alter_and_grants.sql": `-- +goose Up
 SET lock_timeout = '2s';
@@ -102,12 +102,12 @@ ALTER TABLE iam_users
     DROP COLUMN legacy_col,
     ADD COLUMN locale TEXT NOT NULL DEFAULT 'en-US';
 
-ALTER TABLE iam_teams DROP CONSTRAINT iam_teams_status_check;
-ALTER TABLE iam_teams ADD CONSTRAINT iam_teams_status_check
+ALTER TABLE iam_tenants DROP CONSTRAINT iam_tenants_status_check;
+ALTER TABLE iam_tenants ADD CONSTRAINT iam_tenants_status_check
     CHECK (status IN ('DRAFT', 'ACTIVE', 'SUSPENDED'));
 
-DROP POLICY iam_teams_old_pol ON iam_teams;
-CREATE POLICY iam_teams_read ON iam_teams FOR SELECT TO role_app_tenant USING (true);
+DROP POLICY iam_tenants_old_pol ON iam_tenants;
+CREATE POLICY iam_tenants_read ON iam_tenants FOR SELECT TO role_app_tenant USING (true);
 
 CREATE UNIQUE INDEX uq_iam_users_locale_email ON iam_users (locale, email) WHERE locale <> '';
 
@@ -117,7 +117,7 @@ DECLARE
     r TEXT;
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_app_tenant') THEN
-        GRANT SELECT, INSERT ON iam_users, iam_teams TO role_app_tenant;
+        GRANT SELECT, INSERT ON iam_users, iam_tenants TO role_app_tenant;
         GRANT UPDATE (locale) ON iam_users TO role_app_tenant;
     END IF;
     FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('role_admin_ro', 'role_system_ro') LOOP
@@ -188,11 +188,11 @@ END $$;
 	if strings.Contains(iamDoc, "legacy_col") {
 		t.Errorf("dropped column legacy_col must not appear in generated IAM doc")
 	}
-	if strings.Contains(iamDoc, "iam_teams_old_pol") {
-		t.Errorf("dropped policy iam_teams_old_pol must not appear in generated IAM doc")
+	if strings.Contains(iamDoc, "iam_tenants_old_pol") {
+		t.Errorf("dropped policy iam_tenants_old_pol must not appear in generated IAM doc")
 	}
 	if !strings.Contains(iamDoc, "'SUSPENDED'") || strings.Contains(iamDoc, "CHECK (`status IN ('DRAFT', 'ACTIVE')`)") {
-		t.Errorf("replaced CHECK constraint iam_teams_status_check did not update cleanly:\n%s", iamDoc)
+		t.Errorf("replaced CHECK constraint iam_tenants_status_check did not update cleanly:\n%s", iamDoc)
 	}
 	if !strings.Contains(iamDoc, "iam_future_scim_tokens") {
 		t.Errorf("fallback iam_future_scim_tokens table missing from IAM doc")
@@ -375,8 +375,8 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 
 	// Verify key live schema invariants across OSS domains.
 	iamText := byPath["domains/iam/schema.gen.md"]
-	if strings.Contains(iamText, "iam_teams_isolation") {
-		t.Errorf("dropped policy iam_teams_isolation should not appear in live IAM doc")
+	if strings.Contains(iamText, "iam_tenants_isolation") {
+		t.Errorf("dropped policy iam_tenants_isolation should not appear in live IAM doc")
 	}
 	if !strings.Contains(iamText, "### `public.iam_passkey_credentials`") || !strings.Contains(iamText, "### `public.iam_email_change_requests`") {
 		t.Errorf("expected passkey and email-change tables in the IAM schema")
@@ -410,7 +410,7 @@ SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
 CREATE TABLE iam_schedules (
-    team_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
     valid_range TSTZRANGE NOT NULL,
     code TEXT,
     stored_label TEXT GENERATED ALWAYS AS (upper(code)) STORED NOT NULL,
@@ -418,19 +418,19 @@ CREATE TABLE iam_schedules (
     virtual_default TEXT GENERATED ALWAYS AS (trim(code)) NOT NULL,
     score INT CHECK (score >= 0) NOT ENFORCED NOT NULL,
     rank INT CHECK (rank > 0) ENFORCED,
-    PRIMARY KEY (team_id, valid_range WITHOUT OVERLAPS),
+    PRIMARY KEY (tenant_id, valid_range WITHOUT OVERLAPS),
     CONSTRAINT iam_schedules_code_not_null NOT NULL code NO INHERIT,
     CONSTRAINT chk_score_cap CHECK (score <= 100) NOT ENFORCED
 );
 
 CREATE TABLE iam_schedule_slots (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
     valid_range TSTZRANGE NOT NULL,
-    parent_team_id UUID REFERENCES iam_schedules(team_id) NOT ENFORCED NOT NULL,
+    parent_tenant_id UUID REFERENCES iam_schedules(tenant_id) NOT ENFORCED NOT NULL,
     note TEXT,
-    CONSTRAINT fk_slots_schedule FOREIGN KEY (team_id, PERIOD valid_range)
-        REFERENCES iam_schedules (team_id, PERIOD valid_range) ON DELETE CASCADE NOT ENFORCED,
+    CONSTRAINT fk_slots_schedule FOREIGN KEY (tenant_id, PERIOD valid_range)
+        REFERENCES iam_schedules (tenant_id, PERIOD valid_range) ON DELETE CASCADE NOT ENFORCED,
     CONSTRAINT chk_slots_enforced CHECK (note <> '') ENFORCED
 );
 
@@ -469,11 +469,11 @@ ALTER TABLE iam_schedule_slots DROP CONSTRAINT iam_schedule_slots_note_nn;
 		"| `score` | `INT` | NO | — | — |",
 		"- `iam_schedules_score_check`: CHECK (`score >= 0`) NOT ENFORCED",
 		// Column-level REFERENCES NOT ENFORCED + trailing NOT NULL.
-		"| `parent_team_id` | `UUID` | NO | — | `FK -> iam_schedules(team_id)` |",
-		"- `iam_schedule_slots_parent_team_id_fkey`: FOREIGN KEY (`parent_team_id`) REFERENCES `iam_schedules` (`team_id`) NOT ENFORCED",
-		// Temporal FK extracts (team_id, valid_range) on both sides without capturing "period".
-		"- `fk_slots_schedule`: FOREIGN KEY (`team_id`, `valid_range`) REFERENCES `iam_schedules` (`team_id`, `valid_range`) ON DELETE CASCADE NOT ENFORCED",
-		`    iam_schedules ||--o{ iam_schedule_slots : "team_id, valid_range"`,
+		"| `parent_tenant_id` | `UUID` | NO | — | `FK -> iam_schedules(tenant_id)` |",
+		"- `iam_schedule_slots_parent_tenant_id_fkey`: FOREIGN KEY (`parent_tenant_id`) REFERENCES `iam_schedules` (`tenant_id`) NOT ENFORCED",
+		// Temporal FK extracts (tenant_id, valid_range) on both sides without capturing "period".
+		"- `fk_slots_schedule`: FOREIGN KEY (`tenant_id`, `valid_range`) REFERENCES `iam_schedules` (`tenant_id`, `valid_range`) ON DELETE CASCADE NOT ENFORCED",
+		`    iam_schedules ||--o{ iam_schedule_slots : "tenant_id, valid_range"`,
 		// ALTER CONSTRAINT updated enforcement flags accurately.
 		"- `chk_score_cap`: CHECK (`score <= 100`)\n",
 		"- `chk_slots_enforced`: CHECK (`note <> ''`) NOT ENFORCED",
@@ -512,12 +512,12 @@ CREATE SCHEMA IF NOT EXISTS demo;
 
 CREATE TABLE demo.app_zeta (
     id UUID PRIMARY KEY,
-    team_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
     legacy_col TEXT
 );
 ALTER TABLE demo.app_zeta ENABLE ROW LEVEL SECURITY;
 ALTER TABLE demo.app_zeta FORCE ROW LEVEL SECURITY;
-CREATE INDEX idx_app_zeta_team ON demo.app_zeta (team_id);
+CREATE INDEX idx_app_zeta_tenant ON demo.app_zeta (tenant_id);
 CREATE INDEX idx_app_zeta_drop ON demo.app_zeta (legacy_col);
 
 CREATE TABLE demo.app_alpha (

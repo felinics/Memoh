@@ -30,7 +30,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 	now := iamtest.DefaultNow()
 	user := iamtest.NewTestUser()
 	userID := user.ID
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 
 	sessionToken, err := crypto.RandomBase62(public.SessionTokenLength)
 	if err != nil {
@@ -54,21 +54,21 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user)
 	st.Sessions.SeedResolved(sessionDigest, ports.ResolvedUserCredential{
-		ID:         uuid.NewV4(),
-		UserID:     userID,
-		UserStatus: public.UserActive,
-		ExpiresAt:  now.Add(time.Hour),
-		TeamStatus: public.TeamPendingDeletion,
-		TeamRole:   public.RoleOwner,
+		ID:           uuid.NewV4(),
+		UserID:       userID,
+		UserStatus:   public.UserActive,
+		ExpiresAt:    now.Add(time.Hour),
+		TenantStatus: public.TenantPendingDeletion,
+		TenantRole:   public.RoleOwner,
 	})
 	st.PATs.SeedResolved(liveDigest, ports.ResolvedUserCredential{
-		ID:         uuid.NewV7(),
-		UserID:     userID,
-		UserStatus: public.UserActive,
-		Scopes:     []string{string(authctx.SelfRead), "notifications:inbox:read", string(public.PermTeamRead)},
-		ExpiresAt:  now.Add(time.Hour),
-		TeamStatus: public.TeamActive,
-		TeamRole:   public.RoleMember,
+		ID:           uuid.NewV7(),
+		UserID:       userID,
+		UserStatus:   public.UserActive,
+		Scopes:       []string{string(authctx.SelfRead), "notifications:inbox:read", string(public.PermTenantRead)},
+		ExpiresAt:    now.Add(time.Hour),
+		TenantStatus: public.TenantActive,
+		TenantRole:   public.RoleMember,
 	})
 	st.PATs.Seed(
 		iamtest.NewTestPAT(userID, func(p *public.PersonalAccessToken) {
@@ -90,21 +90,21 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 		AccountPerms: []authctx.Permission{extPerm},
 	})
 	policy := shared.NewPolicy([]iamspi.PermissionContributor{contrib}, public.EnvLive)
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
 
 	svc := credential.New(credential.Deps{
-		Tx:           tx,
-		GlobalTx:     globalTx,
-		SessionRepo:  st.Sessions,
-		TeamAPIKeys:  st.TeamAPIKeys,
-		PATs:         st.PATs,
-		NegCache:     negCache,
-		Sessions:     sessions,
-		Policy:       policy,
-		CursorSealer: iamtest.NewTestCursorSealer(),
-		Clock:        clock,
+		Tx:            tx,
+		GlobalTx:      globalTx,
+		SessionRepo:   st.Sessions,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		NegCache:      negCache,
+		Sessions:      sessions,
+		Policy:        policy,
+		CursorSealer:  iamtest.NewTestCursorSealer(),
+		Clock:         clock,
 		Settings: shared.CustomerSettings{
 			PATDefaultTTL: 24 * time.Hour,
 			PATMaxTTL:     30 * 24 * time.Hour,
@@ -126,19 +126,19 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 		t.Fatalf("expected account session permissions to include SelfRead + %s, got %v", extPerm, ac.Permissions)
 	}
 
-	// 2. RestoreTeam: true grants PermTeamDelete for OWNER of PENDING_DELETION team.
+	// 2. RestoreTenant: true grants PermTenantDelete for OWNER of PENDING_DELETION tenant.
 	restoreAC, err := svc.ResolveCredential(t.Context(), public.CredentialRequest{
-		Token:        sessionToken,
-		Kind:         authctx.CredentialSession,
-		TeamID:       teamID.UUID(),
-		TeamSupplied: true,
-		RestoreTeam:  true,
+		Token:          sessionToken,
+		Kind:           authctx.CredentialSession,
+		TenantID:       tenantID.UUID(),
+		TenantSupplied: true,
+		RestoreTenant:  true,
 	})
 	if err != nil {
-		t.Fatalf("ResolveCredential(RestoreTeam) failed: %v", err)
+		t.Fatalf("ResolveCredential(RestoreTenant) failed: %v", err)
 	}
-	if !slices.Contains(restoreAC.Permissions, public.PermTeamDelete) {
-		t.Fatalf("expected RestoreTeam to grant PermTeamDelete, got %v", restoreAC.Permissions)
+	if !slices.Contains(restoreAC.Permissions, public.PermTenantDelete) {
+		t.Fatalf("expected RestoreTenant to grant PermTenantDelete, got %v", restoreAC.Permissions)
 	}
 
 	// 3. Account-level PAT intersects scopes with AccountPerms (SelfRead + ExtraAccountPermissions).
@@ -149,7 +149,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 	if err != nil {
 		t.Fatalf("ResolveCredential(account PAT) failed: %v", err)
 	}
-	if !slices.Contains(patAC.Permissions, authctx.SelfRead) || !slices.Contains(patAC.Permissions, extPerm) || slices.Contains(patAC.Permissions, public.PermTeamRead) {
+	if !slices.Contains(patAC.Permissions, authctx.SelfRead) || !slices.Contains(patAC.Permissions, extPerm) || slices.Contains(patAC.Permissions, public.PermTenantRead) {
 		t.Fatalf("unexpected account PAT intersected permissions: %v", patAC.Permissions)
 	}
 
@@ -192,16 +192,16 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPagination(t *tes
 	// 7. Negative page_size returns 400 (KindInvalidInput / pagination.invalid_page_size) on credential list APIs.
 	_, err = svc.ListPersonalAccessTokens(t.Context(), public.ListPersonalAccessTokensInput{UserID: userID, PageSize: -1})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, pagination.CodeInvalidPageSize)
-	_, err = svc.ListTeamAPIKeys(t.Context(), public.ListTeamAPIKeysInput{TeamID: teamID, ActorID: userID, PageSize: -1})
+	_, err = svc.ListTenantAPIKeys(t.Context(), public.ListTenantAPIKeysInput{TenantID: tenantID, ActorID: userID, PageSize: -1})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, pagination.CodeInvalidPageSize)
 }
 
-func TestCredentialResolutionOrthogonalTeamSuspension(t *testing.T) {
+func TestCredentialResolutionOrthogonalTenantSuspension(t *testing.T) {
 	t.Parallel()
 
 	now := iamtest.DefaultNow()
 	user := iamtest.NewTestUser()
-	teamID := public.NewTeamID()
+	tenantID := public.NewTenantID()
 
 	suspSessionToken, err := crypto.RandomBase62(public.SessionTokenLength)
 	if err != nil {
@@ -223,118 +223,118 @@ func TestCredentialResolutionOrthogonalTeamSuspension(t *testing.T) {
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user)
 	st.Sessions.SeedResolved(suspSessionDigest, ports.ResolvedUserCredential{
-		ID:            uuid.NewV4(),
-		UserID:        user.ID,
-		UserStatus:    public.UserActive,
-		ExpiresAt:     now.Add(time.Hour),
-		TeamStatus:    public.TeamActive,
-		TeamSuspended: true,
-		TeamRole:      public.RoleOwner,
+		ID:              uuid.NewV4(),
+		UserID:          user.ID,
+		UserStatus:      public.UserActive,
+		ExpiresAt:       now.Add(time.Hour),
+		TenantStatus:    public.TenantActive,
+		TenantSuspended: true,
+		TenantRole:      public.RoleOwner,
 	})
 	st.Sessions.SeedResolved(pendSuspSessionDigest, ports.ResolvedUserCredential{
-		ID:            uuid.NewV4(),
-		UserID:        user.ID,
-		UserStatus:    public.UserActive,
-		ExpiresAt:     now.Add(time.Hour),
-		TeamStatus:    public.TeamPendingDeletion,
-		TeamSuspended: true,
-		TeamRole:      public.RoleOwner,
+		ID:              uuid.NewV4(),
+		UserID:          user.ID,
+		UserStatus:      public.UserActive,
+		ExpiresAt:       now.Add(time.Hour),
+		TenantStatus:    public.TenantPendingDeletion,
+		TenantSuspended: true,
+		TenantRole:      public.RoleOwner,
 	})
 	st.PATs.SeedResolved(suspPATDigest, ports.ResolvedUserCredential{
-		ID:            uuid.NewV7(),
-		UserID:        user.ID,
-		UserStatus:    public.UserActive,
-		Scopes:        []string{string(authctx.SelfRead), string(public.PermTeamRead)},
-		ExpiresAt:     now.Add(time.Hour),
-		TeamStatus:    public.TeamActive,
-		TeamSuspended: true,
-		TeamRole:      public.RoleOwner,
+		ID:              uuid.NewV7(),
+		UserID:          user.ID,
+		UserStatus:      public.UserActive,
+		Scopes:          []string{string(authctx.SelfRead), string(public.PermTenantRead)},
+		ExpiresAt:       now.Add(time.Hour),
+		TenantStatus:    public.TenantActive,
+		TenantSuspended: true,
+		TenantRole:      public.RoleOwner,
 	})
 
 	clock := shared.NewClock(func() time.Time { return now })
 	policy := shared.NewPolicy(nil, public.EnvLive)
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
 	svc := credential.New(credential.Deps{
-		Tx:          tx,
-		GlobalTx:    globalTx,
-		SessionRepo: st.Sessions,
-		TeamAPIKeys: st.TeamAPIKeys,
-		PATs:        st.PATs,
-		Sessions:    sessions,
-		Policy:      policy,
-		Clock:       clock,
+		Tx:            tx,
+		GlobalTx:      globalTx,
+		SessionRepo:   st.Sessions,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		Sessions:      sessions,
+		Policy:        policy,
+		Clock:         clock,
 	})
 
-	// 1. Session on suspended ACTIVE team gets lifeline read perms + TeamSuspended=true, never write perms.
+	// 1. Session on suspended ACTIVE tenant gets lifeline read perms + TenantSuspended=true, never write perms.
 	ac, err := svc.ResolveCredential(t.Context(), public.CredentialRequest{
-		Token:        suspSessionToken,
-		Kind:         authctx.CredentialSession,
-		TeamID:       teamID.UUID(),
-		TeamSupplied: true,
+		Token:          suspSessionToken,
+		Kind:           authctx.CredentialSession,
+		TenantID:       tenantID.UUID(),
+		TenantSupplied: true,
 	})
 	if err != nil {
 		t.Fatalf("ResolveCredential(suspended active session) failed: %v", err)
 	}
-	if ac.TeamID != teamID.UUID() || !ac.TeamSuspended || ac.TeamStatus != string(public.TeamActive) {
+	if ac.TenantID != tenantID.UUID() || !ac.TenantSuspended || ac.TenantStatus != string(public.TenantActive) {
 		t.Fatalf("unexpected suspended AuthContext: %+v", ac)
 	}
-	if !slices.Contains(ac.Permissions, public.PermTeamRead) || slices.Contains(ac.Permissions, public.PermTeamWrite) {
-		t.Fatalf("expected lifeline read without write on suspended team, got %v", ac.Permissions)
+	if !slices.Contains(ac.Permissions, public.PermTenantRead) || slices.Contains(ac.Permissions, public.PermTenantWrite) {
+		t.Fatalf("expected lifeline read without write on suspended tenant, got %v", ac.Permissions)
 	}
 
-	// 2. ResolveAccess rejects suspended ACTIVE team on data-plane gateway calls.
+	// 2. ResolveAccess rejects suspended ACTIVE tenant on data-plane gateway calls.
 	accessRes, err := svc.ResolveAccess(t.Context(), ports.ResolveAccessInput{
 		BearerToken:         suspSessionToken,
-		TeamID:              teamID,
-		TeamSupplied:        true,
-		RequiredPermissions: []string{string(public.PermTeamRead)},
+		TenantID:            tenantID,
+		TenantSupplied:      true,
+		RequiredPermissions: []string{string(public.PermTenantRead)},
 	})
 	if err != nil {
 		t.Fatalf("ResolveAccess failed: %v", err)
 	}
 	if !accessRes.Valid || accessRes.Allowed {
-		t.Fatalf("expected Valid=true Allowed=false on suspended team, got %+v", accessRes)
+		t.Fatalf("expected Valid=true Allowed=false on suspended tenant, got %+v", accessRes)
 	}
 
-	// 3. PAT cannot bind team scope on a suspended ACTIVE team.
+	// 3. PAT cannot bind tenant scope on a suspended ACTIVE tenant.
 	patAC, err := svc.ResolveCredential(t.Context(), public.CredentialRequest{
-		Token:        suspPAT,
-		Kind:         authctx.CredentialPAT,
-		TeamID:       teamID.UUID(),
-		TeamSupplied: true,
+		Token:          suspPAT,
+		Kind:           authctx.CredentialPAT,
+		TenantID:       tenantID.UUID(),
+		TenantSupplied: true,
 	})
 	if err != nil {
 		t.Fatalf("ResolveCredential(suspended active PAT) failed: %v", err)
 	}
-	if patAC.TeamID != uuid.Nil() || slices.Contains(patAC.Permissions, public.PermTeamRead) {
-		t.Fatalf("expected PAT team scope to be denied on suspended team, got %+v", patAC)
+	if patAC.TenantID != uuid.Nil() || slices.Contains(patAC.Permissions, public.PermTenantRead) {
+		t.Fatalf("expected PAT tenant scope to be denied on suspended tenant, got %+v", patAC)
 	}
 
-	// 4. RestoreTeam cannot bind team scope when PENDING_DELETION team is also suspended.
+	// 4. RestoreTenant cannot bind tenant scope when PENDING_DELETION tenant is also suspended.
 	restoreAC, err := svc.ResolveCredential(t.Context(), public.CredentialRequest{
-		Token:        pendSuspSessionToken,
-		Kind:         authctx.CredentialSession,
-		TeamID:       teamID.UUID(),
-		TeamSupplied: true,
-		RestoreTeam:  true,
+		Token:          pendSuspSessionToken,
+		Kind:           authctx.CredentialSession,
+		TenantID:       tenantID.UUID(),
+		TenantSupplied: true,
+		RestoreTenant:  true,
 	})
 	if err != nil {
-		t.Fatalf("ResolveCredential(suspended pending deletion RestoreTeam) failed: %v", err)
+		t.Fatalf("ResolveCredential(suspended pending deletion RestoreTenant) failed: %v", err)
 	}
-	if restoreAC.TeamID != uuid.Nil() || slices.Contains(restoreAC.Permissions, public.PermTeamDelete) {
-		t.Fatalf("expected suspended PENDING_DELETION team not to grant RestoreTeam scope, got %+v", restoreAC)
+	if restoreAC.TenantID != uuid.Nil() || slices.Contains(restoreAC.Permissions, public.PermTenantDelete) {
+		t.Fatalf("expected suspended PENDING_DELETION tenant not to grant RestoreTenant scope, got %+v", restoreAC)
 	}
 }
 
-func TestTeamScopedPATRejectsAndStripsNonSelfAccountPermissions(t *testing.T) {
+func TestTenantScopedPATRejectsAndStripsNonSelfAccountPermissions(t *testing.T) {
 	t.Parallel()
 
 	now := iamtest.DefaultNow()
 	user := iamtest.NewTestUser()
-	teamA := iamtest.NewTestTeam(user.ID)
-	teamB := iamtest.NewTestTeam(user.ID, func(tm *public.Team) { tm.Slug = "other-team" })
+	tenantA := iamtest.NewTestTenant(user.ID)
+	tenantB := iamtest.NewTestTenant(user.ID, func(tm *public.Tenant) { tm.Slug = "other-tenant" })
 
 	scopedPAT, _, scopedDigest, err := crypto.GenerateStructuredToken("mc_pat_live", 0)
 	if err != nil {
@@ -343,19 +343,19 @@ func TestTeamScopedPATRejectsAndStripsNonSelfAccountPermissions(t *testing.T) {
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user)
-	st.Teams.SeedTeam(teamA)
-	st.Teams.SeedTeam(teamB)
-	st.Teams.SeedMember(public.TeamMember{TeamID: teamA.ID, UserID: user.ID, Role: public.RoleOwner})
-	st.Teams.SeedMember(public.TeamMember{TeamID: teamB.ID, UserID: user.ID, Role: public.RoleOwner})
+	st.Tenants.SeedTenant(tenantA)
+	st.Tenants.SeedTenant(tenantB)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenantA.ID, UserID: user.ID, Role: public.RoleOwner})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenantB.ID, UserID: user.ID, Role: public.RoleOwner})
 	st.PATs.SeedResolved(scopedDigest, ports.ResolvedUserCredential{
-		ID:           uuid.NewV7(),
-		UserID:       user.ID,
-		UserStatus:   public.UserActive,
-		Scopes:       []string{string(authctx.SelfRead), "notifications:inbox:read", "notifications:inbox:write", "announcements:dismiss", string(public.PermTeamRead)},
-		ScopedTeamID: new(teamA.ID),
-		ExpiresAt:    now.Add(time.Hour),
-		TeamStatus:   public.TeamActive,
-		TeamRole:     public.RoleOwner,
+		ID:             uuid.NewV7(),
+		UserID:         user.ID,
+		UserStatus:     public.UserActive,
+		Scopes:         []string{string(authctx.SelfRead), "notifications:inbox:read", "notifications:inbox:write", "announcements:dismiss", string(public.PermTenantRead)},
+		ScopedTenantID: new(tenantA.ID),
+		ExpiresAt:      now.Add(time.Hour),
+		TenantStatus:   public.TenantActive,
+		TenantRole:     public.RoleOwner,
 	})
 
 	clock := shared.NewClock(func() time.Time { return now })
@@ -363,47 +363,47 @@ func TestTeamScopedPATRejectsAndStripsNonSelfAccountPermissions(t *testing.T) {
 		AccountPerms: []authctx.Permission{"notifications:inbox:read", "notifications:inbox:write", "announcements:dismiss"},
 	})
 	policy := shared.NewPolicy([]iamspi.PermissionContributor{contrib}, public.EnvLive)
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
 	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 	svc := credential.New(credential.Deps{
-		Tx:          tx,
-		GlobalTx:    globalTx,
-		Teams:       st.Teams,
-		TeamMembers: st.Teams,
-		SessionRepo: st.Sessions,
-		TeamAPIKeys: st.TeamAPIKeys,
-		PATs:        st.PATs,
-		Sessions:    sessions,
-		Security:    security,
-		Policy:      policy,
-		Clock:       clock,
+		Tx:            tx,
+		GlobalTx:      globalTx,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
+		SessionRepo:   st.Sessions,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		Sessions:      sessions,
+		Security:      security,
+		Policy:        policy,
+		Clock:         clock,
 		Settings: shared.CustomerSettings{
 			PATDefaultTTL: 24 * time.Hour,
 			PATMaxTTL:     30 * 24 * time.Hour,
 		},
 	})
 
-	// 1. Creating a team-scoped PAT with cross-team/account-wide AccountPerms fails closed.
+	// 1. Creating a tenant-scoped PAT with cross-tenant/account-wide AccountPerms fails closed.
 	for _, forbidden := range []string{"notifications:inbox:read", "notifications:inbox:write", "announcements:dismiss"} {
 		_, err = svc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
-			UserID:       user.ID,
-			Name:         "scoped-pat-forbidden",
-			Scopes:       []string{string(authctx.SelfRead), forbidden},
-			ScopedTeamID: new(teamA.ID),
+			UserID:         user.ID,
+			Name:           "scoped-pat-forbidden",
+			Scopes:         []string{string(authctx.SelfRead), forbidden},
+			ScopedTenantID: new(tenantA.ID),
 		})
 		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	}
 
-	// 2. Creating a team-scoped PAT with SelfRead + team role scopes succeeds.
+	// 2. Creating a tenant-scoped PAT with SelfRead + tenant role scopes succeeds.
 	if _, err = svc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
-		UserID:       user.ID,
-		Name:         "scoped-pat-ok",
-		Scopes:       []string{string(authctx.SelfRead), string(public.PermTeamRead)},
-		ScopedTeamID: new(teamA.ID),
+		UserID:         user.ID,
+		Name:           "scoped-pat-ok",
+		Scopes:         []string{string(authctx.SelfRead), string(public.PermTenantRead)},
+		ScopedTenantID: new(tenantA.ID),
 	}); err != nil {
-		t.Fatalf("CreatePersonalAccessToken(team-scoped valid) failed: %v", err)
+		t.Fatalf("CreatePersonalAccessToken(tenant-scoped valid) failed: %v", err)
 	}
 
 	// 3. Creating an unscoped personal PAT with AccountPerms succeeds.
@@ -415,41 +415,41 @@ func TestTeamScopedPATRejectsAndStripsNonSelfAccountPermissions(t *testing.T) {
 		t.Fatalf("CreatePersonalAccessToken(unscoped account perms) failed: %v", err)
 	}
 
-	// 4. Even if a team-scoped PAT DB row carries non-SelfRead AccountPerms, runtime resolution strips them
-	// across headerless, foreign-team, and matching-team requests.
+	// 4. Even if a tenant-scoped PAT DB row carries non-SelfRead AccountPerms, runtime resolution strips them
+	// across headerless, foreign-tenant, and matching-tenant requests.
 	for _, tc := range []struct {
-		name         string
-		teamID       uuid.UUID
-		teamSupplied bool
-		wantTeam     uuid.UUID
-		wantTeamRead bool
+		name           string
+		tenantID       uuid.UUID
+		tenantSupplied bool
+		wantTenant     uuid.UUID
+		wantTenantRead bool
 	}{
-		{name: "no_team_header"},
-		{name: "foreign_team_header", teamID: teamB.ID.UUID(), teamSupplied: true},
-		{name: "pinned_team_header", teamID: teamA.ID.UUID(), teamSupplied: true, wantTeam: teamA.ID.UUID(), wantTeamRead: true},
+		{name: "no_tenant_header"},
+		{name: "foreign_tenant_header", tenantID: tenantB.ID.UUID(), tenantSupplied: true},
+		{name: "pinned_tenant_header", tenantID: tenantA.ID.UUID(), tenantSupplied: true, wantTenant: tenantA.ID.UUID(), wantTenantRead: true},
 	} {
 		ac, resolveErr := svc.ResolveCredential(t.Context(), public.CredentialRequest{
-			Token:        scopedPAT,
-			Kind:         authctx.CredentialPAT,
-			TeamID:       tc.teamID,
-			TeamSupplied: tc.teamSupplied,
+			Token:          scopedPAT,
+			Kind:           authctx.CredentialPAT,
+			TenantID:       tc.tenantID,
+			TenantSupplied: tc.tenantSupplied,
 		})
 		if resolveErr != nil {
 			t.Fatalf("ResolveCredential(%s) failed: %v", tc.name, resolveErr)
 		}
-		if ac.TeamID != tc.wantTeam {
-			t.Fatalf("%s: TeamID = %s, want %s", tc.name, ac.TeamID, tc.wantTeam)
+		if ac.TenantID != tc.wantTenant {
+			t.Fatalf("%s: TenantID = %s, want %s", tc.name, ac.TenantID, tc.wantTenant)
 		}
 		if !slices.Contains(ac.Permissions, authctx.SelfRead) {
 			t.Fatalf("%s: expected SelfRead, got %v", tc.name, ac.Permissions)
 		}
 		for _, stripped := range []authctx.Permission{"notifications:inbox:read", "notifications:inbox:write", "announcements:dismiss"} {
 			if slices.Contains(ac.Permissions, stripped) {
-				t.Fatalf("%s: team-scoped PAT leaked account permission %q: %v", tc.name, stripped, ac.Permissions)
+				t.Fatalf("%s: tenant-scoped PAT leaked account permission %q: %v", tc.name, stripped, ac.Permissions)
 			}
 		}
-		if slices.Contains(ac.Permissions, public.PermTeamRead) != tc.wantTeamRead {
-			t.Fatalf("%s: PermTeamRead presence = %v, want %v (perms=%v)", tc.name, !tc.wantTeamRead, tc.wantTeamRead, ac.Permissions)
+		if slices.Contains(ac.Permissions, public.PermTenantRead) != tc.wantTenantRead {
+			t.Fatalf("%s: PermTenantRead presence = %v, want %v (perms=%v)", tc.name, !tc.wantTenantRead, tc.wantTenantRead, ac.Permissions)
 		}
 	}
 }
@@ -471,48 +471,48 @@ func TestCredentialListsAuthenticateBeforeOpeningCursor(t *testing.T) {
 	})
 	st.Users.Seed(owner, outsider, suspended)
 
-	teamRec := public.Team{
-		ID: public.NewTeamID(), Slug: "cred-auth-team", DisplayName: "Cred Auth Team",
-		CreatedBy: owner.ID, Status: public.TeamActive, CreatedAt: now,
+	tenantRec := public.Tenant{
+		ID: public.NewTenantID(), Slug: "cred-auth-tenant", DisplayName: "Cred Auth Tenant",
+		CreatedBy: owner.ID, Status: public.TenantActive, CreatedAt: now,
 	}
-	st.Teams.SeedTeam(teamRec)
-	st.Teams.SeedMember(public.TeamMember{
-		TeamID: teamRec.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now,
+	st.Tenants.SeedTenant(tenantRec)
+	st.Tenants.SeedMember(public.TenantMember{
+		TenantID: tenantRec.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now,
 	})
 
 	clock := shared.NewClock(func() time.Time { return now })
 	policy := shared.NewPolicy(nil, public.EnvLive)
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
 	svc := credential.New(credential.Deps{
-		Tx:           tx,
-		GlobalTx:     globalTx,
-		Teams:        st.Teams,
-		TeamMembers:  st.Teams,
-		SessionRepo:  st.Sessions,
-		TeamAPIKeys:  st.TeamAPIKeys,
-		PATs:         st.PATs,
-		Sessions:     sessions,
-		Policy:       policy,
-		CursorSealer: iamtest.NewTestCursorSealer(),
-		Clock:        clock,
+		Tx:            tx,
+		GlobalTx:      globalTx,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
+		SessionRepo:   st.Sessions,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		Sessions:      sessions,
+		Policy:        policy,
+		CursorSealer:  iamtest.NewTestCursorSealer(),
+		Clock:         clock,
 	})
 
-	// Missing team_id must fail with required-field validation before touching page_token.
-	_, err := svc.ListTeamAPIKeys(t.Context(), public.ListTeamAPIKeysInput{
+	// Missing tenant_id must fail with required-field validation before touching page_token.
+	_, err := svc.ListTenantAPIKeys(t.Context(), public.ListTenantAPIKeysInput{
 		ActorID:   owner.ID,
 		PageToken: "tampered-cursor",
 	})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
 	// Non-member callers must receive PermissionDenied rather than InvalidPageToken (no AAD guessing oracle).
-	_, err = svc.ListTeamAPIKeys(t.Context(), public.ListTeamAPIKeysInput{
-		TeamID:    teamRec.ID,
+	_, err = svc.ListTenantAPIKeys(t.Context(), public.ListTenantAPIKeysInput{
+		TenantID:  tenantRec.ID,
 		ActorID:   outsider.ID,
 		PageToken: "tampered-cursor",
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	// Suspended user calling ListPersonalAccessTokens must receive UserInactive before page_token is opened.
 	_, err = svc.ListPersonalAccessTokens(t.Context(), public.ListPersonalAccessTokensInput{
@@ -527,32 +527,32 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testin
 
 	now := iamtest.DefaultNow()
 	user := iamtest.NewTestUser()
-	team := iamtest.NewTestTeam(user.ID)
+	tenant := iamtest.NewTestTenant(user.ID)
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user)
-	st.Teams.SeedTeam(team)
-	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Tenants.SeedTenant(tenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenant.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
 
 	clock := shared.NewClock(func() time.Time { return now })
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
 	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 
 	newSvc := func(credEnv string) *credential.Service {
 		return credential.New(credential.Deps{
-			Tx:          tx,
-			GlobalTx:    globalTx,
-			Teams:       st.Teams,
-			TeamMembers: st.Teams,
-			SessionRepo: st.Sessions,
-			TeamAPIKeys: st.TeamAPIKeys,
-			PATs:        st.PATs,
-			Sessions:    sessions,
-			Security:    security,
-			Policy:      shared.NewPolicy(nil, credEnv),
-			Clock:       clock,
+			Tx:            tx,
+			GlobalTx:      globalTx,
+			Tenants:       st.Tenants,
+			TenantMembers: st.Tenants,
+			SessionRepo:   st.Sessions,
+			TenantAPIKeys: st.TenantAPIKeys,
+			PATs:          st.PATs,
+			Sessions:      sessions,
+			Security:      security,
+			Policy:        shared.NewPolicy(nil, credEnv),
+			Clock:         clock,
 			Settings: shared.CustomerSettings{
 				PATDefaultTTL: 24 * time.Hour,
 				PATMaxTTL:     30 * 24 * time.Hour,
@@ -563,18 +563,18 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testin
 	liveSvc := newSvc(public.EnvLive)
 	testSvc := newSvc(public.EnvTest)
 
-	// 1. Live deployment stamps "live" on both Team API Key and PAT.
-	liveKey, err := liveSvc.CreateTeamAPIKey(t.Context(), public.CreateTeamAPIKeyInput{
-		TeamID:  team.ID,
-		ActorID: user.ID,
-		Name:    "live-key",
-		Scopes:  []string{string(public.PermTeamRead)},
+	// 1. Live deployment stamps "live" on both Tenant API Key and PAT.
+	liveKey, err := liveSvc.CreateTenantAPIKey(t.Context(), public.CreateTenantAPIKeyInput{
+		TenantID: tenant.ID,
+		ActorID:  user.ID,
+		Name:     "live-key",
+		Scopes:   []string{string(public.PermTenantRead)},
 	})
 	if err != nil {
-		t.Fatalf("live CreateTeamAPIKey failed: %v", err)
+		t.Fatalf("live CreateTenantAPIKey failed: %v", err)
 	}
 	if liveKey.Key.Environment != public.EnvLive || !strings.HasPrefix(liveKey.Token, "mc_tk_live_") || domain.MachineCredentialEnvironment(liveKey.Token) != public.EnvLive {
-		t.Fatalf("live TeamAPIKey env mismatch: env=%q prefix=%q token=%q", liveKey.Key.Environment, liveKey.Key.KeyPrefix, liveKey.Token)
+		t.Fatalf("live TenantAPIKey env mismatch: env=%q prefix=%q token=%q", liveKey.Key.Environment, liveKey.Key.KeyPrefix, liveKey.Token)
 	}
 
 	livePAT, err := liveSvc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
@@ -589,18 +589,18 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testin
 		t.Fatalf("live PAT env mismatch: env=%q prefix=%q token=%q", livePAT.PAT.Environment, livePAT.PAT.TokenPrefix, livePAT.Token)
 	}
 
-	// 2. Test deployment authoritatively stamps "test" (never hardcoded "live") on both Team API Key and PAT.
-	testKey, err := testSvc.CreateTeamAPIKey(t.Context(), public.CreateTeamAPIKeyInput{
-		TeamID:  team.ID,
-		ActorID: user.ID,
-		Name:    "test-key",
-		Scopes:  []string{string(public.PermTeamRead)},
+	// 2. Test deployment authoritatively stamps "test" (never hardcoded "live") on both Tenant API Key and PAT.
+	testKey, err := testSvc.CreateTenantAPIKey(t.Context(), public.CreateTenantAPIKeyInput{
+		TenantID: tenant.ID,
+		ActorID:  user.ID,
+		Name:     "test-key",
+		Scopes:   []string{string(public.PermTenantRead)},
 	})
 	if err != nil {
-		t.Fatalf("test CreateTeamAPIKey failed: %v", err)
+		t.Fatalf("test CreateTenantAPIKey failed: %v", err)
 	}
 	if testKey.Key.Environment != public.EnvTest || !strings.HasPrefix(testKey.Token, "mc_tk_test_") || domain.MachineCredentialEnvironment(testKey.Token) != public.EnvTest {
-		t.Fatalf("test TeamAPIKey env mismatch: env=%q prefix=%q token=%q", testKey.Key.Environment, testKey.Key.KeyPrefix, testKey.Token)
+		t.Fatalf("test TenantAPIKey env mismatch: env=%q prefix=%q token=%q", testKey.Key.Environment, testKey.Key.KeyPrefix, testKey.Token)
 	}
 
 	testPAT, err := testSvc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
@@ -633,9 +633,9 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testin
 		t.Fatalf("cross-environment PAT resolution hit DB: before=%d after=%d", hitsBefore, st.PATs.ResolveHits())
 	}
 
-	_, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTeamAPIKey})
+	_, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTenantAPIKey})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
-	_, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: liveKey.Token, Kind: authctx.CredentialTeamAPIKey})
+	_, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: liveKey.Token, Kind: authctx.CredentialTenantAPIKey})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
 
 	// Matching-environment credentials resolve cleanly with canonical TypeID CredentialIDs and ResolveAccess outputs.
@@ -646,24 +646,24 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolation(t *testin
 	if patAC.CredentialID != public.FormatPersonalAccessTokenID(testPAT.PAT.ID) {
 		t.Fatalf("PAT CredentialID = %q, want %q", patAC.CredentialID, public.FormatPersonalAccessTokenID(testPAT.PAT.ID))
 	}
-	keyAC, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTeamAPIKey})
+	keyAC, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTenantAPIKey})
 	if err != nil {
 		t.Fatalf("testSvc ResolveCredential(testKey) failed: %v", err)
 	}
-	wantKeyID := public.FormatTeamAPIKeyID(testKey.Key.ID)
+	wantKeyID := public.FormatTenantAPIKeyID(testKey.Key.ID)
 	if keyAC.CredentialID != wantKeyID {
-		t.Fatalf("TeamAPIKey CredentialID = %q, want %q", keyAC.CredentialID, wantKeyID)
+		t.Fatalf("TenantAPIKey CredentialID = %q, want %q", keyAC.CredentialID, wantKeyID)
 	}
 	accessRes, err := testSvc.ResolveAccess(t.Context(), ports.ResolveAccessInput{
 		BearerToken: testKey.Token,
 	})
 	if err != nil || !accessRes.Valid || !accessRes.Allowed ||
-		accessRes.CredentialID != wantKeyID || accessRes.ActorID != wantKeyID || accessRes.TeamID != team.ID.String() {
-		t.Fatalf("ResolveAccess(testKey) = (%+v, %v), want tak_/tm_ canonical TypeIDs", accessRes, err)
+		accessRes.CredentialID != wantKeyID || accessRes.ActorID != wantKeyID || accessRes.TenantID != tenant.ID.String() {
+		t.Fatalf("ResolveAccess(testKey) = (%+v, %v), want tak_/tnt_ canonical TypeIDs", accessRes, err)
 	}
 
 	// 4. Rotating a foreign-environment credential is still refused.
-	_, err = liveSvc.RotateTeamAPIKey(t.Context(), public.TeamActor{TeamID: team.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: testKey.Key.ID})
+	_, err = liveSvc.RotateTenantAPIKey(t.Context(), public.TenantActor{TenantID: tenant.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: testKey.Key.ID})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	_, err = liveSvc.RotatePersonalAccessToken(t.Context(), user.ID, public.RotateCredentialInput{ID: testPAT.PAT.ID})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
@@ -690,40 +690,40 @@ func TestGetGrantableScopes(t *testing.T) {
 		u.Status = public.UserSuspended
 	})
 
-	activeTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) { tm.Slug = "scopes-active" })
+	activeTenant := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) { tm.Slug = "scopes-active" })
 	suspendedAt := now.Add(-time.Minute)
-	suspendedTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+	suspendedTenant := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) {
 		tm.Slug = "scopes-suspended"
 		tm.SuspendedAt = &suspendedAt
 	})
 	deleteAfter := now.Add(24 * time.Hour)
-	pendingTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+	pendingTenant := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) {
 		tm.Slug = "scopes-pending"
-		tm.Status = public.TeamPendingDeletion
+		tm.Status = public.TenantPendingDeletion
 		tm.DeleteAfter = &deleteAfter
 	})
-	deletedTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
+	deletedTenant := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) {
 		tm.Slug = "scopes-deleted"
-		tm.Status = public.TeamDeleted
+		tm.Status = public.TenantDeleted
 	})
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(owner, admin, member, outsider, suspendedUser)
-	st.Teams.SeedTeam(activeTeam)
-	st.Teams.SeedTeam(suspendedTeam)
-	st.Teams.SeedTeam(pendingTeam)
-	st.Teams.SeedTeam(deletedTeam)
-	st.Teams.SeedMember(public.TeamMember{TeamID: activeTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
-	st.Teams.SeedMember(public.TeamMember{TeamID: activeTeam.ID, UserID: admin.ID, Role: public.RoleAdmin, JoinedAt: now})
-	st.Teams.SeedMember(public.TeamMember{TeamID: activeTeam.ID, UserID: member.ID, Role: public.RoleMember, JoinedAt: now})
-	st.Teams.SeedMember(public.TeamMember{TeamID: suspendedTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
-	st.Teams.SeedMember(public.TeamMember{TeamID: pendingTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
-	st.Teams.SeedMember(public.TeamMember{TeamID: deletedTeam.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Tenants.SeedTenant(activeTenant)
+	st.Tenants.SeedTenant(suspendedTenant)
+	st.Tenants.SeedTenant(pendingTenant)
+	st.Tenants.SeedTenant(deletedTenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: activeTenant.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: activeTenant.ID, UserID: admin.ID, Role: public.RoleAdmin, JoinedAt: now})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: activeTenant.ID, UserID: member.ID, Role: public.RoleMember, JoinedAt: now})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: suspendedTenant.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: pendingTenant.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: deletedTenant.ID, UserID: owner.ID, Role: public.RoleOwner, JoinedAt: now})
 
 	const (
-		extOwnerPerm   authctx.Permission = "ext:team:owner_only"
-		extAdminPerm   authctx.Permission = "ext:team:manage"
-		extMemberPerm  authctx.Permission = "ext:team:read"
+		extOwnerPerm   authctx.Permission = "ext:tenant:owner_only"
+		extAdminPerm   authctx.Permission = "ext:tenant:manage"
+		extMemberPerm  authctx.Permission = "ext:tenant:read"
 		extAccountPerm authctx.Permission = "notifications:inbox:read"
 	)
 	contrib := iamspi.FromRolePermissionSet(app.RolePermissionSet{
@@ -736,23 +736,23 @@ func TestGetGrantableScopes(t *testing.T) {
 	})
 	policy := shared.NewPolicy([]iamspi.PermissionContributor{contrib}, public.EnvLive)
 	clock := shared.NewClock(func() time.Time { return now })
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
 	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 
 	svc := credential.New(credential.Deps{
-		Tx:          tx,
-		GlobalTx:    globalTx,
-		Teams:       st.Teams,
-		TeamMembers: st.Teams,
-		SessionRepo: st.Sessions,
-		TeamAPIKeys: st.TeamAPIKeys,
-		PATs:        st.PATs,
-		Sessions:    sessions,
-		Security:    security,
-		Policy:      policy,
-		Clock:       clock,
+		Tx:            tx,
+		GlobalTx:      globalTx,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
+		SessionRepo:   st.Sessions,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		Sessions:      sessions,
+		Security:      security,
+		Policy:        policy,
+		Clock:         clock,
 		Settings: shared.CustomerSettings{
 			PATDefaultTTL: 24 * time.Hour,
 			PATMaxTTL:     30 * 24 * time.Hour,
@@ -770,94 +770,94 @@ func TestGetGrantableScopes(t *testing.T) {
 		return out
 	}
 
-	// 1. TEAM_API_KEY as OWNER returns RolePermissions(OWNER) (includes SPI ExtraTeamPermissions, excludes AccountPerms).
-	ownerTeamScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind:   public.CredentialKindTeamAPIKey,
-		UserID: owner.ID,
-		TeamID: activeTeam.ID,
+	// 1. TENANT_API_KEY as OWNER returns RolePermissions(OWNER) (includes SPI ExtraTenantPermissions, excludes AccountPerms).
+	ownerTenantScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind:     public.CredentialKindTenantAPIKey,
+		UserID:   owner.ID,
+		TenantID: activeTenant.ID,
 	})
 	if err != nil {
-		t.Fatalf("GetGrantableScopes(TEAM_API_KEY, OWNER) failed: %v", err)
+		t.Fatalf("GetGrantableScopes(TENANT_API_KEY, OWNER) failed: %v", err)
 	}
-	wantOwnerTeamScopes := sortedStrings(policy.RolePermissions(public.RoleOwner)...)
-	if !slices.Equal(ownerTeamScopes, wantOwnerTeamScopes) {
-		t.Fatalf("OWNER TEAM_API_KEY scopes = %v, want %v", ownerTeamScopes, wantOwnerTeamScopes)
+	wantOwnerTenantScopes := sortedStrings(policy.RolePermissions(public.RoleOwner)...)
+	if !slices.Equal(ownerTenantScopes, wantOwnerTenantScopes) {
+		t.Fatalf("OWNER TENANT_API_KEY scopes = %v, want %v", ownerTenantScopes, wantOwnerTenantScopes)
 	}
-	if !slices.Contains(ownerTeamScopes, string(extOwnerPerm)) || !slices.Contains(ownerTeamScopes, string(extAdminPerm)) {
-		t.Fatalf("OWNER TEAM_API_KEY missing SPI ExtraTeamPermissions: %v", ownerTeamScopes)
+	if !slices.Contains(ownerTenantScopes, string(extOwnerPerm)) || !slices.Contains(ownerTenantScopes, string(extAdminPerm)) {
+		t.Fatalf("OWNER TENANT_API_KEY missing SPI ExtraTenantPermissions: %v", ownerTenantScopes)
 	}
-	if slices.Contains(ownerTeamScopes, string(authctx.SelfRead)) || slices.Contains(ownerTeamScopes, string(extAccountPerm)) {
-		t.Fatalf("OWNER TEAM_API_KEY leaked AccountPerms: %v", ownerTeamScopes)
+	if slices.Contains(ownerTenantScopes, string(authctx.SelfRead)) || slices.Contains(ownerTenantScopes, string(extAccountPerm)) {
+		t.Fatalf("OWNER TENANT_API_KEY leaked AccountPerms: %v", ownerTenantScopes)
 	}
 
-	// 2. TEAM_API_KEY as ADMIN returns RolePermissions(ADMIN) (includes SPI ExtraTeamPermissions, excludes OWNER-only and AccountPerms).
-	adminTeamScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind:   public.CredentialKindTeamAPIKey,
-		UserID: admin.ID,
-		TeamID: activeTeam.ID,
+	// 2. TENANT_API_KEY as ADMIN returns RolePermissions(ADMIN) (includes SPI ExtraTenantPermissions, excludes OWNER-only and AccountPerms).
+	adminTenantScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
+		Kind:     public.CredentialKindTenantAPIKey,
+		UserID:   admin.ID,
+		TenantID: activeTenant.ID,
 	})
 	if err != nil {
-		t.Fatalf("GetGrantableScopes(TEAM_API_KEY, ADMIN) failed: %v", err)
+		t.Fatalf("GetGrantableScopes(TENANT_API_KEY, ADMIN) failed: %v", err)
 	}
-	wantAdminTeamScopes := sortedStrings(policy.RolePermissions(public.RoleAdmin)...)
-	if !slices.Equal(adminTeamScopes, wantAdminTeamScopes) {
-		t.Fatalf("ADMIN TEAM_API_KEY scopes = %v, want %v", adminTeamScopes, wantAdminTeamScopes)
+	wantAdminTenantScopes := sortedStrings(policy.RolePermissions(public.RoleAdmin)...)
+	if !slices.Equal(adminTenantScopes, wantAdminTenantScopes) {
+		t.Fatalf("ADMIN TENANT_API_KEY scopes = %v, want %v", adminTenantScopes, wantAdminTenantScopes)
 	}
-	if slices.Contains(adminTeamScopes, string(public.PermTeamDelete)) || slices.Contains(adminTeamScopes, string(extOwnerPerm)) ||
-		slices.Contains(adminTeamScopes, string(authctx.SelfRead)) || slices.Contains(adminTeamScopes, string(extAccountPerm)) {
-		t.Fatalf("ADMIN TEAM_API_KEY leaked elevated or account scopes: %v", adminTeamScopes)
+	if slices.Contains(adminTenantScopes, string(public.PermTenantDelete)) || slices.Contains(adminTenantScopes, string(extOwnerPerm)) ||
+		slices.Contains(adminTenantScopes, string(authctx.SelfRead)) || slices.Contains(adminTenantScopes, string(extAccountPerm)) {
+		t.Fatalf("ADMIN TENANT_API_KEY leaked elevated or account scopes: %v", adminTenantScopes)
 	}
 
-	// Verify SSOT parity: every scope returned by GetGrantableScopes is accepted by CreateTeamAPIKey.
-	if _, err = svc.CreateTeamAPIKey(t.Context(), public.CreateTeamAPIKeyInput{
-		TeamID:  activeTeam.ID,
-		ActorID: admin.ID,
-		Name:    "admin-full",
-		Scopes:  adminTeamScopes,
+	// Verify SSOT parity: every scope returned by GetGrantableScopes is accepted by CreateTenantAPIKey.
+	if _, err = svc.CreateTenantAPIKey(t.Context(), public.CreateTenantAPIKeyInput{
+		TenantID: activeTenant.ID,
+		ActorID:  admin.ID,
+		Name:     "admin-full",
+		Scopes:   adminTenantScopes,
 	}); err != nil {
-		t.Fatalf("CreateTeamAPIKey rejected scopes returned by GetGrantableScopes: %v", err)
+		t.Fatalf("CreateTenantAPIKey rejected scopes returned by GetGrantableScopes: %v", err)
 	}
 
-	// 3. TEAM_API_KEY rejects MEMBER (lacks iam:team_key:manage), outsider, suspended/pending/deleted teams, missing team_id, and under-scoped PAT.
+	// 3. TENANT_API_KEY rejects MEMBER (lacks iam:tenant_key:manage), outsider, suspended/pending/deleted tenants, missing tenant_id, and under-scoped PAT.
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindTeamAPIKey, UserID: member.ID, TeamID: activeTeam.ID,
+		Kind: public.CredentialKindTenantAPIKey, UserID: member.ID, TenantID: activeTenant.ID,
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindTeamAPIKey, UserID: outsider.ID, TeamID: activeTeam.ID,
+		Kind: public.CredentialKindTenantAPIKey, UserID: outsider.ID, TenantID: activeTenant.ID,
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: suspendedTeam.ID,
+		Kind: public.CredentialKindTenantAPIKey, UserID: owner.ID, TenantID: suspendedTenant.ID,
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: pendingTeam.ID,
+		Kind: public.CredentialKindTenantAPIKey, UserID: owner.ID, TenantID: pendingTenant.ID,
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: deletedTeam.ID,
+		Kind: public.CredentialKindTenantAPIKey, UserID: owner.ID, TenantID: deletedTenant.ID,
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeTeamNotFound)
+	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeTenantNotFound)
 
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID,
+		Kind: public.CredentialKindTenantAPIKey, UserID: owner.ID,
 	})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
 	patCtxNoManage := authctx.WithContext(t.Context(), authctx.AuthContext{
 		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialPAT,
-		ActorID: owner.ID.UUID(), TeamID: activeTeam.ID.UUID(),
-		Permissions: []authctx.Permission{authctx.SelfRead, public.PermTeamRead},
+		ActorID: owner.ID.UUID(), TenantID: activeTenant.ID.UUID(),
+		Permissions: []authctx.Permission{authctx.SelfRead, public.PermTenantRead},
 	})
 	_, err = svc.GetGrantableScopes(patCtxNoManage, public.GetGrantableScopesInput{
-		Kind: public.CredentialKindTeamAPIKey, UserID: owner.ID, TeamID: activeTeam.ID,
+		Kind: public.CredentialKindTenantAPIKey, UserID: owner.ID, TenantID: activeTenant.ID,
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	// 4. PERSONAL_ACCESS_TOKEN unscoped returns RolePermissions(OWNER) U AccountPerms().
 	unscopedPATScopes, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
@@ -884,11 +884,11 @@ func TestGetGrantableScopes(t *testing.T) {
 		t.Fatalf("CreatePersonalAccessToken(unscoped) rejected scopes returned by GetGrantableScopes: %v", err)
 	}
 
-	// 5. PERSONAL_ACCESS_TOKEN with scoped_team_id returns RolePermissions(teamRole) U {iam:self:read}, excluding non-self AccountPerms.
+	// 5. PERSONAL_ACCESS_TOKEN with scoped_tenant_id returns RolePermissions(tenantRole) U {iam:self:read}, excluding non-self AccountPerms.
 	memberScopedPAT, err := svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind:         public.CredentialKindPersonalAccessToken,
-		UserID:       member.ID,
-		ScopedTeamID: new(activeTeam.ID),
+		Kind:           public.CredentialKindPersonalAccessToken,
+		UserID:         member.ID,
+		ScopedTenantID: new(activeTenant.ID),
 	})
 	if err != nil {
 		t.Fatalf("GetGrantableScopes(PAT, scoped MEMBER) failed: %v", err)
@@ -900,33 +900,33 @@ func TestGetGrantableScopes(t *testing.T) {
 	if !slices.Contains(memberScopedPAT, string(authctx.SelfRead)) || !slices.Contains(memberScopedPAT, string(extMemberPerm)) {
 		t.Fatalf("scoped MEMBER PAT missing expected scopes: %v", memberScopedPAT)
 	}
-	if slices.Contains(memberScopedPAT, string(extAccountPerm)) || slices.Contains(memberScopedPAT, string(extAdminPerm)) || slices.Contains(memberScopedPAT, string(public.PermTeamWrite)) {
+	if slices.Contains(memberScopedPAT, string(extAccountPerm)) || slices.Contains(memberScopedPAT, string(extAdminPerm)) || slices.Contains(memberScopedPAT, string(public.PermTenantWrite)) {
 		t.Fatalf("scoped MEMBER PAT leaked non-self account or elevated role scopes: %v", memberScopedPAT)
 	}
 
-	// Verify SSOT parity: every team-scoped PAT scope is accepted by CreatePersonalAccessToken.
+	// Verify SSOT parity: every tenant-scoped PAT scope is accepted by CreatePersonalAccessToken.
 	if _, err = svc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
-		UserID:       member.ID,
-		ScopedTeamID: new(activeTeam.ID),
-		Name:         "pat-scoped-member",
-		Scopes:       memberScopedPAT,
+		UserID:         member.ID,
+		ScopedTenantID: new(activeTenant.ID),
+		Name:           "pat-scoped-member",
+		Scopes:         memberScopedPAT,
 	}); err != nil {
 		t.Fatalf("CreatePersonalAccessToken(scoped) rejected scopes returned by GetGrantableScopes: %v", err)
 	}
 
-	// 6. PERSONAL_ACCESS_TOKEN rejects non-member, suspended team, zero scoped_team_id, and inactive user.
+	// 6. PERSONAL_ACCESS_TOKEN rejects non-member, suspended tenant, zero scoped_tenant_id, and inactive user.
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindPersonalAccessToken, UserID: outsider.ID, ScopedTeamID: new(activeTeam.ID),
+		Kind: public.CredentialKindPersonalAccessToken, UserID: outsider.ID, ScopedTenantID: new(activeTenant.ID),
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindPersonalAccessToken, UserID: owner.ID, ScopedTeamID: new(suspendedTeam.ID),
+		Kind: public.CredentialKindPersonalAccessToken, UserID: owner.ID, ScopedTenantID: new(suspendedTenant.ID),
 	})
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTeamForbidden)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-		Kind: public.CredentialKindPersonalAccessToken, UserID: owner.ID, ScopedTeamID: new(public.TeamID),
+		Kind: public.CredentialKindPersonalAccessToken, UserID: owner.ID, ScopedTenantID: new(public.TenantID),
 	})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
@@ -938,9 +938,9 @@ func TestGetGrantableScopes(t *testing.T) {
 	// 7. Unspecified or invalid CredentialKind returns CodeInvalidInput field error on kind.
 	for _, badKind := range []public.CredentialKind{"", "BOGUS"} {
 		_, err = svc.GetGrantableScopes(t.Context(), public.GetGrantableScopesInput{
-			Kind:   badKind,
-			UserID: owner.ID,
-			TeamID: activeTeam.ID,
+			Kind:     badKind,
+			UserID:   owner.ID,
+			TenantID: activeTenant.ID,
 		})
 		ae := apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 		if len(ae.Violations) == 0 || ae.Violations[0].Field != "kind" {
@@ -957,7 +957,7 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 	other := iamtest.NewTestUser(func(u *public.User) {
 		u.Email, u.EmailNormalized = "other-sess@example.com", "other-sess@example.com"
 	})
-	team := iamtest.NewTestTeam(user.ID)
+	tenant := iamtest.NewTestTenant(user.ID)
 
 	liveSess := public.Session{
 		ID:        uuid.NewV4(),
@@ -987,27 +987,27 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user, other)
-	st.Teams.SeedTeam(team)
-	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
+	st.Tenants.SeedTenant(tenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenant.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now})
 	st.Sessions.Seed(liveSess, revokedSess, expiredSess, otherSess)
 
 	clock := shared.NewClock(func() time.Time { return now })
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
 	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
 	svc := credential.New(credential.Deps{
-		Tx:          tx,
-		GlobalTx:    globalTx,
-		Teams:       st.Teams,
-		TeamMembers: st.Teams,
-		SessionRepo: st.Sessions,
-		TeamAPIKeys: st.TeamAPIKeys,
-		PATs:        st.PATs,
-		Sessions:    sessions,
-		Security:    security,
-		Policy:      shared.NewPolicy(nil, public.EnvLive),
-		Clock:       clock,
+		Tx:            tx,
+		GlobalTx:      globalTx,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
+		SessionRepo:   st.Sessions,
+		TenantAPIKeys: st.TenantAPIKeys,
+		PATs:          st.PATs,
+		Sessions:      sessions,
+		Security:      security,
+		Policy:        shared.NewPolicy(nil, public.EnvLive),
+		Clock:         clock,
 		Settings: shared.CustomerSettings{
 			PATDefaultTTL: 24 * time.Hour,
 			PATMaxTTL:     30 * 24 * time.Hour,
@@ -1019,13 +1019,13 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 			Plane:          authctx.PlaneCustomer,
 			CredentialKind: authctx.CredentialSession,
 			ActorID:        user.ID.UUID(),
-			TeamID:         team.ID.UUID(),
+			TenantID:       tenant.ID.UUID(),
 			SessionID:      sessionID,
 			Permissions:    public.PermissionsForRole(public.RoleOwner),
 		})
 	}
 
-	// Seed a PAT and a Team API key using the live session.
+	// Seed a PAT and a Tenant API key using the live session.
 	pat, err := svc.CreatePersonalAccessToken(sessCtx(public.FormatSessionID(liveSess.ID)), public.CreatePersonalAccessTokenInput{
 		UserID:    user.ID,
 		SessionID: liveSess.ID,
@@ -1038,15 +1038,15 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 	if secEvts := st.SecurityEvents.Events(); len(secEvts) == 0 || secEvts[len(secEvts)-1].TargetID != public.FormatPersonalAccessTokenID(pat.PAT.ID) {
 		t.Fatalf("expected canonical pat_ target_id on PAT create security event, got %+v", secEvts)
 	}
-	teamKey, err := svc.CreateTeamAPIKey(sessCtx(public.FormatSessionID(liveSess.ID)), public.CreateTeamAPIKeyInput{
-		TeamID:    team.ID,
+	tenantKey, err := svc.CreateTenantAPIKey(sessCtx(public.FormatSessionID(liveSess.ID)), public.CreateTenantAPIKeyInput{
+		TenantID:  tenant.ID,
 		ActorID:   user.ID,
 		SessionID: liveSess.ID,
 		Name:      "live-key",
-		Scopes:    []string{string(public.PermTeamRead)},
+		Scopes:    []string{string(public.PermTenantRead)},
 	})
 	if err != nil {
-		t.Fatalf("CreateTeamAPIKey with live session failed: %v", err)
+		t.Fatalf("CreateTenantAPIKey with live session failed: %v", err)
 	}
 
 	// Revoked, expired, foreign-user, bare-UUID, and empty interactive sessions must all be rejected in-tx.
@@ -1077,24 +1077,24 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 		err = svc.RevokePersonalAccessToken(ctx, user.ID, pat.PAT.ID)
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
 
-		_, err = svc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
-			TeamID:    team.ID,
+		_, err = svc.CreateTenantAPIKey(ctx, public.CreateTenantAPIKeyInput{
+			TenantID:  tenant.ID,
 			ActorID:   user.ID,
 			SessionID: tc.explicit,
 			Name:      "blocked-key",
-			Scopes:    []string{string(public.PermTeamRead)},
+			Scopes:    []string{string(public.PermTenantRead)},
 		})
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
 
-		_, err = svc.RotateTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: teamKey.Key.ID, SessionID: tc.explicit})
+		_, err = svc.RotateTenantAPIKey(ctx, public.TenantActor{TenantID: tenant.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: tenantKey.Key.ID, SessionID: tc.explicit})
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
 
-		err = svc.RevokeTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, teamKey.Key.ID)
+		err = svc.RevokeTenantAPIKey(ctx, public.TenantActor{TenantID: tenant.ID, ActorID: user.ID}, tenantKey.Key.ID)
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeSessionNotFound)
 	}
 
 	// Non-session callers (PAT or direct Go service calls) must still lock and verify the actor is ACTIVE
-	// before entering team scope.
+	// before entering tenant scope.
 	suspended := user
 	suspended.Status = public.UserSuspended
 	st.Users.Seed(suspended)
@@ -1102,19 +1102,19 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialPAT,
 		ActorID:        user.ID.UUID(),
-		TeamID:         team.ID.UUID(),
+		TenantID:       tenant.ID.UUID(),
 		Permissions:    public.PermissionsForRole(public.RoleOwner),
 	})
 	for _, ctx := range []context.Context{patCtx, t.Context()} {
-		_, err = svc.CreateTeamAPIKey(ctx, public.CreateTeamAPIKeyInput{
-			TeamID: team.ID, ActorID: user.ID, Name: "suspended-direct-key", Scopes: []string{string(public.PermTeamRead)},
+		_, err = svc.CreateTenantAPIKey(ctx, public.CreateTenantAPIKeyInput{
+			TenantID: tenant.ID, ActorID: user.ID, Name: "suspended-direct-key", Scopes: []string{string(public.PermTenantRead)},
 		})
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeUserInactive)
 
-		_, err = svc.RotateTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: teamKey.Key.ID})
+		_, err = svc.RotateTenantAPIKey(ctx, public.TenantActor{TenantID: tenant.ID, ActorID: user.ID}, public.RotateCredentialInput{ID: tenantKey.Key.ID})
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeUserInactive)
 
-		err = svc.RevokeTeamAPIKey(ctx, public.TeamActor{TeamID: team.ID, ActorID: user.ID}, teamKey.Key.ID)
+		err = svc.RevokeTenantAPIKey(ctx, public.TenantActor{TenantID: tenant.ID, ActorID: user.ID}, tenantKey.Key.ID)
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeUserInactive)
 	}
 }

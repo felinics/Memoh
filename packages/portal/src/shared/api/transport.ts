@@ -14,22 +14,22 @@ import {
   type CaptchaRuntime,
 } from '#shared/captcha';
 import { getActiveLocale } from '#shared/i18n';
-import { getActiveTeamId } from '#shared/session/teamStore';
+import { getActiveTenantId } from '#shared/session/tenantStore';
 import { CAPTCHA_CHALLENGE_REQUIRED_CODE, CAPTCHA_PROVIDER_UNAVAILABLE_CODE } from './errors';
 import { portalErrorTracker } from './errorTracking';
 
-export const TEAM_ID_HEADER = 'X-Memoh-Team-ID';
+export const TENANT_ID_HEADER = 'X-Memoh-Tenant-ID';
 export const ACCEPT_LANGUAGE_HEADER = 'Accept-Language';
 
 const SITE_META_PROCEDURE = '/memoh.site.v1.SiteService/GetSiteMeta';
 
 /**
- * Automatically attaches X-Memoh-Team-ID to customer-plane RPC requests when an active team is selected.
+ * Automatically attaches X-Memoh-Tenant-ID to customer-plane RPC requests when an active tenant is selected.
  */
-const teamHeaderInterceptor: Interceptor = (next) => async (req) => {
-  const teamId = getActiveTeamId();
-  if (teamId && !req.header.has(TEAM_ID_HEADER)) {
-    req.header.set(TEAM_ID_HEADER, teamId);
+const tenantHeaderInterceptor: Interceptor = (next) => async (req) => {
+  const tenantId = getActiveTenantId();
+  if (tenantId && !req.header.has(TENANT_ID_HEADER)) {
+    req.header.set(TENANT_ID_HEADER, tenantId);
   }
   return next(req);
 };
@@ -147,7 +147,7 @@ export function createPortalTransport(options?: { readonly captchaRuntime?: Capt
   return createConnectTransport({
     baseUrl: typeof window !== 'undefined' ? window.location.origin : 'http://localhost',
     interceptors: [
-      teamHeaderInterceptor,
+      tenantHeaderInterceptor,
       localeHeaderInterceptor,
       createCaptchaInterceptor(options?.captchaRuntime ?? portalCaptchaRuntime),
       createErrorTrackingInterceptor(portalErrorTracker),

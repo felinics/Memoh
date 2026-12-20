@@ -26,7 +26,7 @@
       "password_reset": "管理員已重設您的帳號密碼，並登出了所有活躍工作階段。",
       "passkey_cloned": "偵測到通行密鑰（Passkey）簽章計數異常，疑似密鑰遭複製，系統已攔截此次驗證。",
       "email_admin_changed": "管理員已將您的登入電郵變更為 {new_email}，並登出了所有活躍工作階段。",
-      "team_ownership_transferred": "管理員已移交您所在團隊的所有權。"
+      "tenant_ownership_transferred": "管理員已移交您所在團隊的所有權。"
     }
   }
 }

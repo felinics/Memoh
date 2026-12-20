@@ -24,7 +24,7 @@ function providerDomainResolver(domain: string): string | undefined {
 
 function providerScopeResolver(scope: string): string | undefined {
   if (scope === 'acme:widgets:read') return 'Provider Read Widgets';
-  if (scope === 'iam:team:read') return 'Provider Team Read';
+  if (scope === 'iam:tenant:read') return 'Provider Tenant Read';
   return undefined;
 }
 
@@ -35,7 +35,7 @@ function localDomainResolver(domain: string): string | undefined {
 }
 
 function localScopeResolver(scope: string): string | undefined {
-  if (scope === 'iam:team:read') return 'Local Team Read Override';
+  if (scope === 'iam:tenant:read') return 'Local Tenant Read Override';
   if (scope === 'acme:widgets:read') return '   ';
   return undefined;
 }
@@ -64,16 +64,16 @@ describe('CredentialScopePicker', () => {
       >
         <CredentialScopePicker
           grantableScopes={[
-            'iam:team:read',
-            'iam:team:write',
+            'iam:tenant:read',
+            'iam:tenant:write',
             'notifications:inbox:read',
             'acme:widgets:read',
             'unknown:ops:run',
             'constructor:items:read',
             'toString',
           ]}
-          selectedScopes={['iam:team:read']}
-          defaultScopes={['iam:team:read']}
+          selectedScopes={['iam:tenant:read']}
+          defaultScopes={['iam:tenant:read']}
           resolveScopeDomain={localDomainResolver}
           resolveScopeLabel={localScopeResolver}
           onChange={onChange}
@@ -82,9 +82,9 @@ describe('CredentialScopePicker', () => {
       </PortalProviders>,
     );
 
-    // Local override beats PortalProviders for iam domain and iam:team:read scope.
+    // Local override beats PortalProviders for iam domain and iam:tenant:read scope.
     expect(screen.getByText('Local Identity Override')).toBeTruthy();
-    expect(screen.getByText('Local Team Read Override')).toBeTruthy();
+    expect(screen.getByText('Local Tenant Read Override')).toBeTruthy();
 
     // Blank local override falls through to PortalProviders resolver for acme.
     expect(screen.getByText('Provider Acme')).toBeTruthy();
@@ -93,7 +93,7 @@ describe('CredentialScopePicker', () => {
     // Built-in OSS Maps resolve untranslated-by-host domains and scopes.
     const en = getMessages('en-US');
     expect(screen.getByText(en.credential_scopeGroup_notifications())).toBeTruthy();
-    expect(screen.getByText(en.credential_scope_iam_team_write())).toBeTruthy();
+    expect(screen.getByText(en.credential_scope_iam_tenant_write())).toBeTruthy();
     expect(screen.getByText(en.credential_scope_notifications_inbox_read())).toBeTruthy();
 
     // Unknown and prototype-key scopes/domains render safely without crashing or duplicating labels.
@@ -109,7 +109,7 @@ describe('CredentialScopePicker', () => {
     });
     const zh = getMessages('zh-CN');
     expect(screen.getByText(zh.credential_scopeGroup_notifications())).toBeTruthy();
-    expect(screen.getByText(zh.credential_scope_iam_team_write())).toBeTruthy();
+    expect(screen.getByText(zh.credential_scope_iam_tenant_write())).toBeTruthy();
 
     act(() => {
       setActiveLocale('ja-JP');

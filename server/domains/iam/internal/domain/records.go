@@ -54,20 +54,20 @@ type PendingOAuthSignupRecord struct {
 
 // SignupTicketRecord holds pure ephemeral state for a short-lived pre-signup confirmation ceremony in CeremonyStore.
 type SignupTicketRecord struct {
-	TicketID             uuid.UUID                 `json:"ticket_id"`
-	EmailNormalized      string                    `json:"email_normalized"`
-	AuthMethod           string                    `json:"auth_method"`
-	SuggestedDisplayName string                    `json:"suggested_display_name,omitempty"`
-	SuggestedTeamName    string                    `json:"suggested_team_name,omitempty"`
-	TeamInvitationToken  string                    `json:"team_invitation_token,omitempty"`
-	SignupInviteCode     string                    `json:"signup_invite_code,omitempty"`
-	Locale               string                    `json:"locale,omitempty"`
-	ReturnTo             string                    `json:"return_to,omitempty"`
-	IPMasked             string                    `json:"ip_masked,omitempty"`
-	UserAgentSummary     string                    `json:"user_agent_summary,omitempty"`
-	IssuedAt             time.Time                 `json:"issued_at"`
-	ExpiresAt            time.Time                 `json:"expires_at"`
-	PendingOAuth         *PendingOAuthSignupRecord `json:"pending_oauth,omitempty"`
+	TicketID              uuid.UUID                 `json:"ticket_id"`
+	EmailNormalized       string                    `json:"email_normalized"`
+	AuthMethod            string                    `json:"auth_method"`
+	SuggestedDisplayName  string                    `json:"suggested_display_name,omitempty"`
+	SuggestedTenantName   string                    `json:"suggested_tenant_name,omitempty"`
+	TenantInvitationToken string                    `json:"tenant_invitation_token,omitempty"`
+	SignupInviteCode      string                    `json:"signup_invite_code,omitempty"`
+	Locale                string                    `json:"locale,omitempty"`
+	ReturnTo              string                    `json:"return_to,omitempty"`
+	IPMasked              string                    `json:"ip_masked,omitempty"`
+	UserAgentSummary      string                    `json:"user_agent_summary,omitempty"`
+	IssuedAt              time.Time                 `json:"issued_at"`
+	ExpiresAt             time.Time                 `json:"expires_at"`
+	PendingOAuth          *PendingOAuthSignupRecord `json:"pending_oauth,omitempty"`
 }
 
 // EmailChangeRecord holds pure state for an email address change ceremony.
@@ -92,7 +92,7 @@ type DeviceAuthorizationRecord struct {
 	ClientName       string
 	Status           string
 	Scopes           []string
-	ScopedTeamID     *public.TeamID
+	ScopedTenantID   *public.TenantID
 	ApprovedBy       *uuid.UUID
 	ApprovedAt       *time.Time
 	Interval         int32

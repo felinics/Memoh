@@ -49,28 +49,28 @@ func TestConfigValidate(t *testing.T) {
 		t.Fatalf("expected zero SessionTTLHours to fail validation")
 	}
 
-	// MaxTeamsPerUser == 0 means unlimited (valid); positive values are rejected in single_tenant and allowed in multi_tenant.
+	// MaxTenantsPerUser == 0 means unlimited (valid); positive values are rejected in single_tenant and allowed in multi_tenant.
 	unlimited := cfg
-	unlimited.MaxTeamsPerUser = 0
+	unlimited.MaxTenantsPerUser = 0
 	if err := unlimited.Validate(); err != nil {
-		t.Fatalf("expected MaxTeamsPerUser=0 (unlimited) to succeed: %v", err)
+		t.Fatalf("expected MaxTenantsPerUser=0 (unlimited) to succeed: %v", err)
 	}
 	singleWithMax := cfg
 	singleWithMax.Tenancy.Mode = public.TenancyModeSingle
-	singleWithMax.MaxTeamsPerUser = 1
+	singleWithMax.MaxTenantsPerUser = 1
 	if err := singleWithMax.Validate(); err == nil {
-		t.Fatal("expected MaxTeamsPerUser > 0 in single_tenant mode to fail validation")
+		t.Fatal("expected MaxTenantsPerUser > 0 in single_tenant mode to fail validation")
 	}
 	multiWithMax := cfg
 	multiWithMax.Tenancy.Mode = public.TenancyModeMulti
-	multiWithMax.MaxTeamsPerUser = 3
+	multiWithMax.MaxTenantsPerUser = 3
 	if err := multiWithMax.Validate(); err != nil {
-		t.Fatalf("expected MaxTeamsPerUser > 0 in multi_tenant mode to succeed: %v", err)
+		t.Fatalf("expected MaxTenantsPerUser > 0 in multi_tenant mode to succeed: %v", err)
 	}
 	negMax := cfg
-	negMax.MaxTeamsPerUser = -1
+	negMax.MaxTenantsPerUser = -1
 	if err := negMax.Validate(); err == nil {
-		t.Fatalf("expected negative MaxTeamsPerUser to fail validation")
+		t.Fatalf("expected negative MaxTenantsPerUser to fail validation")
 	}
 
 	// Open-set credential environment accepts lowercase identifier and rejects invalid syntax.
@@ -322,13 +322,13 @@ func TestCustomerConfigDefaultsAndDocTags(t *testing.T) {
 	t.Parallel()
 	cfg := iam.DefaultConfig()
 	if cfg.Tenancy.Mode != public.TenancyModeSingle ||
-		cfg.Tenancy.SingleTenant.DefaultTeamName != "Default Team" ||
-		cfg.Tenancy.SingleTenant.DefaultTeamSlug != "default" ||
+		cfg.Tenancy.SingleTenant.DefaultTenantName != "Default Team" ||
+		cfg.Tenancy.SingleTenant.DefaultTenantSlug != "default" ||
 		!cfg.LocalPassword.Enabled || cfg.LocalPassword.MinLength != 12 || cfg.LocalPassword.MaxLength != 128 ||
-		cfg.Admission.OpenSignup || !cfg.Admission.AllowTeamInviteSignup ||
+		cfg.Admission.OpenSignup || !cfg.Admission.AllowTenantInviteSignup ||
 		cfg.OTPTTLMinutes != 10 || cfg.OTPMaxAttempts != 5 ||
-		cfg.DefaultPATExpiryDays != 90 || cfg.MaxPATExpiryDays != 365 || cfg.TeamDeleteGraceDays != 7 ||
-		cfg.MaxTeamsPerUser != 0 || cfg.CredentialEnvironment != public.EnvLive ||
+		cfg.DefaultPATExpiryDays != 90 || cfg.MaxPATExpiryDays != 365 || cfg.TenantDeleteGraceDays != 7 ||
+		cfg.MaxTenantsPerUser != 0 || cfg.CredentialEnvironment != public.EnvLive ||
 		cfg.PATRotationGraceMinutes == nil || *cfg.PATRotationGraceMinutes != 5 ||
 		cfg.WebAuthn.Enabled() || cfg.WebAuthn.RPID != "" || cfg.WebAuthn.RPDisplayName != "" || len(cfg.WebAuthn.RPOrigins) != 0 ||
 		cfg.WebAuthn.AllowLegacyES256 == nil || !*cfg.WebAuthn.AllowLegacyES256 ||

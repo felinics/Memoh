@@ -45,7 +45,7 @@ SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
 -- Add forward public.* DDL statements here (explicitly schema-qualify all public.<prefix>_* objects).
--- Remember: every tenant-scoped table with team_id must ENABLE and FORCE ROW LEVEL SECURITY.
+-- Remember: every tenant-scoped table with tenant_id must ENABLE and FORCE ROW LEVEL SECURITY.
 
 -- +goose Down
 SET lock_timeout = '2s';

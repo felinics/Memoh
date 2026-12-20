@@ -6,7 +6,7 @@ import "memoh/common/v1/options.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1;sitev1";
 
-// TenancyMode describes whether the deployment operates as a single shared default team or multi-tenant teams.
+// TenancyMode describes whether the deployment operates as a single shared default tenant or multiple isolated tenants.
 enum TenancyMode {
   TENANCY_MODE_UNSPECIFIED = 0;
   TENANCY_MODE_SINGLE = 1;
@@ -24,7 +24,7 @@ message LegalDocument {
 message SiteCapabilities {
   bool open_signup = 1;
   bool waitlist_enabled = 2;
-  bool allow_team_invite_signup = 3;
+  bool allow_tenant_invite_signup = 3;
   repeated string auth_methods = 4;
   repeated string features = 5;
   TenancyMode tenancy_mode = 6;

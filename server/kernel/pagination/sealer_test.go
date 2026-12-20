@@ -42,8 +42,8 @@ func TestSealerRoundTripAllValueAndKeyTypes(t *testing.T) {
 	t.Parallel()
 
 	sealer := newTestSealer(t, "v1", "unit-test-pagination-cursor-secret-32b!", nil)
-	teamID := uuid.NewV7()
-	scope := mustScope(t, "/test.v1.ItemService/ListItems", pagination.PrincipalTeam(teamID), "created_at", pagination.SortDesc, pagination.NewFilterHasher().Hex())
+	tenantID := uuid.NewV7()
+	scope := mustScope(t, "/test.v1.ItemService/ListItems", pagination.PrincipalTenant(tenantID), "created_at", pagination.SortDesc, pagination.NewFilterHasher().Hex())
 
 	// Empty token returns (nil, nil) and nil-receiver accessors return safe zero values.
 	empty, err := sealer.Open("", scope)
@@ -385,8 +385,8 @@ func TestSealerAADScopeAndTamperRejection(t *testing.T) {
 	t.Parallel()
 
 	sealer := newTestSealer(t, "v1", "unit-test-aad-tamper-cursor-secret-32b!", nil)
-	teamA := uuid.NewV7()
-	teamB := uuid.NewV7()
+	tenantA := uuid.NewV7()
+	tenantB := uuid.NewV7()
 	userA := uuid.NewV7()
 	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
@@ -412,7 +412,7 @@ func TestSealerAADScopeAndTamperRejection(t *testing.T) {
 		Time("from", &from).
 		Hex()
 
-	scopeA := mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTeam(teamA), "created_at", pagination.SortDesc, filterA)
+	scopeA := mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTenant(tenantA), "created_at", pagination.SortDesc, filterA)
 	cur := pagination.TimeUUIDCursor(time.Date(2026, 12, 10, 10, 0, 0, 123000, time.UTC), uuid.NewV7())
 	cur.Dir = pagination.DirectionForward
 
@@ -422,21 +422,21 @@ func TestSealerAADScopeAndTamperRejection(t *testing.T) {
 	}
 
 	// Same scope (including canonicalized filter digest) succeeds regardless of caller's page_size.
-	scopeASame := mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTeam(teamA), "created_at", pagination.SortDesc, filterASame)
+	scopeASame := mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTenant(tenantA), "created_at", pagination.SortDesc, filterASame)
 	if _, openErr := sealer.Open(tok, scopeASame); openErr != nil {
 		t.Fatalf("Open with equivalent scope failed: %v", openErr)
 	}
 
 	// Any AAD dimension change MUST reject with CodeInvalidPageToken on page_token.
 	mismatchedScopes := map[string]pagination.Scope{
-		"wrong_procedure":       mustScope(t, "/test.v1.Service/ListOther", pagination.PrincipalTeam(teamA), "created_at", pagination.SortDesc, filterA),
-		"wrong_tenant":          mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTeam(teamB), "created_at", pagination.SortDesc, filterA),
+		"wrong_procedure":       mustScope(t, "/test.v1.Service/ListOther", pagination.PrincipalTenant(tenantA), "created_at", pagination.SortDesc, filterA),
+		"wrong_tenant":          mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTenant(tenantB), "created_at", pagination.SortDesc, filterA),
 		"wrong_principal_kind":  mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalUser(userA), "created_at", pagination.SortDesc, filterA),
 		"wrong_staff_principal": mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalStaffGlobal, "created_at", pagination.SortDesc, filterA),
-		"wrong_sort_field":      mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTeam(teamA), "updated_at", pagination.SortDesc, filterA),
-		"wrong_sort_dir":        mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTeam(teamA), "created_at", pagination.SortAsc, filterA),
-		"wrong_filter":          mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTeam(teamA), "created_at", pagination.SortDesc, filterB),
-		"cleared_filter":        mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTeam(teamA), "created_at", pagination.SortDesc, ""),
+		"wrong_sort_field":      mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTenant(tenantA), "updated_at", pagination.SortDesc, filterA),
+		"wrong_sort_dir":        mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTenant(tenantA), "created_at", pagination.SortAsc, filterA),
+		"wrong_filter":          mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTenant(tenantA), "created_at", pagination.SortDesc, filterB),
+		"cleared_filter":        mustScope(t, "/test.v1.Service/ListItems", pagination.PrincipalTenant(tenantA), "created_at", pagination.SortDesc, ""),
 	}
 	for name, badScope := range mismatchedScopes {
 		t.Run(name, func(t *testing.T) {

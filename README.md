@@ -2,15 +2,15 @@
 
 [Chinese (Simplified)](README_CN.md)
 
-Memoh is a self-hosted open-source platform for identity, team access control, and personal in-app notifications. It targets individuals and small self-hosted teams. The single `memoh-oss` binary needs only **PostgreSQL 18** (Redis is optional) and serves browsers, the `memoh` CLI, and machine credentials on one public listener (`:18080`). It runs in single-tenant mode by default, and you can opt into multi-tenant teams and an internal workload RPC listener (`:19090`).
+Memoh is a self-hosted open-source platform for identity, tenant access control, and personal in-app notifications. It targets individuals and small self-hosted teams. The single `memoh-oss` binary needs only **PostgreSQL 18** (Redis is optional) and serves browsers, the `memoh` CLI, and machine credentials on one public listener (`:18080`). It runs in single-tenant mode by default, and you can opt into multi-tenant deployments and an internal workload RPC listener (`:19090`).
 
 ## Highlights
 
-- **Self-hosting with flexible sign-in**: Built-in Argon2id local passwords and first-run owner setup (no SMTP or external IdP required), WebAuthn passkeys, TOTP MFA with recovery codes, Google, GitHub, and Apple OAuth, generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel), optional host-injected Email OTP (`iam/spi.OutboundMailer`), and copyable `MANUAL_LINK` team invitations.
-- **Static signup admission**: Two config switches (`iam.admission.open_signup`, `iam.admission.allow_team_invite_signup`) make the instance invite-only by default after the first owner signs up.
-- **Single-tenant and multi-tenant without RLS shortcuts**: Defaults to one shared default team (`public.iam_instance_state`) with full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and least-privilege roles (zero `BYPASSRLS`). Switch to multi-tenant teams with zero data migration.
+- **Self-hosting with flexible sign-in**: Built-in Argon2id local passwords and first-run owner setup (no SMTP or external IdP required), WebAuthn passkeys, TOTP MFA with recovery codes, Google, GitHub, and Apple OAuth, generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel), optional host-injected Email OTP (`iam/spi.OutboundMailer`), and copyable `MANUAL_LINK` tenant invitations.
+- **Static signup admission**: Two config switches (`iam.admission.open_signup`, `iam.admission.allow_tenant_invite_signup`) make the instance invite-only by default after the first owner signs up.
+- **Single-tenant and multi-tenant without RLS shortcuts**: Defaults to one shared default tenant (`public.iam_instance_state`, displayed as `Default Team` in the UI) with full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and least-privilege roles (zero `BYPASSRLS`). Switch to multi-tenant mode with zero data migration.
 - **Zero-Redis, zero-file boot**: Boots from `MEMOH_*` environment variables (only `MEMOH_DB__DSN` and `MEMOH_SECURITY__SECRET_KEY` are required), derives sub-keys via HKDF, and falls back to in-memory rate limiting when `redis.addrs` is empty.
-- **`memoh` CLI and machine credentials**: Browser-based RFC 8628 device login, scoped personal access tokens (`mc_pat_*`), team API keys (`mc_tk_*`), rotation grace windows, `--output table|json`, and sysexits-style exit codes. The CLI is built on the stdlib-only `cli/clikit` toolkit.
+- **`memoh` CLI and machine credentials**: Browser-based RFC 8628 device login, scoped personal access tokens (`mc_pat_*`), tenant API keys (`mc_tk_*`), rotation grace windows, `--output table|json`, and sysexits-style exit codes. The CLI is built on the stdlib-only `cli/clikit` toolkit.
 - **Personal inbox and 4NF preferences**: Actor-scoped `FORCE RLS` personal inbox (`public.notif_inbox_items`), per-channel preference inheritance (`public.notif_preferences`), plain-text `text/template` and `server/kernel/i18n` localization, runtime overrides, and open `spi.Extension` hooks.
 - **Type-safe contracts**: ConnectRPC v2 and Protobuf contracts (`memoh.*`) with deterministic local code generation for Go and TypeScript (`@memoh/api-sdk`).
 

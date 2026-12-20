@@ -41,8 +41,8 @@ export const LazyNotificationsPage = lazyPanel(() =>
 export const LazyNotificationsPanel = lazyPanel(() =>
   import('#features/notifications/NotificationsPanel').then((mod) => ({ default: mod.NotificationsPanel })),
 );
-export const LazyTeamSection = lazyPanel(() =>
-  import('#features/team/TeamSection').then((mod) => ({ default: mod.TeamSection })),
+export const LazyTenantSection = lazyPanel(() =>
+  import('#features/tenant/TenantSection').then((mod) => ({ default: mod.TenantSection })),
 );
 export const LazyAccountSection = lazyPanel(() =>
   import('#features/account/AccountSection').then((mod) => ({ default: mod.AccountSection })),
@@ -57,7 +57,7 @@ export const LazyAboutSection = lazyPanel(() =>
 /** Preloads core OSS settings panel chunks ahead of interaction without mounting them. */
 export function preloadCoreSettingsSections(): void {
   void LazyAccountSection.preload();
-  void LazyTeamSection.preload();
+  void LazyTenantSection.preload();
   void LazyNotificationsPanel.preload();
   void LazyAppearanceSection.preload();
   void LazyAboutSection.preload();

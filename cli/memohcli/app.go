@@ -69,6 +69,7 @@ func NewApp(opts ...Option) *clikit.App {
 		PollInterval: cfg.pollInterval,
 	})
 	app := clikit.NewApp(runtime.AppName, "Memoh command line interface")
+	app.Root.Long = "Teams map to API tenants (tnt_...)."
 	app.Version = rt.Version()
 	app.GlobalFlags = rt.GlobalFlags()
 	app.OutputEnv = runtime.EnvOutput

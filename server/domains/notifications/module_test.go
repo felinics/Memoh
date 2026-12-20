@@ -129,7 +129,7 @@ func TestModuleOfflineWiringAndOrthogonalContracts(t *testing.T) {
 		}
 	}
 
-	// Verify event subscribers (user erasure, security alert inbox, team orphan cleanup).
+	// Verify event subscribers (user erasure, security alert inbox, tenant orphan cleanup).
 	subReg := events.NewSubscriberRegistry()
 	mod.RegisterEventSubscribers(subReg)
 	if subReg.Count() != 3 {
@@ -141,8 +141,8 @@ func TestModuleOfflineWiringAndOrthogonalContracts(t *testing.T) {
 	if _, ok := subReg.Lookup("notifications.inbox.security_alert", iampub.EventSecurityAlertV1); !ok {
 		t.Fatal("missing notifications.inbox.security_alert subscriber")
 	}
-	if _, ok := subReg.Lookup("notifications.inbox.team_cleanup", iampub.EventTeamDeletedV1); !ok {
-		t.Fatal("missing notifications.inbox.team_cleanup subscriber")
+	if _, ok := subReg.Lookup("notifications.inbox.tenant_cleanup", iampub.EventTenantDeletedV1); !ok {
+		t.Fatal("missing notifications.inbox.tenant_cleanup subscriber")
 	}
 
 	// Verify periodic retention cleanup registration on the maintenance queue.

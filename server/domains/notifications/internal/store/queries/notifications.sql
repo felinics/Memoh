@@ -3,7 +3,7 @@ INSERT INTO public.notif_inbox_items (
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -21,7 +21,7 @@ RETURNING
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -38,7 +38,7 @@ SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -58,14 +58,14 @@ SELECT count(*)
 FROM public.notif_inbox_items
 WHERE recipient_user_id = sqlc.arg(recipient_user_id)
   AND read_at IS NULL
-  AND (sqlc.narg(scope_team_id)::uuid IS NULL OR scope_team_id = sqlc.narg(scope_team_id)::uuid);
+  AND (sqlc.narg(scope_tenant_id)::uuid IS NULL OR scope_tenant_id = sqlc.narg(scope_tenant_id)::uuid);
 
 -- name: ListInboxItemsFirst :many
 SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -83,7 +83,7 @@ WHERE recipient_user_id = sqlc.arg(recipient_user_id)
     OR (sqlc.arg(read_state)::text = 'READ' AND read_at IS NOT NULL)
     OR (sqlc.arg(read_state)::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND (sqlc.narg(scope_team_id)::uuid IS NULL OR scope_team_id = sqlc.narg(scope_team_id)::uuid)
+  AND (sqlc.narg(scope_tenant_id)::uuid IS NULL OR scope_tenant_id = sqlc.narg(scope_tenant_id)::uuid)
   AND (COALESCE(cardinality(sqlc.arg(categories)::text[]), 0) = 0 OR category = ANY(sqlc.arg(categories)::text[]))
   AND (COALESCE(cardinality(sqlc.arg(severities)::text[]), 0) = 0 OR severity = ANY(sqlc.arg(severities)::text[]))
 ORDER BY created_at DESC, id DESC
@@ -94,7 +94,7 @@ SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -112,7 +112,7 @@ WHERE recipient_user_id = sqlc.arg(recipient_user_id)
     OR (sqlc.arg(read_state)::text = 'READ' AND read_at IS NOT NULL)
     OR (sqlc.arg(read_state)::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND (sqlc.narg(scope_team_id)::uuid IS NULL OR scope_team_id = sqlc.narg(scope_team_id)::uuid)
+  AND (sqlc.narg(scope_tenant_id)::uuid IS NULL OR scope_tenant_id = sqlc.narg(scope_tenant_id)::uuid)
   AND (COALESCE(cardinality(sqlc.arg(categories)::text[]), 0) = 0 OR category = ANY(sqlc.arg(categories)::text[]))
   AND (COALESCE(cardinality(sqlc.arg(severities)::text[]), 0) = 0 OR severity = ANY(sqlc.arg(severities)::text[]))
   AND (created_at, id) < (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
@@ -124,7 +124,7 @@ SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -142,7 +142,7 @@ WHERE recipient_user_id = sqlc.arg(recipient_user_id)
     OR (sqlc.arg(read_state)::text = 'READ' AND read_at IS NOT NULL)
     OR (sqlc.arg(read_state)::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND (sqlc.narg(scope_team_id)::uuid IS NULL OR scope_team_id = sqlc.narg(scope_team_id)::uuid)
+  AND (sqlc.narg(scope_tenant_id)::uuid IS NULL OR scope_tenant_id = sqlc.narg(scope_tenant_id)::uuid)
   AND (COALESCE(cardinality(sqlc.arg(categories)::text[]), 0) = 0 OR category = ANY(sqlc.arg(categories)::text[]))
   AND (COALESCE(cardinality(sqlc.arg(severities)::text[]), 0) = 0 OR severity = ANY(sqlc.arg(severities)::text[]))
   AND (created_at, id) > (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
@@ -158,7 +158,7 @@ RETURNING
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -175,7 +175,7 @@ UPDATE public.notif_inbox_items
 SET read_at = sqlc.arg(read_at)
 WHERE recipient_user_id = sqlc.arg(recipient_user_id)
   AND read_at IS NULL
-  AND (sqlc.narg(scope_team_id)::uuid IS NULL OR scope_team_id = sqlc.narg(scope_team_id)::uuid);
+  AND (sqlc.narg(scope_tenant_id)::uuid IS NULL OR scope_tenant_id = sqlc.narg(scope_tenant_id)::uuid);
 
 -- name: DeleteInboxItem :execrows
 DELETE FROM public.notif_inbox_items
@@ -196,90 +196,90 @@ WHERE id IN (
     LIMIT sqlc.arg(batch_limit)::int
 );
 
--- name: DeleteTeamInboxItems :execrows
+-- name: DeleteTenantInboxItems :execrows
 DELETE FROM public.notif_inbox_items
 WHERE id IN (
     SELECT id
     FROM public.notif_inbox_items
-    WHERE scope_team_id = sqlc.arg(scope_team_id)::uuid
+    WHERE scope_tenant_id = sqlc.arg(scope_tenant_id)::uuid
     LIMIT sqlc.arg(batch_limit)::int
 );
 
 -- name: ListUserPreferencesForScopes :many
 -- migrationlint:allow-unbounded-list bounded by static notification categories and channels per user scope
-SELECT id, user_id, scope_team_id, category, channel, enabled, updated_at
+SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 FROM public.notif_preferences
 WHERE user_id = sqlc.arg(user_id)
   AND (
-    scope_team_id IS NULL
-    OR (sqlc.narg(scope_team_id)::uuid IS NOT NULL AND scope_team_id = sqlc.narg(scope_team_id)::uuid)
+    scope_tenant_id IS NULL
+    OR (sqlc.narg(scope_tenant_id)::uuid IS NOT NULL AND scope_tenant_id = sqlc.narg(scope_tenant_id)::uuid)
   )
-ORDER BY category ASC, channel ASC, (scope_team_id IS NOT NULL) ASC;
+ORDER BY category ASC, channel ASC, (scope_tenant_id IS NOT NULL) ASC;
 
 -- name: ListScopePreferences :many
 -- migrationlint:allow-unbounded-list bounded by static notification categories and channels per user scope
-SELECT id, user_id, scope_team_id, category, channel, enabled, updated_at
+SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 FROM public.notif_preferences
 WHERE user_id = sqlc.arg(user_id)
-  AND scope_team_id IS NOT DISTINCT FROM sqlc.narg(scope_team_id)::uuid
+  AND scope_tenant_id IS NOT DISTINCT FROM sqlc.narg(scope_tenant_id)::uuid
 ORDER BY category ASC, channel ASC;
 
 -- name: GetEffectiveChannelPreference :one
-SELECT id, user_id, scope_team_id, category, channel, enabled, updated_at
+SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 FROM public.notif_preferences
 WHERE user_id = sqlc.arg(user_id)
   AND category = sqlc.arg(category)
   AND channel = sqlc.arg(channel)
   AND (
-    scope_team_id IS NULL
-    OR (sqlc.narg(scope_team_id)::uuid IS NOT NULL AND scope_team_id = sqlc.narg(scope_team_id)::uuid)
+    scope_tenant_id IS NULL
+    OR (sqlc.narg(scope_tenant_id)::uuid IS NOT NULL AND scope_tenant_id = sqlc.narg(scope_tenant_id)::uuid)
   )
-ORDER BY (scope_team_id IS NOT NULL) DESC
+ORDER BY (scope_tenant_id IS NOT NULL) DESC
 LIMIT 1;
 
 -- name: UpsertChannelPreference :one
 INSERT INTO public.notif_preferences (
     id,
     user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     channel,
     enabled,
     updated_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (user_id, scope_team_id, category, channel) DO UPDATE
+ON CONFLICT (user_id, scope_tenant_id, category, channel) DO UPDATE
 SET enabled = EXCLUDED.enabled,
     updated_at = EXCLUDED.updated_at
-RETURNING id, user_id, scope_team_id, category, channel, enabled, updated_at;
+RETURNING id, user_id, scope_tenant_id, category, channel, enabled, updated_at;
 
 -- name: DeleteChannelPreference :execrows
 DELETE FROM public.notif_preferences
 WHERE user_id = sqlc.arg(user_id)
-  AND scope_team_id IS NOT DISTINCT FROM sqlc.narg(scope_team_id)::uuid
+  AND scope_tenant_id IS NOT DISTINCT FROM sqlc.narg(scope_tenant_id)::uuid
   AND category = sqlc.arg(category)
   AND channel = sqlc.arg(channel);
 
 -- name: DeleteCategoryScopePreferences :execrows
 DELETE FROM public.notif_preferences
 WHERE user_id = sqlc.arg(user_id)
-  AND scope_team_id IS NOT DISTINCT FROM sqlc.narg(scope_team_id)::uuid
+  AND scope_tenant_id IS NOT DISTINCT FROM sqlc.narg(scope_tenant_id)::uuid
   AND category = sqlc.arg(category);
 
 -- name: DeleteScopePreferences :execrows
 DELETE FROM public.notif_preferences
 WHERE user_id = sqlc.arg(user_id)
-  AND scope_team_id IS NOT DISTINCT FROM sqlc.narg(scope_team_id)::uuid;
+  AND scope_tenant_id IS NOT DISTINCT FROM sqlc.narg(scope_tenant_id)::uuid;
 
 -- name: EraseUserPreferences :exec
 DELETE FROM public.notif_preferences
 WHERE user_id = $1;
 
--- name: DeleteTeamPreferences :execrows
+-- name: DeleteTenantPreferences :execrows
 DELETE FROM public.notif_preferences
 WHERE id IN (
     SELECT id
     FROM public.notif_preferences
-    WHERE scope_team_id = sqlc.arg(scope_team_id)::uuid
+    WHERE scope_tenant_id = sqlc.arg(scope_tenant_id)::uuid
     LIMIT sqlc.arg(batch_limit)::int
 );

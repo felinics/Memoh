@@ -20,10 +20,10 @@ type MemStore struct {
 	MFA              *MFARepo
 	Passwords        *PasswordRepo
 	InstanceState    *InstanceStateRepo
-	Teams            *TeamRepo
+	Tenants          *TenantRepo
 	Invitations      *InvitationRepo
 	Sessions         *SessionRepo
-	TeamAPIKeys      *TeamAPIKeyRepo
+	TenantAPIKeys    *TenantAPIKeyRepo
 	PATs             *PATRepo
 	OTP              *OTPRepo
 	Ceremonies       *CeremonyRepo
@@ -47,10 +47,10 @@ func NewMemStore() *MemStore {
 		MFA:              mfa,
 		Passwords:        passwords,
 		InstanceState:    NewInstanceStateRepo(),
-		Teams:            NewTeamRepo(),
+		Tenants:          NewTenantRepo(),
 		Invitations:      NewInvitationRepo(),
 		Sessions:         NewSessionRepo(),
-		TeamAPIKeys:      NewTeamAPIKeyRepo(),
+		TenantAPIKeys:    NewTenantAPIKeyRepo(),
 		PATs:             NewPATRepo(),
 		OTP:              NewOTPRepo(),
 		Ceremonies:       NewCeremonyRepo(nil),
@@ -71,12 +71,12 @@ func (s *MemStore) Repositories() ports.Repositories {
 		MFA:              s.MFA,
 		Passwords:        s.Passwords,
 		InstanceState:    s.InstanceState,
-		Teams:            s.Teams,
-		TeamMembers:      s.Teams,
-		TeamPurge:        s.Teams,
+		Tenants:          s.Tenants,
+		TenantMembers:    s.Tenants,
+		TenantPurge:      s.Tenants,
 		Invitations:      s.Invitations,
 		Sessions:         s.Sessions,
-		TeamAPIKeys:      s.TeamAPIKeys,
+		TenantAPIKeys:    s.TenantAPIKeys,
 		PATs:             s.PATs,
 		OTP:              s.OTP,
 		EmailChanges:     s.EmailChanges,

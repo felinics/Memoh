@@ -18,9 +18,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountSection } from '#features/account/AccountSection';
 import { NotificationsPanel } from '#features/notifications/NotificationsPanel';
 import { AppearanceSection } from '#features/preferences/AppearanceSection';
-import { TeamSection } from '#features/team/TeamSection';
+import { TenantSection } from '#features/tenant/TenantSection';
 import { setActiveLocale } from '#shared/i18n';
-import { setActiveTeamId } from '#shared/session/teamStore';
+import { setActiveTenantId } from '#shared/session/tenantStore';
 
 const mocks = vi.hoisted(() => ({
   getMe: vi.fn<() => Promise<unknown>>(),
@@ -32,11 +32,11 @@ const mocks = vi.hoisted(() => ({
   listSessions: vi.fn<() => Promise<unknown>>(),
   listPersonalAccessTokens: vi.fn<() => Promise<unknown>>(),
   beginTOTPEnrollment: vi.fn<() => Promise<unknown>>(),
-  getCurrentTeam: vi.fn<() => Promise<unknown>>(),
-  listMyTeams: vi.fn<() => Promise<unknown>>(),
-  listTeamMembers: vi.fn<() => Promise<unknown>>(),
-  listTeamInvitations: vi.fn<() => Promise<unknown>>(),
-  listTeamAPIKeys: vi.fn<() => Promise<unknown>>(),
+  getCurrentTenant: vi.fn<() => Promise<unknown>>(),
+  listMyTenants: vi.fn<() => Promise<unknown>>(),
+  listTenantMembers: vi.fn<() => Promise<unknown>>(),
+  listTenantInvitations: vi.fn<() => Promise<unknown>>(),
+  listTenantAPIKeys: vi.fn<() => Promise<unknown>>(),
   listInboxItems: vi.fn<(req: unknown) => Promise<unknown>>(),
   getPreferences: vi.fn<() => Promise<unknown>>(),
   markInboxItemRead: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -55,13 +55,13 @@ vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
   credentialClient: {
     listPersonalAccessTokens: mocks.listPersonalAccessTokens,
-    listTeamAPIKeys: mocks.listTeamAPIKeys,
+    listTenantAPIKeys: mocks.listTenantAPIKeys,
   },
-  teamClient: {
-    getCurrentTeam: mocks.getCurrentTeam,
-    listMyTeams: mocks.listMyTeams,
-    listTeamMembers: mocks.listTeamMembers,
-    listTeamInvitations: mocks.listTeamInvitations,
+  tenantClient: {
+    getCurrentTenant: mocks.getCurrentTenant,
+    listMyTenants: mocks.listMyTenants,
+    listTenantMembers: mocks.listTenantMembers,
+    listTenantInvitations: mocks.listTenantInvitations,
   },
   notificationClient: {
     listInboxItems: mocks.listInboxItems,
@@ -91,13 +91,13 @@ function renderSectionRouter(initialEntry: string) {
       </>
     ),
   });
-  const teamRoute = createRoute({
+  const tenantRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/settings/team',
     component: () => (
       <>
         <RouteProbe />
-        <TeamSection />
+        <TenantSection />
       </>
     ),
   });
@@ -123,7 +123,7 @@ function renderSectionRouter(initialEntry: string) {
   });
 
   const router = createRouter({
-    routeTree: rootRoute.addChildren([accountRoute, teamRoute, notificationsRoute, appearanceRoute]),
+    routeTree: rootRoute.addChildren([accountRoute, tenantRoute, notificationsRoute, appearanceRoute]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
 
@@ -142,7 +142,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
-    setActiveTeamId('tm_1');
+    setActiveTenantId('tnt_1');
     vi.clearAllMocks();
 
     mocks.getMe.mockResolvedValue({
@@ -152,7 +152,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
       capabilities: {
         tenancyMode: TenancyMode.MULTI,
         authMethods: ['password'],
-        features: ['iam.email_change', 'iam.multi_team', 'iam.passkey', 'notifications.in_app'],
+        features: ['iam.email_change', 'iam.multi_tenant', 'iam.passkey', 'notifications.in_app'],
       },
     });
     mocks.getMFAStatus.mockResolvedValue({
@@ -165,21 +165,21 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
     mocks.listOAuthIdentities.mockResolvedValue({ items: [] });
     mocks.listSessions.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
     mocks.listPersonalAccessTokens.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
-    mocks.listMyTeams.mockResolvedValue({
+    mocks.listMyTenants.mockResolvedValue({
       items: [
         {
-          team: { id: 'tm_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE' },
-          member: { teamId: 'tm_1', userId: 'usr_1', role: 'OWNER' },
+          tenant: { id: 'tnt_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE' },
+          member: { tenantId: 'tnt_1', userId: 'usr_1', role: 'OWNER' },
         },
       ],
     });
-    mocks.getCurrentTeam.mockResolvedValue({
-      team: { id: 'tm_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE' },
+    mocks.getCurrentTenant.mockResolvedValue({
+      tenant: { id: 'tnt_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE' },
       myRole: 'OWNER',
     });
-    mocks.listTeamMembers.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
-    mocks.listTeamInvitations.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
-    mocks.listTeamAPIKeys.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listTenantMembers.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listTenantInvitations.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listTenantAPIKeys.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
     mocks.listInboxItems.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
     mocks.getPreferences.mockResolvedValue({
       preferences: [
@@ -194,7 +194,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
   });
 
   afterEach(() => {
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     cleanup();
   });
 
@@ -226,7 +226,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
     });
   });
 
-  it('syncs TeamSection ?modal=invite and ?modal=create-team and scrubs ?modal= on close', async () => {
+  it('syncs TenantSection ?modal=invite and ?modal=create-team and scrubs ?modal= on close', async () => {
     const user = userEvent.setup();
     const { container, router } = renderSectionRouter('/settings/team?modal=invite');
 
@@ -254,11 +254,11 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
       items: [
         {
           id: 'ntf_safe',
-          title: 'Team role updated',
-          body: 'Review team members',
-          category: 'TEAM',
+          title: 'Tenant role updated',
+          body: 'Review tenant members',
+          category: 'TENANT',
           severity: Severity.INFO,
-          actionPath: '/settings/team?team_id=tm_1&focus=team.members',
+          actionPath: '/settings/team?team_id=tnt_1&focus=team.members',
           createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
         },
         {
@@ -277,7 +277,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
 
     const { container, router } = renderSectionRouter('/settings/notifications?filter=unread');
 
-    expect(await screen.findByText('Team role updated')).toBeTruthy();
+    expect(await screen.findByText('Tenant role updated')).toBeTruthy();
     expect(container.querySelector('[data-deeplink-anchor="notifications.inbox"]')).toBeTruthy();
     expect(mocks.listInboxItems).toHaveBeenCalledWith(expect.objectContaining({ readState: 1 }));
 

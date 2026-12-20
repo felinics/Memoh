@@ -27,7 +27,7 @@ func TestChannelsCategoriesAndEnums(t *testing.T) {
 
 	for _, c := range []notifpub.Category{
 		notifpub.CategorySecurity, notifpub.CategoryServiceMandatory, notifpub.CategoryAccount,
-		notifpub.CategoryTeam, notifpub.CategorySystem, notifpub.CategoryOperational,
+		notifpub.CategoryTenant, notifpub.CategorySystem, notifpub.CategoryOperational,
 		"CUSTOM_EXT",
 	} {
 		if !notifpub.ValidCategory(c) || !c.Valid() {
@@ -71,7 +71,7 @@ func TestInboxPayloadIDsAndPreferenceContracts(t *testing.T) {
 
 	enabled := false
 	patch := notifpub.ChannelPreferencePatch{
-		Category: notifpub.CategoryTeam,
+		Category: notifpub.CategoryTenant,
 		Channel:  notifpub.ChannelInApp,
 		Enabled:  &enabled,
 	}

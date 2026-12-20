@@ -8,7 +8,7 @@ export {
   OSS_NOTIFICATIONS_FILTERS,
   OSS_NOTIFICATIONS_TABS,
   OSS_SETTINGS_SECTIONS,
-  OSS_TEAM_MODALS,
+  OSS_TENANT_MODALS,
   PORTAL_ROUTE_PATHS,
   PUBLIC_SETTINGS_PATHS,
   SETTINGS_PATH_PREFIX,
@@ -23,7 +23,7 @@ export {
   parseNotificationsSearch,
   parseSettingsPathname,
   parseSettingsRouteSearch,
-  parseTeamSettingsSearch,
+  parseTenantSettingsSearch,
   readSearchString,
   sanitizeEnumParam,
   searchStrToRecord,
@@ -46,12 +46,12 @@ export {
   type OssNotificationsFilter,
   type OssNotificationsTab,
   type OssSettingsSection,
-  type OssTeamModal,
+  type OssTenantModal,
   type ParsedSettingsPathname,
   type PortalRoutePath,
   type PortalSettingsSearch,
   type SettingsHrefQuery,
-  type TeamSettingsSearch,
+  type TenantSettingsSearch,
 } from './catalog';
 export { DeepLinkAnchor, type DeepLinkAnchorProps } from './DeepLinkAnchor';
 export { buildHrefWithUpdatedSearch, useOptionalPortalLocation, type OptionalPortalLocation } from './routerLocation';

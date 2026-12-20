@@ -47,9 +47,9 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
 )
 
-type bootstrappedTeam struct {
+type bootstrappedTenant struct {
 	User          iampub.User
-	Team          iampub.Team
+	Tenant        iampub.Tenant
 	SessionCookie string
 }
 
@@ -122,7 +122,7 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
 			reg.Register(events.Subscriber{
 				Name:       "test.oss_audit_capture",
-				EventTypes: []string{iampub.EventTeamAuditRecordedV1},
+				EventTypes: []string{iampub.EventTenantAuditRecordedV1},
 				Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
 					mu.Lock()
 					deliveredEvents = append(deliveredEvents, evt)
@@ -173,54 +173,54 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 
 	pubIAMClient := harness.NewPublicClients(pubSrv.Client(), pubSrv.URL)
 
-	// Provision Team A & Team B end-to-end over real HTTP + EdgeMiddleware + ConnectRPC CreateTeam!
-	teamARes := provisionTeamViaConnectRPC(t, pool, pubSrv.URL, pubIAMClient, "alice@alpha.example.com", "Alice Alpha", "team-alpha", "Alpha Team")
+	// Provision Tenant A & Tenant B end-to-end over real HTTP + EdgeMiddleware + ConnectRPC CreateTenant!
+	tenantARes := provisionTenantViaConnectRPC(t, pool, pubSrv.URL, pubIAMClient, "alice@alpha.example.com", "Alice Alpha", "tenant-alpha", "Alpha Tenant")
 
-	// Duplicate slug must return Connect CodeAlreadyExists + structured ErrorDetail iam.team_slug_taken!
+	// Duplicate slug must return Connect CodeAlreadyExists + structured ErrorDetail iam.tenant_slug_taken!
 	dupUser := insertTestUser(t, pool, "other@alpha.example.com", "Other User")
 	dupCookie := harness.IssueCustomerSessionCookie(t, pool, dupUser.ID, iampub.LocalSessionCookieName)
-	_, dupErr := pubIAMClient.CreateTeam(customerContext(ctx, dupCookie, pubSrv.URL, ""), &iamv1.CreateTeamRequest{
-		Slug:        "team-alpha",
-		DisplayName: "Duplicate Team",
+	_, dupErr := pubIAMClient.CreateTenant(customerContext(ctx, dupCookie, pubSrv.URL, ""), &iamv1.CreateTenantRequest{
+		Slug:        "tenant-alpha",
+		DisplayName: "Duplicate Tenant",
 	})
-	harness.AssertCode(t, dupErr, connect.CodeAlreadyExists, iampub.CodeTeamSlugTaken)
+	harness.AssertCode(t, dupErr, connect.CodeAlreadyExists, iampub.CodeTenantSlugTaken)
 
-	teamBRes := provisionTeamViaConnectRPC(t, pool, pubSrv.URL, pubIAMClient, "bob@bravo.example.com", "Bob Bravo", "team-bravo", "Bravo Team")
+	tenantBRes := provisionTenantViaConnectRPC(t, pool, pubSrv.URL, pubIAMClient, "bob@bravo.example.com", "Bob Bravo", "tenant-bravo", "Bravo Tenant")
 
 	assertWorkerNoInheritAndWithinSystemRead(t, cfg.IAM, pool, workerPool)
 
-	// CreateTeam publishes iam.team.created.v1 via the 1-to-1 subscriber-agnostic outbox:
+	// CreateTenant publishes iam.tenant.created.v1 via the 1-to-1 subscriber-agnostic outbox:
 	// PublishTx enqueues 1 canonical OutboxEventJobArgs per event and 0 direct DeliverEventJobArgs.
 	var deliverJobsBeforeRelay int
 	if err := pool.RawPool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1`, events.DeliverEventJobKind).Scan(&deliverJobsBeforeRelay); err != nil {
-		t.Fatalf("query river_job after CreateTeam: %v", err)
+		t.Fatalf("query river_job after CreateTenant: %v", err)
 	}
 	if deliverJobsBeforeRelay != 0 {
 		t.Fatalf("expected 0 direct DeliverEventJobArgs before relay, got %d", deliverJobsBeforeRelay)
 	}
 	var outboxJobs int
 	if err := pool.RawPool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1`, events.OutboxEventJobKind).Scan(&outboxJobs); err != nil {
-		t.Fatalf("query outbox river_job after CreateTeam: %v", err)
+		t.Fatalf("query outbox river_job after CreateTenant: %v", err)
 	}
 	if outboxJobs < 2 {
-		t.Fatalf("expected >=2 canonical OutboxEventJobArgs from 2 CreateTeam calls, got %d", outboxJobs)
+		t.Fatalf("expected >=2 canonical OutboxEventJobArgs from 2 CreateTenant calls, got %d", outboxJobs)
 	}
 
-	// Emit real iam.team.audit.v1 domain events for both teams via IAM writes and drain via workerPool (role_worker).
+	// Emit real iam.tenant.audit.v1 domain events for both tenants via IAM writes and drain via workerPool (role_worker).
 	keyCtxA, keyInfoA := connect.NewClientContext(ctx)
-	keyRespA, keyErr := pubIAMClient.CreateTeamAPIKey(customerContext(keyCtxA, teamARes.SessionCookie, pubSrv.URL, teamARes.Team.ID.String()), &iamv1.CreateTeamAPIKeyRequest{
-		Name: "alpha-audit-seed", Scopes: []string{string(iampub.PermTeamRead)},
+	keyRespA, keyErr := pubIAMClient.CreateTenantAPIKey(customerContext(keyCtxA, tenantARes.SessionCookie, pubSrv.URL, tenantARes.Tenant.ID.String()), &iamv1.CreateTenantAPIKeyRequest{
+		Name: "alpha-audit-seed", Scopes: []string{string(iampub.PermTenantRead)},
 	})
 	if keyErr != nil {
-		t.Fatalf("CreateTeamAPIKey(Team A) failed: %v", keyErr)
+		t.Fatalf("CreateTenantAPIKey(Tenant A) failed: %v", keyErr)
 	}
 	auditTraceIDA := strings.TrimSpace(keyInfoA.ResponseHeader().Get("X-Trace-Id"))
 	keyCtxB, keyInfoB := connect.NewClientContext(ctx)
-	keyRespB, keyErr := pubIAMClient.CreateTeamAPIKey(customerContext(keyCtxB, teamBRes.SessionCookie, pubSrv.URL, teamBRes.Team.ID.String()), &iamv1.CreateTeamAPIKeyRequest{
-		Name: "bravo-audit-seed", Scopes: []string{string(iampub.PermTeamRead)},
+	keyRespB, keyErr := pubIAMClient.CreateTenantAPIKey(customerContext(keyCtxB, tenantBRes.SessionCookie, pubSrv.URL, tenantBRes.Tenant.ID.String()), &iamv1.CreateTenantAPIKeyRequest{
+		Name: "bravo-audit-seed", Scopes: []string{string(iampub.PermTenantRead)},
 	})
 	if keyErr != nil {
-		t.Fatalf("CreateTeamAPIKey(Team B) failed: %v", keyErr)
+		t.Fatalf("CreateTenantAPIKey(Tenant B) failed: %v", keyErr)
 	}
 	auditTraceIDB := strings.TrimSpace(keyInfoB.ResponseHeader().Get("X-Trace-Id"))
 
@@ -230,21 +230,21 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 	gotDelivered := len(deliveredEvents)
 	mu.Unlock()
 	if gotDelivered < 2 {
-		t.Fatalf("expected >=2 delivered iam.team.audit.v1 events from CreateTeamAPIKey, got %d", gotDelivered)
+		t.Fatalf("expected >=2 delivered iam.tenant.audit.v1 events from CreateTenantAPIKey, got %d", gotDelivered)
 	}
 
 	// Verify global domain event transactional outbox enqueueing, idempotent HandleGlobalTx delivery via sys_event_inbox,
 	// 0-subscriber zero-write behavior, and fail-closed tenant table RLS for bare role_app_tenant.
 	assertGlobalEventPublishDeliveryAndTenantRLSIsolation(t, pool, enqueuer, asm.Publisher)
 
-	assertForceRLSCrossTeamIsolation(t, pubSrv.URL, pubIAMClient, pool, teamARes, teamBRes)
+	assertForceRLSCrossTenantIsolation(t, pubSrv.URL, pubIAMClient, pool, tenantARes, tenantBRes)
 
-	assertAdminROCrossTeamReadAndWriteDenial(t, adminROPool)
+	assertAdminROCrossTenantReadAndWriteDenial(t, adminROPool)
 
 	assertHostAdminLifelineAndInternalAccess(
 		t, cfg, asm, pool, adminROPool, adminRWPool, pubSrv,
 		pubIAMClient,
-		teamARes, teamBRes, keyRespA.GetRawKey(), keyRespB.GetRawKey(),
+		tenantARes, tenantBRes, keyRespA.GetRawKey(), keyRespB.GetRawKey(),
 	)
 
 	assertEndToEndOTelSpansAndRiverLinks(t, adminROPool, prov, auditTraceIDA, auditTraceIDB)
@@ -255,14 +255,14 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 	}
 }
 
-func customerContext(ctx context.Context, sessionCookie, origin, teamID string) context.Context {
+func customerContext(ctx context.Context, sessionCookie, origin, tenantID string) context.Context {
 	info, ok := connect.CallInfoForClientContext(ctx)
 	if !ok {
 		ctx, info = connect.NewClientContext(ctx)
 	}
 	info.RequestHeader().Set("Cookie", sessionCookie)
 	info.RequestHeader().Set("Origin", origin)
-	return harness.TeamContext(ctx, teamID)
+	return harness.TenantContext(ctx, tenantID)
 }
 
 func insertTestUser(t *testing.T, pool *db.Pool, email, displayName string) iampub.User {
@@ -290,13 +290,13 @@ func insertTestUser(t *testing.T, pool *db.Pool, email, displayName string) iamp
 	}
 }
 
-func provisionTeamViaConnectRPC(
+func provisionTenantViaConnectRPC(
 	t *testing.T,
 	pool *db.Pool,
 	pubURL string,
 	client harness.PublicClients,
-	email, userDisplayName, teamSlug, teamDisplayName string,
-) bootstrappedTeam {
+	email, userDisplayName, tenantSlug, tenantDisplayName string,
+) bootstrappedTenant {
 	t.Helper()
 
 	user := insertTestUser(t, pool, email, userDisplayName)
@@ -305,29 +305,29 @@ func provisionTeamViaConnectRPC(
 		cookieName = iampub.HostSessionCookieName
 	}
 	sessionCookie := harness.IssueCustomerSessionCookie(t, pool, user.ID, cookieName)
-	resp, err := client.CreateTeam(customerContext(t.Context(), sessionCookie, pubURL, ""), &iamv1.CreateTeamRequest{
-		Slug:        teamSlug,
-		DisplayName: teamDisplayName,
+	resp, err := client.CreateTenant(customerContext(t.Context(), sessionCookie, pubURL, ""), &iamv1.CreateTenantRequest{
+		Slug:        tenantSlug,
+		DisplayName: tenantDisplayName,
 	})
 	if err != nil {
-		t.Fatalf("ConnectRPC CreateTeam(%s) failed: %v", teamSlug, err)
+		t.Fatalf("ConnectRPC CreateTenant(%s) failed: %v", tenantSlug, err)
 	}
 
-	teamMsg := resp.GetMembership().GetTeam()
-	teamID, err := iampub.ParseTeamID(teamMsg.GetId())
+	tenantMsg := resp.GetMembership().GetTenant()
+	tenantID, err := iampub.ParseTenantID(tenantMsg.GetId())
 	if err != nil {
-		t.Fatalf("ParseTeamID(%q): %v", teamMsg.GetId(), err)
+		t.Fatalf("ParseTenantID(%q): %v", tenantMsg.GetId(), err)
 	}
 
-	return bootstrappedTeam{
+	return bootstrappedTenant{
 		User:          user,
 		SessionCookie: sessionCookie,
-		Team: iampub.Team{
-			ID:          teamID,
-			Slug:        teamMsg.GetSlug(),
-			DisplayName: teamMsg.GetDisplayName(),
+		Tenant: iampub.Tenant{
+			ID:          tenantID,
+			Slug:        tenantMsg.GetSlug(),
+			DisplayName: tenantMsg.GetDisplayName(),
 			CreatedBy:   user.ID,
-			CreatedAt:   teamMsg.GetCreatedAt().AsTime(),
+			CreatedAt:   tenantMsg.GetCreatedAt().AsTime(),
 		},
 	}
 }
@@ -354,11 +354,11 @@ func assertWorkerNoInheritAndWithinSystemRead(t *testing.T, iamCfg iam.Config, t
 
 	// Bare query as role_worker without SET LOCAL ROLE role_system_ro must see 0 tenant rows under FORCE RLS.
 	var bareCount int
-	if err := workerPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_teams`).Scan(&bareCount); err != nil {
-		t.Fatalf("bare role_worker count on iam_teams: %v", err)
+	if err := workerPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_tenants`).Scan(&bareCount); err != nil {
+		t.Fatalf("bare role_worker count on iam_tenants: %v", err)
 	}
 	if bareCount != 0 {
-		t.Fatalf("expected 0 bare rows on iam_teams for role_worker (WITH INHERIT FALSE), got %d", bareCount)
+		t.Fatalf("expected 0 bare rows on iam_tenants for role_worker (WITH INHERIT FALSE), got %d", bareCount)
 	}
 
 	// role_app_tenant must NOT be permitted to escalate via WithinSystemRead.
@@ -366,18 +366,18 @@ func assertWorkerNoInheritAndWithinSystemRead(t *testing.T, iamCfg iam.Config, t
 		t.Fatal("role_app_tenant must be denied SET LOCAL ROLE role_system_ro in WithinSystemRead")
 	}
 
-	// role_worker WithinSystemRead activates role_system_ro and reads across both teams cleanly.
-	var teams []iampub.Team
+	// role_worker WithinSystemRead activates role_system_ro and reads across both tenants cleanly.
+	var tenants []iampub.Tenant
 	if err := workerPool.WithinSystemRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		mod := iam.New(iamCfg, iam.Dependencies{GlobalReader: r})
 		var searchErr error
-		teams, searchErr = mod.SearchTeamsAdmin(txCtx, "team-", 10)
+		tenants, searchErr = mod.SearchTenantsAdmin(txCtx, "tenant-", 10)
 		return searchErr
 	}); err != nil {
 		t.Fatalf("role_worker WithinSystemRead failed: %v", err)
 	}
-	if len(teams) < 2 {
-		t.Fatalf("expected >=2 teams visible inside role_worker WithinSystemRead, got %d", len(teams))
+	if len(tenants) < 2 {
+		t.Fatalf("expected >=2 tenants visible inside role_worker WithinSystemRead, got %d", len(tenants))
 	}
 }
 
@@ -469,81 +469,81 @@ func assertZeroSuperuserAndBypassRLS(t *testing.T, pool *db.Pool) {
 	}
 }
 
-func assertForceRLSCrossTeamIsolation(
+func assertForceRLSCrossTenantIsolation(
 	t *testing.T,
 	pubURL string,
 	pubIAMClient harness.PublicClients,
 	tenantPool *db.Pool,
-	teamA bootstrappedTeam,
-	teamB bootstrappedTeam,
+	tenantA bootstrappedTenant,
+	tenantB bootstrappedTenant,
 ) {
 	t.Helper()
 	ctx := t.Context()
 
-	teamAUUID := teamA.Team.ID.UUID()
-	teamBUUID := teamB.Team.ID.UUID()
+	tenantAUUID := tenantA.Tenant.ID.UUID()
+	tenantBUUID := tenantB.Tenant.ID.UUID()
 
-	// Verify WithinTeamRead enforces non-nil TeamID and rejects nested transactions.
-	if err := tenantPool.WithinTeamRead(ctx, uuid.Nil(), func(context.Context, db.Reader) error { return nil }); !errors.Is(err, db.ErrInvalidTeamID) {
-		t.Fatalf("expected ErrInvalidTeamID, got %v", err)
+	// Verify WithinTenantRead enforces non-nil TenantID and rejects nested transactions.
+	if err := tenantPool.WithinTenantRead(ctx, uuid.Nil(), func(context.Context, db.Reader) error { return nil }); !errors.Is(err, db.ErrInvalidTenantID) {
+		t.Fatalf("expected ErrInvalidTenantID, got %v", err)
 	}
-	err := tenantPool.WithinTeamRead(ctx, teamAUUID, func(innerCtx context.Context, _ db.Reader) error {
-		return tenantPool.WithinTeamRead(innerCtx, teamBUUID, func(context.Context, db.Reader) error {
+	err := tenantPool.WithinTenantRead(ctx, tenantAUUID, func(innerCtx context.Context, _ db.Reader) error {
+		return tenantPool.WithinTenantRead(innerCtx, tenantBUUID, func(context.Context, db.Reader) error {
 			return nil
 		})
 	})
 	if !errors.Is(err, db.ErrNestedTx) {
-		t.Fatalf("expected ErrNestedTx on nested WithinTeamRead, got %v", err)
+		t.Fatalf("expected ErrNestedTx on nested WithinTenantRead, got %v", err)
 	}
 
-	// Verify unscoped queries as role_app_tenant return 0 rows (fail-closed FORCE RLS when app.team_id is unset).
+	// Verify unscoped queries as role_app_tenant return 0 rows (fail-closed FORCE RLS when app.tenant_id is unset).
 	for _, check := range []struct{ table, sql string }{
-		{"iam_teams", "SELECT count(*) FROM iam_teams"},
-		{"iam_team_members", "SELECT count(*) FROM iam_team_members"},
+		{"iam_tenants", "SELECT count(*) FROM iam_tenants"},
+		{"iam_tenant_members", "SELECT count(*) FROM iam_tenant_members"},
 	} {
 		var count int
 		if qErr := tenantPool.RawPool().QueryRow(ctx, check.sql).Scan(&count); qErr != nil {
 			t.Fatalf("unscoped count on %s failed: %v", check.table, qErr)
 		}
 		if count != 0 {
-			t.Fatalf("expected 0 visible rows on %s without app.team_id set, got %d", check.table, count)
+			t.Fatalf("expected 0 visible rows on %s without app.tenant_id set, got %d", check.table, count)
 		}
 	}
 
-	// Verify Team A RLS scope sees ONLY Team A rows across iam_teams and iam_team_members.
-	assertSingleTeamVisibleInRLSScope(t, tenantPool, teamAUUID, teamBUUID)
-	assertSingleTeamVisibleInRLSScope(t, tenantPool, teamBUUID, teamAUUID)
+	// Verify Tenant A RLS scope sees ONLY Tenant A rows across iam_tenants and iam_tenant_members.
+	assertSingleTenantVisibleInRLSScope(t, tenantPool, tenantAUUID, tenantBUUID)
+	assertSingleTenantVisibleInRLSScope(t, tenantPool, tenantBUUID, tenantAUUID)
 
-	// Verify full HTTP + EdgeMiddleware + ConnectRPC + WithinTeamRead isolation for Customer A vs Customer B!
-	teamRespA, err := pubIAMClient.GetCurrentTeam(customerContext(ctx, teamA.SessionCookie, pubURL, teamA.Team.ID.String()), &iamv1.GetCurrentTeamRequest{})
-	if err != nil || teamRespA.GetTeam().GetId() != teamA.Team.ID.String() || teamRespA.GetTeam().GetSlug() != "team-alpha" {
-		t.Fatalf("GetCurrentTeam(Team A) unexpected result: %+v, err=%v", teamRespA, err)
+	// Verify full HTTP + EdgeMiddleware + ConnectRPC + WithinTenantRead isolation for Customer A vs Customer B!
+	tenantRespA, err := pubIAMClient.GetCurrentTenant(customerContext(ctx, tenantA.SessionCookie, pubURL, tenantA.Tenant.ID.String()), &iamv1.GetCurrentTenantRequest{})
+	if err != nil || tenantRespA.GetTenant().GetId() != tenantA.Tenant.ID.String() || tenantRespA.GetTenant().GetSlug() != "tenant-alpha" {
+		t.Fatalf("GetCurrentTenant(Tenant A) unexpected result: %+v, err=%v", tenantRespA, err)
 	}
 
-	teamRespB, err := pubIAMClient.GetCurrentTeam(customerContext(ctx, teamB.SessionCookie, pubURL, teamB.Team.ID.String()), &iamv1.GetCurrentTeamRequest{})
-	if err != nil || teamRespB.GetTeam().GetId() != teamB.Team.ID.String() || teamRespB.GetTeam().GetSlug() != "team-bravo" {
-		t.Fatalf("GetCurrentTeam(Team B) unexpected result: %+v, err=%v", teamRespB, err)
+	tenantRespB, err := pubIAMClient.GetCurrentTenant(customerContext(ctx, tenantB.SessionCookie, pubURL, tenantB.Tenant.ID.String()), &iamv1.GetCurrentTenantRequest{})
+	if err != nil || tenantRespB.GetTenant().GetId() != tenantB.Tenant.ID.String() || tenantRespB.GetTenant().GetSlug() != "tenant-bravo" {
+		t.Fatalf("GetCurrentTenant(Tenant B) unexpected result: %+v, err=%v", tenantRespB, err)
 	}
 
-	// Verify Team A invitation write + cross-team isolation over ConnectRPC.
-	invResp, err := pubIAMClient.CreateTeamInvitation(customerContext(ctx, teamA.SessionCookie, pubURL, teamA.Team.ID.String()), &iamv1.CreateTeamInvitationRequest{
-		Email: teamB.User.Email,
+	// Verify Tenant A invitation write + cross-tenant isolation over ConnectRPC.
+	invResp, err := pubIAMClient.CreateTenantInvitation(customerContext(ctx, tenantA.SessionCookie, pubURL, tenantA.Tenant.ID.String()), &iamv1.CreateTenantInvitationRequest{
+		Email: tenantB.User.Email,
 		Role:  string(iampub.RoleMember),
 	})
-	if err != nil || invResp.GetInvitation().GetTeamId() != teamA.Team.ID.String() {
-		t.Fatalf("ConnectRPC CreateTeamInvitation failed: resp=%+v err=%v", invResp, err)
+	if err != nil || invResp.GetInvitation().GetTenantId() != tenantA.Tenant.ID.String() {
+		t.Fatalf("ConnectRPC CreateTenantInvitation failed: resp=%+v err=%v", invResp, err)
 	}
-	listBInv, err := pubIAMClient.ListTeamInvitations(customerContext(ctx, teamB.SessionCookie, pubURL, teamB.Team.ID.String()), &iamv1.ListTeamInvitationsRequest{})
+	listBInv, err := pubIAMClient.ListTenantInvitations(customerContext(ctx, tenantB.SessionCookie, pubURL, tenantB.Tenant.ID.String()), &iamv1.ListTenantInvitationsRequest{})
 	if err != nil || len(listBInv.GetItems()) != 0 {
-		t.Fatalf("Team B unexpectedly saw Team A invitations: resp=%+v err=%v", listBInv, err)
+		t.Fatalf("Tenant B unexpectedly saw Tenant A invitations: resp=%+v err=%v", listBInv, err)
 	}
 }
 
-func assertSingleTeamVisibleInRLSScope(
+func assertSingleTenantVisibleInRLSScope(
 	t *testing.T,
 	tenantPool *db.Pool,
-	activeTeam uuid.UUID,
-	otherTeam uuid.UUID,
+	activeTenant uuid.UUID,
+	otherTenant uuid.UUID,
 ) {
 	t.Helper()
 	ctx := t.Context()
@@ -554,22 +554,22 @@ func assertSingleTeamVisibleInRLSScope(
 	}
 	defer func() { _ = roTx.Rollback(ctx) }()
 
-	if _, err := roTx.Exec(ctx, "SELECT set_config('app.team_id', $1, true)", activeTeam.String()); err != nil {
-		t.Fatalf("set_config app.team_id: %v", err)
+	if _, err := roTx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", activeTenant.String()); err != nil {
+		t.Fatalf("set_config app.tenant_id: %v", err)
 	}
 
 	queries := []struct {
 		name string
 		sql  string
 	}{
-		{name: "iam_teams", sql: "SELECT id FROM iam_teams"},
-		{name: "iam_team_members", sql: "SELECT team_id FROM iam_team_members"},
+		{name: "iam_tenants", sql: "SELECT id FROM iam_tenants"},
+		{name: "iam_tenant_members", sql: "SELECT tenant_id FROM iam_tenant_members"},
 	}
 
 	for _, q := range queries {
 		rows, qErr := roTx.Query(ctx, q.sql)
 		if qErr != nil {
-			t.Fatalf("query %s under team %s: %v", q.name, activeTeam, qErr)
+			t.Fatalf("query %s under tenant %s: %v", q.name, activeTenant, qErr)
 		}
 		var ids []uuid.UUID
 		for rows.Next() {
@@ -587,39 +587,39 @@ func assertSingleTeamVisibleInRLSScope(
 		rows.Close()
 
 		if len(ids) == 0 {
-			t.Fatalf("expected >=1 row in %s for active team %s, got 0", q.name, activeTeam)
+			t.Fatalf("expected >=1 row in %s for active tenant %s, got 0", q.name, activeTenant)
 		}
 		for _, gotID := range ids {
-			if gotID == otherTeam {
-				t.Fatalf("CROSS-TEAM RLS BREACH in %s: active team %s saw row belonging to %s", q.name, activeTeam, otherTeam)
+			if gotID == otherTenant {
+				t.Fatalf("CROSS-TENANT RLS BREACH in %s: active tenant %s saw row belonging to %s", q.name, activeTenant, otherTenant)
 			}
-			if gotID != activeTeam {
-				t.Fatalf("unexpected team ID %s in %s when active team is %s", gotID, q.name, activeTeam)
+			if gotID != activeTenant {
+				t.Fatalf("unexpected tenant ID %s in %s when active tenant is %s", gotID, q.name, activeTenant)
 			}
 		}
 	}
 }
 
-func assertAdminROCrossTeamReadAndWriteDenial(
+func assertAdminROCrossTenantReadAndWriteDenial(
 	t *testing.T,
 	adminROPool *db.Pool,
 ) {
 	t.Helper()
 	ctx := t.Context()
 
-	// role_admin_ro sees both User A and User B as well as both Team A and Team B under FORCE RLS.
-	var userCount, teamCount int
+	// role_admin_ro sees both User A and User B as well as both Tenant A and Tenant B under FORCE RLS.
+	var userCount, tenantCount int
 	if err := adminROPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_users`).Scan(&userCount); err != nil {
 		t.Fatalf("role_admin_ro count iam_users: %v", err)
 	}
 	if userCount < 2 {
 		t.Fatalf("expected at least 2 users visible to role_admin_ro, got %d", userCount)
 	}
-	if err := adminROPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_teams`).Scan(&teamCount); err != nil {
-		t.Fatalf("role_admin_ro count iam_teams: %v", err)
+	if err := adminROPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_tenants`).Scan(&tenantCount); err != nil {
+		t.Fatalf("role_admin_ro count iam_tenants: %v", err)
 	}
-	if teamCount < 2 {
-		t.Fatalf("expected at least 2 teams visible to role_admin_ro, got %d", teamCount)
+	if tenantCount < 2 {
+		t.Fatalf("expected at least 2 tenants visible to role_admin_ro, got %d", tenantCount)
 	}
 
 	// Attempting INSERT as role_admin_ro MUST fail with SQLSTATE 42501.
@@ -732,11 +732,11 @@ func assertEndToEndOTelSpansAndRiverLinks(
 		t.Fatalf("expected >=2 river_job %s rows with args and metadata W3C traceparent populated, got %v", events.OutboxEventJobKind, traceParents)
 	}
 	if !sawArgsTraceA || !sawArgsTraceB || !sawMetaTraceA || !sawMetaTraceB {
-		t.Fatalf("expected river_job args/metadata traceparent to contain CreateTeamAPIKey traces %q and %q (args=%v/%v meta=%v/%v)",
+		t.Fatalf("expected river_job args/metadata traceparent to contain CreateTenantAPIKey traces %q and %q (args=%v/%v meta=%v/%v)",
 			traceIDA, traceIDB, sawArgsTraceA, sawArgsTraceB, sawMetaTraceA, sawMetaTraceB)
 	}
 
-	// Verify exported OTel spans include HTTP edge, ConnectRPC, DB WithinTeamTx, and linked River consumer spans.
+	// Verify exported OTel spans include HTTP edge, ConnectRPC, DB WithinTenantTx, and linked River consumer spans.
 	spans := prov.Spans()
 	if len(spans) == 0 {
 		t.Fatal("expected non-empty exported OpenTelemetry spans")
@@ -745,13 +745,13 @@ func assertEndToEndOTelSpansAndRiverLinks(
 	var (
 		edgeSpanCnt     int
 		dupConnectSpan  bool
-		hasTeamTxSpan   bool
+		hasTenantTxSpan bool
 		linkedTraceIDs  = make(map[string]bool)
 		consumerSpanCnt int
 		fanoutSpanCnt   int
 	)
 
-	wantCreateTeamSpan := "POST " + iamv1connect.TeamServiceCreateTeamProcedure
+	wantCreateTenantSpan := "POST " + iamv1connect.TenantServiceCreateTenantProcedure
 	for _, sp := range spans {
 		for _, attr := range sp.Attributes {
 			if string(attr.Key) == "db.query.text" || string(attr.Key) == "db.statement" {
@@ -760,16 +760,16 @@ func assertEndToEndOTelSpansAndRiverLinks(
 		}
 
 		switch {
-		case sp.Name == wantCreateTeamSpan:
+		case sp.Name == wantCreateTenantSpan:
 			if sp.SpanKind == trace.SpanKindServer {
 				edgeSpanCnt++
 			}
-		case !strings.HasPrefix(sp.Name, "POST ") && strings.Contains(sp.Name, ".TeamService/"):
+		case !strings.HasPrefix(sp.Name, "POST ") && strings.Contains(sp.Name, ".TenantService/"):
 			if sp.SpanKind == trace.SpanKindServer {
 				dupConnectSpan = true
 			}
-		case sp.Name == "db.WithinTeamTx":
-			hasTeamTxSpan = true
+		case sp.Name == "db.WithinTenantTx":
+			hasTenantTxSpan = true
 		case sp.Name == "river.work/kernel.domain_event_fanout":
 			fanoutSpanCnt++
 		case sp.Name == "river.work/kernel.event_relay":
@@ -786,13 +786,13 @@ func assertEndToEndOTelSpansAndRiverLinks(
 	}
 
 	if edgeSpanCnt < 2 {
-		t.Errorf("expected >=2 otelhttp server spans %q, got %d", wantCreateTeamSpan, edgeSpanCnt)
+		t.Errorf("expected >=2 otelhttp server spans %q, got %d", wantCreateTenantSpan, edgeSpanCnt)
 	}
 	if dupConnectSpan {
 		t.Error("expected 0 duplicate otelconnect SpanKindServer spans on :18080")
 	}
-	if !hasTeamTxSpan {
-		t.Error("expected kernel/db span 'db.WithinTeamTx'")
+	if !hasTenantTxSpan {
+		t.Error("expected kernel/db span 'db.WithinTenantTx'")
 	}
 	if fanoutSpanCnt != 0 {
 		t.Errorf("expected 0 obsolete River consumer spans 'river.work/kernel.domain_event_fanout', got %d", fanoutSpanCnt)
@@ -801,7 +801,7 @@ func assertEndToEndOTelSpansAndRiverLinks(
 		t.Errorf("expected >=2 River consumer spans 'river.work/kernel.event_relay', got %d", consumerSpanCnt)
 	}
 	if !linkedTraceIDs[traceIDA] || !linkedTraceIDs[traceIDB] {
-		t.Errorf("expected River consumer spans to link back to CreateTeamAPIKey traces %q and %q, got linked traces %v", traceIDA, traceIDB, linkedTraceIDs)
+		t.Errorf("expected River consumer spans to link back to CreateTenantAPIKey traces %q and %q, got linked traces %v", traceIDA, traceIDB, linkedTraceIDs)
 	}
 }
 
@@ -814,10 +814,10 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 	t.Helper()
 	ctx := t.Context()
 
-	// 1. Bare role_app_tenant connection outside WithinTeam* must see 0 tenant rows under fail-closed FORCE RLS.
+	// 1. Bare role_app_tenant connection outside WithinTenant* must see 0 tenant rows under fail-closed FORCE RLS.
 	for _, check := range []struct{ table, sql string }{
-		{"iam_teams", "SELECT count(*) FROM iam_teams"},
-		{"iam_team_members", "SELECT count(*) FROM iam_team_members"},
+		{"iam_tenants", "SELECT count(*) FROM iam_tenants"},
+		{"iam_tenant_members", "SELECT count(*) FROM iam_tenant_members"},
 	} {
 		var bareCount int
 		if err := pool.RawPool().QueryRow(ctx, check.sql).Scan(&bareCount); err != nil {
@@ -945,7 +945,7 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 	if outboxArgs.EventID != globalEventID ||
 		outboxArgs.EventType != globalEventType ||
 		outboxArgs.Scope != events.ScopeGlobal ||
-		outboxArgs.TeamID != uuid.Nil() ||
+		outboxArgs.TenantID != uuid.Nil() ||
 		outboxArgs.Subject != "reconcile-1" ||
 		len(outboxArgs.Payload) == 0 {
 		t.Fatalf("unexpected OutboxEventJobArgs persisted in river_job: %+v", outboxArgs)
@@ -958,7 +958,7 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 		Source:       outboxArgs.Source,
 		EventType:    outboxArgs.EventType,
 		Scope:        outboxArgs.Scope,
-		TeamID:       outboxArgs.TeamID,
+		TenantID:     outboxArgs.TenantID,
 		Subject:      outboxArgs.Subject,
 		OccurredAt:   outboxArgs.OccurredAt,
 		TraceParent:  outboxArgs.TraceParent,
@@ -981,7 +981,7 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 		gotEvt = handledEvents[0]
 	}
 	mu.Unlock()
-	if gotCalls != 1 || gotEvt.ID != globalEventID || gotEvt.Type != globalEventType || gotEvt.TeamID != uuid.Nil() || gotEvt.Subject != "reconcile-1" {
+	if gotCalls != 1 || gotEvt.ID != globalEventID || gotEvt.Type != globalEventType || gotEvt.TenantID != uuid.Nil() || gotEvt.Subject != "reconcile-1" {
 		t.Fatalf("unexpected HandleGlobalTx execution: calls=%d evt=%+v", gotCalls, gotEvt)
 	}
 	var payloadMap map[string]string
@@ -1006,15 +1006,15 @@ func assertGlobalEventPublishDeliveryAndTenantRLSIsolation(
 	if txErr != nil {
 		t.Fatalf("begin global tx: %v", txErr)
 	}
-	_, _ = globalTx.Exec(ctx, "SELECT set_config('app.global_tx', 'on', true), set_config('app.team_id', '', true)")
-	var visibleTeams int
-	if qErr := globalTx.QueryRow(ctx, `SELECT count(*) FROM iam_teams`).Scan(&visibleTeams); qErr != nil {
+	_, _ = globalTx.Exec(ctx, "SELECT set_config('app.global_tx', 'on', true), set_config('app.tenant_id', '', true)")
+	var visibleTenants int
+	if qErr := globalTx.QueryRow(ctx, `SELECT count(*) FROM iam_tenants`).Scan(&visibleTenants); qErr != nil {
 		_ = globalTx.Rollback(ctx)
-		t.Fatalf("query tenant iam_teams in global scope: %v", qErr)
+		t.Fatalf("query tenant iam_tenants in global scope: %v", qErr)
 	}
 	_ = globalTx.Rollback(ctx)
-	if visibleTeams != 0 {
-		t.Fatalf("expected 0 iam_teams rows visible under app.global_tx='on', got %d", visibleTeams)
+	if visibleTenants != 0 {
+		t.Fatalf("expected 0 iam_tenants rows visible under app.global_tx='on', got %d", visibleTenants)
 	}
 }
 
@@ -1027,8 +1027,8 @@ func assertHostAdminLifelineAndInternalAccess(
 	adminRWPool *db.Pool,
 	pubSrv *httptest.Server,
 	pubIAMClient harness.PublicClients,
-	teamA bootstrappedTeam,
-	teamB bootstrappedTeam,
+	tenantA bootstrappedTenant,
+	tenantB bootstrappedTenant,
 	rawKeyA string,
 	rawKeyB string,
 ) {
@@ -1048,11 +1048,11 @@ func assertHostAdminLifelineAndInternalAccess(
 	resInfo.RequestHeader().Set("X-Memoh-Internal-Token", cfg.InternalRPC.SharedSecret.ExposeSecret())
 	resResp, err := internalClient.ResolveAccess(resCtx, &iamauthzv1.ResolveAccessRequest{
 		BearerToken:         rawKeyA,
-		TeamId:              teamA.Team.ID.String(),
-		RequiredPermissions: []string{string(iampub.PermTeamRead)},
+		TenantId:            tenantA.Tenant.ID.String(),
+		RequiredPermissions: []string{string(iampub.PermTenantRead)},
 	})
-	if err != nil || !resResp.GetValid() || !resResp.GetAllowed() || resResp.GetTeamId() != teamA.Team.ID.String() {
-		t.Fatalf("AuthzService.ResolveAccess(Team A) failed: resp=%+v err=%v", resResp, err)
+	if err != nil || !resResp.GetValid() || !resResp.GetAllowed() || resResp.GetTenantId() != tenantA.Tenant.ID.String() {
+		t.Fatalf("AuthzService.ResolveAccess(Tenant A) failed: resp=%+v err=%v", resResp, err)
 	}
 	if !strings.Contains(internalLogBuf.String(), iamauthzv1connect.AuthzServiceResolveAccessProcedure) {
 		t.Fatalf("expected WideEvent log on :19090 InternalEdgeMiddleware, got %q", internalLogBuf.String())
@@ -1062,62 +1062,62 @@ func assertHostAdminLifelineAndInternalAccess(
 	crossInfo.RequestHeader().Set("X-Memoh-Internal-Token", cfg.InternalRPC.SharedSecret.ExposeSecret())
 	crossResp, err := internalClient.ResolveAccess(crossCtx, &iamauthzv1.ResolveAccessRequest{
 		BearerToken: rawKeyA,
-		TeamId:      teamB.Team.ID.String(),
+		TenantId:    tenantB.Tenant.ID.String(),
 	})
-	if err != nil || crossResp.GetAllowed() || crossResp.GetTeamId() != "" {
-		t.Fatalf("expected confused-deputy denial for Key A on Team B, got %+v err=%v", crossResp, err)
+	if err != nil || crossResp.GetAllowed() || crossResp.GetTenantId() != "" {
+		t.Fatalf("expected confused-deputy denial for Key A on Tenant B, got %+v err=%v", crossResp, err)
 	}
 
 	hostAdmin := asm.IAM.HostAdminAdapter()
 	now := time.Now().UTC()
 
-	// Suspend Team B via HostAdminAdapter on role_admin_rw WithinGlobalTx.
-	var suspendedTeam iampub.Team
+	// Suspend Tenant B via HostAdminAdapter on role_admin_rw WithinGlobalTx.
+	var suspendedTenant iampub.Tenant
 	if txErr := adminRWPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var sErr error
-		suspendedTeam, _, sErr = hostAdmin.SuspendTeamTx(txCtx, tx, teamB.Team.ID, now)
+		suspendedTenant, _, sErr = hostAdmin.SuspendTenantTx(txCtx, tx, tenantB.Tenant.ID, now)
 		return sErr
-	}); txErr != nil || suspendedTeam.Status != iampub.TeamActive || !suspendedTeam.IsSuspended() {
-		t.Fatalf("HostAdminAdapter.SuspendTeamTx failed: team=%+v err=%v", suspendedTeam, txErr)
+	}); txErr != nil || suspendedTenant.Status != iampub.TenantActive || !suspendedTenant.IsSuspended() {
+		t.Fatalf("HostAdminAdapter.SuspendTenantTx failed: tenant=%+v err=%v", suspendedTenant, txErr)
 	}
 
-	// Suspended Team B retains lifeline read (GetCurrentTeam) while data-plane ResolveAccess fails for key B.
-	if lifelineResp, lifelineErr := pubIAMClient.GetCurrentTeam(customerContext(ctx, teamB.SessionCookie, pubSrv.URL, teamB.Team.ID.String()), &iamv1.GetCurrentTeamRequest{}); lifelineErr != nil || lifelineResp.GetTeam().GetStatus() != string(iampub.TeamActive) || !lifelineResp.GetTeam().GetSuspended() {
-		t.Fatalf("expected GetCurrentTeam lifeline on suspended Team B, got resp=%+v err=%v", lifelineResp, lifelineErr)
+	// Suspended Tenant B retains lifeline read (GetCurrentTenant) while data-plane ResolveAccess fails for key B.
+	if lifelineResp, lifelineErr := pubIAMClient.GetCurrentTenant(customerContext(ctx, tenantB.SessionCookie, pubSrv.URL, tenantB.Tenant.ID.String()), &iamv1.GetCurrentTenantRequest{}); lifelineErr != nil || lifelineResp.GetTenant().GetStatus() != string(iampub.TenantActive) || !lifelineResp.GetTenant().GetSuspended() {
+		t.Fatalf("expected GetCurrentTenant lifeline on suspended Tenant B, got resp=%+v err=%v", lifelineResp, lifelineErr)
 	}
 	suspKeyCtx, suspKeyInfo := connect.NewClientContext(intCtx)
 	suspKeyInfo.RequestHeader().Set("X-Memoh-Internal-Token", cfg.InternalRPC.SharedSecret.ExposeSecret())
-	suspKeyResp, err := internalClient.ResolveAccess(suspKeyCtx, &iamauthzv1.ResolveAccessRequest{BearerToken: rawKeyB, TeamId: teamB.Team.ID.String()})
+	suspKeyResp, err := internalClient.ResolveAccess(suspKeyCtx, &iamauthzv1.ResolveAccessRequest{BearerToken: rawKeyB, TenantId: tenantB.Tenant.ID.String()})
 	if err != nil || suspKeyResp.GetValid() || suspKeyResp.GetAllowed() {
-		t.Fatalf("expected suspended team API key B to fail ResolveAccess, got %+v err=%v", suspKeyResp, err)
+		t.Fatalf("expected suspended tenant API key B to fail ResolveAccess, got %+v err=%v", suspKeyResp, err)
 	}
 
-	var unsuspendedTeam iampub.Team
+	var unsuspendedTenant iampub.Tenant
 	if txErr := adminRWPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var uErr error
-		unsuspendedTeam, uErr = hostAdmin.UnsuspendTeamTx(txCtx, tx, teamB.Team.ID, now)
+		unsuspendedTenant, uErr = hostAdmin.UnsuspendTenantTx(txCtx, tx, tenantB.Tenant.ID, now)
 		return uErr
-	}); txErr != nil || unsuspendedTeam.Status != iampub.TeamActive || unsuspendedTeam.IsSuspended() {
-		t.Fatalf("HostAdminAdapter.UnsuspendTeamTx failed: team=%+v err=%v", unsuspendedTeam, txErr)
+	}); txErr != nil || unsuspendedTenant.Status != iampub.TenantActive || unsuspendedTenant.IsSuspended() {
+		t.Fatalf("HostAdminAdapter.UnsuspendTenantTx failed: tenant=%+v err=%v", unsuspendedTenant, txErr)
 	}
 
 	// HostAdminAdapter user moderation: SuspendUserTx, UnsuspendUserTx, RevokeUserSessionsTx.
 	var suspendedUser iampub.User
 	if txErr := adminRWPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var sErr error
-		suspendedUser, _, sErr = hostAdmin.SuspendUserTx(txCtx, tx, teamB.User.ID, now)
+		suspendedUser, _, sErr = hostAdmin.SuspendUserTx(txCtx, tx, tenantB.User.ID, now)
 		return sErr
 	}); txErr != nil || suspendedUser.Status != iampub.UserSuspended {
 		t.Fatalf("HostAdminAdapter.SuspendUserTx failed: user=%+v err=%v", suspendedUser, txErr)
 	}
 	if txErr := adminRWPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		_, uErr := hostAdmin.UnsuspendUserTx(txCtx, tx, teamB.User.ID, now)
+		_, uErr := hostAdmin.UnsuspendUserTx(txCtx, tx, tenantB.User.ID, now)
 		return uErr
 	}); txErr != nil {
 		t.Fatalf("HostAdminAdapter.UnsuspendUserTx failed: %v", txErr)
 	}
 	if txErr := adminRWPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		_, rErr := hostAdmin.RevokeUserSessionsTx(txCtx, tx, teamB.User.ID, now)
+		_, rErr := hostAdmin.RevokeUserSessionsTx(txCtx, tx, tenantB.User.ID, now)
 		return rErr
 	}); txErr != nil {
 		t.Fatalf("HostAdminAdapter.RevokeUserSessionsTx failed: %v", txErr)
@@ -1128,7 +1128,7 @@ func assertHostAdminLifelineAndInternalAccess(
 		ctx,
 		`INSERT INTO iam_auth_security_events (id, actor_type, action, target_type, target_id, outcome)
 		 VALUES ($1, 'customer', 'iam.session.login', 'user', $2, 'success')`,
-		uuid.NewV7(), teamA.User.ID.String(),
+		uuid.NewV7(), tenantA.User.ID.String(),
 	); insSecErr != nil {
 		t.Fatalf("insert test iam_auth_security_events row: %v", insSecErr)
 	}
@@ -1380,7 +1380,7 @@ func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
 
 	// (1) Authorized ConnectTransport.Publish -> :19090 Deliver (role_app_tenant real PG UniqueOpts insert)
 	//     -> role_worker RelayWorker -> DeliverWorker -> sys_event_inbox with ZERO outbound re-relay loop.
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	occurredAt := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
 	validEvt := events.StoredEvent{
@@ -1388,7 +1388,7 @@ func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
 		Source:     "agent-core",
 		Type:       "agentcore.run.completed.v1",
 		Scope:      events.ScopeTenant,
-		TeamID:     teamID,
+		TenantID:   tenantID,
 		Subject:    "run_e2e_1",
 		OccurredAt: occurredAt,
 		Payload:    []byte(`{"run_id":"run_e2e_1"}`),
@@ -1442,7 +1442,7 @@ func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
 		Source:          "agent-core",
 		EventType:       "agentcore.run.completed.v1",
 		Scope:           eventsingressv1.EventScope_EVENT_SCOPE_TENANT,
-		TeamId:          teamID.String(),
+		TenantId:        tenantID.String(),
 		Subject:         "run_e2e_1",
 		OccurredAt:      timestamppb.New(occurredAt),
 		DataContentType: events.CloudEventsDataContentType,
@@ -1556,7 +1556,7 @@ func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
 		Source:          "agent-core",
 		EventType:       "agentcore.boundary.4096.v1",
 		Scope:           eventsingressv1.EventScope_EVENT_SCOPE_TENANT,
-		TeamId:          teamID.String(),
+		TenantId:        tenantID.String(),
 		Subject:         "boundary_4096",
 		OccurredAt:      timestamppb.New(occurredAt),
 		DataContentType: events.CloudEventsDataContentType,
@@ -1634,15 +1634,15 @@ func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
 	}
 
 	multiKeyEventID := uuid.NewV7()
-	if txErr := appPool.WithinTeamTx(ctx, teamID, nil, func(txCtx context.Context, tx db.Tx) error {
+	if txErr := appPool.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		return apiAsm.Publisher.PublishTx(txCtx, tx, events.Envelope{
-			ID:      multiKeyEventID,
-			Source:  "domains/widgets",
-			Type:    "widgets.multikey.v1",
-			Scope:   events.ScopeTenant,
-			TeamID:  teamID,
-			Subject: "multikey_boundary",
-			Data:    multiKeyData,
+			ID:       multiKeyEventID,
+			Source:   "domains/widgets",
+			Type:     "widgets.multikey.v1",
+			Scope:    events.ScopeTenant,
+			TenantID: tenantID,
+			Subject:  "multikey_boundary",
+			Data:     multiKeyData,
 		})
 	}); txErr != nil {
 		t.Fatalf("PublishTx(multi-key boundary) failed: %v", txErr)

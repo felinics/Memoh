@@ -14,22 +14,22 @@ var _ db.GlobalReadPool = (*FakeGlobalReadPool)(nil)
 
 type fakeInTxKey struct{}
 
-// TeamTxCall records each WithinTeamTx invocation for unit test assertions.
-type TeamTxCall struct {
-	// TeamID is the tenant team ID passed to WithinTeamTx.
-	TeamID uuid.UUID
-	// Opts is the TxOptions pointer passed to WithinTeamTx.
+// TenantTxCall records each WithinTenantTx invocation for unit test assertions.
+type TenantTxCall struct {
+	// TenantID is the tenant ID passed to WithinTenantTx.
+	TenantID uuid.UUID
+	// Opts is the TxOptions pointer passed to WithinTenantTx.
 	Opts *db.TxOptions
 }
 
-// FakeTeamTransactor implements db.TeamTransactor without touching PostgreSQL.
-type FakeTeamTransactor struct {
+// FakeTenantTransactor implements db.TenantTransactor without touching PostgreSQL.
+type FakeTenantTransactor struct {
 	mu sync.Mutex
-	// WriteCalls records all WithinTeamTx invocations in call order.
-	WriteCalls []TeamTxCall
-	// ReadCalls records all WithinTeamRead team IDs in call order.
+	// WriteCalls records all WithinTenantTx invocations in call order.
+	WriteCalls []TenantTxCall
+	// ReadCalls records all WithinTenantRead tenant IDs in call order.
 	ReadCalls []uuid.UUID
-	// InjectError causes WithinTeamTx and WithinTeamRead to fail immediately when non-nil.
+	// InjectError causes WithinTenantTx and WithinTenantRead to fail immediately when non-nil.
 	InjectError error
 }
 
@@ -65,13 +65,13 @@ type FakeActorReadRunner struct {
 	InjectError error
 }
 
-// FakeTransactor implements db.Transactor (TeamTransactor, GlobalTransactor, ActorReadRunner, and GlobalReader) in memory.
+// FakeTransactor implements db.Transactor (TenantTransactor, GlobalTransactor, ActorReadRunner, and GlobalReader) in memory.
 type FakeTransactor struct {
 	raw.GlobalHandle
 	mu sync.Mutex
-	// WriteCalls records all WithinTeamTx invocations in call order.
-	WriteCalls []TeamTxCall
-	// ReadCalls records all WithinTeamRead team IDs in call order.
+	// WriteCalls records all WithinTenantTx invocations in call order.
+	WriteCalls []TenantTxCall
+	// ReadCalls records all WithinTenantRead tenant IDs in call order.
 	ReadCalls []uuid.UUID
 	// GlobalCalls counts WithinGlobalTx invocations.
 	GlobalCalls int
@@ -116,9 +116,9 @@ type FakeGlobalReadPool struct {
 	InjectError error
 }
 
-type fakeTeamState struct {
+type fakeTenantState struct {
 	mu         *sync.Mutex
-	writeCalls *[]TeamTxCall
+	writeCalls *[]TenantTxCall
 	readCalls  *[]uuid.UUID
 	injectErr  *error
 }
@@ -152,12 +152,12 @@ func NewFakeGlobalReadPool() *FakeGlobalReadPool {
 	return &FakeGlobalReadPool{GlobalReader: raw.NewFakeSystemReader()}
 }
 
-// FakeTx returns an opaque fake team-scoped read-write transaction token for unit tests.
+// FakeTx returns an opaque fake tenant-scoped read-write transaction token for unit tests.
 func FakeTx() db.Tx {
 	return raw.NewFakeTx()
 }
 
-// FakeReader returns an opaque fake team-scoped read-only Reader token for unit tests.
+// FakeReader returns an opaque fake tenant-scoped read-only Reader token for unit tests.
 func FakeReader() db.Reader {
 	return raw.NewFakeReader()
 }
@@ -192,23 +192,23 @@ func FakeSystemReadTx() db.GlobalReader {
 	return raw.NewFakeSystemReader()
 }
 
-// WithinTeamTx executes fn with an in-memory fake team-scoped read-write transaction token.
-func (f *FakeTeamTransactor) WithinTeamTx(
+// WithinTenantTx executes fn with an in-memory fake tenant-scoped read-write transaction token.
+func (f *FakeTenantTransactor) WithinTenantTx(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	opts *db.TxOptions,
 	fn func(ctx context.Context, tx db.Tx) error,
 ) error {
-	return f.teamState().runTx(ctx, teamID, opts, fn)
+	return f.tenantState().runTx(ctx, tenantID, opts, fn)
 }
 
-// WithinTeamRead executes fn with an in-memory fake team-scoped read-only Reader token.
-func (f *FakeTeamTransactor) WithinTeamRead(
+// WithinTenantRead executes fn with an in-memory fake tenant-scoped read-only Reader token.
+func (f *FakeTenantTransactor) WithinTenantRead(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	fn func(ctx context.Context, r db.Reader) error,
 ) error {
-	return f.teamState().runRead(ctx, teamID, fn)
+	return f.tenantState().runRead(ctx, tenantID, fn)
 }
 
 // WithinGlobalTx executes fn with an in-memory fake global transaction token.
@@ -238,23 +238,23 @@ func (f *FakeActorReadRunner) WithinActorRead(
 	return f.actorState().runRead(ctx, actorID, fn)
 }
 
-// WithinTeamTx executes fn with an in-memory fake team-scoped read-write transaction token.
-func (f *FakeTransactor) WithinTeamTx(
+// WithinTenantTx executes fn with an in-memory fake tenant-scoped read-write transaction token.
+func (f *FakeTransactor) WithinTenantTx(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	opts *db.TxOptions,
 	fn func(ctx context.Context, tx db.Tx) error,
 ) error {
-	return f.teamState().runTx(ctx, teamID, opts, fn)
+	return f.tenantState().runTx(ctx, tenantID, opts, fn)
 }
 
-// WithinTeamRead executes fn with an in-memory fake team-scoped read-only Reader token.
-func (f *FakeTransactor) WithinTeamRead(
+// WithinTenantRead executes fn with an in-memory fake tenant-scoped read-only Reader token.
+func (f *FakeTransactor) WithinTenantRead(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	fn func(ctx context.Context, r db.Reader) error,
 ) error {
-	return f.teamState().runRead(ctx, teamID, fn)
+	return f.tenantState().runRead(ctx, tenantID, fn)
 }
 
 // WithinGlobalTx executes fn with an in-memory fake global transaction token.
@@ -326,8 +326,8 @@ func (f *FakeGlobalReadPool) WithinGlobalRead(
 	return fn(txCtx, raw.NewFakeSystemReader())
 }
 
-func (f *FakeTeamTransactor) teamState() fakeTeamState {
-	return fakeTeamState{
+func (f *FakeTenantTransactor) tenantState() fakeTenantState {
+	return fakeTenantState{
 		mu:         &f.mu,
 		writeCalls: &f.WriteCalls,
 		readCalls:  &f.ReadCalls,
@@ -358,8 +358,8 @@ func (f *FakeActorReadRunner) actorState() fakeActorState {
 	}
 }
 
-func (f *FakeTransactor) teamState() fakeTeamState {
-	return fakeTeamState{
+func (f *FakeTransactor) tenantState() fakeTenantState {
+	return fakeTenantState{
 		mu:         &f.mu,
 		writeCalls: &f.WriteCalls,
 		readCalls:  &f.ReadCalls,
@@ -390,20 +390,20 @@ func (f *FakeTransactor) actorState() fakeActorState {
 	}
 }
 
-func (s fakeTeamState) runTx(
+func (s fakeTenantState) runTx(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	opts *db.TxOptions,
 	fn func(ctx context.Context, tx db.Tx) error,
 ) error {
-	if teamID == uuid.Nil() {
-		return db.ErrInvalidTeamID
+	if tenantID == uuid.Nil() {
+		return db.ErrInvalidTenantID
 	}
 	if isInFakeTx(ctx) {
 		return db.ErrNestedTx
 	}
 	s.mu.Lock()
-	*s.writeCalls = append(*s.writeCalls, TeamTxCall{TeamID: teamID, Opts: opts})
+	*s.writeCalls = append(*s.writeCalls, TenantTxCall{TenantID: tenantID, Opts: opts})
 	injErr := *s.injectErr
 	s.mu.Unlock()
 
@@ -414,19 +414,19 @@ func (s fakeTeamState) runTx(
 	return fn(txCtx, raw.NewFakeTx())
 }
 
-func (s fakeTeamState) runRead(
+func (s fakeTenantState) runRead(
 	ctx context.Context,
-	teamID uuid.UUID,
+	tenantID uuid.UUID,
 	fn func(ctx context.Context, r db.Reader) error,
 ) error {
-	if teamID == uuid.Nil() {
-		return db.ErrInvalidTeamID
+	if tenantID == uuid.Nil() {
+		return db.ErrInvalidTenantID
 	}
 	if isInFakeTx(ctx) {
 		return db.ErrNestedTx
 	}
 	s.mu.Lock()
-	*s.readCalls = append(*s.readCalls, teamID)
+	*s.readCalls = append(*s.readCalls, tenantID)
 	injErr := *s.injectErr
 	s.mu.Unlock()
 

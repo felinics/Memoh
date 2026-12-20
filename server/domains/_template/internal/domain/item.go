@@ -17,20 +17,20 @@ import (
 // MaxItemNameLen is the maximum allowed rune length for an Item name.
 const MaxItemNameLen = 120
 
-// Item is the pure domain aggregate for a team-scoped template resource.
+// Item is the pure domain aggregate for a tenant-scoped template resource.
 type Item struct {
 	ID        public.ItemID
-	TeamID    uuid.UUID
+	TenantID  uuid.UUID
 	Name      string
 	CreatedBy uuid.UUID
 	CreatedAt time.Time
 }
 
-// NewItem validates invariants and constructs a new team-scoped Item aggregate.
-func NewItem(teamID, actorID uuid.UUID, rawName string, now time.Time) (Item, error) {
+// NewItem validates invariants and constructs a new tenant-scoped Item aggregate.
+func NewItem(tenantID, actorID uuid.UUID, rawName string, now time.Time) (Item, error) {
 	v := apperr.NewValidator(public.CodeInvalidInput, "invalid template item input")
-	if teamID == uuid.Nil() {
-		v.Add("team_id", apperr.ViolationRequired, "team_id is required")
+	if tenantID == uuid.Nil() {
+		v.Add("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
 	if actorID == uuid.Nil() {
 		v.Add("actor_id", apperr.ViolationRequired, "actor_id is required")
@@ -53,7 +53,7 @@ func NewItem(teamID, actorID uuid.UUID, rawName string, now time.Time) (Item, er
 	}
 	return Item{
 		ID:        public.NewItemID(),
-		TeamID:    teamID,
+		TenantID:  tenantID,
 		Name:      name,
 		CreatedBy: actorID,
 		CreatedAt: now.UTC(),
@@ -90,10 +90,10 @@ func ValidateItemName(raw string) (string, error) {
 	return name, nil
 }
 
-// CheckTeamQuota enforces the per-team item count ceiling before persisting a new Item.
-func CheckTeamQuota(existingCount int64, maxItems int) error {
+// CheckTenantQuota enforces the per-tenant item count ceiling before persisting a new Item.
+func CheckTenantQuota(existingCount int64, maxItems int) error {
 	if maxItems > 0 && existingCount >= int64(maxItems) {
-		return apperr.New(apperr.KindResourceExhausted, public.CodeQuotaExceeded, "team item limit reached")
+		return apperr.New(apperr.KindResourceExhausted, public.CodeQuotaExceeded, "tenant item limit reached")
 	}
 	return nil
 }
@@ -102,7 +102,7 @@ func CheckTeamQuota(existingCount int64, maxItems int) error {
 func (i Item) ToPublic() public.Item {
 	return public.Item{
 		ID:        i.ID,
-		TeamID:    i.TeamID,
+		TenantID:  i.TenantID,
 		Name:      i.Name,
 		CreatedBy: i.CreatedBy,
 		CreatedAt: i.CreatedAt,

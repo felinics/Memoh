@@ -21,7 +21,7 @@ type AuthzHandler struct {
 	lifecycle public.LifecycleReader
 }
 
-// ResolveAccess verifies a bearer credential and optional team scope on the internal plane.
+// ResolveAccess verifies a bearer credential and optional tenant scope on the internal plane.
 func (h *AuthzHandler) ResolveAccess(
 	ctx context.Context,
 	req *iamauthzv1.ResolveAccessRequest,
@@ -30,22 +30,22 @@ func (h *AuthzHandler) ResolveAccess(
 		return nil, apperr.New(apperr.KindDependency, public.CodeStoreFailed, "authz service is not configured")
 	}
 	var (
-		teamID       public.TeamID
-		teamSupplied bool
+		tenantID       public.TenantID
+		tenantSupplied bool
 	)
-	if rawTeamID := strings.TrimSpace(req.GetTeamId()); rawTeamID != "" {
-		parsed, err := parseTeamIDParam(rawTeamID)
+	if rawTenantID := strings.TrimSpace(req.GetTenantId()); rawTenantID != "" {
+		parsed, err := parseTenantIDParam(rawTenantID)
 		if err != nil {
 			return nil, err
 		}
-		teamID = parsed
-		teamSupplied = true
+		tenantID = parsed
+		tenantSupplied = true
 	}
 	res, err := h.svc.ResolveAccess(ctx, ports.ResolveAccessInput{
 		BearerToken:         req.GetBearerToken(),
 		CredentialKind:      req.GetCredentialKind(),
-		TeamID:              teamID,
-		TeamSupplied:        teamSupplied,
+		TenantID:            tenantID,
+		TenantSupplied:      tenantSupplied,
 		RequiredPermissions: req.GetRequiredPermissions(),
 	})
 	if err != nil {
@@ -58,33 +58,33 @@ func (h *AuthzHandler) ResolveAccess(
 		CredentialKind:  string(res.CredentialKind),
 		CredentialId:    res.CredentialID,
 		ActorId:         res.ActorID,
-		TeamId:          res.TeamID,
+		TenantId:        res.TenantID,
 		UserStatus:      res.UserStatus,
-		TeamStatus:      res.TeamStatus,
+		TenantStatus:    res.TenantStatus,
 		Permissions:     res.Permissions,
 		CacheTtlSeconds: res.CacheTTLSeconds,
 	}, nil
 }
 
-// GetTeamLifecycleState reads authoritative team lifecycle status for headless internal reconciliation.
-func (h *AuthzHandler) GetTeamLifecycleState(
+// GetTenantLifecycleState reads authoritative tenant lifecycle status for headless internal reconciliation.
+func (h *AuthzHandler) GetTenantLifecycleState(
 	ctx context.Context,
-	req *iamauthzv1.GetTeamLifecycleStateRequest,
-) (*iamauthzv1.GetTeamLifecycleStateResponse, error) {
+	req *iamauthzv1.GetTenantLifecycleStateRequest,
+) (*iamauthzv1.GetTenantLifecycleStateResponse, error) {
 	if h.lifecycle == nil {
 		return nil, apperr.New(apperr.KindDependency, public.CodeStoreFailed, "iam lifecycle reader is not configured")
 	}
-	teamID, err := parseTeamIDParam(req.GetTeamId())
+	tenantID, err := parseTenantIDParam(req.GetTenantId())
 	if err != nil {
 		return nil, err
 	}
-	res, err := h.lifecycle.GetTeamLifecycleState(ctx, teamID)
+	res, err := h.lifecycle.GetTenantLifecycleState(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	return &iamauthzv1.GetTeamLifecycleStateResponse{
+	return &iamauthzv1.GetTenantLifecycleStateResponse{
 		Found:       res.Found,
-		TeamId:      res.TeamID.String(),
+		TenantId:    res.TenantID.String(),
 		Status:      string(res.Status),
 		Suspended:   res.Suspended,
 		SuspendedAt: timestamp(res.SuspendedAt),

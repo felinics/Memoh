@@ -131,7 +131,7 @@ type AuthScope int32
 const (
 	AuthScope_AUTH_SCOPE_UNSPECIFIED AuthScope = 0
 	AuthScope_AUTH_SCOPE_ACCOUNT     AuthScope = 1
-	AuthScope_AUTH_SCOPE_TEAM        AuthScope = 2
+	AuthScope_AUTH_SCOPE_TENANT      AuthScope = 2
 )
 
 // Enum value maps for AuthScope.
@@ -139,12 +139,12 @@ var (
 	AuthScope_name = map[int32]string{
 		0: "AUTH_SCOPE_UNSPECIFIED",
 		1: "AUTH_SCOPE_ACCOUNT",
-		2: "AUTH_SCOPE_TEAM",
+		2: "AUTH_SCOPE_TENANT",
 	}
 	AuthScope_value = map[string]int32{
 		"AUTH_SCOPE_UNSPECIFIED": 0,
 		"AUTH_SCOPE_ACCOUNT":     1,
-		"AUTH_SCOPE_TEAM":        2,
+		"AUTH_SCOPE_TENANT":      2,
 	}
 )
 
@@ -399,11 +399,11 @@ const file_memoh_common_v1_options_proto_rawDesc = "" +
 	"\x0fAuthRequirement\x12 \n" +
 	"\x1cAUTH_REQUIREMENT_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17AUTH_REQUIREMENT_PUBLIC\x10\x01\x12\x1d\n" +
-	"\x19AUTH_REQUIREMENT_REQUIRED\x10\x02*T\n" +
+	"\x19AUTH_REQUIREMENT_REQUIRED\x10\x02*V\n" +
 	"\tAuthScope\x12\x1a\n" +
 	"\x16AUTH_SCOPE_UNSPECIFIED\x10\x00\x12\x16\n" +
-	"\x12AUTH_SCOPE_ACCOUNT\x10\x01\x12\x13\n" +
-	"\x0fAUTH_SCOPE_TEAM\x10\x02:f\n" +
+	"\x12AUTH_SCOPE_ACCOUNT\x10\x01\x12\x15\n" +
+	"\x11AUTH_SCOPE_TENANT\x10\x02:f\n" +
 	"\fservice_auth\x12\x1f.google.protobuf.ServiceOptions\x18ц\x03 \x01(\v2 .memoh.common.v1.ServiceAuthRuleR\vserviceAuth:b\n" +
 	"\vmethod_auth\x12\x1e.google.protobuf.MethodOptions\x18ц\x03 \x01(\v2\x1f.memoh.common.v1.MethodAuthRuleR\n" +
 	"methodAuth:X\n" +

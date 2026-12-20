@@ -43,98 +43,98 @@ func (s *Store) SetAPIKeySHA256(ctx context.Context, tx db.GlobalTx, digest []by
 	return storeError(s.q.SetAPIKeySHA256(ctx, raw.UnwrapGlobalTx(tx), digest), "failed to set API key scope")
 }
 
-// CreateTeamAPIKey inserts a digest-backed key in the selected team and returns only metadata.
-func (s *Store) CreateTeamAPIKey(ctx context.Context, tx db.Tx, key public.TeamAPIKey, digest []byte) (public.TeamAPIKey, error) {
-	row, err := s.q.CreateTeamAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.CreateTeamAPIKeyParams{
-		ID: key.ID, TeamID: key.TeamID.UUID(), Name: key.Name, KeyPrefix: key.KeyPrefix, TokenSha256: digest,
+// CreateTenantAPIKey inserts a digest-backed key in the selected tenant and returns only metadata.
+func (s *Store) CreateTenantAPIKey(ctx context.Context, tx db.Tx, key public.TenantAPIKey, digest []byte) (public.TenantAPIKey, error) {
+	row, err := s.q.CreateTenantAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.CreateTenantAPIKeyParams{
+		ID: key.ID, TenantID: key.TenantID.UUID(), Name: key.Name, KeyPrefix: key.KeyPrefix, TokenSha256: digest,
 		Scopes: key.Scopes, Environment: key.Environment, CreatedByUserID: key.CreatedByUserID.UUID(),
 		ExpiresAt: key.ExpiresAt, CreatedAt: key.CreatedAt,
 	})
-	return toDomainTeamAPIKey(row), storeError(err, "failed to create team API key")
+	return toDomainTenantAPIKey(row), storeError(err, "failed to create tenant API key")
 }
 
-// ListTeamAPIKeys returns filtered, keyset-paginated key metadata in the selected team.
-func (s *Store) ListTeamAPIKeys(ctx context.Context, r db.Reader, filter ports.ListTeamAPIKeysFilter) ([]public.TeamAPIKey, error) {
+// ListTenantAPIKeys returns filtered, keyset-paginated key metadata in the selected tenant.
+func (s *Store) ListTenantAPIKeys(ctx context.Context, r db.Reader, filter ports.ListTenantAPIKeysFilter) ([]public.TenantAPIKey, error) {
 	conn := raw.UnwrapReader(r)
 	switch {
 	case filter.CursorTs == nil || filter.CursorID == nil:
-		rows, err := s.q.ListTeamAPIKeysFirst(ctx, conn, sqlcgen.ListTeamAPIKeysFirstParams{
-			TeamID: filter.TeamID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		rows, err := s.q.ListTenantAPIKeysFirst(ctx, conn, sqlcgen.ListTenantAPIKeysFirstParams{
+			TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
 			QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 		})
-		return mapTeamAPIKeyRows(rows, err, func(row sqlcgen.ListTeamAPIKeysFirstRow) sqlcgen.CreateTeamAPIKeyRow {
-			return sqlcgen.CreateTeamAPIKeyRow(row)
+		return mapTenantAPIKeyRows(rows, err, func(row sqlcgen.ListTenantAPIKeysFirstRow) sqlcgen.CreateTenantAPIKeyRow {
+			return sqlcgen.CreateTenantAPIKeyRow(row)
 		})
 	case filter.Backward:
-		rows, err := s.q.ListTeamAPIKeysAscSeek(ctx, conn, sqlcgen.ListTeamAPIKeysAscSeekParams{
-			TeamID: filter.TeamID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		rows, err := s.q.ListTenantAPIKeysAscSeek(ctx, conn, sqlcgen.ListTenantAPIKeysAscSeekParams{
+			TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
 			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
 			CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
-		return mapTeamAPIKeyRows(rows, err, func(row sqlcgen.ListTeamAPIKeysAscSeekRow) sqlcgen.CreateTeamAPIKeyRow {
-			return sqlcgen.CreateTeamAPIKeyRow(row)
+		return mapTenantAPIKeyRows(rows, err, func(row sqlcgen.ListTenantAPIKeysAscSeekRow) sqlcgen.CreateTenantAPIKeyRow {
+			return sqlcgen.CreateTenantAPIKeyRow(row)
 		})
 	default:
-		rows, err := s.q.ListTeamAPIKeysDescSeek(ctx, conn, sqlcgen.ListTeamAPIKeysDescSeekParams{
-			TeamID: filter.TeamID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		rows, err := s.q.ListTenantAPIKeysDescSeek(ctx, conn, sqlcgen.ListTenantAPIKeysDescSeekParams{
+			TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
 			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
 			CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
-		return mapTeamAPIKeyRows(rows, err, func(row sqlcgen.ListTeamAPIKeysDescSeekRow) sqlcgen.CreateTeamAPIKeyRow {
-			return sqlcgen.CreateTeamAPIKeyRow(row)
+		return mapTenantAPIKeyRows(rows, err, func(row sqlcgen.ListTenantAPIKeysDescSeekRow) sqlcgen.CreateTenantAPIKeyRow {
+			return sqlcgen.CreateTenantAPIKeyRow(row)
 		})
 	}
 }
 
-func mapTeamAPIKeyRows[T any](rows []T, err error, convert func(T) sqlcgen.CreateTeamAPIKeyRow) ([]public.TeamAPIKey, error) {
+func mapTenantAPIKeyRows[T any](rows []T, err error, convert func(T) sqlcgen.CreateTenantAPIKeyRow) ([]public.TenantAPIKey, error) {
 	if err != nil {
-		return nil, storeError(err, "failed to list team API keys")
+		return nil, storeError(err, "failed to list tenant API keys")
 	}
-	out := make([]public.TeamAPIKey, 0, len(rows))
+	out := make([]public.TenantAPIKey, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toDomainTeamAPIKey(convert(row)))
+		out = append(out, toDomainTenantAPIKey(convert(row)))
 	}
 	return out, nil
 }
 
-// GetTeamAPIKeyByHash sets the digest scope, resolves one candidate key, and clears the private GUC before returning.
+// GetTenantAPIKeyByHash sets the digest scope, resolves one candidate key, and clears the private GUC before returning.
 // Requires an active transactional GlobalReader (panics on non-tx handles) and pipelines all three statements into
 // one DB round trip when backed by a batch-capable transaction.
-func (s *Store) GetTeamAPIKeyByHash(ctx context.Context, r db.GlobalReader, digest []byte) (public.TeamAPIKey, error) {
+func (s *Store) GetTenantAPIKeyByHash(ctx context.Context, r db.GlobalReader, digest []byte) (public.TenantAPIKey, error) {
 	conn := raw.UnwrapActiveGlobalTx(r)
 	if bs, ok := conn.(batchSender); ok {
-		return s.getTeamAPIKeyByHashBatched(ctx, conn, bs, digest)
+		return s.getTenantAPIKeyByHashBatched(ctx, conn, bs, digest)
 	}
 	if err := storeError(s.q.SetAPIKeySHA256(ctx, conn, digest), "failed to set API key scope"); err != nil {
-		return public.TeamAPIKey{}, err
+		return public.TenantAPIKey{}, err
 	}
-	row, err := s.q.GetTeamAPIKeyByHash(ctx, conn, digest)
-	outErr := clearPrivateGUC(ctx, keyError(err, "failed to query team API key"), func(clearCtx context.Context) error {
+	row, err := s.q.GetTenantAPIKeyByHash(ctx, conn, digest)
+	outErr := clearPrivateGUC(ctx, keyError(err, "failed to query tenant API key"), func(clearCtx context.Context) error {
 		return s.q.SetAPIKeySHA256(clearCtx, conn, []byte{})
 	}, "failed to clear API key scope")
-	return toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow(row)), outErr
+	return toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row)), outErr
 }
 
-func (s *Store) getTeamAPIKeyByHashBatched(
+func (s *Store) getTenantAPIKeyByHashBatched(
 	ctx context.Context,
 	conn raw.DBTX,
 	bs batchSender,
 	digest []byte,
-) (public.TeamAPIKey, error) {
+) (public.TenantAPIKey, error) {
 	var rec apiKeyHashBatchDBTX
 	rec.bs = bs
 	if err := s.q.SetAPIKeySHA256(ctx, &rec, digest); err != nil {
-		return public.TeamAPIKey{}, storeError(err, "failed to set API key scope")
+		return public.TenantAPIKey{}, storeError(err, "failed to set API key scope")
 	}
-	row, queryErr := s.q.GetTeamAPIKeyByHash(ctx, &rec, digest)
+	row, queryErr := s.q.GetTenantAPIKeyByHash(ctx, &rec, digest)
 	if rec.setupErr != nil {
-		return public.TeamAPIKey{}, storeError(rec.setupErr, "failed to set API key scope")
+		return public.TenantAPIKey{}, storeError(rec.setupErr, "failed to set API key scope")
 	}
-	domainKey := toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow(row))
+	domainKey := toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row))
 	if rec.cleared {
-		return domainKey, keyError(queryErr, "failed to query team API key")
+		return domainKey, keyError(queryErr, "failed to query tenant API key")
 	}
-	outErr := clearPrivateGUC(ctx, keyError(queryErr, "failed to query team API key"), func(clearCtx context.Context) error {
+	outErr := clearPrivateGUC(ctx, keyError(queryErr, "failed to query tenant API key"), func(clearCtx context.Context) error {
 		return s.q.SetAPIKeySHA256(clearCtx, conn, []byte{})
 	}, "failed to clear API key scope")
 	return domainKey, outErr
@@ -179,59 +179,59 @@ func (r *apiKeyHashBatchRow) Scan(dest ...any) error {
 	return scanErr
 }
 
-// GetTeamAPIKeyForUpdate locks a key in the selected team.
-func (s *Store) GetTeamAPIKeyForUpdate(ctx context.Context, tx db.Tx, teamID public.TeamID, id uuid.UUID) (public.TeamAPIKey, error) {
-	row, err := s.q.GetTeamAPIKeyForUpdate(ctx, raw.UnwrapTx(tx), sqlcgen.GetTeamAPIKeyForUpdateParams{TeamID: teamID.UUID(), ID: id})
-	return toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow(row)), keyError(err, "failed to lock team API key")
+// GetTenantAPIKeyForUpdate locks a key in the selected tenant.
+func (s *Store) GetTenantAPIKeyForUpdate(ctx context.Context, tx db.Tx, tenantID public.TenantID, id uuid.UUID) (public.TenantAPIKey, error) {
+	row, err := s.q.GetTenantAPIKeyForUpdate(ctx, raw.UnwrapTx(tx), sqlcgen.GetTenantAPIKeyForUpdateParams{TenantID: tenantID.UUID(), ID: id})
+	return toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row)), keyError(err, "failed to lock tenant API key")
 }
 
-// RotateTeamAPIKey atomically starts predecessor grace and inserts the single successor.
-func (s *Store) RotateTeamAPIKey(ctx context.Context, tx db.Tx, teamID public.TeamID, oldID uuid.UUID, createdBy public.UserID, in ports.CredentialRotation) (public.TeamAPIKey, []byte, error) {
-	row, err := s.q.RotateTeamAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.RotateTeamAPIKeyParams{
-		TeamID: teamID.UUID(), OldID: oldID, NewID: in.NewID, KeyPrefix: in.Prefix, TokenSha256: in.TokenSHA256,
+// RotateTenantAPIKey atomically starts predecessor grace and inserts the single successor.
+func (s *Store) RotateTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, oldID uuid.UUID, createdBy public.UserID, in ports.CredentialRotation) (public.TenantAPIKey, []byte, error) {
+	row, err := s.q.RotateTenantAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.RotateTenantAPIKeyParams{
+		TenantID: tenantID.UUID(), OldID: oldID, NewID: in.NewID, KeyPrefix: in.Prefix, TokenSha256: in.TokenSHA256,
 		CreatedByUserID: createdBy.UUID(), At: in.At, GraceEndsAt: in.GraceEndsAt,
 	})
-	return toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow{
-		ID: row.ID, TeamID: row.TeamID, Name: row.Name, KeyPrefix: row.KeyPrefix, Scopes: row.Scopes,
+	return toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow{
+		ID: row.ID, TenantID: row.TenantID, Name: row.Name, KeyPrefix: row.KeyPrefix, Scopes: row.Scopes,
 		Environment: row.Environment, CreatedByUserID: row.CreatedByUserID, ExpiresAt: row.ExpiresAt,
 		GraceEndsAt: row.GraceEndsAt, RotatedFromID: row.RotatedFromID, LastUsedAt: row.LastUsedAt,
 		RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt,
-	}), row.OldSha256, rotationError(err, "failed to rotate team API key")
+	}), row.OldSha256, rotationError(err, "failed to rotate tenant API key")
 }
 
-// RevokeTeamAPIKey revokes a key in the selected team and returns its digest for cache invalidation only.
-func (s *Store) RevokeTeamAPIKey(ctx context.Context, tx db.Tx, teamID public.TeamID, id uuid.UUID, at time.Time) ([]byte, error) {
-	digest, err := s.q.RevokeTeamAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.RevokeTeamAPIKeyParams{TeamID: teamID.UUID(), ID: id, At: at})
-	return digest, keyError(err, "failed to revoke team API key")
+// RevokeTenantAPIKey revokes a key in the selected tenant and returns its digest for cache invalidation only.
+func (s *Store) RevokeTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, id uuid.UUID, at time.Time) ([]byte, error) {
+	digest, err := s.q.RevokeTenantAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.RevokeTenantAPIKeyParams{TenantID: tenantID.UUID(), ID: id, At: at})
+	return digest, keyError(err, "failed to revoke tenant API key")
 }
 
-// RevokeAllTeamAPIKeys revokes every active key in teamID and returns their digests for cache invalidation.
-func (s *Store) RevokeAllTeamAPIKeys(ctx context.Context, tx db.Tx, teamID public.TeamID, at time.Time) ([][]byte, error) {
-	digests, err := s.q.RevokeAllTeamAPIKeys(ctx, raw.UnwrapTx(tx), sqlcgen.RevokeAllTeamAPIKeysParams{
+// RevokeAllTenantAPIKeys revokes every active key in tenantID and returns their digests for cache invalidation.
+func (s *Store) RevokeAllTenantAPIKeys(ctx context.Context, tx db.Tx, tenantID public.TenantID, at time.Time) ([][]byte, error) {
+	digests, err := s.q.RevokeAllTenantAPIKeys(ctx, raw.UnwrapTx(tx), sqlcgen.RevokeAllTenantAPIKeysParams{
 		RevokedAt: at,
-		TeamID:    teamID.UUID(),
+		TenantID:  tenantID.UUID(),
 	})
-	return digests, storeError(err, "failed to revoke team API keys")
+	return digests, storeError(err, "failed to revoke tenant API keys")
 }
 
-// TouchTeamAPIKey advances last_used_at for a live key in the selected team, subject to cutoff.
-func (s *Store) TouchTeamAPIKey(ctx context.Context, tx db.Tx, teamID public.TeamID, id uuid.UUID, at, cutoff time.Time) (bool, error) {
-	n, err := s.q.TouchTeamAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.TouchTeamAPIKeyParams{
-		TeamID: teamID.UUID(), ID: id, At: at, Cutoff: cutoff,
+// TouchTenantAPIKey advances last_used_at for a live key in the selected tenant, subject to cutoff.
+func (s *Store) TouchTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, id uuid.UUID, at, cutoff time.Time) (bool, error) {
+	n, err := s.q.TouchTenantAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.TouchTenantAPIKeyParams{
+		TenantID: tenantID.UUID(), ID: id, At: at, Cutoff: cutoff,
 	})
-	return n != 0, storeError(err, "failed to touch team API key")
+	return n != 0, storeError(err, "failed to touch tenant API key")
 }
 
 // CreatePAT inserts a digest-backed personal token and returns only metadata.
 func (s *Store) CreatePAT(ctx context.Context, exec db.GlobalExec, pat public.PersonalAccessToken, digest []byte) (public.PersonalAccessToken, error) {
-	var scopedTeam *uuid.UUID
-	if pat.ScopedTeamID != nil {
-		id := pat.ScopedTeamID.UUID()
-		scopedTeam = &id
+	var scopedTenant *uuid.UUID
+	if pat.ScopedTenantID != nil {
+		id := pat.ScopedTenantID.UUID()
+		scopedTenant = &id
 	}
 	row, err := s.q.CreatePAT(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.CreatePATParams{
 		ID: pat.ID, UserID: pat.UserID.UUID(), Name: pat.Name, TokenPrefix: pat.TokenPrefix, TokenSha256: digest,
-		Scopes: pat.Scopes, ScopedTeamID: scopedTeam, Environment: pat.Environment, ExpiresAt: pat.ExpiresAt, CreatedAt: pat.CreatedAt,
+		Scopes: pat.Scopes, ScopedTenantID: scopedTenant, Environment: pat.Environment, ExpiresAt: pat.ExpiresAt, CreatedAt: pat.CreatedAt,
 	})
 	return toDomainPAT(row), storeError(err, "failed to create personal access token")
 }
@@ -243,20 +243,20 @@ func (s *Store) ListPATs(ctx context.Context, r db.GlobalReader, filter ports.Li
 	case filter.CursorTs == nil || filter.CursorID == nil:
 		rows, err := s.q.ListPATsFirst(ctx, conn, sqlcgen.ListPATsFirstParams{
 			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			ScopedTeamID: filter.ScopedTeamID, QueryLike: filter.QueryLike, PageLimit: filter.Limit,
+			ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 		})
 		return mapPATRows(rows, err, func(row sqlcgen.ListPATsFirstRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
 	case filter.Backward:
 		rows, err := s.q.ListPATsAscSeek(ctx, conn, sqlcgen.ListPATsAscSeekParams{
 			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			ScopedTeamID: filter.ScopedTeamID, QueryLike: filter.QueryLike,
+			ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike,
 			CursorTs: filter.CursorTs.UTC(), CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
 		return mapPATRows(rows, err, func(row sqlcgen.ListPATsAscSeekRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
 	default:
 		rows, err := s.q.ListPATsDescSeek(ctx, conn, sqlcgen.ListPATsDescSeekParams{
 			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			ScopedTeamID: filter.ScopedTeamID, QueryLike: filter.QueryLike,
+			ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike,
 			CursorTs: filter.CursorTs.UTC(), CursorID: *filter.CursorID, PageLimit: filter.Limit,
 		})
 		return mapPATRows(rows, err, func(row sqlcgen.ListPATsDescSeekRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
@@ -280,39 +280,39 @@ func (s *Store) ResolvePAT(ctx context.Context, r db.GlobalReader, digest []byte
 	if err != nil {
 		return ports.ResolvedUserCredential{}, keyError(err, "failed to query personal access token")
 	}
-	return toResolvedPAT(row.ID, row.UserID, row.UserStatus, row.Scopes, row.ScopedTeamID, row.ExpiresAt, row.GraceEndsAt, row.LastUsedAt, row.RevokedAt, "", false, ""), nil
+	return toResolvedPAT(row.ID, row.UserID, row.UserStatus, row.Scopes, row.ScopedTenantID, row.ExpiresAt, row.GraceEndsAt, row.LastUsedAt, row.RevokedAt, "", false, ""), nil
 }
 
-// ResolvePATWithTeam resolves a PAT's digest joined with user status, team status, suspension, and membership role in a single team-scoped read.
-func (s *Store) ResolvePATWithTeam(ctx context.Context, r db.Reader, teamID public.TeamID, digest []byte) (ports.ResolvedUserCredential, error) {
-	row, err := s.q.ResolvePATWithTeam(ctx, raw.UnwrapReader(r), sqlcgen.ResolvePATWithTeamParams{
-		TeamID:      teamID.UUID(),
+// ResolvePATWithTenant resolves a PAT's digest joined with user status, tenant status, suspension, and membership role in a single tenant-scoped read.
+func (s *Store) ResolvePATWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ports.ResolvedUserCredential, error) {
+	row, err := s.q.ResolvePATWithTenant(ctx, raw.UnwrapReader(r), sqlcgen.ResolvePATWithTenantParams{
+		TenantID:    tenantID.UUID(),
 		TokenSha256: digest,
 	})
 	if err != nil {
 		return ports.ResolvedUserCredential{}, keyError(err, "failed to query personal access token")
 	}
-	return toResolvedPAT(row.ID, row.UserID, row.UserStatus, row.Scopes, row.ScopedTeamID, row.ExpiresAt, row.GraceEndsAt, row.LastUsedAt, row.RevokedAt, row.TeamStatus, row.TeamSuspendedAt != nil, row.TeamRole), nil
+	return toResolvedPAT(row.ID, row.UserID, row.UserStatus, row.Scopes, row.ScopedTenantID, row.ExpiresAt, row.GraceEndsAt, row.LastUsedAt, row.RevokedAt, row.TenantStatus, row.TenantSuspendedAt != nil, row.TenantRole), nil
 }
 
-// ResolveTeamAPIKey resolves a Team API key joined with its owning team's status and suspension state in a single team-scoped read.
-func (s *Store) ResolveTeamAPIKey(ctx context.Context, r db.Reader, teamID public.TeamID, digest []byte) (ports.ResolvedTeamAPIKey, error) {
-	row, err := s.q.ResolveTeamAPIKey(ctx, raw.UnwrapReader(r), sqlcgen.ResolveTeamAPIKeyParams{
-		TeamID:      teamID.UUID(),
+// ResolveTenantAPIKey resolves a Tenant API key joined with its owning tenant's status and suspension state in a single tenant-scoped read.
+func (s *Store) ResolveTenantAPIKey(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ports.ResolvedTenantAPIKey, error) {
+	row, err := s.q.ResolveTenantAPIKey(ctx, raw.UnwrapReader(r), sqlcgen.ResolveTenantAPIKeyParams{
+		TenantID:    tenantID.UUID(),
 		TokenSha256: digest,
 	})
 	if err != nil {
-		return ports.ResolvedTeamAPIKey{}, keyError(err, "failed to query team API key")
+		return ports.ResolvedTenantAPIKey{}, keyError(err, "failed to query tenant API key")
 	}
-	return ports.ResolvedTeamAPIKey{
-		Key: toDomainTeamAPIKey(sqlcgen.CreateTeamAPIKeyRow{
-			ID: row.ID, TeamID: row.TeamID, Name: row.Name, KeyPrefix: row.KeyPrefix, Scopes: row.Scopes,
+	return ports.ResolvedTenantAPIKey{
+		Key: toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow{
+			ID: row.ID, TenantID: row.TenantID, Name: row.Name, KeyPrefix: row.KeyPrefix, Scopes: row.Scopes,
 			Environment: row.Environment, CreatedByUserID: row.CreatedByUserID, ExpiresAt: row.ExpiresAt,
 			GraceEndsAt: row.GraceEndsAt, RotatedFromID: row.RotatedFromID, LastUsedAt: row.LastUsedAt,
 			RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt,
 		}),
-		TeamStatus:    public.TeamStatus(row.TeamStatus),
-		TeamSuspended: row.TeamSuspendedAt != nil,
+		TenantStatus:    public.TenantStatus(row.TenantStatus),
+		TenantSuspended: row.TenantSuspendedAt != nil,
 	}, nil
 }
 
@@ -320,31 +320,31 @@ func toResolvedPAT(
 	id, userID uuid.UUID,
 	userStatus string,
 	scopes []string,
-	scopedTeamID *uuid.UUID,
+	scopedTenantID *uuid.UUID,
 	expiresAt time.Time,
 	graceEndsAt, lastUsedAt, revokedAt *time.Time,
-	teamStatus string,
-	teamSuspended bool,
-	teamRole string,
+	tenantStatus string,
+	tenantSuspended bool,
+	tenantRole string,
 ) ports.ResolvedUserCredential {
-	var scopedTeam *public.TeamID
-	if scopedTeamID != nil {
-		tid := public.TeamIDFromUUID(*scopedTeamID)
-		scopedTeam = &tid
+	var scopedTenant *public.TenantID
+	if scopedTenantID != nil {
+		tid := public.TenantIDFromUUID(*scopedTenantID)
+		scopedTenant = &tid
 	}
 	return ports.ResolvedUserCredential{
-		ID:            id,
-		UserID:        public.UserIDFromUUID(userID),
-		UserStatus:    public.UserStatus(userStatus),
-		Scopes:        scopes,
-		ScopedTeamID:  scopedTeam,
-		ExpiresAt:     expiresAt,
-		GraceEndsAt:   graceEndsAt,
-		LastUsedAt:    lastUsedAt,
-		RevokedAt:     revokedAt,
-		TeamStatus:    public.TeamStatus(teamStatus),
-		TeamSuspended: teamSuspended,
-		TeamRole:      public.Role(teamRole),
+		ID:              id,
+		UserID:          public.UserIDFromUUID(userID),
+		UserStatus:      public.UserStatus(userStatus),
+		Scopes:          scopes,
+		ScopedTenantID:  scopedTenant,
+		ExpiresAt:       expiresAt,
+		GraceEndsAt:     graceEndsAt,
+		LastUsedAt:      lastUsedAt,
+		RevokedAt:       revokedAt,
+		TenantStatus:    public.TenantStatus(tenantStatus),
+		TenantSuspended: tenantSuspended,
+		TenantRole:      public.Role(tenantRole),
 	}
 }
 
@@ -362,7 +362,7 @@ func (s *Store) RotatePAT(ctx context.Context, tx db.GlobalTx, userID public.Use
 	})
 	return toDomainPAT(sqlcgen.CreatePATRow{
 		ID: row.ID, UserID: row.UserID, Name: row.Name, TokenPrefix: row.TokenPrefix, Scopes: row.Scopes,
-		ScopedTeamID: row.ScopedTeamID, Environment: row.Environment, ExpiresAt: row.ExpiresAt,
+		ScopedTenantID: row.ScopedTenantID, Environment: row.Environment, ExpiresAt: row.ExpiresAt,
 		GraceEndsAt: row.GraceEndsAt, RotatedFromID: row.RotatedFromID, LastUsedAt: row.LastUsedAt,
 		RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt,
 	}), row.OldSha256, rotationError(err, "failed to rotate personal access token")
@@ -391,9 +391,9 @@ func (s *Store) TouchPAT(ctx context.Context, exec db.GlobalExec, userID public.
 	return n != 0, storeError(err, "failed to touch personal access token")
 }
 
-func toDomainTeamAPIKey(row sqlcgen.CreateTeamAPIKeyRow) public.TeamAPIKey {
-	return public.TeamAPIKey{
-		ID: row.ID, TeamID: public.TeamIDFromUUID(row.TeamID), Name: row.Name, KeyPrefix: row.KeyPrefix,
+func toDomainTenantAPIKey(row sqlcgen.CreateTenantAPIKeyRow) public.TenantAPIKey {
+	return public.TenantAPIKey{
+		ID: row.ID, TenantID: public.TenantIDFromUUID(row.TenantID), Name: row.Name, KeyPrefix: row.KeyPrefix,
 		Scopes: row.Scopes, Environment: row.Environment, CreatedByUserID: public.UserIDFromUUID(row.CreatedByUserID),
 		ExpiresAt: row.ExpiresAt, GraceEndsAt: row.GraceEndsAt, RotatedFromID: row.RotatedFromID,
 		LastUsedAt: row.LastUsedAt, RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt,
@@ -401,14 +401,14 @@ func toDomainTeamAPIKey(row sqlcgen.CreateTeamAPIKeyRow) public.TeamAPIKey {
 }
 
 func toDomainPAT(row sqlcgen.CreatePATRow) public.PersonalAccessToken {
-	var scopedTeam *public.TeamID
-	if row.ScopedTeamID != nil {
-		id := public.TeamIDFromUUID(*row.ScopedTeamID)
-		scopedTeam = &id
+	var scopedTenant *public.TenantID
+	if row.ScopedTenantID != nil {
+		id := public.TenantIDFromUUID(*row.ScopedTenantID)
+		scopedTenant = &id
 	}
 	return public.PersonalAccessToken{
 		ID: row.ID, UserID: public.UserIDFromUUID(row.UserID), Name: row.Name, TokenPrefix: row.TokenPrefix,
-		Scopes: row.Scopes, ScopedTeamID: scopedTeam, Environment: row.Environment, ExpiresAt: row.ExpiresAt,
+		Scopes: row.Scopes, ScopedTenantID: scopedTenant, Environment: row.Environment, ExpiresAt: row.ExpiresAt,
 		GraceEndsAt: row.GraceEndsAt, RotatedFromID: row.RotatedFromID, LastUsedAt: row.LastUsedAt,
 		RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt,
 	}

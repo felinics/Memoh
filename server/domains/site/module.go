@@ -25,9 +25,9 @@ var (
 
 // AdmissionState carries the three orthogonal customer signup admission booleans advertised by SiteService.
 type AdmissionState struct {
-	OpenSignup            bool
-	WaitlistEnabled       bool
-	AllowTeamInviteSignup bool
+	OpenSignup              bool
+	WaitlistEnabled         bool
+	AllowTenantInviteSignup bool
 }
 
 // Dependencies supplies optional runtime collaborators injected at composition time.
@@ -75,7 +75,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		Capabilities: sitepub.Capabilities{
 			OpenSignup:                cfg.OpenSignup,
 			WaitlistEnabled:           cfg.WaitlistEnabled,
-			AllowTeamInviteSignup:     cfg.AllowTeamInviteSignup,
+			AllowTenantInviteSignup:   cfg.AllowTenantInviteSignup,
 			AuthMethods:               slices.Clone(cfg.AuthMethods),
 			Features:                  cfg.Features,
 			TenancyMode:               cfg.TenancyMode,
@@ -91,9 +91,9 @@ func New(cfg Config, deps Dependencies) *Module {
 		resolveAdmission = func(ctx context.Context) meta.AdmissionState {
 			state := deps.Admission(ctx)
 			return meta.AdmissionState{
-				OpenSignup:            state.OpenSignup,
-				WaitlistEnabled:       state.WaitlistEnabled,
-				AllowTeamInviteSignup: state.AllowTeamInviteSignup,
+				OpenSignup:              state.OpenSignup,
+				WaitlistEnabled:         state.WaitlistEnabled,
+				AllowTenantInviteSignup: state.AllowTenantInviteSignup,
 			}
 		}
 	}

@@ -42,7 +42,7 @@ import (
 type mockOSSBackend struct {
 	mu               sync.Mutex
 	userID           string
-	teamID           string
+	tenantID         string
 	userEmail        string
 	sessionCookieVal string
 	narrowPAT        string
@@ -60,8 +60,8 @@ type mockAccountHandler struct {
 	m *mockOSSBackend
 }
 
-type mockTeamHandler struct {
-	iamv1connect.UnimplementedTeamServiceHandler
+type mockTenantHandler struct {
+	iamv1connect.UnimplementedTenantServiceHandler
 	m *mockOSSBackend
 }
 
@@ -86,7 +86,7 @@ func (a mockEdgeAuthenticator) Authenticate(r *http.Request) (authctx.AuthContex
 func newMockOSSBackend() *mockOSSBackend {
 	return &mockOSSBackend{
 		userID:           iampub.UserIDFromUUID(seedlib.FounderUserID).String(),
-		teamID:           iampub.TeamIDFromUUID(seedlib.DevTeamID).String(),
+		tenantID:         iampub.TenantIDFromUUID(seedlib.DevTenantID).String(),
 		userEmail:        seedlib.FounderEmail,
 		sessionCookieVal: seedlib.DeriveDevSessionSecret("customer-founder").Plaintext,
 		narrowPAT:        "mc_pat_live_mocknarrowtoken",
@@ -107,7 +107,7 @@ func (m *mockOSSBackend) publicHandler(t *testing.T) http.Handler {
 	srv := connect.NewServer()
 	iamv1connect.RegisterAuthServiceHandler(srv, mockAuthHandler{m: m})
 	iamv1connect.RegisterAccountServiceHandler(srv, mockAccountHandler{m: m})
-	iamv1connect.RegisterTeamServiceHandler(srv, mockTeamHandler{m: m})
+	iamv1connect.RegisterTenantServiceHandler(srv, mockTenantHandler{m: m})
 	iamv1connect.RegisterCredentialServiceHandler(srv, mockCredHandler{m: m})
 	notificationsv1connect.RegisterNotificationServiceHandler(srv, mockNotifHandler{m: m})
 
@@ -183,56 +183,56 @@ func (h mockAccountHandler) UpdateMyProfile(ctx context.Context, req *iamv1.Upda
 	return &iamv1.UpdateMyProfileResponse{}, nil
 }
 
-func (h mockTeamHandler) ListMyTeams(ctx context.Context, _ *iamv1.ListMyTeamsRequest) (*iamv1.ListMyTeamsResponse, error) {
+func (h mockTenantHandler) ListMyTenants(ctx context.Context, _ *iamv1.ListMyTenantsRequest) (*iamv1.ListMyTenantsResponse, error) {
 	if err := h.m.requireCustomerSessionCtx(ctx); err != nil {
 		return nil, rpckit.ToConnectError(ctx, err)
 	}
-	return &iamv1.ListMyTeamsResponse{
-		Items: []*iamv1.TeamMembership{{
-			Team:   &iamv1.Team{Id: h.m.teamID, Slug: seedlib.DevTeamSlug, DisplayName: seedlib.DevTeamName, Status: string(iampub.TeamActive)},
-			Member: &iamv1.TeamMember{TeamId: h.m.teamID, UserId: h.m.userID, Role: string(iampub.RoleOwner)},
+	return &iamv1.ListMyTenantsResponse{
+		Items: []*iamv1.TenantMembership{{
+			Tenant: &iamv1.Tenant{Id: h.m.tenantID, Slug: seedlib.DevTenantSlug, DisplayName: seedlib.DevTenantName, Status: string(iampub.TenantActive)},
+			Member: &iamv1.TenantMember{TenantId: h.m.tenantID, UserId: h.m.userID, Role: string(iampub.RoleOwner)},
 		}},
 	}, nil
 }
 
-func (h mockTeamHandler) CreateTeam(ctx context.Context, req *iamv1.CreateTeamRequest) (*iamv1.CreateTeamResponse, error) {
+func (h mockTenantHandler) CreateTenant(ctx context.Context, req *iamv1.CreateTenantRequest) (*iamv1.CreateTenantResponse, error) {
 	if err := h.m.requireCustomerSessionCtx(ctx); err != nil {
 		return nil, rpckit.ToConnectError(ctx, err)
 	}
 	if h.m.singleTenant {
-		return nil, rpckit.ToConnectError(ctx, apperr.New(apperr.KindPrecondition, iampub.CodeSingleTenantMode, "team creation is disabled in single_tenant mode"))
+		return nil, rpckit.ToConnectError(ctx, apperr.New(apperr.KindPrecondition, iampub.CodeSingleTenantMode, "tenant creation is disabled in single_tenant mode"))
 	}
-	newID := iampub.TeamIDFromUUID(uuid.NewV7()).String()
-	return &iamv1.CreateTeamResponse{
-		Membership: &iamv1.TeamMembership{
-			Team:   &iamv1.Team{Id: newID, Slug: req.GetSlug(), DisplayName: req.GetDisplayName(), Status: string(iampub.TeamActive)},
-			Member: &iamv1.TeamMember{TeamId: newID, UserId: h.m.userID, Role: string(iampub.RoleOwner)},
+	newID := iampub.TenantIDFromUUID(uuid.NewV7()).String()
+	return &iamv1.CreateTenantResponse{
+		Membership: &iamv1.TenantMembership{
+			Tenant: &iamv1.Tenant{Id: newID, Slug: req.GetSlug(), DisplayName: req.GetDisplayName(), Status: string(iampub.TenantActive)},
+			Member: &iamv1.TenantMember{TenantId: newID, UserId: h.m.userID, Role: string(iampub.RoleOwner)},
 		},
 	}, nil
 }
 
-func (h mockTeamHandler) GetCurrentTeam(ctx context.Context, _ *iamv1.GetCurrentTeamRequest) (*iamv1.GetCurrentTeamResponse, error) {
+func (h mockTenantHandler) GetCurrentTenant(ctx context.Context, _ *iamv1.GetCurrentTenantRequest) (*iamv1.GetCurrentTenantResponse, error) {
 	ac, ok := authctx.FromContext(ctx)
 	if !ok || (ac.CredentialKind != authctx.CredentialSession && ac.CredentialKind != authctx.CredentialPAT) {
 		return nil, rpckit.ToConnectError(ctx, apperr.New(apperr.KindUnauthenticated, iampub.CodeSessionNotFound, "missing customer credential"))
 	}
-	return &iamv1.GetCurrentTeamResponse{
-		Team:        &iamv1.Team{Id: h.m.teamID, Slug: seedlib.DevTeamSlug, DisplayName: seedlib.DevTeamName, Status: string(iampub.TeamActive)},
+	return &iamv1.GetCurrentTenantResponse{
+		Tenant:      &iamv1.Tenant{Id: h.m.tenantID, Slug: seedlib.DevTenantSlug, DisplayName: seedlib.DevTenantName, Status: string(iampub.TenantActive)},
 		MyRole:      string(iampub.RoleOwner),
-		Permissions: []string{string(iampub.PermTeamRead), string(iampub.PermInvitationManage)},
+		Permissions: []string{string(iampub.PermTenantRead), string(iampub.PermInvitationManage)},
 	}, nil
 }
 
-func (h mockTeamHandler) ListTeamMembers(ctx context.Context, req *iamv1.ListTeamMembersRequest) (*iamv1.ListTeamMembersResponse, error) {
+func (h mockTenantHandler) ListTenantMembers(ctx context.Context, req *iamv1.ListTenantMembersRequest) (*iamv1.ListTenantMembersResponse, error) {
 	if err := h.m.requireCustomerSessionCtx(ctx); err != nil {
 		return nil, rpckit.ToConnectError(ctx, err)
 	}
 	if _, err := pagination.ValidatePageSize(req.GetPageSize(), pagination.DefaultPageSize, pagination.MaxPageSize); err != nil {
 		return nil, rpckit.ToConnectError(ctx, err)
 	}
-	return &iamv1.ListTeamMembersResponse{
-		Items: []*iamv1.TeamMember{{
-			TeamId:      h.m.teamID,
+	return &iamv1.ListTenantMembersResponse{
+		Items: []*iamv1.TenantMember{{
+			TenantId:    h.m.tenantID,
 			UserId:      h.m.userID,
 			Role:        string(iampub.RoleOwner),
 			Email:       h.m.userEmail,
@@ -242,7 +242,7 @@ func (h mockTeamHandler) ListTeamMembers(ctx context.Context, req *iamv1.ListTea
 	}, nil
 }
 
-func (h mockTeamHandler) CreateTeamInvitation(ctx context.Context, _ *iamv1.CreateTeamInvitationRequest) (*iamv1.CreateTeamInvitationResponse, error) {
+func (h mockTenantHandler) CreateTenantInvitation(ctx context.Context, _ *iamv1.CreateTenantInvitationRequest) (*iamv1.CreateTenantInvitationResponse, error) {
 	if ac, ok := authctx.FromContext(ctx); ok && ac.CredentialKind == authctx.CredentialPAT {
 		return nil, rpckit.ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, "auth.forbidden", "narrow pat denied"))
 	}
@@ -254,7 +254,7 @@ func (h mockCredHandler) CreatePersonalAccessToken(ctx context.Context, req *iam
 		return nil, rpckit.ToConnectError(ctx, err)
 	}
 	return &iamv1.CreatePersonalAccessTokenResponse{
-		Token:    &iamv1.PersonalAccessToken{Id: iampub.NewPersonalAccessTokenID().String(), Scopes: req.GetScopes(), ScopedTeamId: req.GetScopedTeamId()},
+		Token:    &iamv1.PersonalAccessToken{Id: iampub.NewPersonalAccessTokenID().String(), Scopes: req.GetScopes(), ScopedTenantId: req.GetScopedTenantId()},
 		RawToken: h.m.narrowPAT,
 	}, nil
 }
@@ -367,9 +367,9 @@ func TestMailpitAuditParsingAndThreshold(t *testing.T) {
 			HTMLBytes:  35,
 		},
 		{
-			TemplateID: "team.invited.v1",
+			TemplateID: "tenant.invited.v1",
 			Locale:     "ja-JP",
-			Subject:    "Team Invitation",
+			Subject:    "Tenant Invitation",
 			HTMLBody:   `<div style="color:#111">Join</div>`,
 			HTMLBytes:  33,
 		},
@@ -385,7 +385,7 @@ func TestMailpitAuditParsingAndThreshold(t *testing.T) {
 				MessagesCount: 2,
 				Messages: []simlib.MailpitMessageSummary{
 					{ID: "msg-otp", Subject: simlib.GallerySubjectMarker(runID, "auth.otp.v1", "en-US") + " Your sign-in code"},
-					{ID: "msg-inv", Subject: simlib.GallerySubjectMarker(runID, "team.invited.v1", "ja-JP") + " Team Invitation"},
+					{ID: "msg-inv", Subject: simlib.GallerySubjectMarker(runID, "tenant.invited.v1", "ja-JP") + " Tenant Invitation"},
 				},
 			}
 			raw, _ := json.Marshal(resp)
@@ -558,8 +558,8 @@ func TestOSSScenariosEndToEndWithMockServer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("executeSimMode(novice single_tenant) failed: %v", err)
 		}
-		if rep.AuthOnboarding == nil || rep.AuthOnboarding.TeamID != mock.teamID {
-			t.Fatalf("expected single_tenant onboarding to fall back to default team %q, got %+v", mock.teamID, rep.AuthOnboarding)
+		if rep.AuthOnboarding == nil || rep.AuthOnboarding.TenantID != mock.tenantID {
+			t.Fatalf("expected single_tenant onboarding to fall back to default tenant %q, got %+v", mock.tenantID, rep.AuthOnboarding)
 		}
 	})
 

@@ -22,7 +22,7 @@ func sampleFourLocaleFS() fstest.MapFS {
 				"_meta": {"dir": "ltr", "font_family": "Inter, sans-serif"},
 				"auth.otp.subject": "Your verification code is {code}",
 				"auth.otp.expires": "This code expires in {minutes} minutes for {app_name}.",
-				"team.members.count": {"one": "{count} member", "other": "{count} members"},
+				"tenant.members.count": {"one": "{count} member", "other": "{count} members"},
 				"nested": {
 					"greeting": "Hello {name}"
 				}
@@ -33,7 +33,7 @@ func sampleFourLocaleFS() fstest.MapFS {
 				"_meta": {"dir": "ltr", "font_family": "PingFang SC, sans-serif"},
 				"auth.otp.subject": "您的验证码是 {code}",
 				"auth.otp.expires": "此验证码将在 {minutes} 分钟后失效（{app_name}）。",
-				"team.members.count": {"other": "{count} 位成员"},
+				"tenant.members.count": {"other": "{count} 位成员"},
 				"nested": {
 					"greeting": "你好，{name}"
 				}
@@ -44,7 +44,7 @@ func sampleFourLocaleFS() fstest.MapFS {
 				"_meta": {"dir": "ltr", "font_family": "PingFang HK, sans-serif"},
 				"auth.otp.subject": "您的驗證碼係 {code}",
 				"auth.otp.expires": "此驗證碼將於 {minutes} 分鐘後失效（{app_name}）。",
-				"team.members.count": {"other": "{count} 位成員"},
+				"tenant.members.count": {"other": "{count} 位成員"},
 				"nested": {
 					"greeting": "你好，{name}"
 				}
@@ -55,7 +55,7 @@ func sampleFourLocaleFS() fstest.MapFS {
 				"_meta": {"dir": "ltr", "font_family": "Hiragino Sans, sans-serif"},
 				"auth.otp.subject": "確認コードは {code} です",
 				"auth.otp.expires": "{app_name} のコードは {minutes} 分後に失効します。",
-				"team.members.count": {"other": "{count} 人のメンバー"},
+				"tenant.members.count": {"other": "{count} 人のメンバー"},
 				"nested": {
 					"greeting": "こんにちは、{name} さん"
 				}
@@ -130,7 +130,7 @@ func TestCatalogPluralizationAndMeta(t *testing.T) {
 			"_meta": {"dir": "rtl", "font_family": "Tahoma, sans-serif"},
 			"auth.otp.subject": "OTP {code}",
 			"auth.otp.expires": "{minutes} / {app_name}",
-			"team.members.count": {
+			"tenant.members.count": {
 				"zero": "0 members",
 				"one": "1 member",
 				"two": "2 members",
@@ -148,41 +148,41 @@ func TestCatalogPluralizationAndMeta(t *testing.T) {
 	}
 
 	// English cardinal plurals.
-	if got := cat.TPlural("en-US", "team.members.count", 0); got != "0 members" {
+	if got := cat.TPlural("en-US", "tenant.members.count", 0); got != "0 members" {
 		t.Fatalf("en-US count=0: %q", got)
 	}
-	if got := cat.TPlural("en-US", "team.members.count", 1); got != "1 member" {
+	if got := cat.TPlural("en-US", "tenant.members.count", 1); got != "1 member" {
 		t.Fatalf("en-US count=1: %q", got)
 	}
-	if got := cat.TPlural("en-US", "team.members.count", 5); got != "5 members" {
+	if got := cat.TPlural("en-US", "tenant.members.count", 5); got != "5 members" {
 		t.Fatalf("en-US count=5: %q", got)
 	}
-	if got := cat.TPlural("en-US", "team.members.count", -1); got != "-1 member" {
+	if got := cat.TPlural("en-US", "tenant.members.count", -1); got != "-1 member" {
 		t.Fatalf("en-US count=-1: %q", got)
 	}
 
 	// CJK cardinal plurals ("other").
-	if got := cat.TPlural("zh-CN", "team.members.count", 1); got != "1 位成员" {
+	if got := cat.TPlural("zh-CN", "tenant.members.count", 1); got != "1 位成员" {
 		t.Fatalf("zh-CN count=1: %q", got)
 	}
-	if got := cat.TPlural("ja-JP", "team.members.count", 3); got != "3 人のメンバー" {
+	if got := cat.TPlural("ja-JP", "tenant.members.count", 3); got != "3 人のメンバー" {
 		t.Fatalf("ja-JP count=3: %q", got)
 	}
 
 	// Arabic CLDR 6-form cardinal plurals (zero, one, two, few, many, other).
-	if got := cat.TPlural("ar-SA", "team.members.count", 0); got != "0 members" {
+	if got := cat.TPlural("ar-SA", "tenant.members.count", 0); got != "0 members" {
 		t.Fatalf("ar-SA count=0: %q", got)
 	}
-	if got := cat.TPlural("ar-SA", "team.members.count", 2); got != "2 members" {
+	if got := cat.TPlural("ar-SA", "tenant.members.count", 2); got != "2 members" {
 		t.Fatalf("ar-SA count=2: %q", got)
 	}
-	if got := cat.TPlural("ar-SA", "team.members.count", 5); got != "5 few members" {
+	if got := cat.TPlural("ar-SA", "tenant.members.count", 5); got != "5 few members" {
 		t.Fatalf("ar-SA count=5: %q", got)
 	}
-	if got := cat.TPlural("ar-SA", "team.members.count", 15); got != "15 many members" {
+	if got := cat.TPlural("ar-SA", "tenant.members.count", 15); got != "15 many members" {
 		t.Fatalf("ar-SA count=15: %q", got)
 	}
-	if got := cat.TPlural("ar-SA", "team.members.count", 100); got != "100 other members" {
+	if got := cat.TPlural("ar-SA", "tenant.members.count", 100); got != "100 other members" {
 		t.Fatalf("ar-SA count=100: %q", got)
 	}
 
@@ -400,7 +400,7 @@ func TestCatalogTemplateFuncsExecution(t *testing.T) {
 	}
 
 	// Bound TemplateFuncs in html/template.
-	htmlSrc := `<p>{{ t "auth.otp.subject" "code" .Code }}|{{ tPlural "team.members.count" .Count }}|{{ localizeMoney .Amount .Curr }}|{{ localizeDate .At .TZ }}|{{ localizeDateTime .At .TZ }}|{{ localizeNumber .Total }}</p>`
+	htmlSrc := `<p>{{ t "auth.otp.subject" "code" .Code }}|{{ tPlural "tenant.members.count" .Count }}|{{ localizeMoney .Amount .Curr }}|{{ localizeDate .At .TZ }}|{{ localizeDateTime .At .TZ }}|{{ localizeNumber .Total }}</p>`
 	htmlTpl, err := htmltemplate.New("email").Funcs(cat.TemplateFuncs("zh-CN")).Parse(htmlSrc)
 	if err != nil {
 		t.Fatalf("parse html template: %v", err)
@@ -417,7 +417,7 @@ func TestCatalogTemplateFuncsExecution(t *testing.T) {
 	}
 
 	// Unbound TemplateFuncsWithLocale in text/template.
-	txtSrc := `{{ t .Locale "auth.otp.subject" "code" .Code }} | {{ tPlural .Locale "team.members.count" .Count }} | {{ localizeDate .Locale .At .TZ }}`
+	txtSrc := `{{ t .Locale "auth.otp.subject" "code" .Code }} | {{ tPlural .Locale "tenant.members.count" .Count }} | {{ localizeDate .Locale .At .TZ }}`
 	txtTpl, err := texttemplate.New("txt").Funcs(cat.TemplateFuncsWithLocale()).Parse(txtSrc)
 	if err != nil {
 		t.Fatalf("parse text template: %v", err)

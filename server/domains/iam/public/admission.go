@@ -9,15 +9,15 @@ import (
 
 // Supported customer tenancy topology, invitation delivery, invitation token formats, and auth outcome modes.
 const (
-	// TeamInvitationTokenPrefix is the structured token prefix for team-admin-issued membership invitation tokens.
-	TeamInvitationTokenPrefix = "mc_tinv"
+	// TenantInvitationTokenPrefix is the structured token prefix for tenant-admin-issued membership invitation tokens.
+	TenantInvitationTokenPrefix = "mc_tinv"
 
 	invitationTokenRandomLen = 32
 	invitationTokenCRCLen    = 6
 
-	// TenancyModeSingle operates the deployment as a single shared default team.
+	// TenancyModeSingle operates the deployment as a single shared default tenant.
 	TenancyModeSingle TenancyMode = "single_tenant"
-	// TenancyModeMulti allows users to create and belong to multiple isolated tenant teams.
+	// TenancyModeMulti allows users to create and belong to multiple isolated tenants.
 	TenancyModeMulti TenancyMode = "multi_tenant"
 
 	// InvitationDeliveryModeEmail indicates the invitation link was enqueued for outbound email delivery.
@@ -36,14 +36,14 @@ const (
 	// AuthOutcomeSignupRequired indicates verified email ownership requires explicit pre-signup consent and completion.
 	AuthOutcomeSignupRequired AuthOutcome = "SIGNUP_REQUIRED"
 
-	// SignupTeamModeCreatePersonal provisions a new personal team in multi-tenant mode.
-	SignupTeamModeCreatePersonal SignupTeamMode = "CREATE_PERSONAL"
-	// SignupTeamModeJoinInvitedTeam joins an existing team via a pending team invitation.
-	SignupTeamModeJoinInvitedTeam SignupTeamMode = "JOIN_INVITED_TEAM"
-	// SignupTeamModeBootstrapInstance bootstraps the unique default team in single-tenant mode.
-	SignupTeamModeBootstrapInstance SignupTeamMode = "BOOTSTRAP_INSTANCE"
-	// SignupTeamModeJoinDefaultTeam joins an already-initialized single-tenant default team.
-	SignupTeamModeJoinDefaultTeam SignupTeamMode = "JOIN_DEFAULT_TEAM"
+	// SignupTenantModeCreatePersonal provisions a new personal tenant in multi-tenant mode.
+	SignupTenantModeCreatePersonal SignupTenantMode = "CREATE_PERSONAL"
+	// SignupTenantModeJoinInvitedTenant joins an existing tenant via a pending tenant invitation.
+	SignupTenantModeJoinInvitedTenant SignupTenantMode = "JOIN_INVITED_TENANT"
+	// SignupTenantModeBootstrapInstance bootstraps the unique default tenant in single-tenant mode.
+	SignupTenantModeBootstrapInstance SignupTenantMode = "BOOTSTRAP_INSTANCE"
+	// SignupTenantModeJoinDefaultTenant joins an already-initialized single-tenant default tenant.
+	SignupTenantModeJoinDefaultTenant SignupTenantMode = "JOIN_DEFAULT_TENANT"
 )
 
 // AdmissionPolicy holds the effective customer signup admission switches advertised to clients.
@@ -52,11 +52,11 @@ type AdmissionPolicy struct {
 	OpenSignup bool
 	// WaitlistEnabled reports whether waitlist admission is enabled by an admission extension.
 	WaitlistEnabled bool
-	// AllowTeamInviteSignup allows a valid pending team invitation to create a new customer identity when OpenSignup is false.
-	AllowTeamInviteSignup bool
+	// AllowTenantInviteSignup allows a valid pending tenant invitation to create a new customer identity when OpenSignup is false.
+	AllowTenantInviteSignup bool
 }
 
-// TenancyMode controls whether the deployment runs as a single shared default team or multi-tenant teams.
+// TenancyMode controls whether the deployment runs as a single shared default tenant or multiple isolated tenants.
 type TenancyMode string
 
 // InvitationDeliveryMode reports how an invitation link was delivered to the invitee.
@@ -66,8 +66,8 @@ type InvitationDeliveryMode string
 type SendEmailOTPInput struct {
 	// Email is the target email address for OTP delivery.
 	Email string
-	// TeamInvitationToken is an optional pending team invitation token evaluated during admission checks.
-	TeamInvitationToken string `json:"-"`
+	// TenantInvitationToken is an optional pending tenant invitation token evaluated during admission checks.
+	TenantInvitationToken string `json:"-"`
 	// SignupInviteCode is an optional signup invitation code evaluated by an admission extension.
 	SignupInviteCode string `json:"-"`
 	// ClientIP is the caller IP used for rate limiting and audit logging.
@@ -92,12 +92,12 @@ type VerifyEmailOTPInput struct {
 	Email string
 	// UserDisplayName optionally sets the display name when provisioning a new user.
 	UserDisplayName string
-	// TeamDisplayName optionally sets the initial team name when provisioning a new user.
-	TeamDisplayName string
+	// TenantDisplayName optionally sets the initial tenant name when provisioning a new user.
+	TenantDisplayName string
 	// Code is the one-time passcode submitted by the user.
 	Code string
-	// TeamInvitationToken is an optional pending team invitation token applied upon signup.
-	TeamInvitationToken string `json:"-"`
+	// TenantInvitationToken is an optional pending tenant invitation token applied upon signup.
+	TenantInvitationToken string `json:"-"`
 	// SignupInviteCode is an optional signup invitation code redeemed by an admission extension upon signup.
 	SignupInviteCode string `json:"-"`
 	// ClientIP is the caller IP recorded on the resulting session.
@@ -109,8 +109,8 @@ type VerifyEmailOTPInput struct {
 // AuthOutcome is the typed authentication or signup admission decision returned by customer auth flows.
 type AuthOutcome string
 
-// SignupTeamMode describes how a prospective user's initial team will be provisioned upon signup completion.
-type SignupTeamMode string
+// SignupTenantMode describes how a prospective user's initial tenant will be provisioned upon signup completion.
+type SignupTenantMode string
 
 // LegalDocument describes a server-required legal agreement shown during pre-signup consent.
 type LegalDocument struct {
@@ -162,13 +162,13 @@ type PendingSignup struct {
 	OAuthProvider string
 	// SuggestedDisplayName holds the optional initial display name suggested from OAuth, OTP input, or admission records.
 	SuggestedDisplayName string
-	// SuggestedTeamName holds the optional initial team display name when creating a new team.
-	SuggestedTeamName string
-	// TeamMode describes how the user's initial team will be provisioned.
-	TeamMode SignupTeamMode
-	// InvitedTeamName holds the inviting team's display name when TeamMode is SignupTeamModeJoinInvitedTeam.
-	InvitedTeamName string
-	// InvitedRole holds the inviting role when TeamMode is SignupTeamModeJoinInvitedTeam.
+	// SuggestedTenantName holds the optional initial tenant display name when creating a new tenant.
+	SuggestedTenantName string
+	// TenantMode describes how the user's initial tenant will be provisioned.
+	TenantMode SignupTenantMode
+	// InvitedTenantName holds the inviting tenant's display name when TenantMode is SignupTenantModeJoinInvitedTenant.
+	InvitedTenantName string
+	// InvitedRole holds the inviting role when TenantMode is SignupTenantModeJoinInvitedTenant.
 	InvitedRole Role
 	// Locale holds the resolved BCP-47 locale tag for the pending signup.
 	Locale string
@@ -186,8 +186,8 @@ type CompleteSignupInput struct {
 	SignupTicket string `json:"-"`
 	// DisplayName optionally overrides the user's initial display name.
 	DisplayName string
-	// TeamDisplayName optionally overrides the initial team display name when creating a new team.
-	TeamDisplayName string
+	// TenantDisplayName optionally overrides the initial tenant display name when creating a new tenant.
+	TenantDisplayName string
 	// Locale optionally overrides the user's preferred BCP-47 locale tag.
 	Locale string
 	// AcceptedAgreements lists the explicit legal document types and versions accepted by the caller.
@@ -210,10 +210,10 @@ type LoginResult struct {
 	Outcome AuthOutcome
 	// User holds the authenticated user record when known.
 	User User
-	// Membership holds the active team membership when resolved.
+	// Membership holds the active tenant membership when resolved.
 	Membership *Membership
-	// Teams lists all active memberships belonging to User.
-	Teams []Membership
+	// Tenants lists all active memberships belonging to User.
+	Tenants []Membership
 	// Session holds persisted metadata for the newly created session.
 	Session Session
 	// SessionToken is the raw bearer token issued once for cookie/header transport.
@@ -240,21 +240,21 @@ type UpdateMyProfileInput struct {
 	Locale *string
 }
 
-// ListMyTeamsInput selects a filtered, keyset-paginated page of the caller's team memberships.
-type ListMyTeamsInput struct {
+// ListMyTenantsInput selects a filtered, keyset-paginated page of the caller's tenant memberships.
+type ListMyTenantsInput struct {
 	// ActorID identifies the authenticated customer user.
 	ActorID UserID
-	// Statuses optionally filters memberships by one or more team lifecycle statuses.
-	Statuses []TeamStatus
+	// Statuses optionally filters memberships by one or more tenant lifecycle statuses.
+	Statuses []TenantStatus
 	// PageSize caps the number of returned memberships per page.
 	PageSize int32
 	// PageToken carries an opaque keyset pagination cursor.
 	PageToken string
 }
 
-// ListMyTeamsResult carries a keyset-paginated page of team memberships.
-type ListMyTeamsResult struct {
-	// Items holds the returned team memberships for the current page.
+// ListMyTenantsResult carries a keyset-paginated page of tenant memberships.
+type ListMyTenantsResult struct {
+	// Items holds the returned tenant memberships for the current page.
 	Items []Membership
 	// NextPageToken carries the opaque cursor for fetching the next page, or empty when complete.
 	NextPageToken string
@@ -284,10 +284,10 @@ type ListSessionsResult struct {
 	PrevPageToken string
 }
 
-// ListTeamMembersInput selects a filtered, keyset-paginated page of team members.
-type ListTeamMembersInput struct {
-	// TeamActor identifies the target team and acting user.
-	TeamActor
+// ListTenantMembersInput selects a filtered, keyset-paginated page of tenant members.
+type ListTenantMembersInput struct {
+	// TenantActor identifies the target tenant and acting user.
+	TenantActor
 	// Roles optionally filters members by one or more role names.
 	Roles []Role
 	// Query optionally filters members by display name or email substring.
@@ -298,22 +298,22 @@ type ListTeamMembersInput struct {
 	PageToken string
 }
 
-// ListTeamMembersResult carries a keyset-paginated page of team members.
-type ListTeamMembersResult struct {
-	// Items holds the returned team members for the current page.
-	Items []TeamMember
+// ListTenantMembersResult carries a keyset-paginated page of tenant members.
+type ListTenantMembersResult struct {
+	// Items holds the returned tenant members for the current page.
+	Items []TenantMember
 	// NextPageToken carries the opaque cursor for fetching the next page, or empty when complete.
 	NextPageToken string
 	// PrevPageToken carries the opaque cursor for fetching the previous page, or empty on the first page.
 	PrevPageToken string
 }
 
-// ListTeamInvitationsInput selects a filtered, keyset-paginated page of team invitations.
-type ListTeamInvitationsInput struct {
-	// TeamActor identifies the target team and acting user.
-	TeamActor
+// ListTenantInvitationsInput selects a filtered, keyset-paginated page of tenant invitations.
+type ListTenantInvitationsInput struct {
+	// TenantActor identifies the target tenant and acting user.
+	TenantActor
 	// Statuses optionally filters invitations by one or more lifecycle statuses.
-	Statuses []TeamInvitationStatus
+	Statuses []TenantInvitationStatus
 	// Query optionally filters invitations by invitee email substring.
 	Query string
 	// PageSize caps the number of returned rows.
@@ -322,20 +322,20 @@ type ListTeamInvitationsInput struct {
 	PageToken string
 }
 
-// ListTeamInvitationsResult carries a keyset-paginated page of team invitations.
-type ListTeamInvitationsResult struct {
-	// Items holds the returned team invitations for the current page.
-	Items []TeamInvitation
+// ListTenantInvitationsResult carries a keyset-paginated page of tenant invitations.
+type ListTenantInvitationsResult struct {
+	// Items holds the returned tenant invitations for the current page.
+	Items []TenantInvitation
 	// NextPageToken carries the opaque cursor for fetching the next page, or empty when complete.
 	NextPageToken string
 	// PrevPageToken carries the opaque cursor for fetching the previous page, or empty on the first page.
 	PrevPageToken string
 }
 
-// ListTeamAPIKeysInput selects a filtered, keyset-paginated page of team API keys.
-type ListTeamAPIKeysInput struct {
-	// TeamActor identifies the target team and acting user.
-	TeamActor
+// ListTenantAPIKeysInput selects a filtered, keyset-paginated page of tenant API keys.
+type ListTenantAPIKeysInput struct {
+	// TenantActor identifies the target tenant and acting user.
+	TenantActor
 	// Statuses optionally filters keys by lifecycle status (for example active, revoked, expired).
 	Statuses []string
 	// Query optionally filters keys by name or key prefix substring.
@@ -346,10 +346,10 @@ type ListTeamAPIKeysInput struct {
 	PageToken string
 }
 
-// ListTeamAPIKeysResult carries a keyset-paginated page of team API keys.
-type ListTeamAPIKeysResult struct {
-	// Items holds the returned team API keys for the current page.
-	Items []TeamAPIKey
+// ListTenantAPIKeysResult carries a keyset-paginated page of tenant API keys.
+type ListTenantAPIKeysResult struct {
+	// Items holds the returned tenant API keys for the current page.
+	Items []TenantAPIKey
 	// NextPageToken carries the opaque cursor for fetching the next page, or empty when complete.
 	NextPageToken string
 	// PrevPageToken carries the opaque cursor for fetching the previous page, or empty on the first page.
@@ -362,8 +362,8 @@ type ListPersonalAccessTokensInput struct {
 	UserID UserID
 	// Statuses optionally filters tokens by lifecycle status (for example active, revoked, expired).
 	Statuses []string
-	// ScopedTeamID optionally filters tokens restricted to a single team.
-	ScopedTeamID *TeamID
+	// ScopedTenantID optionally filters tokens restricted to a single tenant.
+	ScopedTenantID *TenantID
 	// Query optionally filters tokens by name or token prefix substring.
 	Query string
 	// PageSize caps the number of returned rows.
@@ -390,78 +390,78 @@ type SessionView struct {
 	Current bool
 }
 
-// CreateTeamInput allocates a team for the authenticated user.
-type CreateTeamInput struct {
+// CreateTenantInput allocates a tenant for the authenticated user.
+type CreateTenantInput struct {
 	// OwnerID identifies the initial OWNER user.
 	OwnerID UserID
-	// Slug is an optional URL-safe identifier for the new team; when empty, it is derived from DisplayName with a collision-resistant suffix.
+	// Slug is an optional URL-safe identifier for the new tenant; when empty, it is derived from DisplayName with a collision-resistant suffix.
 	Slug string
-	// DisplayName is the human-readable team name.
+	// DisplayName is the human-readable tenant name.
 	DisplayName string
 }
 
-// UpdateTeamInput updates mutable profile fields on an existing team.
-type UpdateTeamInput struct {
-	// TeamActor identifies the target team and acting user.
-	TeamActor
-	// DisplayName updates the team display name when non-nil.
+// UpdateTenantInput updates mutable profile fields on an existing tenant.
+type UpdateTenantInput struct {
+	// TenantActor identifies the target tenant and acting user.
+	TenantActor
+	// DisplayName updates the tenant display name when non-nil.
 	DisplayName *string
-	// Slug updates the URL-safe team slug when non-nil.
+	// Slug updates the URL-safe tenant slug when non-nil.
 	Slug *string
 }
 
-// InspectTeamInvitationInput carries an opaque team invitation token and client IP for public preview.
-type InspectTeamInvitationInput struct {
-	// Token is the raw team invitation token presented by the invitee.
+// InspectTenantInvitationInput carries an opaque tenant invitation token and client IP for public preview.
+type InspectTenantInvitationInput struct {
+	// Token is the raw tenant invitation token presented by the invitee.
 	Token string `json:"-"`
 	// ClientIP is the sanitized caller IP used for rate limiting.
 	ClientIP string
 }
 
-// TeamInvitationPreview exposes unauthenticated team invitation metadata without leaking raw invitee PII.
-type TeamInvitationPreview struct {
-	// TeamName is the display name of the inviting team.
-	TeamName string
-	// TeamSlug is the URL-safe slug of the inviting team.
-	TeamSlug string
-	// Role is the team role granted upon acceptance.
+// TenantInvitationPreview exposes unauthenticated tenant invitation metadata without leaking raw invitee PII.
+type TenantInvitationPreview struct {
+	// TenantName is the display name of the inviting tenant.
+	TenantName string
+	// TenantSlug is the URL-safe slug of the inviting tenant.
+	TenantSlug string
+	// Role is the tenant role granted upon acceptance.
 	Role Role
 	// MaskedEmail is the privacy-masked invitee email address.
 	MaskedEmail string
-	// Status is the effective team invitation status (PENDING, ACCEPTED, REVOKED, or EXPIRED).
-	Status TeamInvitationStatus
+	// Status is the effective tenant invitation status (PENDING, ACCEPTED, REVOKED, or EXPIRED).
+	Status TenantInvitationStatus
 	// ExpiresAt records when the invitation expires in UTC.
 	ExpiresAt time.Time
 }
 
-// TeamActor identifies a team and the authenticated user, not an asserted role.
-type TeamActor struct {
-	// TeamID identifies the target team.
-	TeamID TeamID
+// TenantActor identifies a tenant and the authenticated user, not an asserted role.
+type TenantActor struct {
+	// TenantID identifies the target tenant.
+	TenantID TenantID
 	// ActorID identifies the authenticated acting user.
 	ActorID UserID
 }
 
-// TeamMemberInput selects a member within a team for a membership mutation.
-type TeamMemberInput struct {
-	// TeamActor identifies the target team and acting user.
-	TeamActor
+// TenantMemberInput selects a member within a tenant for a membership mutation.
+type TenantMemberInput struct {
+	// TenantActor identifies the target tenant and acting user.
+	TenantActor
 	// UserID identifies the subject member.
 	UserID UserID
 }
 
 // UpdateMemberRoleInput selects a non-owner role.
 type UpdateMemberRoleInput struct {
-	// TeamMemberInput selects the team, acting user, and target member.
-	TeamMemberInput
+	// TenantMemberInput selects the tenant, acting user, and target member.
+	TenantMemberInput
 	// Role is the new non-owner role to assign.
 	Role Role
 }
 
-// CreateTeamInvitationInput requests an email-bound team invitation with a non-owner role.
-type CreateTeamInvitationInput struct {
-	// TeamActor identifies the team and inviting user.
-	TeamActor
+// CreateTenantInvitationInput requests an email-bound tenant invitation with a non-owner role.
+type CreateTenantInvitationInput struct {
+	// TenantActor identifies the tenant and inviting user.
+	TenantActor
 	// Email is the invitee email address.
 	Email string
 	// Role is the role granted if the invitation is accepted.
@@ -470,29 +470,29 @@ type CreateTeamInvitationInput struct {
 	Locale string
 }
 
-// RevokeTeamInvitationInput selects a team invitation in a team the actor manages.
-type RevokeTeamInvitationInput struct {
-	// TeamActor identifies the team and acting user.
-	TeamActor
-	// InvitationID identifies the team invitation to revoke.
-	InvitationID TeamInvitationID
+// RevokeTenantInvitationInput selects a tenant invitation in a tenant the actor manages.
+type RevokeTenantInvitationInput struct {
+	// TenantActor identifies the tenant and acting user.
+	TenantActor
+	// InvitationID identifies the tenant invitation to revoke.
+	InvitationID TenantInvitationID
 }
 
-// ResendTeamInvitationInput selects a pending team invitation in a team the actor manages to rotate and re-dispatch.
-type ResendTeamInvitationInput struct {
-	// TeamActor identifies the team and acting user.
-	TeamActor
-	// InvitationID identifies the pending team invitation to resend.
-	InvitationID TeamInvitationID
+// ResendTenantInvitationInput selects a pending tenant invitation in a tenant the actor manages to rotate and re-dispatch.
+type ResendTenantInvitationInput struct {
+	// TenantActor identifies the tenant and acting user.
+	TenantActor
+	// InvitationID identifies the pending tenant invitation to resend.
+	InvitationID TenantInvitationID
 	// Locale optionally overrides the preferred BCP-47 locale when the invitee is not yet registered.
 	Locale string
 }
 
-// RespondTeamInvitationInput uses the authenticated user's verified email to match a team invitation.
-type RespondTeamInvitationInput struct {
+// RespondTenantInvitationInput uses the authenticated user's verified email to match a tenant invitation.
+type RespondTenantInvitationInput struct {
 	// UserID identifies the responding authenticated user.
 	UserID UserID
-	// Token is the raw team invitation token being accepted or declined.
+	// Token is the raw tenant invitation token being accepted or declined.
 	Token string `json:"-"`
 }
 
@@ -504,10 +504,10 @@ type RegisterWithPasswordInput struct {
 	Password string `json:"-"`
 	// DisplayName optionally sets the user human-readable display name.
 	DisplayName string
-	// TeamDisplayName optionally sets the initial team display name in multi-tenant mode.
-	TeamDisplayName string
-	// TeamInvitationToken is an optional pending team invitation token applied during signup.
-	TeamInvitationToken string `json:"-"`
+	// TenantDisplayName optionally sets the initial tenant display name in multi-tenant mode.
+	TenantDisplayName string
+	// TenantInvitationToken is an optional pending tenant invitation token applied during signup.
+	TenantInvitationToken string `json:"-"`
 	// SignupInviteCode is an optional signup invitation code redeemed by an admission extension during signup.
 	SignupInviteCode string `json:"-"`
 	// Locale is the caller preferred BCP-47 locale tag.
@@ -540,23 +540,23 @@ type ChangePasswordInput struct {
 	RevokeOtherSessions bool
 }
 
-// IssuedTeamInvitation pairs a created or resent team invitation with its delivery mode and optional one-time manual path.
-type IssuedTeamInvitation struct {
-	// Invitation holds the persisted team invitation metadata.
-	Invitation TeamInvitation
+// IssuedTenantInvitation pairs a created or resent tenant invitation with its delivery mode and optional one-time manual path.
+type IssuedTenantInvitation struct {
+	// Invitation holds the persisted tenant invitation metadata.
+	Invitation TenantInvitation
 	// DeliveryMode reports whether the invitation was emailed or returned as a one-time manual link.
 	DeliveryMode InvitationDeliveryMode
 	// ManualInvitePath holds the one-time relative invite acceptance path only when DeliveryMode is InvitationDeliveryModeManualLink.
 	ManualInvitePath string `json:"-"`
 }
 
-// IsTeamInvitationTokenShape validates the checksummed structure of a team-admin-issued membership invitation token.
-func IsTeamInvitationTokenShape(token string) bool {
-	if len(token) != len(TeamInvitationTokenPrefix)+1+invitationTokenRandomLen+invitationTokenCRCLen {
+// IsTenantInvitationTokenShape validates the checksummed structure of a tenant-admin-issued membership invitation token.
+func IsTenantInvitationTokenShape(token string) bool {
+	if len(token) != len(TenantInvitationTokenPrefix)+1+invitationTokenRandomLen+invitationTokenCRCLen {
 		return false
 	}
 	prefix, ok := crypto.VerifyStructuredTokenCRC32(token)
-	return ok && prefix == TeamInvitationTokenPrefix
+	return ok && prefix == TenantInvitationTokenPrefix
 }
 
 // Valid reports whether m is a supported tenancy mode.
@@ -569,10 +569,10 @@ func (m InvitationDeliveryMode) Valid() bool {
 	return m == InvitationDeliveryModeEmail || m == InvitationDeliveryModeManualLink
 }
 
-// Valid reports whether m is a supported signup team provisioning mode.
-func (m SignupTeamMode) Valid() bool {
-	return m == SignupTeamModeCreatePersonal ||
-		m == SignupTeamModeJoinInvitedTeam ||
-		m == SignupTeamModeBootstrapInstance ||
-		m == SignupTeamModeJoinDefaultTeam
+// Valid reports whether m is a supported signup tenant provisioning mode.
+func (m SignupTenantMode) Valid() bool {
+	return m == SignupTenantModeCreatePersonal ||
+		m == SignupTenantModeJoinInvitedTenant ||
+		m == SignupTenantModeBootstrapInstance ||
+		m == SignupTenantModeJoinDefaultTenant
 }

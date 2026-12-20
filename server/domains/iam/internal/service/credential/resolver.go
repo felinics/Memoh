@@ -32,7 +32,7 @@ func credentialCacheKey(kind authctx.CredentialKind, digest []byte) string {
 	return credentialCacheKeyPrefix + string(kind) + ":" + hex.EncodeToString(digest)
 }
 
-// ResolveCredential authenticates credentials and resolves current team authorization in a single read path,
+// ResolveCredential authenticates credentials and resolves current tenant authorization in a single read path,
 // using only a short-lived NegativeCache to shed repeated invalid-token traffic.
 func (s *Service) ResolveCredential(ctx context.Context, in public.CredentialRequest) (authctx.AuthContext, error) {
 	ac, _, err := s.resolveCredentialWithCache(ctx, in)
@@ -56,8 +56,8 @@ func (s *Service) resolveCredentialWithCache(ctx context.Context, in public.Cred
 		cacheMissing bool
 		err          error
 	)
-	if in.Kind == authctx.CredentialTeamAPIKey {
-		ac, cacheMissing, err = s.resolveTeamKey(ctx, in, digest)
+	if in.Kind == authctx.CredentialTenantAPIKey {
+		ac, cacheMissing, err = s.resolveTenantKey(ctx, in, digest)
 	} else {
 		ac, cacheMissing, err = s.resolveUserCredential(ctx, in, digest)
 	}
@@ -76,7 +76,7 @@ func (s *Service) validateCredentialRequestShape(in public.CredentialRequest) er
 		if !public.IsSessionTokenShape(in.Token) {
 			return invalidCredential()
 		}
-	case authctx.CredentialPAT, authctx.CredentialTeamAPIKey:
+	case authctx.CredentialPAT, authctx.CredentialTenantAPIKey:
 		if public.MachineCredentialKind(in.Token) != in.Kind {
 			return invalidCredential()
 		}
@@ -96,7 +96,7 @@ func normalizeCredentialResolveError(err error) error {
 		return nil
 	}
 	if shared.HasCode(err, public.CodeSessionNotFound) || shared.HasCode(err, public.CodeKeyNotFound) ||
-		shared.HasCode(err, public.CodeUserNotFound) || shared.HasCode(err, public.CodeUserInactive) || shared.HasCode(err, public.CodeTeamNotFound) {
+		shared.HasCode(err, public.CodeUserNotFound) || shared.HasCode(err, public.CodeUserInactive) || shared.HasCode(err, public.CodeTenantNotFound) {
 		return invalidCredential()
 	}
 	if !shared.HasCode(err, authctx.CodeInvalidToken) {
@@ -105,8 +105,8 @@ func normalizeCredentialResolveError(err error) error {
 	return err
 }
 
-// ResolveAccess verifies an inbound bearer credential and optional team scope / required permissions
-// for trusted :9090 data-plane gateways without exposing raw secrets or permitting confused-deputy team leaks.
+// ResolveAccess verifies an inbound bearer credential and optional tenant scope / required permissions
+// for trusted :9090 data-plane gateways without exposing raw secrets or permitting confused-deputy tenant leaks.
 func (s *Service) ResolveAccess(ctx context.Context, in ports.ResolveAccessInput) (ports.ResolveAccessResult, error) {
 	start := time.Now()
 	token, kind, recognized, err := parseAccessTokenKind(in.BearerToken, in.CredentialKind)
@@ -120,10 +120,10 @@ func (s *Service) ResolveAccess(ctx context.Context, in ports.ResolveAccessInput
 	}
 
 	ac, negativeHit, err := s.resolveCredentialWithCache(ctx, public.CredentialRequest{
-		Token:        token,
-		Kind:         kind,
-		TeamID:       in.TeamID.UUID(),
-		TeamSupplied: in.TeamSupplied,
+		Token:          token,
+		Kind:           kind,
+		TenantID:       in.TenantID.UUID(),
+		TenantSupplied: in.TenantSupplied,
 	})
 	cachePath := metrics.AccessCacheDBLookup
 	if negativeHit {
@@ -147,12 +147,12 @@ func classifyResolveAccessOutcome(res ports.ResolveAccessResult, ac authctx.Auth
 	if res.Allowed {
 		return metrics.AccessOutcomeAllowed
 	}
-	if in.TeamSupplied {
-		if ac.TeamID != in.TeamID.UUID() {
-			return metrics.AccessOutcomeTeamMismatch
+	if in.TenantSupplied {
+		if ac.TenantID != in.TenantID.UUID() {
+			return metrics.AccessOutcomeTenantMismatch
 		}
-		if ac.TeamSuspended || res.TeamStatus != string(public.TeamActive) {
-			return metrics.AccessOutcomeTeamSuspended
+		if ac.TenantSuspended || res.TenantStatus != string(public.TenantActive) {
+			return metrics.AccessOutcomeTenantSuspended
 		}
 	}
 	return metrics.AccessOutcomePermDenied
@@ -172,8 +172,8 @@ func parseAccessTokenKind(bearerToken, rawKind string) (string, authctx.Credenti
 			return token, authctx.CredentialSession, true, nil
 		case string(authctx.CredentialPAT):
 			return token, authctx.CredentialPAT, true, nil
-		case string(authctx.CredentialTeamAPIKey):
-			return token, authctx.CredentialTeamAPIKey, true, nil
+		case string(authctx.CredentialTenantAPIKey):
+			return token, authctx.CredentialTenantAPIKey, true, nil
 		default:
 			return "", "", false, domain.FieldError("credential_kind", apperr.ViolationInvalidEnum, "unsupported credential_kind")
 		}
@@ -193,8 +193,8 @@ func buildResolveAccessResult(ac authctx.AuthContext, in ports.ResolveAccessInpu
 		perms = append(perms, string(p))
 	}
 	userStatus, actorID := resolveAccessActorMeta(ac)
-	teamID, teamStatus := resolveAccessTeamMeta(ac)
-	allowed := accessAllowed(ac, in, teamStatus)
+	tenantID, tenantStatus := resolveAccessTenantMeta(ac)
+	allowed := accessAllowed(ac, in, tenantStatus)
 
 	var ttl int32
 	if allowed {
@@ -207,9 +207,9 @@ func buildResolveAccessResult(ac authctx.AuthContext, in ports.ResolveAccessInpu
 		CredentialKind:  ac.CredentialKind,
 		CredentialID:    ac.CredentialID,
 		ActorID:         actorID,
-		TeamID:          teamID,
+		TenantID:        tenantID,
 		UserStatus:      userStatus,
-		TeamStatus:      teamStatus,
+		TenantStatus:    tenantStatus,
 		Permissions:     perms,
 		CacheTTLSeconds: ttl,
 	}
@@ -222,22 +222,22 @@ func resolveAccessActorMeta(ac authctx.AuthContext) (string, string) {
 	if ac.CredentialKind == authctx.CredentialSession || ac.CredentialKind == authctx.CredentialPAT {
 		return string(public.UserActive), public.FormatUserID(ac.ActorID)
 	}
-	return "", public.FormatTeamAPIKeyID(ac.ActorID)
+	return "", public.FormatTenantAPIKeyID(ac.ActorID)
 }
 
-func resolveAccessTeamMeta(ac authctx.AuthContext) (string, string) {
-	if ac.TeamID == uuid.Nil() {
+func resolveAccessTenantMeta(ac authctx.AuthContext) (string, string) {
+	if ac.TenantID == uuid.Nil() {
 		return "", ""
 	}
-	teamStatus := ac.TeamStatus
-	if teamStatus == "" {
-		teamStatus = string(public.TeamActive)
+	tenantStatus := ac.TenantStatus
+	if tenantStatus == "" {
+		tenantStatus = string(public.TenantActive)
 	}
-	return public.TeamIDFromUUID(ac.TeamID).String(), teamStatus
+	return public.TenantIDFromUUID(ac.TenantID).String(), tenantStatus
 }
 
-func accessAllowed(ac authctx.AuthContext, in ports.ResolveAccessInput, teamStatus string) bool {
-	if in.TeamSupplied && (ac.TeamID != in.TeamID.UUID() || ac.TeamSuspended || teamStatus != string(public.TeamActive)) {
+func accessAllowed(ac authctx.AuthContext, in ports.ResolveAccessInput, tenantStatus string) bool {
+	if in.TenantSupplied && (ac.TenantID != in.TenantID.UUID() || ac.TenantSuspended || tenantStatus != string(public.TenantActive)) {
 		return false
 	}
 	for _, rawPerm := range in.RequiredPermissions {
@@ -249,37 +249,37 @@ func accessAllowed(ac authctx.AuthContext, in ports.ResolveAccessInput, teamStat
 	return true
 }
 
-func (s *Service) resolveTeamKey(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (authctx.AuthContext, bool, error) {
+func (s *Service) resolveTenantKey(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (authctx.AuthContext, bool, error) {
 	now := s.clock.Now()
-	resolved, cacheMissing, err := s.lookupTeamAPIKey(ctx, in, digest)
+	resolved, cacheMissing, err := s.lookupTenantAPIKey(ctx, in, digest)
 	if err != nil {
 		return authctx.AuthContext{}, cacheMissing, err
 	}
 	allowedEnv := s.policy.ActiveCredentialEnvironment()
 	if (allowedEnv != "" && resolved.Key.Environment != allowedEnv) ||
-		resolved.TeamStatus != public.TeamActive ||
-		resolved.TeamSuspended ||
+		resolved.TenantStatus != public.TenantActive ||
+		resolved.TenantSuspended ||
 		!domain.CredentialLive(now, resolved.Key.ExpiresAt, resolved.Key.GraceEndsAt, resolved.Key.RevokedAt) {
-		// Irreversibly revoked keys may be shed locally across replicas without risking stale denials on team unsuspend.
+		// Irreversibly revoked keys may be shed locally across replicas without risking stale denials on tenant unsuspend.
 		return authctx.AuthContext{}, resolved.Key.RevokedAt != nil, invalidCredential()
 	}
-	keyWireID := public.FormatTeamAPIKeyID(resolved.Key.ID)
+	keyWireID := public.FormatTenantAPIKeyID(resolved.Key.ID)
 	ac := authctx.AuthContext{
 		Plane:          authctx.PlaneMachine,
 		CredentialKind: in.Kind,
 		CredentialID:   keyWireID,
 		ActorID:        resolved.Key.ID,
-		TeamID:         resolved.Key.TeamID.UUID(),
+		TenantID:       resolved.Key.TenantID.UUID(),
 		Permissions:    domain.IntersectPermissions(s.policy.RolePermissions(public.RoleOwner), resolved.Key.Scopes),
 	}
 	if touchDue(resolved.Key.LastUsedAt, now) && s.lastUsed.allow(digest, now) {
-		if touchErr := s.tx.WithinTeamTx(ctx, resolved.Key.TeamID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-			_, touchInnerErr := s.teamAPIKeys.TouchTeamAPIKey(txCtx, tx, resolved.Key.TeamID, resolved.Key.ID, now, now.Add(-credentialTouchWindow))
+		if touchErr := s.tx.WithinTenantTx(ctx, resolved.Key.TenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+			_, touchInnerErr := s.tenantAPIKeys.TouchTenantAPIKey(txCtx, tx, resolved.Key.TenantID, resolved.Key.ID, now, now.Add(-credentialTouchWindow))
 			return touchInnerErr
 		}); touchErr != nil && s.logger != nil {
-			s.logger.DebugContext(ctx, "credential_touch_team_api_key_failed",
+			s.logger.DebugContext(ctx, "credential_touch_tenant_api_key_failed",
 				slog.String("credential_id", keyWireID),
-				slog.String("team_id", resolved.Key.TeamID.String()),
+				slog.String("tenant_id", resolved.Key.TenantID.String()),
 				slog.String("error", touchErr.Error()),
 			)
 		}
@@ -287,44 +287,44 @@ func (s *Service) resolveTeamKey(ctx context.Context, in public.CredentialReques
 	return ac, false, nil
 }
 
-func (s *Service) lookupTeamAPIKey(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (ports.ResolvedTeamAPIKey, bool, error) {
-	if in.TeamSupplied && in.TeamID != uuid.Nil() {
-		var resolved ports.ResolvedTeamAPIKey
-		teamID := public.TeamIDFromUUID(in.TeamID)
-		err := db.SingleTeamRead(ctx, s.tx, in.TeamID, func(txCtx context.Context, tx db.Reader) error {
+func (s *Service) lookupTenantAPIKey(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (ports.ResolvedTenantAPIKey, bool, error) {
+	if in.TenantSupplied && in.TenantID != uuid.Nil() {
+		var resolved ports.ResolvedTenantAPIKey
+		tenantID := public.TenantIDFromUUID(in.TenantID)
+		err := db.SingleTenantRead(ctx, s.tx, in.TenantID, func(txCtx context.Context, tx db.Reader) error {
 			var readErr error
-			resolved, readErr = s.teamAPIKeys.ResolveTeamAPIKey(txCtx, tx, teamID, digest[:])
+			resolved, readErr = s.tenantAPIKeys.ResolveTenantAPIKey(txCtx, tx, tenantID, digest[:])
 			return readErr
 		})
 		if err != nil {
-			// Do not negative-cache globally when a mismatched team header misses a scoped key.
-			return ports.ResolvedTeamAPIKey{}, false, err
+			// Do not negative-cache globally when a mismatched tenant header misses a scoped key.
+			return ports.ResolvedTenantAPIKey{}, false, err
 		}
 		return resolved, false, nil
 	}
-	var key public.TeamAPIKey
+	var key public.TenantAPIKey
 	if err := s.sessions.WithinGlobalRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		var getErr error
-		key, getErr = s.teamAPIKeys.GetTeamAPIKeyByHash(txCtx, r, digest[:])
+		key, getErr = s.tenantAPIKeys.GetTenantAPIKeyByHash(txCtx, r, digest[:])
 		return getErr
 	}); err != nil {
-		return ports.ResolvedTeamAPIKey{}, shared.HasCode(err, public.CodeKeyNotFound), err
+		return ports.ResolvedTenantAPIKey{}, shared.HasCode(err, public.CodeKeyNotFound), err
 	}
-	var team public.Team
-	if err := db.SingleTeamRead(ctx, s.tx, key.TeamID.UUID(), func(txCtx context.Context, tx db.Reader) error {
+	var tenant public.Tenant
+	if err := db.SingleTenantRead(ctx, s.tx, key.TenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
 		var readErr error
-		team, readErr = s.teams.GetTeamByID(txCtx, tx, key.TeamID)
+		tenant, readErr = s.tenants.GetTenantByID(txCtx, tx, key.TenantID)
 		return readErr
 	}); err != nil {
-		return ports.ResolvedTeamAPIKey{}, false, err
+		return ports.ResolvedTenantAPIKey{}, false, err
 	}
-	return ports.ResolvedTeamAPIKey{Key: key, TeamStatus: team.Status, TeamSuspended: team.IsSuspended()}, false, nil
+	return ports.ResolvedTenantAPIKey{Key: key, TenantStatus: tenant.Status, TenantSuspended: tenant.IsSuspended()}, false, nil
 }
 
 func (s *Service) resolveUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (authctx.AuthContext, bool, error) {
 	now := s.clock.Now()
-	teamSupplied := in.TeamSupplied && in.TeamID != uuid.Nil()
-	row, err := s.lookupUserCredential(ctx, in, digest, teamSupplied)
+	tenantSupplied := in.TenantSupplied && in.TenantID != uuid.Nil()
+	row, err := s.lookupUserCredential(ctx, in, digest, tenantSupplied)
 	if err != nil {
 		missing := shared.HasCode(err, public.CodeSessionNotFound) || shared.HasCode(err, public.CodeKeyNotFound)
 		return authctx.AuthContext{}, missing, err
@@ -350,15 +350,15 @@ func (s *Service) resolveUserCredential(ctx context.Context, in public.Credentia
 	} else {
 		ac.Plane = authctx.PlaneMachine
 		accountPerms := s.policy.AccountPerms()
-		if row.ScopedTeamID != nil {
-			// Team-scoped PATs are confined to one team and must never acquire cross-team
+		if row.ScopedTenantID != nil {
+			// Tenant-scoped PATs are confined to one tenant and must never acquire cross-tenant
 			// or account-wide AccountPerms beyond read-only self-inspection.
 			accountPerms = []authctx.Permission{authctx.SelfRead}
 		}
 		ac.Permissions = domain.IntersectPermissions(accountPerms, row.Scopes)
 	}
-	if teamSupplied {
-		s.applyTeamScopeToAuthContext(&ac, in, row)
+	if tenantSupplied {
+		s.applyTenantScopeToAuthContext(&ac, in, row)
 	}
 	if touchDue(row.LastUsedAt, now) && s.lastUsed.allow(digest, now) {
 		s.touchUserCredential(ctx, in.Kind, row.UserID, row.ID, now)
@@ -366,16 +366,16 @@ func (s *Service) resolveUserCredential(ctx context.Context, in public.Credentia
 	return ac, false, nil
 }
 
-func (s *Service) lookupUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte, teamSupplied bool) (ports.ResolvedUserCredential, error) {
+func (s *Service) lookupUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte, tenantSupplied bool) (ports.ResolvedUserCredential, error) {
 	var row ports.ResolvedUserCredential
-	if teamSupplied {
-		teamID := public.TeamIDFromUUID(in.TeamID)
-		err := db.SingleTeamRead(ctx, s.tx, in.TeamID, func(txCtx context.Context, tx db.Reader) error {
+	if tenantSupplied {
+		tenantID := public.TenantIDFromUUID(in.TenantID)
+		err := db.SingleTenantRead(ctx, s.tx, in.TenantID, func(txCtx context.Context, tx db.Reader) error {
 			var readErr error
 			if in.Kind == authctx.CredentialSession {
-				row, readErr = s.sessionRepo.ResolveSessionWithTeam(txCtx, tx, teamID, digest[:])
+				row, readErr = s.sessionRepo.ResolveSessionWithTenant(txCtx, tx, tenantID, digest[:])
 			} else {
-				row, readErr = s.pats.ResolvePATWithTeam(txCtx, tx, teamID, digest[:])
+				row, readErr = s.pats.ResolvePATWithTenant(txCtx, tx, tenantID, digest[:])
 			}
 			return readErr
 		})
@@ -400,14 +400,14 @@ func (s *Service) readGlobal(ctx context.Context, fn func(context.Context, db.Gl
 	return s.sessions.WithinGlobalRead(ctx, fn)
 }
 
-func (s *Service) applyTeamScopeToAuthContext(ac *authctx.AuthContext, in public.CredentialRequest, row ports.ResolvedUserCredential) {
-	if !s.canBindTeamScope(in, row) {
+func (s *Service) applyTenantScopeToAuthContext(ac *authctx.AuthContext, in public.CredentialRequest, row ports.ResolvedUserCredential) {
+	if !s.canBindTenantScope(in, row) {
 		return
 	}
-	ac.TeamID = in.TeamID
-	ac.TeamStatus = string(row.TeamStatus)
-	ac.TeamSuspended = row.TeamSuspended
-	perms := s.resolveTeamPermissions(in, row)
+	ac.TenantID = in.TenantID
+	ac.TenantStatus = string(row.TenantStatus)
+	ac.TenantSuspended = row.TenantSuspended
+	perms := s.resolveTenantPermissions(in, row)
 	for _, p := range perms {
 		if !slices.Contains(ac.Permissions, p) {
 			ac.Permissions = append(ac.Permissions, p)
@@ -415,22 +415,22 @@ func (s *Service) applyTeamScopeToAuthContext(ac *authctx.AuthContext, in public
 	}
 }
 
-func (s *Service) canBindTeamScope(in public.CredentialRequest, row ports.ResolvedUserCredential) bool {
-	if row.ScopedTeamID != nil && in.TeamID != row.ScopedTeamID.UUID() {
+func (s *Service) canBindTenantScope(in public.CredentialRequest, row ports.ResolvedUserCredential) bool {
+	if row.ScopedTenantID != nil && in.TenantID != row.ScopedTenantID.UUID() {
 		return false
 	}
-	restore := in.RestoreTeam && in.Kind == authctx.CredentialSession && !row.TeamSuspended
-	suspendedLifeline := row.TeamStatus == public.TeamActive && row.TeamSuspended && in.Kind == authctx.CredentialSession
-	teamVisible := (row.TeamStatus == public.TeamActive && !row.TeamSuspended) || suspendedLifeline || (restore && row.TeamStatus == public.TeamPendingDeletion)
-	return teamVisible && s.policy.ValidTeamRole(row.TeamRole) && (!restore || s.policy.IsOwnerRole(row.TeamRole))
+	restore := in.RestoreTenant && in.Kind == authctx.CredentialSession && !row.TenantSuspended
+	suspendedLifeline := row.TenantStatus == public.TenantActive && row.TenantSuspended && in.Kind == authctx.CredentialSession
+	tenantVisible := (row.TenantStatus == public.TenantActive && !row.TenantSuspended) || suspendedLifeline || (restore && row.TenantStatus == public.TenantPendingDeletion)
+	return tenantVisible && s.policy.ValidTenantRole(row.TenantRole) && (!restore || s.policy.IsOwnerRole(row.TenantRole))
 }
 
-func (s *Service) resolveTeamPermissions(in public.CredentialRequest, row ports.ResolvedUserCredential) []authctx.Permission {
-	perms := s.policy.RolePermissions(row.TeamRole)
+func (s *Service) resolveTenantPermissions(in public.CredentialRequest, row ports.ResolvedUserCredential) []authctx.Permission {
+	perms := s.policy.RolePermissions(row.TenantRole)
 	switch {
-	case in.RestoreTeam && in.Kind == authctx.CredentialSession && row.TeamStatus == public.TeamPendingDeletion && !row.TeamSuspended:
-		perms = []authctx.Permission{public.PermTeamDelete}
-	case row.TeamSuspended && in.Kind == authctx.CredentialSession:
+	case in.RestoreTenant && in.Kind == authctx.CredentialSession && row.TenantStatus == public.TenantPendingDeletion && !row.TenantSuspended:
+		perms = []authctx.Permission{public.PermTenantDelete}
+	case row.TenantSuspended && in.Kind == authctx.CredentialSession:
 		perms = s.policy.FilterSuspendedLifeline(perms)
 	}
 	if in.Kind == authctx.CredentialPAT {
@@ -439,23 +439,23 @@ func (s *Service) resolveTeamPermissions(in public.CredentialRequest, row ports.
 	return perms
 }
 
-func (s *Service) currentTeamRole(ctx context.Context, userID public.UserID, teamID public.TeamID) (public.Role, error) {
-	if s.tx == nil || s.teams == nil || s.teamMembers == nil {
-		return "", shared.NotConfigured("team membership reader")
+func (s *Service) currentTenantRole(ctx context.Context, userID public.UserID, tenantID public.TenantID) (public.Role, error) {
+	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+		return "", shared.NotConfigured("tenant membership reader")
 	}
 	var role public.Role
-	err := s.tx.WithinTeamRead(ctx, teamID.UUID(), func(txCtx context.Context, tx db.Reader) error {
-		team, err := s.teams.GetTeamByID(txCtx, tx, teamID)
-		if shared.HasCode(err, public.CodeTeamNotFound) {
+	err := s.tx.WithinTenantRead(ctx, tenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
+		tenant, err := s.tenants.GetTenantByID(txCtx, tx, tenantID)
+		if shared.HasCode(err, public.CodeTenantNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if team.Status != public.TeamActive || team.IsSuspended() {
+		if tenant.Status != public.TenantActive || tenant.IsSuspended() {
 			return nil
 		}
-		member, err := s.teamMembers.GetTeamMember(txCtx, tx, teamID, userID)
+		member, err := s.tenantMembers.GetTenantMember(txCtx, tx, tenantID, userID)
 		if shared.HasCode(err, public.CodeMemberNotFound) {
 			return nil
 		}
@@ -506,8 +506,8 @@ func (s *Service) hasCredentialPort(kind authctx.CredentialKind) bool {
 		return s.sessionRepo != nil
 	case authctx.CredentialPAT:
 		return s.pats != nil
-	case authctx.CredentialTeamAPIKey:
-		return s.teamAPIKeys != nil && s.teams != nil
+	case authctx.CredentialTenantAPIKey:
+		return s.tenantAPIKeys != nil && s.tenants != nil
 	default:
 		return false
 	}

@@ -13,7 +13,7 @@ const binaryHygieneRequireIntegrationEnv = "MEMOH_REQUIRE_INTEGRATION"
 
 var ossBannedDevSymbolPatterns = []string{
 	"SeedDev",
-	"UpsertSeedTeam",
+	"UpsertSeedTenant",
 	"parseDevCustomerToken",
 	"parseDevStaffToken",
 	"AllowDevSessionBypass",

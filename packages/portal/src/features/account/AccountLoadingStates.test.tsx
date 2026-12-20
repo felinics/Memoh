@@ -30,7 +30,7 @@ const mocks = vi.hoisted(() => ({
   unlinkOAuthIdentity: vi.fn<(req: unknown) => Promise<unknown>>(),
   listSessions: vi.fn<(req: unknown) => Promise<unknown>>(),
   listPersonalAccessTokens: vi.fn<(req: unknown) => Promise<unknown>>(),
-  inspectTeamInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
+  inspectTenantInvitation: vi.fn<(req: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -50,8 +50,8 @@ vi.mock('#shared/api/clients', () => ({
   credentialClient: {
     listPersonalAccessTokens: mocks.listPersonalAccessTokens,
   },
-  teamClient: {
-    inspectTeamInvitation: mocks.inspectTeamInvitation,
+  tenantClient: {
+    inspectTenantInvitation: mocks.inspectTenantInvitation,
   },
 }));
 
@@ -246,9 +246,9 @@ describe('Account and InvitePage loading states', () => {
   });
 
   it('waits for meQuery on InvitePage so signed-in users never flash the Sign in CTA', async () => {
-    mocks.inspectTeamInvitation.mockResolvedValue({
-      teamName: 'Acme Corp',
-      teamSlug: 'acme',
+    mocks.inspectTenantInvitation.mockResolvedValue({
+      tenantName: 'Acme Corp',
+      tenantSlug: 'acme',
       role: 'MEMBER',
       status: 'PENDING',
       maskedEmail: 'a***@example.com',

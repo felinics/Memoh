@@ -76,7 +76,7 @@ func TestKernelNamesForbidsMemohDevLiteral(t *testing.T) {
 			t.Errorf("expected findForbiddenKernelStringLiteral(%q) to be rejected", bad)
 		}
 	}
-	for _, allowed := range []string{"X-Memoh-Team-ID", "X-Memoh-Internal-Token", "github.com/felinics/memoh/v2/server/kernel/storage", "memoh.crypto.keyring.v1"} {
+	for _, allowed := range []string{"X-Memoh-Tenant-ID", "X-Memoh-Internal-Token", "github.com/felinics/memoh/v2/server/kernel/storage", "memoh.crypto.keyring.v1"} {
 		if term, forbidden := findForbiddenKernelStringLiteral(allowed); forbidden {
 			t.Errorf("findForbiddenKernelStringLiteral(%q) = (%q, true), want allowed", allowed, term)
 		}

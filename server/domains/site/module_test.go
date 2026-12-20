@@ -38,9 +38,9 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	prov := telemetrytest.NewProviders(t)
 
 	dynamicAdmission := site.AdmissionState{
-		OpenSignup:            false,
-		WaitlistEnabled:       true,
-		AllowTeamInviteSignup: true,
+		OpenSignup:              false,
+		WaitlistEnabled:         true,
+		AllowTenantInviteSignup: true,
 	}
 	cfg := site.DefaultConfig()
 	cfg.AuthMethods = []string{"email_otp", "passkey", "email_otp"}
@@ -99,7 +99,7 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	if msg.GetCellId() != "" {
 		t.Fatalf("CellId = %q, want empty in standalone OSS mode", msg.GetCellId())
 	}
-	if msg.GetCapabilities().GetOpenSignup() || !msg.GetCapabilities().GetWaitlistEnabled() || !msg.GetCapabilities().GetAllowTeamInviteSignup() {
+	if msg.GetCapabilities().GetOpenSignup() || !msg.GetCapabilities().GetWaitlistEnabled() || !msg.GetCapabilities().GetAllowTenantInviteSignup() {
 		t.Fatalf("unexpected dynamic admission switches: %+v", msg.GetCapabilities())
 	}
 	wantAuth := []string{"email_otp", "passkey"}
@@ -120,15 +120,15 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 
 	// Dynamic admission change reflects immediately on subsequent calls.
 	dynamicAdmission = site.AdmissionState{
-		OpenSignup:            true,
-		WaitlistEnabled:       false,
-		AllowTeamInviteSignup: false,
+		OpenSignup:              true,
+		WaitlistEnabled:         false,
+		AllowTenantInviteSignup: false,
 	}
 	directMeta, err := mod.GetSiteMeta(t.Context())
 	if err != nil {
 		t.Fatalf("Module.GetSiteMeta failed: %v", err)
 	}
-	if !directMeta.Capabilities.OpenSignup || directMeta.Capabilities.WaitlistEnabled || directMeta.Capabilities.AllowTeamInviteSignup {
+	if !directMeta.Capabilities.OpenSignup || directMeta.Capabilities.WaitlistEnabled || directMeta.Capabilities.AllowTenantInviteSignup {
 		t.Fatalf("unexpected updated dynamic admission switches: %+v", directMeta.Capabilities)
 	}
 
@@ -147,14 +147,14 @@ func TestSiteModulePreservesEmptyAuthMethodsAndExposesTenancyAdmissionSetup(t *t
 	cfg.TenancyMode = sitepub.TenancyModeSingle
 	cfg.OpenSignup = false
 	cfg.WaitlistEnabled = false
-	cfg.AllowTeamInviteSignup = true
+	cfg.AllowTenantInviteSignup = true
 
 	needsSetup := true
 	var setupErr error
 	dynamicAdmission := site.AdmissionState{
-		OpenSignup:            false,
-		WaitlistEnabled:       false,
-		AllowTeamInviteSignup: true,
+		OpenSignup:              false,
+		WaitlistEnabled:         false,
+		AllowTenantInviteSignup: true,
 	}
 
 	mod := site.New(cfg, site.Dependencies{
@@ -177,9 +177,9 @@ func TestSiteModulePreservesEmptyAuthMethodsAndExposesTenancyAdmissionSetup(t *t
 	if caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_SINGLE {
 		t.Fatalf("TenancyMode = %v, want TENANCY_MODE_SINGLE", caps.GetTenancyMode())
 	}
-	if caps.GetOpenSignup() || caps.GetWaitlistEnabled() || !caps.GetAllowTeamInviteSignup() {
-		t.Fatalf("unexpected initial admission switches: open=%v waitlist=%v team_invite=%v",
-			caps.GetOpenSignup(), caps.GetWaitlistEnabled(), caps.GetAllowTeamInviteSignup())
+	if caps.GetOpenSignup() || caps.GetWaitlistEnabled() || !caps.GetAllowTenantInviteSignup() {
+		t.Fatalf("unexpected initial admission switches: open=%v waitlist=%v tenant_invite=%v",
+			caps.GetOpenSignup(), caps.GetWaitlistEnabled(), caps.GetAllowTenantInviteSignup())
 	}
 	if !caps.GetNeedsInitialSetup() {
 		t.Fatal("expected NeedsInitialSetup=true before initialization")
@@ -188,9 +188,9 @@ func TestSiteModulePreservesEmptyAuthMethodsAndExposesTenancyAdmissionSetup(t *t
 	// Flip dynamic resolvers to verify live orthogonal updates.
 	needsSetup = false
 	dynamicAdmission = site.AdmissionState{
-		OpenSignup:            false,
-		WaitlistEnabled:       true,
-		AllowTeamInviteSignup: false,
+		OpenSignup:              false,
+		WaitlistEnabled:         true,
+		AllowTenantInviteSignup: false,
 	}
 	resp2, err := cli.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
 	msg2 := rpckittest.Must(t, resp2, err)
@@ -198,9 +198,9 @@ func TestSiteModulePreservesEmptyAuthMethodsAndExposesTenancyAdmissionSetup(t *t
 	if caps2.GetNeedsInitialSetup() {
 		t.Fatal("expected NeedsInitialSetup=false after initialization")
 	}
-	if caps2.GetOpenSignup() || !caps2.GetWaitlistEnabled() || caps2.GetAllowTeamInviteSignup() {
-		t.Fatalf("expected dynamic waitlist=true team_invite=false, got open=%v waitlist=%v team_invite=%v",
-			caps2.GetOpenSignup(), caps2.GetWaitlistEnabled(), caps2.GetAllowTeamInviteSignup())
+	if caps2.GetOpenSignup() || !caps2.GetWaitlistEnabled() || caps2.GetAllowTenantInviteSignup() {
+		t.Fatalf("expected dynamic waitlist=true tenant_invite=false, got open=%v waitlist=%v tenant_invite=%v",
+			caps2.GetOpenSignup(), caps2.GetWaitlistEnabled(), caps2.GetAllowTenantInviteSignup())
 	}
 
 	// Error from NeedsInitialSetup propagates fail-closed.

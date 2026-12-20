@@ -16,7 +16,7 @@
     "#shared/api/notificationContext": "./src/shared/api/notificationContext.tsx",
     "#shared/api/scopeContext": "./src/shared/api/scopeContext.tsx",
     "#shared/api/*": "./src/shared/api/*.ts",
-    "#shared/auth/CreateTeamDialog": "./src/shared/auth/CreateTeamDialog.tsx",
+    "#shared/auth/CreateTenantDialog": "./src/shared/auth/CreateTenantDialog.tsx",
     "#shared/auth/siteFeatureContext": "./src/shared/auth/siteFeatureContext.tsx",
     "#shared/auth/*": "./src/shared/auth/*.ts",
     "#shared/captcha": "./src/shared/captcha/index.ts",

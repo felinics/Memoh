@@ -88,16 +88,16 @@ func (s *inboxPgxStub) Exec(_ context.Context, sql string, args ...any) (pgconn.
 		s.inbox[key] = true
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	case strings.Contains(sql, "INSERT INTO test_projection"):
-		teamID, _ := args[0].(uuid.UUID)
+		tenantID, _ := args[0].(uuid.UUID)
 		label, _ := args[1].(string)
-		s.state[teamID] = label
+		s.state[tenantID] = label
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	default:
 		return pgconn.NewCommandTag("OK"), nil
 	}
 }
 
-func (t *stubTransactor) WithinTeamTx(
+func (t *stubTransactor) WithinTenantTx(
 	ctx context.Context,
 	_ uuid.UUID,
 	_ *db.TxOptions,
@@ -124,7 +124,7 @@ func (t *stubTransactor) WithinTeamTx(
 	return nil
 }
 
-func (t *stubTransactor) WithinTeamRead(
+func (t *stubTransactor) WithinTenantRead(
 	ctx context.Context,
 	_ uuid.UUID,
 	fn func(ctx context.Context, r db.Reader) error,
@@ -138,7 +138,7 @@ func (t *stubTransactor) WithinTeamRead(
 	t.readCount++
 	t.inActiveTx = true
 	defer func() { t.inActiveTx = false }()
-	return fn(ctx, raw.NewTeamReader(t.pgxStub))
+	return fn(ctx, raw.NewTenantReader(t.pgxStub))
 }
 
 func (t *stubTransactor) WithinGlobalRead(
@@ -218,7 +218,7 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	var order []string
 	reg.Register(events.Subscriber{
 		Name:       "alpha.consumer",
-		EventTypes: []string{"iam.team.created.v1", "iam.team.deleted.v1"},
+		EventTypes: []string{"iam.tenant.created.v1", "iam.tenant.deleted.v1"},
 		Timeout:    15 * time.Second,
 		Handler: events.TxHandler(func(_ context.Context, _ db.Tx, _ events.StoredEvent) error {
 			order = append(order, "alpha")
@@ -227,7 +227,7 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	})
 	reg.Register(events.Subscriber{
 		Name:        "bravo.consumer",
-		EventTypes:  []string{"iam.team.created.v1"},
+		EventTypes:  []string{"iam.tenant.created.v1"},
 		MaxAttempts: 5,
 		Handler: events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error {
 			order = append(order, "bravo")
@@ -239,21 +239,21 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 		t.Fatalf("Count() = %d, want 2", reg.Count())
 	}
 
-	alphaSub, ok := reg.Lookup("alpha.consumer", "iam.team.deleted.v1")
+	alphaSub, ok := reg.Lookup("alpha.consumer", "iam.tenant.deleted.v1")
 	if !ok || alphaSub.Name != "alpha.consumer" || alphaSub.Mode() != events.HandlerModeTx || alphaSub.Timeout != 15*time.Second {
-		t.Fatalf("unexpected Lookup(alpha.consumer, iam.team.deleted.v1): sub=%+v ok=%v", alphaSub, ok)
+		t.Fatalf("unexpected Lookup(alpha.consumer, iam.tenant.deleted.v1): sub=%+v ok=%v", alphaSub, ok)
 	}
-	bravoSub, ok := reg.Lookup("bravo.consumer", "iam.team.created.v1")
+	bravoSub, ok := reg.Lookup("bravo.consumer", "iam.tenant.created.v1")
 	if !ok || bravoSub.Mode() != events.HandlerModeEffect || bravoSub.MaxAttempts != 5 {
-		t.Fatalf("unexpected Lookup(bravo.consumer, iam.team.created.v1): sub=%+v ok=%v", bravoSub, ok)
+		t.Fatalf("unexpected Lookup(bravo.consumer, iam.tenant.created.v1): sub=%+v ok=%v", bravoSub, ok)
 	}
-	if _, found := reg.Lookup("bravo.consumer", "iam.team.deleted.v1"); found {
-		t.Fatal("expected Lookup miss for unregistered (bravo.consumer, iam.team.deleted.v1)")
+	if _, found := reg.Lookup("bravo.consumer", "iam.tenant.deleted.v1"); found {
+		t.Fatal("expected Lookup miss for unregistered (bravo.consumer, iam.tenant.deleted.v1)")
 	}
 
-	createdSubs := reg.SubscribersFor("iam.team.created.v1")
+	createdSubs := reg.SubscribersFor("iam.tenant.created.v1")
 	if len(createdSubs) != 2 || createdSubs[0].Name != "alpha.consumer" || createdSubs[1].Name != "bravo.consumer" {
-		t.Fatalf("unexpected SubscribersFor(iam.team.created.v1): %+v", createdSubs)
+		t.Fatalf("unexpected SubscribersFor(iam.tenant.created.v1): %+v", createdSubs)
 	}
 	if err := createdSubs[0].InvokeTx(t.Context(), raw.NewFakeTx(), events.StoredEvent{}); err != nil {
 		t.Fatalf("unexpected InvokeTx error: %v", err)
@@ -268,14 +268,14 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	// Custom inbox schema propagates into SQL queries on DeliverSubscriberEvent.
 	stub := newInboxPgxStub()
 	runner := &stubTransactor{pgxStub: stub}
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	if ran, err := events.DeliverSubscriberEvent(t.Context(), runner, reg, events.DeliverEventJobArgs{
 		ConsumerName: "alpha.consumer",
 		EventID:      uuid.NewV7(),
 		Source:       "domains/iam",
-		EventType:    "iam.team.created.v1",
+		EventType:    "iam.tenant.created.v1",
 		Scope:        events.ScopeTenant,
-		TeamID:       teamID,
+		TenantID:     tenantID,
 		Payload:      []byte(`{}`),
 	}); err != nil || !ran {
 		t.Fatalf("DeliverSubscriberEvent(custom inbox schema) = (%v, %v), want (true, nil)", ran, err)
@@ -296,27 +296,27 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	assertPanics(t, "empty name", func() {
 		reg.Register(events.Subscriber{
 			Name:       "  ",
-			EventTypes: []string{"iam.team.created.v1"},
+			EventTypes: []string{"iam.tenant.created.v1"},
 			Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
 	})
 	assertPanics(t, "nil handler", func() {
 		reg.Register(events.Subscriber{
 			Name:       "charlie.consumer",
-			EventTypes: []string{"iam.team.created.v1"},
+			EventTypes: []string{"iam.tenant.created.v1"},
 		})
 	})
 	assertPanics(t, "nil func passed to constructor", func() {
 		reg.Register(events.Subscriber{
 			Name:       "charlie.consumer",
-			EventTypes: []string{"iam.team.created.v1"},
+			EventTypes: []string{"iam.tenant.created.v1"},
 			Handler:    events.TxHandler(nil),
 		})
 	})
 	assertPanics(t, "negative timeout", func() {
 		reg.Register(events.Subscriber{
 			Name:       "charlie.consumer",
-			EventTypes: []string{"iam.team.created.v1"},
+			EventTypes: []string{"iam.tenant.created.v1"},
 			Timeout:    -time.Second,
 			Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
@@ -324,7 +324,7 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	assertPanics(t, "negative max attempts", func() {
 		reg.Register(events.Subscriber{
 			Name:        "charlie.consumer",
-			EventTypes:  []string{"iam.team.created.v1"},
+			EventTypes:  []string{"iam.tenant.created.v1"},
 			MaxAttempts: -1,
 			Handler:     events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
@@ -338,7 +338,7 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	assertPanics(t, "duplicate (Name, EventType)", func() {
 		reg.Register(events.Subscriber{
 			Name:       "alpha.consumer",
-			EventTypes: []string{"iam.team.created.v1"},
+			EventTypes: []string{"iam.tenant.created.v1"},
 			Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
 		})
 	})
@@ -357,15 +357,15 @@ func assertPanics(t *testing.T, label string, fn func()) {
 func TestDispatchSubscriberTxHandlerSingleTxAtomicityAndIdempotency(t *testing.T) {
 	t.Parallel()
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	evt := events.StoredEvent{
 		ID:          eventID,
 		Source:      "domains/iam",
-		Type:        "iam.team.created.v1",
+		Type:        "iam.tenant.created.v1",
 		Scope:       events.ScopeTenant,
-		TeamID:      teamID,
-		Subject:     teamID.String(),
+		TenantID:    tenantID,
+		Subject:     tenantID.String(),
 		OccurredAt:  time.Now().UTC(),
 		TraceParent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
 		TraceState:  "vendor=v1",
@@ -376,14 +376,14 @@ func TestDispatchSubscriberTxHandlerSingleTxAtomicityAndIdempotency(t *testing.T
 
 	failFirst := true
 	sub := events.Subscriber{
-		Name:       "projection.team_created",
-		EventTypes: []string{"iam.team.created.v1"},
+		Name:       "projection.tenant_created",
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(txCtx context.Context, tx db.Tx, got events.StoredEvent) error {
 			if !runner.inActiveTx {
-				t.Fatal("expected TxHandler to execute inside active WithinTeamTx")
+				t.Fatal("expected TxHandler to execute inside active WithinTenantTx")
 			}
 			pgxTx := raw.UnwrapTx(tx)
-			if _, err := pgxTx.Exec(txCtx, `INSERT INTO test_projection VALUES ($1, $2)`, got.TeamID, "provisioned"); err != nil {
+			if _, err := pgxTx.Exec(txCtx, `INSERT INTO test_projection VALUES ($1, $2)`, got.TenantID, "provisioned"); err != nil {
 				return err
 			}
 			if failFirst {
@@ -403,16 +403,16 @@ func TestDispatchSubscriberTxHandlerSingleTxAtomicityAndIdempotency(t *testing.T
 		t.Fatalf("expected atomic rollback of both state and inbox, got state=%v inbox=%v", stub.state, stub.inbox)
 	}
 
-	// Attempt 2 (retry): commits both test_projection and sys_event_inbox in 1 WithinTeamTx!
+	// Attempt 2 (retry): commits both test_projection and sys_event_inbox in 1 WithinTenantTx!
 	prevWrites := runner.writeCount
 	executed, err = events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err != nil || !executed {
 		t.Fatalf("expected retry DispatchSubscriber to commit, got executed=%v err=%v", executed, err)
 	}
 	if runner.writeCount-prevWrites != 1 {
-		t.Fatalf("expected single WithinTeamTx for TxHandler commit, got %d", runner.writeCount-prevWrites)
+		t.Fatalf("expected single WithinTenantTx for TxHandler commit, got %d", runner.writeCount-prevWrites)
 	}
-	if stub.state[teamID] != "provisioned" || !stub.inbox["projection.team_created|"+eventID.String()] {
+	if stub.state[tenantID] != "provisioned" || !stub.inbox["projection.tenant_created|"+eventID.String()] {
 		t.Fatalf("expected committed state and inbox row, got state=%v inbox=%v", stub.state, stub.inbox)
 	}
 
@@ -426,15 +426,15 @@ func TestDispatchSubscriberTxHandlerSingleTxAtomicityAndIdempotency(t *testing.T
 func TestDispatchSubscriberEffectHandlerRunsOutsideTxAndRetriesBeforeCommit(t *testing.T) {
 	t.Parallel()
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	evt := events.StoredEvent{
 		ID:         eventID,
 		Source:     "domains/iam",
-		Type:       "iam.team.created.v1",
+		Type:       "iam.tenant.created.v1",
 		Scope:      events.ScopeTenant,
-		TeamID:     teamID,
-		Subject:    teamID.String(),
+		TenantID:   tenantID,
+		Subject:    tenantID.String(),
 		OccurredAt: time.Now().UTC(),
 		Payload:    []byte(`{"slug":"acme"}`),
 	}
@@ -445,7 +445,7 @@ func TestDispatchSubscriberEffectHandlerRunsOutsideTxAndRetriesBeforeCommit(t *t
 	failFirst := true
 	sub := events.Subscriber{
 		Name:       "effect.outbound_webhook",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error {
 			if runner.inActiveTx {
 				t.Fatal("EffectHandler must never execute inside an open DB transaction")
@@ -468,13 +468,13 @@ func TestDispatchSubscriberEffectHandlerRunsOutsideTxAndRetriesBeforeCommit(t *t
 		t.Fatalf("expected empty inbox after failed effect, got inbox=%v calls=%d", stub.inbox, calls)
 	}
 
-	// Attempt 2: effect succeeds outside DB tx -> short WithinTeamTx records sys_event_inbox.
+	// Attempt 2: effect succeeds outside DB tx -> short WithinTenantTx records sys_event_inbox.
 	executed, err = events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err != nil || !executed || calls != 2 {
 		t.Fatalf("expected retry EffectHandler to succeed, got executed=%v calls=%d err=%v", executed, calls, err)
 	}
 
-	// Attempt 3: WithinTeamRead detects existing sys_event_inbox row -> skips EffectHandler completely.
+	// Attempt 3: WithinTenantRead detects existing sys_event_inbox row -> skips EffectHandler completely.
 	executed, err = events.DispatchSubscriber(t.Context(), runner, sub, evt)
 	if err != nil || executed || calls != 2 {
 		t.Fatalf("expected duplicate EffectHandler to be skipped, got executed=%v calls=%d err=%v", executed, calls, err)
@@ -484,7 +484,7 @@ func TestDispatchSubscriberEffectHandlerRunsOutsideTxAndRetriesBeforeCommit(t *t
 func TestOutboxRelayFanoutAndIsolatedSubscriberRetries(t *testing.T) {
 	t.Parallel()
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	traceParent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	traceState := "tenant=acme"
@@ -501,7 +501,7 @@ func TestOutboxRelayFanoutAndIsolatedSubscriberRetries(t *testing.T) {
 	var alphaTraceParent, alphaTraceState, alphaEventReqID, alphaCtxReqID string
 	reg.Register(events.Subscriber{
 		Name:       "sub.alpha_tx",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(txCtx context.Context, tx db.Tx, got events.StoredEvent) error {
 			callsAlpha++
 			alphaTraceParent = got.TraceParent
@@ -511,13 +511,13 @@ func TestOutboxRelayFanoutAndIsolatedSubscriberRetries(t *testing.T) {
 			if string(got.Payload) != `{"slug":"acme"}` {
 				t.Fatalf("alpha payload = %q, want %q", got.Payload, `{"slug":"acme"}`)
 			}
-			_, err := raw.UnwrapTx(tx).Exec(txCtx, `INSERT INTO test_projection VALUES ($1, $2)`, got.TeamID, "alpha_ok")
+			_, err := raw.UnwrapTx(tx).Exec(txCtx, `INSERT INTO test_projection VALUES ($1, $2)`, got.TenantID, "alpha_ok")
 			return err
 		}),
 	})
 	reg.Register(events.Subscriber{
 		Name:       "sub.bravo_tx",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(_ context.Context, _ db.Tx, got events.StoredEvent) error {
 			callsBravo++
 			if string(got.Payload) != `{"slug":"acme"}` {
@@ -535,10 +535,10 @@ func TestOutboxRelayFanoutAndIsolatedSubscriberRetries(t *testing.T) {
 	if err := pub.PublishTx(telemetry.WithRequestID(t.Context(), wantReqID), raw.NewTx(stub), events.Envelope{
 		ID:          eventID,
 		Source:      "domains/iam",
-		Type:        "iam.team.created.v1",
+		Type:        "iam.tenant.created.v1",
 		Scope:       events.ScopeTenant,
-		TeamID:      teamID,
-		Subject:     teamID.String(),
+		TenantID:    tenantID,
+		Subject:     tenantID.String(),
 		TraceParent: traceParent,
 		TraceState:  traceState,
 		Data:        map[string]string{"slug": "acme"},
@@ -593,7 +593,7 @@ func TestOutboxRelayFanoutAndIsolatedSubscriberRetries(t *testing.T) {
 	if err == nil || ranBravo {
 		t.Fatalf("expected first DeliverSubscriberEvent(bravo) to fail, got ran=%v err=%v", ranBravo, err)
 	}
-	if stub.state[teamID] != "alpha_ok" || !stub.inbox["sub.alpha_tx|"+eventID.String()] {
+	if stub.state[tenantID] != "alpha_ok" || !stub.inbox["sub.alpha_tx|"+eventID.String()] {
 		t.Fatalf("expected sub.alpha_tx to remain committed despite bravo failure, state=%v inbox=%v", stub.state, stub.inbox)
 	}
 	if stub.inbox["sub.bravo_tx|"+eventID.String()] {
@@ -635,7 +635,7 @@ func TestGlobalEventPublishAndGlobalTxHandler(t *testing.T) {
 		EventTypes: []string{"iam.user.deleted.v1"},
 		Handler: events.GlobalTxHandler(func(ctx context.Context, tx db.GlobalTx, evt events.StoredEvent) error {
 			globalTxCalls++
-			if evt.Scope != events.ScopeGlobal || evt.TeamID != uuid.Nil() || evt.ID != eventID {
+			if evt.Scope != events.ScopeGlobal || evt.TenantID != uuid.Nil() || evt.ID != eventID {
 				t.Fatalf("unexpected global event: %+v", evt)
 			}
 			_, execErr := raw.UnwrapGlobalTx(tx).Exec(ctx, `INSERT INTO test_projection VALUES ($1, $2)`, uuid.Nil(), "wiped")
@@ -654,7 +654,7 @@ func TestGlobalEventPublishAndGlobalTxHandler(t *testing.T) {
 		EventTypes: []string{"iam.user.deleted.v1"},
 		Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
 			effectCalls++
-			if evt.Scope != events.ScopeGlobal || evt.TeamID != uuid.Nil() || evt.ID != eventID {
+			if evt.Scope != events.ScopeGlobal || evt.TenantID != uuid.Nil() || evt.ID != eventID {
 				t.Fatalf("unexpected global effect event: %+v", evt)
 			}
 			return nil
@@ -730,7 +730,7 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	stub := newInboxPgxStub()
 	runner := &stubTransactor{pgxStub: stub}
@@ -743,7 +743,7 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 	attempts := 0
 	reg.Register(events.Subscriber{
 		Name:       "orders.sync",
-		EventTypes: []string{"iam.team.created.v1"},
+		EventTypes: []string{"iam.tenant.created.v1"},
 		Handler: events.TxHandler(func(context.Context, db.Tx, events.StoredEvent) error {
 			attempts++
 			if attempts == 1 {
@@ -755,13 +755,13 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 
 	pub := events.NewTxPublisher(enq, events.WithPublisherMeterProvider(mp))
 	if err := pub.PublishTx(t.Context(), raw.NewTx(stub), events.Envelope{
-		ID:      eventID,
-		Source:  "domains/iam",
-		Type:    "iam.team.created.v1",
-		Scope:   events.ScopeTenant,
-		TeamID:  teamID,
-		Subject: teamID.String(),
-		Data:    map[string]string{"slug": "acme"},
+		ID:       eventID,
+		Source:   "domains/iam",
+		Type:     "iam.tenant.created.v1",
+		Scope:    events.ScopeTenant,
+		TenantID: tenantID,
+		Subject:  tenantID.String(),
+		Data:     map[string]string{"slug": "acme"},
 	}); err != nil {
 		t.Fatalf("PublishTx failed: %v", err)
 	}
@@ -778,7 +778,7 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 		Source:       outboxArgs.Source,
 		EventType:    outboxArgs.EventType,
 		Scope:        outboxArgs.Scope,
-		TeamID:       outboxArgs.TeamID,
+		TenantID:     outboxArgs.TenantID,
 		Subject:      outboxArgs.Subject,
 		OccurredAt:   outboxArgs.OccurredAt,
 		TraceParent:  outboxArgs.TraceParent,
@@ -793,7 +793,7 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 	if ran, err := events.DeliverSubscriberEvent(diagCtx, runner, reg, deliverArgs); err == nil || ran {
 		t.Fatalf("expected first delivery to fail, got ran=%v err=%v", ran, err)
 	}
-	if tags := diagBag.Snapshot(); tags["events.consumer"] != "orders.sync" || tags["events.type"] != "iam.team.created.v1" || tags["events.id"] != eventID.String() {
+	if tags := diagBag.Snapshot(); tags["events.consumer"] != "orders.sync" || tags["events.type"] != "iam.tenant.created.v1" || tags["events.id"] != eventID.String() {
 		t.Fatalf("expected DiagnosticTags populated on failed subscriber delivery, got %+v", tags)
 	}
 	// 2. processed
@@ -848,7 +848,7 @@ func TestEventsPublishAndDeliverTelemetry(t *testing.T) {
 					for _, dp := range sum.DataPoints {
 						src, _ := dp.Attributes.Value("source")
 						typ, _ := dp.Attributes.Value("event_type")
-						if src.AsString() == "domains/iam" && typ.AsString() == "iam.team.created.v1" {
+						if src.AsString() == "domains/iam" && typ.AsString() == "iam.tenant.created.v1" {
 							publishedCount += dp.Value
 						}
 					}
@@ -895,7 +895,7 @@ func TestDispatchSubscriberEffectHandlerNilTransactorAndCancelRace(t *testing.T)
 		Source:     "domains/iam",
 		Type:       "iam.user.deleted.v1",
 		Scope:      events.ScopeGlobal,
-		TeamID:     uuid.Nil(),
+		TenantID:   uuid.Nil(),
 		Subject:    "usr_1",
 		OccurredAt: time.Now().UTC(),
 		Payload:    []byte(`{}`),
@@ -915,19 +915,19 @@ func TestDispatchSubscriberEffectHandlerNilTransactorAndCancelRace(t *testing.T)
 	// 2. Late context cancellation right after EffectHandler succeeds must still persist sys_event_inbox
 	//    under a detached bounded context for both tenant-scoped and global events.
 	for _, tc := range []struct {
-		name   string
-		scope  events.Scope
-		teamID uuid.UUID
+		name     string
+		scope    events.Scope
+		tenantID uuid.UUID
 	}{
-		{name: "team_scoped", scope: events.ScopeTenant, teamID: uuid.NewV7()},
-		{name: "global", scope: events.ScopeGlobal, teamID: uuid.Nil()},
+		{name: "tenant_scoped", scope: events.ScopeTenant, tenantID: uuid.NewV7()},
+		{name: "global", scope: events.ScopeGlobal, tenantID: uuid.Nil()},
 	} {
 		evt := events.StoredEvent{
 			ID:         uuid.NewV7(),
 			Source:     "domains/iam",
-			Type:       "iam.team.created.v1",
+			Type:       "iam.tenant.created.v1",
 			Scope:      tc.scope,
-			TeamID:     tc.teamID,
+			TenantID:   tc.tenantID,
 			Subject:    "sub",
 			OccurredAt: time.Now().UTC(),
 			Payload:    []byte(`{}`),
@@ -939,7 +939,7 @@ func TestDispatchSubscriberEffectHandlerNilTransactorAndCancelRace(t *testing.T)
 		calls := 0
 		sub := events.Subscriber{
 			Name:       "effect.cancel_race_" + tc.name,
-			EventTypes: []string{"iam.team.created.v1"},
+			EventTypes: []string{"iam.tenant.created.v1"},
 			Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error {
 				calls++
 				cancel()

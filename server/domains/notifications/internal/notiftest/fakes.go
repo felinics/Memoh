@@ -13,13 +13,13 @@ import (
 )
 
 const (
-	errCodeIAMNotFound     = "iam.not_found"
-	errCodeIAMTeamNotFound = "iam.team_not_found"
+	errCodeIAMNotFound       = "iam.not_found"
+	errCodeIAMTenantNotFound = "iam.tenant_not_found"
 )
 
 var (
 	_ iampub.DirectoryReader = (*FakeDirectoryReader)(nil)
-	_ iampub.TeamReader      = (*FakeTeamReader)(nil)
+	_ iampub.TenantReader    = (*FakeTenantReader)(nil)
 	_ ports.MetricsRecorder  = (*RecordingMetrics)(nil)
 )
 
@@ -31,11 +31,11 @@ type FakeDirectoryReader struct {
 	lookupCount int
 }
 
-// FakeTeamReader is a thread-safe in-memory iampub.TeamReader for unit tests.
-type FakeTeamReader struct {
+// FakeTenantReader is a thread-safe in-memory iampub.TenantReader for unit tests.
+type FakeTenantReader struct {
 	mu        sync.Mutex
-	summaries map[iampub.TeamID]iampub.TeamSummary
-	members   map[iampub.TeamID]map[iampub.UserID]bool
+	summaries map[iampub.TenantID]iampub.TenantSummary
+	members   map[iampub.TenantID]map[iampub.UserID]bool
 	checkErr  error
 }
 
@@ -55,14 +55,14 @@ func NewFakeDirectoryReader(users ...iampub.User) *FakeDirectoryReader {
 	return r
 }
 
-// NewFakeTeamReader constructs a FakeTeamReader preloaded with team summaries.
-func NewFakeTeamReader(summaries ...iampub.TeamSummary) *FakeTeamReader {
-	r := &FakeTeamReader{
-		summaries: make(map[iampub.TeamID]iampub.TeamSummary, len(summaries)),
-		members:   make(map[iampub.TeamID]map[iampub.UserID]bool),
+// NewFakeTenantReader constructs a FakeTenantReader preloaded with tenant summaries.
+func NewFakeTenantReader(summaries ...iampub.TenantSummary) *FakeTenantReader {
+	r := &FakeTenantReader{
+		summaries: make(map[iampub.TenantID]iampub.TenantSummary, len(summaries)),
+		members:   make(map[iampub.TenantID]map[iampub.UserID]bool),
 	}
 	for _, s := range summaries {
-		r.summaries[s.Team.ID] = s
+		r.summaries[s.Tenant.ID] = s
 	}
 	return r
 }
@@ -126,79 +126,79 @@ func (r *FakeDirectoryReader) ListUsersByIDsGlobal(ctx context.Context, ids []ia
 	return out, nil
 }
 
-func (*FakeDirectoryReader) ListTeamsBySlugsGlobal(context.Context, []string) ([]iampub.Team, error) {
+func (*FakeDirectoryReader) ListTenantsBySlugsGlobal(context.Context, []string) ([]iampub.Tenant, error) {
 	return nil, nil
 }
 
-func (*FakeDirectoryReader) SearchTeamsAdmin(context.Context, string, int32) ([]iampub.Team, error) {
+func (*FakeDirectoryReader) SearchTenantsAdmin(context.Context, string, int32) ([]iampub.Tenant, error) {
 	return nil, nil
 }
 
-// --- FakeTeamReader ---
+// --- FakeTenantReader ---
 
-func (r *FakeTeamReader) GetTeamSummary(_ context.Context, teamID iampub.TeamID) (iampub.TeamSummary, error) {
+func (r *FakeTenantReader) GetTenantSummary(_ context.Context, tenantID iampub.TenantID) (iampub.TenantSummary, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if s, ok := r.summaries[teamID]; ok {
+	if s, ok := r.summaries[tenantID]; ok {
 		return s, nil
 	}
-	return iampub.TeamSummary{}, apperr.New(apperr.KindNotFound, errCodeIAMTeamNotFound, "team not found")
+	return iampub.TenantSummary{}, apperr.New(apperr.KindNotFound, errCodeIAMTenantNotFound, "tenant not found")
 }
 
-func (r *FakeTeamReader) GetTeamByIDGlobal(ctx context.Context, teamID iampub.TeamID) (iampub.Team, error) {
-	s, err := r.GetTeamSummary(ctx, teamID)
-	return s.Team, err
+func (r *FakeTenantReader) GetTenantByIDGlobal(ctx context.Context, tenantID iampub.TenantID) (iampub.Tenant, error) {
+	s, err := r.GetTenantSummary(ctx, tenantID)
+	return s.Tenant, err
 }
 
-func (r *FakeTeamReader) ListTeamsByIDsGlobal(_ context.Context, ids []iampub.TeamID) (map[iampub.TeamID]iampub.Team, error) {
+func (r *FakeTenantReader) ListTenantsByIDsGlobal(_ context.Context, ids []iampub.TenantID) (map[iampub.TenantID]iampub.Tenant, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make(map[iampub.TeamID]iampub.Team, len(ids))
+	out := make(map[iampub.TenantID]iampub.Tenant, len(ids))
 	for _, id := range ids {
 		if s, ok := r.summaries[id]; ok {
-			out[id] = s.Team
+			out[id] = s.Tenant
 		}
 	}
 	return out, nil
 }
 
-func (r *FakeTeamReader) GetTeamPrimaryOwner(ctx context.Context, teamID iampub.TeamID) (iampub.UserID, error) {
-	s, err := r.GetTeamSummary(ctx, teamID)
+func (r *FakeTenantReader) GetTenantPrimaryOwner(ctx context.Context, tenantID iampub.TenantID) (iampub.UserID, error) {
+	s, err := r.GetTenantSummary(ctx, tenantID)
 	return s.PrimaryOwner, err
 }
 
-func (*FakeTeamReader) ListOwnedActiveTeams(context.Context, iampub.UserID) ([]iampub.Team, error) {
+func (*FakeTenantReader) ListOwnedActiveTenants(context.Context, iampub.UserID) ([]iampub.Tenant, error) {
 	return nil, nil
 }
 
-// SetMember sets membership status for userID in teamID.
-func (r *FakeTeamReader) SetMember(teamID iampub.TeamID, userID iampub.UserID, isMember bool) {
+// SetMember sets membership status for userID in tenantID.
+func (r *FakeTenantReader) SetMember(tenantID iampub.TenantID, userID iampub.UserID, isMember bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.members[teamID] == nil {
-		r.members[teamID] = make(map[iampub.UserID]bool)
+	if r.members[tenantID] == nil {
+		r.members[tenantID] = make(map[iampub.UserID]bool)
 	}
-	r.members[teamID][userID] = isMember
+	r.members[tenantID][userID] = isMember
 }
 
-// SetCheckErr injects an error returned by IsTeamMember.
-func (r *FakeTeamReader) SetCheckErr(err error) {
+// SetCheckErr injects an error returned by IsTenantMember.
+func (r *FakeTenantReader) SetCheckErr(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.checkErr = err
 }
 
-// IsTeamMember reports whether userID is an active member of an active teamID.
-func (r *FakeTeamReader) IsTeamMember(_ context.Context, teamID iampub.TeamID, userID iampub.UserID) (bool, error) {
+// IsTenantMember reports whether userID is an active member of an active tenantID.
+func (r *FakeTenantReader) IsTenantMember(_ context.Context, tenantID iampub.TenantID, userID iampub.UserID) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.checkErr != nil {
 		return false, r.checkErr
 	}
-	if summary, ok := r.summaries[teamID]; ok && ((summary.Team.Status != "" && summary.Team.Status != iampub.TeamActive) || summary.Team.IsSuspended()) {
+	if summary, ok := r.summaries[tenantID]; ok && ((summary.Tenant.Status != "" && summary.Tenant.Status != iampub.TenantActive) || summary.Tenant.IsSuspended()) {
 		return false, nil
 	}
-	return r.members[teamID][userID], nil
+	return r.members[tenantID][userID], nil
 }
 
 // --- RecordingMetrics ---

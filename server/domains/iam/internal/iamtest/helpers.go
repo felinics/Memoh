@@ -72,7 +72,7 @@ type FakeOutboundMailer struct {
 	authOTPs            []iamspi.AuthOTPMail
 	emailChangeConfirms []iamspi.EmailChangeConfirmMail
 	securityAlerts      []iamspi.SecurityAlertMail
-	teamInvitations     []iamspi.TeamInvitationMail
+	tenantInvitations   []iamspi.TenantInvitationMail
 }
 
 // FakeSignupAdmissionHook is a thread-safe configurable iamspi.SignupAdmissionHook for unit tests.
@@ -80,7 +80,7 @@ type FakeSignupAdmissionHook struct {
 	mu               sync.Mutex
 	policyOverride   *public.AdmissionPolicy
 	redirectPath     string
-	approvedEmails   map[string]iamspi.TeamSignupPrepared
+	approvedEmails   map[string]iamspi.TenantSignupPrepared
 	validInviteCodes map[string]uuid.UUID
 	enqueuedEmails   []string
 	convertedEmails  []string
@@ -260,14 +260,14 @@ func (m *FakeOutboundMailer) PrepareSecurityAlert(_ context.Context, mail iamspi
 	return item, nil
 }
 
-func (m *FakeOutboundMailer) PrepareTeamInvitation(_ context.Context, mail iamspi.TeamInvitationMail) (jobs.BatchItem, error) {
+func (m *FakeOutboundMailer) PrepareTenantInvitation(_ context.Context, mail iamspi.TenantInvitationMail) (jobs.BatchItem, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	item, err := m.batchItem("team_invitation", mail.DedupKey)
+	item, err := m.batchItem("tenant_invitation", mail.DedupKey)
 	if err != nil {
 		return jobs.BatchItem{}, err
 	}
-	m.teamInvitations = append(m.teamInvitations, mail)
+	m.tenantInvitations = append(m.tenantInvitations, mail)
 	return item, nil
 }
 
@@ -292,11 +292,11 @@ func (m *FakeOutboundMailer) SecurityAlerts() []iamspi.SecurityAlertMail {
 	return append([]iamspi.SecurityAlertMail(nil), m.securityAlerts...)
 }
 
-// TeamInvitations returns a snapshot of prepared TeamInvitationMail payloads.
-func (m *FakeOutboundMailer) TeamInvitations() []iamspi.TeamInvitationMail {
+// TenantInvitations returns a snapshot of prepared TenantInvitationMail payloads.
+func (m *FakeOutboundMailer) TenantInvitations() []iamspi.TenantInvitationMail {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]iamspi.TeamInvitationMail(nil), m.teamInvitations...)
+	return append([]iamspi.TenantInvitationMail(nil), m.tenantInvitations...)
 }
 
 func (m *FakeOutboundMailer) batchItem(kind, dedupKey string) (jobs.BatchItem, error) {
@@ -315,7 +315,7 @@ func (m *FakeOutboundMailer) batchItem(kind, dedupKey string) (jobs.BatchItem, e
 func NewFakeSignupAdmissionHook() *FakeSignupAdmissionHook {
 	return &FakeSignupAdmissionHook{
 		redirectPath:     "/waitlist",
-		approvedEmails:   make(map[string]iamspi.TeamSignupPrepared),
+		approvedEmails:   make(map[string]iamspi.TenantSignupPrepared),
 		validInviteCodes: make(map[string]uuid.UUID),
 	}
 }
@@ -336,7 +336,7 @@ func (h *FakeSignupAdmissionHook) SetPolicyOverride(policy *public.AdmissionPoli
 func (h *FakeSignupAdmissionHook) ApproveEmail(normalizedEmail, fallbackName, fallbackLocale string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.approvedEmails[normalizedEmail] = iamspi.TeamSignupPrepared{
+	h.approvedEmails[normalizedEmail] = iamspi.TenantSignupPrepared{
 		FallbackDisplayName: fallbackName,
 		FallbackLocale:      fallbackLocale,
 	}
@@ -359,7 +359,7 @@ func (h *FakeSignupAdmissionHook) EnqueuedEmails() []string {
 	return append([]string(nil), h.enqueuedEmails...)
 }
 
-// ConvertedEmails returns all emails finalized via FinalizeSignupInTeamTx.
+// ConvertedEmails returns all emails finalized via FinalizeSignupInTenantTx.
 func (h *FakeSignupAdmissionHook) ConvertedEmails() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -428,8 +428,8 @@ func (h *FakeSignupAdmissionHook) DecideRestrictedSignupTx(_ context.Context, _ 
 		}
 		return iamspi.RestrictedSignupDecision{Allowed: true, GrantID: id}, nil
 	}
-	if in.TeamInvitationMatched && !in.Policy.AllowTeamInviteSignup {
-		return iamspi.RestrictedSignupDecision{}, apperr.New(apperr.KindPrecondition, public.CodeTeamInviteSignupDisabled, "team invitations cannot register new accounts right now")
+	if in.TenantInvitationMatched && !in.Policy.AllowTenantInviteSignup {
+		return iamspi.RestrictedSignupDecision{}, apperr.New(apperr.KindPrecondition, public.CodeTenantInviteSignupDisabled, "tenant invitations cannot register new accounts right now")
 	}
 	if in.Policy.WaitlistEnabled {
 		h.enqueuedEmails = append(h.enqueuedEmails, in.EmailNormalized)
@@ -438,7 +438,7 @@ func (h *FakeSignupAdmissionHook) DecideRestrictedSignupTx(_ context.Context, _ 
 	return iamspi.RestrictedSignupDecision{Outcome: public.AuthOutcomeInviteRequired}, nil
 }
 
-func (h *FakeSignupAdmissionHook) PrepareSignupInTeamTx(_ context.Context, _ db.Tx, in iamspi.TeamSignupPrepareInput) (iamspi.TeamSignupPrepared, error) {
+func (h *FakeSignupAdmissionHook) PrepareSignupInTenantTx(_ context.Context, _ db.Tx, in iamspi.TenantSignupPrepareInput) (iamspi.TenantSignupPrepared, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	prep, approved := h.approvedEmails[in.EmailNormalized]
@@ -451,10 +451,10 @@ func (h *FakeSignupAdmissionHook) PrepareSignupInTeamTx(_ context.Context, _ db.
 			return prep, nil
 		}
 	}
-	return iamspi.TeamSignupPrepared{}, iamspi.ErrSignupAdmissionChanged
+	return iamspi.TenantSignupPrepared{}, iamspi.ErrSignupAdmissionChanged
 }
 
-func (h *FakeSignupAdmissionHook) FinalizeSignupInTeamTx(_ context.Context, _ db.Tx, emailNormalized string, _ time.Time) error {
+func (h *FakeSignupAdmissionHook) FinalizeSignupInTenantTx(_ context.Context, _ db.Tx, emailNormalized string, _ time.Time) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.convertedEmails = append(h.convertedEmails, emailNormalized)

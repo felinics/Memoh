@@ -44,13 +44,13 @@ const (
 	AuthnMethodSignupComplete = "signup_complete"
 	AuthnMethodOAuthPrefix    = "oauth_"
 
-	AccessOutcomeAllowed       = "allowed"
-	AccessOutcomeInvalidToken  = "invalid_token"
-	AccessOutcomeUnrecognized  = "unrecognized"
-	AccessOutcomeTeamMismatch  = "team_mismatch"
-	AccessOutcomePermDenied    = "permission_denied"
-	AccessOutcomeTeamSuspended = "team_suspended"
-	AccessOutcomeError         = "error"
+	AccessOutcomeAllowed         = "allowed"
+	AccessOutcomeInvalidToken    = "invalid_token"
+	AccessOutcomeUnrecognized    = "unrecognized"
+	AccessOutcomeTenantMismatch  = "tenant_mismatch"
+	AccessOutcomePermDenied      = "permission_denied"
+	AccessOutcomeTenantSuspended = "tenant_suspended"
+	AccessOutcomeError           = "error"
 
 	AccessCacheNegativeHit = "negative_hit"
 	AccessCacheDBLookup    = "db_lookup"
@@ -59,7 +59,7 @@ const (
 	iamMeterName                = "github.com/felinics/memoh/v2/server/domains/iam"
 	metricAuthEvents            = "iam.auth.events"
 	metricRateLimits            = "iam.rate_limits"
-	metricTeamLifecycle         = "iam.team.lifecycle"
+	metricTenantLifecycle       = "iam.tenant.lifecycle"
 	metricAuthnAttempts         = "iam.authn.attempts"
 	metricAccessResolveOutcomes = "iam.access_resolve.outcomes"
 	metricAccessResolveDuration = "iam.access_resolve.duration"
@@ -80,7 +80,7 @@ const (
 type Recorder struct {
 	authEvents                metric.Int64Counter
 	rateLimits                metric.Int64Counter
-	teamLifecycle             metric.Int64Counter
+	tenantLifecycle           metric.Int64Counter
 	authnAttempts             metric.Int64Counter
 	accessResolveOutcomes     metric.Int64Counter
 	accessResolveDuration     metric.Float64Histogram
@@ -120,12 +120,12 @@ func (r *Recorder) RecordRateLimit(ctx context.Context, bucket, outcome string) 
 	))
 }
 
-// RecordTeamLifecycle increments iam.team.lifecycle.
-func (r *Recorder) RecordTeamLifecycle(ctx context.Context, action, outcome string) {
-	if r == nil || r.teamLifecycle == nil {
+// RecordTenantLifecycle increments iam.tenant.lifecycle.
+func (r *Recorder) RecordTenantLifecycle(ctx context.Context, action, outcome string) {
+	if r == nil || r.tenantLifecycle == nil {
 		return
 	}
-	r.teamLifecycle.Add(ctx, 1, metric.WithAttributes(
+	r.tenantLifecycle.Add(ctx, 1, metric.WithAttributes(
 		attribute.String(metricAttrAction, normalizeBoundedLabel(action)),
 		attribute.String(metricAttrOutcome, normalizeBoundedLabel(outcome)),
 	))
@@ -205,8 +205,8 @@ func (r *Recorder) RecordAccessResolve(ctx context.Context, kind, outcome, cache
 	if r.accessResolveDuration != nil {
 		histOutcome := OutcomeError
 		if outcome == AccessOutcomeAllowed || outcome == AccessOutcomeInvalidToken ||
-			outcome == AccessOutcomeUnrecognized || outcome == AccessOutcomeTeamMismatch ||
-			outcome == AccessOutcomePermDenied || outcome == AccessOutcomeTeamSuspended {
+			outcome == AccessOutcomeUnrecognized || outcome == AccessOutcomeTenantMismatch ||
+			outcome == AccessOutcomePermDenied || outcome == AccessOutcomeTenantSuspended {
 			histOutcome = OutcomeOK
 		}
 		r.accessResolveDuration.Record(ctx, dur.Seconds(), metric.WithAttributes(
@@ -242,12 +242,12 @@ func (r *Recorder) initInstruments(meter metric.Meter, logger *slog.Logger) {
 	)
 	logMetricErr(logger, metricRateLimits, err)
 
-	r.teamLifecycle, err = meter.Int64Counter(
-		metricTeamLifecycle,
+	r.tenantLifecycle, err = meter.Int64Counter(
+		metricTenantLifecycle,
 		metric.WithUnit("{event}"),
-		metric.WithDescription("Count of IAM team and account lifecycle transitions by action and outcome."),
+		metric.WithDescription("Count of IAM tenant and account lifecycle transitions by action and outcome."),
 	)
-	logMetricErr(logger, metricTeamLifecycle, err)
+	logMetricErr(logger, metricTenantLifecycle, err)
 
 	r.authnAttempts, err = meter.Int64Counter(
 		metricAuthnAttempts,

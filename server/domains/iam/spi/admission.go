@@ -11,49 +11,49 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-// CreateTeamMiddleware wraps team creation (both signup initial team and explicit CreateTeam),
-// executing read-only admission checks on scope with pre-fetched ownedTeamIDs within the active
+// CreateTenantMiddleware wraps tenant creation (both signup initial tenant and explicit CreateTenant),
+// executing read-only admission checks on scope with pre-fetched ownedTenantIDs within the active
 // database transaction before invoking next.
-type CreateTeamMiddleware func(ctx context.Context, scope db.ScopedReader, ownerUserID iampub.UserID, ownedTeamIDs []iampub.TeamID, next func(context.Context) error) error
+type CreateTenantMiddleware func(ctx context.Context, scope db.ScopedReader, ownerUserID iampub.UserID, ownedTenantIDs []iampub.TenantID, next func(context.Context) error) error
 
-// TransferOwnershipMiddleware wraps team ownership transfer from fromOwnerID to toOwnerID,
-// executing read-only admission checks on scope with pre-fetched toOwnerTeamIDs within the active
+// TransferOwnershipMiddleware wraps tenant ownership transfer from fromOwnerID to toOwnerID,
+// executing read-only admission checks on scope with pre-fetched toOwnerTenantIDs within the active
 // database transaction before invoking next.
-type TransferOwnershipMiddleware func(ctx context.Context, scope db.ScopedReader, teamID iampub.TeamID, fromOwnerID, toOwnerID iampub.UserID, toOwnerTeamIDs []iampub.TeamID, next func(context.Context) error) error
+type TransferOwnershipMiddleware func(ctx context.Context, scope db.ScopedReader, tenantID iampub.TenantID, fromOwnerID, toOwnerID iampub.UserID, toOwnerTenantIDs []iampub.TenantID, next func(context.Context) error) error
 
-// DeleteTeamMiddleware wraps scheduled team deletion, executing read-only admission checks on r
-// within the active team-scoped database transaction before invoking next.
-type DeleteTeamMiddleware func(ctx context.Context, r db.Reader, teamID iampub.TeamID, actorUserID iampub.UserID, next func(context.Context) error) error
+// DeleteTenantMiddleware wraps scheduled tenant deletion, executing read-only admission checks on r
+// within the active tenant-scoped database transaction before invoking next.
+type DeleteTenantMiddleware func(ctx context.Context, r db.Reader, tenantID iampub.TenantID, actorUserID iampub.UserID, next func(context.Context) error) error
 
-// TeamActiveChecker verifies inside a peer domain's active team-scoped transaction (after acquiring
-// the shared team lifecycle advisory lock) whether teamID is active or pending deletion/deleted,
+// TenantActiveChecker verifies inside a peer domain's active tenant-scoped transaction (after acquiring
+// the shared tenant lifecycle advisory lock) whether tenantID is active or pending deletion/deleted,
 // avoiding nested transactions or same-pool connection checkouts.
-type TeamActiveChecker interface {
-	// IsTeamActiveTx reports whether teamID exists, is ACTIVE, is not suspended, and has no scheduled deletion timestamp on r.
-	IsTeamActiveTx(ctx context.Context, r db.Reader, teamID iampub.TeamID) (bool, error)
-	// IsTeamPendingDeletionOrDeletedTx reports whether teamID is missing, PENDING_DELETION, DELETED, or has a scheduled deletion timestamp on r.
-	// Reversible administrative suspension on an ACTIVE team returns false.
-	IsTeamPendingDeletionOrDeletedTx(ctx context.Context, r db.Reader, teamID iampub.TeamID) (bool, error)
+type TenantActiveChecker interface {
+	// IsTenantActiveTx reports whether tenantID exists, is ACTIVE, is not suspended, and has no scheduled deletion timestamp on r.
+	IsTenantActiveTx(ctx context.Context, r db.Reader, tenantID iampub.TenantID) (bool, error)
+	// IsTenantPendingDeletionOrDeletedTx reports whether tenantID is missing, PENDING_DELETION, DELETED, or has a scheduled deletion timestamp on r.
+	// Reversible administrative suspension on an ACTIVE tenant returns false.
+	IsTenantPendingDeletionOrDeletedTx(ctx context.Context, r db.Reader, tenantID iampub.TenantID) (bool, error)
 }
 
-// TeamAdmissionMiddlewares groups optional same-transaction read-only admission guards injected into IAM.
-type TeamAdmissionMiddlewares struct {
-	// CreateTeam wraps user team creation across signup and explicit CreateTeam flows.
-	CreateTeam []CreateTeamMiddleware
+// TenantAdmissionMiddlewares groups optional same-transaction read-only admission guards injected into IAM.
+type TenantAdmissionMiddlewares struct {
+	// CreateTenant wraps user tenant creation across signup and explicit CreateTenant flows.
+	CreateTenant []CreateTenantMiddleware
 	// TransferOwnership wraps ownership transfer validation.
 	TransferOwnership []TransferOwnershipMiddleware
-	// DeleteTeam wraps scheduled team deletion flows.
-	DeleteTeam []DeleteTeamMiddleware
+	// DeleteTenant wraps scheduled tenant deletion flows.
+	DeleteTenant []DeleteTenantMiddleware
 }
 
-// MergeTeamAdmissionMiddlewares concatenates multiple middleware sets in registration order,
+// MergeTenantAdmissionMiddlewares concatenates multiple middleware sets in registration order,
 // discarding any nil middleware entries.
-func MergeTeamAdmissionMiddlewares(sets ...TeamAdmissionMiddlewares) TeamAdmissionMiddlewares {
-	var out TeamAdmissionMiddlewares
+func MergeTenantAdmissionMiddlewares(sets ...TenantAdmissionMiddlewares) TenantAdmissionMiddlewares {
+	var out TenantAdmissionMiddlewares
 	for _, set := range sets {
-		for _, mw := range set.CreateTeam {
+		for _, mw := range set.CreateTenant {
 			if mw != nil {
-				out.CreateTeam = append(out.CreateTeam, mw)
+				out.CreateTenant = append(out.CreateTenant, mw)
 			}
 		}
 		for _, mw := range set.TransferOwnership {
@@ -61,45 +61,45 @@ func MergeTeamAdmissionMiddlewares(sets ...TeamAdmissionMiddlewares) TeamAdmissi
 				out.TransferOwnership = append(out.TransferOwnership, mw)
 			}
 		}
-		for _, mw := range set.DeleteTeam {
+		for _, mw := range set.DeleteTenant {
 			if mw != nil {
-				out.DeleteTeam = append(out.DeleteTeam, mw)
+				out.DeleteTenant = append(out.DeleteTenant, mw)
 			}
 		}
 	}
 	return out
 }
 
-// RunCreateTeam invokes all registered CreateTeam middlewares in order around final
-// using the caller's active transaction scope and pre-fetched ownedTeamIDs.
-func (m TeamAdmissionMiddlewares) RunCreateTeam(
+// RunCreateTenant invokes all registered CreateTenant middlewares in order around final
+// using the caller's active transaction scope and pre-fetched ownedTenantIDs.
+func (m TenantAdmissionMiddlewares) RunCreateTenant(
 	ctx context.Context,
 	scope db.ScopedReader,
 	ownerUserID iampub.UserID,
-	ownedTeamIDs []iampub.TeamID,
+	ownedTenantIDs []iampub.TenantID,
 	final func(context.Context) error,
 ) error {
 	next := final
-	for _, mw := range slices.Backward(m.CreateTeam) {
+	for _, mw := range slices.Backward(m.CreateTenant) {
 		if mw == nil {
 			continue
 		}
 		prev := next
 		next = func(c context.Context) error {
-			return mw(c, scope, ownerUserID, slices.Clone(ownedTeamIDs), prev)
+			return mw(c, scope, ownerUserID, slices.Clone(ownedTenantIDs), prev)
 		}
 	}
 	return next(ctx)
 }
 
 // RunTransferOwnership invokes all registered TransferOwnership middlewares in order around final
-// using the caller's active transaction scope and pre-fetched toOwnerTeamIDs.
-func (m TeamAdmissionMiddlewares) RunTransferOwnership(
+// using the caller's active transaction scope and pre-fetched toOwnerTenantIDs.
+func (m TenantAdmissionMiddlewares) RunTransferOwnership(
 	ctx context.Context,
 	scope db.ScopedReader,
-	teamID iampub.TeamID,
+	tenantID iampub.TenantID,
 	fromOwnerID, toOwnerID iampub.UserID,
-	toOwnerTeamIDs []iampub.TeamID,
+	toOwnerTenantIDs []iampub.TenantID,
 	final func(context.Context) error,
 ) error {
 	next := final
@@ -109,29 +109,29 @@ func (m TeamAdmissionMiddlewares) RunTransferOwnership(
 		}
 		prev := next
 		next = func(c context.Context) error {
-			return mw(c, scope, teamID, fromOwnerID, toOwnerID, slices.Clone(toOwnerTeamIDs), prev)
+			return mw(c, scope, tenantID, fromOwnerID, toOwnerID, slices.Clone(toOwnerTenantIDs), prev)
 		}
 	}
 	return next(ctx)
 }
 
-// RunDeleteTeam invokes all registered DeleteTeam middlewares in order around final
-// using the caller's active team-scoped transaction reader r.
-func (m TeamAdmissionMiddlewares) RunDeleteTeam(
+// RunDeleteTenant invokes all registered DeleteTenant middlewares in order around final
+// using the caller's active tenant-scoped transaction reader r.
+func (m TenantAdmissionMiddlewares) RunDeleteTenant(
 	ctx context.Context,
 	r db.Reader,
-	teamID iampub.TeamID,
+	tenantID iampub.TenantID,
 	actorUserID iampub.UserID,
 	final func(context.Context) error,
 ) error {
 	next := final
-	for _, mw := range slices.Backward(m.DeleteTeam) {
+	for _, mw := range slices.Backward(m.DeleteTenant) {
 		if mw == nil {
 			continue
 		}
 		prev := next
 		next = func(c context.Context) error {
-			return mw(c, r, teamID, actorUserID, prev)
+			return mw(c, r, tenantID, actorUserID, prev)
 		}
 	}
 	return next(ctx)

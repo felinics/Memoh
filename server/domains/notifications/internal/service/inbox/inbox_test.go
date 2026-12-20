@@ -30,7 +30,7 @@ import (
 func newTestInboxService(
 	t *testing.T,
 	st *notiftest.MemStore,
-	teams iampub.TeamReader,
+	tenants iampub.TenantReader,
 	extraChannels ...notifspi.PreferenceChannel,
 ) (*inbox.Service, *notiftest.RecordingMetrics) {
 	t.Helper()
@@ -53,7 +53,7 @@ func newTestInboxService(
 		Categories:   domain.MustDefaultCategoryRegistry(),
 		Channels:     channels,
 		Metrics:      rec,
-		Teams:        teams,
+		Tenants:      tenants,
 		CursorSealer: notiftest.NewTestCursorSealer(),
 		Now:          func() time.Time { return now },
 	})
@@ -66,23 +66,23 @@ func TestInboxCreationDedupPreferenceEnforcementAndPagination(t *testing.T) {
 	ctx := t.Context()
 	st := notiftest.NewMemStore()
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
-	teams := notiftest.NewFakeTeamReader(iampub.TeamSummary{
-		Team:         iampub.Team{ID: iampub.TeamIDFromUUID(teamID), Status: iampub.TeamActive},
+	tenantID := uuid.NewV7()
+	tenants := notiftest.NewFakeTenantReader(iampub.TenantSummary{
+		Tenant:       iampub.Tenant{ID: iampub.TenantIDFromUUID(tenantID), Status: iampub.TenantActive},
 		PrimaryOwner: iampub.UserIDFromUUID(userID),
 	})
-	teams.SetMember(iampub.TeamIDFromUUID(teamID), iampub.UserIDFromUUID(userID), true)
-	svc, rec := newTestInboxService(t, st, teams)
+	tenants.SetMember(iampub.TenantIDFromUUID(tenantID), iampub.UserIDFromUUID(userID), true)
+	svc, rec := newTestInboxService(t, st, tenants)
 
 	// 1. Create and deduplicate by DedupKey.
 	res1, err := svc.CreateInboxItem(ctx, public.CreateInboxItemInput{
 		RecipientUserID: userID,
-		ScopeTeamID:     &teamID,
+		ScopeTenantID:   &tenantID,
 		Category:        public.CategoryAccount,
 		Severity:        public.SeverityInfo,
 		DedupKey:        "acct:welcome:1",
 		Title:           "Welcome",
-		Body:            "Your team is ready.",
+		Body:            "Your tenant is ready.",
 		ActionPath:      "/settings/profile",
 	})
 	if err != nil {
@@ -94,7 +94,7 @@ func TestInboxCreationDedupPreferenceEnforcementAndPagination(t *testing.T) {
 
 	res2, err := svc.CreateInboxItem(ctx, public.CreateInboxItemInput{
 		RecipientUserID: userID,
-		ScopeTeamID:     &teamID,
+		ScopeTenantID:   &tenantID,
 		Category:        public.CategoryAccount,
 		Severity:        public.SeverityInfo,
 		DedupKey:        "acct:welcome:1",
@@ -129,23 +129,23 @@ func TestInboxCreationDedupPreferenceEnforcementAndPagination(t *testing.T) {
 		t.Fatalf("skipped metric count = %d, want 1", got)
 	}
 
-	// 3. Team override re-enables ACCOUNT/in_app for teamID -> team-scoped item is created.
-	if setErr := svc.SetChannelEnabled(ctx, userID, &teamID, public.CategoryAccount, public.ChannelInApp, true); setErr != nil {
-		t.Fatalf("SetChannelEnabled(team, ACCOUNT, in_app, true): %v", setErr)
+	// 3. Tenant override re-enables ACCOUNT/in_app for tenantID -> tenant-scoped item is created.
+	if setErr := svc.SetChannelEnabled(ctx, userID, &tenantID, public.CategoryAccount, public.ChannelInApp, true); setErr != nil {
+		t.Fatalf("SetChannelEnabled(tenant, ACCOUNT, in_app, true): %v", setErr)
 	}
-	teamRes, err := svc.CreateTemplatedInboxItem(ctx, public.CreateTemplatedInboxItemInput{
+	tenantRes, err := svc.CreateTemplatedInboxItem(ctx, public.CreateTemplatedInboxItemInput{
 		RecipientUserID: userID,
-		ScopeTeamID:     &teamID,
+		ScopeTenantID:   &tenantID,
 		Category:        public.CategoryAccount,
 		Severity:        public.SeverityWarning,
 		Locale:          public.LocaleEnUS,
 		Payload: public.SystemNoticeInboxPayload{
-			Title: "Team notice",
-			Body:  "Re-enabled at team scope.",
+			Title: "Tenant notice",
+			Body:  "Re-enabled at tenant scope.",
 		},
 	})
-	if err != nil || teamRes.Outcome != public.InboxOutcomeCreated || teamRes.Item == nil {
-		t.Fatalf("CreateTemplatedInboxItem(team override): res=%+v err=%v", teamRes, err)
+	if err != nil || tenantRes.Outcome != public.InboxOutcomeCreated || tenantRes.Item == nil {
+		t.Fatalf("CreateTemplatedInboxItem(tenant override): res=%+v err=%v", tenantRes, err)
 	}
 
 	// 4. Required SECURITY item always persists regardless of preferences.
@@ -233,78 +233,78 @@ func TestInboxCreationDedupPreferenceEnforcementAndPagination(t *testing.T) {
 	_ = apperrtest.RequireError(t, delErr, apperr.KindNotFound, public.CodeInboxItemNotFound)
 }
 
-func TestPreferencesFailClosedTeamMembershipChecks(t *testing.T) {
+func TestPreferencesFailClosedTenantMembershipChecks(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
 	userID := uuid.NewV7()
 	otherUserID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 
-	t.Run("nil team reader fails closed instead of allowing access", func(t *testing.T) {
+	t.Run("nil tenant reader fails closed instead of allowing access", func(t *testing.T) {
 		t.Parallel()
 		st := notiftest.NewMemStore()
 		svc, _ := newTestInboxService(t, st, nil)
 
-		_, getErr := svc.GetPreferences(ctx, userID, &teamID)
+		_, getErr := svc.GetPreferences(ctx, userID, &tenantID)
 		_ = apperrtest.RequireError(t, getErr, apperr.KindInternal, public.CodePreconditionFailed)
 
-		_, updErr := svc.UpdatePreferences(ctx, userID, &teamID, []public.ChannelPreferencePatch{{
+		_, updErr := svc.UpdatePreferences(ctx, userID, &tenantID, []public.ChannelPreferencePatch{{
 			Category: public.CategoryAccount,
 			Channel:  public.ChannelInApp,
 			Enabled:  new(false),
 		}})
 		_ = apperrtest.RequireError(t, updErr, apperr.KindInternal, public.CodePreconditionFailed)
 
-		_, resetErr := svc.ResetPreferences(ctx, userID, &teamID, nil)
+		_, resetErr := svc.ResetPreferences(ctx, userID, &tenantID, nil)
 		_ = apperrtest.RequireError(t, resetErr, apperr.KindInternal, public.CodePreconditionFailed)
 
-		// Global scope (nil team) still works without team reader.
+		// Global scope (nil tenant) still works without tenant reader.
 		views, err := svc.GetPreferences(ctx, userID, nil)
 		if err != nil || len(views) == 0 {
 			t.Fatalf("GetPreferences(global) failed: views=%d err=%v", len(views), err)
 		}
 	})
 
-	t.Run("rejects non-member inactive team and allows active non-owner member", func(t *testing.T) {
+	t.Run("rejects non-member inactive tenant and allows active non-owner member", func(t *testing.T) {
 		t.Parallel()
 		st := notiftest.NewMemStore()
-		deletedTeamID := uuid.NewV7()
-		teams := notiftest.NewFakeTeamReader(
-			iampub.TeamSummary{
-				Team:         iampub.Team{ID: iampub.TeamIDFromUUID(teamID), Status: iampub.TeamActive},
+		deletedTenantID := uuid.NewV7()
+		tenants := notiftest.NewFakeTenantReader(
+			iampub.TenantSummary{
+				Tenant:       iampub.Tenant{ID: iampub.TenantIDFromUUID(tenantID), Status: iampub.TenantActive},
 				PrimaryOwner: iampub.UserIDFromUUID(otherUserID),
 			},
-			iampub.TeamSummary{
-				Team:         iampub.Team{ID: iampub.TeamIDFromUUID(deletedTeamID), Status: iampub.TeamDeleted},
+			iampub.TenantSummary{
+				Tenant:       iampub.Tenant{ID: iampub.TenantIDFromUUID(deletedTenantID), Status: iampub.TenantDeleted},
 				PrimaryOwner: iampub.UserIDFromUUID(userID),
 			},
 		)
-		teams.SetMember(iampub.TeamIDFromUUID(deletedTeamID), iampub.UserIDFromUUID(userID), true)
-		svc, _ := newTestInboxService(t, st, teams)
+		tenants.SetMember(iampub.TenantIDFromUUID(deletedTenantID), iampub.UserIDFromUUID(userID), true)
+		svc, _ := newTestInboxService(t, st, tenants)
 
-		// Non-member is denied even if team exists and is active.
-		_, deniedErr := svc.GetPreferences(ctx, userID, &teamID)
+		// Non-member is denied even if tenant exists and is active.
+		_, deniedErr := svc.GetPreferences(ctx, userID, &tenantID)
 		_ = apperrtest.RequireError(t, deniedErr, apperr.KindPermissionDenied, authctx.CodeForbidden)
 
-		// Inactive/deleted team is denied even for recorded members.
-		_, deletedErr := svc.GetPreferences(ctx, userID, &deletedTeamID)
+		// Inactive/deleted tenant is denied even for recorded members.
+		_, deletedErr := svc.GetPreferences(ctx, userID, &deletedTenantID)
 		_ = apperrtest.RequireError(t, deletedErr, apperr.KindPermissionDenied, authctx.CodeForbidden)
 
-		// Unknown team is denied.
-		unknownTeamID := uuid.NewV7()
-		_, unknownErr := svc.GetPreferences(ctx, userID, &unknownTeamID)
+		// Unknown tenant is denied.
+		unknownTenantID := uuid.NewV7()
+		_, unknownErr := svc.GetPreferences(ctx, userID, &unknownTenantID)
 		_ = apperrtest.RequireError(t, unknownErr, apperr.KindPermissionDenied, authctx.CodeForbidden)
 
-		// Non-owner active member succeeds without ambient X-Team-Id context.
-		teams.SetMember(iampub.TeamIDFromUUID(teamID), iampub.UserIDFromUUID(userID), true)
-		if _, err := svc.GetPreferences(ctx, userID, &teamID); err != nil {
+		// Non-owner active member succeeds without ambient X-Tenant-Id context.
+		tenants.SetMember(iampub.TenantIDFromUUID(tenantID), iampub.UserIDFromUUID(userID), true)
+		if _, err := svc.GetPreferences(ctx, userID, &tenantID); err != nil {
 			t.Fatalf("GetPreferences(non-owner member) failed: %v", err)
 		}
 
 		// Underlying membership check error fails closed.
-		teams.SetCheckErr(apperr.New(apperr.KindInternal, public.CodeStoreFailed, "iam store unavailable"))
-		_, checkErr := svc.GetPreferences(ctx, userID, &teamID)
+		tenants.SetCheckErr(apperr.New(apperr.KindInternal, public.CodeStoreFailed, "iam store unavailable"))
+		_, checkErr := svc.GetPreferences(ctx, userID, &tenantID)
 		_ = apperrtest.RequireError(t, checkErr, apperr.KindInternal, public.CodeStoreFailed)
 	})
 }

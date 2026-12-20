@@ -38,15 +38,15 @@ var (
 
 // Dependencies supplies explicit runtime infrastructure and telemetry providers for Module construction.
 type Dependencies struct {
-	// Pool provides the primary PostgreSQL pool for team-scoped FORCE RLS transactions.
+	// Pool provides the primary PostgreSQL pool for tenant-scoped FORCE RLS transactions.
 	Pool *db.Pool
-	// TeamTx optionally overrides Pool for team-scoped FORCE RLS transactions in unit tests.
-	TeamTx db.TeamTransactor
+	// TenantTx optionally overrides Pool for tenant-scoped FORCE RLS transactions in unit tests.
+	TenantTx db.TenantTransactor
 	// SystemReader provides least-privilege cross-tenant read access (role_system_ro) for background consumers.
 	SystemReader db.SystemReadRunner
-	// Events publishes transactional CloudEvents domain events inside team transactions.
+	// Events publishes transactional CloudEvents domain events inside tenant transactions.
 	Events events.Publisher
-	// Jobs enqueues durable background jobs via kernel/jobs inside team transactions.
+	// Jobs enqueues durable background jobs via kernel/jobs inside tenant transactions.
 	Jobs jobs.Enqueuer
 	// Flags evaluates feature flags and kill-switches for progressive rollout.
 	Flags flags.Evaluator
@@ -69,9 +69,9 @@ type Module struct {
 // New constructs the template domain Module with explicit compile-time dependencies.
 // Passing zero-value Dependencies is safe for offline RPC procedure, worker, and subscriber contract tests.
 func New(cfg Config, deps Dependencies) *Module {
-	teamTx := deps.TeamTx
-	if teamTx == nil && deps.Pool != nil {
-		teamTx = deps.Pool
+	tenantTx := deps.TenantTx
+	if tenantTx == nil && deps.Pool != nil {
+		tenantTx = deps.Pool
 	}
 	st := store.New()
 	rec := metrics.New(metrics.Options{
@@ -79,9 +79,9 @@ func New(cfg Config, deps Dependencies) *Module {
 		Logger:        deps.Logger,
 	})
 	itemSvc := item.New(
-		item.Options{MaxItemsPerTeam: cfg.MaxItemsPerTeam},
+		item.Options{MaxItemsPerTenant: cfg.MaxItemsPerTenant},
 		item.Dependencies{
-			TeamTx:         teamTx,
+			TenantTx:       tenantTx,
 			Repo:           st,
 			Events:         deps.Events,
 			Jobs:           deps.Jobs,

@@ -4,7 +4,7 @@ import {
   LegalDocumentSchema,
   MemohApiError,
   PendingSignupSchema,
-  SignupTeamMode,
+  SignupTenantMode,
   type PendingSignup,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -25,11 +25,11 @@ import {
   EMAIL_TAKEN_CODE,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
   SIGNUP_TICKET_INVALID_CODE,
-  TEAM_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITATION_NOT_FOUND_CODE,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { getMessages, setActiveLocale, type PortalMessages } from '#shared/i18n';
-import { getActiveTeamId, setActiveTeamId } from '#shared/session/teamStore';
+import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { SignupCompletePage } from './SignupCompletePage';
 
 const mocks = vi.hoisted(() => ({
@@ -77,9 +77,9 @@ function makePendingSignup(overrides: Partial<PendingSignup> = {}): PendingSignu
     authMethod: 'OAUTH',
     oauthProvider: 'google',
     suggestedDisplayName: 'Alice Chen',
-    suggestedTeamName: 'Personal',
-    teamMode: SignupTeamMode.CREATE_PERSONAL,
-    invitedTeamName: '',
+    suggestedTenantName: 'Personal',
+    tenantMode: SignupTenantMode.CREATE_PERSONAL,
+    invitedTenantName: '',
     invitedRole: '',
     locale: 'en-US',
     returnTo: '/notifications',
@@ -147,31 +147,31 @@ describe('SignupCompletePage', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setActiveLocale('en-US');
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     vi.clearAllMocks();
     mocks.getSiteMeta.mockResolvedValue({ edition: 'oss' });
   });
 
   afterEach(() => {
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     cleanup();
   });
 
-  it('completes OAuth new-team signup inside AuthShell with structured legal rows and zero extra inputs', async () => {
+  it('completes OAuth new-tenant signup inside AuthShell with structured legal rows and zero extra inputs', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup(),
     });
     mocks.completeSignup.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_new_1',
+      activeTenantId: 'tenant_new_1',
       returnTo: '/notifications',
     });
 
     const { container, queryClient, invalidateSpy } = renderSignupComplete();
     queryClient.setQueryData(portalQueryKeys.siteMeta, { edition: 'oss' });
     queryClient.setQueryData(portalQueryKeys.me, { user: { id: 'stale_user' } });
-    queryClient.setQueryData(portalQueryKeys.myTeams, { items: [{ team: { id: 'stale_team' } }] });
+    queryClient.setQueryData(portalQueryKeys.myTenants, { items: [{ tenant: { id: 'stale_tenant' } }] });
 
     expect(await screen.findByText('alice@example.com')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -208,7 +208,7 @@ describe('SignupCompletePage', () => {
     await waitFor(() => {
       expect(mocks.completeSignup).toHaveBeenCalledWith({
         displayName: '',
-        teamDisplayName: '',
+        tenantDisplayName: '',
         locale: 'en-US',
         acceptedAgreements: [
           { type: 'terms_of_service', version: '2026-12-01' },
@@ -219,27 +219,27 @@ describe('SignupCompletePage', () => {
     });
 
     expect(await screen.findByTestId('notifications-route')).toBeTruthy();
-    expect(getActiveTeamId()).toBe('team_new_1');
+    expect(getActiveTenantId()).toBe('tenant_new_1');
     expect(queryClient.getQueryData(portalQueryKeys.me)).toBeUndefined();
-    expect(queryClient.getQueryData(portalQueryKeys.myTeams)).toBeUndefined();
+    expect(queryClient.getQueryData(portalQueryKeys.myTenants)).toBeUndefined();
     expect(queryClient.getQueryData(portalQueryKeys.siteMeta)).toEqual({ edition: 'oss' });
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: portalQueryKeys.siteMeta });
   });
 
-  it('displays invited team context in team-invite mode and submits empty display names', async () => {
+  it('displays invited tenant context in tenant-invite mode and submits empty display names', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
-        teamMode: SignupTeamMode.JOIN_INVITED_TEAM,
-        invitedTeamName: 'Acme Engineering',
+        tenantMode: SignupTenantMode.JOIN_INVITED_TENANT,
+        invitedTenantName: 'Acme Engineering',
         invitedRole: 'MEMBER',
-        suggestedTeamName: 'Ignored Team',
+        suggestedTenantName: 'Ignored Tenant',
         returnTo: '/',
       }),
     });
     mocks.completeSignup.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_inv_1',
+      activeTenantId: 'tenant_inv_1',
       returnTo: '/',
     });
 
@@ -256,7 +256,7 @@ describe('SignupCompletePage', () => {
       expect(mocks.completeSignup).toHaveBeenCalledWith(
         expect.objectContaining({
           displayName: '',
-          teamDisplayName: '',
+          tenantDisplayName: '',
         }),
       );
     });
@@ -267,15 +267,15 @@ describe('SignupCompletePage', () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
-        teamMode: SignupTeamMode.BOOTSTRAP_INSTANCE,
-        suggestedTeamName: 'Main Team',
+        tenantMode: SignupTenantMode.BOOTSTRAP_INSTANCE,
+        suggestedTenantName: 'Main Tenant',
         requiredLegalDocuments: [],
         returnTo: '/',
       }),
     });
     mocks.completeSignup.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_boot',
+      activeTenantId: 'tenant_boot',
       returnTo: '/',
     });
 
@@ -294,7 +294,7 @@ describe('SignupCompletePage', () => {
       expect(mocks.completeSignup).toHaveBeenCalledWith(
         expect.objectContaining({
           displayName: '',
-          teamDisplayName: '',
+          tenantDisplayName: '',
           acceptedAgreements: [],
         }),
       );
@@ -313,7 +313,7 @@ describe('SignupCompletePage', () => {
     });
     mocks.completeSignup.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_1',
+      activeTenantId: 'tenant_1',
       returnTo: '/',
     });
 
@@ -433,7 +433,7 @@ describe('SignupCompletePage', () => {
       )
       .mockResolvedValueOnce({
         outcome: AuthOutcome.AUTHENTICATED,
-        activeTeamId: 'team_updated',
+        activeTenantId: 'tenant_updated',
         returnTo: '/notifications',
       });
 
@@ -454,7 +454,7 @@ describe('SignupCompletePage', () => {
       expect(mocks.completeSignup).toHaveBeenLastCalledWith(
         expect.objectContaining({
           displayName: '',
-          teamDisplayName: '',
+          tenantDisplayName: '',
           acceptedAgreements: [{ type: 'terms_of_service', version: '2026-12-15' }],
         }),
       );
@@ -541,7 +541,7 @@ describe('SignupCompletePage', () => {
     });
     mocks.completeSignup.mockResolvedValue({
       outcome: AuthOutcome.AUTHENTICATED,
-      activeTeamId: 'team_safe',
+      activeTenantId: 'tenant_safe',
       returnTo: 'https://evil.example/phish',
     });
 
@@ -579,12 +579,12 @@ describe('SignupCompletePage', () => {
     },
   );
 
-  it('keeps dynamic user email and invited team names masked while unmasking static AuthShell chrome', async () => {
+  it('keeps dynamic user email and invited tenant names masked while unmasking static AuthShell chrome', async () => {
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
         email: 'private-invitee@example.com',
-        teamMode: SignupTeamMode.JOIN_INVITED_TEAM,
-        invitedTeamName: 'Secret Holdings Inc',
+        tenantMode: SignupTenantMode.JOIN_INVITED_TENANT,
+        invitedTenantName: 'Secret Holdings Inc',
         invitedRole: 'ADMIN',
       }),
     });
@@ -592,7 +592,7 @@ describe('SignupCompletePage', () => {
     renderSignupComplete();
 
     const emailValue = await screen.findByText('private-invitee@example.com');
-    const teamMentions = screen.getAllByText(/Secret Holdings Inc/);
+    const tenantMentions = screen.getAllByText(/Secret Holdings Inc/);
     const heading = screen.getByRole('heading', { level: 1 });
     const submitButton = screen.getByRole('button', { name: 'Agree & create account' });
     const leadText = screen.getByText('By clicking "Agree & create account", you agree to:');
@@ -601,8 +601,8 @@ describe('SignupCompletePage', () => {
     expect(submitButton.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(leadText.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(emailValue.closest('[data-sentry-unmask]')).toBeNull();
-    expect(teamMentions.length).toBeGreaterThanOrEqual(1);
-    for (const el of teamMentions) {
+    expect(tenantMentions.length).toBeGreaterThanOrEqual(1);
+    for (const el of tenantMentions) {
       expect(el.closest('[data-sentry-unmask]')).toBeNull();
     }
   });
@@ -627,22 +627,22 @@ describe('SignupCompletePage', () => {
     expect(loginEcho.textContent).toBe('/login?outcome=INVITE_REQUIRED');
   });
 
-  it('surfaces team invitation expiry on CompleteSignup as an invitation error rather than an expired signup ticket', async () => {
+  it('surfaces tenant invitation expiry on CompleteSignup as an invitation error rather than an expired signup ticket', async () => {
     const user = userEvent.setup();
     mocks.getPendingSignup.mockResolvedValue({
       pendingSignup: makePendingSignup({
-        teamMode: SignupTeamMode.JOIN_INVITED_TEAM,
-        invitedTeamName: 'Acme Corp',
+        tenantMode: SignupTenantMode.JOIN_INVITED_TENANT,
+        invitedTenantName: 'Acme Corp',
         invitedRole: 'MEMBER',
         requiredLegalDocuments: [],
       }),
     });
     mocks.completeSignup.mockRejectedValueOnce(
       makeApiError({
-        code: TEAM_INVITATION_NOT_FOUND_CODE,
+        code: TENANT_INVITATION_NOT_FOUND_CODE,
         kind: 'not_found',
         status: 404,
-        message: 'team invitation not found or no longer eligible',
+        message: 'tenant invitation not found or no longer eligible',
       }),
     );
 
@@ -650,7 +650,7 @@ describe('SignupCompletePage', () => {
     await user.click(await screen.findByRole('button', { name: 'Create account' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe(getMessages('en-US').error_code_iam_team_invitation_not_found());
+    expect(alert.textContent).toBe(getMessages('en-US').error_code_iam_tenant_invitation_not_found());
     expect(screen.queryByText(/Your signup session has expired/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Back to sign in' })).toBeTruthy();
   });

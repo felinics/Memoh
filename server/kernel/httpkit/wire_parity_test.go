@@ -66,7 +66,7 @@ func TestEdgeAndRouterWireParityZeroPlainTextLeaks(t *testing.T) {
 		httpkit.WriteError(r.Context(), w, err)
 	})
 	rt.RegisterRawHTTP(httpkit.RawRouteSpec{OperationID: "softLocked", Method: http.MethodGet, Path: "/v1/soft-locked"}, authctx.Public, func(w http.ResponseWriter, r *http.Request) {
-		httpkit.WriteError(r.Context(), w, apperr.New(apperr.KindSoftLocked, "billing.soft_locked", "team is soft locked"))
+		httpkit.WriteError(r.Context(), w, apperr.New(apperr.KindSoftLocked, "billing.soft_locked", "tenant is soft locked"))
 	})
 	rt.MountConnectProcedures("/demo.v1.DemoService/", []string{"/demo.v1.DemoService/Ping"}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		httpkit.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -322,7 +322,7 @@ func TestEdgeSkipsAuthnForUnregisteredRoutesAndPreserves404(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/known", want: true},
 		{method: http.MethodPost, path: "/demo.v1.DemoService/Ping", want: true},
 		{method: http.MethodPost, path: "/demo.v1.DemoService/UnknownMethod", want: false},
-		{method: http.MethodPost, path: "/example.admin.v1.AdminService/ExportTeamEvents", want: false},
+		{method: http.MethodPost, path: "/example.admin.v1.AdminService/ExportTenantEvents", want: false},
 		{method: http.MethodGet, path: "/does-not-exist", want: false},
 		{method: http.MethodPost, path: "/v1/known", want: false},
 	} {
@@ -347,7 +347,7 @@ func TestEdgeSkipsAuthnForUnregisteredRoutesAndPreserves404(t *testing.T) {
 		connect bool
 	}{
 		{name: "unknown_http_path", method: http.MethodGet, path: "/unregistered/path"},
-		{name: "cross_plane_rpc_service", method: http.MethodPost, path: "/example.admin.v1.AdminService/ExportTeamEvents", connect: true},
+		{name: "cross_plane_rpc_service", method: http.MethodPost, path: "/example.admin.v1.AdminService/ExportTenantEvents", connect: true},
 		{name: "unknown_method_on_mounted_service", method: http.MethodPost, path: "/demo.v1.DemoService/UnknownMethod", connect: true},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader("{}"))

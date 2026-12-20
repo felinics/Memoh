@@ -36,15 +36,15 @@ func NewTestUser(opts ...func(*public.User)) public.User {
 	return u
 }
 
-// NewTestTeam constructs an active Team fixture owned by ownerID.
-func NewTestTeam(ownerID public.UserID, opts ...func(*public.Team)) public.Team {
+// NewTestTenant constructs an active Tenant fixture owned by ownerID.
+func NewTestTenant(ownerID public.UserID, opts ...func(*public.Tenant)) public.Tenant {
 	now := DefaultNow()
-	t := public.Team{
-		ID:          public.NewTeamID(),
-		Slug:        "acme-team",
-		DisplayName: "Acme Team",
+	t := public.Tenant{
+		ID:          public.NewTenantID(),
+		Slug:        "acme-tenant",
+		DisplayName: "Acme Tenant",
 		CreatedBy:   ownerID,
-		Status:      public.TeamActive,
+		Status:      public.TenantActive,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}

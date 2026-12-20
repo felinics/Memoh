@@ -10,20 +10,20 @@ export const OSS_SCOPE_DOMAINS = ['iam', 'notifications'] as const;
 export type OssScopeDomain = (typeof OSS_SCOPE_DOMAINS)[number];
 
 /**
- * Built-in OSS customer-grantable credential scopes (PAT and Team API Key).
+ * Built-in OSS customer-grantable credential scopes (PAT and Tenant API Key).
  * Kept in 1:1 parity with OSS backend IAM and Notifications permission constants.
  */
 export const OSS_GRANTABLE_SCOPES = [
   'iam:self:read',
-  'iam:team:read',
-  'iam:team:write',
-  'iam:team:delete',
-  'iam:team:transfer',
+  'iam:tenant:read',
+  'iam:tenant:write',
+  'iam:tenant:delete',
+  'iam:tenant:transfer',
   'iam:member:read',
   'iam:member:write',
   'iam:member:manage',
   'iam:invitation:manage',
-  'iam:team_key:manage',
+  'iam:tenant_key:manage',
   'notifications:inbox:read',
   'notifications:inbox:write',
 ] as const;
@@ -71,15 +71,15 @@ const DOMAIN_MESSAGE_RECORD: Readonly<Record<OssScopeDomain, (m: PortalMessages)
 
 const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessages) => string>> = {
   'iam:self:read': (m) => m.credential_scope_iam_self_read(),
-  'iam:team:read': (m) => m.credential_scope_iam_team_read(),
-  'iam:team:write': (m) => m.credential_scope_iam_team_write(),
-  'iam:team:delete': (m) => m.credential_scope_iam_team_delete(),
-  'iam:team:transfer': (m) => m.credential_scope_iam_team_transfer(),
+  'iam:tenant:read': (m) => m.credential_scope_iam_tenant_read(),
+  'iam:tenant:write': (m) => m.credential_scope_iam_tenant_write(),
+  'iam:tenant:delete': (m) => m.credential_scope_iam_tenant_delete(),
+  'iam:tenant:transfer': (m) => m.credential_scope_iam_tenant_transfer(),
   'iam:member:read': (m) => m.credential_scope_iam_member_read(),
   'iam:member:write': (m) => m.credential_scope_iam_member_write(),
   'iam:member:manage': (m) => m.credential_scope_iam_member_manage(),
   'iam:invitation:manage': (m) => m.credential_scope_iam_invitation_manage(),
-  'iam:team_key:manage': (m) => m.credential_scope_iam_team_key_manage(),
+  'iam:tenant_key:manage': (m) => m.credential_scope_iam_tenant_key_manage(),
   'notifications:inbox:read': (m) => m.credential_scope_notifications_inbox_read(),
   'notifications:inbox:write': (m) => m.credential_scope_notifications_inbox_write(),
 };
@@ -149,7 +149,7 @@ export function lookupScopeLabel(scope: string, options?: FormatScopeLabelOption
 }
 
 /**
- * Formats a credential scope identifier (e.g. iam:team:read) into a localized label,
+ * Formats a credential scope identifier (e.g. iam:tenant:read) into a localized label,
  * falling back to the trimmed raw scope code when unrecognized.
  */
 export function formatScopeLabel(scope: string, options?: FormatScopeLabelOptions): string {

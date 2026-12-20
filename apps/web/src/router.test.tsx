@@ -4,12 +4,12 @@ import {
   GetMeResponseSchema,
   GetSiteMetaResponseSchema,
   GetUnreadCountResponseSchema,
-  ListMyTeamsResponseSchema,
+  ListMyTenantsResponseSchema,
   ListOAuthIdentitiesResponseSchema,
   SiteCapabilitiesSchema,
-  TeamMemberSchema,
-  TeamMembershipSchema,
-  TeamSchema,
+  TenantMemberSchema,
+  TenantMembershipSchema,
+  TenantSchema,
   TenancyMode,
   UserSchema,
 } from '@memoh/api-sdk';
@@ -21,9 +21,9 @@ import {
   authClient,
   notificationClient,
   setActiveLocale,
-  setActiveTeamId,
+  setActiveTenantId,
   siteClient,
-  teamClient,
+  tenantClient,
 } from '@memoh/portal';
 import { QueryClient } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
@@ -43,7 +43,7 @@ function createTestQueryClient() {
 describe('OSS host router composition', () => {
   beforeEach(() => {
     setActiveLocale('en-US');
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     vi.spyOn(siteClient, 'getSiteMeta').mockResolvedValue(
       create(GetSiteMetaResponseSchema, {
         capabilities: create(SiteCapabilitiesSchema, {
@@ -58,7 +58,7 @@ describe('OSS host router composition', () => {
 
   afterEach(() => {
     cleanup();
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     vi.restoreAllMocks();
   });
 
@@ -116,13 +116,13 @@ describe('OSS host router composition', () => {
         }),
       }),
     );
-    vi.spyOn(teamClient, 'listMyTeams').mockResolvedValue(
-      create(ListMyTeamsResponseSchema, {
+    vi.spyOn(tenantClient, 'listMyTenants').mockResolvedValue(
+      create(ListMyTenantsResponseSchema, {
         items: [
-          create(TeamMembershipSchema, {
-            member: create(TeamMemberSchema, { role: 'OWNER' }),
-            team: create(TeamSchema, {
-              id: 'team_oss_1',
+          create(TenantMembershipSchema, {
+            member: create(TenantMemberSchema, { role: 'OWNER' }),
+            tenant: create(TenantSchema, {
+              id: 'tenant_oss_1',
               slug: 'default',
               displayName: 'Self Hosted Team',
             }),
@@ -187,13 +187,13 @@ describe('OSS host router composition', () => {
         items: [],
       }),
     );
-    vi.spyOn(teamClient, 'listMyTeams').mockResolvedValue(
-      create(ListMyTeamsResponseSchema, {
+    vi.spyOn(tenantClient, 'listMyTenants').mockResolvedValue(
+      create(ListMyTenantsResponseSchema, {
         items: [
-          create(TeamMembershipSchema, {
-            member: create(TeamMemberSchema, { role: 'OWNER' }),
-            team: create(TeamSchema, {
-              id: 'team_oss_2',
+          create(TenantMembershipSchema, {
+            member: create(TenantMemberSchema, { role: 'OWNER' }),
+            tenant: create(TenantSchema, {
+              id: 'tenant_oss_2',
               slug: 'workspace',
               displayName: 'Self Hosted Workspace',
             }),
@@ -285,13 +285,13 @@ describe('OSS host router composition', () => {
         }),
       }),
     );
-    vi.spyOn(teamClient, 'listMyTeams').mockResolvedValue(
-      create(ListMyTeamsResponseSchema, {
+    vi.spyOn(tenantClient, 'listMyTenants').mockResolvedValue(
+      create(ListMyTenantsResponseSchema, {
         items: [
-          create(TeamMembershipSchema, {
-            member: create(TeamMemberSchema, { role: 'OWNER' }),
-            team: create(TeamSchema, {
-              id: 'team_oss_err',
+          create(TenantMembershipSchema, {
+            member: create(TenantMemberSchema, { role: 'OWNER' }),
+            tenant: create(TenantSchema, {
+              id: 'tenant_oss_err',
               slug: 'default',
               displayName: 'Self Hosted Team',
             }),
@@ -336,9 +336,9 @@ describe('OSS host router composition', () => {
     '/unknown-public',
   ])('triggers GetSiteMeta once when landing directly on public route %s', async (entryPath) => {
     vi.spyOn(authClient, 'getPendingSignup').mockRejectedValue(new Error('expired'));
-    vi.spyOn(teamClient, 'inspectTeamInvitation').mockRejectedValue(new Error('invalid'));
+    vi.spyOn(tenantClient, 'inspectTenantInvitation').mockRejectedValue(new Error('invalid'));
     vi.spyOn(accountClient, 'getMe').mockRejectedValue(new Error('unauthenticated'));
-    vi.spyOn(teamClient, 'listMyTeams').mockRejectedValue(new Error('unauthenticated'));
+    vi.spyOn(tenantClient, 'listMyTenants').mockRejectedValue(new Error('unauthenticated'));
     const getSiteMetaSpy = vi.mocked(siteClient.getSiteMeta);
     getSiteMetaSpy.mockClear();
 

@@ -26,9 +26,9 @@ func FuzzIAMCredentialAndReturnPath(f *testing.F) {
 	if err != nil {
 		f.Fatalf("generate valid PAT seed: %v", err)
 	}
-	validTeamKey, _, _, err := crypto.GenerateStructuredToken("mc_tk_test", 0)
+	validTenantKey, _, _, err := crypto.GenerateStructuredToken("mc_tk_test", 0)
 	if err != nil {
-		f.Fatalf("generate valid team key seed: %v", err)
+		f.Fatalf("generate valid tenant key seed: %v", err)
 	}
 	validStagingPAT, _, _, err := crypto.GenerateStructuredToken("mc_pat_staging", 0)
 	if err != nil {
@@ -40,8 +40,8 @@ func FuzzIAMCredentialAndReturnPath(f *testing.F) {
 	if got := public.MachineCredentialKind(validPAT); got != authctx.CredentialPAT {
 		f.Fatalf("seed PAT kind = %q, want %q", got, authctx.CredentialPAT)
 	}
-	if got := public.MachineCredentialKind(validTeamKey); got != authctx.CredentialTeamAPIKey {
-		f.Fatalf("seed team key kind = %q, want %q", got, authctx.CredentialTeamAPIKey)
+	if got := public.MachineCredentialKind(validTenantKey); got != authctx.CredentialTenantAPIKey {
+		f.Fatalf("seed tenant key kind = %q, want %q", got, authctx.CredentialTenantAPIKey)
 	}
 	if !public.IsSessionTokenShape(validSession) {
 		f.Fatalf("seed session token failed shape check: %q", validSession)
@@ -53,11 +53,11 @@ func FuzzIAMCredentialAndReturnPath(f *testing.F) {
 		identifier string
 	}{
 		{validPAT, "/", "alice@example.com"},
-		{validTeamKey, "/dashboard", "  Alice.Smith+ops@Example.COM  "},
-		{validStagingPAT, "/teams/acme/settings?tab=keys#list", "acme-corp"},
-		{validSession, "/auth/callback?step=2", "team-01"},
+		{validTenantKey, "/dashboard", "  Alice.Smith+ops@Example.COM  "},
+		{validStagingPAT, "/tenants/acme/settings?tab=keys#list", "acme-corp"},
+		{validSession, "/auth/callback?step=2", "tenant-01"},
 		{flipLastBase62(validPAT), "//evil.example", "invalid-email"},
-		{flipLastBase62(validTeamKey), "/\\evil.example", "alice\r\n@example.com"},
+		{flipLastBase62(validTenantKey), "/\\evil.example", "alice\r\n@example.com"},
 		{validPAT[:len(validPAT)-1], "\\evil.example", "bad email@example.com"},
 		{"Bearer " + validPAT, "///evil.example", `"quoted"@example.com`},
 		{"bearer " + validSession, "/%2f/evil.example", "a"},
@@ -100,14 +100,14 @@ func assertCredentialTokenInvariants(t *testing.T, rawToken string) {
 		t.Fatalf("token %q matched both machine credential (%q) and session token", rawToken, kind)
 	}
 	if kind != "" {
-		if kind != authctx.CredentialPAT && kind != authctx.CredentialTeamAPIKey {
+		if kind != authctx.CredentialPAT && kind != authctx.CredentialTenantAPIKey {
 			t.Fatalf("MachineCredentialKind(%q) returned unexpected kind %q", rawToken, kind)
 		}
 		if env == "" || !public.ValidEnvironment(env) {
 			t.Fatalf("MachineCredentialKind(%q)=%q but MachineCredentialEnvironment=%q", rawToken, kind, env)
 		}
 		wantPrefix := "mc_pat_" + env + "_"
-		if kind == authctx.CredentialTeamAPIKey {
+		if kind == authctx.CredentialTenantAPIKey {
 			wantPrefix = "mc_tk_" + env + "_"
 		}
 		if !strings.HasPrefix(rawToken, wantPrefix) {
@@ -206,10 +206,10 @@ func assertIAMIdentifierInvariants(t *testing.T, rawToken, rawIdentifier string)
 		}
 	}
 
-	if derived, err := domain.GenerateTeamSlug(rawIdentifier); err != nil {
-		t.Fatalf("GenerateTeamSlug(%q) failed: %v", rawIdentifier, err)
+	if derived, err := domain.GenerateTenantSlug(rawIdentifier); err != nil {
+		t.Fatalf("GenerateTenantSlug(%q) failed: %v", rawIdentifier, err)
 	} else if norm, normErr := domain.NormalizeSlug(derived); normErr != nil || norm != derived {
-		t.Fatalf("GenerateTeamSlug(%q) = %q failed NormalizeSlug: (%q, %v)", rawIdentifier, derived, norm, normErr)
+		t.Fatalf("GenerateTenantSlug(%q) = %q failed NormalizeSlug: (%q, %v)", rawIdentifier, derived, norm, normErr)
 	}
 
 	if code, err := domain.NormalizeUserCode(rawToken); err == nil {

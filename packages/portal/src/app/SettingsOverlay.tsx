@@ -1,4 +1,4 @@
-import type { SiteCapabilities, TeamMembership } from '@memoh/api-sdk';
+import type { SiteCapabilities, TenantMembership } from '@memoh/api-sdk';
 import {
   AlertDialog,
   Avatar,
@@ -35,7 +35,7 @@ import {
   LazyAccountSection,
   LazyAppearanceSection,
   LazyNotificationsPanel,
-  LazyTeamSection,
+  LazyTenantSection,
 } from './RoutePrimitives';
 
 export const CORE_SETTINGS_SECTION_IDS = [
@@ -85,17 +85,17 @@ export interface SettingsOverlayProps {
   readonly currentRole?: string;
   readonly onClose: () => void;
   readonly onSelectSection: (section: string) => void;
-  /** Changing this key resets any caught section error boundary (for example on team switch). */
+  /** Changing this key resets any caught section error boundary (for example on tenant switch). */
   readonly sectionResetKey?: string;
   /** Initial mobile drill-down stack view when the overlay opens (`'detail'` for deep-links, `'index'` for top-level entry). */
   readonly initialMobileView?: ModalShellMobileView;
   /** Optional hook invoked when SettingsOverlay opens to preload host-composed sections. */
   readonly onPreloadSettings?: () => void;
-  /** Multi-tenant memberships shown in the mobile settings index so touch users can switch teams. */
-  readonly teams?: readonly TeamMembership[];
-  readonly activeTeamId?: string | null;
-  readonly onSwitchTeam?: (teamId: string) => void;
-  readonly onCreateTeam?: () => void;
+  /** Multi-tenant memberships shown in the mobile settings index so touch users can switch tenants. */
+  readonly tenants?: readonly TenantMembership[];
+  readonly activeTenantId?: string | null;
+  readonly onSwitchTenant?: (tenantId: string) => void;
+  readonly onCreateTenant?: () => void;
   /** Sign-out handler exposed in the mobile settings index with confirmation dialog. */
   readonly onLogout?: () => void | Promise<unknown>;
   readonly loggingOut?: boolean;
@@ -119,14 +119,14 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
   return [
     {
       id: 'team',
-      label: m.nav_groupTeam(),
+      label: m.nav_groupTenant(),
       items: [
         {
           id: 'team',
-          label: m.nav_team(),
+          label: m.nav_tenant(),
           icon: Users,
-          render: () => <LazyTeamSection />,
-          preload: () => void LazyTeamSection.preload(),
+          render: () => <LazyTenantSection />,
+          preload: () => void LazyTenantSection.preload(),
         },
       ],
     },
@@ -217,10 +217,10 @@ export function SettingsOverlay({
   sectionResetKey,
   initialMobileView = 'detail',
   onPreloadSettings,
-  teams = [],
-  activeTeamId = null,
-  onSwitchTeam,
-  onCreateTeam,
+  tenants = [],
+  activeTenantId = null,
+  onSwitchTenant,
+  onCreateTenant,
   onLogout,
   loggingOut = false,
 }: SettingsOverlayProps) {
@@ -230,7 +230,7 @@ export function SettingsOverlay({
   const [logoutPending, setLogoutPending] = useState(false);
   const isLoggingOut = loggingOut || logoutPending;
   const multiTenant = isMultiTenantDeployment(capabilities);
-  const showMobileTeamSwitcher = Boolean(onSwitchTeam) && multiTenant && teams.length > 1;
+  const showMobileTenantSwitcher = Boolean(onSwitchTenant) && multiTenant && tenants.length > 1;
 
   async function handleConfirmLogout() {
     if (!onLogout || isLoggingOut) return;
@@ -371,28 +371,28 @@ export function SettingsOverlay({
 
   const mobileIndexContent = (
     <div className="mx-auto flex w-full max-w-[580px] flex-col gap-4">
-      {showMobileTeamSwitcher && onSwitchTeam && (
+      {showMobileTenantSwitcher && onSwitchTenant && (
         <div className="flex flex-col gap-1.5">
           <div className="px-4 text-[12px] font-medium text-ink-3" data-sentry-unmask="">
-            {m.nav_switchTeam()}
+            {m.nav_switchTenant()}
           </div>
           <GroupedCard mobile dividerInset="50px 1rem">
             <div className="max-h-60 overflow-y-auto divide-y divide-line">
-              {teams.map((membership) => {
-                const team = membership.team;
-                if (!team) return null;
-                const teamName = team.displayName || team.slug;
-                const isActive = team.id === activeTeamId;
+              {tenants.map((membership) => {
+                const tenant = membership.tenant;
+                if (!tenant) return null;
+                const tenantName = tenant.displayName || tenant.slug;
+                const isActive = tenant.id === activeTenantId;
                 return (
                   <button
-                    key={team.id}
+                    key={tenant.id}
                     type="button"
                     aria-current={isActive ? 'true' : undefined}
-                    onClick={() => onSwitchTeam(team.id)}
+                    onClick={() => onSwitchTenant(tenant.id)}
                     className="relative flex min-h-[52px] w-full cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-[15.5px] font-normal text-ink outline-none select-none active:bg-hover-soft focus-visible:bg-hover-soft"
                   >
-                    <Avatar name={teamName || undefined} alt="" size="xs" className="size-5 shrink-0 text-[10px]" />
-                    <span className="min-w-0 flex-1 truncate">{teamName}</span>
+                    <Avatar name={tenantName || undefined} alt="" size="xs" className="size-5 shrink-0 text-[10px]" />
+                    <span className="min-w-0 flex-1 truncate">{tenantName}</span>
                     {isActive && (
                       <Check size={17} strokeWidth={2} className="shrink-0 text-accent" aria-hidden="true" />
                     )}
@@ -400,15 +400,15 @@ export function SettingsOverlay({
                 );
               })}
             </div>
-            {onCreateTeam && (
+            {onCreateTenant && (
               <button
                 type="button"
-                onClick={onCreateTeam}
+                onClick={onCreateTenant}
                 className="relative flex min-h-[52px] w-full cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-[15.5px] font-normal text-ink outline-none select-none active:bg-hover-soft focus-visible:bg-hover-soft"
               >
                 <Plus size={20} strokeWidth={1.75} className="shrink-0 text-ink-2" aria-hidden="true" />
                 <span data-sentry-unmask="" className="min-w-0 flex-1 truncate">
-                  {m.team_createTeam()}
+                  {m.tenant_createTenant()}
                 </span>
               </button>
             )}

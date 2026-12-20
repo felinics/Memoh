@@ -36,12 +36,12 @@ const (
 )
 
 type hotPathSeed struct {
-	userID       uuid.UUID
-	teamID       uuid.UUID
-	teamIDStr    string
-	sessionToken string
-	patToken     string
-	teamKeyToken string
+	userID         uuid.UUID
+	tenantID       uuid.UUID
+	tenantIDStr    string
+	sessionToken   string
+	patToken       string
+	tenantKeyToken string
 }
 
 func TestOSSIdleTenantMaintenanceZeroWriteAmplification(t *testing.T) {
@@ -93,27 +93,27 @@ func TestOSSIdleTenantMaintenanceZeroWriteAmplification(t *testing.T) {
 	pass1 := harness.MeasureBudget(t, providers, migratorConn, []*db.Pool{workerPool}, runAllPeriodic)
 	t.Logf("idle-maintenance pass1 (500 idle + 2 dirty): %s", pass1.Summary())
 
-	pass1.AssertMaxTx(t, harness.SpanWithinTeamTx, 0)
-	pass1.AssertMaxTx(t, harness.SpanWithinTeamRead, 0)
+	pass1.AssertMaxTx(t, harness.SpanWithinTenantTx, 0)
+	pass1.AssertMaxTx(t, harness.SpanWithinTenantRead, 0)
 	pass1.AssertMaxWrites(t, 20)
-	pass1.AssertZeroIdleWrites(t, "iam_otp_challenges", "iam_sessions", "iam_team_invitations")
+	pass1.AssertZeroIdleWrites(t, "iam_otp_challenges", "iam_sessions", "iam_tenant_invitations")
 	if pass1.TotalWrites() < int64(dirtyTenantCount*3) {
 		t.Fatalf("expected at least %d dirty tuple cleanups in pass1, got %d (%s)", dirtyTenantCount*3, pass1.TotalWrites(), pass1.Summary())
 	}
 
 	// Verify all 500 idle tenants' active rows survived untouched (using role_admin_ro for FORCE RLS tables).
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_teams WHERE status = 'ACTIVE'`), idleTenantCount+dirtyTenantCount)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_tenants WHERE status = 'ACTIVE'`), idleTenantCount+dirtyTenantCount)
 	harness.AssertCount(t, migratorConn.QueryRow(ctx, `SELECT count(*) FROM iam_sessions`), idleTenantCount)
 	harness.AssertCount(t, migratorConn.QueryRow(ctx, `SELECT count(*) FROM iam_otp_challenges`), 0)
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations WHERE status = 'PENDING'`), idleTenantCount)
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations WHERE status = 'EXPIRED'`), dirtyTenantCount)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_tenant_invitations WHERE status = 'PENDING'`), idleTenantCount)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_tenant_invitations WHERE status = 'EXPIRED'`), dirtyTenantCount)
 
 	// Pass 2: all 502 tenants are now idle; periodic maintenance MUST write zero tuples and open zero tenant RLS transactions.
 	pass2 := harness.MeasureBudget(t, providers, migratorConn, []*db.Pool{workerPool}, runAllPeriodic)
 	t.Logf("idle-maintenance pass2 (502 idle + 0 dirty): %s", pass2.Summary())
 
-	pass2.AssertMaxTx(t, harness.SpanWithinTeamTx, 0)
-	pass2.AssertMaxTx(t, harness.SpanWithinTeamRead, 0)
+	pass2.AssertMaxTx(t, harness.SpanWithinTenantTx, 0)
+	pass2.AssertMaxTx(t, harness.SpanWithinTenantRead, 0)
 	pass2.AssertMaxWrites(t, 0)
 	pass2.AssertZeroIdleWrites(t)
 }
@@ -166,7 +166,7 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 	resolver := asm.IAM.CredentialResolver()
 	pools := []*db.Pool{appPool}
 
-	teamScopedCredCases := []struct {
+	tenantScopedCredCases := []struct {
 		name       string
 		label      string
 		req        iampub.CredentialRequest
@@ -174,47 +174,47 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 		wantActor  uuid.UUID
 	}{
 		{
-			name:  "ResolveCredential_Session_WithTeam",
+			name:  "ResolveCredential_Session_WithTenant",
 			label: "session",
 			req: iampub.CredentialRequest{
-				Token:        seed.sessionToken,
-				Kind:         authctx.CredentialSession,
-				TeamID:       seed.teamID,
-				TeamSupplied: true,
+				Token:          seed.sessionToken,
+				Kind:           authctx.CredentialSession,
+				TenantID:       seed.tenantID,
+				TenantSupplied: true,
 			},
 			touchTable: "iam_sessions",
 			wantActor:  seed.userID,
 		},
 		{
-			name:  "ResolveCredential_PAT_WithTeam",
+			name:  "ResolveCredential_PAT_WithTenant",
 			label: "pat",
 			req: iampub.CredentialRequest{
-				Token:        seed.patToken,
-				Kind:         authctx.CredentialPAT,
-				TeamID:       seed.teamID,
-				TeamSupplied: true,
+				Token:          seed.patToken,
+				Kind:           authctx.CredentialPAT,
+				TenantID:       seed.tenantID,
+				TenantSupplied: true,
 			},
 			touchTable: "iam_personal_access_tokens",
 			wantActor:  seed.userID,
 		},
 		{
-			name:  "ResolveCredential_TeamAPIKey_WithTeam",
-			label: "team_api_key",
+			name:  "ResolveCredential_TenantAPIKey_WithTenant",
+			label: "tenant_api_key",
 			req: iampub.CredentialRequest{
-				Token:        seed.teamKeyToken,
-				Kind:         authctx.CredentialTeamAPIKey,
-				TeamID:       seed.teamID,
-				TeamSupplied: true,
+				Token:          seed.tenantKeyToken,
+				Kind:           authctx.CredentialTenantAPIKey,
+				TenantID:       seed.tenantID,
+				TenantSupplied: true,
 			},
-			touchTable: "iam_team_api_keys",
+			touchTable: "iam_tenant_api_keys",
 		},
 	}
 
-	for _, tc := range teamScopedCredCases {
+	for _, tc := range tenantScopedCredCases {
 		t.Run(tc.name, func(t *testing.T) {
 			first := harness.MeasureBudget(t, providers, migratorConn, pools, func(callCtx context.Context) {
 				ac, resolveErr := resolver.ResolveCredential(callCtx, tc.req)
-				if resolveErr != nil || ac.TeamID != seed.teamID || (tc.wantActor != uuid.Nil() && ac.ActorID != tc.wantActor) {
+				if resolveErr != nil || ac.TenantID != seed.tenantID || (tc.wantActor != uuid.Nil() && ac.ActorID != tc.wantActor) {
 					t.Fatalf("1st %s resolve = (%+v, %v)", tc.label, ac, resolveErr)
 				}
 			})
@@ -224,74 +224,74 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 
 			second := harness.MeasureBudget(t, providers, migratorConn, pools, func(callCtx context.Context) {
 				ac, resolveErr := resolver.ResolveCredential(callCtx, tc.req)
-				if resolveErr != nil || ac.TeamID != seed.teamID || (tc.wantActor != uuid.Nil() && ac.ActorID != tc.wantActor) {
+				if resolveErr != nil || ac.TenantID != seed.tenantID || (tc.wantActor != uuid.Nil() && ac.ActorID != tc.wantActor) {
 					t.Fatalf("2nd %s resolve = (%+v, %v)", tc.label, ac, resolveErr)
 				}
 			})
 			t.Logf("ResolveCredential(%s, 2nd steady-state): %s", tc.label, second.Summary())
 			second.AssertMaxWrites(t, 0)
 			second.AssertZeroIdleWrites(t)
-			second.AssertMaxTx(t, harness.SpanWithinTeamRead, 1)
-			second.AssertMaxTx(t, harness.SpanWithinTeamTx, 0)
+			second.AssertMaxTx(t, harness.SpanWithinTenantRead, 1)
+			second.AssertMaxTx(t, harness.SpanWithinTenantTx, 0)
 			second.AssertMaxTx(t, harness.SpanWithinGlobalTx, 0)
 			second.AssertMaxTotalTx(t, 1)
 			second.AssertMaxSQLQueries(t, 2)
 		})
 	}
 
-	t.Run("ResolveCredential_TeamAPIKey_NoTeamHeader", func(t *testing.T) {
+	t.Run("ResolveCredential_TenantAPIKey_NoTenantHeader", func(t *testing.T) {
 		subCtx := t.Context()
 		req := iampub.CredentialRequest{
-			Token:        seed.teamKeyToken,
-			Kind:         authctx.CredentialTeamAPIKey,
-			TeamSupplied: false,
+			Token:          seed.tenantKeyToken,
+			Kind:           authctx.CredentialTenantAPIKey,
+			TenantSupplied: false,
 		}
 		// Warm connection CacheDescribe once before measuring steady-state SQL budget.
 		if _, warmErr := resolver.ResolveCredential(subCtx, req); warmErr != nil {
-			t.Fatalf("warm headerless team API key resolve: %v", warmErr)
+			t.Fatalf("warm headerless tenant API key resolve: %v", warmErr)
 		}
 		snap := harness.MeasureBudget(t, providers, migratorConn, pools, func(callCtx context.Context) {
 			ac, resolveErr := resolver.ResolveCredential(callCtx, req)
-			if resolveErr != nil || ac.TeamID != seed.teamID {
-				t.Fatalf("team API key headerless resolve = (%+v, %v)", ac, resolveErr)
+			if resolveErr != nil || ac.TenantID != seed.tenantID {
+				t.Fatalf("tenant API key headerless resolve = (%+v, %v)", ac, resolveErr)
 			}
 		})
-		t.Logf("ResolveCredential(team_api_key, headerless steady-state): %s", snap.Summary())
+		t.Logf("ResolveCredential(tenant_api_key, headerless steady-state): %s", snap.Summary())
 		snap.AssertMaxWrites(t, 0)
 		snap.AssertZeroIdleWrites(t)
 		snap.AssertMaxTx(t, harness.SpanWithinGlobalTx, 0)
 		snap.AssertMaxTx(t, harness.SpanWithinGlobalRead, 1)
-		snap.AssertMaxTx(t, harness.SpanWithinTeamRead, 1)
-		snap.AssertMaxTx(t, harness.SpanWithinTeamTx, 0)
+		snap.AssertMaxTx(t, harness.SpanWithinTenantRead, 1)
+		snap.AssertMaxTx(t, harness.SpanWithinTenantTx, 0)
 		snap.AssertMaxTotalTx(t, 2)
 		snap.AssertMaxSQLQueries(t, 6)
 	})
 
 	cookieHeader := iampub.SessionCookieName(cfg.IAM.SessionCookieName, true) + "=" + seed.sessionToken
 	rpcClient := rpckit.NewClient(pubSrv.Client(), pubSrv.URL)
-	teamClient := iamv1connect.NewTeamServiceClient(rpcClient)
+	tenantClient := iamv1connect.NewTenantServiceClient(rpcClient)
 	notifClient := notificationsv1connect.NewNotificationServiceClient(rpcClient)
 
-	t.Run("GetCurrentTeam", func(t *testing.T) {
+	t.Run("GetCurrentTenant", func(t *testing.T) {
 		warmCtx, warmInfo := connect.NewClientContext(t.Context())
 		warmInfo.RequestHeader().Set("Cookie", cookieHeader)
-		warmResp, warmErr := teamClient.GetCurrentTeam(harness.TeamContext(warmCtx, seed.teamIDStr), &iamv1.GetCurrentTeamRequest{})
+		warmResp, warmErr := tenantClient.GetCurrentTenant(harness.TenantContext(warmCtx, seed.tenantIDStr), &iamv1.GetCurrentTenantRequest{})
 		harness.Must(t, warmResp, warmErr)
 
 		snap := harness.MeasureBudget(t, providers, migratorConn, pools, func(callCtx context.Context) {
 			reqCtx, reqInfo := connect.NewClientContext(callCtx)
 			reqInfo.RequestHeader().Set("Cookie", cookieHeader)
-			resp, rpcErr := teamClient.GetCurrentTeam(harness.TeamContext(reqCtx, seed.teamIDStr), &iamv1.GetCurrentTeamRequest{})
+			resp, rpcErr := tenantClient.GetCurrentTenant(harness.TenantContext(reqCtx, seed.tenantIDStr), &iamv1.GetCurrentTenantRequest{})
 			got := harness.Must(t, resp, rpcErr)
-			if got.GetTeam().GetId() != seed.teamIDStr {
-				t.Fatalf("GetCurrentTeam team_id = %q, want %q", got.GetTeam().GetId(), seed.teamIDStr)
+			if got.GetTenant().GetId() != seed.tenantIDStr {
+				t.Fatalf("GetCurrentTenant tenant_id = %q, want %q", got.GetTenant().GetId(), seed.tenantIDStr)
 			}
 		})
-		t.Logf("GetCurrentTeam: %s", snap.Summary())
+		t.Logf("GetCurrentTenant: %s", snap.Summary())
 		snap.AssertMaxWrites(t, 0)
 		snap.AssertZeroIdleWrites(t)
-		snap.AssertMaxTx(t, harness.SpanWithinTeamRead, 2)
-		snap.AssertMaxTx(t, harness.SpanWithinTeamTx, 0)
+		snap.AssertMaxTx(t, harness.SpanWithinTenantRead, 2)
+		snap.AssertMaxTx(t, harness.SpanWithinTenantTx, 0)
 		snap.AssertMaxTx(t, harness.SpanWithinGlobalTx, 0)
 		snap.AssertMaxTotalTx(t, 2)
 		snap.AssertMaxSQLQueries(t, 4)
@@ -316,7 +316,7 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 		snap.AssertMaxWrites(t, 0)
 		snap.AssertZeroIdleWrites(t)
 		snap.AssertMaxTx(t, harness.SpanWithinActorRead, 1)
-		snap.AssertMaxTx(t, harness.SpanWithinTeamTx, 0)
+		snap.AssertMaxTx(t, harness.SpanWithinTenantTx, 0)
 		snap.AssertMaxTx(t, harness.SpanWithinGlobalTx, 0)
 		snap.AssertMaxTotalTx(t, 1)
 		snap.AssertMaxSQLQueries(t, 3)
@@ -341,7 +341,7 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 		snap.AssertMaxWrites(t, 0)
 		snap.AssertZeroIdleWrites(t)
 		snap.AssertMaxTx(t, harness.SpanWithinActorRead, 1)
-		snap.AssertMaxTx(t, harness.SpanWithinTeamTx, 0)
+		snap.AssertMaxTx(t, harness.SpanWithinTenantTx, 0)
 		snap.AssertMaxTx(t, harness.SpanWithinGlobalTx, 0)
 		snap.AssertMaxTotalTx(t, 1)
 		snap.AssertMaxSQLQueries(t, 3)
@@ -364,9 +364,9 @@ func seedIdleAndDirtyTenants(t *testing.T, superDSN string, idleCount, dirtyCoun
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	total := idleCount + dirtyCount
 	users := make([]uuid.UUID, total)
-	teams := make([]uuid.UUID, total)
+	tenants := make([]uuid.UUID, total)
 	userRows := make([][]any, total)
-	teamRows := make([][]any, total)
+	tenantRows := make([][]any, total)
 	memberRows := make([][]any, total)
 	sessionRows := make([][]any, 0, total)
 	inviteRows := make([][]any, 0, total)
@@ -376,10 +376,10 @@ func seedIdleAndDirtyTenants(t *testing.T, superDSN string, idleCount, dirtyCoun
 		uid := uuid.NewV7()
 		tid := uuid.NewV7()
 		users[i] = uid
-		teams[i] = tid
+		tenants[i] = tid
 		email := fmt.Sprintf("tenant-%04d@example.test", i)
 		userRows[i] = []any{uid, email, email, fmt.Sprintf("Owner %d", i), "ACTIVE", "en-US", now, now}
-		teamRows[i] = []any{tid, fmt.Sprintf("tenant-slug-%04d", i), fmt.Sprintf("Tenant %d", i), "ACTIVE", (*time.Time)(nil), uid, now, now}
+		tenantRows[i] = []any{tid, fmt.Sprintf("tenant-slug-%04d", i), fmt.Sprintf("Tenant %d", i), "ACTIVE", (*time.Time)(nil), uid, now, now}
 		memberRows[i] = []any{tid, uid, "OWNER", now}
 
 		if i < idleCount {
@@ -410,10 +410,10 @@ func seedIdleAndDirtyTenants(t *testing.T, superDSN string, idleCount, dirtyCoun
 	}
 
 	copyTable(t, conn, "iam_users", []string{"id", "email", "email_normalized", "display_name", "status", "locale", "created_at", "updated_at"}, userRows)
-	copyTable(t, conn, "iam_teams", []string{"id", "slug", "display_name", "status", "delete_after", "created_by", "created_at", "updated_at"}, teamRows)
-	copyTable(t, conn, "iam_team_members", []string{"team_id", "user_id", "role", "joined_at"}, memberRows)
+	copyTable(t, conn, "iam_tenants", []string{"id", "slug", "display_name", "status", "delete_after", "created_by", "created_at", "updated_at"}, tenantRows)
+	copyTable(t, conn, "iam_tenant_members", []string{"tenant_id", "user_id", "role", "joined_at"}, memberRows)
 	copyTable(t, conn, "iam_sessions", []string{"id", "user_id", "token_sha256", "user_agent_summary", "ip_masked", "aal", "created_at", "last_seen_at", "expires_at", "revoked_at"}, sessionRows)
-	copyTable(t, conn, "iam_team_invitations", []string{"id", "team_id", "email_normalized", "role", "token_sha256", "invited_by_user_id", "status", "expires_at", "created_at"}, inviteRows)
+	copyTable(t, conn, "iam_tenant_invitations", []string{"id", "tenant_id", "email_normalized", "role", "token_sha256", "invited_by_user_id", "status", "expires_at", "created_at"}, inviteRows)
 	copyTable(t, conn, "iam_otp_challenges", []string{"id", "email_normalized", "purpose", "code_hmac", "attempts", "max_attempts", "expires_at", "consumed_at", "locale", "created_at"}, otpRows)
 
 	if _, err := conn.Exec(ctx, "ANALYZE"); err != nil {
@@ -436,8 +436,8 @@ func seedHotPathFixture(t *testing.T, superDSN string) hotPathSeed {
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	userID := uuid.NewV7()
-	teamID := uuid.NewV7()
-	teamIDStr := iampub.TeamIDFromUUID(teamID).String()
+	tenantID := uuid.NewV7()
+	tenantIDStr := iampub.TenantIDFromUUID(tenantID).String()
 
 	sessionToken, err := crypto.RandomBase62(iampub.SessionTokenLength)
 	if err != nil {
@@ -449,9 +449,9 @@ func seedHotPathFixture(t *testing.T, superDSN string) hotPathSeed {
 	if err != nil {
 		t.Fatalf("generate PAT token: %v", err)
 	}
-	teamKeyToken, keyPrefix, keyDigest, err := crypto.GenerateStructuredToken("mc_tk_live", 0)
+	tenantKeyToken, keyPrefix, keyDigest, err := crypto.GenerateStructuredToken("mc_tk_live", 0)
 	if err != nil {
-		t.Fatalf("generate team API key: %v", err)
+		t.Fatalf("generate tenant API key: %v", err)
 	}
 
 	if _, err := conn.Exec(
@@ -464,18 +464,18 @@ func seedHotPathFixture(t *testing.T, superDSN string) hotPathSeed {
 	}
 	if _, err := conn.Exec(
 		ctx,
-		`INSERT INTO iam_teams (id, slug, display_name, status, created_by, created_at, updated_at)
-		 VALUES ($1, 'hotpath-team', 'Hot Path Team', 'ACTIVE', $2, $3, $3)`,
-		teamID, userID, now,
+		`INSERT INTO iam_tenants (id, slug, display_name, status, created_by, created_at, updated_at)
+		 VALUES ($1, 'hotpath-tenant', 'Hot Path Tenant', 'ACTIVE', $2, $3, $3)`,
+		tenantID, userID, now,
 	); err != nil {
-		t.Fatalf("insert team: %v", err)
+		t.Fatalf("insert tenant: %v", err)
 	}
 	if _, err := conn.Exec(
 		ctx,
-		`INSERT INTO iam_team_members (team_id, user_id, role, joined_at) VALUES ($1, $2, 'OWNER', $3)`,
-		teamID, userID, now,
+		`INSERT INTO iam_tenant_members (tenant_id, user_id, role, joined_at) VALUES ($1, $2, 'OWNER', $3)`,
+		tenantID, userID, now,
 	); err != nil {
-		t.Fatalf("insert team member: %v", err)
+		t.Fatalf("insert tenant member: %v", err)
 	}
 	staleSeen := now.Add(-5 * time.Minute)
 	if _, err := conn.Exec(
@@ -490,17 +490,17 @@ func seedHotPathFixture(t *testing.T, superDSN string) hotPathSeed {
 		ctx,
 		`INSERT INTO iam_personal_access_tokens (id, user_id, name, token_prefix, token_sha256, scopes, environment, expires_at, created_at)
 		 VALUES ($1, $2, 'hotpath-pat', $3, $4, $5, 'live', $6, $7)`,
-		uuid.NewV7(), userID, patPrefix, patDigest[:], []string{string(iampub.PermTeamRead)}, now.Add(24*time.Hour), now,
+		uuid.NewV7(), userID, patPrefix, patDigest[:], []string{string(iampub.PermTenantRead)}, now.Add(24*time.Hour), now,
 	); err != nil {
 		t.Fatalf("insert PAT: %v", err)
 	}
 	if _, err := conn.Exec(
 		ctx,
-		`INSERT INTO iam_team_api_keys (id, team_id, name, key_prefix, token_sha256, scopes, environment, created_by_user_id, created_at)
+		`INSERT INTO iam_tenant_api_keys (id, tenant_id, name, key_prefix, token_sha256, scopes, environment, created_by_user_id, created_at)
 		 VALUES ($1, $2, 'hotpath-key', $3, $4, $5, 'live', $6, $7)`,
-		uuid.NewV7(), teamID, keyPrefix, keyDigest[:], []string{string(iampub.PermTeamRead)}, userID, now,
+		uuid.NewV7(), tenantID, keyPrefix, keyDigest[:], []string{string(iampub.PermTenantRead)}, userID, now,
 	); err != nil {
-		t.Fatalf("insert team API key: %v", err)
+		t.Fatalf("insert tenant API key: %v", err)
 	}
 
 	inboxRows := make([][]any, 15)
@@ -512,13 +512,13 @@ func seedHotPathFixture(t *testing.T, superDSN string) hotPathSeed {
 			readAt = &r
 		}
 		inboxRows[i] = []any{
-			created, uuid.NewV7(), userID, &teamID, "TEAM", "INFO", "en-US",
-			fmt.Sprintf("Hotpath Inbox %d", i), "Hotpath body", "/team", readAt, (*string)(nil),
+			created, uuid.NewV7(), userID, &tenantID, "TENANT", "INFO", "en-US",
+			fmt.Sprintf("Hotpath Inbox %d", i), "Hotpath body", "/tenant", readAt, (*string)(nil),
 		}
 	}
 	copyTable(
 		t, conn, "notif_inbox_items",
-		[]string{"created_at", "id", "recipient_user_id", "scope_team_id", "category", "severity", "locale", "title", "body", "action_path", "read_at", "dedup_key"},
+		[]string{"created_at", "id", "recipient_user_id", "scope_tenant_id", "category", "severity", "locale", "title", "body", "action_path", "read_at", "dedup_key"},
 		inboxRows,
 	)
 	if _, err := conn.Exec(ctx, "ANALYZE"); err != nil {
@@ -526,12 +526,12 @@ func seedHotPathFixture(t *testing.T, superDSN string) hotPathSeed {
 	}
 
 	return hotPathSeed{
-		userID:       userID,
-		teamID:       teamID,
-		teamIDStr:    teamIDStr,
-		sessionToken: sessionToken,
-		patToken:     patToken,
-		teamKeyToken: teamKeyToken,
+		userID:         userID,
+		tenantID:       tenantID,
+		tenantIDStr:    tenantIDStr,
+		sessionToken:   sessionToken,
+		patToken:       patToken,
+		tenantKeyToken: tenantKeyToken,
 	}
 }
 

@@ -41,7 +41,7 @@ var (
 
 // TemplateServiceClient is a client for the memoh.template.v1.TemplateService service.
 type TemplateServiceClient interface {
-	// GetStatus verifies complete-mediation authorization and RLS team scope for the template domain.
+	// GetStatus verifies complete-mediation authorization and RLS tenant scope for the template domain.
 	GetStatus(context.Context, *v1.GetStatusRequest) (*v1.GetStatusResponse, error)
 }
 
@@ -53,7 +53,7 @@ func NewTemplateServiceClient(client *connect.Client) TemplateServiceClient {
 
 // TemplateServiceHandler is an implementation of the memoh.template.v1.TemplateService service.
 type TemplateServiceHandler interface {
-	// GetStatus verifies complete-mediation authorization and RLS team scope for the template domain.
+	// GetStatus verifies complete-mediation authorization and RLS tenant scope for the template domain.
 	GetStatus(context.Context, *v1.GetStatusRequest) (*v1.GetStatusResponse, error)
 }
 

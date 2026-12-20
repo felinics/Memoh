@@ -16,8 +16,8 @@ message User {
   string status = 6;
 }
 
-// Team represents a root tenant boundary.
-message Team {
+// Tenant represents a root isolation boundary.
+message Tenant {
   string id = 1;
   string slug = 2;
   string display_name = 3;
@@ -29,9 +29,9 @@ message Team {
   google.protobuf.Timestamp suspended_at = 9;
 }
 
-// TeamMember binds a User to a Team with an explicit role and hydrated user summary.
-message TeamMember {
-  string team_id = 1;
+// TenantMember binds a User to a Tenant with an explicit role and hydrated user summary.
+message TenantMember {
+  string tenant_id = 1;
   string user_id = 2;
   string role = 3;
   google.protobuf.Timestamp joined_at = 4;
@@ -40,10 +40,10 @@ message TeamMember {
   string user_status = 7;
 }
 
-// TeamMembership pairs a Team with the caller's membership record.
-message TeamMembership {
-  Team team = 1;
-  TeamMember member = 2;
+// TenantMembership pairs a Tenant with the caller's membership record.
+message TenantMembership {
+  Tenant tenant = 1;
+  TenantMember member = 2;
 }
 
 // AuthOutcome is the authentication or signup admission decision returned by customer auth RPCs.
@@ -84,10 +84,10 @@ enum InvitationDeliveryMode {
   INVITATION_DELIVERY_MODE_MANUAL_LINK = 2;
 }
 
-// TeamInvitation represents a pending or resolved invitation to join a team.
-message TeamInvitation {
+// TenantInvitation represents a pending or resolved invitation to join a tenant.
+message TenantInvitation {
   string id = 1;
-  string team_id = 2;
+  string tenant_id = 2;
   string email = 3;
   string role = 4;
   string invited_by_user_id = 5;
@@ -99,10 +99,10 @@ message TeamInvitation {
   google.protobuf.Timestamp updated_at = 11;
 }
 
-// TeamAPIKey represents a team-scoped machine API credential.
-message TeamAPIKey {
+// TenantAPIKey represents a tenant-scoped machine API credential.
+message TenantAPIKey {
   string id = 1;
-  string team_id = 2;
+  string tenant_id = 2;
   string name = 3;
   string key_prefix = 4;
   repeated string scopes = 5;
@@ -123,7 +123,7 @@ message PersonalAccessToken {
   string name = 3;
   string token_prefix = 4;
   repeated string scopes = 5;
-  string scoped_team_id = 6;
+  string scoped_tenant_id = 6;
   string environment = 7;
   google.protobuf.Timestamp expires_at = 8;
   google.protobuf.Timestamp grace_ends_at = 9;
@@ -166,13 +166,13 @@ message AcceptedLegalDocument {
   string version = 2;
 }
 
-// SignupTeamMode describes how the user's initial team will be provisioned upon signup completion.
-enum SignupTeamMode {
-  SIGNUP_TEAM_MODE_UNSPECIFIED = 0;
-  SIGNUP_TEAM_MODE_CREATE_PERSONAL = 1;
-  SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM = 2;
-  SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE = 3;
-  SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM = 4;
+// SignupTenantMode describes how the user's initial tenant will be provisioned upon signup completion.
+enum SignupTenantMode {
+  SIGNUP_TENANT_MODE_UNSPECIFIED = 0;
+  SIGNUP_TENANT_MODE_CREATE_PERSONAL = 1;
+  SIGNUP_TENANT_MODE_JOIN_INVITED_TENANT = 2;
+  SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE = 3;
+  SIGNUP_TENANT_MODE_JOIN_DEFAULT_TENANT = 4;
 }
 
 // PendingSignup describes the verified identity and current consent requirements bound to a short-lived signup ticket.
@@ -181,9 +181,9 @@ message PendingSignup {
   string auth_method = 2;
   string oauth_provider = 3;
   string suggested_display_name = 4;
-  string suggested_team_name = 5;
-  SignupTeamMode team_mode = 6;
-  string invited_team_name = 7;
+  string suggested_tenant_name = 5;
+  SignupTenantMode tenant_mode = 6;
+  string invited_tenant_name = 7;
   string invited_role = 8;
   string locale = 9;
   string return_to = 10;

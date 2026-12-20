@@ -22,39 +22,39 @@ func TestSingleScopedReadAndDeferredReadPostgres18(t *testing.T) {
 	td := cluster.NewDatabase(t)
 	p := td.OpenRolePool(t, dbtest.RoleAppTenant, 2)
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 
-	// 1. SingleTeamRead QueryRow verifies team GUC + READ ONLY in 1 RTT.
-	var gotTeam, gotRO string
-	if err := db.SingleTeamRead(ctx, p, teamID, func(txCtx context.Context, r db.Reader) error {
+	// 1. SingleTenantRead QueryRow verifies tenant GUC + READ ONLY in 1 RTT.
+	var gotTenant, gotRO string
+	if err := db.SingleTenantRead(ctx, p, tenantID, func(txCtx context.Context, r db.Reader) error {
 		return raw.UnwrapReader(r).QueryRow(txCtx,
-			"SELECT current_setting('app.team_id', true), current_setting('transaction_read_only')",
-		).Scan(&gotTeam, &gotRO)
+			"SELECT current_setting('app.tenant_id', true), current_setting('transaction_read_only')",
+		).Scan(&gotTenant, &gotRO)
 	}); err != nil {
-		t.Fatalf("SingleTeamRead QueryRow: %v", err)
+		t.Fatalf("SingleTenantRead QueryRow: %v", err)
 	}
-	if gotTeam != teamID.String() || gotRO != "on" {
-		t.Fatalf("SingleTeamRead got (%q, %q), want (%q, on)", gotTeam, gotRO, teamID.String())
+	if gotTenant != tenantID.String() || gotRO != "on" {
+		t.Fatalf("SingleTenantRead got (%q, %q), want (%q, on)", gotTenant, gotRO, tenantID.String())
 	}
 
-	// 2. SingleTeamRead ErrNoRows returns pgx.ErrNoRows cleanly and releases idle conn.
-	if err := db.SingleTeamRead(ctx, p, teamID, func(txCtx context.Context, r db.Reader) error {
+	// 2. SingleTenantRead ErrNoRows returns pgx.ErrNoRows cleanly and releases idle conn.
+	if err := db.SingleTenantRead(ctx, p, tenantID, func(txCtx context.Context, r db.Reader) error {
 		var x int
 		return raw.UnwrapReader(r).QueryRow(txCtx, "SELECT 1 WHERE false").Scan(&x)
 	}); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("SingleTeamRead ErrNoRows = %v, want pgx.ErrNoRows", err)
+		t.Fatalf("SingleTenantRead ErrNoRows = %v, want pgx.ErrNoRows", err)
 	}
 
-	// 3. SingleTeamRead rejects a 2nd statement fail-closed.
-	if err := db.SingleTeamRead(ctx, p, teamID, func(txCtx context.Context, r db.Reader) error {
+	// 3. SingleTenantRead rejects a 2nd statement fail-closed.
+	if err := db.SingleTenantRead(ctx, p, tenantID, func(txCtx context.Context, r db.Reader) error {
 		var x int
 		if scanErr := raw.UnwrapReader(r).QueryRow(txCtx, "SELECT 1").Scan(&x); scanErr != nil {
 			return scanErr
 		}
 		return raw.UnwrapReader(r).QueryRow(txCtx, "SELECT 2").Scan(&x)
 	}); !errors.Is(err, db.ErrSingleQueryReadExceeded) {
-		t.Fatalf("SingleTeamRead 2nd stmt = %v, want ErrSingleQueryReadExceeded", err)
+		t.Fatalf("SingleTenantRead 2nd stmt = %v, want ErrSingleQueryReadExceeded", err)
 	}
 
 	// 4. SingleActorRead multi-row Query (full iteration).
@@ -132,18 +132,18 @@ func TestSingleScopedReadAndDeferredReadPostgres18(t *testing.T) {
 
 	// 6. SQL errors roll back and keep connections reusable (> MaxConns iterations).
 	for range 4 {
-		if divErr := db.SingleTeamRead(ctx, p, teamID, func(txCtx context.Context, r db.Reader) error {
+		if divErr := db.SingleTenantRead(ctx, p, tenantID, func(txCtx context.Context, r db.Reader) error {
 			var x int
 			return raw.UnwrapReader(r).QueryRow(txCtx, "SELECT 1/0").Scan(&x)
 		}); divErr == nil {
 			t.Fatal("expected division-by-zero error")
 		}
 	}
-	if err := db.SingleTeamRead(ctx, p, teamID, func(txCtx context.Context, r db.Reader) error {
+	if err := db.SingleTenantRead(ctx, p, tenantID, func(txCtx context.Context, r db.Reader) error {
 		var x int
 		return raw.UnwrapReader(r).QueryRow(txCtx, "SELECT 42").Scan(&x)
 	}); err != nil {
-		t.Fatalf("SingleTeamRead after errors: %v", err)
+		t.Fatalf("SingleTenantRead after errors: %v", err)
 	}
 
 	// 7. Deferred-setup WithinGlobalRead supports SendBatch as first statement followed by a 2nd query.

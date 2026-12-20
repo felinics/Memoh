@@ -50,8 +50,8 @@ const (
 	SecurityAlertMFAReset SecurityAlertKind = "mfa_reset"
 	// SecurityAlertEmailAdminChanged notifies that an operator replaced the account email address.
 	SecurityAlertEmailAdminChanged SecurityAlertKind = "email_admin_changed"
-	// SecurityAlertTeamOwnershipTransferred notifies that an operator transferred team ownership.
-	SecurityAlertTeamOwnershipTransferred SecurityAlertKind = "team_ownership_transferred"
+	// SecurityAlertTenantOwnershipTransferred notifies that an operator transferred tenant ownership.
+	SecurityAlertTenantOwnershipTransferred SecurityAlertKind = "tenant_ownership_transferred"
 )
 
 // SecurityAlertKind identifies a localized, strongly-typed account security alert variant.

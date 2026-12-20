@@ -234,7 +234,7 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	notifMod := notifications.New(cfgs.notifications, notifications.Dependencies{
 		Pool: deps.Pool, WorkerPool: deps.WorkerPool, LocaleMatcher: localeMatcher, CursorSealer: cursorSealer,
 		MeterProvider: deps.MeterProvider, Logger: deps.Logger, Now: deps.Now,
-		Users: liveIAM, Teams: liveIAM, Extension: ext.Notifications,
+		Users: liveIAM, Tenants: liveIAM, Extension: ext.Notifications,
 	})
 	resolvedExt := resolveCoreExtension(ext, CoreRuntime{
 		Pool: deps.Pool, SystemReader: infra.systemReader, GlobalReader: infra.globalReader,
@@ -730,9 +730,9 @@ func buildSiteModule(
 		ext.ConfigureSite(&siteCfg)
 	}
 	defaultAdmission := site.AdmissionState{
-		OpenSignup:            siteCfg.OpenSignup,
-		WaitlistEnabled:       siteCfg.WaitlistEnabled,
-		AllowTeamInviteSignup: siteCfg.AllowTeamInviteSignup,
+		OpenSignup:              siteCfg.OpenSignup,
+		WaitlistEnabled:         siteCfg.WaitlistEnabled,
+		AllowTenantInviteSignup: siteCfg.AllowTenantInviteSignup,
 	}
 	return site.New(siteCfg, site.Dependencies{
 		Features:          container.SiteFeatures(),
@@ -790,9 +790,9 @@ func buildSiteAdmissionResolver(iamMod *iam.Module, fallback site.AdmissionState
 		}
 		policy := iamMod.ResolveAdmissionPolicy(ctx)
 		return site.AdmissionState{
-			OpenSignup:            policy.OpenSignup,
-			WaitlistEnabled:       policy.WaitlistEnabled,
-			AllowTeamInviteSignup: policy.AllowTeamInviteSignup,
+			OpenSignup:              policy.OpenSignup,
+			WaitlistEnabled:         policy.WaitlistEnabled,
+			AllowTenantInviteSignup: policy.AllowTenantInviteSignup,
 		}
 	}
 }

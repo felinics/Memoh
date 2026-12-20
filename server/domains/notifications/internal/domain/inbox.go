@@ -93,7 +93,7 @@ func NewInboxItem(in public.CreateInboxItemInput, canonicalLocale string, now ti
 	return public.InboxItem{
 		ID:              public.NewInboxItemID(),
 		RecipientUserID: in.RecipientUserID,
-		ScopeTeamID:     NormalizeOptionalUUID(in.ScopeTeamID),
+		ScopeTenantID:   NormalizeOptionalUUID(in.ScopeTenantID),
 		Category:        cat,
 		Severity:        sev,
 		Locale:          canonicalLocale,

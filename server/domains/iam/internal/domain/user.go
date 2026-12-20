@@ -169,16 +169,16 @@ func (u *User) Unsuspend(now time.Time) error {
 }
 
 // Tombstone enforces the sole-owner erasure guard and transitions the User to UserDeletedTombstone.
-func (u *User) Tombstone(soleOwnedTeams []public.TeamID, now time.Time) (public.UserDeletedV1, error) {
+func (u *User) Tombstone(soleOwnedTenants []public.TenantID, now time.Time) (public.UserDeletedV1, error) {
 	if err := u.RequireActive(); err != nil {
 		return public.UserDeletedV1{}, err
 	}
-	if len(soleOwnedTeams) > 0 {
+	if len(soleOwnedTenants) > 0 {
 		return public.UserDeletedV1{}, apperr.New(
 			apperr.KindPrecondition,
-			public.CodeSoleOwnerMustTransferOrDeleteTeam,
-			"transfer ownership or delete owned teams before deleting account",
-		).WithField("team_id", soleOwnedTeams[0].String())
+			public.CodeSoleOwnerMustTransferOrDeleteTenant,
+			"transfer ownership or delete owned tenants before deleting account",
+		).WithField("tenant_id", soleOwnedTenants[0].String())
 	}
 	ts := now.UTC()
 	u.Record.Status = public.UserDeletedTombstone

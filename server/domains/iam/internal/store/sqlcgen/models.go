@@ -16,7 +16,7 @@ type IamDeviceAuthorization struct {
 	UserCodeNormalized  string
 	ClientName          string
 	RequestedScopes     []string
-	ScopedTeamID        *uuid.UUID
+	ScopedTenantID      *uuid.UUID
 	Status              string
 	ApprovedByUserID    *uuid.UUID
 	PollIntervalSeconds int32
@@ -43,9 +43,9 @@ type IamEmailChangeRequest struct {
 }
 
 type IamInstanceState struct {
-	Singleton     bool
-	DefaultTeamID uuid.UUID
-	InitializedAt time.Time
+	Singleton       bool
+	DefaultTenantID uuid.UUID
+	InitializedAt   time.Time
 }
 
 type IamLegalAcceptance struct {
@@ -100,7 +100,7 @@ type IamPasskeyCredential struct {
 	LastUsedAt      *time.Time
 }
 
-type IamTeam struct {
+type IamTenant struct {
 	ID          uuid.UUID
 	Slug        string
 	DisplayName string
@@ -112,8 +112,8 @@ type IamTeam struct {
 	UpdatedAt   time.Time
 }
 
-type IamTeamMember struct {
-	TeamID   uuid.UUID
+type IamTenantMember struct {
+	TenantID uuid.UUID
 	UserID   uuid.UUID
 	Role     string
 	JoinedAt time.Time

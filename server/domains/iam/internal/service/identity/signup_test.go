@@ -15,7 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -31,7 +31,7 @@ import (
 type signupHarness struct {
 	st          *iamtest.MemStore
 	admission   *iamtest.FakeSignupAdmissionHook
-	teamSvc     *team.Service
+	tenantSvc   *tenant.Service
 	identitySvc *identity.Service
 	now         time.Time
 	otpPepper   string
@@ -48,7 +48,7 @@ func newSignupHarness(
 	now := time.Date(2026, 12, 11, 14, 0, 0, 0, time.UTC)
 	st := iamtest.NewMemStore()
 	st.Ceremonies = iamtest.NewCeremonyRepo(func() time.Time { return now })
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	enq := &jobstest.FakeEnqueuer{}
 	pub := &eventstest.FakePublisher{}
@@ -63,8 +63,8 @@ func newSignupHarness(
 	}
 	settings := shared.CustomerSettings{
 		TenancyMode:               tenancy,
-		SingleTenantTeamName:      "Default Team",
-		SingleTenantTeamSlug:      "default",
+		SingleTenantName:          "Default Team",
+		SingleTenantSlug:          "default",
 		Admission:                 admissionPolicy,
 		RequireSignupConfirmation: true,
 		RequiredLegalDocuments:    docs,
@@ -91,8 +91,8 @@ func newSignupHarness(
 	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, mailer, rates, clock, settings)
 
-	teamSvc := team.New(team.Deps{
-		Tx: tx, Users: st.Users, Teams: st.Teams, TeamMembers: st.Teams, TeamPurge: st.Teams, Invitations: st.Invitations,
+	tenantSvc := tenant.New(tenant.Deps{
+		Tx: tx, Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants, TenantPurge: st.Tenants, Invitations: st.Invitations,
 		SignupAdmission: admission, Events: pub, Jobs: enq, Flags: flags.NewStore(nil, nil),
 		Sessions: sessions, Security: security, Mailer: mailer, Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})
@@ -103,17 +103,17 @@ func newSignupHarness(
 	})
 	identitySvc := identity.New(identity.Deps{
 		Tx: tx, Users: st.Users, LegalAcceptances: st.LegalAcceptances, Passwords: st.Passwords,
-		InstanceState: st.InstanceState, Teams: st.Teams, TeamMembers: st.Teams,
+		InstanceState: st.InstanceState, Tenants: st.Tenants, TenantMembers: st.Tenants,
 		SessionRepo: st.Sessions, OTP: st.OTP, OAuth: st.OAuth, Ceremonies: st.Ceremonies,
 		EmailChanges: st.EmailChanges, Maintenance: st.Maintenance,
 		Events: pub, SignupAdmission: admission,
-		TeamSvc: teamSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
+		TenantSvc: tenantSvc, FactorSvc: factorSvc, Sessions: sessions, Security: security,
 		Mailer: mailer, Rates: rates, Policy: policy, Clock: clock, Settings: settings,
 	})
 	return &signupHarness{
 		st:          st,
 		admission:   admission,
-		teamSvc:     teamSvc,
+		tenantSvc:   tenantSvc,
 		identitySvc: identitySvc,
 		now:         now,
 		otpPepper:   pepper,
@@ -143,19 +143,19 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 		{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/legal/terms"},
 		{Type: "privacy_policy", Version: "2026-12-01", URL: "https://example.com/legal/privacy"},
 	}
-	h := newSignupHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true}, docs)
+	h := newSignupHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}, docs)
 	ctx := t.Context()
 
 	// 1. VerifyEmailOTP for a new email consumes the OTP first, provisions NO user, and issues a SignupTicket.
 	cid := h.seedOTP(t, "alice@example.com", "123456")
 	verifyRes, err := h.identitySvc.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
-		ChallengeID:     cid,
-		Email:           "alice@example.com",
-		Code:            "123456",
-		UserDisplayName: "Alice",
-		TeamDisplayName: "Alice Lab",
-		ClientIP:        "203.0.113.10",
-		UserAgent:       "Mozilla/5.0 TestBrowser",
+		ChallengeID:       cid,
+		Email:             "alice@example.com",
+		Code:              "123456",
+		UserDisplayName:   "Alice",
+		TenantDisplayName: "Alice Lab",
+		ClientIP:          "203.0.113.10",
+		UserAgent:         "Mozilla/5.0 TestBrowser",
 	})
 	if err != nil {
 		t.Fatalf("VerifyEmailOTP: %v", err)
@@ -179,7 +179,7 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 	})
 	_ = apperrtest.RequireCode(t, replayOTPErr, public.CodeOTPInvalid)
 
-	// 3. GetPendingSignup returns verified email, CREATE_PERSONAL team mode, and live required legal documents.
+	// 3. GetPendingSignup returns verified email, CREATE_PERSONAL tenant mode, and live required legal documents.
 	pending, err := h.identitySvc.GetPendingSignup(ctx, verifyRes.SignupTicket, "203.0.113.10")
 	if err != nil {
 		t.Fatalf("GetPendingSignup: %v", err)
@@ -187,8 +187,8 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 	if pending.Email != "alice@example.com" ||
 		pending.AuthMethod != "EMAIL_OTP" ||
 		pending.SuggestedDisplayName != "Alice" ||
-		pending.SuggestedTeamName != "Alice Lab" ||
-		pending.TeamMode != public.SignupTeamModeCreatePersonal ||
+		pending.SuggestedTenantName != "Alice Lab" ||
+		pending.TenantMode != public.SignupTenantModeCreatePersonal ||
 		len(pending.RequiredLegalDocuments) != 2 {
 		t.Fatalf("unexpected PendingSignup: %+v", pending)
 	}
@@ -239,11 +239,11 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 		t.Fatalf("invalid display_name burned signup ticket prematurely: consumed=%v", badNameConsumed)
 	}
 
-	// 6. Valid CompleteSignup atomically consumes ticket, provisions user+team+session, and records legal acceptances.
+	// 6. Valid CompleteSignup atomically consumes ticket, provisions user+tenant+session, and records legal acceptances.
 	completed, consumedOK, err := h.identitySvc.CompleteSignup(ctx, public.CompleteSignupInput{
-		SignupTicket:    verifyRes.SignupTicket,
-		DisplayName:     "Alice Confirmed",
-		TeamDisplayName: "Alice Team",
+		SignupTicket:      verifyRes.SignupTicket,
+		DisplayName:       "Alice Confirmed",
+		TenantDisplayName: "Alice Tenant",
 		AcceptedAgreements: []public.AcceptedLegalDocument{
 			{Type: "terms_of_service", Version: "2026-12-01"},
 			{Type: "privacy_policy", Version: "2026-12-01"},
@@ -256,12 +256,12 @@ func TestOTPPreSignupConsentValidationBeforeBurnAtomicProvisionAndReplay(t *test
 	if completed.Outcome != public.AuthOutcomeAuthenticated ||
 		completed.User.DisplayName != "Alice Confirmed" ||
 		!public.IsSessionTokenShape(completed.SessionToken) ||
-		len(completed.Teams) != 1 ||
-		completed.Teams[0].Team.DisplayName != "Alice Team" {
+		len(completed.Tenants) != 1 ||
+		completed.Tenants[0].Tenant.DisplayName != "Alice Tenant" {
 		t.Fatalf("unexpected CompleteSignup result: %+v", completed)
 	}
-	if !regexp.MustCompile(`^alice-team-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(completed.Teams[0].Team.Slug) {
-		t.Fatalf("expected auto-derived initial team slug from TeamDisplayName, got %q", completed.Teams[0].Team.Slug)
+	if !regexp.MustCompile(`^alice-tenant-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(completed.Tenants[0].Tenant.Slug) {
+		t.Fatalf("expected auto-derived initial tenant slug from TenantDisplayName, got %q", completed.Tenants[0].Tenant.Slug)
 	}
 	acceptances := h.st.LegalAcceptances.All()
 	if len(acceptances) != 2 {
@@ -354,7 +354,7 @@ func TestCompleteSignupConcurrentDoubleSubmitAllowsStrictlyOneWinner(t *testing.
 	}
 }
 
-func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordParity(t *testing.T) {
+func TestSignupConsentAdmissionDeniedCancelTenantInviteSingleTenantAndPasswordParity(t *testing.T) {
 	t.Parallel()
 
 	docs := []public.LegalDocument{
@@ -363,7 +363,7 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 	ctx := t.Context()
 
 	// 1. Denied admission (INVITE_REQUIRED) NEVER issues a SignupTicket.
-	hClosed := newSignupHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: false, AllowTeamInviteSignup: true}, docs)
+	hClosed := newSignupHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: false, AllowTenantInviteSignup: true}, docs)
 	cid := hClosed.seedOTP(t, "blocked@example.com", "333444")
 	blockedRes, err := hClosed.identitySvc.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
 		ChallengeID: cid,
@@ -378,24 +378,24 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 		t.Fatalf("denied admission must never issue signup ticket: %+v count=%d", blockedRes, hClosed.st.Ceremonies.SignupTicketCount())
 	}
 
-	// 2. Team invitation signup: GetPendingSignup reports JOIN_INVITED_TEAM + team name, Cancel keeps invitation PENDING.
+	// 2. Tenant invitation signup: GetPendingSignup reports JOIN_INVITED_TENANT + tenant name, Cancel keeps invitation PENDING.
 	founder := iamtest.NewTestUser()
-	founderTeam := iamtest.NewTestTeam(founder.ID)
-	founderTeam.DisplayName = "Acme Research"
+	founderTenant := iamtest.NewTestTenant(founder.ID)
+	founderTenant.DisplayName = "Acme Research"
 	hClosed.st.Users.Seed(founder)
-	hClosed.st.Teams.SeedTeam(founderTeam)
-	hClosed.st.Teams.SeedMember(public.TeamMember{TeamID: founderTeam.ID, UserID: founder.ID, Role: public.RoleOwner})
-	invToken, _, invDigest, err := crypto.GenerateStructuredToken(public.TeamInvitationTokenPrefix, 32)
+	hClosed.st.Tenants.SeedTenant(founderTenant)
+	hClosed.st.Tenants.SeedMember(public.TenantMember{TenantID: founderTenant.ID, UserID: founder.ID, Role: public.RoleOwner})
+	invToken, _, invDigest, err := crypto.GenerateStructuredToken(public.TenantInvitationTokenPrefix, 32)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = hClosed.st.Invitations.InsertTeamInvitation(ctx, dbtest.FakeTx(), public.TeamInvitation{
-		ID:              public.NewTeamInvitationID(),
-		TeamID:          founderTeam.ID,
+	_, err = hClosed.st.Invitations.InsertTenantInvitation(ctx, dbtest.FakeTx(), public.TenantInvitation{
+		ID:              public.NewTenantInvitationID(),
+		TenantID:        founderTenant.ID,
 		EmailNormalized: "invitee@example.com",
 		Role:            public.RoleMember,
 		InvitedByUserID: founder.ID,
-		Status:          public.TeamInvitationPending,
+		Status:          public.TenantInvitationPending,
 		ExpiresAt:       hClosed.now.Add(24 * time.Hour),
 		CreatedAt:       hClosed.now,
 	}, invDigest[:])
@@ -404,11 +404,11 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 	}
 	cidInv := hClosed.seedOTP(t, "invitee@example.com", "555666")
 	invSignup, err := hClosed.identitySvc.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
-		ChallengeID:         cidInv,
-		Email:               "invitee@example.com",
-		Code:                "555666",
-		TeamInvitationToken: invToken,
-		ClientIP:            "198.51.100.21",
+		ChallengeID:           cidInv,
+		Email:                 "invitee@example.com",
+		Code:                  "555666",
+		TenantInvitationToken: invToken,
+		ClientIP:              "198.51.100.21",
 	})
 	if err != nil || invSignup.Outcome != public.AuthOutcomeSignupRequired {
 		t.Fatalf("invited VerifyEmailOTP = (%+v, %v)", invSignup, err)
@@ -417,8 +417,8 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 	if err != nil {
 		t.Fatalf("GetPendingSignup invited: %v", err)
 	}
-	if pendingInv.TeamMode != public.SignupTeamModeJoinInvitedTeam ||
-		pendingInv.InvitedTeamName != "Acme Research" ||
+	if pendingInv.TenantMode != public.SignupTenantModeJoinInvitedTenant ||
+		pendingInv.InvitedTenantName != "Acme Research" ||
 		pendingInv.InvitedRole != public.RoleMember {
 		t.Fatalf("unexpected invited PendingSignup: %+v", pendingInv)
 	}
@@ -430,11 +430,11 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 	// Verify invitation remained PENDING after Cancel by starting a second OTP and completing signup.
 	cidInv2 := hClosed.seedOTP(t, "invitee@example.com", "777888")
 	invSignup2, err := hClosed.identitySvc.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
-		ChallengeID:         cidInv2,
-		Email:               "invitee@example.com",
-		Code:                "777888",
-		TeamInvitationToken: invToken,
-		ClientIP:            "198.51.100.21",
+		ChallengeID:           cidInv2,
+		Email:                 "invitee@example.com",
+		Code:                  "777888",
+		TenantInvitationToken: invToken,
+		ClientIP:              "198.51.100.21",
 	})
 	if err != nil || invSignup2.Outcome != public.AuthOutcomeSignupRequired {
 		t.Fatalf("second invited VerifyEmailOTP after cancel = (%+v, %v)", invSignup2, err)
@@ -446,7 +446,7 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 		},
 		Client: public.LoginClient{ClientIP: "198.51.100.21"},
 	})
-	if err != nil || !invConsumed || completedInv.Outcome != public.AuthOutcomeAuthenticated || completedInv.Teams[0].Team.ID != founderTeam.ID {
+	if err != nil || !invConsumed || completedInv.Outcome != public.AuthOutcomeAuthenticated || completedInv.Tenants[0].Tenant.ID != founderTenant.ID {
 		t.Fatalf("invited CompleteSignup = (%+v, consumed=%v, err=%v)", completedInv, invConsumed, err)
 	}
 
@@ -463,7 +463,7 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 		t.Fatalf("single-tenant VerifyEmailOTP = (%+v, %v)", stSignup, err)
 	}
 	pendingST, err := hSingle.identitySvc.GetPendingSignup(ctx, stSignup.SignupTicket, "198.51.100.22")
-	if err != nil || pendingST.TeamMode != public.SignupTeamModeBootstrapInstance {
+	if err != nil || pendingST.TenantMode != public.SignupTenantModeBootstrapInstance {
 		t.Fatalf("single-tenant PendingSignup = (%+v, %v), want BOOTSTRAP_INSTANCE", pendingST, err)
 	}
 	completedST, stConsumed, err := hSingle.identitySvc.CompleteSignup(ctx, public.CompleteSignupInput{
@@ -529,21 +529,21 @@ func TestSignupConsentAdmissionDeniedCancelTeamInviteSingleTenantAndPasswordPari
 		t.Fatal("post-GetDel concurrent signup error must report consumed=true so transport clears dead cookie")
 	}
 
-	// 6. Invalid suggested display/team hints are sanitized on IssueSignupTicket and never poison CompleteSignup,
+	// 6. Invalid suggested display/tenant hints are sanitized on IssueSignupTicket and never poison CompleteSignup,
 	// while a corrupted fallback hint stored directly in CeremonyStore is rejected BEFORE GetDel without burning the ticket.
 	hHint := newSignupHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true}, docs)
 	sanitizedIssued, err := hHint.identitySvc.IssueSignupTicket(ctx, identity.IssueSignupTicketInput{
 		Email:                "hint@example.com",
 		AuthMethod:           "OAUTH",
 		SuggestedDisplayName: "Bad\x00Name",
-		SuggestedTeamName:    strings.Repeat("x", 300),
+		SuggestedTenantName:  strings.Repeat("x", 300),
 		Client:               public.LoginClient{ClientIP: "198.51.100.25"},
 	})
 	if err != nil {
 		t.Fatalf("IssueSignupTicket invalid hints: %v", err)
 	}
 	sanitizedPending, err := hHint.identitySvc.GetPendingSignup(ctx, sanitizedIssued.SignupTicket, "198.51.100.25")
-	if err != nil || sanitizedPending.SuggestedDisplayName != "" || sanitizedPending.SuggestedTeamName != "" {
+	if err != nil || sanitizedPending.SuggestedDisplayName != "" || sanitizedPending.SuggestedTenantName != "" {
 		t.Fatalf("expected invalid suggested hints to be sanitized to empty, got %+v err=%v", sanitizedPending, err)
 	}
 

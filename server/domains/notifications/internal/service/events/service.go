@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	defaultInboxRetention        = 90 * 24 * time.Hour
-	defaultTeamCleanupBatchLimit = int32(2000)
+	defaultInboxRetention          = 90 * 24 * time.Hour
+	defaultTenantCleanupBatchLimit = int32(2000)
 )
 
 // InboxCreator is the narrow inbox service interface required by notifications event handlers.
@@ -25,28 +25,28 @@ type InboxCreator interface {
 
 // Dependencies holds the narrow ports required by OSS notifications event subscribers and retention cleanup.
 type Dependencies struct {
-	GlobalTx              db.GlobalTransactor
-	Store                 ports.EventsStore
-	Inbox                 InboxCreator
-	Users                 iampub.DirectoryReader
-	LocaleMatcher         *i18n.Matcher
-	Logger                *slog.Logger
-	Now                   func() time.Time
-	InboxRetention        time.Duration
-	TeamCleanupBatchLimit int32
+	GlobalTx                db.GlobalTransactor
+	Store                   ports.EventsStore
+	Inbox                   InboxCreator
+	Users                   iampub.DirectoryReader
+	LocaleMatcher           *i18n.Matcher
+	Logger                  *slog.Logger
+	Now                     func() time.Time
+	InboxRetention          time.Duration
+	TenantCleanupBatchLimit int32
 }
 
 // Service handles cross-domain CloudEvents and periodic retention cleanup owned by the OSS personal inbox domain.
 type Service struct {
-	globalTx              db.GlobalTransactor
-	store                 ports.EventsStore
-	inbox                 InboxCreator
-	users                 iampub.DirectoryReader
-	localeMatcher         *i18n.Matcher
-	logger                *slog.Logger
-	now                   func() time.Time
-	inboxRetention        time.Duration
-	teamCleanupBatchLimit int32
+	globalTx                db.GlobalTransactor
+	store                   ports.EventsStore
+	inbox                   InboxCreator
+	users                   iampub.DirectoryReader
+	localeMatcher           *i18n.Matcher
+	logger                  *slog.Logger
+	now                     func() time.Time
+	inboxRetention          time.Duration
+	tenantCleanupBatchLimit int32
 }
 
 // New constructs an events Service with deterministic defaults.
@@ -67,19 +67,19 @@ func New(deps Dependencies) *Service {
 	if retention <= 0 {
 		retention = defaultInboxRetention
 	}
-	teamBatch := deps.TeamCleanupBatchLimit
-	if teamBatch <= 0 {
-		teamBatch = defaultTeamCleanupBatchLimit
+	tenantBatch := deps.TenantCleanupBatchLimit
+	if tenantBatch <= 0 {
+		tenantBatch = defaultTenantCleanupBatchLimit
 	}
 	return &Service{
-		globalTx:              deps.GlobalTx,
-		store:                 deps.Store,
-		inbox:                 deps.Inbox,
-		users:                 deps.Users,
-		localeMatcher:         matcher,
-		logger:                logger,
-		now:                   nowFn,
-		inboxRetention:        retention,
-		teamCleanupBatchLimit: teamBatch,
+		globalTx:                deps.GlobalTx,
+		store:                   deps.Store,
+		inbox:                   deps.Inbox,
+		users:                   deps.Users,
+		localeMatcher:           matcher,
+		logger:                  logger,
+		now:                     nowFn,
+		inboxRetention:          retention,
+		tenantCleanupBatchLimit: tenantBatch,
 	}
 }

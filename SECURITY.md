@@ -39,7 +39,7 @@ Memoh is built around defense-in-depth defaults for self-hosted deployments:
 
 - **Flexible AuthN & Strong MFA**: Self-hosted deployments support local Argon2id passwords (isolated in `public.iam_user_passwords`), WebAuthn Passkeys, and verified OAuth/OIDC, with uniform strong-factor MFA enforcement across Passkeys and TOTP.
 - **Physical Plane Isolation**: Customer and machine traffic (`:18080`) and optional internal workload RPCs (`:19090`) bind separate listeners with fail-closed method authorization annotations (`memoh.common.v1.method_auth`).
-- **Database Least Privilege**: All runtime PostgreSQL roles are created `NOSUPERUSER NOBYPASSRLS`. Tenant tables enforce `ENABLE` + `FORCE ROW LEVEL SECURITY` bound to transaction-local `app.team_id`.
+- **Database Least Privilege**: All runtime PostgreSQL roles are created `NOSUPERUSER NOBYPASSRLS`. Tenant tables enforce `ENABLE` + `FORCE ROW LEVEL SECURITY` bound to transaction-local `app.tenant_id`.
 - **Fail-Closed Production Startup**: Non-development environments reject placeholder development secrets and disable diagnostic endpoints (`pprof`, gRPC reflection) by default; opt-in `strict_tls` transport mode enforces HTTPS outside loopback along with encrypted PostgreSQL, Redis, and object storage connections.
 - **Transport Cryptography**: Runs on Go 1.27 TLS 1.3 with hybrid post-quantum key exchange (`X25519MLKEM768`) enabled by default for modern peers.
 - **Zero-PII Logging**: Structured logs and OpenTelemetry telemetry pass through allowlist scrubbers so credentials, session tokens, and sensitive user fields never reach log sinks.

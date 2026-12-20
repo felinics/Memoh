@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   loginWithPassword: vi.fn<() => Promise<unknown>>(),
   sendEmailOTP: vi.fn<() => Promise<unknown>>(),
   getMe: vi.fn<() => Promise<unknown>>(),
-  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listMyTenants: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -41,8 +41,8 @@ vi.mock('#shared/api/clients', () => ({
   accountClient: {
     getMe: mocks.getMe,
   },
-  teamClient: {
-    listMyTeams: mocks.listMyTeams,
+  tenantClient: {
+    listMyTenants: mocks.listMyTenants,
   },
 }));
 
@@ -98,7 +98,7 @@ describe('LoginHelpPage', () => {
       capabilities: {
         openSignup: false,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['password', 'email_otp', 'oauth_oidc'],
         oauthProviderDisplayNames: { oidc: 'Authelia' },
         features: ['iam.totp', 'iam.passkey'],
@@ -126,7 +126,7 @@ describe('LoginHelpPage', () => {
     expect(mocks.loginWithPassword).not.toHaveBeenCalled();
     expect(mocks.sendEmailOTP).not.toHaveBeenCalled();
     expect(mocks.getMe).not.toHaveBeenCalled();
-    expect(mocks.listMyTeams).not.toHaveBeenCalled();
+    expect(mocks.listMyTenants).not.toHaveBeenCalled();
 
     const m = getMessages('en-US');
 
@@ -150,15 +150,17 @@ describe('LoginHelpPage', () => {
     expect(emailRegion.textContent).toContain('#mc_ecc_');
     expect(emailRegion.textContent).toContain('signs out all active sessions');
 
-    // 4. Team suspended topic
-    fireEvent.click(screen.getByRole('button', { name: m.auth_helpTopicTeamSuspendedTitle() }));
-    const teamRegion = screen.getByRole('region', { name: m.auth_helpTopicTeamSuspendedTitle() });
-    expect(teamRegion.textContent).toContain('does not block your user account from signing in');
+    // 4. Tenant suspended topic
+    fireEvent.click(screen.getByRole('button', { name: m.auth_helpTopicTenantSuspendedTitle() }));
+    const tenantRegion = screen.getByRole('region', { name: m.auth_helpTopicTenantSuspendedTitle() });
+    expect(tenantRegion.textContent).toContain('does not block your user account from signing in');
 
     // 5. Sole owner unreachable topic
     fireEvent.click(screen.getByRole('button', { name: m.auth_helpTopicOwnerUnreachableTitle() }));
     const ownerRegion = screen.getByRole('region', { name: m.auth_helpTopicOwnerUnreachableTitle() });
-    expect(ownerRegion.textContent).toContain('memoh-oss transfer-team-owner --team <team_id_or_slug> --email <email>');
+    expect(ownerRegion.textContent).toContain(
+      'memoh-oss transfer-tenant-owner --tenant <tenant_id_or_slug> --email <email>',
+    );
 
     // 6. Account suspended or inaccessible topic
     fireEvent.click(screen.getByRole('button', { name: m.auth_helpTopicAccountAccessTitle() }));
@@ -170,7 +172,7 @@ describe('LoginHelpPage', () => {
     expect(mocks.loginWithPassword).not.toHaveBeenCalled();
     expect(mocks.sendEmailOTP).not.toHaveBeenCalled();
     expect(mocks.getMe).not.toHaveBeenCalled();
-    expect(mocks.listMyTeams).not.toHaveBeenCalled();
+    expect(mocks.listMyTenants).not.toHaveBeenCalled();
   });
 
   it('auto-expands the requested topic from ?topic=mfa and notes when email OTP is disabled on the site', async () => {
@@ -179,7 +181,7 @@ describe('LoginHelpPage', () => {
       capabilities: {
         openSignup: true,
         waitlistEnabled: false,
-        allowTeamInviteSignup: true,
+        allowTenantInviteSignup: true,
         authMethods: ['password'],
         features: ['iam.totp'],
         tenancyMode: TenancyMode.SINGLE,
@@ -224,7 +226,7 @@ describe('LoginHelpPage', () => {
         capabilities: {
           openSignup: true,
           waitlistEnabled: false,
-          allowTeamInviteSignup: true,
+          allowTenantInviteSignup: true,
           authMethods: ['email_otp'],
           features: [],
           tenancyMode: TenancyMode.SINGLE,
@@ -315,8 +317,8 @@ describe('LoginHelpPage', () => {
     const ja = getMessages('ja-JP');
     renderLoginHelpPage({ initialEntry: '/login/help?topic=team-suspended' });
     expect(await screen.findByRole('heading', { name: ja.auth_helpTitle() })).toBeTruthy();
-    expect(screen.getByRole('region', { name: ja.auth_helpTopicTeamSuspendedTitle() }).textContent).toContain(
-      ja.auth_helpTopicTeamSuspendedStepSignIn(),
+    expect(screen.getByRole('region', { name: ja.auth_helpTopicTenantSuspendedTitle() }).textContent).toContain(
+      ja.auth_helpTopicTenantSuspendedStepSignIn(),
     );
   });
 });

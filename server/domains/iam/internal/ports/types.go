@@ -19,7 +19,7 @@ type AuthSecurityEvent struct {
 	ActorType           string
 	ActorID             *uuid.UUID
 	ImpersonatorStaffID *uuid.UUID
-	ContextTeamID       *uuid.UUID
+	ContextTenantID     *uuid.UUID
 	Action              string
 	TargetType          string
 	TargetID            string
@@ -36,12 +36,12 @@ type AuthSecurityEvent struct {
 type ResolveAccessInput struct {
 	BearerToken         string
 	CredentialKind      string
-	TeamID              public.TeamID
-	TeamSupplied        bool
+	TenantID            public.TenantID
+	TenantSupplied      bool
 	RequiredPermissions []string
 }
 
-// ResolveAccessResult carries the verified principal and team authorization decision for an internal gateway.
+// ResolveAccessResult carries the verified principal and tenant authorization decision for an internal gateway.
 type ResolveAccessResult struct {
 	Valid           bool
 	Allowed         bool
@@ -49,9 +49,9 @@ type ResolveAccessResult struct {
 	CredentialKind  authctx.CredentialKind
 	CredentialID    string
 	ActorID         string
-	TeamID          string
+	TenantID        string
 	UserStatus      string
-	TeamStatus      string
+	TenantStatus    string
 	Permissions     []string
 	CacheTTLSeconds int32
 }
@@ -66,27 +66,27 @@ type CredentialRotation struct {
 	GraceEndsAt time.Time
 }
 
-// ResolvedUserCredential carries a candidate session or PAT joined with user status and optional team context.
+// ResolvedUserCredential carries a candidate session or PAT joined with user status and optional tenant context.
 type ResolvedUserCredential struct {
-	ID            uuid.UUID
-	UserID        public.UserID
-	UserStatus    public.UserStatus
-	Scopes        []string
-	ScopedTeamID  *public.TeamID
-	ExpiresAt     time.Time
-	GraceEndsAt   *time.Time
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	TeamStatus    public.TeamStatus
-	TeamSuspended bool
-	TeamRole      public.Role
+	ID              uuid.UUID
+	UserID          public.UserID
+	UserStatus      public.UserStatus
+	Scopes          []string
+	ScopedTenantID  *public.TenantID
+	ExpiresAt       time.Time
+	GraceEndsAt     *time.Time
+	LastUsedAt      *time.Time
+	RevokedAt       *time.Time
+	TenantStatus    public.TenantStatus
+	TenantSuspended bool
+	TenantRole      public.Role
 }
 
-// ResolvedTeamAPIKey carries a candidate Team API key joined with its owning team's status and suspension state.
-type ResolvedTeamAPIKey struct {
-	Key           public.TeamAPIKey
-	TeamStatus    public.TeamStatus
-	TeamSuspended bool
+// ResolvedTenantAPIKey carries a candidate Tenant API key joined with its owning tenant's status and suspension state.
+type ResolvedTenantAPIKey struct {
+	Key             public.TenantAPIKey
+	TenantStatus    public.TenantStatus
+	TenantSuspended bool
 }
 
 // Passkey stores the verifier data separately from customer-facing metadata.
@@ -131,8 +131,8 @@ type UserPassword struct {
 
 // InstanceState holds the immutable single-tenant bootstrap singleton record.
 type InstanceState struct {
-	DefaultTeamID public.TeamID
-	InitializedAt time.Time
+	DefaultTenantID public.TenantID
+	InitializedAt   time.Time
 }
 
 // RecoveryCode contains only the verifier for an unused recovery code.
@@ -177,7 +177,7 @@ type ErasedCredentials struct {
 	PATs     [][]byte
 }
 
-// ListUserMembershipsFilter narrows keyset-paginated actor-scoped team membership queries.
+// ListUserMembershipsFilter narrows keyset-paginated actor-scoped tenant membership queries.
 type ListUserMembershipsFilter struct {
 	UserID      public.UserID
 	Statuses    []string
@@ -198,9 +198,9 @@ type ListSessionsFilter struct {
 	Limit    int32
 }
 
-// ListTeamMembersFilter narrows keyset-paginated team member queries.
-type ListTeamMembersFilter struct {
-	TeamID       public.TeamID
+// ListTenantMembersFilter narrows keyset-paginated tenant member queries.
+type ListTenantMembersFilter struct {
+	TenantID     public.TenantID
 	Roles        []string
 	QueryLike    string
 	CursorTs     *time.Time
@@ -209,9 +209,9 @@ type ListTeamMembersFilter struct {
 	Limit        int32
 }
 
-// ListTeamInvitationsFilter narrows keyset-paginated team invitation queries.
-type ListTeamInvitationsFilter struct {
-	TeamID    public.TeamID
+// ListTenantInvitationsFilter narrows keyset-paginated tenant invitation queries.
+type ListTenantInvitationsFilter struct {
+	TenantID  public.TenantID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
@@ -221,9 +221,9 @@ type ListTeamInvitationsFilter struct {
 	Limit     int32
 }
 
-// ListTeamAPIKeysFilter narrows keyset-paginated team API key queries.
-type ListTeamAPIKeysFilter struct {
-	TeamID    public.TeamID
+// ListTenantAPIKeysFilter narrows keyset-paginated tenant API key queries.
+type ListTenantAPIKeysFilter struct {
+	TenantID  public.TenantID
 	Statuses  []string
 	Now       time.Time
 	QueryLike string
@@ -235,13 +235,13 @@ type ListTeamAPIKeysFilter struct {
 
 // ListPATsFilter narrows keyset-paginated personal access token queries.
 type ListPATsFilter struct {
-	UserID       public.UserID
-	Statuses     []string
-	Now          time.Time
-	ScopedTeamID *uuid.UUID
-	QueryLike    string
-	CursorTs     *time.Time
-	CursorID     *uuid.UUID
-	Backward     bool
-	Limit        int32
+	UserID         public.UserID
+	Statuses       []string
+	Now            time.Time
+	ScopedTenantID *uuid.UUID
+	QueryLike      string
+	CursorTs       *time.Time
+	CursorID       *uuid.UUID
+	Backward       bool
+	Limit          int32
 }

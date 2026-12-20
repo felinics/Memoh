@@ -193,20 +193,20 @@ func writeSimSummary(w io.Writer, report simReport) error {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "=== Memoh OSS devsim (%s) ===\n", report.Scenario)
 	if report.AuthOnboarding != nil {
-		fmt.Fprintf(&sb, "Onboarding: email=%s user=%s team=%s invite=%s inbox=%d\n",
+		fmt.Fprintf(&sb, "Onboarding: email=%s user=%s tenant=%s invite=%s inbox=%d\n",
 			report.AuthOnboarding.Email,
 			report.AuthOnboarding.UserID,
-			report.AuthOnboarding.TeamID,
+			report.AuthOnboarding.TenantID,
 			report.AuthOnboarding.InvitationID,
 			report.AuthOnboarding.InboxCount,
 		)
 		simlib.WriteStepTraces(&sb, report.AuthOnboarding.Steps, 22)
 	}
 	if report.Security != nil {
-		fmt.Fprintf(&sb, "Security: email=%s user=%s team=%s checks=%d\n",
+		fmt.Fprintf(&sb, "Security: email=%s user=%s tenant=%s checks=%d\n",
 			report.Security.Email,
 			report.Security.UserID,
-			report.Security.TeamID,
+			report.Security.TenantID,
 			len(report.Security.Steps),
 		)
 		simlib.WriteStepTraces(&sb, report.Security.Steps, 26)

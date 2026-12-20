@@ -32,14 +32,14 @@ var _ notificationsv1connect.NotificationServiceHandler = (*Handler)(nil)
 // InboxService is the narrow customer-plane personal inbox and 4NF preference contract
 // invoked by memoh.notifications.v1.NotificationService RPCs.
 type InboxService interface {
-	GetUnreadCount(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error)
+	GetUnreadCount(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error)
 	ListInboxItems(ctx context.Context, params public.ListInboxItemsParams) (public.InboxItemPage, error)
 	MarkInboxItemRead(ctx context.Context, userID uuid.UUID, itemID public.InboxItemID) (public.InboxItem, error)
-	MarkAllInboxRead(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID) (int64, error)
+	MarkAllInboxRead(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID) (int64, error)
 	DeleteInboxItem(ctx context.Context, userID uuid.UUID, itemID public.InboxItemID) error
-	GetPreferences(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID) ([]public.CategoryPreferenceView, error)
-	UpdatePreferences(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID, patches []public.ChannelPreferencePatch) ([]public.CategoryPreferenceView, error)
-	ResetPreferences(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID, category *public.Category) ([]public.CategoryPreferenceView, error)
+	GetPreferences(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID) ([]public.CategoryPreferenceView, error)
+	UpdatePreferences(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID, patches []public.ChannelPreferencePatch) ([]public.CategoryPreferenceView, error)
+	ResetPreferences(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID, category *public.Category) ([]public.CategoryPreferenceView, error)
 }
 
 // Handler implements customer-plane memoh.notifications.v1.NotificationService RPCs.
@@ -92,19 +92,19 @@ func requireCustomerActorID(ctx context.Context) (uuid.UUID, error) {
 	return ac.ActorID, nil
 }
 
-func parseOptionalScopeTeamID(raw string) (uuid.UUID, bool, error) {
+func parseOptionalScopeTenantID(raw string) (uuid.UUID, bool, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return uuid.Nil(), false, nil
 	}
-	u, err := iampub.ParseTeamUUID(trimmed)
+	u, err := iampub.ParseTenantUUID(trimmed)
 	if err != nil {
 		return uuid.Nil(), false, apperr.FieldError(
 			public.CodeInvalidInput,
-			"invalid scope_team_id",
-			"scope_team_id",
+			"invalid scope_tenant_id",
+			"scope_tenant_id",
 			apperr.ViolationInvalidFormat,
-			"must be a valid team ID",
+			"must be a valid tenant ID",
 		)
 	}
 	return u, true, nil
@@ -284,10 +284,10 @@ func toProtoOptOutPolicy(p public.OptOutPolicy) notificationsv1.OptOutPolicy {
 }
 
 func toProtoInboxItem(it public.InboxItem) *notificationsv1.InboxItem {
-	var scopeTeam *string
-	if it.ScopeTeamID != nil && *it.ScopeTeamID != uuid.Nil() {
-		formatted := iampub.FormatTeamID(*it.ScopeTeamID)
-		scopeTeam = &formatted
+	var scopeTenant *string
+	if it.ScopeTenantID != nil && *it.ScopeTenantID != uuid.Nil() {
+		formatted := iampub.FormatTenantID(*it.ScopeTenantID)
+		scopeTenant = &formatted
 	}
 	var actionPath *string
 	if strings.TrimSpace(it.ActionPath) != "" {
@@ -301,7 +301,7 @@ func toProtoInboxItem(it public.InboxItem) *notificationsv1.InboxItem {
 	return &notificationsv1.InboxItem{
 		Id:              it.ID.String(),
 		RecipientUserId: iampub.FormatUserID(it.RecipientUserID),
-		ScopeTeamId:     scopeTeam,
+		ScopeTenantId:   scopeTenant,
 		Category:        string(it.Category),
 		Severity:        toProtoSeverity(it.Severity),
 		Locale:          it.Locale,
@@ -316,10 +316,10 @@ func toProtoInboxItem(it public.InboxItem) *notificationsv1.InboxItem {
 func toProtoCategoryPreferences(views []public.CategoryPreferenceView) []*notificationsv1.CategoryPreference {
 	out := make([]*notificationsv1.CategoryPreference, 0, len(views))
 	for _, view := range views {
-		var scopeTeam *string
-		if view.ScopeTeamID != nil && *view.ScopeTeamID != uuid.Nil() {
-			formatted := iampub.FormatTeamID(*view.ScopeTeamID)
-			scopeTeam = &formatted
+		var scopeTenant *string
+		if view.ScopeTenantID != nil && *view.ScopeTenantID != uuid.Nil() {
+			formatted := iampub.FormatTenantID(*view.ScopeTenantID)
+			scopeTenant = &formatted
 		}
 		channels := make([]*notificationsv1.ChannelPreference, 0, len(view.Channels))
 		for _, ch := range view.Channels {
@@ -336,10 +336,10 @@ func toProtoCategoryPreferences(views []public.CategoryPreferenceView) []*notifi
 			})
 		}
 		out = append(out, &notificationsv1.CategoryPreference{
-			Category:     string(view.Category),
-			OptOutPolicy: toProtoOptOutPolicy(view.OptOutPolicy),
-			ScopeTeamId:  scopeTeam,
-			Channels:     channels,
+			Category:      string(view.Category),
+			OptOutPolicy:  toProtoOptOutPolicy(view.OptOutPolicy),
+			ScopeTenantId: scopeTenant,
+			Channels:      channels,
 		})
 	}
 	return out

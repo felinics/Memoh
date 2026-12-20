@@ -26,7 +26,7 @@ type FakePublisher struct {
 	Err error
 }
 
-// PublishTx validates scope/team invariants, captures active W3C trace context onto evt (if unset),
+// PublishTx validates scope/tenant invariants, captures active W3C trace context onto evt (if unset),
 // and appends evt to f.Events in memory.
 func (f *FakePublisher) PublishTx(ctx context.Context, _ db.WriteTx, evt events.Envelope) error {
 	f.mu.Lock()
@@ -70,13 +70,13 @@ func validateFakeEnvelopeScope(evt events.Envelope) error {
 	}
 	switch evt.Scope {
 	case events.ScopeTenant:
-		if evt.TeamID == uuid.Nil() {
-			return fmt.Errorf("%w: tenant-scoped event %q requires non-nil team_id", events.ErrInvalidScope, evt.Type)
+		if evt.TenantID == uuid.Nil() {
+			return fmt.Errorf("%w: tenant-scoped event %q requires non-nil tenant_id", events.ErrInvalidScope, evt.Type)
 		}
 		return nil
 	case events.ScopeGlobal:
-		if evt.TeamID != uuid.Nil() {
-			return fmt.Errorf("%w: global event %q cannot carry a non-nil team_id", events.ErrInvalidScope, evt.Type)
+		if evt.TenantID != uuid.Nil() {
+			return fmt.Errorf("%w: global event %q cannot carry a non-nil tenant_id", events.ErrInvalidScope, evt.Type)
 		}
 		return nil
 	case events.ScopeUnspecified:

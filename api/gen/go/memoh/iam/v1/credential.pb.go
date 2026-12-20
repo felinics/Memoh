@@ -28,7 +28,7 @@ type CredentialKind int32
 
 const (
 	CredentialKind_CREDENTIAL_KIND_UNSPECIFIED           CredentialKind = 0
-	CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY          CredentialKind = 1
+	CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY        CredentialKind = 1
 	CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN CredentialKind = 2
 )
 
@@ -36,12 +36,12 @@ const (
 var (
 	CredentialKind_name = map[int32]string{
 		0: "CREDENTIAL_KIND_UNSPECIFIED",
-		1: "CREDENTIAL_KIND_TEAM_API_KEY",
+		1: "CREDENTIAL_KIND_TENANT_API_KEY",
 		2: "CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN",
 	}
 	CredentialKind_value = map[string]int32{
 		"CREDENTIAL_KIND_UNSPECIFIED":           0,
-		"CREDENTIAL_KIND_TEAM_API_KEY":          1,
+		"CREDENTIAL_KIND_TENANT_API_KEY":        1,
 		"CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN": 2,
 	}
 )
@@ -73,7 +73,7 @@ func (CredentialKind) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{0}
 }
 
-type CreateTeamAPIKeyRequest struct {
+type CreateTenantAPIKeyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Scopes        []string               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
@@ -82,20 +82,20 @@ type CreateTeamAPIKeyRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *CreateTeamAPIKeyRequest) Reset() {
-	*x = CreateTeamAPIKeyRequest{}
+func (x *CreateTenantAPIKeyRequest) Reset() {
+	*x = CreateTenantAPIKeyRequest{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *CreateTeamAPIKeyRequest) String() string {
+func (x *CreateTenantAPIKeyRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*CreateTeamAPIKeyRequest) ProtoMessage() {}
+func (*CreateTenantAPIKeyRequest) ProtoMessage() {}
 
-func (x *CreateTeamAPIKeyRequest) ProtoReflect() protoreflect.Message {
+func (x *CreateTenantAPIKeyRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -107,55 +107,55 @@ func (x *CreateTeamAPIKeyRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CreateTeamAPIKeyRequest.ProtoReflect.Descriptor instead.
-func (*CreateTeamAPIKeyRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use CreateTenantAPIKeyRequest.ProtoReflect.Descriptor instead.
+func (*CreateTenantAPIKeyRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *CreateTeamAPIKeyRequest) GetName() string {
+func (x *CreateTenantAPIKeyRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *CreateTeamAPIKeyRequest) GetScopes() []string {
+func (x *CreateTenantAPIKeyRequest) GetScopes() []string {
 	if x != nil {
 		return x.Scopes
 	}
 	return nil
 }
 
-func (x *CreateTeamAPIKeyRequest) GetExpiresAt() *timestamppb.Timestamp {
+func (x *CreateTenantAPIKeyRequest) GetExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ExpiresAt
 	}
 	return nil
 }
 
-type CreateTeamAPIKeyResponse struct {
+type CreateTenantAPIKeyResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   *TeamAPIKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Key   *TenantAPIKey          `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// Returned once; not available via list.
 	RawKey        string `protobuf:"bytes,2,opt,name=raw_key,json=rawKey,proto3" json:"raw_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *CreateTeamAPIKeyResponse) Reset() {
-	*x = CreateTeamAPIKeyResponse{}
+func (x *CreateTenantAPIKeyResponse) Reset() {
+	*x = CreateTenantAPIKeyResponse{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *CreateTeamAPIKeyResponse) String() string {
+func (x *CreateTenantAPIKeyResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*CreateTeamAPIKeyResponse) ProtoMessage() {}
+func (*CreateTenantAPIKeyResponse) ProtoMessage() {}
 
-func (x *CreateTeamAPIKeyResponse) ProtoReflect() protoreflect.Message {
+func (x *CreateTenantAPIKeyResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -167,26 +167,26 @@ func (x *CreateTeamAPIKeyResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CreateTeamAPIKeyResponse.ProtoReflect.Descriptor instead.
-func (*CreateTeamAPIKeyResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use CreateTenantAPIKeyResponse.ProtoReflect.Descriptor instead.
+func (*CreateTenantAPIKeyResponse) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *CreateTeamAPIKeyResponse) GetKey() *TeamAPIKey {
+func (x *CreateTenantAPIKeyResponse) GetKey() *TenantAPIKey {
 	if x != nil {
 		return x.Key
 	}
 	return nil
 }
 
-func (x *CreateTeamAPIKeyResponse) GetRawKey() string {
+func (x *CreateTenantAPIKeyResponse) GetRawKey() string {
 	if x != nil {
 		return x.RawKey
 	}
 	return ""
 }
 
-type ListTeamAPIKeysRequest struct {
+type ListTenantAPIKeysRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Statuses      []string               `protobuf:"bytes,1,rep,name=statuses,proto3" json:"statuses,omitempty"`
 	Query         string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
@@ -196,20 +196,20 @@ type ListTeamAPIKeysRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ListTeamAPIKeysRequest) Reset() {
-	*x = ListTeamAPIKeysRequest{}
+func (x *ListTenantAPIKeysRequest) Reset() {
+	*x = ListTenantAPIKeysRequest{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ListTeamAPIKeysRequest) String() string {
+func (x *ListTenantAPIKeysRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ListTeamAPIKeysRequest) ProtoMessage() {}
+func (*ListTenantAPIKeysRequest) ProtoMessage() {}
 
-func (x *ListTeamAPIKeysRequest) ProtoReflect() protoreflect.Message {
+func (x *ListTenantAPIKeysRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -221,62 +221,62 @@ func (x *ListTeamAPIKeysRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ListTeamAPIKeysRequest.ProtoReflect.Descriptor instead.
-func (*ListTeamAPIKeysRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use ListTenantAPIKeysRequest.ProtoReflect.Descriptor instead.
+func (*ListTenantAPIKeysRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *ListTeamAPIKeysRequest) GetStatuses() []string {
+func (x *ListTenantAPIKeysRequest) GetStatuses() []string {
 	if x != nil {
 		return x.Statuses
 	}
 	return nil
 }
 
-func (x *ListTeamAPIKeysRequest) GetQuery() string {
+func (x *ListTenantAPIKeysRequest) GetQuery() string {
 	if x != nil {
 		return x.Query
 	}
 	return ""
 }
 
-func (x *ListTeamAPIKeysRequest) GetPageSize() int32 {
+func (x *ListTenantAPIKeysRequest) GetPageSize() int32 {
 	if x != nil {
 		return x.PageSize
 	}
 	return 0
 }
 
-func (x *ListTeamAPIKeysRequest) GetPageToken() string {
+func (x *ListTenantAPIKeysRequest) GetPageToken() string {
 	if x != nil {
 		return x.PageToken
 	}
 	return ""
 }
 
-type ListTeamAPIKeysResponse struct {
+type ListTenantAPIKeysResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*TeamAPIKey          `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	Items         []*TenantAPIKey        `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	PrevPageToken string                 `protobuf:"bytes,3,opt,name=prev_page_token,json=prevPageToken,proto3" json:"prev_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ListTeamAPIKeysResponse) Reset() {
-	*x = ListTeamAPIKeysResponse{}
+func (x *ListTenantAPIKeysResponse) Reset() {
+	*x = ListTenantAPIKeysResponse{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ListTeamAPIKeysResponse) String() string {
+func (x *ListTenantAPIKeysResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ListTeamAPIKeysResponse) ProtoMessage() {}
+func (*ListTenantAPIKeysResponse) ProtoMessage() {}
 
-func (x *ListTeamAPIKeysResponse) ProtoReflect() protoreflect.Message {
+func (x *ListTenantAPIKeysResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -288,33 +288,33 @@ func (x *ListTeamAPIKeysResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ListTeamAPIKeysResponse.ProtoReflect.Descriptor instead.
-func (*ListTeamAPIKeysResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use ListTenantAPIKeysResponse.ProtoReflect.Descriptor instead.
+func (*ListTenantAPIKeysResponse) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *ListTeamAPIKeysResponse) GetItems() []*TeamAPIKey {
+func (x *ListTenantAPIKeysResponse) GetItems() []*TenantAPIKey {
 	if x != nil {
 		return x.Items
 	}
 	return nil
 }
 
-func (x *ListTeamAPIKeysResponse) GetNextPageToken() string {
+func (x *ListTenantAPIKeysResponse) GetNextPageToken() string {
 	if x != nil {
 		return x.NextPageToken
 	}
 	return ""
 }
 
-func (x *ListTeamAPIKeysResponse) GetPrevPageToken() string {
+func (x *ListTenantAPIKeysResponse) GetPrevPageToken() string {
 	if x != nil {
 		return x.PrevPageToken
 	}
 	return ""
 }
 
-type RotateTeamAPIKeyRequest struct {
+type RotateTenantAPIKeyRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	KeyId string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
 	// Omit for five minutes of overlap; use zero for immediate cutover (maximum 86400).
@@ -323,20 +323,20 @@ type RotateTeamAPIKeyRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RotateTeamAPIKeyRequest) Reset() {
-	*x = RotateTeamAPIKeyRequest{}
+func (x *RotateTenantAPIKeyRequest) Reset() {
+	*x = RotateTenantAPIKeyRequest{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RotateTeamAPIKeyRequest) String() string {
+func (x *RotateTenantAPIKeyRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RotateTeamAPIKeyRequest) ProtoMessage() {}
+func (*RotateTenantAPIKeyRequest) ProtoMessage() {}
 
-func (x *RotateTeamAPIKeyRequest) ProtoReflect() protoreflect.Message {
+func (x *RotateTenantAPIKeyRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -348,48 +348,48 @@ func (x *RotateTeamAPIKeyRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RotateTeamAPIKeyRequest.ProtoReflect.Descriptor instead.
-func (*RotateTeamAPIKeyRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use RotateTenantAPIKeyRequest.ProtoReflect.Descriptor instead.
+func (*RotateTenantAPIKeyRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *RotateTeamAPIKeyRequest) GetKeyId() string {
+func (x *RotateTenantAPIKeyRequest) GetKeyId() string {
 	if x != nil {
 		return x.KeyId
 	}
 	return ""
 }
 
-func (x *RotateTeamAPIKeyRequest) GetGraceSeconds() int32 {
+func (x *RotateTenantAPIKeyRequest) GetGraceSeconds() int32 {
 	if x != nil && x.GraceSeconds != nil {
 		return *x.GraceSeconds
 	}
 	return 0
 }
 
-type RotateTeamAPIKeyResponse struct {
+type RotateTenantAPIKeyResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   *TeamAPIKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Key   *TenantAPIKey          `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// Returned once; not available via list.
 	RawKey        string `protobuf:"bytes,2,opt,name=raw_key,json=rawKey,proto3" json:"raw_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RotateTeamAPIKeyResponse) Reset() {
-	*x = RotateTeamAPIKeyResponse{}
+func (x *RotateTenantAPIKeyResponse) Reset() {
+	*x = RotateTenantAPIKeyResponse{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RotateTeamAPIKeyResponse) String() string {
+func (x *RotateTenantAPIKeyResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RotateTeamAPIKeyResponse) ProtoMessage() {}
+func (*RotateTenantAPIKeyResponse) ProtoMessage() {}
 
-func (x *RotateTeamAPIKeyResponse) ProtoReflect() protoreflect.Message {
+func (x *RotateTenantAPIKeyResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -401,46 +401,46 @@ func (x *RotateTeamAPIKeyResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RotateTeamAPIKeyResponse.ProtoReflect.Descriptor instead.
-func (*RotateTeamAPIKeyResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use RotateTenantAPIKeyResponse.ProtoReflect.Descriptor instead.
+func (*RotateTenantAPIKeyResponse) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *RotateTeamAPIKeyResponse) GetKey() *TeamAPIKey {
+func (x *RotateTenantAPIKeyResponse) GetKey() *TenantAPIKey {
 	if x != nil {
 		return x.Key
 	}
 	return nil
 }
 
-func (x *RotateTeamAPIKeyResponse) GetRawKey() string {
+func (x *RotateTenantAPIKeyResponse) GetRawKey() string {
 	if x != nil {
 		return x.RawKey
 	}
 	return ""
 }
 
-type RevokeTeamAPIKeyRequest struct {
+type RevokeTenantAPIKeyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RevokeTeamAPIKeyRequest) Reset() {
-	*x = RevokeTeamAPIKeyRequest{}
+func (x *RevokeTenantAPIKeyRequest) Reset() {
+	*x = RevokeTenantAPIKeyRequest{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RevokeTeamAPIKeyRequest) String() string {
+func (x *RevokeTenantAPIKeyRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RevokeTeamAPIKeyRequest) ProtoMessage() {}
+func (*RevokeTenantAPIKeyRequest) ProtoMessage() {}
 
-func (x *RevokeTeamAPIKeyRequest) ProtoReflect() protoreflect.Message {
+func (x *RevokeTenantAPIKeyRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -452,38 +452,38 @@ func (x *RevokeTeamAPIKeyRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RevokeTeamAPIKeyRequest.ProtoReflect.Descriptor instead.
-func (*RevokeTeamAPIKeyRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use RevokeTenantAPIKeyRequest.ProtoReflect.Descriptor instead.
+func (*RevokeTenantAPIKeyRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *RevokeTeamAPIKeyRequest) GetKeyId() string {
+func (x *RevokeTenantAPIKeyRequest) GetKeyId() string {
 	if x != nil {
 		return x.KeyId
 	}
 	return ""
 }
 
-type RevokeTeamAPIKeyResponse struct {
+type RevokeTenantAPIKeyResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RevokeTeamAPIKeyResponse) Reset() {
-	*x = RevokeTeamAPIKeyResponse{}
+func (x *RevokeTenantAPIKeyResponse) Reset() {
+	*x = RevokeTenantAPIKeyResponse{}
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RevokeTeamAPIKeyResponse) String() string {
+func (x *RevokeTenantAPIKeyResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RevokeTeamAPIKeyResponse) ProtoMessage() {}
+func (*RevokeTenantAPIKeyResponse) ProtoMessage() {}
 
-func (x *RevokeTeamAPIKeyResponse) ProtoReflect() protoreflect.Message {
+func (x *RevokeTenantAPIKeyResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_iam_v1_credential_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -495,19 +495,19 @@ func (x *RevokeTeamAPIKeyResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RevokeTeamAPIKeyResponse.ProtoReflect.Descriptor instead.
-func (*RevokeTeamAPIKeyResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use RevokeTenantAPIKeyResponse.ProtoReflect.Descriptor instead.
+func (*RevokeTenantAPIKeyResponse) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_credential_proto_rawDescGZIP(), []int{7}
 }
 
 type CreatePersonalAccessTokenRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Scopes        []string               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	ScopedTeamId  string                 `protobuf:"bytes,4,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Name           string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Scopes         []string               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	ExpiresAt      *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	ScopedTenantId string                 `protobuf:"bytes,4,opt,name=scoped_tenant_id,json=scopedTenantId,proto3" json:"scoped_tenant_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CreatePersonalAccessTokenRequest) Reset() {
@@ -561,9 +561,9 @@ func (x *CreatePersonalAccessTokenRequest) GetExpiresAt() *timestamppb.Timestamp
 	return nil
 }
 
-func (x *CreatePersonalAccessTokenRequest) GetScopedTeamId() string {
+func (x *CreatePersonalAccessTokenRequest) GetScopedTenantId() string {
 	if x != nil {
-		return x.ScopedTeamId
+		return x.ScopedTenantId
 	}
 	return ""
 }
@@ -622,14 +622,14 @@ func (x *CreatePersonalAccessTokenResponse) GetRawToken() string {
 }
 
 type ListPersonalAccessTokensRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Statuses      []string               `protobuf:"bytes,1,rep,name=statuses,proto3" json:"statuses,omitempty"`
-	ScopedTeamId  string                 `protobuf:"bytes,2,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
-	Query         string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
-	PageSize      int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Statuses       []string               `protobuf:"bytes,1,rep,name=statuses,proto3" json:"statuses,omitempty"`
+	ScopedTenantId string                 `protobuf:"bytes,2,opt,name=scoped_tenant_id,json=scopedTenantId,proto3" json:"scoped_tenant_id,omitempty"`
+	Query          string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	PageSize       int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken      string                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ListPersonalAccessTokensRequest) Reset() {
@@ -669,9 +669,9 @@ func (x *ListPersonalAccessTokensRequest) GetStatuses() []string {
 	return nil
 }
 
-func (x *ListPersonalAccessTokensRequest) GetScopedTeamId() string {
+func (x *ListPersonalAccessTokensRequest) GetScopedTenantId() string {
 	if x != nil {
-		return x.ScopedTeamId
+		return x.ScopedTenantId
 	}
 	return ""
 }
@@ -946,10 +946,10 @@ func (*RevokePersonalAccessTokenResponse) Descriptor() ([]byte, []int) {
 type GetGrantableScopesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Kind  CredentialKind         `protobuf:"varint,1,opt,name=kind,proto3,enum=memoh.iam.v1.CredentialKind" json:"kind,omitempty"`
-	// Optional team ID limiting grantable scope evaluation for PERSONAL_ACCESS_TOKEN; ignored for TEAM_API_KEY.
-	ScopedTeamId  string `protobuf:"bytes,2,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Optional tenant ID limiting grantable scope evaluation for PERSONAL_ACCESS_TOKEN; ignored for TENANT_API_KEY.
+	ScopedTenantId string `protobuf:"bytes,2,opt,name=scoped_tenant_id,json=scopedTenantId,proto3" json:"scoped_tenant_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetGrantableScopesRequest) Reset() {
@@ -989,9 +989,9 @@ func (x *GetGrantableScopesRequest) GetKind() CredentialKind {
 	return CredentialKind_CREDENTIAL_KIND_UNSPECIFIED
 }
 
-func (x *GetGrantableScopesRequest) GetScopedTeamId() string {
+func (x *GetGrantableScopesRequest) GetScopedTenantId() string {
 	if x != nil {
-		return x.ScopedTeamId
+		return x.ScopedTenantId
 	}
 	return ""
 }
@@ -1044,47 +1044,47 @@ var File_memoh_iam_v1_credential_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_credential_proto_rawDesc = "" +
 	"\n" +
-	"\x1dmemoh/iam/v1/credential.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\"\x80\x01\n" +
-	"\x17CreateTeamAPIKeyRequest\x12\x12\n" +
+	"\x1dmemoh/iam/v1/credential.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\"\x82\x01\n" +
+	"\x19CreateTenantAPIKeyRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x129\n" +
 	"\n" +
-	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"_\n" +
-	"\x18CreateTeamAPIKeyResponse\x12*\n" +
-	"\x03key\x18\x01 \x01(\v2\x18.memoh.iam.v1.TeamAPIKeyR\x03key\x12\x17\n" +
-	"\araw_key\x18\x02 \x01(\tR\x06rawKey\"\x86\x01\n" +
-	"\x16ListTeamAPIKeysRequest\x12\x1a\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"c\n" +
+	"\x1aCreateTenantAPIKeyResponse\x12,\n" +
+	"\x03key\x18\x01 \x01(\v2\x1a.memoh.iam.v1.TenantAPIKeyR\x03key\x12\x17\n" +
+	"\araw_key\x18\x02 \x01(\tR\x06rawKey\"\x88\x01\n" +
+	"\x18ListTenantAPIKeysRequest\x12\x1a\n" +
 	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x04 \x01(\tR\tpageToken\"\x99\x01\n" +
-	"\x17ListTeamAPIKeysResponse\x12.\n" +
-	"\x05items\x18\x01 \x03(\v2\x18.memoh.iam.v1.TeamAPIKeyR\x05items\x12&\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"\x9d\x01\n" +
+	"\x19ListTenantAPIKeysResponse\x120\n" +
+	"\x05items\x18\x01 \x03(\v2\x1a.memoh.iam.v1.TenantAPIKeyR\x05items\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12&\n" +
-	"\x0fprev_page_token\x18\x03 \x01(\tR\rprevPageToken\"l\n" +
-	"\x17RotateTeamAPIKeyRequest\x12\x15\n" +
+	"\x0fprev_page_token\x18\x03 \x01(\tR\rprevPageToken\"n\n" +
+	"\x19RotateTenantAPIKeyRequest\x12\x15\n" +
 	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12(\n" +
 	"\rgrace_seconds\x18\x02 \x01(\x05H\x00R\fgraceSeconds\x88\x01\x01B\x10\n" +
-	"\x0e_grace_seconds\"_\n" +
-	"\x18RotateTeamAPIKeyResponse\x12*\n" +
-	"\x03key\x18\x01 \x01(\v2\x18.memoh.iam.v1.TeamAPIKeyR\x03key\x12\x17\n" +
-	"\araw_key\x18\x02 \x01(\tR\x06rawKey\"0\n" +
-	"\x17RevokeTeamAPIKeyRequest\x12\x15\n" +
-	"\x06key_id\x18\x01 \x01(\tR\x05keyId\"\x1a\n" +
-	"\x18RevokeTeamAPIKeyResponse\"\xaf\x01\n" +
+	"\x0e_grace_seconds\"c\n" +
+	"\x1aRotateTenantAPIKeyResponse\x12,\n" +
+	"\x03key\x18\x01 \x01(\v2\x1a.memoh.iam.v1.TenantAPIKeyR\x03key\x12\x17\n" +
+	"\araw_key\x18\x02 \x01(\tR\x06rawKey\"2\n" +
+	"\x19RevokeTenantAPIKeyRequest\x12\x15\n" +
+	"\x06key_id\x18\x01 \x01(\tR\x05keyId\"\x1c\n" +
+	"\x1aRevokeTenantAPIKeyResponse\"\xb3\x01\n" +
 	" CreatePersonalAccessTokenRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x129\n" +
 	"\n" +
-	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12$\n" +
-	"\x0escoped_team_id\x18\x04 \x01(\tR\fscopedTeamId\"y\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12(\n" +
+	"\x10scoped_tenant_id\x18\x04 \x01(\tR\x0escopedTenantId\"y\n" +
 	"!CreatePersonalAccessTokenResponse\x127\n" +
 	"\x05token\x18\x01 \x01(\v2!.memoh.iam.v1.PersonalAccessTokenR\x05token\x12\x1b\n" +
-	"\traw_token\x18\x02 \x01(\tR\brawToken\"\xb5\x01\n" +
+	"\traw_token\x18\x02 \x01(\tR\brawToken\"\xb9\x01\n" +
 	"\x1fListPersonalAccessTokensRequest\x12\x1a\n" +
-	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12$\n" +
-	"\x0escoped_team_id\x18\x02 \x01(\tR\fscopedTeamId\x12\x14\n" +
+	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12(\n" +
+	"\x10scoped_tenant_id\x18\x02 \x01(\tR\x0escopedTenantId\x12\x14\n" +
 	"\x05query\x18\x03 \x01(\tR\x05query\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
@@ -1102,22 +1102,22 @@ const file_memoh_iam_v1_credential_proto_rawDesc = "" +
 	"\traw_token\x18\x02 \x01(\tR\brawToken\"=\n" +
 	" RevokePersonalAccessTokenRequest\x12\x19\n" +
 	"\btoken_id\x18\x01 \x01(\tR\atokenId\"#\n" +
-	"!RevokePersonalAccessTokenResponse\"s\n" +
+	"!RevokePersonalAccessTokenResponse\"w\n" +
 	"\x19GetGrantableScopesRequest\x120\n" +
-	"\x04kind\x18\x01 \x01(\x0e2\x1c.memoh.iam.v1.CredentialKindR\x04kind\x12$\n" +
-	"\x0escoped_team_id\x18\x02 \x01(\tR\fscopedTeamId\"4\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x1c.memoh.iam.v1.CredentialKindR\x04kind\x12(\n" +
+	"\x10scoped_tenant_id\x18\x02 \x01(\tR\x0escopedTenantId\"4\n" +
 	"\x1aGetGrantableScopesResponse\x12\x16\n" +
-	"\x06scopes\x18\x01 \x03(\tR\x06scopes*~\n" +
+	"\x06scopes\x18\x01 \x03(\tR\x06scopes*\x80\x01\n" +
 	"\x0eCredentialKind\x12\x1f\n" +
-	"\x1bCREDENTIAL_KIND_UNSPECIFIED\x10\x00\x12 \n" +
-	"\x1cCREDENTIAL_KIND_TEAM_API_KEY\x10\x01\x12)\n" +
-	"%CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN\x10\x022\xce\t\n" +
+	"\x1bCREDENTIAL_KIND_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eCREDENTIAL_KIND_TENANT_API_KEY\x10\x01\x12)\n" +
+	"%CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN\x10\x022\xef\t\n" +
 	"\x11CredentialService\x12\x85\x01\n" +
-	"\x12GetGrantableScopes\x12'.memoh.iam.v1.GetGrantableScopesRequest\x1a(.memoh.iam.v1.GetGrantableScopesResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12\x80\x01\n" +
-	"\x10CreateTeamAPIKey\x12%.memoh.iam.v1.CreateTeamAPIKeyRequest\x1a&.memoh.iam.v1.CreateTeamAPIKeyResponse\"\x1d\x8a\xb5\x18\x19\b\x02\x10\x02\"\x13iam:team_key:manage\x12|\n" +
-	"\x0fListTeamAPIKeys\x12$.memoh.iam.v1.ListTeamAPIKeysRequest\x1a%.memoh.iam.v1.ListTeamAPIKeysResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\riam:team:read\x90\x02\x01\x12\x80\x01\n" +
-	"\x10RotateTeamAPIKey\x12%.memoh.iam.v1.RotateTeamAPIKeyRequest\x1a&.memoh.iam.v1.RotateTeamAPIKeyResponse\"\x1d\x8a\xb5\x18\x19\b\x02\x10\x02\"\x13iam:team_key:manage\x12\x80\x01\n" +
-	"\x10RevokeTeamAPIKey\x12%.memoh.iam.v1.RevokeTeamAPIKeyRequest\x1a&.memoh.iam.v1.RevokeTeamAPIKeyResponse\"\x1d\x8a\xb5\x18\x19\b\x02\x10\x02\"\x13iam:team_key:manage\x12\x86\x01\n" +
+	"\x12GetGrantableScopes\x12'.memoh.iam.v1.GetGrantableScopesRequest\x1a(.memoh.iam.v1.GetGrantableScopesResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12\x88\x01\n" +
+	"\x12CreateTenantAPIKey\x12'.memoh.iam.v1.CreateTenantAPIKeyRequest\x1a(.memoh.iam.v1.CreateTenantAPIKeyResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15iam:tenant_key:manage\x12\x84\x01\n" +
+	"\x11ListTenantAPIKeys\x12&.memoh.iam.v1.ListTenantAPIKeysRequest\x1a'.memoh.iam.v1.ListTenantAPIKeysResponse\"\x1e\x8a\xb5\x18\x17\b\x02\x10\x02\x18\x01\"\x0fiam:tenant:read\x90\x02\x01\x12\x88\x01\n" +
+	"\x12RotateTenantAPIKey\x12'.memoh.iam.v1.RotateTenantAPIKeyRequest\x1a(.memoh.iam.v1.RotateTenantAPIKeyResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15iam:tenant_key:manage\x12\x88\x01\n" +
+	"\x12RevokeTenantAPIKey\x12'.memoh.iam.v1.RevokeTenantAPIKeyRequest\x1a(.memoh.iam.v1.RevokeTenantAPIKeyResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15iam:tenant_key:manage\x12\x86\x01\n" +
 	"\x19CreatePersonalAccessToken\x12..memoh.iam.v1.CreatePersonalAccessTokenRequest\x1a/.memoh.iam.v1.CreatePersonalAccessTokenResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x86\x01\n" +
 	"\x18ListPersonalAccessTokens\x12-.memoh.iam.v1.ListPersonalAccessTokensRequest\x1a..memoh.iam.v1.ListPersonalAccessTokensResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12\x86\x01\n" +
 	"\x19RotatePersonalAccessToken\x12..memoh.iam.v1.RotatePersonalAccessTokenRequest\x1a/.memoh.iam.v1.RotatePersonalAccessTokenResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x86\x01\n" +
@@ -1139,14 +1139,14 @@ var file_memoh_iam_v1_credential_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_memoh_iam_v1_credential_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_memoh_iam_v1_credential_proto_goTypes = []any{
 	(CredentialKind)(0),                       // 0: memoh.iam.v1.CredentialKind
-	(*CreateTeamAPIKeyRequest)(nil),           // 1: memoh.iam.v1.CreateTeamAPIKeyRequest
-	(*CreateTeamAPIKeyResponse)(nil),          // 2: memoh.iam.v1.CreateTeamAPIKeyResponse
-	(*ListTeamAPIKeysRequest)(nil),            // 3: memoh.iam.v1.ListTeamAPIKeysRequest
-	(*ListTeamAPIKeysResponse)(nil),           // 4: memoh.iam.v1.ListTeamAPIKeysResponse
-	(*RotateTeamAPIKeyRequest)(nil),           // 5: memoh.iam.v1.RotateTeamAPIKeyRequest
-	(*RotateTeamAPIKeyResponse)(nil),          // 6: memoh.iam.v1.RotateTeamAPIKeyResponse
-	(*RevokeTeamAPIKeyRequest)(nil),           // 7: memoh.iam.v1.RevokeTeamAPIKeyRequest
-	(*RevokeTeamAPIKeyResponse)(nil),          // 8: memoh.iam.v1.RevokeTeamAPIKeyResponse
+	(*CreateTenantAPIKeyRequest)(nil),         // 1: memoh.iam.v1.CreateTenantAPIKeyRequest
+	(*CreateTenantAPIKeyResponse)(nil),        // 2: memoh.iam.v1.CreateTenantAPIKeyResponse
+	(*ListTenantAPIKeysRequest)(nil),          // 3: memoh.iam.v1.ListTenantAPIKeysRequest
+	(*ListTenantAPIKeysResponse)(nil),         // 4: memoh.iam.v1.ListTenantAPIKeysResponse
+	(*RotateTenantAPIKeyRequest)(nil),         // 5: memoh.iam.v1.RotateTenantAPIKeyRequest
+	(*RotateTenantAPIKeyResponse)(nil),        // 6: memoh.iam.v1.RotateTenantAPIKeyResponse
+	(*RevokeTenantAPIKeyRequest)(nil),         // 7: memoh.iam.v1.RevokeTenantAPIKeyRequest
+	(*RevokeTenantAPIKeyResponse)(nil),        // 8: memoh.iam.v1.RevokeTenantAPIKeyResponse
 	(*CreatePersonalAccessTokenRequest)(nil),  // 9: memoh.iam.v1.CreatePersonalAccessTokenRequest
 	(*CreatePersonalAccessTokenResponse)(nil), // 10: memoh.iam.v1.CreatePersonalAccessTokenResponse
 	(*ListPersonalAccessTokensRequest)(nil),   // 11: memoh.iam.v1.ListPersonalAccessTokensRequest
@@ -1158,33 +1158,33 @@ var file_memoh_iam_v1_credential_proto_goTypes = []any{
 	(*GetGrantableScopesRequest)(nil),         // 17: memoh.iam.v1.GetGrantableScopesRequest
 	(*GetGrantableScopesResponse)(nil),        // 18: memoh.iam.v1.GetGrantableScopesResponse
 	(*timestamppb.Timestamp)(nil),             // 19: google.protobuf.Timestamp
-	(*TeamAPIKey)(nil),                        // 20: memoh.iam.v1.TeamAPIKey
+	(*TenantAPIKey)(nil),                      // 20: memoh.iam.v1.TenantAPIKey
 	(*PersonalAccessToken)(nil),               // 21: memoh.iam.v1.PersonalAccessToken
 }
 var file_memoh_iam_v1_credential_proto_depIdxs = []int32{
-	19, // 0: memoh.iam.v1.CreateTeamAPIKeyRequest.expires_at:type_name -> google.protobuf.Timestamp
-	20, // 1: memoh.iam.v1.CreateTeamAPIKeyResponse.key:type_name -> memoh.iam.v1.TeamAPIKey
-	20, // 2: memoh.iam.v1.ListTeamAPIKeysResponse.items:type_name -> memoh.iam.v1.TeamAPIKey
-	20, // 3: memoh.iam.v1.RotateTeamAPIKeyResponse.key:type_name -> memoh.iam.v1.TeamAPIKey
+	19, // 0: memoh.iam.v1.CreateTenantAPIKeyRequest.expires_at:type_name -> google.protobuf.Timestamp
+	20, // 1: memoh.iam.v1.CreateTenantAPIKeyResponse.key:type_name -> memoh.iam.v1.TenantAPIKey
+	20, // 2: memoh.iam.v1.ListTenantAPIKeysResponse.items:type_name -> memoh.iam.v1.TenantAPIKey
+	20, // 3: memoh.iam.v1.RotateTenantAPIKeyResponse.key:type_name -> memoh.iam.v1.TenantAPIKey
 	19, // 4: memoh.iam.v1.CreatePersonalAccessTokenRequest.expires_at:type_name -> google.protobuf.Timestamp
 	21, // 5: memoh.iam.v1.CreatePersonalAccessTokenResponse.token:type_name -> memoh.iam.v1.PersonalAccessToken
 	21, // 6: memoh.iam.v1.ListPersonalAccessTokensResponse.items:type_name -> memoh.iam.v1.PersonalAccessToken
 	21, // 7: memoh.iam.v1.RotatePersonalAccessTokenResponse.token:type_name -> memoh.iam.v1.PersonalAccessToken
 	0,  // 8: memoh.iam.v1.GetGrantableScopesRequest.kind:type_name -> memoh.iam.v1.CredentialKind
 	17, // 9: memoh.iam.v1.CredentialService.GetGrantableScopes:input_type -> memoh.iam.v1.GetGrantableScopesRequest
-	1,  // 10: memoh.iam.v1.CredentialService.CreateTeamAPIKey:input_type -> memoh.iam.v1.CreateTeamAPIKeyRequest
-	3,  // 11: memoh.iam.v1.CredentialService.ListTeamAPIKeys:input_type -> memoh.iam.v1.ListTeamAPIKeysRequest
-	5,  // 12: memoh.iam.v1.CredentialService.RotateTeamAPIKey:input_type -> memoh.iam.v1.RotateTeamAPIKeyRequest
-	7,  // 13: memoh.iam.v1.CredentialService.RevokeTeamAPIKey:input_type -> memoh.iam.v1.RevokeTeamAPIKeyRequest
+	1,  // 10: memoh.iam.v1.CredentialService.CreateTenantAPIKey:input_type -> memoh.iam.v1.CreateTenantAPIKeyRequest
+	3,  // 11: memoh.iam.v1.CredentialService.ListTenantAPIKeys:input_type -> memoh.iam.v1.ListTenantAPIKeysRequest
+	5,  // 12: memoh.iam.v1.CredentialService.RotateTenantAPIKey:input_type -> memoh.iam.v1.RotateTenantAPIKeyRequest
+	7,  // 13: memoh.iam.v1.CredentialService.RevokeTenantAPIKey:input_type -> memoh.iam.v1.RevokeTenantAPIKeyRequest
 	9,  // 14: memoh.iam.v1.CredentialService.CreatePersonalAccessToken:input_type -> memoh.iam.v1.CreatePersonalAccessTokenRequest
 	11, // 15: memoh.iam.v1.CredentialService.ListPersonalAccessTokens:input_type -> memoh.iam.v1.ListPersonalAccessTokensRequest
 	13, // 16: memoh.iam.v1.CredentialService.RotatePersonalAccessToken:input_type -> memoh.iam.v1.RotatePersonalAccessTokenRequest
 	15, // 17: memoh.iam.v1.CredentialService.RevokePersonalAccessToken:input_type -> memoh.iam.v1.RevokePersonalAccessTokenRequest
 	18, // 18: memoh.iam.v1.CredentialService.GetGrantableScopes:output_type -> memoh.iam.v1.GetGrantableScopesResponse
-	2,  // 19: memoh.iam.v1.CredentialService.CreateTeamAPIKey:output_type -> memoh.iam.v1.CreateTeamAPIKeyResponse
-	4,  // 20: memoh.iam.v1.CredentialService.ListTeamAPIKeys:output_type -> memoh.iam.v1.ListTeamAPIKeysResponse
-	6,  // 21: memoh.iam.v1.CredentialService.RotateTeamAPIKey:output_type -> memoh.iam.v1.RotateTeamAPIKeyResponse
-	8,  // 22: memoh.iam.v1.CredentialService.RevokeTeamAPIKey:output_type -> memoh.iam.v1.RevokeTeamAPIKeyResponse
+	2,  // 19: memoh.iam.v1.CredentialService.CreateTenantAPIKey:output_type -> memoh.iam.v1.CreateTenantAPIKeyResponse
+	4,  // 20: memoh.iam.v1.CredentialService.ListTenantAPIKeys:output_type -> memoh.iam.v1.ListTenantAPIKeysResponse
+	6,  // 21: memoh.iam.v1.CredentialService.RotateTenantAPIKey:output_type -> memoh.iam.v1.RotateTenantAPIKeyResponse
+	8,  // 22: memoh.iam.v1.CredentialService.RevokeTenantAPIKey:output_type -> memoh.iam.v1.RevokeTenantAPIKeyResponse
 	10, // 23: memoh.iam.v1.CredentialService.CreatePersonalAccessToken:output_type -> memoh.iam.v1.CreatePersonalAccessTokenResponse
 	12, // 24: memoh.iam.v1.CredentialService.ListPersonalAccessTokens:output_type -> memoh.iam.v1.ListPersonalAccessTokensResponse
 	14, // 25: memoh.iam.v1.CredentialService.RotatePersonalAccessToken:output_type -> memoh.iam.v1.RotatePersonalAccessTokenResponse

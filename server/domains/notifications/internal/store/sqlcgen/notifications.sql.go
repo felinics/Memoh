@@ -17,16 +17,16 @@ SELECT count(*)
 FROM public.notif_inbox_items
 WHERE recipient_user_id = $1
   AND read_at IS NULL
-  AND ($2::uuid IS NULL OR scope_team_id = $2::uuid)
+  AND ($2::uuid IS NULL OR scope_tenant_id = $2::uuid)
 `
 
 type CountUnreadInboxItemsParams struct {
 	RecipientUserID uuid.UUID
-	ScopeTeamID     *uuid.UUID
+	ScopeTenantID   *uuid.UUID
 }
 
 func (q *Queries) CountUnreadInboxItems(ctx context.Context, db DBTX, arg CountUnreadInboxItemsParams) (int64, error) {
-	row := db.QueryRow(ctx, countUnreadInboxItems, arg.RecipientUserID, arg.ScopeTeamID)
+	row := db.QueryRow(ctx, countUnreadInboxItems, arg.RecipientUserID, arg.ScopeTenantID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -35,18 +35,18 @@ func (q *Queries) CountUnreadInboxItems(ctx context.Context, db DBTX, arg CountU
 const deleteCategoryScopePreferences = `-- name: DeleteCategoryScopePreferences :execrows
 DELETE FROM public.notif_preferences
 WHERE user_id = $1
-  AND scope_team_id IS NOT DISTINCT FROM $2::uuid
+  AND scope_tenant_id IS NOT DISTINCT FROM $2::uuid
   AND category = $3
 `
 
 type DeleteCategoryScopePreferencesParams struct {
-	UserID      uuid.UUID
-	ScopeTeamID *uuid.UUID
-	Category    string
+	UserID        uuid.UUID
+	ScopeTenantID *uuid.UUID
+	Category      string
 }
 
 func (q *Queries) DeleteCategoryScopePreferences(ctx context.Context, db DBTX, arg DeleteCategoryScopePreferencesParams) (int64, error) {
-	result, err := db.Exec(ctx, deleteCategoryScopePreferences, arg.UserID, arg.ScopeTeamID, arg.Category)
+	result, err := db.Exec(ctx, deleteCategoryScopePreferences, arg.UserID, arg.ScopeTenantID, arg.Category)
 	if err != nil {
 		return 0, err
 	}
@@ -56,22 +56,22 @@ func (q *Queries) DeleteCategoryScopePreferences(ctx context.Context, db DBTX, a
 const deleteChannelPreference = `-- name: DeleteChannelPreference :execrows
 DELETE FROM public.notif_preferences
 WHERE user_id = $1
-  AND scope_team_id IS NOT DISTINCT FROM $2::uuid
+  AND scope_tenant_id IS NOT DISTINCT FROM $2::uuid
   AND category = $3
   AND channel = $4
 `
 
 type DeleteChannelPreferenceParams struct {
-	UserID      uuid.UUID
-	ScopeTeamID *uuid.UUID
-	Category    string
-	Channel     string
+	UserID        uuid.UUID
+	ScopeTenantID *uuid.UUID
+	Category      string
+	Channel       string
 }
 
 func (q *Queries) DeleteChannelPreference(ctx context.Context, db DBTX, arg DeleteChannelPreferenceParams) (int64, error) {
 	result, err := db.Exec(ctx, deleteChannelPreference,
 		arg.UserID,
-		arg.ScopeTeamID,
+		arg.ScopeTenantID,
 		arg.Category,
 		arg.Channel,
 	)
@@ -103,62 +103,62 @@ func (q *Queries) DeleteInboxItem(ctx context.Context, db DBTX, arg DeleteInboxI
 const deleteScopePreferences = `-- name: DeleteScopePreferences :execrows
 DELETE FROM public.notif_preferences
 WHERE user_id = $1
-  AND scope_team_id IS NOT DISTINCT FROM $2::uuid
+  AND scope_tenant_id IS NOT DISTINCT FROM $2::uuid
 `
 
 type DeleteScopePreferencesParams struct {
-	UserID      uuid.UUID
-	ScopeTeamID *uuid.UUID
+	UserID        uuid.UUID
+	ScopeTenantID *uuid.UUID
 }
 
 func (q *Queries) DeleteScopePreferences(ctx context.Context, db DBTX, arg DeleteScopePreferencesParams) (int64, error) {
-	result, err := db.Exec(ctx, deleteScopePreferences, arg.UserID, arg.ScopeTeamID)
+	result, err := db.Exec(ctx, deleteScopePreferences, arg.UserID, arg.ScopeTenantID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const deleteTeamInboxItems = `-- name: DeleteTeamInboxItems :execrows
+const deleteTenantInboxItems = `-- name: DeleteTenantInboxItems :execrows
 DELETE FROM public.notif_inbox_items
 WHERE id IN (
     SELECT id
     FROM public.notif_inbox_items
-    WHERE scope_team_id = $1::uuid
+    WHERE scope_tenant_id = $1::uuid
     LIMIT $2::int
 )
 `
 
-type DeleteTeamInboxItemsParams struct {
-	ScopeTeamID uuid.UUID
-	BatchLimit  int32
+type DeleteTenantInboxItemsParams struct {
+	ScopeTenantID uuid.UUID
+	BatchLimit    int32
 }
 
-func (q *Queries) DeleteTeamInboxItems(ctx context.Context, db DBTX, arg DeleteTeamInboxItemsParams) (int64, error) {
-	result, err := db.Exec(ctx, deleteTeamInboxItems, arg.ScopeTeamID, arg.BatchLimit)
+func (q *Queries) DeleteTenantInboxItems(ctx context.Context, db DBTX, arg DeleteTenantInboxItemsParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteTenantInboxItems, arg.ScopeTenantID, arg.BatchLimit)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const deleteTeamPreferences = `-- name: DeleteTeamPreferences :execrows
+const deleteTenantPreferences = `-- name: DeleteTenantPreferences :execrows
 DELETE FROM public.notif_preferences
 WHERE id IN (
     SELECT id
     FROM public.notif_preferences
-    WHERE scope_team_id = $1::uuid
+    WHERE scope_tenant_id = $1::uuid
     LIMIT $2::int
 )
 `
 
-type DeleteTeamPreferencesParams struct {
-	ScopeTeamID uuid.UUID
-	BatchLimit  int32
+type DeleteTenantPreferencesParams struct {
+	ScopeTenantID uuid.UUID
+	BatchLimit    int32
 }
 
-func (q *Queries) DeleteTeamPreferences(ctx context.Context, db DBTX, arg DeleteTeamPreferencesParams) (int64, error) {
-	result, err := db.Exec(ctx, deleteTeamPreferences, arg.ScopeTeamID, arg.BatchLimit)
+func (q *Queries) DeleteTenantPreferences(ctx context.Context, db DBTX, arg DeleteTenantPreferencesParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteTenantPreferences, arg.ScopeTenantID, arg.BatchLimit)
 	if err != nil {
 		return 0, err
 	}
@@ -186,24 +186,24 @@ func (q *Queries) EraseUserPreferences(ctx context.Context, db DBTX, userID uuid
 }
 
 const getEffectiveChannelPreference = `-- name: GetEffectiveChannelPreference :one
-SELECT id, user_id, scope_team_id, category, channel, enabled, updated_at
+SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 FROM public.notif_preferences
 WHERE user_id = $1
   AND category = $2
   AND channel = $3
   AND (
-    scope_team_id IS NULL
-    OR ($4::uuid IS NOT NULL AND scope_team_id = $4::uuid)
+    scope_tenant_id IS NULL
+    OR ($4::uuid IS NOT NULL AND scope_tenant_id = $4::uuid)
   )
-ORDER BY (scope_team_id IS NOT NULL) DESC
+ORDER BY (scope_tenant_id IS NOT NULL) DESC
 LIMIT 1
 `
 
 type GetEffectiveChannelPreferenceParams struct {
-	UserID      uuid.UUID
-	Category    string
-	Channel     string
-	ScopeTeamID *uuid.UUID
+	UserID        uuid.UUID
+	Category      string
+	Channel       string
+	ScopeTenantID *uuid.UUID
 }
 
 func (q *Queries) GetEffectiveChannelPreference(ctx context.Context, db DBTX, arg GetEffectiveChannelPreferenceParams) (NotifPreference, error) {
@@ -211,13 +211,13 @@ func (q *Queries) GetEffectiveChannelPreference(ctx context.Context, db DBTX, ar
 		arg.UserID,
 		arg.Category,
 		arg.Channel,
-		arg.ScopeTeamID,
+		arg.ScopeTenantID,
 	)
 	var i NotifPreference
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
-		&i.ScopeTeamID,
+		&i.ScopeTenantID,
 		&i.Category,
 		&i.Channel,
 		&i.Enabled,
@@ -231,7 +231,7 @@ SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -259,7 +259,7 @@ func (q *Queries) GetInboxItemByDedupKey(ctx context.Context, db DBTX, arg GetIn
 		&i.CreatedAt,
 		&i.ID,
 		&i.RecipientUserID,
-		&i.ScopeTeamID,
+		&i.ScopeTenantID,
 		&i.Category,
 		&i.Severity,
 		&i.Locale,
@@ -279,7 +279,7 @@ INSERT INTO public.notif_inbox_items (
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -297,7 +297,7 @@ RETURNING
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -314,7 +314,7 @@ type InsertInboxItemParams struct {
 	CreatedAt       time.Time
 	ID              uuid.UUID
 	RecipientUserID uuid.UUID
-	ScopeTeamID     *uuid.UUID
+	ScopeTenantID   *uuid.UUID
 	Category        string
 	Severity        string
 	Locale          string
@@ -332,7 +332,7 @@ func (q *Queries) InsertInboxItem(ctx context.Context, db DBTX, arg InsertInboxI
 		arg.CreatedAt,
 		arg.ID,
 		arg.RecipientUserID,
-		arg.ScopeTeamID,
+		arg.ScopeTenantID,
 		arg.Category,
 		arg.Severity,
 		arg.Locale,
@@ -349,7 +349,7 @@ func (q *Queries) InsertInboxItem(ctx context.Context, db DBTX, arg InsertInboxI
 		&i.CreatedAt,
 		&i.ID,
 		&i.RecipientUserID,
-		&i.ScopeTeamID,
+		&i.ScopeTenantID,
 		&i.Category,
 		&i.Severity,
 		&i.Locale,
@@ -369,7 +369,7 @@ SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -387,7 +387,7 @@ WHERE recipient_user_id = $1
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
   AND (created_at, id) > ($6::timestamptz, $7::uuid)
@@ -398,7 +398,7 @@ LIMIT $8
 type ListInboxItemsAscSeekParams struct {
 	RecipientUserID uuid.UUID
 	ReadState       string
-	ScopeTeamID     *uuid.UUID
+	ScopeTenantID   *uuid.UUID
 	Categories      []string
 	Severities      []string
 	CursorTs        time.Time
@@ -410,7 +410,7 @@ func (q *Queries) ListInboxItemsAscSeek(ctx context.Context, db DBTX, arg ListIn
 	rows, err := db.Query(ctx, listInboxItemsAscSeek,
 		arg.RecipientUserID,
 		arg.ReadState,
-		arg.ScopeTeamID,
+		arg.ScopeTenantID,
 		arg.Categories,
 		arg.Severities,
 		arg.CursorTs,
@@ -428,7 +428,7 @@ func (q *Queries) ListInboxItemsAscSeek(ctx context.Context, db DBTX, arg ListIn
 			&i.CreatedAt,
 			&i.ID,
 			&i.RecipientUserID,
-			&i.ScopeTeamID,
+			&i.ScopeTenantID,
 			&i.Category,
 			&i.Severity,
 			&i.Locale,
@@ -455,7 +455,7 @@ SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -473,7 +473,7 @@ WHERE recipient_user_id = $1
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
   AND (created_at, id) < ($6::timestamptz, $7::uuid)
@@ -484,7 +484,7 @@ LIMIT $8
 type ListInboxItemsDescSeekParams struct {
 	RecipientUserID uuid.UUID
 	ReadState       string
-	ScopeTeamID     *uuid.UUID
+	ScopeTenantID   *uuid.UUID
 	Categories      []string
 	Severities      []string
 	CursorTs        time.Time
@@ -496,7 +496,7 @@ func (q *Queries) ListInboxItemsDescSeek(ctx context.Context, db DBTX, arg ListI
 	rows, err := db.Query(ctx, listInboxItemsDescSeek,
 		arg.RecipientUserID,
 		arg.ReadState,
-		arg.ScopeTeamID,
+		arg.ScopeTenantID,
 		arg.Categories,
 		arg.Severities,
 		arg.CursorTs,
@@ -514,7 +514,7 @@ func (q *Queries) ListInboxItemsDescSeek(ctx context.Context, db DBTX, arg ListI
 			&i.CreatedAt,
 			&i.ID,
 			&i.RecipientUserID,
-			&i.ScopeTeamID,
+			&i.ScopeTenantID,
 			&i.Category,
 			&i.Severity,
 			&i.Locale,
@@ -541,7 +541,7 @@ SELECT
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -559,7 +559,7 @@ WHERE recipient_user_id = $1
     OR ($2::text = 'READ' AND read_at IS NOT NULL)
     OR ($2::text = 'UNREAD' AND read_at IS NULL)
   )
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
   AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
 ORDER BY created_at DESC, id DESC
@@ -569,7 +569,7 @@ LIMIT $6
 type ListInboxItemsFirstParams struct {
 	RecipientUserID uuid.UUID
 	ReadState       string
-	ScopeTeamID     *uuid.UUID
+	ScopeTenantID   *uuid.UUID
 	Categories      []string
 	Severities      []string
 	PageLimit       int32
@@ -579,7 +579,7 @@ func (q *Queries) ListInboxItemsFirst(ctx context.Context, db DBTX, arg ListInbo
 	rows, err := db.Query(ctx, listInboxItemsFirst,
 		arg.RecipientUserID,
 		arg.ReadState,
-		arg.ScopeTeamID,
+		arg.ScopeTenantID,
 		arg.Categories,
 		arg.Severities,
 		arg.PageLimit,
@@ -595,7 +595,7 @@ func (q *Queries) ListInboxItemsFirst(ctx context.Context, db DBTX, arg ListInbo
 			&i.CreatedAt,
 			&i.ID,
 			&i.RecipientUserID,
-			&i.ScopeTeamID,
+			&i.ScopeTenantID,
 			&i.Category,
 			&i.Severity,
 			&i.Locale,
@@ -618,21 +618,21 @@ func (q *Queries) ListInboxItemsFirst(ctx context.Context, db DBTX, arg ListInbo
 }
 
 const listScopePreferences = `-- name: ListScopePreferences :many
-SELECT id, user_id, scope_team_id, category, channel, enabled, updated_at
+SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 FROM public.notif_preferences
 WHERE user_id = $1
-  AND scope_team_id IS NOT DISTINCT FROM $2::uuid
+  AND scope_tenant_id IS NOT DISTINCT FROM $2::uuid
 ORDER BY category ASC, channel ASC
 `
 
 type ListScopePreferencesParams struct {
-	UserID      uuid.UUID
-	ScopeTeamID *uuid.UUID
+	UserID        uuid.UUID
+	ScopeTenantID *uuid.UUID
 }
 
 // migrationlint:allow-unbounded-list bounded by static notification categories and channels per user scope
 func (q *Queries) ListScopePreferences(ctx context.Context, db DBTX, arg ListScopePreferencesParams) ([]NotifPreference, error) {
-	rows, err := db.Query(ctx, listScopePreferences, arg.UserID, arg.ScopeTeamID)
+	rows, err := db.Query(ctx, listScopePreferences, arg.UserID, arg.ScopeTenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -643,7 +643,7 @@ func (q *Queries) ListScopePreferences(ctx context.Context, db DBTX, arg ListSco
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
-			&i.ScopeTeamID,
+			&i.ScopeTenantID,
 			&i.Category,
 			&i.Channel,
 			&i.Enabled,
@@ -660,24 +660,24 @@ func (q *Queries) ListScopePreferences(ctx context.Context, db DBTX, arg ListSco
 }
 
 const listUserPreferencesForScopes = `-- name: ListUserPreferencesForScopes :many
-SELECT id, user_id, scope_team_id, category, channel, enabled, updated_at
+SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 FROM public.notif_preferences
 WHERE user_id = $1
   AND (
-    scope_team_id IS NULL
-    OR ($2::uuid IS NOT NULL AND scope_team_id = $2::uuid)
+    scope_tenant_id IS NULL
+    OR ($2::uuid IS NOT NULL AND scope_tenant_id = $2::uuid)
   )
-ORDER BY category ASC, channel ASC, (scope_team_id IS NOT NULL) ASC
+ORDER BY category ASC, channel ASC, (scope_tenant_id IS NOT NULL) ASC
 `
 
 type ListUserPreferencesForScopesParams struct {
-	UserID      uuid.UUID
-	ScopeTeamID *uuid.UUID
+	UserID        uuid.UUID
+	ScopeTenantID *uuid.UUID
 }
 
 // migrationlint:allow-unbounded-list bounded by static notification categories and channels per user scope
 func (q *Queries) ListUserPreferencesForScopes(ctx context.Context, db DBTX, arg ListUserPreferencesForScopesParams) ([]NotifPreference, error) {
-	rows, err := db.Query(ctx, listUserPreferencesForScopes, arg.UserID, arg.ScopeTeamID)
+	rows, err := db.Query(ctx, listUserPreferencesForScopes, arg.UserID, arg.ScopeTenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -688,7 +688,7 @@ func (q *Queries) ListUserPreferencesForScopes(ctx context.Context, db DBTX, arg
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
-			&i.ScopeTeamID,
+			&i.ScopeTenantID,
 			&i.Category,
 			&i.Channel,
 			&i.Enabled,
@@ -709,17 +709,17 @@ UPDATE public.notif_inbox_items
 SET read_at = $1
 WHERE recipient_user_id = $2
   AND read_at IS NULL
-  AND ($3::uuid IS NULL OR scope_team_id = $3::uuid)
+  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
 `
 
 type MarkAllInboxReadParams struct {
 	ReadAt          *time.Time
 	RecipientUserID uuid.UUID
-	ScopeTeamID     *uuid.UUID
+	ScopeTenantID   *uuid.UUID
 }
 
 func (q *Queries) MarkAllInboxRead(ctx context.Context, db DBTX, arg MarkAllInboxReadParams) (int64, error) {
-	result, err := db.Exec(ctx, markAllInboxRead, arg.ReadAt, arg.RecipientUserID, arg.ScopeTeamID)
+	result, err := db.Exec(ctx, markAllInboxRead, arg.ReadAt, arg.RecipientUserID, arg.ScopeTenantID)
 	if err != nil {
 		return 0, err
 	}
@@ -735,7 +735,7 @@ RETURNING
     created_at,
     id,
     recipient_user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     severity,
     locale,
@@ -761,7 +761,7 @@ func (q *Queries) MarkInboxItemRead(ctx context.Context, db DBTX, arg MarkInboxI
 		&i.CreatedAt,
 		&i.ID,
 		&i.RecipientUserID,
-		&i.ScopeTeamID,
+		&i.ScopeTenantID,
 		&i.Category,
 		&i.Severity,
 		&i.Locale,
@@ -804,34 +804,34 @@ const upsertChannelPreference = `-- name: UpsertChannelPreference :one
 INSERT INTO public.notif_preferences (
     id,
     user_id,
-    scope_team_id,
+    scope_tenant_id,
     category,
     channel,
     enabled,
     updated_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (user_id, scope_team_id, category, channel) DO UPDATE
+ON CONFLICT (user_id, scope_tenant_id, category, channel) DO UPDATE
 SET enabled = EXCLUDED.enabled,
     updated_at = EXCLUDED.updated_at
-RETURNING id, user_id, scope_team_id, category, channel, enabled, updated_at
+RETURNING id, user_id, scope_tenant_id, category, channel, enabled, updated_at
 `
 
 type UpsertChannelPreferenceParams struct {
-	ID          uuid.UUID
-	UserID      uuid.UUID
-	ScopeTeamID *uuid.UUID
-	Category    string
-	Channel     string
-	Enabled     bool
-	UpdatedAt   time.Time
+	ID            uuid.UUID
+	UserID        uuid.UUID
+	ScopeTenantID *uuid.UUID
+	Category      string
+	Channel       string
+	Enabled       bool
+	UpdatedAt     time.Time
 }
 
 func (q *Queries) UpsertChannelPreference(ctx context.Context, db DBTX, arg UpsertChannelPreferenceParams) (NotifPreference, error) {
 	row := db.QueryRow(ctx, upsertChannelPreference,
 		arg.ID,
 		arg.UserID,
-		arg.ScopeTeamID,
+		arg.ScopeTenantID,
 		arg.Category,
 		arg.Channel,
 		arg.Enabled,
@@ -841,7 +841,7 @@ func (q *Queries) UpsertChannelPreference(ctx context.Context, db DBTX, arg Upse
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
-		&i.ScopeTeamID,
+		&i.ScopeTenantID,
 		&i.Category,
 		&i.Channel,
 		&i.Enabled,

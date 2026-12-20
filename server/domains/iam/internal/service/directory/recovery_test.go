@@ -24,9 +24,9 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 )
 
-type concurrentOwnerTeamMembers struct {
-	*iamtest.TeamRepo
-	extraOwner public.TeamMember
+type concurrentOwnerTenantMembers struct {
+	*iamtest.TenantRepo
+	extraOwner public.TenantMember
 	listCalls  int
 }
 
@@ -35,7 +35,7 @@ type concurrentEmailChangeUserRepo struct {
 	mutatedEmail string
 }
 
-func TestForceTransferTeamOwnershipSwapsRolesAlertsBothAndHandlesZeroOwnerSuspendedTeam(t *testing.T) {
+func TestForceTransferTenantOwnershipSwapsRolesAlertsBothAndHandlesZeroOwnerSuspendedTenant(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
@@ -49,16 +49,16 @@ func TestForceTransferTeamOwnershipSwapsRolesAlertsBothAndHandlesZeroOwnerSuspen
 		u.Email, u.EmailNormalized = "suspended@example.com", "suspended@example.com"
 		u.Status = public.UserSuspended
 	})
-	team := iamtest.NewTestTeam(oldOwner.ID, func(tm *public.Team) {
+	tenant := iamtest.NewTestTenant(oldOwner.ID, func(tm *public.Tenant) {
 		tm.Slug = "acme-core"
 	})
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(oldOwner, newOwner, suspendedMember)
-	st.Teams.SeedTeam(team)
-	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: oldOwner.ID, Role: public.RoleOwner, UserStatus: public.UserActive, JoinedAt: now.Add(-2 * time.Hour)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: newOwner.ID, Role: public.RoleAdmin, UserStatus: public.UserActive, JoinedAt: now.Add(-time.Hour)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: team.ID, UserID: suspendedMember.ID, Role: public.RoleMember, UserStatus: public.UserSuspended, JoinedAt: now.Add(-30 * time.Minute)})
+	st.Tenants.SeedTenant(tenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenant.ID, UserID: oldOwner.ID, Role: public.RoleOwner, UserStatus: public.UserActive, JoinedAt: now.Add(-2 * time.Hour)})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenant.ID, UserID: newOwner.ID, Role: public.RoleAdmin, UserStatus: public.UserActive, JoinedAt: now.Add(-time.Hour)})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: tenant.ID, UserID: suspendedMember.ID, Role: public.RoleMember, UserStatus: public.UserSuspended, JoinedAt: now.Add(-30 * time.Minute)})
 
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	pub := &eventstest.FakePublisher{}
@@ -67,34 +67,34 @@ func TestForceTransferTeamOwnershipSwapsRolesAlertsBothAndHandlesZeroOwnerSuspen
 	svc := directory.New(directory.Deps{
 		GlobalTx:      globalTx,
 		Users:         st.Users,
-		Teams:         st.Teams,
-		TeamMembers:   st.Teams,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
 		InstanceState: st.InstanceState,
 		Events:        pub,
 		TenancyMode:   public.TenancyModeMulti,
 		Security:      security,
 	})
 
-	// 1. Reject missing team in multi_tenant mode and reject inactive target member.
-	_, err := svc.ForceTransferTeamOwnershipByRef(t.Context(), "", newOwner.Email, now)
+	// 1. Reject missing tenant in multi_tenant mode and reject inactive target member.
+	_, err := svc.ForceTransferTenantOwnershipByRef(t.Context(), "", newOwner.Email, now)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	_, err = svc.ForceTransferTeamOwnershipByRef(t.Context(), team.ID.String(), suspendedMember.Email, now)
+	_, err = svc.ForceTransferTenantOwnershipByRef(t.Context(), tenant.ID.String(), suspendedMember.Email, now)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeUserInactive)
 
 	// 2. Reject transferring to the user who is already sole OWNER.
-	_, err = svc.ForceTransferTeamOwnershipByRef(t.Context(), team.Slug, oldOwner.Email, now)
+	_, err = svc.ForceTransferTenantOwnershipByRef(t.Context(), tenant.Slug, oldOwner.Email, now)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
 	// 3. Valid transfer by slug demotes oldOwner to ADMIN, promotes newOwner to OWNER, emits domain event + alerts to both.
-	out, err := svc.ForceTransferTeamOwnershipByRef(t.Context(), "ACME-CORE", " New-Owner@Example.com ", now)
+	out, err := svc.ForceTransferTenantOwnershipByRef(t.Context(), "ACME-CORE", " New-Owner@Example.com ", now)
 	if err != nil {
-		t.Fatalf("ForceTransferTeamOwnershipByRef failed: %v", err)
+		t.Fatalf("ForceTransferTenantOwnershipByRef failed: %v", err)
 	}
-	if out.Team.ID != team.ID || out.PreviousOwnerUserID != oldOwner.ID || out.NewOwner.UserID != newOwner.ID || out.NewOwner.Role != public.RoleOwner {
+	if out.Tenant.ID != tenant.ID || out.PreviousOwnerUserID != oldOwner.ID || out.NewOwner.UserID != newOwner.ID || out.NewOwner.Role != public.RoleOwner {
 		t.Fatalf("unexpected transfer result: %+v", out)
 	}
-	oldMem, err := st.Teams.GetTeamMember(t.Context(), nil, team.ID, oldOwner.ID)
+	oldMem, err := st.Tenants.GetTenantMember(t.Context(), nil, tenant.ID, oldOwner.ID)
 	if err != nil || oldMem.Role != public.RoleAdmin {
 		t.Fatalf("expected old owner demoted to ADMIN, got (%+v, %v)", oldMem, err)
 	}
@@ -102,12 +102,12 @@ func TestForceTransferTeamOwnershipSwapsRolesAlertsBothAndHandlesZeroOwnerSuspen
 	var transferredEvts, oldAlerts, newAlerts int
 	for _, env := range pub.Events {
 		switch data := env.Data.(type) {
-		case public.TeamOwnershipTransferredV1:
-			if data.TeamID == team.ID.UUID() && data.FromOwnerUserID == oldOwner.ID.UUID() && data.ToOwnerUserID == newOwner.ID.UUID() {
+		case public.TenantOwnershipTransferredV1:
+			if data.TenantID == tenant.ID.UUID() && data.FromOwnerUserID == oldOwner.ID.UUID() && data.ToOwnerUserID == newOwner.ID.UUID() {
 				transferredEvts++
 			}
 		case public.SecurityAlertV1:
-			if data.AlertKind == public.SecurityAlertTeamOwnershipTransferred {
+			if data.AlertKind == public.SecurityAlertTenantOwnershipTransferred {
 				if data.UserID == oldOwner.ID.UUID() {
 					oldAlerts++
 				}
@@ -121,24 +121,24 @@ func TestForceTransferTeamOwnershipSwapsRolesAlertsBothAndHandlesZeroOwnerSuspen
 		t.Fatalf("expected 1 transfer event + 1 alert each (old/new), got transfer=%d old=%d new=%d", transferredEvts, oldAlerts, newAlerts)
 	}
 	audited := slices.ContainsFunc(st.SecurityEvents.Events(), func(evt ports.AuthSecurityEvent) bool {
-		return evt.Action == shared.AuditTeamTransferOwnershipForced && evt.TargetID == team.ID.String()
+		return evt.Action == shared.AuditTenantTransferOwnershipForced && evt.TargetID == tenant.ID.String()
 	})
 	if !audited {
-		t.Fatalf("expected %s audit event, got %+v", shared.AuditTeamTransferOwnershipForced, st.SecurityEvents.Events())
+		t.Fatalf("expected %s audit event, got %+v", shared.AuditTenantTransferOwnershipForced, st.SecurityEvents.Events())
 	}
 
-	// 4. Zero-owner suspended team (after sole-owner account erasure) can be recovered by promoting an active ADMIN.
-	orphanTeam := iamtest.NewTestTeam(oldOwner.ID, func(tm *public.Team) {
+	// 4. Zero-owner suspended tenant (after sole-owner account erasure) can be recovered by promoting an active ADMIN.
+	orphanTenant := iamtest.NewTestTenant(oldOwner.ID, func(tm *public.Tenant) {
 		tm.Slug = "orphan-suspended"
 		tm.SuspendedAt = new(now.Add(-time.Hour))
 	})
-	st.Teams.SeedTeam(orphanTeam)
-	st.Teams.SeedMember(public.TeamMember{
-		TeamID: orphanTeam.ID, UserID: newOwner.ID, Role: public.RoleAdmin, UserStatus: public.UserActive, JoinedAt: now.Add(-time.Hour),
+	st.Tenants.SeedTenant(orphanTenant)
+	st.Tenants.SeedMember(public.TenantMember{
+		TenantID: orphanTenant.ID, UserID: newOwner.ID, Role: public.RoleAdmin, UserStatus: public.UserActive, JoinedAt: now.Add(-time.Hour),
 	})
-	orphanOut, err := svc.ForceTransferTeamOwnershipByRef(t.Context(), orphanTeam.ID.String(), newOwner.Email, now)
+	orphanOut, err := svc.ForceTransferTenantOwnershipByRef(t.Context(), orphanTenant.ID.String(), newOwner.Email, now)
 	if err != nil {
-		t.Fatalf("recover zero-owner suspended team failed: %v", err)
+		t.Fatalf("recover zero-owner suspended tenant failed: %v", err)
 	}
 	if !orphanOut.PreviousOwnerUserID.IsZero() || orphanOut.NewOwner.Role != public.RoleOwner {
 		t.Fatalf("unexpected zero-owner transfer result: %+v", orphanOut)
@@ -283,9 +283,9 @@ func TestAdminChangeUserEmailUpdatesMailboxRevokesSessionsAndNotifiesBothMailbox
 	}
 }
 
-func (r *concurrentOwnerTeamMembers) ListTeamMembers(ctx context.Context, reader db.Reader, teamID public.TeamID) ([]public.TeamMember, error) {
+func (r *concurrentOwnerTenantMembers) ListTenantMembers(ctx context.Context, reader db.Reader, tenantID public.TenantID) ([]public.TenantMember, error) {
 	r.listCalls++
-	members, err := r.TeamRepo.ListTeamMembers(ctx, reader, teamID)
+	members, err := r.TenantRepo.ListTenantMembers(ctx, reader, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func (r *concurrentEmailChangeUserRepo) LockCustomer(ctx context.Context, tx db.
 	return u, nil
 }
 
-func TestForceTransferTeamOwnershipSingleTenantAndEdgeErrors(t *testing.T) {
+func TestForceTransferTenantOwnershipSingleTenantAndEdgeErrors(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
@@ -318,19 +318,19 @@ func TestForceTransferTeamOwnershipSingleTenantAndEdgeErrors(t *testing.T) {
 	outsider := iamtest.NewTestUser(func(u *public.User) {
 		u.Email, u.EmailNormalized = "outsider@example.com", "outsider@example.com"
 	})
-	defaultTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) { tm.Slug = "default-team" })
-	deletedTeam := iamtest.NewTestTeam(owner.ID, func(tm *public.Team) {
-		tm.Slug = "deleted-team"
-		tm.Status = public.TeamDeleted
+	defaultTenant := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) { tm.Slug = "default-tenant" })
+	deletedTenant := iamtest.NewTestTenant(owner.ID, func(tm *public.Tenant) {
+		tm.Slug = "deleted-tenant"
+		tm.Status = public.TenantDeleted
 	})
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(owner, member, outsider)
-	st.Teams.SeedTeam(defaultTeam)
-	st.Teams.SeedTeam(deletedTeam)
-	st.Teams.SeedMember(public.TeamMember{TeamID: defaultTeam.ID, UserID: owner.ID, Role: public.RoleOwner, UserStatus: public.UserActive, JoinedAt: now.Add(-time.Hour)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: defaultTeam.ID, UserID: member.ID, Role: public.RoleMember, UserStatus: public.UserActive, JoinedAt: now.Add(-30 * time.Minute)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: deletedTeam.ID, UserID: member.ID, Role: public.RoleMember, UserStatus: public.UserActive, JoinedAt: now.Add(-30 * time.Minute)})
+	st.Tenants.SeedTenant(defaultTenant)
+	st.Tenants.SeedTenant(deletedTenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: defaultTenant.ID, UserID: owner.ID, Role: public.RoleOwner, UserStatus: public.UserActive, JoinedAt: now.Add(-time.Hour)})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: defaultTenant.ID, UserID: member.ID, Role: public.RoleMember, UserStatus: public.UserActive, JoinedAt: now.Add(-30 * time.Minute)})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: deletedTenant.ID, UserID: member.ID, Role: public.RoleMember, UserStatus: public.UserActive, JoinedAt: now.Add(-30 * time.Minute)})
 
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	pub := &eventstest.FakePublisher{}
@@ -339,33 +339,33 @@ func TestForceTransferTeamOwnershipSingleTenantAndEdgeErrors(t *testing.T) {
 	svc := directory.New(directory.Deps{
 		GlobalTx:      globalTx,
 		Users:         st.Users,
-		Teams:         st.Teams,
-		TeamMembers:   st.Teams,
+		Tenants:       st.Tenants,
+		TenantMembers: st.Tenants,
 		InstanceState: st.InstanceState,
 		Events:        pub,
 		TenancyMode:   public.TenancyModeSingle,
 		Security:      security,
 	})
 
-	// 1. Empty instance state in single_tenant mode returns CodeTeamNotFound.
-	_, err := svc.ForceTransferTeamOwnershipByRef(t.Context(), "", member.Email, now)
-	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeTeamNotFound)
+	// 1. Empty instance state in single_tenant mode returns CodeTenantNotFound.
+	_, err := svc.ForceTransferTenantOwnershipByRef(t.Context(), "", member.Email, now)
+	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeTenantNotFound)
 
-	// 2. Seeded instance state resolves default team when teamRef is omitted.
-	st.InstanceState.Seed(ports.InstanceState{DefaultTeamID: defaultTeam.ID, InitializedAt: now.Add(-2 * time.Hour)})
-	out, err := svc.ForceTransferTeamOwnershipByRef(t.Context(), "", member.Email, now)
+	// 2. Seeded instance state resolves default tenant when tenantRef is omitted.
+	st.InstanceState.Seed(ports.InstanceState{DefaultTenantID: defaultTenant.ID, InitializedAt: now.Add(-2 * time.Hour)})
+	out, err := svc.ForceTransferTenantOwnershipByRef(t.Context(), "", member.Email, now)
 	if err != nil {
-		t.Fatalf("single_tenant default team transfer failed: %v", err)
+		t.Fatalf("single_tenant default tenant transfer failed: %v", err)
 	}
-	if out.Team.ID != defaultTeam.ID || out.PreviousOwnerUserID != owner.ID || out.NewOwner.UserID != member.ID {
+	if out.Tenant.ID != defaultTenant.ID || out.PreviousOwnerUserID != owner.ID || out.NewOwner.UserID != member.ID {
 		t.Fatalf("unexpected single_tenant transfer result: %+v", out)
 	}
 
-	// 3. Reject deleted team and non-member target user.
-	_, err = svc.ForceTransferTeamOwnershipByRef(t.Context(), deletedTeam.ID.String(), member.Email, now)
-	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeTeamNotFound)
+	// 3. Reject deleted tenant and non-member target user.
+	_, err = svc.ForceTransferTenantOwnershipByRef(t.Context(), deletedTenant.ID.String(), member.Email, now)
+	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeTenantNotFound)
 
-	_, err = svc.ForceTransferTeamOwnershipByRef(t.Context(), defaultTeam.ID.String(), outsider.Email, now)
+	_, err = svc.ForceTransferTenantOwnershipByRef(t.Context(), defaultTenant.ID.String(), outsider.Email, now)
 	_ = apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeMemberNotFound)
 
 	// 4. Reject concurrent owner-change conflict when an unlocked OWNER appears between lock and re-read.
@@ -374,16 +374,16 @@ func TestForceTransferTeamOwnershipSingleTenantAndEdgeErrors(t *testing.T) {
 	})
 	st.Users.Seed(racedOwner)
 	racedSvc := directory.New(directory.Deps{
-		GlobalTx:    globalTx,
-		Users:       st.Users,
-		Teams:       st.Teams,
-		TeamMembers: &concurrentOwnerTeamMembers{TeamRepo: st.Teams, extraOwner: public.TeamMember{TeamID: defaultTeam.ID, UserID: racedOwner.ID, Role: public.RoleOwner, UserStatus: public.UserActive}},
-		Events:      pub,
-		TenancyMode: public.TenancyModeSingle,
-		Security:    security,
+		GlobalTx:      globalTx,
+		Users:         st.Users,
+		Tenants:       st.Tenants,
+		TenantMembers: &concurrentOwnerTenantMembers{TenantRepo: st.Tenants, extraOwner: public.TenantMember{TenantID: defaultTenant.ID, UserID: racedOwner.ID, Role: public.RoleOwner, UserStatus: public.UserActive}},
+		Events:        pub,
+		TenancyMode:   public.TenancyModeSingle,
+		Security:      security,
 	})
-	_, err = racedSvc.ForceTransferTeamOwnershipByRef(t.Context(), defaultTeam.ID.String(), owner.Email, now)
-	_ = apperrtest.RequireError(t, err, apperr.KindConflict, public.CodeTeamInvalidState)
+	_, err = racedSvc.ForceTransferTenantOwnershipByRef(t.Context(), defaultTenant.ID.String(), owner.Email, now)
+	_ = apperrtest.RequireError(t, err, apperr.KindConflict, public.CodeTenantInvalidState)
 }
 
 func TestAdminChangeUserEmailValidationInactiveAndConcurrentConflict(t *testing.T) {

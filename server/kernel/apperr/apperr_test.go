@@ -218,8 +218,8 @@ func TestFieldErrorAndParamsDeepCopy(t *testing.T) {
 	}
 
 	cause := errors.New("bad uuid syntax")
-	wrapped := apperr.WrapFieldError(cause, "iam.invalid_input", "valid team_id is required", "team_id", apperr.ViolationInvalidFormat, "must be a valid team ID")
-	if !errors.Is(wrapped, cause) || len(wrapped.Violations) != 1 || wrapped.Violations[0].Field != "team_id" {
+	wrapped := apperr.WrapFieldError(cause, "iam.invalid_input", "valid tenant_id is required", "tenant_id", apperr.ViolationInvalidFormat, "must be a valid tenant ID")
+	if !errors.Is(wrapped, cause) || len(wrapped.Violations) != 1 || wrapped.Violations[0].Field != "tenant_id" {
 		t.Fatalf("unexpected WrapFieldError: %+v", wrapped)
 	}
 }
@@ -239,7 +239,7 @@ func TestValidatorAccumulatesMultipleViolations(t *testing.T) {
 
 	params := map[string]string{"max": "120"}
 	v := apperr.NewValidator("item.invalid_input", "invalid item").
-		Add("team_id", apperr.ViolationRequired, "team_id is required").
+		Add("tenant_id", apperr.ViolationRequired, "tenant_id is required").
 		AddWithParams("name", apperr.ViolationMaxLength, "name exceeds maximum length", params)
 	params["max"] = "1"
 
@@ -260,7 +260,7 @@ func TestValidatorAccumulatesMultipleViolations(t *testing.T) {
 	if ae.Kind != apperr.KindInvalidInput || ae.Code != "item.invalid_input" || len(ae.Violations) != 2 {
 		t.Fatalf("unexpected Validator.Err(): %+v", ae)
 	}
-	if ae.Violations[0].Field != "team_id" || ae.Violations[1].Field != "name" || ae.Violations[1].Params["max"] != "120" {
+	if ae.Violations[0].Field != "tenant_id" || ae.Violations[1].Field != "name" || ae.Violations[1].Params["max"] != "120" {
 		t.Fatalf("unexpected Validator violations: %+v", ae.Violations)
 	}
 }

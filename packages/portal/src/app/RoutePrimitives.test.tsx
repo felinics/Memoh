@@ -10,18 +10,18 @@ import {
 } from '@tanstack/react-router';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setActiveTeamId } from '#shared/session/teamStore';
+import { setActiveTenantId } from '#shared/session/tenantStore';
 import { PortalRouteError } from './PortalRouteError';
 import { PortalNotFound, RequireFeatureRole, RouteFallback } from './RoutePrimitives';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
-  listMyTeams: vi.fn<() => Promise<unknown>>(),
+  listMyTenants: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
-  teamClient: { listMyTeams: mocks.listMyTeams },
+  tenantClient: { listMyTenants: mocks.listMyTenants },
 }));
 
 function renderRouteTree(initialEntry: string) {
@@ -64,12 +64,12 @@ function renderRouteTree(initialEntry: string) {
 describe('RoutePrimitives', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    setActiveTeamId('team_1');
+    setActiveTenantId('tenant_1');
     vi.clearAllMocks();
   });
 
   afterEach(() => {
-    setActiveTeamId(null);
+    setActiveTenantId(null);
     cleanup();
   });
 
@@ -81,8 +81,8 @@ describe('RoutePrimitives', () => {
         features: ['custom.module'],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({
-      items: [{ team: { id: 'team_1' }, member: { role: 'ADMIN' } }],
+    mocks.listMyTenants.mockResolvedValue({
+      items: [{ tenant: { id: 'tenant_1' }, member: { role: 'ADMIN' } }],
     });
 
     renderRouteTree('/protected');
@@ -97,8 +97,8 @@ describe('RoutePrimitives', () => {
         features: ['custom.module'],
       },
     });
-    mocks.listMyTeams.mockResolvedValue({
-      items: [{ team: { id: 'team_1' }, member: { role: 'MEMBER' } }],
+    mocks.listMyTenants.mockResolvedValue({
+      items: [{ tenant: { id: 'tenant_1' }, member: { role: 'MEMBER' } }],
     });
 
     renderRouteTree('/protected');

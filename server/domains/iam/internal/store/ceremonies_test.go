@@ -203,16 +203,16 @@ func TestCeremonyStore_SignupTicketPeekAtomicConsumeAndDelete(t *testing.T) {
 
 	digest := crypto.SHA256Sum("signup-ticket-1")
 	rec := domain.SignupTicketRecord{
-		TicketID:             uuid.NewV7(),
-		EmailNormalized:      "newuser@example.com",
-		AuthMethod:           "OAUTH",
-		SuggestedDisplayName: "New User",
-		TeamInvitationToken:  "mc_tinv_secret",
-		SignupInviteCode:     "mc_sinv_secret",
-		Locale:               "en-US",
-		ReturnTo:             "/settings",
-		IssuedAt:             now,
-		ExpiresAt:            now.Add(15 * time.Minute),
+		TicketID:              uuid.NewV7(),
+		EmailNormalized:       "newuser@example.com",
+		AuthMethod:            "OAUTH",
+		SuggestedDisplayName:  "New User",
+		TenantInvitationToken: "mc_tinv_secret",
+		SignupInviteCode:      "mc_sinv_secret",
+		Locale:                "en-US",
+		ReturnTo:              "/settings",
+		IssuedAt:              now,
+		ExpiresAt:             now.Add(15 * time.Minute),
 		PendingOAuth: &domain.PendingOAuthSignupRecord{
 			Provider:      "google",
 			Subject:       "sub-signup-1",

@@ -16,8 +16,8 @@ import (
 )
 
 type stubPurger struct {
-	purged  []public.TeamID
-	expired []ports.ExpiredPendingDeletionTeam
+	purged  []public.TenantID
+	expired []ports.ExpiredPendingDeletionTenant
 }
 
 type stubCleaner struct {
@@ -25,30 +25,30 @@ type stubCleaner struct {
 	counts  []int64
 }
 
-func (s *stubPurger) PurgeExpiredTeam(_ context.Context, teamID public.TeamID) error {
-	s.purged = append(s.purged, teamID)
+func (s *stubPurger) PurgeExpiredTenant(_ context.Context, tenantID public.TenantID) error {
+	s.purged = append(s.purged, tenantID)
 	return nil
 }
 
-func (s *stubPurger) ScanExpiredPendingDeletionTeams(
+func (s *stubPurger) ScanExpiredPendingDeletionTenants(
 	_ context.Context,
 	now time.Time,
-	cursor ports.TeamPurgeCursor,
+	cursor ports.TenantPurgeCursor,
 	limit int,
-) ([]public.TeamID, ports.TeamPurgeCursor, bool, error) {
+) ([]public.TenantID, ports.TenantPurgeCursor, bool, error) {
 	if limit <= 0 {
-		return nil, ports.TeamPurgeCursor{}, false, nil
+		return nil, ports.TenantPurgeCursor{}, false, nil
 	}
-	var matched []ports.ExpiredPendingDeletionTeam
+	var matched []ports.ExpiredPendingDeletionTenant
 	for _, row := range s.expired {
 		if row.DeleteAfter.After(now) {
 			continue
 		}
-		if cursor.TeamID != uuid.Nil() {
+		if cursor.TenantID != uuid.Nil() {
 			if row.DeleteAfter.Before(cursor.DeleteAfter) {
 				continue
 			}
-			if row.DeleteAfter.Equal(cursor.DeleteAfter) && row.TeamID.UUID().String() <= cursor.TeamID.String() {
+			if row.DeleteAfter.Equal(cursor.DeleteAfter) && row.TenantID.UUID().String() <= cursor.TenantID.String() {
 				continue
 			}
 		}
@@ -61,16 +61,16 @@ func (s *stubPurger) ScanExpiredPendingDeletionTeams(
 	if hasMore {
 		matched = matched[:limit]
 	}
-	ids := make([]public.TeamID, len(matched))
+	ids := make([]public.TenantID, len(matched))
 	for i, row := range matched {
-		ids[i] = row.TeamID
+		ids[i] = row.TenantID
 	}
-	var next ports.TeamPurgeCursor
+	var next ports.TenantPurgeCursor
 	if len(matched) > 0 {
 		last := matched[len(matched)-1]
-		next = ports.TeamPurgeCursor{
+		next = ports.TenantPurgeCursor{
 			DeleteAfter: last.DeleteAfter,
-			TeamID:      last.TeamID.UUID(),
+			TenantID:    last.TenantID.UUID(),
 		}
 	}
 	return ids, next, hasMore, nil
@@ -89,15 +89,15 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
-	overdueTeam := public.NewTeamID()
-	futureTeam := public.NewTeamID()
+	overdueTenant := public.NewTenantID()
+	futureTenant := public.NewTenantID()
 
 	reg := kerneljobs.NewRegistry()
 	enq := jobstest.NewFakeEnqueuer(reg)
 	purger := &stubPurger{
-		expired: []ports.ExpiredPendingDeletionTeam{
-			{TeamID: overdueTeam, DeleteAfter: now.Add(-time.Minute)},
-			{TeamID: futureTeam, DeleteAfter: now.Add(time.Hour)},
+		expired: []ports.ExpiredPendingDeletionTenant{
+			{TenantID: overdueTenant, DeleteAfter: now.Add(-time.Minute)},
+			{TenantID: futureTenant, DeleteAfter: now.Add(time.Hour)},
 		},
 	}
 	cleaner := &stubCleaner{counts: []int64{100, 100, 12}}
@@ -120,33 +120,33 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 	}
 
 	// Verify policy-on-type TaskDefaults (MaxAttempts == 4 on default queue with Unique dedup).
-	defaults, ok := reg.TaskDefaults(ports.TeamPurgeJobKind)
+	defaults, ok := reg.TaskDefaults(ports.TenantPurgeJobKind)
 	if !ok {
-		t.Fatalf("expected %q to be registered", ports.TeamPurgeJobKind)
+		t.Fatalf("expected %q to be registered", ports.TenantPurgeJobKind)
 	}
-	if defaults.Queue != kerneljobs.QueueDefault || defaults.MaxAttempts != ports.TeamPurgeMaxAttempts {
-		t.Fatalf("TaskDefaults = %+v, want queue=%q maxAttempts=%d", defaults, kerneljobs.QueueDefault, ports.TeamPurgeMaxAttempts)
+	if defaults.Queue != kerneljobs.QueueDefault || defaults.MaxAttempts != ports.TenantPurgeMaxAttempts {
+		t.Fatalf("TaskDefaults = %+v, want queue=%q maxAttempts=%d", defaults, kerneljobs.QueueDefault, ports.TenantPurgeMaxAttempts)
 	}
-	if defaults.Unique == nil || !defaults.Unique.ByArgs || !defaults.Unique.ByQueue || defaults.Unique.ByPeriod != ports.TeamPurgeUniquePeriod {
-		t.Fatalf("expected TeamPurgeJobArgs InsertPolicy Unique{ByArgs, ByQueue, ByPeriod=%s}, got %+v", ports.TeamPurgeUniquePeriod, defaults.Unique)
+	if defaults.Unique == nil || !defaults.Unique.ByArgs || !defaults.Unique.ByQueue || defaults.Unique.ByPeriod != ports.TenantPurgeUniquePeriod {
+		t.Fatalf("expected TenantPurgeJobArgs InsertPolicy Unique{ByArgs, ByQueue, ByPeriod=%s}, got %+v", ports.TenantPurgeUniquePeriod, defaults.Unique)
 	}
 	if !slices.Contains(defaults.Unique.ByState, kerneljobs.JobStateDiscarded) || !slices.Contains(defaults.Unique.ByState, kerneljobs.JobStateCancelled) {
-		t.Fatalf("expected TeamPurgeJobArgs Unique.ByState to include Discarded and Cancelled, got %v", defaults.Unique.ByState)
+		t.Fatalf("expected TenantPurgeJobArgs Unique.ByState to include Discarded and Cancelled, got %v", defaults.Unique.ByState)
 	}
 
 	// Execute Type 3 periodic sweeper and drain resulting purge tasks in-memory.
-	if !slices.Contains(reg.PeriodicIDs(), ports.TeamPurgeSweeperID) {
-		t.Fatalf("expected periodic ID %q in %v", ports.TeamPurgeSweeperID, reg.PeriodicIDs())
+	if !slices.Contains(reg.PeriodicIDs(), ports.TenantPurgeSweeperID) {
+		t.Fatalf("expected periodic ID %q in %v", ports.TenantPurgeSweeperID, reg.PeriodicIDs())
 	}
-	if err := reg.RunPeriodic(t.Context(), ports.TeamPurgeSweeperID); err != nil {
-		t.Fatalf("RunPeriodic(%q) failed: %v", ports.TeamPurgeSweeperID, err)
+	if err := reg.RunPeriodic(t.Context(), ports.TenantPurgeSweeperID); err != nil {
+		t.Fatalf("RunPeriodic(%q) failed: %v", ports.TenantPurgeSweeperID, err)
 	}
 	if got := len(enq.Enqueued()); got != 1 {
-		t.Fatalf("sweeper enqueued %d jobs, want 1 overdue team", got)
+		t.Fatalf("sweeper enqueued %d jobs, want 1 overdue tenant", got)
 	}
-	// Re-running sweeper deduplicates the same overdue team via InsertPolicy UniqueOpts.
-	if err := reg.RunPeriodic(t.Context(), ports.TeamPurgeSweeperID); err != nil {
-		t.Fatalf("second RunPeriodic(%q) failed: %v", ports.TeamPurgeSweeperID, err)
+	// Re-running sweeper deduplicates the same overdue tenant via InsertPolicy UniqueOpts.
+	if err := reg.RunPeriodic(t.Context(), ports.TenantPurgeSweeperID); err != nil {
+		t.Fatalf("second RunPeriodic(%q) failed: %v", ports.TenantPurgeSweeperID, err)
 	}
 	if got := len(enq.Enqueued()); got != 1 {
 		t.Fatalf("sweeper re-run enqueued %d jobs, want 1 (deduplicated)", got)
@@ -155,27 +155,27 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 	if err != nil || executed != 1 {
 		t.Fatalf("Drain = (%d, %v), want (1, nil)", executed, err)
 	}
-	if len(purger.purged) != 1 || purger.purged[0] != overdueTeam {
-		t.Fatalf("purged teams = %v, want [%s]", purger.purged, overdueTeam)
+	if len(purger.purged) != 1 || purger.purged[0] != overdueTenant {
+		t.Fatalf("purged tenants = %v, want [%s]", purger.purged, overdueTenant)
 	}
 
-	// Execute direct team purge task in-memory and verify ScopedJobArgs LogScope.
-	directTeam := public.NewTeamID()
-	purgeArgs := ports.TeamPurgeJobArgs{TeamID: directTeam.UUID()}
-	if gotTeam, gotUser := purgeArgs.LogScope(); gotTeam != directTeam.UUID().String() || gotUser != "" {
-		t.Fatalf("TeamPurgeJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTeam, gotUser, directTeam.UUID().String())
+	// Execute direct tenant purge task in-memory and verify ScopedJobArgs LogScope.
+	directTenant := public.NewTenantID()
+	purgeArgs := ports.TenantPurgeJobArgs{TenantID: directTenant.UUID()}
+	if gotTenant, gotUser := purgeArgs.LogScope(); gotTenant != directTenant.UUID().String() || gotUser != "" {
+		t.Fatalf("TenantPurgeJobArgs.LogScope() = (%q, %q), want (%q, \"\")", gotTenant, gotUser, directTenant.UUID().String())
 	}
-	if gotTeam, gotUser := (ports.TeamPurgeJobArgs{}).LogScope(); gotTeam != "" || gotUser != "" {
-		t.Fatalf("zero TeamPurgeJobArgs.LogScope() = (%q, %q), want (\"\", \"\")", gotTeam, gotUser)
+	if gotTenant, gotUser := (ports.TenantPurgeJobArgs{}).LogScope(); gotTenant != "" || gotUser != "" {
+		t.Fatalf("zero TenantPurgeJobArgs.LogScope() = (%q, %q), want (\"\", \"\")", gotTenant, gotUser)
 	}
 	if err := reg.Execute(t.Context(), purgeArgs, kerneljobs.ExecMeta{}); err != nil {
-		t.Fatalf("Execute(TeamPurgeJobArgs) failed: %v", err)
+		t.Fatalf("Execute(TenantPurgeJobArgs) failed: %v", err)
 	}
-	if spec := iamjobs.BuildTeamPurgeSweeperSpec(purger, iamjobs.Options{}); spec.Queue != app.QueueScheduler {
-		t.Fatalf("BuildTeamPurgeSweeperSpec().Queue = %q, want %q", spec.Queue, app.QueueScheduler)
+	if spec := iamjobs.BuildTenantPurgeSweeperSpec(purger, iamjobs.Options{}); spec.Queue != app.QueueScheduler {
+		t.Fatalf("BuildTenantPurgeSweeperSpec().Queue = %q, want %q", spec.Queue, app.QueueScheduler)
 	}
-	if len(purger.purged) != 2 || purger.purged[1] != directTeam {
-		t.Fatalf("purged teams = %v, want second entry %s", purger.purged, directTeam)
+	if len(purger.purged) != 2 || purger.purged[1] != directTenant {
+		t.Fatalf("purged tenants = %v, want second entry %s", purger.purged, directTenant)
 	}
 
 	// Execute Type 2 periodic cleanup on maintenance queue until drained (< BatchLimit).
@@ -190,15 +190,15 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 	}
 }
 
-func TestTeamPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
+func TestTenantPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
 	purger := &stubPurger{}
 
-	jobstest.AssertFanoutContract(t, jobstest.FanoutContract[ports.TeamPurgeCursor, public.TeamID, ports.TeamPurgeJobArgs]{
-		BuildSpec: func(enq kerneljobs.Enqueuer, pageSize, maxEmit int) kerneljobs.FanoutSpec[ports.TeamPurgeCursor, public.TeamID, ports.TeamPurgeJobArgs] {
-			return iamjobs.BuildTeamPurgeSweeperSpec(purger, iamjobs.Options{
+	jobstest.AssertFanoutContract(t, jobstest.FanoutContract[ports.TenantPurgeCursor, public.TenantID, ports.TenantPurgeJobArgs]{
+		BuildSpec: func(enq kerneljobs.Enqueuer, pageSize, maxEmit int) kerneljobs.FanoutSpec[ports.TenantPurgeCursor, public.TenantID, ports.TenantPurgeJobArgs] {
+			return iamjobs.BuildTenantPurgeSweeperSpec(purger, iamjobs.Options{
 				Enqueuer:             enq,
 				PurgeSweeperPageSize: pageSize,
 				PurgeSweeperMaxEmit:  maxEmit,
@@ -206,10 +206,10 @@ func TestTeamPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
 			})
 		},
 		SeedItems: func(_ *testing.T, count int) {
-			rows := make([]ports.ExpiredPendingDeletionTeam, count)
+			rows := make([]ports.ExpiredPendingDeletionTenant, count)
 			for i := range count {
-				rows[i] = ports.ExpiredPendingDeletionTeam{
-					TeamID:      public.TeamIDFromUUID(uuid.NewV7()),
+				rows[i] = ports.ExpiredPendingDeletionTenant{
+					TenantID:    public.TenantIDFromUUID(uuid.NewV7()),
 					DeleteAfter: now.Add(-time.Duration(count-i) * time.Minute),
 				}
 			}
@@ -220,8 +220,8 @@ func TestTeamPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
 	// Offline registration without Enqueuer still validates wiring, and fails closed if sweeper executes with overdue items.
 	offlineReg := kerneljobs.NewRegistry()
 	offlinePurger := &stubPurger{
-		expired: []ports.ExpiredPendingDeletionTeam{
-			{TeamID: public.NewTeamID(), DeleteAfter: now.Add(-time.Minute)},
+		expired: []ports.ExpiredPendingDeletionTenant{
+			{TenantID: public.NewTenantID(), DeleteAfter: now.Add(-time.Minute)},
 		},
 	}
 	iamjobs.Register(offlineReg, offlinePurger, nil, iamjobs.Options{
@@ -230,7 +230,7 @@ func TestTeamPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
 	if err := offlineReg.Validate(5 * time.Minute); err != nil {
 		t.Fatalf("offline Registry.Validate failed: %v", err)
 	}
-	if err := offlineReg.RunPeriodic(t.Context(), ports.TeamPurgeSweeperID); err == nil {
-		t.Fatal("expected sweeper with nil Enqueuer to fail closed when overdue teams exist")
+	if err := offlineReg.RunPeriodic(t.Context(), ports.TenantPurgeSweeperID); err == nil {
+		t.Fatal("expected sweeper with nil Enqueuer to fail closed when overdue tenants exist")
 	}
 }

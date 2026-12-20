@@ -199,7 +199,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
     expect(mocks.trackerClose).toHaveBeenCalledWith(0);
   });
 
-  it('redacts team invite path tokens and email-change cancel fragment tokens while preserving non-secret routes', async () => {
+  it('redacts tenant invite path tokens and email-change cancel fragment tokens while preserving non-secret routes', async () => {
     const { scrubErrorEvent } = await vi.importActual<typeof ApiSdk>('@memoh/api-sdk');
     const { PORTAL_PATH_REDACTORS, initErrorTracking, teardownErrorTracking } = await import('./errorTracking');
     teardownCurrent = teardownErrorTracking;

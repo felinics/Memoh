@@ -33,13 +33,13 @@ func (s *Store) InsertItem(_ context.Context, tx db.Tx, item public.Item) (publi
 	return item, nil
 }
 
-// CountItems demonstrates unwrapping db.Reader for per-team limit checks inside WithinTeamTx.
+// CountItems demonstrates unwrapping db.Reader for per-tenant limit checks inside WithinTenantTx.
 func (s *Store) CountItems(_ context.Context, r db.Reader, _ uuid.UUID) (int64, error) {
 	_ = raw.UnwrapReader(r)
 	return 0, nil
 }
 
-// ListItems demonstrates unwrapping db.Reader (guaranteed to carry SET LOCAL app.team_id).
+// ListItems demonstrates unwrapping db.Reader (guaranteed to carry SET LOCAL app.tenant_id).
 func (s *Store) ListItems(_ context.Context, r db.Reader, _ uuid.UUID, _ int32) ([]public.Item, error) {
 	_ = raw.UnwrapReader(r)
 	return []public.Item{}, nil

@@ -11,39 +11,39 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-// GetTeamLifecycleState reads authoritative team lifecycle status inside a single-team
+// GetTenantLifecycleState reads authoritative tenant lifecycle status inside a single-tenant
 // forced-RLS read transaction without exposing secrets or requiring a customer bearer token.
-func (s *Service) GetTeamLifecycleState(ctx context.Context, teamID public.TeamID) (public.TeamLifecycleState, error) {
-	if teamID.IsZero() {
-		return public.TeamLifecycleState{}, domain.FieldError("team_id", apperr.ViolationRequired, "team_id is required")
+func (s *Service) GetTenantLifecycleState(ctx context.Context, tenantID public.TenantID) (public.TenantLifecycleState, error) {
+	if tenantID.IsZero() {
+		return public.TenantLifecycleState{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	if s.tx == nil || s.teams == nil {
-		return public.TeamLifecycleState{}, shared.NotConfigured("team repository")
+	if s.tx == nil || s.tenants == nil {
+		return public.TenantLifecycleState{}, shared.NotConfigured("tenant repository")
 	}
 	now := s.clock.Now().UTC()
-	var team public.Team
-	err := db.SingleTeamRead(ctx, s.tx, teamID.UUID(), func(rCtx context.Context, r db.Reader) error {
+	var tenant public.Tenant
+	err := db.SingleTenantRead(ctx, s.tx, tenantID.UUID(), func(rCtx context.Context, r db.Reader) error {
 		var readErr error
-		team, readErr = s.teams.GetTeamByID(rCtx, r, teamID)
+		tenant, readErr = s.tenants.GetTenantByID(rCtx, r, tenantID)
 		return readErr
 	})
 	if err != nil {
-		if shared.HasCode(err, public.CodeTeamNotFound) {
-			return public.TeamLifecycleState{
+		if shared.HasCode(err, public.CodeTenantNotFound) {
+			return public.TenantLifecycleState{
 				Found:      false,
-				TeamID:     teamID,
+				TenantID:   tenantID,
 				ResolvedAt: now,
 			}, nil
 		}
-		return public.TeamLifecycleState{}, err
+		return public.TenantLifecycleState{}, err
 	}
-	return public.TeamLifecycleState{
+	return public.TenantLifecycleState{
 		Found:       true,
-		TeamID:      team.ID,
-		Status:      team.Status,
-		Suspended:   team.IsSuspended(),
-		SuspendedAt: cloneUTCTimePtr(team.SuspendedAt),
-		DeleteAfter: cloneUTCTimePtr(team.DeleteAfter),
+		TenantID:    tenant.ID,
+		Status:      tenant.Status,
+		Suspended:   tenant.IsSuspended(),
+		SuspendedAt: cloneUTCTimePtr(tenant.SuspendedAt),
+		DeleteAfter: cloneUTCTimePtr(tenant.DeleteAfter),
 		ResolvedAt:  now,
 	}, nil
 }

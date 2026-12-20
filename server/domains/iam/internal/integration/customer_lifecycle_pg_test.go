@@ -24,7 +24,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -47,7 +47,7 @@ import (
 type lifecycleBrowser struct {
 	auth    iamv1connect.AuthServiceClient
 	account iamv1connect.AccountServiceClient
-	team    iamv1connect.TeamServiceClient
+	tenant  iamv1connect.TenantServiceClient
 	origin  *url.URL
 }
 
@@ -65,18 +65,18 @@ type lifecycleMailJobArgs struct {
 }
 
 type spiStats struct {
-	createTeamQueries int
-	transferChecks    int
-	deleteChecks      int
-	lastOwnedTeamIDs  []public.TeamID
+	createTenantQueries int
+	transferChecks      int
+	deleteChecks        int
+	lastOwnedTenantIDs  []public.TenantID
 }
 
 type spiProbe struct {
-	mu                sync.Mutex
-	createTeamQueries int
-	lastOwnedTeamIDs  []public.TeamID
-	transferChecks    int
-	deleteChecks      int
+	mu                  sync.Mutex
+	createTenantQueries int
+	lastOwnedTenantIDs  []public.TenantID
+	transferChecks      int
+	deleteChecks        int
 }
 
 func newLifecycleBrowser(t *testing.T, srv *rpckittest.EdgeServer) lifecycleBrowser {
@@ -91,7 +91,7 @@ func newLifecycleBrowser(t *testing.T, srv *rpckittest.EdgeServer) lifecycleBrow
 	return lifecycleBrowser{
 		auth:    iamv1connect.NewAuthServiceClient(cli),
 		account: iamv1connect.NewAccountServiceClient(cli),
-		team:    iamv1connect.NewTeamServiceClient(cli),
+		tenant:  iamv1connect.NewTenantServiceClient(cli),
 		origin:  origin,
 	}
 }
@@ -125,11 +125,11 @@ func (m *lifecycleMailRecorder) PrepareSecurityAlert(_ context.Context, mail iam
 	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "security_alert", DedupKey: mail.DedupKey}}, nil
 }
 
-func (m *lifecycleMailRecorder) PrepareTeamInvitation(_ context.Context, mail iamspi.TeamInvitationMail) (jobs.BatchItem, error) {
+func (m *lifecycleMailRecorder) PrepareTenantInvitation(_ context.Context, mail iamspi.TenantInvitationMail) (jobs.BatchItem, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.inviteToken = strings.TrimPrefix(mail.ActionPath.Reveal(), iam.DefaultConfig().Routes.TeamInvitePathPrefix)
-	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "team_invitation", DedupKey: mail.DedupKey}}, nil
+	m.inviteToken = strings.TrimPrefix(mail.ActionPath.Reveal(), iam.DefaultConfig().Routes.TenantInvitePathPrefix)
+	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "tenant_invitation", DedupKey: mail.DedupKey}}, nil
 }
 
 func (m *lifecycleMailRecorder) lastCode() string {
@@ -158,20 +158,20 @@ func (m *lifecycleMailRecorder) securityAlertSnapshot() []iamspi.SecurityAlertMa
 	return out
 }
 
-func (p *spiProbe) middlewares() iamspi.TeamAdmissionMiddlewares {
-	return iamspi.TeamAdmissionMiddlewares{
-		CreateTeam: []iamspi.CreateTeamMiddleware{
-			func(ctx context.Context, scope db.ScopedReader, ownerUserID public.UserID, ownedTeamIDs []public.TeamID, next func(context.Context) error) error {
+func (p *spiProbe) middlewares() iamspi.TenantAdmissionMiddlewares {
+	return iamspi.TenantAdmissionMiddlewares{
+		CreateTenant: []iamspi.CreateTenantMiddleware{
+			func(ctx context.Context, scope db.ScopedReader, ownerUserID public.UserID, ownedTenantIDs []public.TenantID, next func(context.Context) error) error {
 				p.mu.Lock()
-				p.lastOwnedTeamIDs = slices.Clone(ownedTeamIDs)
+				p.lastOwnedTenantIDs = slices.Clone(ownedTenantIDs)
 				p.mu.Unlock()
-				if len(ownedTeamIDs) > 0 {
-					// Prove db.WithTeamReadScope switches FORCE RLS team scope read-only on the same tx.
-					if scopeErr := db.WithTeamReadScope(ctx, scope, ownedTeamIDs[0].UUID(), func(rCtx context.Context, r db.Reader) error {
-						_, teamErr := store.New().GetTeamByID(rCtx, r, ownedTeamIDs[0])
-						return teamErr
+				if len(ownedTenantIDs) > 0 {
+					// Prove db.WithTenantReadScope switches FORCE RLS tenant scope read-only on the same tx.
+					if scopeErr := db.WithTenantReadScope(ctx, scope, ownedTenantIDs[0].UUID(), func(rCtx context.Context, r db.Reader) error {
+						_, tenantErr := store.New().GetTenantByID(rCtx, r, ownedTenantIDs[0])
+						return tenantErr
 					}); scopeErr != nil {
-						return fmt.Errorf("SPI middleware WithTeamReadScope failed: %w", scopeErr)
+						return fmt.Errorf("SPI middleware WithTenantReadScope failed: %w", scopeErr)
 					}
 				}
 				if err := next(ctx); err != nil {
@@ -183,13 +183,13 @@ func (p *spiProbe) middlewares() iamspi.TeamAdmissionMiddlewares {
 					return fmt.Errorf("SPI middleware query on tx db.ScopedReader failed: %w", qErr)
 				}
 				p.mu.Lock()
-				p.createTeamQueries++
+				p.createTenantQueries++
 				p.mu.Unlock()
 				return nil
 			},
 		},
 		TransferOwnership: []iamspi.TransferOwnershipMiddleware{
-			func(ctx context.Context, scope db.ScopedReader, _ public.TeamID, _, toOwnerID public.UserID, _ []public.TeamID, next func(context.Context) error) error {
+			func(ctx context.Context, scope db.ScopedReader, _ public.TenantID, _, toOwnerID public.UserID, _ []public.TenantID, next func(context.Context) error) error {
 				if _, qErr := store.New().GetUserByID(ctx, scope, toOwnerID); qErr != nil {
 					return fmt.Errorf("SPI transfer middleware query failed: %w", qErr)
 				}
@@ -199,9 +199,9 @@ func (p *spiProbe) middlewares() iamspi.TeamAdmissionMiddlewares {
 				return next(ctx)
 			},
 		},
-		DeleteTeam: []iamspi.DeleteTeamMiddleware{
-			func(ctx context.Context, r db.Reader, teamID public.TeamID, _ public.UserID, next func(context.Context) error) error {
-				if _, qErr := store.New().GetTeamByID(ctx, r, teamID); qErr != nil {
+		DeleteTenant: []iamspi.DeleteTenantMiddleware{
+			func(ctx context.Context, r db.Reader, tenantID public.TenantID, _ public.UserID, next func(context.Context) error) error {
+				if _, qErr := store.New().GetTenantByID(ctx, r, tenantID); qErr != nil {
 					return fmt.Errorf("SPI delete middleware query failed: %w", qErr)
 				}
 				p.mu.Lock()
@@ -217,25 +217,25 @@ func (p *spiProbe) snapshot() spiStats {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return spiStats{
-		createTeamQueries: p.createTeamQueries,
-		transferChecks:    p.transferChecks,
-		deleteChecks:      p.deleteChecks,
-		lastOwnedTeamIDs:  slices.Clone(p.lastOwnedTeamIDs),
+		createTenantQueries: p.createTenantQueries,
+		transferChecks:      p.transferChecks,
+		deleteChecks:        p.deleteChecks,
+		lastOwnedTenantIDs:  slices.Clone(p.lastOwnedTenantIDs),
 	}
 }
 
 func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	pool, adminWriter, adminReader, workerPool := openLifecycleRolePools(t)
 
-	// Single-tx SPI admission middleware proves CreateTeam, TransferOwnership, and DeleteTeam
-	// pre-fetch owned team IDs on the same tx and run read-only checks on MaxConns=1 without
+	// Single-tx SPI admission middleware proves CreateTenant, TransferOwnership, and DeleteTenant
+	// pre-fetch owned tenant IDs on the same tx and run read-only checks on MaxConns=1 without
 	// ErrNestedTx or connection-pool deadlock.
 	probe := &spiProbe{}
 	cfg := iam.DefaultConfig()
 	cfg.Tenancy.Mode = public.TenancyModeMulti
 	cfg.Admission = iam.AdmissionConfig{
-		OpenSignup:            true,
-		AllowTeamInviteSignup: true,
+		OpenSignup:              true,
+		AllowTenantInviteSignup: true,
 	}
 	cfg.OTPPepper = config.NewSecret(uuid.NewV4().String())
 	mail := &lifecycleMailRecorder{}
@@ -252,9 +252,9 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		Limiter:      redis.NewMemoryRateLimiter(),
 		CursorSealer: iamtest.NewTestCursorSealer(),
 		Extension: iamspi.Extension{
-			TeamMiddlewares: probe.middlewares(),
-			SignupAdmission: admission,
-			Mailer:          mail,
+			TenantMiddlewares: probe.middlewares(),
+			SignupAdmission:   admission,
+			Mailer:            mail,
 		},
 	})
 
@@ -262,31 +262,31 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	pubSrv := mountIAMTestServer(t, mod, sessionCookieName)
 
 	ctx := t.Context()
-	setPolicy := func(openSignup, allowTeamInviteSignup bool) {
+	setPolicy := func(openSignup, allowTenantInviteSignup bool) {
 		t.Helper()
 		admission.SetPolicyOverride(&public.AdmissionPolicy{
-			OpenSignup:            openSignup,
-			AllowTeamInviteSignup: allowTeamInviteSignup,
+			OpenSignup:              openSignup,
+			AllowTenantInviteSignup: allowTenantInviteSignup,
 		})
 	}
 	ownerBrowser := newLifecycleBrowser(t, pubSrv)
 
 	email := uuid.NewV4().String() + "@example.test"
 	login, firstSessionToken := sendAndVerify(t, ownerBrowser, mail, email, "", sessionCookieName)
-	if login.GetUser().GetEmail() != email || len(login.GetTeams()) != 1 || login.GetTeams()[0].GetMember().GetRole() != string(public.RoleOwner) {
-		t.Fatalf("open signup did not create an owner and personal team: %+v", login)
+	if login.GetUser().GetEmail() != email || len(login.GetTenants()) != 1 || login.GetTenants()[0].GetMember().GetRole() != string(public.RoleOwner) {
+		t.Fatalf("open signup did not create an owner and personal tenant: %+v", login)
 	}
-	if stats := probe.snapshot(); stats.createTeamQueries < 1 {
-		t.Fatalf("expected single-tx SPI CreateTeam middleware to run on signup, got %d calls", stats.createTeamQueries)
+	if stats := probe.snapshot(); stats.createTenantQueries < 1 {
+		t.Fatalf("expected single-tx SPI CreateTenant middleware to run on signup, got %d calls", stats.createTenantQueries)
 	}
-	mineResp, err := ownerBrowser.team.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{})
+	mineResp, err := ownerBrowser.tenant.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{})
 	okResult(t, err)
 	mine := mineResp.GetItems()
-	if len(mine) != 1 || mine[0].GetTeam().GetId() != login.GetActiveTeamId() {
-		t.Fatalf("ListMyTeams returned unexpected memberships: %+v", mine)
+	if len(mine) != 1 || mine[0].GetTenant().GetId() != login.GetActiveTenantId() {
+		t.Fatalf("ListMyTenants returned unexpected memberships: %+v", mine)
 	}
-	ownerTeamIDStr := mine[0].GetTeam().GetId()
-	_, leaveErr := ownerBrowser.team.LeaveTeam(teamCtx(ctx, ownerTeamIDStr), &iamv1.LeaveTeamRequest{})
+	ownerTenantIDStr := mine[0].GetTenant().GetId()
+	_, leaveErr := ownerBrowser.tenant.LeaveTenant(tenantCtx(ctx, ownerTenantIDStr), &iamv1.LeaveTenantRequest{})
 	rpckittest.RequireCode(t, leaveErr, connect.CodeFailedPrecondition, public.CodeLastOwner)
 
 	approvedEmail := uuid.NewV4().String() + "@example.test"
@@ -315,8 +315,8 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 
 	approvedBrowser := newLifecycleBrowser(t, pubSrv)
 	approvedLogin, _ := sendAndVerify(t, approvedBrowser, mail, approvedEmail, "", sessionCookieName)
-	if len(approvedLogin.GetTeams()) != 1 || approvedLogin.GetTeams()[0].GetMember().GetRole() != string(public.RoleOwner) {
-		t.Fatalf("a staff-approved email could not create a personal team in INVITE_ONLY: %+v", approvedLogin)
+	if len(approvedLogin.GetTenants()) != 1 || approvedLogin.GetTenants()[0].GetMember().GetRole() != string(public.RoleOwner) {
+		t.Fatalf("a staff-approved email could not create a personal tenant in INVITE_ONLY: %+v", approvedLogin)
 	}
 	inviteEmail := uuid.NewV4().String() + "@example.test"
 	before := mail.criticalCount()
@@ -327,7 +327,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	if suppressedID == uuid.Nil() || !suppressedResp.GetExpiresAt().AsTime().After(time.Now()) || mail.criticalCount() != before {
 		t.Fatalf("suppressed branch sent a message or returned a distinguishable shape: %+v", suppressedResp)
 	}
-	_, err = ownerBrowser.team.CreateTeamInvitation(teamCtx(ctx, ownerTeamIDStr), &iamv1.CreateTeamInvitationRequest{
+	_, err = ownerBrowser.tenant.CreateTenantInvitation(tenantCtx(ctx, ownerTenantIDStr), &iamv1.CreateTenantInvitationRequest{
 		Email: inviteEmail,
 		Role:  string(public.RoleMember),
 	})
@@ -338,114 +338,114 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	}
 	invitedBrowser := newLifecycleBrowser(t, pubSrv)
 	invitedLogin, _ := sendAndVerify(t, invitedBrowser, mail, inviteEmail, inviteToken, sessionCookieName)
-	invitedTeamsResp, err := invitedBrowser.team.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{})
+	invitedTenantsResp, err := invitedBrowser.tenant.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{})
 	okResult(t, err)
-	invitedTeams := invitedTeamsResp.GetItems()
-	if len(invitedTeams) != 1 || invitedTeams[0].GetTeam().GetId() != ownerTeamIDStr || invitedTeams[0].GetMember().GetRole() != string(public.RoleMember) {
-		t.Fatalf("invited signup did not join exactly the target team: %+v", invitedTeams)
+	invitedTenants := invitedTenantsResp.GetItems()
+	if len(invitedTenants) != 1 || invitedTenants[0].GetTenant().GetId() != ownerTenantIDStr || invitedTenants[0].GetMember().GetRole() != string(public.RoleMember) {
+		t.Fatalf("invited signup did not join exactly the target tenant: %+v", invitedTenants)
 	}
-	_, delErr := invitedBrowser.team.ScheduleTeamDeletion(teamCtx(ctx, ownerTeamIDStr), &iamv1.ScheduleTeamDeletionRequest{})
+	_, delErr := invitedBrowser.tenant.ScheduleTenantDeletion(tenantCtx(ctx, ownerTenantIDStr), &iamv1.ScheduleTenantDeletionRequest{})
 	rpckittest.RequireCode(t, delErr, connect.CodePermissionDenied, authctx.CodeForbidden)
 	completeStepUp(t, ownerBrowser, mail)
-	_, transferErr := ownerBrowser.team.TransferTeamOwnership(teamCtx(ctx, ownerTeamIDStr), &iamv1.TransferTeamOwnershipRequest{
+	_, transferErr := ownerBrowser.tenant.TransferTenantOwnership(tenantCtx(ctx, ownerTenantIDStr), &iamv1.TransferTenantOwnershipRequest{
 		UserId: invitedLogin.GetUser().GetId(),
 	})
 	okResult(t, transferErr)
 	if stats := probe.snapshot(); stats.transferChecks < 1 {
 		t.Fatalf("expected single-tx SPI TransferOwnership middleware to run, got %d", stats.transferChecks)
 	}
-	_, delErr = ownerBrowser.team.ScheduleTeamDeletion(teamCtx(ctx, ownerTeamIDStr), &iamv1.ScheduleTeamDeletionRequest{})
+	_, delErr = ownerBrowser.tenant.ScheduleTenantDeletion(tenantCtx(ctx, ownerTenantIDStr), &iamv1.ScheduleTenantDeletionRequest{})
 	rpckittest.RequireCode(t, delErr, connect.CodePermissionDenied, authctx.CodeForbidden)
 	completeStepUp(t, invitedBrowser, mail)
-	scheduledResp, err := invitedBrowser.team.ScheduleTeamDeletion(teamCtx(ctx, ownerTeamIDStr), &iamv1.ScheduleTeamDeletionRequest{})
+	scheduledResp, err := invitedBrowser.tenant.ScheduleTenantDeletion(tenantCtx(ctx, ownerTenantIDStr), &iamv1.ScheduleTenantDeletionRequest{})
 	okResult(t, err)
 	if stats := probe.snapshot(); stats.deleteChecks < 1 {
-		t.Fatalf("expected single-tx SPI DeleteTeam middleware to run, got %d", stats.deleteChecks)
+		t.Fatalf("expected single-tx SPI DeleteTenant middleware to run, got %d", stats.deleteChecks)
 	}
-	scheduled := scheduledResp.GetTeam()
-	if scheduled.GetStatus() != string(public.TeamPendingDeletion) || scheduled.GetDeleteAfter() == nil {
-		t.Fatalf("unexpected scheduled team deletion state: %+v", scheduled)
+	scheduled := scheduledResp.GetTenant()
+	if scheduled.GetStatus() != string(public.TenantPendingDeletion) || scheduled.GetDeleteAfter() == nil {
+		t.Fatalf("unexpected scheduled tenant deletion state: %+v", scheduled)
 	}
-	_, teamErr := invitedBrowser.team.GetCurrentTeam(teamCtx(ctx, ownerTeamIDStr), &iamv1.GetCurrentTeamRequest{})
-	rpckittest.RequireCode(t, teamErr, connect.CodePermissionDenied, authctx.CodeTeamRequired)
+	_, tenantErr := invitedBrowser.tenant.GetCurrentTenant(tenantCtx(ctx, ownerTenantIDStr), &iamv1.GetCurrentTenantRequest{})
+	rpckittest.RequireCode(t, tenantErr, connect.CodePermissionDenied, authctx.CodeTenantRequired)
 
-	// Admin SuspendTeam on role_admin_rw + GDPR account erasure under FORCE RLS and WithTeamScope:
-	// approvedLogin owns 1 ACTIVE team (approvedTeamID). Create a second team (suspendedTeamID),
-	// schedule approvedTeamID for deletion, suspend suspendedTeamID via AdminWriter, and verify
+	// Admin SuspendTenant on role_admin_rw + GDPR account erasure under FORCE RLS and WithTenantScope:
+	// approvedLogin owns 1 ACTIVE tenant (approvedTenantID). Create a second tenant (suspendedTenantID),
+	// schedule approvedTenantID for deletion, suspend suspendedTenantID via AdminWriter, and verify
 	// DeleteMyAccount succeeds without GDPR deadlock (expedites PENDING_DELETION to DELETED and
-	// detaches SUSPENDED team).
+	// detaches SUSPENDED tenant).
 	if adminWriter != nil {
-		approvedTeamIDStr := approvedLogin.GetActiveTeamId()
-		approvedTeamID, parseTeamErr := public.ParseTeamID(approvedTeamIDStr)
-		okResult(t, parseTeamErr)
+		approvedTenantIDStr := approvedLogin.GetActiveTenantId()
+		approvedTenantID, parseTenantErr := public.ParseTenantID(approvedTenantIDStr)
+		okResult(t, parseTenantErr)
 		approvedUserID, parseUserErr := public.ParseUserID(approvedLogin.GetUser().GetId())
 		okResult(t, parseUserErr)
 
-		secondTeamResp, teamCreateErr := approvedBrowser.team.CreateTeam(ctx, &iamv1.CreateTeamRequest{
+		secondTenantResp, tenantCreateErr := approvedBrowser.tenant.CreateTenant(ctx, &iamv1.CreateTenantRequest{
 			Slug:        "gdpr-susp-" + uuid.NewV4().String()[:8],
-			DisplayName: "Suspended Team",
+			DisplayName: "Suspended Tenant",
 		})
-		okResult(t, teamCreateErr)
-		lastOwnedTeamIDs := probe.snapshot().lastOwnedTeamIDs
-		if len(lastOwnedTeamIDs) != 1 || lastOwnedTeamIDs[0] != approvedTeamID {
-			t.Fatalf("expected CreateTeamMiddleware ownedTeamIDs=[%s], got %v", approvedTeamID, lastOwnedTeamIDs)
+		okResult(t, tenantCreateErr)
+		lastOwnedTenantIDs := probe.snapshot().lastOwnedTenantIDs
+		if len(lastOwnedTenantIDs) != 1 || lastOwnedTenantIDs[0] != approvedTenantID {
+			t.Fatalf("expected CreateTenantMiddleware ownedTenantIDs=[%s], got %v", approvedTenantID, lastOwnedTenantIDs)
 		}
-		suspendedTeamIDStr := secondTeamResp.GetMembership().GetTeam().GetId()
-		suspendedTeamID, parseSuspErr := public.ParseTeamID(suspendedTeamIDStr)
+		suspendedTenantIDStr := secondTenantResp.GetMembership().GetTenant().GetId()
+		suspendedTenantID, parseSuspErr := public.ParseTenantID(suspendedTenantIDStr)
 		okResult(t, parseSuspErr)
 
-		// Verify ListTeamsByIDsGlobal batch loader works on live PG18.
-		teamMap, listErr := mod.ListTeamsByIDsGlobal(ctx, []public.TeamID{approvedTeamID, suspendedTeamID})
+		// Verify ListTenantsByIDsGlobal batch loader works on live PG18.
+		tenantMap, listErr := mod.ListTenantsByIDsGlobal(ctx, []public.TenantID{approvedTenantID, suspendedTenantID})
 		okResult(t, listErr)
-		if len(teamMap) != 2 {
-			t.Fatalf("ListTeamsByIDsGlobal returned %d teams, want 2", len(teamMap))
+		if len(tenantMap) != 2 {
+			t.Fatalf("ListTenantsByIDsGlobal returned %d tenants, want 2", len(tenantMap))
 		}
 
-		// Suspend second team on role_admin_rw via HostAdminAdapter (proves WithTeamScope on AdminWriter).
-		var suspTeam public.Team
+		// Suspend second tenant on role_admin_rw via HostAdminAdapter (proves WithTenantScope on AdminWriter).
+		var suspTenant public.Tenant
 		suspErr := adminWriter.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 			var txErr error
-			suspTeam, _, txErr = mod.HostAdminAdapter().SuspendTeamTx(txCtx, tx, suspendedTeamID, time.Now().UTC())
+			suspTenant, _, txErr = mod.HostAdminAdapter().SuspendTenantTx(txCtx, tx, suspendedTenantID, time.Now().UTC())
 			return txErr
 		})
 		okResult(t, suspErr)
-		if suspTeam.Status != public.TeamActive || !suspTeam.IsSuspended() || suspTeam.SuspendedAt == nil {
-			t.Fatalf("SuspendTeamTx = status:%s suspended:%v suspended_at:%v, want ACTIVE + suspended",
-				suspTeam.Status, suspTeam.IsSuspended(), suspTeam.SuspendedAt)
+		if suspTenant.Status != public.TenantActive || !suspTenant.IsSuspended() || suspTenant.SuspendedAt == nil {
+			t.Fatalf("SuspendTenantTx = status:%s suspended:%v suspended_at:%v, want ACTIVE + suspended",
+				suspTenant.Status, suspTenant.IsSuspended(), suspTenant.SuspendedAt)
 		}
 
-		// Complete step-up verification on approvedBrowser so DeleteMyAccount and ScheduleTeamDeletion pass step-up check.
+		// Complete step-up verification on approvedBrowser so DeleteMyAccount and ScheduleTenantDeletion pass step-up check.
 		completeStepUp(t, approvedBrowser, mail)
 
-		// While approvedTeamID is still ACTIVE, DeleteMyAccount must fail with CodeSoleOwnerMustTransferOrDeleteTeam.
+		// While approvedTenantID is still ACTIVE, DeleteMyAccount must fail with CodeSoleOwnerMustTransferOrDeleteTenant.
 		_, activeDelErr := approvedBrowser.account.DeleteMyAccount(ctx, &iamv1.DeleteMyAccountRequest{})
-		rpckittest.RequireCode(t, activeDelErr, connect.CodeFailedPrecondition, public.CodeSoleOwnerMustTransferOrDeleteTeam)
+		rpckittest.RequireCode(t, activeDelErr, connect.CodeFailedPrecondition, public.CodeSoleOwnerMustTransferOrDeleteTenant)
 
-		// Schedule approvedTeamID for deletion; now the user owns only PENDING_DELETION + SUSPENDED teams.
-		schedTeamResp, schedErr := approvedBrowser.team.ScheduleTeamDeletion(teamCtx(ctx, approvedTeamIDStr), &iamv1.ScheduleTeamDeletionRequest{})
+		// Schedule approvedTenantID for deletion; now the user owns only PENDING_DELETION + SUSPENDED tenants.
+		schedTenantResp, schedErr := approvedBrowser.tenant.ScheduleTenantDeletion(tenantCtx(ctx, approvedTenantIDStr), &iamv1.ScheduleTenantDeletionRequest{})
 		okResult(t, schedErr)
-		deleteAfter := schedTeamResp.GetTeam().GetDeleteAfter()
+		deleteAfter := schedTenantResp.GetTenant().GetDeleteAfter()
 		if deleteAfter == nil {
-			t.Fatal("ScheduleTeamDeletion returned nil DeleteAfter")
+			t.Fatal("ScheduleTenantDeletion returned nil DeleteAfter")
 		}
 
 		// Verify periodic recovery sweeper query on real PG18 via role_system_ro: excluded before deadline,
 		// keyset-paginated in (delete_after ASC, id ASC) order after deadline.
-		sweeper := team.New(team.Deps{
+		sweeper := tenant.New(tenant.Deps{
 			SystemReader: workerPool,
 			GlobalReader: adminReader,
-			TeamPurge:    store.New().Repositories().TeamPurge,
+			TenantPurge:  store.New().Repositories().TenantPurge,
 		})
-		beforeDue, _, _, scanBeforeErr := sweeper.ScanExpiredPendingDeletionTeams(ctx, time.Now().UTC(), ports.TeamPurgeCursor{}, 10)
+		beforeDue, _, _, scanBeforeErr := sweeper.ScanExpiredPendingDeletionTenants(ctx, time.Now().UTC(), ports.TenantPurgeCursor{}, 10)
 		okResult(t, scanBeforeErr)
 		if len(beforeDue) != 0 {
-			t.Fatalf("ScanExpiredPendingDeletionTeams before DeleteAfter = %v, want empty", beforeDue)
+			t.Fatalf("ScanExpiredPendingDeletionTenants before DeleteAfter = %v, want empty", beforeDue)
 		}
 		scanNow := deleteAfter.AsTime().Add(time.Minute)
-		var scanned []public.TeamID
-		var cursor ports.TeamPurgeCursor
+		var scanned []public.TenantID
+		var cursor ports.TenantPurgeCursor
 		for range 10 {
-			page, nextCursor, hasMore, scanPageErr := sweeper.ScanExpiredPendingDeletionTeams(ctx, scanNow, cursor, 1)
+			page, nextCursor, hasMore, scanPageErr := sweeper.ScanExpiredPendingDeletionTenants(ctx, scanNow, cursor, 1)
 			okResult(t, scanPageErr)
 			scanned = append(scanned, page...)
 			cursor = nextCursor
@@ -453,34 +453,34 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 				break
 			}
 		}
-		if len(scanned) < 2 || scanned[len(scanned)-1] != approvedTeamID {
-			t.Fatalf("keyset-paginated ScanExpiredPendingDeletionTeams = %v, want >=2 entries ending with %s", scanned, approvedTeamID)
+		if len(scanned) < 2 || scanned[len(scanned)-1] != approvedTenantID {
+			t.Fatalf("keyset-paginated ScanExpiredPendingDeletionTenants = %v, want >=2 entries ending with %s", scanned, approvedTenantID)
 		}
-		afterCursor, _, _, scanNextErr := sweeper.ScanExpiredPendingDeletionTeams(ctx, scanNow, cursor, 10)
+		afterCursor, _, _, scanNextErr := sweeper.ScanExpiredPendingDeletionTenants(ctx, scanNow, cursor, 10)
 		okResult(t, scanNextErr)
 		if len(afterCursor) != 0 {
-			t.Fatalf("ScanExpiredPendingDeletionTeams after final cursor = %v, want empty", afterCursor)
+			t.Fatalf("ScanExpiredPendingDeletionTenants after final cursor = %v, want empty", afterCursor)
 		}
 
 		// DeleteMyAccount must succeed cleanly under real FORCE RLS without deadlocking.
 		_, eraseErr := approvedBrowser.account.DeleteMyAccount(ctx, &iamv1.DeleteMyAccountRequest{})
 		okResult(t, eraseErr)
 
-		// Verify user is tombstoned, PENDING_DELETION team was expedited to DELETED, and SUSPENDED team remains SUSPENDED.
+		// Verify user is tombstoned, PENDING_DELETION tenant was expedited to DELETED, and SUSPENDED tenant remains SUSPENDED.
 		tombstoned, userReadErr := mod.GetUserByIDGlobal(ctx, approvedUserID)
 		okResult(t, userReadErr)
 		if tombstoned.Status != public.UserDeletedTombstone {
 			t.Fatalf("erased user status = %s, want DELETED_TOMBSTONE", tombstoned.Status)
 		}
-		expedited, expReadErr := mod.GetTeamByIDGlobal(ctx, approvedTeamID)
+		expedited, expReadErr := mod.GetTenantByIDGlobal(ctx, approvedTenantID)
 		okResult(t, expReadErr)
-		if expedited.Status != public.TeamDeleted {
-			t.Fatalf("PENDING_DELETION team status after account erasure = %s, want DELETED", expedited.Status)
+		if expedited.Status != public.TenantDeleted {
+			t.Fatalf("PENDING_DELETION tenant status after account erasure = %s, want DELETED", expedited.Status)
 		}
-		stillSuspended, suspReadErr := mod.GetTeamByIDGlobal(ctx, suspendedTeamID)
+		stillSuspended, suspReadErr := mod.GetTenantByIDGlobal(ctx, suspendedTenantID)
 		okResult(t, suspReadErr)
-		if stillSuspended.Status != public.TeamActive || !stillSuspended.IsSuspended() {
-			t.Fatalf("SUSPENDED team after account erasure = status:%s suspended:%v, want ACTIVE + suspended",
+		if stillSuspended.Status != public.TenantActive || !stillSuspended.IsSuspended() {
+			t.Fatalf("SUSPENDED tenant after account erasure = status:%s suspended:%v, want ACTIVE + suspended",
 				stillSuspended.Status, stillSuspended.IsSuspended())
 		}
 	}
@@ -542,21 +542,21 @@ func mountIAMTestServer(
 				return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
 			}
 			var (
-				teamID       uuid.UUID
-				teamSupplied bool
+				tenantID       uuid.UUID
+				tenantSupplied bool
 			)
-			if rawTeam := strings.TrimSpace(r.Header.Get(httpkit.DefaultTeamHeader)); rawTeam != "" {
-				parsed, parseErr := public.ParseTeamID(rawTeam)
+			if rawTenant := strings.TrimSpace(r.Header.Get(httpkit.DefaultTenantHeader)); rawTenant != "" {
+				parsed, parseErr := public.ParseTenantID(rawTenant)
 				if parseErr != nil {
-					return authctx.AuthContext{}, apperr.FieldError("auth.invalid_team_header", "invalid team header", "x_team_id", apperr.ViolationInvalidFormat, "invalid team header")
+					return authctx.AuthContext{}, apperr.FieldError("auth.invalid_tenant_header", "invalid tenant header", "x_tenant_id", apperr.ViolationInvalidFormat, "invalid tenant header")
 				}
-				teamID, teamSupplied = parsed.UUID(), true
+				tenantID, tenantSupplied = parsed.UUID(), true
 			}
 			return mod.CredentialResolver().ResolveCredential(r.Context(), public.CredentialRequest{
-				Token:        token,
-				Kind:         kind,
-				TeamID:       teamID,
-				TeamSupplied: teamSupplied,
+				Token:          token,
+				Kind:           kind,
+				TenantID:       tenantID,
+				TenantSupplied: tenantSupplied,
 			})
 		})),
 	)
@@ -618,15 +618,15 @@ func sendAndVerify(
 ) (*iamv1.VerifyEmailOTPResponse, string) {
 	t.Helper()
 	challengeResp, err := browser.auth.SendEmailOTP(t.Context(), &iamv1.SendEmailOTPRequest{
-		Email:               email,
-		TeamInvitationToken: invite,
+		Email:                 email,
+		TenantInvitationToken: invite,
 	})
 	okResult(t, err)
 	verifyCtx, verifyInfo := connect.NewClientContext(t.Context())
 	verifyResp, err := browser.auth.VerifyEmailOTP(verifyCtx, &iamv1.VerifyEmailOTPRequest{
-		ChallengeId:         challengeResp.GetChallengeId(),
-		Code:                mail.lastCode(),
-		TeamInvitationToken: invite,
+		ChallengeId:           challengeResp.GetChallengeId(),
+		Code:                  mail.lastCode(),
+		TenantInvitationToken: invite,
 	})
 	okResult(t, err)
 	if verifyResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED {
@@ -659,19 +659,19 @@ func extractCookieToken(headers *connect.Header, name string) string {
 	return ""
 }
 
-func teamCtx(ctx context.Context, teamID string) context.Context {
+func tenantCtx(ctx context.Context, tenantID string) context.Context {
 	out, info := connect.NewClientContext(ctx)
-	if teamID != "" {
-		info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
+	if tenantID != "" {
+		info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
 	}
 	return out
 }
 
-func patTeamCtx(ctx context.Context, rawPAT, teamID string) context.Context {
+func patTenantCtx(ctx context.Context, rawPAT, tenantID string) context.Context {
 	out, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set("Authorization", "Bearer "+rawPAT)
-	if teamID != "" {
-		info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
+	if tenantID != "" {
+		info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
 	}
 	return out
 }

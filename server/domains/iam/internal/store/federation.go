@@ -91,7 +91,7 @@ func (s *Store) DeleteOAuthIdentities(ctx context.Context, tx db.GlobalTx, user 
 func (s *Store) CreateDeviceAuthorization(ctx context.Context, tx db.GlobalTx, v domain.DeviceAuthorizationRecord) error {
 	err := s.q.CreateDeviceAuthorization(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.CreateDeviceAuthorizationParams{
 		ID: v.ID, DeviceCodeSha256: v.DeviceCodeSHA256, UserCodeNormalized: v.UserCode, ClientName: v.ClientName, RequestedScopes: v.Scopes,
-		ScopedTeamID: optionalTeamUUID(v.ScopedTeamID), PollIntervalSeconds: v.Interval, ExpiresAt: v.ExpiresAt,
+		ScopedTenantID: optionalTenantUUID(v.ScopedTenantID), PollIntervalSeconds: v.Interval, ExpiresAt: v.ExpiresAt,
 	})
 	if isPgCode(err, pgerrcode.UniqueViolation) && constraintName(err) == constraintDeviceUserCode {
 		return apperr.New(apperr.KindConflict, public.CodeDeviceCodeConflict, "device user code already exists")
@@ -133,7 +133,7 @@ func (s *Store) LockDeviceAuthorization(ctx context.Context, tx db.GlobalTx, has
 	return toDeviceAuthorization(v), notFoundOrStoreError(err, public.CodeDeviceExpiredToken, "invalid or expired device code", "failed to lock device authorization")
 }
 
-func optionalTeamUUID(id *public.TeamID) *uuid.UUID {
+func optionalTenantUUID(id *public.TenantID) *uuid.UUID {
 	if id == nil {
 		return nil
 	}
@@ -145,16 +145,16 @@ func toDeviceAuthorization(v sqlcgen.IamDeviceAuthorization) domain.DeviceAuthor
 		ID: v.ID, ClientName: v.ClientName, Status: v.Status, Scopes: v.RequestedScopes,
 		ApprovedBy: v.ApprovedByUserID, ApprovedAt: v.ApprovedAt, Interval: v.PollIntervalSeconds, LastPolledAt: v.LastPolledAt, ExpiresAt: v.ExpiresAt,
 	}
-	if v.ScopedTeamID != nil {
-		out.ScopedTeamID = new(public.TeamIDFromUUID(*v.ScopedTeamID))
+	if v.ScopedTenantID != nil {
+		out.ScopedTenantID = new(public.TenantIDFromUUID(*v.ScopedTenantID))
 	}
 	return out
 }
 
 // ApproveDeviceAuthorization requires the grant to be locked in the same transaction.
-func (s *Store) ApproveDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID, user public.UserID, team *public.TeamID, now time.Time) error {
+func (s *Store) ApproveDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID, user public.UserID, tenant *public.TenantID, now time.Time) error {
 	return storeError(s.q.ApproveDeviceAuthorization(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.ApproveDeviceAuthorizationParams{
-		ID: id, ApprovedByUserID: new(user.UUID()), ScopedTeamID: optionalTeamUUID(team), Now: now,
+		ID: id, ApprovedByUserID: new(user.UUID()), ScopedTenantID: optionalTenantUUID(tenant), Now: now,
 	}), "failed to approve device authorization")
 }
 

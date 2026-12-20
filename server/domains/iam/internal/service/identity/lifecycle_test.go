@@ -13,7 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 )
 
-func TestGetTeamLifecycleStateSnapshots(t *testing.T) {
+func TestGetTenantLifecycleStateSnapshots(t *testing.T) {
 	t.Parallel()
 
 	now := iamtest.DefaultNow()
@@ -21,61 +21,61 @@ func TestGetTeamLifecycleStateSnapshots(t *testing.T) {
 	delAfter := now.Add(7 * 24 * time.Hour)
 	ownerID := public.NewUserID()
 
-	activeTeam := iamtest.NewTestTeam(ownerID, func(tm *public.Team) {
-		tm.Status = public.TeamActive
+	activeTenant := iamtest.NewTestTenant(ownerID, func(tm *public.Tenant) {
+		tm.Status = public.TenantActive
 	})
-	pendingSuspendedTeam := iamtest.NewTestTeam(ownerID, func(tm *public.Team) {
-		tm.Status = public.TeamPendingDeletion
+	pendingSuspendedTenant := iamtest.NewTestTenant(ownerID, func(tm *public.Tenant) {
+		tm.Status = public.TenantPendingDeletion
 		tm.SuspendedAt = &suspAt
 		tm.DeleteAfter = &delAfter
 	})
-	deletedTeam := iamtest.NewTestTeam(ownerID, func(tm *public.Team) {
-		tm.Status = public.TeamDeleted
+	deletedTenant := iamtest.NewTestTenant(ownerID, func(tm *public.Tenant) {
+		tm.Status = public.TenantDeleted
 	})
 
 	st := iamtest.NewMemStore()
-	st.Teams.SeedTeam(activeTeam)
-	st.Teams.SeedTeam(pendingSuspendedTeam)
-	st.Teams.SeedTeam(deletedTeam)
+	st.Tenants.SeedTenant(activeTenant)
+	st.Tenants.SeedTenant(pendingSuspendedTenant)
+	st.Tenants.SeedTenant(deletedTenant)
 
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	svc := identity.New(identity.Deps{
-		Tx:    tx,
-		Teams: st.Teams,
-		Clock: shared.NewClock(func() time.Time { return now }),
+		Tx:      tx,
+		Tenants: st.Tenants,
+		Clock:   shared.NewClock(func() time.Time { return now }),
 	})
 
-	// 1. Missing team_id fails validation.
-	_, err := svc.GetTeamLifecycleState(t.Context(), public.TeamID{})
+	// 1. Missing tenant_id fails validation.
+	_, err := svc.GetTenantLifecycleState(t.Context(), public.TenantID{})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	// 2. Active team snapshot.
-	gotActive, err := svc.GetTeamLifecycleState(t.Context(), activeTeam.ID)
-	if err != nil || !gotActive.Found || gotActive.TeamID != activeTeam.ID ||
-		gotActive.Status != public.TeamActive || gotActive.Suspended ||
+	// 2. Active tenant snapshot.
+	gotActive, err := svc.GetTenantLifecycleState(t.Context(), activeTenant.ID)
+	if err != nil || !gotActive.Found || gotActive.TenantID != activeTenant.ID ||
+		gotActive.Status != public.TenantActive || gotActive.Suspended ||
 		gotActive.SuspendedAt != nil || gotActive.DeleteAfter != nil || !gotActive.ResolvedAt.Equal(now) {
-		t.Fatalf("unexpected active team snapshot: (%+v, %v)", gotActive, err)
+		t.Fatalf("unexpected active tenant snapshot: (%+v, %v)", gotActive, err)
 	}
 
 	// 3. Pending deletion + orthogonal suspension snapshot.
-	gotPending, err := svc.GetTeamLifecycleState(t.Context(), pendingSuspendedTeam.ID)
-	if err != nil || !gotPending.Found || gotPending.Status != public.TeamPendingDeletion ||
+	gotPending, err := svc.GetTenantLifecycleState(t.Context(), pendingSuspendedTenant.ID)
+	if err != nil || !gotPending.Found || gotPending.Status != public.TenantPendingDeletion ||
 		!gotPending.Suspended || gotPending.SuspendedAt == nil || !gotPending.SuspendedAt.Equal(suspAt) ||
 		gotPending.DeleteAfter == nil || !gotPending.DeleteAfter.Equal(delAfter) {
-		t.Fatalf("unexpected pending suspended team snapshot: (%+v, %v)", gotPending, err)
+		t.Fatalf("unexpected pending suspended tenant snapshot: (%+v, %v)", gotPending, err)
 	}
 
-	// 4. Deleted team tombstone snapshot.
-	gotDeleted, err := svc.GetTeamLifecycleState(t.Context(), deletedTeam.ID)
-	if err != nil || !gotDeleted.Found || gotDeleted.Status != public.TeamDeleted || gotDeleted.Suspended {
-		t.Fatalf("unexpected deleted team snapshot: (%+v, %v)", gotDeleted, err)
+	// 4. Deleted tenant tombstone snapshot.
+	gotDeleted, err := svc.GetTenantLifecycleState(t.Context(), deletedTenant.ID)
+	if err != nil || !gotDeleted.Found || gotDeleted.Status != public.TenantDeleted || gotDeleted.Suspended {
+		t.Fatalf("unexpected deleted tenant snapshot: (%+v, %v)", gotDeleted, err)
 	}
 
-	// 5. Unknown team returns Found=false without error.
-	unknownID := public.NewTeamID()
-	gotUnknown, err := svc.GetTeamLifecycleState(t.Context(), unknownID)
-	if err != nil || gotUnknown.Found || gotUnknown.TeamID != unknownID || gotUnknown.Status != "" || !gotUnknown.ResolvedAt.Equal(now) {
-		t.Fatalf("unexpected missing team snapshot: (%+v, %v)", gotUnknown, err)
+	// 5. Unknown tenant returns Found=false without error.
+	unknownID := public.NewTenantID()
+	gotUnknown, err := svc.GetTenantLifecycleState(t.Context(), unknownID)
+	if err != nil || gotUnknown.Found || gotUnknown.TenantID != unknownID || gotUnknown.Status != "" || !gotUnknown.ResolvedAt.Equal(now) {
+		t.Fatalf("unexpected missing tenant snapshot: (%+v, %v)", gotUnknown, err)
 	}
 }
 

@@ -17,7 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
 
-const metricTeamActionUserDelete = "user_delete"
+const metricTenantActionUserDelete = "user_delete"
 
 // GetMe returns the authenticated customer's profile and active browser session step-up expiry (if any)
 // inside an actor-scoped read-only transaction.
@@ -110,9 +110,9 @@ func (s *Service) UpdateMyProfile(ctx context.Context, in public.UpdateMyProfile
 }
 
 // DeleteMyAccount erases personal data while retaining the opaque user UUID for historical references.
-// Expedites PENDING_DELETION sole-owned teams and detaches SUSPENDED sole-owned teams so GDPR erasure is never deadlocked.
+// Expedites PENDING_DELETION sole-owned tenants and detaches SUSPENDED sole-owned tenants so GDPR erasure is never deadlocked.
 func (s *Service) DeleteMyAccount(ctx context.Context, actor public.SessionActor) error {
-	if s.users == nil || s.teams == nil || s.teamMembers == nil || s.events == nil {
+	if s.users == nil || s.tenants == nil || s.tenantMembers == nil || s.events == nil {
 		return shared.NotConfigured("account erasure ports")
 	}
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
@@ -154,10 +154,10 @@ func (s *Service) DeleteMyAccount(ctx context.Context, actor public.SessionActor
 		})
 	})
 	if err != nil {
-		s.metrics.RecordTeamLifecycle(ctx, metricTeamActionUserDelete, metrics.OutcomeError)
+		s.metrics.RecordTenantLifecycle(ctx, metricTenantActionUserDelete, metrics.OutcomeError)
 		return err
 	}
-	s.metrics.RecordTeamLifecycle(ctx, metricTeamActionUserDelete, metrics.OutcomeSuccess)
+	s.metrics.RecordTenantLifecycle(ctx, metricTenantActionUserDelete, metrics.OutcomeSuccess)
 	return nil
 }
 
@@ -168,7 +168,7 @@ func (s *Service) eraseCustomerAdmissionTx(ctx context.Context, tx db.GlobalTx, 
 	return s.signupAdmission.EraseCustomerAdmissionTx(ctx, tx, user.ID, user.EmailNormalized)
 }
 
-func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx, user public.UserID, now time.Time) ([]public.TeamID, error) {
+func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx, user public.UserID, now time.Time) ([]public.TenantID, error) {
 	const membershipBatchLimit int32 = 200
 	var memberships []public.Membership
 	if err := db.WithActorScope(ctx, tx, user.UUID(), func(aCtx context.Context) error {
@@ -177,7 +177,7 @@ func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx,
 			cursorID *uuid.UUID
 		)
 		for {
-			page, listErr := s.teamMembers.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{
+			page, listErr := s.tenantMembers.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{
 				UserID:   user,
 				CursorTs: cursorTs,
 				CursorID: cursorID,
@@ -192,20 +192,20 @@ func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx,
 			}
 			last := page[len(page)-1]
 			ts := last.Member.JoinedAt
-			tid := last.Team.ID.UUID()
+			tid := last.Tenant.ID.UUID()
 			cursorTs, cursorID = &ts, &tid
 		}
 	}); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(memberships, func(x, y public.Membership) int { return strings.Compare(x.Team.ID.String(), y.Team.ID.String()) })
-	var soleOwned []public.TeamID
+	slices.SortFunc(memberships, func(x, y public.Membership) int { return strings.Compare(x.Tenant.ID.String(), y.Tenant.ID.String()) })
+	var soleOwned []public.TenantID
 	for _, membership := range memberships {
-		teamID := membership.Team.ID
-		if err := db.WithTeamScope(ctx, tx, teamID.UUID(), func(txCtx context.Context, teamTx db.Tx) error {
-			isSole, rmErr := s.removeCustomerFromTeam(txCtx, teamTx, public.TeamActor{TeamID: teamID, ActorID: user}, now)
+		tenantID := membership.Tenant.ID
+		if err := db.WithTenantScope(ctx, tx, tenantID.UUID(), func(txCtx context.Context, tenantTx db.Tx) error {
+			isSole, rmErr := s.removeCustomerFromTenant(txCtx, tenantTx, public.TenantActor{TenantID: tenantID, ActorID: user}, now)
 			if isSole {
-				soleOwned = append(soleOwned, teamID)
+				soleOwned = append(soleOwned, tenantID)
 			}
 			return rmErr
 		}); err != nil {
@@ -218,20 +218,20 @@ func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx,
 	return nil, nil
 }
 
-func (s *Service) removeCustomerFromTeam(ctx context.Context, tx db.Tx, actor public.TeamActor, now time.Time) (bool, error) {
-	teamRec, err := s.teams.GetTeamForUpdate(ctx, tx, actor.TeamID)
-	if err != nil || teamRec.Status == public.TeamDeleted {
+func (s *Service) removeCustomerFromTenant(ctx context.Context, tx db.Tx, actor public.TenantActor, now time.Time) (bool, error) {
+	tenantRec, err := s.tenants.GetTenantForUpdate(ctx, tx, actor.TenantID)
+	if err != nil || tenantRec.Status == public.TenantDeleted {
 		return false, err
 	}
-	members, err := s.teamMembers.ListTeamMembers(ctx, tx, actor.TeamID)
+	members, err := s.tenantMembers.ListTenantMembers(ctx, tx, actor.TenantID)
 	if err != nil {
 		return false, err
 	}
-	teamAgg := domain.RehydrateTeam(teamRec, members)
-	if _, ok := teamAgg.Member(actor.ActorID); !ok {
+	tenantAgg := domain.RehydrateTenant(tenantRec, members)
+	if _, ok := tenantAgg.Member(actor.ActorID); !ok {
 		return false, nil
 	}
-	_, expediteDeletion, detachErr := teamAgg.DetachOnAccountErasure(actor.ActorID)
+	_, expediteDeletion, detachErr := tenantAgg.DetachOnAccountErasure(actor.ActorID)
 	if detachErr != nil {
 		if shared.HasCode(detachErr, public.CodeLastOwner) {
 			return true, nil
@@ -239,15 +239,15 @@ func (s *Service) removeCustomerFromTeam(ctx context.Context, tx db.Tx, actor pu
 		return false, detachErr
 	}
 	if expediteDeletion {
-		delEvt, finErr := teamAgg.FinalizeDeletion(now)
+		delEvt, finErr := tenantAgg.FinalizeDeletion(now)
 		if finErr != nil {
 			return false, finErr
 		}
-		if _, _, persistErr := s.teamSvc.PersistTeamDeletion(ctx, tx, teamAgg.Record, delEvt); persistErr != nil {
+		if _, _, persistErr := s.tenantSvc.PersistTenantDeletion(ctx, tx, tenantAgg.Record, delEvt); persistErr != nil {
 			return false, persistErr
 		}
 	}
-	return false, s.teamSvc.RemoveMemberTx(ctx, tx, actor, actor.ActorID, shared.AuditMemberRemovedOnAccountDelete)
+	return false, s.tenantSvc.RemoveMemberTx(ctx, tx, actor, actor.ActorID, shared.AuditMemberRemovedOnAccountDelete)
 }
 
 func (s *Service) shouldSuppressAAL1StepUp(

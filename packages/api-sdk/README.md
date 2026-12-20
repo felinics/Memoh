@@ -18,7 +18,7 @@ pnpm run generate
 ```ts
 import {
   SiteService,
-  TeamService,
+  TenantService,
   apiErrorInterceptor,
   createClient,
   createConnectTransport,
@@ -51,14 +51,14 @@ const siteClient = createClient(SiteService, transport);
 const siteMeta = await siteClient.getSiteMeta({});
 await errorTrackerController.initFromSiteMeta(siteMeta);
 
-const teamClient = createClient(TeamService, transport);
+const tenantClient = createClient(TenantService, transport);
 ```
 
 Consumers using `@connectrpc/connect-query` can pass the same `transport` to `TransportProvider`, `createQueryOptions`, `useQuery`, and `useMutation`. If you prefer eager initialization without dynamic imports, import `createErrorTracker` or `initErrorTrackerFromSiteMeta` directly from `@memoh/api-sdk/error-tracking`.
 
 ## Subpath Entrypoints by Plane
 
-- `@memoh/api-sdk` (default `"."`): Customer/public services (`SiteService`, `AuthService`, `AccountService`, `TeamService`, `CredentialService`, `NotificationService` under `memoh.*.v1`), error normalization, stale-chunk reload recovery, and error-tracking helpers (`SAFE_UI_QUERY_KEYS`, `createLazyErrorTracker`, `createErrorTrackingInterceptor`, `createReactRootErrorHandlers`, `resolveSafeSentryTunnel`, `scrubErrorEvent`, `scrubBreadcrumb`, `scrubReplayEvent`, `scrubReplayRecordingEvent`). Never re-exports internal H2C services or Session Replay into default bundles.
+- `@memoh/api-sdk` (default `"."`): Customer/public services (`SiteService`, `AuthService`, `AccountService`, `TenantService`, `CredentialService`, `NotificationService` under `memoh.*.v1`), error normalization, stale-chunk reload recovery, and error-tracking helpers (`SAFE_UI_QUERY_KEYS`, `createLazyErrorTracker`, `createErrorTrackingInterceptor`, `createReactRootErrorHandlers`, `resolveSafeSentryTunnel`, `scrubErrorEvent`, `scrubBreadcrumb`, `scrubReplayEvent`, `scrubReplayRecordingEvent`). Never re-exports internal H2C services or Session Replay into default bundles.
 - `@memoh/api-sdk/errors`: Zero-runtime-SDK error normalization (`MemohApiError`, `parseApiError`, `parseHttpResponseError`, `partitionFieldViolations`, retry helpers).
 - `@memoh/api-sdk/internal`: Internal H2C service descriptors (`AuthzService` under `memoh.iam.authz.v1`) for trusted server/BFF TypeScript consumers (`:19090`).
 - `@memoh/api-sdk/build-options`: Zero-dependency Vite build helpers (`MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS`, `MEMOH_SENTRY_BUNDLE_DEFINES`, `createMemohSentryBundleDefines`) safe to import directly inside `vite.config.ts`.
@@ -91,7 +91,7 @@ const root = createRoot(document.getElementById("root")!, {
 // Optional: attach authenticated principal IDs only (no email/username)
 errorTrackerController.setPrincipal({
   actorId: "usr_01j8examp1eaccnt0000000001",
-  teamId: "tm_01j8examp1eteam1d000000001",
+  tenantId: "tnt_01j8examp1etennt00000001",
   plane: "customer",
 });
 ```

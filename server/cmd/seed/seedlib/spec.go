@@ -22,18 +22,18 @@ const (
 // ErrInvalidSpec indicates a seed specification failed bounds or format validation.
 var ErrInvalidSpec = errors.New("seed: invalid seed specification")
 
-// CoreActorSpec configures the counts of named interactive actors and extra user/team pools.
+// CoreActorSpec configures the counts of named interactive actors and extra user/tenant pools.
 type CoreActorSpec struct {
 	// Owners is the number of named owner accounts (founder@dev.memoh.ai, founder-2@dev.memoh.ai, ...).
 	Owners int `yaml:"owners" json:"owners"`
-	// Admins is the number of named team-admin accounts (admin@dev.memoh.ai, admin-2@dev.memoh.ai, ...).
+	// Admins is the number of named tenant-admin accounts (admin@dev.memoh.ai, admin-2@dev.memoh.ai, ...).
 	Admins int `yaml:"admins" json:"admins"`
-	// Members is the number of named team-member accounts (member@dev.memoh.ai, member-2@dev.memoh.ai, ...).
+	// Members is the number of named tenant-member accounts (member@dev.memoh.ai, member-2@dev.memoh.ai, ...).
 	Members int `yaml:"members" json:"members"`
 	// ExtraUsers is the number of additional generated pool users with diverse statuses and locales.
 	ExtraUsers int `yaml:"extra_users" json:"extra_users"`
-	// ExtraTeams is the number of additional generated teams with diverse lifecycle states and rosters.
-	ExtraTeams int `yaml:"extra_teams" json:"extra_teams"`
+	// ExtraTenants is the number of additional generated tenants with diverse lifecycle states and rosters.
+	ExtraTenants int `yaml:"extra_tenants" json:"extra_tenants"`
 	// IncludeSuspendedUser controls whether the anchor suspended@dev.memoh.ai user is seeded.
 	IncludeSuspendedUser bool `yaml:"include_suspended_user" json:"include_suspended_user"`
 	// IncludeJITCustomer controls whether the unseeded jit-customer@dev.memoh.ai account is rendered into Dex.
@@ -42,9 +42,9 @@ type CoreActorSpec struct {
 
 // CoreVolumeSpec configures parametric fixture volumes for OSS IAM and Notifications domains.
 type CoreVolumeSpec struct {
-	// SecurityEvents is the count of auth security events distributed across users, teams, and time windows.
+	// SecurityEvents is the count of auth security events distributed across users, tenants, and time windows.
 	SecurityEvents int `yaml:"security_events" json:"security_events"`
-	// InboxItems is the count of personal inbox notification items distributed across active users and teams.
+	// InboxItems is the count of personal inbox notification items distributed across active users and tenants.
 	InboxItems int `yaml:"inbox_items" json:"inbox_items"`
 }
 
@@ -56,9 +56,9 @@ type CoreSpec struct {
 	Seed string `yaml:"seed" json:"seed"`
 	// At is an optional RFC3339 reference timestamp; empty means current UTC time at seed execution.
 	At string `yaml:"at,omitempty" json:"at,omitzero"`
-	// Scale multiplies parametric bulk volumes (extra_users, extra_teams, security_events, inbox_items).
+	// Scale multiplies parametric bulk volumes (extra_users, extra_tenants, security_events, inbox_items).
 	Scale int `yaml:"scale" json:"scale"`
-	// Actors holds named and generated customer/team counts.
+	// Actors holds named and generated customer/tenant counts.
 	Actors CoreActorSpec `yaml:"actors" json:"actors"`
 	// Volumes holds domain data volume counts.
 	Volumes CoreVolumeSpec `yaml:"volumes" json:"volumes"`
@@ -74,8 +74,8 @@ type CoreActorPatch struct {
 	Members *int `yaml:"members"`
 	// ExtraUsers overrides CoreActorSpec.ExtraUsers when non-nil.
 	ExtraUsers *int `yaml:"extra_users"`
-	// ExtraTeams overrides CoreActorSpec.ExtraTeams when non-nil.
-	ExtraTeams *int `yaml:"extra_teams"`
+	// ExtraTenants overrides CoreActorSpec.ExtraTenants when non-nil.
+	ExtraTenants *int `yaml:"extra_tenants"`
 	// IncludeSuspendedUser overrides CoreActorSpec.IncludeSuspendedUser when non-nil.
 	IncludeSuspendedUser *bool `yaml:"include_suspended_user"`
 	// IncludeJITCustomer overrides CoreActorSpec.IncludeJITCustomer when non-nil.
@@ -123,7 +123,7 @@ func DefaultCoreSpec(profile Profile) CoreSpec {
 				Admins:               0,
 				Members:              0,
 				ExtraUsers:           0,
-				ExtraTeams:           0,
+				ExtraTenants:         0,
 				IncludeSuspendedUser: false,
 				IncludeJITCustomer:   true,
 			},
@@ -142,7 +142,7 @@ func DefaultCoreSpec(profile Profile) CoreSpec {
 				Admins:               3,
 				Members:              5,
 				ExtraUsers:           120,
-				ExtraTeams:           45,
+				ExtraTenants:         45,
 				IncludeSuspendedUser: true,
 				IncludeJITCustomer:   true,
 			},
@@ -161,7 +161,7 @@ func DefaultCoreSpec(profile Profile) CoreSpec {
 				Admins:               2,
 				Members:              2,
 				ExtraUsers:           RichExtraUserCount,
-				ExtraTeams:           RichExtraTeamCount,
+				ExtraTenants:         RichExtraTenantCount,
 				IncludeSuspendedUser: true,
 				IncludeJITCustomer:   true,
 			},
@@ -218,7 +218,7 @@ func ResolveCoreSpec(profile Profile, yamlBytes []byte, overrides ...CoreSpecOve
 	}
 	if spec.Scale > 1 {
 		spec.Actors.ExtraUsers = ApplyScale(spec.Actors.ExtraUsers, spec.Scale)
-		spec.Actors.ExtraTeams = ApplyScale(spec.Actors.ExtraTeams, spec.Scale)
+		spec.Actors.ExtraTenants = ApplyScale(spec.Actors.ExtraTenants, spec.Scale)
 		spec.Volumes.SecurityEvents = ApplyScale(spec.Volumes.SecurityEvents, spec.Scale)
 		spec.Volumes.InboxItems = ApplyScale(spec.Volumes.InboxItems, spec.Scale)
 	}
@@ -246,7 +246,7 @@ func (s CoreSpec) Validate() error {
 		{"actors.admins", s.Actors.Admins},
 		{"actors.members", s.Actors.Members},
 		{"actors.extra_users", s.Actors.ExtraUsers},
-		{"actors.extra_teams", s.Actors.ExtraTeams},
+		{"actors.extra_tenants", s.Actors.ExtraTenants},
 		{"volumes.security_events", s.Volumes.SecurityEvents},
 		{"volumes.inbox_items", s.Volumes.InboxItems},
 	} {
@@ -298,12 +298,12 @@ func WithOwners(n int) CoreSpecOverride {
 	return func(p *CoreSpecPatch) { p.Actors.Owners = &n }
 }
 
-// WithAdmins overrides the named team-admin count.
+// WithAdmins overrides the named tenant-admin count.
 func WithAdmins(n int) CoreSpecOverride {
 	return func(p *CoreSpecPatch) { p.Actors.Admins = &n }
 }
 
-// WithMembers overrides the named team-member count.
+// WithMembers overrides the named tenant-member count.
 func WithMembers(n int) CoreSpecOverride {
 	return func(p *CoreSpecPatch) { p.Actors.Members = &n }
 }
@@ -313,9 +313,9 @@ func WithExtraUsers(n int) CoreSpecOverride {
 	return func(p *CoreSpecPatch) { p.Actors.ExtraUsers = &n }
 }
 
-// WithExtraTeams overrides the generated extra team count.
-func WithExtraTeams(n int) CoreSpecOverride {
-	return func(p *CoreSpecPatch) { p.Actors.ExtraTeams = &n }
+// WithExtraTenants overrides the generated extra tenant count.
+func WithExtraTenants(n int) CoreSpecOverride {
+	return func(p *CoreSpecPatch) { p.Actors.ExtraTenants = &n }
 }
 
 // WithIncludeSuspendedUser overrides whether the anchor suspended user is seeded.
@@ -435,8 +435,8 @@ func applyCoreSpecPatch(spec *CoreSpec, patch CoreSpecPatch) {
 	if patch.Actors.ExtraUsers != nil {
 		spec.Actors.ExtraUsers = *patch.Actors.ExtraUsers
 	}
-	if patch.Actors.ExtraTeams != nil {
-		spec.Actors.ExtraTeams = *patch.Actors.ExtraTeams
+	if patch.Actors.ExtraTenants != nil {
+		spec.Actors.ExtraTenants = *patch.Actors.ExtraTenants
 	}
 	if patch.Actors.IncludeSuspendedUser != nil {
 		spec.Actors.IncludeSuspendedUser = *patch.Actors.IncludeSuspendedUser

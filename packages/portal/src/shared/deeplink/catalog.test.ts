@@ -9,7 +9,7 @@ import {
   OSS_NOTIFICATIONS_FILTERS,
   OSS_NOTIFICATIONS_TABS,
   OSS_SETTINGS_SECTIONS,
-  OSS_TEAM_MODALS,
+  OSS_TENANT_MODALS,
   PORTAL_ROUTE_PATHS,
   buildDeepLinkUrl,
   inferAccountTabFromSearch,
@@ -22,7 +22,7 @@ import {
   parseNotificationsSearch,
   parseSettingsPathname,
   parseSettingsRouteSearch,
-  parseTeamSettingsSearch,
+  parseTenantSettingsSearch,
 } from './catalog';
 
 describe('OSS deep-link catalog, parsers, and builders', () => {
@@ -31,7 +31,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(OSS_ACCOUNT_TABS).toEqual(['profile', 'security', 'tokens']);
     expect(OSS_NOTIFICATIONS_TABS).toEqual(['inbox', 'preferences']);
     expect(OSS_NOTIFICATIONS_FILTERS).toEqual(['all', 'unread']);
-    expect(OSS_TEAM_MODALS).toEqual(['invite', 'create-team']);
+    expect(OSS_TENANT_MODALS).toEqual(['invite', 'create-team']);
     expect(OSS_ACCOUNT_MODALS).toEqual(['mfa-setup']);
     expect(OSS_LOGIN_HELP_TOPICS).toEqual([
       'otp',
@@ -66,7 +66,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(catalogAnchors.size).toBe(OSS_DEEP_LINK_ANCHORS.length);
 
     const catalogModals = new Set(OSS_DEEP_LINK_CATALOG.flatMap((entry) => entry.modals));
-    for (const modal of [...OSS_ACCOUNT_MODALS, ...OSS_TEAM_MODALS]) {
+    for (const modal of [...OSS_ACCOUNT_MODALS, ...OSS_TENANT_MODALS]) {
       expect(catalogModals.has(modal)).toBe(true);
     }
   });
@@ -87,8 +87,8 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
 
   it('sanitizes invalid search params safely to undefined without throwing', () => {
     expect(
-      parseAccountSettingsSearch({ tab: 'invalid', modal: 'bad', focus: 'team.members', team_id: 'tm_1' }),
-    ).toEqual({ team_id: 'tm_1' });
+      parseAccountSettingsSearch({ tab: 'invalid', modal: 'bad', focus: 'team.members', team_id: 'tnt_1' }),
+    ).toEqual({ team_id: 'tnt_1' });
     expect(
       parseAccountSettingsSearch({
         tab: 'security',
@@ -110,11 +110,11 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       error: 'access_denied',
     });
 
-    expect(parseTeamSettingsSearch({ modal: 'invite', focus: 'team.members' })).toEqual({
+    expect(parseTenantSettingsSearch({ modal: 'invite', focus: 'team.members' })).toEqual({
       modal: 'invite',
       focus: 'team.members',
     });
-    expect(parseTeamSettingsSearch({ modal: 'delete-all', focus: 'account.profile' })).toEqual({});
+    expect(parseTenantSettingsSearch({ modal: 'delete-all', focus: 'account.profile' })).toEqual({});
 
     expect(
       parseNotificationsSearch({ tab: 'preferences', filter: 'unread', focus: 'notifications.preferences' }),
@@ -180,7 +180,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(ossPortalHref.loginHelp({ topic: 'otp', return_to: '//evil.example/phish' })).toBe('/login/help?topic=otp');
     expect(ossPortalHref.device()).toBe('/device');
     expect(ossPortalHref.device({ user_code: 'ABCD-1234' })).toBe('/device?user_code=ABCD-1234');
-    expect(ossPortalHref.teamInvite('tok_abc')).toBe('/teams/invites/tok_abc');
+    expect(ossPortalHref.tenantInvite('tok_abc')).toBe('/teams/invites/tok_abc');
     expect(ossPortalHref.emailChange('canceled')).toBe('/settings/email-change?status=canceled');
     expect(buildDeepLinkUrl('settings/appearance', { focus: 'appearance.theme', empty: '' }, 'appearance.theme')).toBe(
       '/settings/appearance?focus=appearance.theme#appearance.theme',

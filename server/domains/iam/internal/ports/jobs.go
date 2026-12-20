@@ -9,61 +9,61 @@ import (
 )
 
 const (
-	// TeamPurgeJobKind is the River job kind for hard-purging teams past their deletion grace window.
-	TeamPurgeJobKind = "iam.team.purge"
-	// TeamPurgeSweeperID is the periodic fanout scanner identifier that recovers overdue PENDING_DELETION teams.
-	TeamPurgeSweeperID = "iam.team_purge_sweeper"
-	// TeamPurgeMaxAttempts is the retry budget for deferred team deletion purge jobs.
-	TeamPurgeMaxAttempts = 4
-	// TeamPurgeUniquePeriod bounds poison-pill re-enqueue cooldown for the team purge recovery sweeper.
-	TeamPurgeUniquePeriod = time.Hour
+	// TenantPurgeJobKind is the River job kind for hard-purging tenants past their deletion grace window.
+	TenantPurgeJobKind = "iam.tenant.purge"
+	// TenantPurgeSweeperID is the periodic fanout scanner identifier that recovers overdue PENDING_DELETION tenants.
+	TenantPurgeSweeperID = "iam.tenant_purge_sweeper"
+	// TenantPurgeMaxAttempts is the retry budget for deferred tenant deletion purge jobs.
+	TenantPurgeMaxAttempts = 4
+	// TenantPurgeUniquePeriod bounds poison-pill re-enqueue cooldown for the tenant purge recovery sweeper.
+	TenantPurgeUniquePeriod = time.Hour
 	// CleanupJobID is the periodic cleanup task identifier for expired IAM operational state.
 	CleanupJobID = "iam.cleanup"
 )
 
 var (
-	_ jobs.JobArgs       = TeamPurgeJobArgs{}
-	_ jobs.ScopedJobArgs = TeamPurgeJobArgs{}
+	_ jobs.JobArgs       = TenantPurgeJobArgs{}
+	_ jobs.ScopedJobArgs = TenantPurgeJobArgs{}
 )
 
-// TeamPurgeCursor tracks the keyset pagination cursor (delete_after, id) when scanning expired teams.
-type TeamPurgeCursor struct {
+// TenantPurgeCursor tracks the keyset pagination cursor (delete_after, id) when scanning expired tenants.
+type TenantPurgeCursor struct {
 	DeleteAfter time.Time
-	TeamID      uuid.UUID
+	TenantID    uuid.UUID
 }
 
-// ExpiredPendingDeletionTeam holds the minimal identifier and deadline for an overdue PENDING_DELETION team.
-type ExpiredPendingDeletionTeam struct {
-	TeamID      public.TeamID
+// ExpiredPendingDeletionTenant holds the minimal identifier and deadline for an overdue PENDING_DELETION tenant.
+type ExpiredPendingDeletionTenant struct {
+	TenantID    public.TenantID
 	DeleteAfter time.Time
 }
 
-// TeamPurgeJobArgs is the pure JSON payload for scheduled post-grace team purge jobs.
-type TeamPurgeJobArgs struct {
-	TeamID uuid.UUID `json:"team_id"`
+// TenantPurgeJobArgs is the pure JSON payload for scheduled post-grace tenant purge jobs.
+type TenantPurgeJobArgs struct {
+	TenantID uuid.UUID `json:"tenant_id"`
 }
 
-// Kind returns the stable job kind identifier for TeamPurgeJobArgs.
-func (TeamPurgeJobArgs) Kind() string {
-	return TeamPurgeJobKind
+// Kind returns the stable job kind identifier for TenantPurgeJobArgs.
+func (TenantPurgeJobArgs) Kind() string {
+	return TenantPurgeJobKind
 }
 
-// LogScope exposes the non-zero tenant team identifier for worker trace attributes and structured logs.
-func (a TeamPurgeJobArgs) LogScope() (string, string) {
-	if a.TeamID == uuid.Nil() {
+// LogScope exposes the non-zero tenant identifier for worker trace attributes and structured logs.
+func (a TenantPurgeJobArgs) LogScope() (string, string) {
+	if a.TenantID == uuid.Nil() {
 		return "", ""
 	}
-	return a.TeamID.String(), ""
+	return a.TenantID.String(), ""
 }
 
-// InsertPolicy returns the canonical River queue, attempt budget, and poison-pill cooldown uniqueness policy for TeamPurgeJobArgs.
-func (TeamPurgeJobArgs) InsertPolicy() jobs.InsertOpts {
+// InsertPolicy returns the canonical River queue, attempt budget, and poison-pill cooldown uniqueness policy for TenantPurgeJobArgs.
+func (TenantPurgeJobArgs) InsertPolicy() jobs.InsertOpts {
 	return jobs.InsertOpts{
 		Queue:       jobs.QueueDefault,
-		MaxAttempts: TeamPurgeMaxAttempts,
+		MaxAttempts: TenantPurgeMaxAttempts,
 		Unique: &jobs.UniqueOpts{
 			ByArgs:   true,
-			ByPeriod: TeamPurgeUniquePeriod,
+			ByPeriod: TenantPurgeUniquePeriod,
 			ByQueue:  true,
 			ByState:  jobs.SweeperCooldownUniqueStates(),
 		},

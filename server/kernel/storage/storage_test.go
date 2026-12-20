@@ -91,7 +91,7 @@ func TestConfigValidatePresignGuardrailsAndPublicEndpointOverride(t *testing.T) 
 	cfg.Endpoint = "http://minio.internal:9000"
 	cfg.PublicEndpoint = "https://files.example.com"
 	cfg.Region = "auto"
-	cfg.Bucket = "team-assets"
+	cfg.Bucket = "tenant-assets"
 	cfg.AccessKeyID = "minioadmin"
 	cfg.SecretAccessKey = config.NewSecret("super-secret-storage-key")
 	cfg.UsePathStyle = true
@@ -115,10 +115,10 @@ func TestConfigValidatePresignGuardrailsAndPublicEndpointOverride(t *testing.T) 
 		"/leading/slash.png",
 		"trailing/slash/",
 		"double//slash.png",
-		"teams/../etc/passwd",
-		"teams/./file.png",
-		`teams\backslash.png`,
-		"teams/null\x00byte.png",
+		"tenants/../etc/passwd",
+		"tenants/./file.png",
+		`tenants\backslash.png`,
+		"tenants/null\x00byte.png",
 	}
 	for _, badKey := range badKeys {
 		_, putErr := client.PresignPut(t.Context(), storage.PresignPutInput{
@@ -131,7 +131,7 @@ func TestConfigValidatePresignGuardrailsAndPublicEndpointOverride(t *testing.T) 
 	}
 
 	_, zeroLenErr := client.PresignPut(t.Context(), storage.PresignPutInput{
-		Key:           "teams/t1/avatar.png",
+		Key:           "tenants/t1/avatar.png",
 		ContentType:   "image/png",
 		ContentLength: 0,
 	})
@@ -139,7 +139,7 @@ func TestConfigValidatePresignGuardrailsAndPublicEndpointOverride(t *testing.T) 
 	_ = apperrtest.RequireViolationWithParam(t, zeroLenErr, "content_length", apperr.ViolationMinValue, "min", "1")
 
 	_, oversizeErr := client.PresignPut(t.Context(), storage.PresignPutInput{
-		Key:           "teams/t1/avatar.png",
+		Key:           "tenants/t1/avatar.png",
 		ContentType:   "image/png",
 		ContentLength: 1025,
 	})
@@ -147,7 +147,7 @@ func TestConfigValidatePresignGuardrailsAndPublicEndpointOverride(t *testing.T) 
 	_ = apperrtest.RequireViolationWithParam(t, oversizeErr, "content_length", apperr.ViolationMaxValue, "max", "1024")
 
 	_, badCTErr := client.PresignPut(t.Context(), storage.PresignPutInput{
-		Key:           "teams/t1/xss.html",
+		Key:           "tenants/t1/xss.html",
 		ContentType:   "text/html; charset=utf-8",
 		ContentLength: 256,
 	})
@@ -155,7 +155,7 @@ func TestConfigValidatePresignGuardrailsAndPublicEndpointOverride(t *testing.T) 
 	_ = apperrtest.RequireViolation(t, badCTErr, "content_type", apperr.ViolationNotAllowed)
 
 	_, badTTLErr := client.PresignPut(t.Context(), storage.PresignPutInput{
-		Key:           "teams/t1/avatar.png",
+		Key:           "tenants/t1/avatar.png",
 		ContentType:   "image/png",
 		ContentLength: 256,
 		TTL:           time.Hour,
@@ -165,14 +165,14 @@ func TestConfigValidatePresignGuardrailsAndPublicEndpointOverride(t *testing.T) 
 
 	// The SigV4 canonical URI encodes spaces as %20; form encoding would invalidate the signature.
 	putReq, err := client.PresignPut(t.Context(), storage.PresignPutInput{
-		Key:           "teams/t1/voice note (1).ogg",
+		Key:           "tenants/t1/voice note (1).ogg",
 		ContentType:   "audio/ogg",
 		ContentLength: 512,
 	})
 	if err != nil {
 		t.Fatalf("valid PresignPut failed: %v", err)
 	}
-	if !strings.HasPrefix(putReq.URL, "https://files.example.com/team-assets/teams/t1/voice%20note%20%281%29.ogg?") {
+	if !strings.HasPrefix(putReq.URL, "https://files.example.com/tenant-assets/tenants/t1/voice%20note%20%281%29.ogg?") {
 		t.Fatalf("unexpected PresignPut URL prefix: %s", putReq.URL)
 	}
 	parsedPut, err := url.Parse(putReq.URL)
@@ -208,7 +208,7 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 		etag        string
 		data        []byte
 	}{
-		"teams/tm_01/secret-object-key-999.pdf": {
+		"tenants/tnt_01/secret-object-key-999.pdf": {
 			contentType: "application/pdf",
 			size:        4096,
 			etag:        `"9b2cf535f27731c974343645a3985328"`,
@@ -221,7 +221,7 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if r.URL.Path == "/blobs/teams/tm_01/trigger-503" {
+		if r.URL.Path == "/blobs/tenants/tnt_01/trigger-503" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -316,7 +316,7 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 		t.Fatalf("storage.New failed: %v", err)
 	}
 
-	const sensitiveKey = "teams/tm_01/secret-object-key-999.pdf"
+	const sensitiveKey = "tenants/tnt_01/secret-object-key-999.pdf"
 
 	if _, presignErr := client.PresignPut(t.Context(), storage.PresignPutInput{
 		Key:           sensitiveKey,
@@ -340,7 +340,7 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 		t.Fatalf("unexpected ObjectInfo: %+v", info)
 	}
 
-	const putKey = "teams/tm_01/bridge-upload.png"
+	const putKey = "tenants/tnt_01/bridge-upload.png"
 	putPayload := []byte("png-binary-payload")
 	if putErr := client.PutObject(t.Context(), putKey, "image/png", bytes.NewReader(putPayload), int64(len(putPayload))); putErr != nil {
 		t.Fatalf("PutObject failed: %v", putErr)
@@ -372,7 +372,7 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 	_, notFoundErr := client.HeadObject(t.Context(), sensitiveKey)
 	assertAppErrCode(t, notFoundErr, apperr.KindNotFound, storage.CodeObjectNotFound)
 
-	_, depErr := client.HeadObject(t.Context(), "teams/tm_01/trigger-503")
+	_, depErr := client.HeadObject(t.Context(), "tenants/tnt_01/trigger-503")
 	assertAppErrCode(t, depErr, apperr.KindDependency, storage.CodeUpstreamFailed)
 	if ae, ok := errors.AsType[*apperr.Error](depErr); !ok || !ae.Retryable {
 		t.Fatalf("expected retryable apperr on 503, got %+v", depErr)

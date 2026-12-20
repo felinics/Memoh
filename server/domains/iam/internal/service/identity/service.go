@@ -13,7 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -23,15 +23,15 @@ import (
 
 // Deps bundles the narrow dependencies required by the identity service.
 type Deps struct {
-	Tx               db.TeamTransactor
+	Tx               db.TenantTransactor
 	GlobalRead       db.GlobalReader
 	GlobalExec       db.GlobalExec
 	Users            ports.UserCoreRepository
 	LegalAcceptances ports.LegalAcceptanceRepository
 	Passwords        ports.PasswordRepository
 	InstanceState    ports.InstanceStateRepository
-	Teams            ports.TeamCoreRepository
-	TeamMembers      ports.TeamMemberRepository
+	Tenants          ports.TenantCoreRepository
+	TenantMembers    ports.TenantMemberRepository
 	SessionRepo      ports.SessionRepository
 	OTP              ports.OTPRepository
 	OAuth            ports.OAuthRepository
@@ -40,8 +40,8 @@ type Deps struct {
 	Maintenance      ports.MaintenanceRepository
 	Events           events.Publisher
 	SignupAdmission  iamspi.SignupAdmissionHook
-	Middlewares      iamspi.TeamAdmissionMiddlewares
-	TeamSvc          *team.Service
+	Middlewares      iamspi.TenantAdmissionMiddlewares
+	TenantSvc        *tenant.Service
 	FactorSvc        *factor.Service
 	Sessions         *shared.SessionHelper
 	Security         *shared.SecurityRecorder
@@ -58,15 +58,15 @@ type Deps struct {
 
 // Service orchestrates customer OTP, local passwords, single-tenant bootstrap, profile, email change, sessions, erasure, and cleanup.
 type Service struct {
-	tx                  db.TeamTransactor
+	tx                  db.TenantTransactor
 	globalRead          db.GlobalReader
 	globalExec          db.GlobalExec
 	users               ports.UserCoreRepository
 	legalAcceptances    ports.LegalAcceptanceRepository
 	passwords           ports.PasswordRepository
 	instanceState       ports.InstanceStateRepository
-	teams               ports.TeamCoreRepository
-	teamMembers         ports.TeamMemberRepository
+	tenants             ports.TenantCoreRepository
+	tenantMembers       ports.TenantMemberRepository
 	sessionRepo         ports.SessionRepository
 	otp                 ports.OTPRepository
 	oauth               ports.OAuthRepository
@@ -75,8 +75,8 @@ type Service struct {
 	maintenance         ports.MaintenanceRepository
 	events              events.Publisher
 	signupAdmission     iamspi.SignupAdmissionHook
-	middlewares         iamspi.TeamAdmissionMiddlewares
-	teamSvc             *team.Service
+	middlewares         iamspi.TenantAdmissionMiddlewares
+	tenantSvc           *tenant.Service
 	factorSvc           *factor.Service
 	sessions            *shared.SessionHelper
 	security            *shared.SecurityRecorder
@@ -90,7 +90,7 @@ type Service struct {
 	clock               shared.Clock
 	settings            shared.CustomerSettings
 	instanceInitialized atomic.Bool
-	defaultTeamID       atomic.Pointer[uuid.UUID]
+	defaultTenantID     atomic.Pointer[uuid.UUID]
 }
 
 // New constructs an identity Service.
@@ -111,8 +111,8 @@ func New(d Deps) *Service {
 		legalAcceptances: d.LegalAcceptances,
 		passwords:        d.Passwords,
 		instanceState:    d.InstanceState,
-		teams:            d.Teams,
-		teamMembers:      d.TeamMembers,
+		tenants:          d.Tenants,
+		tenantMembers:    d.TenantMembers,
 		sessionRepo:      d.SessionRepo,
 		otp:              d.OTP,
 		oauth:            d.OAuth,
@@ -122,7 +122,7 @@ func New(d Deps) *Service {
 		events:           d.Events,
 		signupAdmission:  d.SignupAdmission,
 		middlewares:      d.Middlewares,
-		teamSvc:          d.TeamSvc,
+		tenantSvc:        d.TenantSvc,
 		factorSvc:        d.FactorSvc,
 		sessions:         d.Sessions,
 		security:         d.Security,

@@ -36,34 +36,34 @@ func runOSSAuthOnboardingScenario(ctx context.Context, opts simOptions) (authOnb
 	}
 	accountClient := iamv1connect.NewAccountServiceClient(rpckit.NewClient(clients.HTTPClient, opts.baseURL))
 
-	userID, email, activeTeamID, stepSession, err := stepVerifySeededCustomerSession(ctx, accountClient, clients.Team)
+	userID, email, activeTenantID, stepSession, err := stepVerifySeededCustomerSession(ctx, accountClient, clients.Tenant)
 	if err != nil {
 		return authOnboardingReport{}, err
 	}
 	report := authOnboardingReport{
-		Email:  email,
-		UserID: userID,
-		TeamID: activeTeamID,
-		Steps:  []stepTrace{stepSession},
+		Email:    email,
+		UserID:   userID,
+		TenantID: activeTenantID,
+		Steps:    []stepTrace{stepSession},
 	}
 
 	shortID := strings.ReplaceAll(uuid.NewV4().String(), "-", "")[:10]
-	teamID, stepTeam, err := simlib.StepCreateTeam(
+	tenantID, stepTenant, err := simlib.StepCreateTenant(
 		ctx,
-		clients.Team,
+		clients.Tenant,
 		"devsim-"+shortID,
-		"DevSim Team "+shortID,
-		activeTeamID,
+		"DevSim Tenant "+shortID,
+		activeTenantID,
 		simlib.AuthOnboardingOptions{
 			ExtraQuotaErrorCodes: []string{iampub.CodeSingleTenantMode},
-			QuotaFallbackNote:    "single_tenant or max_teams_per_user active; using default team",
+			QuotaFallbackNote:    "single_tenant or max_tenants_per_user active; using default tenant",
 		},
 	)
 	if err != nil {
 		return report, err
 	}
-	report.TeamID = teamID
-	report.Steps = append(report.Steps, stepTeam)
+	report.TenantID = tenantID
+	report.Steps = append(report.Steps, stepTenant)
 
 	stepPrefs, err := stepVerifyPreferencesRoundTrip(ctx, clients.Notif)
 	if err != nil {
@@ -83,7 +83,7 @@ func runOSSAuthOnboardingScenario(ctx context.Context, opts simOptions) (authOnb
 func stepVerifySeededCustomerSession(
 	ctx context.Context,
 	accountClient iamv1connect.AccountServiceClient,
-	teamClient iamv1connect.TeamServiceClient,
+	tenantClient iamv1connect.TenantServiceClient,
 ) (string, string, string, stepTrace, error) {
 	start := time.Now()
 	meCtx, meInfo := connect.NewClientContext(ctx)
@@ -96,25 +96,25 @@ func stepVerifySeededCustomerSession(
 		return "", "", "", stepTrace{}, errors.New("seeded GetMe returned empty user identity")
 	}
 
-	teamsResp, err := teamClient.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{})
+	tenantsResp, err := tenantClient.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{})
 	if err != nil {
-		return "", "", "", stepTrace{}, fmt.Errorf("seeded ListMyTeams: %w", err)
+		return "", "", "", stepTrace{}, fmt.Errorf("seeded ListMyTenants: %w", err)
 	}
-	var teamID string
-	for _, item := range teamsResp.GetItems() {
-		if id := item.GetTeam().GetId(); id != "" {
-			teamID = id
+	var tenantID string
+	for _, item := range tenantsResp.GetItems() {
+		if id := item.GetTenant().GetId(); id != "" {
+			tenantID = id
 			break
 		}
 	}
-	if teamID == "" {
-		return "", "", "", stepTrace{}, errors.New("seeded customer session has no team membership")
+	if tenantID == "" {
+		return "", "", "", stepTrace{}, errors.New("seeded customer session has no tenant membership")
 	}
-	return user.GetId(), user.GetEmail(), teamID, stepTrace{
+	return user.GetId(), user.GetEmail(), tenantID, stepTrace{
 		Name:       "SeededCustomerSession",
 		DurationMS: time.Since(start).Milliseconds(),
 		TraceID:    meInfo.ResponseHeader().Get(httpkit.HeaderTraceID),
-		Note:       "teams=" + strconv.Itoa(len(teamsResp.GetItems())),
+		Note:       "tenants=" + strconv.Itoa(len(tenantsResp.GetItems())),
 	}, nil
 }
 

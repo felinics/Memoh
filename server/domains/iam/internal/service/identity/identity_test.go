@@ -11,7 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/team"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -44,12 +44,12 @@ func TestIdentityGDPRErasureNoDeadlockAndCancelRateLimit(t *testing.T) {
 	st.Maintenance.SetReturnCount(7)
 
 	limiter := redistest.NewFakeRateLimiter(true)
-	tx := &dbtest.FakeTeamTransactor{}
+	tx := &dbtest.FakeTenantTransactor{}
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return now })
 	settings := shared.CustomerSettings{
-		Admission:    public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true},
+		Admission:    public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true},
 		StepUpWindow: 5 * time.Minute,
 	}
 	admission := iamtest.NewFakeSignupAdmissionHook()
@@ -57,22 +57,22 @@ func TestIdentityGDPRErasureNoDeadlockAndCancelRateLimit(t *testing.T) {
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
 
-	teamSvc := team.New(team.Deps{
-		Tx: tx, Teams: st.Teams, TeamMembers: st.Teams, TeamPurge: st.Teams,
+	tenantSvc := tenant.New(tenant.Deps{
+		Tx: tx, Tenants: st.Tenants, TenantMembers: st.Tenants, TenantPurge: st.Tenants,
 		Events: pub, Sessions: sessions, Security: security, Clock: clock, Settings: settings,
 	})
 	svc := identity.New(identity.Deps{
 		Tx:              tx,
 		Users:           st.Users,
-		Teams:           st.Teams,
-		TeamMembers:     st.Teams,
+		Tenants:         st.Tenants,
+		TenantMembers:   st.Tenants,
 		SessionRepo:     st.Sessions,
 		OTP:             st.OTP,
 		EmailChanges:    st.EmailChanges,
 		Maintenance:     st.Maintenance,
 		Events:          pub,
 		SignupAdmission: admission,
-		TeamSvc:         teamSvc,
+		TenantSvc:       tenantSvc,
 		Sessions:        sessions,
 		Security:        security,
 		Rates:           rates,
@@ -172,7 +172,7 @@ func TestCancelEmailChangeBumpsCredentialsRevokedAt(t *testing.T) {
 	pub := &eventstest.FakePublisher{}
 	clock := shared.NewClock(func() time.Time { return currentNow })
 	settings := shared.CustomerSettings{
-		Admission: public.AdmissionPolicy{OpenSignup: true, AllowTeamInviteSignup: true},
+		Admission: public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true},
 	}
 	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 10})
@@ -530,33 +530,33 @@ func TestEmailChangeUnifiedFlowForAAL1AndAAL2(t *testing.T) {
 	}
 }
 
-func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
+func TestCompleteSessionLoginResolvesHealthyDefaultTenant(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	user := iamtest.NewTestUser(func(u *public.User) { u.Email, u.EmailNormalized = "landing@example.com", "landing@example.com" })
 	otherUser := iamtest.NewTestUser(func(u *public.User) { u.Email, u.EmailNormalized = "owner@example.com", "owner@example.com" })
 
-	suspendedTeam := iamtest.NewTestTeam(user.ID, func(tm *public.Team) {
-		tm.Slug, tm.DisplayName = "team-suspended", "Suspended Team"
+	suspendedTenant := iamtest.NewTestTenant(user.ID, func(tm *public.Tenant) {
+		tm.Slug, tm.DisplayName = "tenant-suspended", "Suspended Tenant"
 		tm.SuspendedAt = new(now.Add(-time.Hour))
 	})
-	pendingMemberTeam := iamtest.NewTestTeam(otherUser.ID, func(tm *public.Team) {
-		tm.Slug, tm.DisplayName = "team-pending-member", "Pending Member Team"
-		tm.Status = public.TeamPendingDeletion
+	pendingMemberTenant := iamtest.NewTestTenant(otherUser.ID, func(tm *public.Tenant) {
+		tm.Slug, tm.DisplayName = "tenant-pending-member", "Pending Member Tenant"
+		tm.Status = public.TenantPendingDeletion
 		tm.DeleteAfter = new(now.Add(24 * time.Hour))
 	})
-	healthyTeam := iamtest.NewTestTeam(user.ID, func(tm *public.Team) {
-		tm.Slug, tm.DisplayName = "team-healthy", "Healthy Team"
+	healthyTenant := iamtest.NewTestTenant(user.ID, func(tm *public.Tenant) {
+		tm.Slug, tm.DisplayName = "tenant-healthy", "Healthy Tenant"
 	})
 
 	st := iamtest.NewMemStore()
 	st.Users.Seed(user, otherUser)
-	st.Teams.SeedTeam(suspendedTeam)
-	st.Teams.SeedTeam(pendingMemberTeam)
-	st.Teams.SeedTeam(healthyTeam)
-	st.Teams.SeedMember(public.TeamMember{TeamID: suspendedTeam.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now.Add(-3 * time.Hour)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: pendingMemberTeam.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-2 * time.Hour)})
-	st.Teams.SeedMember(public.TeamMember{TeamID: healthyTeam.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-time.Hour)})
+	st.Tenants.SeedTenant(suspendedTenant)
+	st.Tenants.SeedTenant(pendingMemberTenant)
+	st.Tenants.SeedTenant(healthyTenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: suspendedTenant.ID, UserID: user.ID, Role: public.RoleOwner, JoinedAt: now.Add(-3 * time.Hour)})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: pendingMemberTenant.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-2 * time.Hour)})
+	st.Tenants.SeedMember(public.TenantMember{TenantID: healthyTenant.ID, UserID: user.ID, Role: public.RoleMember, JoinedAt: now.Add(-time.Hour)})
 
 	globalTx := &dbtest.FakeGlobalTransactor{}
 	pub := &eventstest.FakePublisher{}
@@ -565,7 +565,7 @@ func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
 	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
 	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, nil, clock, settings)
 
-	// 1. Login skips suspended and non-owner PENDING_DELETION teams, landing on the healthy ACTIVE team.
+	// 1. Login skips suspended and non-owner PENDING_DELETION tenants, landing on the healthy ACTIVE tenant.
 	var loginRes public.LoginResult
 	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var loginErr error
@@ -574,25 +574,25 @@ func TestCompleteSessionLoginResolvesHealthyDefaultTeam(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CompleteSessionLogin failed: %v", err)
 	}
-	if loginRes.Membership == nil || loginRes.Membership.Team.ID != healthyTeam.ID {
-		t.Fatalf("CompleteSessionLogin landed on %+v, want healthyTeam=%v", loginRes.Membership, healthyTeam.ID)
+	if loginRes.Membership == nil || loginRes.Membership.Tenant.ID != healthyTenant.ID {
+		t.Fatalf("CompleteSessionLogin landed on %+v, want healthyTenant=%v", loginRes.Membership, healthyTenant.ID)
 	}
-	if len(loginRes.Teams) != 2 {
-		t.Fatalf("CompleteSessionLogin visible teams len = %d, want 2 (suspended + healthy)", len(loginRes.Teams))
+	if len(loginRes.Tenants) != 2 {
+		t.Fatalf("CompleteSessionLogin visible tenants len = %d, want 2 (suspended + healthy)", len(loginRes.Tenants))
 	}
 
-	// 2. When no selectable teams remain, login still succeeds with nil Membership and empty Teams.
-	_, _ = st.Teams.DeleteTeamMember(t.Context(), db.Tx{}, suspendedTeam.ID, user.ID)
-	_, _ = st.Teams.DeleteTeamMember(t.Context(), db.Tx{}, healthyTeam.ID, user.ID)
+	// 2. When no selectable tenants remain, login still succeeds with nil Membership and empty Tenants.
+	_, _ = st.Tenants.DeleteTenantMember(t.Context(), db.Tx{}, suspendedTenant.ID, user.ID)
+	_, _ = st.Tenants.DeleteTenantMember(t.Context(), db.Tx{}, healthyTenant.ID, user.ID)
 	if err := globalTx.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var loginErr error
 		loginRes, loginErr = sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1"}, shared.AssuranceAAL1)
 		return loginErr
 	}); err != nil {
-		t.Fatalf("CompleteSessionLogin with zero selectable teams failed: %v", err)
+		t.Fatalf("CompleteSessionLogin with zero selectable tenants failed: %v", err)
 	}
-	if loginRes.Membership != nil || len(loginRes.Teams) != 0 {
-		t.Fatalf("CompleteSessionLogin zero-team result = (membership=%+v, teams=%d), want (nil, 0)", loginRes.Membership, len(loginRes.Teams))
+	if loginRes.Membership != nil || len(loginRes.Tenants) != 0 {
+		t.Fatalf("CompleteSessionLogin zero-tenant result = (membership=%+v, tenants=%d), want (nil, 0)", loginRes.Membership, len(loginRes.Tenants))
 	}
 }
 

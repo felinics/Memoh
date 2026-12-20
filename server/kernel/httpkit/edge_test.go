@@ -86,20 +86,20 @@ func TestRegisterRawHTTPMountConnectAndEdgeMiddlewareTelemetry(t *testing.T) {
 
 	const permStream authctx.Permission = "llm:stream"
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 	authn := &stubAuthenticator{
 		byToken: map[string]authctx.AuthContext{
 			"tok_stream": {
 				Plane:       authctx.PlaneCustomer,
 				ActorID:     actorID,
-				TeamID:      teamID,
+				TenantID:    tenantID,
 				Permissions: []authctx.Permission{permStream},
 			},
 			"tok_other": {
 				Plane:       authctx.PlaneCustomer,
 				ActorID:     actorID,
-				TeamID:      teamID,
+				TenantID:    tenantID,
 				Permissions: []authctx.Permission{"other:perm"},
 			},
 			"tok_staff": {
@@ -202,7 +202,7 @@ func TestRegisterRawHTTPMountConnectAndEdgeMiddlewareTelemetry(t *testing.T) {
 	// External trace context can link to, but cannot name, the server trace.
 	const spoofedTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 	const spoofedSpanID = "00f067aa0ba902b7"
-	reqMount := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/iam.v1.IAMService/GetCurrentTeam", strings.NewReader(`{}`))
+	reqMount := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/iam.v1.IAMService/GetCurrentTenant", strings.NewReader(`{}`))
 	reqMount.Header.Set("Traceparent", "00-"+spoofedTraceID+"-"+spoofedSpanID+"-01")
 	reqMount.Header.Set("Authorization", "Bearer tok_stream")
 	reqMount.Header.Set("Cookie", "__Host-sid=secret_val")
@@ -256,7 +256,7 @@ func TestRegisterRawHTTPMountConnectAndEdgeMiddlewareTelemetry(t *testing.T) {
 		t.Fatalf("unexpected ProblemDetail: %+v", problem)
 	}
 
-	preflight := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/iam.v1.IAMService/GetCurrentTeam", nil)
+	preflight := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/iam.v1.IAMService/GetCurrentTenant", nil)
 	preflight.Header.Set("Origin", "https://console.example.com")
 	preflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
 	recPre := httptest.NewRecorder()
@@ -416,7 +416,7 @@ func TestEdgeMiddlewareSuppressesProbesAndWebSocketsWhileLoggingFailingReadyz(t 
 	}
 }
 
-func TestEdgeMiddlewareRequestMetaAndTeamCORSHeader(t *testing.T) {
+func TestEdgeMiddlewareRequestMetaAndTenantCORSHeader(t *testing.T) {
 	t.Parallel()
 
 	var gotAuthMeta, gotHandlerMeta httpkit.RequestMeta
@@ -451,8 +451,8 @@ func TestEdgeMiddlewareRequestMetaAndTeamCORSHeader(t *testing.T) {
 	if optRec.Code != http.StatusNoContent {
 		t.Fatalf("preflight status = %d, want 204", optRec.Code)
 	}
-	if !hasHeaderToken(optRec.Header().Get("Access-Control-Allow-Headers"), "X-Memoh-Team-ID") {
-		t.Fatalf("expected X-Memoh-Team-ID in Access-Control-Allow-Headers, got %q", optRec.Header().Get("Access-Control-Allow-Headers"))
+	if !hasHeaderToken(optRec.Header().Get("Access-Control-Allow-Headers"), "X-Memoh-Tenant-ID") {
+		t.Fatalf("expected X-Memoh-Tenant-ID in Access-Control-Allow-Headers, got %q", optRec.Header().Get("Access-Control-Allow-Headers"))
 	}
 	if !hasHeaderToken(optRec.Header().Get("Access-Control-Allow-Headers"), "Accept-Language") {
 		t.Fatalf("expected Accept-Language in Access-Control-Allow-Headers, got %q", optRec.Header().Get("Access-Control-Allow-Headers"))
@@ -726,15 +726,15 @@ func TestEdgeMiddlewareStampsSpanCorrelationAndInternalEdgeLogsWideEvent(t *test
 
 	prov := telemetrytest.NewProviders(t)
 
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	actorID := uuid.NewV7()
 	authn := &stubAuthenticator{
 		byToken: map[string]authctx.AuthContext{
 			"tok_cust": {
 				Plane:       authctx.PlaneCustomer,
 				ActorID:     actorID,
-				TeamID:      teamID,
-				Permissions: []authctx.Permission{"iam:team:read"},
+				TenantID:    tenantID,
+				Permissions: []authctx.Permission{"iam:tenant:read"},
 			},
 		},
 	}
@@ -742,7 +742,7 @@ func TestEdgeMiddlewareStampsSpanCorrelationAndInternalEdgeLogsWideEvent(t *test
 	rt := httpkit.NewRouter()
 	rt.RegisterRawHTTP(
 		httpkit.RawRouteSpec{OperationID: "ping", Method: http.MethodGet, Path: "/ping"},
-		"iam:team:read",
+		"iam:tenant:read",
 		func(w http.ResponseWriter, _ *http.Request) {
 			httpkit.WriteJSON(w, http.StatusOK, map[string]string{"ok": "1"})
 		},
@@ -781,7 +781,7 @@ func TestEdgeMiddlewareStampsSpanCorrelationAndInternalEdgeLogsWideEvent(t *test
 		attrs["upstream.request.id"] != "" ||
 		attrs["auth.plane"] != "customer" ||
 		attrs["actor.id"] != actorID.String() ||
-		attrs["tenant.id"] != teamID.String() {
+		attrs["tenant.id"] != tenantID.String() {
 		t.Fatalf("unexpected correlation attributes on root span: %+v", attrs)
 	}
 
@@ -795,7 +795,7 @@ func TestEdgeMiddlewareStampsSpanCorrelationAndInternalEdgeLogsWideEvent(t *test
 	proxyRT := httpkit.NewRouter()
 	proxyRT.RegisterRawHTTP(
 		httpkit.RawRouteSpec{OperationID: "proxy_ping", Method: http.MethodGet, Path: "/proxy-ping"},
-		"iam:team:read",
+		"iam:tenant:read",
 		func(w http.ResponseWriter, r *http.Request) {
 			gotProxyMeta = httpkit.RequestMetaFromContext(r.Context())
 			gotProxyCtxReqID = telemetry.RequestIDFromContext(r.Context())
@@ -1059,7 +1059,7 @@ func TestEdgeMiddlewareRecordsCredentialKindAndJSONEncodeError(t *testing.T) {
 			"tok_pat": {
 				Plane:          authctx.PlaneCustomer,
 				ActorID:        uuid.NewV7(),
-				TeamID:         uuid.NewV7(),
+				TenantID:       uuid.NewV7(),
 				CredentialKind: authctx.CredentialPAT,
 				Permissions:    []authctx.Permission{"demo:read"},
 			},

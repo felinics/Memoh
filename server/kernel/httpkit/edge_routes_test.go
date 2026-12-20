@@ -35,9 +35,9 @@ func TestLowCardinalityRouteNamingLabelerAndQueryScrubbing(t *testing.T) {
 	)
 	rt.MountConnectProcedures(
 		"/iam.v1.IAMService/",
-		[]string{"/iam.v1.IAMService/GetCurrentTeam"},
+		[]string{"/iam.v1.IAMService/GetCurrentTenant"},
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/iam.v1.IAMService/GetCurrentTeam" {
+			if r.URL.Path != "/iam.v1.IAMService/GetCurrentTenant" {
 				http.NotFound(w, r)
 				return
 			}
@@ -81,7 +81,7 @@ func TestLowCardinalityRouteNamingLabelerAndQueryScrubbing(t *testing.T) {
 		t.Fatalf("webhook status = %d, want 200", recWebhook.Code)
 	}
 
-	reqRPC := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/iam.v1.IAMService/GetCurrentTeam?code=query_leak_4", strings.NewReader(`{}`))
+	reqRPC := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/iam.v1.IAMService/GetCurrentTenant?code=query_leak_4", strings.NewReader(`{}`))
 	recRPC := httptest.NewRecorder()
 	handler.ServeHTTP(recRPC, reqRPC)
 	if recRPC.Code != http.StatusOK {
@@ -96,7 +96,7 @@ func TestLowCardinalityRouteNamingLabelerAndQueryScrubbing(t *testing.T) {
 		}
 	}
 	records := readRequestLogs(t, logs)
-	for _, route := range []string{"/webhooks/v1/github", "/iam.v1.IAMService/GetCurrentTeam"} {
+	for _, route := range []string{"/webhooks/v1/github", "/iam.v1.IAMService/GetCurrentTenant"} {
 		if !slices.ContainsFunc(records, func(record requestLog) bool { return record.Route == route }) {
 			t.Fatalf("expected http_route %s on matched WideEvents, got: %s", route, logs)
 		}
@@ -127,8 +127,8 @@ func TestLowCardinalityRouteNamingLabelerAndQueryScrubbing(t *testing.T) {
 	if spanRouteByName["POST /webhooks/v1/github"] != "/webhooks/v1/github" {
 		t.Fatalf("expected matched webhook span 'POST /webhooks/v1/github' with http.route, got %v", spanRouteByName)
 	}
-	if spanRouteByName["POST /iam.v1.IAMService/GetCurrentTeam"] != "/iam.v1.IAMService/GetCurrentTeam" {
-		t.Fatalf("expected matched Connect span 'POST /iam.v1.IAMService/GetCurrentTeam' with http.route, got %v", spanRouteByName)
+	if spanRouteByName["POST /iam.v1.IAMService/GetCurrentTenant"] != "/iam.v1.IAMService/GetCurrentTenant" {
+		t.Fatalf("expected matched Connect span 'POST /iam.v1.IAMService/GetCurrentTenant' with http.route, got %v", spanRouteByName)
 	}
 
 	// Verify http.server.request.duration metric attributes carry http.route ONLY for matched routes, never scanner paths.
@@ -143,7 +143,7 @@ func TestLowCardinalityRouteNamingLabelerAndQueryScrubbing(t *testing.T) {
 		}
 	}
 	slices.Sort(metricRoutes)
-	wantRoutes := []string{"/iam.v1.IAMService/GetCurrentTeam", "/webhooks/v1/github"}
+	wantRoutes := []string{"/iam.v1.IAMService/GetCurrentTenant", "/webhooks/v1/github"}
 	if !slices.Equal(metricRoutes, wantRoutes) {
 		t.Fatalf("http.server.request.duration http.route values = %v, want %v", metricRoutes, wantRoutes)
 	}

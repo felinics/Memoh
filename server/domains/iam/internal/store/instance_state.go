@@ -31,16 +31,16 @@ func (s *Store) GetInstanceState(ctx context.Context, r db.GlobalReader) (ports.
 		return ports.InstanceState{}, false, storeError(err, "failed to query instance state")
 	}
 	return ports.InstanceState{
-		DefaultTeamID: public.TeamIDFromUUID(row.DefaultTeamID),
-		InitializedAt: row.InitializedAt,
+		DefaultTenantID: public.TenantIDFromUUID(row.DefaultTenantID),
+		InitializedAt:   row.InitializedAt,
 	}, true, nil
 }
 
-// InsertInstanceState records the unique default team anchor once during single-tenant first-run setup.
-func (s *Store) InsertInstanceState(ctx context.Context, tx db.WriteTx, defaultTeamID public.TeamID, initializedAt time.Time) (ports.InstanceState, error) {
+// InsertInstanceState records the unique default tenant anchor once during single-tenant first-run setup.
+func (s *Store) InsertInstanceState(ctx context.Context, tx db.WriteTx, defaultTenantID public.TenantID, initializedAt time.Time) (ports.InstanceState, error) {
 	row, err := s.q.InsertInstanceState(ctx, raw.UnwrapWriteTx(tx), sqlcgen.InsertInstanceStateParams{
-		DefaultTeamID: defaultTeamID.UUID(),
-		InitializedAt: initializedAt,
+		DefaultTenantID: defaultTenantID.UUID(),
+		InitializedAt:   initializedAt,
 	})
 	if err != nil {
 		if isPgCode(err, pgerrcode.UniqueViolation) {
@@ -49,7 +49,7 @@ func (s *Store) InsertInstanceState(ctx context.Context, tx db.WriteTx, defaultT
 		return ports.InstanceState{}, storeError(err, "failed to insert instance state")
 	}
 	return ports.InstanceState{
-		DefaultTeamID: public.TeamIDFromUUID(row.DefaultTeamID),
-		InitializedAt: row.InitializedAt,
+		DefaultTenantID: public.TenantIDFromUUID(row.DefaultTenantID),
+		InitializedAt:   row.InitializedAt,
 	}, nil
 }

@@ -30,28 +30,28 @@ const (
 	s1InvalidTokenPct     = 5
 	s1SessionPct          = 35
 	s1PATPct              = 60
-	s1TeamKeyHeaderPct    = 80
+	s1TenantKeyHeaderPct  = 80
 	s4MinDrainWait        = 15 * time.Second
 	s5ActiveTenantTarget  = 10
 	s5ScannerSweepCadence = 600 * time.Millisecond
 )
 
-// S1Workload executes mixed Session, PAT, Team API Key (with and without X-Memoh-Team-ID),
+// S1Workload executes mixed Session, PAT, Tenant API Key (with and without X-Memoh-Tenant-ID),
 // and 5% invalid-token Redis negative-cache requests following a Zipfian tenant distribution.
 type S1Workload struct {
-	seed        OSSTenantSeed
-	zipf        *Zipfian
-	cookieName  string
-	teamClient  iamv1connect.TeamServiceClient
-	notifClient notificationsv1connect.NotificationServiceClient
+	seed         OSSTenantSeed
+	zipf         *Zipfian
+	cookieName   string
+	tenantClient iamv1connect.TenantServiceClient
+	notifClient  notificationsv1connect.NotificationServiceClient
 }
 
-// S4Workload executes authenticated TeamService.UpdateTeam writes enqueuing River
+// S4Workload executes authenticated TenantService.UpdateTenant writes enqueuing River
 // OutboxEventJobArgs on the live PollOnly worker.
 type S4Workload struct {
-	seed       OSSTenantSeed
-	zipf       *Zipfian
-	teamClient iamv1connect.TeamServiceClient
+	seed         OSSTenantSeed
+	zipf         *Zipfian
+	tenantClient iamv1connect.TenantServiceClient
 }
 
 // S5Config configures the Multi-Tenant Idle Background Scan Interference scenario (S5).
@@ -109,11 +109,11 @@ func NewS1Workload(baseURL string, httpClient *http.Client, seed OSSTenantSeed, 
 	}
 	rpcClient := rpckit.NewClient(httpClient, baseURL)
 	return &S1Workload{
-		seed:        seed,
-		zipf:        z,
-		cookieName:  SessionCookieNameForURL(baseURL),
-		teamClient:  iamv1connect.NewTeamServiceClient(rpcClient),
-		notifClient: notificationsv1connect.NewNotificationServiceClient(rpcClient),
+		seed:         seed,
+		zipf:         z,
+		cookieName:   SessionCookieNameForURL(baseURL),
+		tenantClient: iamv1connect.NewTenantServiceClient(rpcClient),
+		notifClient:  notificationsv1connect.NewNotificationServiceClient(rpcClient),
 	}, nil
 }
 
@@ -128,11 +128,11 @@ func (w *S1Workload) Execute(ctx context.Context, item WorkItem) OpResult {
 	case bucket < s1SessionPct:
 		return w.callWithSession(ctx, tenant, item.Seq%2 == 0)
 	case bucket < s1PATPct:
-		return w.callWithBearer(ctx, tenant.PATToken, tenant.TeamIDStr)
-	case bucket < s1TeamKeyHeaderPct:
-		return w.callWithBearer(ctx, tenant.TeamKeyToken, tenant.TeamIDStr)
+		return w.callWithBearer(ctx, tenant.PATToken, tenant.TenantIDStr)
+	case bucket < s1TenantKeyHeaderPct:
+		return w.callWithBearer(ctx, tenant.TenantKeyToken, tenant.TenantIDStr)
 	default:
-		return w.callWithBearer(ctx, tenant.TeamKeyToken, "")
+		return w.callWithBearer(ctx, tenant.TenantKeyToken, "")
 	}
 }
 
@@ -140,7 +140,7 @@ func (w *S1Workload) callInvalidToken(ctx context.Context, item WorkItem) OpResu
 	tok := w.seed.InvalidTokens[item.RNG.IntN(len(w.seed.InvalidTokens))]
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer "+tok)
-	_, err := w.teamClient.GetCurrentTeam(callCtx, &iamv1.GetCurrentTeamRequest{})
+	_, err := w.tenantClient.GetCurrentTenant(callCtx, &iamv1.GetCurrentTenantRequest{})
 	if err == nil {
 		return OpResult{Class: OutcomeUnexpectedErr, ErrorSample: "invalid token unexpectedly succeeded"}
 	}
@@ -155,23 +155,23 @@ func (w *S1Workload) callWithSession(ctx context.Context, tenant SeededTenant, u
 	if unread {
 		callCtx, info := connect.NewClientContext(ctx)
 		info.RequestHeader().Set(httpkit.HeaderCookie, cookieVal)
-		_, err := w.notifClient.GetUnreadCount(callCtx, &notifv1.GetUnreadCountRequest{ScopeTeamId: &tenant.TeamIDStr})
+		_, err := w.notifClient.GetUnreadCount(callCtx, &notifv1.GetUnreadCountRequest{ScopeTenantId: &tenant.TenantIDStr})
 		return ClassifyConnectError(err)
 	}
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderCookie, cookieVal)
-	info.RequestHeader().Set(httpkit.DefaultTeamHeader, tenant.TeamIDStr)
-	_, err := w.teamClient.GetCurrentTeam(callCtx, &iamv1.GetCurrentTeamRequest{})
+	info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenant.TenantIDStr)
+	_, err := w.tenantClient.GetCurrentTenant(callCtx, &iamv1.GetCurrentTenantRequest{})
 	return ClassifyConnectError(err)
 }
 
-func (w *S1Workload) callWithBearer(ctx context.Context, token, teamID string) OpResult {
+func (w *S1Workload) callWithBearer(ctx context.Context, token, tenantID string) OpResult {
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer "+token)
-	if teamID != "" {
-		info.RequestHeader().Set(httpkit.DefaultTeamHeader, teamID)
+	if tenantID != "" {
+		info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantID)
 	}
-	_, err := w.teamClient.GetCurrentTeam(callCtx, &iamv1.GetCurrentTeamRequest{})
+	_, err := w.tenantClient.GetCurrentTenant(callCtx, &iamv1.GetCurrentTenantRequest{})
 	return ClassifyConnectError(err)
 }
 
@@ -182,20 +182,20 @@ func NewS4Workload(baseURL string, httpClient *http.Client, seed OSSTenantSeed, 
 		return nil, err
 	}
 	return &S4Workload{
-		seed:       seed,
-		zipf:       z,
-		teamClient: iamv1connect.NewTeamServiceClient(rpckit.NewClient(httpClient, baseURL)),
+		seed:         seed,
+		zipf:         z,
+		tenantClient: iamv1connect.NewTenantServiceClient(rpckit.NewClient(httpClient, baseURL)),
 	}, nil
 }
 
-// Execute issues one authenticated UpdateTeam RPC enqueuing River OutboxEventJobArgs.
+// Execute issues one authenticated UpdateTenant RPC enqueuing River OutboxEventJobArgs.
 func (w *S4Workload) Execute(ctx context.Context, item WorkItem) OpResult {
 	tenant := w.seed.Tenants[w.zipf.Intn(item.RNG)]
-	displayName := fmt.Sprintf("Bench Team %s #%d", tenant.Slug, item.Seq)
+	displayName := fmt.Sprintf("Bench Tenant %s #%d", tenant.Slug, item.Seq)
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer "+tenant.PATToken)
-	info.RequestHeader().Set(httpkit.DefaultTeamHeader, tenant.TeamIDStr)
-	_, err := w.teamClient.UpdateTeam(callCtx, &iamv1.UpdateTeamRequest{
+	info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenant.TenantIDStr)
+	_, err := w.tenantClient.UpdateTenant(callCtx, &iamv1.UpdateTenantRequest{
 		DisplayName: &displayName,
 	})
 	return ClassifyConnectError(err)

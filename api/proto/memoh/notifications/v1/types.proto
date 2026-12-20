@@ -32,7 +32,7 @@ enum OptOutPolicy {
 message InboxItem {
   string id = 1;
   string recipient_user_id = 2;
-  optional string scope_team_id = 3;
+  optional string scope_tenant_id = 3;
   string category = 4;
   Severity severity = 5;
   string title = 6;
@@ -58,7 +58,7 @@ message ChannelPreference {
 message CategoryPreference {
   string category = 1;
   OptOutPolicy opt_out_policy = 2;
-  optional string scope_team_id = 3;
+  optional string scope_tenant_id = 3;
   repeated ChannelPreference channels = 4;
 }
 

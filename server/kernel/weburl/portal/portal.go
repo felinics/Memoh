@@ -19,8 +19,8 @@ const (
 	PathSignupComplete = "/signup/complete"
 	// PathDevice is the canonical CLI device authorization verification path.
 	PathDevice = "/device"
-	// PathTeamInvitePrefix is the canonical path prefix for team invitation acceptance links.
-	PathTeamInvitePrefix = "/teams/invites/"
+	// PathTenantInvitePrefix is the canonical path prefix for tenant invitation acceptance links.
+	PathTenantInvitePrefix = "/teams/invites/"
 	// PathEmailChange is the canonical email-change cancellation status path.
 	PathEmailChange = "/settings/email-change"
 	// PathNotifications is the canonical standalone notifications inbox path.
@@ -88,9 +88,9 @@ func DeviceWithCode(userCode string) string {
 	return weburl.BuildPath(PathDevice, weburl.CollectOptions(weburl.WithParam(ParamUserCode, userCode)))
 }
 
-// TeamInvite returns the canonical team invitation route with token path-escaped.
-func TeamInvite(token string) string {
-	return weburl.BuildPath(PathTeamInvitePrefix+url.PathEscape(strings.TrimSpace(token)), nil)
+// TenantInvite returns the canonical tenant invitation route with token path-escaped.
+func TenantInvite(token string) string {
+	return weburl.BuildPath(PathTenantInvitePrefix+url.PathEscape(strings.TrimSpace(token)), nil)
 }
 
 // EmailChangeCancelStatus returns the canonical email-change cancellation status route.

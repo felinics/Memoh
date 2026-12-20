@@ -5,13 +5,13 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { CalendarClock, Mail, Users } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { teamClient } from '#shared/api/clients';
+import { tenantClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { TEAM_INVITATION_NOT_FOUND_CODE, isTransientLoadError, isUnauthenticatedError } from '#shared/api/errors';
+import { TENANT_INVITATION_NOT_FOUND_CODE, isTransientLoadError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { formatInvitationStatusLabel, formatTeamRoleLabel } from '#shared/auth/labels';
-import { upsertMyTeamsCache } from '#shared/auth/teamLifecycle';
-import { useLogoutMutation, useMeQuery, useSiteMetaQuery, useSwitchTeam } from '#shared/auth/useAuth';
+import { formatInvitationStatusLabel, formatTenantRoleLabel } from '#shared/auth/labels';
+import { upsertMyTenantsCache } from '#shared/auth/tenantLifecycle';
+import { useLogoutMutation, useMeQuery, useSiteMetaQuery, useSwitchTenant } from '#shared/auth/useAuth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { useSystemThemeFollow } from '#shared/theme/colorMode';
@@ -27,13 +27,13 @@ export function InvitePage() {
   const { formatError } = usePortalErrorFormatter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const switchTeam = useSwitchTeam();
+  const switchTenant = useSwitchTenant();
   const [mismatchNoticeToken, setMismatchNoticeToken] = useState<string | null>(null);
   const actionNotice = mismatchNoticeToken === token ? m.auth_inviteAccountMismatchNotice() : null;
 
   const inspectQuery = useQuery({
-    queryKey: ['team', 'invitation', 'inspect', token],
-    queryFn: () => teamClient.inspectTeamInvitation({ token }),
+    queryKey: ['tenant', 'invitation', 'inspect', token],
+    queryFn: () => tenantClient.inspectTenantInvitation({ token }),
     enabled: Boolean(token),
     retry: false,
   });
@@ -53,7 +53,7 @@ export function InvitePage() {
       void meQuery.refetch();
       return;
     }
-    if (isApiErrorCode(error, TEAM_INVITATION_NOT_FOUND_CODE)) {
+    if (isApiErrorCode(error, TENANT_INVITATION_NOT_FOUND_CODE)) {
       setMismatchNoticeToken(token);
       void inspectQuery.refetch();
       return;
@@ -64,17 +64,17 @@ export function InvitePage() {
   const acceptMutation = useMutation({
     mutationFn: () => {
       setMismatchNoticeToken(null);
-      return teamClient.acceptTeamInvitation({ token });
+      return tenantClient.acceptTenantInvitation({ token });
     },
     async onSuccess(resp) {
       const membership = resp.membership;
-      const teamId = membership?.team?.id;
-      if (membership && teamId) {
-        await queryClient.cancelQueries({ queryKey: portalQueryKeys.myTeams });
-        upsertMyTeamsCache(queryClient, membership);
-        switchTeam(teamId);
+      const tenantId = membership?.tenant?.id;
+      if (membership && tenantId) {
+        await queryClient.cancelQueries({ queryKey: portalQueryKeys.myTenants });
+        upsertMyTenantsCache(queryClient, membership);
+        switchTenant(tenantId);
       }
-      await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTeams });
+      await queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
       toast.success(m.auth_inviteAccepted());
       await navigate({ to: '/', replace: true });
     },
@@ -84,7 +84,7 @@ export function InvitePage() {
   const declineMutation = useMutation({
     mutationFn: () => {
       setMismatchNoticeToken(null);
-      return teamClient.declineTeamInvitation({ token });
+      return tenantClient.declineTenantInvitation({ token });
     },
     async onSuccess() {
       toast.success(m.auth_inviteDeclined());
@@ -110,7 +110,7 @@ export function InvitePage() {
   return (
     <AuthFullscreenLayout
       title={m.auth_invitePageTitle()}
-      subtitle={invite?.teamSlug ? `@${invite.teamSlug}` : undefined}
+      subtitle={invite?.tenantSlug ? `@${invite.tenantSlug}` : undefined}
       unmaskSubtitle={false}
     >
       {inspectQuery.isPending ? (
@@ -142,9 +142,9 @@ export function InvitePage() {
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
                 <Users size={15} className="shrink-0 text-ink-3" aria-hidden="true" />
-                <span className="truncate">{invite.teamName || invite.teamSlug}</span>
+                <span className="truncate">{invite.tenantName || invite.tenantSlug}</span>
               </span>
-              <Badge tone="accent">{formatTeamRoleLabel(invite.role, m)}</Badge>
+              <Badge tone="accent">{formatTenantRoleLabel(invite.role, m)}</Badge>
             </div>
             <div className="flex flex-col gap-1.5 text-[12.5px] text-ink-2">
               {invite.maskedEmail && (

@@ -1,4 +1,4 @@
-import type { SiteCapabilities, TeamMembership, User } from '@memoh/api-sdk';
+import type { SiteCapabilities, TenantMembership, User } from '@memoh/api-sdk';
 import {
   AlertDialog,
   Avatar,
@@ -48,8 +48,8 @@ function getSettingsShortcutLabel(): string {
 
 export interface UserAccountMenuProps {
   readonly user: User | undefined;
-  readonly teams: readonly TeamMembership[];
-  readonly activeTeamId: string | null;
+  readonly tenants: readonly TenantMembership[];
+  readonly activeTenantId: string | null;
   readonly capabilities: SiteCapabilities | undefined;
   readonly unreadBadge?: string | null;
   /** Renders a round avatar-only trigger (with a side tooltip) for the narrow desktop rail. */
@@ -60,7 +60,7 @@ export interface UserAccountMenuProps {
   readonly extraMenuItems?: ReactNode;
   /** Optional host-composed menu items rendered inside the Help & support submenu above About. */
   readonly supportMenuItems?: ReactNode;
-  readonly onSwitchTeam: (teamId: string) => void;
+  readonly onSwitchTenant: (tenantId: string) => void;
   readonly onOpenSettings: (section?: string, query?: SettingsHrefQuery) => void;
   /** Optional preloader invoked on hover/focus of account and settings triggers. */
   readonly onPreloadSettings?: () => void;
@@ -70,15 +70,15 @@ export interface UserAccountMenuProps {
 
 export function UserAccountMenu({
   user,
-  teams,
-  activeTeamId,
+  tenants,
+  activeTenantId,
   capabilities,
   unreadBadge = null,
   collapsed = false,
   touch = false,
   extraMenuItems,
   supportMenuItems,
-  onSwitchTeam,
+  onSwitchTenant,
   onOpenSettings,
   onPreloadSettings,
   onLogout,
@@ -109,10 +109,10 @@ export function UserAccountMenu({
   const identityName = (user?.displayName || user?.email || '').trim();
   const displayName = identityName || m.nav_account();
   const multiTenant = isMultiTenantDeployment(capabilities);
-  const showTeamSwitcher = multiTenant && teams.length > 1;
-  const activeTeam = teams.find((entry) => entry.team?.id === activeTeamId)?.team;
-  const activeTeamLabel = (activeTeam?.displayName || activeTeam?.slug || '').trim();
-  const activeTeamName = activeTeamLabel || m.nav_noTeam();
+  const showTenantSwitcher = multiTenant && tenants.length > 1;
+  const activeTenant = tenants.find((entry) => entry.tenant?.id === activeTenantId)?.tenant;
+  const activeTenantLabel = (activeTenant?.displayName || activeTenant?.slug || '').trim();
+  const activeTenantName = activeTenantLabel || m.nav_noTenant();
 
   // The sidebar trigger is a flat rail row (not a raised pill) so it reads as part of the navigation list.
   const largeAvatar = collapsed || touch;
@@ -263,37 +263,39 @@ export function UserAccountMenu({
             <span data-sentry-unmask="">{m.nav_settings()}</span>
           </MenuItem>
 
-          {showTeamSwitcher && (
+          {showTenantSwitcher && (
             <>
               <MenuSeparator />
               <MenuSubmenu>
                 <MenuSubmenuTrigger
-                  icon={<Avatar name={activeTeamLabel || undefined} alt="" size="xs" className="size-4 text-[10px]" />}
+                  icon={
+                    <Avatar name={activeTenantLabel || undefined} alt="" size="xs" className="size-4 text-[10px]" />
+                  }
                 >
-                  {activeTeamName}
+                  {activeTenantName}
                 </MenuSubmenuTrigger>
                 <MenuSubmenuContent align="end" className="max-h-72 w-64 overflow-y-auto">
                   <MenuGroupLabel>
-                    <span data-sentry-unmask="">{m.nav_switchTeam()}</span>
+                    <span data-sentry-unmask="">{m.nav_switchTenant()}</span>
                   </MenuGroupLabel>
-                  {teams.map((membership) => {
-                    const team = membership.team;
-                    if (!team) return null;
-                    const teamName = team.displayName || team.slug;
-                    const isActive = team.id === activeTeamId;
+                  {tenants.map((membership) => {
+                    const tenant = membership.tenant;
+                    if (!tenant) return null;
+                    const tenantName = tenant.displayName || tenant.slug;
+                    const isActive = tenant.id === activeTenantId;
                     return (
                       <MenuItem
-                        key={team.id}
-                        icon={<Avatar name={teamName || undefined} alt="" size="xs" className="size-4 text-[10px]" />}
+                        key={tenant.id}
+                        icon={<Avatar name={tenantName || undefined} alt="" size="xs" className="size-4 text-[10px]" />}
                         trailing={isActive ? <Check size={14} className="text-accent" /> : undefined}
                         onClick={() => {
                           setMenuOpen(false);
                           if (!isActive) {
-                            onSwitchTeam(team.id);
+                            onSwitchTenant(tenant.id);
                           }
                         }}
                       >
-                        {teamName}
+                        {tenantName}
                       </MenuItem>
                     );
                   })}
@@ -307,7 +309,7 @@ export function UserAccountMenu({
                           onOpenSettings('team', { modal: 'create-team' });
                         }}
                       >
-                        <span data-sentry-unmask="">{m.team_createTeam()}</span>
+                        <span data-sentry-unmask="">{m.tenant_createTenant()}</span>
                       </MenuItem>
                     </>
                   )}

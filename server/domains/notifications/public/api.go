@@ -19,8 +19,8 @@ const (
 	CategoryServiceMandatory Category = "SERVICE_MANDATORY"
 	// CategoryAccount classifies configurable account lifecycle and profile notifications.
 	CategoryAccount Category = "ACCOUNT"
-	// CategoryTeam classifies configurable team collaboration notifications.
-	CategoryTeam Category = "TEAM"
+	// CategoryTenant classifies configurable tenant collaboration notifications.
+	CategoryTenant Category = "TENANT"
 	// CategorySystem classifies configurable system-wide platform notices.
 	CategorySystem Category = "SYSTEM"
 	// CategoryOperational classifies configurable operational digest notifications.
@@ -82,8 +82,8 @@ type CreateInboxOutcome string
 type CreateInboxItemInput struct {
 	// RecipientUserID identifies the target user inbox.
 	RecipientUserID uuid.UUID
-	// ScopeTeamID optionally links the inbox item to a tenant team (nil for account-global scope).
-	ScopeTeamID *uuid.UUID
+	// ScopeTenantID optionally links the inbox item to a tenant (nil for account-global scope).
+	ScopeTenantID *uuid.UUID
 	// Category classifies the inbox item for filtering and preference enforcement.
 	Category Category
 	// DedupKey optionally guarantees at-most-once inbox creation per recipient.
@@ -108,8 +108,8 @@ type CreateTemplatedInboxInput = CreateTemplatedInboxItemInput
 type CreateTemplatedInboxItemInput struct {
 	// RecipientUserID identifies the target user inbox.
 	RecipientUserID uuid.UUID
-	// ScopeTeamID optionally links the inbox item to a tenant team (nil for account-global scope).
-	ScopeTeamID *uuid.UUID
+	// ScopeTenantID optionally links the inbox item to a tenant (nil for account-global scope).
+	ScopeTenantID *uuid.UUID
 	// Category classifies the inbox item for filtering and preference enforcement.
 	Category Category
 	// DedupKey optionally guarantees at-most-once inbox creation per recipient.
@@ -132,8 +132,8 @@ type InboxItem struct {
 	ID InboxItemID
 	// RecipientUserID identifies the owning recipient user.
 	RecipientUserID uuid.UUID
-	// ScopeTeamID optionally identifies the associated team (nil for account-global scope).
-	ScopeTeamID *uuid.UUID
+	// ScopeTenantID optionally identifies the associated tenant (nil for account-global scope).
+	ScopeTenantID *uuid.UUID
 	// Category classifies the inbox notification.
 	Category Category
 	// Severity indicates display urgency.
@@ -164,8 +164,8 @@ type CreateInboxItemResult struct {
 type ListInboxItemsParams struct {
 	// RecipientUserID identifies whose inbox to list.
 	RecipientUserID uuid.UUID
-	// ScopeTeamID optionally filters items to one team.
-	ScopeTeamID *uuid.UUID
+	// ScopeTenantID optionally filters items to one tenant.
+	ScopeTenantID *uuid.UUID
 	// ReadState filters items by read state (defaults to ReadStateAll when empty).
 	ReadState ReadStateFilter
 	// Categories optionally filters items to the specified categories.
@@ -202,13 +202,13 @@ type ChannelPreferenceEntry struct {
 	ID uuid.UUID
 	// UserID identifies the user owning this preference override.
 	UserID uuid.UUID
-	// ScopeTeamID identifies the optional team scope (nil for account-global scope).
-	ScopeTeamID *uuid.UUID
+	// ScopeTenantID identifies the optional tenant scope (nil for account-global scope).
+	ScopeTenantID *uuid.UUID
 	// Category identifies the configurable notification category.
 	Category Category
 	// Channel identifies the delivery channel controlled by this row.
 	Channel Channel
-	// Enabled records the explicit enabled override for (UserID, ScopeTeamID, Category, Channel).
+	// Enabled records the explicit enabled override for (UserID, ScopeTenantID, Category, Channel).
 	Enabled bool
 	// UpdatedAt records when this preference override was last updated in UTC.
 	UpdatedAt time.Time
@@ -218,7 +218,7 @@ type ChannelPreferenceEntry struct {
 type ChannelPreferenceView struct {
 	// Channel is the canonical lowercase delivery channel key.
 	Channel Channel
-	// Enabled reports the resolved effective toggle after team -> global -> category default inheritance.
+	// Enabled reports the resolved effective toggle after tenant -> global -> category default inheritance.
 	Enabled bool
 	// DefaultEnabled reports the registered category default for this channel.
 	DefaultEnabled bool
@@ -234,8 +234,8 @@ type CategoryPreferenceView struct {
 	Category Category
 	// OptOutPolicy declares whether recipients are required to receive this category or may configure it.
 	OptOutPolicy OptOutPolicy
-	// ScopeTeamID identifies the requested team scope (nil for account-global scope).
-	ScopeTeamID *uuid.UUID
+	// ScopeTenantID identifies the requested tenant scope (nil for account-global scope).
+	ScopeTenantID *uuid.UUID
 	// Channels lists effective preference views for every registered channel in deterministic order.
 	Channels []ChannelPreferenceView
 }
@@ -253,17 +253,17 @@ type ChannelPreferencePatch struct {
 	ResetToDefault bool
 }
 
-// PreferenceReader resolves effective per-channel preferences across team -> global -> default inheritance
+// PreferenceReader resolves effective per-channel preferences across tenant -> global -> default inheritance
 // without exposing cross-schema SQL to external channel extensions.
 type PreferenceReader interface {
-	// IsChannelEnabled reports whether channel is effectively enabled for (userID, scopeTeamID, category).
-	IsChannelEnabled(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID, category Category, channel Channel) (bool, error)
+	// IsChannelEnabled reports whether channel is effectively enabled for (userID, scopeTenantID, category).
+	IsChannelEnabled(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID, category Category, channel Channel) (bool, error)
 }
 
 // ChannelPreferenceWriter atomically updates a single 4NF channel preference row without affecting other channels.
 type ChannelPreferenceWriter interface {
-	// SetChannelEnabled persists an explicit enabled state for (userID, scopeTeamID, category, channel).
-	SetChannelEnabled(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID, category Category, channel Channel, enabled bool) error
+	// SetChannelEnabled persists an explicit enabled state for (userID, scopeTenantID, category, channel).
+	SetChannelEnabled(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID, category Category, channel Channel, enabled bool) error
 }
 
 // ValidChannel reports whether ch matches the open-set lowercase preference channel format.

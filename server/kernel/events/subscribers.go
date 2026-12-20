@@ -73,8 +73,8 @@ type StoredEvent struct {
 	Type string
 	// Scope explicitly classifies the event as tenant-scoped or global.
 	Scope Scope
-	// TeamID scopes the event to a tenant team when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
-	TeamID uuid.UUID
+	// TenantID scopes the event to a tenant when Scope is ScopeTenant, or uuid.Nil() for ScopeGlobal.
+	TenantID uuid.UUID
 	// Subject identifies the primary entity within the event source.
 	Subject string
 	// OccurredAt is the UTC timestamp when the event occurred.
@@ -143,12 +143,12 @@ type SubscriberRegistry struct {
 	telemetry   subscriberTelemetry
 }
 
-// Validate enforces CloudEvents identity, scope/team alignment, 4 KiB payload ceiling, and JSON syntax invariants.
+// Validate enforces CloudEvents identity, scope/tenant alignment, 4 KiB payload ceiling, and JSON syntax invariants.
 func (e StoredEvent) Validate() error {
 	if e.ID == uuid.Nil() {
 		return fmt.Errorf("%w: non-nil event_id is required", ErrInvalidEvent)
 	}
-	if err := validateEventTypeAndScope(e.Type, e.Scope, e.TeamID); err != nil {
+	if err := validateEventTypeAndScope(e.Type, e.Scope, e.TenantID); err != nil {
 		return err
 	}
 	if len(e.Payload) > MaxPayloadBytes {
@@ -333,7 +333,7 @@ func (r *SubscriberRegistry) InboxSchema() string {
 }
 
 // DispatchSubscriber executes sub at most once per (sub.Name, evt.ID) via sys_event_inbox:
-//   - TxHandler claims sys_event_inbox and executes inside a single ACID WithinTeamTx.
+//   - TxHandler claims sys_event_inbox and executes inside a single ACID WithinTenantTx.
 //   - GlobalTxHandler claims sys_event_inbox and executes inside a single ACID WithinGlobalTx.
 //   - EffectHandler checks sys_event_inbox before executing outside any DB tx, then records sys_event_inbox.
 func DispatchSubscriber(
@@ -431,12 +431,12 @@ func dispatchByHandlerMode(
 ) (bool, error) {
 	switch h := sub.Handler.(type) {
 	case txHandler:
-		if evt.Scope != ScopeTenant || evt.TeamID == uuid.Nil() {
-			return false, Terminal(fmt.Errorf("%w: subscriber %q requires ScopeTenant with non-nil TeamID for TxHandler", ErrInvalidScope, name))
+		if evt.Scope != ScopeTenant || evt.TenantID == uuid.Nil() {
+			return false, Terminal(fmt.Errorf("%w: subscriber %q requires ScopeTenant with non-nil TenantID for TxHandler", ErrInvalidScope, name))
 		}
 		return dispatchSubscriberTx(ctx, transactor, inboxSchema, name, h, evt)
 	case globalTxHandler:
-		if evt.Scope != ScopeGlobal || evt.TeamID != uuid.Nil() {
+		if evt.Scope != ScopeGlobal || evt.TenantID != uuid.Nil() {
 			return false, Terminal(fmt.Errorf("%w: subscriber %q GlobalTxHandler cannot process non-global event %s", ErrInvalidScope, name, evt.ID))
 		}
 		return dispatchSubscriberGlobalTx(ctx, transactor, inboxSchema, name, h, evt)
@@ -609,7 +609,7 @@ func storedEventFromDeliverArgs(ctx context.Context, args DeliverEventJobArgs) (
 		Source:      args.Source,
 		Type:        args.EventType,
 		Scope:       args.Scope,
-		TeamID:      args.TeamID,
+		TenantID:    args.TenantID,
 		Subject:     args.Subject,
 		OccurredAt:  args.OccurredAt,
 		TraceParent: strings.TrimSpace(args.TraceParent),
@@ -629,7 +629,7 @@ func storedEventFromOutboxArgs(ctx context.Context, args OutboxEventJobArgs) (St
 		Source:      args.Source,
 		Type:        args.EventType,
 		Scope:       args.Scope,
-		TeamID:      args.TeamID,
+		TenantID:    args.TenantID,
 		Subject:     args.Subject,
 		OccurredAt:  args.OccurredAt,
 		TraceParent: strings.TrimSpace(args.TraceParent),
@@ -649,7 +649,7 @@ func storedEventFromPeerArgs(ctx context.Context, args PeerDeliverJobArgs) (Stor
 		Source:      args.Source,
 		Type:        args.EventType,
 		Scope:       args.Scope,
-		TeamID:      args.TeamID,
+		TenantID:    args.TenantID,
 		Subject:     args.Subject,
 		OccurredAt:  args.OccurredAt,
 		TraceParent: strings.TrimSpace(args.TraceParent),
@@ -679,13 +679,13 @@ func claimEventInbox(ctx context.Context, dbtx raw.DBTX, schema, name string, ev
 
 func dispatchSubscriberTx(
 	ctx context.Context,
-	transactor db.TeamTransactor,
+	transactor db.TenantTransactor,
 	inboxSchema, name string,
 	handleTx func(ctx context.Context, tx db.Tx, evt StoredEvent) error,
 	evt StoredEvent,
 ) (bool, error) {
 	executed := false
-	err := transactor.WithinTeamTx(ctx, evt.TeamID, nil, func(txCtx context.Context, tx db.Tx) error {
+	err := transactor.WithinTenantTx(ctx, evt.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		claimed, claimErr := claimEventInbox(txCtx, raw.UnwrapTx(tx), inboxSchema, name, evt.ID)
 		if claimErr != nil || !claimed {
 			executed = false
@@ -778,7 +778,7 @@ func isInboxClaimed(ctx context.Context, transactor db.Transactor, inboxSchema, 
 		})
 		return alreadyProcessed, err
 	}
-	err := transactor.WithinTeamRead(ctx, evt.TeamID, func(txCtx context.Context, r db.Reader) error {
+	err := transactor.WithinTenantRead(ctx, evt.TenantID, func(txCtx context.Context, r db.Reader) error {
 		var checkErr error
 		alreadyProcessed, checkErr = checkInbox(txCtx, raw.UnwrapReader(r))
 		return checkErr
@@ -793,7 +793,7 @@ func recordInboxClaim(ctx context.Context, transactor db.Transactor, inboxSchema
 			return recErr
 		})
 	}
-	return transactor.WithinTeamTx(ctx, evt.TeamID, nil, func(txCtx context.Context, tx db.Tx) error {
+	return transactor.WithinTenantTx(ctx, evt.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		_, recErr := claimEventInbox(txCtx, raw.UnwrapTx(tx), inboxSchema, name, evt.ID)
 		return recErr
 	})

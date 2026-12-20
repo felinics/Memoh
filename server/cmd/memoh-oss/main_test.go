@@ -58,7 +58,7 @@ func TestOSSConfigAndOfflineAssembly(t *testing.T) {
 		t.Fatalf("expected oss.yaml worker_db.dsn to use role_worker, got redacted non-worker DSN")
 	}
 	if cfg.IAM.Tenancy.Mode != iampub.TenancyModeSingle ||
-		cfg.IAM.Admission.OpenSignup || !cfg.IAM.Admission.AllowTeamInviteSignup ||
+		cfg.IAM.Admission.OpenSignup || !cfg.IAM.Admission.AllowTenantInviteSignup ||
 		!cfg.IAM.LocalPassword.Enabled {
 		t.Fatalf("unexpected OSS IAM defaults: tenancy=%q admission=%+v password=%v",
 			cfg.IAM.Tenancy.Mode, cfg.IAM.Admission, cfg.IAM.LocalPassword.Enabled)

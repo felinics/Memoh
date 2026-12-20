@@ -13,23 +13,23 @@ import (
 )
 
 const (
-	logFieldTraceID         = "trace_id"
-	logFieldSpanID          = "span_id"
-	logFieldRequestID       = "request_id"
-	logFieldPlane           = "plane"
-	logFieldActorID         = "actor_id"
-	logFieldTeamID          = "team_id"
-	logFieldCredentialKind  = "credential_kind" //nolint:gosec // G101: structured log attribute key name, not credential material.
-	logFieldErrorCode       = "error_code"
-	logFieldErrorKind       = "error_kind"
-	logFieldHTTPStatus      = "http_status"
-	logFieldDurationMs      = "duration_ms"
-	logFieldErrorHTTPStatus = "error_http_status"
-	logFieldFlags           = "flags"
-	logFieldKillSwitches    = "kill_switches"
-	logFieldAdminTargetType = "admin_target_type"
-	logFieldAdminTargetID   = "admin_target_id"
-	logFieldAdminTargetTeam = "admin_target_team_id"
+	logFieldTraceID           = "trace_id"
+	logFieldSpanID            = "span_id"
+	logFieldRequestID         = "request_id"
+	logFieldPlane             = "plane"
+	logFieldActorID           = "actor_id"
+	logFieldTenantID          = "tenant_id"
+	logFieldCredentialKind    = "credential_kind" //nolint:gosec // G101: structured log attribute key name, not credential material.
+	logFieldErrorCode         = "error_code"
+	logFieldErrorKind         = "error_kind"
+	logFieldHTTPStatus        = "http_status"
+	logFieldDurationMs        = "duration_ms"
+	logFieldErrorHTTPStatus   = "error_http_status"
+	logFieldFlags             = "flags"
+	logFieldKillSwitches      = "kill_switches"
+	logFieldAdminTargetType   = "admin_target_type"
+	logFieldAdminTargetID     = "admin_target_id"
+	logFieldAdminTargetTenant = "admin_target_tenant_id"
 
 	microsecondsPerMillisecond = 1000.0
 	initialWideEventAttrsCap   = 8
@@ -95,7 +95,7 @@ func (w *WideEvent) StampSpanAttributes(attrs ...attribute.KeyValue) {
 }
 
 // SetAuth records verified principal metadata onto the WideEvent log and bound root OTel span.
-func (w *WideEvent) SetAuth(plane, actorID, teamID string) {
+func (w *WideEvent) SetAuth(plane, actorID, tenantID string) {
 	if w == nil {
 		return
 	}
@@ -109,9 +109,9 @@ func (w *WideEvent) SetAuth(plane, actorID, teamID string) {
 		w.attrs[logFieldActorID] = actorID
 		spanAttrs = append(spanAttrs, attribute.String(AttrActorID, actorID))
 	}
-	if teamID != "" {
-		w.attrs[logFieldTeamID] = teamID
-		spanAttrs = append(spanAttrs, attribute.String(AttrTenantID, teamID))
+	if tenantID != "" {
+		w.attrs[logFieldTenantID] = tenantID
+		spanAttrs = append(spanAttrs, attribute.String(AttrTenantID, tenantID))
 	}
 	span := w.rootSpan
 	w.mu.Unlock()
@@ -120,7 +120,7 @@ func (w *WideEvent) SetAuth(plane, actorID, teamID string) {
 	}
 }
 
-// SetCredentialKind records the authenticated credential kind (e.g. session, pat, team_api_key, staff_session) on the WideEvent.
+// SetCredentialKind records the authenticated credential kind (e.g. session, pat, tenant_api_key, staff_session) on the WideEvent.
 func (w *WideEvent) SetCredentialKind(kind string) {
 	if w == nil || kind == "" {
 		return
@@ -175,7 +175,7 @@ func (w *WideEvent) Set(key string, val any) {
 
 // RecordAdminReadTarget attaches safe, non-PII target correlation attributes for staff-plane
 // reads onto the active WideEvent (no-op when no WideEvent is bound to ctx).
-func RecordAdminReadTarget(ctx context.Context, targetType, targetID, targetTeamID string) {
+func RecordAdminReadTarget(ctx context.Context, targetType, targetID, targetTenantID string) {
 	we := WideEventFromContext(ctx)
 	if we == nil {
 		return
@@ -188,8 +188,8 @@ func RecordAdminReadTarget(ctx context.Context, targetType, targetID, targetTeam
 	if targetID != "" {
 		we.attrs[logFieldAdminTargetID] = targetID
 	}
-	if targetTeamID != "" {
-		we.attrs[logFieldAdminTargetTeam] = targetTeamID
+	if targetTenantID != "" {
+		we.attrs[logFieldAdminTargetTenant] = targetTenantID
 	}
 }
 
@@ -327,7 +327,7 @@ func (w *WideEvent) logCorrelationAttrs() []slog.Attr {
 		logFieldRequestID,
 		logFieldPlane,
 		logFieldActorID,
-		logFieldTeamID,
+		logFieldTenantID,
 		logFieldCredentialKind,
 	} {
 		if val, ok := w.attrs[key].(string); ok && val != "" {

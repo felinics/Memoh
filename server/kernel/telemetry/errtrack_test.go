@@ -313,11 +313,11 @@ func TestErrTrackFrameOrderingInAppTraceCorrelationAndScrubbing(t *testing.T) {
 	we.SetRootSpan(span)
 
 	actorID := uuid.NewV7()
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	ctx = authctx.WithContext(ctx, authctx.AuthContext{
-		Plane:   authctx.PlaneCustomer,
-		ActorID: actorID,
-		TeamID:  teamID,
+		Plane:    authctx.PlaneCustomer,
+		ActorID:  actorID,
+		TenantID: tenantID,
 	})
 
 	originErr := originHelperForSentryTest()

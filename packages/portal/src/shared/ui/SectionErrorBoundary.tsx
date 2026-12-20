@@ -8,7 +8,7 @@ import { resetFailedLazyPanels } from './lazyPanel';
 export interface SectionErrorBoundaryProps {
   /** Stable feature or section identifier attached to React 19 onCaughtError telemetry metadata. */
   readonly featureName: string;
-  /** Changing this key clears an active error state so section/team switches recover cleanly. */
+  /** Changing this key clears an active error state so section/tenant switches recover cleanly. */
   readonly resetKey?: string;
   /** Renders a compact inline fallback suitable for cards or narrow panels. */
   readonly compact?: boolean;

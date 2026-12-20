@@ -50,20 +50,20 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.ok(customerSdk.AccountService?.method?.getMe);
   assert.ok(customerSdk.AccountService?.method?.changePassword);
   assert.ok(customerSdk.AccountService?.method?.getPendingEmailChange);
-  assert.ok(customerSdk.TeamService?.method?.getCurrentTeam);
-  assert.ok(customerSdk.TeamService?.method?.updateTeam);
-  assert.ok(customerSdk.TeamService?.method?.inspectTeamInvitation);
-  assert.ok(customerSdk.TeamService?.method?.acceptTeamInvitation);
-  assert.ok(customerSdk.TeamService?.method?.declineTeamInvitation);
+  assert.ok(customerSdk.TenantService?.method?.getCurrentTenant);
+  assert.ok(customerSdk.TenantService?.method?.updateTenant);
+  assert.ok(customerSdk.TenantService?.method?.inspectTenantInvitation);
+  assert.ok(customerSdk.TenantService?.method?.acceptTenantInvitation);
+  assert.ok(customerSdk.TenantService?.method?.declineTenantInvitation);
   assert.ok(customerSdk.CredentialService?.method?.getGrantableScopes);
-  assert.ok(customerSdk.CredentialService?.method?.createTeamAPIKey);
+  assert.ok(customerSdk.CredentialService?.method?.createTenantAPIKey);
   assert.ok(customerSdk.CredentialService?.method?.createPersonalAccessToken);
   assert.ok(customerSdk.CredentialKind);
   assert.ok(customerSdk.CredentialKindSchema);
   assert.ok(customerSdk.GetGrantableScopesRequestSchema);
   assert.ok(customerSdk.GetGrantableScopesResponseSchema);
   assert.equal(customerSdk.CredentialKind.UNSPECIFIED, 0);
-  assert.equal(customerSdk.CredentialKind.TEAM_API_KEY, 1);
+  assert.equal(customerSdk.CredentialKind.TENANT_API_KEY, 1);
   assert.equal(customerSdk.CredentialKind.PERSONAL_ACCESS_TOKEN, 2);
   assert.ok(customerSdk.NotificationService?.method?.getUnreadCount);
   assert.ok(customerSdk.NotificationService?.method?.listInboxItems);
@@ -79,9 +79,9 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.ok(customerSdk.AuthOutcomeSchema);
   assert.ok(customerSdk.InvitationDeliveryMode);
   assert.ok(customerSdk.InvitationDeliveryModeSchema);
-  assert.ok(customerSdk.InspectTeamInvitationRequestSchema);
-  assert.ok(customerSdk.AcceptTeamInvitationRequestSchema);
-  assert.ok(customerSdk.DeclineTeamInvitationRequestSchema);
+  assert.ok(customerSdk.InspectTenantInvitationRequestSchema);
+  assert.ok(customerSdk.AcceptTenantInvitationRequestSchema);
+  assert.ok(customerSdk.DeclineTenantInvitationRequestSchema);
   assert.ok(customerSdk.RegisterWithPasswordRequestSchema);
   assert.ok(customerSdk.RegisterWithPasswordResponseSchema);
   assert.ok(customerSdk.LoginWithPasswordRequestSchema);
@@ -138,45 +138,45 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   const caps = create(customerSdk.SiteCapabilitiesSchema, {
     openSignup: false,
     waitlistEnabled: false,
-    allowTeamInviteSignup: true,
+    allowTenantInviteSignup: true,
     features: ["iam", "notifications"],
     tenancyMode: customerSdk.TenancyMode.SINGLE,
     needsInitialSetup: true,
   });
   assert.equal(caps.openSignup, false);
   assert.equal(caps.waitlistEnabled, false);
-  assert.equal(caps.allowTeamInviteSignup, true);
+  assert.equal(caps.allowTenantInviteSignup, true);
   assert.deepEqual(caps.features, ["iam", "notifications"]);
   assert.equal(caps.tenancyMode, customerSdk.TenancyMode.SINGLE);
   assert.equal(caps.needsInitialSetup, true);
   assert.equal("admissionMode" in caps, false);
   assert.equal("billingEnabled" in caps, false);
 
-  const inviteResp = create(customerSdk.CreateTeamInvitationResponseSchema, {
+  const inviteResp = create(customerSdk.CreateTenantInvitationResponseSchema, {
     deliveryMode: customerSdk.InvitationDeliveryMode.MANUAL_LINK,
     manualInvitePath: "/invite?token=demo",
   });
   assert.equal(inviteResp.deliveryMode, customerSdk.InvitationDeliveryMode.MANUAL_LINK);
   assert.equal(inviteResp.manualInvitePath, "/invite?token=demo");
 
-  const resendResp = create(customerSdk.ResendTeamInvitationResponseSchema, {
+  const resendResp = create(customerSdk.ResendTenantInvitationResponseSchema, {
     deliveryMode: customerSdk.InvitationDeliveryMode.EMAIL,
     manualInvitePath: "",
   });
   assert.equal(resendResp.deliveryMode, customerSdk.InvitationDeliveryMode.EMAIL);
   assert.equal(resendResp.manualInvitePath, "");
 
-  const inspectInvReq = create(customerSdk.InspectTeamInvitationRequestSchema, {
+  const inspectInvReq = create(customerSdk.InspectTenantInvitationRequestSchema, {
     token: "mc_tinv_demo",
   });
   assert.equal(inspectInvReq.token, "mc_tinv_demo");
 
-  const acceptInvReq = create(customerSdk.AcceptTeamInvitationRequestSchema, {
+  const acceptInvReq = create(customerSdk.AcceptTenantInvitationRequestSchema, {
     token: "mc_tinv_demo",
   });
   assert.equal(acceptInvReq.token, "mc_tinv_demo");
 
-  const declineInvReq = create(customerSdk.DeclineTeamInvitationRequestSchema, {
+  const declineInvReq = create(customerSdk.DeclineTenantInvitationRequestSchema, {
     token: "mc_tinv_demo",
   });
   assert.equal(declineInvReq.token, "mc_tinv_demo");
@@ -185,22 +185,22 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     email: "owner@example.test",
     password: "correct-horse-battery-staple",
     displayName: "Owner",
-    teamInvitationToken: "mc_tinv_demo",
+    tenantInvitationToken: "mc_tinv_demo",
     signupInviteCode: "mc_sinv_demo",
     locale: "en-US",
-    teamDisplayName: "Acme Team",
+    tenantDisplayName: "Acme Tenant",
   });
   assert.equal(regReq.email, "owner@example.test");
-  assert.equal(regReq.teamInvitationToken, "mc_tinv_demo");
+  assert.equal(regReq.tenantInvitationToken, "mc_tinv_demo");
   assert.equal(regReq.signupInviteCode, "mc_sinv_demo");
-  assert.equal(regReq.teamDisplayName, "Acme Team");
+  assert.equal(regReq.tenantDisplayName, "Acme Tenant");
 
   const regResp = create(customerSdk.RegisterWithPasswordResponseSchema, {
     outcome: customerSdk.AuthOutcome.AUTHENTICATED,
-    activeTeamId: "team-1",
+    activeTenantId: "tenant-1",
   });
   assert.equal(regResp.outcome, customerSdk.AuthOutcome.AUTHENTICATED);
-  assert.equal(regResp.activeTeamId, "team-1");
+  assert.equal(regResp.activeTenantId, "tenant-1");
 
   const loginReq = create(customerSdk.LoginWithPasswordRequestSchema, {
     email: "owner@example.test",
@@ -292,7 +292,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "AdminAccountService",
     "AdminAuthService",
     "AdminStaffService",
-    "AdminTeamService",
+    "AdminTenantService",
     "AdminNotificationService",
     "AdminNotificationsService",
     "InternalIAMService",
@@ -315,8 +315,8 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "SubmitWaitlistResponseSchema",
     "ResolveAccessRequestSchema",
     "ResolveAccessResponseSchema",
-    "GetTeamLifecycleStateRequestSchema",
-    "GetTeamLifecycleStateResponseSchema",
+    "GetTenantLifecycleStateRequestSchema",
+    "GetTenantLifecycleStateResponseSchema",
     "GetUserLifecycleStateRequestSchema",
     "GetUserLifecycleStateResponseSchema",
     "DeliverRequestSchema",
@@ -334,7 +334,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "CredentialService",
     "NotificationService",
     "SiteService",
-    "TeamService",
+    "TenantService",
   ]);
   assert.deepEqual(
     exportedServices.map((k) => customerSdk[k].typeName),
@@ -344,7 +344,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
       "memoh.iam.v1.CredentialService",
       "memoh.notifications.v1.NotificationService",
       "memoh.site.v1.SiteService",
-      "memoh.iam.v1.TeamService",
+      "memoh.iam.v1.TenantService",
     ],
   );
 
@@ -362,13 +362,13 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
 
 test("./internal subpath exposes AuthzService and EventIngressService without customer/admin services", () => {
   assert.ok(internalSdk.AuthzService?.method?.resolveAccess);
-  assert.ok(internalSdk.AuthzService?.method?.getTeamLifecycleState);
+  assert.ok(internalSdk.AuthzService?.method?.getTenantLifecycleState);
   assert.ok(internalSdk.AuthzService?.method?.getUserLifecycleState);
   assert.equal(internalSdk.AuthzService.typeName, "memoh.iam.authz.v1.AuthzService");
   assert.ok(internalSdk.ResolveAccessRequestSchema);
   assert.ok(internalSdk.ResolveAccessResponseSchema);
-  assert.ok(internalSdk.GetTeamLifecycleStateRequestSchema);
-  assert.ok(internalSdk.GetTeamLifecycleStateResponseSchema);
+  assert.ok(internalSdk.GetTenantLifecycleStateRequestSchema);
+  assert.ok(internalSdk.GetTenantLifecycleStateResponseSchema);
   assert.ok(internalSdk.GetUserLifecycleStateRequestSchema);
   assert.ok(internalSdk.GetUserLifecycleStateResponseSchema);
 
@@ -386,7 +386,7 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
     "SiteService",
     "AuthService",
     "AccountService",
-    "TeamService",
+    "TenantService",
     "CredentialService",
     "StaffService",
     "NotificationService",
@@ -394,7 +394,7 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
     "AdminAccountService",
     "AdminAuthService",
     "AdminStaffService",
-    "AdminTeamService",
+    "AdminTenantService",
     "AdminNotificationService",
     "InternalIAMService",
     "InternalCredentialService",

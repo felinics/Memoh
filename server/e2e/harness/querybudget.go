@@ -20,10 +20,10 @@ import (
 
 // Canonical OpenTelemetry span names emitted by kernel/db transaction runners.
 const (
-	// SpanWithinTeamTx is the span name recorded by db.Pool.WithinTeamTx.
-	SpanWithinTeamTx = "db.WithinTeamTx"
-	// SpanWithinTeamRead is the span name recorded by db.Pool.WithinTeamRead.
-	SpanWithinTeamRead = "db.WithinTeamRead"
+	// SpanWithinTenantTx is the span name recorded by db.Pool.WithinTenantTx.
+	SpanWithinTenantTx = "db.WithinTenantTx"
+	// SpanWithinTenantRead is the span name recorded by db.Pool.WithinTenantRead.
+	SpanWithinTenantRead = "db.WithinTenantRead"
 	// SpanWithinGlobalTx is the span name recorded by db.Pool.WithinGlobalTx.
 	SpanWithinGlobalTx = "db.WithinGlobalTx"
 	// SpanWithinGlobalRead is the span name recorded by db.Pool.WithinGlobalRead.
@@ -408,9 +408,9 @@ func (s BudgetSnapshot) AssertMaxSQLQueries(tb testing.TB, maxQueries int) {
 // Summary formats a compact diagnostic line of transaction counts, SQL span count, and table write deltas.
 func (s BudgetSnapshot) Summary() string {
 	return fmt.Sprintf(
-		"tx(team_tx=%d team_read=%d global_tx=%d global_read=%d actor_read=%d system_read=%d total=%d) sql=%d writes=%d deltas=%s",
-		s.TxCount(SpanWithinTeamTx),
-		s.TxCount(SpanWithinTeamRead),
+		"tx(tenant_tx=%d tenant_read=%d global_tx=%d global_read=%d actor_read=%d system_read=%d total=%d) sql=%d writes=%d deltas=%s",
+		s.TxCount(SpanWithinTenantTx),
+		s.TxCount(SpanWithinTenantRead),
 		s.TxCount(SpanWithinGlobalTx),
 		s.TxCount(SpanWithinGlobalRead),
 		s.TxCount(SpanWithinActorRead),

@@ -14,7 +14,7 @@ type NotifInboxItem struct {
 	CreatedAt       time.Time
 	ID              uuid.UUID
 	RecipientUserID uuid.UUID
-	ScopeTeamID     *uuid.UUID
+	ScopeTenantID   *uuid.UUID
 	Category        string
 	Severity        string
 	Locale          string
@@ -28,11 +28,11 @@ type NotifInboxItem struct {
 }
 
 type NotifPreference struct {
-	ID          uuid.UUID
-	UserID      uuid.UUID
-	ScopeTeamID *uuid.UUID
-	Category    string
-	Channel     string
-	Enabled     bool
-	UpdatedAt   time.Time
+	ID            uuid.UUID
+	UserID        uuid.UUID
+	ScopeTenantID *uuid.UUID
+	Category      string
+	Channel       string
+	Enabled       bool
+	UpdatedAt     time.Time
 }

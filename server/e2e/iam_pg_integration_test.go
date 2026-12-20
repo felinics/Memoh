@@ -37,7 +37,7 @@ func TestIAMPostgres18RedisRiverIntegration(t *testing.T) {
 		harness.WithWorker(),
 		harness.WithConfigMutator(func(cfg *bootstrap.APIConfig) {
 			cfg.IAM.OTPMaxAttempts = 3
-			cfg.IAM.MaxTeamsPerUser = 4
+			cfg.IAM.MaxTenantsPerUser = 4
 			cfg.IAM.CredentialEnvironment = iampub.EnvTest
 		}),
 	)
@@ -46,17 +46,17 @@ func TestIAMPostgres18RedisRiverIntegration(t *testing.T) {
 	}
 	migrator := app.OpenMigrator(t)
 
-	t.Run("static_closed_admission_and_team_invite_bypass", assertStaticAdmissionAndInviteBypass)
+	t.Run("static_closed_admission_and_tenant_invite_bypass", assertStaticAdmissionAndInviteBypass)
 	t.Run("otp_expiry_attempts_and_replay", func(t *testing.T) {
 		assertOTPFailures(t, app.Public, app.Mailer, migrator, int(app.Stack.API.IAM.OTPMaxAttempts))
 	})
-	t.Run("session_RLS_and_unrestricted_OSS_teams", func(t *testing.T) {
+	t.Run("session_RLS_and_unrestricted_OSS_tenants", func(t *testing.T) {
 		assertIAMSessionAndRLS(t, app.Public, app.Mailer, app.Deps.Pool, migrator)
 	})
-	t.Run("concurrent_team_limit_advisory_lock", func(t *testing.T) {
-		assertConcurrentTeamCreationLimit(t, app.Public, app.Mailer, app.Stack.API.IAM.MaxTeamsPerUser)
+	t.Run("concurrent_tenant_limit_advisory_lock", func(t *testing.T) {
+		assertConcurrentTenantCreationLimit(t, app.Public, app.Mailer, app.Stack.API.IAM.MaxTenantsPerUser)
 	})
-	t.Run("team_key_and_PAT_authority", func(t *testing.T) {
+	t.Run("tenant_key_and_PAT_authority", func(t *testing.T) {
 		assertIAMMachineCredentials(t, app.Public, app.Mailer)
 	})
 }
@@ -69,7 +69,7 @@ func assertStaticAdmissionAndInviteBypass(t *testing.T) {
 		harness.WithWorker(),
 		harness.WithConfigMutator(func(cfg *bootstrap.APIConfig) {
 			cfg.IAM.Admission.OpenSignup = false
-			cfg.IAM.Admission.AllowTeamInviteSignup = true
+			cfg.IAM.Admission.AllowTenantInviteSignup = true
 		}),
 	)
 	adminRO := closedApp.Stack.DB.OpenRolePool(t, dbtest.RoleAdminRO, 2)
@@ -77,8 +77,8 @@ func assertStaticAdmissionAndInviteBypass(t *testing.T) {
 	outsider := closedApp.NewBrowser(t)
 	metaResp, metaErr := outsider.GetSiteMeta(ctx, &sitev1.GetSiteMetaRequest{})
 	metaCaps := harness.Must(t, metaResp, metaErr).GetCapabilities()
-	if metaCaps.GetOpenSignup() || metaCaps.GetWaitlistEnabled() || !metaCaps.GetAllowTeamInviteSignup() || slices.Contains(metaCaps.GetFeatures(), "iam.waitlist") {
-		t.Fatalf("GetSiteMeta did not reflect static closed admission with team-invite signup: %+v", metaCaps)
+	if metaCaps.GetOpenSignup() || metaCaps.GetWaitlistEnabled() || !metaCaps.GetAllowTenantInviteSignup() || slices.Contains(metaCaps.GetFeatures(), "iam.waitlist") {
+		t.Fatalf("GetSiteMeta did not reflect static closed admission with tenant-invite signup: %+v", metaCaps)
 	}
 
 	// Uninvited OTP commands when open_signup=false are opaque and deliver no usable challenge.
@@ -97,42 +97,42 @@ func assertStaticAdmissionAndInviteBypass(t *testing.T) {
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeOTPInvalid)
 	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_users`), 0)
 
-	// Provision a founding team and invite a new user via team invitation token.
+	// Provision a founding tenant and invite a new user via tenant invitation token.
 	pubClients := harness.NewPublicClients(closedApp.Public.Client(), closedApp.Public.URL)
-	founder := provisionTeamViaConnectRPC(
+	founder := provisionTenantViaConnectRPC(
 		t,
 		closedApp.Deps.Pool,
 		closedApp.Public.URL,
 		pubClients,
 		"founder@example.com",
 		"Founder",
-		"founder-team",
-		"Founder Team",
+		"founder-tenant",
+		"Founder Tenant",
 	)
-	ownerTeam := founder.Team.ID.String()
+	ownerTenant := founder.Tenant.ID.String()
 
 	const invitedEmail = "invited@example.com"
 	beforeInv := closedApp.Mailer.Count()
-	invite, err := pubClients.CreateTeamInvitation(
-		customerContext(ctx, founder.SessionCookie, closedApp.Public.URL, ownerTeam),
-		&iamv1.CreateTeamInvitationRequest{Email: invitedEmail, Role: string(iampub.RoleMember)},
+	invite, err := pubClients.CreateTenantInvitation(
+		customerContext(ctx, founder.SessionCookie, closedApp.Public.URL, ownerTenant),
+		&iamv1.CreateTenantInvitationRequest{Email: invitedEmail, Role: string(iampub.RoleMember)},
 	)
 	invitationID := harness.Must(t, invite, err).GetInvitation().GetId()
-	token := extractInviteToken(t, closedApp.Mailer.WaitTeamInvitation(t, beforeInv, invitedEmail).ActionPath)
+	token := extractInviteToken(t, closedApp.Mailer.WaitTenantInvitation(t, beforeInv, invitedEmail).ActionPath)
 
 	joined := harness.LoginWithMailer(t, closedApp.NewBrowser(t), closedApp.Mailer, invitedEmail, token)
-	if len(joined.GetTeams()) != 1 || joined.GetActiveTeamId() != ownerTeam || joined.GetTeams()[0].GetMember().GetRole() != string(iampub.RoleMember) {
-		t.Fatal("invite bypass did not place the new user in only the invited team as MEMBER")
+	if len(joined.GetTenants()) != 1 || joined.GetActiveTenantId() != ownerTenant || joined.GetTenants()[0].GetMember().GetRole() != string(iampub.RoleMember) {
+		t.Fatal("invite bypass did not place the new user in only the invited tenant as MEMBER")
 	}
-	invitationUUID, invParseErr := iampub.ParseTeamInvitationUUID(invitationID)
+	invitationUUID, invParseErr := iampub.ParseTenantInvitationUUID(invitationID)
 	if invParseErr != nil {
-		t.Fatalf("ParseTeamInvitationUUID(%q): %v", invitationID, invParseErr)
+		t.Fatalf("ParseTenantInvitationUUID(%q): %v", invitationID, invParseErr)
 	}
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_team_invitations WHERE id = $1 AND status = 'ACCEPTED'`, invitationUUID), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM iam_tenant_invitations WHERE id = $1 AND status = 'ACCEPTED'`, invitationUUID), 1)
 
 	// Closed admission does not lock out existing users on subsequent logins.
 	existing := harness.LoginWithMailer(t, closedApp.NewBrowser(t), closedApp.Mailer, invitedEmail, "")
-	if existing.GetUser().GetId() != joined.GetUser().GetId() || existing.GetActiveTeamId() != ownerTeam {
+	if existing.GetUser().GetId() != joined.GetUser().GetId() || existing.GetActiveTenantId() != ownerTenant {
 		t.Fatal("existing account could not sign in under closed admission")
 	}
 }
@@ -190,29 +190,29 @@ func assertIAMSessionAndRLS(t *testing.T, srv *httptest.Server, mailer *harness.
 	browser := harness.NewBrowser(t, srv)
 	alice := harness.LoginWithMailer(t, browser, mailer, "alice@example.com", "")
 	bob := harness.LoginWithMailer(t, harness.NewBrowser(t, srv), mailer, "bob@example.com", "")
-	team := alice.GetActiveTeamId()
+	tenant := alice.GetActiveTenantId()
 	me, err := browser.GetMe(ctx, &iamv1.GetMeRequest{})
 	if got := harness.Must(t, me, err).GetUser(); got.GetId() != alice.GetUser().GetId() || got.GetEmail() != "alice@example.com" {
 		t.Fatal("GetMe returned a different customer")
 	}
-	list, err := browser.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{})
+	list, err := browser.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{})
 	items := harness.Must(t, list, err).GetItems()
-	if len(items) != 1 || items[0].GetTeam().GetId() != team || items[0].GetMember().GetRole() != string(iampub.RoleOwner) {
-		t.Fatal("ListMyTeams must return only Alice's initial OWNER membership")
+	if len(items) != 1 || items[0].GetTenant().GetId() != tenant || items[0].GetMember().GetRole() != string(iampub.RoleOwner) {
+		t.Fatal("ListMyTenants must return only Alice's initial OWNER membership")
 	}
-	current, err := browser.GetCurrentTeam(harness.TeamContext(ctx, team), &iamv1.GetCurrentTeamRequest{})
-	if harness.Must(t, current, err).GetTeam().GetId() != team {
-		t.Fatal("GetCurrentTeam returned the wrong team")
+	current, err := browser.GetCurrentTenant(harness.TenantContext(ctx, tenant), &iamv1.GetCurrentTenantRequest{})
+	if harness.Must(t, current, err).GetTenant().GetId() != tenant {
+		t.Fatal("GetCurrentTenant returned the wrong tenant")
 	}
-	for _, requested := range []string{"", bob.GetActiveTeamId()} {
-		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+iamv1connect.TeamServiceGetCurrentTeamProcedure, bytes.NewBufferString(`{}`))
+	for _, requested := range []string{"", bob.GetActiveTenantId()} {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+iamv1connect.TenantServiceGetCurrentTenantProcedure, bytes.NewBufferString(`{}`))
 		if reqErr != nil {
 			t.Fatal(reqErr)
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Connect-Protocol-Version", "1")
 		if requested != "" {
-			req.Header.Set("X-Memoh-Team-Id", requested)
+			req.Header.Set("X-Memoh-Tenant-Id", requested)
 		}
 		for _, cookie := range browser.Cookies.Cookies(browser.Origin) {
 			req.AddCookie(cookie)
@@ -223,15 +223,15 @@ func assertIAMSessionAndRLS(t *testing.T, srv *httptest.Server, mailer *harness.
 		}
 		_ = denied.Body.Close()
 		if denied.StatusCode != http.StatusForbidden {
-			t.Fatalf("team context %q: HTTP %d, want 403", requested, denied.StatusCode)
+			t.Fatalf("tenant context %q: HTTP %d, want 403", requested, denied.StatusCode)
 		}
 	}
-	const scopedCount = `SELECT count(*) FROM iam_teams WHERE id = $1`
-	id, err := iampub.ParseTeamID(team)
+	const scopedCount = `SELECT count(*) FROM iam_tenants WHERE id = $1`
+	id, err := iampub.ParseTenantID(tenant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := iampub.ParseTeamID(bob.GetActiveTeamId())
+	other, err := iampub.ParseTenantID(bob.GetActiveTenantId())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func assertIAMSessionAndRLS(t *testing.T, srv *httptest.Server, mailer *harness.
 			t.Fatal(txErr)
 		}
 		t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
-		if _, execErr := tx.Exec(ctx, `SELECT set_config('app.team_id', $1, true)`, scope.String()); execErr != nil {
+		if _, execErr := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, scope.String()); execErr != nil {
 			t.Fatal(execErr)
 		}
 		want := 0
@@ -255,30 +255,30 @@ func assertIAMSessionAndRLS(t *testing.T, srv *httptest.Server, mailer *harness.
 			t.Fatal(rbErr)
 		}
 	}
-	expected := map[string]bool{team: true}
+	expected := map[string]bool{tenant: true}
 	for _, slug := range []string{"alice-second", "alice-third", "alice-fourth"} {
-		got, createErr := browser.CreateTeam(ctx, &iamv1.CreateTeamRequest{Slug: slug, DisplayName: slug})
+		got, createErr := browser.CreateTenant(ctx, &iamv1.CreateTenantRequest{Slug: slug, DisplayName: slug})
 		fresh := harness.Must(t, got, createErr).GetMembership()
-		if fresh.GetTeam().GetSlug() != slug || fresh.GetMember().GetRole() != string(iampub.RoleOwner) || expected[fresh.GetTeam().GetId()] {
-			t.Fatal("OSS team creation did not return a new owned team")
+		if fresh.GetTenant().GetSlug() != slug || fresh.GetMember().GetRole() != string(iampub.RoleOwner) || expected[fresh.GetTenant().GetId()] {
+			t.Fatal("OSS tenant creation did not return a new owned tenant")
 		}
-		expected[fresh.GetTeam().GetId()] = true
+		expected[fresh.GetTenant().GetId()] = true
 	}
-	if _, limitErr := browser.CreateTeam(ctx, &iamv1.CreateTeamRequest{Slug: "alice-fifth", DisplayName: "alice-fifth"}); limitErr == nil {
-		t.Fatal("expected fifth team to be rejected by MaxTeamsPerUser")
+	if _, limitErr := browser.CreateTenant(ctx, &iamv1.CreateTenantRequest{Slug: "alice-fifth", DisplayName: "alice-fifth"}); limitErr == nil {
+		t.Fatal("expected fifth tenant to be rejected by MaxTenantsPerUser")
 	} else {
-		harness.AssertCode(t, limitErr, connect.CodePermissionDenied, iampub.CodeTeamForbidden)
+		harness.AssertCode(t, limitErr, connect.CodePermissionDenied, iampub.CodeTenantForbidden)
 	}
-	list, err = browser.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{})
+	list, err = browser.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{})
 	items = harness.Must(t, list, err).GetItems()
 	if len(items) != len(expected) {
-		t.Fatalf("OSS ListMyTeams count = %d, want %d", len(items), len(expected))
+		t.Fatalf("OSS ListMyTenants count = %d, want %d", len(items), len(expected))
 	}
 	for _, item := range items {
-		if !expected[item.GetTeam().GetId()] || item.GetMember().GetRole() != string(iampub.RoleOwner) {
-			t.Fatal("OSS ListMyTeams returned an unexpected team")
+		if !expected[item.GetTenant().GetId()] || item.GetMember().GetRole() != string(iampub.RoleOwner) {
+			t.Fatal("OSS ListMyTenants returned an unexpected tenant")
 		}
-		delete(expected, item.GetTeam().GetId())
+		delete(expected, item.GetTenant().GetId())
 	}
 	logout, err := browser.Logout(ctx, &iamv1.LogoutRequest{})
 	_ = harness.Must(t, logout, err)
@@ -287,7 +287,7 @@ func assertIAMSessionAndRLS(t *testing.T, srv *httptest.Server, mailer *harness.
 	}
 }
 
-func assertConcurrentTeamCreationLimit(t *testing.T, srv *httptest.Server, mailer *harness.MemoryMailer, maxTeams int) {
+func assertConcurrentTenantCreationLimit(t *testing.T, srv *httptest.Server, mailer *harness.MemoryMailer, maxTenants int) {
 	t.Helper()
 	ctx := t.Context()
 	browser := harness.NewBrowser(t, srv)
@@ -298,8 +298,8 @@ func assertConcurrentTeamCreationLimit(t *testing.T, srv *httptest.Server, maile
 	errs := make(chan error, workers)
 	for i := range workers {
 		wg.Go(func() {
-			slug := fmt.Sprintf("race-team-%d", i)
-			_, err := browser.CreateTeam(ctx, &iamv1.CreateTeamRequest{
+			slug := fmt.Sprintf("race-tenant-%d", i)
+			_, err := browser.CreateTenant(ctx, &iamv1.CreateTenantRequest{
 				Slug: slug, DisplayName: slug,
 			})
 			errs <- err
@@ -314,17 +314,17 @@ func assertConcurrentTeamCreationLimit(t *testing.T, srv *httptest.Server, maile
 			succeeded++
 			continue
 		}
-		harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeTeamForbidden)
+		harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeTenantForbidden)
 		limited++
 	}
-	wantSucceeded := maxTeams - 1
+	wantSucceeded := maxTenants - 1
 	if succeeded != wantSucceeded || limited != workers-wantSucceeded {
-		t.Fatalf("concurrent CreateTeam: succeeded=%d (want %d), limited=%d (want %d)", succeeded, wantSucceeded, limited, workers-wantSucceeded)
+		t.Fatalf("concurrent CreateTenant: succeeded=%d (want %d), limited=%d (want %d)", succeeded, wantSucceeded, limited, workers-wantSucceeded)
 	}
-	list, err := browser.ListMyTeams(ctx, &iamv1.ListMyTeamsRequest{})
+	list, err := browser.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{})
 	items := harness.Must(t, list, err).GetItems()
-	if len(items) != maxTeams {
-		t.Fatalf("expected exactly %d owned teams after concurrent race, got %d", maxTeams, len(items))
+	if len(items) != maxTenants {
+		t.Fatalf("expected exactly %d owned tenants after concurrent race, got %d", maxTenants, len(items))
 	}
 }
 
@@ -333,33 +333,33 @@ func assertIAMMachineCredentials(t *testing.T, srv *httptest.Server, mailer *har
 	ctx := t.Context()
 	owner := harness.NewBrowser(t, srv)
 	manager := harness.NewBrowser(t, srv)
-	team := harness.LoginWithMailer(t, owner, mailer, "key-owner@example.com", "").GetActiveTeamId()
+	tenant := harness.LoginWithMailer(t, owner, mailer, "key-owner@example.com", "").GetActiveTenantId()
 	const managerEmail = "pat-admin@example.com"
 	managerID := harness.LoginWithMailer(t, manager, mailer, managerEmail, "").GetUser().GetId()
-	inviteAndAccept(t, owner, manager, team, managerEmail, string(iampub.RoleAdmin), mailer)
+	inviteAndAccept(t, owner, manager, tenant, managerEmail, string(iampub.RoleAdmin), mailer)
 
-	rawKey, err := owner.CreateTeamAPIKey(harness.TeamContext(ctx, team), &iamv1.CreateTeamAPIKeyRequest{Name: "test key", Scopes: []string{string(iampub.PermTeamRead), string(iampub.PermInvitationManage)}})
+	rawKey, err := owner.CreateTenantAPIKey(harness.TenantContext(ctx, tenant), &iamv1.CreateTenantAPIKeyRequest{Name: "test key", Scopes: []string{string(iampub.PermTenantRead), string(iampub.PermInvitationManage)}})
 	key := harness.Must(t, rawKey, err)
 	if key.GetKey().GetEnvironment() != iampub.EnvTest {
-		t.Fatalf("CreateTeamAPIKey stamped environment %q, want %q", key.GetKey().GetEnvironment(), iampub.EnvTest)
+		t.Fatalf("CreateTenantAPIKey stamped environment %q, want %q", key.GetKey().GetEnvironment(), iampub.EnvTest)
 	}
-	rawPAT, err := manager.CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{Name: "test PAT", ScopedTeamId: team, Scopes: []string{string(iampub.PermTeamRead), string(iampub.PermInvitationManage)}})
+	rawPAT, err := manager.CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{Name: "test PAT", ScopedTenantId: tenant, Scopes: []string{string(iampub.PermTenantRead), string(iampub.PermInvitationManage)}})
 	pat := harness.Must(t, rawPAT, err)
 	if pat.GetToken().GetEnvironment() != iampub.EnvTest {
 		t.Fatalf("CreatePersonalAccessToken stamped environment %q, want %q", pat.GetToken().GetEnvironment(), iampub.EnvTest)
 	}
 	machine := harness.NewPublicClients(srv.Client(), srv.URL)
-	read := func(token, team string) error {
-		got, callErr := machine.GetCurrentTeam(harness.MachineContext(ctx, token, team), &iamv1.GetCurrentTeamRequest{})
-		if callErr == nil && got.GetTeam().GetId() != team {
-			t.Fatal("authenticated credential returned the wrong team")
+	read := func(token, tenant string) error {
+		got, callErr := machine.GetCurrentTenant(harness.MachineContext(ctx, token, tenant), &iamv1.GetCurrentTenantRequest{})
+		if callErr == nil && got.GetTenant().GetId() != tenant {
+			t.Fatal("authenticated credential returned the wrong tenant")
 		}
 		return callErr
 	}
 	for _, cred := range []struct {
 		token string
 		kind  authctx.CredentialKind
-	}{{key.GetRawKey(), authctx.CredentialTeamAPIKey}, {pat.GetRawToken(), authctx.CredentialPAT}} {
+	}{{key.GetRawKey(), authctx.CredentialTenantAPIKey}, {pat.GetRawToken(), authctx.CredentialPAT}} {
 		if iampub.MachineCredentialKind(cred.token) != cred.kind {
 			t.Fatal("issuer did not return a valid structured credential")
 		}
@@ -367,79 +367,79 @@ func assertIAMMachineCredentials(t *testing.T, srv *httptest.Server, mailer *har
 		if iampub.MachineCredentialKind(bad) != "" {
 			t.Fatal("corrupted checksum still valid")
 		}
-		harness.AssertCode(t, read(bad, team), connect.CodeUnauthenticated, "auth.invalid_token")
-		if readErr := read(cred.token, team); readErr != nil {
+		harness.AssertCode(t, read(bad, tenant), connect.CodeUnauthenticated, "auth.invalid_token")
+		if readErr := read(cred.token, tenant); readErr != nil {
 			t.Fatalf("fresh %s authentication failed: %v", cred.kind, readErr)
 		}
 	}
 	// The manager can list members with a session, but the PAT was not given that scope.
-	memberList, err := manager.ListTeamMembers(harness.TeamContext(ctx, team), &iamv1.ListTeamMembersRequest{})
+	memberList, err := manager.ListTenantMembers(harness.TenantContext(ctx, tenant), &iamv1.ListTenantMembersRequest{})
 	_ = harness.Must(t, memberList, err)
-	_, err = machine.ListTeamMembers(harness.MachineContext(ctx, pat.GetRawToken(), team), &iamv1.ListTeamMembersRequest{})
+	_, err = machine.ListTenantMembers(harness.MachineContext(ctx, pat.GetRawToken(), tenant), &iamv1.ListTenantMembersRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
-	inviteReq := &iamv1.CreateTeamInvitationRequest{Email: "pat-invited@example.com", Role: string(iampub.RoleMember)}
-	_, err = machine.CreateTeamInvitation(harness.MachineContext(ctx, key.GetRawKey(), team), inviteReq)
-	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeTeamForbidden)
-	ownerInvite := &iamv1.CreateTeamInvitationRequest{Email: "pat-invited-owner@example.com", Role: string(iampub.RoleOwner)}
-	_, err = machine.CreateTeamInvitation(harness.MachineContext(ctx, pat.GetRawToken(), team), ownerInvite)
+	inviteReq := &iamv1.CreateTenantInvitationRequest{Email: "pat-invited@example.com", Role: string(iampub.RoleMember)}
+	_, err = machine.CreateTenantInvitation(harness.MachineContext(ctx, key.GetRawKey(), tenant), inviteReq)
+	harness.AssertCode(t, err, connect.CodePermissionDenied, iampub.CodeTenantForbidden)
+	ownerInvite := &iamv1.CreateTenantInvitationRequest{Email: "pat-invited-owner@example.com", Role: string(iampub.RoleOwner)}
+	_, err = machine.CreateTenantInvitation(harness.MachineContext(ctx, pat.GetRawToken(), tenant), ownerInvite)
 	harness.AssertCode(t, err, connect.CodeInvalidArgument, iampub.CodeInvalidInput)
-	invited, err := machine.CreateTeamInvitation(harness.MachineContext(ctx, pat.GetRawToken(), team), inviteReq)
+	invited, err := machine.CreateTenantInvitation(harness.MachineContext(ctx, pat.GetRawToken(), tenant), inviteReq)
 	if harness.Must(t, invited, err).GetInvitation().GetEmail() != "pat-invited@example.com" {
 		t.Fatal("PAT with both invitation manage scope and ADMIN role did not create invitation")
 	}
 
 	const grace = 8 * time.Second
-	rotatedKey, err := owner.RotateTeamAPIKey(harness.TeamContext(ctx, team), &iamv1.RotateTeamAPIKeyRequest{KeyId: key.GetKey().GetId(), GraceSeconds: new(int32(grace / time.Second))})
+	rotatedKey, err := owner.RotateTenantAPIKey(harness.TenantContext(ctx, tenant), &iamv1.RotateTenantAPIKeyRequest{KeyId: key.GetKey().GetId(), GraceSeconds: new(int32(grace / time.Second))})
 	keyNext := harness.Must(t, rotatedKey, err)
 	rotatedPAT, err := manager.RotatePersonalAccessToken(ctx, &iamv1.RotatePersonalAccessTokenRequest{TokenId: pat.GetToken().GetId(), GraceSeconds: new(int32(grace / time.Second))})
 	patNext := harness.Must(t, rotatedPAT, err)
 	expires := time.Now().Add(grace)
 	for _, token := range []string{key.GetRawKey(), keyNext.GetRawKey(), pat.GetRawToken(), patNext.GetRawToken()} {
-		if readErr := read(token, team); readErr != nil {
+		if readErr := read(token, tenant); readErr != nil {
 			t.Fatalf("credential failed within rotation overlap: %v", readErr)
 		}
 	}
-	demoted, err := owner.UpdateTeamMemberRole(harness.TeamContext(ctx, team), &iamv1.UpdateTeamMemberRoleRequest{UserId: managerID, Role: string(iampub.RoleMember)})
+	demoted, err := owner.UpdateTenantMemberRole(harness.TenantContext(ctx, tenant), &iamv1.UpdateTenantMemberRoleRequest{UserId: managerID, Role: string(iampub.RoleMember)})
 	if harness.Must(t, demoted, err).GetMember().GetRole() != string(iampub.RoleMember) {
 		t.Fatal("manager was not demoted to MEMBER")
 	}
 	for _, token := range []string{pat.GetRawToken(), patNext.GetRawToken()} {
-		_, err = machine.CreateTeamInvitation(harness.MachineContext(ctx, token, team), &iamv1.CreateTeamInvitationRequest{Email: "demoted-invite@example.com", Role: string(iampub.RoleMember)})
+		_, err = machine.CreateTenantInvitation(harness.MachineContext(ctx, token, tenant), &iamv1.CreateTenantInvitationRequest{Email: "demoted-invite@example.com", Role: string(iampub.RoleMember)})
 		harness.AssertCode(t, err, connect.CodePermissionDenied, "auth.forbidden")
-		if readErr := read(token, team); readErr != nil {
-			t.Fatalf("demotion should retain PAT team read: %v", readErr)
+		if readErr := read(token, tenant); readErr != nil {
+			t.Fatalf("demotion should retain PAT tenant read: %v", readErr)
 		}
 	}
 	memberPAT, err := manager.CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{
-		Name: "member PAT", ScopedTeamId: team, Scopes: []string{string(iampub.PermTeamRead)},
+		Name: "member PAT", ScopedTenantId: tenant, Scopes: []string{string(iampub.PermTenantRead)},
 	})
-	_, err = machine.CreateTeamInvitation(harness.MachineContext(ctx, harness.Must(t, memberPAT, err).GetRawToken(), team), &iamv1.CreateTeamInvitationRequest{Email: "member-pat-invite@example.com", Role: string(iampub.RoleMember)})
+	_, err = machine.CreateTenantInvitation(harness.MachineContext(ctx, harness.Must(t, memberPAT, err).GetRawToken(), tenant), &iamv1.CreateTenantInvitationRequest{Email: "member-pat-invite@example.com", Role: string(iampub.RoleMember)})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "auth.forbidden")
 
 	harness.Eventually(t, "both credential rotation deadlines", func() bool { return !time.Now().Before(expires) })
-	harness.AssertCode(t, read(key.GetRawKey(), team), connect.CodeUnauthenticated, "auth.invalid_token")
-	harness.AssertCode(t, read(pat.GetRawToken(), team), connect.CodeUnauthenticated, "auth.invalid_token")
+	harness.AssertCode(t, read(key.GetRawKey(), tenant), connect.CodeUnauthenticated, "auth.invalid_token")
+	harness.AssertCode(t, read(pat.GetRawToken(), tenant), connect.CodeUnauthenticated, "auth.invalid_token")
 	for _, token := range []string{keyNext.GetRawKey(), patNext.GetRawToken()} {
-		if readErr := read(token, team); readErr != nil {
+		if readErr := read(token, tenant); readErr != nil {
 			t.Fatalf("successor unexpectedly expired with predecessor: %v", readErr)
 		}
 	}
-	revokedKey, err := owner.RevokeTeamAPIKey(harness.TeamContext(ctx, team), &iamv1.RevokeTeamAPIKeyRequest{KeyId: keyNext.GetKey().GetId()})
+	revokedKey, err := owner.RevokeTenantAPIKey(harness.TenantContext(ctx, tenant), &iamv1.RevokeTenantAPIKeyRequest{KeyId: keyNext.GetKey().GetId()})
 	_ = harness.Must(t, revokedKey, err)
-	harness.AssertCode(t, read(keyNext.GetRawKey(), team), connect.CodeUnauthenticated, "auth.invalid_token")
+	harness.AssertCode(t, read(keyNext.GetRawKey(), tenant), connect.CodeUnauthenticated, "auth.invalid_token")
 	revokedPAT, err := manager.RevokePersonalAccessToken(ctx, &iamv1.RevokePersonalAccessTokenRequest{TokenId: patNext.GetToken().GetId()})
 	_ = harness.Must(t, revokedPAT, err)
-	harness.AssertCode(t, read(patNext.GetRawToken(), team), connect.CodeUnauthenticated, "auth.invalid_token")
+	harness.AssertCode(t, read(patNext.GetRawToken(), tenant), connect.CodeUnauthenticated, "auth.invalid_token")
 }
 
-func inviteAndAccept(t *testing.T, inviter, invitee harness.Browser, teamID, inviteeEmail, role string, mailer *harness.MemoryMailer) {
+func inviteAndAccept(t *testing.T, inviter, invitee harness.Browser, tenantID, inviteeEmail, role string, mailer *harness.MemoryMailer) {
 	t.Helper()
 	ctx := t.Context()
 	before := mailer.Count()
-	invResp, err := inviter.CreateTeamInvitation(harness.BrowserTeamContext(ctx, inviter, teamID), &iamv1.CreateTeamInvitationRequest{Email: inviteeEmail, Role: role})
+	invResp, err := inviter.CreateTenantInvitation(harness.BrowserTenantContext(ctx, inviter, tenantID), &iamv1.CreateTenantInvitationRequest{Email: inviteeEmail, Role: role})
 	_ = harness.Must(t, invResp, err)
-	token := extractInviteToken(t, mailer.WaitTeamInvitation(t, before, inviteeEmail).ActionPath)
-	accResp, err := invitee.AcceptTeamInvitation(harness.BrowserContext(ctx, invitee), &iamv1.AcceptTeamInvitationRequest{Token: token})
+	token := extractInviteToken(t, mailer.WaitTenantInvitation(t, before, inviteeEmail).ActionPath)
+	accResp, err := invitee.AcceptTenantInvitation(harness.BrowserContext(ctx, invitee), &iamv1.AcceptTenantInvitationRequest{Token: token})
 	_ = harness.Must(t, accResp, err)
 }
 

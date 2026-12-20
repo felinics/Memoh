@@ -19,11 +19,11 @@ func (h *Handler) GetUnreadCount(
 	if err != nil {
 		return nil, err
 	}
-	scopeTeam, hasTeam, err := parseOptionalScopeTeamID(req.GetScopeTeamId())
+	scopeTenant, hasTenant, err := parseOptionalScopeTenantID(req.GetScopeTenantId())
 	if err != nil {
 		return nil, err
 	}
-	count, err := h.inbox.GetUnreadCount(ctx, userID, optionalUUIDPtr(scopeTeam, hasTeam))
+	count, err := h.inbox.GetUnreadCount(ctx, userID, optionalUUIDPtr(scopeTenant, hasTenant))
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func (h *Handler) ListInboxItems(
 	if err != nil {
 		return nil, err
 	}
-	scopeTeam, hasTeam, err := parseOptionalScopeTeamID(req.GetScopeTeamId())
+	scopeTenant, hasTenant, err := parseOptionalScopeTenantID(req.GetScopeTenantId())
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (h *Handler) ListInboxItems(
 	readCtx := h.withRequestLocale(ctx, acceptLang)
 	page, err := h.inbox.ListInboxItems(readCtx, public.ListInboxItemsParams{
 		RecipientUserID: userID,
-		ScopeTeamID:     optionalUUIDPtr(scopeTeam, hasTeam),
+		ScopeTenantID:   optionalUUIDPtr(scopeTenant, hasTenant),
 		ReadState:       readState,
 		Categories:      categories,
 		Severities:      severities,
@@ -123,11 +123,11 @@ func (h *Handler) MarkAllInboxRead(
 	if err != nil {
 		return nil, err
 	}
-	scopeTeam, hasTeam, err := parseOptionalScopeTeamID(req.GetScopeTeamId())
+	scopeTenant, hasTenant, err := parseOptionalScopeTenantID(req.GetScopeTenantId())
 	if err != nil {
 		return nil, err
 	}
-	n, err := h.inbox.MarkAllInboxRead(ctx, userID, optionalUUIDPtr(scopeTeam, hasTeam))
+	n, err := h.inbox.MarkAllInboxRead(ctx, userID, optionalUUIDPtr(scopeTenant, hasTenant))
 	if err != nil {
 		return nil, err
 	}
@@ -162,11 +162,11 @@ func (h *Handler) GetPreferences(
 	if err != nil {
 		return nil, err
 	}
-	scopeTeam, hasTeam, err := parseOptionalScopeTeamID(req.GetScopeTeamId())
+	scopeTenant, hasTenant, err := parseOptionalScopeTenantID(req.GetScopeTenantId())
 	if err != nil {
 		return nil, err
 	}
-	views, err := h.inbox.GetPreferences(ctx, userID, optionalUUIDPtr(scopeTeam, hasTeam))
+	views, err := h.inbox.GetPreferences(ctx, userID, optionalUUIDPtr(scopeTenant, hasTenant))
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ func (h *Handler) UpdatePreferences(
 	if err != nil {
 		return nil, err
 	}
-	scopeTeam, hasTeam, err := parseOptionalScopeTeamID(req.GetScopeTeamId())
+	scopeTenant, hasTenant, err := parseOptionalScopeTenantID(req.GetScopeTenantId())
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func (h *Handler) UpdatePreferences(
 		}
 		patches = append(patches, patch)
 	}
-	views, err := h.inbox.UpdatePreferences(ctx, userID, optionalUUIDPtr(scopeTeam, hasTeam), patches)
+	views, err := h.inbox.UpdatePreferences(ctx, userID, optionalUUIDPtr(scopeTenant, hasTenant), patches)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +214,7 @@ func (h *Handler) ResetPreferences(
 	if err != nil {
 		return nil, err
 	}
-	scopeTeam, hasTeam, err := parseOptionalScopeTeamID(req.GetScopeTeamId())
+	scopeTenant, hasTenant, err := parseOptionalScopeTenantID(req.GetScopeTenantId())
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +222,7 @@ func (h *Handler) ResetPreferences(
 	if err != nil {
 		return nil, err
 	}
-	views, err := h.inbox.ResetPreferences(ctx, userID, optionalUUIDPtr(scopeTeam, hasTeam), optionalCategoryPtr(category, hasCategory))
+	views, err := h.inbox.ResetPreferences(ctx, userID, optionalUUIDPtr(scopeTenant, hasTenant), optionalCategoryPtr(category, hasCategory))
 	if err != nil {
 		return nil, err
 	}

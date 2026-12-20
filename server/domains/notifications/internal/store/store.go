@@ -57,32 +57,32 @@ func (s *Store) PurgeAgedInboxItems(ctx context.Context, tx db.GlobalTx, before 
 	return n, nil
 }
 
-// DeleteTeamInboxItems deletes up to batchLimit personal inbox items scoped to teamID.
-func (s *Store) DeleteTeamInboxItems(ctx context.Context, tx db.GlobalTx, teamID uuid.UUID, batchLimit int32) (int64, error) {
+// DeleteTenantInboxItems deletes up to batchLimit personal inbox items scoped to tenantID.
+func (s *Store) DeleteTenantInboxItems(ctx context.Context, tx db.GlobalTx, tenantID uuid.UUID, batchLimit int32) (int64, error) {
 	if batchLimit <= 0 {
 		return 0, nil
 	}
-	n, err := s.q.DeleteTeamInboxItems(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.DeleteTeamInboxItemsParams{
-		ScopeTeamID: teamID,
-		BatchLimit:  batchLimit,
+	n, err := s.q.DeleteTenantInboxItems(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.DeleteTenantInboxItemsParams{
+		ScopeTenantID: tenantID,
+		BatchLimit:    batchLimit,
 	})
 	if err != nil {
-		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to delete team inbox items")
+		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to delete tenant inbox items")
 	}
 	return n, nil
 }
 
-// DeleteTeamPreferences deletes up to batchLimit 4NF preference rows scoped to teamID.
-func (s *Store) DeleteTeamPreferences(ctx context.Context, tx db.GlobalTx, teamID uuid.UUID, batchLimit int32) (int64, error) {
+// DeleteTenantPreferences deletes up to batchLimit 4NF preference rows scoped to tenantID.
+func (s *Store) DeleteTenantPreferences(ctx context.Context, tx db.GlobalTx, tenantID uuid.UUID, batchLimit int32) (int64, error) {
 	if batchLimit <= 0 {
 		return 0, nil
 	}
-	n, err := s.q.DeleteTeamPreferences(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.DeleteTeamPreferencesParams{
-		ScopeTeamID: teamID,
-		BatchLimit:  batchLimit,
+	n, err := s.q.DeleteTenantPreferences(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.DeleteTenantPreferencesParams{
+		ScopeTenantID: tenantID,
+		BatchLimit:    batchLimit,
 	})
 	if err != nil {
-		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to delete team preferences")
+		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to delete tenant preferences")
 	}
 	return n, nil
 }

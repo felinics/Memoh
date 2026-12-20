@@ -76,14 +76,14 @@ func TestConnectIngressHandlerAuthorityAllowlistDeduplicationAndEnvelopeValidati
 
 	// 1. Authorized peer publishes valid tenant event -> accepted and enqueued once as LocalOnly=true.
 	validTransport := makeTransport("agent-core", peerSecret)
-	teamID := uuid.NewV7()
+	tenantID := uuid.NewV7()
 	eventID := uuid.NewV7()
 	evt := events.StoredEvent{
 		ID:          eventID,
 		Source:      "agent-core",
 		Type:        "agentcore.run.completed.v1",
 		Scope:       events.ScopeTenant,
-		TeamID:      teamID,
+		TenantID:    tenantID,
 		Subject:     "run_123",
 		OccurredAt:  time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC),
 		TraceParent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
@@ -105,7 +105,7 @@ func TestConnectIngressHandlerAuthorityAllowlistDeduplicationAndEnvelopeValidati
 	if !ok {
 		t.Fatalf("enqueued args = %T, want OutboxEventJobArgs", enq.Enqueued()[0].Args)
 	}
-	if !outbox.LocalOnly || outbox.EventID != eventID || outbox.Scope != events.ScopeTenant || outbox.TeamID != teamID || outbox.TraceState != "k=v" {
+	if !outbox.LocalOnly || outbox.EventID != eventID || outbox.Scope != events.ScopeTenant || outbox.TenantID != tenantID || outbox.TraceState != "k=v" {
 		t.Fatalf("unexpected enqueued OutboxEventJobArgs: %+v", outbox)
 	}
 
@@ -114,7 +114,7 @@ func TestConnectIngressHandlerAuthorityAllowlistDeduplicationAndEnvelopeValidati
 	spoofType.ID = uuid.NewV7()
 	spoofType.Type = "iam.user.deleted.v1"
 	spoofType.Scope = events.ScopeGlobal
-	spoofType.TeamID = uuid.Nil()
+	spoofType.TenantID = uuid.Nil()
 	if err := validTransport.Publish(t.Context(), spoofType); !events.IsTerminal(err) || connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("spoofed event type err = %v (code=%v), want Terminal PermissionDenied", err, connect.CodeOf(err))
 	}
@@ -362,7 +362,7 @@ func TestTransportContractSuiteConnectIngressStack(t *testing.T) {
 					Source:       evt.Source,
 					EventType:    evt.Type,
 					Scope:        evt.Scope,
-					TeamID:       evt.TeamID,
+					TenantID:     evt.TenantID,
 					Subject:      evt.Subject,
 					OccurredAt:   evt.OccurredAt,
 					TraceParent:  evt.TraceParent,

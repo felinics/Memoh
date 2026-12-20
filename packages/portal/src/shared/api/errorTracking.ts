@@ -7,13 +7,13 @@ import {
 } from '@memoh/api-sdk';
 
 /** Matches the opaque token segment in /teams/invites/<token> while preserving the route prefix. */
-export const TEAM_INVITE_TOKEN_PATH_REDACTOR = /(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g;
+export const TENANT_INVITE_TOKEN_PATH_REDACTOR = /(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g;
 
 /** Matches the secret portion of mc_ecc_<token> email-change cancellation tokens (including URL fragments). */
 export const EMAIL_CHANGE_CANCEL_TOKEN_REDACTOR = /(?<=\bmc_ecc_)[^\s"'<>]+/g;
 
 export const PORTAL_PATH_REDACTORS: readonly RegExp[] = Object.freeze([
-  TEAM_INVITE_TOKEN_PATH_REDACTOR,
+  TENANT_INVITE_TOKEN_PATH_REDACTOR,
   EMAIL_CHANGE_CANCEL_TOKEN_REDACTOR,
 ]);
 

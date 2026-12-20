@@ -24,13 +24,13 @@ const (
 )
 
 type SendEmailOTPRequest struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	Email               string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
-	TeamInvitationToken string                 `protobuf:"bytes,2,opt,name=team_invitation_token,json=teamInvitationToken,proto3" json:"team_invitation_token,omitempty"`
-	Locale              string                 `protobuf:"bytes,3,opt,name=locale,proto3" json:"locale,omitempty"`
-	SignupInviteCode    string                 `protobuf:"bytes,4,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Email                 string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	TenantInvitationToken string                 `protobuf:"bytes,2,opt,name=tenant_invitation_token,json=tenantInvitationToken,proto3" json:"tenant_invitation_token,omitempty"`
+	Locale                string                 `protobuf:"bytes,3,opt,name=locale,proto3" json:"locale,omitempty"`
+	SignupInviteCode      string                 `protobuf:"bytes,4,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *SendEmailOTPRequest) Reset() {
@@ -70,9 +70,9 @@ func (x *SendEmailOTPRequest) GetEmail() string {
 	return ""
 }
 
-func (x *SendEmailOTPRequest) GetTeamInvitationToken() string {
+func (x *SendEmailOTPRequest) GetTenantInvitationToken() string {
 	if x != nil {
-		return x.TeamInvitationToken
+		return x.TenantInvitationToken
 	}
 	return ""
 }
@@ -144,16 +144,16 @@ func (x *SendEmailOTPResponse) GetExpiresAt() *timestamppb.Timestamp {
 }
 
 type VerifyEmailOTPRequest struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	Email               string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
-	ChallengeId         string                 `protobuf:"bytes,2,opt,name=challenge_id,json=challengeId,proto3" json:"challenge_id,omitempty"`
-	Code                string                 `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
-	TeamInvitationToken string                 `protobuf:"bytes,4,opt,name=team_invitation_token,json=teamInvitationToken,proto3" json:"team_invitation_token,omitempty"`
-	UserDisplayName     string                 `protobuf:"bytes,5,opt,name=user_display_name,json=userDisplayName,proto3" json:"user_display_name,omitempty"`
-	TeamDisplayName     string                 `protobuf:"bytes,6,opt,name=team_display_name,json=teamDisplayName,proto3" json:"team_display_name,omitempty"`
-	SignupInviteCode    string                 `protobuf:"bytes,7,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Email                 string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	ChallengeId           string                 `protobuf:"bytes,2,opt,name=challenge_id,json=challengeId,proto3" json:"challenge_id,omitempty"`
+	Code                  string                 `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
+	TenantInvitationToken string                 `protobuf:"bytes,4,opt,name=tenant_invitation_token,json=tenantInvitationToken,proto3" json:"tenant_invitation_token,omitempty"`
+	UserDisplayName       string                 `protobuf:"bytes,5,opt,name=user_display_name,json=userDisplayName,proto3" json:"user_display_name,omitempty"`
+	TenantDisplayName     string                 `protobuf:"bytes,6,opt,name=tenant_display_name,json=tenantDisplayName,proto3" json:"tenant_display_name,omitempty"`
+	SignupInviteCode      string                 `protobuf:"bytes,7,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *VerifyEmailOTPRequest) Reset() {
@@ -207,9 +207,9 @@ func (x *VerifyEmailOTPRequest) GetCode() string {
 	return ""
 }
 
-func (x *VerifyEmailOTPRequest) GetTeamInvitationToken() string {
+func (x *VerifyEmailOTPRequest) GetTenantInvitationToken() string {
 	if x != nil {
-		return x.TeamInvitationToken
+		return x.TenantInvitationToken
 	}
 	return ""
 }
@@ -221,9 +221,9 @@ func (x *VerifyEmailOTPRequest) GetUserDisplayName() string {
 	return ""
 }
 
-func (x *VerifyEmailOTPRequest) GetTeamDisplayName() string {
+func (x *VerifyEmailOTPRequest) GetTenantDisplayName() string {
 	if x != nil {
-		return x.TeamDisplayName
+		return x.TenantDisplayName
 	}
 	return ""
 }
@@ -236,15 +236,15 @@ func (x *VerifyEmailOTPRequest) GetSignupInviteCode() string {
 }
 
 type VerifyEmailOTPResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
-	MfaTicket     string                 `protobuf:"bytes,5,opt,name=mfa_ticket,json=mfaTicket,proto3" json:"mfa_ticket,omitempty"`
-	MfaMethods    []string               `protobuf:"bytes,6,rep,name=mfa_methods,json=mfaMethods,proto3" json:"mfa_methods,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	MfaTicket      string                 `protobuf:"bytes,5,opt,name=mfa_ticket,json=mfaTicket,proto3" json:"mfa_ticket,omitempty"`
+	MfaMethods     []string               `protobuf:"bytes,6,rep,name=mfa_methods,json=mfaMethods,proto3" json:"mfa_methods,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *VerifyEmailOTPResponse) Reset() {
@@ -291,16 +291,16 @@ func (x *VerifyEmailOTPResponse) GetUser() *User {
 	return nil
 }
 
-func (x *VerifyEmailOTPResponse) GetTeams() []*TeamMembership {
+func (x *VerifyEmailOTPResponse) GetTenants() []*TenantMembership {
 	if x != nil {
-		return x.Teams
+		return x.Tenants
 	}
 	return nil
 }
 
-func (x *VerifyEmailOTPResponse) GetActiveTeamId() string {
+func (x *VerifyEmailOTPResponse) GetActiveTenantId() string {
 	if x != nil {
-		return x.ActiveTeamId
+		return x.ActiveTenantId
 	}
 	return ""
 }
@@ -320,17 +320,17 @@ func (x *VerifyEmailOTPResponse) GetMfaMethods() []string {
 }
 
 type RegisterWithPasswordRequest struct {
-	state               protoimpl.MessageState   `protogen:"open.v1"`
-	Email               string                   `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
-	Password            string                   `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
-	DisplayName         string                   `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	TeamInvitationToken string                   `protobuf:"bytes,4,opt,name=team_invitation_token,json=teamInvitationToken,proto3" json:"team_invitation_token,omitempty"`
-	Locale              string                   `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`
-	TeamDisplayName     string                   `protobuf:"bytes,6,opt,name=team_display_name,json=teamDisplayName,proto3" json:"team_display_name,omitempty"`
-	SignupInviteCode    string                   `protobuf:"bytes,7,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
-	AcceptedAgreements  []*AcceptedLegalDocument `protobuf:"bytes,8,rep,name=accepted_agreements,json=acceptedAgreements,proto3" json:"accepted_agreements,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                 protoimpl.MessageState   `protogen:"open.v1"`
+	Email                 string                   `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	Password              string                   `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	DisplayName           string                   `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	TenantInvitationToken string                   `protobuf:"bytes,4,opt,name=tenant_invitation_token,json=tenantInvitationToken,proto3" json:"tenant_invitation_token,omitempty"`
+	Locale                string                   `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`
+	TenantDisplayName     string                   `protobuf:"bytes,6,opt,name=tenant_display_name,json=tenantDisplayName,proto3" json:"tenant_display_name,omitempty"`
+	SignupInviteCode      string                   `protobuf:"bytes,7,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
+	AcceptedAgreements    []*AcceptedLegalDocument `protobuf:"bytes,8,rep,name=accepted_agreements,json=acceptedAgreements,proto3" json:"accepted_agreements,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RegisterWithPasswordRequest) Reset() {
@@ -384,9 +384,9 @@ func (x *RegisterWithPasswordRequest) GetDisplayName() string {
 	return ""
 }
 
-func (x *RegisterWithPasswordRequest) GetTeamInvitationToken() string {
+func (x *RegisterWithPasswordRequest) GetTenantInvitationToken() string {
 	if x != nil {
-		return x.TeamInvitationToken
+		return x.TenantInvitationToken
 	}
 	return ""
 }
@@ -398,9 +398,9 @@ func (x *RegisterWithPasswordRequest) GetLocale() string {
 	return ""
 }
 
-func (x *RegisterWithPasswordRequest) GetTeamDisplayName() string {
+func (x *RegisterWithPasswordRequest) GetTenantDisplayName() string {
 	if x != nil {
-		return x.TeamDisplayName
+		return x.TenantDisplayName
 	}
 	return ""
 }
@@ -420,13 +420,13 @@ func (x *RegisterWithPasswordRequest) GetAcceptedAgreements() []*AcceptedLegalDo
 }
 
 type RegisterWithPasswordResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RegisterWithPasswordResponse) Reset() {
@@ -473,16 +473,16 @@ func (x *RegisterWithPasswordResponse) GetUser() *User {
 	return nil
 }
 
-func (x *RegisterWithPasswordResponse) GetTeams() []*TeamMembership {
+func (x *RegisterWithPasswordResponse) GetTenants() []*TenantMembership {
 	if x != nil {
-		return x.Teams
+		return x.Tenants
 	}
 	return nil
 }
 
-func (x *RegisterWithPasswordResponse) GetActiveTeamId() string {
+func (x *RegisterWithPasswordResponse) GetActiveTenantId() string {
 	if x != nil {
-		return x.ActiveTeamId
+		return x.ActiveTenantId
 	}
 	return ""
 }
@@ -540,15 +540,15 @@ func (x *LoginWithPasswordRequest) GetPassword() string {
 }
 
 type LoginWithPasswordResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
-	MfaTicket     string                 `protobuf:"bytes,5,opt,name=mfa_ticket,json=mfaTicket,proto3" json:"mfa_ticket,omitempty"`
-	MfaMethods    []string               `protobuf:"bytes,6,rep,name=mfa_methods,json=mfaMethods,proto3" json:"mfa_methods,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	MfaTicket      string                 `protobuf:"bytes,5,opt,name=mfa_ticket,json=mfaTicket,proto3" json:"mfa_ticket,omitempty"`
+	MfaMethods     []string               `protobuf:"bytes,6,rep,name=mfa_methods,json=mfaMethods,proto3" json:"mfa_methods,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *LoginWithPasswordResponse) Reset() {
@@ -595,16 +595,16 @@ func (x *LoginWithPasswordResponse) GetUser() *User {
 	return nil
 }
 
-func (x *LoginWithPasswordResponse) GetTeams() []*TeamMembership {
+func (x *LoginWithPasswordResponse) GetTenants() []*TenantMembership {
 	if x != nil {
-		return x.Teams
+		return x.Tenants
 	}
 	return nil
 }
 
-func (x *LoginWithPasswordResponse) GetActiveTeamId() string {
+func (x *LoginWithPasswordResponse) GetActiveTenantId() string {
 	if x != nil {
-		return x.ActiveTeamId
+		return x.ActiveTenantId
 	}
 	return ""
 }
@@ -764,13 +764,13 @@ func (x *FinishPasskeyLoginRequest) GetCredentialAssertionResponseJson() string 
 }
 
 type FinishPasskeyLoginResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *FinishPasskeyLoginResponse) Reset() {
@@ -817,16 +817,16 @@ func (x *FinishPasskeyLoginResponse) GetUser() *User {
 	return nil
 }
 
-func (x *FinishPasskeyLoginResponse) GetTeams() []*TeamMembership {
+func (x *FinishPasskeyLoginResponse) GetTenants() []*TenantMembership {
 	if x != nil {
-		return x.Teams
+		return x.Tenants
 	}
 	return nil
 }
 
-func (x *FinishPasskeyLoginResponse) GetActiveTeamId() string {
+func (x *FinishPasskeyLoginResponse) GetActiveTenantId() string {
 	if x != nil {
-		return x.ActiveTeamId
+		return x.ActiveTenantId
 	}
 	return ""
 }
@@ -895,8 +895,8 @@ type VerifyMFAChallengeResponse struct {
 	state                  protoimpl.MessageState `protogen:"open.v1"`
 	Outcome                AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
 	User                   *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams                  []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId           string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
+	Tenants                []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId         string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
 	RecoveryCodesRemaining int32                  `protobuf:"varint,6,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3" json:"recovery_codes_remaining,omitempty"`
 	UsedRecoveryCode       bool                   `protobuf:"varint,7,opt,name=used_recovery_code,json=usedRecoveryCode,proto3" json:"used_recovery_code,omitempty"`
 	unknownFields          protoimpl.UnknownFields
@@ -947,16 +947,16 @@ func (x *VerifyMFAChallengeResponse) GetUser() *User {
 	return nil
 }
 
-func (x *VerifyMFAChallengeResponse) GetTeams() []*TeamMembership {
+func (x *VerifyMFAChallengeResponse) GetTenants() []*TenantMembership {
 	if x != nil {
-		return x.Teams
+		return x.Tenants
 	}
 	return nil
 }
 
-func (x *VerifyMFAChallengeResponse) GetActiveTeamId() string {
+func (x *VerifyMFAChallengeResponse) GetActiveTenantId() string {
 	if x != nil {
-		return x.ActiveTeamId
+		return x.ActiveTenantId
 	}
 	return ""
 }
@@ -1132,13 +1132,13 @@ func (x *FinishPasskeyMFAChallengeRequest) GetAssertionJson() string {
 }
 
 type FinishPasskeyMFAChallengeResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *FinishPasskeyMFAChallengeResponse) Reset() {
@@ -1185,16 +1185,16 @@ func (x *FinishPasskeyMFAChallengeResponse) GetUser() *User {
 	return nil
 }
 
-func (x *FinishPasskeyMFAChallengeResponse) GetTeams() []*TeamMembership {
+func (x *FinishPasskeyMFAChallengeResponse) GetTenants() []*TenantMembership {
 	if x != nil {
-		return x.Teams
+		return x.Tenants
 	}
 	return nil
 }
 
-func (x *FinishPasskeyMFAChallengeResponse) GetActiveTeamId() string {
+func (x *FinishPasskeyMFAChallengeResponse) GetActiveTenantId() string {
 	if x != nil {
-		return x.ActiveTeamId
+		return x.ActiveTenantId
 	}
 	return ""
 }
@@ -1272,12 +1272,12 @@ func (*LogoutResponse) Descriptor() ([]byte, []int) {
 }
 
 type StartDeviceAuthorizationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ClientName    string                 `protobuf:"bytes,1,opt,name=client_name,json=clientName,proto3" json:"client_name,omitempty"`
-	Scopes        []string               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
-	ScopedTeamId  string                 `protobuf:"bytes,3,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ClientName     string                 `protobuf:"bytes,1,opt,name=client_name,json=clientName,proto3" json:"client_name,omitempty"`
+	Scopes         []string               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	ScopedTenantId string                 `protobuf:"bytes,3,opt,name=scoped_tenant_id,json=scopedTenantId,proto3" json:"scoped_tenant_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *StartDeviceAuthorizationRequest) Reset() {
@@ -1324,9 +1324,9 @@ func (x *StartDeviceAuthorizationRequest) GetScopes() []string {
 	return nil
 }
 
-func (x *StartDeviceAuthorizationRequest) GetScopedTeamId() string {
+func (x *StartDeviceAuthorizationRequest) GetScopedTenantId() string {
 	if x != nil {
-		return x.ScopedTeamId
+		return x.ScopedTenantId
 	}
 	return ""
 }
@@ -1463,7 +1463,7 @@ type InspectDeviceAuthorizationResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ClientName      string                 `protobuf:"bytes,1,opt,name=client_name,json=clientName,proto3" json:"client_name,omitempty"`
 	RequestedScopes []string               `protobuf:"bytes,2,rep,name=requested_scopes,json=requestedScopes,proto3" json:"requested_scopes,omitempty"`
-	ScopedTeamId    string                 `protobuf:"bytes,3,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
+	ScopedTenantId  string                 `protobuf:"bytes,3,opt,name=scoped_tenant_id,json=scopedTenantId,proto3" json:"scoped_tenant_id,omitempty"`
 	ExpiresAt       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -1513,9 +1513,9 @@ func (x *InspectDeviceAuthorizationResponse) GetRequestedScopes() []string {
 	return nil
 }
 
-func (x *InspectDeviceAuthorizationResponse) GetScopedTeamId() string {
+func (x *InspectDeviceAuthorizationResponse) GetScopedTenantId() string {
 	if x != nil {
-		return x.ScopedTeamId
+		return x.ScopedTenantId
 	}
 	return ""
 }
@@ -1528,11 +1528,11 @@ func (x *InspectDeviceAuthorizationResponse) GetExpiresAt() *timestamppb.Timesta
 }
 
 type ApproveDeviceAuthorizationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserCode      string                 `protobuf:"bytes,1,opt,name=user_code,json=userCode,proto3" json:"user_code,omitempty"`
-	ScopedTeamId  string                 `protobuf:"bytes,2,opt,name=scoped_team_id,json=scopedTeamId,proto3" json:"scoped_team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	UserCode       string                 `protobuf:"bytes,1,opt,name=user_code,json=userCode,proto3" json:"user_code,omitempty"`
+	ScopedTenantId string                 `protobuf:"bytes,2,opt,name=scoped_tenant_id,json=scopedTenantId,proto3" json:"scoped_tenant_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ApproveDeviceAuthorizationRequest) Reset() {
@@ -1572,9 +1572,9 @@ func (x *ApproveDeviceAuthorizationRequest) GetUserCode() string {
 	return ""
 }
 
-func (x *ApproveDeviceAuthorizationRequest) GetScopedTeamId() string {
+func (x *ApproveDeviceAuthorizationRequest) GetScopedTenantId() string {
 	if x != nil {
-		return x.ScopedTeamId
+		return x.ScopedTenantId
 	}
 	return ""
 }
@@ -1890,7 +1890,7 @@ func (x *GetPendingSignupResponse) GetPendingSignup() *PendingSignup {
 type CompleteSignupRequest struct {
 	state              protoimpl.MessageState   `protogen:"open.v1"`
 	DisplayName        string                   `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	TeamDisplayName    string                   `protobuf:"bytes,2,opt,name=team_display_name,json=teamDisplayName,proto3" json:"team_display_name,omitempty"`
+	TenantDisplayName  string                   `protobuf:"bytes,2,opt,name=tenant_display_name,json=tenantDisplayName,proto3" json:"tenant_display_name,omitempty"`
 	Locale             string                   `protobuf:"bytes,3,opt,name=locale,proto3" json:"locale,omitempty"`
 	AcceptedAgreements []*AcceptedLegalDocument `protobuf:"bytes,4,rep,name=accepted_agreements,json=acceptedAgreements,proto3" json:"accepted_agreements,omitempty"`
 	unknownFields      protoimpl.UnknownFields
@@ -1934,9 +1934,9 @@ func (x *CompleteSignupRequest) GetDisplayName() string {
 	return ""
 }
 
-func (x *CompleteSignupRequest) GetTeamDisplayName() string {
+func (x *CompleteSignupRequest) GetTenantDisplayName() string {
 	if x != nil {
-		return x.TeamDisplayName
+		return x.TenantDisplayName
 	}
 	return ""
 }
@@ -1956,14 +1956,14 @@ func (x *CompleteSignupRequest) GetAcceptedAgreements() []*AcceptedLegalDocument
 }
 
 type CompleteSignupResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	Teams         []*TeamMembership      `protobuf:"bytes,3,rep,name=teams,proto3" json:"teams,omitempty"`
-	ActiveTeamId  string                 `protobuf:"bytes,4,opt,name=active_team_id,json=activeTeamId,proto3" json:"active_team_id,omitempty"`
-	ReturnTo      string                 `protobuf:"bytes,5,opt,name=return_to,json=returnTo,proto3" json:"return_to,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	ReturnTo       string                 `protobuf:"bytes,5,opt,name=return_to,json=returnTo,proto3" json:"return_to,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CompleteSignupResponse) Reset() {
@@ -2010,16 +2010,16 @@ func (x *CompleteSignupResponse) GetUser() *User {
 	return nil
 }
 
-func (x *CompleteSignupResponse) GetTeams() []*TeamMembership {
+func (x *CompleteSignupResponse) GetTenants() []*TenantMembership {
 	if x != nil {
-		return x.Teams
+		return x.Tenants
 	}
 	return nil
 }
 
-func (x *CompleteSignupResponse) GetActiveTeamId() string {
+func (x *CompleteSignupResponse) GetActiveTenantId() string {
 	if x != nil {
-		return x.ActiveTeamId
+		return x.ActiveTenantId
 	}
 	return ""
 }
@@ -2107,55 +2107,55 @@ var File_memoh_iam_v1_auth_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\n" +
-	"\x17memoh/iam/v1/auth.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\"\xa5\x01\n" +
+	"\x17memoh/iam/v1/auth.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\"\xa9\x01\n" +
 	"\x13SendEmailOTPRequest\x12\x14\n" +
-	"\x05email\x18\x01 \x01(\tR\x05email\x122\n" +
-	"\x15team_invitation_token\x18\x02 \x01(\tR\x13teamInvitationToken\x12\x16\n" +
+	"\x05email\x18\x01 \x01(\tR\x05email\x126\n" +
+	"\x17tenant_invitation_token\x18\x02 \x01(\tR\x15tenantInvitationToken\x12\x16\n" +
 	"\x06locale\x18\x03 \x01(\tR\x06locale\x12,\n" +
 	"\x12signup_invite_code\x18\x04 \x01(\tR\x10signupInviteCode\"t\n" +
 	"\x14SendEmailOTPResponse\x12!\n" +
 	"\fchallenge_id\x18\x01 \x01(\tR\vchallengeId\x129\n" +
 	"\n" +
-	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x9e\x02\n" +
+	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xa6\x02\n" +
 	"\x15VerifyEmailOTPRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12!\n" +
 	"\fchallenge_id\x18\x02 \x01(\tR\vchallengeId\x12\x12\n" +
-	"\x04code\x18\x03 \x01(\tR\x04code\x122\n" +
-	"\x15team_invitation_token\x18\x04 \x01(\tR\x13teamInvitationToken\x12*\n" +
-	"\x11user_display_name\x18\x05 \x01(\tR\x0fuserDisplayName\x12*\n" +
-	"\x11team_display_name\x18\x06 \x01(\tR\x0fteamDisplayName\x12,\n" +
-	"\x12signup_invite_code\x18\a \x01(\tR\x10signupInviteCode\"\x8f\x02\n" +
+	"\x04code\x18\x03 \x01(\tR\x04code\x126\n" +
+	"\x17tenant_invitation_token\x18\x04 \x01(\tR\x15tenantInvitationToken\x12*\n" +
+	"\x11user_display_name\x18\x05 \x01(\tR\x0fuserDisplayName\x12.\n" +
+	"\x13tenant_display_name\x18\x06 \x01(\tR\x11tenantDisplayName\x12,\n" +
+	"\x12signup_invite_code\x18\a \x01(\tR\x10signupInviteCode\"\x99\x02\n" +
 	"\x16VerifyEmailOTPResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
-	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\x12\x1d\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\x12\x1d\n" +
 	"\n" +
 	"mfa_ticket\x18\x05 \x01(\tR\tmfaTicket\x12\x1f\n" +
 	"\vmfa_methods\x18\x06 \x03(\tR\n" +
-	"mfaMethods\"\xee\x02\n" +
+	"mfaMethods\"\xf6\x02\n" +
 	"\x1bRegisterWithPasswordRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x12!\n" +
-	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x122\n" +
-	"\x15team_invitation_token\x18\x04 \x01(\tR\x13teamInvitationToken\x12\x16\n" +
-	"\x06locale\x18\x05 \x01(\tR\x06locale\x12*\n" +
-	"\x11team_display_name\x18\x06 \x01(\tR\x0fteamDisplayName\x12,\n" +
+	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x126\n" +
+	"\x17tenant_invitation_token\x18\x04 \x01(\tR\x15tenantInvitationToken\x12\x16\n" +
+	"\x06locale\x18\x05 \x01(\tR\x06locale\x12.\n" +
+	"\x13tenant_display_name\x18\x06 \x01(\tR\x11tenantDisplayName\x12,\n" +
 	"\x12signup_invite_code\x18\a \x01(\tR\x10signupInviteCode\x12T\n" +
-	"\x13accepted_agreements\x18\b \x03(\v2#.memoh.iam.v1.AcceptedLegalDocumentR\x12acceptedAgreements\"\xd5\x01\n" +
+	"\x13accepted_agreements\x18\b \x03(\v2#.memoh.iam.v1.AcceptedLegalDocumentR\x12acceptedAgreements\"\xdf\x01\n" +
 	"\x1cRegisterWithPasswordResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
-	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\"L\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\"L\n" +
 	"\x18LoginWithPasswordRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
-	"\bpassword\x18\x02 \x01(\tR\bpassword\"\x92\x02\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\"\x9c\x02\n" +
 	"\x19LoginWithPasswordResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
-	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\x12\x1d\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\x12\x1d\n" +
 	"\n" +
 	"mfa_ticket\x18\x05 \x01(\tR\tmfaTicket\x12\x1f\n" +
 	"\vmfa_methods\x18\x06 \x03(\tR\n" +
@@ -2166,22 +2166,22 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\foptions_json\x18\x02 \x01(\tR\voptionsJson\"\x8b\x01\n" +
 	"\x19FinishPasskeyLoginRequest\x12!\n" +
 	"\fchallenge_id\x18\x01 \x01(\tR\vchallengeId\x12K\n" +
-	"\"credential_assertion_response_json\x18\x02 \x01(\tR\x1fcredentialAssertionResponseJson\"\xd3\x01\n" +
+	"\"credential_assertion_response_json\x18\x02 \x01(\tR\x1fcredentialAssertionResponseJson\"\xdd\x01\n" +
 	"\x1aFinishPasskeyLoginResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
-	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\"|\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\"|\n" +
 	"\x19VerifyMFAChallengeRequest\x12\x1d\n" +
 	"\n" +
 	"mfa_ticket\x18\x01 \x01(\tR\tmfaTicket\x12\x1b\n" +
 	"\ttotp_code\x18\x02 \x01(\tR\btotpCode\x12#\n" +
-	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\xbb\x02\n" +
+	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\xc5\x02\n" +
 	"\x1aVerifyMFAChallengeResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
-	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\x128\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\x128\n" +
 	"\x18recovery_codes_remaining\x18\x06 \x01(\x05R\x16recoveryCodesRemaining\x12,\n" +
 	"\x12used_recovery_code\x18\a \x01(\bR\x10usedRecoveryCode\"@\n" +
 	"\x1fBeginPasskeyMFAChallengeRequest\x12\x1d\n" +
@@ -2194,19 +2194,19 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\n" +
 	"mfa_ticket\x18\x01 \x01(\tR\tmfaTicket\x12!\n" +
 	"\fchallenge_id\x18\x02 \x01(\tR\vchallengeId\x12%\n" +
-	"\x0eassertion_json\x18\x03 \x01(\tR\rassertionJson\"\xda\x01\n" +
+	"\x0eassertion_json\x18\x03 \x01(\tR\rassertionJson\"\xe4\x01\n" +
 	"!FinishPasskeyMFAChallengeResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
-	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\"\x0f\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\"\x0f\n" +
 	"\rLogoutRequest\"\x10\n" +
-	"\x0eLogoutResponse\"\x80\x01\n" +
+	"\x0eLogoutResponse\"\x84\x01\n" +
 	"\x1fStartDeviceAuthorizationRequest\x12\x1f\n" +
 	"\vclient_name\x18\x01 \x01(\tR\n" +
 	"clientName\x12\x16\n" +
-	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x12$\n" +
-	"\x0escoped_team_id\x18\x03 \x01(\tR\fscopedTeamId\"\x82\x02\n" +
+	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x12(\n" +
+	"\x10scoped_tenant_id\x18\x03 \x01(\tR\x0escopedTenantId\"\x82\x02\n" +
 	" StartDeviceAuthorizationResponse\x12\x1f\n" +
 	"\vdevice_code\x18\x01 \x01(\tR\n" +
 	"deviceCode\x12\x1b\n" +
@@ -2217,17 +2217,17 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"expires_in\x18\x05 \x01(\x05R\texpiresIn\x12\x1a\n" +
 	"\binterval\x18\x06 \x01(\x05R\binterval\"@\n" +
 	"!InspectDeviceAuthorizationRequest\x12\x1b\n" +
-	"\tuser_code\x18\x01 \x01(\tR\buserCode\"\xd1\x01\n" +
+	"\tuser_code\x18\x01 \x01(\tR\buserCode\"\xd5\x01\n" +
 	"\"InspectDeviceAuthorizationResponse\x12\x1f\n" +
 	"\vclient_name\x18\x01 \x01(\tR\n" +
 	"clientName\x12)\n" +
-	"\x10requested_scopes\x18\x02 \x03(\tR\x0frequestedScopes\x12$\n" +
-	"\x0escoped_team_id\x18\x03 \x01(\tR\fscopedTeamId\x129\n" +
+	"\x10requested_scopes\x18\x02 \x03(\tR\x0frequestedScopes\x12(\n" +
+	"\x10scoped_tenant_id\x18\x03 \x01(\tR\x0escopedTenantId\x129\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"f\n" +
+	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"j\n" +
 	"!ApproveDeviceAuthorizationRequest\x12\x1b\n" +
-	"\tuser_code\x18\x01 \x01(\tR\buserCode\x12$\n" +
-	"\x0escoped_team_id\x18\x02 \x01(\tR\fscopedTeamId\"$\n" +
+	"\tuser_code\x18\x01 \x01(\tR\buserCode\x12(\n" +
+	"\x10scoped_tenant_id\x18\x02 \x01(\tR\x0escopedTenantId\"$\n" +
 	"\"ApproveDeviceAuthorizationResponse\"=\n" +
 	"\x1eDenyDeviceAuthorizationRequest\x12\x1b\n" +
 	"\tuser_code\x18\x01 \x01(\tR\buserCode\"!\n" +
@@ -2244,17 +2244,17 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\x03pat\x18\x04 \x01(\v2!.memoh.iam.v1.PersonalAccessTokenR\x03pat\"\x19\n" +
 	"\x17GetPendingSignupRequest\"^\n" +
 	"\x18GetPendingSignupResponse\x12B\n" +
-	"\x0epending_signup\x18\x01 \x01(\v2\x1b.memoh.iam.v1.PendingSignupR\rpendingSignup\"\xd4\x01\n" +
+	"\x0epending_signup\x18\x01 \x01(\v2\x1b.memoh.iam.v1.PendingSignupR\rpendingSignup\"\xd8\x01\n" +
 	"\x15CompleteSignupRequest\x12!\n" +
-	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12*\n" +
-	"\x11team_display_name\x18\x02 \x01(\tR\x0fteamDisplayName\x12\x16\n" +
+	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12.\n" +
+	"\x13tenant_display_name\x18\x02 \x01(\tR\x11tenantDisplayName\x12\x16\n" +
 	"\x06locale\x18\x03 \x01(\tR\x06locale\x12T\n" +
-	"\x13accepted_agreements\x18\x04 \x03(\v2#.memoh.iam.v1.AcceptedLegalDocumentR\x12acceptedAgreements\"\xec\x01\n" +
+	"\x13accepted_agreements\x18\x04 \x03(\v2#.memoh.iam.v1.AcceptedLegalDocumentR\x12acceptedAgreements\"\xf6\x01\n" +
 	"\x16CompleteSignupResponse\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x122\n" +
-	"\x05teams\x18\x03 \x03(\v2\x1c.memoh.iam.v1.TeamMembershipR\x05teams\x12$\n" +
-	"\x0eactive_team_id\x18\x04 \x01(\tR\factiveTeamId\x12\x1b\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\x12\x1b\n" +
 	"\treturn_to\x18\x05 \x01(\tR\breturnTo\"\x1c\n" +
 	"\x1aCancelPendingSignupRequest\"\x1d\n" +
 	"\x1bCancelPendingSignupResponse2\xe7\x10\n" +
@@ -2333,7 +2333,7 @@ var file_memoh_iam_v1_auth_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil),              // 36: google.protobuf.Timestamp
 	(AuthOutcome)(0),                           // 37: memoh.iam.v1.AuthOutcome
 	(*User)(nil),                               // 38: memoh.iam.v1.User
-	(*TeamMembership)(nil),                     // 39: memoh.iam.v1.TeamMembership
+	(*TenantMembership)(nil),                   // 39: memoh.iam.v1.TenantMembership
 	(*AcceptedLegalDocument)(nil),              // 40: memoh.iam.v1.AcceptedLegalDocument
 	(*PersonalAccessToken)(nil),                // 41: memoh.iam.v1.PersonalAccessToken
 	(*PendingSignup)(nil),                      // 42: memoh.iam.v1.PendingSignup
@@ -2342,23 +2342,23 @@ var file_memoh_iam_v1_auth_proto_depIdxs = []int32{
 	36, // 0: memoh.iam.v1.SendEmailOTPResponse.expires_at:type_name -> google.protobuf.Timestamp
 	37, // 1: memoh.iam.v1.VerifyEmailOTPResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
 	38, // 2: memoh.iam.v1.VerifyEmailOTPResponse.user:type_name -> memoh.iam.v1.User
-	39, // 3: memoh.iam.v1.VerifyEmailOTPResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	39, // 3: memoh.iam.v1.VerifyEmailOTPResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
 	40, // 4: memoh.iam.v1.RegisterWithPasswordRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
 	37, // 5: memoh.iam.v1.RegisterWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
 	38, // 6: memoh.iam.v1.RegisterWithPasswordResponse.user:type_name -> memoh.iam.v1.User
-	39, // 7: memoh.iam.v1.RegisterWithPasswordResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	39, // 7: memoh.iam.v1.RegisterWithPasswordResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
 	37, // 8: memoh.iam.v1.LoginWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
 	38, // 9: memoh.iam.v1.LoginWithPasswordResponse.user:type_name -> memoh.iam.v1.User
-	39, // 10: memoh.iam.v1.LoginWithPasswordResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	39, // 10: memoh.iam.v1.LoginWithPasswordResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
 	37, // 11: memoh.iam.v1.FinishPasskeyLoginResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
 	38, // 12: memoh.iam.v1.FinishPasskeyLoginResponse.user:type_name -> memoh.iam.v1.User
-	39, // 13: memoh.iam.v1.FinishPasskeyLoginResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	39, // 13: memoh.iam.v1.FinishPasskeyLoginResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
 	37, // 14: memoh.iam.v1.VerifyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
 	38, // 15: memoh.iam.v1.VerifyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
-	39, // 16: memoh.iam.v1.VerifyMFAChallengeResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	39, // 16: memoh.iam.v1.VerifyMFAChallengeResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
 	37, // 17: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
 	38, // 18: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
-	39, // 19: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	39, // 19: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
 	36, // 20: memoh.iam.v1.InspectDeviceAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
 	36, // 21: memoh.iam.v1.PollDeviceTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
 	41, // 22: memoh.iam.v1.PollDeviceTokenResponse.pat:type_name -> memoh.iam.v1.PersonalAccessToken
@@ -2366,7 +2366,7 @@ var file_memoh_iam_v1_auth_proto_depIdxs = []int32{
 	40, // 24: memoh.iam.v1.CompleteSignupRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
 	37, // 25: memoh.iam.v1.CompleteSignupResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
 	38, // 26: memoh.iam.v1.CompleteSignupResponse.user:type_name -> memoh.iam.v1.User
-	39, // 27: memoh.iam.v1.CompleteSignupResponse.teams:type_name -> memoh.iam.v1.TeamMembership
+	39, // 27: memoh.iam.v1.CompleteSignupResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
 	0,  // 28: memoh.iam.v1.AuthService.SendEmailOTP:input_type -> memoh.iam.v1.SendEmailOTPRequest
 	2,  // 29: memoh.iam.v1.AuthService.VerifyEmailOTP:input_type -> memoh.iam.v1.VerifyEmailOTPRequest
 	4,  // 30: memoh.iam.v1.AuthService.RegisterWithPassword:input_type -> memoh.iam.v1.RegisterWithPasswordRequest

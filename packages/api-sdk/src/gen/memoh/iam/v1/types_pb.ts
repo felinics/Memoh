@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/v1/types.proto.
  */
 export const file_memoh_iam_v1_types: GenFile = /*@__PURE__*/
-  fileDesc("ChhtZW1vaC9pYW0vdjEvdHlwZXMucHJvdG8SDG1lbW9oLmlhbS52MSKHAQoEVXNlchIKCgJpZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGbG9jYWxlGAUgASgJEg4KBnN0YXR1cxgGIAEoCSKBAgoEVGVhbRIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEhQKDGRpc3BsYXlfbmFtZRgDIAEoCRISCgpjcmVhdGVkX2J5GAQgASgJEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnN0YXR1cxgGIAEoCRIwCgxkZWxldGVfYWZ0ZXIYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXN1c3BlbmRlZBgIIAEoCBIwCgxzdXNwZW5kZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqUBCgpUZWFtTWVtYmVyEg8KB3RlYW1faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRyb2xlGAMgASgJEi0KCWpvaW5lZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZW1haWwYBSABKAkSFAoMZGlzcGxheV9uYW1lGAYgASgJEhMKC3VzZXJfc3RhdHVzGAcgASgJIlwKDlRlYW1NZW1iZXJzaGlwEiAKBHRlYW0YASABKAsyEi5tZW1vaC5pYW0udjEuVGVhbRIoCgZtZW1iZXIYAiABKAsyGC5tZW1vaC5pYW0udjEuVGVhbU1lbWJlciLqAQoHU2Vzc2lvbhIKCgJpZBgBIAEoCRIaChJ1c2VyX2FnZW50X3N1bW1hcnkYAiABKAkSEQoJaXBfbWFza2VkGAMgASgJEi4KCmNyZWF0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3Rfc2Vlbl9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKaXNfY3VycmVudBgHIAEoCCK4AQoHUGFzc2tleRIKCgJpZBgBIAEoCRIQCghuaWNrbmFtZRgCIAEoCRIuCgpjcmVhdGVkX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxsYXN0X3VzZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2JhY2t1cF9lbGlnaWJsZRgFIAEoCBIUCgxiYWNrdXBfc3RhdGUYBiABKAgi1AIKDlRlYW1JbnZpdGF0aW9uEgoKAmlkGAEgASgJEg8KB3RlYW1faWQYAiABKAkSDQoFZW1haWwYAyABKAkSDAoEcm9sZRgEIAEoCRIaChJpbnZpdGVkX2J5X3VzZXJfaWQYBSABKAkSDgoGc3RhdHVzGAYgASgJEi4KCmV4cGlyZXNfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhsKE2FjY2VwdGVkX2J5X3VzZXJfaWQYCCABKAkSLwoLYWNjZXB0ZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYCyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpoDCgpUZWFtQVBJS2V5EgoKAmlkGAEgASgJEg8KB3RlYW1faWQYAiABKAkSDAoEbmFtZRgDIAEoCRISCgprZXlfcHJlZml4GAQgASgJEg4KBnNjb3BlcxgFIAMoCRITCgtlbnZpcm9ubWVudBgGIAEoCRIaChJjcmVhdGVkX2J5X3VzZXJfaWQYByABKAkSLgoKZXhwaXJlc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZ3JhY2VfZW5kc19hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPcm90YXRlZF9mcm9tX2lkGAogASgJEjAKDGxhc3RfdXNlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAioQMKE1BlcnNvbmFsQWNjZXNzVG9rZW4SCgoCaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEhQKDHRva2VuX3ByZWZpeBgEIAEoCRIOCgZzY29wZXMYBSADKAkSFgoOc2NvcGVkX3RlYW1faWQYBiABKAkSEwoLZW52aXJvbm1lbnQYByABKAkSLgoKZXhwaXJlc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZ3JhY2VfZW5kc19hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPcm90YXRlZF9mcm9tX2lkGAogASgJEjAKDGxhc3RfdXNlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAipwEKDU9BdXRoSWRlbnRpdHkSCgoCaWQYASABKAkSEAoIcHJvdmlkZXIYAiABKAkSFgoOcHJvdmlkZXJfZW1haWwYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF91c2VkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCL5AQoSUGVuZGluZ0VtYWlsQ2hhbmdlEhIKCnJlcXVlc3RfaWQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEi4KCmV4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAxAESgQIBBAFSgQIBRAGUhpyZXF1aXJlc19vbGRfZW1haWxfY29uZmlybVIWb2xkX2VtYWlsX2NvbmZpcm1lZF9hdFIWbmV3X2VtYWlsX2NvbmZpcm1lZF9hdCI7Cg1MZWdhbERvY3VtZW50EgwKBHR5cGUYASABKAkSDwoHdmVyc2lvbhgCIAEoCRILCgN1cmwYAyABKAkiNgoVQWNjZXB0ZWRMZWdhbERvY3VtZW50EgwKBHR5cGUYASABKAkSDwoHdmVyc2lvbhgCIAEoCSL8AgoNUGVuZGluZ1NpZ251cBINCgVlbWFpbBgBIAEoCRITCgthdXRoX21ldGhvZBgCIAEoCRIWCg5vYXV0aF9wcm92aWRlchgDIAEoCRIeChZzdWdnZXN0ZWRfZGlzcGxheV9uYW1lGAQgASgJEhsKE3N1Z2dlc3RlZF90ZWFtX25hbWUYBSABKAkSLwoJdGVhbV9tb2RlGAYgASgOMhwubWVtb2guaWFtLnYxLlNpZ251cFRlYW1Nb2RlEhkKEWludml0ZWRfdGVhbV9uYW1lGAcgASgJEhQKDGludml0ZWRfcm9sZRgIIAEoCRIOCgZsb2NhbGUYCSABKAkSEQoJcmV0dXJuX3RvGAogASgJEj0KGHJlcXVpcmVkX2xlZ2FsX2RvY3VtZW50cxgLIAMoCzIbLm1lbW9oLmlhbS52MS5MZWdhbERvY3VtZW50Ei4KCmV4cGlyZXNfYXQYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKtIBCgtBdXRoT3V0Y29tZRIcChhBVVRIX09VVENPTUVfVU5TUEVDSUZJRUQQABIeChpBVVRIX09VVENPTUVfQVVUSEVOVElDQVRFRBABEiIKHkFVVEhfT1VUQ09NRV9XQUlUTElTVF9SRVFVSVJFRBACEiAKHEFVVEhfT1VUQ09NRV9JTlZJVEVfUkVRVUlSRUQQAxIdChlBVVRIX09VVENPTUVfTUZBX1JFUVVJUkVEEAQSIAocQVVUSF9PVVRDT01FX1NJR05VUF9SRVFVSVJFRBAFKpABChZJbnZpdGF0aW9uRGVsaXZlcnlNb2RlEigKJElOVklUQVRJT05fREVMSVZFUllfTU9ERV9VTlNQRUNJRklFRBAAEiIKHklOVklUQVRJT05fREVMSVZFUllfTU9ERV9FTUFJTBABEigKJElOVklUQVRJT05fREVMSVZFUllfTU9ERV9NQU5VQUxfTElOSxACKtEBCg5TaWdudXBUZWFtTW9kZRIgChxTSUdOVVBfVEVBTV9NT0RFX1VOU1BFQ0lGSUVEEAASJAogU0lHTlVQX1RFQU1fTU9ERV9DUkVBVEVfUEVSU09OQUwQARImCiJTSUdOVVBfVEVBTV9NT0RFX0pPSU5fSU5WSVRFRF9URUFNEAISJwojU0lHTlVQX1RFQU1fTU9ERV9CT09UU1RSQVBfSU5TVEFOQ0UQAxImCiJTSUdOVVBfVEVBTV9NT0RFX0pPSU5fREVGQVVMVF9URUFNEARCPFo6Z2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2lhbS92MTtpYW12MWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("ChhtZW1vaC9pYW0vdjEvdHlwZXMucHJvdG8SDG1lbW9oLmlhbS52MSKHAQoEVXNlchIKCgJpZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGbG9jYWxlGAUgASgJEg4KBnN0YXR1cxgGIAEoCSKDAgoGVGVuYW50EgoKAmlkGAEgASgJEgwKBHNsdWcYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJEhIKCmNyZWF0ZWRfYnkYBCABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGc3RhdHVzGAYgASgJEjAKDGRlbGV0ZV9hZnRlchgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJc3VzcGVuZGVkGAggASgIEjAKDHN1c3BlbmRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiqQEKDFRlbmFudE1lbWJlchIRCgl0ZW5hbnRfaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRyb2xlGAMgASgJEi0KCWpvaW5lZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZW1haWwYBSABKAkSFAoMZGlzcGxheV9uYW1lGAYgASgJEhMKC3VzZXJfc3RhdHVzGAcgASgJImQKEFRlbmFudE1lbWJlcnNoaXASJAoGdGVuYW50GAEgASgLMhQubWVtb2guaWFtLnYxLlRlbmFudBIqCgZtZW1iZXIYAiABKAsyGi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyIuoBCgdTZXNzaW9uEgoKAmlkGAEgASgJEhoKEnVzZXJfYWdlbnRfc3VtbWFyeRgCIAEoCRIRCglpcF9tYXNrZWQYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF9zZWVuX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgppc19jdXJyZW50GAcgASgIIrgBCgdQYXNza2V5EgoKAmlkGAEgASgJEhAKCG5pY2tuYW1lGAIgASgJEi4KCmNyZWF0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3RfdXNlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPYmFja3VwX2VsaWdpYmxlGAUgASgIEhQKDGJhY2t1cF9zdGF0ZRgGIAEoCCLYAgoQVGVuYW50SW52aXRhdGlvbhIKCgJpZBgBIAEoCRIRCgl0ZW5hbnRfaWQYAiABKAkSDQoFZW1haWwYAyABKAkSDAoEcm9sZRgEIAEoCRIaChJpbnZpdGVkX2J5X3VzZXJfaWQYBSABKAkSDgoGc3RhdHVzGAYgASgJEi4KCmV4cGlyZXNfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhsKE2FjY2VwdGVkX2J5X3VzZXJfaWQYCCABKAkSLwoLYWNjZXB0ZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYCyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIp4DCgxUZW5hbnRBUElLZXkSCgoCaWQYASABKAkSEQoJdGVuYW50X2lkGAIgASgJEgwKBG5hbWUYAyABKAkSEgoKa2V5X3ByZWZpeBgEIAEoCRIOCgZzY29wZXMYBSADKAkSEwoLZW52aXJvbm1lbnQYBiABKAkSGgoSY3JlYXRlZF9ieV91c2VyX2lkGAcgASgJEi4KCmV4cGlyZXNfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjEKDWdyYWNlX2VuZHNfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD3JvdGF0ZWRfZnJvbV9pZBgKIAEoCRIwCgxsYXN0X3VzZWRfYXQYCyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnJldm9rZWRfYXQYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYDSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqMDChNQZXJzb25hbEFjY2Vzc1Rva2VuEgoKAmlkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIUCgx0b2tlbl9wcmVmaXgYBCABKAkSDgoGc2NvcGVzGAUgAygJEhgKEHNjb3BlZF90ZW5hbnRfaWQYBiABKAkSEwoLZW52aXJvbm1lbnQYByABKAkSLgoKZXhwaXJlc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZ3JhY2VfZW5kc19hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPcm90YXRlZF9mcm9tX2lkGAogASgJEjAKDGxhc3RfdXNlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAipwEKDU9BdXRoSWRlbnRpdHkSCgoCaWQYASABKAkSEAoIcHJvdmlkZXIYAiABKAkSFgoOcHJvdmlkZXJfZW1haWwYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF91c2VkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCL5AQoSUGVuZGluZ0VtYWlsQ2hhbmdlEhIKCnJlcXVlc3RfaWQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEi4KCmV4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAxAESgQIBBAFSgQIBRAGUhpyZXF1aXJlc19vbGRfZW1haWxfY29uZmlybVIWb2xkX2VtYWlsX2NvbmZpcm1lZF9hdFIWbmV3X2VtYWlsX2NvbmZpcm1lZF9hdCI7Cg1MZWdhbERvY3VtZW50EgwKBHR5cGUYASABKAkSDwoHdmVyc2lvbhgCIAEoCRILCgN1cmwYAyABKAkiNgoVQWNjZXB0ZWRMZWdhbERvY3VtZW50EgwKBHR5cGUYASABKAkSDwoHdmVyc2lvbhgCIAEoCSKEAwoNUGVuZGluZ1NpZ251cBINCgVlbWFpbBgBIAEoCRITCgthdXRoX21ldGhvZBgCIAEoCRIWCg5vYXV0aF9wcm92aWRlchgDIAEoCRIeChZzdWdnZXN0ZWRfZGlzcGxheV9uYW1lGAQgASgJEh0KFXN1Z2dlc3RlZF90ZW5hbnRfbmFtZRgFIAEoCRIzCgt0ZW5hbnRfbW9kZRgGIAEoDjIeLm1lbW9oLmlhbS52MS5TaWdudXBUZW5hbnRNb2RlEhsKE2ludml0ZWRfdGVuYW50X25hbWUYByABKAkSFAoMaW52aXRlZF9yb2xlGAggASgJEg4KBmxvY2FsZRgJIAEoCRIRCglyZXR1cm5fdG8YCiABKAkSPQoYcmVxdWlyZWRfbGVnYWxfZG9jdW1lbnRzGAsgAygLMhsubWVtb2guaWFtLnYxLkxlZ2FsRG9jdW1lbnQSLgoKZXhwaXJlc19hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAq0gEKC0F1dGhPdXRjb21lEhwKGEFVVEhfT1VUQ09NRV9VTlNQRUNJRklFRBAAEh4KGkFVVEhfT1VUQ09NRV9BVVRIRU5USUNBVEVEEAESIgoeQVVUSF9PVVRDT01FX1dBSVRMSVNUX1JFUVVJUkVEEAISIAocQVVUSF9PVVRDT01FX0lOVklURV9SRVFVSVJFRBADEh0KGUFVVEhfT1VUQ09NRV9NRkFfUkVRVUlSRUQQBBIgChxBVVRIX09VVENPTUVfU0lHTlVQX1JFUVVJUkVEEAUqkAEKFkludml0YXRpb25EZWxpdmVyeU1vZGUSKAokSU5WSVRBVElPTl9ERUxJVkVSWV9NT0RFX1VOU1BFQ0lGSUVEEAASIgoeSU5WSVRBVElPTl9ERUxJVkVSWV9NT0RFX0VNQUlMEAESKAokSU5WSVRBVElPTl9ERUxJVkVSWV9NT0RFX01BTlVBTF9MSU5LEAIq4QEKEFNpZ251cFRlbmFudE1vZGUSIgoeU0lHTlVQX1RFTkFOVF9NT0RFX1VOU1BFQ0lGSUVEEAASJgoiU0lHTlVQX1RFTkFOVF9NT0RFX0NSRUFURV9QRVJTT05BTBABEioKJlNJR05VUF9URU5BTlRfTU9ERV9KT0lOX0lOVklURURfVEVOQU5UEAISKQolU0lHTlVQX1RFTkFOVF9NT0RFX0JPT1RTVFJBUF9JTlNUQU5DRRADEioKJlNJR05VUF9URU5BTlRfTU9ERV9KT0lOX0RFRkFVTFRfVEVOQU5UEARCPFo6Z2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2lhbS92MTtpYW12MWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * User represents a global customer identity.
@@ -59,11 +59,11 @@ export const UserSchema: GenMessage<User> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_types, 0);
 
 /**
- * Team represents a root tenant boundary.
+ * Tenant represents a root isolation boundary.
  *
- * @generated from message memoh.iam.v1.Team
+ * @generated from message memoh.iam.v1.Tenant
  */
-export type Team = Message<"memoh.iam.v1.Team"> & {
+export type Tenant = Message<"memoh.iam.v1.Tenant"> & {
   /**
    * @generated from field: string id = 1;
    */
@@ -111,22 +111,22 @@ export type Team = Message<"memoh.iam.v1.Team"> & {
 };
 
 /**
- * Describes the message memoh.iam.v1.Team.
- * Use `create(TeamSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.Tenant.
+ * Use `create(TenantSchema)` to create a new message.
  */
-export const TeamSchema: GenMessage<Team> = /*@__PURE__*/
+export const TenantSchema: GenMessage<Tenant> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_types, 1);
 
 /**
- * TeamMember binds a User to a Team with an explicit role and hydrated user summary.
+ * TenantMember binds a User to a Tenant with an explicit role and hydrated user summary.
  *
- * @generated from message memoh.iam.v1.TeamMember
+ * @generated from message memoh.iam.v1.TenantMember
  */
-export type TeamMember = Message<"memoh.iam.v1.TeamMember"> & {
+export type TenantMember = Message<"memoh.iam.v1.TenantMember"> & {
   /**
-   * @generated from field: string team_id = 1;
+   * @generated from field: string tenant_id = 1;
    */
-  teamId: string;
+  tenantId: string;
 
   /**
    * @generated from field: string user_id = 2;
@@ -160,34 +160,34 @@ export type TeamMember = Message<"memoh.iam.v1.TeamMember"> & {
 };
 
 /**
- * Describes the message memoh.iam.v1.TeamMember.
- * Use `create(TeamMemberSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.TenantMember.
+ * Use `create(TenantMemberSchema)` to create a new message.
  */
-export const TeamMemberSchema: GenMessage<TeamMember> = /*@__PURE__*/
+export const TenantMemberSchema: GenMessage<TenantMember> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_types, 2);
 
 /**
- * TeamMembership pairs a Team with the caller's membership record.
+ * TenantMembership pairs a Tenant with the caller's membership record.
  *
- * @generated from message memoh.iam.v1.TeamMembership
+ * @generated from message memoh.iam.v1.TenantMembership
  */
-export type TeamMembership = Message<"memoh.iam.v1.TeamMembership"> & {
+export type TenantMembership = Message<"memoh.iam.v1.TenantMembership"> & {
   /**
-   * @generated from field: memoh.iam.v1.Team team = 1;
+   * @generated from field: memoh.iam.v1.Tenant tenant = 1;
    */
-  team?: Team | undefined;
+  tenant?: Tenant | undefined;
 
   /**
-   * @generated from field: memoh.iam.v1.TeamMember member = 2;
+   * @generated from field: memoh.iam.v1.TenantMember member = 2;
    */
-  member?: TeamMember | undefined;
+  member?: TenantMember | undefined;
 };
 
 /**
- * Describes the message memoh.iam.v1.TeamMembership.
- * Use `create(TeamMembershipSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.TenantMembership.
+ * Use `create(TenantMembershipSchema)` to create a new message.
  */
-export const TeamMembershipSchema: GenMessage<TeamMembership> = /*@__PURE__*/
+export const TenantMembershipSchema: GenMessage<TenantMembership> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_types, 3);
 
 /**
@@ -284,20 +284,20 @@ export const PasskeySchema: GenMessage<Passkey> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_types, 5);
 
 /**
- * TeamInvitation represents a pending or resolved invitation to join a team.
+ * TenantInvitation represents a pending or resolved invitation to join a tenant.
  *
- * @generated from message memoh.iam.v1.TeamInvitation
+ * @generated from message memoh.iam.v1.TenantInvitation
  */
-export type TeamInvitation = Message<"memoh.iam.v1.TeamInvitation"> & {
+export type TenantInvitation = Message<"memoh.iam.v1.TenantInvitation"> & {
   /**
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
-   * @generated from field: string team_id = 2;
+   * @generated from field: string tenant_id = 2;
    */
-  teamId: string;
+  tenantId: string;
 
   /**
    * @generated from field: string email = 3;
@@ -346,27 +346,27 @@ export type TeamInvitation = Message<"memoh.iam.v1.TeamInvitation"> & {
 };
 
 /**
- * Describes the message memoh.iam.v1.TeamInvitation.
- * Use `create(TeamInvitationSchema)` to create a new message.
+ * Describes the message memoh.iam.v1.TenantInvitation.
+ * Use `create(TenantInvitationSchema)` to create a new message.
  */
-export const TeamInvitationSchema: GenMessage<TeamInvitation> = /*@__PURE__*/
+export const TenantInvitationSchema: GenMessage<TenantInvitation> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_types, 6);
 
 /**
- * TeamAPIKey represents a team-scoped machine API credential.
+ * TenantAPIKey represents a tenant-scoped machine API credential.
  *
- * @generated from message memoh.iam.v1.TeamAPIKey
+ * @generated from message memoh.iam.v1.TenantAPIKey
  */
-export type TeamAPIKey = Message<"memoh.iam.v1.TeamAPIKey"> & {
+export type TenantAPIKey = Message<"memoh.iam.v1.TenantAPIKey"> & {
   /**
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
-   * @generated from field: string team_id = 2;
+   * @generated from field: string tenant_id = 2;
    */
-  teamId: string;
+  tenantId: string;
 
   /**
    * @generated from field: string name = 3;
@@ -425,10 +425,10 @@ export type TeamAPIKey = Message<"memoh.iam.v1.TeamAPIKey"> & {
 };
 
 /**
- * Describes the message memoh.iam.v1.TeamAPIKey.
- * Use `create(TeamAPIKeySchema)` to create a new message.
+ * Describes the message memoh.iam.v1.TenantAPIKey.
+ * Use `create(TenantAPIKeySchema)` to create a new message.
  */
-export const TeamAPIKeySchema: GenMessage<TeamAPIKey> = /*@__PURE__*/
+export const TenantAPIKeySchema: GenMessage<TenantAPIKey> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_types, 7);
 
 /**
@@ -463,9 +463,9 @@ export type PersonalAccessToken = Message<"memoh.iam.v1.PersonalAccessToken"> & 
   scopes: string[];
 
   /**
-   * @generated from field: string scoped_team_id = 6;
+   * @generated from field: string scoped_tenant_id = 6;
    */
-  scopedTeamId: string;
+  scopedTenantId: string;
 
   /**
    * @generated from field: string environment = 7;
@@ -663,19 +663,19 @@ export type PendingSignup = Message<"memoh.iam.v1.PendingSignup"> & {
   suggestedDisplayName: string;
 
   /**
-   * @generated from field: string suggested_team_name = 5;
+   * @generated from field: string suggested_tenant_name = 5;
    */
-  suggestedTeamName: string;
+  suggestedTenantName: string;
 
   /**
-   * @generated from field: memoh.iam.v1.SignupTeamMode team_mode = 6;
+   * @generated from field: memoh.iam.v1.SignupTenantMode tenant_mode = 6;
    */
-  teamMode: SignupTeamMode;
+  tenantMode: SignupTenantMode;
 
   /**
-   * @generated from field: string invited_team_name = 7;
+   * @generated from field: string invited_tenant_name = 7;
    */
-  invitedTeamName: string;
+  invitedTenantName: string;
 
   /**
    * @generated from field: string invited_role = 8;
@@ -782,40 +782,40 @@ export const InvitationDeliveryModeSchema: GenEnum<InvitationDeliveryMode> = /*@
   enumDesc(file_memoh_iam_v1_types, 1);
 
 /**
- * SignupTeamMode describes how the user's initial team will be provisioned upon signup completion.
+ * SignupTenantMode describes how the user's initial tenant will be provisioned upon signup completion.
  *
- * @generated from enum memoh.iam.v1.SignupTeamMode
+ * @generated from enum memoh.iam.v1.SignupTenantMode
  */
-export enum SignupTeamMode {
+export enum SignupTenantMode {
   /**
-   * @generated from enum value: SIGNUP_TEAM_MODE_UNSPECIFIED = 0;
+   * @generated from enum value: SIGNUP_TENANT_MODE_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
 
   /**
-   * @generated from enum value: SIGNUP_TEAM_MODE_CREATE_PERSONAL = 1;
+   * @generated from enum value: SIGNUP_TENANT_MODE_CREATE_PERSONAL = 1;
    */
   CREATE_PERSONAL = 1,
 
   /**
-   * @generated from enum value: SIGNUP_TEAM_MODE_JOIN_INVITED_TEAM = 2;
+   * @generated from enum value: SIGNUP_TENANT_MODE_JOIN_INVITED_TENANT = 2;
    */
-  JOIN_INVITED_TEAM = 2,
+  JOIN_INVITED_TENANT = 2,
 
   /**
-   * @generated from enum value: SIGNUP_TEAM_MODE_BOOTSTRAP_INSTANCE = 3;
+   * @generated from enum value: SIGNUP_TENANT_MODE_BOOTSTRAP_INSTANCE = 3;
    */
   BOOTSTRAP_INSTANCE = 3,
 
   /**
-   * @generated from enum value: SIGNUP_TEAM_MODE_JOIN_DEFAULT_TEAM = 4;
+   * @generated from enum value: SIGNUP_TENANT_MODE_JOIN_DEFAULT_TENANT = 4;
    */
-  JOIN_DEFAULT_TEAM = 4,
+  JOIN_DEFAULT_TENANT = 4,
 }
 
 /**
- * Describes the enum memoh.iam.v1.SignupTeamMode.
+ * Describes the enum memoh.iam.v1.SignupTenantMode.
  */
-export const SignupTeamModeSchema: GenEnum<SignupTeamMode> = /*@__PURE__*/
+export const SignupTenantModeSchema: GenEnum<SignupTenantMode> = /*@__PURE__*/
   enumDesc(file_memoh_iam_v1_types, 2);
 

@@ -72,7 +72,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
 
   const inviteRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: PORTAL_ROUTE_PATHS.teamInvite.replace(':token', '$token'),
+    path: PORTAL_ROUTE_PATHS.tenantInvite.replace(':token', '$token'),
     component: () => (
       <LazyRoute>
         <LazyInvitePage />

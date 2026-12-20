@@ -26,9 +26,9 @@ const (
 const (
 	// AuthzServiceResolveAccessProcedure is the procedure name of the AuthzService's ResolveAccess RPC.
 	AuthzServiceResolveAccessProcedure = "/memoh.iam.authz.v1.AuthzService/ResolveAccess"
-	// AuthzServiceGetTeamLifecycleStateProcedure is the procedure name of the AuthzService's
-	// GetTeamLifecycleState RPC.
-	AuthzServiceGetTeamLifecycleStateProcedure = "/memoh.iam.authz.v1.AuthzService/GetTeamLifecycleState"
+	// AuthzServiceGetTenantLifecycleStateProcedure is the procedure name of the AuthzService's
+	// GetTenantLifecycleState RPC.
+	AuthzServiceGetTenantLifecycleStateProcedure = "/memoh.iam.authz.v1.AuthzService/GetTenantLifecycleState"
 	// AuthzServiceGetUserLifecycleStateProcedure is the procedure name of the AuthzService's
 	// GetUserLifecycleState RPC.
 	AuthzServiceGetUserLifecycleStateProcedure = "/memoh.iam.authz.v1.AuthzService/GetUserLifecycleState"
@@ -43,11 +43,11 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
-	authzServiceGetTeamLifecycleStateSpec = sync.OnceValue(func() connect.Spec {
+	authzServiceGetTenantLifecycleStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
-			Schema:           v1.File_memoh_iam_authz_v1_authz_proto.Services().ByName("AuthzService").Methods().ByName("GetTeamLifecycleState"),
-			Procedure:        AuthzServiceGetTeamLifecycleStateProcedure,
+			Schema:           v1.File_memoh_iam_authz_v1_authz_proto.Services().ByName("AuthzService").Methods().ByName("GetTenantLifecycleState"),
+			Procedure:        AuthzServiceGetTenantLifecycleStateProcedure,
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
@@ -63,10 +63,10 @@ var (
 
 // AuthzServiceClient is a client for the memoh.iam.authz.v1.AuthzService service.
 type AuthzServiceClient interface {
-	// ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
+	// ResolveAccess verifies a bearer credential and optional tenant_id scope on the internal workload plane.
 	ResolveAccess(context.Context, *v1.ResolveAccessRequest) (*v1.ResolveAccessResponse, error)
-	// GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
-	GetTeamLifecycleState(context.Context, *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error)
+	// GetTenantLifecycleState reads authoritative tenant lifecycle status without requiring a customer bearer credential.
+	GetTenantLifecycleState(context.Context, *v1.GetTenantLifecycleStateRequest) (*v1.GetTenantLifecycleStateResponse, error)
 	// GetUserLifecycleState reads authoritative user lifecycle status without requiring a customer bearer credential.
 	GetUserLifecycleState(context.Context, *v1.GetUserLifecycleStateRequest) (*v1.GetUserLifecycleStateResponse, error)
 }
@@ -79,10 +79,10 @@ func NewAuthzServiceClient(client *connect.Client) AuthzServiceClient {
 
 // AuthzServiceHandler is an implementation of the memoh.iam.authz.v1.AuthzService service.
 type AuthzServiceHandler interface {
-	// ResolveAccess verifies a bearer credential and optional team_id scope on the internal workload plane.
+	// ResolveAccess verifies a bearer credential and optional tenant_id scope on the internal workload plane.
 	ResolveAccess(context.Context, *v1.ResolveAccessRequest) (*v1.ResolveAccessResponse, error)
-	// GetTeamLifecycleState reads authoritative team lifecycle status without requiring a customer bearer credential.
-	GetTeamLifecycleState(context.Context, *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error)
+	// GetTenantLifecycleState reads authoritative tenant lifecycle status without requiring a customer bearer credential.
+	GetTenantLifecycleState(context.Context, *v1.GetTenantLifecycleStateRequest) (*v1.GetTenantLifecycleStateResponse, error)
 	// GetUserLifecycleState reads authoritative user lifecycle status without requiring a customer bearer credential.
 	GetUserLifecycleState(context.Context, *v1.GetUserLifecycleStateRequest) (*v1.GetUserLifecycleStateResponse, error)
 }
@@ -93,7 +93,7 @@ func RegisterAuthzServiceHandler(server *connect.Server, svc AuthzServiceHandler
 	adapter := authzServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: authzServiceResolveAccessSpec(), Handler: adapter.resolveAccess},
-		connect.Method{Spec: authzServiceGetTeamLifecycleStateSpec(), Handler: adapter.getTeamLifecycleState},
+		connect.Method{Spec: authzServiceGetTenantLifecycleStateSpec(), Handler: adapter.getTenantLifecycleState},
 		connect.Method{Spec: authzServiceGetUserLifecycleStateSpec(), Handler: adapter.getUserLifecycleState},
 	)
 }
@@ -105,8 +105,8 @@ func (UnimplementedAuthzServiceHandler) ResolveAccess(context.Context, *v1.Resol
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.authz.v1.AuthzService.ResolveAccess is not implemented")
 }
 
-func (UnimplementedAuthzServiceHandler) GetTeamLifecycleState(context.Context, *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.authz.v1.AuthzService.GetTeamLifecycleState is not implemented")
+func (UnimplementedAuthzServiceHandler) GetTenantLifecycleState(context.Context, *v1.GetTenantLifecycleStateRequest) (*v1.GetTenantLifecycleStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.authz.v1.AuthzService.GetTenantLifecycleState is not implemented")
 }
 
 func (UnimplementedAuthzServiceHandler) GetUserLifecycleState(context.Context, *v1.GetUserLifecycleStateRequest) (*v1.GetUserLifecycleStateResponse, error) {
@@ -125,9 +125,9 @@ func (c *authzServiceClient) ResolveAccess(ctx context.Context, req *v1.ResolveA
 	return &res, nil
 }
 
-func (c *authzServiceClient) GetTeamLifecycleState(ctx context.Context, req *v1.GetTeamLifecycleStateRequest) (*v1.GetTeamLifecycleStateResponse, error) {
-	var res v1.GetTeamLifecycleStateResponse
-	if err := c.client.CallUnary(ctx, authzServiceGetTeamLifecycleStateSpec(), req, &res); err != nil {
+func (c *authzServiceClient) GetTenantLifecycleState(ctx context.Context, req *v1.GetTenantLifecycleStateRequest) (*v1.GetTenantLifecycleStateResponse, error) {
+	var res v1.GetTenantLifecycleStateResponse
+	if err := c.client.CallUnary(ctx, authzServiceGetTenantLifecycleStateSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -155,12 +155,12 @@ func (h authzServiceHandler) resolveAccess(ctx context.Context, _ connect.Spec, 
 	return stream.Send(res)
 }
 
-func (h authzServiceHandler) getTeamLifecycleState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.GetTeamLifecycleStateRequest
+func (h authzServiceHandler) getTenantLifecycleState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetTenantLifecycleStateRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.GetTeamLifecycleState(ctx, &req)
+	res, err := h.svc.GetTenantLifecycleState(ctx, &req)
 	if err != nil {
 		return err
 	}

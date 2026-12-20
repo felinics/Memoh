@@ -77,64 +77,64 @@ type PasswordRepository interface {
 type InstanceStateRepository interface {
 	LockInstanceBootstrap(ctx context.Context, tx db.WriteTx) error
 	GetInstanceState(ctx context.Context, r db.GlobalReader) (InstanceState, bool, error)
-	InsertInstanceState(ctx context.Context, tx db.WriteTx, defaultTeamID public.TeamID, initializedAt time.Time) (InstanceState, error)
+	InsertInstanceState(ctx context.Context, tx db.WriteTx, defaultTenantID public.TenantID, initializedAt time.Time) (InstanceState, error)
 }
 
-// TeamCoreRepository persists the Team aggregate root and team-level advisory locks.
-type TeamCoreRepository interface {
-	InsertTeam(ctx context.Context, tx db.Tx, team public.Team) (public.Team, error)
-	GetTeamByID(ctx context.Context, r db.Reader, id public.TeamID) (public.Team, error)
-	GetTeamWithMemberRole(ctx context.Context, r db.Reader, teamID public.TeamID, userID public.UserID) (public.Team, public.Role, error)
-	GetTeamByIDGlobal(ctx context.Context, r db.GlobalReader, id public.TeamID) (public.Team, error)
-	ListTeamsByIDs(ctx context.Context, r db.GlobalReader, ids []public.TeamID) ([]public.Team, error)
-	ListTeamsBySlugs(ctx context.Context, r db.GlobalReader, slugs []string) ([]public.Team, error)
-	SearchTeamsDirectory(ctx context.Context, r db.GlobalReader, queryLike string, queryID *uuid.UUID, limit int32) ([]public.Team, error)
-	GetTeamForUpdate(ctx context.Context, tx db.Tx, teamID public.TeamID) (public.Team, error)
-	UpdateTeamStatus(ctx context.Context, tx db.Tx, teamID public.TeamID, status public.TeamStatus, deleteAfter *time.Time, at time.Time) (public.Team, error)
-	UpdateTeamSuspension(ctx context.Context, tx db.Tx, teamID public.TeamID, suspendedAt *time.Time, at time.Time) (public.Team, error)
-	UpdateTeamProfile(ctx context.Context, tx db.Tx, teamID public.TeamID, displayName, slug string, at time.Time) (public.Team, error)
-	LockTeamOwner(ctx context.Context, tx db.WriteTx, ownerID public.UserID) error
-	LockTeamLifecycle(ctx context.Context, tx db.WriteTx, teamID public.TeamID) error
+// TenantCoreRepository persists the Tenant aggregate root and tenant-level advisory locks.
+type TenantCoreRepository interface {
+	InsertTenant(ctx context.Context, tx db.Tx, tenant public.Tenant) (public.Tenant, error)
+	GetTenantByID(ctx context.Context, r db.Reader, id public.TenantID) (public.Tenant, error)
+	GetTenantWithMemberRole(ctx context.Context, r db.Reader, tenantID public.TenantID, userID public.UserID) (public.Tenant, public.Role, error)
+	GetTenantByIDGlobal(ctx context.Context, r db.GlobalReader, id public.TenantID) (public.Tenant, error)
+	ListTenantsByIDs(ctx context.Context, r db.GlobalReader, ids []public.TenantID) ([]public.Tenant, error)
+	ListTenantsBySlugs(ctx context.Context, r db.GlobalReader, slugs []string) ([]public.Tenant, error)
+	SearchTenantsDirectory(ctx context.Context, r db.GlobalReader, queryLike string, queryID *uuid.UUID, limit int32) ([]public.Tenant, error)
+	GetTenantForUpdate(ctx context.Context, tx db.Tx, tenantID public.TenantID) (public.Tenant, error)
+	UpdateTenantStatus(ctx context.Context, tx db.Tx, tenantID public.TenantID, status public.TenantStatus, deleteAfter *time.Time, at time.Time) (public.Tenant, error)
+	UpdateTenantSuspension(ctx context.Context, tx db.Tx, tenantID public.TenantID, suspendedAt *time.Time, at time.Time) (public.Tenant, error)
+	UpdateTenantProfile(ctx context.Context, tx db.Tx, tenantID public.TenantID, displayName, slug string, at time.Time) (public.Tenant, error)
+	LockTenantOwner(ctx context.Context, tx db.WriteTx, ownerID public.UserID) error
+	LockTenantLifecycle(ctx context.Context, tx db.WriteTx, tenantID public.TenantID) error
 }
 
-// TeamMemberRepository persists team memberships and actor-scoped membership queries.
-type TeamMemberRepository interface {
-	InsertTeamMember(ctx context.Context, tx db.Tx, member public.TeamMember) (public.TeamMember, error)
-	GetTeamMember(ctx context.Context, r db.Reader, teamID public.TeamID, userID public.UserID) (public.TeamMember, error)
-	ListTeamMembers(ctx context.Context, r db.Reader, teamID public.TeamID) ([]public.TeamMember, error)
-	ListTeamMembersPaginated(ctx context.Context, r db.Reader, filter ListTeamMembersFilter) ([]public.TeamMember, error)
-	ListTeamMembersGlobal(ctx context.Context, r db.GlobalReader, teamID public.TeamID) ([]public.TeamMember, error)
-	CountTeamMembersByRole(ctx context.Context, r db.Reader, teamID public.TeamID, role public.Role) (int64, error)
-	UpdateTeamMemberRole(ctx context.Context, tx db.Tx, teamID public.TeamID, userID public.UserID, role public.Role) (public.TeamMember, error)
-	DeleteTeamMember(ctx context.Context, tx db.Tx, teamID public.TeamID, userID public.UserID) (public.TeamMember, error)
+// TenantMemberRepository persists tenant memberships and actor-scoped membership queries.
+type TenantMemberRepository interface {
+	InsertTenantMember(ctx context.Context, tx db.Tx, member public.TenantMember) (public.TenantMember, error)
+	GetTenantMember(ctx context.Context, r db.Reader, tenantID public.TenantID, userID public.UserID) (public.TenantMember, error)
+	ListTenantMembers(ctx context.Context, r db.Reader, tenantID public.TenantID) ([]public.TenantMember, error)
+	ListTenantMembersPaginated(ctx context.Context, r db.Reader, filter ListTenantMembersFilter) ([]public.TenantMember, error)
+	ListTenantMembersGlobal(ctx context.Context, r db.GlobalReader, tenantID public.TenantID) ([]public.TenantMember, error)
+	CountTenantMembersByRole(ctx context.Context, r db.Reader, tenantID public.TenantID, role public.Role) (int64, error)
+	UpdateTenantMemberRole(ctx context.Context, tx db.Tx, tenantID public.TenantID, userID public.UserID, role public.Role) (public.TenantMember, error)
+	DeleteTenantMember(ctx context.Context, tx db.Tx, tenantID public.TenantID, userID public.UserID) (public.TenantMember, error)
 	ListUserMemberships(ctx context.Context, r db.GlobalReader, filter ListUserMembershipsFilter) ([]public.Membership, error)
-	ListOwnedActiveTeamIDsInTx(ctx context.Context, r db.Reader, userID public.UserID, ownerRoles []string) ([]public.TeamID, error)
+	ListOwnedActiveTenantIDsInTx(ctx context.Context, r db.Reader, userID public.UserID, ownerRoles []string) ([]public.TenantID, error)
 }
 
-// TeamPurgeRepository scans overdue pending-deletion teams and revokes team credentials on purge.
-type TeamPurgeRepository interface {
-	ListExpiredPendingDeletionTeams(ctx context.Context, r db.GlobalReader, now time.Time, cursor *TeamPurgeCursor, limit int32) ([]ExpiredPendingDeletionTeam, error)
-	RevokeTeamCredentialsForDeletion(ctx context.Context, tx db.Tx, teamID public.TeamID, at time.Time) ([][]byte, error)
+// TenantPurgeRepository scans overdue pending-deletion tenants and revokes tenant credentials on purge.
+type TenantPurgeRepository interface {
+	ListExpiredPendingDeletionTenants(ctx context.Context, r db.GlobalReader, now time.Time, cursor *TenantPurgeCursor, limit int32) ([]ExpiredPendingDeletionTenant, error)
+	RevokeTenantCredentialsForDeletion(ctx context.Context, tx db.Tx, tenantID public.TenantID, at time.Time) ([][]byte, error)
 }
 
-// InvitationRepository persists the TeamInvitation aggregate root.
+// InvitationRepository persists the TenantInvitation aggregate root.
 type InvitationRepository interface {
-	DiscoverTeamInvitationByHash(ctx context.Context, tx db.GlobalTx, digest []byte) (public.TeamInvitation, error)
-	HasActivePendingTeamInvitation(ctx context.Context, r db.Reader, teamID public.TeamID, normalizedEmail string, now time.Time) (bool, error)
-	InsertTeamInvitation(ctx context.Context, tx db.Tx, invite public.TeamInvitation, digest []byte) (public.TeamInvitation, error)
-	GetTeamInvitationForUpdate(ctx context.Context, tx db.Tx, teamID public.TeamID, digest []byte) (public.TeamInvitation, error)
-	GetTeamInvitationByIDForUpdate(ctx context.Context, tx db.Tx, teamID public.TeamID, id public.TeamInvitationID) (public.TeamInvitation, error)
-	RotatePendingTeamInvitation(ctx context.Context, tx db.Tx, teamID public.TeamID, id public.TeamInvitationID, newDigest []byte, newExpiresAt, at time.Time) (public.TeamInvitation, error)
-	RespondTeamInvitation(ctx context.Context, tx db.Tx, teamID public.TeamID, id public.TeamInvitationID, userID public.UserID, at time.Time, accept bool) (public.TeamInvitation, error)
-	RevokeTeamInvitation(ctx context.Context, tx db.Tx, teamID public.TeamID, id public.TeamInvitationID) (public.TeamInvitation, error)
-	ListTeamInvitations(ctx context.Context, r db.Reader, filter ListTeamInvitationsFilter) ([]public.TeamInvitation, error)
+	DiscoverTenantInvitationByHash(ctx context.Context, tx db.GlobalTx, digest []byte) (public.TenantInvitation, error)
+	HasActivePendingTenantInvitation(ctx context.Context, r db.Reader, tenantID public.TenantID, normalizedEmail string, now time.Time) (bool, error)
+	InsertTenantInvitation(ctx context.Context, tx db.Tx, invite public.TenantInvitation, digest []byte) (public.TenantInvitation, error)
+	GetTenantInvitationForUpdate(ctx context.Context, tx db.Tx, tenantID public.TenantID, digest []byte) (public.TenantInvitation, error)
+	GetTenantInvitationByIDForUpdate(ctx context.Context, tx db.Tx, tenantID public.TenantID, id public.TenantInvitationID) (public.TenantInvitation, error)
+	RotatePendingTenantInvitation(ctx context.Context, tx db.Tx, tenantID public.TenantID, id public.TenantInvitationID, newDigest []byte, newExpiresAt, at time.Time) (public.TenantInvitation, error)
+	RespondTenantInvitation(ctx context.Context, tx db.Tx, tenantID public.TenantID, id public.TenantInvitationID, userID public.UserID, at time.Time, accept bool) (public.TenantInvitation, error)
+	RevokeTenantInvitation(ctx context.Context, tx db.Tx, tenantID public.TenantID, id public.TenantInvitationID) (public.TenantInvitation, error)
+	ListTenantInvitations(ctx context.Context, r db.Reader, filter ListTenantInvitationsFilter) ([]public.TenantInvitation, error)
 }
 
 // SessionRepository persists customer browser sessions and step-up verification state.
 type SessionRepository interface {
 	CreateSession(ctx context.Context, exec db.GlobalExec, session public.Session, digest []byte) (public.Session, error)
 	ResolveSession(ctx context.Context, r db.GlobalReader, digest []byte) (ResolvedUserCredential, error)
-	ResolveSessionWithTeam(ctx context.Context, r db.Reader, teamID public.TeamID, digest []byte) (ResolvedUserCredential, error)
+	ResolveSessionWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ResolvedUserCredential, error)
 	GetSessionByID(ctx context.Context, r db.GlobalReader, userID public.UserID, id uuid.UUID) (public.Session, error)
 	ListSessions(ctx context.Context, r db.GlobalReader, filter ListSessionsFilter) ([]public.Session, error)
 	RevokeSession(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, at time.Time) ([]byte, error)
@@ -146,23 +146,23 @@ type SessionRepository interface {
 	RotateSessionDigest(ctx context.Context, tx db.GlobalTx, id uuid.UUID, digest []byte) ([]byte, error)
 }
 
-// TeamAPIKeyRepository persists team-owned machine API keys.
-type TeamAPIKeyRepository interface {
-	GetTeamAPIKeyByHash(ctx context.Context, r db.GlobalReader, digest []byte) (public.TeamAPIKey, error)
-	ResolveTeamAPIKey(ctx context.Context, r db.Reader, teamID public.TeamID, digest []byte) (ResolvedTeamAPIKey, error)
-	ListTeamAPIKeys(ctx context.Context, r db.Reader, filter ListTeamAPIKeysFilter) ([]public.TeamAPIKey, error)
-	CreateTeamAPIKey(ctx context.Context, tx db.Tx, key public.TeamAPIKey, digest []byte) (public.TeamAPIKey, error)
-	GetTeamAPIKeyForUpdate(ctx context.Context, tx db.Tx, teamID public.TeamID, id uuid.UUID) (public.TeamAPIKey, error)
-	RotateTeamAPIKey(ctx context.Context, tx db.Tx, teamID public.TeamID, id uuid.UUID, actorID public.UserID, rot CredentialRotation) (public.TeamAPIKey, []byte, error)
-	RevokeTeamAPIKey(ctx context.Context, tx db.Tx, teamID public.TeamID, id uuid.UUID, at time.Time) ([]byte, error)
-	RevokeAllTeamAPIKeys(ctx context.Context, tx db.Tx, teamID public.TeamID, at time.Time) ([][]byte, error)
-	TouchTeamAPIKey(ctx context.Context, tx db.Tx, teamID public.TeamID, id uuid.UUID, at, cutoff time.Time) (bool, error)
+// TenantAPIKeyRepository persists tenant-owned machine API keys.
+type TenantAPIKeyRepository interface {
+	GetTenantAPIKeyByHash(ctx context.Context, r db.GlobalReader, digest []byte) (public.TenantAPIKey, error)
+	ResolveTenantAPIKey(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ResolvedTenantAPIKey, error)
+	ListTenantAPIKeys(ctx context.Context, r db.Reader, filter ListTenantAPIKeysFilter) ([]public.TenantAPIKey, error)
+	CreateTenantAPIKey(ctx context.Context, tx db.Tx, key public.TenantAPIKey, digest []byte) (public.TenantAPIKey, error)
+	GetTenantAPIKeyForUpdate(ctx context.Context, tx db.Tx, tenantID public.TenantID, id uuid.UUID) (public.TenantAPIKey, error)
+	RotateTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, id uuid.UUID, actorID public.UserID, rot CredentialRotation) (public.TenantAPIKey, []byte, error)
+	RevokeTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, id uuid.UUID, at time.Time) ([]byte, error)
+	RevokeAllTenantAPIKeys(ctx context.Context, tx db.Tx, tenantID public.TenantID, at time.Time) ([][]byte, error)
+	TouchTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, id uuid.UUID, at, cutoff time.Time) (bool, error)
 }
 
 // PATRepository persists user-owned Personal Access Tokens.
 type PATRepository interface {
 	ResolvePAT(ctx context.Context, r db.GlobalReader, digest []byte) (ResolvedUserCredential, error)
-	ResolvePATWithTeam(ctx context.Context, r db.Reader, teamID public.TeamID, digest []byte) (ResolvedUserCredential, error)
+	ResolvePATWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ResolvedUserCredential, error)
 	ListPATs(ctx context.Context, r db.GlobalReader, filter ListPATsFilter) ([]public.PersonalAccessToken, error)
 	CreatePAT(ctx context.Context, exec db.GlobalExec, pat public.PersonalAccessToken, digest []byte) (public.PersonalAccessToken, error)
 	GetPATForUpdate(ctx context.Context, tx db.GlobalTx, userID public.UserID, id uuid.UUID) (public.PersonalAccessToken, error)
@@ -211,7 +211,7 @@ type DeviceAuthRepository interface {
 	GetPendingDeviceAuthorization(ctx context.Context, tx db.GlobalTx, userCode string, lock bool, now time.Time) (domain.DeviceAuthorizationRecord, error)
 	GetDeviceAuthorizationByHash(ctx context.Context, tx db.GlobalTx, digest []byte) (domain.DeviceAuthorizationRecord, error)
 	LockDeviceAuthorization(ctx context.Context, tx db.GlobalTx, digest []byte) (domain.DeviceAuthorizationRecord, error)
-	ApproveDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID, userID public.UserID, teamID *public.TeamID, now time.Time) error
+	ApproveDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID, userID public.UserID, tenantID *public.TenantID, now time.Time) error
 	DenyDeviceAuthorization(ctx context.Context, tx db.GlobalTx, id uuid.UUID) error
 	CancelApprovedDeviceAuthorizationsByApprover(ctx context.Context, tx db.GlobalTx, userID public.UserID) (int64, error)
 	RecordDevicePoll(ctx context.Context, tx db.GlobalTx, id uuid.UUID, at time.Time, intervalDelta int32) error
@@ -282,12 +282,12 @@ type Repositories struct {
 	MFA              MFARepository
 	Passwords        PasswordRepository
 	InstanceState    InstanceStateRepository
-	Teams            TeamCoreRepository
-	TeamMembers      TeamMemberRepository
-	TeamPurge        TeamPurgeRepository
+	Tenants          TenantCoreRepository
+	TenantMembers    TenantMemberRepository
+	TenantPurge      TenantPurgeRepository
 	Invitations      InvitationRepository
 	Sessions         SessionRepository
-	TeamAPIKeys      TeamAPIKeyRepository
+	TenantAPIKeys    TenantAPIKeyRepository
 	PATs             PATRepository
 	OTP              OTPRepository
 	EmailChanges     EmailChangeRepository

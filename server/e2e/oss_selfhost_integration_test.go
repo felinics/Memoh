@@ -42,7 +42,7 @@ const (
 func TestOSSSelfHostingAndGuardrailsPG18(t *testing.T) {
 	t.Run("novice_default_boot_zero_redis_hkdf_and_site_meta", testSelfHostNoviceDefaultBoot)
 	t.Run("single_tenant_first_run_setup_and_concurrency_race", testSelfHostSingleTenantFirstRunRace)
-	t.Run("implicit_team_header_force_rls_and_write_guards", testSelfHostImplicitTeamHeaderAndWriteGuards)
+	t.Run("implicit_tenant_header_force_rls_and_write_guards", testSelfHostImplicitTenantHeaderAndWriteGuards)
 	t.Run("local_password_lifecycle_step_up_and_cli_reset", testSelfHostLocalPasswordLifecycleAndStepUp)
 	t.Run("invite_only_manual_link_invitation_flow", testSelfHostInviteOnlyManualLinkFlow)
 	t.Run("open_single_tenant_auto_join", testSelfHostOpenSingleTenantAutoJoin)
@@ -68,9 +68,9 @@ func testSelfHostNoviceDefaultBoot(t *testing.T) {
 	if caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_SINGLE {
 		t.Fatalf("SiteMeta tenancy_mode = %v, want TENANCY_MODE_SINGLE", caps.GetTenancyMode())
 	}
-	if caps.GetOpenSignup() || caps.GetWaitlistEnabled() || !caps.GetAllowTeamInviteSignup() {
-		t.Fatalf("SiteMeta admission switches = (open=%v waitlist=%v team_invite=%v), want (false, false, true)",
-			caps.GetOpenSignup(), caps.GetWaitlistEnabled(), caps.GetAllowTeamInviteSignup())
+	if caps.GetOpenSignup() || caps.GetWaitlistEnabled() || !caps.GetAllowTenantInviteSignup() {
+		t.Fatalf("SiteMeta admission switches = (open=%v waitlist=%v tenant_invite=%v), want (false, false, true)",
+			caps.GetOpenSignup(), caps.GetWaitlistEnabled(), caps.GetAllowTenantInviteSignup())
 	}
 	if !caps.GetNeedsInitialSetup() {
 		t.Fatal("expected SiteMeta needs_initial_setup=true on uninitialized single_tenant instance")
@@ -83,7 +83,7 @@ func testSelfHostNoviceDefaultBoot(t *testing.T) {
 			t.Fatalf("SiteMeta features = %v, missing %q", caps.GetFeatures(), wantFeature)
 		}
 	}
-	for _, absentFeature := range []string{"iam.multi_team", "iam.invite_email", "iam.email_change", "iam.waitlist", "iam.passkey"} {
+	for _, absentFeature := range []string{"iam.multi_tenant", "iam.invite_email", "iam.email_change", "iam.waitlist", "iam.passkey"} {
 		if slices.Contains(caps.GetFeatures(), absentFeature) {
 			t.Fatalf("SiteMeta features = %v, must not include %q in novice default mode", caps.GetFeatures(), absentFeature)
 		}
@@ -143,9 +143,9 @@ func testSelfHostSingleTenantFirstRunRace(t *testing.T) {
 	wg.Wait()
 
 	var (
-		winnerCount int
-		loserCount  int
-		winnerTeam  string
+		winnerCount  int
+		loserCount   int
+		winnerTenant string
 	)
 	for _, r := range results {
 		if r.err != nil {
@@ -155,19 +155,19 @@ func testSelfHostSingleTenantFirstRunRace(t *testing.T) {
 		switch msg.GetOutcome() {
 		case iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED:
 			winnerCount++
-			winnerTeam = msg.GetActiveTeamId()
-			if len(msg.GetTeams()) != 1 ||
-				msg.GetTeams()[0].GetMember().GetRole() != string(iampub.RoleOwner) ||
-				msg.GetTeams()[0].GetTeam().GetSlug() != "default" {
-				t.Fatalf("winner %s received unexpected teams payload: %+v", r.email, msg.GetTeams())
+			winnerTenant = msg.GetActiveTenantId()
+			if len(msg.GetTenants()) != 1 ||
+				msg.GetTenants()[0].GetMember().GetRole() != string(iampub.RoleOwner) ||
+				msg.GetTenants()[0].GetTenant().GetSlug() != "default" {
+				t.Fatalf("winner %s received unexpected tenants payload: %+v", r.email, msg.GetTenants())
 			}
 			if len(r.browser.Cookies.Cookies(r.browser.Origin)) != 1 {
 				t.Fatalf("winner %s did not receive a session cookie", r.email)
 			}
 		case iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED:
 			loserCount++
-			if msg.GetUser() != nil || len(msg.GetTeams()) != 0 || msg.GetActiveTeamId() != "" {
-				t.Fatalf("loser %s leaked user/team data: %+v", r.email, msg)
+			if msg.GetUser() != nil || len(msg.GetTenants()) != 0 || msg.GetActiveTenantId() != "" {
+				t.Fatalf("loser %s leaked user/tenant data: %+v", r.email, msg)
 			}
 			if len(r.browser.Cookies.Cookies(r.browser.Origin)) != 0 {
 				t.Fatalf("loser %s unexpectedly received a session cookie", r.email)
@@ -180,12 +180,12 @@ func testSelfHostSingleTenantFirstRunRace(t *testing.T) {
 		t.Fatalf("first-run race winners=%d losers=%d, want 1 winner and %d losers", winnerCount, loserCount, racers-1)
 	}
 
-	winnerTeamID, err := iampub.ParseTeamID(winnerTeam)
+	winnerTenantID, err := iampub.ParseTenantID(winnerTenant)
 	if err != nil {
-		t.Fatalf("parse winner active_team_id %q: %v", winnerTeam, err)
+		t.Fatalf("parse winner active_tenant_id %q: %v", winnerTenant, err)
 	}
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_instance_state WHERE default_team_id = $1`, winnerTeamID.UUID()), 1)
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_teams`), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_instance_state WHERE default_tenant_id = $1`, winnerTenantID.UUID()), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenants`), 1)
 	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_users`), 1)
 	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(user_id) FROM public.iam_user_passwords`), 1)
 
@@ -196,52 +196,52 @@ func testSelfHostSingleTenantFirstRunRace(t *testing.T) {
 	}
 }
 
-func testSelfHostImplicitTeamHeaderAndWriteGuards(t *testing.T) {
+func testSelfHostImplicitTenantHeaderAndWriteGuards(t *testing.T) {
 	ctx := t.Context()
 	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP())
 	owner := app.NewBrowser(t)
-	reg := registerPasswordUser(t, owner, "owner-rls@example.com", selfHostInitialPassword, "Team Owner", "")
-	defaultTeamID := reg.GetActiveTeamId()
+	reg := registerPasswordUser(t, owner, "owner-rls@example.com", selfHostInitialPassword, "Tenant Owner", "")
+	defaultTenantID := reg.GetActiveTenantId()
 
-	// Omitting X-Memoh-Team-ID resolves default_team_id under real PG18 FORCE RLS.
-	curResp, err := owner.GetCurrentTeam(harness.BrowserContext(ctx, owner), &iamv1.GetCurrentTeamRequest{})
+	// Omitting X-Memoh-Tenant-ID resolves default_tenant_id under real PG18 FORCE RLS.
+	curResp, err := owner.GetCurrentTenant(harness.BrowserContext(ctx, owner), &iamv1.GetCurrentTenantRequest{})
 	cur := harness.Must(t, curResp, err)
-	if cur.GetTeam().GetId() != defaultTeamID || cur.GetMyRole() != string(iampub.RoleOwner) {
-		t.Fatalf("implicit GetCurrentTeam = (%+v, role=%q), want team %s OWNER", cur.GetTeam(), cur.GetMyRole(), defaultTeamID)
+	if cur.GetTenant().GetId() != defaultTenantID || cur.GetMyRole() != string(iampub.RoleOwner) {
+		t.Fatalf("implicit GetCurrentTenant = (%+v, role=%q), want tenant %s OWNER", cur.GetTenant(), cur.GetMyRole(), defaultTenantID)
 	}
 
-	memResp, err := owner.ListTeamMembers(harness.BrowserContext(ctx, owner), &iamv1.ListTeamMembersRequest{PageSize: 10})
+	memResp, err := owner.ListTenantMembers(harness.BrowserContext(ctx, owner), &iamv1.ListTenantMembersRequest{PageSize: 10})
 	if items := harness.Must(t, memResp, err).GetItems(); len(items) != 1 || items[0].GetEmail() != "owner-rls@example.com" {
-		t.Fatalf("implicit ListTeamMembers = %+v, want single owner", items)
+		t.Fatalf("implicit ListTenantMembers = %+v, want single owner", items)
 	}
 
-	// Explicit matching X-Memoh-Team-ID also succeeds.
-	explicitResp, err := owner.GetCurrentTeam(harness.BrowserTeamContext(ctx, owner, defaultTeamID), &iamv1.GetCurrentTeamRequest{})
-	if harness.Must(t, explicitResp, err).GetTeam().GetId() != defaultTeamID {
-		t.Fatal("explicit matching X-Memoh-Team-ID did not return default team")
+	// Explicit matching X-Memoh-Tenant-ID also succeeds.
+	explicitResp, err := owner.GetCurrentTenant(harness.BrowserTenantContext(ctx, owner, defaultTenantID), &iamv1.GetCurrentTenantRequest{})
+	if harness.Must(t, explicitResp, err).GetTenant().GetId() != defaultTenantID {
+		t.Fatal("explicit matching X-Memoh-Tenant-ID did not return default tenant")
 	}
 
-	// Passing a different foreign X-Memoh-Team-ID MUST return PERMISSION_DENIED (zero RLS bypass).
-	foreignTeamID := iampub.NewTeamID().String()
-	_, err = owner.GetCurrentTeam(harness.BrowserTeamContext(ctx, owner, foreignTeamID), &iamv1.GetCurrentTeamRequest{})
+	// Passing a different foreign X-Memoh-Tenant-ID MUST return PERMISSION_DENIED (zero RLS bypass).
+	foreignTenantID := iampub.NewTenantID().String()
+	_, err = owner.GetCurrentTenant(harness.BrowserTenantContext(ctx, owner, foreignTenantID), &iamv1.GetCurrentTenantRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, "")
 
-	// Bare role_app_tenant query without app.team_id still sees 0 rows (FORCE RLS intact).
-	harness.AssertCount(t, app.Deps.Pool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_teams`), 0)
+	// Bare role_app_tenant query without app.tenant_id still sees 0 rows (FORCE RLS intact).
+	harness.AssertCount(t, app.Deps.Pool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenants`), 0)
 
-	// Single-tenant write guards reject multi-team mutations cleanly with iam.single_tenant_mode.
-	_, err = owner.CreateTeam(harness.BrowserContext(ctx, owner), &iamv1.CreateTeamRequest{
-		Slug: "second-team", DisplayName: "Second Team",
+	// Single-tenant write guards reject multi-tenant mutations cleanly with iam.single_tenant_mode.
+	_, err = owner.CreateTenant(harness.BrowserContext(ctx, owner), &iamv1.CreateTenantRequest{
+		Slug: "second-tenant", DisplayName: "Second Tenant",
 	})
 	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeSingleTenantMode)
 
-	_, err = owner.ScheduleTeamDeletion(harness.BrowserContext(ctx, owner), &iamv1.ScheduleTeamDeletionRequest{})
+	_, err = owner.ScheduleTenantDeletion(harness.BrowserContext(ctx, owner), &iamv1.ScheduleTenantDeletionRequest{})
 	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeSingleTenantMode)
 
-	_, err = owner.RestoreTeam(harness.BrowserContext(ctx, owner), &iamv1.RestoreTeamRequest{})
+	_, err = owner.RestoreTenant(harness.BrowserContext(ctx, owner), &iamv1.RestoreTenantRequest{})
 	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeSingleTenantMode)
 
-	_, err = owner.LeaveTeam(harness.BrowserContext(ctx, owner), &iamv1.LeaveTeamRequest{})
+	_, err = owner.LeaveTenant(harness.BrowserContext(ctx, owner), &iamv1.LeaveTenantRequest{})
 	harness.AssertCode(t, err, connect.CodeFailedPrecondition, iampub.CodeSingleTenantMode)
 }
 
@@ -400,46 +400,46 @@ func testSelfHostInviteOnlyManualLinkFlow(t *testing.T) {
 
 	owner := app.NewBrowser(t)
 	reg := registerPasswordUser(t, owner, "owner-invite@example.com", selfHostInitialPassword, "Invite Owner", "")
-	defaultTeamID := reg.GetActiveTeamId()
+	defaultTenantID := reg.GetActiveTenantId()
 
 	const inviteeEmail = "teammate-manual@example.com"
 	createCtx, createInfo := connect.NewClientContext(ctx)
-	createResp, err := owner.CreateTeamInvitation(harness.BrowserContext(createCtx, owner), &iamv1.CreateTeamInvitationRequest{
+	createResp, err := owner.CreateTenantInvitation(harness.BrowserContext(createCtx, owner), &iamv1.CreateTenantInvitationRequest{
 		Email: inviteeEmail,
 		Role:  string(iampub.RoleMember),
 	})
 	created := harness.Must(t, createResp, err)
 	if created.GetDeliveryMode() != iamv1.InvitationDeliveryMode_INVITATION_DELIVERY_MODE_MANUAL_LINK {
-		t.Fatalf("CreateTeamInvitation delivery_mode = %v, want MANUAL_LINK", created.GetDeliveryMode())
+		t.Fatalf("CreateTenantInvitation delivery_mode = %v, want MANUAL_LINK", created.GetDeliveryMode())
 	}
 	if !strings.HasPrefix(created.GetManualInvitePath(), "/teams/invites/") {
-		t.Fatalf("CreateTeamInvitation manual_invite_path = %q, want /teams/invites/ prefix", created.GetManualInvitePath())
+		t.Fatalf("CreateTenantInvitation manual_invite_path = %q, want /teams/invites/ prefix", created.GetManualInvitePath())
 	}
 	if cc := createInfo.ResponseHeader().Get(httpkit.HeaderCacheControl); cc != httpkit.CacheControlNoStore {
-		t.Fatalf("CreateTeamInvitation Cache-Control = %q, want %q", cc, httpkit.CacheControlNoStore)
+		t.Fatalf("CreateTenantInvitation Cache-Control = %q, want %q", cc, httpkit.CacheControlNoStore)
 	}
 	oldToken := extractInviteToken(t, created.GetManualInvitePath())
 
-	// ResendTeamInvitation rotates the one-time manual link and invalidates the old token.
-	resendResp, err := owner.ResendTeamInvitation(harness.BrowserContext(ctx, owner), &iamv1.ResendTeamInvitationRequest{
+	// ResendTenantInvitation rotates the one-time manual link and invalidates the old token.
+	resendResp, err := owner.ResendTenantInvitation(harness.BrowserContext(ctx, owner), &iamv1.ResendTenantInvitationRequest{
 		InvitationId: created.GetInvitation().GetId(),
 	})
 	resent := harness.Must(t, resendResp, err)
 	if resent.GetDeliveryMode() != iamv1.InvitationDeliveryMode_INVITATION_DELIVERY_MODE_MANUAL_LINK {
-		t.Fatalf("ResendTeamInvitation delivery_mode = %v, want MANUAL_LINK", resent.GetDeliveryMode())
+		t.Fatalf("ResendTenantInvitation delivery_mode = %v, want MANUAL_LINK", resent.GetDeliveryMode())
 	}
 	newToken := extractInviteToken(t, resent.GetManualInvitePath())
 	if newToken == oldToken {
-		t.Fatal("ResendTeamInvitation did not rotate manual invite token")
+		t.Fatal("ResendTenantInvitation did not rotate manual invite token")
 	}
 
 	outsider := app.NewBrowser(t)
-	_, err = outsider.InspectTeamInvitation(harness.BrowserContext(ctx, outsider), &iamv1.InspectTeamInvitationRequest{Token: oldToken})
-	harness.AssertCode(t, err, connect.CodeNotFound, iampub.CodeTeamInvitationNotFound)
+	_, err = outsider.InspectTenantInvitation(harness.BrowserContext(ctx, outsider), &iamv1.InspectTenantInvitationRequest{Token: oldToken})
+	harness.AssertCode(t, err, connect.CodeNotFound, iampub.CodeTenantInvitationNotFound)
 
-	inspected, err := outsider.InspectTeamInvitation(harness.BrowserContext(ctx, outsider), &iamv1.InspectTeamInvitationRequest{Token: newToken})
-	if harness.Must(t, inspected, err).GetStatus() != string(iampub.TeamInvitationPending) {
-		t.Fatalf("InspectTeamInvitation(newToken) status = %q, want PENDING", inspected.GetStatus())
+	inspected, err := outsider.InspectTenantInvitation(harness.BrowserContext(ctx, outsider), &iamv1.InspectTenantInvitationRequest{Token: newToken})
+	if harness.Must(t, inspected, err).GetStatus() != string(iampub.TenantInvitationPending) {
+		t.Fatalf("InspectTenantInvitation(newToken) status = %q, want PENDING", inspected.GetStatus())
 	}
 
 	// Uninvited signup is blocked in INVITE_ONLY mode.
@@ -450,22 +450,22 @@ func testSelfHostInviteOnlyManualLinkFlow(t *testing.T) {
 		t.Fatalf("uninvited RegisterWithPassword outcome = %v, want INVITE_REQUIRED", blockedResp.GetOutcome())
 	}
 
-	// Invitee registers with the manual link token and joins default_team_id as MEMBER.
+	// Invitee registers with the manual link token and joins default_tenant_id as MEMBER.
 	teammate := app.NewBrowser(t)
 	joined := registerPasswordUser(t, teammate, inviteeEmail, selfHostMemberPassword, "Manual Invitee", newToken)
-	if joined.GetActiveTeamId() != defaultTeamID ||
-		len(joined.GetTeams()) != 1 ||
-		joined.GetTeams()[0].GetMember().GetRole() != string(iampub.RoleMember) {
-		t.Fatalf("invited registration unexpected team membership: active=%q teams=%+v", joined.GetActiveTeamId(), joined.GetTeams())
+	if joined.GetActiveTenantId() != defaultTenantID ||
+		len(joined.GetTenants()) != 1 ||
+		joined.GetTenants()[0].GetMember().GetRole() != string(iampub.RoleMember) {
+		t.Fatalf("invited registration unexpected tenant membership: active=%q tenants=%+v", joined.GetActiveTenantId(), joined.GetTenants())
 	}
 
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_teams`), 1)
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_team_members`), 2)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenants`), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenant_members`), 2)
 
-	// Teammate resolves default_team_id implicitly without X-Memoh-Team-ID as MEMBER.
-	curResp, err := teammate.GetCurrentTeam(harness.BrowserContext(ctx, teammate), &iamv1.GetCurrentTeamRequest{})
-	if cur := harness.Must(t, curResp, err); cur.GetTeam().GetId() != defaultTeamID || cur.GetMyRole() != string(iampub.RoleMember) {
-		t.Fatalf("teammate implicit GetCurrentTeam = (%+v, role=%q), want team %s MEMBER", cur.GetTeam(), cur.GetMyRole(), defaultTeamID)
+	// Teammate resolves default_tenant_id implicitly without X-Memoh-Tenant-ID as MEMBER.
+	curResp, err := teammate.GetCurrentTenant(harness.BrowserContext(ctx, teammate), &iamv1.GetCurrentTenantRequest{})
+	if cur := harness.Must(t, curResp, err); cur.GetTenant().GetId() != defaultTenantID || cur.GetMyRole() != string(iampub.RoleMember) {
+		t.Fatalf("teammate implicit GetCurrentTenant = (%+v, role=%q), want tenant %s MEMBER", cur.GetTenant(), cur.GetMyRole(), defaultTenantID)
 	}
 }
 
@@ -484,29 +484,29 @@ func testSelfHostOpenSingleTenantAutoJoin(t *testing.T) {
 	owner := app.NewBrowser(t)
 	metaBefore, err := owner.GetSiteMeta(harness.BrowserContext(ctx, owner), &sitev1.GetSiteMetaRequest{})
 	capsBefore := harness.Must(t, metaBefore, err).GetCapabilities()
-	if !capsBefore.GetOpenSignup() || capsBefore.GetWaitlistEnabled() || !capsBefore.GetAllowTeamInviteSignup() || !capsBefore.GetNeedsInitialSetup() {
+	if !capsBefore.GetOpenSignup() || capsBefore.GetWaitlistEnabled() || !capsBefore.GetAllowTenantInviteSignup() || !capsBefore.GetNeedsInitialSetup() {
 		t.Fatalf("unexpected pre-init open single_tenant capabilities: %+v", capsBefore)
 	}
 
 	first := registerPasswordUser(t, owner, "open-owner@example.com", selfHostInitialPassword, "Open Owner", "")
-	defaultTeamID := first.GetActiveTeamId()
+	defaultTenantID := first.GetActiveTenantId()
 
-	// Second user registers WITHOUT an invite token and automatically joins default_team_id as MEMBER.
+	// Second user registers WITHOUT an invite token and automatically joins default_tenant_id as MEMBER.
 	secondBrowser := app.NewBrowser(t)
 	second := registerPasswordUser(t, secondBrowser, "open-member@example.com", selfHostMemberPassword, "Open Member", "")
-	if second.GetActiveTeamId() != defaultTeamID ||
-		len(second.GetTeams()) != 1 ||
-		second.GetTeams()[0].GetMember().GetRole() != string(iampub.RoleMember) {
-		t.Fatalf("OPEN single_tenant second user did not auto-join default team as MEMBER: active=%q teams=%+v", second.GetActiveTeamId(), second.GetTeams())
+	if second.GetActiveTenantId() != defaultTenantID ||
+		len(second.GetTenants()) != 1 ||
+		second.GetTenants()[0].GetMember().GetRole() != string(iampub.RoleMember) {
+		t.Fatalf("OPEN single_tenant second user did not auto-join default tenant as MEMBER: active=%q tenants=%+v", second.GetActiveTenantId(), second.GetTenants())
 	}
 
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_teams`), 1)
-	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_team_members`), 2)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenants`), 1)
+	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_tenant_members`), 2)
 	harness.AssertCount(t, adminRO.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_instance_state`), 1)
 
-	curResp, err := secondBrowser.GetCurrentTeam(harness.BrowserContext(ctx, secondBrowser), &iamv1.GetCurrentTeamRequest{})
-	if cur := harness.Must(t, curResp, err); cur.GetTeam().GetId() != defaultTeamID || cur.GetMyRole() != string(iampub.RoleMember) {
-		t.Fatalf("auto-joined member implicit GetCurrentTeam = (%+v, role=%q), want team %s MEMBER", cur.GetTeam(), cur.GetMyRole(), defaultTeamID)
+	curResp, err := secondBrowser.GetCurrentTenant(harness.BrowserContext(ctx, secondBrowser), &iamv1.GetCurrentTenantRequest{})
+	if cur := harness.Must(t, curResp, err); cur.GetTenant().GetId() != defaultTenantID || cur.GetMyRole() != string(iampub.RoleMember) {
+		t.Fatalf("auto-joined member implicit GetCurrentTenant = (%+v, role=%q), want tenant %s MEMBER", cur.GetTenant(), cur.GetMyRole(), defaultTenantID)
 	}
 }
 
@@ -569,9 +569,9 @@ func testSelfHostGenericCustomerOIDC(t *testing.T) {
 		t.Fatalf("unexpected OIDC GetMe user: %+v", me)
 	}
 
-	teamResp, err := oidcBrowser.GetCurrentTeam(harness.BrowserContext(ctx, oidcBrowser), &iamv1.GetCurrentTeamRequest{})
-	if cur := harness.Must(t, teamResp, err); cur.GetMyRole() != string(iampub.RoleOwner) || cur.GetTeam().GetSlug() != "default" {
-		t.Fatalf("OIDC first-run implicit GetCurrentTeam = (%+v, role=%q), want default team OWNER", cur.GetTeam(), cur.GetMyRole())
+	tenantResp, err := oidcBrowser.GetCurrentTenant(harness.BrowserContext(ctx, oidcBrowser), &iamv1.GetCurrentTenantRequest{})
+	if cur := harness.Must(t, tenantResp, err); cur.GetMyRole() != string(iampub.RoleOwner) || cur.GetTenant().GetSlug() != "default" {
+		t.Fatalf("OIDC first-run implicit GetCurrentTenant = (%+v, role=%q), want default tenant OWNER", cur.GetTenant(), cur.GetMyRole())
 	}
 
 	metaAfter, err := probe.GetSiteMeta(harness.BrowserContext(ctx, probe), &sitev1.GetSiteMetaRequest{})
@@ -646,7 +646,7 @@ func testSelfHostSecretColumnIsolation42501(t *testing.T) {
 	})
 
 	// 5. role_app_tenant on public.iam_instance_state: SELECT allowed, UPDATE/DELETE DENIED (42501),
-	// and FORCE RLS rejects INSERT outside app.global_tx='on' or with a non-empty app.team_id.
+	// and FORCE RLS rejects INSERT outside app.global_tx='on' or with a non-empty app.tenant_id.
 	harness.AssertCount(t, pools.App.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_instance_state`), 1)
 	assertSQLState42501(t, "role_app_tenant UPDATE iam_instance_state", func() error {
 		_, err := pools.App.RawPool().Exec(ctx, `UPDATE public.iam_instance_state SET initialized_at = now()`)
@@ -668,19 +668,19 @@ func assertIAMInstanceStateForceRLS(t *testing.T, appPool *db.Pool) {
 	ctx := t.Context()
 
 	assertSQLState42501(t, "role_app_tenant INSERT iam_instance_state without global_tx", func() error {
-		_, err := appPool.RawPool().Exec(ctx, `INSERT INTO public.iam_instance_state (singleton, default_team_id) VALUES (TRUE, $1)`, uuid.NewV7())
+		_, err := appPool.RawPool().Exec(ctx, `INSERT INTO public.iam_instance_state (singleton, default_tenant_id) VALUES (TRUE, $1)`, uuid.NewV7())
 		return err
 	})
-	assertSQLState42501(t, "role_app_tenant INSERT iam_instance_state with non-empty team_id", func() error {
+	assertSQLState42501(t, "role_app_tenant INSERT iam_instance_state with non-empty tenant_id", func() error {
 		tx, err := appPool.RawPool().Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-		if _, gucErr := tx.Exec(ctx, `SELECT set_config('app.global_tx', 'on', true), set_config('app.team_id', $1, true)`, uuid.NewV7().String()); gucErr != nil {
+		if _, gucErr := tx.Exec(ctx, `SELECT set_config('app.global_tx', 'on', true), set_config('app.tenant_id', $1, true)`, uuid.NewV7().String()); gucErr != nil {
 			return gucErr
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO public.iam_instance_state (singleton, default_team_id) VALUES (TRUE, $1)`, uuid.NewV7())
+		_, err = tx.Exec(ctx, `INSERT INTO public.iam_instance_state (singleton, default_tenant_id) VALUES (TRUE, $1)`, uuid.NewV7())
 		return err
 	})
 }
@@ -692,13 +692,13 @@ func assertPasswordTableGlobalAndActorRLS(t *testing.T, appPool *db.Pool, u1UUID
 	// Bare query without app.actor_id sees 0 rows.
 	harness.AssertCount(t, appPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.iam_user_passwords`), 0)
 
-	// WithinGlobalTx semantics (app.global_tx='on', app.team_id='', app.actor_id unset) must see 0 rows and block writes.
+	// WithinGlobalTx semantics (app.global_tx='on', app.tenant_id='', app.actor_id unset) must see 0 rows and block writes.
 	globalTx, err := appPool.RawPool().Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin global_tx probe: %v", err)
 	}
 	t.Cleanup(func() { _ = globalTx.Rollback(context.WithoutCancel(ctx)) })
-	if _, execErr := globalTx.Exec(ctx, `SELECT set_config('app.global_tx', 'on', true), set_config('app.team_id', '', true)`); execErr != nil {
+	if _, execErr := globalTx.Exec(ctx, `SELECT set_config('app.global_tx', 'on', true), set_config('app.tenant_id', '', true)`); execErr != nil {
 		t.Fatalf("set global_tx scope: %v", execErr)
 	}
 	harness.AssertCount(t, globalTx.QueryRow(ctx, `SELECT count(*) FROM public.iam_user_passwords`), 0)
@@ -813,7 +813,7 @@ func testSelfHostNoviceOmittedAdminWorkerDBAlertsLocaleAndPurge(t *testing.T) {
 		t.Fatalf("expected SecurityAlertV1 inbox item rendered in persisted zh-CN locale, got %+v", delivered)
 	}
 
-	// Verify single-tenant team purge sweeper succeeds cleanly without crossRead/SystemReader.
+	// Verify single-tenant purge sweeper succeeds cleanly without crossRead/SystemReader.
 	var purgeID string
 	for _, id := range workerAsm.Registry.PeriodicIDs() {
 		if strings.Contains(id, "purge") {
@@ -822,7 +822,7 @@ func testSelfHostNoviceOmittedAdminWorkerDBAlertsLocaleAndPurge(t *testing.T) {
 		}
 	}
 	if purgeID == "" {
-		t.Fatalf("expected team purge periodic sweeper registered, got %v", workerAsm.Registry.PeriodicIDs())
+		t.Fatalf("expected tenant purge periodic sweeper registered, got %v", workerAsm.Registry.PeriodicIDs())
 	}
 	if runErr := workerAsm.Registry.RunPeriodic(ctx, purgeID); runErr != nil {
 		t.Fatalf("RunPeriodic(%q) failed on novice single_tenant runtime without crossRead: %v", purgeID, runErr)
@@ -854,15 +854,15 @@ func registerPasswordUser(
 ) *iamv1.RegisterWithPasswordResponse {
 	t.Helper()
 	resp, err := b.RegisterWithPassword(harness.BrowserContext(t.Context(), b), &iamv1.RegisterWithPasswordRequest{
-		Email:               email,
-		Password:            password,
-		DisplayName:         displayName,
-		TeamInvitationToken: inviteToken,
-		Locale:              "en-US",
+		Email:                 email,
+		Password:              password,
+		DisplayName:           displayName,
+		TenantInvitationToken: inviteToken,
+		Locale:                "en-US",
 	})
 	out := harness.Must(t, resp, err)
-	if out.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || out.GetUser().GetId() == "" || out.GetActiveTeamId() == "" {
-		t.Fatalf("RegisterWithPassword(%s) unexpected outcome=%v user=%+v team=%q", email, out.GetOutcome(), out.GetUser(), out.GetActiveTeamId())
+	if out.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED || out.GetUser().GetId() == "" || out.GetActiveTenantId() == "" {
+		t.Fatalf("RegisterWithPassword(%s) unexpected outcome=%v user=%+v tenant=%q", email, out.GetOutcome(), out.GetUser(), out.GetActiveTenantId())
 	}
 	if len(b.Cookies.Cookies(b.Origin)) != 1 {
 		t.Fatalf("RegisterWithPassword(%s) did not store session cookie", email)

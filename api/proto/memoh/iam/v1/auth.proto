@@ -10,7 +10,7 @@ option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1"
 
 message SendEmailOTPRequest {
   string email = 1;
-  string team_invitation_token = 2;
+  string tenant_invitation_token = 2;
   string locale = 3;
   string signup_invite_code = 4;
 }
@@ -24,17 +24,17 @@ message VerifyEmailOTPRequest {
   string email = 1;
   string challenge_id = 2;
   string code = 3;
-  string team_invitation_token = 4;
+  string tenant_invitation_token = 4;
   string user_display_name = 5;
-  string team_display_name = 6;
+  string tenant_display_name = 6;
   string signup_invite_code = 7;
 }
 
 message VerifyEmailOTPResponse {
   AuthOutcome outcome = 1;
   User user = 2;
-  repeated TeamMembership teams = 3;
-  string active_team_id = 4;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
   string mfa_ticket = 5;
   repeated string mfa_methods = 6;
 }
@@ -43,9 +43,9 @@ message RegisterWithPasswordRequest {
   string email = 1;
   string password = 2;
   string display_name = 3;
-  string team_invitation_token = 4;
+  string tenant_invitation_token = 4;
   string locale = 5;
-  string team_display_name = 6;
+  string tenant_display_name = 6;
   string signup_invite_code = 7;
   repeated AcceptedLegalDocument accepted_agreements = 8;
 }
@@ -53,8 +53,8 @@ message RegisterWithPasswordRequest {
 message RegisterWithPasswordResponse {
   AuthOutcome outcome = 1;
   User user = 2;
-  repeated TeamMembership teams = 3;
-  string active_team_id = 4;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
 }
 
 message LoginWithPasswordRequest {
@@ -65,8 +65,8 @@ message LoginWithPasswordRequest {
 message LoginWithPasswordResponse {
   AuthOutcome outcome = 1;
   User user = 2;
-  repeated TeamMembership teams = 3;
-  string active_team_id = 4;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
   string mfa_ticket = 5;
   repeated string mfa_methods = 6;
 }
@@ -86,8 +86,8 @@ message FinishPasskeyLoginRequest {
 message FinishPasskeyLoginResponse {
   AuthOutcome outcome = 1;
   User user = 2;
-  repeated TeamMembership teams = 3;
-  string active_team_id = 4;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
 }
 
 message VerifyMFAChallengeRequest {
@@ -99,8 +99,8 @@ message VerifyMFAChallengeRequest {
 message VerifyMFAChallengeResponse {
   AuthOutcome outcome = 1;
   User user = 2;
-  repeated TeamMembership teams = 3;
-  string active_team_id = 4;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
   int32 recovery_codes_remaining = 6;
   bool used_recovery_code = 7;
 }
@@ -123,8 +123,8 @@ message FinishPasskeyMFAChallengeRequest {
 message FinishPasskeyMFAChallengeResponse {
   AuthOutcome outcome = 1;
   User user = 2;
-  repeated TeamMembership teams = 3;
-  string active_team_id = 4;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
 }
 
 message LogoutRequest {}
@@ -134,7 +134,7 @@ message LogoutResponse {}
 message StartDeviceAuthorizationRequest {
   string client_name = 1;
   repeated string scopes = 2;
-  string scoped_team_id = 3;
+  string scoped_tenant_id = 3;
 }
 
 message StartDeviceAuthorizationResponse {
@@ -153,13 +153,13 @@ message InspectDeviceAuthorizationRequest {
 message InspectDeviceAuthorizationResponse {
   string client_name = 1;
   repeated string requested_scopes = 2;
-  string scoped_team_id = 3;
+  string scoped_tenant_id = 3;
   google.protobuf.Timestamp expires_at = 4;
 }
 
 message ApproveDeviceAuthorizationRequest {
   string user_code = 1;
-  string scoped_team_id = 2;
+  string scoped_tenant_id = 2;
 }
 
 message ApproveDeviceAuthorizationResponse {}
@@ -189,7 +189,7 @@ message GetPendingSignupResponse {
 
 message CompleteSignupRequest {
   string display_name = 1;
-  string team_display_name = 2;
+  string tenant_display_name = 2;
   string locale = 3;
   repeated AcceptedLegalDocument accepted_agreements = 4;
 }
@@ -197,8 +197,8 @@ message CompleteSignupRequest {
 message CompleteSignupResponse {
   AuthOutcome outcome = 1;
   User user = 2;
-  repeated TeamMembership teams = 3;
-  string active_team_id = 4;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
   string return_to = 5;
 }
 

@@ -19,26 +19,26 @@ import (
 )
 
 // GetPreferences returns effective 4NF preferences across all registered categories and channels.
-// Nil scopeTeamID targets the user's account-global defaults.
-func (s *Service) GetPreferences(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID) ([]public.CategoryPreferenceView, error) {
+// Nil scopeTenantID targets the user's account-global defaults.
+func (s *Service) GetPreferences(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID) ([]public.CategoryPreferenceView, error) {
 	if userID == uuid.Nil() {
 		return nil, apperr.FieldError(public.CodeInvalidInput, "user_id is required", "user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
-	if err := s.verifyScopeTeamMembership(ctx, userID, normTeam); err != nil {
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
+	if err := s.verifyScopeTenantMembership(ctx, userID, normTenant); err != nil {
 		return nil, err
 	}
 
 	var rows []public.ChannelPreferenceEntry
 	if err := s.withActorRead(ctx, userID, func(txCtx context.Context, r db.GlobalReader) error {
 		var listErr error
-		rows, listErr = s.store.ListUserPreferencesForScopes(txCtx, r, userID, normTeam)
+		rows, listErr = s.store.ListUserPreferencesForScopes(txCtx, r, userID, normTenant)
 		return listErr
 	}); err != nil {
 		return nil, err
 	}
 
-	agg, err := domain.NewUserPreferences(userID, normTeam, s.categories, s.channels, rows)
+	agg, err := domain.NewUserPreferences(userID, normTenant, s.categories, s.channels, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -46,23 +46,23 @@ func (s *Service) GetPreferences(ctx context.Context, userID uuid.UUID, scopeTea
 }
 
 // UpdatePreferences applies atomic 4NF per-(category, channel) patches without affecting sibling channels,
-// enforcing registered categories, OptOutPolicy, registered channels, and fail-closed team membership.
+// enforcing registered categories, OptOutPolicy, registered channels, and fail-closed tenant membership.
 func (s *Service) UpdatePreferences(
 	ctx context.Context,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	patches []public.ChannelPreferencePatch,
 ) ([]public.CategoryPreferenceView, error) {
 	if userID == uuid.Nil() {
 		return nil, apperr.FieldError(public.CodeInvalidInput, "user_id is required", "user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
-	if err := s.verifyScopeTeamMembership(ctx, userID, normTeam); err != nil {
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
+	if err := s.verifyScopeTenantMembership(ctx, userID, normTenant); err != nil {
 		return nil, err
 	}
 
 	now := s.now()
-	validatorAgg, err := domain.NewUserPreferences(userID, normTeam, s.categories, s.channels, nil)
+	validatorAgg, err := domain.NewUserPreferences(userID, normTenant, s.categories, s.channels, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -76,13 +76,13 @@ func (s *Service) UpdatePreferences(
 	)
 	if txErr := s.withActorTx(ctx, userID, func(txCtx context.Context, tx db.GlobalTx) error {
 		var applyErr error
-		plan, views, applyErr = s.applyPatchesTx(txCtx, tx, userID, normTeam, patches, now)
+		plan, views, applyErr = s.applyPatchesTx(txCtx, tx, userID, normTenant, patches, now)
 		return applyErr
 	}); txErr != nil {
 		return nil, txErr
 	}
 
-	s.recordPatchMutations(ctx, userID, normTeam, plan)
+	s.recordPatchMutations(ctx, userID, normTenant, plan)
 	return views, nil
 }
 
@@ -91,14 +91,14 @@ func (s *Service) UpdatePreferences(
 func (s *Service) ResetPreferences(
 	ctx context.Context,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category *public.Category,
 ) ([]public.CategoryPreferenceView, error) {
 	if userID == uuid.Nil() {
 		return nil, apperr.FieldError(public.CodeInvalidInput, "user_id is required", "user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
-	if err := s.verifyScopeTeamMembership(ctx, userID, normTeam); err != nil {
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
+	if err := s.verifyScopeTenantMembership(ctx, userID, normTenant); err != nil {
 		return nil, err
 	}
 	var normCat *public.Category
@@ -116,7 +116,7 @@ func (s *Service) ResetPreferences(
 	)
 	if txErr := s.withActorTx(ctx, userID, func(txCtx context.Context, tx db.GlobalTx) error {
 		var resetErr error
-		resetCells, views, resetErr = s.resetPreferencesTx(txCtx, tx, userID, normTeam, normCat)
+		resetCells, views, resetErr = s.resetPreferencesTx(txCtx, tx, userID, normTenant, normCat)
 		return resetErr
 	}); txErr != nil {
 		return nil, txErr
@@ -127,19 +127,19 @@ func (s *Service) ResetPreferences(
 	}
 	s.logger.InfoContext(ctx, "notifications_preferences_reset",
 		slog.String("user_id", userID.String()),
-		slog.String("scope_team_id", optionalUUIDString(normTeam)),
+		slog.String("scope_tenant_id", optionalUUIDString(normTenant)),
 		slog.String("category", optionalCategoryString(normCat)),
 		slog.Int("reset_cell_count", len(resetCells)),
 	)
 	return views, nil
 }
 
-// IsChannelEnabled reports whether channel is effectively enabled for (userID, scopeTeamID, category)
-// under team -> global -> category-default inheritance.
+// IsChannelEnabled reports whether channel is effectively enabled for (userID, scopeTenantID, category)
+// under tenant -> global -> category-default inheritance.
 func (s *Service) IsChannelEnabled(
 	ctx context.Context,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 	channel public.Channel,
 ) (bool, error) {
@@ -153,11 +153,11 @@ func (s *Service) IsChannelEnabled(
 	if spec.OptOutPolicy == public.OptOutRequired {
 		return true, nil
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	var enabled bool
 	if readErr := s.withActorRead(ctx, userID, func(txCtx context.Context, r db.GlobalReader) error {
 		var resolveErr error
-		enabled, resolveErr = s.resolveChannelEnabledReader(txCtx, r, userID, normTeam, spec, chSpec.Channel)
+		enabled, resolveErr = s.resolveChannelEnabledReader(txCtx, r, userID, normTenant, spec, chSpec.Channel)
 		return resolveErr
 	}); readErr != nil {
 		return false, readErr
@@ -169,7 +169,7 @@ func (s *Service) IsChannelEnabled(
 func (s *Service) SetChannelEnabled(
 	ctx context.Context,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	category public.Category,
 	channel public.Channel,
 	enabled bool,
@@ -190,15 +190,15 @@ func (s *Service) SetChannelEnabled(
 			"required notification categories cannot be modified",
 		)
 	}
-	normTeam := domain.NormalizeOptionalUUID(scopeTeamID)
+	normTenant := domain.NormalizeOptionalUUID(scopeTenantID)
 	entry := public.ChannelPreferenceEntry{
-		ID:          uuid.NewV7(),
-		UserID:      userID,
-		ScopeTeamID: normTeam,
-		Category:    spec.Category,
-		Channel:     chSpec.Channel,
-		Enabled:     enabled,
-		UpdatedAt:   s.now(),
+		ID:            uuid.NewV7(),
+		UserID:        userID,
+		ScopeTenantID: normTenant,
+		Category:      spec.Category,
+		Channel:       chSpec.Channel,
+		Enabled:       enabled,
+		UpdatedAt:     s.now(),
 	}
 	if txErr := s.withActorTx(ctx, userID, func(txCtx context.Context, tx db.GlobalTx) error {
 		_, upErr := s.store.UpsertChannelPreference(txCtx, tx, entry)
@@ -210,7 +210,7 @@ func (s *Service) SetChannelEnabled(
 	s.metrics.RecordPreferenceMutation(ctx, ports.PreferenceActionSet, chSpec.Channel)
 	s.logger.InfoContext(ctx, "notifications_channel_preference_set",
 		slog.String("user_id", userID.String()),
-		slog.String("scope_team_id", optionalUUIDString(normTeam)),
+		slog.String("scope_tenant_id", optionalUUIDString(normTenant)),
 		slog.String("category", string(spec.Category)),
 		slog.String("channel", string(chSpec.Channel)),
 		slog.Bool("enabled", enabled),
@@ -222,15 +222,15 @@ func (s *Service) applyPatchesTx(
 	ctx context.Context,
 	tx db.GlobalTx,
 	userID uuid.UUID,
-	normTeam *uuid.UUID,
+	normTenant *uuid.UUID,
 	patches []public.ChannelPreferencePatch,
 	now time.Time,
 ) (domain.PreferencePatchPlan, []public.CategoryPreferenceView, error) {
-	rows, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTeam)
+	rows, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTenant)
 	if err != nil {
 		return domain.PreferencePatchPlan{}, nil, err
 	}
-	agg, err := domain.NewUserPreferences(userID, normTeam, s.categories, s.channels, rows)
+	agg, err := domain.NewUserPreferences(userID, normTenant, s.categories, s.channels, rows)
 	if err != nil {
 		return domain.PreferencePatchPlan{}, nil, err
 	}
@@ -239,7 +239,7 @@ func (s *Service) applyPatchesTx(
 		return domain.PreferencePatchPlan{}, nil, err
 	}
 	for _, cell := range plan.Deletes {
-		if _, delErr := s.store.DeleteChannelPreference(ctx, tx, userID, normTeam, cell.Category, cell.Channel); delErr != nil {
+		if _, delErr := s.store.DeleteChannelPreference(ctx, tx, userID, normTenant, cell.Category, cell.Channel); delErr != nil {
 			return domain.PreferencePatchPlan{}, nil, delErr
 		}
 	}
@@ -248,11 +248,11 @@ func (s *Service) applyPatchesTx(
 			return domain.PreferencePatchPlan{}, nil, upErr
 		}
 	}
-	reloaded, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTeam)
+	reloaded, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTenant)
 	if err != nil {
 		return domain.PreferencePatchPlan{}, nil, err
 	}
-	finalAgg, err := domain.NewUserPreferences(userID, normTeam, s.categories, s.channels, reloaded)
+	finalAgg, err := domain.NewUserPreferences(userID, normTenant, s.categories, s.channels, reloaded)
 	if err != nil {
 		return domain.PreferencePatchPlan{}, nil, err
 	}
@@ -263,34 +263,34 @@ func (s *Service) resetPreferencesTx(
 	ctx context.Context,
 	tx db.GlobalTx,
 	userID uuid.UUID,
-	normTeam *uuid.UUID,
+	normTenant *uuid.UUID,
 	normCat *public.Category,
 ) ([]domain.PreferenceCell, []public.CategoryPreferenceView, error) {
-	beforeRows, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTeam)
+	beforeRows, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTenant)
 	if err != nil {
 		return nil, nil, err
 	}
-	agg, err := domain.NewUserPreferences(userID, normTeam, s.categories, s.channels, beforeRows)
+	agg, err := domain.NewUserPreferences(userID, normTenant, s.categories, s.channels, beforeRows)
 	if err != nil {
 		return nil, nil, err
 	}
 	resetCells := agg.ComputeResetCells(normCat)
 
 	if normCat != nil {
-		if _, delErr := s.store.DeleteCategoryScopePreferences(ctx, tx, userID, normTeam, *normCat); delErr != nil {
+		if _, delErr := s.store.DeleteCategoryScopePreferences(ctx, tx, userID, normTenant, *normCat); delErr != nil {
 			return nil, nil, delErr
 		}
 	} else {
-		if _, delErr := s.store.DeleteScopePreferences(ctx, tx, userID, normTeam); delErr != nil {
+		if _, delErr := s.store.DeleteScopePreferences(ctx, tx, userID, normTenant); delErr != nil {
 			return nil, nil, delErr
 		}
 	}
 
-	reloaded, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTeam)
+	reloaded, err := s.store.ListUserPreferencesForScopes(ctx, tx, userID, normTenant)
 	if err != nil {
 		return nil, nil, err
 	}
-	finalAgg, err := domain.NewUserPreferences(userID, normTeam, s.categories, s.channels, reloaded)
+	finalAgg, err := domain.NewUserPreferences(userID, normTenant, s.categories, s.channels, reloaded)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -301,7 +301,7 @@ func (s *Service) resolveChannelEnabledReader(
 	ctx context.Context,
 	r db.GlobalReader,
 	userID uuid.UUID,
-	scopeTeamID *uuid.UUID,
+	scopeTenantID *uuid.UUID,
 	spec notifspi.CategorySpec,
 	channel public.Channel,
 ) (bool, error) {
@@ -318,7 +318,7 @@ func (s *Service) resolveChannelEnabledReader(
 			"must be a supported notification preference channel",
 		)
 	}
-	entry, found, err := s.store.GetEffectiveChannelPreference(ctx, r, userID, scopeTeamID, spec.Category, chSpec.Channel)
+	entry, found, err := s.store.GetEffectiveChannelPreference(ctx, r, userID, scopeTenantID, spec.Category, chSpec.Channel)
 	if err != nil {
 		return false, err
 	}
@@ -390,38 +390,38 @@ func (s *Service) validateResetCategory(category public.Category) (public.Catego
 	return spec.Category, nil
 }
 
-func (s *Service) verifyScopeTeamMembership(ctx context.Context, userID uuid.UUID, scopeTeamID *uuid.UUID) error {
-	if scopeTeamID == nil {
+func (s *Service) verifyScopeTenantMembership(ctx context.Context, userID uuid.UUID, scopeTenantID *uuid.UUID) error {
+	if scopeTenantID == nil {
 		return nil
 	}
-	if s.teams == nil {
-		s.logger.WarnContext(ctx, "notifications_team_reader_not_configured",
+	if s.tenants == nil {
+		s.logger.WarnContext(ctx, "notifications_tenant_reader_not_configured",
 			slog.String("user_id", userID.String()),
-			slog.String("scope_team_id", scopeTeamID.String()),
+			slog.String("scope_tenant_id", scopeTenantID.String()),
 		)
-		return apperr.New(apperr.KindInternal, public.CodePreconditionFailed, "team membership reader is not configured")
+		return apperr.New(apperr.KindInternal, public.CodePreconditionFailed, "tenant membership reader is not configured")
 	}
 
-	teamID := iampub.TeamIDFromUUID(*scopeTeamID)
-	member, err := s.teams.IsTeamMember(ctx, teamID, iampub.UserIDFromUUID(userID))
+	tenantID := iampub.TenantIDFromUUID(*scopeTenantID)
+	member, err := s.tenants.IsTenantMember(ctx, tenantID, iampub.UserIDFromUUID(userID))
 	if err != nil {
 		if isNotFoundError(err) {
-			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller is not a member of scope_team_id")
+			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller is not a member of scope_tenant_id")
 		}
-		s.logger.WarnContext(ctx, "notifications_team_membership_check_failed",
+		s.logger.WarnContext(ctx, "notifications_tenant_membership_check_failed",
 			slog.String("user_id", userID.String()),
-			slog.String("scope_team_id", scopeTeamID.String()),
+			slog.String("scope_tenant_id", scopeTenantID.String()),
 			slog.String("error", err.Error()),
 		)
 		return err
 	}
 	if !member {
-		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller is not a member of scope_team_id")
+		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller is not a member of scope_tenant_id")
 	}
 	return nil
 }
 
-func (s *Service) recordPatchMutations(ctx context.Context, userID uuid.UUID, normTeam *uuid.UUID, plan domain.PreferencePatchPlan) {
+func (s *Service) recordPatchMutations(ctx context.Context, userID uuid.UUID, normTenant *uuid.UUID, plan domain.PreferencePatchPlan) {
 	for _, entry := range plan.Upserts {
 		s.metrics.RecordPreferenceMutation(ctx, ports.PreferenceActionSet, entry.Channel)
 	}
@@ -430,7 +430,7 @@ func (s *Service) recordPatchMutations(ctx context.Context, userID uuid.UUID, no
 	}
 	s.logger.InfoContext(ctx, "notifications_preferences_updated",
 		slog.String("user_id", userID.String()),
-		slog.String("scope_team_id", optionalUUIDString(normTeam)),
+		slog.String("scope_tenant_id", optionalUUIDString(normTenant)),
 		slog.Int("upsert_count", len(plan.Upserts)),
 		slog.Int("reset_count", len(plan.Deletes)),
 	)

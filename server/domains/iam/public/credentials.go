@@ -36,13 +36,13 @@ const (
 	// EnvTest is the standard non-production test environment identifier for machine credentials.
 	EnvTest = "test"
 
-	// CredentialKindTeamAPIKey selects team-owned machine API keys.
-	CredentialKindTeamAPIKey CredentialKind = "TEAM_API_KEY" // #nosec G101 -- public credential-kind enum value, not secret material.
+	// CredentialKindTenantAPIKey selects tenant-owned machine API keys.
+	CredentialKindTenantAPIKey CredentialKind = "TENANT_API_KEY" // #nosec G101 -- public credential-kind enum value, not secret material.
 	// CredentialKindPersonalAccessToken selects user-owned personal access tokens.
 	CredentialKindPersonalAccessToken CredentialKind = "PERSONAL_ACCESS_TOKEN"
 
-	teamKeyTokenPrefix = "mc_tk_"
-	patTokenPrefix     = "mc_pat_"
+	tenantKeyTokenPrefix = "mc_tk_"
+	patTokenPrefix       = "mc_pat_"
 
 	maxMachineTokenLength = 256
 )
@@ -54,14 +54,14 @@ type CredentialKind string
 
 // GetGrantableScopesInput specifies the caller and target credential type for querying grantable scopes.
 type GetGrantableScopesInput struct {
-	// Kind selects whether to evaluate grantable scopes for a Team API Key or a Personal Access Token.
+	// Kind selects whether to evaluate grantable scopes for a Tenant API Key or a Personal Access Token.
 	Kind CredentialKind
 	// UserID identifies the authenticated acting user.
 	UserID UserID
-	// TeamID identifies the active team when Kind is CredentialKindTeamAPIKey.
-	TeamID TeamID
-	// ScopedTeamID optionally restricts a Personal Access Token scope evaluation to a single team.
-	ScopedTeamID *TeamID
+	// TenantID identifies the active tenant when Kind is CredentialKindTenantAPIKey.
+	TenantID TenantID
+	// ScopedTenantID optionally restricts a Personal Access Token scope evaluation to a single tenant.
+	ScopedTenantID *TenantID
 }
 
 // CreateCredentialInput contains the caller-selected metadata of a new machine credential.
@@ -74,10 +74,10 @@ type CreateCredentialInput struct {
 	ExpiresAt *time.Time
 }
 
-// CreateTeamAPIKeyInput creates a credential owned by the selected team.
-type CreateTeamAPIKeyInput struct {
-	// TeamActor identifies the owning team and acting user.
-	TeamActor
+// CreateTenantAPIKeyInput creates a credential owned by the selected tenant.
+type CreateTenantAPIKeyInput struct {
+	// TenantActor identifies the owning tenant and acting user.
+	TenantActor
 	// CreateCredentialInput carries the requested key metadata.
 	CreateCredentialInput
 	// SessionID optionally identifies the caller's interactive browser session to lock inside the transaction.
@@ -90,8 +90,8 @@ type CreatePersonalAccessTokenInput struct {
 	UserID UserID
 	// CreateCredentialInput carries the requested token metadata.
 	CreateCredentialInput
-	// ScopedTeamID optionally restricts the PAT to a single team.
-	ScopedTeamID *TeamID
+	// ScopedTenantID optionally restricts the PAT to a single tenant.
+	ScopedTenantID *TenantID
 	// SessionID optionally identifies the caller's interactive browser session to lock inside the transaction.
 	SessionID uuid.UUID
 }
@@ -107,10 +107,10 @@ type RotateCredentialInput struct {
 	SessionID uuid.UUID
 }
 
-// IssuedTeamAPIKey returns the plaintext once, at creation or rotation.
-type IssuedTeamAPIKey struct {
-	// Key holds the persisted TeamAPIKey metadata.
-	Key TeamAPIKey
+// IssuedTenantAPIKey returns the plaintext once, at creation or rotation.
+type IssuedTenantAPIKey struct {
+	// Key holds the persisted TenantAPIKey metadata.
+	Key TenantAPIKey
 	// Token is the raw plaintext secret returned only once upon issuance.
 	Token string `json:"-"`
 }
@@ -125,7 +125,7 @@ type IssuedPersonalAccessToken struct {
 
 // Valid reports whether k is a supported machine credential kind.
 func (k CredentialKind) Valid() bool {
-	return k == CredentialKindTeamAPIKey || k == CredentialKindPersonalAccessToken
+	return k == CredentialKindTenantAPIKey || k == CredentialKindPersonalAccessToken
 }
 
 // ValidEnvironment reports whether env matches the open-set lowercase machine credential environment format.
@@ -142,8 +142,8 @@ func MachineCredentialKind(token string) authctx.CredentialKind {
 	if !ok {
 		return ""
 	}
-	if env, cut := strings.CutPrefix(prefix, teamKeyTokenPrefix); cut && ValidEnvironment(env) {
-		return authctx.CredentialTeamAPIKey
+	if env, cut := strings.CutPrefix(prefix, tenantKeyTokenPrefix); cut && ValidEnvironment(env) {
+		return authctx.CredentialTenantAPIKey
 	}
 	if env, cut := strings.CutPrefix(prefix, patTokenPrefix); cut && ValidEnvironment(env) {
 		return authctx.CredentialPAT

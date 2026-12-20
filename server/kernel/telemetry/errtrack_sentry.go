@@ -309,8 +309,8 @@ func attachPrincipalContext(ctx context.Context, ev *sentry.Event) {
 	if p.plane != "" {
 		ev.Tags[tagAuthPlane] = p.plane
 	}
-	if p.teamID != "" {
-		ev.Tags[tagTenantID] = p.teamID
+	if p.tenantID != "" {
+		ev.Tags[tagTenantID] = p.tenantID
 	}
 	if p.actorID != "" {
 		ev.User = sentry.User{ID: p.actorID}

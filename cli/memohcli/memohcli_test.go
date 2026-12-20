@@ -36,7 +36,7 @@ import (
 type fakeCustomerServer struct {
 	iamv1connect.UnimplementedAuthServiceHandler
 	iamv1connect.UnimplementedAccountServiceHandler
-	iamv1connect.UnimplementedTeamServiceHandler
+	iamv1connect.UnimplementedTenantServiceHandler
 	iamv1connect.UnimplementedCredentialServiceHandler
 	notificationsv1connect.UnimplementedNotificationServiceHandler
 	sitev1connect.UnimplementedSiteServiceHandler
@@ -46,9 +46,9 @@ type fakeCustomerServer struct {
 	mu               sync.Mutex
 	lastAuth         string
 	lastTeamHdr      string
-	lastCreateTeamIn *iamv1.CreateTeamRequest
-	lastUpdateTeamIn *iamv1.UpdateTeamRequest
-	lastMemberRoleIn *iamv1.UpdateTeamMemberRoleRequest
+	lastCreateTeamIn *iamv1.CreateTenantRequest
+	lastUpdateTeamIn *iamv1.UpdateTenantRequest
+	lastMemberRoleIn *iamv1.UpdateTenantMemberRoleRequest
 	lastRemoveUserID string
 	lastInviteToken  string
 	lastScopesIn     *iamv1.GetGrantableScopesRequest
@@ -89,8 +89,8 @@ func (s *fakeCustomerServer) LoginWithPassword(_ context.Context, req *iamv1.Log
 		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid credentials")
 	}
 	return &iamv1.LoginWithPasswordResponse{
-		ActiveTeamId: "team_1",
-		MfaTicket:    "mfa_ticket_1",
+		ActiveTenantId: "team_1",
+		MfaTicket:      "mfa_ticket_1",
 	}, nil
 }
 
@@ -98,7 +98,7 @@ func (s *fakeCustomerServer) VerifyMFAChallenge(_ context.Context, req *iamv1.Ve
 	if req.GetMfaTicket() != "mfa_ticket_1" || req.GetTotpCode() != "123456" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid mfa code")
 	}
-	return &iamv1.VerifyMFAChallengeResponse{ActiveTeamId: "team_2"}, nil
+	return &iamv1.VerifyMFAChallengeResponse{ActiveTenantId: "team_2"}, nil
 }
 
 func (s *fakeCustomerServer) CreatePersonalAccessToken(_ context.Context, req *iamv1.CreatePersonalAccessTokenRequest) (*iamv1.CreatePersonalAccessTokenResponse, error) {
@@ -130,23 +130,23 @@ func (s *fakeCustomerServer) GetMe(_ context.Context, _ *iamv1.GetMeRequest) (*i
 	}, nil
 }
 
-func (s *fakeCustomerServer) ListMyTeams(_ context.Context, req *iamv1.ListMyTeamsRequest) (*iamv1.ListMyTeamsResponse, error) {
+func (s *fakeCustomerServer) ListMyTenants(_ context.Context, req *iamv1.ListMyTenantsRequest) (*iamv1.ListMyTenantsResponse, error) {
 	if req.GetPageToken() == "page-2" {
-		return &iamv1.ListMyTeamsResponse{
-			Items: []*iamv1.TeamMembership{
-				{Team: &iamv1.Team{Id: "team_2", Slug: "beta", DisplayName: "Beta"}},
+		return &iamv1.ListMyTenantsResponse{
+			Items: []*iamv1.TenantMembership{
+				{Tenant: &iamv1.Tenant{Id: "team_2", Slug: "beta", DisplayName: "Beta"}},
 			},
 		}, nil
 	}
-	return &iamv1.ListMyTeamsResponse{
-		Items: []*iamv1.TeamMembership{
-			{Team: &iamv1.Team{Id: "team_1", Slug: "acme", DisplayName: "Acme"}},
+	return &iamv1.ListMyTenantsResponse{
+		Items: []*iamv1.TenantMembership{
+			{Tenant: &iamv1.Tenant{Id: "team_1", Slug: "acme", DisplayName: "Acme"}},
 		},
 		NextPageToken: "page-2",
 	}, nil
 }
 
-func (s *fakeCustomerServer) CreateTeam(_ context.Context, req *iamv1.CreateTeamRequest) (*iamv1.CreateTeamResponse, error) {
+func (s *fakeCustomerServer) CreateTenant(_ context.Context, req *iamv1.CreateTenantRequest) (*iamv1.CreateTenantResponse, error) {
 	s.createTeamCalls.Add(1)
 	s.mu.Lock()
 	s.lastCreateTeamIn = req
@@ -155,54 +155,54 @@ func (s *fakeCustomerServer) CreateTeam(_ context.Context, req *iamv1.CreateTeam
 	if slug == "" {
 		slug = "auto-generated-123456"
 	}
-	return &iamv1.CreateTeamResponse{
-		Membership: &iamv1.TeamMembership{
-			Team: &iamv1.Team{Id: "team_new", Slug: slug, DisplayName: req.GetDisplayName()},
+	return &iamv1.CreateTenantResponse{
+		Membership: &iamv1.TenantMembership{
+			Tenant: &iamv1.Tenant{Id: "team_new", Slug: slug, DisplayName: req.GetDisplayName()},
 		},
 	}, nil
 }
 
-func (s *fakeCustomerServer) AcceptTeamInvitation(_ context.Context, req *iamv1.AcceptTeamInvitationRequest) (*iamv1.AcceptTeamInvitationResponse, error) {
+func (s *fakeCustomerServer) AcceptTenantInvitation(_ context.Context, req *iamv1.AcceptTenantInvitationRequest) (*iamv1.AcceptTenantInvitationResponse, error) {
 	s.mu.Lock()
 	s.lastInviteToken = req.GetToken()
 	s.mu.Unlock()
-	return &iamv1.AcceptTeamInvitationResponse{
-		Membership: &iamv1.TeamMembership{
-			Team: &iamv1.Team{Id: "team_inv", Slug: "invited", DisplayName: "Invited"},
+	return &iamv1.AcceptTenantInvitationResponse{
+		Membership: &iamv1.TenantMembership{
+			Tenant: &iamv1.Tenant{Id: "team_inv", Slug: "invited", DisplayName: "Invited"},
 		},
 	}, nil
 }
 
-func (s *fakeCustomerServer) UpdateTeam(_ context.Context, req *iamv1.UpdateTeamRequest) (*iamv1.UpdateTeamResponse, error) {
+func (s *fakeCustomerServer) UpdateTenant(_ context.Context, req *iamv1.UpdateTenantRequest) (*iamv1.UpdateTenantResponse, error) {
 	s.mu.Lock()
 	s.lastUpdateTeamIn = req
 	s.mu.Unlock()
-	return &iamv1.UpdateTeamResponse{
-		Team: &iamv1.Team{Id: "team_1", Slug: req.GetSlug(), DisplayName: req.GetDisplayName()},
+	return &iamv1.UpdateTenantResponse{
+		Tenant: &iamv1.Tenant{Id: "team_1", Slug: req.GetSlug(), DisplayName: req.GetDisplayName()},
 	}, nil
 }
 
-func (s *fakeCustomerServer) UpdateTeamMemberRole(_ context.Context, req *iamv1.UpdateTeamMemberRoleRequest) (*iamv1.UpdateTeamMemberRoleResponse, error) {
+func (s *fakeCustomerServer) UpdateTenantMemberRole(_ context.Context, req *iamv1.UpdateTenantMemberRoleRequest) (*iamv1.UpdateTenantMemberRoleResponse, error) {
 	s.mu.Lock()
 	s.lastMemberRoleIn = req
 	s.mu.Unlock()
-	return &iamv1.UpdateTeamMemberRoleResponse{
-		Member: &iamv1.TeamMember{UserId: req.GetUserId(), Role: req.GetRole()},
+	return &iamv1.UpdateTenantMemberRoleResponse{
+		Member: &iamv1.TenantMember{UserId: req.GetUserId(), Role: req.GetRole()},
 	}, nil
 }
 
-func (s *fakeCustomerServer) RemoveTeamMember(_ context.Context, req *iamv1.RemoveTeamMemberRequest) (*iamv1.RemoveTeamMemberResponse, error) {
+func (s *fakeCustomerServer) RemoveTenantMember(_ context.Context, req *iamv1.RemoveTenantMemberRequest) (*iamv1.RemoveTenantMemberResponse, error) {
 	s.mu.Lock()
 	s.lastRemoveUserID = req.GetUserId()
 	s.mu.Unlock()
-	return &iamv1.RemoveTeamMemberResponse{}, nil
+	return &iamv1.RemoveTenantMemberResponse{}, nil
 }
 
 func (s *fakeCustomerServer) GetGrantableScopes(_ context.Context, req *iamv1.GetGrantableScopesRequest) (*iamv1.GetGrantableScopesResponse, error) {
 	s.mu.Lock()
 	s.lastScopesIn = req
 	s.mu.Unlock()
-	return &iamv1.GetGrantableScopesResponse{Scopes: []string{"iam:self:read", "team:read"}}, nil
+	return &iamv1.GetGrantableScopesResponse{Scopes: []string{"iam:self:read", "iam:tenant:read"}}, nil
 }
 
 func (s *fakeCustomerServer) GetUnreadCount(_ context.Context, _ *notifv1.GetUnreadCountRequest) (*notifv1.GetUnreadCountResponse, error) {
@@ -238,7 +238,7 @@ func newTestServer(t *testing.T, svc *fakeCustomerServer) *httptest.Server {
 	cs := connect.NewServer()
 	iamv1connect.RegisterAuthServiceHandler(cs, svc)
 	iamv1connect.RegisterAccountServiceHandler(cs, svc)
-	iamv1connect.RegisterTeamServiceHandler(cs, svc)
+	iamv1connect.RegisterTenantServiceHandler(cs, svc)
 	iamv1connect.RegisterCredentialServiceHandler(cs, svc)
 	notificationsv1connect.RegisterNotificationServiceHandler(cs, svc)
 	sitev1connect.RegisterSiteServiceHandler(cs, svc)
@@ -247,9 +247,9 @@ func newTestServer(t *testing.T, svc *fakeCustomerServer) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		svc.mu.Lock()
 		svc.lastAuth = r.Header.Get("Authorization")
-		svc.lastTeamHdr = r.Header.Get(httpkit.DefaultTeamHeader)
+		svc.lastTeamHdr = r.Header.Get(httpkit.DefaultTenantHeader)
 		svc.mu.Unlock()
-		w.Header().Set("X-Request-ID", "req-"+r.Header.Get(httpkit.DefaultTeamHeader))
+		w.Header().Set("X-Request-ID", "req-"+r.Header.Get(httpkit.DefaultTenantHeader))
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
@@ -369,7 +369,7 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 		t.Fatalf("expected projected fields {profile, authenticated}, got %v", loggedIn)
 	}
 
-	// 4. Switch team by slug and verify subsequent command sends X-Memoh-Team-ID header.
+	// 4. Switch team by slug and verify subsequent command sends X-Memoh-Tenant-ID header.
 	stdout.Reset()
 	stderr.Reset()
 	if code := app.Run(t.Context(), []string{"team", "switch", "acme"}); code != clikit.ExitOK {
@@ -398,7 +398,7 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &switchOut); err != nil {
 		t.Fatalf("unmarshal team switch JSON: %v\n%s", err, stdout.String())
 	}
-	if switchOut["team_id"] != "team_2" || switchOut["slug"] != "beta" {
+	if switchOut["tenant_id"] != "team_2" || switchOut["slug"] != "beta" {
 		t.Fatalf("unexpected team switch JSON: %v", switchOut)
 	}
 	stdout.Reset()
@@ -839,10 +839,10 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	base := []string{"--server", srv.URL, "--token", "mc_pat_test"}
 
 	// 1. token scopes & team-key scopes send the right CredentialKind.
-	if code := app.Run(t.Context(), append(base, "token", "scopes", "--scoped-team-id", "team_1", "--json")); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), append(base, "token", "scopes", "--scoped-tenant-id", "team_1", "--json")); code != clikit.ExitOK {
 		t.Fatalf("token scopes exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN || svc.lastScopesIn.GetScopedTeamId() != "team_1" {
+	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN || svc.lastScopesIn.GetScopedTenantId() != "team_1" {
 		t.Fatalf("unexpected token scopes req: %+v", svc.lastScopesIn)
 	}
 	stdout.Reset()
@@ -850,7 +850,7 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	if code := app.Run(t.Context(), append(base, "team-key", "scopes", "--json")); code != clikit.ExitOK {
 		t.Fatalf("team-key scopes exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_TEAM_API_KEY {
+	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY {
 		t.Fatalf("unexpected team-key scopes req: %+v", svc.lastScopesIn)
 	}
 
@@ -885,10 +885,10 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	// 3. inbox prefs-set (alias set-prefs) and prefs-reset (alias reset-prefs).
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), append(base, "inbox", "set-prefs", "--scope-team-id", "team_1")); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), append(base, "inbox", "set-prefs", "--scope-tenant-id", "team_1")); code != clikit.ExitOK {
 		t.Fatalf("inbox set-prefs exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastPrefsSetIn.GetScopeTeamId() != "team_1" {
+	if svc.lastPrefsSetIn.GetScopeTenantId() != "team_1" {
 		t.Fatalf("unexpected UpdatePreferences req: %+v", svc.lastPrefsSetIn)
 	}
 
