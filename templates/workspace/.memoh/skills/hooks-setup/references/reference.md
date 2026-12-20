@@ -197,9 +197,14 @@ Memory events:
 
 - `BeforeMemorySearch`: before memory context lookup; `memory.scope`, `memory.query`.
 - `AfterMemorySearch`: after memory lookup; `memory.scope`, `memory.query`, `memory.result_count`, optional `memory.context_bytes`. Supports `append_context`.
-- `BeforeMemoryWrite`: before writing chat memory; `memory.scope`, `memory.message_count`.
-- `AfterMemoryWrite`: after writing chat memory; `memory.scope`, `memory.message_count`.
+- `BeforeMemoryWrite`: before a post-turn or tool write. Denying a tool write returns `memory write rejected: <reason>` to the agent.
+- `AfterMemoryWrite`: after a successful post-turn or tool write.
 - `MemoryExtracted`: after memory extraction; `memory.scope`, `memory.message_count`.
+
+For both write events, check `memory.scope` before reading the other fields:
+
+- `after_chat`: `memory.message_count` gives the number of messages passed to the provider.
+- `tool_write`: `memory.tool` names `create_memory`, `update_memory`, or `delete_memory`. The payload includes `memory.memory` for non-empty text and `memory.memory_id` when an ID is available. There is no `memory.message_count`.
 
 Workspace events:
 

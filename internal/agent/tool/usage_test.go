@@ -741,6 +741,21 @@ func TestMemoryProviderUsageGatesSearchMemory(t *testing.T) {
 	}
 }
 
+func TestMemoryProviderUsageDistinguishesBackgroundFormation(t *testing.T) {
+	t.Parallel()
+
+	provider := NewMemoryProvider(nil, nil, nil, nil)
+	got := provider.Usage(context.Background(), SessionContext{}, availableToolsForTest(ToolCreateMemory()))
+	for _, want := range []string{"native", "external runtimes", "`create_memory`"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("memory write guidance missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "`search_memory`") {
+		t.Errorf("guidance mentions unavailable search tool: %s", got)
+	}
+}
+
 func TestSkillProviderUsageGatesUseSkill(t *testing.T) {
 	t.Parallel()
 
