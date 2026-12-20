@@ -15,10 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/tools/internal/sqllex"
 )
 
-var (
-	reMigrationFileFormat             = regexp.MustCompile(`^(\d{14})_[a-z0-9_]+\.sql$`)
-	forbiddenCloudCrossDomainPrefixes = []string{"iam_", "notif_", "wh_"}
-)
+var reMigrationFileFormat = regexp.MustCompile(`^(\d{14})_[a-z0-9_]+\.sql$`)
 
 type tenantTableState struct {
 	createdFile string
@@ -28,15 +25,28 @@ type tenantTableState struct {
 }
 
 type parsedMigrationStmt struct {
-	node       *pg_query.Node
-	comments   []string
-	inFunction bool
-	dynamic    bool
+	node          *pg_query.Node
+	comments      []string
+	inFunction    bool
+	inDoBlock     bool
+	dynamic       bool
+	enclosingFunc *pg_query.CreateFunctionStmt
+}
+
+type peerMigrationCatalog struct {
+	versions           map[string]string
+	indexNames         map[string]bool
+	sensitiveTableCols map[string]map[string]bool
 }
 
 // LintMigrations enforces Check 1 (timeouts, tenant FORCE RLS, immutable audit grants), Check 3, Check 4 (cross-domain FK ban),
 // schema isolation, concurrent index idempotency, kernel ownership, and RLS InitPlan enforcement on migrationsDir.
 func LintMigrations(migrationsDir string, cfg Config) ([]Violation, error) {
+	peerCatalog, err := collectPeerMigrationCatalog(cfg.PeerMigrationDirs)
+	if err != nil {
+		return nil, err
+	}
+
 	root, err := os.OpenRoot(migrationsDir)
 	if err != nil {
 		return nil, fmt.Errorf("open migrations root %q: %w", migrationsDir, err)
@@ -44,6 +54,11 @@ func LintMigrations(migrationsDir string, cfg Config) ([]Violation, error) {
 	defer func() { _ = root.Close() }()
 
 	relFiles, err := collectMigrationSQLFiles(root, migrationsDir)
+	if err != nil {
+		return nil, err
+	}
+
+	ownedPublicIndexesByGroup, err := collectOwnedExtensionPublicIndexes(root, migrationsDir, relFiles, cfg, peerCatalog)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +84,8 @@ func LintMigrations(migrationsDir string, cfg Config) ([]Violation, error) {
 			cfg,
 			refNow,
 			seenVersionsByGroup[group],
+			peerCatalog,
+			ownedPublicIndexesByGroup[group],
 			rlsByGroup[group],
 		)
 		if lintErr != nil {
@@ -78,6 +95,187 @@ func LintMigrations(migrationsDir string, cfg Config) ([]Violation, error) {
 	}
 
 	return append(violations, verifyTenantForceRLS(groupOrder, rlsByGroup)...), nil
+}
+
+func collectOwnedExtensionPublicIndexes(
+	root *os.Root,
+	migrationsDir string,
+	relFiles []string,
+	cfg Config,
+	peerCatalog peerMigrationCatalog,
+) (map[string]map[string]bool, error) {
+	byGroup := make(map[string]map[string]bool)
+	for _, relPath := range relFiles {
+		group := filepath.ToSlash(filepath.Dir(relPath))
+		expectedSchema := cfg.migrationSchema(group)
+		if expectedSchema == schemaPublic {
+			continue
+		}
+		rawBytes, err := root.ReadFile(relPath)
+		if err != nil {
+			return nil, fmt.Errorf("read migration %q: %w", filepath.ToSlash(filepath.Join(migrationsDir, relPath)), err)
+		}
+		recordOwnedExtensionPublicIndexes(string(rawBytes), group, expectedSchema, peerCatalog, byGroup)
+	}
+	return byGroup, nil
+}
+
+func recordOwnedExtensionPublicIndexes(
+	content, group, expectedSchema string,
+	peerCatalog peerMigrationCatalog,
+	byGroup map[string]map[string]bool,
+) {
+	upSection, hasUp := sqllex.ExtractGooseUpSection(content)
+	if !hasUp {
+		return
+	}
+	tree, err := parsePGSQL(upSection)
+	if err != nil {
+		return
+	}
+	for _, raw := range tree.GetStmts() {
+		idx := raw.GetStmt().GetIndexStmt()
+		if !isOwnedExtensionPublicIndexDef(idx, expectedSchema, peerCatalog) {
+			continue
+		}
+		if byGroup[group] == nil {
+			byGroup[group] = make(map[string]bool)
+		}
+		byGroup[group][strings.ToLower(idx.GetIdxname())] = true
+	}
+}
+
+func isOwnedExtensionPublicIndexDef(idx *pg_query.IndexStmt, expectedSchema string, peerCatalog peerMigrationCatalog) bool {
+	if idx == nil || idx.GetUnique() || idx.GetIdxname() == "" || idx.GetRelation() == nil {
+		return false
+	}
+	idxName := strings.ToLower(idx.GetIdxname())
+	if !isExtensionOwnedPublicIndexName(idxName, expectedSchema) || peerCatalog.indexNames[idxName] {
+		return false
+	}
+	return isAllowedExtensionPublicTable(rangeVarRef(idx.GetRelation()), expectedSchema)
+}
+
+func collectPeerMigrationCatalog(peerDirs []string) (peerMigrationCatalog, error) {
+	catalog := peerMigrationCatalog{
+		versions:           make(map[string]string),
+		indexNames:         make(map[string]bool),
+		sensitiveTableCols: make(map[string]map[string]bool),
+	}
+	for _, dir := range peerDirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		if err := collectPeerDirCatalog(dir, &catalog); err != nil {
+			return peerMigrationCatalog{}, err
+		}
+	}
+	return catalog, nil
+}
+
+func collectPeerDirCatalog(dir string, catalog *peerMigrationCatalog) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open peer migrations root %q: %w", dir, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	relFiles, err := collectMigrationSQLFiles(root, dir)
+	if err != nil {
+		return err
+	}
+	for _, relPath := range relFiles {
+		if matches := reMigrationFileFormat.FindStringSubmatch(filepath.Base(relPath)); matches != nil {
+			if _, exists := catalog.versions[matches[1]]; !exists {
+				catalog.versions[matches[1]] = filepath.ToSlash(filepath.Join(dir, relPath))
+			}
+		}
+		rawBytes, readErr := root.ReadFile(relPath)
+		if readErr != nil {
+			return fmt.Errorf("read peer migration %q: %w", filepath.ToSlash(filepath.Join(dir, relPath)), readErr)
+		}
+		indexPeerMigrationSQL(string(rawBytes), catalog)
+	}
+	return nil
+}
+
+func indexPeerMigrationSQL(content string, catalog *peerMigrationCatalog) {
+	upSection, hasUp := sqllex.ExtractGooseUpSection(content)
+	if !hasUp {
+		return
+	}
+	tree, err := parsePGSQL(upSection)
+	if err != nil {
+		return
+	}
+	for _, raw := range tree.GetStmts() {
+		stmt := raw.GetStmt()
+		if stmt == nil {
+			continue
+		}
+		indexPeerMigrationNode(stmt, catalog)
+	}
+}
+
+func indexPeerMigrationNode(stmt *pg_query.Node, catalog *peerMigrationCatalog) {
+	if idx := stmt.GetIndexStmt(); idx != nil && idx.GetIdxname() != "" {
+		catalog.indexNames[strings.ToLower(idx.GetIdxname())] = true
+		return
+	}
+	if cs := stmt.GetCreateStmt(); cs != nil && cs.GetRelation() != nil {
+		ref := rangeVarRef(cs.GetRelation())
+		recordPeerTableColumnsAndConstraints(ref.Table, cs.GetTableElts(), catalog)
+		return
+	}
+	if ats := stmt.GetAlterTableStmt(); ats != nil && ats.GetRelation() != nil {
+		ref := rangeVarRef(ats.GetRelation())
+		recordPeerAlterTableColsAndConstraints(ref.Table, ats.GetCmds(), catalog)
+	}
+}
+
+func recordPeerTableColumnsAndConstraints(table string, elts []*pg_query.Node, catalog *peerMigrationCatalog) {
+	for _, elt := range elts {
+		if col := elt.GetColumnDef(); col != nil {
+			recordPeerSensitiveColumn(table, col.GetColname(), catalog)
+			for _, conNode := range col.GetConstraints() {
+				recordPeerConstraintIndex(conNode.GetConstraint(), catalog)
+			}
+		}
+		recordPeerConstraintIndex(elt.GetConstraint(), catalog)
+	}
+}
+
+func recordPeerAlterTableColsAndConstraints(table string, cmds []*pg_query.Node, catalog *peerMigrationCatalog) {
+	for _, cmdNode := range cmds {
+		cmd := cmdNode.GetAlterTableCmd()
+		if cmd == nil {
+			continue
+		}
+		if col := cmd.GetDef().GetColumnDef(); col != nil {
+			recordPeerSensitiveColumn(table, col.GetColname(), catalog)
+		}
+		recordPeerConstraintIndex(cmd.GetDef().GetConstraint(), catalog)
+	}
+}
+
+func recordPeerSensitiveColumn(table, col string, catalog *peerMigrationCatalog) {
+	if !isSensitiveColumnName(col) {
+		return
+	}
+	tbl := strings.ToLower(table)
+	if catalog.sensitiveTableCols[tbl] == nil {
+		catalog.sensitiveTableCols[tbl] = make(map[string]bool)
+	}
+	catalog.sensitiveTableCols[tbl][strings.ToLower(col)] = true
+}
+
+func recordPeerConstraintIndex(con *pg_query.Constraint, catalog *peerMigrationCatalog) {
+	if con == nil || con.GetConname() == "" {
+		return
+	}
+	if con.GetContype() == pg_query.ConstrType_CONSTR_UNIQUE || con.GetContype() == pg_query.ConstrType_CONSTR_PRIMARY {
+		catalog.indexNames[strings.ToLower(con.GetConname())] = true
+	}
 }
 
 func collectMigrationSQLFiles(root *os.Root, migrationsDir string) ([]string, error) {
@@ -110,6 +308,8 @@ func lintMigrationFile(
 	cfg Config,
 	refNow time.Time,
 	seenVersions map[string]string,
+	peerCatalog peerMigrationCatalog,
+	ownedPublicIndexes map[string]bool,
 	rlsTables map[string]*tenantTableState,
 ) ([]Violation, error) {
 	rawBytes, readErr := root.ReadFile(relPath)
@@ -120,13 +320,13 @@ func lintMigrationFile(
 	content := string(rawBytes)
 	baseName := filepath.Base(relPath)
 
-	violations := validateMigrationFilename(baseName, displayPath, group, refNow, seenVersions)
+	violations := validateMigrationFilename(baseName, displayPath, group, refNow, seenVersions, peerCatalog.versions)
 	expectedSchema := cfg.migrationSchema(group)
 
-	upStmts, upViolations := lintMigrationUpSection(content, displayPath, expectedSchema, rlsTables)
+	upStmts, upViolations := lintMigrationUpSection(content, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog, rlsTables)
 	violations = append(violations, upViolations...)
 
-	downStmts, downViolations := lintMigrationDownSection(content, displayPath)
+	downStmts, downViolations := lintMigrationDownSection(content, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog)
 	violations = append(violations, downViolations...)
 
 	allStmts := make([]parsedMigrationStmt, 0, len(upStmts)+len(downStmts))
@@ -138,14 +338,17 @@ func lintMigrationFile(
 		violations = append(violations, checkWildcardRowSerializationAST(s.node, displayPath)...)
 	}
 	violations = append(violations, checkKernelTableOwnershipAST(allStmts, baseName, displayPath)...)
-	violations = append(violations, checkCrossDomainSQLReferencesAST(allStmts, displayPath, expectedSchema, cfg)...)
+	violations = append(violations, checkSearchPathMutationAST(upStmts, displayPath, expectedSchema)...)
+	violations = append(violations, checkSearchPathMutationAST(downStmts, displayPath, expectedSchema)...)
+	violations = append(violations, checkCrossDomainSQLReferencesAST(upStmts, displayPath, expectedSchema, peerCatalog)...)
+	violations = append(violations, checkCrossDomainSQLReferencesAST(downStmts, displayPath, expectedSchema, peerCatalog)...)
 	return violations, nil
 }
 
 func validateMigrationFilename(
 	baseName, displayPath, group string,
 	refNow time.Time,
-	seenVersions map[string]string,
+	seenVersions, peerVersions map[string]string,
 ) []Violation {
 	matches := reMigrationFileFormat.FindStringSubmatch(baseName)
 	if matches == nil {
@@ -165,6 +368,13 @@ func validateMigrationFilename(
 		})
 	} else {
 		seenVersions[version] = baseName
+	}
+	if peer, dup := peerVersions[version]; dup {
+		violations = append(violations, Violation{
+			Check:   checkMigrationFilename,
+			File:    displayPath,
+			Message: fmt.Sprintf("migration timestamp prefix %q collides with peer migration %q", version, peer),
+		})
 	}
 	ts, err := time.ParseInLocation("20060102150405", version, time.UTC)
 	if err != nil {
@@ -190,6 +400,8 @@ func validateMigrationFilename(
 
 func lintMigrationUpSection(
 	content, displayPath, expectedSchema string,
+	ownedPublicIndexes map[string]bool,
+	peerCatalog peerMigrationCatalog,
 	rlsTables map[string]*tenantTableState,
 ) ([]parsedMigrationStmt, []Violation) {
 	upSection, hasUp := sqllex.ExtractGooseUpSection(content)
@@ -208,14 +420,18 @@ func lintMigrationUpSection(
 	violations := append([]Violation(nil), parseViols...)
 	violations = append(violations, checkMigrationSectionTimeouts(expanded, displayPath, "-- +goose Up", noTx)...)
 	collectMigrationRLSStateAST(expanded, displayPath, rlsTables)
-	violations = append(violations, checkMigrationSchemaIsolationAST(expanded, displayPath, expectedSchema)...)
+	violations = append(violations, checkMigrationSchemaIsolationAST(expanded, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog)...)
 	violations = append(violations, checkCrossDomainForeignKeysAST(expanded, displayPath)...)
 	violations = append(violations, checkConcurrentIndexRulesAST(content, topStmts, displayPath, expectedSchema)...)
 	violations = append(violations, checkMigrationRLSInitPlanAST(expanded, displayPath)...)
 	return expanded, violations
 }
 
-func lintMigrationDownSection(content, displayPath string) ([]parsedMigrationStmt, []Violation) {
+func lintMigrationDownSection(
+	content, displayPath, expectedSchema string,
+	ownedPublicIndexes map[string]bool,
+	peerCatalog peerMigrationCatalog,
+) ([]parsedMigrationStmt, []Violation) {
 	downSection, hasDown := sqllex.ExtractGooseDownSection(content)
 	if !hasDown {
 		return nil, nil
@@ -229,7 +445,10 @@ func lintMigrationDownSection(content, displayPath string) ([]parsedMigrationStm
 	}
 	noTx := hasGooseNoTransaction(content)
 	violations := append([]Violation(nil), parseViols...)
-	return expanded, append(violations, checkMigrationSectionTimeouts(expanded, displayPath, "-- +goose Down", noTx)...)
+	violations = append(violations, checkMigrationSectionTimeouts(expanded, displayPath, "-- +goose Down", noTx)...)
+	violations = append(violations, checkMigrationSchemaIsolationAST(expanded, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog)...)
+	violations = append(violations, checkCrossDomainForeignKeysAST(expanded, displayPath)...)
+	return expanded, violations
 }
 
 func parseMigrationSection(sqlSection, displayPath string) ([]parsedMigrationStmt, []parsedMigrationStmt, []Violation) {
@@ -284,7 +503,7 @@ func expandNestedMigrationStmt(origSQL string, node *pg_query.Node, comments []s
 				Message: fmt.Sprintf("PostgreSQL 18 PL/pgSQL parser rejected DO block: %v", err),
 			}}
 		}
-		return parseExtractedPLpgSQL(extracted, false, displayPath)
+		return parseExtractedPLpgSQL(extracted, false, true, displayPath)
 	}
 	if fnStmt := node.GetCreateFunctionStmt(); fnStmt != nil {
 		extracted, ok, err := extractFunctionBodyStmts(origSQL, fnStmt, comments)
@@ -298,35 +517,75 @@ func expandNestedMigrationStmt(origSQL string, node *pg_query.Node, comments []s
 		if !ok {
 			return nil, nil
 		}
-		return parseExtractedPLpgSQL(extracted, true, displayPath)
+		stmts, viols := parseExtractedPLpgSQL(extracted, true, false, displayPath)
+		for i := range stmts {
+			if stmts[i].enclosingFunc == nil {
+				stmts[i].enclosingFunc = fnStmt
+			}
+		}
+		return stmts, viols
 	}
 	return nil, nil
 }
 
-func parseExtractedPLpgSQL(extracted []plpgsqlExtractedStmt, inFunction bool, displayPath string) ([]parsedMigrationStmt, []Violation) {
+func parseExtractedPLpgSQL(extracted []plpgsqlExtractedStmt, inFunction, inDoBlock bool, displayPath string) ([]parsedMigrationStmt, []Violation) {
 	var out []parsedMigrationStmt
 	var parseViols []Violation
 	for _, item := range extracted {
-		tree, err := parsePGSQL(item.sql)
-		if err != nil {
+		if item.unexpanded {
+			parseViols = append(parseViols, Violation{
+				Check:   checkSchemaIsolation,
+				File:    displayPath,
+				Message: fmt.Sprintf("dynamic EXECUTE expression %q could not be statically expanded for verification", item.sql),
+			})
 			continue
 		}
-		for _, raw := range tree.GetStmts() {
-			n := raw.GetStmt()
-			if n == nil {
-				continue
+		tree, err := parsePGSQL(item.sql)
+		if err != nil {
+			if item.dynamic {
+				parseViols = append(parseViols, Violation{
+					Check:   checkSQLSyntax,
+					File:    displayPath,
+					Message: fmt.Sprintf("expanded dynamic SQL %q failed PostgreSQL 18 parser verification: %v", item.sql, err),
+				})
 			}
-			out = append(out, parsedMigrationStmt{
-				node:       n,
-				comments:   item.comments,
-				inFunction: inFunction,
-				dynamic:    item.dynamic,
-			})
-			if !item.exprOnly {
-				nested, nestedViols := expandNestedMigrationStmt(sliceRawStmtSQL(item.sql, raw), n, item.comments, displayPath)
-				out = append(out, nested...)
-				parseViols = append(parseViols, nestedViols...)
+			continue
+		}
+		stmts, nestedViols := collectParsedPLpgSQLStmts(item, tree, inFunction, inDoBlock, displayPath)
+		out = append(out, stmts...)
+		parseViols = append(parseViols, nestedViols...)
+	}
+	return out, parseViols
+}
+
+func collectParsedPLpgSQLStmts(
+	item plpgsqlExtractedStmt,
+	tree *pg_query.ParseResult,
+	inFunction, inDoBlock bool,
+	displayPath string,
+) ([]parsedMigrationStmt, []Violation) {
+	var out []parsedMigrationStmt
+	var parseViols []Violation
+	for _, raw := range tree.GetStmts() {
+		n := raw.GetStmt()
+		if n == nil {
+			continue
+		}
+		out = append(out, parsedMigrationStmt{
+			node:       n,
+			comments:   item.comments,
+			inFunction: inFunction,
+			inDoBlock:  inDoBlock,
+			dynamic:    item.dynamic,
+		})
+		if !item.exprOnly {
+			nested, nestedViols := expandNestedMigrationStmt(sliceRawStmtSQL(item.sql, raw), n, item.comments, displayPath)
+			for i := range nested {
+				nested[i].inFunction = nested[i].inFunction || inFunction
+				nested[i].inDoBlock = nested[i].inDoBlock || inDoBlock
 			}
+			out = append(out, nested...)
+			parseViols = append(parseViols, nestedViols...)
 		}
 	}
 	return out, parseViols

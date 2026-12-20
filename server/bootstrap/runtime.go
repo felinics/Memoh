@@ -76,7 +76,7 @@ func RunMigrations(ctx context.Context, mainMig db.MigrateConfig) error {
 // RunMigrationsWithRiverOptions executes Goose SQL migrations (unified primary OLTP schema)
 // and River queue schema migrations with explicit River migration options (e.g. isolated worker-only grants).
 func RunMigrationsWithRiverOptions(ctx context.Context, mainMig db.MigrateConfig, riverOpts jobs.MigrateOptions) error {
-	if err := db.MigrateUp(ctx, mainMig, migrations.FS, "."); err != nil {
+	if err := db.MigrateUp(ctx, mainMig, migrations.FS); err != nil {
 		return fmt.Errorf("migrate primary sql: %w", err)
 	}
 	if err := jobs.MigrateWithConfig(ctx, mainMig, riverOpts); err != nil {

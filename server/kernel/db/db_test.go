@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -45,6 +46,14 @@ type fakeScopeTx struct {
 	execArgs    [][]any
 	execErrAt   map[int]error
 	initialVals []*string
+}
+
+type malformedEntryFS struct {
+	names []string
+}
+
+type malformedDirEntry struct {
+	name string
 }
 
 func TestPoolConfigValidateAndPgxWiring(t *testing.T) {
@@ -230,51 +239,143 @@ func TestMigrateConfigValidateAndConnWiring(t *testing.T) {
 	}
 }
 
-func TestParseQualifiedSchemaName(t *testing.T) {
+func TestMergeMigrationFS(t *testing.T) {
 	t.Parallel()
 
-	schema, qualified, err := parseQualifiedSchemaName("app.goose_db_version")
-	if err != nil || !qualified || schema != "app" {
-		t.Fatalf("parseQualifiedSchemaName(app.goose_db_version) = (%q, %t, %v)", schema, qualified, err)
+	srcA := fstest.MapFS{
+		"20261201000001_sys_core.sql": &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 1;\n")},
+		"20261201000003_extra.sql":    &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 3;\n")},
+		"migrations.go":               &fstest.MapFile{Data: []byte("package migrations\n")},
 	}
-	schema, qualified, err = parseQualifiedSchemaName("goose_db_version")
-	if err != nil || qualified || schema != "" {
-		t.Fatalf("parseQualifiedSchemaName(goose_db_version) = (%q, %t, %v)", schema, qualified, err)
-	}
-
-	for _, name := range []string{`app".goose_db_version`, `app.goose_db_version;`, "app..version"} {
-		if _, _, err := parseQualifiedSchemaName(name); err == nil {
-			t.Errorf("parseQualifiedSchemaName(%q) accepted invalid identifier", name)
-		}
-	}
-}
-
-func TestResolveMigrationsFSRootAndSubdir(t *testing.T) {
-	t.Parallel()
-
-	memFS := fstest.MapFS{
-		"20261201000001_init.sql":           &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 1;\n")},
-		"analytics/20261201000001_core.sql": &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 1;\n")},
+	srcB := fstest.MapFS{
+		"20261201000002_ext_core.sql": &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 2;\n")},
+		"README.md":                   &fstest.MapFile{Data: []byte("# ignore\n")},
 	}
 
-	for _, rootDir := range []string{"", "."} {
-		gotFS, err := resolveMigrationsFS(memFS, rootDir)
-		if err != nil {
-			t.Fatalf("resolveMigrationsFS(%q) failed: %v", rootDir, err)
-		}
-		if _, err := fs.Stat(gotFS, "20261201000001_init.sql"); err != nil {
-			t.Fatalf("expected root migration visible for dir=%q: %v", rootDir, err)
-		}
-	}
-
-	analyticsFS, err := resolveMigrationsFS(memFS, "analytics")
+	merged, err := MergeMigrationFS(srcA, srcB)
 	if err != nil {
-		t.Fatalf("resolveMigrationsFS(analytics) failed: %v", err)
+		t.Fatalf("MergeMigrationFS failed: %v", err)
 	}
-	if _, err := fs.Stat(analyticsFS, "20261201000001_core.sql"); err != nil {
-		t.Fatalf("expected analytics migration visible: %v", err)
+	if testErr := fstest.TestFS(merged, "20261201000001_sys_core.sql", "20261201000002_ext_core.sql", "20261201000003_extra.sql"); testErr != nil {
+		t.Fatalf("fstest.TestFS failed: %v", testErr)
+	}
+
+	globbed, globErr := fs.Glob(merged, "*.sql")
+	if globErr != nil {
+		t.Fatalf("fs.Glob failed: %v", globErr)
+	}
+	want := []string{"20261201000001_sys_core.sql", "20261201000002_ext_core.sql", "20261201000003_extra.sql"}
+	if !slices.Equal(globbed, want) {
+		t.Fatalf("fs.Glob(*.sql) = %v, want %v", globbed, want)
+	}
+	if _, statErr := fs.Stat(merged, "migrations.go"); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("expected non-SQL file filtered out, got err=%v", statErr)
+	}
+
+	// Verify concurrent read safety across Open, ReadDir, and Stat.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, readErr := fs.ReadFile(merged, "20261201000002_ext_core.sql"); readErr != nil {
+				t.Errorf("concurrent ReadFile failed: %v", readErr)
+			}
+			if _, dirErr := fs.ReadDir(merged, "."); dirErr != nil {
+				t.Errorf("concurrent ReadDir failed: %v", dirErr)
+			}
+			if _, stErr := fs.Stat(merged, "20261201000001_sys_core.sql"); stErr != nil {
+				t.Errorf("concurrent Stat failed: %v", stErr)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestMergeMigrationFSRejectsInvalidAndConflictingSources(t *testing.T) {
+	t.Parallel()
+
+	validSQL := &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 1;\n")}
+	cases := []struct {
+		name    string
+		sources []fs.FS
+	}{
+		{name: "no_sources", sources: nil},
+		{name: "nil_source", sources: []fs.FS{fstest.MapFS{"20261201000001_a.sql": validSQL}, nil}},
+		{name: "empty_source", sources: []fs.FS{fstest.MapFS{"README.md": &fstest.MapFile{Data: []byte("# none")}}}},
+		{name: "unexpected_subdirectory", sources: []fs.FS{fstest.MapFS{
+			"20261201000001_a.sql":        validSQL,
+			"nested/20261201000002_b.sql": validSQL,
+		}}},
+		{name: "uppercase_sql_extension", sources: []fs.FS{fstest.MapFS{"20261201000001_a.SQL": validSQL}}},
+		{name: "non_numeric_version", sources: []fs.FS{fstest.MapFS{"not_a_version.sql": validSQL}}},
+		{name: "missing_underscore", sources: []fs.FS{fstest.MapFS{"20261201000001.sql": validSQL}}},
+		{name: "empty_slug", sources: []fs.FS{fstest.MapFS{"20261201000001_.sql": validSQL}}},
+		{name: "zero_version", sources: []fs.FS{fstest.MapFS{"0_init.sql": validSQL}}},
+		{name: "duplicate_version_within_single_source", sources: []fs.FS{fstest.MapFS{
+			"20261201000001_a.sql": validSQL,
+			"20261201000001_b.sql": validSQL,
+		}}},
+		{name: "duplicate_filename_across_sources", sources: []fs.FS{
+			fstest.MapFS{"20261201000001_a.sql": validSQL},
+			fstest.MapFS{"20261201000001_a.sql": validSQL},
+		}},
+		{name: "duplicate_numeric_version_across_sources", sources: []fs.FS{
+			fstest.MapFS{"20261201000001_sys_core.sql": validSQL},
+			fstest.MapFS{"20261201000001_other_core.sql": validSQL},
+		}},
+		{name: "zero_padded_numeric_collision", sources: []fs.FS{
+			fstest.MapFS{"001_a.sql": validSQL},
+			fstest.MapFS{"1_b.sql": validSQL},
+		}},
+		{name: "path_traversal_in_entry_name", sources: []fs.FS{
+			malformedEntryFS{names: []string{"20261201000001_a/../b.sql"}},
+		}},
+		{name: "slash_separator_in_entry_name", sources: []fs.FS{
+			malformedEntryFS{names: []string{"20261201000001_sub/file.sql"}},
+		}},
+		{name: "backslash_separator_in_entry_name", sources: []fs.FS{
+			malformedEntryFS{names: []string{`20261201000001_sub\file.sql`}},
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := MergeMigrationFS(tc.sources...); err == nil {
+				t.Fatalf("MergeMigrationFS(%s) unexpectedly succeeded", tc.name)
+			}
+		})
 	}
 }
+
+func TestMigrateUpRejectsNilFS(t *testing.T) {
+	t.Parallel()
+
+	cfg := DefaultMigrateConfig()
+	cfg.DSN = config.NewSecret("postgres://migrator:secret@127.0.0.1:5432/app_db?sslmode=disable")
+	if err := MigrateUp(t.Context(), cfg, nil); err == nil {
+		t.Fatal("expected MigrateUp with nil fs.FS to fail")
+	}
+}
+
+func (f malformedEntryFS) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+}
+
+func (f malformedEntryFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name != "." {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrNotExist}
+	}
+	entries := make([]fs.DirEntry, 0, len(f.names))
+	for _, n := range f.names {
+		entries = append(entries, malformedDirEntry{name: n})
+	}
+	return entries, nil
+}
+
+func (e malformedDirEntry) Name() string               { return e.name }
+func (e malformedDirEntry) IsDir() bool                { return false }
+func (e malformedDirEntry) Type() fs.FileMode          { return 0 }
+func (e malformedDirEntry) Info() (fs.FileInfo, error) { return nil, fs.ErrInvalid }
 
 func (r fakeScopedRow) Scan(dest ...any) error {
 	if len(dest) != len(r.vals) {

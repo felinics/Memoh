@@ -1,31 +1,56 @@
 #!/usr/bin/env bash
-#MISE description="Scaffold a timestamped Goose SQL migration under server/db/migrations (NAME=<slug>)"
+#MISE description="Scaffold a UTC-timestamped Goose SQL migration under server/db/migrations (<slug>)"
 set -euo pipefail
 
-if [ -z "${NAME:-}" ]; then
-  echo "Usage: NAME=<snake_case_name> mise run migration:new" >&2
+usage() {
+  echo "Usage: mise run migration:new -- <snake_case_name>" >&2
+}
+
+if [ "$#" -ne 1 ]; then
+  usage
   exit 1
 fi
-if ! [[ "${NAME}" =~ ^[a-z][a-z0-9_]*$ ]]; then
-  echo "migration:new: NAME must match ^[a-z][a-z0-9_]*$ (got '${NAME}')" >&2
+
+name="$1"
+if ! [[ "${name}" =~ ^[a-z][a-z0-9_]*$ ]]; then
+  echo "migration:new: name must match ^[a-z][a-z0-9_]*$ (got '${name}')" >&2
   exit 1
 fi
-ts="$(date -u +%Y%m%d%H%M%S)"
-file="server/db/migrations/${ts}_${NAME}.sql"
+
+format_utc_ts() {
+  local epoch="$1"
+  date -u -d "@${epoch}" +%Y%m%d%H%M%S 2>/dev/null || date -u -r "${epoch}" +%Y%m%d%H%M%S
+}
+
+version_exists_in_dir() {
+  local ts="$1"
+  local dir="$2"
+  [ -n "${dir}" ] && [ -d "${dir}" ] && compgen -G "${dir}/${ts}_*.sql" >/dev/null
+}
+
+migrations_dir="server/db/migrations"
+peer_dir="${PEER_MIGRATIONS_DIR:-}"
+epoch="$(date -u +%s)"
+ts="$(format_utc_ts "${epoch}")"
+while version_exists_in_dir "${ts}" "${migrations_dir}" || version_exists_in_dir "${ts}" "${peer_dir}"; do
+  epoch=$((epoch + 1))
+  ts="$(format_utc_ts "${epoch}")"
+done
+
+file="${migrations_dir}/${ts}_${name}.sql"
+set -C
 cat > "${file}" <<'EOF'
 -- +goose Up
--- +goose StatementBegin
-SET lock_timeout = '3s';
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
 
--- Add forward DDL statements here.
+-- Add forward public.* DDL statements here (explicitly schema-qualify all public.<prefix>_* objects).
 -- Remember: every tenant-scoped table with team_id must ENABLE and FORCE ROW LEVEL SECURITY.
--- +goose StatementEnd
 
 -- +goose Down
--- +goose StatementBegin
-SET lock_timeout = '3s';
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
 
--- Add rollback DDL statements here.
--- +goose StatementEnd
+-- Add rollback public.* DDL statements here.
 EOF
 echo "Created ${file}"

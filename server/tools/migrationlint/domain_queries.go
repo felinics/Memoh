@@ -284,19 +284,16 @@ func hasWildcardSelectProjectionAST(stmt *pg_query.Node) bool {
 }
 
 func resTargetHasStarAST(val *pg_query.Node) bool {
-	if cr := val.GetColumnRef(); cr != nil {
-		for _, f := range cr.GetFields() {
-			if f.GetAStar() != nil {
-				return true
-			}
-		}
+	if val == nil {
+		return false
 	}
-	if ind := val.GetAIndirection(); ind != nil {
-		for _, step := range ind.GetIndirection() {
-			if step.GetAStar() != nil {
-				return true
-			}
+	found := false
+	walkAST(val, func(n any) bool {
+		if _, ok := n.(*pg_query.A_Star); ok {
+			found = true
+			return false
 		}
-	}
-	return false
+		return true
+	})
+	return found
 }

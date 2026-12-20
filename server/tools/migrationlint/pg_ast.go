@@ -53,6 +53,35 @@ func walkProtoMessage(msg protoreflect.Message, visit func(any) bool) {
 	})
 }
 
+func walkASTImmediateChildren(node any, visit func(any)) {
+	pm, ok := node.(protoreflect.ProtoMessage)
+	if !ok || pm == nil {
+		return
+	}
+	msg := pm.ProtoReflect()
+	if !msg.IsValid() {
+		return
+	}
+	msg.Range(func(fd protoreflect.FieldDescriptor, val protoreflect.Value) bool {
+		if fd.Kind() != protoreflect.MessageKind || fd.IsMap() {
+			return true
+		}
+		if fd.IsList() {
+			list := val.List()
+			for i := range list.Len() {
+				if child := list.Get(i).Message(); child.IsValid() {
+					visit(child.Interface())
+				}
+			}
+			return true
+		}
+		if child := val.Message(); child.IsValid() {
+			visit(child.Interface())
+		}
+		return true
+	})
+}
+
 func rangeVarRef(rv *pg_query.RangeVar) sqllex.TableRef {
 	if rv == nil {
 		return sqllex.TableRef{}

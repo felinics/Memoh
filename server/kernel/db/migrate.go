@@ -2,13 +2,10 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
-	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,10 +23,7 @@ const (
 
 	pgParamLockTimeout      = "lock_timeout"
 	pgParamStatementTimeout = "statement_timeout"
-	defaultSchemaName       = "public"
 )
-
-var reValidSchemaName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 // MigrateConfig configures schema migration credentials and DDL timeouts isolated from runtime pools.
 type MigrateConfig struct {
@@ -54,25 +48,13 @@ func DefaultMigrateConfig() MigrateConfig {
 	}
 }
 
-// MigrateUp runs standard goose UTC-timestamp SQL migrations with out-of-order support (-allow-missing)
-// using the default goose_db_version history table.
-func MigrateUp(ctx context.Context, cfg MigrateConfig, migrationsFS fs.FS, dir string) error {
-	return MigrateUpWithTable(ctx, cfg, migrationsFS, dir, "")
-}
-
-// MigrateUpWithTable runs goose UTC-timestamp SQL migrations with out-of-order support,
-// tracking applied versions in tableName when non-empty (or default goose_db_version when empty).
-// When tableName is schema-qualified (e.g. "<schema>.goose_db_version"), the target schema is ensured first.
-func MigrateUpWithTable(ctx context.Context, cfg MigrateConfig, migrationsFS fs.FS, dir, tableName string) error {
-	schemaName, hasSchema, err := parseQualifiedSchemaName(tableName)
-	if err != nil {
-		return err
+// MigrateUp runs standard goose UTC-timestamp SQL migrations from the root of migrationsFS
+// with out-of-order support using the default public.goose_db_version history table.
+func MigrateUp(ctx context.Context, cfg MigrateConfig, migrationsFS fs.FS) error {
+	if migrationsFS == nil {
+		return errors.New("db: migrations fs is required")
 	}
 	connCfg, err := buildMigrateConnConfig(cfg)
-	if err != nil {
-		return err
-	}
-	subFS, err := resolveMigrationsFS(migrationsFS, dir)
 	if err != nil {
 		return err
 	}
@@ -81,36 +63,23 @@ func MigrateUpWithTable(ctx context.Context, cfg MigrateConfig, migrationsFS fs.
 	sqlDB.SetMaxOpenConns(1)
 	defer func() { _ = sqlDB.Close() }()
 
-	if hasSchema && schemaName != defaultSchemaName {
-		if ensureErr := ensureTargetSchema(ctx, sqlDB, schemaName); ensureErr != nil {
-			return ensureErr
-		}
-	}
-
 	locker, err := lock.NewPostgresSessionLocker()
 	if err != nil {
-		return fmt.Errorf("db: create postgres session locker for %q: %w", dir, err)
-	}
-
-	opts := []goose.ProviderOption{
-		goose.WithAllowOutofOrder(true),
-		goose.WithSessionLocker(locker),
-	}
-	if tableName != "" {
-		opts = append(opts, goose.WithTableName(tableName))
+		return fmt.Errorf("db: create postgres session locker: %w", err)
 	}
 
 	provider, err := goose.NewProvider(
 		goose.DialectPostgres,
 		sqlDB,
-		subFS,
-		opts...,
+		migrationsFS,
+		goose.WithAllowOutofOrder(true),
+		goose.WithSessionLocker(locker),
 	)
 	if err != nil {
-		return fmt.Errorf("db: create goose provider for %q: %w", dir, err)
+		return fmt.Errorf("db: create goose provider: %w", err)
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("db: goose up %q: %w", dir, err)
+		return fmt.Errorf("db: goose up: %w", err)
 	}
 	return nil
 }
@@ -149,48 +118,4 @@ func buildMigrateConnConfig(cfg MigrateConfig) (*pgx.ConnConfig, error) {
 	connCfg.RuntimeParams[pgParamLockTimeout] = strconv.FormatInt(cfg.LockTimeout.Milliseconds(), 10)
 	connCfg.RuntimeParams[pgParamStatementTimeout] = strconv.FormatInt(cfg.StatementTimeout.Milliseconds(), 10)
 	return connCfg, nil
-}
-
-func resolveMigrationsFS(migrationsFS fs.FS, dir string) (fs.FS, error) {
-	cleaned := strings.TrimSpace(dir)
-	if cleaned == "" || cleaned == "." {
-		return migrationsFS, nil
-	}
-	subFS, err := fs.Sub(migrationsFS, cleaned)
-	if err != nil {
-		return nil, fmt.Errorf("db: sub migrations fs %q: %w", dir, err)
-	}
-	return subFS, nil
-}
-
-func parseQualifiedSchemaName(tableName string) (string, bool, error) {
-	trimmed := strings.TrimSpace(tableName)
-	schemaName, tblPart, hasSchema := strings.Cut(trimmed, ".")
-	if !hasSchema {
-		return "", false, nil
-	}
-	if !reValidSchemaName.MatchString(schemaName) || !reValidSchemaName.MatchString(tblPart) {
-		return "", false, fmt.Errorf("db: invalid schema-qualified version table %q", tableName)
-	}
-	return schemaName, true, nil
-}
-
-func ensureTargetSchema(ctx context.Context, sqlDB *sql.DB, schemaName string) error {
-	tx, err := sqlDB.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("db: begin ensure migration schema %q: %w", schemaName, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('memoh.migrate.schema.' || $1, 0))", schemaName); err != nil {
-		return fmt.Errorf("db: lock migration schema %q: %w", schemaName, err)
-	}
-	ddl := "CREATE SCHEMA IF NOT EXISTS " + pgx.Identifier{schemaName}.Sanitize() //nolint:gosec // G202: schemaName validated against ^[a-z_][a-z0-9_]*$ and pgx.Identifier-sanitized
-	if _, err := tx.ExecContext(ctx, ddl); err != nil {
-		return fmt.Errorf("db: ensure migration schema %q: %w", schemaName, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("db: commit migration schema %q: %w", schemaName, err)
-	}
-	return nil
 }

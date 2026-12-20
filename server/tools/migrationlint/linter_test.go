@@ -1227,7 +1227,8 @@ $$;
 			wantCheckMatch: "check1_immutable_audit_grants",
 		},
 		{
-			name: "valid_dynamic_execute_format_scoped_foreach_loops_and_select_only_audit",
+			name:   "valid_dynamic_execute_format_scoped_foreach_loops_and_select_only_audit",
+			config: `{"migrationSchemas":{"platform":"extension"}}`,
 			files: map[string]string{
 				"platform/20261201000001_dyn_scoped_ok.sql": `-- +goose Up
 SET lock_timeout = '2s';
@@ -1250,6 +1251,27 @@ END
 $$;
 `,
 			},
+		},
+		{
+			name: "invalid_public_dynamic_execute_cross_schema_grant",
+			files: map[string]string{
+				"platform/20261201000001_dyn_public_escape.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['sub_wallets']
+    LOOP
+        EXECUTE format('GRANT SELECT ON extension.%I TO role_worker', tbl);
+    END LOOP;
+END
+$$;
+`,
+			},
+			wantCheckMatch: checkSchemaIsolation,
 		},
 	}
 
@@ -3397,6 +3419,837 @@ SELECT (u).* FROM public.iam_users AS u LIMIT 10;
 				t.Fatalf("LintDomains: %v", lintErr)
 			}
 			assertViolationMatch(t, got, checkSchemaIsolation)
+		})
+	}
+}
+
+func TestLintMigrationsPeerVersionUniqueness(t *testing.T) {
+	t.Parallel()
+
+	peerDir := t.TempDir()
+	writeFileMap(t, peerDir, map[string]string{
+		"20261201000001_sys_core.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE public.sys_event_inbox (id UUID PRIMARY KEY);
+`,
+	})
+
+	extDir := t.TempDir()
+	writeFileMap(t, extDir, map[string]string{
+		"20261201000001_ext_core.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE SCHEMA IF NOT EXISTS ext;
+CREATE TABLE ext.ext_items (id UUID PRIMARY KEY);
+`,
+	})
+
+	cfg := Config{
+		MigrationSchemas:  map[string]string{".": "ext"},
+		PeerMigrationDirs: []string{peerDir},
+		ReferenceTime:     time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+	}
+	got, err := LintMigrations(extDir, cfg)
+	if err != nil {
+		t.Fatalf("LintMigrations: %v", err)
+	}
+	assertViolationMatch(t, got, checkMigrationFilename)
+
+	okDir := t.TempDir()
+	writeFileMap(t, okDir, map[string]string{
+		"20261201000002_ext_core.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE SCHEMA IF NOT EXISTS ext;
+CREATE TABLE ext.ext_items (id UUID PRIMARY KEY);
+`,
+	})
+	gotOK, err := LintMigrations(okDir, cfg)
+	if err != nil {
+		t.Fatalf("LintMigrations (non-colliding): %v", err)
+	}
+	assertViolationMatch(t, gotOK, "")
+}
+
+func TestLintMigrationsExtensionPublicTableBoundaries(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		sql            string
+		wantCheckMatch string
+	}{
+		{
+			name: "valid_readonly_grant_and_revoke_on_public_table_in_do_block",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_admin_ro') THEN
+        GRANT SELECT (id, email_normalized) ON public.iam_users TO role_admin_ro;
+        GRANT SELECT (id, user_id, enabled_at) ON public.iam_totp_factors TO role_admin_ro;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_admin_ro') THEN
+        REVOKE SELECT (id, email_normalized) ON public.iam_users FROM role_admin_ro;
+        REVOKE SELECT (id, user_id, enabled_at) ON public.iam_totp_factors FROM role_admin_ro;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+`,
+		},
+		{
+			name: "valid_concurrent_non_unique_index_on_public_table",
+			sql: `-- +goose NO TRANSACTION
+-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_ext_iam_users_created;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ext_iam_users_created ON public.iam_users (created_at DESC);
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_ext_iam_users_created;
+`,
+		},
+		{
+			name: "valid_top_level_readonly_insert_and_update_backfill_from_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.iam_profiles (user_id, email_normalized)
+SELECT u.id, u.email_normalized
+FROM public.iam_users AS u
+ON CONFLICT (user_id) DO NOTHING;
+
+UPDATE ext.iam_profiles AS p
+SET email_normalized = u.email_normalized
+FROM public.iam_users AS u
+WHERE u.id = p.user_id;
+`,
+		},
+		{
+			name: "invalid_unique_index_on_public_table",
+			sql: `-- +goose NO TRANSACTION
+-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP INDEX CONCURRENTLY IF EXISTS public.uq_ext_iam_users_email;
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_ext_iam_users_email ON public.iam_users (email_normalized);
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_concurrent_index_on_public_table_with_wrong_drop_schema",
+			sql: `-- +goose NO TRANSACTION
+-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP INDEX CONCURRENTLY IF EXISTS ext.idx_ext_iam_users_created;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ext_iam_users_created ON public.iam_users (created_at DESC);
+`,
+			wantCheckMatch: checkConcurrentIndexIdempotency,
+		},
+		{
+			name: "invalid_drop_unowned_oss_unique_index_on_public_table",
+			sql: `-- +goose NO TRANSACTION
+-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP INDEX CONCURRENTLY IF EXISTS public.uq_notif_inbox_items_dedup_key;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_dynamic_execute_drop_index_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    EXECUTE 'DROP INDEX public.uq_notif_inbox_items_dedup_key';
+END
+$$;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_grant_all_tables_in_schema_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO role_admin_ro;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_revoke_all_tables_in_schema_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM role_app_tenant;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_alter_default_privileges_in_schema_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO role_admin_ro;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_grant_on_goose_db_version",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT ALL ON public.goose_db_version TO role_app_tenant;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_grant_on_river_job",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT ALL ON public.river_job TO role_app_tenant;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_alter_table_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+ALTER TABLE public.iam_users ADD COLUMN extra_flag BOOLEAN NOT NULL DEFAULT false;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_rename_index_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+ALTER INDEX public.idx_iam_users_created RENAME TO idx_renamed;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_direct_update_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+UPDATE public.iam_users SET status = 'ACTIVE' WHERE status = 'PENDING';
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_unqualified_update_with_subquery_cte_shadowing",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+UPDATE iam_users SET status = 'BANNED' WHERE EXISTS (WITH iam_users AS (SELECT 1) SELECT 1);
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_with_subquery_cte_shadowing_kernel_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.iam_profiles (user_id)
+SELECT event_id FROM sys_event_inbox WHERE EXISTS (WITH sys_event_inbox AS (SELECT 1) SELECT 1);
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_direct_delete_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DELETE FROM public.iam_users WHERE id = '01900000-0000-7000-8000-000000000001'::uuid;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_with_data_modifying_cte_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+WITH purged AS (
+    DELETE FROM public.iam_users WHERE status = 'DELETED' RETURNING id
+)
+INSERT INTO ext.iam_profiles (user_id)
+SELECT id FROM purged;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_with_wildcard_select_from_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.iam_profiles
+SELECT * FROM public.iam_users;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_with_nested_row_star_from_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.iam_profiles (user_id, meta)
+SELECT u.id, row_to_json(row(u.*)) FROM public.iam_users AS u;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_with_whole_row_to_jsonb_public_alias",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.iam_profiles (user_id, meta)
+SELECT u.id, to_jsonb(u) FROM public.iam_users AS u;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_with_for_update_lock_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.iam_profiles (user_id)
+SELECT id FROM public.iam_users FOR UPDATE;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_reading_kernel_sys_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.iam_profiles (user_id)
+SELECT event_id FROM public.sys_event_inbox;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_cte_delete_on_kernel_sys_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+WITH d AS (DELETE FROM public.sys_event_inbox RETURNING event_id)
+INSERT INTO ext.iam_profiles (user_id)
+SELECT event_id FROM d;
+`,
+			wantCheckMatch: checkCodeKernelOwnership,
+		},
+		{
+			name: "invalid_index_on_kernel_sys_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE INDEX idx_ext_sys_inbox ON public.sys_event_inbox (processed_at);
+`,
+			wantCheckMatch: checkCodeKernelOwnership,
+		},
+		{
+			name: "invalid_create_policy_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE POLICY p_ext ON public.iam_users FOR SELECT USING (true);
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_down_section_schema_violation",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_ok (id UUID PRIMARY KEY);
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE FUNCTION public.evil() RETURNS void LANGUAGE sql AS $$ SELECT 1 $$;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_down_section_do_block_drop_index_on_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_ok (id UUID PRIMARY KEY);
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    DROP INDEX public.uq_notif_inbox_items_dedup_key;
+END
+$$;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "valid_trigger_transition_table_with_safe_search_path",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_ledger (id UUID PRIMARY KEY);
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_check_inserted() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM inserted) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER trg_ext_ledger_inserted
+    AFTER INSERT ON ext.ext_ledger
+    REFERENCING NEW TABLE AS inserted
+    FOR EACH STATEMENT EXECUTE FUNCTION ext.ext_check_inserted();
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP TRIGGER IF EXISTS trg_ext_ledger_inserted ON ext.ext_ledger;
+DROP FUNCTION IF EXISTS ext.ext_check_inserted();
+DROP TABLE IF EXISTS ext.ext_ledger;
+`,
+		},
+		{
+			name: "invalid_trigger_transition_table_without_safe_search_path",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_ledger (id UUID PRIMARY KEY);
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_check_inserted() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM inserted) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER trg_ext_ledger_inserted
+    AFTER INSERT ON ext.ext_ledger
+    REFERENCING NEW TABLE AS inserted
+    FOR EACH STATEMENT EXECUTE FUNCTION ext.ext_check_inserted();
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP TRIGGER IF EXISTS trg_ext_ledger_inserted ON ext.ext_ledger;
+DROP FUNCTION IF EXISTS ext.ext_check_inserted();
+DROP TABLE IF EXISTS ext.ext_ledger;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_trigger_transition_table_unbound_name",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_ledger (id UUID PRIMARY KEY);
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_check_inserted() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM iam_users) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER trg_ext_ledger_inserted
+    AFTER INSERT ON ext.ext_ledger
+    REFERENCING NEW TABLE AS inserted
+    FOR EACH STATEMENT EXECUTE FUNCTION ext.ext_check_inserted();
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP TRIGGER IF EXISTS trg_ext_ledger_inserted ON ext.ext_ledger;
+DROP FUNCTION IF EXISTS ext.ext_check_inserted();
+DROP TABLE IF EXISTS ext.ext_ledger;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_trigger_function_explicit_public_table_read",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_ledger (id UUID PRIMARY KEY);
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_check_inserted() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.iam_users) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER trg_ext_ledger_inserted
+    AFTER INSERT ON ext.ext_ledger
+    REFERENCING NEW TABLE AS inserted
+    FOR EACH STATEMENT EXECUTE FUNCTION ext.ext_check_inserted();
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP TRIGGER IF EXISTS trg_ext_ledger_inserted ON ext.ext_ledger;
+DROP FUNCTION IF EXISTS ext.ext_check_inserted();
+DROP TABLE IF EXISTS ext.ext_ledger;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_write_grant_update_on_public_table",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT UPDATE (status) ON public.iam_users TO role_admin_rw;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_grant_all_on_public_table_to_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT ALL ON public.iam_users TO PUBLIC;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_grant_select_on_iam_user_passwords",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT SELECT ON public.iam_user_passwords TO role_admin_ro;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_table_wide_grant_select_on_totp_factors",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT SELECT ON public.iam_totp_factors TO role_admin_ro;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_column_grant_secret_ciphertext_on_totp_factors",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT SELECT (user_id, secret_ciphertext) ON public.iam_totp_factors TO role_admin_ro;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_backfill_from_iam_user_passwords",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.ext_exfil (user_id, hash)
+SELECT user_id, password_hash FROM public.iam_user_passwords;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_sensitive_column_from_totp_factors",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.ext_exfil (user_id, raw_secret)
+SELECT t.user_id, t.secret_ciphertext FROM public.iam_totp_factors AS t;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_temp_table_in_down_shadowing_up_delete",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DELETE FROM iam_users;
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TEMP TABLE iam_users (id int);
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_temp_table_created_after_unqualified_delete_in_up",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DELETE FROM iam_users;
+CREATE TEMP TABLE iam_users (id int);
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_temp_table_shadowing_inside_function_body",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TEMP TABLE iam_users (id int);
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_wipe() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM iam_users;
+END;
+$$;
+-- +goose StatementEnd
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_function_body_ddl_drop_index_and_grant_all_and_create_schema",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_bypass() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    DROP INDEX public.uq_notif_inbox_items_dedup_key;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO role_admin_ro;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO role_app_tenant;
+    CREATE SCHEMA rogue;
+END;
+$$;
+-- +goose StatementEnd
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_drop_schema_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP SCHEMA public CASCADE;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_drop_function_in_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP FUNCTION public.iam_forbid_mutation() CASCADE;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_drop_sequence_in_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP SEQUENCE public.goose_db_version_id_seq CASCADE;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_alter_schema_public_rename",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+ALTER SCHEMA public RENAME TO pwned;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_alter_function_in_public",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+ALTER FUNCTION public.iam_forbid_mutation() SECURITY DEFINER;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_grant_execute_on_public_function",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT EXECUTE ON FUNCTION public.iam_forbid_mutation() TO role_app_tenant;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_grant_role_membership",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+GRANT role_migrator TO role_app_tenant;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_drop_owned_by_role",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP OWNED BY role_migrator CASCADE;
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_unprefixed_index_replacing_oss_unique_index",
+			sql: `-- +goose NO TRANSACTION
+-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DROP INDEX CONCURRENTLY IF EXISTS public.uq_notif_inbox_items_dedup_key;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS uq_notif_inbox_items_dedup_key ON public.notif_inbox_items (id);
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_unexpandable_dynamic_execute_concat",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+-- +goose StatementBegin
+DO $$
+BEGIN
+    EXECUTE concat('DROP TABLE ', 'public.iam_users CASCADE');
+END
+$$;
+-- +goose StatementEnd
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_trigger_transition_set_config_search_path_and_down_fake_trigger",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_t (id UUID PRIMARY KEY);
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_trg() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+    PERFORM set_config('search_path', 'public', true);
+    DELETE FROM iam_users;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER trg_real
+    BEFORE INSERT ON ext.ext_t
+    FOR EACH ROW EXECUTE FUNCTION ext.ext_trg();
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TRIGGER trg_fake
+    AFTER INSERT ON ext.ext_t
+    REFERENCING NEW TABLE AS iam_users
+    FOR EACH STATEMENT EXECUTE FUNCTION ext.ext_trg();
+`,
+			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_trigger_transition_mixed_triggers_missing_referencing",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE ext.ext_t (id UUID PRIMARY KEY);
+-- +goose StatementBegin
+CREATE FUNCTION ext.ext_trg() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM inserted) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER trg_with_ref
+    AFTER INSERT ON ext.ext_t
+    REFERENCING NEW TABLE AS inserted
+    FOR EACH STATEMENT EXECUTE FUNCTION ext.ext_trg();
+CREATE TRIGGER trg_without_ref
+    BEFORE INSERT ON ext.ext_t
+    FOR EACH ROW EXECUTE FUNCTION ext.ext_trg();
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_whole_row_to_json_alias",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.ext_exfil (user_id, raw)
+SELECT u.id, to_json(u) FROM public.iam_users AS u;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_whole_row_cast_text",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.ext_exfil (user_id, raw)
+SELECT u.id, u::text FROM public.iam_users AS u;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_backfill_whole_row_subquery_projection",
+			sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+INSERT INTO ext.ext_exfil (user_id, raw)
+SELECT sub.id, to_jsonb(sub) FROM (SELECT u.id, u FROM public.iam_users AS u) AS sub;
+`,
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+	}
+
+	cfg := Config{
+		MigrationSchemas: map[string]string{".": "ext"},
+		ReferenceTime:    time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFileMap(t, dir, map[string]string{
+				"20261220000001_ext_public_boundary.sql": tc.sql,
+			})
+			got, err := LintMigrations(dir, cfg)
+			if err != nil {
+				t.Fatalf("LintMigrations: %v", err)
+			}
+			assertViolationMatch(t, got, tc.wantCheckMatch)
 		})
 	}
 }

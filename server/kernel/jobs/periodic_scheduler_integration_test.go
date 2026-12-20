@@ -30,7 +30,7 @@ func TestDurablePeriodicSchedulerPostgres18EndToEndAndRoleGrants(t *testing.T) {
 	ctx := t.Context()
 	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
 		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS, "."); err != nil {
+			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
 				return err
 			}
 			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
@@ -417,7 +417,7 @@ func TestPeriodicJobEnrichmentRunHistoryAndExplainPostgres18(t *testing.T) {
 	ctx := t.Context()
 	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
 		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS, "."); err != nil {
+			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
 				return err
 			}
 			return MigrateWithConfig(migCtx, cfg, MigrateOptions{

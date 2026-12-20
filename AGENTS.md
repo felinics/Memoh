@@ -17,10 +17,11 @@ Compiler checks, `golangci-lint`, `migrationlint`, and `server/policy/` enforce 
 All dev, seed, simulation, codegen, and verification tasks live in [`mise.toml`](mise.toml); run `mise tasks` for the live catalog (or `mise run seed` for local dev credentials). Core verification loop:
 
 ```sh
-mise run test:fast      # L0 -short -race unit, policy & offline bootstrap tests (no Docker)
-mise run lint:diff      # L0 golangci-lint v2 on changed Go packages
-mise run gen            # Regenerate Protobuf, Web SDK, sqlc & config JSON schemas
-mise run check          # L2 full pre-PR gate (mod-tidy, fmt, lint, proto, sqlc, web & -race tests)
+mise run migration:new -- <slug>  # Scaffold a UTC YYYYMMDDHHMMSS Goose SQL migration (never hand-type counters)
+mise run test:fast                # L0 -short -race unit, policy & offline bootstrap tests (no Docker)
+mise run lint:diff                # L0 golangci-lint v2 on changed Go packages
+mise run gen                      # Regenerate Protobuf, Web SDK, sqlc & config JSON schemas
+mise run check                    # L2 full pre-PR gate (mod-tidy, fmt, lint, proto, sqlc, web & -race tests)
 ```
 
 ## Task-to-Truth Routing

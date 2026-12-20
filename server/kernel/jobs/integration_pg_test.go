@@ -896,7 +896,7 @@ func TestMultiWorkerPeriodicContentionFanoutRescanAndRunLoopPanicSurvivalPostgre
 	const isolatedRiver = "periodic_isolated_river"
 	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
 		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS, "."); err != nil {
+			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
 				return err
 			}
 			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
@@ -1177,7 +1177,7 @@ func startJobsTemplateCluster(t *testing.T) *dbtest.TemplateCluster {
 	t.Helper()
 	return dbtest.StartCluster(t, dbtest.ClusterSpec{
 		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS, "."); err != nil {
+			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
 				return err
 			}
 			return MigrateWithConfig(migCtx, cfg, MigrateOptions{

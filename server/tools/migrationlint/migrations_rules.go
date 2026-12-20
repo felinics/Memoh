@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +20,15 @@ type timeoutSetting struct {
 	isLiteral bool
 	isLocal   bool
 	isReset   bool
+}
+
+type withClauseStmt interface {
+	GetWithClause() *pg_query.WithClause
+}
+
+type dmlRelationStmt interface {
+	withClauseStmt
+	GetRelation() *pg_query.RangeVar
 }
 
 func checkMigrationSectionTimeouts(stmts []parsedMigrationStmt, displayPath, sectionLabel string, noTx bool) []Violation {
@@ -313,12 +322,20 @@ func checkConcurrentIndexRulesAST(fullContent string, stmts []parsedMigrationStm
 			continue
 		}
 		if idx := s.node.GetIndexStmt(); idx != nil && idx.GetConcurrent() {
-			if v, ok := checkCreateConcurrentIndexAST(idx, noTx, displayPath, droppedConcurrently); ok {
+			if v, ok := checkCreateConcurrentIndexAST(idx, noTx, displayPath, expectedSchema, droppedConcurrently); ok {
 				violations = append(violations, v)
 			}
 		}
 	}
 	return violations
+}
+
+func qualifiedIndexKey(schema, name, defaultSchema string) string {
+	resolved := strings.ToLower(strings.TrimSpace(schema))
+	if resolved == "" {
+		resolved = strings.ToLower(strings.TrimSpace(defaultSchema))
+	}
+	return resolved + "." + strings.ToLower(strings.TrimSpace(name))
 }
 
 func recordDroppedConcurrentIndexesAST(ds *pg_query.DropStmt, expectedSchema string, dropped map[string]bool) {
@@ -334,8 +351,10 @@ func recordDroppedConcurrentIndexesAST(ds *pg_query.DropStmt, expectedSchema str
 		if !ok {
 			continue
 		}
-		if ref.Schema == "" || strings.EqualFold(ref.Schema, expectedSchema) {
-			dropped[strings.ToLower(ref.Table)] = true
+		if ref.Schema == "" ||
+			strings.EqualFold(ref.Schema, expectedSchema) ||
+			(expectedSchema != schemaPublic && strings.EqualFold(ref.Schema, schemaPublic)) {
+			dropped[qualifiedIndexKey(ref.Schema, ref.Table, expectedSchema)] = true
 		}
 	}
 }
@@ -343,7 +362,7 @@ func recordDroppedConcurrentIndexesAST(ds *pg_query.DropStmt, expectedSchema str
 func checkCreateConcurrentIndexAST(
 	idx *pg_query.IndexStmt,
 	noTx bool,
-	displayPath string,
+	displayPath, expectedSchema string,
 	droppedConcurrently map[string]bool,
 ) (Violation, bool) {
 	uniquePrefix := ""
@@ -372,7 +391,8 @@ func checkCreateConcurrentIndexAST(
 			),
 		}, true
 	}
-	if !droppedConcurrently[idxName] {
+	relSchema := rangeVarRef(idx.GetRelation()).Schema
+	if !droppedConcurrently[qualifiedIndexKey(relSchema, idxName, expectedSchema)] {
 		return Violation{
 			Check: checkConcurrentIndexIdempotency,
 			File:  displayPath,
@@ -460,55 +480,118 @@ func checkKernelTableOwnershipAST(stmts []parsedMigrationStmt, migrationBaseName
 	}
 	var violations []Violation
 	for _, s := range stmts {
-		violations = append(violations, checkSingleKernelOwnershipAST(s.node, migrationBaseName, displayPath)...)
+		violations = append(violations, checkKernelOwnershipNodeTreeAST(s.node, migrationBaseName, displayPath)...)
 	}
 	return violations
 }
 
-func checkSingleKernelOwnershipAST(node *pg_query.Node, migrationBaseName, displayPath string) []Violation {
-	switch {
-	case node.GetAlterTableStmt() != nil:
-		ref := rangeVarRef(node.GetAlterTableStmt().GetRelation())
-		if strings.HasPrefix(ref.Table, "sys_") {
-			return []Violation{{
-				Check:   checkCodeKernelOwnership,
-				File:    displayPath,
-				Message: fmt.Sprintf("migration %q must not ALTER kernel table %q outside *_sys_core.sql", migrationBaseName, ref.Canonical()),
-			}}
-		}
-	case node.GetCreatePolicyStmt() != nil:
-		ref := rangeVarRef(node.GetCreatePolicyStmt().GetTable())
-		if strings.HasPrefix(ref.Table, "sys_") {
-			return []Violation{{
-				Check:   checkCodeKernelOwnership,
-				File:    displayPath,
-				Message: fmt.Sprintf("migration %q must not CREATE POLICY on kernel table %q outside *_sys_core.sql", migrationBaseName, ref.Canonical()),
-			}}
-		}
-	case node.GetDropStmt() != nil:
-		return checkDropPolicyKernelOwnershipAST(node.GetDropStmt(), migrationBaseName, displayPath)
-	case node.GetGrantStmt() != nil:
-		return checkGrantKernelOwnershipAST(node.GetGrantStmt(), migrationBaseName, displayPath)
+func checkKernelOwnershipNodeTreeAST(root *pg_query.Node, migrationBaseName, displayPath string) []Violation {
+	if root == nil {
+		return nil
 	}
-	return nil
+	var violations []Violation
+	walkAST(root, func(n any) bool {
+		violations = append(violations, checkKernelDDLNodeAST(n, migrationBaseName, displayPath)...)
+		violations = append(violations, checkKernelDMLNodeAST(n, migrationBaseName, displayPath)...)
+		return true
+	})
+	return violations
 }
 
-func checkDropPolicyKernelOwnershipAST(ds *pg_query.DropStmt, migrationBaseName, displayPath string) []Violation {
-	if ds.GetRemoveType() != pg_query.ObjectType_OBJECT_POLICY {
+func checkKernelDDLNodeAST(n any, migrationBaseName, displayPath string) []Violation {
+	switch v := n.(type) {
+	case *pg_query.AlterTableStmt:
+		return checkKernelWriteTargetAST(v.GetRelation(), "ALTER", migrationBaseName, displayPath)
+	case *pg_query.IndexStmt:
+		return checkKernelWriteTargetAST(v.GetRelation(), "CREATE INDEX on", migrationBaseName, displayPath)
+	case *pg_query.CreatePolicyStmt:
+		return checkKernelWriteTargetAST(v.GetTable(), "CREATE POLICY on", migrationBaseName, displayPath)
+	case *pg_query.AlterPolicyStmt:
+		return checkKernelWriteTargetAST(v.GetTable(), "ALTER POLICY on", migrationBaseName, displayPath)
+	case *pg_query.CreateTrigStmt:
+		return checkKernelWriteTargetAST(v.GetRelation(), "CREATE TRIGGER on", migrationBaseName, displayPath)
+	case *pg_query.RenameStmt:
+		return checkKernelRenameTargetAST(v, migrationBaseName, displayPath)
+	case *pg_query.DropStmt:
+		return checkDropKernelOwnershipAST(v, migrationBaseName, displayPath)
+	case *pg_query.GrantStmt:
+		return checkGrantKernelOwnershipAST(v, migrationBaseName, displayPath)
+	default:
+		return nil
+	}
+}
+
+func checkKernelRenameTargetAST(rs *pg_query.RenameStmt, migrationBaseName, displayPath string) []Violation {
+	if rs.GetRelation() == nil {
+		return nil
+	}
+	ref := rangeVarRef(rs.GetRelation())
+	if !isKernelTableName(ref.Table) && !isKernelIndexName(ref.Table) {
+		return nil
+	}
+	return []Violation{{
+		Check:   checkCodeKernelOwnership,
+		File:    displayPath,
+		Message: fmt.Sprintf("migration %q must not RENAME kernel object %q outside *_sys_core.sql", migrationBaseName, ref.Canonical()),
+	}}
+}
+
+func checkKernelDMLNodeAST(n any, migrationBaseName, displayPath string) []Violation {
+	switch v := n.(type) {
+	case *pg_query.InsertStmt:
+		return checkKernelWriteTargetAST(v.GetRelation(), "INSERT into", migrationBaseName, displayPath)
+	case *pg_query.UpdateStmt:
+		return checkKernelWriteTargetAST(v.GetRelation(), "UPDATE", migrationBaseName, displayPath)
+	case *pg_query.DeleteStmt:
+		return checkKernelWriteTargetAST(v.GetRelation(), "DELETE from", migrationBaseName, displayPath)
+	case *pg_query.MergeStmt:
+		return checkKernelWriteTargetAST(v.GetRelation(), "MERGE into", migrationBaseName, displayPath)
+	case *pg_query.TruncateStmt:
+		var violations []Violation
+		for _, rel := range v.GetRelations() {
+			violations = append(violations, checkKernelWriteTargetAST(rel.GetRangeVar(), "TRUNCATE", migrationBaseName, displayPath)...)
+		}
+		return violations
+	default:
+		return nil
+	}
+}
+
+func checkKernelWriteTargetAST(rv *pg_query.RangeVar, op, migrationBaseName, displayPath string) []Violation {
+	if rv == nil {
+		return nil
+	}
+	ref := rangeVarRef(rv)
+	if !isKernelTableName(ref.Table) {
+		return nil
+	}
+	return []Violation{{
+		Check:   checkCodeKernelOwnership,
+		File:    displayPath,
+		Message: fmt.Sprintf("migration %q must not %s kernel table %q outside *_sys_core.sql", migrationBaseName, op, ref.Canonical()),
+	}}
+}
+
+func checkDropKernelOwnershipAST(ds *pg_query.DropStmt, migrationBaseName, displayPath string) []Violation {
+	kind, memberDrop, isIndexDrop := dropStmtTargetKind(ds.GetRemoveType())
+	if kind == "" {
 		return nil
 	}
 	var violations []Violation
 	for _, obj := range ds.GetObjects() {
-		list := obj.GetList()
-		if list == nil {
+		ref, ok := extractDropTargetRef(obj, memberDrop)
+		if !ok {
 			continue
 		}
-		ref, ok := dropMemberTableRef(list.GetItems())
-		if ok && strings.HasPrefix(ref.Table, "sys_") {
+		isKernel := isKernelTableName(ref.Table)
+		if isIndexDrop {
+			isKernel = isKernelIndexName(ref.Table)
+		}
+		if isKernel {
 			violations = append(violations, Violation{
 				Check:   checkCodeKernelOwnership,
 				File:    displayPath,
-				Message: fmt.Sprintf("migration %q must not DROP POLICY on kernel table %q outside *_sys_core.sql", migrationBaseName, ref.Canonical()),
+				Message: fmt.Sprintf("migration %q must not %s kernel object %q outside *_sys_core.sql", migrationBaseName, kind, ref.Canonical()),
 			})
 		}
 	}
@@ -524,7 +607,14 @@ func checkGrantKernelOwnershipAST(gs *pg_query.GrantStmt, migrationBaseName, dis
 		op = "GRANT"
 	}
 	var violations []Violation
-	if gs.GetIsGrant() && gs.GetTargtype() == pg_query.GrantTargetType_ACL_TARGET_ALL_IN_SCHEMA {
+	if gs.GetTargtype() == pg_query.GrantTargetType_ACL_TARGET_ALL_IN_SCHEMA {
+		if !gs.GetIsGrant() {
+			return []Violation{{
+				Check:   checkCodeKernelOwnership,
+				File:    displayPath,
+				Message: fmt.Sprintf("migration %q must not REVOKE ON ALL TABLES IN SCHEMA outside *_sys_core.sql (would mutate kernel sys_* tables)", migrationBaseName),
+			}}
+		}
 		if badPriv, _ := findForbiddenGrantMutationPriv(gs.GetPrivileges()); badPriv != "" {
 			violations = append(violations, Violation{
 				Check: checkCodeKernelOwnership,
@@ -539,7 +629,7 @@ func checkGrantKernelOwnershipAST(gs *pg_query.GrantStmt, migrationBaseName, dis
 	}
 	for _, obj := range gs.GetObjects() {
 		ref := rangeVarRef(obj.GetRangeVar())
-		if strings.HasPrefix(ref.Table, "sys_") {
+		if isKernelTableName(ref.Table) {
 			violations = append(violations, Violation{
 				Check:   checkCodeKernelOwnership,
 				File:    displayPath,
@@ -550,43 +640,609 @@ func checkGrantKernelOwnershipAST(gs *pg_query.GrantStmt, migrationBaseName, dis
 	return violations
 }
 
-func checkCrossDomainSQLReferencesAST(stmts []parsedMigrationStmt, displayPath, expectedSchema string, cfg Config) []Violation {
-	if expectedSchema != "cloud" {
+func checkCrossDomainSQLReferencesAST(
+	stmts []parsedMigrationStmt,
+	displayPath, expectedSchema string,
+	peerCatalog peerMigrationCatalog,
+) []Violation {
+	if expectedSchema == schemaPublic {
 		return nil
 	}
-	prefixes := cloudForbiddenPrefixes(cfg)
+	tempTables := make(map[string]bool)
+	triggerTransitions := collectTriggerTransitionTablesAST(stmts, expectedSchema)
 	var violations []Violation
 	for _, s := range stmts {
-		for _, ref := range collectMigrationTableRefsAST(s.node) {
-			if !hasForbiddenCloudCrossDomainPrefix(ref.Table, prefixes) {
-				continue
+		updateSequentialTempTablesAST(s, tempTables)
+		visibleTemps := tempTables
+		if s.inFunction {
+			visibleTemps = nil
+		}
+		if isAllowedExtensionPublicMigrationStmt(s, expectedSchema, visibleTemps, peerCatalog) {
+			continue
+		}
+		violations = append(violations, checkExtensionStmtTableRefsAST(s, displayPath, expectedSchema, visibleTemps, triggerTransitions)...)
+	}
+	return violations
+}
+
+func updateSequentialTempTablesAST(s parsedMigrationStmt, tempTables map[string]bool) {
+	if s.node == nil || s.inFunction || s.inDoBlock {
+		return
+	}
+	if cs := s.node.GetCreateStmt(); cs != nil && cs.GetRelation().GetRelpersistence() == "t" {
+		tempTables[strings.ToLower(cs.GetRelation().GetRelname())] = true
+		return
+	}
+	if ctas := s.node.GetCreateTableAsStmt(); ctas != nil && ctas.GetInto().GetRel().GetRelpersistence() == "t" {
+		tempTables[strings.ToLower(ctas.GetInto().GetRel().GetRelname())] = true
+		return
+	}
+	if ds := s.node.GetDropStmt(); ds != nil && ds.GetRemoveType() == pg_query.ObjectType_OBJECT_TABLE {
+		for _, ref := range extractDropTableObjectRefs(ds) {
+			if ref.Schema == "" || strings.EqualFold(ref.Schema, "pg_temp") {
+				delete(tempTables, ref.Table)
 			}
-			if ref.Schema == schemaPublic || ref.Schema == "" {
-				violations = append(violations, Violation{
-					Check:   "check8_cross_domain_sql_reference",
-					File:    displayPath,
-					Message: fmt.Sprintf("cloud migration must not reference OSS table %q", ref.Canonical()),
-				})
-			}
+		}
+	}
+}
+
+func checkExtensionStmtTableRefsAST(
+	s parsedMigrationStmt,
+	displayPath, expectedSchema string,
+	visibleTemps map[string]bool,
+	triggerTransitions map[string]map[string]bool,
+) []Violation {
+	var violations []Violation
+	for _, ref := range collectLexicalTableRefsAST(s.node) {
+		if isPGSystemCatalogRef(ref) || (ref.Schema == "" && visibleTemps[ref.Table]) {
+			continue
+		}
+		if isTriggerTransitionRefAST(s, ref, expectedSchema, triggerTransitions) {
+			continue
+		}
+		if !strings.EqualFold(ref.Schema, schemaPublic) && ref.Schema != "" {
+			continue
+		}
+		violations = append(violations, Violation{
+			Check:   "check8_cross_domain_sql_reference",
+			File:    displayPath,
+			Message: fmt.Sprintf("extension migration in schema %q must not reference public or unqualified table %q (only read-only SELECT GRANT/REVOKE, non-unique prefixed indexes, and top-level read-only backfills into %q are allowed)", expectedSchema, ref.Canonical(), expectedSchema),
+		})
+	}
+	return violations
+}
+
+func collectTriggerTransitionTablesAST(stmts []parsedMigrationStmt, expectedSchema string) map[string]map[string]bool {
+	out := make(map[string]map[string]bool)
+	seen := make(map[string]bool)
+	for _, s := range stmts {
+		ct := s.node.GetCreateTrigStmt()
+		if ct == nil {
+			continue
+		}
+		fnRef, ok := listToTableRef(ct.GetFuncname())
+		if !ok {
+			continue
+		}
+		fnKey := qualifiedIndexKey(fnRef.Schema, fnRef.Table, expectedSchema)
+		curr := extractTriggerTransitionSetAST(ct, expectedSchema)
+		if !seen[fnKey] {
+			seen[fnKey] = true
+			out[fnKey] = curr
+			continue
+		}
+		intersectStringSet(out[fnKey], curr)
+	}
+	return out
+}
+
+func extractTriggerTransitionSetAST(ct *pg_query.CreateTrigStmt, expectedSchema string) map[string]bool {
+	set := make(map[string]bool)
+	if !rangeVarInSchema(ct.GetRelation(), expectedSchema) {
+		return set
+	}
+	for _, node := range ct.GetTransitionRels() {
+		if tr := node.GetTriggerTransition(); tr != nil && tr.GetName() != "" {
+			set[strings.ToLower(tr.GetName())] = true
+		}
+	}
+	return set
+}
+
+func intersectStringSet(dst, keep map[string]bool) {
+	for k := range dst {
+		if !keep[k] {
+			delete(dst, k)
+		}
+	}
+}
+
+func isTriggerTransitionRefAST(
+	s parsedMigrationStmt,
+	ref sqllex.TableRef,
+	expectedSchema string,
+	triggerTransitions map[string]map[string]bool,
+) bool {
+	if ref.Schema != "" || s.enclosingFunc == nil || isDMLTargetRefAST(s.node, ref) {
+		return false
+	}
+	if !isSafeTriggerFunctionAST(s.enclosingFunc, expectedSchema) {
+		return false
+	}
+	fnRef, ok := listToTableRef(s.enclosingFunc.GetFuncname())
+	if !ok {
+		return false
+	}
+	fnKey := qualifiedIndexKey(fnRef.Schema, fnRef.Table, expectedSchema)
+	return triggerTransitions[fnKey][ref.Table]
+}
+
+func isDMLTargetRefAST(root *pg_query.Node, target sqllex.TableRef) bool {
+	if root == nil {
+		return false
+	}
+	matched := false
+	walkAST(root, func(n any) bool {
+		stmt, ok := n.(dmlRelationStmt)
+		if !ok {
+			return true
+		}
+		rel := rangeVarRef(stmt.GetRelation())
+		if strings.EqualFold(rel.Schema, target.Schema) && strings.EqualFold(rel.Table, target.Table) {
+			matched = true
+			return false
+		}
+		return true
+	})
+	return matched
+}
+
+func checkSearchPathMutationAST(stmts []parsedMigrationStmt, displayPath, expectedSchema string) []Violation {
+	var violations []Violation
+	for _, s := range stmts {
+		if s.node == nil {
+			continue
+		}
+		violations = append(violations, checkStmtSearchPathAST(s.node, displayPath, expectedSchema)...)
+	}
+	return violations
+}
+
+func checkStmtSearchPathAST(node *pg_query.Node, displayPath, expectedSchema string) []Violation {
+	if vs := node.GetVariableSetStmt(); vs != nil {
+		return checkVariableSetSearchPathAST(vs, displayPath)
+	}
+	if afs := node.GetAlterFunctionStmt(); afs != nil {
+		return checkFunctionOptionsSearchPathAST(afs.GetActions(), "ALTER FUNCTION", displayPath, expectedSchema, true)
+	}
+	if cfs := node.GetCreateFunctionStmt(); cfs != nil && expectedSchema != schemaPublic {
+		return checkFunctionOptionsSearchPathAST(cfs.GetOptions(), "CREATE FUNCTION", displayPath, expectedSchema, false)
+	}
+	return checkSetConfigSearchPathAST(node, displayPath)
+}
+
+func checkVariableSetSearchPathAST(vs *pg_query.VariableSetStmt, displayPath string) []Violation {
+	if strings.EqualFold(vs.GetName(), "search_path") || vs.GetKind() == pg_query.VariableSetKind_VAR_RESET_ALL {
+		return []Violation{{
+			Check:   checkSchemaIsolation,
+			File:    displayPath,
+			Message: "migration must not modify or reset search_path",
+		}}
+	}
+	return nil
+}
+
+func checkFunctionOptionsSearchPathAST(
+	options []*pg_query.Node,
+	stmtKind, displayPath, expectedSchema string,
+	forbidReset bool,
+) []Violation {
+	var violations []Violation
+	for _, opt := range options {
+		de := opt.GetDefElem()
+		if de == nil {
+			continue
+		}
+		defName := strings.ToLower(de.GetDefname())
+		if defName != "set" && defName != "reset" {
+			continue
+		}
+		vs := de.GetArg().GetVariableSetStmt()
+		if vs == nil {
+			continue
+		}
+		if forbidReset && vs.GetKind() == pg_query.VariableSetKind_VAR_RESET_ALL {
+			violations = append(violations, Violation{
+				Check:   checkSchemaIsolation,
+				File:    displayPath,
+				Message: stmtKind + " must not RESET ALL (clears search_path)",
+			})
+			continue
+		}
+		if !strings.EqualFold(vs.GetName(), "search_path") {
+			continue
+		}
+		if !isSafeFunctionSearchPathAST(vs, expectedSchema) {
+			violations = append(violations, Violation{
+				Check:   checkSchemaIsolation,
+				File:    displayPath,
+				Message: fmt.Sprintf("%s search_path must not reset or include external schemas outside %q and pg_catalog", stmtKind, expectedSchema),
+			})
 		}
 	}
 	return violations
 }
 
-func collectMigrationTableRefsAST(node *pg_query.Node) []sqllex.TableRef {
-	var refs []sqllex.TableRef
+func checkSetConfigSearchPathAST(node *pg_query.Node, displayPath string) []Violation {
+	var violations []Violation
 	walkAST(node, func(n any) bool {
-		switch v := n.(type) {
-		case *pg_query.LockingClause:
-			return false
-		case *pg_query.RangeVar:
-			refs = append(refs, rangeVarRef(v))
-		case *pg_query.DropStmt:
-			refs = append(refs, extractDropTableObjectRefs(v)...)
+		fc, ok := n.(*pg_query.FuncCall)
+		if !ok {
+			return true
+		}
+		schema, name := funcCallParts(fc)
+		if (schema != "" && schema != schemaPGCatalog) || name != "set_config" || len(fc.GetArgs()) < 1 {
+			return true
+		}
+		first := unwrapTypeCast(fc.GetArgs()[0]).GetAConst()
+		if first != nil && first.GetSval() != nil && strings.EqualFold(first.GetSval().GetSval(), "search_path") {
+			violations = append(violations, Violation{
+				Check:   checkSchemaIsolation,
+				File:    displayPath,
+				Message: "migration must not call set_config('search_path', ...)",
+			})
 		}
 		return true
 	})
+	return violations
+}
+
+func isSafeTriggerFunctionAST(fn *pg_query.CreateFunctionStmt, expectedSchema string) bool {
+	if !isTriggerReturnTypeAST(fn.GetReturnType()) {
+		return false
+	}
+	hasSafeSearchPath := false
+	for _, opt := range fn.GetOptions() {
+		de := opt.GetDefElem()
+		if de == nil || !strings.EqualFold(de.GetDefname(), "set") {
+			continue
+		}
+		vs := de.GetArg().GetVariableSetStmt()
+		if vs == nil || !strings.EqualFold(vs.GetName(), "search_path") {
+			continue
+		}
+		hasSafeSearchPath = isSafeFunctionSearchPathAST(vs, expectedSchema)
+	}
+	return hasSafeSearchPath
+}
+
+func isTriggerReturnTypeAST(rt *pg_query.TypeName) bool {
+	if rt == nil {
+		return false
+	}
+	parts := nodeStringList(rt.GetNames())
+	if len(parts) == 1 {
+		return parts[0] == "trigger"
+	}
+	return len(parts) == 2 && parts[0] == schemaPGCatalog && parts[1] == "trigger"
+}
+
+func isSafeFunctionSearchPathAST(vs *pg_query.VariableSetStmt, expectedSchema string) bool {
+	if vs.GetKind() != pg_query.VariableSetKind_VAR_SET_VALUE || len(vs.GetArgs()) == 0 {
+		return false
+	}
+	for _, arg := range vs.GetArgs() {
+		ac := unwrapTypeCast(arg).GetAConst()
+		if ac == nil || ac.GetSval() == nil {
+			return false
+		}
+		for part := range strings.SplitSeq(ac.GetSval().GetSval(), ",") {
+			schema := strings.ToLower(strings.Trim(strings.TrimSpace(part), `"`))
+			if schema != "" && schema != schemaPGCatalog && !strings.EqualFold(schema, expectedSchema) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isAllowedExtensionPublicMigrationStmt(
+	s parsedMigrationStmt,
+	expectedSchema string,
+	tempTables map[string]bool,
+	peerCatalog peerMigrationCatalog,
+) bool {
+	if s.node == nil || s.inFunction || s.dynamic {
+		return false
+	}
+	if gs := s.node.GetGrantStmt(); gs != nil {
+		return isAllowedExtensionPublicGrantStmt(gs, expectedSchema, peerCatalog)
+	}
+	if s.inDoBlock {
+		return false
+	}
+	if idx := s.node.GetIndexStmt(); idx != nil {
+		return isOwnedExtensionPublicIndexDef(idx, expectedSchema, peerCatalog)
+	}
+	if s.node.GetInsertStmt() != nil || s.node.GetUpdateStmt() != nil {
+		return isAllowedExtensionPublicBackfillAST(s.node, expectedSchema, tempTables, peerCatalog)
+	}
+	return false
+}
+
+func isAllowedExtensionPublicBackfillAST(
+	stmt *pg_query.Node,
+	expectedSchema string,
+	tempTables map[string]bool,
+	peerCatalog peerMigrationCatalog,
+) bool {
+	targetRef, ok := topLevelBackfillTargetAST(stmt)
+	if !ok || !strings.EqualFold(targetRef.Schema, expectedSchema) {
+		return false
+	}
+	if hasRowLockClauseAST(stmt) ||
+		hasWildcardSelectProjectionAST(stmt) ||
+		hasWholeRowPublicRefAST(stmt) ||
+		hasSensitivePublicColumnRefAST(stmt, peerCatalog) ||
+		hasNestedForeignMutationAST(stmt, expectedSchema) {
+		return false
+	}
+	for _, ref := range collectLexicalTableRefsAST(stmt) {
+		if isPGSystemCatalogRef(ref) || (ref.Schema == "" && tempTables[ref.Table]) {
+			continue
+		}
+		if strings.EqualFold(ref.Schema, expectedSchema) || isAllowedExtensionPublicTable(ref, expectedSchema) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func hasWholeRowPublicRefAST(stmt *pg_query.Node) bool {
+	publicAliases := collectPublicTableAliasesAST(stmt)
+	if len(publicAliases) == 0 {
+		return false
+	}
+	found := false
+	walkAST(stmt, func(n any) bool {
+		cr, ok := n.(*pg_query.ColumnRef)
+		if !ok || len(cr.GetFields()) != 1 {
+			return true
+		}
+		if s := cr.GetFields()[0].GetString_(); s != nil && publicAliases[strings.ToLower(s.GetSval())] {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func collectPublicTableAliasesAST(stmt *pg_query.Node) map[string]bool {
+	publicAliases := make(map[string]bool)
+	walkAST(stmt, func(n any) bool {
+		rv, ok := n.(*pg_query.RangeVar)
+		if !ok {
+			return true
+		}
+		ref := rangeVarRef(rv)
+		if !strings.EqualFold(ref.Schema, schemaPublic) {
+			return true
+		}
+		publicAliases[strings.ToLower(ref.Table)] = true
+		if alias := rv.GetAlias().GetAliasname(); alias != "" {
+			publicAliases[strings.ToLower(alias)] = true
+		}
+		return true
+	})
+	return publicAliases
+}
+
+func hasSensitivePublicColumnRefAST(stmt *pg_query.Node, peerCatalog peerMigrationCatalog) bool {
+	publicTables := collectPublicTablesInStmtAST(stmt)
+	if len(publicTables) == 0 {
+		return false
+	}
+	found := false
+	walkAST(stmt, func(n any) bool {
+		cr, ok := n.(*pg_query.ColumnRef)
+		if !ok {
+			return true
+		}
+		if isSensitivePublicColumnRef(cr, publicTables, peerCatalog) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func collectPublicTablesInStmtAST(stmt *pg_query.Node) map[string]bool {
+	tables := make(map[string]bool)
+	walkAST(stmt, func(n any) bool {
+		if rv, ok := n.(*pg_query.RangeVar); ok {
+			ref := rangeVarRef(rv)
+			if strings.EqualFold(ref.Schema, schemaPublic) {
+				tables[strings.ToLower(ref.Table)] = true
+			}
+		}
+		return true
+	})
+	return tables
+}
+
+func isSensitivePublicColumnRef(cr *pg_query.ColumnRef, publicTables map[string]bool, peerCatalog peerMigrationCatalog) bool {
+	parts := nodeStringList(cr.GetFields())
+	if len(parts) == 0 {
+		return false
+	}
+	col := parts[len(parts)-1]
+	if isSensitiveColumnName(col) {
+		return true
+	}
+	for tbl := range publicTables {
+		if peerCatalog.sensitiveTableCols[tbl][col] {
+			return true
+		}
+	}
+	return false
+}
+
+func topLevelBackfillTargetAST(stmt *pg_query.Node) (sqllex.TableRef, bool) {
+	if ins := stmt.GetInsertStmt(); ins != nil && ins.GetRelation() != nil {
+		return rangeVarRef(ins.GetRelation()), true
+	}
+	if upd := stmt.GetUpdateStmt(); upd != nil && upd.GetRelation() != nil {
+		return rangeVarRef(upd.GetRelation()), true
+	}
+	return sqllex.TableRef{}, false
+}
+
+func hasNestedForeignMutationAST(root *pg_query.Node, expectedSchema string) bool {
+	rootIns := root.GetInsertStmt()
+	rootUpd := root.GetUpdateStmt()
+	forbidden := false
+	walkAST(root, func(n any) bool {
+		if isForeignMutationNode(n, rootIns, rootUpd, expectedSchema) {
+			forbidden = true
+			return false
+		}
+		return true
+	})
+	return forbidden
+}
+
+func isForeignMutationNode(n any, rootIns *pg_query.InsertStmt, rootUpd *pg_query.UpdateStmt, expectedSchema string) bool {
+	switch v := n.(type) {
+	case *pg_query.InsertStmt:
+		return v != rootIns && !rangeVarInSchema(v.GetRelation(), expectedSchema)
+	case *pg_query.UpdateStmt:
+		return v != rootUpd && !rangeVarInSchema(v.GetRelation(), expectedSchema)
+	case *pg_query.DeleteStmt:
+		return !rangeVarInSchema(v.GetRelation(), expectedSchema)
+	case *pg_query.MergeStmt:
+		return !rangeVarInSchema(v.GetRelation(), expectedSchema)
+	case *pg_query.TruncateStmt, *pg_query.LockStmt:
+		return true
+	default:
+		return false
+	}
+}
+
+func rangeVarInSchema(rv *pg_query.RangeVar, expectedSchema string) bool {
+	return rv != nil && strings.EqualFold(rangeVarRef(rv).Schema, expectedSchema)
+}
+
+// collectLexicalTableRefsAST collects table references while honoring PostgreSQL CTE lexical
+// scoping: a WITH clause binds names only for its own enclosing query body (never for outer
+// statements or DML write targets), preventing subquery CTEs from shadowing outer relations.
+func collectLexicalTableRefsAST(root *pg_query.Node) []sqllex.TableRef {
+	var refs []sqllex.TableRef
+	collectLexicalRefsWalk(root, nil, &refs)
 	return refs
+}
+
+func collectLexicalRefsWalk(node any, activeCTEs map[string]bool, out *[]sqllex.TableRef) {
+	if node == nil {
+		return
+	}
+	switch v := node.(type) {
+	case *pg_query.LockingClause:
+		return
+	case *pg_query.RangeVar:
+		appendScopedRangeVar(v, activeCTEs, out)
+	case *pg_query.DropStmt:
+		*out = append(*out, extractDropTableObjectRefs(v)...)
+	case *pg_query.IntoClause:
+		appendNonCTERangeVar(v.GetRel(), out)
+	case dmlRelationStmt:
+		collectDMLWithClauseRefs(v, activeCTEs, out)
+	case withClauseStmt:
+		collectWithClauseRefs(v, activeCTEs, out)
+	default:
+		walkASTImmediateChildren(node, func(child any) {
+			collectLexicalRefsWalk(child, activeCTEs, out)
+		})
+	}
+}
+
+func appendScopedRangeVar(rv *pg_query.RangeVar, activeCTEs map[string]bool, out *[]sqllex.TableRef) {
+	if rv == nil || rv.GetRelpersistence() == "t" {
+		return
+	}
+	ref := rangeVarRef(rv)
+	if ref.Schema == "" && activeCTEs[ref.Table] {
+		return
+	}
+	*out = append(*out, ref)
+}
+
+func collectDMLWithClauseRefs(v dmlRelationStmt, activeCTEs map[string]bool, out *[]sqllex.TableRef) {
+	targetRel := v.GetRelation()
+	appendNonCTERangeVar(targetRel, out)
+	collectScopedWithStmt(v.GetWithClause(), activeCTEs, out, func(childCTEs map[string]bool) {
+		walkASTImmediateChildren(v, func(child any) {
+			if _, isWith := child.(*pg_query.WithClause); isWith {
+				return
+			}
+			if rv, isRV := child.(*pg_query.RangeVar); isRV && rv == targetRel {
+				return
+			}
+			collectLexicalRefsWalk(child, childCTEs, out)
+		})
+	})
+}
+
+func collectWithClauseRefs(v withClauseStmt, activeCTEs map[string]bool, out *[]sqllex.TableRef) {
+	collectScopedWithStmt(v.GetWithClause(), activeCTEs, out, func(childCTEs map[string]bool) {
+		walkASTImmediateChildren(v, func(child any) {
+			if _, isWith := child.(*pg_query.WithClause); isWith {
+				return
+			}
+			collectLexicalRefsWalk(child, childCTEs, out)
+		})
+	})
+}
+
+func appendNonCTERangeVar(rv *pg_query.RangeVar, out *[]sqllex.TableRef) {
+	if rv == nil || rv.GetRelpersistence() == "t" {
+		return
+	}
+	*out = append(*out, rangeVarRef(rv))
+}
+
+func collectScopedWithStmt(
+	wc *pg_query.WithClause,
+	parentCTEs map[string]bool,
+	out *[]sqllex.TableRef,
+	visitBody func(childCTEs map[string]bool),
+) {
+	if wc == nil || len(wc.GetCtes()) == 0 {
+		visitBody(parentCTEs)
+		return
+	}
+	childCTEs := cloneStringSet(parentCTEs)
+	for _, cteNode := range wc.GetCtes() {
+		cte := cteNode.GetCommonTableExpr()
+		if cte == nil {
+			continue
+		}
+		name := strings.ToLower(cte.GetCtename())
+		if wc.GetRecursive() {
+			childCTEs[name] = true
+		}
+		collectLexicalRefsWalk(cte.GetCtequery(), childCTEs, out)
+		childCTEs[name] = true
+	}
+	visitBody(childCTEs)
+}
+
+func cloneStringSet(in map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(in)+4)
+	maps.Copy(out, in)
+	return out
 }
 
 func extractDropTableObjectRefs(ds *pg_query.DropStmt) []sqllex.TableRef {
@@ -611,32 +1267,4 @@ func extractDropTableObjectRefs(ds *pg_query.DropStmt) []sqllex.TableRef {
 	default:
 	}
 	return refs
-}
-
-func cloudForbiddenPrefixes(cfg Config) []string {
-	prefixes := slices.Clone(forbiddenCloudCrossDomainPrefixes)
-	for name, policy := range cfg.Domains {
-		if normalizedSchema(policy.Schema) != schemaPublic {
-			continue
-		}
-		prefix := policy.Prefix
-		if prefix == "" {
-			prefix = name + "_"
-		}
-		prefix = strings.ToLower(prefix)
-		if !slices.Contains(prefixes, prefix) {
-			prefixes = append(prefixes, prefix)
-		}
-	}
-	return prefixes
-}
-
-func hasForbiddenCloudCrossDomainPrefix(table string, prefixes []string) bool {
-	lower := strings.ToLower(table)
-	for _, prefix := range prefixes {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return false
 }

@@ -4,10 +4,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 )
 
 func main() {
 	migrationsDir := flag.String("migrations", "server/db/migrations", "path to centralized SQL migrations directory")
+	peerMigrations := flag.String("peer-migrations", "", "optional comma-separated peer migration directories checked for duplicate version prefixes")
 	domainsDir := flag.String("domains", "server/domains", "path to isolated domains directory")
 	settings := flag.String("config", "", "optional JSON schema and table ownership overrides")
 	flag.Parse()
@@ -16,6 +18,13 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "migrationlint: %v\n", err)
 		os.Exit(1)
+	}
+	if strings.TrimSpace(*peerMigrations) != "" {
+		for raw := range strings.SplitSeq(*peerMigrations, ",") {
+			if dir := strings.TrimSpace(raw); dir != "" {
+				cfg.PeerMigrationDirs = append(cfg.PeerMigrationDirs, dir)
+			}
+		}
 	}
 	violations, err := Lint(*migrationsDir, *domainsDir, cfg)
 	if err != nil {

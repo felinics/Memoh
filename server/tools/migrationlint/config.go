@@ -26,6 +26,9 @@ const (
 type Config struct {
 	MigrationSchemas map[string]string       `json:"migrationSchemas"`
 	Domains          map[string]domainPolicy `json:"domains"`
+	// PeerMigrationDirs lists sibling migration directories merged at runtime into one Goose stream;
+	// migrationlint rejects any 14-digit timestamp prefix that collides with a peer migration file.
+	PeerMigrationDirs []string `json:"-"`
 	// ReferenceTime overrides the UTC clock used for migration filename upper-bound validation in tests.
 	ReferenceTime time.Time `json:"-"`
 }

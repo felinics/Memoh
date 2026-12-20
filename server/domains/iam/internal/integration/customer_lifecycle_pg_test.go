@@ -593,7 +593,7 @@ func openLifecycleRolePools(t *testing.T) (*db.Pool, *db.Pool, *db.Pool, *db.Poo
 }
 
 func migrateIAMOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
-	if err := db.MigrateUp(ctx, cfg, migrations.FS, "."); err != nil {
+	if err := db.MigrateUp(ctx, cfg, migrations.FS); err != nil {
 		return err
 	}
 	return jobs.MigrateWithConfig(ctx, cfg, app.RiverMigrateOptions())

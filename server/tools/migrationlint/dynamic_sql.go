@@ -16,10 +16,11 @@ const (
 )
 
 type plpgsqlExtractedStmt struct {
-	sql      string
-	comments []string
-	dynamic  bool
-	exprOnly bool
+	sql        string
+	comments   []string
+	dynamic    bool
+	exprOnly   bool
+	unexpanded bool
 }
 
 type plpgsqlFuncEnvelope struct {
@@ -483,6 +484,15 @@ func (w *plpgsqlWalker) recordDynQuery(query *plpgsqlExprWrap, params []plpgsqlE
 	w.recordExpr(query, lineno)
 	expanded := expandDynamicExecuteExpr(q, w.env)
 	comments := w.commentsForLine(lineno)
+	if len(expanded) == 0 {
+		w.out = append(w.out, plpgsqlExtractedStmt{
+			sql:        q,
+			comments:   comments,
+			dynamic:    true,
+			unexpanded: true,
+		})
+		return
+	}
 	for _, stmtSQL := range expanded {
 		w.out = append(w.out, plpgsqlExtractedStmt{
 			sql:      stmtSQL,
