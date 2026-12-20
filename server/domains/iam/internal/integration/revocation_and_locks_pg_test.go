@@ -210,7 +210,8 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 	_, err = f.adminRW.RawPool().Exec(ctx, `DELETE FROM public.iam_personal_access_tokens WHERE false`)
 	dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
 
-	// 2. Verify Down -> Up reversibility of the admin revocation grants migration on role_migrator.
+	// 2. Verify Down -> Up reversibility of iam_core on role_migrator and confirm all folded
+	// role_admin_rw privileges and clean iam_email_change_requests columns are restored intact.
 	connCfg, err := pgx.ParseConfig(f.testDB.Migrator)
 	okResult(t, err)
 	sqlDB := stdlib.OpenDB(*connCfg)
@@ -221,49 +222,76 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 
 	sources := provider.ListSources()
 	var prevVersion int64
-	foundGrantsMigration := false
+	foundCoreMigration := false
 	for idx, src := range sources {
-		if strings.Contains(src.Path, "iam_admin_revocation_grants") {
-			foundGrantsMigration = true
+		if strings.Contains(src.Path, "iam_core") {
+			foundCoreMigration = true
 			if idx > 0 {
 				prevVersion = sources[idx-1].Version
 			}
 			break
 		}
 	}
-	if !foundGrantsMigration {
-		t.Fatalf("expected iam_admin_revocation_grants migration in sources, got %d sources", len(sources))
+	if !foundCoreMigration {
+		t.Fatalf("expected iam_core migration in sources, got %d sources", len(sources))
 	}
 
 	downResults, err := provider.DownTo(ctx, prevVersion)
 	okResult(t, err)
-	rolledBackGrants := false
+	rolledBackCore := false
 	for _, res := range downResults {
-		if res != nil && res.Source != nil && strings.Contains(res.Source.Path, "iam_admin_revocation_grants") {
-			rolledBackGrants = true
+		if res != nil && res.Source != nil && strings.Contains(res.Source.Path, "iam_core") {
+			rolledBackCore = true
 			break
 		}
 	}
-	if !rolledBackGrants {
-		t.Fatalf("expected DownTo(%d) to roll back iam_admin_revocation_grants, got %+v", prevVersion, downResults)
+	if !rolledBackCore {
+		t.Fatalf("expected DownTo(%d) to roll back iam_core, got %+v", prevVersion, downResults)
+	}
+	var regclass *string
+	okResult(t, sqlDB.QueryRowContext(ctx, `SELECT to_regclass('public.iam_users')`).Scan(&regclass))
+	if regclass != nil {
+		t.Fatalf("expected public.iam_users to be dropped after DownTo(%d), got %q", prevVersion, *regclass)
 	}
 
-	// After DownTo, role_admin_rw must lose UPDATE on iam_personal_access_tokens and iam_device_authorizations.
-	_, err = f.adminRW.RawPool().Exec(ctx, `UPDATE public.iam_personal_access_tokens SET revoked_at = now() WHERE false`)
-	dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
-	_, err = f.adminRW.RawPool().Exec(ctx, `UPDATE public.iam_device_authorizations SET status = 'DENIED' WHERE false`)
-	dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
-
-	// Re-apply Up and verify privileges are restored cleanly.
+	// Re-apply Up and verify all folded role_admin_rw privileges and least-privilege bounds hold cleanly.
 	upRes, err := provider.Up(ctx)
 	okResult(t, err)
 	if len(upRes) != len(downResults) {
 		t.Fatalf("expected %d migrations re-applied on Up, got %d", len(downResults), len(upRes))
 	}
-	_, err = f.adminRW.RawPool().Exec(ctx, `UPDATE public.iam_personal_access_tokens SET revoked_at = now() WHERE false`)
-	okResult(t, err)
-	_, err = f.adminRW.RawPool().Exec(ctx, `UPDATE public.iam_device_authorizations SET status = 'DENIED' WHERE false`)
-	okResult(t, err)
+	assertAdminRWStatementsAllowed(t, f.adminRW, []string{
+		`UPDATE public.iam_personal_access_tokens SET revoked_at = now() WHERE false`,
+		`UPDATE public.iam_device_authorizations SET status = 'DENIED' WHERE false`,
+		`DELETE FROM public.iam_totp_factors WHERE false`,
+		`DELETE FROM public.iam_passkey_credentials WHERE false`,
+		`DELETE FROM public.iam_recovery_codes WHERE false`,
+		`UPDATE public.iam_team_members SET role = 'ADMIN' WHERE false`,
+		`UPDATE public.iam_email_change_requests SET status = 'CANCELED' WHERE false`,
+		`UPDATE public.iam_otp_challenges SET expires_at = now() WHERE false`,
+	})
+	err = f.adminRW.RawPool().QueryRow(ctx, `SELECT device_code_sha256 FROM public.iam_device_authorizations LIMIT 1`).Scan(&dummy)
+	dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
+	_, err = f.adminRW.RawPool().Exec(ctx, `DELETE FROM public.iam_personal_access_tokens WHERE false`)
+	dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
+	assertRoleAdminRWMFACredentialReadsDenied(t, f.adminRW)
+	assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t, f.adminRW)
+
+	var obsoleteEmailChangeCols int
+	okResult(t, f.observer.QueryRow(ctx, `
+		SELECT count(*)
+		FROM information_schema.columns
+		WHERE table_schema = 'public'
+		  AND table_name = 'iam_email_change_requests'
+		  AND column_name IN (
+			'requires_old_email_confirm',
+			'old_email_code_hmac',
+			'old_email_confirmed_at',
+			'new_email_confirmed_at'
+		  )`).Scan(&obsoleteEmailChangeCols))
+	if obsoleteEmailChangeCols != 0 {
+		t.Fatalf("expected 0 obsolete dual-code columns on public.iam_email_change_requests, got %d", obsoleteEmailChangeCols)
+	}
 }
 
 func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) {
@@ -271,7 +299,7 @@ func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) 
 	ctx := t.Context()
 
 	assertRoleAdminRWMFACredentialReadsDenied(t, f.adminRW)
-	verifyAdminGrantsMigrationUpDownUp(t, f, "iam_admin_mfa_reset_grants", []string{
+	assertAdminRWStatementsAllowed(t, f.adminRW, []string{
 		`DELETE FROM public.iam_totp_factors WHERE false`,
 		`DELETE FROM public.iam_passkey_credentials WHERE false`,
 		`DELETE FROM public.iam_recovery_codes WHERE false`,
@@ -341,7 +369,7 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 	ctx := t.Context()
 
 	assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t, f.adminRW)
-	verifyAdminGrantsMigrationUpDownUp(t, f, "iam_admin_recovery_grants", []string{
+	assertAdminRWStatementsAllowed(t, f.adminRW, []string{
 		`UPDATE public.iam_team_members SET role = 'ADMIN' WHERE false`,
 		`UPDATE public.iam_email_change_requests SET status = 'CANCELED' WHERE false`,
 		`UPDATE public.iam_otp_challenges SET expires_at = now() WHERE false`,
@@ -652,50 +680,11 @@ func assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t *testing.T, a
 	}
 }
 
-func verifyAdminGrantsMigrationUpDownUp(t *testing.T, f *ossConcurrencyFixture, migrationNeedle string, probeStatements []string) {
+func assertAdminRWStatementsAllowed(t *testing.T, adminRW *db.Pool, probeStatements []string) {
 	t.Helper()
 	ctx := t.Context()
-	connCfg, err := pgx.ParseConfig(f.testDB.Migrator)
-	okResult(t, err)
-	sqlDB := stdlib.OpenDB(*connCfg)
-	defer func() { _ = sqlDB.Close() }()
-
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, goose.WithAllowOutofOrder(true))
-	okResult(t, err)
-
-	sources := provider.ListSources()
-	var prevVersion int64
-	found := false
-	for idx, src := range sources {
-		if strings.Contains(src.Path, migrationNeedle) {
-			found = true
-			if idx > 0 {
-				prevVersion = sources[idx-1].Version
-			}
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected %s migration in sources, got %d sources", migrationNeedle, len(sources))
-	}
-
-	downResults, err := provider.DownTo(ctx, prevVersion)
-	okResult(t, err)
-	if len(downResults) == 0 {
-		t.Fatalf("expected DownTo(%d) to roll back %s", prevVersion, migrationNeedle)
-	}
 	for _, stmt := range probeStatements {
-		_, err = f.adminRW.RawPool().Exec(ctx, stmt)
-		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
-	}
-
-	upRes, err := provider.Up(ctx)
-	okResult(t, err)
-	if len(upRes) != len(downResults) {
-		t.Fatalf("expected %d migrations re-applied on Up, got %d", len(downResults), len(upRes))
-	}
-	for _, stmt := range probeStatements {
-		_, err = f.adminRW.RawPool().Exec(ctx, stmt)
+		_, err := adminRW.RawPool().Exec(ctx, stmt)
 		okResult(t, err)
 	}
 }

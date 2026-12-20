@@ -359,11 +359,7 @@ CREATE TABLE public.iam_email_change_requests (
     user_id UUID NOT NULL REFERENCES public.iam_users(id),
     old_email_normalized TEXT NOT NULL,
     new_email_normalized TEXT NOT NULL,
-    requires_old_email_confirm BOOLEAN NOT NULL,
-    old_email_code_hmac BYTEA,
-    old_email_confirmed_at TIMESTAMPTZ,
     new_email_code_hmac BYTEA NOT NULL,
-    new_email_confirmed_at TIMESTAMPTZ,
     cancel_token_sha256 BYTEA NOT NULL UNIQUE,
     attempts INT NOT NULL DEFAULT 0,
     max_attempts INT NOT NULL DEFAULT 5,
@@ -499,8 +495,19 @@ BEGIN
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_admin_rw') THEN
         GRANT SELECT, UPDATE ON public.iam_users, public.iam_teams TO role_admin_rw;
-        GRANT SELECT ON public.iam_team_members TO role_admin_rw;
+        GRANT SELECT, UPDATE (role) ON public.iam_team_members TO role_admin_rw;
         GRANT SELECT, UPDATE (revoked_at) ON public.iam_sessions, public.iam_team_api_keys TO role_admin_rw;
+        GRANT SELECT (id, user_id, token_sha256, revoked_at),
+            UPDATE (revoked_at)
+            ON public.iam_personal_access_tokens TO role_admin_rw;
+        GRANT SELECT (id, approved_by_user_id, status),
+            UPDATE (status)
+            ON public.iam_device_authorizations TO role_admin_rw;
+        GRANT SELECT (user_id), DELETE ON public.iam_totp_factors TO role_admin_rw;
+        GRANT SELECT (user_id), DELETE ON public.iam_passkey_credentials TO role_admin_rw;
+        GRANT SELECT (user_id, used_at), DELETE ON public.iam_recovery_codes TO role_admin_rw;
+        GRANT SELECT (id, user_id, status), UPDATE (status) ON public.iam_email_change_requests TO role_admin_rw;
+        GRANT SELECT (email_normalized, consumed_at, expires_at), UPDATE (expires_at) ON public.iam_otp_challenges TO role_admin_rw;
         GRANT SELECT, INSERT ON public.iam_auth_security_events TO role_admin_rw;
         GRANT SELECT ON public.iam_instance_state TO role_admin_rw;
 
