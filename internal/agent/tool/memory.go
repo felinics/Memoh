@@ -87,7 +87,7 @@ func (*MemoryProvider) Usage(_ context.Context, _ SessionContext, available Avai
 		}
 	}
 	if hasCreate {
-		line := "Nothing else writes memory for you: save a fact with " + createRef + " when you learn something a later conversation would need, or when the user asks you to remember it. One self-contained statement per call, and never transient task state or secrets."
+		line := "The built-in memory provider may save facts after native turns, but skips background formation for external runtimes. Use " + createRef + " for facts a later conversation will need or that the user asks you to remember. One self-contained statement per call, and never transient task state or secrets."
 		if hasSearch {
 			line += " Check " + searchRef + " first — a fact already stored should be corrected in place, not saved twice."
 		}
