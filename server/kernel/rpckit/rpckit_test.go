@@ -2012,20 +2012,159 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 			t.Fatalf("unexpected verifier call for authenticated op: %+v", last)
 		}
 
-		// 5. Nil verifier passes through safely.
-		nilReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
-		nilReg.Use(rpckit.NewAuthInterceptor(nilReg), rpckit.NewCaptchaInterceptor(nilReg, nil))
-		nilRT := httpkit.NewRouter()
-		nilReg.MountRouter(nilRT, sd, func(srv *connect.Server) {
-			registerUnaryString(srv, prefix+"ProtectedSubmit", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
-				return wrapperspb.String("pass:" + req.GetValue()), nil
+		// 5. Constructor panics on nil registrar or nil verifier (never silent fail-open).
+		assertPanics := func(name string, fn func()) {
+			t.Helper()
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s: expected panic, got none", name)
+				}
+			}()
+			fn()
+		}
+		assertPanics("nil registrar", func() { _ = rpckit.NewCaptchaInterceptor(nil, verifier) })
+		assertPanics("nil verifier", func() { _ = rpckit.NewCaptchaInterceptor(reg, nil) })
+
+		// 6. Malformed/duplicate/oversized captcha headers fail locally with 403 captcha.challenge_invalid and zero verifier calls.
+		malformedCases := []struct {
+			name  string
+			apply func(h *connect.Header)
+		}{
+			{
+				name: "duplicate provider header",
+				apply: func(h *connect.Header) {
+					h.Add(httpkit.HeaderCaptchaProvider, "provider_primary")
+					h.Add(httpkit.HeaderCaptchaProvider, "provider_backup")
+					h.Set(httpkit.HeaderCaptchaToken, "tok-ok")
+				},
+			},
+			{
+				name: "duplicate token header",
+				apply: func(h *connect.Header) {
+					h.Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+					h.Add(httpkit.HeaderCaptchaToken, "tok-1")
+					h.Add(httpkit.HeaderCaptchaToken, "tok-2")
+				},
+			},
+			{
+				name: "oversized provider header",
+				apply: func(h *connect.Header) {
+					h.Set(httpkit.HeaderCaptchaProvider, strings.Repeat("p", 65))
+					h.Set(httpkit.HeaderCaptchaToken, "tok-ok")
+				},
+			},
+			{
+				name: "oversized token header",
+				apply: func(h *connect.Header) {
+					h.Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+					h.Set(httpkit.HeaderCaptchaToken, strings.Repeat("t", 4097))
+				},
+			},
+			{
+				name: "invalid UTF-8 token",
+				apply: func(h *connect.Header) {
+					h.Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+					h.Set(httpkit.HeaderCaptchaToken, string([]byte{'t', 0xff, 'k'}))
+				},
+			},
+			{
+				name: "tab control character in token",
+				apply: func(h *connect.Header) {
+					h.Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+					h.Set(httpkit.HeaderCaptchaToken, "tok\tbad")
+				},
+			},
+			{
+				name: "embedded space in token",
+				apply: func(h *connect.Header) {
+					h.Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+					h.Set(httpkit.HeaderCaptchaToken, "tok bad")
+				},
+			},
+			{
+				name: "bidi format rune in provider",
+				apply: func(h *connect.Header) {
+					h.Set(httpkit.HeaderCaptchaProvider, "provider\u202eprimary")
+					h.Set(httpkit.HeaderCaptchaToken, "tok-ok")
+				},
+			},
+		}
+		verifier.err = nil
+		for _, tc := range malformedCases {
+			callsBefore := len(verifier.calls)
+			badCtx, badInfo := connect.NewClientContext(t.Context())
+			tc.apply(badInfo.RequestHeader())
+			_, badErr := callUnaryString(badCtx, cli, prefix+"ProtectedSubmit", "bad")
+			if connect.CodeOf(badErr) != connect.CodePermissionDenied {
+				t.Fatalf("%s: code = %v, want permission_denied (%v)", tc.name, connect.CodeOf(badErr), badErr)
+			}
+			if edBad, okBad := rpckit.ExtractErrorDetail(badErr); !okBad || edBad.GetCode() != "captcha.challenge_invalid" {
+				t.Fatalf("%s: ErrorDetail = (%+v, %v), want captcha.challenge_invalid", tc.name, edBad, okBad)
+			}
+			if len(verifier.calls) != callsBefore {
+				t.Fatalf("%s: verifier must not be invoked on malformed header", tc.name)
+			}
+		}
+
+		// 7. Single-use token header is scrubbed before reaching downstream RPC handler.
+		scrubReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+		scrubVerifier := &stubCaptchaVerifier{}
+		scrubReg.Use(rpckit.NewCaptchaInterceptor(scrubReg, scrubVerifier))
+		var handlerSawToken string
+		scrubRT := httpkit.NewRouter()
+		scrubReg.MountRouter(scrubRT, sd, func(s *connect.Server) {
+			registerUnaryString(s, prefix+"ProtectedSubmit", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+				if info, hasInfo := connect.CallInfoForServerContext(ctx); hasInfo {
+					handlerSawToken = info.RequestHeader().Get(httpkit.HeaderCaptchaToken)
+				}
+				return wrapperspb.String("scrubbed:" + req.GetValue()), nil
+			})
+			registerUnaryString(s, prefix+"ProtectedAuthenticatedOp", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+				return wrapperspb.String("authed:" + req.GetValue()), nil
 			})
 		})
-		nilSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(nilRT, httpkit.DefaultEdgeConfig(), nil, nil))
-		nilSrv.Start()
-		nilCli := rpckit.NewClient(nilSrv.Client(), nilSrv.URL)
-		if passRes, passErr := callUnaryString(t.Context(), nilCli, prefix+"ProtectedSubmit", "ok"); passErr != nil || passRes.GetValue() != "pass:ok" {
-			t.Fatalf("nil verifier ProtectedSubmit = (%v, %v), want (pass:ok, nil)", passRes, passErr)
+		if err := scrubReg.ValidateAllAnnotated(); err != nil {
+			t.Fatalf("scrubReg.ValidateAllAnnotated: %v", err)
+		}
+		scrubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(scrubRT, httpkit.DefaultEdgeConfig(), authn, nil))
+		scrubSrv.Start()
+		scrubCli := rpckit.NewClient(scrubSrv.Client(), scrubSrv.URL)
+
+		// Auto-inserted AuthInterceptor must still execute BEFORE CaptchaInterceptor.
+		_, autoOrderErr := callUnaryString(t.Context(), scrubCli, prefix+"ProtectedAuthenticatedOp", "unauth")
+		if connect.CodeOf(autoOrderErr) != connect.CodeUnauthenticated {
+			t.Fatalf("auto-inserted auth before captcha: code = %v, want unauthenticated (%v)", connect.CodeOf(autoOrderErr), autoOrderErr)
+		}
+		if len(scrubVerifier.calls) != 0 {
+			t.Fatalf("auto-inserted auth must reject anonymous call before captcha verifier; got %d calls", len(scrubVerifier.calls))
+		}
+
+		ctxScrub, infoScrub := connect.NewClientContext(t.Context())
+		infoScrub.RequestHeader().Set(httpkit.HeaderCaptchaProvider, "provider_primary")
+		infoScrub.RequestHeader().Set(httpkit.HeaderCaptchaToken, "one-time-secret-token")
+		if _, scrubErr := callUnaryString(ctxScrub, scrubCli, prefix+"ProtectedSubmit", "ok"); scrubErr != nil {
+			t.Fatalf("ProtectedSubmit scrub test failed: %v", scrubErr)
+		}
+		if handlerSawToken != "" {
+			t.Fatalf("downstream handler observed X-Memoh-Captcha-Token = %q, want empty scrubbed header", handlerSawToken)
+		}
+
+		// 8. Explicitly registering CaptchaInterceptor before AuthInterceptor fails ValidateAllAnnotated.
+		misorderedReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+		misorderedReg.Use(rpckit.NewCaptchaInterceptor(misorderedReg, scrubVerifier), rpckit.NewAuthInterceptor(misorderedReg))
+		misorderedReg.Mount(nil, sd, nil)
+		if err := misorderedReg.ValidateAllAnnotated(); err == nil || !strings.Contains(err.Error(), "NewAuthInterceptor must be registered before NewCaptchaInterceptor") {
+			t.Fatalf("misorderedReg.ValidateAllAnnotated() = %v, want auth-before-captcha error", err)
+		}
+
+		// 9. Non-unary spec fails closed inside NewCaptchaInterceptor.
+		streamIC := rpckit.NewCaptchaInterceptor(scrubReg, scrubVerifier)
+		streamErr := streamIC(func(context.Context, connect.Spec, connect.ServerStream) error {
+			t.Fatal("next must not be called for streaming captcha spec")
+			return nil
+		})(t.Context(), connect.Spec{Procedure: prefix + "ProtectedSubmit", StreamType: connect.StreamTypeBidi}, nil)
+		if connect.CodeOf(streamErr) != connect.CodePermissionDenied {
+			t.Fatalf("non-unary captcha spec code = %v, want permission_denied (%v)", connect.CodeOf(streamErr), streamErr)
 		}
 	})
 }

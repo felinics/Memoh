@@ -96,6 +96,7 @@ function CaptchaChallengeDialog({ open, onDismiss, containerRef }: CaptchaChalle
         />
         <DialogViewport
           hidden={false}
+          inert={!open}
           data-slot="dialog-viewport"
           className={cn(
             'fixed inset-x-0 top-[var(--app-viewport-top,0px)] bottom-0 z-50 flex items-center justify-center overflow-y-auto p-4',
@@ -174,7 +175,10 @@ export function PortalCaptchaProvider({
       queryFn: () => siteClient.getSiteMeta({}),
       staleTime: 0,
     });
-    return data?.captcha ?? null;
+    if (!data) {
+      throw new Error('Site metadata response is unavailable');
+    }
+    return data.captcha ?? null;
   }, [queryClient]);
 
   const handleDismiss = useCallback(() => {

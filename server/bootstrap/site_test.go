@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -598,6 +599,26 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 	}
 	if verifier.calls.Load() != 3 {
 		t.Fatalf("verifier.calls = %d, want 3", verifier.calls.Load())
+	}
+
+	// 3. Half-configured captcha extensions (only verifier or only providers) must fail assembly.
+	if _, halfErr := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
+			return bootstrap.Extension{CaptchaVerifier: verifier}
+		},
+	}); halfErr == nil || !strings.Contains(halfErr.Error(), "CaptchaVerifier and Extension.CaptchaProviders") {
+		t.Fatalf("AssembleWithExtension(verifier only) = %v, want paired config error", halfErr)
+	}
+	if _, halfErr := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
+			return bootstrap.Extension{
+				CaptchaProviders: func(context.Context) []sitepub.CaptchaProvider {
+					return []sitepub.CaptchaProvider{{Provider: "provider_primary", SiteKey: "k"}}
+				},
+			}
+		},
+	}); halfErr == nil || !strings.Contains(halfErr.Error(), "CaptchaVerifier and Extension.CaptchaProviders") {
+		t.Fatalf("AssembleWithExtension(providers only) = %v, want paired config error", halfErr)
 	}
 }
 

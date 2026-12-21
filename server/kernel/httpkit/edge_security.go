@@ -366,15 +366,15 @@ func resolveRequestHost(r *http.Request, trustedProxies []netip.Prefix) string {
 }
 
 func resolveForwardedHost(values []string) (string, bool) {
-	var lastValid string
-	for _, raw := range values {
-		for part := range strings.SplitSeq(raw, ",") {
-			if host, ok := normalizeHostCandidate(part); ok {
-				lastValid = strings.ToLower(strings.TrimSuffix(host, "."))
-			}
-		}
+	hops := splitForwardedForHops(values)
+	if len(hops) == 0 {
+		return "", false
 	}
-	return lastValid, lastValid != ""
+	host, ok := normalizeHostCandidate(hops[len(hops)-1])
+	if !ok {
+		return "", false
+	}
+	return strings.ToLower(strings.TrimSuffix(host, ".")), true
 }
 
 func splitForwardedForHops(values []string) []string {

@@ -1221,4 +1221,28 @@ func TestEdgeMiddlewareRequestMetaHostResolution(t *testing.T) {
 	if proxyRec.Code != http.StatusOK || gotMeta.Host != "cloud.example.org" {
 		t.Fatalf("trusted proxy host resolution: status=%d host=%q, want 200 cloud.example.org", proxyRec.Code, gotMeta.Host)
 	}
+
+	// Malformed rightmost X-Forwarded-Host hop MUST fail closed to r.Host rather than trusting client-supplied prefix entries.
+	for _, tc := range []struct {
+		name    string
+		headers []string
+	}{
+		{name: "malformed trailing hop in single header", headers: []string{"spoofed.evil.test, bad/host"}},
+		{name: "malformed second header", headers: []string{"spoofed.evil.test", "bad/host"}},
+		{name: "malformed trailing port", headers: []string{"spoofed.evil.test, cloud.example.org:"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://app.memoh.ai:18080/v1/host", nil)
+			badReq.Host = "app.memoh.ai:18080"
+			badReq.RemoteAddr = "10.1.2.3:50000"
+			for _, h := range tc.headers {
+				badReq.Header.Add(httpkit.HeaderForwardedHost, h)
+			}
+			badRec := httptest.NewRecorder()
+			handler.ServeHTTP(badRec, badReq)
+			if badRec.Code != http.StatusOK || gotMeta.Host != "app.memoh.ai" {
+				t.Fatalf("%s: status=%d host=%q, want 200 app.memoh.ai", tc.name, badRec.Code, gotMeta.Host)
+			}
+		})
+	}
 }

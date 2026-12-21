@@ -241,6 +241,22 @@ func (b *Breaker) Snapshot() RuntimeSnapshot {
 	}
 }
 
+// IsForcedOpen reports whether b is currently forced open by its linked manual kill switch.
+func (b *Breaker) IsForcedOpen(ctx context.Context) bool {
+	if b == nil {
+		return false
+	}
+	return b.isForcedOpen(ctx)
+}
+
+// IsOpenOrForcedOpen reports whether b is either manually forced open or currently in automatic StateOpen.
+func (b *Breaker) IsOpenOrForcedOpen(ctx context.Context) bool {
+	if b == nil {
+		return false
+	}
+	return b.isForcedOpen(ctx) || b.Snapshot().State == StateOpen
+}
+
 func (b *Breaker) isForcedOpen(ctx context.Context) bool {
 	if b.def.LinkedKillSwitchKey == "" || b.forceOpenFn == nil {
 		return false

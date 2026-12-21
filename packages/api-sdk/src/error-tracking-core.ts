@@ -919,6 +919,35 @@ function wrapStreamResponse<T extends StreamResponse>(
 }
 
 function handleRpcError(tracker: ErrorTracker, procedure: string, err: unknown): void {
+  if (isCaptchaCanceledErrorLike(err)) {
+    recordRpcBreadcrumb(tracker, procedure, 0, "client.canceled", null, null, "info");
+    return;
+  }
+
+  const clientCaptchaErr = extractClientCaptchaError(err);
+  if (clientCaptchaErr) {
+    const code =
+      clientCaptchaErr.kind === "load"
+        ? "captcha.client_load_failed"
+        : "captcha.client_execution_failed";
+    recordRpcBreadcrumb(tracker, procedure, 0, code, null, null, "warning");
+    const tags: Record<string, string | number> = {
+      "apperr.code": code,
+      "apperr.kind": "dependency",
+      "rpc.procedure": procedure,
+    };
+    if (clientCaptchaErr.provider) {
+      tags["captcha.provider"] = clientCaptchaErr.provider;
+    }
+    tracker.captureException(err, {
+      level: "warning",
+      tags,
+      fingerprint: ["memoh-rpc-captcha-client", procedure, code],
+      mechanism: { type: "memoh.rpc_client", handled: true },
+    });
+    return;
+  }
+
   const apiErr = parseApiError(err);
   recordRpcBreadcrumb(
     tracker,
@@ -963,6 +992,31 @@ function handleRpcError(tracker: ErrorTracker, procedure: string, err: unknown):
     fingerprint: ["memoh-rpc-5xx", procedure, apiErr.code],
     mechanism: { type: "memoh.rpc_client", handled: true },
   });
+}
+
+function isCaptchaCanceledErrorLike(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { readonly name?: unknown }).name === "CaptchaCanceledError"
+  );
+}
+
+function extractClientCaptchaError(
+  err: unknown,
+): { readonly kind: "load" | "execution"; readonly provider: string | null } | null {
+  if (typeof err !== "object" || err === null) {
+    return null;
+  }
+  const candidate = err as { readonly name?: unknown; readonly provider?: unknown };
+  if (candidate.name !== "CaptchaLoadError" && candidate.name !== "CaptchaExecutionError") {
+    return null;
+  }
+  const provider = typeof candidate.provider === "string" ? (nonEmpty(candidate.provider) ?? null) : null;
+  return {
+    kind: candidate.name === "CaptchaLoadError" ? "load" : "execution",
+    provider,
+  };
 }
 
 function shouldCaptureApiError(apiErr: MemohApiError): boolean {

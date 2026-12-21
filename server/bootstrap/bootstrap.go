@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -194,6 +195,10 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		return nil, primaryErr
 	}
 
+	if (resolvedExt.CaptchaVerifier != nil) != (resolvedExt.CaptchaProviders != nil) {
+		_ = core.container.Close()
+		return nil, errors.New("bootstrap: Extension.CaptchaVerifier and Extension.CaptchaProviders must be configured together")
+	}
 	if resolvedExt.CaptchaVerifier != nil {
 		planes.publicReg.Use(rpckit.NewCaptchaInterceptor(planes.publicReg, resolvedExt.CaptchaVerifier))
 	}

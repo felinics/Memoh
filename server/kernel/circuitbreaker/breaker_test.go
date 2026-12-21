@@ -471,3 +471,65 @@ func TestDoKeyAndExecuteWarnOnceOnUnregisteredKey(t *testing.T) {
 		t.Fatalf("expected registered breaker to record failure, ok=%v snap=%+v", ok, b.Snapshot())
 	}
 }
+
+func TestBreakerIsForcedOpenAndIsOpenOrForcedOpen(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	var nilBreaker *circuitbreaker.Breaker
+	if nilBreaker.IsForcedOpen(ctx) || nilBreaker.IsOpenOrForcedOpen(ctx) {
+		t.Fatal("nil breaker must report false for IsForcedOpen and IsOpenOrForcedOpen")
+	}
+
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	clk := func() time.Time { return now }
+	reg := circuitbreaker.NewRegistry(circuitbreaker.WithClock(clk))
+	t.Cleanup(func() { _ = reg.Close() })
+
+	var killActive atomic.Bool
+	reg.BindKillSwitchChecker(func(_ context.Context, key string) bool {
+		return key == "dep.forced.disabled" && killActive.Load()
+	})
+
+	policy := circuitbreaker.DefaultPolicy()
+	policy.ConsecutiveFailures = 2
+	policy.FailureRateBasisPt = 0
+	policy.Cooldown = 10 * time.Second
+	policy.HalfOpenMaxProbes = 1
+	reg.MustRegister(circuitbreaker.Definition{
+		Key:                 "dep.forced",
+		DefaultPolicy:       policy,
+		LinkedKillSwitchKey: "dep.forced.disabled",
+		ShouldTrip:          onlyUpstreamErr,
+	})
+	b, _ := reg.Breaker("dep.forced")
+
+	if b.IsForcedOpen(ctx) || b.IsOpenOrForcedOpen(ctx) {
+		t.Fatal("closed breaker with inactive kill switch must report false")
+	}
+
+	killActive.Store(true)
+	if !b.IsForcedOpen(ctx) || !b.IsOpenOrForcedOpen(ctx) {
+		t.Fatal("active kill switch must set both IsForcedOpen and IsOpenOrForcedOpen to true")
+	}
+	if err := b.Execute(ctx, func(context.Context) error { return nil }); !errors.Is(err, circuitbreaker.ErrForcedOpen) {
+		t.Fatalf("Execute under active kill switch = %v, want ErrForcedOpen", err)
+	}
+
+	killActive.Store(false)
+	for range 2 {
+		_ = b.Execute(ctx, func(context.Context) error { return errUpstream503 })
+	}
+	if b.IsForcedOpen(ctx) {
+		t.Fatal("auto-opened breaker without kill switch must report IsForcedOpen=false")
+	}
+	if !b.IsOpenOrForcedOpen(ctx) {
+		t.Fatal("auto-opened breaker must report IsOpenOrForcedOpen=true")
+	}
+
+	now = now.Add(11 * time.Second)
+	if b.IsForcedOpen(ctx) || b.IsOpenOrForcedOpen(ctx) {
+		t.Fatal("half-open breaker after cooldown must report false for IsForcedOpen and IsOpenOrForcedOpen")
+	}
+}

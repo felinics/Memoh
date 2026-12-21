@@ -120,6 +120,7 @@ export function createCaptchaInterceptor(runtime: CaptchaRuntime = portalCaptcha
 
         // Server-side failover to the next untried matching provider on provider outage.
         if (usedToken && currentAction && apiErr.code === CAPTCHA_PROVIDER_UNAVAILABLE_CODE) {
+          void runtime.refreshConfig().catch(() => undefined);
           if (runtime.hasUntriedMatchingProvider(triedProviders)) {
             const retryAction = currentAction;
             return executeAttempt(() => sendWithProof(retryAction));
@@ -149,8 +150,8 @@ export function createPortalTransport(options?: { readonly captchaRuntime?: Capt
     interceptors: [
       tenantHeaderInterceptor,
       localeHeaderInterceptor,
-      createCaptchaInterceptor(options?.captchaRuntime ?? portalCaptchaRuntime),
       createErrorTrackingInterceptor(portalErrorTracker),
+      createCaptchaInterceptor(options?.captchaRuntime ?? portalCaptchaRuntime),
       apiErrorInterceptor,
     ],
   });

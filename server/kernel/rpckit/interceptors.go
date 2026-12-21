@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/otelconnect"
@@ -19,22 +21,30 @@ import (
 )
 
 const (
-	internalTokenHeader       = "X-Memoh-Internal-Token"
-	planeInternal             = "internal"
-	credentialInternalToken   = "internal_token"
-	codeUnannotatedProcedure  = "rpc.unannotated_procedure"
-	codeInvalidInternalPolicy = "rpc.invalid_internal_policy"
-	codeInvalidCustomerPolicy = "rpc.invalid_customer_policy"
-	codeUnsupportedPlane      = "rpc.unsupported_plane"
-	codeDeadlineRequired      = "rpc.deadline_required"
+	internalTokenHeader         = "X-Memoh-Internal-Token"
+	planeInternal               = "internal"
+	credentialInternalToken     = "internal_token"
+	codeUnannotatedProcedure    = "rpc.unannotated_procedure"
+	codeInvalidInternalPolicy   = "rpc.invalid_internal_policy"
+	codeInvalidCustomerPolicy   = "rpc.invalid_customer_policy"
+	codeUnsupportedPlane        = "rpc.unsupported_plane"
+	codeDeadlineRequired        = "rpc.deadline_required"
+	codeCaptchaChallengeInvalid = "captcha.challenge_invalid"
+	maxCaptchaProviderBytes     = 64
+	maxCaptchaTokenBytes        = 4096
 )
 
 type (
-	internalVerifiedKey   struct{}
-	preservedSpanKey      struct{}
-	authRegistrarProbeKey struct{}
-	authRegistrarProbe    struct {
-		reg *ServiceRegistrar
+	internalVerifiedKey      struct{}
+	preservedSpanKey         struct{}
+	authRegistrarProbeKey    struct{}
+	authRegistrarProbe       struct{ reg *ServiceRegistrar }
+	captchaRegistrarProbeKey struct{}
+	captchaRegistrarProbe    struct{ reg *ServiceRegistrar }
+	authInterceptor          struct{ reg *ServiceRegistrar }
+	captchaInterceptor       struct {
+		reg      *ServiceRegistrar
+		verifier CaptchaVerifier
 	}
 )
 
@@ -48,53 +58,113 @@ type CaptchaVerifier interface {
 // memoh.common.v1.service_auth / memoh.common.v1.method_auth rules, protobuf string hygiene,
 // and apperr -> ConnectError + memoh.common.v1.ErrorDetail translation across Unary and Streaming RPCs.
 func NewAuthInterceptor(reg *ServiceRegistrar) connect.ServerInterceptor {
-	return func(next connect.ServerFunc) connect.ServerFunc {
-		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-			if probe, ok := ctx.Value(authRegistrarProbeKey{}).(*authRegistrarProbe); ok && probe != nil {
-				probe.reg = reg
-				return nil
-			}
-			if err := authorizeProcedure(ctx, reg, spec.Procedure); err != nil {
-				return err
-			}
-			wrapped := &hygieneServerStream{
-				ServerStream: stream,
-				ctx:          ctx,
-				spec:         spec,
-			}
-			if err := next(ctx, spec, wrapped); err != nil {
-				return ToConnectError(ctx, err)
-			}
+	return (&authInterceptor{reg: reg}).intercept
+}
+
+func (a *authInterceptor) intercept(next connect.ServerFunc) connect.ServerFunc {
+	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+		if probe, ok := ctx.Value(authRegistrarProbeKey{}).(*authRegistrarProbe); ok && probe != nil {
+			probe.reg = a.reg
 			return nil
 		}
+		if err := authorizeProcedure(ctx, a.reg, spec.Procedure); err != nil {
+			return err
+		}
+		wrapped := &hygieneServerStream{
+			ServerStream: stream,
+			ctx:          ctx,
+			spec:         spec,
+		}
+		if err := next(ctx, spec, wrapped); err != nil {
+			return ToConnectError(ctx, err)
+		}
+		return nil
 	}
 }
 
 // NewCaptchaInterceptor returns a Connect ServerInterceptor enforcing optional memoh.common.v1.captcha
 // rules declared on non-machine customer-plane unary procedures registered on reg.
+// It panics if reg or verifier is nil.
 func NewCaptchaInterceptor(reg *ServiceRegistrar, verifier CaptchaVerifier) connect.ServerInterceptor {
-	return func(next connect.ServerFunc) connect.ServerFunc {
-		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-			if reg == nil || verifier == nil {
-				return next(ctx, spec, stream)
-			}
-			rule, ok := reg.RuleForProcedure(spec.Procedure)
-			if !ok || rule.CaptchaAction == "" {
-				return next(ctx, spec, stream)
-			}
-			var provider, token string
-			if info, hasInfo := connect.CallInfoForServerContext(ctx); hasInfo {
-				hdr := info.RequestHeader()
-				provider = strings.TrimSpace(hdr.Get(httpkit.HeaderCaptchaProvider))
-				token = strings.TrimSpace(hdr.Get(httpkit.HeaderCaptchaToken))
-			}
-			meta := httpkit.RequestMetaFromContext(ctx)
-			if err := verifier.VerifyRequest(ctx, provider, token, rule.CaptchaAction, meta.ClientIP, meta.Host); err != nil {
-				return ToConnectError(ctx, err)
-			}
+	if reg == nil {
+		panic("rpckit: NewCaptchaInterceptor requires non-nil ServiceRegistrar")
+	}
+	if verifier == nil {
+		panic("rpckit: NewCaptchaInterceptor requires non-nil CaptchaVerifier")
+	}
+	return newCaptchaInterceptor(reg, verifier)
+}
+
+func newCaptchaInterceptor(reg *ServiceRegistrar, verifier CaptchaVerifier) connect.ServerInterceptor {
+	return (&captchaInterceptor{reg: reg, verifier: verifier}).intercept
+}
+
+func (c *captchaInterceptor) intercept(next connect.ServerFunc) connect.ServerFunc {
+	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+		if probe, ok := ctx.Value(captchaRegistrarProbeKey{}).(*captchaRegistrarProbe); ok && probe != nil {
+			probe.reg = c.reg
+			return nil
+		}
+		if c.reg == nil || c.verifier == nil {
+			return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeInvalidCustomerPolicy, "captcha interceptor is not configured"))
+		}
+		rule, ok := c.reg.RuleForProcedure(spec.Procedure)
+		if !ok || rule.CaptchaAction == "" {
 			return next(ctx, spec, stream)
 		}
+		if spec.StreamType != connect.StreamTypeUnary {
+			return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeInvalidCustomerPolicy, "captcha verification is only supported on unary procedures"))
+		}
+		var provider, token string
+		if info, hasInfo := connect.CallInfoForServerContext(ctx); hasInfo {
+			hdr := info.RequestHeader()
+			var valid bool
+			provider, token, valid = parseCaptchaHeaders(hdr)
+			hdr.Delete(httpkit.HeaderCaptchaToken)
+			if !valid {
+				return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeCaptchaChallengeInvalid, "captcha verification failed"))
+			}
+		}
+		meta := httpkit.RequestMetaFromContext(ctx)
+		if err := c.verifier.VerifyRequest(ctx, provider, token, rule.CaptchaAction, meta.ClientIP, meta.Host); err != nil {
+			return ToConnectError(ctx, err)
+		}
+		return next(ctx, spec, stream)
 	}
+}
+
+func parseCaptchaHeaders(hdr *connect.Header) (string, string, bool) {
+	provider, ok := parseCaptchaHeaderValue(hdr.Values(httpkit.HeaderCaptchaProvider), maxCaptchaProviderBytes)
+	if !ok {
+		return "", "", false
+	}
+	token, ok := parseCaptchaHeaderValue(hdr.Values(httpkit.HeaderCaptchaToken), maxCaptchaTokenBytes)
+	if !ok {
+		return "", "", false
+	}
+	return provider, token, true
+}
+
+func parseCaptchaHeaderValue(values []string, maxBytes int) (string, bool) {
+	if len(values) == 0 {
+		return "", true
+	}
+	if len(values) > 1 {
+		return "", false
+	}
+	raw := values[0]
+	if len(raw) > maxBytes || !utf8.ValidString(raw) || strings.ContainsFunc(raw, isDisallowedCaptchaRune) {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(raw)
+	if strings.ContainsFunc(trimmed, unicode.IsSpace) {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func isDisallowedCaptchaRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // NewOTelInterceptor constructs an OpenTelemetry ConnectRPC server interceptor for tracing and metrics.

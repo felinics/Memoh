@@ -171,6 +171,12 @@ export function createCaptchaRuntime(): CaptchaRuntime {
           activeHost.setInteractiveOpen(false);
         },
       });
+      if (canceledByUser) {
+        return { ok: false, terminal: true, error: new CaptchaCanceledError() };
+      }
+      if (task.signal?.aborted || challengeController.signal.aborted) {
+        return { ok: false, terminal: true, error: createAbortError() };
+      }
       return { ok: true, proof };
     } catch (error) {
       if (canceledByUser || isCaptchaCanceledError(error)) {

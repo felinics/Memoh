@@ -34,6 +34,7 @@ var (
 	captchaActionPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 	recoveryInterceptorPC    = funcPC(NewRecoveryInterceptor())
 	authInterceptorPC        = funcPC(NewAuthInterceptor(nil))
+	captchaInterceptorPC     = funcPC(newCaptchaInterceptor(nil, nil))
 	otelInterceptorPC        = funcPC(wrapOTelServerInterceptor(nil))
 	metricsOTelInterceptorPC = funcPC(wrapPreserveRecordingSpan(nil))
 )
@@ -158,20 +159,31 @@ func (r *ServiceRegistrar) UseHTTPOptions(opts ...connecthttp.Option) {
 
 // ServerInterceptors returns the Connect ServerInterceptors (including panic recovery and
 // complete-mediation AuthInterceptor) configured for this registrar.
+// When AuthInterceptor is auto-inserted, it is placed ahead of the first CaptchaInterceptor so
+// authenticated procedures reject anonymous traffic before invoking external captcha verification.
 func (r *ServiceRegistrar) ServerInterceptors() []connect.ServerInterceptor {
 	r.mu.RLock()
 	chain := make([]connect.ServerInterceptor, 0, len(r.interceptors)+1)
 	hasAuth := false
+	firstCaptchaIdx := -1
 	for _, ic := range r.interceptors {
 		if isAuthInterceptorFor(ic, r) {
 			hasAuth = true
+		}
+		if firstCaptchaIdx < 0 && isCaptchaInterceptor(ic) {
+			firstCaptchaIdx = len(chain)
 		}
 		chain = append(chain, ic)
 	}
 	r.mu.RUnlock()
 
 	if !hasAuth {
-		chain = append(chain, NewAuthInterceptor(r))
+		authIC := NewAuthInterceptor(r)
+		if firstCaptchaIdx >= 0 {
+			chain = slices.Insert(chain, firstCaptchaIdx, authIC)
+		} else {
+			chain = append(chain, authIC)
+		}
 	}
 	return chain
 }
@@ -254,11 +266,31 @@ func (r *ServiceRegistrar) RuleForProcedure(procedure string) (MethodRule, bool)
 }
 
 // ValidateAllAnnotated returns a descriptive joined error if any mounted service or procedure lacked a valid
-// memoh.common.v1.service_auth / memoh.common.v1.method_auth rule matching this registrar's physical plane.
+// memoh.common.v1.service_auth / memoh.common.v1.method_auth rule matching this registrar's physical plane,
+// or if NewCaptchaInterceptor was explicitly registered before NewAuthInterceptor.
 func (r *ServiceRegistrar) ValidateAllAnnotated() error {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return errors.Join(r.validationErrors...)
+	errs := slices.Clone(r.validationErrors)
+	authIdx := -1
+	firstCaptchaIdx := -1
+	for i, ic := range r.interceptors {
+		if authIdx < 0 && isAuthInterceptorFor(ic, r) {
+			authIdx = i
+		}
+		if capReg, ok := captchaInterceptorRegistrar(ic); ok {
+			if firstCaptchaIdx < 0 {
+				firstCaptchaIdx = i
+			}
+			if capReg != r {
+				errs = append(errs, errors.New("rpckit: NewCaptchaInterceptor is bound to a different ServiceRegistrar"))
+			}
+		}
+	}
+	r.mu.RUnlock()
+	if firstCaptchaIdx >= 0 && authIdx >= 0 && firstCaptchaIdx < authIdx {
+		errs = append(errs, errors.New("rpckit: NewAuthInterceptor must be registered before NewCaptchaInterceptor"))
+	}
+	return errors.Join(errs...)
 }
 
 func (r *ServiceRegistrar) buildMountedHandler(
@@ -435,6 +467,20 @@ func isAuthInterceptorFor(ic connect.ServerInterceptor, target *ServiceRegistrar
 	ctx := context.WithValue(context.Background(), authRegistrarProbeKey{}, probe)
 	_ = ic(nil)(ctx, connect.Spec{}, nil)
 	return probe.reg == target
+}
+
+func isCaptchaInterceptor(ic connect.ServerInterceptor) bool {
+	return ic != nil && funcPC(ic) == captchaInterceptorPC
+}
+
+func captchaInterceptorRegistrar(ic connect.ServerInterceptor) (*ServiceRegistrar, bool) {
+	if !isCaptchaInterceptor(ic) {
+		return nil, false
+	}
+	probe := &captchaRegistrarProbe{}
+	ctx := context.WithValue(context.Background(), captchaRegistrarProbeKey{}, probe)
+	_ = ic(nil)(ctx, connect.Spec{}, nil)
+	return probe.reg, true
 }
 
 func isOTelInterceptor(ic connect.ServerInterceptor) bool {

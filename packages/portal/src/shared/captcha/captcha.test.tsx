@@ -1,5 +1,5 @@
 import type { UnaryRequest } from '@connectrpc/connect';
-import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
+import { MemohApiError, TenancyMode, createErrorTrackingInterceptor, type ErrorTracker } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -470,11 +470,14 @@ describe('Neutral global captcha interceptor, FIFO queue, and silent-first dialo
     const pendingSuccess = invoke(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(containerBeforeInteractive).not.toBeNull();
+    const viewport = document.querySelector<HTMLElement>('[data-slot="dialog-viewport"]');
+    expect(viewport?.hasAttribute('inert')).toBe(true);
 
     act(() => {
       triggerStart();
     });
     expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(viewport?.hasAttribute('inert')).toBe(false);
     expect(screen.getByTestId('captcha-challenge-container')).toBe(containerBeforeInteractive);
 
     act(() => {
@@ -483,6 +486,7 @@ describe('Neutral global captcha interceptor, FIFO queue, and silent-first dialo
     });
     await expect(pendingSuccess).resolves.toBe('verified-ok');
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(viewport?.hasAttribute('inert')).toBe(true);
     expect(resetSpy).toHaveBeenCalledTimes(1);
 
     // 2. User manually closes the interactive dialog -> CaptchaCanceledError (isUserCanceledError === true), NO backup failover.
@@ -581,5 +585,207 @@ describe('Neutral global captcha interceptor, FIFO queue, and silent-first dialo
     expect(primaryReset).toHaveBeenCalledTimes(2);
     expect(backupReset).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('refreshes SiteMeta health ordering in the background after captcha.provider_unavailable so subsequent requests target the healthy backup directly', async () => {
+    const primaryExecute = vi
+      .fn<(opts: CaptchaExecuteOptions) => Promise<CaptchaProof>>()
+      .mockResolvedValue({ provider: MOCK_PRIMARY, token: 'primary-tok' });
+    const backupExecute = vi
+      .fn<(opts: CaptchaExecuteOptions) => Promise<CaptchaProof>>()
+      .mockResolvedValue({ provider: MOCK_BACKUP, token: 'backup-tok' });
+
+    mocks.getSiteMeta.mockResolvedValue(
+      makeSiteMeta({
+        providers: [
+          { provider: MOCK_BACKUP, siteKey: 'pk-2' },
+          { provider: MOCK_PRIMARY, siteKey: 'pk-1' },
+        ],
+        protectedProcedures: { [SEND_OTP_PROCEDURE]: 'send_email_otp' },
+      }),
+    );
+
+    const { runtime } = renderHost({
+      captcha: {
+        providers: [
+          { provider: MOCK_PRIMARY, siteKey: 'pk-1' },
+          { provider: MOCK_BACKUP, siteKey: 'pk-2' },
+        ],
+        protectedProcedures: { [SEND_OTP_PROCEDURE]: 'send_email_otp' },
+      },
+      adapters: {
+        [MOCK_PRIMARY]: { id: MOCK_PRIMARY, execute: primaryExecute },
+        [MOCK_BACKUP]: { id: MOCK_BACKUP, execute: backupExecute },
+      },
+    });
+
+    const unavailableErr = makeApiError(CAPTCHA_PROVIDER_UNAVAILABLE_CODE, { kind: 'dependency', status: 503 });
+    const seenProviders: Array<string | null> = [];
+    const next = vi
+      .fn<(req: UnaryRequest) => Promise<string>>()
+      .mockImplementationOnce(async (req) => {
+        seenProviders.push(req.header.get(CAPTCHA_PROVIDER_HEADER));
+        throw unavailableErr;
+      })
+      .mockImplementation(async (req) => {
+        seenProviders.push(req.header.get(CAPTCHA_PROVIDER_HEADER));
+        return 'ok';
+      });
+
+    const invoke = createCaptchaInterceptor(runtime)(next as never);
+    await expect(invoke(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP'))).resolves.toBe('ok');
+
+    // Flush background refreshSiteMeta promise chain.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await expect(invoke(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP'))).resolves.toBe('ok');
+
+    expect(mocks.getSiteMeta).toHaveBeenCalledTimes(1);
+    expect(seenProviders).toEqual([MOCK_PRIMARY, MOCK_BACKUP, MOCK_BACKUP]);
+    expect(primaryExecute).toHaveBeenCalledTimes(1);
+    expect(backupExecute).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects with CaptchaCanceledError or AbortError when an adapter ignores AbortSignal and resolves after dismissal or abort', async () => {
+    let triggerStart!: () => void;
+    let resolveLate!: (proof: CaptchaProof) => void;
+
+    const ignoringAdapter: CaptchaAdapter = {
+      id: MOCK_PRIMARY,
+      execute(opts) {
+        return new Promise<CaptchaProof>((resolve) => {
+          triggerStart = () => opts.onInteractiveStart?.();
+          resolveLate = resolve;
+        });
+      },
+    };
+
+    const { runtime } = renderHost({
+      captcha: {
+        providers: [{ provider: MOCK_PRIMARY, siteKey: 'pk-1' }],
+        protectedProcedures: { [SEND_OTP_PROCEDURE]: 'send_email_otp' },
+      },
+      adapters: { [MOCK_PRIMARY]: ignoringAdapter },
+    });
+
+    const next = vi.fn<(req: UnaryRequest) => Promise<string>>().mockResolvedValue('should-not-send');
+    const invoke = createCaptchaInterceptor(runtime)(next as never);
+
+    // 1. User dismisses dialog while adapter ignores signal and resolves on the same tick.
+    const req1 = invoke(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP'));
+    act(() => {
+      triggerStart();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    resolveLate({ provider: MOCK_PRIMARY, token: 'late-tok-1' });
+    await expect(req1).rejects.toBeInstanceOf(CaptchaCanceledError);
+    expect(next).not.toHaveBeenCalled();
+
+    // 2. Request AbortSignal aborts while adapter ignores signal and resolves anyway.
+    const abortCtrl = new AbortController();
+    const req2 = invoke(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP', { signal: abortCtrl.signal }));
+    abortCtrl.abort();
+    resolveLate({ provider: MOCK_PRIMARY, token: 'late-tok-2' });
+    await expect(req2).rejects.toMatchObject({ name: 'AbortError' });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('pairs outer createErrorTrackingInterceptor with inner createCaptchaInterceptor without false 5xx alerts on failover or cancel', async () => {
+    const captureException = vi.fn<ErrorTracker['captureException']>();
+    const addBreadcrumb = vi.fn<ErrorTracker['addBreadcrumb']>();
+    const tracker: ErrorTracker = {
+      enabled: true,
+      setPrincipal: vi.fn<ErrorTracker['setPrincipal']>(),
+      addBreadcrumb,
+      captureException,
+      installGlobalHandlers: vi.fn<ErrorTracker['installGlobalHandlers']>(() => () => undefined),
+      flush: vi.fn<ErrorTracker['flush']>().mockResolvedValue(true),
+      close: vi.fn<ErrorTracker['close']>().mockResolvedValue(true),
+    };
+
+    let triggerStart!: () => void;
+    const primaryExecute = vi
+      .fn<(opts: CaptchaExecuteOptions) => Promise<CaptchaProof>>()
+      .mockResolvedValueOnce({ provider: MOCK_PRIMARY, token: 'tok-p1' })
+      .mockResolvedValueOnce({ provider: MOCK_PRIMARY, token: 'tok-p2' })
+      .mockImplementationOnce(
+        (opts) =>
+          new Promise<CaptchaProof>((_resolve, reject) => {
+            triggerStart = () => opts.onInteractiveStart?.();
+            opts.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), {
+              once: true,
+            });
+          }),
+      )
+      .mockRejectedValueOnce(new CaptchaLoadError(MOCK_PRIMARY, 'blocked primary'));
+    const backupExecute = vi
+      .fn<(opts: CaptchaExecuteOptions) => Promise<CaptchaProof>>()
+      .mockResolvedValueOnce({ provider: MOCK_BACKUP, token: 'tok-b1' })
+      .mockResolvedValueOnce({ provider: MOCK_BACKUP, token: 'tok-b2' })
+      .mockRejectedValueOnce(new CaptchaLoadError(MOCK_BACKUP, 'blocked backup'));
+
+    const { runtime } = renderHost({
+      captcha: {
+        providers: [
+          { provider: MOCK_PRIMARY, siteKey: 'pk-1' },
+          { provider: MOCK_BACKUP, siteKey: 'pk-2' },
+        ],
+        protectedProcedures: { [SEND_OTP_PROCEDURE]: 'send_email_otp' },
+      },
+      adapters: {
+        [MOCK_PRIMARY]: { id: MOCK_PRIMARY, execute: primaryExecute },
+        [MOCK_BACKUP]: { id: MOCK_BACKUP, execute: backupExecute },
+      },
+    });
+
+    const unavailableErr = makeApiError(CAPTCHA_PROVIDER_UNAVAILABLE_CODE, { kind: 'dependency', status: 503 });
+    const wrapChain = (next: (req: UnaryRequest) => Promise<{ readonly stream: false; readonly header: Headers }>) =>
+      createErrorTrackingInterceptor(tracker)(createCaptchaInterceptor(runtime)(next as never));
+
+    // 1. Primary 503 recovers via backup -> 0 error-tracking captures.
+    const nextRecover = vi
+      .fn<(req: UnaryRequest) => Promise<{ readonly stream: false; readonly header: Headers }>>()
+      .mockRejectedValueOnce(unavailableErr)
+      .mockResolvedValueOnce({ stream: false, header: new Headers() });
+    await expect(
+      wrapChain(nextRecover)(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP')),
+    ).resolves.toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(0);
+
+    // 2. Both providers return terminal 503 -> captured exactly once.
+    const nextBothDown = vi
+      .fn<(req: UnaryRequest) => Promise<{ readonly stream: false; readonly header: Headers }>>()
+      .mockRejectedValue(unavailableErr);
+    await expect(wrapChain(nextBothDown)(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP'))).rejects.toBe(
+      unavailableErr,
+    );
+    expect(captureException).toHaveBeenCalledTimes(1);
+
+    // 3. User dismisses interactive modal -> CaptchaCanceledError -> 0 additional captures.
+    captureException.mockClear();
+    const pendingCancel = wrapChain(nextRecover)(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP'));
+    act(() => {
+      triggerStart();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await expect(pendingCancel).rejects.toBeInstanceOf(CaptchaCanceledError);
+    expect(captureException).toHaveBeenCalledTimes(0);
+
+    // 4. All providers fail client-side load -> captured once as warning captcha.client_load_failed (not 500 internal_error).
+    captureException.mockClear();
+    await expect(
+      wrapChain(nextRecover)(makeUnaryRequest('memoh.iam.v1.AuthService', 'SendEmailOTP')),
+    ).rejects.toBeInstanceOf(CaptchaLoadError);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(
+      expect.any(CaptchaLoadError),
+      expect.objectContaining({
+        level: 'warning',
+        tags: expect.objectContaining({ 'apperr.code': 'captcha.client_load_failed' }),
+      }),
+    );
   });
 });
