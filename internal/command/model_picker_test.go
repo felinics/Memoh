@@ -73,7 +73,7 @@ func TestFormatProvidersSummary(t *testing.T) {
 	t.Run("happy path", func(t *testing.T) {
 		got := formatProvidersSummary(cc, groups, cands, "d1", "DS-V4 (DeepSeek)", "medium")
 		// Title with total count.
-		if !strings.Contains(got, "Chat Models") {
+		if !strings.Contains(got, "Chat models") {
 			t.Errorf("missing title: %s", got)
 		}
 		if !strings.Contains(got, "(3)") {

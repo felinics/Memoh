@@ -37,7 +37,7 @@
       "confirm": "✅ Confirm",
       "cancel": "✕ Cancel"
     },
-    "labelHarness": "Harness",
+    "labelHarness": "Runtime",
     "labelModel": "Model",
     "labelReasoning": "Reasoning",
     "labelContext": "Context",
@@ -137,12 +137,12 @@
     },
     "access": {
       "title": "Access",
-      "fieldBotRole": "Bot Role",
-      "fieldWriteCommands": "Write Commands",
+      "fieldBotRole": "Bot role",
+      "fieldWriteCommands": "Write commands",
       "fieldChannel": "Channel",
-      "fieldConversationType": "Conversation Type",
-      "fieldChannelIdentity": "Channel Identity",
-      "fieldLinkedUser": "Linked User",
+      "fieldConversationType": "Conversation type",
+      "fieldChannelIdentity": "Channel identity",
+      "fieldLinkedUser": "Linked user",
       "fieldConversationID": "Conversation ID",
       "fieldThreadID": "Thread ID",
       "fieldRouteID": "Route ID",
@@ -151,14 +151,14 @@
     },
     "link": {
       "usage": "Usage: /link <code> — connect this account to your Memoh user.",
-      "missingCode": "Please provide a link code: /link <code>",
+      "missingCode": "Enter a link code: /link <code>",
       "success": "Connected. This account is now linked to your Memoh user and inherits your bot permissions.",
-      "notFound": "That link code is invalid.",
+      "notFound": "Link code not found. Check the code and try again.",
       "expired": "That link code has expired. Generate a new one in Memoh settings.",
       "consumed": "That link code was already used.",
       "noIdentity": "Cannot link: missing channel identity.",
       "unavailable": "Account linking is unavailable right now.",
-      "failed": "Failed to link this account. Please try again."
+      "failed": "Failed to link this account. Try again."
     },
     "help": {
       "availableCommands": "Available commands",
@@ -174,7 +174,7 @@
       "runForDetails": "Run {command} for details.",
       "summaryLabel": "Summary:",
       "usageLabel": "Usage:",
-      "siblingActionsLabel": "See sibling actions",
+      "siblingActionsLabel": "Other actions:",
       "chooseAction": "Choose an action:",
       "backToGroup": "◀ {group}",
       "actions": {
@@ -239,20 +239,20 @@
           "show": "Show context window usage for the current session"
         },
         "access": {
-          "show": "Show current identity, write access, and chat ACL context"
+          "show": "Show current identity and permissions"
         }
       }
     },
     "settings": {
       "title": "⚙️ Bot Settings",
       "fieldReasoning": "Reasoning",
-      "fieldAclDefault": "ACL default",
-      "fieldChatModel": "Chat Model",
-      "fieldSearchProvider": "Search Provider",
+      "fieldAclDefault": "Default chat access",
+      "fieldChatModel": "Chat model",
+      "fieldSearchProvider": "Search provider",
       "fieldMemory": "Memory",
-      "fieldCommandLanguage": "Command Language",
-      "aclDeny": "deny — tools ask before running",
-      "aclAllow": "allow — tools run without asking",
+      "fieldCommandLanguage": "Command language",
+      "aclDeny": "deny — block chats not on the allowlist",
+      "aclAllow": "allow — allow all chats by default",
       "section": {
         "reasoning": "Reasoning ▸",
         "models": "Models ▸",
@@ -261,8 +261,8 @@
         "language": "Language ▸"
       },
       "action": {
-        "aclAsk": "Ask before tools",
-        "aclAllow": "Allow tools"
+        "aclAsk": "Deny by default",
+        "aclAllow": "Allow by default"
       },
       "langPickerTitle": "Command UI language",
       "langCurrent": "Current: {label}",
@@ -280,8 +280,8 @@
       "setUsage": "Usage: /language <auto|en|zh|ja>"
     },
     "model": {
-      "title": "Chat Models",
-      "currentTitle": "Current Models",
+      "title": "Chat models",
+      "currentTitle": "Current models",
       "sessionCurrent": "Current model for this session: {model}",
       "byProvider": "By provider:",
       "fieldProvider": "Provider",
@@ -312,7 +312,7 @@
       }
     },
     "search": {
-      "title": "Search Providers",
+      "title": "Search providers",
       "label": "Search provider",
       "unavailable": "Search isn't available right now.",
       "empty": "No search providers yet.\n\nSearch providers let the bot look things up on the web. Add one in the web dashboard.",
@@ -344,7 +344,7 @@
       "fieldRuns": "Runs",
       "runsOf": "{current} of {max}",
       "notFound": "No schedule named {name}. See schedules with {command}.",
-      "created": "✅ Schedule {name} created.\n\n- Runs: {runs}\n- Command: {command}",
+      "created": "✅ Schedule {name} created.\n\n- Schedule: {runs}\n- Command: {command}",
       "updated": "✅ Schedule {name} updated.",
       "deleted": "✅ Schedule {name} deleted.",
       "enabled": "✅ Schedule {name} enabled.",
@@ -394,7 +394,7 @@
     "userInput": {
       "forbidden": "You do not have permission to answer this question.",
       "busy": "The bot is still busy. Answer the pending question, or use /stop and send your message again.",
-      "submitFailed": "Your answer could not be submitted. Please try again.",
+      "submitFailed": "Your answer could not be submitted. Try again.",
       "unavailable": "⚠️ User input responses aren't available here right now.",
       "parseFailed": "Couldn't read that. Reply with /respond <request> <answer>.",
       "inputRequested": "Input requested",
@@ -446,12 +446,12 @@
       "unknownCommand": "Unknown command {command}. Run {help} to see what's available, or resend without the leading slash to send it as a regular message.",
       "unknownCommandShort": "Unknown command {command}. Run {help} to see all commands.",
       "unknownAction": "Unknown action {action} for {command}. Run {help} to see its actions.",
-      "ownerOnly": "⚠️ Only the bot owner can run {command}. You can still chat normally. If you are the owner, link this account first: in Memoh on the web, open Profile → Connected Accounts, get a link code, then send {link} <code> here.",
+      "ownerOnly": "⚠️ Only the bot owner can run {command}. You can still chat normally. If you are the owner, link this account first: in Memoh on the web, open Profile → Connected accounts, get a link code, then send {link} <code> here.",
       "noAccess": "⚠️ You don't have access to this bot.",
-      "accessDeniedHint": "⚠️ You can't chat with this bot yet. If you're its owner, open Profile → Connected Accounts in Memoh on the web, get a link code, and send {link} <code> here to link your account.",
-      "accessDeniedManager": "⚠️ You can manage this bot, but Chat is disabled for this channel identity. Manage commands still work; ask the bot owner to enable Chat if this identity should send regular messages.",
+      "accessDeniedHint": "⚠️ You can't chat with this bot yet. If you're its owner, open Profile → Connected accounts in Memoh on the web, get a link code, and send {link} <code> here to link your account.",
+      "accessDeniedManager": "⚠️ You can manage this bot, but chat is disabled for this channel account. Manage commands still work; ask the bot owner to enable chat if this account should send regular messages.",
       "generic": "⚠️ Couldn't complete {command} right now. Try again in a moment.",
-      "genericNoResource": "⚠️ Something went wrong. Try again in a moment.",
+      "genericNoResource": "⚠️ Couldn't finish that right now. Try again in a moment.",
       "runToSeeList": " Run {command} to see what's available."
     }
   },
@@ -484,14 +484,14 @@
     "acp": {
       "access_forbidden": "You do not have permission to control this Agent runtime.",
       "command_not_found": "The command \"{command}\" was not found in the workspace. Install it from the workspace terminal, or set the Agent command to its absolute path.",
-      "config_update_failed": "The external agent could not apply the selected settings. Please retry.",
+      "config_update_failed": "The external agent could not apply the selected settings. Try again.",
       "mode_id_required": "Choose a session mode and try again.",
       "mode_selection_unsupported": "This external agent does not support session mode selection.",
       "mode_unavailable": "The selected session mode is no longer available for this external agent.",
       "model_id_required": "Choose a model and try again.",
       "model_selection_unsupported": "This external agent does not support model selection.",
       "model_unavailable": "The selected model is no longer available for this external agent.",
-      "operation_failed": "The Agent runtime operation failed. Please try again.",
+      "operation_failed": "The Agent runtime operation failed. Try again.",
       "reasoning_effort_required": "Choose a reasoning effort and try again.",
       "reasoning_effort_unavailable": "The selected reasoning effort is no longer available for this external agent.",
       "reasoning_selection_unsupported": "This external agent does not support reasoning effort selection.",
@@ -503,34 +503,34 @@
     "acp_agent_not_configured": "External agent setup is incomplete for this bot.",
     "acp_agent_not_enabled": "The selected external agent is disabled for this bot.",
     "acp_agent_not_found": "The selected external agent is unavailable.",
-    "acp_attachment_invalid": "The attachment is invalid. Please attach it again.",
-    "acp_attachment_unavailable": "The attachment could not be made available to the external agent. Please attach it again.",
+    "acp_attachment_invalid": "The attachment is invalid. Attach it again.",
+    "acp_attachment_unavailable": "The attachment could not be made available to the external agent. Attach it again.",
     "acp_discuss_unsupported": "This external agent cannot run in discuss mode.",
-    "acp_display_args_invalid": "The external agent display arguments are invalid.",
+    "acp_display_args_invalid": "The external agent display arguments aren't valid. Check them and try again.",
     "acp_image_input_unsupported": "This external agent cannot read the attached image.",
-    "acp_project_mode_invalid": "The external agent project mode is invalid.",
+    "acp_project_mode_invalid": "The external agent project mode isn't supported. Check the setup and try again.",
     "acp_project_path_invalid": "The external agent project path must be absolute.",
-    "acp_runtime_busy": "External agent runtime is already processing a turn for this session.",
-    "acp_runtime_owner_missing": "This external-agent session has no runtime owner. Start a new session to continue.",
-    "acp_runtime_start_failed": "External agent runtime failed to start.",
+    "acp_runtime_busy": "This agent is still replying in this session.",
+    "acp_runtime_owner_missing": "This external-agent session is no longer active. Start a new session to continue.",
+    "acp_runtime_start_failed": "Couldn't start the external agent. Check its settings and try again.",
     "agent": {
-      "chat_model_not_configured": "No chat model is selected. Set a default chat model in Bot settings → General, then try again.",
-      "empty_response": "The model returned an empty response. Please try again.",
+      "chat_model_not_configured": "No chat model is selected. Set a default chat model in Bot settings → Model, then try again.",
+      "empty_response": "The model returned an empty response. Try again.",
       "provider_auth_failed": "The model provider rejected the credentials. Check the provider API key.",
-      "provider_overloaded": "The model provider is unavailable or overloaded right now. Please try again in a moment.",
+      "provider_overloaded": "The model provider is unavailable or overloaded right now. Try again in a moment.",
       "provider_permission_denied": "The model provider denied access to this model or resource. Check that the provider account can use this model.",
-      "provider_quota_exhausted": "The model provider account has no remaining balance or quota.",
-      "provider_rate_limited": "The model provider rate limit was reached. Please wait a moment before sending again.",
+      "provider_quota_exhausted": "The model provider account has no remaining balance or quota. Top up with the provider or switch models.",
+      "provider_rate_limited": "The model provider rate limit was reached. Wait a moment before sending again.",
       "provider_request_rejected": "The model provider rejected the request. Check the model settings, or try another model.",
       "provider_unreachable": "Memoh could not reach the model provider. Check the provider address and that the service is running.",
-      "response_interrupted": "The model response was interrupted. Please try again.",
-      "response_timeout": "The model did not respond in time. Please try again.",
+      "response_interrupted": "The model response was interrupted. Try again.",
+      "response_timeout": "The model did not respond in time. Try again.",
       "tool_timeout": "The tool stopped reporting progress. Review its saved result before retrying."
     },
     "agent_authorization": {
       "code_invalid": "The authorization code is invalid or expired. Copy the complete code from Claude or connect again.",
       "expired": "This authorization has expired. Connect your account again.",
-      "failed": "Account authorization failed. Please try again.",
+      "failed": "Account authorization failed. Try again.",
       "limit": "Close other pending authorizations and try again.",
       "not_ready": "Finish connecting your account before creating the Bot."
     },
@@ -538,7 +538,7 @@
       "encryption_unavailable": "Agent account storage is not configured on this server.",
       "forbidden": "You do not have permission to use this Agent account.",
       "incompatible": "This account cannot be used with the selected Agent.",
-      "materialization_failed": "The Agent account could not be prepared. Please retry.",
+      "materialization_failed": "The Agent account could not be prepared. Try again.",
       "not_found": "This Agent account is no longer available. Choose another account.",
       "reauthorization_required": "Connect this Agent account again before using it.",
       "request_invalid": "Check the Agent account details and try again.",
@@ -549,12 +549,12 @@
     "agent_dependency_missing": "{dep_id} is not installed in this workspace. Install it from the bot's dependencies, or wait for the running installation to finish, then send the message again.",
     "app": {
       "busy": "Another operation on this App is in progress.",
-      "dependencies_unavailable": "Workspace dependencies are unavailable on this server, so the App cannot manage them.",
+      "dependencies_unavailable": "Workspace dependencies are unavailable on this server, so the App cannot manage them. Contact an administrator.",
       "not_found": "This App installation was not found.",
       "operation_failed": "The App operation failed.",
       "operation_timeout": "The App operation timed out. Check the App's status before trying again.",
-      "prerequisite_failed": "A dependency this one needs failed to install. Fix that dependency first, then retry.",
-      "request_invalid": "The App request is invalid."
+      "prerequisite_failed": "A dependency this App needs failed to install. Fix that dependency first, then retry.",
+      "request_invalid": "The App request couldn't be read. Check the details and try again."
     },
     "auth": {
       "account_inactive": "This account is inactive. Contact an administrator.",
@@ -572,7 +572,7 @@
     },
     "bot_agent": {
       "default_in_use": "Choose another default Agent before disabling or deleting this one.",
-      "invalid_metadata": "This Agent configuration is invalid.",
+      "invalid_metadata": "This Agent configuration has errors. Check it and try again.",
       "invalid_runtime": "This Agent runtime is not supported.",
       "name_taken": "An Agent with this name already exists for this Bot.",
       "not_found": "This Agent no longer exists.",
@@ -590,7 +590,7 @@
     "capability": {
       "access_denied": "You need Manage permission on this bot to manage its capabilities.",
       "approval_required": "This capability change requires an approved management request.",
-      "not_found": "The requested capability could not be found.",
+      "not_found": "The requested capability could not be found. Refresh and try again.",
       "operation_failed": "The capability operation failed. Check its status before retrying.",
       "request_invalid": "The capability request is invalid. Check the action and its parameters."
     },
@@ -599,7 +599,7 @@
       "config_not_found": "This channel is not configured for the bot. Set it up first, then try again.",
       "enable_failed": "The channel could not be enabled. Check its credentials, then try again.",
       "identity_config_not_found": "You have not set up this channel yet. Set it up first, then try again.",
-      "runtime_unavailable": "The channel service could not be reached. Please try again shortly.",
+      "runtime_unavailable": "The channel service could not be reached. Try again shortly.",
       "verification_failed": "The channel configuration could not be verified. Check the credentials, then try again.",
       "webhook_endpoint_invalid": "Use a public HTTPS URL without a port, credentials, query or fragment. Its path must be the webhook path shown for this channel."
     },
@@ -614,31 +614,31 @@
     },
     "connector": {
       "conflict": "This connector conflicts with an existing connection.",
-      "not_configured": "Connectors are not configured on this server.",
-      "not_found": "This connector is no longer available.",
+      "not_configured": "Connectors are not configured on this server. Ask an administrator to enable Connect-It.",
+      "not_found": "This connector is no longer available. Refresh and reconnect.",
       "oauth_client_not_configured": "Connect-It has no OAuth App (Client ID and Client Secret) configured for this connector. Ask this deployment's administrator or the operator of its Connect-It to configure it, then connect again.",
-      "operation_failed": "The connector operation failed. Please try again.",
-      "request_invalid": "The connector request is invalid.",
-      "request_rejected": "Connect-It rejected the connector request.",
-      "upstream_unavailable": "Connect-It could not complete the request. Please try again shortly."
+      "operation_failed": "The connector operation failed. Try again.",
+      "request_invalid": "The connector request couldn't be read. Check the details and try again.",
+      "request_rejected": "Connect-It rejected the connector request. Check your input and try again.",
+      "upstream_unavailable": "Connect-It could not complete the request. Try again shortly."
     },
     "context": {
       "budget_unsatisfied": "This request does not fit the model context window, so the run stopped. Try again, shorten the request, start a new conversation, or switch to a model with a larger context window.",
-      "protected_overflow": "Required context exceeds the model context budget. Shorten the request, or switch to a model with a larger context window."
+      "protected_overflow": "Required context exceeds the model context limit. Shorten the request, or switch to a model with a larger context window."
     },
     "context_lifecycle": {
       "access_denied": "You do not have access to context lifecycle diagnostics.",
       "authentication_required": "Sign in to view context lifecycle diagnostics.",
-      "load_failed": "Context lifecycle diagnostics could not be loaded. Please try again.",
+      "load_failed": "Context lifecycle diagnostics could not be loaded. Try again.",
       "not_found": "The conversation was not found.",
-      "request_invalid": "The context lifecycle request is invalid."
+      "request_invalid": "The context lifecycle request could not be processed. Refresh and try again."
     },
     "display": {
       "session_not_found": "This display session has ended. Open a new one."
     },
     "elicitation_declined": "A tool requested an interaction that could not be shown. The request was declined.",
     "external_agent": {
-      "account_unbound": "Your IM account isn't linked to a Memoh account yet, so you can't use this bot's workspace. If you're its owner, open Profile → Connected Accounts in Memoh on the web, get a link code, and send {link} <code> here.",
+      "account_unbound": "Your IM account isn't linked to a Memoh account yet, so you can't use this bot's workspace. If you're its owner, open Profile → Connected accounts in Memoh on the web, get a link code, and send {link} <code> here.",
       "container_workspace_required": "This agent runtime needs a container workspace. Switch the bot to its container workspace, then try again.",
       "turn_replacement_unsupported": "Retry and edit are unavailable for external agent sessions. Send a new message instead."
     },
@@ -647,7 +647,7 @@
       "busy": "This conversation is still in use by an earlier run of the Agent. Your context is intact; try again shortly.",
       "context_window_exceeded": "This conversation no longer fits in the model's context window. Compact the context or start a new conversation.",
       "overloaded": "The external Agent's model service is unavailable or overloaded right now. Try again in a moment, or switch to another model.",
-      "rate_limited": "The external Agent was rate limited by its model service. Please wait a moment before sending again.",
+      "rate_limited": "The external Agent was rate limited by its model service. Wait a moment before sending again.",
       "reported": "The Agent reported an error: {message}",
       "request_blocked": "The model service's safety policy blocked this request. Change the request and send it again.",
       "session_resume_failed": "The session could not be resumed: {message}. Try again or start a new conversation.",
@@ -661,7 +661,7 @@
     },
     "group_chat_acp_unsupported": "Group chats cannot create a chat-mode external-agent session. Use /new <agent name> or /new discuss <agent name>.",
     "history": {
-      "delete_failed": "The conversation history could not be deleted. Please try again."
+      "delete_failed": "The conversation history could not be deleted. Try again."
     },
     "history_reset": "This response was canceled because the conversation history was reset.",
     "hook": {
@@ -683,8 +683,8 @@
       "unsupported_media_type": "The request content type is not supported.",
       "upgrade_required": "This endpoint requires a different protocol."
     },
-    "internal": "Something went wrong on the server. Please try again.",
-    "invalid_chat_runtime": "The selected chat runtime is invalid.",
+    "internal": "The server ran into a problem. Try again.",
+    "invalid_chat_runtime": "The selected chat runtime isn't available. Choose another one.",
     "mcp": {
       "connection_not_found": "This MCP connection no longer exists or has closed. Refresh the list and reconnect.",
       "endpoint_invalid": "Enter either a command (local server) or a URL (remote server), not both.",
@@ -720,7 +720,7 @@
     },
     "output_truncated": "The reply reached the model's output limit and was cut off. Ask it to continue, or split the request into smaller parts.",
     "profile": {
-      "request_invalid": "The profile update request is invalid.",
+      "request_invalid": "The profile update has invalid values. Check your input and try again.",
       "title_model_invalid": "The selected title model is unavailable or is not a chat model.",
       "update_failed": "The profile could not be updated."
     },
@@ -732,17 +732,17 @@
       "not_found": "This provider no longer exists. Refresh the list and choose another one."
     },
     "provider_template": {
-      "domain_invalid": "This provider template type is invalid.",
+      "domain_invalid": "This provider template type isn't supported. Choose another one.",
       "domain_mismatch": "This provider template cannot be used here.",
       "not_found": "This provider template is no longer available.",
-      "operation_failed": "The provider template operation failed.",
-      "request_invalid": "The provider configuration is invalid."
+      "operation_failed": "The provider template operation failed. Try again.",
+      "request_invalid": "The provider configuration has errors. Check it and try again."
     },
     "queue": {
-      "steer_unsupported": "This run cannot accept steer input. Wait for it to finish and send a new message."
+      "steer_unsupported": "You can't add to the current response right now. Wait for it to finish and send a new message."
     },
-    "queue_admission_overloaded": "The queue is busy. Please retry shortly.",
-    "queue_admission_unavailable": "Queue admission is temporarily unavailable. Please retry shortly.",
+    "queue_admission_overloaded": "The queue is busy. Try again shortly.",
+    "queue_admission_unavailable": "The service is temporarily unable to accept new messages. Try again shortly.",
     "queue_capacity_exceeded": "This session queue is full. Cancel or wait for pending items before adding more.",
     "queue_follow_up_command_invalid": "This queued message could not be started. Send it again as a new message.",
     "queue_follow_up_unsupported_channel": "Queued follow-ups are not available on this channel; its replies are delivered from the message you send. Use /steer to add to the current reply, or queue from the web app.",
@@ -754,16 +754,16 @@
     "queue_target_run_not_active": "The response ended before this instruction reached it. Send it as a new message.",
     "queue_unsupported_session": "Queue controls are not available in discussion sessions.",
     "registry": {
-      "app_install_failed": "The app could not be installed. Please try again.",
-      "app_invalid": "This app is invalid and cannot be installed.",
+      "app_install_failed": "The app could not be installed. Try again.",
+      "app_invalid": "This app package is incomplete or malformed and can't be installed.",
       "app_not_found": "This app is no longer available.",
-      "unavailable": "The Supermarket is unavailable. Please try again later."
+      "unavailable": "The Supermarket is unavailable. Try again later."
     },
     "request": {
-      "field_invalid": "{field} is invalid.",
+      "field_invalid": "{field} isn't valid. Check the value and try again.",
       "field_required": "{field} is required."
     },
-    "runtime_admission_orphaned": "This response never started and was cleaned up. Please try again.",
+    "runtime_admission_orphaned": "This response failed to start. Try again.",
     "runtime_agent_command_stale": "The agent no longer offers this command. Reopen the command picker and try again.",
     "runtime_control": {
       "cancelled": "Operation cancelled.",
@@ -773,18 +773,18 @@
       "fork_latest_only": "Only the latest reply can be forked. Select the latest reply and try again.",
       "goal_requires_default_mode": "Exit Plan mode before creating or resuming a goal.",
       "mode_unavailable": "This permission mode is unavailable. Refresh and choose a supported mode.",
-      "request_invalid": "The runtime control request is invalid.",
+      "request_invalid": "The runtime control request couldn't be read. Refresh and try again.",
       "steer_failed": "The additional instruction could not be delivered. Send it again after this turn finishes.",
       "thread_unavailable": "Start a conversation before using this operation.",
       "unsupported": "This runtime does not support this control."
     },
-    "runtime_fence_activation_failed": "The response could not be started. Please try again shortly.",
-    "runtime_live_backend_lost": "The live state of this response was lost, so the response was ended. Please try again.",
-    "runtime_owner_lease_expired": "The server handling this response stopped responding, so the response was ended. Please try again.",
-    "runtime_prompt_failed": "The agent runtime could not complete this response. Please try again.",
-    "runtime_reservation_declined": "Another server took over this conversation before the response started. Please try again.",
-    "runtime_reservation_failed": "The response could not be started. Please try again shortly.",
-    "runtime_run_failed": "The response could not be completed. Please try again.",
+    "runtime_fence_activation_failed": "The response could not be started. Try again shortly.",
+    "runtime_live_backend_lost": "The connection to this response was lost, so it ended early. Try again.",
+    "runtime_owner_lease_expired": "The server handling this response stopped responding, so the response was ended. Try again.",
+    "runtime_prompt_failed": "The agent runtime could not complete this response. Try again.",
+    "runtime_reservation_declined": "Another server took over this conversation before the response started. Try again.",
+    "runtime_reservation_failed": "The response could not be started. Try again shortly.",
+    "runtime_run_failed": "The response could not be completed. Try again.",
     "schedule": {
       "execution_timeout": "This scheduled run reached its execution limit. Review its progress or increase the limit.",
       "model_conflict": "The model setting does not fit this schedule's runtime. Choose the model field that matches the runtime.",
@@ -809,21 +809,21 @@
       "not_found": "The conversation was not found."
     },
     "session_runtime": {
-      "abort_failed": "The conversation was deleted, but its running task could not be stopped. Refresh and try again.",
+      "abort_failed": "The conversation was deleted, but its running task couldn't be stopped. Refresh the page and check your active tasks.",
       "history_inconsistent": "The conversation could not be saved. Refresh and try again.",
       "interrupted": "The server interrupted this run during shutdown. It can resume from saved progress after restart.",
       "invocation_conflict": "This message was already sent with different content. Reload the conversation to see what was saved.",
-      "publish_failed": "The conversation could not be updated. Please try again shortly.",
-      "reset_conflict": "The conversation is busy. Please try again shortly.",
-      "reset_unavailable": "Conversation history cannot be reset right now. Contact the developers.",
-      "session_busy": "This conversation is still working on your previous message. Please try again in a moment.",
+      "publish_failed": "The conversation could not be updated. Try again shortly.",
+      "reset_conflict": "The conversation is busy. Try again shortly.",
+      "reset_unavailable": "Conversation history can't be reset right now. Contact support if this continues.",
+      "session_busy": "This conversation is still working on your previous message. Try again in a moment.",
       "turn_incomplete": "This message cannot be retried right now. Refresh the conversation.",
       "turn_not_found": "This message was not found in the conversation. Refresh the conversation and try again.",
       "turn_not_latest": "The conversation has newer messages. Refresh and try again."
     },
     "settings": {
       "reasoning_effort_invalid": "Reasoning level \"{effort}\" is not supported by the selected chat model.",
-      "reasoning_options_unavailable": "The chat model's reasoning options could not be resolved. Please try again."
+      "reasoning_options_unavailable": "The chat model's reasoning options could not be resolved. Try again."
     },
     "skill": {
       "builtin_read_only": "Built-in Skills are managed by Memoh and cannot be edited or deleted.",
@@ -831,8 +831,8 @@
       "name_invalid": "The Skill needs a valid name in its YAML frontmatter.",
       "name_taken": "A Skill with this name already exists. Choose a different name.",
       "not_found": "This Skill was not found. Refresh the list and try again.",
-      "registry_read_only": "This Skill belongs to a Registry App. Update or uninstall the App instead.",
-      "save_failed": "The Skill could not be saved. Please try again."
+      "registry_read_only": "This Skill is part of a Supermarket App. Update or uninstall that App to manage it.",
+      "save_failed": "The Skill could not be saved. Try again."
     },
     "slash": {
       "attachments_unsupported": "Slash commands cannot include attachments. Remove the attachments and send the command again.",
@@ -859,7 +859,7 @@
       "forbidden": "You do not have permission to answer this approval request.",
       "not_found": "This approval request could not be found.",
       "operation_failed": "The approval response could not be processed.",
-      "request_invalid": "The approval response is invalid."
+      "request_invalid": "The approval response couldn't be read. Refresh and try again."
     },
     "tools_unavailable": "Memoh tools are unavailable for this conversation. Start a new session to restore them.",
     "transcription_model": {
@@ -912,23 +912,23 @@
       "archive_invalid": "The archive cannot be extracted. Use a valid .zip, .tar.gz or .tgz file.",
       "display_clipboard_failed": "Clipboard synchronization failed. Reconnect the desktop and try again.",
       "display_clipboard_too_large": "Clipboard text exceeds 48 KiB. Copy a smaller selection.",
-      "display_prepare_failed": "Display preparation failed.",
+      "display_prepare_failed": "Display preparation failed. Try again in a moment.",
       "image_not_found": "The workspace image does not exist, needs registry credentials, or its name is invalid. Check the image name and try again.",
-      "image_registry_unavailable": "The image registry could not be reached. Please try again later.",
+      "image_registry_unavailable": "The image registry could not be reached. Try again later.",
       "teardown_failed": "Workspace removal failed. Retry deleting the bot.",
-      "template_bootstrap_failed": "The workspace files could not be initialized. Please try rebuilding the workspace.",
-      "unreachable": "The workspace could not be reached."
+      "template_bootstrap_failed": "The workspace files could not be initialized. Try rebuilding the workspace.",
+      "unreachable": "The workspace could not be reached. Try again in a moment."
     },
-    "workspace_create_failed": "Failed to create the workspace. Please try again.",
-    "workspace_create_request_invalid": "The workspace request is invalid.",
-    "workspace_delete_failed": "Failed to delete the workspace. Please try again.",
+    "workspace_create_failed": "Failed to create the workspace. Try again.",
+    "workspace_create_request_invalid": "The workspace request couldn't be read. Check the details and try again.",
+    "workspace_delete_failed": "Failed to delete the workspace. Try again.",
     "workspace_dependency": {
       "action_unsupported": "This action isn't available for the dependency.",
       "busy": "Another operation on this dependency is in progress.",
-      "catalog_unavailable": "The dependency catalog is unavailable. Please try again later.",
-      "definition_invalid": "The dependency definition could not be verified. Please refresh the catalog.",
-      "definition_unavailable": "The dependency definition is not cached. Please reconnect to Supermarket and try again.",
-      "discovery_failed": "Workspace dependencies could not be inspected. Please try again.",
+      "catalog_unavailable": "The dependency catalog is unavailable. Try again later.",
+      "definition_invalid": "The dependency definition could not be verified. Refresh the catalog.",
+      "definition_unavailable": "The dependency definition is not cached. Reconnect to Supermarket and try again.",
+      "discovery_failed": "Workspace dependencies could not be inspected. Try again.",
       "not_found": "This dependency doesn't exist.",
       "operation_failed": "The dependency operation failed. Check the log and try again.",
       "operation_interrupted": "The operation was interrupted before it finished. Try it again.",
@@ -937,7 +937,7 @@
       "request_invalid": "The dependency request is invalid. Check it and try again.",
       "required": "Still needed by {dependents}. Remove those first.",
       "rollback_unavailable": "No previous version to roll back to.",
-      "workspace_missing": "The workspace hasn't been created yet.",
+      "workspace_missing": "The workspace hasn't been created yet. Create it first.",
       "workspace_not_running": "The workspace isn't running. Start it first."
     },
     "workspace_dependency_operation_unknown": "The operation result is not yet confirmed. Refresh dependencies to check its status.",
@@ -947,29 +947,29 @@
       "not_found": "This file or folder no longer exists in the workspace. Refresh and try again.",
       "revision_conflict": "This file was changed or deleted after you opened it. Reload or compare the latest version before saving."
     },
-    "workspace_load_failed": "Failed to load workspace info. Please try again.",
+    "workspace_load_failed": "Failed to load workspace info. Try again.",
     "workspace_manager_unavailable": "Workspace manager is not configured.",
-    "workspace_metrics_load_failed": "Failed to load workspace metrics. Please try again.",
+    "workspace_metrics_load_failed": "Failed to load workspace metrics. Try again.",
     "workspace_not_found": "This bot has no workspace.",
     "workspace_preserved_data_not_found": "No preserved workspace data was found.",
     "workspace_resource_limits_invalid": "The resource limits are invalid. Limits must be non-negative.",
     "workspace_resource_limits_required": "Resource limits are required.",
-    "workspace_resource_limits_save_failed": "Failed to save resource limits. Please try again.",
-    "workspace_restore_failed": "Failed to restore workspace data. Please try again.",
-    "workspace_setup_failed": "Something went wrong while setting up the workspace.",
+    "workspace_resource_limits_save_failed": "Failed to save resource limits. Try again.",
+    "workspace_restore_failed": "Failed to restore workspace data. Try again.",
+    "workspace_setup_failed": "Couldn't set up the workspace. Try again, or rebuild it in Bot settings.",
     "workspace_setup_timeout": "Workspace setup is still in progress. Check the bot's workspace page.",
     "workspace_snapshot_chain_not_found": "The workspace snapshot history could not be found.",
-    "workspace_snapshot_create_failed": "Failed to create the snapshot. Please try again.",
+    "workspace_snapshot_create_failed": "Failed to create the snapshot. Try again.",
     "workspace_snapshot_manager_unavailable": "Snapshots are not configured on this server.",
-    "workspace_snapshot_request_invalid": "The snapshot request is invalid.",
-    "workspace_snapshot_rollback_failed": "Failed to roll back the workspace. Please try again.",
-    "workspace_snapshot_rollback_request_invalid": "The rollback request is invalid.",
-    "workspace_snapshot_version_invalid": "The snapshot version is invalid.",
-    "workspace_snapshots_load_failed": "Failed to load snapshots. Please try again.",
+    "workspace_snapshot_request_invalid": "The snapshot request couldn't be read. Refresh and try again.",
+    "workspace_snapshot_rollback_failed": "Failed to roll back the workspace. Try again.",
+    "workspace_snapshot_rollback_request_invalid": "The rollback request couldn't be read. Refresh and try again.",
+    "workspace_snapshot_version_invalid": "This snapshot version isn't available. Choose another snapshot.",
+    "workspace_snapshots_load_failed": "Failed to load snapshots. Try again.",
     "workspace_snapshots_unsupported": "Snapshots are not supported by this workspace runtime.",
-    "workspace_snapshotter_mismatch": "The snapshotter does not match the workspace runtime.",
-    "workspace_start_failed": "Failed to start the workspace. Please try again.",
-    "workspace_stop_failed": "Failed to stop the workspace. Please try again.",
+    "workspace_snapshotter_mismatch": "This workspace type doesn't support this snapshot method. Refresh and try again, or contact an administrator.",
+    "workspace_start_failed": "Failed to start the workspace. Try again.",
+    "workspace_stop_failed": "Failed to stop the workspace. Try again.",
     "workspace_target": {
       "client_update_required": "The Memoh client on this computer needs an update. Update it and try again, or switch to another computer.",
       "not_found": "This workspace target is no longer available. Refresh and choose another one.",
@@ -1026,7 +1026,7 @@
     "result": {
       "empty": "No entries available.",
       "notices": {
-        "last_observed": "Last observed session data"
+        "last_observed": "Last recorded session data"
       }
     }
   },

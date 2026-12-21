@@ -68,9 +68,9 @@ func runIMTerminal(t *testing.T, gateway *terminalFailureGateway) (imFailureResu
 }
 
 const (
-	overloadedCopy  = "The model provider is unavailable or overloaded right now. Please try again in a moment."
-	runFailedCopy   = "The response could not be completed. Please try again."
-	interruptedCopy = "The model response was interrupted. Please try again."
+	overloadedCopy  = "The model provider is unavailable or overloaded right now. Try again in a moment."
+	runFailedCopy   = "The response could not be completed. Try again."
+	interruptedCopy = "The model response was interrupted. Try again."
 )
 
 // The run's code decides the one failure reply. The error events the run
@@ -179,5 +179,5 @@ func TestIMLegacyHandleIgnoresRunTerminal(t *testing.T) {
 		`{"type":"agent_abort","messages":[]}`,
 		`{"type":"run_terminal","state":"failed","error_code":"agent.provider_overloaded"}`,
 	}}})
-	assertIMFailure(t, got, "", false, "The response could not be completed. Please try again.")
+	assertIMFailure(t, got, "", false, runFailedCopy)
 }

@@ -1422,7 +1422,7 @@ func TestChannelInboundProcessorActiveACPRequiresRuntimeOwner(t *testing.T) {
 	if gateway.gotReq.Query != "" {
 		t.Fatalf("chat should not run without runtime owner, got query %q", gateway.gotReq.Query)
 	}
-	if len(sender.sent) != 1 || !strings.Contains(sender.sent[0].Message.PlainText(), "runtime owner") {
+	if len(sender.sent) != 1 || !strings.Contains(sender.sent[0].Message.PlainText(), "no longer active") {
 		t.Fatalf("expected runtime owner feedback, got %+v", sender.sent)
 	}
 }
@@ -3569,28 +3569,28 @@ func TestMapStreamChunkToChannelEvents(t *testing.T) {
 			name:          "uncoded error shows the failed run copy",
 			chunk:         `{"type":"error","error":"something failed"}`,
 			wantType:      channel.StreamEventError,
-			wantError:     "The response could not be completed. Please try again.",
+			wantError:     "The response could not be completed. Try again.",
 			wantErrorCode: "runtime_run_failed",
 		},
 		{
 			name:          "uncoded error with a message shows the failed run copy",
 			chunk:         `{"type":"error","message":"fallback msg"}`,
 			wantType:      channel.StreamEventError,
-			wantError:     "The response could not be completed. Please try again.",
+			wantError:     "The response could not be completed. Try again.",
 			wantErrorCode: "runtime_run_failed",
 		},
 		{
 			name:          "error with a catalogued code shows its copy",
 			chunk:         `{"type":"error","code":"agent.provider_overloaded","error":"upstream 529 overloaded_error"}`,
 			wantType:      channel.StreamEventError,
-			wantError:     "The model provider is unavailable or overloaded right now. Please try again in a moment.",
+			wantError:     "The model provider is unavailable or overloaded right now. Try again in a moment.",
 			wantErrorCode: "agent.provider_overloaded",
 		},
 		{
 			name:          "error with an unknown code shows the failed run copy",
 			chunk:         `{"type":"error","code":"not.in_catalog","error":"something failed"}`,
 			wantType:      channel.StreamEventError,
-			wantError:     "The response could not be completed. Please try again.",
+			wantError:     "The response could not be completed. Try again.",
 			wantErrorCode: "runtime_run_failed",
 		},
 		{

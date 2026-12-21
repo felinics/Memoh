@@ -32,12 +32,12 @@
     "agentNotFound": "没有找到这个 Agent。用 /new <名称> 指定下面其中一个：\n{agents}",
     "noAgents": "没有找到这个 Agent，这个 Bot 还没有可用的 Agent。",
     "confirmTitle": "⚠️ 确认 /new",
-    "confirmBody": "将开始全新{mode}会话，当前对话记录会被清除。",
+    "confirmBody": "将开始全新{mode}，当前对话记录会被清除。",
     "action": {
       "confirm": "✅ 确认",
       "cancel": "✕ 取消"
     },
-    "labelHarness": "Harness",
+    "labelHarness": "运行环境",
     "labelModel": "模型",
     "labelReasoning": "推理",
     "labelContext": "上下文",
@@ -79,7 +79,7 @@
     "session": {
       "noActive": "当前对话没有进行中的会话。",
       "unavailable": "会话信息暂不可用。",
-      "noneForBot": "该机器人暂无会话记录。"
+      "noneForBot": "该 Bot 暂无会话记录。"
     },
     "time": {
       "justNow": "刚刚",
@@ -120,7 +120,7 @@
     "status": {
       "title": "🧵 会话状态",
       "scopeCurrent": "当前对话",
-      "scopeLatest": "机器人最近会话",
+      "scopeLatest": "Bot 最近会话",
       "fieldModel": "模型",
       "fieldMessages": "消息数",
       "fieldContext": "上下文",
@@ -137,14 +137,14 @@
     },
     "access": {
       "title": "权限",
-      "fieldBotRole": "机器人角色",
+      "fieldBotRole": "Bot 角色",
       "fieldWriteCommands": "写命令权限",
       "fieldChannel": "渠道",
       "fieldConversationType": "对话类型",
       "fieldChannelIdentity": "渠道身份",
-      "fieldLinkedUser": "绑定用户",
+      "fieldLinkedUser": "关联用户",
       "fieldConversationID": "对话 ID",
-      "fieldThreadID": "线程 ID",
+      "fieldThreadID": "话题 ID",
       "fieldRouteID": "路由 ID",
       "fieldSessionID": "会话 ID",
       "fieldChatACL": "聊天 ACL"
@@ -152,8 +152,8 @@
     "link": {
       "usage": "用法：/link <code> — 把此账号关联到你的 Memoh 用户。",
       "missingCode": "请提供关联码：/link <code>",
-      "success": "已关联。此账号现在已绑定到你的 Memoh 用户，并继承你的 Bot 权限。",
-      "notFound": "关联码无效。",
+      "success": "已关联。此账号现在已关联到你的 Memoh 用户，并继承你的 Bot 权限。",
+      "notFound": "未找到该关联码，请核对后重试。",
       "expired": "关联码已过期。请在 Memoh 设置中重新生成。",
       "consumed": "该关联码已被使用。",
       "noIdentity": "无法关联：缺少渠道身份。",
@@ -174,7 +174,7 @@
       "runForDetails": "运行 {command} 查看详情。",
       "summaryLabel": "说明：",
       "usageLabel": "用法：",
-      "siblingActionsLabel": "查看同组操作",
+      "siblingActionsLabel": "查看同组操作：",
       "chooseAction": "选择操作：",
       "backToGroup": "◀ {group}",
       "actions": {
@@ -212,17 +212,17 @@
         },
         "memory": {
           "status": "查看记忆是否开启",
-          "on": "为此机器人开启记忆",
-          "off": "为此机器人关闭记忆"
+          "on": "为此 Bot 开启记忆",
+          "off": "为此 Bot 关闭记忆"
         },
         "search": {
           "list": "列出全部搜索服务商",
           "current": "查看当前搜索服务商",
-          "set": "设置此机器人的搜索服务商"
+          "set": "设置此 Bot 的搜索服务商"
         },
         "usage": {
           "summary": "Token 用量汇总",
-          "by-model": "按模型查看 token 用量"
+          "by-model": "按模型查看 Token 用量"
         },
         "skill": {
           "list": "列出全部技能"
@@ -233,26 +233,26 @@
         },
         "status": {
           "show": "查看当前会话状态",
-          "latest": "查看此机器人最近的会话状态"
+          "latest": "查看此 Bot 最近的会话状态"
         },
         "context": {
           "show": "查看当前会话的上下文用量"
         },
         "access": {
-          "show": "查看身份、权限与 ACL 信息"
+          "show": "查看当前身份与权限"
         }
       }
     },
     "settings": {
       "title": "⚙️ 机器人设置",
       "fieldReasoning": "推理",
-      "fieldAclDefault": "默认权限",
+      "fieldAclDefault": "默认访问策略",
       "fieldChatModel": "对话模型",
       "fieldSearchProvider": "搜索服务商",
       "fieldMemory": "记忆",
       "fieldCommandLanguage": "命令界面语言",
-      "aclDeny": "拒绝 — 工具执行前需确认",
-      "aclAllow": "允许 — 工具直接执行",
+      "aclDeny": "deny — 默认拒绝未在白名单的聊天",
+      "aclAllow": "allow — 默认允许所有聊天",
       "section": {
         "reasoning": "推理 ▸",
         "models": "模型 ▸",
@@ -261,8 +261,8 @@
         "language": "语言 ▸"
       },
       "action": {
-        "aclAsk": "执行前确认",
-        "aclAllow": "允许执行"
+        "aclAsk": "默认拒绝访问",
+        "aclAllow": "默认允许访问"
       },
       "langPickerTitle": "命令界面语言",
       "langCurrent": "当前：{label}",
@@ -315,7 +315,7 @@
       "title": "搜索服务商",
       "label": "搜索服务商",
       "unavailable": "搜索功能暂不可用。",
-      "empty": "尚未配置搜索服务商。\n\n搜索让机器人查询网络信息。请在 Web 控制台添加。",
+      "empty": "尚未配置搜索服务商。\n\n开启搜索后，Bot 就能查询网络信息。请在 Web 控制台添加。",
       "noneSet": "还没有设置搜索服务商。用 {list} 查看选项，然后用 {set} 选择。",
       "active": "当前搜索服务商：{name}",
       "setUsage": "用法：/search set <name>",
@@ -323,8 +323,8 @@
     },
     "skill": {
       "title": "技能",
-      "unavailable": "此机器人暂无可用技能。",
-      "empty": "尚未添加技能。\n\n技能是机器人可调用的工具。请在 Web 控制台添加。",
+      "unavailable": "此 Bot 暂无可用技能。",
+      "empty": "尚未添加技能。\n\n技能是 Bot 可调用的工具。请在 Web 控制台添加。",
       "activateHint": "激活技能：`/<技能名> [提示词]`"
     },
     "schedule": {
@@ -339,12 +339,12 @@
       "enableUsage": "用法：/schedule enable <name>",
       "disableUsage": "用法：/schedule disable <name>",
       "fieldDescription": "描述",
-      "fieldSchedule": "计划",
+      "fieldSchedule": "执行周期",
       "fieldCommand": "命令",
       "fieldRuns": "运行次数",
       "runsOf": "{current} / {max}",
       "notFound": "没有名为 {name} 的定时任务。用 {command} 查看任务。",
-      "created": "✅ 定时任务 {name} 已创建。\n\n- 运行：{runs}\n- 命令：{command}",
+      "created": "✅ 定时任务 {name} 已创建。\n\n- 周期：{runs}\n- 命令：{command}",
       "updated": "✅ 定时任务 {name} 已更新。",
       "deleted": "✅ 定时任务 {name} 已删除。",
       "enabled": "✅ 定时任务 {name} 已启用。",
@@ -352,7 +352,7 @@
     },
     "mcp": {
       "title": "MCP 连接",
-      "empty": "尚未配置 MCP 连接。\n\nMCP 连接让机器人使用外部服务器的工具。请在 Web 控制台添加。",
+      "empty": "尚未配置 MCP 连接。\n\nMCP 连接让 Bot 可以使用外部服务器的工具。请在 Web 控制台添加。",
       "getUsage": "用法：{command}",
       "deleteUsage": "用法：/mcp delete <name>",
       "fieldReason": "原因",
@@ -366,13 +366,13 @@
     },
     "usage": {
       "unavailable": "Token 用量暂不可用。",
-      "empty": "暂无用量记录。\n\n机器人回复消息后，用量会显示在这里。",
+      "empty": "暂无用量记录。\n\nBot 回复消息后，用量会显示在这里。",
       "range24h": "24 小时",
       "range7d": "7 天",
       "range30d": "30 天",
       "rangeAll": "全部时间",
       "summaryTitle": "Token 用量（{range}）",
-      "byModelTitle": "按模型统计 token 用量（{range}）",
+      "byModelTitle": "按模型统计 Token 用量（{range}）",
       "bucketChat": "对话",
       "bucketDiscuss": "讨论",
       "bucketSchedule": "定时任务",
@@ -389,7 +389,7 @@
     },
     "toolApproval": {
       "unavailable": "⚠️ 当前无法审批工具调用。",
-      "parseFailed": "无法识别。请回复对应请求发送 /approve 或 /reject，或点按下方按钮。"
+      "parseFailed": "无法识别。请回复对应请求发送 /approve 或 /reject，或点按对应按钮。"
     },
     "userInput": {
       "forbidden": "你没有权限回答这个问题。",
@@ -438,7 +438,7 @@
       "setUsage": "用法：/reasoning set <{levels}>",
       "unavailable": "推理功能暂不可用。",
       "unsupported": "当前模型不支持推理。",
-      "uncontrollable": "当前模型始终进行推理，且不提供可调节的推理选项。",
+      "uncontrollable": "当前模型始终会开启推理，且不提供可调节选项。",
       "agentUnsupported": "当前会话的 Agent 在 Agent 内部设置推理强度，请在网页端对话里切换。",
       "unknownLevel": "未知级别 {level} —— 可用级别：{levels}。"
     },
@@ -446,17 +446,17 @@
       "unknownCommand": "未知命令 {command}，用 {help} 查看可用命令。也可去掉斜杠作为普通消息发送。",
       "unknownCommandShort": "未知命令 {command}，用 {help} 查看全部命令。",
       "unknownAction": "{command} 不支持 {action} 操作，用 {help} 查看可用操作。",
-      "ownerOnly": "⚠️ 仅机器人所有者可执行 {command}，聊天不受影响。如果你就是所有者，请先在 Memoh 网页端「个人资料 → 关联账号」获取关联码，再在这里发送 {link} <关联码>。",
+      "ownerOnly": "⚠️ 仅 Bot 所有者可执行 {command}，聊天不受影响。如果你就是所有者，请先在 Memoh 网页端「个人资料 → 关联账号」获取关联码，再在这里发送 {link} <关联码>。",
       "noAccess": "⚠️ 你没有该 Bot 的访问权限。",
       "accessDeniedHint": "⚠️ 你暂时无法与该 Bot 对话。如果你是它的所有者，请在 Memoh 网页端「个人资料 → 关联账号」获取关联码，再在这里发送 {link} <关联码> 关联你的账号。",
-      "accessDeniedManager": "⚠️ 你可以管理这个 Bot，但这个频道身份没有开启 Chat。Manage 命令仍然可用；如果这个身份也需要发送普通消息，请让 Bot 所有者在 Channel Access 里开启 Chat。",
+      "accessDeniedManager": "⚠️ 你有这个 Bot 的管理权限，但当前渠道账号未开启对话权限，管理命令仍可使用。如果需要发送普通消息，请联系 Bot 所有者在渠道权限设置中开启对话权限。",
       "generic": "⚠️ 暂时无法完成 {command}，请稍后再试。",
-      "genericNoResource": "⚠️ 出了点问题，请稍后再试。",
+      "genericNoResource": "⚠️ 暂时无法完成操作，请稍后再试。",
       "runToSeeList": " 用 {command} 查看可用项。"
     }
   },
   "queue": {
-    "steerAccepted": "已加入 steer 队列。"
+    "steerAccepted": "已加入补充指令队列。"
   },
   "menu": {
     "start": "显示欢迎信息",
@@ -473,12 +473,12 @@
     "search": "选择搜索服务商",
     "schedule": "管理定时任务",
     "mcp": "管理 MCP 连接",
-    "usage": "查看 token 用量",
+    "usage": "查看 Token 用量",
     "skill": "查看技能",
     "fs": "浏览工作区文件",
     "access": "查看身份与权限",
     "queue": "加入队列",
-    "steer": "引导当前回复"
+    "steer": "向当前回复补充指令"
   },
   "errors": {
     "acp": {
@@ -495,32 +495,32 @@
       "reasoning_effort_required": "请选择推理强度后重试。",
       "reasoning_effort_unavailable": "所选推理强度已不再可用于这个外部 Agent。",
       "reasoning_selection_unsupported": "这个外部 Agent 不支持选择推理强度。",
-      "request_invalid": "Agent 运行实例请求无效，请检查后重试。",
+      "request_invalid": "Agent 运行实例请求有误，请检查后重试。",
       "runtime_conflict": "Agent 运行实例尚未准备好执行此操作，请刷新后重试。",
       "runtime_not_found": "这个 Agent 运行实例已失效，将重新启动。"
     },
-    "acp_agent_auth_invalid": "外部 Agent 认证无效。请更新 Agent 配置后重试。",
+    "acp_agent_auth_invalid": "外部 Agent 认证已失效或有误。请更新 Agent 配置后重试。",
     "acp_agent_not_configured": "该 Bot 的外部 Agent 配置尚未完成。",
     "acp_agent_not_enabled": "该 Bot 已停用选中的外部 Agent。",
     "acp_agent_not_found": "选中的外部 Agent 不可用。",
-    "acp_attachment_invalid": "附件无效，请重新添加。",
+    "acp_attachment_invalid": "附件不可用，请重新添加。",
     "acp_attachment_unavailable": "无法让外部 Agent 访问该附件，请重新添加。",
     "acp_discuss_unsupported": "这个外部 Agent 无法在讨论模式中运行。",
-    "acp_display_args_invalid": "外部 Agent 的显示参数无效。",
+    "acp_display_args_invalid": "外部 Agent 的显示参数格式有误，请检查后重试。",
     "acp_image_input_unsupported": "这个外部 Agent 无法读取所附图片。",
-    "acp_project_mode_invalid": "外部 Agent 的项目模式无效。",
+    "acp_project_mode_invalid": "外部 Agent 的项目模式不受支持，请检查设置后重试。",
     "acp_project_path_invalid": "外部 Agent 的项目路径必须是绝对路径。",
     "acp_runtime_busy": "外部 Agent 正在处理该会话的上一轮请求。",
-    "acp_runtime_owner_missing": "这个外部 Agent 会话没有运行时所有者。请重新开始一个会话。",
-    "acp_runtime_start_failed": "外部 Agent 运行时启动失败。",
+    "acp_runtime_owner_missing": "这个外部 Agent 会话已失效，请新开会话继续。",
+    "acp_runtime_start_failed": "外部 Agent 启动失败，请检查配置后重试。",
     "agent": {
-      "chat_model_not_configured": "尚未选择对话模型。请在 Bot 设置 → 通用中设置默认对话模型，然后重试。",
+      "chat_model_not_configured": "尚未选择对话模型。请在 Bot 设置 → 模型中设置默认对话模型，然后重试。",
       "empty_response": "模型返回了空响应，请重试。",
-      "provider_auth_failed": "模型服务拒绝了当前凭据，请检查该服务商的 API Key。",
-      "provider_overloaded": "模型服务暂时不可用或过载，请稍后重试。",
+      "provider_auth_failed": "模型服务商拒绝了当前凭据，请检查该服务商的 API Key。",
+      "provider_overloaded": "模型服务商暂时不可用或负载过高，请稍后重试。",
       "provider_permission_denied": "模型服务商拒绝访问该模型或资源，请确认该账号有权使用此模型。",
-      "provider_quota_exhausted": "模型服务账户的余额或配额已用尽。",
-      "provider_rate_limited": "已达到模型服务的速率上限，请稍后再发送。",
+      "provider_quota_exhausted": "模型服务商账户的余额或配额已用尽，请前往服务商充值或切换其他模型。",
+      "provider_rate_limited": "已达到模型服务商的速率上限，请稍后再发送。",
       "provider_request_rejected": "模型服务商拒绝了这次请求，请检查模型设置，或换一个模型。",
       "provider_unreachable": "无法连接到模型服务商，请检查服务地址是否正确、服务是否在运行。",
       "response_interrupted": "模型响应意外中断，请重试。",
@@ -528,7 +528,7 @@
       "tool_timeout": "工具长时间没有进度，请先检查已保存的结果再重试。"
     },
     "agent_authorization": {
-      "code_invalid": "授权码无效或已过期，请复制 Claude 页面上的完整授权码，或重新连接。",
+      "code_invalid": "授权码有误或已过期，请从 Claude 页面复制完整授权码，或重新连接。",
       "expired": "授权已过期，请重新连接账号。",
       "failed": "账号授权失败，请重试。",
       "limit": "请关闭其他待完成的授权，然后重试。",
@@ -554,7 +554,7 @@
       "operation_failed": "应用操作失败。",
       "operation_timeout": "应用操作超时，请先查看应用状态再重试。",
       "prerequisite_failed": "所需的前置依赖安装失败。请先处理该依赖，再重试。",
-      "request_invalid": "应用请求无效。"
+      "request_invalid": "应用请求参数有误，请检查后重试。"
     },
     "auth": {
       "account_inactive": "这个账号已停用，请联系管理员。",
@@ -572,7 +572,7 @@
     },
     "bot_agent": {
       "default_in_use": "请先选择其他默认 Agent，再停用或删除这个 Agent。",
-      "invalid_metadata": "Agent 配置无效。",
+      "invalid_metadata": "Agent 配置有误，请检查配置后重试。",
       "invalid_runtime": "暂不支持这个 Agent 运行时。",
       "name_taken": "这个 Bot 中已存在同名 Agent。",
       "not_found": "这个 Agent 已不存在。",
@@ -592,15 +592,15 @@
       "approval_required": "请先批准此能力变更请求。",
       "not_found": "找不到请求的能力，请刷新后重试。",
       "operation_failed": "能力管理操作失败，请检查当前状态后重试。",
-      "request_invalid": "能力管理请求无效，请检查操作和参数。"
+      "request_invalid": "能力管理请求有误，请检查操作和参数后重试。"
     },
     "channel": {
       "binding_required": "接收方尚未绑定该渠道。",
       "config_not_found": "这个 Bot 还没有配置该渠道，请先完成配置再重试。",
       "enable_failed": "渠道启用失败，请检查凭据后重试。",
       "identity_config_not_found": "你还没有配置该渠道，请先完成配置再重试。",
-      "runtime_unavailable": "暂时无法连接 Channel 服务，请稍后重试。",
-      "verification_failed": "无法验证平台配置，请检查凭据后重试。",
+      "runtime_unavailable": "暂时无法连接渠道服务，请稍后重试。",
+      "verification_failed": "无法验证渠道配置，请检查凭据后重试。",
       "webhook_endpoint_invalid": "请使用公网 HTTPS 地址，不带端口、凭据、查询串或片段，路径须为该渠道显示的 webhook 路径。"
     },
     "channel_route": {
@@ -618,20 +618,20 @@
       "not_found": "该连接器已不可用，请刷新后重新连接。",
       "oauth_client_not_configured": "Connect-It 尚未为该连接器配置 OAuth App（Client ID 和 Client Secret）。请联系本部署的管理员或负责 Connect-It 的运营方，配置完成后再连接。",
       "operation_failed": "连接器操作失败，请重试。",
-      "request_invalid": "连接器请求无效。",
+      "request_invalid": "连接器请求有误，请检查参数后重试。",
       "request_rejected": "Connect-It 拒绝了该连接器请求，请检查填写内容后重试。",
       "upstream_unavailable": "Connect-It 暂时无法完成请求，请稍后重试。"
     },
     "context": {
       "budget_unsatisfied": "当前请求放不进模型上下文窗口，本次运行已停止。可重试、缩短请求、开始新对话，或改用上下文窗口更大的模型。",
-      "protected_overflow": "必要的上下文内容超出了模型上下文预算。请缩短请求，或改用上下文窗口更大的模型。"
+      "protected_overflow": "必要上下文超出了模型的上下文上限。请缩短请求，或改用上下文窗口更大的模型。"
     },
     "context_lifecycle": {
       "access_denied": "你没有权限查看上下文生命周期诊断信息。",
       "authentication_required": "请登录后查看上下文生命周期诊断信息。",
       "load_failed": "无法加载上下文生命周期诊断信息，请稍后重试。",
       "not_found": "未找到该会话。",
-      "request_invalid": "上下文生命周期请求无效，请检查后重试。"
+      "request_invalid": "上下文生命周期请求有误，请检查后重试。"
     },
     "display": {
       "session_not_found": "这个显示会话已结束，请重新打开一个。"
@@ -647,7 +647,7 @@
       "busy": "这段对话仍被 Agent 之前的一次运行占用，上下文没有丢失，请稍后重试。",
       "context_window_exceeded": "这个会话已超出模型的上下文长度上限。请压缩上下文，或新开一个会话。",
       "overloaded": "外部 Agent 的模型服务暂时不可用或过载。请稍后重试，或换一个模型。",
-      "rate_limited": "外部 Agent 已达到模型服务的速率上限，请稍后再发送。",
+      "rate_limited": "外部 Agent 已达到模型服务商的速率上限，请稍后再发送。",
       "reported": "Agent 报错：{message}",
       "request_blocked": "这次请求被模型服务的安全策略拦截，请调整内容后再发送。",
       "session_resume_failed": "会话无法恢复：{message}。请重试或新开会话。",
@@ -683,8 +683,8 @@
       "unsupported_media_type": "不支持该请求内容类型。",
       "upgrade_required": "该接口需要使用其他协议。"
     },
-    "internal": "服务器出错了，请重试。",
-    "invalid_chat_runtime": "选择的对话运行时无效。",
+    "internal": "服务器暂时遇到问题，未能完成请求，请重试。",
+    "invalid_chat_runtime": "所选对话运行时不可用，请重新选择。",
     "mcp": {
       "connection_not_found": "这个 MCP 连接已不存在或已关闭，请刷新列表后重新连接。",
       "endpoint_invalid": "请填写命令（本地服务器）或 URL（远程服务器），二选一，不能同时填写或都不填。",
@@ -699,8 +699,8 @@
       "reference_unavailable": "文件未能分享，请让 Agent 重新生成或再次分享。"
     },
     "memory": {
-      "compact_unsupported": "当前记忆提供方不支持记忆压缩，请在 Bot 的记忆设置中换用支持压缩的提供方。",
-      "operation_unsupported": "当前记忆提供方不支持这项操作。"
+      "compact_unsupported": "当前记忆服务商不支持记忆压缩，请在 Bot 的记忆设置中换用支持压缩的服务商。",
+      "operation_unsupported": "当前记忆服务商不支持这项操作。"
     },
     "message": {
       "not_found": "这条消息已不存在，请刷新会话后重试。"
@@ -720,7 +720,7 @@
     },
     "output_truncated": "回复达到模型的输出上限，内容被截断。可以让它继续，或把请求拆成更小的部分。",
     "profile": {
-      "request_invalid": "个人资料更新请求无效。",
+      "request_invalid": "个人资料内容有误，请检查输入后重试。",
       "title_model_invalid": "所选标题模型不可用或不是聊天模型。",
       "update_failed": "个人资料更新失败。"
     },
@@ -728,21 +728,21 @@
       "catalog_source_not_found": "此服务商没有公共模型目录，请从服务商接口导入。",
       "catalog_unavailable": "模型目录暂不可用，请稍后重试，或选择从服务商接口导入。",
       "managed_readonly": "此服务商由平台管理，请使用内置模型同步。",
-      "name_taken": "已存在同名提供方。",
+      "name_taken": "已存在同名服务商。",
       "not_found": "这个服务商已不存在，请刷新列表后重新选择。"
     },
     "provider_template": {
-      "domain_invalid": "提供方模板类型无效。",
-      "domain_mismatch": "该提供方模板不能用于此处。",
-      "not_found": "该提供方模板已不可用。",
-      "operation_failed": "提供方模板操作失败。",
-      "request_invalid": "提供方配置无效。"
+      "domain_invalid": "服务商模板类型不受支持，请重新选择。",
+      "domain_mismatch": "该服务商模板不能用于此处。",
+      "not_found": "该服务商模板已不可用。",
+      "operation_failed": "服务商模板操作失败，请重试。",
+      "request_invalid": "服务商配置有误，请检查后重试。"
     },
     "queue": {
       "steer_unsupported": "当前运行不支持插入消息，请等它结束后再发送。"
     },
     "queue_admission_overloaded": "队列当前繁忙，请稍后重试。",
-    "queue_admission_unavailable": "队列服务暂时不可用，请稍后重试。",
+    "queue_admission_unavailable": "系统暂时无法接收新消息，请稍后重试。",
     "queue_capacity_exceeded": "该会话队列已满，请取消或等待待处理项完成后再添加。",
     "queue_follow_up_command_invalid": "这条排队消息无法启动，请重新作为新消息发送。",
     "queue_follow_up_unsupported_channel": "该渠道暂不支持排队消息：渠道回复只能随你发送的消息投递。可用 /steer 补充当前回复，或在 Web 端排队。",
@@ -755,15 +755,15 @@
     "queue_unsupported_session": "讨论会话暂不支持队列操作。",
     "registry": {
       "app_install_failed": "应用安装失败，请重试。",
-      "app_invalid": "该应用无效，无法安装。",
+      "app_invalid": "该应用配置有误，无法安装。",
       "app_not_found": "该应用已不存在。",
-      "unavailable": "暂时无法连接 Supermarket，请稍后重试。"
+      "unavailable": "暂时无法连接应用市场，请稍后重试。"
     },
     "request": {
-      "field_invalid": "{field} 的值无效。",
+      "field_invalid": "{field} 格式或取值有误，请检查后重试。",
       "field_required": "缺少 {field}。"
     },
-    "runtime_admission_orphaned": "这次回复未能开始，已被清理，请重试。",
+    "runtime_admission_orphaned": "这次回复未能启动，请重试。",
     "runtime_agent_command_stale": "Agent 已不再提供该命令。请重新打开命令面板后重试。",
     "runtime_control": {
       "cancelled": "操作已中止。",
@@ -773,13 +773,13 @@
       "fork_latest_only": "只能从最新一条回复分叉，请选择最新回复后重试。",
       "goal_requires_default_mode": "请先退出计划模式，再创建或继续目标。",
       "mode_unavailable": "此权限模式已不可用，请刷新后重新选择。",
-      "request_invalid": "请求无效，请刷新后重试。",
+      "request_invalid": "请求有误，请刷新后重试。",
       "steer_failed": "补充指令未能送达。请等本轮结束后重新发送。",
       "thread_unavailable": "请先开始对话，再执行此操作。",
       "unsupported": "当前运行时不支持此操作。"
     },
     "runtime_fence_activation_failed": "回复未能开始，请稍后重试。",
-    "runtime_live_backend_lost": "这次回复的运行状态已丢失，回复已结束，请重试。",
+    "runtime_live_backend_lost": "这次回复意外中断，已提前结束，请重试。",
     "runtime_owner_lease_expired": "处理这次回复的服务器已无响应，回复已结束，请重试。",
     "runtime_prompt_failed": "Agent 运行时未能完成这次回复，请重试。",
     "runtime_reservation_declined": "回复开始前，另一台服务器接管了这个会话，请重试。",
@@ -788,16 +788,16 @@
     "schedule": {
       "execution_timeout": "定时任务已达到执行时限，请检查执行进度或延长时限。",
       "model_conflict": "模型设置与该定时任务的运行时不匹配，请改用与运行时对应的模型字段。",
-      "model_required": "该机器人没有默认模型，定时任务需要明确指定模型。请选择模型，或先设置默认模型。",
+      "model_required": "该 Bot 没有默认模型，定时任务需要明确指定模型。请选择模型，或先设置默认模型。",
       "model_unusable": "该模型无法用于定时任务，请选择已启用的对话模型。",
       "not_found": "这个定时任务已不存在，请刷新列表后重新选择。",
       "run_target_conflict": "该定时任务的运行目标、运行时、Agent 与会话设置互相冲突，请调整后重试。",
       "session_mode_unsupported": "定时任务只能接续对话会话或定时任务会话，请选择其他目标会话。"
     },
     "search_provider": {
-      "invalid_provider": "不支持该搜索提供方。",
-      "not_found": "这个搜索服务已不存在，请刷新列表后重新选择。",
-      "type_conflict": "该搜索提供方已完成配置。"
+      "invalid_provider": "不支持该搜索服务商。",
+      "not_found": "这个搜索服务商已不存在，请刷新列表后重新选择。",
+      "type_conflict": "该搜索服务商已完成配置。"
     },
     "session": {
       "agent_locked": "会话已有消息，无法切换 Agent，请新建会话。",
@@ -809,13 +809,13 @@
       "not_found": "会话不存在。"
     },
     "session_runtime": {
-      "abort_failed": "会话已删除，但运行中的任务未能停止，请刷新。",
-      "history_inconsistent": "会话记录保存出错，请刷新后重试。",
+      "abort_failed": "会话已删除，但运行中的任务未能停止，请刷新页面查看活跃任务。",
+      "history_inconsistent": "未能保存会话记录，请刷新后重试。",
       "interrupted": "服务关闭时中断了本次运行，重启后可从已保存的进度继续。",
       "invocation_conflict": "这条消息已用不同内容提交过，请刷新会话查看已保存的内容。",
       "publish_failed": "会话状态更新失败，请稍后再试。",
       "reset_conflict": "会话正忙，请稍后再试。",
-      "reset_unavailable": "当前无法重置会话历史，请联系开发者。",
+      "reset_unavailable": "当前无法重置会话历史。如果持续出现，请联系客服。",
       "session_busy": "这个会话还在处理上一条消息，请稍后再试。",
       "turn_incomplete": "这条消息暂时无法重试，请刷新会话。",
       "turn_not_found": "会话中找不到这条消息，请刷新会话后重试。",
@@ -831,11 +831,11 @@
       "name_invalid": "Skill 的 YAML frontmatter 中需要有效的名称。",
       "name_taken": "已存在同名 Skill，请换一个名称。",
       "not_found": "未找到该技能，请刷新列表后重试。",
-      "registry_read_only": "该 Skill 属于 Registry App，请通过更新或卸载 App 来修改。",
+      "registry_read_only": "该 Skill 来自应用市场中的应用，请在应用管理中更新或卸载。",
       "save_failed": "Skill 保存失败，请重试。"
     },
     "slash": {
-      "attachments_unsupported": "slash 命令不能附带附件，请移除附件后重新发送。",
+      "attachments_unsupported": "斜杠命令不能附带附件，请移除附件后重新发送。",
       "permission_denied": "你没有使用此命令的权限。",
       "requires_websocket": "激活 Skill 需要实时对话连接，请重新连接后再试。",
       "reserved_metadata": "消息中带有保留的 Skill 元数据，客户端不能提交这类数据。",
@@ -847,8 +847,8 @@
       "skill_not_usable": "该 Skill 不能在对话中使用。",
       "skill_syntax_invalid": "请用 /<skill-name> [prompt] 激活 Skill。",
       "too_many_skills": "一条消息里的 Skill 太多，请减少后再试。",
-      "unknown_command": "未知的 slash 命令，发送 /help 可查看可用命令。",
-      "unsupported_in_web": "该 slash 命令不能在 Web 对话中使用。"
+      "unknown_command": "未知的斜杠命令，发送 /help 可查看可用命令。",
+      "unsupported_in_web": "该斜杠命令不能在 Web 对话中使用。"
     },
     "supermarket": {
       "not_found": "这个条目已不在应用市场中，请刷新列表后重试。"
@@ -859,7 +859,7 @@
       "forbidden": "你没有权限处理这条审批请求。",
       "not_found": "找不到这条审批请求。",
       "operation_failed": "审批响应处理失败。",
-      "request_invalid": "审批响应格式无效，请刷新后重试。"
+      "request_invalid": "审批响应格式有误，请刷新后重试。"
     },
     "tools_unavailable": "此会话的 Memoh 工具不可用，请新建会话后重试。",
     "transcription_model": {
@@ -906,7 +906,7 @@
       "git_unavailable": "无法读取 Git 工作目录，请检查工作区后重试。",
       "not_found": "这个工作目录已不存在，请刷新列表后重新选择。",
       "path_already_exists": "该目录已有对应的文件夹，请直接使用已有文件夹，或选择其他目录。",
-      "remote_unsupported_for_agent": "外部智能体会话不能使用远程电脑，请改选原生工作区中的工作目录。"
+      "remote_unsupported_for_agent": "外部 Agent 会话不能使用远程电脑，请改选原生工作区中的工作目录。"
     },
     "workspace": {
       "archive_invalid": "无法解压该文件，请使用有效的 .zip、.tar.gz 或 .tgz 文件。",
@@ -915,26 +915,26 @@
       "display_prepare_failed": "显示环境准备失败，请稍后重试。",
       "image_not_found": "工作区镜像不存在、需要镜像仓库凭据，或名称无效，请检查镜像名称后重试。",
       "image_registry_unavailable": "暂时无法连接镜像仓库，请稍后重试。",
-      "teardown_failed": "移除工作区失败。请重试删除 bot。",
+      "teardown_failed": "移除工作区失败。请重试删除 Bot。",
       "template_bootstrap_failed": "工作区文件初始化失败，请尝试重建工作区。",
       "unreachable": "暂时无法连接工作区，请稍后重试。"
     },
     "workspace_create_failed": "创建工作区失败，请重试。",
-    "workspace_create_request_invalid": "工作区请求无效。",
+    "workspace_create_request_invalid": "工作区请求有误，请检查后重试。",
     "workspace_delete_failed": "删除工作区失败，请重试。",
     "workspace_dependency": {
       "action_unsupported": "该依赖不支持此操作。",
       "busy": "该依赖正在进行其他操作，请稍后再试。",
       "catalog_unavailable": "暂时无法获取依赖目录，请稍后重试。",
       "definition_invalid": "依赖定义未通过校验，请刷新目录后重试。",
-      "definition_unavailable": "本地没有缓存这份依赖定义，请连接 Supermarket 后重试。",
+      "definition_unavailable": "本地没有缓存这份依赖定义，请连接应用市场后重试。",
       "discovery_failed": "暂时无法检查工作区依赖，请重试。",
       "not_found": "该依赖不存在。",
       "operation_failed": "依赖操作失败，请查看日志后重试。",
       "operation_interrupted": "操作未完成就被中断了，请重新执行。",
       "platform_unsupported": "当前工作区平台不支持该依赖。",
       "prerequisites_changed": "确认后，它所需的前置依赖发生了变化，请重新确认此操作。",
-      "request_invalid": "依赖请求无效，请检查后重试。",
+      "request_invalid": "依赖请求有误，请检查后重试。",
       "required": "{dependents} 仍依赖它，请先移除这些依赖。",
       "rollback_unavailable": "没有可回滚的旧版本。",
       "workspace_missing": "尚未创建工作区，请先创建。",
@@ -956,18 +956,18 @@
     "workspace_resource_limits_required": "请填写资源限制。",
     "workspace_resource_limits_save_failed": "保存资源限制失败，请重试。",
     "workspace_restore_failed": "恢复工作区数据失败，请重试。",
-    "workspace_setup_failed": "创建工作区时出错。",
+    "workspace_setup_failed": "未能创建工作区，请重试，或在 Bot 设置中尝试重建。",
     "workspace_setup_timeout": "工作区仍在创建中，请到 Bot 的工作区页面查看。",
     "workspace_snapshot_chain_not_found": "找不到工作区的快照历史。",
     "workspace_snapshot_create_failed": "创建快照失败，请重试。",
     "workspace_snapshot_manager_unavailable": "服务器未配置快照功能。",
-    "workspace_snapshot_request_invalid": "快照请求无效。",
+    "workspace_snapshot_request_invalid": "快照请求有误，请刷新后重试。",
     "workspace_snapshot_rollback_failed": "回滚工作区失败，请重试。",
-    "workspace_snapshot_rollback_request_invalid": "回滚请求无效。",
-    "workspace_snapshot_version_invalid": "快照版本无效。",
+    "workspace_snapshot_rollback_request_invalid": "回滚请求有误，请刷新后重试。",
+    "workspace_snapshot_version_invalid": "快照版本不可用，请重新选择。",
     "workspace_snapshots_load_failed": "加载快照失败，请重试。",
     "workspace_snapshots_unsupported": "当前工作区运行后端不支持快照。",
-    "workspace_snapshotter_mismatch": "快照器与工作区运行后端不匹配。",
+    "workspace_snapshotter_mismatch": "当前工作区类型不支持这种快照方式。请刷新后重试，或联系管理员检查配置。",
     "workspace_start_failed": "启动工作区失败，请重试。",
     "workspace_stop_failed": "停止工作区失败，请重试。",
     "workspace_target": {

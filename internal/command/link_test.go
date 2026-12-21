@@ -40,7 +40,7 @@ func TestLink_MissingCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(result, "provide a link code") {
+	if !strings.Contains(result, "Enter a link code") {
 		t.Fatalf("expected missing-code reply, got: %s", result)
 	}
 }
@@ -118,7 +118,7 @@ func TestLink_NotFoundCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(result, "invalid") {
+	if !strings.Contains(result, "not found") {
 		t.Fatalf("expected not-found reply, got: %s", result)
 	}
 }
@@ -169,7 +169,7 @@ func TestLink_GenericError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(result, "Failed") || !strings.Contains(result, "try again") {
+	if !strings.Contains(result, "Failed") || !strings.Contains(strings.ToLower(result), "try again") {
 		t.Fatalf("expected generic failure reply, got: %s", result)
 	}
 }

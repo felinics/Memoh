@@ -470,13 +470,13 @@ func TestSettingsResultUsesFocusedActions(t *testing.T) {
 		{
 			name:           "acl=allow shows ask action",
 			settings:       settings.Settings{AclDefaultEffect: "allow"},
-			mustHaveLabels: []string{"Reasoning ▸", "Models ▸", "Ask before tools", "Search ▸", "Memory ▸"},
+			mustHaveLabels: []string{"Reasoning ▸", "Models ▸", "Deny by default", "Search ▸", "Memory ▸"},
 			aclArgValue:    "deny",
 		},
 		{
 			name:           "acl=deny shows allow action",
 			settings:       settings.Settings{AclDefaultEffect: "deny"},
-			mustHaveLabels: []string{"Reasoning ▸", "Models ▸", "Allow tools", "Search ▸", "Memory ▸"},
+			mustHaveLabels: []string{"Reasoning ▸", "Models ▸", "Allow by default", "Search ▸", "Memory ▸"},
 			aclArgValue:    "allow",
 		},
 	}
@@ -715,10 +715,10 @@ func TestExecuteWithInput_Access(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(result, "- Channel Identity: `channel-id-1`") {
+	if !strings.Contains(result, "- Channel identity: `channel-id-1`") {
 		t.Errorf("expected code-spanned channel identity, got: %s", result)
 	}
-	if !strings.Contains(result, "- Write Commands: yes") || strings.Contains(result, "`yes`") {
+	if !strings.Contains(result, "- Write commands: yes") || strings.Contains(result, "`yes`") {
 		t.Errorf("expected plain 'yes' write access, got: %s", result)
 	}
 }
@@ -943,7 +943,7 @@ func TestExecute_CommandACLGate(t *testing.T) {
 		if !strings.Contains(result.Text, "don't have access") {
 			t.Errorf("expected no-access reply, got: %s", result.Text)
 		}
-		if strings.Contains(result.Text, "Channel Identity") {
+		if strings.Contains(strings.ToLower(result.Text), "channel identity") {
 			t.Errorf("denied outsider must not see /access config, got: %s", result.Text)
 		}
 	})
@@ -958,7 +958,7 @@ func TestExecute_CommandACLGate(t *testing.T) {
 		if strings.Contains(result.Text, "don't have access") {
 			t.Errorf("chat-allowed caller should reach the command, got: %s", result.Text)
 		}
-		if !strings.Contains(result.Text, "Channel Identity") {
+		if !strings.Contains(result.Text, "Channel identity") {
 			t.Errorf("expected /access output for allowed caller, got: %s", result.Text)
 		}
 	})
@@ -973,7 +973,7 @@ func TestExecute_CommandACLGate(t *testing.T) {
 		if strings.Contains(result.Text, "don't have access") {
 			t.Errorf("owner must always operate the bot, got: %s", result.Text)
 		}
-		if !strings.Contains(result.Text, "Channel Identity") {
+		if !strings.Contains(result.Text, "Channel identity") {
 			t.Errorf("expected /access output for owner, got: %s", result.Text)
 		}
 	})

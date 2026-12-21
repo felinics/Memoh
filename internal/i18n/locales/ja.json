@@ -3,54 +3,54 @@
     "close": "✕ 閉じる",
     "prev": "◀ 前へ",
     "next": "次へ ▶",
-    "providers": "◀ Provider",
-    "modelConfiguration": "⚙ Model構成",
-    "selectProvider": "Providerを選択してください:",
-    "selectModel": "Modelを選択してください:",
-    "currentModel": "現在のModel: {model}",
-    "reasoningLine": "推論: {effort}",
-    "provider": "Provider: {provider}",
-    "providerRange": "Provider: {provider} ({total}件中 {start}～{end})",
+    "providers": "◀ プロバイダー",
+    "modelConfiguration": "⚙ モデル設定",
+    "selectProvider": "プロバイダーを選択してください：",
+    "selectModel": "モデルを選択してください：",
+    "currentModel": "現在のモデル：{model}",
+    "reasoningLine": "推論：{effort}",
+    "provider": "プロバイダー：{provider}",
+    "providerRange": "プロバイダー：{provider}（{total} 件中 {start}〜{end}）",
     "none": "（なし）",
-    "models": "Model",
-    "rangeAll": "全て"
+    "models": "モデル",
+    "rangeAll": "すべて"
   },
   "startWelcome": {
     "title": "👋 こんにちは！",
-    "intro": "メッセージを送ってください。それでは手続きを進めます。",
-    "tip": "ここは新しいですか？ {help} は私に何ができるかを示しています。 {new} はいつでも白紙の状態から始められます。"
+    "intro": "メッセージを送るだけで、すぐに始められます。",
+    "tip": "初めて使う場合は {help} でできることを確認できます。最初からやり直したいときはいつでも {new} を使ってください。"
   },
   "groupCommand": {
-    "telegramTip": "グループでコマンドを手入力する場合は、宛先を明示してください。例: {example}。"
+    "telegramTip": "グループでコマンドを手入力する場合は、宛先を明示してください。例：{example}。"
   },
   "newSession": {
-    "title": "✨新しい{mode}が始まりました。",
+    "title": "✨ 新しい{mode}を開始しました。",
     "modeChat": "チャット",
-    "modeDiscussion": "議論",
-    "modeWithRuntime": "{runtime} の{mode}",
-    "usage": "読めませんでした。チャットには /new を使用し、ディスカッションには /newDiscussion を使用してください。",
-    "agentNotFound": "その名前のAgentは見つかりません。/new <名前> で次のいずれかを指定してください：\n{agents}",
-    "noAgents": "その名前のAgentは見つかりません。このBotには利用できるAgentがまだありません。",
-    "confirmTitle": "⚠️確認/新規",
-    "confirmBody": "これにより、新しい {mode} Sessionが開始され、現在の会話履歴が破棄されます。",
+    "modeDiscussion": "ディスカッション",
+    "modeWithRuntime": "{mode}（{runtime}）",
+    "usage": "入力を認識できませんでした。通常チャットには /new、ディスカッションには /new discuss を使ってください。",
+    "agentNotFound": "その名前の Agent は見つかりません。/new <名前> で次のいずれかを指定してください：\n{agents}",
+    "noAgents": "その名前の Agent は見つかりません。この Bot には利用できる Agent がまだありません。",
+    "confirmTitle": "⚠️ /new の確認",
+    "confirmBody": "現在の会話履歴を消去して、新しい{mode}を開始します。",
     "action": {
-      "confirm": "✅確認",
+      "confirm": "✅ 確認",
       "cancel": "✕ キャンセル"
     },
-    "labelHarness": "Harness",
-    "labelModel": "Model",
+    "labelHarness": "ランタイム",
+    "labelModel": "モデル",
     "labelReasoning": "推論",
-    "labelContext": "コンテクスト",
-    "contextUnit": "Token",
-    "tip": "ヒント: {model} または {reasoning} でいつでも調整できます。"
+    "labelContext": "コンテキスト",
+    "contextUnit": "トークン",
+    "tip": "ヒント：{model} または {reasoning} でいつでも調整できます。"
   },
   "ops": {
-    "template": "⚠️ 現在 {verb} できませんでした。しばらくしてからもう一度試してください。",
+    "template": "⚠️ 現在、{verb}。しばらくしてからもう一度お試しください。",
     "verb": {
-      "completeCommand": "そのコマンドを完了する",
-      "stopReply": "現在の返信を停止します",
-      "startSession": "新しいSessionを開始する",
-      "loadStatus": "ステータスをロードする"
+      "completeCommand": "そのコマンドを完了できませんでした",
+      "stopReply": "現在の返信を停止できませんでした",
+      "startSession": "新しいセッションを開始できませんでした",
+      "loadStatus": "ステータスを読み込めませんでした"
     }
   },
   "cmd": {
@@ -60,26 +60,26 @@
       "yes": "はい",
       "no": "いいえ",
       "none": "（なし）",
-      "unavailable": "(利用不可)",
+      "unavailable": "（利用不可）",
       "error": "エラー",
-      "allowed": "許可された",
-      "denied": "拒否されました",
+      "allowed": "許可",
+      "denied": "拒否",
       "active": "アクティブ",
       "current": "現在",
       "default": "デフォルト",
       "fieldName": "名前",
       "allCommands": "すべてのコマンド ▸",
-      "showingItems": "{total}件中{shown}件を表示しています。",
-      "alreadySet": "{label}はすでに{value}に設定されています。",
-      "changedTo": "✅ {label}を{value}に変更しました。",
-      "fieldCreated": "作成されました",
-      "fieldUpdated": "更新されました",
+      "showingItems": "{total} 件中 {shown} 件を表示しています。",
+      "alreadySet": "{label} はすでに {value} に設定されています。",
+      "changedTo": "✅ {label} を {value} に変更しました。",
+      "fieldCreated": "作成日時",
+      "fieldUpdated": "更新日時",
       "fieldStatus": "状態"
     },
     "session": {
-      "noActive": "この会話のアクティブなSessionが見つかりません。",
-      "unavailable": "Session情報は現在利用できません。",
-      "noneForBot": "このBotのSessionが見つかりませんでした。"
+      "noActive": "この会話に進行中のセッションはありません。",
+      "unavailable": "セッション情報は現在利用できません。",
+      "noneForBot": "この Bot のセッションが見つかりませんでした。"
     },
     "time": {
       "justNow": "ちょうど今",
@@ -93,7 +93,7 @@
       "everyNMinutes": "{n} 分ごと",
       "hourly": "毎時",
       "dailyAt": "毎日 {time}",
-      "weekdayAt": "{time} の {weekday}",
+      "weekdayAt": "毎週{weekday} {time}",
       "weekday": {
         "sunday": "日曜日",
         "monday": "月曜日",
@@ -106,80 +106,80 @@
     },
     "statusValue": {
       "success": "成功",
-      "failed": "失敗した",
+      "failed": "失敗",
       "notChecked": "未チェック",
       "connected": "接続済み",
-      "disconnected": "切断されました",
+      "disconnected": "未接続",
       "inactive": "非アクティブ",
       "pending": "保留中",
       "running": "実行中",
       "sent": "送信済み",
-      "queued": "キューに入れられました",
+      "queued": "待機中",
       "bounced": "バウンス"
     },
     "status": {
-      "title": "🧵 Sessionステータス",
+      "title": "🧵 セッション状態",
       "scopeCurrent": "現在の会話",
-      "scopeLatest": "最新のBotSession",
-      "fieldModel": "Model",
+      "scopeLatest": "最新の Bot セッション",
+      "fieldModel": "モデル",
       "fieldMessages": "メッセージ",
-      "fieldContext": "コンテクスト",
+      "fieldContext": "コンテキスト",
       "fieldCacheHitRate": "キャッシュヒット率",
       "fieldCacheRead": "キャッシュ読み取り",
       "fieldSkills": "Skill"
     },
     "context": {
-      "title": "コンテクスト",
-      "usedWithWindow": "{percent}・{used}・{window}使用",
-      "tokensUsed": "使用される {used} Token",
+      "title": "コンテキスト",
+      "usedWithWindow": "{percent} · {used} / {window} 使用済み",
+      "tokensUsed": "{used} トークン使用済み",
       "agentUnsupported": "このセッションの Agent はコンテキストを自分で管理するため、/context で表示できる内容はありません。",
       "fieldCacheHit": "キャッシュヒット"
     },
     "access": {
       "title": "アクセス",
-      "fieldBotRole": "Botの役割",
+      "fieldBotRole": "Bot の役割",
       "fieldWriteCommands": "書き込みコマンド",
       "fieldChannel": "チャネル",
       "fieldConversationType": "会話の種類",
-      "fieldChannelIdentity": "チャネルのアイデンティティ",
-      "fieldLinkedUser": "リンクされたユーザー",
-      "fieldConversationID": "会話ID",
-      "fieldThreadID": "Thread ID",
-      "fieldRouteID": "ルートID",
-      "fieldSessionID": "SessionID",
-      "fieldChatACL": "チャットACL"
+      "fieldChannelIdentity": "チャネル ID",
+      "fieldLinkedUser": "連携ユーザー",
+      "fieldConversationID": "会話 ID",
+      "fieldThreadID": "スレッド ID",
+      "fieldRouteID": "ルート ID",
+      "fieldSessionID": "セッション ID",
+      "fieldChatACL": "チャット権限"
     },
     "link": {
-      "usage": "使い方: /link<code>— このアカウントを Memoh ユーザーに接続します。",
-      "missingCode": "リンク コードを入力してください: /link<code>",
-      "success": "接続されました。このアカウントは Memoh ユーザーにリンクされ、Botの権限を継承します。",
-      "notFound": "そのリンク コードは無効です。",
-      "expired": "そのリンク コードの有効期限が切れています。 Memoh 設定で新しいものを生成します。",
-      "consumed": "そのリンク コードはすでに使用されています。",
-      "noIdentity": "リンクできません: チャネル ID がありません。",
-      "unavailable": "現在、アカウントのリンクは利用できません。",
-      "failed": "このアカウントをリンクできませんでした。もう一度試してください。"
+      "usage": "使い方：/link <code> — このアカウントを Memoh ユーザーに連携します。",
+      "missingCode": "リンクコードを入力してください：/link <code>",
+      "success": "連携しました。このアカウントは Memoh ユーザーに連携され、Bot の権限を継承します。",
+      "notFound": "リンクコードが見つかりません。コードを確認して、もう一度お試しください。",
+      "expired": "そのリンクコードは期限切れです。Memoh の設定で新しいコードを発行してください。",
+      "consumed": "そのリンクコードはすでに使用されています。",
+      "noIdentity": "連携できません：チャネル ID が見つかりません。",
+      "unavailable": "現在、アカウント連携は利用できません。",
+      "failed": "このアカウントを連携できませんでした。もう一度お試しください。"
     },
     "help": {
       "availableCommands": "利用可能なコマンド",
       "top": {
         "help": "このヘルプを表示する",
         "start": "ウェルカムメッセージを表示する",
-        "new": "新しい会話を始める（Agent名を続けて指定可）",
-        "stop": "現在の返信を停止します",
-        "approve": "最新のまたは指定された保留中のTool呼び出しを承認します",
-        "reject": "最新または指定された保留中のTool呼び出しを拒否します"
+        "new": "新しい会話を始める（Agent 名を続けて指定可）",
+        "stop": "現在の返信を停止する",
+        "approve": "最新または指定した保留中のツール呼び出しを承認する",
+        "reject": "最新または指定した保留中のツール呼び出しを拒否する"
       },
       "globalHint": "上のコマンドをタップすると実行できます。",
       "runForDetails": "詳細については、{command} を実行してください。",
-      "summaryLabel": "まとめ：",
+      "summaryLabel": "説明：",
       "usageLabel": "使い方：",
-      "siblingActionsLabel": "兄弟アクションを参照",
-      "chooseAction": "アクションを選択してください:",
+      "siblingActionsLabel": "同じグループの操作：",
+      "chooseAction": "操作を選択してください：",
       "backToGroup": "◀ {group}",
       "actions": {
         "schedule": {
-          "list": "すべてのスケジュールをリストする",
+          "list": "すべてのスケジュールを一覧表示する",
           "get": "スケジュールの詳細を取得する",
           "create": "スケジュールを作成する",
           "update": "スケジュールを更新する",
@@ -188,122 +188,122 @@
           "disable": "スケジュールを無効にする"
         },
         "mcp": {
-          "list": "すべてリストするMCP接続",
-          "get": "得るMCP接続の詳細",
-          "delete": "を削除しますMCP繋がり"
+          "list": "MCP 接続を一覧表示する",
+          "get": "MCP 接続の詳細を表示する",
+          "delete": "MCP 接続を削除する"
         },
         "settings": {
           "get": "現在の設定を表示する",
           "update": "設定を更新する",
-          "language": "コマンドを表示または設定するUIlanguage"
+          "language": "コマンド UI の言語を表示・変更する"
         },
         "language": {
-          "show": "コマンドを表示または設定するUIlanguage",
-          "set": "コマンドを設定するUIlanguage"
+          "show": "コマンド UI の言語を表示・変更する",
+          "set": "コマンド UI の言語を変更する"
         },
         "model": {
-          "list": "利用可能なチャット Modelをリストする",
-          "current": "現在のチャット Modelを表示する",
-          "set": "チャットModelを設定する"
+          "list": "利用可能なチャットモデルを一覧表示する",
+          "current": "現在のチャットモデルを表示する",
+          "set": "チャットモデルを設定する"
         },
         "reasoning": {
-          "show": "推論レベルを表示し、新しい推論レベルを選択します",
+          "show": "現在の推論レベルを表示して切り替える",
           "set": "推論レベルを設定する"
         },
         "memory": {
-          "status": "Memoryがオンかどうかを表示する",
-          "on": "このBotのMemoryをオンにする",
-          "off": "このBotのMemoryをオフにする"
+          "status": "メモリのオン／オフを確認する",
+          "on": "この Bot のメモリをオンにする",
+          "off": "この Bot のメモリをオフにする"
         },
         "search": {
-          "list": "すべての検索Providerをリストする",
-          "current": "現在の検索Providerを表示する",
-          "set": "このBotの検索Providerを設定します"
+          "list": "検索プロバイダーを一覧表示する",
+          "current": "現在の検索プロバイダーを表示する",
+          "set": "この Bot の検索プロバイダーを設定する"
         },
         "usage": {
-          "summary": "Token使用量の概要",
-          "by-model": "Modelごとにグループ化されたTokenの使用状況"
+          "summary": "トークン使用量の概要を表示する",
+          "by-model": "モデル別のトークン使用量を表示する"
         },
         "skill": {
-          "list": "すべてのSkillをリストする"
+          "list": "Skill を一覧表示する"
         },
         "fs": {
-          "list": "Workspace 内のファイルを一覧表示する",
-          "read": "Workspace 内のファイルを読み取る"
+          "list": "ワークスペース内のファイルを一覧表示する",
+          "read": "ワークスペース内のファイルを読み取る"
         },
         "status": {
-          "show": "現在のSessionのステータスを表示する",
-          "latest": "このBotの最新のSession ステータスを表示します"
+          "show": "現在のセッション状態を表示する",
+          "latest": "この Bot の最新セッション状態を表示する"
         },
         "context": {
-          "show": "現在のSessionのコンテキスト ウィンドウの使用状況を表示する"
+          "show": "現在のセッションのコンテキスト使用状況を表示する"
         },
         "access": {
-          "show": "現在の ID の表示、書き込みアクセス、チャットACLコンテクスト"
+          "show": "現在のアカウント情報と権限を表示する"
         }
       }
     },
     "settings": {
       "title": "⚙️ Botの設定",
       "fieldReasoning": "推論",
-      "fieldAclDefault": "ACLデフォルト",
-      "fieldChatModel": "チャットModel",
-      "fieldSearchProvider": "検索Provider",
-      "fieldMemory": "Memory",
-      "fieldCommandLanguage": "コマンドUIの言語",
-      "aclDeny": "拒否 — Toolは実行前に尋ねます",
-      "aclAllow": "許可 — Toolは何も要求せずに実行されます",
+      "fieldAclDefault": "デフォルトのアクセス方針",
+      "fieldChatModel": "チャットモデル",
+      "fieldSearchProvider": "検索プロバイダー",
+      "fieldMemory": "メモリ",
+      "fieldCommandLanguage": "コマンド UI の言語",
+      "aclDeny": "deny — 許可リスト外のチャットを拒否",
+      "aclAllow": "allow — 既定ですべてのチャットを許可",
       "section": {
         "reasoning": "推論 ▸",
-        "models": "Model ▸",
+        "models": "モデル ▸",
         "search": "検索 ▸",
-        "memory": "記憶 ▸",
+        "memory": "メモリ ▸",
         "language": "言語 ▸"
       },
       "action": {
-        "aclAsk": "Toolの前に質問する",
-        "aclAllow": "Toolを許可する"
+        "aclAsk": "デフォルトで拒否",
+        "aclAllow": "デフォルトで許可"
       },
-      "langPickerTitle": "コマンドUIの言語",
-      "langCurrent": "現在: {label}",
+      "langPickerTitle": "コマンド UI の言語",
+      "langCurrent": "現在：{label}",
       "langAuto": "自動",
-      "langEn": "英語",
+      "langEn": "English",
       "langZh": "中文",
       "missingValue": "{option} の値が欠落しています。\n\n{usage}",
-      "unknownOption": "不明なオプション: {option}\n\n{usage}",
+      "unknownOption": "不明なオプション：{option}\n\n{usage}",
       "unknownLanguage": "不明な言語 {value}。auto、en、zh、ja から選んでください。",
       "unavailable": "現在設定は利用できません。",
-      "updateUsage": "使い方: /settings update [options]\n\nOptions:\n- --acl_default_effect <allow|deny>\n- --reasoning_effort <disable|low|medium|high|xhigh>\n- --chat_model_id <id>\n\n(Command UI language: /settings language <auto|en|zh|ja>)",
+      "updateUsage": "使い方：/settings update [options]\n\nオプション：\n- --acl_default_effect <allow|deny>\n- --reasoning_effort <disable|low|medium|high|xhigh>\n- --chat_model_id <id>\n\n（コマンド UI の言語：/settings language <auto|en|zh|ja>）",
       "langJa": "日本語"
     },
     "language": {
-      "setUsage": "使い方: /language <auto|en|zh|ja>"
+      "setUsage": "使い方：/language <auto|en|zh|ja>"
     },
     "model": {
-      "title": "チャットModel",
-      "currentTitle": "現行Model",
-      "sessionCurrent": "このセッションの Model：{model}",
-      "byProvider": "Provider別:",
-      "fieldProvider": "Provider",
-      "unavailable": "現在Modelは入手できません。",
-      "listChanged": "Model リストが変更されました - /model を再度開いて選択します。",
-      "setUsage": "使い方: /Modelセット<model_id> | <provider_name> <model_name>",
-      "agentUnsupported": "このセッションの Agent は Agent 内で Model を切り替えます。Web のチャットで切り替えてください。",
-      "noneUnderProvider": "Provider {provider} にはチャット Modelがありません。 {command} を実行してすべてのProviderを表示します。",
-      "empty": "チャットModelはまだありません。\n\nWeb ダッシュボードにModelを追加します。",
-      "notFound": "{name} という名前のModelはありません。 {command} を実行して、利用可能なものを確認します。",
-      "notFoundUnderProvider": "Provider {provider} に {name} という名前のModelはありません。 {command} を実行して、利用可能なものを確認します。",
-      "ambiguous": "Model {name} はあいまいです。Model ID またはProvider修飾名 ({candidates}) を使用してください。",
-      "idRequired": "Model識別子は必須です。",
-      "serviceUnavailable": "現在Modelサービスはご利用いただけません。",
+      "title": "チャットモデル",
+      "currentTitle": "現在のモデル",
+      "sessionCurrent": "このセッションのモデル：{model}",
+      "byProvider": "プロバイダー別：",
+      "fieldProvider": "プロバイダー",
+      "unavailable": "現在モデルは利用できません。",
+      "listChanged": "モデル一覧が更新されました。/model を開き直して選び直してください。",
+      "setUsage": "使い方：/model set <model_id> | <provider_name> <model_name>",
+      "agentUnsupported": "このセッションの Agent は Agent 内でモデルを切り替えます。Web のチャットで切り替えてください。",
+      "noneUnderProvider": "プロバイダー {provider} に利用できるチャットモデルがありません。{command} ですべてのプロバイダーを確認してください。",
+      "empty": "チャットモデルがまだありません。\n\nWeb ダッシュボードでモデルを追加してください。",
+      "notFound": "{name} という名前のモデルが見つかりません。{command} で利用可能なモデルを確認してください。",
+      "notFoundUnderProvider": "プロバイダー {provider} に {name} という名前のモデルが見つかりません。{command} で利用可能なモデルを確認してください。",
+      "ambiguous": "モデル {name} は複数該当します。モデル ID またはプロバイダー名付き（{candidates}）で指定してください。",
+      "idRequired": "モデル ID を指定してください。",
+      "serviceUnavailable": "現在モデルサービスを利用できません。",
       "marker": {
         "chat": "チャット"
       }
     },
     "memory": {
-      "label": "Memory",
-      "unavailable": "現在Memoryが利用できません。",
-      "status": "Memory: {state}",
+      "label": "メモリ",
+      "unavailable": "現在メモリ機能を利用できません。",
+      "status": "メモリ：{state}",
       "hintOn": "{command} でオンにできます。",
       "hintOff": "{command} でオフにできます。",
       "action": {
@@ -312,84 +312,84 @@
       }
     },
     "search": {
-      "title": "検索Provider",
-      "label": "検索Provider",
+      "title": "検索プロバイダー",
+      "label": "検索プロバイダー",
       "unavailable": "現在、検索は利用できません。",
-      "empty": "検索Providerはまだありません。\n\n検索Providerを使用すると、Botは Web 上で情報を検索できます。 Web ダッシュボードに 1 つ追加します。",
-      "noneSet": "検索Providerが設定されていません。 {list} でオプションを確認し、{set} でいずれかを選択します。",
-      "active": "アクティブな検索Provider: {name}",
-      "setUsage": "使い方: /検索セット<name>",
-      "notFound": "{name} という名前の検索Providerはありません。 {command} のオプションを参照してください。"
+      "empty": "検索プロバイダーがまだ設定されていません。\n\n検索プロバイダーを設定すると、Bot が Web 上の情報を検索できるようになります。Web ダッシュボードから追加してください。",
+      "noneSet": "検索プロバイダーが設定されていません。{list} で候補を確認し、{set} で選択してください。",
+      "active": "現在の検索プロバイダー：{name}",
+      "setUsage": "使い方：/search set <name>",
+      "notFound": "{name} という名前の検索プロバイダーが見つかりません。{command} で候補を確認してください。"
     },
     "skill": {
       "title": "Skill",
-      "unavailable": "このBotではSkillを使用できません。",
-      "empty": "まだSkillはありません。\n\nSkillは、Botが呼び出すことができる再利用可能なToolです。それらを Web ダッシュボードに追加します。",
-      "activateHint": "Skillを有効化: `/<skill-name> [プロンプト]`"
+      "unavailable": "この Bot では Skill を使用できません。",
+      "empty": "まだ Skill がありません。\n\nSkill は Bot が呼び出せる再利用可能なツールです。Web ダッシュボードから追加してください。",
+      "activateHint": "Skill を有効化：`/<skill-name> [プロンプト]`"
     },
     "schedule": {
       "title": "スケジュール",
-      "paused": "一時停止した",
+      "paused": "一時停止",
       "back": "◀ スケジュール",
       "empty": "まだスケジュールはありません。\n\nスケジュールは定期的なタイマーでコマンドを実行します。たとえば、次のように作成します。\n{command}",
-      "getUsage": "使い方: {command}",
-      "createUsage": "使い方: /schedule create<name> <pattern> <command>例：/schedule create daily-report \"0 9 * * *\" \"日報送信\"",
-      "updateUsage": "使い方: /スケジュール更新<name>[--パターン P] [--コマンド C]",
-      "deleteUsage": "使い方: /スケジュール削除<name>",
-      "enableUsage": "使い方: /schedule を有効にする<name>",
-      "disableUsage": "使い方: /スケジュールを無効にする<name>",
+      "getUsage": "使い方：{command}",
+      "createUsage": "使い方：/schedule create <name> <pattern> <command>\n例：/schedule create daily-report \"0 9 * * *\" \"日報を送信\"",
+      "updateUsage": "使い方：/schedule update <name> [--pattern P] [--command C]",
+      "deleteUsage": "使い方：/schedule delete <name>",
+      "enableUsage": "使い方：/schedule enable <name>",
+      "disableUsage": "使い方：/schedule disable <name>",
       "fieldDescription": "説明",
       "fieldSchedule": "スケジュール",
-      "fieldCommand": "指示",
-      "fieldRuns": "走る",
+      "fieldCommand": "コマンド",
+      "fieldRuns": "実行回数",
       "runsOf": "{current}/{max}",
-      "notFound": "{name} という名前のスケジュールはありません。 {command} のスケジュールを参照してください。",
-      "created": "✅ スケジュール {name} が作成されました。\n\n- 実行: {runs}\n- コマンド: {command}",
+      "notFound": "{name} という名前のスケジュールが見つかりません。{command} で一覧を確認してください。",
+      "created": "✅ スケジュール {name} を作成しました。\n\n- 実行間隔：{runs}\n- コマンド：{command}",
       "updated": "✅ スケジュール {name} が更新されました。",
       "deleted": "✅ スケジュール {name} が削除されました。",
       "enabled": "✅ スケジュール {name} が有効になりました。",
       "pausedDone": "✅ スケジュール {name} が一時停止されました。"
     },
     "mcp": {
-      "title": "MCP接続",
-      "empty": "いいえMCP接続はまだです。MCP接続により、外部ServerからBotに追加のToolが提供されます。 Web ダッシュボードに 1 つ追加します。",
-      "getUsage": "使い方: {command}",
-      "deleteUsage": "使い方: /mcp 削除<name>",
+      "title": "MCP 接続",
+      "empty": "まだ MCP 接続がありません。\n\nMCP 接続を追加すると、Bot が外部サーバーのツールを利用できるようになります。Web ダッシュボードから追加してください。",
+      "getUsage": "使い方：{command}",
+      "deleteUsage": "使い方：/mcp delete <name>",
       "fieldReason": "理由",
       "fieldType": "タイプ",
       "fieldActive": "アクティブ",
       "fieldAuth": "認証",
-      "fieldTools": "Tool",
+      "fieldTools": "ツール",
       "back": "◀ MCP",
-      "notFound": "{name} という名前の MCP 接続がありません。 {command} との接続を参照してください。",
+      "notFound": "{name} という名前の MCP 接続が見つかりません。{command} で一覧を確認してください。",
       "deleted": "✅ MCP 接続 {name} が削除されました。"
     },
     "usage": {
-      "unavailable": "現在、Tokenの使用は利用できません。",
-      "empty": "Tokenの使用量はまだ記録されていません。\n\nBotがメッセージに応答した後、使用状況がここに表示されます。",
-      "range24h": "24時間",
-      "range7d": "7日間",
-      "range30d": "30日",
-      "rangeAll": "ずっと",
-      "summaryTitle": "Tokenの使用状況 ({range})",
-      "byModelTitle": "Model別のToken使用量 ({range})",
+      "unavailable": "現在、トークン使用量を取得できません。",
+      "empty": "トークン使用量はまだ記録されていません。\n\nBot がメッセージに応答すると、使用状況がここに表示されます。",
+      "range24h": "24 時間",
+      "range7d": "7 日間",
+      "range30d": "30 日間",
+      "rangeAll": "全期間",
+      "summaryTitle": "トークン使用量（{range}）",
+      "byModelTitle": "モデル別のトークン使用量（{range}）",
       "bucketChat": "チャット",
       "bucketDiscuss": "ディスカッション",
       "bucketSchedule": "スケジュール",
       "inOut": "{in} 入力 · {out} 出力",
       "total": "合計",
-      "otherModels": "その他のModel"
+      "otherModels": "その他のモデル"
     },
     "fs": {
-      "unavailable": "ファイル Browserは現在利用できません。",
+      "unavailable": "ファイルブラウザーは現在利用できません。",
       "emptyDir": "ディレクトリ {path} は空です。",
-      "readUsage": "使い方: /fs 読み取り<path>",
-      "emptyFile": "(空のファイル)",
-      "truncated": "最初の 2000 文字を表示します。ウェブを利用するUIファイル全体の場合。"
+      "readUsage": "使い方：/fs read <path>",
+      "emptyFile": "（空のファイル）",
+      "truncated": "最初の 2000 文字のみ表示しています。全文は Web UI で確認できます。"
     },
     "toolApproval": {
       "unavailable": "⚠️ 現在、ここでは承認を取得できません。",
-      "parseFailed": "それは読めませんでした。 /approve または /reject を使用してリクエストに返信するか、ボタンをタップします。"
+      "parseFailed": "入力を認識できませんでした。承認リクエストに /approve または /reject で返信するか、ボタンを押してください。"
     },
     "userInput": {
       "forbidden": "この質問に回答する権限がありません。",
@@ -423,62 +423,62 @@
       "customNotAllowed": "この質問では自由回答を使用できません。"
     },
     "fallback": {
-      "switch": "{command}で切り替えます。",
+      "switch": "{command} で切り替えます。",
       "pick": "{command} で選択します。",
-      "toggle": "トグル:{commands}",
-      "open": "開く:{commands}",
-      "details": "詳細については、{command} を参照してください。",
-      "range": "タイムウィンドウ: {command} (プリセット: {presets})。",
-      "menu": "または、{command} を直接入力します。"
+      "toggle": "切り替え：{commands}",
+      "open": "操作：{commands}",
+      "details": "{command} で詳細を確認できます。",
+      "range": "期間：{command}（プリセット：{presets}）。",
+      "menu": "または {command} を直接入力してください。"
     },
     "reasoning": {
       "header": "🧠 推論",
-      "current": "現在: {level}",
-      "choosePrompt": "努力が増えると、より慎重に考えることになりますが、応答は遅くなります。レベルを選択してください:",
-      "setUsage": "使い方: /reasoning set <{levels}>",
+      "current": "現在：{level}",
+      "choosePrompt": "推論レベルが高いほど深く考えますが、応答は遅くなります。レベルを選択してください：",
+      "setUsage": "使い方：/reasoning set <{levels}>",
       "unavailable": "推論は現在利用できません。",
       "unsupported": "現在のモデルは推論に対応していません。",
       "uncontrollable": "現在のモデルは常に推論を行い、調整可能な推論設定はありません。",
       "agentUnsupported": "このセッションの Agent は Agent 内で推論レベルを設定します。Web のチャットで切り替えてください。",
-      "unknownLevel": "不明なレベル {level} —— 利用可能なレベル: {levels}。"
+      "unknownLevel": "不明なレベル {level} — 利用可能なレベル：{levels}。"
     },
     "error": {
-      "unknownCommand": "不明なコマンド {command}。 {help} を実行して利用可能なものを確認するか、先頭のスラッシュを付けずに再送信して通常のメッセージとして送信します。",
-      "unknownCommandShort": "不明なコマンド {command}。 {help} を実行してすべてのコマンドを表示します。",
-      "unknownAction": "{command} に対する不明なアクション {action}。 {help} を実行してその動作を確認します。",
-      "ownerOnly": "⚠️ {command} を実行できるのはBot所有者のみです。通常通りチャットできます。あなたが所有者の場合は、先に Memoh の Web 画面で「プロフィール → 連携済みアカウント」からリンクコードを取得し、ここで {link} <コード> を送信してください。",
-      "noAccess": "⚠️ あなたにはこのBotへのアクセス権がありません。",
-      "accessDeniedHint": "⚠️ このBotとはまだチャットできません。あなたが所有者の場合は、Memoh の Web 画面で「プロフィール → 連携済みアカウント」からリンクコードを取得し、ここで {link} <コード> を送信してアカウントを連携してください。",
-      "accessDeniedManager": "⚠️ このBotを管理できますが、このチャネル ID ではチャットが無効になっています。管理コマンドは引き続き機能します。この ID が通常のメッセージを送信する必要がある場合は、Bot所有者にチャットを有効にするよう依頼してください。",
+      "unknownCommand": "不明なコマンド {command} です。{help} で利用できるコマンドを確認するか、先頭のスラッシュを外して通常のメッセージとして送信してください。",
+      "unknownCommandShort": "不明なコマンド {command} です。{help} ですべてのコマンドを表示できます。",
+      "unknownAction": "{command} に {action} という操作はありません。{help} で利用できる操作を確認してください。",
+      "ownerOnly": "⚠️ {command} を実行できるのは Bot 所有者のみです。通常のチャットはそのまま利用できます。所有者の場合は、先に Memoh の Web 画面「プロフィール → 連携済みアカウント」でリンクコードを取得し、ここで {link} <コード> を送信してください。",
+      "noAccess": "⚠️ この Bot へのアクセス権限がありません。",
+      "accessDeniedHint": "⚠️ まだこの Bot とチャットできません。所有者の場合は、Memoh の Web 画面「プロフィール → 連携済みアカウント」でリンクコードを取得し、ここで {link} <コード> を送信して連携してください。",
+      "accessDeniedManager": "⚠️ この Bot を管理できますが、このチャネルアカウントではチャットが無効になっています。管理コマンドは引き続き利用できます。通常のメッセージを送信する必要がある場合は、Bot 所有者にチャットを有効にするよう依頼してください。",
       "generic": "⚠️ 現在 {command} を完了できませんでした。しばらくしてからもう一度試してください。",
-      "genericNoResource": "⚠️何か問題が発生しました。しばらくしてからもう一度試してください。",
-      "runToSeeList": "{command} を実行して、利用可能なものを確認します。"
+      "genericNoResource": "⚠️ 現在処理を完了できませんでした。しばらくしてからもう一度お試しください。",
+      "runToSeeList": " {command} で一覧を確認できます。"
     }
   },
   "queue": {
-    "steerAccepted": "Steer をキューに追加しました。"
+    "steerAccepted": "追加の指示をキューに入れました。"
   },
   "menu": {
     "start": "ウェルカムメッセージを表示する",
     "help": "使用可能なコマンドを表示する",
     "new": "新しい会話を開始する",
-    "stop": "現在の返信を停止します",
-    "status": "Sessionステータスを表示",
-    "context": "コンテキストウィンドウの使い方を表示する",
-    "model": "チャットModelを切り替える",
+    "stop": "現在の返信を停止する",
+    "status": "セッション状態を表示",
+    "context": "コンテキスト使用量を表示",
+    "model": "チャットモデルを切り替える",
     "reasoning": "推論レベルを設定する",
-    "settings": "Bot設定の表示と更新",
-    "language": "コマンドUIの言語を変更",
-    "memory": "Memoryのオン／オフを切り替える",
-    "search": "検索Providerを選択する",
-    "schedule": "スケジュールされたタスクを管理する",
-    "mcp": "管理MCP接続",
-    "usage": "Tokenの使用状況を表示する",
-    "skill": "BotのSkillを表示する",
-    "fs": "Workspace のファイルを参照する",
-    "access": "ID と権限を検査する",
+    "settings": "Bot 設定を表示・変更",
+    "language": "コマンド UI の言語を変更",
+    "memory": "メモリのオン／オフを切り替える",
+    "search": "検索プロバイダーを選択",
+    "schedule": "定期実行を管理",
+    "mcp": "MCP 接続を管理",
+    "usage": "トークン使用量を表示",
+    "skill": "Bot の Skill を表示",
+    "fs": "ワークスペースのファイルを参照",
+    "access": "アカウント情報と権限を確認",
     "queue": "入力をキューに追加",
-    "steer": "現在の応答を Steer"
+    "steer": "現在の応答に追加の指示を送る"
   },
   "errors": {
     "acp": {
@@ -506,20 +506,20 @@
     "acp_attachment_invalid": "添付ファイルは無効です。もう一度添付してください。",
     "acp_attachment_unavailable": "外部Agentが添付ファイルにアクセスできません。もう一度添付してください。",
     "acp_discuss_unsupported": "この外部Agentはディスカッションモードでは実行できません。",
-    "acp_display_args_invalid": "外部Agentの表示引数が無効です。",
+    "acp_display_args_invalid": "外部 Agent の表示引数が正しくありません。設定を確認して、もう一度お試しください。",
     "acp_image_input_unsupported": "この外部Agentは添付画像を読み取れません。",
-    "acp_project_mode_invalid": "外部Agentのプロジェクトモードが無効です。",
+    "acp_project_mode_invalid": "外部 Agent のプロジェクトモードが正しくありません。設定を確認して、もう一度お試しください。",
     "acp_project_path_invalid": "外部Agentのプロジェクトパスは絶対パスである必要があります。",
-    "acp_runtime_busy": "外部Agent runtimeはこのSessionの前のターンを処理中です。",
-    "acp_runtime_owner_missing": "この外部Agent Sessionには実行所有者がありません。新しいSessionを開始してください。",
-    "acp_runtime_start_failed": "外部Agent runtimeの起動に失敗しました。",
+    "acp_runtime_busy": "外部 Agent はこのセッションの前の応答を処理中です。",
+    "acp_runtime_owner_missing": "この外部 Agent セッションは再開できません。新しいセッションを開始してください。",
+    "acp_runtime_start_failed": "外部 Agent ランタイムの起動に失敗しました。設定を確認してもう一度お試しください。",
     "agent": {
-      "chat_model_not_configured": "チャットモデルが選択されていません。Bot 設定 →「一般的な」でデフォルトのチャットモデルを設定してから、もう一度お試しください。",
+      "chat_model_not_configured": "チャットモデルが選択されていません。Bot 設定 →「モデル」でデフォルトのチャットモデルを設定してから、もう一度お試しください。",
       "empty_response": "モデルが空の応答を返しました。もう一度お試しください。",
       "provider_auth_failed": "モデルプロバイダーが認証情報を拒否しました。プロバイダーの API キーを確認してください。",
       "provider_overloaded": "モデルプロバイダーは現在利用できないか、過負荷の状態です。しばらくしてからもう一度お試しください。",
       "provider_permission_denied": "モデルプロバイダーがこのモデルまたはリソースへのアクセスを拒否しました。プロバイダーのアカウントがこのモデルを利用できるか確認してください。",
-      "provider_quota_exhausted": "モデルプロバイダーのアカウントに残高またはクォータが残っていません。",
+      "provider_quota_exhausted": "モデルプロバイダーのアカウントに残高またはクォータがありません。残高をチャージするか別のモデルに切り替えてください。",
       "provider_rate_limited": "モデルプロバイダーのレート制限に達しました。少し待ってから送信してください。",
       "provider_request_rejected": "モデルプロバイダーがリクエストを拒否しました。モデル設定を確認するか、別のモデルをお試しください。",
       "provider_unreachable": "Memoh からモデルプロバイダーに接続できませんでした。プロバイダーのアドレスとサービスが稼働中か確認してください。",
@@ -535,7 +535,7 @@
       "not_ready": "アカウントを接続してから Bot を作成してください。"
     },
     "agent_credential": {
-      "encryption_unavailable": "この Server では Agent アカウントの保存が設定されていません。",
+      "encryption_unavailable": "このサーバーでは Agent アカウントの保存が設定されていません。",
       "forbidden": "この Agent アカウントを使用する権限がありません。",
       "incompatible": "このアカウントは選択した Agent では使用できません。",
       "materialization_failed": "Agent アカウントを準備できませんでした。もう一度お試しください。",
@@ -546,7 +546,7 @@
       "runtime_busy": "現在の応答が完了してから Agent アカウントを切り替えてください。",
       "usage_unavailable": "利用上限を取得できませんでした。しばらくしてからもう一度お試しください。"
     },
-    "agent_dependency_missing": "{dep_id} はこの Workspace にインストールされていません。Bot の「依存関係」からインストールするか、実行中のインストールの完了を待ってから、メッセージを再送してください。",
+    "agent_dependency_missing": "{dep_id} はこのワークスペースにインストールされていません。Bot の「依存関係」からインストールするか、実行中のインストールの完了を待ってから、メッセージを再送してください。",
     "app": {
       "busy": "このアプリの別の操作が進行中です。",
       "dependencies_unavailable": "このサーバーではワークスペース依存関係サービスが利用できないため、アプリは依存関係を管理できません。管理者に連絡してください。",
@@ -554,7 +554,7 @@
       "operation_failed": "アプリの操作に失敗しました。",
       "operation_timeout": "アプリの操作がタイムアウトしました。アプリの状態を確認してからもう一度お試しください。",
       "prerequisite_failed": "前提となる依存関係のインストールに失敗しました。先にその依存関係を解決してから再試行してください。",
-      "request_invalid": "アプリのリクエストが無効です。"
+      "request_invalid": "アプリのリクエストが正しくありません。内容を確認して、もう一度お試しください。"
     },
     "auth": {
       "account_inactive": "このアカウントは無効になっています。管理者にお問い合わせください。",
@@ -564,7 +564,7 @@
       "create_request_deleted": "この Bot は削除中です。戻って新しく作成してください。",
       "name_invalid": "名前は小文字、数字、ハイフンの 2〜63 文字で、先頭は英字または数字にしてください。一部の名前は予約されています。",
       "name_taken": "この名前はすでに使用されています。",
-      "not_found": "このボットは存在しなくなりました。ボット一覧に戻って選び直してください。"
+      "not_found": "この Bot は存在しません。Bot 一覧に戻って選び直してください。"
     },
     "bot_access": {
       "grant_exists": "このメンバーにはすでにアクセス権があります。メンバー一覧から権限を変更してください。",
@@ -572,7 +572,7 @@
     },
     "bot_agent": {
       "default_in_use": "別のデフォルト Agent を選択してから、この Agent を無効化または削除してください。",
-      "invalid_metadata": "Agent の設定が無効です。",
+      "invalid_metadata": "Agent の設定が正しくありません。設定を確認して、もう一度お試しください。",
       "invalid_runtime": "この Agent ランタイムには対応していません。",
       "name_taken": "この Bot には同じ名前の Agent が既にあります。",
       "not_found": "この Agent は存在しません。",
@@ -582,7 +582,7 @@
     "bot_backup": {
       "bundle_invalid": "バックアップファイルが破損しているか、非対応のバージョンです。"
     },
-    "bot_ready_update_failed": "Workspace の作成後に Bot を読み込めませんでした。ページを更新してください。",
+    "bot_ready_update_failed": "ワークスペースの作成後に Bot を読み込めませんでした。ページを更新してください。",
     "browser": {
       "session_not_found": "このブラウザセッションは期限切れか終了しています。新しく開いてください。"
     },
@@ -596,11 +596,11 @@
     },
     "channel": {
       "binding_required": "受信者はまだこのチャンネルを連携していません。",
-      "config_not_found": "このボットにはまだこのチャンネルが設定されていません。先に設定してからやり直してください。",
+      "config_not_found": "この Bot にはまだこのチャンネルが設定されていません。先に設定してからやり直してください。",
       "enable_failed": "チャンネルを有効にできませんでした。認証情報を確認して再試行してください。",
       "identity_config_not_found": "このチャンネルはまだ設定されていません。先に設定してからやり直してください。",
-      "runtime_unavailable": "Channel サービスに接続できません。しばらくしてからもう一度お試しください。",
-      "verification_failed": "プラットフォーム設定を検証できませんでした。認証情報を確認して、もう一度お試しください。",
+      "runtime_unavailable": "チャンネルサービスに接続できません。しばらくしてからもう一度お試しください。",
+      "verification_failed": "チャンネル設定を検証できませんでした。認証情報を確認して、もう一度お試しください。",
       "webhook_endpoint_invalid": "ポート、認証情報、クエリ、フラグメントを含まない公開 HTTPS URL を指定してください。パスはこのチャンネルに表示される webhook パスにしてください。"
     },
     "channel_route": {
@@ -610,7 +610,7 @@
       "message_empty": "メッセージを入力するか、ファイルを添付してください。"
     },
     "compaction": {
-      "model_unavailable": "圧縮Modelを利用できません。有効でコンテキストウィンドウが宣言されたチャットModelを選択してください。"
+      "model_unavailable": "圧縮モデルを利用できません。有効でコンテキストウィンドウが宣言されたチャットモデルを選択してください。"
     },
     "connector": {
       "conflict": "このコネクターは既存の接続と競合しています。",
@@ -618,13 +618,13 @@
       "not_found": "このコネクターは利用できなくなりました。再読み込みして接続し直してください。",
       "oauth_client_not_configured": "Connect-It でこのコネクターの OAuth App（Client ID と Client Secret）が設定されていません。このデプロイの管理者、または Connect-It の運用担当者に設定を依頼し、完了後にもう一度接続してください。",
       "operation_failed": "コネクターの操作に失敗しました。もう一度お試しください。",
-      "request_invalid": "コネクターのリクエストが無効です。",
+      "request_invalid": "コネクターのリクエストが正しくありません。内容を確認して、もう一度お試しください。",
       "request_rejected": "Connect-It がコネクターのリクエストを拒否しました。入力内容を確認して、もう一度お試しください。",
       "upstream_unavailable": "Connect-It でリクエストを処理できませんでした。しばらくしてからもう一度お試しください。"
     },
     "context": {
       "budget_unsatisfied": "このリクエストがモデルのコンテキストウィンドウに収まらないため、実行を停止しました。再試行するか、リクエストを短くするか、新しい会話を始めるか、より大きなコンテキストウィンドウのモデルに切り替えてください。",
-      "protected_overflow": "必須コンテキストがモデルのコンテキスト予算を超えています。リクエストを短くするか、より大きなコンテキストウィンドウのモデルに切り替えてください。"
+      "protected_overflow": "必須コンテキストがモデルのコンテキスト上限を超えています。リクエストを短くするか、より大きなコンテキストウィンドウのモデルに切り替えてください。"
     },
     "context_lifecycle": {
       "access_denied": "コンテキストライフサイクルの診断情報を表示する権限がありません。",
@@ -638,7 +638,7 @@
     },
     "elicitation_declined": "ツールが要求した対話を表示できなかったため、その要求は拒否されました。",
     "external_agent": {
-      "account_unbound": "この IM アカウントはまだ Memoh アカウントと連携されていないため、この Bot のワークスペースを利用できません。あなたが所有者の場合は、Memoh の Web 画面で「プロフィール → 連携済みアカウント」からリンクコードを取得し、ここで {link} <コード> を送信してください。",
+      "account_unbound": "この IM アカウントはまだ Memoh アカウントと連携されていないため、この Bot のワークスペースを利用できません。この Bot の所有者の場合は、Memoh の Web 画面「プロフィール → 連携済みアカウント」でリンクコードを取得し、ここで {link} <コード> を送信してください。",
       "container_workspace_required": "この Agent ランタイムにはコンテナワークスペースが必要です。Bot をコンテナワークスペースに切り替えてから、もう一度お試しください。",
       "turn_replacement_unsupported": "外部 Agent のセッションでは再試行とメッセージの編集は利用できません。代わりに新しいメッセージを送信してください。"
     },
@@ -651,7 +651,7 @@
       "reported": "Agent がエラーを報告しました：{message}",
       "request_blocked": "このリクエストはモデルサービスの安全ポリシーによりブロックされました。内容を変更してもう一度送信してください。",
       "session_resume_failed": "セッションを再開できませんでした：{message}。もう一度お試しいただくか、新しい会話を開始してください。",
-      "unavailable": "External Agent の Runtime を利用できません。Agent の設定と Workspace を確認して、もう一度お試しください。",
+      "unavailable": "外部 Agent ランタイムを利用できません。Agent の設定とワークスペースを確認して、もう一度お試しください。",
       "upstream_unreachable": "外部 Agent がモデルサービスに接続できないか、接続が途中で切断されました。ネットワークと Agent のサービスアドレスを確認して、もう一度お試しください。",
       "usage_limited": "外部 Agent のアカウントの利用枠を使い切りました。上限がリセットされてからもう一度お試しいただくか、アカウントのプランと請求情報をご確認ください。"
     },
@@ -659,7 +659,7 @@
       "native_managed": "組み込みの取得プロバイダーは Memoh が管理しており、この方法では変更できません。",
       "not_found": "この取得プロバイダーは存在しなくなりました。一覧を更新して選び直してください。"
     },
-    "group_chat_acp_unsupported": "グループチャットではチャットモードの外部Agent Sessionを作成できません。/new <Agent名> または /new discuss <Agent名> を使用してください。",
+    "group_chat_acp_unsupported": "グループチャットではチャットモードの外部 Agent セッションを作成できません。/new <Agent名> または /new discuss <Agent名> を使用してください。",
     "history": {
       "delete_failed": "会話履歴を削除できませんでした。もう一度お試しください。"
     },
@@ -684,7 +684,7 @@
       "upgrade_required": "このエンドポイントには別のプロトコルが必要です。"
     },
     "internal": "サーバーでエラーが発生しました。もう一度お試しください。",
-    "invalid_chat_runtime": "選択されたチャットruntimeが無効です。",
+    "invalid_chat_runtime": "選択されたチャットランタイムは利用できません。別のランタイムを選択してください。",
     "mcp": {
       "connection_not_found": "この MCP 接続は存在しないか、すでに閉じています。一覧を更新して接続し直してください。",
       "endpoint_invalid": "コマンド（ローカルサーバー）または URL（リモートサーバー）のどちらか一方を入力してください。",
@@ -699,8 +699,8 @@
       "reference_unavailable": "ファイルを共有できませんでした。Agent に再生成または再共有を依頼してください。"
     },
     "memory": {
-      "compact_unsupported": "選択中の Memory Provider は Memory の圧縮に対応していません。Bot の Memory 設定で、圧縮に対応した Provider に切り替えてください。",
-      "operation_unsupported": "選択中の Memory Provider はこの操作に対応していません。"
+      "compact_unsupported": "選択中のメモリプロバイダーはメモリの圧縮に対応していません。Bot のメモリ設定で圧縮に対応したプロバイダーに切り替えてください。",
+      "operation_unsupported": "選択中のメモリプロバイダーはこの操作に対応していません。"
     },
     "message": {
       "not_found": "このメッセージは存在しなくなりました。会話を更新してからやり直してください。"
@@ -714,14 +714,14 @@
     "network": {
       "provider_not_configured": "先にこの Bot のネットワークプロバイダーを選択してください。"
     },
-    "no_workspace_exec": "このBotのWorkspaceコマンドを実行する権限がありません。",
+    "no_workspace_exec": "この Bot のワークスペースコマンドを実行する権限がありません。",
     "oauth": {
-      "state_invalid": "この認可は期限切れか無効になっています。もう一度認可を開始してください。"
+      "state_invalid": "この認証は期限切れか無効になっています。もう一度認証を開始してください。"
     },
     "output_truncated": "応答がモデルの出力上限に達したため、途中で打ち切られました。続きを依頼するか、リクエストを小さく分けてください。",
     "profile": {
-      "request_invalid": "プロフィール更新リクエストが無効です。",
-      "title_model_invalid": "選択したタイトルModelは利用できないか、チャットModelではありません。",
+      "request_invalid": "プロフィールの入力内容が正しくありません。内容を確認して、もう一度お試しください。",
+      "title_model_invalid": "選択したタイトルモデルは利用できないか、チャットモデルではありません。",
       "update_failed": "プロフィールを更新できませんでした。"
     },
     "provider": {
@@ -732,17 +732,17 @@
       "not_found": "このプロバイダーは存在しなくなりました。一覧を更新して選び直してください。"
     },
     "provider_template": {
-      "domain_invalid": "プロバイダーテンプレートの種類が無効です。",
+      "domain_invalid": "このプロバイダーテンプレートの種類はサポートされていません。別のテンプレートを選択してください。",
       "domain_mismatch": "このプロバイダーテンプレートはここでは使用できません。",
       "not_found": "このプロバイダーテンプレートは利用できなくなりました。",
-      "operation_failed": "プロバイダーテンプレートの操作に失敗しました。",
-      "request_invalid": "プロバイダー設定が無効です。"
+      "operation_failed": "プロバイダーテンプレートの操作に失敗しました。もう一度お試しください。",
+      "request_invalid": "プロバイダー設定が正しくありません。内容を確認して、もう一度お試しください。"
     },
     "queue": {
       "steer_unsupported": "現在の実行にはメッセージを追加できません。終了してから新しいメッセージを送信してください。"
     },
     "queue_admission_overloaded": "キューが混雑しています。しばらくしてから再試行してください。",
-    "queue_admission_unavailable": "キューサービスは一時的に利用できません。しばらくしてから再試行してください。",
+    "queue_admission_unavailable": "現在、新しいメッセージを受け付けられません。しばらくしてからもう一度お試しください。",
     "queue_capacity_exceeded": "このセッションのキューは満杯です。待機中の項目をキャンセルするか完了を待ってから追加してください。",
     "queue_follow_up_command_invalid": "キューに入れたメッセージを開始できませんでした。新しいメッセージとしてもう一度送信してください。",
     "queue_follow_up_unsupported_channel": "このチャンネルではキュー投入を利用できません。返信は送信したメッセージに対してのみ届きます。/steer で現在の返信に追加するか、Web アプリからキューに追加してください。",
@@ -755,15 +755,15 @@
     "queue_unsupported_session": "ディスカッションセッションではキュー操作を利用できません。",
     "registry": {
       "app_install_failed": "アプリをインストールできませんでした。もう一度お試しください。",
-      "app_invalid": "このアプリは無効なため、インストールできません。",
+      "app_invalid": "このアプリは構成が正しくないため、インストールできません。",
       "app_not_found": "このアプリは現在利用できません。",
-      "unavailable": "Supermarket に接続できません。しばらくしてからもう一度お試しください。"
+      "unavailable": "マーケットプレイスに接続できません。しばらくしてからもう一度お試しください。"
     },
     "request": {
-      "field_invalid": "{field} の値が無効です。",
+      "field_invalid": "{field} の値が正しくありません。内容を確認して、もう一度お試しください。",
       "field_required": "{field} は必須です。"
     },
-    "runtime_admission_orphaned": "この応答は開始されなかったため、クリーンアップされました。もう一度お試しください。",
+    "runtime_admission_orphaned": "応答を開始できませんでした。もう一度お試しください。",
     "runtime_agent_command_stale": "Agentはこのコマンドを提供しなくなりました。コマンドピッカーを開き直して再試行してください。",
     "runtime_control": {
       "cancelled": "操作は中止されました。",
@@ -779,16 +779,16 @@
       "unsupported": "このランタイムはこの操作に対応していません。"
     },
     "runtime_fence_activation_failed": "応答を開始できませんでした。しばらくしてからもう一度お試しください。",
-    "runtime_live_backend_lost": "この応答の実行状態が失われたため、応答を終了しました。もう一度お試しください。",
+    "runtime_live_backend_lost": "この応答との接続が切れたため、途中で終了しました。もう一度お試しください。",
     "runtime_owner_lease_expired": "この応答を処理していたサーバーが応答しなくなったため、応答を終了しました。もう一度お試しください。",
-    "runtime_prompt_failed": "Agent runtime がこの応答を完了できませんでした。もう一度お試しください。",
+    "runtime_prompt_failed": "Agent ランタイムがこの応答を完了できませんでした。もう一度お試しください。",
     "runtime_reservation_declined": "応答の開始前に別のサーバーがこの会話を引き継ぎました。もう一度お試しください。",
     "runtime_reservation_failed": "応答を開始できませんでした。しばらくしてからもう一度お試しください。",
     "runtime_run_failed": "応答を完了できませんでした。もう一度お試しください。",
     "schedule": {
       "execution_timeout": "定期実行が制限時間に達しました。進捗を確認するか、制限時間を延長してください。",
       "model_conflict": "モデル設定がこの定期実行のランタイムと合っていません。ランタイムに対応するモデル項目を選択してください。",
-      "model_required": "このボットには既定のモデルがないため、定期実行にはモデルの指定が必要です。モデルを選択するか、既定のモデルを設定してください。",
+      "model_required": "この Bot には既定のモデルがないため、定期実行にはモデルの指定が必要です。モデルを選択するか、既定のモデルを設定してください。",
       "model_unusable": "このモデルは定期実行に使えません。有効なチャットモデルを選択してください。",
       "not_found": "この定期実行は存在しなくなりました。一覧を更新して選び直してください。",
       "run_target_conflict": "この定期実行の実行対象、ランタイム、Agent、セッションの設定は同時に指定できません。見直してからやり直してください。",
@@ -809,21 +809,21 @@
       "not_found": "会話が見つかりません。"
     },
     "session_runtime": {
-      "abort_failed": "会話は削除されましたが、実行中のタスクを停止できませんでした。再読み込みしてください。",
+      "abort_failed": "会話は削除されましたが、実行中のタスクを停止できませんでした。ページを再読み込みしてご確認ください。",
       "history_inconsistent": "会話を保存できませんでした。再読み込みして、もう一度お試しください。",
       "interrupted": "サーバーの終了により実行が中断されました。再起動後、保存済みの進捗から再開できます。",
       "invocation_conflict": "このメッセージは別の内容で既に送信されています。セッションを再読み込みして保存済みの内容を確認してください。",
       "publish_failed": "会話を更新できませんでした。しばらくしてからもう一度お試しください。",
       "reset_conflict": "会話は処理中です。しばらくしてからもう一度お試しください。",
-      "reset_unavailable": "現在、会話履歴をリセットできません。開発者に連絡してください。",
+      "reset_unavailable": "現在、会話履歴をリセットできません。解消しない場合はサポートまでお問い合わせください。",
       "session_busy": "このセッションはまだ前のメッセージを処理しています。しばらくしてからもう一度お試しください。",
       "turn_incomplete": "このメッセージは今は再試行できません。会話を再読み込みしてください。",
       "turn_not_found": "この会話にメッセージが見つかりません。会話を再読み込みして、もう一度お試しください。",
       "turn_not_latest": "会話に新しいメッセージがあります。再読み込みして、もう一度お試しください。"
     },
     "settings": {
-      "reasoning_effort_invalid": "選択したチャットModelは推論レベル「{effort}」に対応していません。",
-      "reasoning_options_unavailable": "チャットModelの推論オプションを確認できませんでした。しばらくしてからもう一度お試しください。"
+      "reasoning_effort_invalid": "選択したチャットモデルは推論レベル「{effort}」に対応していません。",
+      "reasoning_options_unavailable": "チャットモデルの推論オプションを確認できませんでした。しばらくしてからもう一度お試しください。"
     },
     "skill": {
       "builtin_read_only": "Memoh 組み込みの Skill はシステムによって管理されているため、編集または削除できません。",
@@ -831,11 +831,11 @@
       "name_invalid": "Skill の YAML frontmatter に有効な名前が必要です。",
       "name_taken": "同じ名前の Skill がすでに存在します。別の名前を使用してください。",
       "not_found": "このスキルが見つかりません。一覧を更新してからやり直してください。",
-      "registry_read_only": "この Skill は Registry App に属します。App を更新またはアンインストールしてください。",
+      "registry_read_only": "この Skill はマーケットプレイスのアプリに含まれています。アプリを更新またはアンインストールしてください。",
       "save_failed": "Skill を保存できませんでした。もう一度お試しください。"
     },
     "slash": {
-      "attachments_unsupported": "slash コマンドには添付ファイルを付けられません。添付ファイルを外して、もう一度送信してください。",
+      "attachments_unsupported": "スラッシュコマンドには添付ファイルを付けられません。添付ファイルを外して、もう一度送信してください。",
       "permission_denied": "このコマンドを使用する権限がありません。",
       "requires_websocket": "Skill の有効化にはリアルタイムのチャット接続が必要です。再接続してからもう一度お試しください。",
       "reserved_metadata": "このメッセージには予約済みの Skill メタデータが含まれています。クライアントからは指定できません。",
@@ -847,11 +847,11 @@
       "skill_not_usable": "この Skill はチャットでは使用できません。",
       "skill_syntax_invalid": "Skill を有効化するには /<skill-name> [prompt] と入力してください。",
       "too_many_skills": "1 つのメッセージで指定した Skill が多すぎます。数を減らしてからお試しください。",
-      "unknown_command": "不明な slash コマンドです。/help で利用できるコマンドを確認できます。",
-      "unsupported_in_web": "この slash コマンドは Web チャットでは利用できません。"
+      "unknown_command": "不明なスラッシュコマンドです。/help で利用できるコマンドを確認できます。",
+      "unsupported_in_web": "このスラッシュコマンドは Web チャットでは利用できません。"
     },
     "supermarket": {
-      "not_found": "この項目はマーケットから削除されました。一覧を更新してからやり直してください。"
+      "not_found": "この項目はマーケットプレイスから削除されました。一覧を更新してからやり直してください。"
     },
     "tool_approval": {
       "ambiguous": "複数の承認リクエストが一致しました。",
@@ -915,61 +915,61 @@
       "display_prepare_failed": "ディスプレイの準備に失敗しました。しばらくしてからもう一度お試しください。",
       "image_not_found": "ワークスペースのイメージが存在しないか、レジストリの認証が必要か、名前が正しくありません。イメージ名を確認してからもう一度お試しください。",
       "image_registry_unavailable": "イメージレジストリに接続できません。しばらくしてからもう一度お試しください。",
-      "teardown_failed": "ワークスペースの削除に失敗しました。ボットの削除を再試行してください。",
-      "template_bootstrap_failed": "Workspace ファイルを初期化できませんでした。Workspace を再構築してからもう一度お試しください。",
-      "unreachable": "Workspace に接続できません。しばらくしてからもう一度お試しください。"
+      "teardown_failed": "ワークスペースの削除に失敗しました。Bot の削除を再試行してください。",
+      "template_bootstrap_failed": "ワークスペースファイルを初期化できませんでした。ワークスペースを再構築してからもう一度お試しください。",
+      "unreachable": "ワークスペースに接続できません。しばらくしてからもう一度お試しください。"
     },
-    "workspace_create_failed": "Workspace を作成できませんでした。もう一度お試しください。",
-    "workspace_create_request_invalid": "Workspace のリクエストが無効です。",
-    "workspace_delete_failed": "Workspace を削除できませんでした。もう一度お試しください。",
+    "workspace_create_failed": "ワークスペースを作成できませんでした。もう一度お試しください。",
+    "workspace_create_request_invalid": "ワークスペースのリクエストが正しくありません。内容を確認して、もう一度お試しください。",
+    "workspace_delete_failed": "ワークスペースを削除できませんでした。もう一度お試しください。",
     "workspace_dependency": {
       "action_unsupported": "この依存関係ではこの操作を利用できません。",
       "busy": "この依存関係で別の操作が進行中です。しばらくしてからもう一度お試しください。",
       "catalog_unavailable": "依存関係カタログを取得できません。しばらくしてから再試行してください。",
       "definition_invalid": "依存関係の定義を検証できませんでした。カタログを更新して再試行してください。",
-      "definition_unavailable": "この依存関係の定義はキャッシュされていません。Supermarket に接続して再試行してください。",
-      "discovery_failed": "Workspace の依存関係を確認できませんでした。再試行してください。",
+      "definition_unavailable": "この依存関係の定義はキャッシュされていません。マーケットプレイスに接続して再試行してください。",
+      "discovery_failed": "ワークスペースの依存関係を確認できませんでした。再試行してください。",
       "not_found": "この依存関係は存在しません。",
       "operation_failed": "依存関係の操作に失敗しました。ログを確認して、もう一度お試しください。",
       "operation_interrupted": "操作は完了前に中断されました。もう一度実行してください。",
-      "platform_unsupported": "この Workspace のプラットフォームでは利用できません。",
+      "platform_unsupported": "このワークスペースのプラットフォームでは利用できません。",
       "prerequisites_changed": "確認後に、この依存関係が必要とする前提依存関係が変更されました。操作をもう一度確認してください。",
       "request_invalid": "依存関係のリクエストが無効です。内容を確認して、もう一度お試しください。",
       "required": "{dependents} がまだこの依存関係を必要としています。先にそちらを削除してください。",
       "rollback_unavailable": "ロールバックできる以前のバージョンがありません。",
-      "workspace_missing": "Workspace がまだ作成されていません。先に作成してください。",
-      "workspace_not_running": "Workspace が起動していません。先に起動してください。"
+      "workspace_missing": "ワークスペースがまだ作成されていません。先に作成してください。",
+      "workspace_not_running": "ワークスペースが起動していません。先に起動してください。"
     },
     "workspace_dependency_operation_unknown": "操作の結果はまだ確認できていません。依存関係を更新して状態を確認してください。",
-    "workspace_display_disabled": "Workspace のデスクトップが有効になっていません。",
+    "workspace_display_disabled": "ワークスペースのデスクトップが有効になっていません。",
     "workspace_file": {
       "already_exists": "同じ名前のファイルまたはフォルダーがすでにあります。名前を変更するか削除してからやり直してください。",
       "not_found": "このファイルまたはフォルダーはワークスペースに存在しません。更新してからやり直してください。",
       "revision_conflict": "このファイルは開いたあとに変更または削除されました。再読み込みするか最新の内容と比較してから保存してください。"
     },
-    "workspace_load_failed": "Workspace 情報を読み込めませんでした。もう一度お試しください。",
-    "workspace_manager_unavailable": "Workspace マネージャーが設定されていません。",
+    "workspace_load_failed": "ワークスペース情報を読み込めませんでした。もう一度お試しください。",
+    "workspace_manager_unavailable": "ワークスペースマネージャーが設定されていません。",
     "workspace_metrics_load_failed": "メトリクスを読み込めませんでした。もう一度お試しください。",
-    "workspace_not_found": "この Bot には Workspace がありません。",
-    "workspace_preserved_data_not_found": "保存された Workspace データが見つかりません。",
+    "workspace_not_found": "この Bot にはワークスペースがありません。",
+    "workspace_preserved_data_not_found": "保存されたワークスペースデータが見つかりません。",
     "workspace_resource_limits_invalid": "リソース制限が無効です。制限値は 0 以上にしてください。",
     "workspace_resource_limits_required": "リソース制限を指定してください。",
     "workspace_resource_limits_save_failed": "リソース制限を保存できませんでした。もう一度お試しください。",
-    "workspace_restore_failed": "Workspace のデータを復元できませんでした。もう一度お試しください。",
-    "workspace_setup_failed": "Workspace の作成中にエラーが発生しました。",
-    "workspace_setup_timeout": "Workspace の作成はまだ進行中です。Bot の Workspace ページで確認してください。",
-    "workspace_snapshot_chain_not_found": "Workspace のスナップショット履歴が見つかりません。",
+    "workspace_restore_failed": "ワークスペースのデータを復元できませんでした。もう一度お試しください。",
+    "workspace_setup_failed": "ワークスペースを作成できませんでした。もう一度お試しいただくか、Bot 設定から再構築してください。",
+    "workspace_setup_timeout": "ワークスペースの作成はまだ進行中です。Bot のワークスペースページで確認してください。",
+    "workspace_snapshot_chain_not_found": "ワークスペースのスナップショット履歴が見つかりません。",
     "workspace_snapshot_create_failed": "スナップショットを作成できませんでした。もう一度お試しください。",
     "workspace_snapshot_manager_unavailable": "このサーバーではスナップショットが設定されていません。",
-    "workspace_snapshot_request_invalid": "スナップショットのリクエストが無効です。",
-    "workspace_snapshot_rollback_failed": "Workspace をロールバックできませんでした。もう一度お試しください。",
-    "workspace_snapshot_rollback_request_invalid": "ロールバックのリクエストが無効です。",
-    "workspace_snapshot_version_invalid": "スナップショットのバージョンが無効です。",
+    "workspace_snapshot_request_invalid": "スナップショットのリクエストが正しくありません。更新して再試行してください。",
+    "workspace_snapshot_rollback_failed": "ワークスペースをロールバックできませんでした。もう一度お試しください。",
+    "workspace_snapshot_rollback_request_invalid": "ロールバックのリクエストが正しくありません。更新して再試行してください。",
+    "workspace_snapshot_version_invalid": "このスナップショットのバージョンは利用できません。別のバージョンを選択してください。",
     "workspace_snapshots_load_failed": "スナップショットを読み込めませんでした。もう一度お試しください。",
-    "workspace_snapshots_unsupported": "この Workspace のランタイムはスナップショットをサポートしていません。",
-    "workspace_snapshotter_mismatch": "スナップショッターが Workspace のランタイムと一致しません。",
-    "workspace_start_failed": "Workspace を起動できませんでした。もう一度お試しください。",
-    "workspace_stop_failed": "Workspace を停止できませんでした。もう一度お試しください。",
+    "workspace_snapshots_unsupported": "このワークスペースのランタイムはスナップショットをサポートしていません。",
+    "workspace_snapshotter_mismatch": "このワークスペース環境は選択したスナップショット方式に対応していません。再読み込みしてやり直すか、管理者にお問い合わせください。",
+    "workspace_start_failed": "ワークスペースを起動できませんでした。もう一度お試しください。",
+    "workspace_stop_failed": "ワークスペースを停止できませんでした。もう一度お試しください。",
     "workspace_target": {
       "client_update_required": "このコンピューターの Memoh クライアントは更新が必要です。更新してからやり直すか、別のコンピューターに切り替えてください。",
       "not_found": "このワークスペースの接続先は利用できなくなりました。更新して選び直してください。",
@@ -982,7 +982,7 @@
     "claudeCode": {
       "modes": {
         "inherit": {
-          "name": "Workspace の設定に従う"
+          "name": "ワークスペースの設定に従う"
         },
         "default": {
           "name": "手動で確認"
