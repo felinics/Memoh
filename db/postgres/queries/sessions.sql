@@ -1,6 +1,6 @@
 -- name: CreateSession :one
 INSERT INTO bot_sessions (
-  bot_id, bot_agent_id, route_id, channel_type, type, session_mode, runtime_type, visibility, runtime_metadata, title, metadata, parent_session_id, created_by_user_id, workdir_id, preferred_chat_model_id, preferred_reasoning_effort
+  bot_id, bot_agent_id, route_id, channel_type, type, session_mode, runtime_type, visibility, runtime_metadata, title, metadata, parent_session_id, created_by_user_id, workdir_id, preferred_chat_model_id, preferred_reasoning_effort, is_main
 )
 VALUES (
   sqlc.arg(bot_id),
@@ -18,8 +18,38 @@ VALUES (
   sqlc.narg(created_by_user_id)::uuid,
   sqlc.narg(workdir_id)::uuid,
   sqlc.narg(preferred_chat_model_id)::uuid,
-  sqlc.narg(preferred_reasoning_effort)::text
+  sqlc.narg(preferred_reasoning_effort)::text,
+  sqlc.arg(is_main)
 )
+ON CONFLICT (team_id, bot_id, created_by_user_id) WHERE is_main AND deleted_at IS NULL
+DO NOTHING
+RETURNING *;
+
+-- name: GetMainSession :one
+SELECT *
+FROM bot_sessions
+WHERE team_id = public.memoh_current_team_id()
+  AND bot_id = sqlc.arg(bot_id)
+  AND created_by_user_id = sqlc.arg(created_by_user_id)
+  AND is_main AND deleted_at IS NULL;
+
+-- name: ReleaseMainSession :execrows
+UPDATE bot_sessions SET is_main = false
+WHERE team_id = public.memoh_current_team_id()
+  AND id = sqlc.arg(id)
+  AND bot_id = sqlc.arg(bot_id)
+  AND created_by_user_id = sqlc.arg(created_by_user_id)
+  AND is_main AND deleted_at IS NULL;
+
+-- name: SelectMainSession :one
+UPDATE bot_sessions SET is_main = true
+WHERE team_id = public.memoh_current_team_id()
+  AND id = sqlc.arg(id)
+  AND bot_id = sqlc.arg(bot_id)
+  AND created_by_user_id = sqlc.arg(created_by_user_id)
+  AND deleted_at IS NULL AND route_id IS NULL AND parent_session_id IS NULL
+  AND COALESCE(channel_type, '') IN ('', 'local', 'web', 'cli')
+  AND visibility = 'user' AND session_mode IN ('chat', 'discuss')
 RETURNING *;
 
 -- name: LockSessionForFork :exec
@@ -375,7 +405,7 @@ ORDER BY s.updated_at DESC;
 -- sidebar lists under their schedule instead, except one a schedule still
 -- runs in (existing_session target): that conversation stays a normal row.
 SELECT
-  s.id, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
+  s.id, s.is_main, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
   s.parent_session_id, s.created_by_user_id, s.workdir_id, s.created_at, s.updated_at, s.deleted_at, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision
 FROM bot_sessions s
 WHERE s.team_id = public.memoh_current_team_id()
@@ -414,7 +444,7 @@ LIMIT sqlc.arg(limit_count)::int;
 
 -- name: ListSessionsByBotAndCreatedByUserPaged :many
 SELECT
-  s.id, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
+  s.id, s.is_main, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
   s.parent_session_id, s.created_by_user_id, s.workdir_id, s.created_at, s.updated_at, s.deleted_at, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision
 FROM bot_sessions s
 WHERE s.team_id = public.memoh_current_team_id()
@@ -529,7 +559,10 @@ SET type = sqlc.arg(type),
       THEN gen_random_uuid() ELSE model_preference_revision END,
     runtime_config_epoch = runtime_config_epoch + 1,
     updated_at = now()
-WHERE team_id = public.memoh_current_team_id() AND id = sqlc.arg(id) AND deleted_at IS NULL
+WHERE team_id = public.memoh_current_team_id()
+  AND id = sqlc.arg(id)
+  AND deleted_at IS NULL
+  AND (NOT is_main OR sqlc.arg(session_mode) IN ('chat', 'discuss'))
 RETURNING *;
 
 -- name: SoftDeleteSession :exec
