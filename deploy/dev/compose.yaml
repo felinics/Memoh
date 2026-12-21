@@ -31,7 +31,7 @@ services:
       retries: 15
 
   mailpit:
-    image: axllent/mailpit:v1.35.0
+    image: axllent/mailpit:v1.35.1
     restart: unless-stopped
     ports:
       - "${DEV_MAILPIT_SMTP_PORT:-11025}:1025"
