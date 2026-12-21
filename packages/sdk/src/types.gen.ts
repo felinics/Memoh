@@ -3062,6 +3062,10 @@ export type HandlersBrowserSessionKeepAliveResponse = {
 export type HandlersCreateSessionRequest = {
     bot_agent_id?: string;
     channel_type?: string;
+    /**
+     * Claim the authenticated user's main conversation on first send.
+     */
+    is_main?: boolean;
     metadata?: {
         [key: string]: unknown;
     };
@@ -3190,6 +3194,10 @@ export type HandlersGraphResponse = {
 
 export type HandlersListSessionsResponse = {
     items?: Array<SessionSession>;
+    /**
+     * On the unfiltered first page, empty means this user has no main session.
+     */
+    main_session_id?: string;
     next_cursor?: string;
 };
 
@@ -12413,6 +12421,55 @@ export type GetBotsByBotIdSessionsBySessionIdInvocationsByInvocationIdResponses 
 };
 
 export type GetBotsByBotIdSessionsBySessionIdInvocationsByInvocationIdResponse = GetBotsByBotIdSessionsBySessionIdInvocationsByInvocationIdResponses[keyof GetBotsByBotIdSessionsBySessionIdInvocationsByInvocationIdResponses];
+
+export type PutBotsByBotIdSessionsBySessionIdMainData = {
+    body?: never;
+    path: {
+        /**
+         * Bot ID
+         */
+        bot_id: string;
+        /**
+         * Session ID
+         */
+        session_id: string;
+    };
+    query?: {
+        /**
+         * Current main session ID when replacing a binding
+         */
+        previous_id?: string;
+    };
+    url: '/bots/{bot_id}/sessions/{session_id}/main';
+};
+
+export type PutBotsByBotIdSessionsBySessionIdMainErrors = {
+    /**
+     * Bad Request
+     */
+    400: ServerProblem;
+    /**
+     * Forbidden
+     */
+    403: ServerProblem;
+    /**
+     * Not Found
+     */
+    404: ServerProblem;
+    /**
+     * Conflict
+     */
+    409: ServerProblem;
+};
+
+export type PutBotsByBotIdSessionsBySessionIdMainError = PutBotsByBotIdSessionsBySessionIdMainErrors[keyof PutBotsByBotIdSessionsBySessionIdMainErrors];
+
+export type PutBotsByBotIdSessionsBySessionIdMainResponses = {
+    /**
+     * No Content
+     */
+    204: unknown;
+};
 
 export type GetBotsByBotIdSessionsBySessionIdQueueData = {
     body?: never;

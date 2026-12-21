@@ -148,11 +148,14 @@ func (h *SessionHandler) Register(e *echo.Echo) {
 	g.POST("/:session_id/runtime-controls/goal", h.ControlRuntimeGoal)
 	g.POST("/:session_id/runtime-controls/commands", h.ExecuteRuntimeCommand)
 	g.POST("/:session_id/fork", h.ForkSession)
+	g.PUT("/:session_id/main", h.SelectMainSession)
 	g.PATCH("/:session_id", h.UpdateSession)
 	g.DELETE("/:session_id", h.DeleteSession)
 }
 
 type createSessionRequest struct {
+	// Claim the authenticated user's main conversation on first send.
+	IsMain          bool           `json:"is_main,omitempty"`
 	BotAgentID      string         `json:"bot_agent_id,omitempty"`
 	Type            string         `json:"type,omitempty"`
 	SessionMode     string         `json:"session_mode,omitempty"`
@@ -282,6 +285,7 @@ func (h *SessionHandler) CreateSession(c echo.Context) error {
 		return err
 	}
 	createInput := session.CreateInput{
+		IsMain:          req.IsMain,
 		BotID:           bot.ID,
 		BotAgentID:      botAgentID,
 		ChannelType:     req.ChannelType,
@@ -321,6 +325,17 @@ func (h *SessionHandler) CreateSession(c echo.Context) error {
 		createInput.PreferredReasoningEffort = prefEffort
 	}
 	sess, err := h.sessionService.Create(c.Request().Context(), createInput)
+	if req.IsMain && errors.Is(err, session.ErrMainSessionConflict) {
+		if _, perms, permErr := h.authorizeBotSessionAccess(c, channelIdentityID, botID); permErr == nil {
+			if released, relErr := releaseInaccessibleMain(c.Request().Context(), h.sessionService, bot.ID, channelIdentityID, perms); relErr == nil && released {
+				sess, err = h.sessionService.Create(c.Request().Context(), createInput)
+			}
+		}
+	}
+	var descriptorErr *session.DescriptorError
+	if errors.As(err, &descriptorErr) {
+		return descriptorFieldError(err)
+	}
 	if err != nil {
 		return sessionServiceError(err)
 	}
@@ -588,7 +603,27 @@ func (h *SessionHandler) ListSessions(c echo.Context) error {
 	if hasMorePages {
 		encoded = encodeSessionCursor(nextCursor)
 	}
-	return c.JSON(http.StatusOK, listSessionsResponse{Items: sessions, NextCursor: encoded})
+	response := listSessionsResponse{Items: sessions, NextCursor: encoded}
+	if cursor.ID == "" && defaultVisibility && filter.WorkdirID == "" && !filter.WorkdirUnassigned {
+		for _, item := range sessions {
+			if item.IsMain && item.CreatedByUserID == channelIdentityID {
+				response.MainSessionID = item.ID
+				break
+			}
+		}
+		// A quiet main conversation may not be on the first page. Keep
+		// pagination ordered by activity without making it the selector.
+		if response.MainSessionID == "" && hasMorePages {
+			main, err := h.sessionService.Main(c.Request().Context(), bot.ID, channelIdentityID)
+			if err != nil {
+				return errs.Wrap(err, "resolve main session")
+			}
+			if main.ID != "" && canAccessSession(main, channelIdentityID, perms) {
+				response.MainSessionID = main.ID
+			}
+		}
+	}
+	return c.JSON(http.StatusOK, response)
 }
 
 // trimPagedSessions implements the limit+1 has-more probe: if the SQL layer
@@ -611,8 +646,10 @@ func trimPagedSessions(rows []session.Thread, limit int64) ([]session.Thread, bo
 // exactly when the caller has reached the end of the listing — clients should
 // stop paging on an empty cursor and never expect a follow-up empty page.
 type listSessionsResponse struct {
-	Items      []session.Thread `json:"items"`
-	NextCursor string           `json:"next_cursor"`
+	// On the unfiltered first page, empty means this user has no main session.
+	MainSessionID string           `json:"main_session_id"`
+	Items         []session.Thread `json:"items"`
+	NextCursor    string           `json:"next_cursor"`
 }
 
 const (
@@ -756,6 +793,49 @@ func (h *SessionHandler) GetSession(c echo.Context) error {
 	return c.JSON(http.StatusOK, sess)
 }
 
+// SelectMainSession godoc
+// @Summary Set the current user's main conversation for this bot
+// @Tags sessions
+// @Param bot_id path string true "Bot ID"
+// @Param session_id path string true "Session ID"
+// @Param previous_id query string false "Current main session ID when replacing a binding"
+// @Success 204
+// @Failure 400 {object} server.Problem
+// @Failure 403 {object} server.Problem
+// @Failure 404 {object} server.Problem
+// @Failure 409 {object} server.Problem
+// @Router /bots/{bot_id}/sessions/{session_id}/main [put].
+func (h *SessionHandler) SelectMainSession(c echo.Context) error {
+	user, err := RequireChannelIdentityID(c)
+	if err != nil {
+		return err
+	}
+	bot, perms, thread, err := h.authorizeSession(c, user, c.Param("bot_id"), c.Param("session_id"))
+	if err != nil {
+		return err
+	}
+	if thread.CreatedByUserID != user {
+		return apperror.New(apperror.CodeSessionNotFound, nil)
+	}
+	mode, runtime := normalizedSessionDescriptor(thread)
+	if !bots.HasPermission(perms, requiredPermissionForSessionRuntime(mode, runtime)) {
+		return apperror.New(apperror.CodeHTTPForbidden, nil)
+	}
+	if !thread.IsMain {
+		previousID := c.QueryParam("previous_id")
+		err := h.sessionService.SelectMain(c.Request().Context(), bot.ID, user, thread.ID, previousID)
+		if previousID == "" && errors.Is(err, session.ErrMainSessionConflict) {
+			if released, relErr := releaseInaccessibleMain(c.Request().Context(), h.sessionService, bot.ID, user, perms); relErr == nil && released {
+				err = h.sessionService.SelectMain(c.Request().Context(), bot.ID, user, thread.ID, "")
+			}
+		}
+		if err != nil {
+			return sessionServiceError(err)
+		}
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 // UpdateSession godoc
 // @Summary Update a session
 // @Tags sessions
@@ -834,6 +914,9 @@ func (h *SessionHandler) UpdateSession(c echo.Context) error {
 			if !session.IsKnownRuntimeType(targetRuntime) {
 				return apperror.FieldInvalid("runtime_type", nil)
 			}
+		}
+		if existing.IsMain && targetMode != session.TypeChat && targetMode != session.TypeDiscuss {
+			return apperror.FieldInvalid("session_mode", nil)
 		}
 		var targetAgent botagents.BotAgent
 		if targetBotAgentID != "" {
@@ -1152,6 +1235,23 @@ func canAccessSession(sess session.Thread, userID string, perms []string) bool {
 	return bots.HasPermission(perms, requiredReadPermissionForSessionRuntime(sessionMode, runtimeType))
 }
 
+// releaseInaccessibleMain clears a stale main-session binding when the user's
+// permissions on a shared bot were downgraded and they can no longer access
+// their previous main session (e.g. an external-agent or discuss session).
+func releaseInaccessibleMain(ctx context.Context, svc *session.Service, botID, userID string, perms []string) (bool, error) {
+	if svc == nil || strings.TrimSpace(userID) == "" {
+		return false, nil
+	}
+	existing, err := svc.Main(ctx, botID, userID)
+	if err != nil || existing.ID == "" {
+		return false, err
+	}
+	if canAccessSession(existing, userID, perms) {
+		return false, nil
+	}
+	return svc.ReleaseMain(ctx, botID, userID, existing.ID)
+}
+
 func authorizeExternalAgentSessionAccess(actorUserID string, perms []string, runtimeOwnerAccountID string) error {
 	actorUserID = strings.TrimSpace(actorUserID)
 	runtimeOwnerAccountID = strings.TrimSpace(runtimeOwnerAccountID)
@@ -1215,10 +1315,8 @@ func descriptorFieldError(err error) error {
 	var descErr *session.DescriptorError
 	if errors.As(err, &descErr) {
 		switch descErr.Field {
-		case "session_mode":
-			return apperror.FieldInvalid("session_mode", err)
-		case "runtime_type":
-			return apperror.FieldInvalid("runtime_type", err)
+		case "session_mode", "runtime_type", "is_main":
+			return apperror.FieldInvalid(descErr.Field, err)
 		}
 	}
 	return errs.Wrap(err, "resolve session descriptor")
@@ -1241,6 +1339,8 @@ func modelPreferenceError(err error, op string) error {
 
 func sessionServiceError(err error) error {
 	switch {
+	case errors.Is(err, session.ErrMainSessionConflict):
+		return apperror.Wrap(apperror.CodeSessionMainConflict, err, nil)
 	case errors.Is(err, session.ErrACPAgentIDRequired), errors.Is(err, session.ErrACPAgentNotConfigured):
 		return apperror.Wrap(apperror.CodeACPAgentNotConfigured, err, nil)
 	case errors.Is(err, session.ErrACPUnknownAgent):

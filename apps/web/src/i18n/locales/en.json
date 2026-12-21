@@ -445,6 +445,7 @@
       "fork_anchor_missing": "Can't fork from this reply. Fork from a newer reply, or start a new conversation.",
       "fork_runtime_unsupported": "This Agent does not support forking conversations. Start a new conversation instead.",
       "fork_source_invalid": "You can only fork from a reply in a chat conversation.",
+      "main_conflict": "The main session changed. Reopen the bot and try again.",
       "model_preference_conflict": "The model selection changed elsewhere. Refresh or send your message to apply your selection.",
       "not_found": "The conversation was not found."
     },

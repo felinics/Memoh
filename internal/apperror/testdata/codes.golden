@@ -236,6 +236,7 @@ session.agent_locked	409
 session.fork_anchor_missing	409
 session.fork_runtime_unsupported	409
 session.fork_source_invalid	409
+session.main_conflict	409
 session.model_preference_conflict	409
 session.not_found	404
 session_runtime.abort_failed	500

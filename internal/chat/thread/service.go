@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/felinics/memoh/internal/chat/checkpoint"
@@ -40,7 +42,10 @@ const (
 
 // Thread represents a chat thread within a bot.
 type Thread struct {
-	ID string `json:"id"`
+	// A manager may see other users' threads. Only expose the viewer's own
+	// binding, via the list response rather than on each shared thread.
+	IsMain bool   `json:"-"`
+	ID     string `json:"id"`
 	// TeamID is the team that owns the thread's bot. Server-owned work that
 	// outlives the request (queued follow-ups) records it because admission
 	// requires a team and nothing else can supply one later. It is internal
@@ -141,6 +146,7 @@ var (
 	ErrForkSourceNotFound    = errors.New("fork source session not found")
 	ErrForkSourceNotReply    = errors.New("fork source must be a visible assistant reply")
 	ErrForkSourceNotChat     = errors.New("fork source must be a chat session")
+	ErrMainSessionConflict   = errors.New("main session already exists with a different runtime or working directory")
 	ErrSessionHasMessages    = errors.New("session has visible messages")
 )
 
@@ -189,6 +195,7 @@ func visibilityForMode(mode string) Visibility {
 
 // CreateInput holds input for creating a new thread.
 type CreateInput struct {
+	IsMain          bool
 	BotID           string
 	BotAgentID      string
 	RouteID         string
@@ -283,6 +290,7 @@ type Queries interface {
 	ForkSessionFromAssistantTurn(context.Context, sqlc.ForkSessionFromAssistantTurnParams) (sqlc.ForkSessionFromAssistantTurnRow, error)
 	GetVisibleHistoryTurnByMessage(context.Context, sqlc.GetVisibleHistoryTurnByMessageParams) (dbstore.HistoryTurn, error)
 	GetBotByID(context.Context, pgtype.UUID) (sqlc.GetBotByIDRow, error)
+	GetMainSession(context.Context, sqlc.GetMainSessionParams) (sqlc.BotSession, error)
 	GetSessionByID(context.Context, pgtype.UUID) (sqlc.BotSession, error)
 	GetLatestSessionModelPreference(context.Context, sqlc.GetLatestSessionModelPreferenceParams) (sqlc.GetLatestSessionModelPreferenceRow, error)
 	GetSubagentConfig(context.Context, pgtype.UUID) (sqlc.SubagentConfig, error)
@@ -454,10 +462,6 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error)
 			return Thread{}, fmt.Errorf("invalid bot agent id: %w", err)
 		}
 	}
-	metaBytes, err := json.Marshal(meta)
-	if err != nil {
-		return Thread{}, fmt.Errorf("marshal metadata: %w", err)
-	}
 	runtimeMetaBytes, err := json.Marshal(nonNilMap(runtimeMeta))
 	if err != nil {
 		return Thread{}, fmt.Errorf("marshal runtime metadata: %w", err)
@@ -481,7 +485,29 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error)
 		return Thread{}, fmt.Errorf("unknown session visibility %q", visibility)
 	}
 
-	row, err := s.queries.CreateSession(ctx, sqlc.CreateSessionParams{
+	personalChat := pgCreatedByUserID.Valid && !pgRouteID.Valid && !pgParentSessionID.Valid &&
+		(!channelType.Valid || channelType.String == "local") && visibility == VisibilityUser &&
+		(desc.SessionMode == TypeChat || desc.SessionMode == TypeDiscuss)
+	if input.IsMain && !personalChat {
+		return Thread{}, &DescriptorError{Field: "is_main", Err: errors.New("main sessions require a local user conversation")}
+	}
+	// The entry point stays with the conversation when its main binding changes.
+	// Older chats have no entry point and can be offered on the first bot visit.
+	if personalChat {
+		meta = maps.Clone(nonNilMap(meta))
+		if input.IsMain {
+			meta["chat_entry"] = "bot"
+		} else {
+			meta["chat_entry"] = "new"
+		}
+	}
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return Thread{}, fmt.Errorf("marshal metadata: %w", err)
+	}
+
+	createParams := sqlc.CreateSessionParams{
+		IsMain:          input.IsMain,
 		BotID:           pgBotID,
 		BotAgentID:      pgBotAgentID,
 		RouteID:         pgRouteID,
@@ -500,7 +526,37 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error)
 		// than fail creation on a slug reference or empty value.
 		PreferredChatModelID:     dbpkg.ParseUUIDOrEmpty(input.PreferredChatModelID),
 		PreferredReasoningEffort: pgtype.Text{String: strings.TrimSpace(input.PreferredReasoningEffort), Valid: strings.TrimSpace(input.PreferredReasoningEffort) != ""},
-	})
+	}
+	row, err := s.queries.CreateSession(ctx, createParams)
+	if input.IsMain && errors.Is(err, pgx.ErrNoRows) {
+		// Another device claimed the same main session. Read after the
+		// INSERT so we see its commit, without touching timestamps or
+		// running creation hooks twice.
+		existing, readErr := s.queries.GetMainSession(ctx, sqlc.GetMainSessionParams{
+			BotID: pgBotID, CreatedByUserID: pgCreatedByUserID,
+		})
+		switch {
+		case errors.Is(readErr, pgx.ErrNoRows):
+			// The competing main session was soft-deleted or released right
+			// between our INSERT conflict and this read; retry once so a
+			// concurrent delete does not surface as an HTTP 500.
+			row, err = s.queries.CreateSession(ctx, createParams)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Thread{}, ErrMainSessionConflict
+			}
+			if err != nil {
+				return Thread{}, err
+			}
+		case readErr != nil:
+			return Thread{}, fmt.Errorf("read concurrent main session: %w", readErr)
+		default:
+			if existing.WorkdirID != pgWorkdirID || existing.BotAgentID != pgBotAgentID ||
+				existing.RuntimeType != desc.RuntimeType || existing.SessionMode != desc.SessionMode {
+				return Thread{}, ErrMainSessionConflict
+			}
+			return toThread(existing), nil
+		}
+	}
 	if err != nil {
 		return Thread{}, err
 	}
@@ -1029,6 +1085,9 @@ func (s *Service) updateDescriptorAndMetadata(ctx context.Context, queries Queri
 	if err != nil {
 		return Thread{}, err
 	}
+	if existing.IsMain && desc.SessionMode != TypeChat && desc.SessionMode != TypeDiscuss {
+		return Thread{}, ErrMainSessionConflict
+	}
 	sessionType = desc.LegacyType
 	metadata = desc.Metadata
 	runtimeMeta := desc.RuntimeMetadata
@@ -1061,6 +1120,111 @@ func (s *Service) updateDescriptorAndMetadata(ctx context.Context, queries Queri
 		RuntimeMetadata: runtimeMetaBytes,
 		Metadata:        metaBytes,
 	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) && desc.SessionMode != TypeChat && desc.SessionMode != TypeDiscuss {
+			if current, checkErr := queries.GetSessionByID(ctx, pgID); checkErr == nil && current.IsMain {
+				return Thread{}, ErrMainSessionConflict
+			}
+		}
+		return Thread{}, err
+	}
+	return toThread(row), nil
+}
+
+// ReleaseMain clears is_main on a specific main session owned by (botID, userID).
+// Used when permission downgrade leaves the user's prior main session inaccessible
+// so they are not permanently deadlocked out of claiming a new main conversation.
+func (s *Service) ReleaseMain(ctx context.Context, botID, userID, sessionID string) (bool, error) {
+	bot, err := dbpkg.ParseUUID(botID)
+	if err != nil {
+		return false, err
+	}
+	user, err := dbpkg.ParseUUID(userID)
+	if err != nil {
+		return false, err
+	}
+	id, err := dbpkg.ParseUUID(sessionID)
+	if err != nil {
+		return false, err
+	}
+	tx, ok := s.queries.(sessionDescriptorTransactionalQueries)
+	if !ok || !tx.SupportsTransactions() {
+		return false, runtimefence.ErrTransactionsUnsupported
+	}
+	var released bool
+	err = tx.InTx(ctx, func(q dbstore.Queries) error {
+		n, releaseErr := q.ReleaseMainSession(ctx, sqlc.ReleaseMainSessionParams{
+			ID: id, BotID: bot, CreatedByUserID: user,
+		})
+		if releaseErr != nil {
+			return releaseErr
+		}
+		released = n > 0
+		return nil
+	})
+	return released, err
+}
+
+// SelectMain only replaces the binding the user saw. A concurrent choice or
+// first send must not silently lose its place on another device.
+func (s *Service) SelectMain(ctx context.Context, botID, userID, sessionID, previousID string) error {
+	bot, err := dbpkg.ParseUUID(botID)
+	if err != nil {
+		return err
+	}
+	user, err := dbpkg.ParseUUID(userID)
+	if err != nil {
+		return err
+	}
+	id, err := dbpkg.ParseUUID(sessionID)
+	if err != nil {
+		return err
+	}
+	tx, ok := s.queries.(sessionDescriptorTransactionalQueries)
+	if !ok || !tx.SupportsTransactions() {
+		return runtimefence.ErrTransactionsUnsupported
+	}
+	return tx.InTx(ctx, func(q dbstore.Queries) error {
+		if previousID != "" {
+			previous, err := dbpkg.ParseUUID(previousID)
+			if err != nil {
+				return ErrMainSessionConflict
+			}
+			n, err := q.ReleaseMainSession(ctx, sqlc.ReleaseMainSessionParams{
+				ID: previous, BotID: bot, CreatedByUserID: user,
+			})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return ErrMainSessionConflict
+			}
+		}
+		_, err := q.SelectMainSession(ctx, sqlc.SelectMainSessionParams{
+			ID: id, BotID: bot, CreatedByUserID: user,
+		})
+		var pgErr *pgconn.PgError
+		if errors.Is(err, pgx.ErrNoRows) || (errors.As(err, &pgErr) && pgErr.ConstraintName == "idx_bot_sessions_main") {
+			return ErrMainSessionConflict
+		}
+		return err
+	})
+}
+
+// Main returns the user's main conversation, or a zero Thread if none exists.
+func (s *Service) Main(ctx context.Context, botID, userID string) (Thread, error) {
+	bot, err := dbpkg.ParseUUID(botID)
+	if err != nil {
+		return Thread{}, fmt.Errorf("invalid bot id: %w", err)
+	}
+	user, err := dbpkg.ParseUUID(userID)
+	if err != nil {
+		return Thread{}, fmt.Errorf("invalid user id: %w", err)
+	}
+	row, err := s.queries.GetMainSession(ctx, sqlc.GetMainSessionParams{BotID: bot, CreatedByUserID: user})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Thread{}, nil
+	}
 	if err != nil {
 		return Thread{}, err
 	}
@@ -1628,6 +1792,7 @@ func toThread(row sqlc.BotSession) Thread {
 	return Thread{
 		ID:                       row.ID.String(),
 		TeamID:                   uuidText(row.TeamID),
+		IsMain:                   row.IsMain,
 		BotID:                    row.BotID.String(),
 		BotAgentID:               row.BotAgentID.String(),
 		RouteID:                  row.RouteID.String(),
@@ -2126,7 +2291,8 @@ func toThreadFromUserListRow(row sqlc.ListSessionsByBotAndCreatedByUserRow) Thre
 
 func toThreadFromPagedRow(row sqlc.ListSessionsByBotPagedRow) Thread {
 	return threadFromPagedColumns(pagedColumns{
-		ID: row.ID, BotID: row.BotID, BotAgentID: row.BotAgentID, RouteID: row.RouteID, ChannelType: row.ChannelType,
+		IsMain: row.IsMain,
+		ID:     row.ID, BotID: row.BotID, BotAgentID: row.BotAgentID, RouteID: row.RouteID, ChannelType: row.ChannelType,
 		Type: row.Type, SessionMode: row.SessionMode, RuntimeType: row.RuntimeType, Visibility: row.Visibility, RuntimeMetadata: row.RuntimeMetadata,
 		Title: row.Title, Metadata: row.Metadata,
 		ParentThreadID: row.ParentSessionID, CreatedByUserID: row.CreatedByUserID, WorkdirID: row.WorkdirID,
@@ -2138,7 +2304,8 @@ func toThreadFromPagedRow(row sqlc.ListSessionsByBotPagedRow) Thread {
 
 func toThreadFromUserPagedRow(row sqlc.ListSessionsByBotAndCreatedByUserPagedRow) Thread {
 	return threadFromPagedColumns(pagedColumns{
-		ID: row.ID, BotID: row.BotID, BotAgentID: row.BotAgentID, RouteID: row.RouteID, ChannelType: row.ChannelType,
+		IsMain: row.IsMain,
+		ID:     row.ID, BotID: row.BotID, BotAgentID: row.BotAgentID, RouteID: row.RouteID, ChannelType: row.ChannelType,
 		Type: row.Type, SessionMode: row.SessionMode, RuntimeType: row.RuntimeType, Visibility: row.Visibility, RuntimeMetadata: row.RuntimeMetadata,
 		Title: row.Title, Metadata: row.Metadata,
 		ParentThreadID: row.ParentSessionID, CreatedByUserID: row.CreatedByUserID, WorkdirID: row.WorkdirID,
@@ -2153,6 +2320,7 @@ func toThreadFromUserPagedRow(row sqlc.ListSessionsByBotAndCreatedByUserPagedRow
 // happen to be structurally identical; centralizing the projection here
 // keeps the conversion logic in one place.
 type pagedColumns struct {
+	IsMain          bool
 	ID              pgtype.UUID
 	BotID           pgtype.UUID
 	BotAgentID      pgtype.UUID
@@ -2192,6 +2360,7 @@ func threadFromPagedColumns(c pagedColumns) Thread {
 	}
 	sessionMode := normalizeSessionMode(c.SessionMode, c.Type)
 	return Thread{
+		IsMain:                   c.IsMain,
 		ID:                       c.ID.String(),
 		BotID:                    c.BotID.String(),
 		BotAgentID:               c.BotAgentID.String(),

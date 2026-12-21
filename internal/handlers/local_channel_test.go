@@ -516,7 +516,7 @@ func TestLocalChannelCreateWSChatSessionDoesNotBindRoute(t *testing.T) {
 		sessionService: sessionpkg.NewService(nil, queries, nil),
 	}
 
-	sess, err := handler.createWSChatSession(context.Background(), botID, userID, "", "", "")
+	sess, err := handler.createWSChatSession(context.Background(), botID, userID, wsClientMessage{})
 	if err != nil {
 		t.Fatalf("createWSChatSession: %v", err)
 	}

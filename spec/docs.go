@@ -9657,6 +9657,65 @@ const docTemplate = `{
                 }
             }
         },
+        "/bots/{bot_id}/sessions/{session_id}/main": {
+            "put": {
+                "tags": [
+                    "sessions"
+                ],
+                "summary": "Set the current user's main conversation for this bot",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Bot ID",
+                        "name": "bot_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Current main session ID when replacing a binding",
+                        "name": "previous_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/server.Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/bots/{bot_id}/sessions/{session_id}/queue": {
             "get": {
                 "tags": [
@@ -25262,6 +25321,10 @@ const docTemplate = `{
                 "channel_type": {
                     "type": "string"
                 },
+                "is_main": {
+                    "description": "Claim the authenticated user's main conversation on first send.",
+                    "type": "boolean"
+                },
                 "metadata": {
                     "type": "object",
                     "additionalProperties": {}
@@ -25553,6 +25616,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/session.Session"
                     }
+                },
+                "main_session_id": {
+                    "description": "On the unfiltered first page, empty means this user has no main session.",
+                    "type": "string"
                 },
                 "next_cursor": {
                     "type": "string"

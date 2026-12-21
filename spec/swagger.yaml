@@ -5377,6 +5377,9 @@ definitions:
         type: string
       channel_type:
         type: string
+      is_main:
+        description: Claim the authenticated user's main conversation on first send.
+        type: boolean
       metadata:
         additionalProperties: {}
         type: object
@@ -5581,6 +5584,10 @@ definitions:
         items:
           $ref: '#/definitions/session.Session'
         type: array
+      main_session_id:
+        description: On the unfiltered first page, empty means this user has no main
+          session.
+        type: string
       next_cursor:
         type: string
     type: object
@@ -14447,6 +14454,45 @@ paths:
           schema:
             $ref: '#/definitions/server.Problem'
       summary: Look up the run admitted for a client invocation
+      tags:
+      - sessions
+  /bots/{bot_id}/sessions/{session_id}/main:
+    put:
+      parameters:
+      - description: Bot ID
+        in: path
+        name: bot_id
+        required: true
+        type: string
+      - description: Session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: Current main session ID when replacing a binding
+        in: query
+        name: previous_id
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/server.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/server.Problem'
+      summary: Set the current user's main conversation for this bot
       tags:
       - sessions
   /bots/{bot_id}/sessions/{session_id}/queue:

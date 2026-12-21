@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v4"
 
@@ -35,6 +36,7 @@ type sessionListQueries struct {
 	userPagedCall      sqlc.ListSessionsByBotAndCreatedByUserPagedParams
 	userPagedCallCount int
 	userPagedRows      []sqlc.ListSessionsByBotAndCreatedByUserPagedRow
+	mainSession        *sqlc.BotSession
 }
 
 type sessionListEnricher struct {
@@ -49,6 +51,13 @@ func (e *sessionListEnricher) EnrichThreads(_ context.Context, _ string, threads
 		out[i].RouteMetadata = map[string]any{"conversation_name": "Memoh"}
 	}
 	return out, nil
+}
+
+func (q *sessionListQueries) GetMainSession(context.Context, sqlc.GetMainSessionParams) (sqlc.BotSession, error) {
+	if q.mainSession != nil {
+		return *q.mainSession, nil
+	}
+	return sqlc.BotSession{}, pgx.ErrNoRows
 }
 
 func (q *sessionListQueries) GetBotByID(_ context.Context, _ pgtype.UUID) (sqlc.GetBotByIDRow, error) {
