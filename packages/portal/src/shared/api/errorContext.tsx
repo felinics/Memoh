@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { useLocale, type Locale } from '#shared/i18n';
+import { useLocale, useLocaleStore, type Locale } from '#shared/i18n';
 import {
   applyFormApiError,
   describePortalError,
@@ -66,47 +66,56 @@ export interface PortalErrorFormatter {
   ) => ApplyFormApiErrorResult;
 }
 
+function createPortalErrorFormatter(
+  locale: Locale,
+  contextResolver: PortalErrorCodeResolver | undefined,
+  _catalogVersion: number,
+): PortalErrorFormatter {
+  return {
+    locale,
+    resolveErrorCode: contextResolver,
+    describeError(error, options) {
+      return describePortalError(error, {
+        ...options,
+        locale,
+        resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),
+      });
+    },
+    formatError(error, fallback, options) {
+      return formatErrorMessage(error, fallback, {
+        ...options,
+        locale,
+        resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),
+      });
+    },
+    formatErrorCode(code, fallback, options) {
+      return formatErrorCodeMessage(code, fallback, {
+        ...options,
+        locale,
+        resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),
+      });
+    },
+    applyFormError<K extends string>(error: unknown, options: Omit<ApplyFormApiErrorOptions<K>, 'locale'>) {
+      return applyFormApiError<K>(error, {
+        ...options,
+        locale,
+        resolveErrorCode: mergeResolvers(options.resolveErrorCode, contextResolver),
+      });
+    },
+  };
+}
+
 /**
  * Returns locale-reactive error formatting and RHF violation binding helpers
  * pre-wired with any host-provided resolveErrorCode from PortalProviders.
  */
 export function usePortalErrorFormatter(): PortalErrorFormatter {
   const { locale } = useLocale();
+  const catalogVersion = useLocaleStore((state) => state.catalogVersion);
   const contextResolver = usePortalErrorResolver();
 
   return useMemo<PortalErrorFormatter>(
-    () => ({
-      locale,
-      resolveErrorCode: contextResolver,
-      describeError(error, options) {
-        return describePortalError(error, {
-          ...options,
-          locale,
-          resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),
-        });
-      },
-      formatError(error, fallback, options) {
-        return formatErrorMessage(error, fallback, {
-          ...options,
-          locale,
-          resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),
-        });
-      },
-      formatErrorCode(code, fallback, options) {
-        return formatErrorCodeMessage(code, fallback, {
-          ...options,
-          locale,
-          resolveErrorCode: mergeResolvers(options?.resolveErrorCode, contextResolver),
-        });
-      },
-      applyFormError<K extends string>(error: unknown, options: Omit<ApplyFormApiErrorOptions<K>, 'locale'>) {
-        return applyFormApiError<K>(error, {
-          ...options,
-          locale,
-          resolveErrorCode: mergeResolvers(options.resolveErrorCode, contextResolver),
-        });
-      },
-    }),
-    [contextResolver, locale],
+    () => createPortalErrorFormatter(locale, contextResolver, catalogVersion),
+    [catalogVersion, contextResolver, locale],
   );
 }

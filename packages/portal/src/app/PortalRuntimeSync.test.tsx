@@ -4,6 +4,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { PortalLifecycleContext } from '#shared/auth/lifecycleContext';
+import { getActiveLocale, registerPortalLocaleLoader, setPortalLocale } from '#shared/i18n';
 import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
 import {
   getActiveTenantId,
@@ -208,5 +209,162 @@ describe('PortalRuntimeSync', () => {
     expect(getActiveTenantId()).toBe('tenant_keep');
     expect(mocks.onLoggedOut).not.toHaveBeenCalled();
     expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('re-synchronizes locale on bfcache pageshow restore and removes listener on unmount', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    window.localStorage.setItem('memoh:locale', 'en-US');
+    await setPortalLocale('en-US');
+
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <PortalRuntimeSync />
+      </QueryClientProvider>,
+    );
+
+    expect(getActiveLocale()).toBe('en-US');
+
+    // Simulate locale updated in storage while page was frozen in bfcache.
+    window.localStorage.setItem('memoh:locale', 'ja-JP');
+    const persistedEvent = new Event('pageshow');
+    Object.defineProperty(persistedEvent, 'persisted', { value: true });
+
+    act(() => {
+      window.dispatchEvent(persistedEvent);
+    });
+
+    await waitFor(() => {
+      expect(getActiveLocale()).toBe('ja-JP');
+      expect(document.documentElement.lang).toBe('ja-JP');
+    });
+
+    // After unmount, pageshow no longer mutates active locale.
+    unmount();
+    window.localStorage.setItem('memoh:locale', 'zh-CN');
+    const afterUnmountEvent = new Event('pageshow');
+    Object.defineProperty(afterUnmountEvent, 'persisted', { value: true });
+    act(() => {
+      window.dispatchEvent(afterUnmountEvent);
+    });
+    expect(getActiveLocale()).toBe('ja-JP');
+    await setPortalLocale('en-US');
+  });
+
+  it('cancels pending locale retry timers on unmount and recovers unloaded external loaders on pageshow', async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    window.localStorage.setItem('memoh:locale', 'zh-CN');
+    await setPortalLocale('zh-CN');
+
+    let externalAttempts = 0;
+    let externalLoaded = false;
+    const unregister = registerPortalLocaleLoader({
+      isLoaded: (loc) => loc === 'en-US' || (loc === 'zh-CN' && externalLoaded),
+      load: (loc) => {
+        if (loc !== 'zh-CN') return Promise.resolve();
+        externalAttempts += 1;
+        if (externalAttempts === 1) {
+          return Promise.reject(new Error('host chunk failed on mount'));
+        }
+        externalLoaded = true;
+        return Promise.resolve();
+      },
+    });
+
+    try {
+      const { unmount } = render(
+        <QueryClientProvider client={qc}>
+          <PortalRuntimeSync />
+        </QueryClientProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(externalAttempts).toBe(1);
+
+      // Unmounting must cancel the scheduled 300ms retry timer.
+      unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(externalAttempts).toBe(1);
+
+      // Remounting and firing a non-persisted pageshow while external loader is still missing recovers it.
+      const second = render(
+        <QueryClientProvider client={qc}>
+          <PortalRuntimeSync />
+        </QueryClientProvider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(externalAttempts).toBe(2);
+      expect(externalLoaded).toBe(true);
+
+      // Reset external loader state and verify pageshow triggers recovery when unloaded.
+      externalLoaded = false;
+      const pageShowEvent = new Event('pageshow');
+      Object.defineProperty(pageShowEvent, 'persisted', { value: false });
+      act(() => {
+        window.dispatchEvent(pageShowEvent);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(externalAttempts).toBe(3);
+      expect(externalLoaded).toBe(true);
+      second.unmount();
+    } finally {
+      unregister();
+      vi.useRealTimers();
+      await setPortalLocale('en-US');
+    }
+  });
+
+  it('replaces history entry instead of pushing when default cross-tab session-end redirect runs', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const replaceSpy = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined);
+    const assignSpy = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    try {
+      window.history.replaceState(null, '', '/settings/account');
+      render(
+        <QueryClientProvider client={qc}>
+          <PortalRuntimeSync />
+        </QueryClientProvider>,
+      );
+
+      act(() => {
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: PORTAL_LOGOUT_STORAGE_KEY,
+            newValue: JSON.stringify({
+              type: 'session_ended',
+              eventId: 'evt-replace-check',
+              senderId: 'other-tab',
+              reason: 'logout',
+              at: Date.now(),
+            }),
+          }),
+        );
+      });
+
+      await waitFor(() => {
+        expect(replaceSpy).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount');
+      });
+      expect(assignSpy).not.toHaveBeenCalled();
+    } finally {
+      replaceSpy.mockRestore();
+      assignSpy.mockRestore();
+    }
   });
 });

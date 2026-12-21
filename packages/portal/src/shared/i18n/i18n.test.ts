@@ -310,16 +310,21 @@ describe('Portal core Paraglide v3 i18n', () => {
     await setPortalLocale('en-US');
     expect(m.common_save()).toBe(enSave);
 
-    // Fresh module instance loads only the requested locale on demand.
+    // Fresh module instance pre-seeds en-US fallback while keeping zh-CN and ja-JP dynamic.
     vi.resetModules();
     const fresh = await import('./index');
-    expect(fresh.isPortalLocaleLoaded('en-US')).toBe(false);
+    expect(fresh.isPortalLocaleLoaded('en-US')).toBe(true);
     expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
     expect(fresh.isPortalLocaleLoaded('ja-JP')).toBe(false);
 
+    // Reading an unloaded locale falls back to en-US copy rather than raw message keys.
+    const zhBeforeLoad = fresh.getMessages('zh-CN');
+    expect(zhBeforeLoad.auth_welcomeTitle()).toBe(fresh.getMessages('en-US').auth_welcomeTitle());
+    expect(zhBeforeLoad.auth_welcomeTitle()).not.toBe('auth_welcomeTitle');
+
     await fresh.preloadPortalLocale('ja-JP');
     expect(fresh.isPortalLocaleLoaded('ja-JP')).toBe(true);
-    expect(fresh.isPortalLocaleLoaded('en-US')).toBe(false);
+    expect(fresh.isPortalLocaleLoaded('en-US')).toBe(true);
     expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
     expect(JAPANESE_SCRIPT_RE.test(fresh.getMessages('ja-JP').common_cancel())).toBe(true);
 
@@ -327,6 +332,78 @@ describe('Portal core Paraglide v3 i18n', () => {
     expect(fresh.getActiveLocale()).toBe('zh-CN');
     expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
     expect(HAN_SCRIPT_RE.test(fresh.m.common_save())).toBe(true);
+
+    // Loading a new catalog invalidates the cached proxy identity for memoized consumers
+    // while keeping identity stable across repeated reads at the same catalogVersion.
+    const zhAfterLoad = fresh.getMessages('zh-CN');
+    expect(zhAfterLoad).not.toBe(zhBeforeLoad);
+    expect(zhAfterLoad).toBe(fresh.getMessages('zh-CN'));
+    expect(HAN_SCRIPT_RE.test(zhAfterLoad.auth_welcomeTitle())).toBe(true);
+  });
+
+  it('rejects empty dynamic locale modules without poisoning the cache or leaking raw keys', async () => {
+    vi.resetModules();
+    vi.doMock('#paraglide/catalogs/zh-CN', () => ({}));
+    try {
+      const fresh = await import('./index');
+      await expect(fresh.preloadPortalLocale('zh-CN')).rejects.toThrow(/exported no message functions/i);
+      expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
+      expect(fresh.getMessages('zh-CN').auth_welcomeTitle()).toBe(fresh.getMessages('en-US').auth_welcomeTitle());
+    } finally {
+      vi.doUnmock('#paraglide/catalogs/zh-CN');
+      vi.resetModules();
+    }
+  });
+
+  it('keeps CJK locale loading healthy when optional CJK webfont fails and retries cleanly later', async () => {
+    vi.resetModules();
+    let fontAttempts = 0;
+    const prevDocument = globalThis.document;
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: { documentElement: { lang: 'en-US' } },
+    });
+    vi.doMock('@memoh/ui/fonts-cjk.css', () => {
+      fontAttempts += 1;
+      if (fontAttempts === 1) {
+        return Promise.reject(new Error('Unable to preload CSS for fonts-cjk.css'));
+      }
+      return {};
+    });
+
+    try {
+      const fresh = await import('./index');
+      await expect(fresh.setPortalLocale('zh-CN')).resolves.toBeUndefined();
+      expect(fresh.getActiveLocale()).toBe('zh-CN');
+      expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
+      expect(HAN_SCRIPT_RE.test(fresh.m.auth_welcomeTitle())).toBe(true);
+
+      await vi.waitFor(() => {
+        expect(fontAttempts).toBe(1);
+      });
+      await new Promise<void>((resolveTick) => {
+        setTimeout(resolveTick, 0);
+      });
+
+      // Re-invoking setPortalLocale('zh-CN') triggers a clean retry rather than reusing a rejected promise.
+      await expect(fresh.setPortalLocale('zh-CN')).resolves.toBeUndefined();
+      await vi.waitFor(() => {
+        expect(fontAttempts).toBe(2);
+      });
+    } finally {
+      vi.doUnmock('@memoh/ui/fonts-cjk.css');
+      if (prevDocument === undefined) {
+        Reflect.deleteProperty(globalThis, 'document');
+      } else {
+        Object.defineProperty(globalThis, 'document', {
+          configurable: true,
+          writable: true,
+          value: prevDocument,
+        });
+      }
+      vi.resetModules();
+    }
   });
 
   it('awaits registered external locale loaders before committing active locale switches and guards superseded switches', async () => {

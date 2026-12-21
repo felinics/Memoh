@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { useLocale, type Locale } from '#shared/i18n';
+import { useLocale, useLocaleStore, type Locale } from '#shared/i18n';
 import {
   formatScopeDomainLabel,
   formatScopeLabel,
@@ -85,52 +85,74 @@ export interface ScopeLabelFormatter {
   readonly formatScope: (scope: string) => string;
 }
 
+function createScopeLabelFormatter(
+  locale: Locale,
+  resolveDomainOverride: ScopeDomainLabelResolver | undefined,
+  resolveLabelOverride: ScopeLabelResolver | undefined,
+  contextDomainResolver: ScopeDomainLabelResolver | undefined,
+  contextLabelResolver: ScopeLabelResolver | undefined,
+  _catalogVersion: number,
+): ScopeLabelFormatter {
+  const mergedDomain = mergeDomainResolvers(resolveDomainOverride, contextDomainResolver);
+  const mergedLabel = mergeScopeResolvers(resolveLabelOverride, contextLabelResolver);
+
+  return {
+    locale,
+    lookupDomain(domain: string) {
+      return lookupScopeDomainLabel(domain, {
+        locale,
+        resolveScopeDomain: mergedDomain,
+      });
+    },
+    formatDomain(domain: string) {
+      return formatScopeDomainLabel(domain, {
+        locale,
+        resolveScopeDomain: mergedDomain,
+      });
+    },
+    lookupScope(scope: string) {
+      return lookupScopeLabel(scope, {
+        locale,
+        resolveScopeLabel: mergedLabel,
+      });
+    },
+    formatScope(scope: string) {
+      return formatScopeLabel(scope, {
+        locale,
+        resolveScopeLabel: mergedLabel,
+      });
+    },
+  };
+}
+
 /**
  * Returns locale-reactive credential scope domain and label formatters
  * pre-wired with any host-provided resolvers from PortalProviders and optional local overrides.
  */
 export function useScopeLabels(overrides?: ScopeLabelResolvers): ScopeLabelFormatter {
   const { locale } = useLocale();
+  const catalogVersion = useLocaleStore((state) => state.catalogVersion);
   const contextResolvers = usePortalScopeResolvers();
   const resolveDomainOverride = overrides?.resolveScopeDomain;
   const resolveLabelOverride = overrides?.resolveScopeLabel;
 
-  return useMemo<ScopeLabelFormatter>(() => {
-    const mergedDomain = mergeDomainResolvers(resolveDomainOverride, contextResolvers.resolveScopeDomain);
-    const mergedLabel = mergeScopeResolvers(resolveLabelOverride, contextResolvers.resolveScopeLabel);
-
-    return {
+  return useMemo<ScopeLabelFormatter>(
+    () =>
+      createScopeLabelFormatter(
+        locale,
+        resolveDomainOverride,
+        resolveLabelOverride,
+        contextResolvers.resolveScopeDomain,
+        contextResolvers.resolveScopeLabel,
+        catalogVersion,
+      ),
+    [
+      catalogVersion,
+      contextResolvers.resolveScopeDomain,
+      contextResolvers.resolveScopeLabel,
       locale,
-      lookupDomain(domain: string) {
-        return lookupScopeDomainLabel(domain, {
-          locale,
-          resolveScopeDomain: mergedDomain,
-        });
-      },
-      formatDomain(domain: string) {
-        return formatScopeDomainLabel(domain, {
-          locale,
-          resolveScopeDomain: mergedDomain,
-        });
-      },
-      lookupScope(scope: string) {
-        return lookupScopeLabel(scope, {
-          locale,
-          resolveScopeLabel: mergedLabel,
-        });
-      },
-      formatScope(scope: string) {
-        return formatScopeLabel(scope, {
-          locale,
-          resolveScopeLabel: mergedLabel,
-        });
-      },
-    };
-  }, [
-    contextResolvers.resolveScopeDomain,
-    contextResolvers.resolveScopeLabel,
-    locale,
-    resolveDomainOverride,
-    resolveLabelOverride,
-  ]);
+      resolveDomainOverride,
+      resolveLabelOverride,
+    ],
+  );
 }

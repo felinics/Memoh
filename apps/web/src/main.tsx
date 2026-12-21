@@ -1,5 +1,5 @@
 import '@memoh/ui/fonts-latin.css';
-import { PortalProviders, mountPortalRoot, preloadPortalLocale } from '@memoh/portal';
+import { PortalProviders, ensurePortalChunkReloadHandler, mountPortalRoot, preloadPortalLocale } from '@memoh/portal';
 import { RouterProvider } from '@tanstack/react-router';
 import './index.css';
 import { createOssRouter } from './router';
@@ -10,11 +10,8 @@ if (!container) {
 }
 
 async function bootstrap(rootContainer: HTMLElement) {
-  try {
-    await preloadPortalLocale();
-  } catch {
-    // Allow boot-splash and error boundaries to recover if the initial locale bundle fails to load.
-  }
+  ensurePortalChunkReloadHandler();
+  await preloadPortalLocale().catch(() => undefined);
 
   const router = createOssRouter();
 

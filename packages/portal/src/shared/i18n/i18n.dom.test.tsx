@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useMemo } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getActiveLocale, initLocale, setActiveLocale, useLocale, useMessages } from './index';
 
 function LocaleProbe() {
@@ -67,5 +68,271 @@ describe('Portal i18n React hooks & browser persistence', () => {
     expect(window.localStorage.getItem('memoh:locale')).toBe('en-US');
     expect(document.documentElement.lang).toBe('en-US');
     expect(screen.getByTestId('save-label').textContent).toBe('Save');
+  });
+
+  it('invalidates memoized useMessages consumers when an unloaded locale finishes loading asynchronously', async () => {
+    vi.resetModules();
+    let resolveZh!: (mod: Record<string, unknown>) => void;
+    const deferredZh = new Promise<Record<string, unknown>>((resolve) => {
+      resolveZh = resolve;
+    });
+    const zhCatalogModule = await import('#paraglide/catalogs/zh-CN');
+    vi.doMock('#paraglide/catalogs/zh-CN', () => deferredZh);
+
+    try {
+      window.localStorage.setItem('memoh:locale', 'zh-CN');
+      const fresh = await import('./index');
+
+      function MemoizedConsumer() {
+        const m = fresh.useMessages();
+        const title = useMemo(() => m.auth_welcomeTitle(), [m]);
+        return <span data-testid="memo-title">{title}</span>;
+      }
+
+      render(<MemoizedConsumer />);
+      // Before zh-CN loads, falls back to static en-US copy rather than raw key.
+      expect(screen.getByTestId('memo-title').textContent).toBe('Sign in to Memoh');
+
+      const loadPromise = fresh.preloadPortalLocale('zh-CN');
+      await act(async () => {
+        resolveZh(zhCatalogModule);
+        await loadPromise;
+      });
+
+      // Returning a fresh proxy reference on catalogVersion bump invalidates useMemo([m]).
+      const updatedTitle = screen.getByTestId('memo-title').textContent ?? '';
+      expect(updatedTitle).toBe(zhCatalogModule.auth_welcomeTitle());
+      expect(/[\u4e00-\u9fff]/.test(updatedTitle)).toBe(true);
+    } finally {
+      vi.doUnmock('#paraglide/catalogs/zh-CN');
+      vi.resetModules();
+    }
+  });
+
+  it('retries a failed initial non-base locale load with bounded backoff and recovers without raw keys', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const zhCatalogModule = await import('#paraglide/catalogs/zh-CN');
+    let attempts = 0;
+    vi.doMock('#paraglide/catalogs/zh-CN', () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(new Error('aborted during back navigation'));
+      }
+      return zhCatalogModule;
+    });
+
+    try {
+      window.localStorage.setItem('memoh:locale', 'zh-CN');
+      const fresh = await import('./index');
+
+      function RetryProbe() {
+        const m = fresh.useMessages();
+        const title = useMemo(() => m.auth_welcomeTitle(), [m]);
+        return <span data-testid="retry-title">{title}</span>;
+      }
+
+      render(<RetryProbe />);
+      fresh.initLocale();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(attempts).toBe(1);
+      expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
+      expect(screen.getByTestId('retry-title').textContent).toBe('Sign in to Memoh');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(attempts).toBe(2);
+      expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
+      const recoveredTitle = screen.getByTestId('retry-title').textContent ?? '';
+      expect(recoveredTitle).toBe(zhCatalogModule.auth_welcomeTitle());
+      expect(/[\u4e00-\u9fff]/.test(recoveredTitle)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.doUnmock('#paraglide/catalogs/zh-CN');
+      vi.resetModules();
+    }
+  });
+
+  it('bounds retry attempts after [300, 1500] ms backoff and cancels pending retries when setPortalLocale runs', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    let attempts = 0;
+    vi.doMock('#paraglide/catalogs/zh-CN', () => {
+      attempts += 1;
+      return Promise.reject(new Error('persistent chunk failure'));
+    });
+
+    try {
+      window.localStorage.setItem('memoh:locale', 'zh-CN');
+      const fresh = await import('./index');
+
+      fresh.initLocale();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(attempts).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(attempts).toBe(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(attempts).toBe(3);
+
+      // Exhausted retries must not schedule additional background loads.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(attempts).toBe(3);
+
+      // Starting a fresh retry via syncPortalLocale and immediately switching locale cancels the timer.
+      fresh.syncPortalLocale();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(attempts).toBe(4);
+
+      await fresh.setPortalLocale('en-US');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(attempts).toBe(4);
+      expect(fresh.getActiveLocale()).toBe('en-US');
+    } finally {
+      vi.useRealTimers();
+      vi.doUnmock('#paraglide/catalogs/zh-CN');
+      vi.resetModules();
+    }
+  });
+
+  it('preserves active locale in syncPortalLocale when localStorage is empty or restricted', async () => {
+    vi.resetModules();
+    const fresh = await import('./index');
+    await fresh.setPortalLocale('zh-CN');
+    expect(fresh.getActiveLocale()).toBe('zh-CN');
+
+    // Empty storage must not revert active locale back to navigator.language.
+    window.localStorage.clear();
+    expect(fresh.syncPortalLocale()).toBe('zh-CN');
+    expect(fresh.getActiveLocale()).toBe('zh-CN');
+
+    // Throwing localStorage (private browsing) must also preserve active locale.
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+    try {
+      expect(fresh.syncPortalLocale()).toBe('zh-CN');
+      expect(fresh.getActiveLocale()).toBe('zh-CN');
+    } finally {
+      getItemSpy.mockRestore();
+      vi.resetModules();
+    }
+  });
+
+  it('recovers when portal catalog is loaded while an external host catalog fails transiently, and vice versa', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const zhCatalogModule = await import('#paraglide/catalogs/zh-CN');
+
+    // Case 1: portal zh-CN succeeds immediately while external host loader fails once then succeeds.
+    vi.doMock('#paraglide/catalogs/zh-CN', () => zhCatalogModule);
+    try {
+      window.localStorage.setItem('memoh:locale', 'zh-CN');
+      const fresh = await import('./index');
+      let externalAttempts = 0;
+      let externalLoaded = false;
+      const unregister = fresh.registerPortalLocaleLoader({
+        isLoaded: (loc) => loc === 'en-US' || (loc === 'zh-CN' && externalLoaded),
+        load: (loc) => {
+          if (loc !== 'zh-CN') return Promise.resolve();
+          externalAttempts += 1;
+          if (externalAttempts === 1) {
+            return Promise.reject(new Error('host catalog aborted'));
+          }
+          externalLoaded = true;
+          return Promise.resolve();
+        },
+      });
+
+      try {
+        const beforeProxy = fresh.getMessages('zh-CN');
+        fresh.initLocale();
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(externalAttempts).toBe(1);
+        expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(300);
+        });
+        expect(externalAttempts).toBe(2);
+        expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
+        expect(fresh.getMessages('zh-CN')).not.toBe(beforeProxy);
+      } finally {
+        unregister();
+      }
+    } finally {
+      vi.doUnmock('#paraglide/catalogs/zh-CN');
+      vi.resetModules();
+    }
+
+    // Case 2: external host loader succeeds immediately while portal zh-CN fails once then succeeds.
+    let portalAttempts = 0;
+    vi.doMock('#paraglide/catalogs/zh-CN', () => {
+      portalAttempts += 1;
+      if (portalAttempts === 1) {
+        return Promise.reject(new Error('portal catalog aborted'));
+      }
+      return zhCatalogModule;
+    });
+
+    try {
+      window.localStorage.setItem('memoh:locale', 'zh-CN');
+      const fresh = await import('./index');
+      let externalLoaded = false;
+      const unregister = fresh.registerPortalLocaleLoader({
+        isLoaded: (loc) => loc === 'en-US' || (loc === 'zh-CN' && externalLoaded),
+        load: (loc) => {
+          if (loc === 'zh-CN') externalLoaded = true;
+          return Promise.resolve();
+        },
+      });
+
+      try {
+        fresh.initLocale();
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(portalAttempts).toBe(1);
+        expect(externalLoaded).toBe(true);
+        expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(false);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(300);
+        });
+        expect(portalAttempts).toBe(2);
+        expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
+      } finally {
+        unregister();
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.doUnmock('#paraglide/catalogs/zh-CN');
+      vi.resetModules();
+    }
   });
 });

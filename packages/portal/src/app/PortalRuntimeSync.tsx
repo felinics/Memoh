@@ -7,7 +7,13 @@ import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale, resetLoginLocaleState } from '#shared/auth/loginLocale';
 import { ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
-import { initLocale } from '#shared/i18n';
+import {
+  cancelPendingPortalLocaleRetry,
+  getActiveLocale,
+  initLocale,
+  isPortalLocaleLoaded,
+  syncPortalLocale,
+} from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
 import { removeUserLastTenantId, setActiveTenantId, useActiveTenantId } from '#shared/session/tenantStore';
@@ -52,6 +58,21 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
   useEffect(() => {
     initThemeMode();
     initLocale();
+    if (typeof window === 'undefined') {
+      return () => {
+        cancelPendingPortalLocaleRetry();
+      };
+    }
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted || !isPortalLocaleLoaded(getActiveLocale())) {
+        syncPortalLocale();
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      cancelPendingPortalLocaleRetry();
+    };
   }, []);
 
   useEffect(() => {
@@ -116,7 +137,7 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
       if (onSessionEndedNavigate) {
         onSessionEndedNavigate(loginUrl);
       } else {
-        window.location.assign(loginUrl);
+        window.location.replace(loginUrl);
       }
     });
   }, [lifecycle, onSessionEndedNavigate, queryClient]);

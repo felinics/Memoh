@@ -71,6 +71,28 @@ describe('createPortalQueryClient', () => {
     expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount%3Ftab%3Dsessions');
   });
 
+  it('uses window.location.replace by default on 401 so Back does not trap users on expired protected routes', async () => {
+    window.history.replaceState(null, '', '/settings/security');
+    const replaceSpy = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined);
+    const assignSpy = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    try {
+      const qc = createPortalQueryClient();
+      await expect(
+        qc.fetchQuery({
+          queryKey: ['account', 'me', 'replace-default'],
+          queryFn: () => Promise.reject(makeUnauthenticatedError()),
+          retry: false,
+        }),
+      ).rejects.toThrow('Session expired');
+
+      expect(replaceSpy).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Fsecurity');
+      expect(assignSpy).not.toHaveBeenCalled();
+    } finally {
+      replaceSpy.mockRestore();
+      assignSpy.mockRestore();
+    }
+  });
+
   it('deduplicates redirect, callback, and logout broadcast when parallel GetMe and ListMyTenants both return 401', async () => {
     window.history.replaceState(null, '', '/');
     const onNavigate = vi.fn<(url: string) => void>();

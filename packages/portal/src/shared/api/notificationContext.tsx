@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { useLocale, type Locale } from '#shared/i18n';
+import { useLocale, useLocaleStore, type Locale } from '#shared/i18n';
 import {
   formatNotificationCategoryLabel,
   formatNotificationChannelLabel,
@@ -69,40 +69,62 @@ export interface NotificationLabelFormatter {
   readonly formatChannel: (channel: string) => string;
 }
 
+function createNotificationLabelFormatter(
+  locale: Locale,
+  resolveCategoryOverride: NotificationCategoryLabelResolver | undefined,
+  resolveChannelOverride: NotificationChannelLabelResolver | undefined,
+  contextCategoryResolver: NotificationCategoryLabelResolver | undefined,
+  contextChannelResolver: NotificationChannelLabelResolver | undefined,
+  _catalogVersion: number,
+): NotificationLabelFormatter {
+  const mergedCategory = mergeCategoryResolvers(resolveCategoryOverride, contextCategoryResolver);
+  const mergedChannel = mergeChannelResolvers(resolveChannelOverride, contextChannelResolver);
+
+  return {
+    locale,
+    formatCategory(category: string) {
+      return formatNotificationCategoryLabel(category, {
+        locale,
+        resolveCategory: mergedCategory,
+      });
+    },
+    formatChannel(channel: string) {
+      return formatNotificationChannelLabel(channel, {
+        locale,
+        resolveChannel: mergedChannel,
+      });
+    },
+  };
+}
+
 /**
  * Returns locale-reactive notification category and channel label formatters
  * pre-wired with any host-provided resolvers from PortalProviders and optional local overrides.
  */
 export function useNotificationLabels(overrides?: NotificationLabelResolvers): NotificationLabelFormatter {
   const { locale } = useLocale();
+  const catalogVersion = useLocaleStore((state) => state.catalogVersion);
   const contextResolvers = usePortalNotificationResolvers();
   const resolveCategoryOverride = overrides?.resolveCategory;
   const resolveChannelOverride = overrides?.resolveChannel;
 
-  return useMemo<NotificationLabelFormatter>(() => {
-    const mergedCategory = mergeCategoryResolvers(resolveCategoryOverride, contextResolvers.resolveCategory);
-    const mergedChannel = mergeChannelResolvers(resolveChannelOverride, contextResolvers.resolveChannel);
-
-    return {
+  return useMemo<NotificationLabelFormatter>(
+    () =>
+      createNotificationLabelFormatter(
+        locale,
+        resolveCategoryOverride,
+        resolveChannelOverride,
+        contextResolvers.resolveCategory,
+        contextResolvers.resolveChannel,
+        catalogVersion,
+      ),
+    [
+      catalogVersion,
+      contextResolvers.resolveCategory,
+      contextResolvers.resolveChannel,
       locale,
-      formatCategory(category: string) {
-        return formatNotificationCategoryLabel(category, {
-          locale,
-          resolveCategory: mergedCategory,
-        });
-      },
-      formatChannel(channel: string) {
-        return formatNotificationChannelLabel(channel, {
-          locale,
-          resolveChannel: mergedChannel,
-        });
-      },
-    };
-  }, [
-    contextResolvers.resolveCategory,
-    contextResolvers.resolveChannel,
-    locale,
-    resolveCategoryOverride,
-    resolveChannelOverride,
-  ]);
+      resolveCategoryOverride,
+      resolveChannelOverride,
+    ],
+  );
 }

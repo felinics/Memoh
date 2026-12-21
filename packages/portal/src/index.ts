@@ -7,7 +7,12 @@ export {
 export { AuthGuard } from './app/AuthGuard';
 export { OfflineBanner } from './app/OfflineBanner';
 export { PortalCaptchaProvider, type PortalCaptchaProviderProps } from './app/PortalCaptchaProvider';
-export { PortalProviders, mountPortalRoot, type PortalProvidersProps } from './app/PortalProviders';
+export {
+  PortalProviders,
+  ensurePortalChunkReloadHandler,
+  mountPortalRoot,
+  type PortalProvidersProps,
+} from './app/PortalProviders';
 export { PortalEmbeddedRouteError, PortalRouteError, type PortalRouteErrorProps } from './app/PortalRouteError';
 export { PortalRuntimeSync, type PortalRuntimeSyncProps } from './app/PortalRuntimeSync';
 export {
@@ -373,6 +378,7 @@ export {
   registerPortalLocaleLoader,
   setActiveLocale,
   setPortalLocale,
+  syncPortalLocale,
   useLocale,
   useMessages,
   type Locale,

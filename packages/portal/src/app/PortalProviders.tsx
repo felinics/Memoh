@@ -24,6 +24,15 @@ import { createPortalQueryClient } from './queryClient';
 
 let uninstallChunkReloadHandler: (() => void) | null = null;
 
+/**
+ * Installs the single guarded `vite:preloadError` reload listener idempotently.
+ * Call before preloading dynamic locale chunks so stale-asset errors during bootstrap trigger recovery.
+ */
+export function ensurePortalChunkReloadHandler(): void {
+  uninstallChunkReloadHandler?.();
+  uninstallChunkReloadHandler = installChunkReloadHandler();
+}
+
 function PortalUiLabelsProvider({ children }: { readonly children: ReactNode }) {
   const { locale } = useLocale();
   const m = useMessages();
@@ -249,8 +258,8 @@ function dismissBootSplash(splash: HTMLElement): void {
 }
 
 export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root | null {
+  ensurePortalChunkReloadHandler();
   initThemeMode();
-  initLocale();
 
   const bootSplash = getBootSplash();
   if (bootSplash) {
@@ -265,14 +274,16 @@ export function mountPortalRoot(container: HTMLElement, node: ReactNode): Root |
     }
   }
 
-  uninstallChunkReloadHandler?.();
-  uninstallChunkReloadHandler = installChunkReloadHandler();
-  const errorHandlers = createReactRootErrorHandlers(portalErrorTracker);
-  const root = createRoot(container, errorHandlers);
-  root.render(<StrictMode>{node}</StrictMode>);
   if (typeof window !== 'undefined') {
     window.__memohClearBootGuard?.();
   }
+  // Initialize locale and optional CJK webfonts after clearing the pre-mount stylesheet error guard
+  // so a failed optional font stylesheet cannot trip #boot-splash.is-failed.
+  initLocale();
+
+  const errorHandlers = createReactRootErrorHandlers(portalErrorTracker);
+  const root = createRoot(container, errorHandlers);
+  root.render(<StrictMode>{node}</StrictMode>);
   if (bootSplash) {
     dismissBootSplash(bootSplash);
   }

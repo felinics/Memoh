@@ -51,7 +51,7 @@ function ensureOnlineManagerSync(): void {
 }
 
 export interface CreatePortalQueryClientOptions {
-  /** Optional navigation override for tests; defaults to window.location.assign. */
+  /** Optional navigation override for tests; defaults to window.location.replace. */
   readonly onUnauthenticatedNavigate?: (loginUrl: string) => void;
   /** Optional hook invoked after core cache clear when a session expires (401). */
   readonly onUnauthenticated?: () => void;
@@ -108,7 +108,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     if (options.onUnauthenticatedNavigate) {
       options.onUnauthenticatedNavigate(loginUrl);
     } else {
-      window.location.assign(loginUrl);
+      window.location.replace(loginUrl);
     }
 
     window.setTimeout(() => {

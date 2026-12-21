@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import * as enUsCatalogModule from '#paraglide/catalogs/en-US';
 import type { m as RawMessages } from '#paraglide/messages';
 import { setLocale as setParaglideLocale } from '#paraglide/runtime';
 import localeManifest from './manifest.json';
@@ -29,19 +30,65 @@ const STORAGE_KEY = 'memoh:locale';
 export const LOGIN_LOCALE_OVERRIDE_KEY = 'memoh:login-locale-override';
 
 const CJK_LOCALES: ReadonlySet<Locale> = new Set(['zh-CN', 'ja-JP']);
+const LOCALE_RETRY_DELAYS_MS: readonly number[] = [300, 1500];
 
-const LOCALE_LOADERS: Readonly<Record<Locale, () => Promise<Record<string, unknown>>>> = {
-  'en-US': () => import('#paraglide/catalogs/en-US'),
+function extractMessageFunctions(mod: unknown): LocaleCatalogModule {
+  if (typeof mod !== 'object' || mod === null) {
+    throw new Error('Locale catalog module is empty or invalid');
+  }
+  const catalog: Record<string, MessageFunction> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(mod)) {
+    if (typeof value === 'function') {
+      catalog[key] = value as MessageFunction;
+      count += 1;
+    }
+  }
+  if (count === 0) {
+    throw new Error('Locale catalog module exported no message functions');
+  }
+  return catalog;
+}
+
+const BASE_FALLBACK_CATALOG = extractMessageFunctions(enUsCatalogModule);
+
+const DYNAMIC_LOCALE_LOADERS: Readonly<Partial<Record<Locale, () => Promise<Record<string, unknown>>>>> = {
   'zh-CN': () => import('#paraglide/catalogs/zh-CN'),
   'ja-JP': () => import('#paraglide/catalogs/ja-JP'),
 };
 
-const loadedCatalogs = new Map<Locale, LocaleCatalogModule>();
+const loadedCatalogs = new Map<Locale, LocaleCatalogModule>([['en-US', BASE_FALLBACK_CATALOG]]);
 const inflightCatalogLoads = new Map<Locale, Promise<LocaleCatalogModule>>();
 const externalLocaleLoaders = new Set<PortalLocaleLoader>();
 let cjkFontsLoaded = false;
 let cjkFontsPromise: Promise<void> | null = null;
 let localeSwitchSeq = 0;
+let localeRetryTimer: number | null = null;
+let localeRetryGeneration = 0;
+let messageProxyCacheVersion = 0;
+const messageProxyCache = new Map<Locale, PortalMessages>();
+
+function bumpCatalogVersion(): void {
+  useLocaleStore.setState((state) => {
+    const nextVersion = state.catalogVersion + 1;
+    messageProxyCacheVersion = nextVersion;
+    messageProxyCache.clear();
+    return { catalogVersion: nextVersion };
+  });
+}
+
+function cancelPendingLocaleRetry(): void {
+  localeRetryGeneration += 1;
+  if (localeRetryTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(localeRetryTimer);
+    localeRetryTimer = null;
+  }
+}
+
+/** Cancels any scheduled background locale retry timer (for example on runtime coordinator unmount). */
+export function cancelPendingPortalLocaleRetry(): void {
+  cancelPendingLocaleRetry();
+}
 
 /**
  * Registers an external host locale loader that `ensurePortalLocaleLoaded` and `setPortalLocale`
@@ -77,6 +124,18 @@ function isCjkLocale(locale: Locale): boolean {
   return CJK_LOCALES.has(locale);
 }
 
+async function loadCjkFonts(): Promise<void> {
+  try {
+    // Keep await + try/catch/finally so bundler preload wrappers cannot swallow CSS error recovery.
+    await import('@memoh/ui/fonts-cjk.css');
+    cjkFontsLoaded = true;
+  } catch {
+    // Allow locale text switching to succeed with system CJK fonts if the optional webfont chunk fails.
+  } finally {
+    cjkFontsPromise = null;
+  }
+}
+
 function ensureCjkFontsLoaded(): Promise<void> {
   if (cjkFontsLoaded || typeof document === 'undefined') {
     cjkFontsLoaded = true;
@@ -85,27 +144,8 @@ function ensureCjkFontsLoaded(): Promise<void> {
   if (cjkFontsPromise) {
     return cjkFontsPromise;
   }
-  cjkFontsPromise = import('@memoh/ui/fonts-cjk.css').then(
-    () => {
-      cjkFontsLoaded = true;
-      cjkFontsPromise = null;
-    },
-    () => {
-      // Allow locale text switching to succeed with system CJK fonts if the optional webfont chunk fails.
-      cjkFontsPromise = null;
-    },
-  );
+  cjkFontsPromise = loadCjkFonts();
   return cjkFontsPromise;
-}
-
-function extractMessageFunctions(mod: Record<string, unknown>): LocaleCatalogModule {
-  const catalog: Record<string, MessageFunction> = {};
-  for (const [key, value] of Object.entries(mod)) {
-    if (typeof value === 'function') {
-      catalog[key] = value as MessageFunction;
-    }
-  }
-  return catalog;
 }
 
 function loadLocaleCatalog(locale: Locale): Promise<LocaleCatalogModule> {
@@ -113,16 +153,20 @@ function loadLocaleCatalog(locale: Locale): Promise<LocaleCatalogModule> {
   if (cached) {
     return Promise.resolve(cached);
   }
+  const loader = DYNAMIC_LOCALE_LOADERS[locale];
+  if (!loader) {
+    return Promise.resolve(BASE_FALLBACK_CATALOG);
+  }
   const existing = inflightCatalogLoads.get(locale);
   if (existing) {
     return existing;
   }
-  const loadPromise = LOCALE_LOADERS[locale]()
+  const loadPromise = loader()
     .then((mod) => {
       const catalog = extractMessageFunctions(mod);
       loadedCatalogs.set(locale, catalog);
       inflightCatalogLoads.delete(locale);
-      useLocaleStore.setState((state) => ({ catalogVersion: state.catalogVersion + 1 }));
+      bumpCatalogVersion();
       return catalog;
     })
     .catch((error: unknown) => {
@@ -138,9 +182,6 @@ export function isPortalLocaleLoaded(locale: Locale): boolean {
   if (!loadedCatalogs.has(normalized)) {
     return false;
   }
-  if (isCjkLocale(normalized) && !cjkFontsLoaded && typeof document !== 'undefined') {
-    return false;
-  }
   for (const loader of externalLocaleLoaders) {
     if (!loader.isLoaded || !loader.isLoaded(normalized)) {
       return false;
@@ -149,22 +190,63 @@ export function isPortalLocaleLoaded(locale: Locale): boolean {
   return true;
 }
 
-export async function ensurePortalLocaleLoaded(locale: Locale): Promise<void> {
+export interface EnsurePortalLocaleOptions {
+  /** Whether to kick off best-effort CJK webfont loading. Set false during pre-mount bootstrap before boot guards clear. */
+  readonly loadFonts?: boolean;
+}
+
+export async function ensurePortalLocaleLoaded(locale: Locale, options?: EnsurePortalLocaleOptions): Promise<void> {
   const normalized = normalizeLocale(locale);
-  const tasks: Promise<unknown>[] = [loadLocaleCatalog(normalized)];
-  if (isCjkLocale(normalized)) {
-    tasks.push(ensureCjkFontsLoaded());
+  if (options?.loadFonts !== false && isCjkLocale(normalized)) {
+    void ensureCjkFontsLoaded();
   }
+  const tasks: Promise<unknown>[] = [loadLocaleCatalog(normalized)];
   const externalTasks: Promise<void>[] = [];
   for (const loader of externalLocaleLoaders) {
     if (!loader.isLoaded || !loader.isLoaded(normalized)) {
       externalTasks.push(loader.load(normalized));
     }
   }
-  await Promise.all([...tasks, ...externalTasks]);
-  if (externalTasks.length > 0) {
-    useLocaleStore.setState((state) => ({ catalogVersion: state.catalogVersion + 1 }));
+  const results = await Promise.allSettled([...tasks, ...externalTasks]);
+  if (externalTasks.length > 0 && results.slice(tasks.length).some((result) => result.status === 'fulfilled')) {
+    bumpCatalogVersion();
   }
+  const firstRejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (firstRejected) {
+    throw firstRejected.reason;
+  }
+}
+
+function scheduleLocaleRetry(target: Locale, attempt: number, generation: number): void {
+  if (typeof window === 'undefined') return;
+  if (generation !== localeRetryGeneration || getActiveLocale() !== target) return;
+  const delay = LOCALE_RETRY_DELAYS_MS[attempt];
+  if (delay === undefined) return;
+  if (localeRetryTimer !== null) {
+    window.clearTimeout(localeRetryTimer);
+  }
+  localeRetryTimer = window.setTimeout(() => {
+    localeRetryTimer = null;
+    if (generation !== localeRetryGeneration || getActiveLocale() !== target) return;
+    ensureActiveLocaleWithRetry(target, attempt + 1, generation);
+  }, delay);
+}
+
+function ensureActiveLocaleWithRetry(target: Locale, attempt = 0, generation?: number): void {
+  let activeGeneration = generation;
+  if (activeGeneration === undefined) {
+    cancelPendingLocaleRetry();
+    activeGeneration = localeRetryGeneration;
+  }
+  if (isCjkLocale(target)) {
+    void ensureCjkFontsLoaded();
+  }
+  if (isPortalLocaleLoaded(target)) {
+    return;
+  }
+  void ensurePortalLocaleLoaded(target).catch(() => {
+    scheduleLocaleRetry(target, attempt, activeGeneration);
+  });
 }
 
 export function markPreLoginLocaleOverride(locale: Locale): void {
@@ -200,15 +282,18 @@ export function consumePreLoginLocaleOverride(): Locale | null {
   return override;
 }
 
-function readInitialLocale(): Locale {
-  if (typeof window === 'undefined') return 'en-US';
+function readStoredLocale(): Locale | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored) return normalizeLocale(stored);
+    return normalizeLocaleTag(window.localStorage.getItem(STORAGE_KEY));
   } catch {
     // Ignore storage restrictions in private browsing mode.
+    return null;
   }
-  return normalizeLocale(typeof navigator !== 'undefined' ? navigator.language : 'en-US');
+}
+
+function readInitialLocale(): Locale {
+  return readStoredLocale() ?? normalizeLocale(typeof navigator !== 'undefined' ? navigator.language : 'en-US');
 }
 
 function persistLocale(locale: Locale): void {
@@ -236,6 +321,10 @@ function commitActiveLocale(normalized: Locale): void {
 export function setPortalLocale(next: Locale): Promise<void> {
   const normalized = normalizeLocale(next);
   const seq = ++localeSwitchSeq;
+  cancelPendingLocaleRetry();
+  if (isCjkLocale(normalized)) {
+    void ensureCjkFontsLoaded();
+  }
   if (isPortalLocaleLoaded(normalized)) {
     commitActiveLocale(normalized);
     return Promise.resolve();
@@ -266,15 +355,33 @@ export function initLocale(): Locale {
     useLocaleStore.setState({ locale: initial });
   }
   applyLocaleRuntime(initial);
-  if (!isPortalLocaleLoaded(initial)) {
-    void ensurePortalLocaleLoaded(initial).catch(() => undefined);
-  }
+  ensureActiveLocaleWithRetry(initial);
   return initial;
+}
+
+/**
+ * Re-synchronizes active locale state and retries any unloaded dynamic locale catalog
+ * (e.g. after bfcache restore or an interrupted navigation fetch).
+ */
+export function syncPortalLocale(): Locale {
+  const active = getActiveLocale();
+  const stored = readStoredLocale();
+  if (stored && stored !== active) {
+    const expectedSeq = localeSwitchSeq + 1;
+    void setPortalLocale(stored).catch(() => {
+      if (localeSwitchSeq !== expectedSeq) return;
+      ensureActiveLocaleWithRetry(getActiveLocale());
+    });
+    return getActiveLocale();
+  }
+  applyLocaleRuntime(active);
+  ensureActiveLocaleWithRetry(active);
+  return active;
 }
 
 export async function preloadPortalLocale(locale?: Locale): Promise<void> {
   if (locale !== undefined) {
-    await ensurePortalLocaleLoaded(normalizeLocale(locale));
+    await ensurePortalLocaleLoaded(normalizeLocale(locale), { loadFonts: false });
     return;
   }
   const initial = readInitialLocale();
@@ -282,7 +389,7 @@ export async function preloadPortalLocale(locale?: Locale): Promise<void> {
     useLocaleStore.setState({ locale: initial });
   }
   applyLocaleRuntime(initial);
-  await ensurePortalLocaleLoaded(initial);
+  await ensurePortalLocaleLoaded(initial, { loadFonts: false });
 }
 
 export function getActiveLocale(): Locale {
@@ -302,16 +409,14 @@ export function useLocale(): {
   return { locale, setLocale };
 }
 
-function resolveCatalog(targetLocale: Locale): LocaleCatalogModule | undefined {
+function resolveCatalog(targetLocale: Locale): LocaleCatalogModule {
   return (
     loadedCatalogs.get(targetLocale) ??
     loadedCatalogs.get(getActiveLocale()) ??
     loadedCatalogs.get('en-US') ??
-    loadedCatalogs.values().next().value
+    BASE_FALLBACK_CATALOG
   );
 }
-
-const messageProxyCache = new Map<Locale, PortalMessages>();
 
 function createLocaleMessagesProxy(pinnedLocale: Locale | null): PortalMessages {
   const target = {} as PortalMessages;
@@ -325,7 +430,7 @@ function createLocaleMessagesProxy(pinnedLocale: Locale | null): PortalMessages 
     const bound = (inputs?: Record<string, unknown>, options?: MessageCallOptions): string => {
       const effectiveLocale = options?.locale ? normalizeLocale(options.locale) : (pinnedLocale ?? getActiveLocale());
       const catalog = resolveCatalog(effectiveLocale);
-      const fn = catalog?.[key];
+      const fn = catalog[key];
       if (typeof fn === 'function') {
         return fn(inputs ?? {});
       }
@@ -345,16 +450,16 @@ function createLocaleMessagesProxy(pinnedLocale: Locale | null): PortalMessages 
     has(_proxyTarget, prop) {
       if (typeof prop !== 'string') return false;
       const catalog = resolveCatalog(pinnedLocale ?? getActiveLocale());
-      return Boolean(catalog && Object.hasOwn(catalog, prop));
+      return Object.hasOwn(catalog, prop);
     },
     ownKeys() {
       const catalog = resolveCatalog(pinnedLocale ?? getActiveLocale());
-      return catalog ? Object.keys(catalog) : [];
+      return Object.keys(catalog);
     },
     getOwnPropertyDescriptor(_proxyTarget, prop) {
       if (typeof prop !== 'string') return undefined;
       const catalog = resolveCatalog(pinnedLocale ?? getActiveLocale());
-      if (!catalog || !Object.hasOwn(catalog, prop)) {
+      if (!Object.hasOwn(catalog, prop)) {
         return undefined;
       }
       return {
@@ -369,8 +474,12 @@ function createLocaleMessagesProxy(pinnedLocale: Locale | null): PortalMessages 
 /** Live typed message facade backed by the active dynamically loaded locale catalog. */
 export const m: PortalMessages = createLocaleMessagesProxy(null);
 
-export function getMessages(locale: Locale = getActiveLocale()): PortalMessages {
+function getVersionedMessages(locale: Locale, catalogVersion: number): PortalMessages {
   const normalized = normalizeLocale(locale);
+  if (messageProxyCacheVersion !== catalogVersion) {
+    messageProxyCacheVersion = catalogVersion;
+    messageProxyCache.clear();
+  }
   const cached = messageProxyCache.get(normalized);
   if (cached) {
     return cached;
@@ -380,9 +489,12 @@ export function getMessages(locale: Locale = getActiveLocale()): PortalMessages 
   return proxy;
 }
 
+export function getMessages(locale: Locale = getActiveLocale()): PortalMessages {
+  return getVersionedMessages(locale, useLocaleStore.getState().catalogVersion);
+}
+
 export function useMessages(): PortalMessages {
   const locale = useLocaleStore((state) => state.locale);
-  // Subscribe to catalogVersion so components re-render if a locale bundle loads asynchronously.
-  useLocaleStore((state) => state.catalogVersion);
-  return getMessages(locale);
+  const catalogVersion = useLocaleStore((state) => state.catalogVersion);
+  return getVersionedMessages(locale, catalogVersion);
 }

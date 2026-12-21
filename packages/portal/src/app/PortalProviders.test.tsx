@@ -1,7 +1,7 @@
 import { act } from '@testing-library/react';
 import type { Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mountPortalRoot } from './PortalProviders';
+import { ensurePortalChunkReloadHandler, mountPortalRoot } from './PortalProviders';
 
 function createBootSplashDom(): { rootEl: HTMLDivElement; splashEl: HTMLDivElement; detailEl: HTMLParagraphElement } {
   const rootEl = document.createElement('div');
@@ -199,5 +199,88 @@ describe('mountPortalRoot boot stylesheet sentinel', () => {
     expect(mountedRoot).not.toBeNull();
     expect(clearBootGuard).toHaveBeenCalledTimes(1);
     expect(rootEl.querySelector('[data-testid="mounted-app"]')?.textContent).toBe('App');
+  });
+
+  it('installs the vite:preloadError reload handler idempotently across ensurePortalChunkReloadHandler and mountPortalRoot', () => {
+    window.sessionStorage.clear();
+    const { rootEl } = createBootSplashDom();
+    document.documentElement.style.setProperty('--memoh-styles-loaded', '1');
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {
+      // Clear cooldown storage inside the reload mock so any leaked duplicate listener would fire too.
+      window.sessionStorage.clear();
+    });
+    try {
+      ensurePortalChunkReloadHandler();
+      ensurePortalChunkReloadHandler();
+      act(() => {
+        mountedRoot = mountPortalRoot(rootEl, <div data-testid="mounted-app">App</div>);
+      });
+
+      const event = new Event('vite:preloadError', { cancelable: true });
+      window.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      reloadSpy.mockRestore();
+      window.sessionStorage.clear();
+    }
+  });
+
+  it('defers optional CJK font loading until after __memohClearBootGuard so font CSS errors cannot abort cold boot', async () => {
+    vi.resetModules();
+    let fontImports = 0;
+    vi.doMock('@memoh/ui/fonts-cjk.css', () => {
+      fontImports += 1;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      document.head.append(link);
+      link.dispatchEvent(new Event('error'));
+      return Promise.reject(new Error('Unable to preload CSS for /assets/misans-vf-test.css'));
+    });
+
+    const { rootEl, splashEl } = createBootSplashDom();
+    document.documentElement.style.setProperty('--memoh-styles-loaded', '1');
+    window.localStorage.setItem('memoh:locale', 'zh-CN');
+
+    let guardCleared = false;
+    const onCaptureError = (event: Event) => {
+      if (guardCleared) return;
+      const el = event.target;
+      if (el instanceof Element && el.matches('script[type="module"][src], link[rel="stylesheet"]')) {
+        splashEl.classList.add('is-failed');
+      }
+    };
+    window.addEventListener('error', onCaptureError, true);
+    window.__memohClearBootGuard = () => {
+      guardCleared = true;
+      window.removeEventListener('error', onCaptureError, true);
+    };
+
+    try {
+      const freshI18n = await import('#shared/i18n');
+      const freshProviders = await import('./PortalProviders');
+
+      await freshI18n.preloadPortalLocale();
+      expect(fontImports).toBe(0);
+      expect(splashEl.classList.contains('is-failed')).toBe(false);
+
+      act(() => {
+        mountedRoot = freshProviders.mountPortalRoot(rootEl, <div data-testid="cjk-mounted">Mounted</div>);
+      });
+
+      expect(guardCleared).toBe(true);
+      await vi.waitFor(() => {
+        expect(fontImports).toBe(1);
+      });
+      expect(mountedRoot).not.toBeNull();
+      expect(splashEl.classList.contains('is-failed')).toBe(false);
+      expect(rootEl.querySelector('[data-testid="cjk-mounted"]')?.textContent).toBe('Mounted');
+    } finally {
+      window.removeEventListener('error', onCaptureError, true);
+      window.localStorage.clear();
+      vi.doUnmock('@memoh/ui/fonts-cjk.css');
+      vi.resetModules();
+    }
   });
 });
