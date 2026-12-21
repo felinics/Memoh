@@ -38,7 +38,6 @@ const (
 	minOTPPepperLen               = 16
 	minTOTPEncryptionKeyLen       = 32
 	defaultTOTPKeyID              = "v1"
-	maxTenantDisplayNameLen       = 255
 	defaultSignupTicketTTLMinutes = 15
 	maxSignupTicketTTLMinutes     = 60
 	maxLegalDocVersionLen         = 64
@@ -74,7 +73,7 @@ type WebAuthnConfig struct {
 
 // SingleTenantConfig configures default tenant naming for single-tenant first-run setup.
 type SingleTenantConfig struct {
-	DefaultTenantName string `json:"default_tenant_name,omitzero" doc:"Display name for the unique default tenant created during single-tenant first-run setup (defaults to Default Team)"`
+	DefaultTenantName string `json:"default_tenant_name,omitzero" doc:"Display name for the unique default tenant created during single-tenant first-run setup (defaults to Memoh)"`
 	DefaultTenantSlug string `json:"default_tenant_slug,omitzero" doc:"URL-safe slug for the unique default tenant created during single-tenant first-run setup (defaults to default)"`
 }
 
@@ -151,7 +150,7 @@ type Config struct {
 	TOTPKeyID                 string                   `json:"totp_key_id,omitzero" doc:"Active key identifier (kid) for TOTP secret AEAD encryption (defaults to v1)"`
 	PreviousTOTPKeys          map[string]config.Secret `json:"previous_totp_keys,omitzero" doc:"Optional prior TOTP encryption secrets keyed by kid for zero-downtime key rotation"`
 	StepUpWindowMinutes       int                      `json:"step_up_window_minutes"`
-	DefaultPersonalTenantName string                   `json:"default_personal_tenant_name"`
+	DefaultPersonalTenantName string                   `json:"default_personal_tenant_name" doc:"Fallback display name for an initial personal team when neither user display name nor email local part is available (defaults to Personal Team)"`
 	DefaultCLIClientName      string                   `json:"default_cli_client_name"`
 	DefaultPasskeyNickname    string                   `json:"default_passkey_nickname"`
 	InvitationTTLHours        int                      `json:"invitation_ttl_hours"`
@@ -570,10 +569,12 @@ func (c Config) validateTenancyAndPassword() error {
 		if _, err := domain.NormalizeSlug(c.Tenancy.SingleTenant.DefaultTenantSlug); err != nil {
 			return fmt.Errorf("iam: tenancy.single_tenant.default_tenant_slug is invalid: %w", err)
 		}
-		name := strings.TrimSpace(c.Tenancy.SingleTenant.DefaultTenantName)
-		if name == "" || len(name) > maxTenantDisplayNameLen || strings.ContainsFunc(name, unicode.IsControl) {
-			return errors.New("iam: tenancy.single_tenant.default_tenant_name must be 1 to 255 printable characters")
+		if _, err := domain.ValidateDisplayName(c.Tenancy.SingleTenant.DefaultTenantName, "default_tenant_name"); err != nil {
+			return errors.New("iam: tenancy.single_tenant.default_tenant_name must be 1 to 255 valid UTF-8 bytes without control characters")
 		}
+	}
+	if _, err := domain.ValidateDisplayName(c.DefaultPersonalTenantName, "default_personal_tenant_name"); err != nil {
+		return errors.New("iam: default_personal_tenant_name must be 1 to 255 valid UTF-8 bytes without control characters")
 	}
 	if c.LocalPassword.MinLength < domain.MinPasswordMinLength {
 		return fmt.Errorf("iam: local_password.min_length must be at least %d", domain.MinPasswordMinLength)

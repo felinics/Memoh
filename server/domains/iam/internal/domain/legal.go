@@ -3,6 +3,7 @@ package domain
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -14,16 +15,24 @@ func SignupTicketInvalid() error {
 	return apperr.New(apperr.KindPermissionDenied, public.CodeSignupTicketInvalid, "invalid or expired signup confirmation ticket")
 }
 
-// ValidateOptionalDisplayName trims and validates an optional display name or tenant display name.
-func ValidateOptionalDisplayName(raw, field string) (string, error) {
+// ValidateDisplayName trims and validates a required display name or tenant display name.
+func ValidateDisplayName(raw, field string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", nil
+		return "", FieldError(field, apperr.ViolationRequired, field+" is required")
 	}
-	if len(trimmed) > maxDisplayNameLen || strings.ContainsFunc(trimmed, unicode.IsControl) {
+	if !utf8.ValidString(trimmed) || len(trimmed) > maxDisplayNameLen || strings.ContainsFunc(trimmed, unicode.IsControl) {
 		return "", FieldError(field, apperr.ViolationInvalidFormat, "valid "+field+" is required")
 	}
 	return trimmed, nil
+}
+
+// ValidateOptionalDisplayName trims and validates an optional display name or tenant display name.
+func ValidateOptionalDisplayName(raw, field string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
+	}
+	return ValidateDisplayName(raw, field)
 }
 
 // ValidateAcceptedLegalDocuments verifies fail-closed that submitted agreements exactly cover every

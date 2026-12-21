@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -14,8 +15,8 @@ import (
 // Canonical IAM operational and route defaults shared by domain config, services, and transport.
 const (
 	HoursPerDay                      = 24
-	DefaultPersonalTenantName        = "Personal Tenant"
-	DefaultSingleTenantName          = "Default Team"
+	DefaultPersonalTenantName        = domain.DefaultPersonalTenantName
+	DefaultSingleTenantName          = "Memoh"
 	DefaultSingleTenantSlug          = "default"
 	DefaultPasskeyNickname           = "Passkey"
 	DefaultCLIClientName             = "Memoh CLI"

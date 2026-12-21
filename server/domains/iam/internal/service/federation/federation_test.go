@@ -347,7 +347,8 @@ func TestOAuthPreSignupConfirmationCeremony(t *testing.T) {
 		},
 		Client: public.LoginClient{ClientIP: "203.0.113.50", UserAgent: "OAuthBrowser/1.0"},
 	})
-	if err != nil || !signupConsumed || completed.Outcome != public.AuthOutcomeAuthenticated || completed.ReturnTo != "/workspace" {
+	if err != nil || !signupConsumed || completed.Outcome != public.AuthOutcomeAuthenticated || completed.ReturnTo != "/workspace" ||
+		len(completed.Tenants) != 1 || completed.Tenants[0].Tenant.DisplayName != "OAuth Newcomer's Team" {
 		t.Fatalf("OAuth CompleteSignup = (%+v, consumed=%v, err=%v)", completed, signupConsumed, err)
 	}
 	linked, err := st.OAuth.FindOAuthIdentity(t.Context(), nil, "google", "google-new-sub-1")

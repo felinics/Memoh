@@ -297,6 +297,77 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
     });
   });
 
+  it('scrubs ?modal=create-team and ?focus=team.general, preserves ?focus=team.members and ?modal=invite in single-tenant mode', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password'],
+        features: ['iam.email_change', 'iam.passkey', 'notifications.in_app'],
+      },
+    });
+    mocks.listMyTenants.mockResolvedValue({
+      items: [
+        {
+          tenant: { id: 'tnt_1', slug: 'default', displayName: 'Memoh', status: 'ACTIVE' },
+          member: { tenantId: 'tnt_1', userId: 'usr_1', role: 'OWNER' },
+        },
+      ],
+    });
+    mocks.getCurrentTenant.mockResolvedValue({
+      tenant: { id: 'tnt_1', slug: 'default', displayName: 'Memoh', status: 'ACTIVE' },
+      myRole: 'OWNER',
+    });
+
+    const { container, router } = renderSectionRouter('/settings/team?modal=create-team&focus=team.general');
+
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+    expect(container.querySelector('[data-deeplink-anchor="team.members"]')).toBeTruthy();
+
+    await user.click(await screen.findByRole('button', { name: 'Invite member' }));
+    const inviteDialog = await screen.findByRole('dialog');
+    expect(within(inviteDialog).getByRole('button', { name: 'Invite member' })).toBeTruthy();
+    expect(router.state.location.searchStr).toBe('?modal=invite');
+
+    await user.click(within(inviteDialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(router.state.location.searchStr).toBe('');
+    });
+
+    cleanup();
+
+    const generalFocusView = renderSectionRouter('/settings/team?focus=team.general');
+    await waitFor(() => {
+      expect(generalFocusView.router.state.location.searchStr).toBe('');
+    });
+    expect(generalFocusView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+    expect(
+      generalFocusView.container
+        .querySelector('[data-deeplink-anchor="team.members"]')
+        ?.getAttribute('data-deeplink-highlight'),
+    ).toBeNull();
+
+    cleanup();
+
+    const membersFocusView = renderSectionRouter('/settings/team?focus=team.members');
+    const membersAnchor = await waitFor(() => {
+      const el = membersFocusView.container.querySelector<HTMLElement>('[data-deeplink-anchor="team.members"]');
+      expect(el).toBeTruthy();
+      expect(el?.getAttribute('data-deeplink-highlight')).toBe('true');
+      return el;
+    });
+    expect(document.activeElement).toBe(membersAnchor);
+    await waitFor(() => {
+      expect(membersFocusView.router.state.location.searchStr).toBe('');
+    });
+    expect(membersFocusView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+  });
+
   it('syncs NotificationsPanel ?tab= and ?filter=, renders clickable safe item.actionPath while ignoring unsafe paths, and marks read on navigation', async () => {
     const user = userEvent.setup();
     mocks.listInboxItems.mockResolvedValue({

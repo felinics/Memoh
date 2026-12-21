@@ -63,25 +63,32 @@ export function TenantSection() {
   const inviteOpen = requestedModal === 'invite' && canOpenInvite;
 
   useEffect(() => {
-    if (!location.hasRouter || !parsedSearch.modal) return;
-    const scrubModal = () => {
-      const nextHref = buildHrefWithUpdatedSearch(location.href, { modal: null });
-      if (nextHref !== location.href) {
-        location.navigateHref(nextHref, { replace: true });
-      }
-    };
+    if (!location.hasRouter || (!parsedSearch.modal && !parsedSearch.focus)) return;
+    const updates: Record<string, null> = {};
     if (parsedSearch.modal === 'create-team' && !siteMetaQuery.isPending && !multiTenant) {
-      scrubModal();
-      return;
+      updates.modal = null;
+    } else if (parsedSearch.modal === 'invite') {
+      if (
+        !activeTenantId ||
+        isPendingDeletion ||
+        (!currentTenantQuery.isPending && (currentTenantQuery.isError || !canManageTenant))
+      ) {
+        updates.modal = null;
+      }
     }
-    if (parsedSearch.modal === 'invite') {
-      if (!activeTenantId || isPendingDeletion) {
-        scrubModal();
-        return;
-      }
-      if (!currentTenantQuery.isPending && (currentTenantQuery.isError || !canManageTenant)) {
-        scrubModal();
-      }
+    if (
+      parsedSearch.focus === 'team.general' &&
+      Boolean(activeTenantId) &&
+      !isPendingDeletion &&
+      !siteMetaQuery.isPending &&
+      !multiTenant
+    ) {
+      updates.focus = null;
+    }
+    if (Object.keys(updates).length === 0) return;
+    const nextHref = buildHrefWithUpdatedSearch(location.href, updates);
+    if (nextHref !== location.href) {
+      location.navigateHref(nextHref, { replace: true });
     }
   }, [
     activeTenantId,
@@ -91,6 +98,7 @@ export function TenantSection() {
     isPendingDeletion,
     location,
     multiTenant,
+    parsedSearch.focus,
     parsedSearch.modal,
     siteMetaQuery.isPending,
   ]);
@@ -161,20 +169,22 @@ export function TenantSection() {
           retrying={currentTenantQuery.isFetching}
         />
       )}
-      <DeepLinkAnchor id="team.general">
-        <TenantInfoCard
-          key={`${tenant?.id ?? 'none'}:${tenant?.displayName ?? ''}:${tenant?.slug ?? ''}`}
-          tenant={tenant}
-          myRole={myRole}
-          canManageTenant={canManageTenant}
-          multiTenant={multiTenant}
-          loading={tenantLoading}
-          error={tenantError}
-          retrying={currentTenantQuery.isFetching}
-          onRetry={() => void currentTenantQuery.refetch()}
-          onOpenCreateTenant={() => setModal('create-team')}
-        />
-      </DeepLinkAnchor>
+      {multiTenant && (
+        <DeepLinkAnchor id="team.general">
+          <TenantInfoCard
+            key={`${tenant?.id ?? 'none'}:${tenant?.displayName ?? ''}:${tenant?.slug ?? ''}`}
+            tenant={tenant}
+            myRole={myRole}
+            canManageTenant={canManageTenant}
+            multiTenant={multiTenant}
+            loading={tenantLoading}
+            error={tenantError}
+            retrying={currentTenantQuery.isFetching}
+            onRetry={() => void currentTenantQuery.refetch()}
+            onOpenCreateTenant={() => setModal('create-team')}
+          />
+        </DeepLinkAnchor>
+      )}
       <DeepLinkAnchor id="team.members">
         <TenantMembersCard
           key={`members:${tenantScopeKey}`}

@@ -63,7 +63,7 @@ func newSignupHarness(
 	}
 	settings := shared.CustomerSettings{
 		TenancyMode:               tenancy,
-		SingleTenantName:          "Default Team",
+		SingleTenantName:          "Memoh",
 		SingleTenantSlug:          "default",
 		Admission:                 admissionPolicy,
 		RequireSignupConfirmation: true,
@@ -473,7 +473,8 @@ func TestSignupConsentAdmissionDeniedCancelTenantInviteSingleTenantAndPasswordPa
 		},
 		Client: public.LoginClient{ClientIP: "198.51.100.22"},
 	})
-	if err != nil || !stConsumed || completedST.Outcome != public.AuthOutcomeAuthenticated {
+	if err != nil || !stConsumed || completedST.Outcome != public.AuthOutcomeAuthenticated ||
+		len(completedST.Tenants) != 1 || completedST.Tenants[0].Tenant.DisplayName != "Memoh" || completedST.Tenants[0].Tenant.Slug != "default" {
 		t.Fatalf("single-tenant CompleteSignup = (%+v, consumed=%v, err=%v)", completedST, stConsumed, err)
 	}
 
@@ -493,7 +494,8 @@ func TestSignupConsentAdmissionDeniedCancelTenantInviteSingleTenantAndPasswordPa
 		},
 		Client: public.LoginClient{ClientIP: "198.51.100.23", UserAgent: "PasswordClient/1.0"},
 	})
-	if err != nil || pwRes.Outcome != public.AuthOutcomeAuthenticated {
+	if err != nil || pwRes.Outcome != public.AuthOutcomeAuthenticated ||
+		len(pwRes.Tenants) != 1 || pwRes.Tenants[0].Tenant.DisplayName != "pw's Team" {
 		t.Fatalf("RegisterWithPassword with agreements = (%+v, %v)", pwRes, err)
 	}
 	pwAccepts := hPW.st.LegalAcceptances.All()
@@ -574,5 +576,117 @@ func TestSignupConsentAdmissionDeniedCancelTenantInviteSingleTenantAndPasswordPa
 	}
 	if _, stillAliveErr := hHint.st.Ceremonies.GetSignupTicket(ctx, corruptDigest[:]); stillAliveErr != nil {
 		t.Fatalf("corrupt fallback ticket was unexpectedly burned: %v", stillAliveErr)
+	}
+}
+
+func TestInitialPersonalTenantNamingDerivation(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	h := newSignupHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true}, nil)
+
+	// 1. Explicit TenantDisplayName wins over user display name and email derivation.
+	explicitRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
+		Email:             "explicit@example.com",
+		Password:          "VeryStrongPassword!2026",
+		DisplayName:       "Alice",
+		TenantDisplayName: "Acme Studio",
+		Client:            public.LoginClient{ClientIP: "198.51.100.31"},
+	})
+	if err != nil || explicitRes.Membership == nil || explicitRes.Membership.Tenant.DisplayName != "Acme Studio" {
+		t.Fatalf("explicit TenantDisplayName = (%+v, %v), want Acme Studio", explicitRes, err)
+	}
+
+	// 2. Empty TenantDisplayName derives "<DisplayName>'s Team" for CJK display names
+	// and falls back to the ASCII email local part for the slug (never "s-team-<suffix>").
+	namedRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
+		Email:       "zhangsan@example.com",
+		Password:    "VeryStrongPassword!2026",
+		DisplayName: "张三",
+		Client:      public.LoginClient{ClientIP: "198.51.100.32"},
+	})
+	if err != nil || namedRes.Membership == nil || namedRes.Membership.Tenant.DisplayName != "张三's Team" {
+		t.Fatalf("CJK DisplayName derivation = (%+v, %v), want 张三's Team", namedRes, err)
+	}
+	if !regexp.MustCompile(`^zhangsan-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(namedRes.Membership.Tenant.Slug) {
+		t.Fatalf("CJK DisplayName slug = %q, want zhangsan-<suffix>", namedRes.Membership.Tenant.Slug)
+	}
+
+	// 3. Max-length CJK DisplayName (255 bytes) derives safely within 255-byte UTF-8 boundary,
+	// and a 120-char ASCII DisplayName is capped at 120 runes total.
+	longCJK := strings.Repeat("张", 85)
+	longRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
+		Email:       "longcjk@example.com",
+		Password:    "VeryStrongPassword!2026",
+		DisplayName: longCJK,
+		Client:      public.LoginClient{ClientIP: "198.51.100.33"},
+	})
+	wantLongName := strings.Repeat("张", 82) + "'s Team"
+	if err != nil || longRes.Membership == nil || longRes.Membership.Tenant.DisplayName != wantLongName {
+		t.Fatalf("long CJK derivation = (%+v, %v), want %q", longRes, err, wantLongName)
+	}
+	if !regexp.MustCompile(`^longcjk-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(longRes.Membership.Tenant.Slug) {
+		t.Fatalf("long CJK slug = %q, want longcjk-<suffix>", longRes.Membership.Tenant.Slug)
+	}
+
+	longASCIIRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
+		Email:       "longascii@example.com",
+		Password:    "VeryStrongPassword!2026",
+		DisplayName: strings.Repeat("a", 120),
+		Client:      public.LoginClient{ClientIP: "198.51.100.36"},
+	})
+	wantLongASCII := strings.Repeat("a", 113) + "'s Team"
+	if err != nil || longASCIIRes.Membership == nil || longASCIIRes.Membership.Tenant.DisplayName != wantLongASCII {
+		t.Fatalf("long ASCII derivation = (%+v, %v), want %q", longASCIIRes, err, wantLongASCII)
+	}
+
+	// 4. Non-ASCII DisplayName with non-ASCII email local part avoids "s-team-" and uses "personal-team-<suffix>".
+	nonASCIIRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
+		Email:       "用户@example.com",
+		Password:    "VeryStrongPassword!2026",
+		DisplayName: "李四",
+		Client:      public.LoginClient{ClientIP: "198.51.100.37"},
+	})
+	if err != nil || nonASCIIRes.Membership == nil || nonASCIIRes.Membership.Tenant.DisplayName != "李四's Team" {
+		t.Fatalf("non-ASCII email derivation = (%+v, %v), want 李四's Team", nonASCIIRes, err)
+	}
+	if !regexp.MustCompile(`^personal-team-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(nonASCIIRes.Membership.Tenant.Slug) {
+		t.Fatalf("non-ASCII email slug = %q, want personal-team-<suffix>", nonASCIIRes.Membership.Tenant.Slug)
+	}
+
+	// 5. Blank DisplayName derives "<email-local>'s Team" from email local part.
+	emailFallbackRes, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
+		Email:    "alex.chen@example.com",
+		Password: "VeryStrongPassword!2026",
+		Client:   public.LoginClient{ClientIP: "198.51.100.34"},
+	})
+	if err != nil || emailFallbackRes.Membership == nil || emailFallbackRes.Membership.Tenant.DisplayName != "alex.chen's Team" {
+		t.Fatalf("email local-part derivation = (%+v, %v), want alex.chen's Team", emailFallbackRes, err)
+	}
+	if !regexp.MustCompile(`^alex-chens-team-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(emailFallbackRes.Membership.Tenant.Slug) {
+		t.Fatalf("unexpected derived slug: %q", emailFallbackRes.Membership.Tenant.Slug)
+	}
+
+	// 6. CompleteSignup without TenantDisplayName derives from finalized DisplayName.
+	cid := h.seedOTP(t, "confirm@example.com", "246810")
+	otpRes, err := h.identitySvc.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
+		ChallengeID: cid,
+		Email:       "confirm@example.com",
+		Code:        "246810",
+		ClientIP:    "198.51.100.35",
+	})
+	if err != nil || otpRes.Outcome != public.AuthOutcomeSignupRequired {
+		t.Fatalf("VerifyEmailOTP = (%+v, %v)", otpRes, err)
+	}
+	compRes, compConsumed, err := h.identitySvc.CompleteSignup(ctx, public.CompleteSignupInput{
+		SignupTicket: otpRes.SignupTicket,
+		DisplayName:  "Grace Hopper",
+		Client:       public.LoginClient{ClientIP: "198.51.100.35"},
+	})
+	if err != nil || !compConsumed || len(compRes.Tenants) != 1 || compRes.Tenants[0].Tenant.DisplayName != "Grace Hopper's Team" {
+		t.Fatalf("CompleteSignup derivation = (%+v, consumed=%v, err=%v), want Grace Hopper's Team", compRes, compConsumed, err)
+	}
+	if !regexp.MustCompile(`^grace-hoppers-team-[0-9a-hjkmnp-tv-z]{6}$`).MatchString(compRes.Tenants[0].Tenant.Slug) {
+		t.Fatalf("unexpected CompleteSignup derived slug: %q", compRes.Tenants[0].Tenant.Slug)
 	}
 }

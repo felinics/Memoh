@@ -421,6 +421,7 @@
           "type": "string"
         },
         "default_personal_tenant_name": {
+          "description": "Fallback display name for an initial personal team when neither user display name nor email local part is available (defaults to Personal Team)",
           "type": "string"
         },
         "device_code_ttl_minutes": {
@@ -802,7 +803,7 @@
       "additionalProperties": false,
       "properties": {
         "default_tenant_name": {
-          "description": "Display name for the unique default tenant created during single-tenant first-run setup (defaults to Default Team)",
+          "description": "Display name for the unique default tenant created during single-tenant first-run setup (defaults to Memoh)",
           "type": "string"
         },
         "default_tenant_slug": {

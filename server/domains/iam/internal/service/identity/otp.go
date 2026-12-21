@@ -1020,28 +1020,33 @@ func (s *Service) joinInitialTenant(
 	if !decision.SingleTenantJoinTenantID.IsZero() {
 		return s.tenantSvc.AddMemberToExistingTenantTx(ctx, tx, decision.SingleTenantJoinTenantID, user.ID, public.RoleMember, now)
 	}
-	displayName := strings.TrimSpace(name)
-	var slug string
-	if decision.SingleTenantBootstrap {
-		slug = s.settings.SingleTenantSlugOrDefault()
-		if displayName == "" {
-			displayName = s.settings.SingleTenantNameOrDefault()
-		}
-	} else {
-		if displayName == "" {
-			displayName = s.settings.PersonalTenantNameOrDefault()
-		}
-		var slugErr error
-		slug, slugErr = domain.GenerateTenantSlug(displayName)
-		if slugErr != nil {
-			return public.Membership{}, slugErr
-		}
+	displayName, slug, err := s.resolveInitialTenantIdentity(user, decision, name)
+	if err != nil {
+		return public.Membership{}, err
 	}
 	tenantAgg, createdEvt, err := domain.NewTenant(tenantID, slug, displayName, user.ID, now)
 	if err != nil {
 		return public.Membership{}, err
 	}
 	return s.tenantSvc.PersistNewTenant(ctx, tx, tenantAgg, createdEvt)
+}
+
+func (s *Service) resolveInitialTenantIdentity(user public.User, decision LoginDecision, name string) (string, string, error) {
+	displayName := strings.TrimSpace(name)
+	if decision.SingleTenantBootstrap {
+		if displayName == "" {
+			displayName = s.settings.SingleTenantNameOrDefault()
+		}
+		return displayName, s.settings.SingleTenantSlugOrDefault(), nil
+	}
+	if displayName != "" {
+		slug, err := domain.GenerateTenantSlug(displayName)
+		return displayName, slug, err
+	}
+	fallback := s.settings.PersonalTenantNameOrDefault()
+	displayName = domain.DerivePersonalTenantDisplayName(user.DisplayName, user.Email, fallback)
+	slug, err := domain.GeneratePersonalTenantSlug(user.DisplayName, user.Email, fallback)
+	return displayName, slug, err
 }
 
 func (s *Service) revalidateChallenge(ctx context.Context, tx db.Tx, in public.VerifyEmailOTPInput, email string) error {

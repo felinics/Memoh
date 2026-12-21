@@ -35,7 +35,7 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{
 		TenancyMode:         public.TenancyModeSingle,
-		SingleTenantName:    "Default Team",
+		SingleTenantName:    "Memoh",
 		SingleTenantSlug:    "default",
 		TenantDeletionGrace: 7 * 24 * time.Hour,
 		InvitationTTL:       7 * 24 * time.Hour,
@@ -63,7 +63,7 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 
 	defaultTenantID := public.NewTenantID()
 	st.Tenants.SeedTenant(public.Tenant{
-		ID: defaultTenantID, Slug: "default", DisplayName: "Default Team",
+		ID: defaultTenantID, Slug: "default", DisplayName: "Memoh",
 		CreatedBy: owner.ID, Status: public.TenantActive, CreatedAt: now, UpdatedAt: now,
 	})
 	st.Tenants.SeedMember(public.TenantMember{

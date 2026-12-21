@@ -34,7 +34,7 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 			Outcome: public.AuthOutcomeAuthenticated,
 			User:    public.User{ID: userID, Email: "owner@example.com", DisplayName: "Owner", Status: public.UserActive, CreatedAt: now},
 			Tenants: []public.Membership{{
-				Tenant: public.Tenant{ID: tenantID, Slug: "default", DisplayName: "Default Team", Status: public.TenantActive, CreatedAt: now},
+				Tenant: public.Tenant{ID: tenantID, Slug: "default", DisplayName: "Memoh", Status: public.TenantActive, CreatedAt: now},
 				Member: public.TenantMember{TenantID: tenantID, UserID: userID, Role: public.RoleOwner, JoinedAt: now},
 			}},
 			Session:      public.Session{ID: sessID, UserID: userID, ExpiresAt: now.Add(24 * time.Hour)},

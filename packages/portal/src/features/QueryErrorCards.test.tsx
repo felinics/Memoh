@@ -11,6 +11,7 @@ import { TenantInvitationsCard } from '#features/tenant/TenantInvitationsCard';
 import { TenantMembersCard } from '#features/tenant/TenantMembersCard';
 import { TenantSection } from '#features/tenant/TenantSection';
 import { StepUpCanceledError } from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
 import { StepUpContext } from '#shared/auth/stepUpContext';
 import { setActiveLocale } from '#shared/i18n';
 import { setActiveTenantId } from '#shared/session/tenantStore';
@@ -342,6 +343,49 @@ describe('OSS portal query error states (no silent empty states on failure)', ()
 
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByText('req_card_500')).toBeTruthy();
+    expect(screen.queryByText('Team details')).toBeNull();
+  });
+
+  it('TenantSection handles initial error and background refresh error cleanly in single-tenant mode without showing TenantInfoCard', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password'],
+        features: [],
+      },
+    });
+    mocks.listTenantMembers.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listTenantInvitations.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.listTenantAPIKeys.mockResolvedValue({ items: [], nextPageToken: '', prevPageToken: '' });
+    mocks.getCurrentTenant
+      .mockRejectedValueOnce(makeApiError())
+      .mockResolvedValueOnce({
+        tenant: { id: 'tenant_1', slug: 'default', displayName: 'Memoh', status: 'ACTIVE' },
+        myRole: 'OWNER',
+      })
+      .mockRejectedValueOnce(
+        makeApiError({ code: 'client.network_error', kind: 'network', status: 0, requestId: null }),
+      );
+
+    const { qc } = renderWithProviders(<TenantSection />);
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByText('req_card_500')).toBeTruthy();
+    expect(screen.queryByText('Team details')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'Invite member' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Create API key' })).toBeTruthy();
+    expect(screen.queryByText('Team details')).toBeNull();
+
+    await qc.refetchQueries({ queryKey: portalQueryKeys.currentTenant('tenant_1') });
+    expect(await screen.findByText(/Couldn't refresh latest data:/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Invite member' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create API key' })).toBeTruthy();
     expect(screen.queryByText('Team details')).toBeNull();
   });
 });

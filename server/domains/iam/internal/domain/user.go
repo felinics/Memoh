@@ -2,9 +2,7 @@ package domain
 
 import (
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -57,9 +55,9 @@ func NewUser(id public.UserID, email, displayName, canonicalLocale string, now t
 	if err != nil {
 		return nil, public.UserCreatedV1{}, err
 	}
-	trimmedName := strings.TrimSpace(displayName)
-	if trimmedName != "" && (len(trimmedName) > maxDisplayNameLen || strings.ContainsFunc(trimmedName, unicode.IsControl)) {
-		return nil, public.UserCreatedV1{}, FieldError("display_name", apperr.ViolationInvalidFormat, "valid display_name is required")
+	trimmedName, err := ValidateOptionalDisplayName(displayName, "display_name")
+	if err != nil {
+		return nil, public.UserCreatedV1{}, err
 	}
 	createdAt := now.UTC()
 	record := public.User{
@@ -101,12 +99,9 @@ func (u *User) UpdateProfile(displayName, canonicalLocale *string, now time.Time
 		return err
 	}
 	if displayName != nil {
-		trimmed := strings.TrimSpace(*displayName)
-		if trimmed == "" {
-			return FieldError("display_name", apperr.ViolationRequired, "display_name is required")
-		}
-		if len(trimmed) > maxDisplayNameLen || strings.ContainsFunc(trimmed, unicode.IsControl) {
-			return FieldError("display_name", apperr.ViolationInvalidFormat, "valid display_name is required")
+		trimmed, err := ValidateDisplayName(*displayName, "display_name")
+		if err != nil {
+			return err
 		}
 		u.Record.DisplayName = trimmed
 	}

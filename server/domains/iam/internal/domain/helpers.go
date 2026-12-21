@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -18,24 +19,29 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/weburl"
 )
 
+// DefaultPersonalTenantName is the fallback display name for an initial personal team.
+const DefaultPersonalTenantName = "Personal Team"
+
 const (
-	maxEmailLen               = 254
-	minSlugLen                = 2
-	maxSlugLen                = 63
-	generatedSlugMaxBaseLen   = 40
-	generatedSlugFallbackBase = "tenant"
-	generatedSlugSuffixLen    = 6
-	slugSuffixEntropyBytes    = 4
-	slugSuffixAlphabet        = "0123456789abcdefghjkmnpqrstvwxyz"
-	ipv6MaskPrefixBits        = 48
-	ipv4MaskPrefixBits        = 24
-	maxUserAgentSummaryLen    = 120
-	maskedLiteral             = "***"
-	rateLimitUnknownIP        = "unknown"
-	paramMin                  = "min"
-	paramMax                  = "max"
-	rightSingleQuotationMark  = '\u2019'
-	modifierLetterApostrophe  = '\u02bc'
+	maxEmailLen                = 254
+	minSlugLen                 = 2
+	maxSlugLen                 = 63
+	generatedSlugMaxBaseLen    = 40
+	generatedSlugFallbackBase  = "tenant"
+	generatedSlugSuffixLen     = 6
+	slugSuffixEntropyBytes     = 4
+	slugSuffixAlphabet         = "0123456789abcdefghjkmnpqrstvwxyz"
+	ipv6MaskPrefixBits         = 48
+	ipv4MaskPrefixBits         = 24
+	maxUserAgentSummaryLen     = 120
+	maskedLiteral              = "***"
+	rateLimitUnknownIP         = "unknown"
+	paramMin                   = "min"
+	paramMax                   = "max"
+	rightSingleQuotationMark   = '\u2019'
+	modifierLetterApostrophe   = '\u02bc'
+	personalTenantNameSuffix   = "'s Team"
+	maxDerivedDisplayNameRunes = 120
 )
 
 var slugSuffixEncoding = base32.NewEncoding(slugSuffixAlphabet).WithPadding(base32.NoPadding)
@@ -180,6 +186,112 @@ func GenerateTenantSlug(displayName string) (string, error) {
 	}
 	suffix := slugSuffixEncoding.EncodeToString(entropy[:])[:generatedSlugSuffixLen]
 	return DeriveSlugBase(displayName) + "-" + suffix, nil
+}
+
+// DerivePersonalTenantDisplayName derives a language-agnostic initial personal team display name
+// from userDisplayName, falling back to the email local part before "@", and finally fallback
+// (or DefaultPersonalTenantName if fallback is blank or invalid). The output is always valid UTF-8,
+// free of control characters, non-empty, and bounded to both 120 Unicode runes and maxDisplayNameLen bytes.
+func DerivePersonalTenantDisplayName(userDisplayName, userEmail, fallback string) string {
+	displayName, _ := derivePersonalTenantNaming(userDisplayName, userEmail, fallback)
+	return displayName
+}
+
+// GeneratePersonalTenantSlug derives an RFC 1123-compliant tenant slug for an initial personal team.
+// When the derived display-name base contains no ASCII alphanumeric characters (for example CJK or emoji),
+// it falls back to the email local part or fallback instead of producing an orphaned "s-team-<suffix>" slug.
+func GeneratePersonalTenantSlug(userDisplayName, userEmail, fallback string) (string, error) {
+	_, slugSource := derivePersonalTenantNaming(userDisplayName, userEmail, fallback)
+	return GenerateTenantSlug(slugSource)
+}
+
+func derivePersonalTenantNaming(userDisplayName, userEmail, fallback string) (string, string) {
+	maxBaseBytes := maxDisplayNameLen - len(personalTenantNameSuffix)
+	maxBaseRunes := maxDerivedDisplayNameRunes - utf8.RuneCountInString(personalTenantNameSuffix)
+
+	cleanFallback, hasFallback := sanitizeDisplayNameCandidate(fallback, maxDisplayNameLen, maxDerivedDisplayNameRunes)
+	if !hasFallback {
+		cleanFallback = DefaultPersonalTenantName
+	}
+	fallbackSlugSource := DefaultPersonalTenantName
+	if hasASCIISlugRune(cleanFallback) {
+		fallbackSlugSource = cleanFallback
+	}
+
+	emailLocal, hasEmailLocal := sanitizeDisplayNameCandidate(extractEmailLocalPart(userEmail), maxBaseBytes, maxBaseRunes)
+
+	if nameBase, ok := sanitizeDisplayNameCandidate(userDisplayName, maxBaseBytes, maxBaseRunes); ok {
+		displayName := nameBase + personalTenantNameSuffix
+		switch {
+		case hasASCIISlugRune(nameBase):
+			return displayName, displayName
+		case hasEmailLocal && hasASCIISlugRune(emailLocal):
+			return displayName, emailLocal
+		default:
+			return displayName, fallbackSlugSource
+		}
+	}
+	if hasEmailLocal {
+		displayName := emailLocal + personalTenantNameSuffix
+		if hasASCIISlugRune(emailLocal) {
+			return displayName, displayName
+		}
+		return displayName, fallbackSlugSource
+	}
+	return cleanFallback, fallbackSlugSource
+}
+
+func hasASCIISlugRune(s string) bool {
+	for _, r := range norm.NFKD.String(s) {
+		if isIgnoredSlugRune(r) {
+			continue
+		}
+		if _, ok := asciiSlugRune(r); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeDisplayNameCandidate(raw string, maxBytes, maxRunes int) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !utf8.ValidString(trimmed) || strings.ContainsFunc(trimmed, unicode.IsControl) {
+		return "", false
+	}
+	bounded := strings.TrimSpace(truncateUTF8(trimmed, maxBytes, maxRunes))
+	if bounded == "" {
+		return "", false
+	}
+	return bounded, true
+}
+
+func extractEmailLocalPart(rawEmail string) string {
+	trimmed := strings.TrimSpace(rawEmail)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return ""
+	}
+	local, domainPart, ok := strings.Cut(trimmed, "@")
+	if !ok || local == "" || domainPart == "" || strings.Contains(domainPart, "@") {
+		return ""
+	}
+	return local
+}
+
+func truncateUTF8(s string, maxBytes, maxRunes int) string {
+	if maxBytes <= 0 || maxRunes <= 0 {
+		return ""
+	}
+	cut := 0
+	runes := 0
+	for i, r := range s {
+		end := i + utf8.RuneLen(r)
+		if end > maxBytes || runes >= maxRunes {
+			break
+		}
+		cut = end
+		runes++
+	}
+	return s[:cut]
 }
 
 // OrdinaryRole reports whether role is assignable via normal membership or invitation flows

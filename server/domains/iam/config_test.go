@@ -73,6 +73,22 @@ func TestConfigValidate(t *testing.T) {
 		t.Fatalf("expected negative MaxTenantsPerUser to fail validation")
 	}
 
+	// DefaultTenantName and DefaultPersonalTenantName reject control characters, oversized values, and invalid UTF-8.
+	for _, badName := range []string{strings.Repeat("x", 256), "Bad\nTeam", "Bad\xffTeam"} {
+		badSingle := cfg
+		badSingle.Tenancy.Mode = public.TenancyModeSingle
+		badSingle.Tenancy.SingleTenant.DefaultTenantName = badName
+		if err := badSingle.Validate(); err == nil || !strings.Contains(err.Error(), "UTF-8 bytes") {
+			t.Errorf("expected invalid SingleTenant.DefaultTenantName %q to fail with UTF-8 bytes message, got %v", badName, err)
+		}
+
+		badPersonal := cfg
+		badPersonal.DefaultPersonalTenantName = badName
+		if err := badPersonal.Validate(); err == nil || !strings.Contains(err.Error(), "UTF-8 bytes") {
+			t.Errorf("expected invalid DefaultPersonalTenantName %q to fail with UTF-8 bytes message, got %v", badName, err)
+		}
+	}
+
 	// Open-set credential environment accepts lowercase identifier and rejects invalid syntax.
 	customEnv := cfg
 	customEnv.CredentialEnvironment = "staging"
@@ -322,8 +338,9 @@ func TestCustomerConfigDefaultsAndDocTags(t *testing.T) {
 	t.Parallel()
 	cfg := iam.DefaultConfig()
 	if cfg.Tenancy.Mode != public.TenancyModeSingle ||
-		cfg.Tenancy.SingleTenant.DefaultTenantName != "Default Team" ||
+		cfg.Tenancy.SingleTenant.DefaultTenantName != "Memoh" ||
 		cfg.Tenancy.SingleTenant.DefaultTenantSlug != "default" ||
+		cfg.DefaultPersonalTenantName != "Personal Team" ||
 		!cfg.LocalPassword.Enabled || cfg.LocalPassword.MinLength != 12 || cfg.LocalPassword.MaxLength != 128 ||
 		cfg.Admission.OpenSignup || !cfg.Admission.AllowTenantInviteSignup ||
 		cfg.OTPTTLMinutes != 10 || cfg.OTPMaxAttempts != 5 ||
@@ -337,7 +354,7 @@ func TestCustomerConfigDefaultsAndDocTags(t *testing.T) {
 		t.Fatalf("unexpected IAM customer defaults: %+v", cfg)
 	}
 	cfgType := reflect.TypeFor[iam.Config]()
-	for _, fieldName := range []string{"Tenancy", "PrimaryAuthMethod", "Admission", "LocalPassword", "TOTPEncryptionKey", "TOTPKeyID", "PreviousTOTPKeys"} {
+	for _, fieldName := range []string{"Tenancy", "PrimaryAuthMethod", "Admission", "LocalPassword", "DefaultPersonalTenantName", "TOTPEncryptionKey", "TOTPKeyID", "PreviousTOTPKeys"} {
 		field, ok := cfgType.FieldByName(fieldName)
 		if !ok || field.Tag.Get("doc") == "" {
 			t.Errorf("Config.%s is missing doc struct tag", fieldName)

@@ -298,6 +298,18 @@ describe('Tenant loading states', () => {
     expect(mocks.listTenantMembers).not.toHaveBeenCalled();
     expect(mocks.listTenantInvitations).not.toHaveBeenCalled();
     expect(mocks.listTenantAPIKeys).not.toHaveBeenCalled();
+    cleanup();
+
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.SINGLE, authMethods: ['password'], features: [] },
+    });
+    const singleEmptyView = wrap(<TenantSection />);
+    expect(await screen.findByText('No active team')).toBeTruthy();
+    await waitFor(() => {
+      expect(mocks.getSiteMeta).toHaveBeenCalled();
+    });
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
+    expect(singleEmptyView.container.querySelectorAll('.ui-skeleton').length).toBe(0);
   });
 
   it('renders Restore tenant card from ListMyTenants without calling GetCurrentTenant for PENDING_DELETION owner', async () => {
@@ -316,5 +328,110 @@ describe('Tenant loading states', () => {
     expect(screen.queryByText('Members')).toBeNull();
     expect(screen.queryByText('Pending invitations')).toBeNull();
     expect(screen.queryByText('Team API keys')).toBeNull();
+  });
+
+  it('hides TenantInfoCard and lifecycle management in single-tenant mode while preserving OWNER and ADMIN management actions', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password'],
+        features: [],
+      },
+    });
+    mocks.listMyTenants.mockResolvedValue({
+      items: [
+        {
+          tenant: { id: ACTIVE_TENANT_ID, slug: 'default', displayName: 'Memoh', status: 'ACTIVE' },
+          member: { tenantId: ACTIVE_TENANT_ID, userId: 'usr_owner', role: 'OWNER' },
+        },
+      ],
+    });
+    mocks.getCurrentTenant.mockResolvedValue({
+      tenant: { id: ACTIVE_TENANT_ID, slug: 'default', displayName: 'Memoh', status: 'ACTIVE' },
+      myRole: 'OWNER',
+    });
+    mocks.listTenantMembers.mockResolvedValue({
+      items: [
+        { userId: 'usr_owner', email: 'owner@example.com', displayName: 'Owner', role: 'OWNER' },
+        { userId: 'usr_bob', email: 'bob@example.com', displayName: 'Bob', role: 'MEMBER' },
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+    mocks.listTenantInvitations.mockResolvedValue({
+      items: [
+        {
+          id: 'inv_1',
+          email: 'invitee@example.com',
+          role: 'MEMBER',
+          status: 'PENDING',
+          expiresAt: create(TimestampSchema, { seconds: 4_102_444_800n, nanos: 0 }),
+        },
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+
+    const ownerView = wrap(<TenantSection />);
+
+    expect(await screen.findByText('Members (2)')).toBeTruthy();
+    expect(await screen.findByText('Pending invitations')).toBeTruthy();
+    expect(await screen.findByText('Team API keys')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Invite member' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Transfer ownership' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Remove' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Resend' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Revoke' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Create API key' })).toBeTruthy();
+
+    expect(screen.queryByText('Team details')).toBeNull();
+    expect(screen.queryByLabelText('Team name')).toBeNull();
+    expect(screen.queryByLabelText('Slug')).toBeNull();
+    expect(screen.queryByText('Team ID')).toBeNull();
+    expect(screen.queryByText(ACTIVE_TENANT_ID)).toBeNull();
+    expect(screen.queryByText('@default')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
+    expect(screen.queryByText('Team management')).toBeNull();
+    expect(ownerView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+    expect(ownerView.container.querySelector('[data-deeplink-anchor="team.members"]')).toBeTruthy();
+    cleanup();
+
+    mocks.getMe.mockResolvedValue({ user: { id: 'usr_admin', email: 'admin@example.com' } });
+    mocks.listMyTenants.mockResolvedValue({
+      items: [
+        {
+          tenant: { id: ACTIVE_TENANT_ID, slug: 'default', displayName: 'Memoh', status: 'ACTIVE' },
+          member: { tenantId: ACTIVE_TENANT_ID, userId: 'usr_admin', role: 'ADMIN' },
+        },
+      ],
+    });
+    mocks.getCurrentTenant.mockResolvedValue({
+      tenant: { id: ACTIVE_TENANT_ID, slug: 'default', displayName: 'Memoh', status: 'ACTIVE' },
+      myRole: 'ADMIN',
+    });
+    mocks.listTenantMembers.mockResolvedValue({
+      items: [
+        { userId: 'usr_owner', email: 'owner@example.com', displayName: 'Owner', role: 'OWNER' },
+        { userId: 'usr_admin', email: 'admin@example.com', displayName: 'Admin', role: 'ADMIN' },
+        { userId: 'usr_bob', email: 'bob@example.com', displayName: 'Bob', role: 'MEMBER' },
+      ],
+      nextPageToken: '',
+      prevPageToken: '',
+    });
+
+    const adminView = wrap(<TenantSection />);
+
+    expect(await screen.findByText('Members (3)')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Invite member' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Remove' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Resend' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Revoke' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Create API key' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Transfer ownership' })).toBeNull();
+    expect(screen.queryByText('Team details')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
+    expect(screen.queryByText('Team management')).toBeNull();
+    expect(adminView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+    expect(adminView.container.querySelector('[data-deeplink-anchor="team.members"]')).toBeTruthy();
   });
 });

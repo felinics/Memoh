@@ -58,7 +58,7 @@ func newPasswordHarness(t *testing.T, tenancy public.TenancyMode, admissionPolic
 	}
 	settings := shared.CustomerSettings{
 		TenancyMode:          tenancy,
-		SingleTenantName:     "Default Team",
+		SingleTenantName:     "Memoh",
 		SingleTenantSlug:     "default",
 		Admission:            admissionPolicy,
 		LocalPasswordEnabled: localPassword,
@@ -131,7 +131,7 @@ func TestSingleTenantBootstrapCacheRaceAndManualInviteFlow(t *testing.T) {
 		t.Fatalf("first RegisterWithPassword = (%+v, %v), want AUTHENTICATED", first, err)
 	}
 	defaultTenantID := first.Membership.Tenant.ID
-	if first.Membership.Tenant.Slug != "default" || first.Membership.Tenant.DisplayName != "Default Team" || first.Membership.Member.Role != public.RoleOwner {
+	if first.Membership.Tenant.Slug != "default" || first.Membership.Tenant.DisplayName != "Memoh" || first.Membership.Member.Role != public.RoleOwner {
 		t.Fatalf("unexpected bootstrapped default tenant membership: %+v", first.Membership)
 	}
 	if h.st.InstanceState.LockCalls() != 1 {

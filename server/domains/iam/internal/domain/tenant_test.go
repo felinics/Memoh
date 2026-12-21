@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -31,7 +33,15 @@ func TestTenantAggregateLifecycleAndInvariants(t *testing.T) {
 		t.Fatalf("PrimaryOwner = %v, %v; want %v", owner, ownerErr, founder)
 	}
 
-	// UpdateProfile validates display_name and slug and updates visible tenants.
+	// NewTenant and UpdateProfile reject oversized, control-char, and invalid UTF-8 display names.
+	_, _, badLenErr := domain.NewTenant(tenantID, "too-long", strings.Repeat("a", 256), founder, now)
+	_ = apperrtest.RequireError(t, badLenErr, apperr.KindInvalidInput, public.CodeInvalidInput)
+	_, _, badCtrlErr := domain.NewTenant(tenantID, "bad-ctrl", "Acme\nLabs", founder, now)
+	_ = apperrtest.RequireError(t, badCtrlErr, apperr.KindInvalidInput, public.CodeInvalidInput)
+	_, _, badUTF8Err := domain.NewTenant(tenantID, "bad-utf8", "Acme\xffLabs", founder, now)
+	_ = apperrtest.RequireError(t, badUTF8Err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	badUTF8Name := "Acme\xffLabs"
+	_ = apperrtest.RequireError(t, tenant.UpdateProfile(&badUTF8Name, nil, now.Add(10*time.Second)), apperr.KindInvalidInput, public.CodeInvalidInput)
 	blankName := "   "
 	_ = apperrtest.RequireError(t, tenant.UpdateProfile(&blankName, nil, now.Add(10*time.Second)), apperr.KindInvalidInput, public.CodeInvalidInput)
 	badSlug := "-bad-slug-"
@@ -240,6 +250,265 @@ func TestDeriveSlugBaseAndGenerateTenantSlug(t *testing.T) {
 	}
 	if first == second {
 		t.Fatalf("expected distinct random suffixes across calls, both returned %q", first)
+	}
+}
+
+func TestDerivePersonalTenantDisplayName(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	founder := public.NewUserID()
+
+	cases := []struct {
+		name            string
+		userDisplayName string
+		userEmail       string
+		fallback        string
+		want            string
+		wantSlugPrefix  string
+	}{
+		{
+			name:            "ascii display name",
+			userDisplayName: "  Alice Lovelace  ",
+			userEmail:       "alice@example.com",
+			fallback:        "Personal Team",
+			want:            "Alice Lovelace's Team",
+			wantSlugPrefix:  "alice-lovelaces-team-",
+		},
+		{
+			name:            "diacritic display name keeps readable ascii slug",
+			userDisplayName: "Renée",
+			userEmail:       "renee@example.com",
+			fallback:        "Personal Team",
+			want:            "Renée's Team",
+			wantSlugPrefix:  "renees-team-",
+		},
+		{
+			name:            "cjk display name falls back to ascii email local part for slug",
+			userDisplayName: "张三",
+			userEmail:       "zhangsan@example.com",
+			fallback:        "Personal Team",
+			want:            "张三's Team",
+			wantSlugPrefix:  "zhangsan-",
+		},
+		{
+			name:            "japanese display name falls back to ascii email local part for slug",
+			userDisplayName: "田中太郎",
+			userEmail:       "tanaka@example.com",
+			fallback:        "Personal Team",
+			want:            "田中太郎's Team",
+			wantSlugPrefix:  "tanaka-",
+		},
+		{
+			name:            "cjk display name with non-ascii email falls back to personal-team slug",
+			userDisplayName: "张三",
+			userEmail:       "用户@example.com",
+			fallback:        "Personal Team",
+			want:            "张三's Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "cjk display name with non-ascii email and non-ascii fallback avoids s-team slug",
+			userDisplayName: "张三",
+			userEmail:       "用户@example.com",
+			fallback:        "个人团队",
+			want:            "张三's Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "114-rune ascii display name capped to 120 runes total",
+			userDisplayName: strings.Repeat("a", 114),
+			userEmail:       "a@example.com",
+			fallback:        "Personal Team",
+			want:            strings.Repeat("a", 113) + "'s Team",
+			wantSlugPrefix:  strings.Repeat("a", 40) + "-",
+		},
+		{
+			name:            "max length ascii display name capped to 120 runes",
+			userDisplayName: strings.Repeat("a", 255),
+			userEmail:       "a@example.com",
+			fallback:        "Personal Team",
+			want:            strings.Repeat("a", 113) + "'s Team",
+			wantSlugPrefix:  strings.Repeat("a", 40) + "-",
+		},
+		{
+			name:            "max length cjk display name truncated on utf8 byte boundary",
+			userDisplayName: strings.Repeat("张", 85), // 255 bytes -> 82 runes (246 bytes) + 7 bytes = 253 bytes
+			userEmail:       "z@example.com",
+			fallback:        "Personal Team",
+			want:            strings.Repeat("张", 82) + "'s Team",
+			wantSlugPrefix:  "z-",
+		},
+		{
+			name:            "mixed ascii and cjk hits exact 255 byte cap",
+			userDisplayName: "ab" + strings.Repeat("张", 85), // 2 + 82*3 = 248 bytes + 7 bytes = 255 bytes
+			userEmail:       "z@example.com",
+			fallback:        "Personal Team",
+			want:            "ab" + strings.Repeat("张", 82) + "'s Team",
+			wantSlugPrefix:  "ab-s-team-",
+		},
+		{
+			name:            "4-byte emoji display name truncated cleanly and uses email slug",
+			userDisplayName: strings.Repeat("🚀", 64), // 256 bytes -> 62 emojis (248 bytes) + 7 bytes = 255 bytes
+			userEmail:       "rocket@example.com",
+			fallback:        "Personal Team",
+			want:            strings.Repeat("🚀", 62) + "'s Team",
+			wantSlugPrefix:  "rocket-",
+		},
+		{
+			name:            "trailing spaces before rune truncation cut are trimmed",
+			userDisplayName: strings.Repeat("a", 110) + "          tail",
+			userEmail:       "a@example.com",
+			fallback:        "Personal Team",
+			want:            strings.Repeat("a", 110) + "'s Team",
+			wantSlugPrefix:  strings.Repeat("a", 40) + "-",
+		},
+		{
+			name:            "blank display name falls back to email local part",
+			userDisplayName: "   ",
+			userEmail:       "alex.chen+work@example.com",
+			fallback:        "Personal Team",
+			want:            "alex.chen+work's Team",
+			wantSlugPrefix:  "alex-chen-works-team-",
+		},
+		{
+			name:            "blank display name with non-ascii email avoids s-team slug",
+			userDisplayName: "",
+			userEmail:       "用户@example.com",
+			fallback:        "Personal Team",
+			want:            "用户's Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "control char in display name falls back to email local part",
+			userDisplayName: "Alice\nBad",
+			userEmail:       "alice@example.com",
+			fallback:        "Personal Team",
+			want:            "alice's Team",
+			wantSlugPrefix:  "alices-team-",
+		},
+		{
+			name:            "invalid utf8 in display name falls back to email local part",
+			userDisplayName: "\xff\xfe",
+			userEmail:       "bob@example.com",
+			fallback:        "Personal Team",
+			want:            "bob's Team",
+			wantSlugPrefix:  "bobs-team-",
+		},
+		{
+			name:            "oversized email local part capped to 120 runes",
+			userDisplayName: "",
+			userEmail:       strings.Repeat("m", 250) + "@example.com",
+			fallback:        "Personal Team",
+			want:            strings.Repeat("m", 113) + "'s Team",
+			wantSlugPrefix:  strings.Repeat("m", 40) + "-",
+		},
+		{
+			name:            "missing at-sign falls back to custom fallback",
+			userDisplayName: "",
+			userEmail:       "not-an-email",
+			fallback:        "Workspace",
+			want:            "Workspace",
+			wantSlugPrefix:  "workspace-",
+		},
+		{
+			name:            "empty local part falls back to configured fallback",
+			userDisplayName: "",
+			userEmail:       "@example.com",
+			fallback:        "Personal Team",
+			want:            "Personal Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "missing domain falls back to configured fallback",
+			userDisplayName: "",
+			userEmail:       "alice@",
+			fallback:        "Personal Team",
+			want:            "Personal Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "whitespace in email falls back to configured fallback",
+			userDisplayName: "",
+			userEmail:       "bad email@example.com",
+			fallback:        "Personal Team",
+			want:            "Personal Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "control char in email local part falls back to configured fallback",
+			userDisplayName: "",
+			userEmail:       "bad\x00user@example.com",
+			fallback:        "Personal Team",
+			want:            "Personal Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "empty or invalid fallback uses Personal Team",
+			userDisplayName: "",
+			userEmail:       "",
+			fallback:        "Bad\nFallback",
+			want:            "Personal Team",
+			wantSlugPrefix:  "personal-team-",
+		},
+		{
+			name:            "oversized ascii fallback capped to 120 runes",
+			userDisplayName: "",
+			userEmail:       "",
+			fallback:        strings.Repeat("w", 150),
+			want:            strings.Repeat("w", 120),
+			wantSlugPrefix:  strings.Repeat("w", 40) + "-",
+		},
+		{
+			name:            "oversized cjk fallback is bounded cleanly on utf8 byte boundary",
+			userDisplayName: "",
+			userEmail:       "",
+			fallback:        strings.Repeat("团", 90), // 270 bytes -> 85 runes = 255 bytes
+			want:            strings.Repeat("团", 85),
+			wantSlugPrefix:  "personal-team-",
+		},
+	}
+
+	suffixPattern := regexp.MustCompile(`^[0-9a-hjkmnp-tv-z]{6}$`)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := domain.DerivePersonalTenantDisplayName(tc.userDisplayName, tc.userEmail, tc.fallback)
+			if got != tc.want {
+				t.Fatalf("DerivePersonalTenantDisplayName(%q, %q, %q) = %q (len=%d runes=%d), want %q (len=%d runes=%d)",
+					tc.userDisplayName, tc.userEmail, tc.fallback, got, len(got), utf8.RuneCountInString(got),
+					tc.want, len(tc.want), utf8.RuneCountInString(tc.want))
+			}
+			if !utf8.ValidString(got) || len(got) == 0 || len(got) > 255 || utf8.RuneCountInString(got) > 120 || strings.ContainsFunc(got, unicode.IsControl) {
+				t.Fatalf("derived display name violates invariants: %q (len=%d runes=%d validUTF8=%v)",
+					got, len(got), utf8.RuneCountInString(got), utf8.ValidString(got))
+			}
+			if validated, valErr := domain.ValidateDisplayName(got, "display_name"); valErr != nil || validated != got {
+				t.Fatalf("ValidateDisplayName(%q) = (%q, %v)", got, validated, valErr)
+			}
+			slug, slugErr := domain.GeneratePersonalTenantSlug(tc.userDisplayName, tc.userEmail, tc.fallback)
+			if slugErr != nil {
+				t.Fatalf("GeneratePersonalTenantSlug error: %v", slugErr)
+			}
+			if strings.HasPrefix(slug, "s-team-") {
+				t.Fatalf("GeneratePersonalTenantSlug produced orphaned s-team slug: %q", slug)
+			}
+			if !strings.HasPrefix(slug, tc.wantSlugPrefix) {
+				t.Fatalf("GeneratePersonalTenantSlug = %q, want prefix %q", slug, tc.wantSlugPrefix)
+			}
+			suffix := strings.TrimPrefix(slug, tc.wantSlugPrefix)
+			if !suffixPattern.MatchString(suffix) {
+				t.Fatalf("GeneratePersonalTenantSlug suffix %q did not match Crockford Base32 pattern (slug=%q)", suffix, slug)
+			}
+			tenant, _, tenantErr := domain.NewTenant(public.NewTenantID(), slug, got, founder, now)
+			if tenantErr != nil {
+				t.Fatalf("NewTenant(slug=%q, displayName=%q) error: %v", slug, got, tenantErr)
+			}
+			if tenant.Record.DisplayName != got || tenant.Record.Slug != slug {
+				t.Fatalf("unexpected tenant record: %+v", tenant.Record)
+			}
+		})
 	}
 }
 

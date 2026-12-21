@@ -310,7 +310,7 @@ func TestStepVerifyEmailOTPHandlesSignupRequired(t *testing.T) {
 				Email:                "new@dev.memoh.local",
 				AuthMethod:           "EMAIL_OTP",
 				SuggestedDisplayName: "New User",
-				SuggestedTenantName:  "Personal Tenant",
+				SuggestedTenantName:  "Personal Team",
 				TenantMode:           iamv1.SignupTenantMode_SIGNUP_TENANT_MODE_CREATE_PERSONAL,
 				Locale:               DefaultLocale,
 				RequiredLegalDocuments: []*iamv1.LegalDocument{

@@ -59,7 +59,7 @@ iam:
   tenancy:
     mode: single_tenant
     single_tenant:
-      default_tenant_name: "Default Team"
+      default_tenant_name: "Memoh"
       default_tenant_slug: "default"
   admission:
     open_signup: false
@@ -72,7 +72,7 @@ iam:
 
 ### First-run web setup
 
-While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default tenant (displayed as `Default Team` in the customer UI). Registration can use `AuthService/RegisterWithPassword`, Email OTP (`AuthService/SendEmailOTP` and `AuthService/VerifyEmailOTP` when an outbound mailer is wired), or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one default tenant.
+While `capabilities.needs_initial_setup` is `true`, the first user who registers becomes the `OWNER` of the default tenant (named `Memoh` by default). Registration can use `AuthService/RegisterWithPassword`, Email OTP (`AuthService/SendEmailOTP` and `AuthService/VerifyEmailOTP` when an outbound mailer is wired), or any enabled customer OAuth or OIDC provider. The server writes `public.iam_instance_state` under a PostgreSQL transaction advisory lock, so concurrent setup requests produce exactly one owner and one default tenant.
 
 First-run setup ignores the admission switches. After setup completes, `iam.admission.*` controls every later signup.
 

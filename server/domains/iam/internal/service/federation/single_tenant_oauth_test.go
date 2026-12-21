@@ -34,7 +34,7 @@ func newSingleTenantOAuthHarness(t *testing.T, admission public.AdmissionPolicy)
 	policy := shared.NewPolicy(nil, public.EnvLive)
 	settings := shared.CustomerSettings{
 		TenancyMode:      public.TenancyModeSingle,
-		SingleTenantName: "Default Team",
+		SingleTenantName: "Memoh",
 		SingleTenantSlug: "default",
 		Admission:        admission,
 		SessionTTL:       24 * time.Hour,
@@ -129,7 +129,7 @@ func TestSingleTenantOAuthFirstUserBootstrapAndPostInitAdmission(t *testing.T) {
 	// 1. Under invite-only admission, first OIDC user bootstraps the default tenant as OWNER; second uninvited user gets INVITE_REQUIRED.
 	fedInv, idInv, provInv, stInv := newSingleTenantOAuthHarness(t, public.AdmissionPolicy{AllowTenantInviteSignup: true})
 	first := runCustomerOIDCSignIn(t, fedInv, provInv, "sub-1", "owner@example.com", "OIDC Owner")
-	if first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil || first.Membership.Tenant.Slug != "default" || first.Membership.Member.Role != public.RoleOwner {
+	if first.Outcome != public.AuthOutcomeAuthenticated || first.Membership == nil || first.Membership.Tenant.Slug != "default" || first.Membership.Tenant.DisplayName != "Memoh" || first.Membership.Member.Role != public.RoleOwner {
 		t.Fatalf("first OIDC single-tenant bootstrap = %+v, want OWNER of default tenant", first)
 	}
 	if first.Session.AAL != shared.AAL1 || first.Session.StepUpVerifiedAt == nil {

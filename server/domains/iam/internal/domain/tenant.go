@@ -2,9 +2,7 @@ package domain
 
 import (
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -33,9 +31,9 @@ func NewTenant(id public.TenantID, slug, displayName string, founder public.User
 	if err != nil {
 		return nil, public.TenantCreatedV1{}, err
 	}
-	cleanName := strings.TrimSpace(displayName)
-	if cleanName == "" {
-		return nil, public.TenantCreatedV1{}, FieldError("display_name", apperr.ViolationRequired, "display_name is required")
+	cleanName, err := ValidateDisplayName(displayName, "display_name")
+	if err != nil {
+		return nil, public.TenantCreatedV1{}, err
 	}
 	ts := now.UTC()
 	record := public.Tenant{
@@ -128,12 +126,9 @@ func (t *Tenant) UpdateProfile(displayName, slug *string, now time.Time) error {
 		return TenantNotFound()
 	}
 	if displayName != nil {
-		trimmed := strings.TrimSpace(*displayName)
-		if trimmed == "" {
-			return FieldError("display_name", apperr.ViolationRequired, "display_name is required")
-		}
-		if len(trimmed) > maxDisplayNameLen || strings.ContainsFunc(trimmed, unicode.IsControl) {
-			return FieldError("display_name", apperr.ViolationInvalidFormat, "valid display_name is required")
+		trimmed, err := ValidateDisplayName(*displayName, "display_name")
+		if err != nil {
+			return err
 		}
 		t.Record.DisplayName = trimmed
 	}
