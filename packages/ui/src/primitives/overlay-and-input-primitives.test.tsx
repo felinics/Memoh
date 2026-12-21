@@ -296,6 +296,26 @@ describe('Composable overlay, file, scroll, tabs, and composer primitives', () =
       expect(expandBtn.getAttribute('title')).toBe('Expand');
     });
 
+    it('renders circular rounded-full geometry by default and allows caller className overrides', () => {
+      render(
+        <>
+          <IconButton label="Close panel">
+            <span>x</span>
+          </IconButton>
+          <IconButton label="Compact action" className="rounded-md">
+            <span>a</span>
+          </IconButton>
+        </>,
+      );
+
+      const defaultBtn = screen.getByRole('button', { name: 'Close panel' });
+      expect(defaultBtn.className.split(/\s+/)).toContain('rounded-full');
+
+      const overriddenBtn = screen.getByRole('button', { name: 'Compact action' });
+      expect(overriddenBtn.className.split(/\s+/)).toContain('rounded-md');
+      expect(overriddenBtn.className.split(/\s+/)).not.toContain('rounded-full');
+    });
+
     it('renders PanePlaceholder in loading, titled, and simple modes', () => {
       const { container } = render(
         <>

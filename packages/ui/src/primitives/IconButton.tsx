@@ -67,7 +67,7 @@ export function IconButton({
       aria-busy={loading || undefined}
       data-loading={loading ? 'true' : undefined}
       className={cn(
-        'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-md)] transition-colors outline-none hover:bg-hover hover:text-ink enabled:active:bg-press data-[popup-open]:bg-hover data-[popup-open]:text-ink focus-visible:ring-2 focus-visible:ring-accent/40 disabled:pointer-events-none disabled:opacity-45 data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
+        'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors outline-none hover:bg-hover hover:text-ink enabled:active:bg-press data-[popup-open]:bg-hover data-[popup-open]:text-ink focus-visible:ring-2 focus-visible:ring-accent/40 disabled:pointer-events-none disabled:opacity-45 data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
         quiet ? 'text-ink-3' : 'text-ink-2',
         active && 'bg-hover text-ink',
         ICON_BUTTON_SIZE_CLASS[size],
