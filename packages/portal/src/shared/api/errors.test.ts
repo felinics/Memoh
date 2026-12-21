@@ -572,5 +572,19 @@ describe('Portal multi-locale error catalog and formatter', () => {
     });
     expect(isSignupTicketInvalidError(expiredTicket)).toBe(true);
     expect(isSignupAdmissionError(expiredTicket)).toBe(false);
+
+    // Unrelated not_found / unauthenticated errors (such as proxy 404 or missing entity) must never masquerade as expired tickets.
+    const unrelatedNotFound = makeApiError({
+      code: 'iam.tenant_not_found',
+      kind: 'not_found',
+      status: 404,
+    });
+    const unrelatedUnauth = makeApiError({
+      code: 'auth.unauthenticated',
+      kind: 'unauthenticated',
+      status: 401,
+    });
+    expect(isSignupTicketInvalidError(unrelatedNotFound)).toBe(false);
+    expect(isSignupTicketInvalidError(unrelatedUnauth)).toBe(false);
   });
 });

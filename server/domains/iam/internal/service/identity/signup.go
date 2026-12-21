@@ -355,6 +355,10 @@ func (s *Service) buildCompletedOAuthSignup(
 	if s.oauth == nil {
 		return VerifiedSignup{}, shared.NotConfigured("oauth repository")
 	}
+	assurance := shared.AssuranceAAL1WithStepUp
+	if pending.SkipInitialStepUp {
+		assurance = shared.AssuranceAAL1
+	}
 	return VerifiedSignup{
 		Client:                 client,
 		TenantInvitationToken:  consumed.TenantInvitationToken,
@@ -362,6 +366,7 @@ func (s *Service) buildCompletedOAuthSignup(
 		UserDisplayName:        displayName,
 		TenantDisplayName:      tenantDisplayName,
 		AuthMethod:             primaryMethodOAuth,
+		SessionAssurance:       assurance,
 		AcceptedLegalDocuments: acceptedDocs,
 		Validate: func(ctx context.Context, tx db.Tx, _ string) error {
 			return s.validatePendingOAuthSubjectTx(ctx, tx, pending.Provider, pending.Subject)

@@ -12,6 +12,7 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { formatInvitationStatusLabel, formatTenantRoleLabel } from '#shared/auth/labels';
 import { upsertMyTenantsCache } from '#shared/auth/tenantLifecycle';
 import { useLogoutMutation, useMeQuery, useSiteMetaQuery, useSwitchTenant } from '#shared/auth/useAuth';
+import { ossPortalHref } from '#shared/deeplink/catalog';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { useSystemThemeFollow } from '#shared/theme/colorMode';
@@ -96,8 +97,8 @@ export function InvitePage() {
   const invite = inspectQuery.data;
   const normalizedInviteStatus = invite?.status.trim().toUpperCase() ?? '';
   const isPendingInvite = normalizedInviteStatus === 'PENDING';
-  const invitePath = `/teams/invites/${encodeURIComponent(token)}`;
-  const loginHref = `/login?return_to=${encodeURIComponent(invitePath)}&invite_token=${encodeURIComponent(token)}`;
+  const invitePath = ossPortalHref.tenantInvite(token);
+  const loginHref = ossPortalHref.login({ return_to: invitePath, invite_token: token });
   const logoutMutation = useLogoutMutation({ redirectTo: loginHref });
 
   const nonPendingBanner =
@@ -168,6 +169,14 @@ export function InvitePage() {
               </CalloutBanner>
               {meQuery.isPending ? (
                 <Skeleton className="h-11 w-full rounded-full" />
+              ) : profileLoadFailed ? (
+                <QueryErrorState
+                  compact
+                  error={meQuery.error}
+                  fallback={m.common_unknownError()}
+                  onRetry={() => void meQuery.refetch()}
+                  retrying={meQuery.isFetching}
+                />
               ) : (
                 <div className="flex flex-col gap-2 max-md:mt-auto max-md:pt-6">
                   <Button

@@ -966,11 +966,7 @@ export function isStepUpRequiredError(error: unknown): boolean {
 }
 
 export function isSignupTicketInvalidError(error: unknown): boolean {
-  const parsed = parseApiError(error);
-  if (SIGNUP_ADMISSION_CODES.has(parsed.code)) {
-    return false;
-  }
-  return parsed.code === SIGNUP_TICKET_INVALID_CODE || parsed.kind === 'unauthenticated' || parsed.kind === 'not_found';
+  return isApiErrorCode(error, SIGNUP_TICKET_INVALID_CODE);
 }
 
 export function isLegalAcceptanceRequiredError(error: unknown): boolean {

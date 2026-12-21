@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ADMISSION_DENIED_CODE,
   EMAIL_TAKEN_CODE,
+  INITIAL_SETUP_ALREADY_DONE_CODE,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
   SIGNUP_TICKET_INVALID_CODE,
   TENANT_INVITATION_NOT_FOUND_CODE,
@@ -635,7 +636,7 @@ describe('SignupCompletePage', () => {
     await user.click(screen.getByRole('button', { name: 'Create account' }));
 
     const loginEcho = await screen.findByTestId('login-route');
-    expect(loginEcho.textContent).toBe('/login?outcome=INVITE_REQUIRED');
+    expect(loginEcho.textContent).toBe('/login?outcome=INVITE_REQUIRED&return_to=%2Fnotifications');
   });
 
   it('surfaces tenant invitation expiry on CompleteSignup as an invitation error rather than an expired signup ticket', async () => {
@@ -718,5 +719,129 @@ describe('SignupCompletePage', () => {
 
     expect(await screen.findByTestId('notifications-route')).toBeTruthy();
     expect(mocks.getMe).toHaveBeenCalledTimes(1);
+  });
+
+  it('strips /teams/invites/ return_to when returning to login after a dead tenant invitation error', async () => {
+    const user = userEvent.setup();
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: makePendingSignup({
+        tenantMode: SignupTenantMode.JOIN_INVITED_TENANT,
+        invitedTenantName: 'Acme Corp',
+        invitedRole: 'MEMBER',
+        returnTo: '/teams/invites/tok_dead',
+        requiredLegalDocuments: [],
+      }),
+    });
+    mocks.completeSignup.mockRejectedValueOnce(
+      makeApiError({
+        code: TENANT_INVITATION_NOT_FOUND_CODE,
+        kind: 'not_found',
+        status: 404,
+        message: 'tenant invitation not found',
+      }),
+    );
+
+    renderSignupComplete({ initialEntry: '/signup/complete?return_to=%2Fteams%2Finvites%2Ftok_dead' });
+    await user.click(await screen.findByRole('button', { name: 'Create account' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Back to sign in' }));
+    const loginEcho = await screen.findByTestId('login-route');
+    expect(loginEcho.textContent).toBe('/login');
+  });
+
+  it('disables confirm while refetching updated legal documents and keeps it disabled on refetch failure until retry succeeds', async () => {
+    const user = userEvent.setup();
+    let rejectRefetch!: (err: unknown) => void;
+    mocks.getPendingSignup
+      .mockResolvedValueOnce({
+        pendingSignup: makePendingSignup({
+          requiredLegalDocuments: [
+            makeLegalDoc('terms_of_service', '2026-12-01', 'https://example.com/legal/terms-v1'),
+          ],
+        }),
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectRefetch = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        pendingSignup: makePendingSignup({
+          requiredLegalDocuments: [
+            makeLegalDoc('terms_of_service', '2026-12-20', 'https://example.com/legal/terms-v2'),
+          ],
+        }),
+      });
+    mocks.completeSignup
+      .mockRejectedValueOnce(
+        makeApiError({
+          code: LEGAL_ACCEPTANCE_REQUIRED_CODE,
+          kind: 'invalid_input',
+          status: 400,
+          message: 'updated terms required',
+        }),
+      )
+      .mockResolvedValueOnce({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTenantId: 'tenant_v2',
+        returnTo: '/notifications',
+      });
+
+    renderSignupComplete();
+    await user.click(await screen.findByRole('button', { name: 'Agree & create account' }));
+
+    expect(await screen.findByText(/The required documents have been updated/)).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Agree & create account' }).disabled).toBe(true);
+    });
+
+    rejectRefetch(
+      makeApiError({
+        code: 'client.network_error',
+        kind: 'network',
+        status: 0,
+        retryable: true,
+        message: 'offline',
+      }),
+    );
+
+    const retryBtn = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Agree & create account' }).disabled).toBe(true);
+
+    await user.click(retryBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe(
+        'https://example.com/legal/terms-v2',
+      );
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Agree & create account' }).disabled).toBe(false);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Agree & create account' }));
+    expect(await screen.findByTestId('notifications-route')).toBeTruthy();
+  });
+
+  it('handles iam.initial_setup_already_done as a terminal notice and invalidates siteMeta', async () => {
+    const user = userEvent.setup();
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: makePendingSignup({
+        tenantMode: SignupTenantMode.BOOTSTRAP_INSTANCE,
+        requiredLegalDocuments: [],
+      }),
+    });
+    mocks.completeSignup.mockRejectedValueOnce(
+      makeApiError({
+        code: INITIAL_SETUP_ALREADY_DONE_CODE,
+        kind: 'failed_precondition',
+        status: 409,
+        message: 'initial setup already done',
+      }),
+    );
+
+    const { invalidateSpy } = renderSignupComplete();
+    await user.click(await screen.findByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByRole('button', { name: 'Back to sign in' })).toBeTruthy();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.siteMeta });
   });
 });

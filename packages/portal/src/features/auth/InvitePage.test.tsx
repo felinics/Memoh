@@ -259,6 +259,28 @@ describe('InvitePage session resolution', () => {
     expect(await screen.findByTestId('home-route')).toBeTruthy();
   });
 
+  it('offers Retry instead of Sign in when GetMe fails transiently on a non-pending invitation', async () => {
+    mocks.inspectTenantInvitation.mockResolvedValue({
+      tenantName: 'Acme Corp',
+      tenantSlug: 'acme',
+      role: 'MEMBER',
+      status: 'EXPIRED',
+      maskedEmail: 'a***@example.com',
+    });
+    mocks.getMe
+      .mockRejectedValueOnce(apiError({ kind: 'network', code: 'client.network_error', status: 0, retryable: true }))
+      .mockResolvedValueOnce({ user: { id: 'usr_1', email: 'alice@example.com' } });
+
+    renderInvitePage();
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: 'Go to home' })).toBeTruthy();
+    expect(mocks.getMe).toHaveBeenCalledTimes(2);
+  });
+
   it('renders an inline account-mismatch notice and refreshes preview when accepting returns iam.tenant_invitation_not_found', async () => {
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     try {

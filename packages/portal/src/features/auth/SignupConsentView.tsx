@@ -8,6 +8,9 @@ import { toast } from 'sonner';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import {
+  INITIAL_SETUP_ALREADY_DONE_CODE,
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
   isEmailTakenError,
   isLegalAcceptanceRequiredError,
   isSignupAdmissionError,
@@ -26,8 +29,10 @@ import {
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
 import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
+import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
+import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { AuthShell, prefersReducedMotion } from './AuthShell';
 import {
   isSafeLegalDocumentUrl,
@@ -38,6 +43,11 @@ import {
 import { useCrossTabLoginSync } from './useCrossTabLoginSync';
 
 const EXIT_DURATION_MS = 175;
+
+const TENANT_INVITE_ERROR_CODES: ReadonlySet<string> = new Set([
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
+]);
 
 export interface SignupNotice {
   readonly tone: 'warning' | 'danger';
@@ -174,6 +184,8 @@ export interface SignupConsentActionsProps {
   readonly cancelLabel: string;
   readonly submitting?: boolean;
   readonly canceling?: boolean;
+  readonly refreshing?: boolean;
+  readonly primaryDisabled?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
@@ -185,6 +197,8 @@ export function SignupConsentActions({
   cancelLabel,
   submitting = false,
   canceling = false,
+  refreshing = false,
+  primaryDisabled = false,
   onConfirm,
   onCancel,
 }: SignupConsentActionsProps) {
@@ -206,8 +220,8 @@ export function SignupConsentActions({
           variant="primary"
           size="md"
           data-sentry-unmask=""
-          loading={submitting}
-          disabled={busy}
+          loading={submitting || refreshing}
+          disabled={busy || refreshing || primaryDisabled}
           onClick={onConfirm}
           className="login-primary-btn w-full"
         >
@@ -229,16 +243,20 @@ export function SignupConsentActions({
   );
 }
 
+export interface PendingSignupDismissOptions {
+  readonly stripInviteReturnTo?: boolean;
+}
+
 export interface PendingSignupFlowProps {
   readonly fallbackReturnTo: string;
   readonly cancelLabel: string;
   readonly dismissLabel: string;
-  readonly onDismiss: () => void;
+  readonly onDismiss: (options?: PendingSignupDismissOptions) => void;
 }
 
 /**
  * Unified server-driven pre-signup confirmation flow backed by the HttpOnly signup ticket cookie.
- * Renders directly in AuthShell for both OAuth callbacks and Email OTP signups on /signup/complete.
+ * Renders directly in AuthShell for verified identity signups (Email OTP, Magic Link, OAuth, Google One Tap) on /signup/complete.
  */
 export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel, onDismiss }: PendingSignupFlowProps) {
   const m = useMessages();
@@ -249,7 +267,9 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
   const lifecycle = usePortalLifecycle();
 
   const [terminalNotice, setTerminalNotice] = useState<SignupNotice | null>(null);
+  const [stripInviteOnDismiss, setStripInviteOnDismiss] = useState(false);
   const [formNotice, setFormNotice] = useState<SignupNotice | null>(null);
+  const [agreementsRefreshFailed, setAgreementsRefreshFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -292,7 +312,16 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
 
   function dismissFlow() {
     queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-    onDismiss();
+    onDismiss({ stripInviteReturnTo: stripInviteOnDismiss });
+  }
+
+  function refreshPendingSignupAgreements() {
+    setAgreementsRefreshFailed(false);
+    void pendingQuery.refetch().then((res) => {
+      if (mountedRef.current) {
+        setAgreementsRefreshFailed(res.isError);
+      }
+    });
   }
 
   async function finishAuthenticated(
@@ -341,7 +370,7 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
   }
 
   async function handleConfirm() {
-    if (!pending || busy) return;
+    if (!pending || busy || pendingQuery.isFetching || agreementsRefreshFailed || pendingQuery.isError) return;
     setSubmitting(true);
     setFormNotice(null);
     try {
@@ -352,21 +381,35 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
         acceptedAgreements: [...toAcceptedAgreements(requiredDocuments)],
       });
 
+      const rawReturnDest = resolvePostSignupDestination(resp.returnTo, pending.returnTo, fallbackReturnTo);
+      const safeNonInviteReturnTo = rawReturnDest.startsWith(TENANT_INVITE_PATH_PREFIX) ? '/' : rawReturnDest;
+
       switch (resp.outcome) {
         case AuthOutcome.AUTHENTICATED: {
-          const destination = resolvePostSignupDestination(resp.returnTo, pending.returnTo, fallbackReturnTo);
-          await finishAuthenticated(destination, resp.activeTenantId, resp.user);
+          await finishAuthenticated(rawReturnDest, resp.activeTenantId, resp.user);
           return;
         }
         case AuthOutcome.INVITE_REQUIRED:
           queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-          await navigate({ href: '/login?outcome=INVITE_REQUIRED', replace: true });
+          await navigate({
+            href: ossPortalHref.login({
+              outcome: 'INVITE_REQUIRED',
+              return_to: safeNonInviteReturnTo !== '/' ? safeNonInviteReturnTo : undefined,
+            }),
+            replace: true,
+          });
           return;
         default: {
           const outcomeName = AuthOutcome[resp.outcome];
           if (typeof outcomeName === 'string' && resp.outcome !== AuthOutcome.UNSPECIFIED) {
             queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
-            await navigate({ href: `/login?outcome=${encodeURIComponent(outcomeName)}`, replace: true });
+            await navigate({
+              href: ossPortalHref.login({
+                outcome: outcomeName,
+                return_to: safeNonInviteReturnTo !== '/' ? safeNonInviteReturnTo : undefined,
+              }),
+              replace: true,
+            });
             return;
           }
           toast.error(m.common_unknownError());
@@ -378,7 +421,7 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
       }
       if (isLegalAcceptanceRequiredError(error)) {
         setFormNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
-        void pendingQuery.refetch();
+        refreshPendingSignupAgreements();
         return;
       }
       if (isSignupTicketInvalidError(error)) {
@@ -391,7 +434,9 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
         setTerminalNotice({ tone: 'danger', text: m.auth_signupEmailExistsNotice() });
         return;
       }
-      if (isSignupAdmissionError(error)) {
+      const parsed = parseApiError(error);
+      if (parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE) {
+        void queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
         queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
         setTerminalNotice({
           tone: 'danger',
@@ -399,7 +444,18 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
         });
         return;
       }
-      if (parseApiError(error).kind === 'invalid_input') {
+      if (isSignupAdmissionError(error)) {
+        if (TENANT_INVITE_ERROR_CODES.has(parsed.code)) {
+          setStripInviteOnDismiss(true);
+        }
+        queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
+        setTerminalNotice({
+          tone: 'danger',
+          text: formatError(error, m.auth_signupAdmissionFailedNotice()),
+        });
+        return;
+      }
+      if (parsed.kind === 'invalid_input') {
         setFormNotice({ tone: 'danger', text: formatError(error, m.common_unknownError()) });
         return;
       }
@@ -475,7 +531,7 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
         <span data-sentry-unmask="">{m.common_loading()}</span>
       </div>
     );
-  } else if (pendingQuery.isError) {
+  } else if (pendingQuery.isError && (!pending || isSignupTicketInvalidError(pendingQuery.error))) {
     flowKey = 'error';
     const expired = isSignupTicketInvalidError(pendingQuery.error);
     const transient = !expired && isTransientLoadError(pendingQuery.error);
@@ -557,16 +613,29 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
     unmaskDescription = false;
     const primaryLabel = hasRequiredDocuments ? m.auth_signupConsentAgreeSubmit() : m.auth_signupCompleteSubmit();
     content = (
-      <SignupConsentActions
-        documents={requiredDocuments}
-        notice={formNotice}
-        primaryLabel={primaryLabel}
-        cancelLabel={cancelLabel}
-        submitting={submitting}
-        canceling={canceling}
-        onConfirm={() => void handleConfirm()}
-        onCancel={() => void handleCancelPending()}
-      />
+      <div className="flex w-full flex-col gap-3">
+        {(agreementsRefreshFailed || pendingQuery.isError) && !pendingQuery.isFetching && (
+          <InlineRefreshErrorBanner
+            error={pendingQuery.error}
+            fallback={m.auth_signupLoadError()}
+            onRetry={refreshPendingSignupAgreements}
+            retrying={pendingQuery.isFetching}
+            className="w-full"
+          />
+        )}
+        <SignupConsentActions
+          documents={requiredDocuments}
+          notice={formNotice}
+          primaryLabel={primaryLabel}
+          cancelLabel={cancelLabel}
+          submitting={submitting}
+          canceling={canceling}
+          refreshing={pendingQuery.isFetching}
+          primaryDisabled={agreementsRefreshFailed || pendingQuery.isError}
+          onConfirm={() => void handleConfirm()}
+          onCancel={() => void handleCancelPending()}
+        />
+      </div>
     );
   }
 

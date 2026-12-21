@@ -1,13 +1,13 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
-import { ossPortalHref } from '#shared/deeplink/catalog';
+import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
 import { PendingSignupFlow } from './SignupConsentView';
 
 /**
  * Unified pre-signup confirmation and legal consent completion route (/signup/complete)
- * for both OAuth callbacks and Email OTP signups.
+ * for verified identity signups (Email OTP, Magic Link, OAuth callbacks, and Google One Tap).
  * Renders directly in AuthShell (monochrome cardless login language) backed by the HttpOnly signup ticket cookie.
  */
 export function SignupCompletePage() {
@@ -18,14 +18,20 @@ export function SignupCompletePage() {
 
   const searchParams = new URLSearchParams(location.searchStr);
   const fallbackReturnTo = sanitizeReturnTo(searchParams.get('return_to'));
-  const loginBackHref = ossPortalHref.login(fallbackReturnTo !== '/' ? { return_to: fallbackReturnTo } : undefined);
 
   return (
     <PendingSignupFlow
       fallbackReturnTo={fallbackReturnTo}
       cancelLabel={m.common_cancel()}
       dismissLabel={m.auth_backToLogin()}
-      onDismiss={() => {
+      onDismiss={(options) => {
+        const effectiveReturnTo =
+          options?.stripInviteReturnTo && fallbackReturnTo.startsWith(TENANT_INVITE_PATH_PREFIX)
+            ? '/'
+            : fallbackReturnTo;
+        const loginBackHref = ossPortalHref.login(
+          effectiveReturnTo !== '/' ? { return_to: effectiveReturnTo } : undefined,
+        );
         void navigate({ href: loginBackHref, replace: true });
       }}
     />

@@ -14,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/config"
@@ -224,4 +225,174 @@ func TestEmailOTPAndMagicLinkMutualInvalidationSignupMFAAndGuards(t *testing.T) 
 		MagicToken: token4, ClientIP: "198.51.100.7",
 	})
 	_ = apperrtest.RequireKind(t, err, apperr.KindRateLimited)
+}
+
+func newClosedSignupMagicLinkHarness(
+	t *testing.T,
+	nowFn func() time.Time,
+	admissionHook iamspi.SignupAdmissionHook,
+) (*identity.Service, *iamtest.MemStore, *iamtest.FakeOutboundMailer) {
+	t.Helper()
+	st := iamtest.NewMemStore()
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	tenantTx := &dbtest.FakeTenantTransactor{}
+	pub := &eventstest.FakePublisher{}
+	limiter := redistest.NewFakeRateLimiter(true)
+	fakeMailer := &iamtest.FakeOutboundMailer{}
+	enq := jobstest.NewFakeEnqueuer(jobs.NewRegistry())
+	clock := shared.NewClock(nowFn)
+	settings := shared.CustomerSettings{
+		FrontendBaseURL:           "https://app.example.com",
+		LoginMagicPath:            "/login/magic",
+		TenancyMode:               public.TenancyModeMulti,
+		Admission:                 public.AdmissionPolicy{OpenSignup: false, AllowTenantInviteSignup: true},
+		RequireSignupConfirmation: false,
+		SignupTicketTTL:           15 * time.Minute,
+		OTPPepper:                 config.NewSecret("magic-link-closed-otp-pepper-123456"),
+		OTPTTL:                    10 * time.Minute,
+		OTPMaxAttempts:            5,
+		FactorChallengeTTL:        5 * time.Minute,
+		SessionTTL:                time.Hour,
+	}
+	policy := shared.NewPolicy(nil, public.EnvLive)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(limiter, nil, shared.RateLimitSettings{PublicPerIP: 20, PublicPerEmail: 10})
+	mailer := shared.NewOutboundMailer(fakeMailer, enq, nil)
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, mailer, rates, clock, settings)
+	tenantSvc := tenant.New(tenant.Deps{
+		Tx: tenantTx, Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants,
+		TenantPurge: st.Tenants, Invitations: st.Invitations, Events: pub,
+		Sessions: sessions, Security: security, Rates: rates, Policy: policy, Clock: clock, Settings: settings,
+	})
+	factorSvc := factor.New(factor.Deps{
+		Passkeys: st.Passkeys, MFA: st.MFA, SessionRepo: st.Sessions, OTP: st.OTP, Ceremonies: st.Ceremonies,
+		Sessions: sessions, Security: security, Mailer: mailer, Rates: rates, Clock: clock, Settings: settings,
+	})
+	svc := identity.New(identity.Deps{
+		Tx: tenantTx, Users: st.Users, Tenants: st.Tenants, TenantMembers: st.Tenants,
+		SessionRepo: st.Sessions, OTP: st.OTP, Ceremonies: st.Ceremonies,
+		Events: pub, SignupAdmission: admissionHook, TenantSvc: tenantSvc, FactorSvc: factorSvc,
+		Sessions: sessions, Security: security, Mailer: mailer, Rates: rates, Policy: policy, Clock: clock, Settings: settings,
+	})
+	return svc, st, fakeMailer
+}
+
+func TestMagicLinkPreservesServerStoredAdmissionContextAndDoesNotBurnOTPOnDenial(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	hook := iamtest.NewFakeSignupAdmissionHook()
+	hook.SeedInviteCode("mc_sinv_valid_1", uuid.Nil())
+	svc, st, mailer := newClosedSignupMagicLinkHarness(t, func() time.Time { return now }, hook)
+	ctx := t.Context()
+
+	// 1. Invited new user under open_signup=false: SendEmailOTP stashes TenantInvitationToken in CeremonyStore,
+	// email URL stays free of sensitive query parameters, and VerifyEmailMagicLink with empty query joins the invited tenant.
+	founder := iamtest.NewTestUser()
+	founderTenant := iamtest.NewTestTenant(founder.ID)
+	founderTenant.DisplayName = "Invited Workspace"
+	st.Users.Seed(founder)
+	st.Tenants.SeedTenant(founderTenant)
+	st.Tenants.SeedMember(public.TenantMember{TenantID: founderTenant.ID, UserID: founder.ID, Role: public.RoleOwner})
+	invToken, _, invDigest, err := crypto.GenerateStructuredToken(public.TenantInvitationTokenPrefix, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.Invitations.InsertTenantInvitation(ctx, dbtest.FakeTx(), public.TenantInvitation{
+		ID:              public.NewTenantInvitationID(),
+		TenantID:        founderTenant.ID,
+		EmailNormalized: "invited-mlk@example.com",
+		Role:            public.RoleMember,
+		InvitedByUserID: founder.ID,
+		Status:          public.TenantInvitationPending,
+		ExpiresAt:       now.Add(24 * time.Hour),
+		CreatedAt:       now,
+	}, invDigest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = svc.SendEmailOTP(ctx, public.SendEmailOTPInput{
+		Email:                 "invited-mlk@example.com",
+		TenantInvitationToken: invToken,
+		ClientIP:              "198.51.100.10",
+	}, "en-US")
+	if err != nil {
+		t.Fatalf("SendEmailOTP(invited): %v", err)
+	}
+	invMailURL := mailer.AuthOTPs()[0].MagicLinkURL.Reveal()
+	if strings.Contains(invMailURL, "invite_token") || strings.Contains(invMailURL, invToken) {
+		t.Fatalf("magic link URL leaked invitation token: %q", invMailURL)
+	}
+	invMagicToken := extractMagicTokenFromURL(t, invMailURL)
+	invRes, err := svc.VerifyEmailMagicLink(ctx, public.VerifyEmailMagicLinkInput{
+		MagicToken: invMagicToken,
+		ClientIP:   "198.51.100.10",
+	})
+	if err != nil || invRes.Outcome != public.AuthOutcomeAuthenticated || len(invRes.Tenants) != 1 || invRes.Tenants[0].Tenant.ID != founderTenant.ID {
+		t.Fatalf("VerifyEmailMagicLink(invited) = (%+v, %v), want joined tenant %v", invRes, err, founderTenant.ID)
+	}
+
+	// 2. Signup invite code user under open_signup=false: magic link redeems stored SignupInviteCode with empty request code.
+	_, err = svc.SendEmailOTP(ctx, public.SendEmailOTPInput{
+		Email:            "code-mlk@example.com",
+		SignupInviteCode: "mc_sinv_valid_1",
+		ClientIP:         "198.51.100.11",
+	}, "en-US")
+	if err != nil {
+		t.Fatalf("SendEmailOTP(signup invite code): %v", err)
+	}
+	codeMailURL := mailer.AuthOTPs()[1].MagicLinkURL.Reveal()
+	if strings.Contains(codeMailURL, "mc_sinv_valid_1") {
+		t.Fatalf("magic link URL leaked signup invite code: %q", codeMailURL)
+	}
+	codeMagicToken := extractMagicTokenFromURL(t, codeMailURL)
+	codeRes, err := svc.VerifyEmailMagicLink(ctx, public.VerifyEmailMagicLinkInput{
+		MagicToken: codeMagicToken,
+		ClientIP:   "198.51.100.11",
+	})
+	if err != nil || codeRes.Outcome != public.AuthOutcomeAuthenticated || codeRes.User.EmailNormalized != "code-mlk@example.com" {
+		t.Fatalf("VerifyEmailMagicLink(signup invite code) = (%+v, %v)", codeRes, err)
+	}
+
+	// 3. When signup admission pauses/denies (decision.Email == "", e.g., INVITE_REQUIRED),
+	// VerifyEmailMagicLink does NOT burn the paired OTP challenge so the 6-digit code remains usable once admitted.
+	deniedCID := uuid.NewV7()
+	deniedCode := "654321"
+	deniedMagic := "mc_mlk_11112222333344445555666677778888"
+	deniedMagicDigest := crypto.SHA256Sum(deniedMagic)
+	deniedHMAC := crypto.HMACSHA256([]byte("magic-link-closed-otp-pepper-123456"), deniedCID.String()+"\x00denied-mlk@example.com\x00"+deniedCode)
+	if createErr := st.OTP.CreateOTPChallenge(ctx, nil, domain.OTPChallengeRecord{
+		ID:               deniedCID,
+		EmailNormalized:  "denied-mlk@example.com",
+		Purpose:          "LOGIN",
+		CodeHMAC:         deniedHMAC,
+		MagicTokenSHA256: deniedMagicDigest[:],
+		MaxAttempts:      5,
+		ExpiresAt:        now.Add(10 * time.Minute),
+		Locale:           "en-US",
+		CreatedAt:        now,
+	}); createErr != nil {
+		t.Fatal(createErr)
+	}
+	deniedRes, err := svc.VerifyEmailMagicLink(ctx, public.VerifyEmailMagicLinkInput{
+		MagicToken: deniedMagic,
+		ClientIP:   "198.51.100.12",
+	})
+	if err != nil || deniedRes.Outcome != public.AuthOutcomeInviteRequired {
+		t.Fatalf("VerifyEmailMagicLink(denied) = (%+v, %v), want INVITE_REQUIRED", deniedRes, err)
+	}
+
+	// Paired 6-digit OTP is still alive and succeeds when caller supplies a valid signup invite code.
+	hook.SeedInviteCode("mc_sinv_valid_2", uuid.Nil())
+	otpRes, err := svc.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
+		ChallengeID:      deniedCID,
+		Email:            "denied-mlk@example.com",
+		Code:             deniedCode,
+		SignupInviteCode: "mc_sinv_valid_2",
+		ClientIP:         "198.51.100.12",
+	})
+	if err != nil || otpRes.Outcome != public.AuthOutcomeAuthenticated || otpRes.User.EmailNormalized != "denied-mlk@example.com" {
+		t.Fatalf("VerifyEmailOTP after denied magic link = (%+v, %v), want AUTHENTICATED", otpRes, err)
+	}
 }

@@ -277,3 +277,98 @@ func TestCeremonyStore_SignupTicketPeekAtomicConsumeAndDelete(t *testing.T) {
 		t.Fatalf("concurrent ConsumeSignupTicket winners = %d, want 1", winners.Load())
 	}
 }
+
+func TestCeremonyStore_OneTapNonceTokenAndOTPContext(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	eph := kredis.NewEphemeralStore(nil, kredis.WithEphemeralClock(func() time.Time { return now }))
+	cs := store.NewCeremonyStore(eph, func() time.Time { return now })
+	ctx := t.Context()
+
+	// 1. One Tap nonce: unknown fails check/consume, saved is reusable strictly within half-life (read-only, no extension)
+	// and consumes strictly once under concurrency without resurrection.
+	nonceDigest := crypto.SHA256Sum("onetap-secret-1")
+	refreshed, err := cs.RefreshOneTapNonce(ctx, nonceDigest[:], 10*time.Minute)
+	if err != nil || refreshed {
+		t.Fatalf("RefreshOneTapNonce(missing) = (%v, %v), want (false, nil)", refreshed, err)
+	}
+	if saveErr := cs.SaveOneTapNonce(ctx, nonceDigest[:], 10*time.Minute); saveErr != nil {
+		t.Fatalf("SaveOneTapNonce: %v", saveErr)
+	}
+	now = now.Add(2 * time.Minute)
+	refreshed, err = cs.RefreshOneTapNonce(ctx, nonceDigest[:], 10*time.Minute)
+	if err != nil || !refreshed {
+		t.Fatalf("RefreshOneTapNonce(within half-life) = (%v, %v), want (true, nil)", refreshed, err)
+	}
+	// Advancing to t+5m (remaining == ttl/2) must return false, proving the earlier read did not extend expiry.
+	now = now.Add(3 * time.Minute)
+	refreshed, err = cs.RefreshOneTapNonce(ctx, nonceDigest[:], 10*time.Minute)
+	if err != nil || refreshed {
+		t.Fatalf("RefreshOneTapNonce(at half-life boundary) = (%v, %v), want (false, nil)", refreshed, err)
+	}
+	var nonceWinners atomic.Int32
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			ok, cErr := cs.ConsumeOneTapNonce(ctx, nonceDigest[:])
+			if cErr == nil && ok {
+				nonceWinners.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if nonceWinners.Load() != 1 {
+		t.Fatalf("concurrent ConsumeOneTapNonce winners = %d, want 1", nonceWinners.Load())
+	}
+	// Post-consumption read-only check must fail and never resurrect the consumed nonce.
+	refreshed, err = cs.RefreshOneTapNonce(ctx, nonceDigest[:], 10*time.Minute)
+	if err != nil || refreshed {
+		t.Fatalf("RefreshOneTapNonce(after consume) = (%v, %v), want (false, nil)", refreshed, err)
+	}
+	consumedAgain, err := cs.ConsumeOneTapNonce(ctx, nonceDigest[:])
+	if err != nil || consumedAgain {
+		t.Fatalf("ConsumeOneTapNonce(after refresh) = (%v, %v), want (false, nil)", consumedAgain, err)
+	}
+
+	// 2. One Tap token replay guard claims strictly once until TTL expires.
+	tokenDigest := crypto.SHA256Sum("onetap-id-token-jti-1")
+	var tokenWinners atomic.Int32
+	for range 16 {
+		wg.Go(func() {
+			ok, cErr := cs.ClaimOneTapToken(ctx, tokenDigest[:], time.Hour)
+			if cErr == nil && ok {
+				tokenWinners.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if tokenWinners.Load() != 1 {
+		t.Fatalf("concurrent ClaimOneTapToken winners = %d, want 1", tokenWinners.Load())
+	}
+
+	// 3. OTP / MagicLink admission context resolves by both challengeID and magicTokenDigest and clears on delete.
+	cid := uuid.NewV7()
+	magicDigest := crypto.SHA256Sum("mc_mlk_ctx_test")
+	meta := ports.OTPChallengeContext{
+		TenantInvitationToken: "mc_tinv_secret",
+		SignupInviteCode:      "mc_sinv_secret",
+		ExpiresAt:             now.Add(10 * time.Minute),
+	}
+	if saveErr := cs.SaveOTPChallengeContext(ctx, cid, magicDigest[:], meta, 10*time.Minute); saveErr != nil {
+		t.Fatalf("SaveOTPChallengeContext: %v", saveErr)
+	}
+	gotOTP, found, err := cs.GetOTPChallengeContext(ctx, cid)
+	if err != nil || !found || gotOTP.TenantInvitationToken != "mc_tinv_secret" || gotOTP.SignupInviteCode != "mc_sinv_secret" {
+		t.Fatalf("GetOTPChallengeContext = (%+v, %v, %v)", gotOTP, found, err)
+	}
+	gotMagic, found, err := cs.GetMagicLinkContext(ctx, magicDigest[:])
+	if err != nil || !found || gotMagic.TenantInvitationToken != "mc_tinv_secret" || gotMagic.SignupInviteCode != "mc_sinv_secret" {
+		t.Fatalf("GetMagicLinkContext = (%+v, %v, %v)", gotMagic, found, err)
+	}
+	if err := cs.DeleteOTPChallengeContext(ctx, cid, magicDigest[:]); err != nil {
+		t.Fatalf("DeleteOTPChallengeContext: %v", err)
+	}
+	if _, found, err := cs.GetMagicLinkContext(ctx, magicDigest[:]); err != nil || found {
+		t.Fatalf("GetMagicLinkContext after delete = (found=%v, err=%v), want false", found, err)
+	}
+}

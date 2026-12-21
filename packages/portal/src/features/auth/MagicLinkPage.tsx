@@ -1,12 +1,16 @@
-import { AuthOutcome, isApiErrorCode } from '@memoh/api-sdk';
+import { AuthOutcome, isApiErrorCode, parseApiError } from '@memoh/api-sdk';
 import { Button, CalloutBanner, Select } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLocation, useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { isUserCanceledError } from '#shared/api/errors';
+import {
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
+  isUserCanceledError,
+} from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { AUTH_METHOD_EMAIL_OTP } from '#shared/auth/capabilities';
 import { recordLastAuthMethod } from '#shared/auth/lastAuthMethod';
@@ -14,7 +18,7 @@ import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
 import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
-import { ossPortalHref } from '#shared/deeplink/catalog';
+import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
@@ -25,6 +29,16 @@ const MAGIC_TOKEN_PREFIX = 'mc_mlk_';
 const EXIT_DURATION_MS = 175;
 
 const TERMINAL_MAGIC_LINK_ERROR_CODES: readonly string[] = ['iam.otp_challenge_not_found', 'iam.otp_invalid'];
+
+const TENANT_INVITE_ERROR_CODES: ReadonlySet<string> = new Set([
+  TENANT_INVITATION_NOT_FOUND_CODE,
+  TENANT_INVITE_SIGNUP_DISABLED_CODE,
+]);
+
+interface MagicLinkInviteError {
+  readonly code: string;
+  readonly text: string;
+}
 
 function readMagicTokenFromHash(): string {
   if (typeof window === 'undefined') return '';
@@ -45,15 +59,18 @@ export function MagicLinkPage() {
   const { formatError } = usePortalErrorFormatter();
   const location = useLocation();
   const navigate = useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const lifecycle = usePortalLifecycle();
 
   const searchParams = new URLSearchParams(location.searchStr);
-  const returnTo = sanitizeReturnTo(searchParams.get('return_to'));
-  const inviteToken = searchParams.get('invite_token')?.trim() ?? '';
+  const rawReturnTo = sanitizeReturnTo(searchParams.get('return_to'));
+  const rawInviteToken = searchParams.get('invite_token')?.trim() ?? '';
   const signupInviteCode = searchParams.get('signup_invite_code')?.trim() ?? '';
 
   const [token] = useState<string>(readMagicTokenFromHash);
+  const [inviteDismissed, setInviteDismissed] = useState(false);
+  const [inviteError, setInviteError] = useState<MagicLinkInviteError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [exiting, setExiting] = useState(false);
   const [terminalError, setTerminalError] = useState<string | null>(null);
@@ -61,6 +78,10 @@ export function MagicLinkPage() {
   const exitTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
+  const isTenantInviteReturnTo = rawReturnTo.startsWith(TENANT_INVITE_PATH_PREFIX);
+  const stripInviteContext = inviteDismissed || inviteError !== null;
+  const returnTo = stripInviteContext && isTenantInviteReturnTo ? '/' : rawReturnTo;
+  const inviteToken = inviteDismissed ? '' : rawInviteToken;
   const busy = submitting || exiting;
 
   useEffect(() => {
@@ -82,7 +103,34 @@ export function MagicLinkPage() {
     enabled: !exiting,
   });
 
+  const cleanNonInviteReturnTo = isTenantInviteReturnTo ? '/' : rawReturnTo;
   const loginBackHref = ossPortalHref.login(returnTo !== '/' ? { return_to: returnTo } : undefined);
+  const cleanLoginHref = ossPortalHref.login(
+    cleanNonInviteReturnTo !== '/' ? { return_to: cleanNonInviteReturnTo } : undefined,
+  );
+
+  function handleContinueWithoutInvite() {
+    if (busy) return;
+    const hadQueryInviteToken = Boolean(inviteToken);
+    setInviteDismissed(true);
+    setInviteError(null);
+    setRetryableError(null);
+
+    const nextParams = new URLSearchParams(location.searchStr);
+    nextParams.delete('invite_token');
+    if (isTenantInviteReturnTo) {
+      nextParams.delete('return_to');
+    }
+    const nextQuery = nextParams.toString();
+    const nextHref = nextQuery ? `${location.pathname}?${nextQuery}` : location.pathname;
+    router.history.replace(nextHref, router.history.location.state);
+
+    // When the unavailable invitation came from server-side challenge state (not URL query),
+    // retrying the same magic link would re-apply it, so route directly to a clean /login screen.
+    if (!hadQueryInviteToken) {
+      void navigate({ href: cleanLoginHref, replace: true });
+    }
+  }
 
   async function completeAuthenticated(
     activeTenantId: string | undefined,
@@ -122,6 +170,7 @@ export function MagicLinkPage() {
     if (!token || busy || terminalError) return;
     setSubmitting(true);
     setRetryableError(null);
+    setInviteError(null);
     try {
       const resp = await authClient.verifyEmailMagicLink({
         magicToken: token,
@@ -192,6 +241,15 @@ export function MagicLinkPage() {
         setTerminalError(formatError(error, m.auth_magicLinkInvalid()));
         return;
       }
+      const parsed = parseApiError(error);
+      if (TENANT_INVITE_ERROR_CODES.has(parsed.code)) {
+        const text =
+          parsed.code === TENANT_INVITATION_NOT_FOUND_CODE
+            ? m.auth_tenantInviteUnavailableNotice()
+            : formatError(error, m.common_unknownError());
+        setInviteError({ code: parsed.code, text });
+        return;
+      }
       setRetryableError(formatError(error, m.common_unknownError()));
     } finally {
       if (mountedRef.current) {
@@ -243,6 +301,32 @@ export function MagicLinkPage() {
           >
             {m.auth_backToLogin()}
           </Button>
+        </div>
+      ) : inviteError ? (
+        <div className="flex w-full flex-col items-center gap-3">
+          <CalloutBanner tone="danger" className="w-full">
+            <span data-sentry-unmask="">{inviteError.text}</span>
+          </CalloutBanner>
+          <Button
+            type="button"
+            variant="primary"
+            size="md"
+            data-sentry-unmask=""
+            disabled={busy}
+            onClick={handleContinueWithoutInvite}
+            className="login-primary-btn w-full"
+          >
+            {m.auth_continueWithoutInvite()}
+          </Button>
+          <button
+            type="button"
+            data-sentry-unmask=""
+            disabled={busy}
+            onClick={() => void navigate({ href: cleanLoginHref, replace: true })}
+            className="login-quiet-btn inline-flex cursor-pointer items-center justify-center text-[13px]"
+          >
+            {m.auth_backToLogin()}
+          </button>
         </div>
       ) : (
         <div className="flex w-full flex-col items-center gap-3">

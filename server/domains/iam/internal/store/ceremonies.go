@@ -19,6 +19,10 @@ import (
 const (
 	webAuthnChallengeKeyPrefix = "iam:webauthn:v1:"
 	oauthStateKeyPrefix        = "iam:oauth_state:v1:"
+	oneTapNonceKeyPrefix       = "iam:one_tap:nonce:v1:"
+	oneTapReplayKeyPrefix      = "iam:one_tap:replay:v1:"
+	otpContextKeyPrefix        = "iam:otp:ctx:v1:"
+	magicLinkContextKeyPrefix  = "iam:magic:ctx:v1:"
 	mfaTicketKeyPrefix         = "iam:mfa:ticket:v1:"
 	mfaTriesKeyPrefix          = "iam:mfa:tries:"
 	signupTicketKeyPrefix      = "iam:signup:ticket:v1:"
@@ -152,6 +156,142 @@ func (s *CeremonyStore) ConsumeOAuthState(ctx context.Context, plane, provider s
 		return ports.OAuthState{}, oauthStateInvalid()
 	}
 	return st, nil
+}
+
+// SaveOneTapNonce persists a server-issued Google One Tap nonce secret digest and expiry timestamp with ttl.
+func (s *CeremonyStore) SaveOneTapNonce(ctx context.Context, secretDigest []byte, ttl time.Duration) error {
+	if err := s.requireConfigured(); err != nil {
+		return err
+	}
+	if len(secretDigest) == 0 || ttl <= 0 {
+		return domain.FieldError("nonce", apperr.ViolationInvalidFormat, "valid one tap nonce digest and ttl are required")
+	}
+	expiresAt := s.now().Add(ttl).UTC().Format(time.RFC3339Nano)
+	return storeError(s.ephemeral.Set(ctx, oneTapNonceKey(secretDigest), []byte(expiresAt), ttl), "failed to save one tap nonce")
+}
+
+// RefreshOneTapNonce performs a read-only liveness check for an active server-issued One Tap nonce secret digest.
+// It returns true only when the key still exists and retains more than half of ttl, never rewriting the key so a
+// concurrent ConsumeOneTapNonce deletion can never be resurrected.
+func (s *CeremonyStore) RefreshOneTapNonce(ctx context.Context, secretDigest []byte, ttl time.Duration) (bool, error) {
+	if err := s.requireConfigured(); err != nil {
+		return false, err
+	}
+	if len(secretDigest) == 0 || ttl <= 0 {
+		return false, nil
+	}
+	raw, found, err := s.ephemeral.Get(ctx, oneTapNonceKey(secretDigest))
+	if err != nil {
+		return false, storeError(err, "failed to check one tap nonce")
+	}
+	if !found {
+		return false, nil
+	}
+	expiresAt, parseErr := time.Parse(time.RFC3339Nano, string(raw))
+	if parseErr != nil {
+		return false, storeError(parseErr, "failed to decode one tap nonce expiry")
+	}
+	return expiresAt.Sub(s.now()) > ttl/2, nil
+}
+
+// ConsumeOneTapNonce atomically claims and deletes a server-issued One Tap nonce secret digest via GetDel.
+func (s *CeremonyStore) ConsumeOneTapNonce(ctx context.Context, secretDigest []byte) (bool, error) {
+	if err := s.requireConfigured(); err != nil {
+		return false, err
+	}
+	if len(secretDigest) == 0 {
+		return false, nil
+	}
+	_, found, err := s.ephemeral.GetDel(ctx, oneTapNonceKey(secretDigest))
+	if err != nil {
+		return false, storeError(err, "failed to consume one tap nonce")
+	}
+	return found, nil
+}
+
+// ClaimOneTapToken atomically records a verified One Tap ID token digest via SetNX so replays are rejected through exp.
+func (s *CeremonyStore) ClaimOneTapToken(ctx context.Context, tokenDigest []byte, ttl time.Duration) (bool, error) {
+	if err := s.requireConfigured(); err != nil {
+		return false, err
+	}
+	if len(tokenDigest) == 0 || ttl <= 0 {
+		return false, domain.FieldError("credential", apperr.ViolationInvalidFormat, "valid one tap token digest and ttl are required")
+	}
+	claimed, err := s.ephemeral.SetNX(ctx, oneTapTokenKey(tokenDigest), []byte("1"), ttl)
+	if err != nil {
+		return false, storeError(err, "failed to claim one tap token")
+	}
+	return claimed, nil
+}
+
+// SaveOTPChallengeContext stores ephemeral signup admission tokens bound to an email OTP / magic link challenge.
+func (s *CeremonyStore) SaveOTPChallengeContext(
+	ctx context.Context,
+	challengeID uuid.UUID,
+	magicTokenDigest []byte,
+	meta ports.OTPChallengeContext,
+	ttl time.Duration,
+) error {
+	if err := s.requireConfigured(); err != nil {
+		return err
+	}
+	if challengeID == uuid.Nil() || ttl <= 0 {
+		return domain.FieldError("challenge", apperr.ViolationInvalidFormat, "valid OTP challenge id and ttl are required")
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return storeError(err, "failed to encode OTP challenge context")
+	}
+	if err := s.ephemeral.Set(ctx, otpContextKey(challengeID), raw, ttl); err != nil {
+		return storeError(err, "failed to save OTP challenge context")
+	}
+	if len(magicTokenDigest) > 0 {
+		if err := s.ephemeral.Set(ctx, magicLinkContextKey(magicTokenDigest), raw, ttl); err != nil {
+			_ = s.ephemeral.Delete(ctx, otpContextKey(challengeID))
+			return storeError(err, "failed to save magic link challenge context")
+		}
+	}
+	return nil
+}
+
+// GetOTPChallengeContext reads ephemeral signup admission tokens associated with challengeID without consuming them.
+func (s *CeremonyStore) GetOTPChallengeContext(ctx context.Context, challengeID uuid.UUID) (ports.OTPChallengeContext, bool, error) {
+	if err := s.requireConfigured(); err != nil {
+		return ports.OTPChallengeContext{}, false, err
+	}
+	if challengeID == uuid.Nil() {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	return s.loadOTPChallengeContext(ctx, otpContextKey(challengeID))
+}
+
+// GetMagicLinkContext reads ephemeral signup admission tokens associated with magicTokenDigest without consuming them.
+func (s *CeremonyStore) GetMagicLinkContext(ctx context.Context, magicTokenDigest []byte) (ports.OTPChallengeContext, bool, error) {
+	if err := s.requireConfigured(); err != nil {
+		return ports.OTPChallengeContext{}, false, err
+	}
+	if len(magicTokenDigest) == 0 {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	return s.loadOTPChallengeContext(ctx, magicLinkContextKey(magicTokenDigest))
+}
+
+// DeleteOTPChallengeContext idempotently removes ephemeral signup admission tokens for a challenge and its paired magic link.
+func (s *CeremonyStore) DeleteOTPChallengeContext(ctx context.Context, challengeID uuid.UUID, magicTokenDigest []byte) error {
+	if err := s.requireConfigured(); err != nil {
+		return err
+	}
+	if challengeID != uuid.Nil() {
+		if err := s.ephemeral.Delete(ctx, otpContextKey(challengeID)); err != nil {
+			return storeError(err, "failed to delete OTP challenge context")
+		}
+	}
+	if len(magicTokenDigest) > 0 {
+		if err := s.ephemeral.Delete(ctx, magicLinkContextKey(magicTokenDigest)); err != nil {
+			return storeError(err, "failed to delete magic link challenge context")
+		}
+	}
+	return nil
 }
 
 // SaveMFAChallenge persists a pending MFA verification ticket (including any merged deferred OAuth link) with ttl.
@@ -325,6 +465,24 @@ func (s *CeremonyStore) loadSignupTicket(ctx context.Context, ticketDigest []byt
 	return ticket, nil
 }
 
+func (s *CeremonyStore) loadOTPChallengeContext(ctx context.Context, key string) (ports.OTPChallengeContext, bool, error) {
+	raw, found, err := s.ephemeral.Get(ctx, key)
+	if err != nil {
+		return ports.OTPChallengeContext{}, false, storeError(err, "failed to load OTP challenge context")
+	}
+	if !found {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	var meta ports.OTPChallengeContext
+	if unmarshalErr := json.Unmarshal(raw, &meta); unmarshalErr != nil {
+		return ports.OTPChallengeContext{}, false, storeError(unmarshalErr, "failed to decode OTP challenge context")
+	}
+	if !meta.ExpiresAt.After(s.now()) {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	return meta, true, nil
+}
+
 func (s *CeremonyStore) requireConfigured() error {
 	if s == nil || s.ephemeral == nil {
 		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "ceremony store is not configured")
@@ -346,6 +504,22 @@ func webAuthnChallengeKey(id uuid.UUID) string {
 func oauthStateKey(plane, provider string, stateDigest []byte) string {
 	return oauthStateKeyPrefix + strings.ToLower(strings.TrimSpace(plane)) + ":" +
 		strings.ToLower(strings.TrimSpace(provider)) + ":" + hex.EncodeToString(stateDigest)
+}
+
+func oneTapNonceKey(secretDigest []byte) string {
+	return oneTapNonceKeyPrefix + hex.EncodeToString(secretDigest)
+}
+
+func oneTapTokenKey(tokenDigest []byte) string {
+	return oneTapReplayKeyPrefix + hex.EncodeToString(tokenDigest)
+}
+
+func otpContextKey(challengeID uuid.UUID) string {
+	return otpContextKeyPrefix + challengeID.String()
+}
+
+func magicLinkContextKey(magicTokenDigest []byte) string {
+	return magicLinkContextKeyPrefix + hex.EncodeToString(magicTokenDigest)
 }
 
 func mfaTicketKey(ticketDigest []byte) string {

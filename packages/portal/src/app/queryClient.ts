@@ -6,6 +6,7 @@ import { portalQueryKeys } from '#shared/api/queryKeys';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
 import { PORTAL_ROUTE_PATHS, TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
+import { clearPendingConditionalPasskeyUpgrade } from '#shared/session/conditionalPasskeyUpgrade';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
@@ -95,6 +96,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     lastRevokedAt = 0;
     setActiveTenantId(null);
     clearPendingMfaChallenge();
+    clearPendingConditionalPasskeyUpgrade();
     resetLoginLocaleState('unauthenticated');
     setErrorTrackingPrincipal(null);
     void client.cancelQueries();

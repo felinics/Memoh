@@ -227,12 +227,21 @@ type MaintenanceRepository interface {
 }
 
 // CeremonyStore persists short-lived WebAuthn challenges, plane-namespaced OAuth states,
-// and MFA verification tickets (with merged deferred OAuth links) outside PostgreSQL transactions.
+// One Tap nonces and token replay guards, email OTP admission context, and MFA/signup tickets
+// outside PostgreSQL transactions.
 type CeremonyStore interface {
 	SaveWebAuthnChallenge(ctx context.Context, challenge WebAuthnChallenge, ttl time.Duration) error
 	ConsumeWebAuthnChallenge(ctx context.Context, id uuid.UUID, purpose string, expectedUserID, expectedSessionID, expectedMFAChallengeID *uuid.UUID) (WebAuthnChallenge, error)
 	SaveOAuthState(ctx context.Context, state OAuthState, ttl time.Duration) error
 	ConsumeOAuthState(ctx context.Context, plane, provider string, stateDigest, browserBindingDigest []byte) (OAuthState, error)
+	SaveOneTapNonce(ctx context.Context, secretDigest []byte, ttl time.Duration) error
+	RefreshOneTapNonce(ctx context.Context, secretDigest []byte, ttl time.Duration) (bool, error)
+	ConsumeOneTapNonce(ctx context.Context, secretDigest []byte) (bool, error)
+	ClaimOneTapToken(ctx context.Context, tokenDigest []byte, ttl time.Duration) (bool, error)
+	SaveOTPChallengeContext(ctx context.Context, challengeID uuid.UUID, magicTokenDigest []byte, meta OTPChallengeContext, ttl time.Duration) error
+	GetOTPChallengeContext(ctx context.Context, challengeID uuid.UUID) (OTPChallengeContext, bool, error)
+	GetMagicLinkContext(ctx context.Context, magicTokenDigest []byte) (OTPChallengeContext, bool, error)
+	DeleteOTPChallengeContext(ctx context.Context, challengeID uuid.UUID, magicTokenDigest []byte) error
 	SaveMFAChallenge(ctx context.Context, ticketDigest []byte, challenge domain.MFAChallengeRecord, ttl time.Duration) error
 	GetMFAChallenge(ctx context.Context, ticketDigest []byte) (domain.MFAChallengeRecord, error)
 	RecordMFAAttempt(ctx context.Context, ticketDigest []byte, maxAttempts int32, ttl time.Duration) (int64, error)

@@ -278,4 +278,59 @@ describe('MagicLinkPage', () => {
     expect((await screen.findByTestId('notifications-route')).textContent).toBe('/notifications');
     expect(mocks.getMe).toHaveBeenCalledTimes(1);
   });
+
+  it('recovers from dead tenant invitation via Continue without invitation and strips dirty invite return_to', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+
+    // Case 1: query-provided dead invite token can be dismissed in place and retried cleanly without an invitation.
+    window.history.replaceState(
+      null,
+      '',
+      '/login/magic?invite_token=tinv_dead&return_to=%2Fteams%2Finvites%2Ftinv_dead#mc_mlk_inv_recover',
+    );
+    mocks.verifyEmailMagicLink
+      .mockRejectedValueOnce(makeApiError({ code: 'iam.tenant_invitation_not_found', kind: 'not_found', status: 404 }))
+      .mockResolvedValueOnce({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTenantId: 'tnt_clean',
+        user: { id: 'usr_clean', locale: 'en-US' },
+      });
+
+    const first = renderMagicLinkPage('/login/magic?invite_token=tinv_dead&return_to=%2Fteams%2Finvites%2Ftinv_dead');
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText(en.auth_tenantInviteUnavailableNotice())).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Continue without invitation' }));
+    await waitFor(() => {
+      expect(first.router.state.location.href).toBe('/login/magic');
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    await waitFor(() => {
+      expect(mocks.verifyEmailMagicLink).toHaveBeenLastCalledWith({
+        magicToken: 'mc_mlk_inv_recover',
+        tenantInvitationToken: '',
+        signupInviteCode: '',
+        userDisplayName: '',
+        tenantDisplayName: '',
+      });
+    });
+    expect((await screen.findByTestId('home-route')).textContent).toBe('/');
+    cleanup();
+
+    // Case 2: server-bound dead invite (no invite_token query param) navigates straight to clean /login.
+    window.history.replaceState(null, '', '/login/magic?return_to=%2Fteams%2Finvites%2Ftinv_srv#mc_mlk_srv_dead');
+    mocks.verifyEmailMagicLink.mockRejectedValueOnce(
+      makeApiError({ code: 'iam.tenant_invitation_not_found', kind: 'not_found', status: 404 }),
+    );
+    renderMagicLinkPage('/login/magic?return_to=%2Fteams%2Finvites%2Ftinv_srv');
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText(en.auth_tenantInviteUnavailableNotice())).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Continue without invitation' }));
+    expect((await screen.findByTestId('login-route')).textContent).toBe('/login');
+  });
 });

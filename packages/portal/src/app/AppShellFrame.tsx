@@ -1,10 +1,16 @@
 import type { SiteCapabilities } from '@memoh/api-sdk';
 import { IconButton, Tooltip, cn, type ModalShellMobileView } from '@memoh/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { PasskeyEnrollPrompt } from '#features/account/PasskeyEnrollPrompt';
+import { RecoveryCodesDialog } from '#features/account/RecoveryCodesDialog';
+import { accountClient } from '#shared/api/clients';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import {
   useLogoutMutation,
   useMeQuery,
@@ -20,6 +26,16 @@ import {
 } from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
 import { formatBadgeCount } from '#shared/lib/format';
+import {
+  isConditionalCreationAvailable,
+  performConditionalPasskeyRegistration,
+  supportsWebAuthn,
+} from '#shared/lib/webauthn';
+import {
+  clearPendingConditionalPasskeyUpgrade,
+  hasPendingConditionalPasskeyUpgrade,
+} from '#shared/session/conditionalPasskeyUpgrade';
+import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
 import { OfflineBanner } from './OfflineBanner';
 import { preloadCoreSettingsSections } from './RoutePrimitives';
 import { SettingsOverlay, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
@@ -137,6 +153,7 @@ export function AppShellFrame({
       parseSettingsPathname(state.location.pathname).isSettingsRoute ? null : state.location.href || '/',
   });
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const { capabilities, tenants, activeTenantId, currentRole } = usePortalAccess();
   const meQuery = useMeQuery();
@@ -145,6 +162,91 @@ export function AppShellFrame({
   const logoutMutation = useLogoutMutation({ onLoggedOut });
   const coreGroups = useCoreSettingsGroups();
   const coreSearchEntries = useCoreSettingsSearchEntries({ capabilities, currentRole, activeTenantId });
+
+  const authenticatedUserId = meQuery.data?.user?.id?.trim() ?? '';
+  const capabilitiesLoaded = capabilities !== undefined;
+  const passkeyFeatureEnabled = hasSiteFeature(capabilities, FEATURE_IAM_PASSKEY);
+  const [conditionalUpgradeRecoveryCodes, setConditionalUpgradeRecoveryCodes] = useState<string[] | null>(null);
+  const [conditionalUpgradePending, setConditionalUpgradePending] = useState<boolean>(() =>
+    hasPendingConditionalPasskeyUpgrade(),
+  );
+
+  const notifyPasskeyUpgradeSaved = useEffectEvent(() => {
+    toast.success(m.common_saved());
+  });
+
+  useEffect(() => {
+    return subscribePortalSessionEnded(() => {
+      clearPendingConditionalPasskeyUpgrade();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!authenticatedUserId || !capabilitiesLoaded) {
+      return undefined;
+    }
+    if (!hasPendingConditionalPasskeyUpgrade(authenticatedUserId)) {
+      clearPendingConditionalPasskeyUpgrade();
+      setConditionalUpgradePending(false);
+      return undefined;
+    }
+    if (!passkeyFeatureEnabled || !supportsWebAuthn()) {
+      clearPendingConditionalPasskeyUpgrade();
+      setConditionalUpgradePending(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    let canceled = false;
+    setConditionalUpgradePending(true);
+
+    void (async () => {
+      try {
+        const available = await isConditionalCreationAvailable();
+        if (canceled || controller.signal.aborted) {
+          return;
+        }
+        clearPendingConditionalPasskeyUpgrade();
+        if (!available) {
+          return;
+        }
+        const mfaStatus = await accountClient.getMFAStatus({});
+        if (canceled || controller.signal.aborted || mfaStatus.passkeyCount > 0) {
+          return;
+        }
+        const beginResp = await accountClient.beginPasskeyRegistration({});
+        if (canceled || controller.signal.aborted) {
+          return;
+        }
+        const attestationJson = await performConditionalPasskeyRegistration(beginResp.optionsJson, controller.signal);
+        if (!attestationJson || canceled || controller.signal.aborted) {
+          return;
+        }
+        const finishResp = await accountClient.finishPasskeyRegistration({
+          challengeId: beginResp.challengeId,
+          nickname: '',
+          credentialCreationResponseJson: attestationJson,
+        });
+        void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
+        if (!canceled && finishResp.recoveryCodes.length > 0) {
+          setConditionalUpgradeRecoveryCodes([...finishResp.recoveryCodes]);
+          notifyPasskeyUpgradeSaved();
+        }
+        await queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
+      } catch {
+        // Best-effort post-login passkey upgrade; silently ignore declines, aborts, or unavailable ceremonies.
+      } finally {
+        if (!canceled) {
+          setConditionalUpgradePending(false);
+        }
+      }
+    })();
+
+    return () => {
+      canceled = true;
+      controller.abort();
+    };
+  }, [authenticatedUserId, capabilitiesLoaded, passkeyFeatureEnabled, queryClient]);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
@@ -360,7 +462,14 @@ export function AppShellFrame({
 
         {renderedTopBanners}
 
-        <PasskeyEnrollPrompt capabilities={capabilities} userId={meQuery.data?.user?.id} />
+        {!conditionalUpgradePending && conditionalUpgradeRecoveryCodes === null && (
+          <PasskeyEnrollPrompt capabilities={capabilities} userId={meQuery.data?.user?.id} />
+        )}
+
+        <RecoveryCodesDialog
+          codes={conditionalUpgradeRecoveryCodes}
+          onClose={() => setConditionalUpgradeRecoveryCodes(null)}
+        />
 
         <main className="min-h-0 flex-1 overflow-y-auto">{children ?? <Outlet />}</main>
       </div>

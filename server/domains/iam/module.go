@@ -201,7 +201,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		localPasswordEnabled:      cfg.LocalPassword.Enabled,
 		webAuthnEnabled:           cfg.WebAuthn.Enabled(),
 		webAuthnRPID:              configuredWebAuthnRPID(cfg.WebAuthn),
-		googleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled,
+		googleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled && hasGoogleIDTokenVerifier(providers),
 		totpEnabled:               custSettings.TOTPKeyring != nil,
 		clock:                     clock,
 		policy:                    policy,
@@ -230,6 +230,18 @@ func configuredWebAuthnRPID(cfg WebAuthnConfig) string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.RPID)
+}
+
+func hasGoogleIDTokenVerifier(providers *iamspi.IdentityProviderRegistry) bool {
+	if providers == nil {
+		return false
+	}
+	provider, ok := providers.Lookup(iamspi.IdentityPlaneCustomer, "google")
+	if !ok || provider == nil {
+		return false
+	}
+	verifier, ok := provider.(iamspi.IDTokenVerifier)
+	return ok && verifier != nil && strings.TrimSpace(verifier.ClientID()) != ""
 }
 
 func newModuleJobOptions(cfg Config, deps Dependencies) iamjobs.Options {

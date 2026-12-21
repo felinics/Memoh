@@ -47,10 +47,11 @@ type MFAChallengeRecord struct {
 
 // PendingOAuthSignupRecord stores verified external OAuth identity claims deferred until pre-signup completion commits.
 type PendingOAuthSignupRecord struct {
-	Provider      string `json:"provider"`
-	Subject       string `json:"subject"`
-	ProviderEmail string `json:"provider_email"`
-	EmailVerified bool   `json:"email_verified"`
+	Provider          string `json:"provider"`
+	Subject           string `json:"subject"`
+	ProviderEmail     string `json:"provider_email"`
+	EmailVerified     bool   `json:"email_verified"`
+	SkipInitialStepUp bool   `json:"skip_initial_step_up,omitempty"`
 }
 
 // SignupTicketRecord holds pure ephemeral state for a short-lived pre-signup confirmation ceremony in CeremonyStore.

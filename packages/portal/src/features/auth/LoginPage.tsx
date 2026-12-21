@@ -12,7 +12,7 @@ import {
   Spinner,
   cn,
 } from '@memoh/ui';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { Fingerprint, Mail } from 'lucide-react';
 import {
@@ -29,7 +29,7 @@ import {
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import { accountClient, authClient } from '#shared/api/clients';
+import { authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import {
   INITIAL_SETUP_ALREADY_DONE_CODE,
@@ -64,16 +64,18 @@ import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLoca
 import { showGoogleOneTap } from '#shared/lib/googleOneTap';
 import {
   extractPasskeyCredentialId,
-  isConditionalCreationAvailable,
   isConditionalMediationAvailable,
   isImmediatePasskeyAvailable,
   performConditionalPasskeyAssertion,
-  performConditionalPasskeyRegistration,
   performImmediatePasskeyAssertion,
   performPasskeyAssertion,
   signalUnknownPasskeyCredential,
   supportsWebAuthn,
 } from '#shared/lib/webauthn';
+import {
+  clearPendingConditionalPasskeyUpgrade,
+  markPendingConditionalPasskeyUpgrade,
+} from '#shared/session/conditionalPasskeyUpgrade';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
@@ -152,6 +154,7 @@ const TENANT_INVITE_ERROR_CODES: ReadonlySet<string> = new Set([
 
 type OtpVerifyResult =
   | { readonly status: 'verified' }
+  | { readonly status: 'ignored' }
   | { readonly status: 'clear_code' }
   | { readonly status: 'keep_code'; readonly errorMessage: string | null };
 
@@ -165,6 +168,49 @@ interface DismissedInviteContext {
   readonly token: string;
   readonly returnTo: string;
 }
+
+const DISMISSED_INVITE_STORAGE_KEY = 'memoh:dismissed-invite';
+
+function readDismissedInviteFromSession(): DismissedInviteContext | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(DISMISSED_INVITE_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const tokenVal: unknown = Reflect.get(parsed, 'token');
+    const returnToVal: unknown = Reflect.get(parsed, 'returnTo');
+    if (typeof tokenVal !== 'string' || typeof returnToVal !== 'string') {
+      return null;
+    }
+    if (!tokenVal && !returnToVal) {
+      return null;
+    }
+    return { token: tokenVal, returnTo: returnToVal };
+  } catch {
+    return null;
+  }
+}
+
+function writeDismissedInviteToSession(ctx: DismissedInviteContext): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(DISMISSED_INVITE_STORAGE_KEY, JSON.stringify(ctx));
+  } catch {
+    // Ignore storage restrictions in private browsing modes.
+  }
+}
+
+type RegisterFieldName = 'email' | 'password' | 'inviteCode';
+type RegisterFieldErrorMap = Partial<Record<RegisterFieldName, string>>;
 
 const EXIT_DURATION_MS = 175;
 /** Conservative client-side reuse window below the server's 5-minute FactorChallengeTTL. */
@@ -311,7 +357,7 @@ interface OtpLoginFormProps {
     email: string,
     inviteCode: string,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   readonly onVerifyOtp: (
     values: OtpLoginValues,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
@@ -385,13 +431,6 @@ function OtpLoginForm({
   }
 
   useEffect(() => {
-    if (!isCodeStep) {
-      setValue('otpCode', '');
-      clearErrors('otpCode');
-    }
-  }, [clearErrors, isCodeStep, setValue]);
-
-  useEffect(() => {
     if (!isCodeStep || busy || !focusRequest) return;
     if (handledFocusSeqRef.current === focusRequest.seq) return;
     handledFocusSeqRef.current = focusRequest.seq;
@@ -419,12 +458,13 @@ function OtpLoginForm({
   async function handleRequestCode() {
     const valid = await trigger('email');
     if (!valid) return;
+    const values = getValues();
+    const sent = await onSendOtp(values.email.trim(), values.inviteCode.trim(), setError);
+    if (!sent) return;
     clearErrors('otpCode');
     setRetryError(null);
     setHasPreservedSubmission(false);
     setValue('otpCode', '');
-    const values = getValues();
-    await onSendOtp(values.email.trim(), values.inviteCode.trim(), setError);
     requestFocus('code');
   }
 
@@ -435,6 +475,9 @@ function OtpLoginForm({
       otpCode: values.otpCode.trim(),
     };
     const outcome = await onVerifyOtp(normalized, setError);
+    if (outcome.status === 'ignored') {
+      return;
+    }
     if (outcome.status === 'verified') {
       setRetryError(null);
       setHasPreservedSubmission(false);
@@ -462,7 +505,7 @@ function OtpLoginForm({
     onResetOtpChallenge();
   }
 
-  const activeRetryError = isCodeStep ? retryError : null;
+  const activeRetryError = retryError;
   const stepErrorMessage = errors.otpCode?.message ?? activeRetryError;
   const showPreservedSubmit =
     isCodeStep && hasPreservedSubmission && !errors.otpCode && watchedOtpCode.trim().length === 6;
@@ -472,6 +515,10 @@ function OtpLoginForm({
       className="flex w-full flex-col gap-2.5"
       noValidate
       onSubmit={(event) => {
+        if (busy) {
+          event.preventDefault();
+          return;
+        }
         if (!isCodeStep) {
           event.preventDefault();
           void handleRequestCode();
@@ -643,16 +690,13 @@ interface RegisterFormProps {
   readonly defaultEmail: string;
   readonly defaultPassword: string;
   readonly defaultInviteCode: string;
-  readonly pendingSubmitError: unknown;
-  readonly onClearPendingSubmitError: () => void;
+  readonly pendingFieldErrors: RegisterFieldErrorMap | null;
+  readonly onClearPendingFieldErrors: () => void;
   readonly busy: boolean;
   readonly loading: boolean;
   readonly onEmailChange: (email: string) => void;
   readonly onInviteCodeChange: (code: string) => void;
-  readonly onSubmitRegister: (
-    values: RegisterValues,
-    setError: FormSetError<'email' | 'password' | 'inviteCode'>,
-  ) => Promise<void>;
+  readonly onSubmitRegister: (values: RegisterValues, setError: FormSetError<RegisterFieldName>) => Promise<void>;
   readonly onSwitchToLogin?: () => void;
 }
 
@@ -665,8 +709,8 @@ function RegisterForm({
   defaultEmail,
   defaultPassword,
   defaultInviteCode,
-  pendingSubmitError,
-  onClearPendingSubmitError,
+  pendingFieldErrors,
+  onClearPendingFieldErrors,
   busy,
   loading,
   onEmailChange,
@@ -675,7 +719,6 @@ function RegisterForm({
   onSwitchToLogin,
 }: RegisterFormProps) {
   const m = useMessages();
-  const { applyFormError } = usePortalErrorFormatter();
   const invalidEmailError = m.auth_validationInvalidEmail();
   const passwordRequiredError = m.auth_validationPasswordRequired();
   const registerSchema = useMemo(
@@ -703,29 +746,17 @@ function RegisterForm({
   });
 
   useEffect(() => {
-    if (!pendingSubmitError) return;
-    const mountedFields: readonly ('email' | 'password' | 'inviteCode')[] =
-      !isInitialSetup && showInviteCodeInput ? ['email', 'password', 'inviteCode'] : ['email', 'password'];
-    const result = applyFormError(pendingSubmitError, {
-      fields: mountedFields,
-      aliases: {
-        signup_invite_code: 'inviteCode',
-        invite_code: 'inviteCode',
-      },
-      setError,
-      fieldLabels: {
-        email: m.auth_emailLabel(),
-        password: m.auth_passwordLabel(),
-        signup_invite_code: m.auth_inviteCodeLabel(),
-        invite_code: m.auth_inviteCodeLabel(),
-      },
-      fallback: m.common_unknownError(),
-    });
-    if (result.summary) {
-      toast.error(result.summary);
+    if (!pendingFieldErrors) return;
+    let focused = false;
+    const fields: readonly RegisterFieldName[] = ['email', 'password', 'inviteCode'];
+    for (const field of fields) {
+      const message = pendingFieldErrors[field];
+      if (!message) continue;
+      setError(field, { type: 'server', message }, { shouldFocus: !focused });
+      focused = true;
     }
-    onClearPendingSubmitError();
-  }, [applyFormError, isInitialSetup, m, onClearPendingSubmitError, pendingSubmitError, setError, showInviteCodeInput]);
+    onClearPendingFieldErrors();
+  }, [onClearPendingFieldErrors, pendingFieldErrors, setError]);
 
   const watchedEmail = useWatch({ control, name: 'email' }) ?? '';
   const watchedPassword = useWatch({ control, name: 'password' }) ?? '';
@@ -834,6 +865,7 @@ function RegisterForm({
 
 export interface LoginAlternateViewRenderProps {
   readonly email: string;
+  readonly verifiedEmail?: string;
   readonly onEmailChange: (email: string) => void;
   readonly noticeText: string | null;
   readonly onBackToLogin: () => void;
@@ -869,12 +901,12 @@ export interface LoginPageProps {
   readonly matchAuthError?: (error: unknown) => LoginAlternateViewMatch | null;
 }
 
-function readLoginStage(state: unknown): 'form' | 'code' | undefined {
+function readLoginStage(state: unknown): 'form' | 'code' | 'register-consent' | undefined {
   if (!state || typeof state !== 'object' || !('loginStage' in state)) {
     return undefined;
   }
   const stage: unknown = state.loginStage;
-  return stage === 'form' || stage === 'code' ? stage : undefined;
+  return stage === 'form' || stage === 'code' || stage === 'register-consent' ? stage : undefined;
 }
 
 const EMPTY_EXTRA_AUTH_VIEWS: readonly LoginAlternateView[] = [];
@@ -895,36 +927,6 @@ function getLoginFlowDepth(key: string): number {
     return 2;
   }
   return LOGIN_FLOW_DEPTH[key] ?? 1;
-}
-
-/**
- * Best-effort silent passkey creation after a successful password sign-in when the browser
- * advertises WebAuthn Conditional Creation (`conditionalCreate`) and the account has no passkeys yet.
- * Runs detached in the background without blocking navigation or surfacing errors on decline.
- */
-async function tryConditionalPasskeyUpgrade(
-  queryClient: QueryClient,
-  abortPendingConditionalGet: () => Promise<void>,
-): Promise<void> {
-  try {
-    const available = await isConditionalCreationAvailable();
-    if (!available) return;
-    await abortPendingConditionalGet();
-    const mfaStatus = await accountClient.getMFAStatus({});
-    if (mfaStatus.passkeyCount > 0) return;
-    const beginResp = await accountClient.beginPasskeyRegistration({});
-    const attestationJson = await performConditionalPasskeyRegistration(beginResp.optionsJson);
-    if (!attestationJson) return;
-    await accountClient.finishPasskeyRegistration({
-      challengeId: beginResp.challengeId,
-      nickname: '',
-      credentialCreationResponseJson: attestationJson,
-    });
-    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
-    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
-  } catch {
-    // Silent background enhancement; ignore declines, aborts, or unavailable ceremonies.
-  }
 }
 
 export function LoginPage({
@@ -948,11 +950,13 @@ export function LoginPage({
     select: ({ location: { state } }) => readLoginStage(state),
   });
 
-  function pushStage(stage: 'form' | 'code') {
+  function pushStage(stage: 'form' | 'code' | 'register-consent') {
     router.history.push(router.history.location.href, { loginStage: stage });
   }
 
-  const [dismissedInvite, setDismissedInvite] = useState<DismissedInviteContext | null>(null);
+  const [dismissedInvite, setDismissedInvite] = useState<DismissedInviteContext | null>(() =>
+    readDismissedInviteFromSession(),
+  );
 
   const searchParams = new URLSearchParams(location.searchStr);
   const rawReturnTo = sanitizeReturnTo(searchParams.get('return_to'));
@@ -985,7 +989,10 @@ export function LoginPage({
   const [pendingRegisterConsent, setPendingRegisterConsent] = useState<RegisterValues | null>(null);
   const [registerConsentNotice, setRegisterConsentNotice] = useState<SignupNotice | null>(null);
   const [registerDraftPassword, setRegisterDraftPassword] = useState('');
-  const [pendingRegisterError, setPendingRegisterError] = useState<unknown>(null);
+  const [pendingRegisterFieldErrors, setPendingRegisterFieldErrors] = useState<RegisterFieldErrorMap | null>(null);
+  const [awaitingLegalDocsRefresh, setAwaitingLegalDocsRefresh] = useState(false);
+  const [staleLegalDocsPendingRefresh, setStaleLegalDocsPendingRefresh] = useState(false);
+  const [verifiedOutcomeEmail, setVerifiedOutcomeEmail] = useState('');
 
   const [runtimeNotice, setRuntimeNotice] = useState<LoginNotice | null>(null);
   const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
@@ -1055,6 +1062,7 @@ export function LoginPage({
 
   useEffect(() => {
     mountedRef.current = true;
+    clearPendingConditionalPasskeyUpgrade();
     return () => {
       mountedRef.current = false;
       pendingOtpSendRef.current?.abort();
@@ -1075,6 +1083,37 @@ export function LoginPage({
       clearPendingOAuthMethod();
     }
   }, [queryOutcome, rawQueryError]);
+
+  useEffect(() => {
+    if (!isDismissedInviteContext || !dismissedInvite) return;
+    const nextParams = new URLSearchParams(location.searchStr);
+    let changed = false;
+    if (dismissedInvite.token !== '' && rawInviteToken === dismissedInvite.token && nextParams.has('invite_token')) {
+      nextParams.delete('invite_token');
+      changed = true;
+    }
+    if (rawReturnTo.startsWith(TENANT_INVITE_PATH_PREFIX) && nextParams.has('return_to')) {
+      nextParams.delete('return_to');
+      changed = true;
+    }
+    if (TENANT_INVITE_ERROR_CODES.has(rawQueryError) && nextParams.has('error')) {
+      nextParams.delete('error');
+      changed = true;
+    }
+    if (!changed) return;
+    const nextQuery = nextParams.toString();
+    const nextHref = nextQuery ? `${location.pathname}?${nextQuery}` : location.pathname;
+    router.history.replace(nextHref, router.history.location.state);
+  }, [
+    dismissedInvite,
+    isDismissedInviteContext,
+    location.pathname,
+    location.searchStr,
+    rawInviteToken,
+    rawQueryError,
+    rawReturnTo,
+    router,
+  ]);
 
   useCrossTabLoginSync({
     returnTo,
@@ -1161,13 +1200,50 @@ export function LoginPage({
     });
   }
 
+  function clearRegisterDraft() {
+    setPendingRegisterConsent(null);
+    setRegisterConsentNotice(null);
+    setRegisterDraftPassword('');
+    setPendingRegisterFieldErrors(null);
+    setAwaitingLegalDocsRefresh(false);
+    setStaleLegalDocsPendingRefresh(false);
+  }
+
+  function exitRegisterConsentStep() {
+    setPendingRegisterConsent(null);
+    setRegisterConsentNotice(null);
+    setAwaitingLegalDocsRefresh(false);
+    setStaleLegalDocsPendingRefresh(false);
+    if (readLoginStage(router.history.location.state) === 'register-consent') {
+      router.history.back();
+    }
+  }
+
+  function refetchSiteMeta() {
+    setAwaitingLegalDocsRefresh(true);
+    void siteMetaQuery
+      .refetch()
+      .then((res) => {
+        if (mountedRef.current && !res.isError) {
+          setStaleLegalDocsPendingRefresh(false);
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) {
+          setAwaitingLegalDocsRefresh(false);
+        }
+      });
+  }
+
   function handleContinueWithoutInvite() {
     if (busy) return;
     cancelPendingOtpSend();
-    setDismissedInvite({
+    const nextDismissed: DismissedInviteContext = {
       token: rawInviteToken,
       returnTo: rawReturnTo.startsWith(TENANT_INVITE_PATH_PREFIX) ? rawReturnTo : '',
-    });
+    };
+    setDismissedInvite(nextDismissed);
+    writeDismissedInviteToSession(nextDismissed);
     const nextParams = new URLSearchParams(location.searchStr);
     nextParams.delete('invite_token');
     nextParams.delete('error');
@@ -1177,18 +1253,23 @@ export function LoginPage({
     const nextQuery = nextParams.toString();
     const nextHref = nextQuery ? `${location.pathname}?${nextQuery}` : location.pathname;
     setRuntimeNotice(null);
-    setPendingRegisterError(null);
+    setPendingRegisterFieldErrors(null);
     setOtpCooldown(0);
     setOtpCooldownEmail('');
     router.history.replace(nextHref, router.history.location.state);
   }
 
-  function applyAlternateMatch(match: LoginAlternateViewMatch | null): boolean {
+  function applyAlternateMatch(match: LoginAlternateViewMatch | null, verifiedEmail?: string): boolean {
     if (!match) return false;
     const targetView = extraAuthViews.find((view) => view.id === match.viewId);
     if (targetView) {
+      clearRegisterDraft();
       cancelPendingOtpSend();
       setOtpChallengeId('');
+      setVerifiedOutcomeEmail(verifiedEmail?.trim() ?? '');
+      if (readLoginStage(router.history.location.state) === 'code') {
+        router.history.replace(router.history.location.href, {});
+      }
       setRuntimeNotice(match.noticeText ? { text: match.noticeText, tone: 'warning' } : null);
       setAlternateViewState({ mode: 'selected', viewId: targetView.id });
       return true;
@@ -1200,11 +1281,45 @@ export function LoginPage({
     return false;
   }
 
+  function handleLoginPreconditionError(error: unknown, onBeforeNotice?: () => void): boolean {
+    const parsed = parseApiError(error);
+    if (TENANT_INVITE_ERROR_CODES.has(parsed.code)) {
+      onBeforeNotice?.();
+      showTenantInviteNotice(parsed.code, error);
+      return true;
+    }
+    if (parsed.code === OAUTH_LINK_REQUIRED_CODE) {
+      onBeforeNotice?.();
+      setRuntimeNotice({ text: m.auth_oauthLinkRequiredNotice(), tone: 'warning' });
+      return true;
+    }
+    if (parsed.code === SIGNUP_INVITATION_INVALID_CODE) {
+      onBeforeNotice?.();
+      setShowInviteCodeInput(true);
+      setOtpCooldown(0);
+      setOtpCooldownEmail('');
+      setRuntimeNotice({ text: formatError(error, m.common_unknownError()), tone: 'danger' });
+      return true;
+    }
+    if (isSignupAdmissionError(error) || parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE) {
+      if (parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE) {
+        void queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
+      }
+      onBeforeNotice?.();
+      setRuntimeNotice({ text: formatError(error, m.common_unknownError()), tone: 'danger' });
+      return true;
+    }
+    return false;
+  }
+
   function handleAuthError(error: unknown) {
     if (isUserCanceledError(error)) {
       return;
     }
     if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
+      return;
+    }
+    if (handleLoginPreconditionError(error)) {
       return;
     }
     toast.error(formatError(error, m.common_unknownError()));
@@ -1219,7 +1334,12 @@ export function LoginPage({
 
   const effectiveLoginTab: LoginTab = (() => {
     if (authCaps.supportsPassword && authCaps.supportsEmailOtp) {
-      return userLoginTab ?? (!isInitialSetup && queryOutcome === 'INVITE_REQUIRED' ? 'otp' : 'password');
+      return (
+        userLoginTab ??
+        (!isInitialSetup && (queryOutcome === 'INVITE_REQUIRED' || authCaps.primaryAuthMethod === AUTH_METHOD_EMAIL_OTP)
+          ? 'otp'
+          : 'password')
+      );
     }
     if (authCaps.supportsEmailOtp) {
       return 'otp';
@@ -1234,6 +1354,7 @@ export function LoginPage({
 
   const hasPrimaryForm = authCaps.supportsPassword || authCaps.supportsEmailOtp;
   const hasOAuth = authCaps.oauthProviders.length > 0;
+  const isRegisterConsentStep = Boolean(pendingRegisterConsent) && loginStage === 'register-consent';
   const isCodeStep =
     authCaps.supportsEmailOtp &&
     Boolean(otpChallengeId) &&
@@ -1245,6 +1366,7 @@ export function LoginPage({
     !isInitialSetup &&
     viewMode === 'login' &&
     !isCodeStep &&
+    !isRegisterConsentStep &&
     !showInviteCodeInput &&
     loginStage !== 'form';
   useLayoutEffect(() => {
@@ -1262,7 +1384,7 @@ export function LoginPage({
       ? 'error'
       : activeAlternateView
         ? `alt:${activeAlternateView.id}`
-        : pendingRegisterConsent
+        : isRegisterConsentStep
           ? 'register-consent'
           : isCodeStep
             ? 'code'
@@ -1331,7 +1453,7 @@ export function LoginPage({
     }
   }
 
-  async function handleOutcome(resp: AuthOutcomePayload) {
+  async function handleOutcome(resp: AuthOutcomePayload, options?: { readonly verifiedEmail?: string }) {
     switch (resp.outcome) {
       case AuthOutcome.AUTHENTICATED:
         await completeAuthenticated(resp.activeTenantId, resp.user);
@@ -1375,7 +1497,7 @@ export function LoginPage({
         }
         return;
       default:
-        if (!applyAlternateMatch(matchAuthOutcome?.(resp.outcome) ?? null)) {
+        if (!applyAlternateMatch(matchAuthOutcome?.(resp.outcome) ?? null, options?.verifiedEmail)) {
           toast.error(m.common_unknownError());
         }
     }
@@ -1392,7 +1514,7 @@ export function LoginPage({
     viewMode === 'login' &&
     !showMethods &&
     !isCodeStep &&
-    !pendingRegisterConsent &&
+    !isRegisterConsentStep &&
     !activeAlternateView &&
     hasPrimaryForm &&
     allowConditionalPasskeyAutofill &&
@@ -1447,7 +1569,7 @@ export function LoginPage({
     !isInitialSetup &&
     !isCodeStep &&
     viewMode !== 'register' &&
-    !pendingRegisterConsent &&
+    !isRegisterConsentStep &&
     !activeAlternateView &&
     !exiting &&
     !googleOneTapDisarmed;
@@ -1628,7 +1750,8 @@ export function LoginPage({
         recordLastAuthMethod(AUTH_METHOD_PASSWORD);
       }
       if (resp.outcome === AuthOutcome.AUTHENTICATED && authCaps.supportsPasskey) {
-        void tryConditionalPasskeyUpgrade(queryClient, abortConditionalPasskey);
+        // Defer Conditional Creation until the authenticated shell mounts so first-factor recovery codes can be shown.
+        markPendingConditionalPasskeyUpgrade(resp.user?.id);
       }
       await handleOutcome(resp);
     } catch (error) {
@@ -1654,10 +1777,10 @@ export function LoginPage({
     emailValue: string,
     inviteCodeValue: string,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
-  ) {
+  ): Promise<boolean> {
     const normalizedEmail = emailValue.trim().toLowerCase();
     const cooldownActiveForEmail = otpCooldown > 0 && normalizedEmail === otpCooldownEmail;
-    if (!emailValue || busy || cooldownActiveForEmail) return;
+    if (!emailValue || busy || cooldownActiveForEmail) return false;
     disarmGoogleOneTap();
     void abortConditionalPasskey();
     const controller = new AbortController();
@@ -1676,7 +1799,7 @@ export function LoginPage({
         },
         { signal: controller.signal },
       );
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       if (pendingOtpSendRef.current === controller) {
         pendingOtpSendRef.current = null;
         setActiveAction(null);
@@ -1689,10 +1812,11 @@ export function LoginPage({
         pushStage('code');
       }
       toast.success(m.auth_otpSent());
+      return true;
     } catch (error) {
-      if (controller.signal.aborted || isUserCanceledError(error)) return;
+      if (controller.signal.aborted || isUserCanceledError(error)) return false;
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
-        return;
+        return false;
       }
       const isCurrentlyCodeStep = Boolean(otpChallengeId) && loginStage === 'code';
       const mountedFields: readonly ('email' | 'inviteCode')[] = isCurrentlyCodeStep
@@ -1715,6 +1839,7 @@ export function LoginPage({
         toast.error(result.summary);
       }
       setConditionalRearmTick((prev) => prev + 1);
+      return false;
     } finally {
       if (pendingOtpSendRef.current === controller) {
         pendingOtpSendRef.current = null;
@@ -1727,7 +1852,7 @@ export function LoginPage({
     values: OtpLoginValues,
     setError: FormSetError<'email' | 'inviteCode' | 'otpCode'>,
   ): Promise<OtpVerifyResult> {
-    if (!otpChallengeId || busy) return { status: 'keep_code', errorMessage: null };
+    if (!otpChallengeId || busy) return { status: 'ignored' };
     setActiveAction('verify_otp');
     setRuntimeNotice(null);
     setSharedEmail(values.email);
@@ -1752,7 +1877,7 @@ export function LoginPage({
       ) {
         recordLastAuthMethod(AUTH_METHOD_EMAIL_OTP);
       }
-      await handleOutcome(resp);
+      await handleOutcome(resp, { verifiedEmail: values.email });
       return { status: 'verified' };
     } catch (error) {
       if (isUserCanceledError(error)) {
@@ -1823,14 +1948,11 @@ export function LoginPage({
     }
   }
 
-  const clearPendingRegisterError = useCallback(() => {
-    setPendingRegisterError(null);
+  const clearPendingRegisterFieldErrors = useCallback(() => {
+    setPendingRegisterFieldErrors(null);
   }, []);
 
-  async function executeRegisterSubmission(
-    values: RegisterValues,
-    setError?: FormSetError<'email' | 'password' | 'inviteCode'>,
-  ) {
+  async function executeRegisterSubmission(values: RegisterValues, setError?: FormSetError<RegisterFieldName>) {
     if (busy) return;
     setActiveAction('register');
     setRuntimeNotice(null);
@@ -1850,10 +1972,15 @@ export function LoginPage({
       if (isInitialSetup) {
         await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
       }
-      setPendingRegisterConsent(null);
-      setRegisterConsentNotice(null);
-      setRegisterDraftPassword('');
-      setPendingRegisterError(null);
+      if (resp.outcome === AuthOutcome.INVITE_REQUIRED) {
+        if (!setError) {
+          setRegisterDraftPassword(values.password);
+          exitRegisterConsentStep();
+        }
+        setPendingRegisterFieldErrors(null);
+      } else {
+        clearRegisterDraft();
+      }
       if (resp.outcome === AuthOutcome.AUTHENTICATED) {
         recordLastAuthMethod(AUTH_METHOD_PASSWORD);
       }
@@ -1863,37 +1990,35 @@ export function LoginPage({
         return;
       }
       if (isLegalAcceptanceRequiredError(error)) {
-        void siteMetaQuery.refetch();
-        if (pendingRegisterConsent) {
-          setRegisterConsentNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
-        } else {
+        setStaleLegalDocsPendingRefresh(true);
+        refetchSiteMeta();
+        if (!isRegisterConsentStep) {
           setPendingRegisterConsent(values);
           setRegisterDraftPassword(values.password);
-          setRegisterConsentNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
+          pushStage('register-consent');
         }
+        setRegisterConsentNotice({ tone: 'warning', text: m.auth_signupAgreementsUpdatedNotice() });
         return;
       }
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
-        setPendingRegisterConsent(null);
-        setRegisterConsentNotice(null);
-        setRegisterDraftPassword('');
-        setPendingRegisterError(null);
         return;
       }
       const parsed = parseApiError(error);
       if (TENANT_INVITE_ERROR_CODES.has(parsed.code)) {
-        setPendingRegisterConsent(null);
-        setRegisterConsentNotice(null);
-        setRegisterDraftPassword(values.password);
-        setPendingRegisterError(null);
+        if (!setError) {
+          setRegisterDraftPassword(values.password);
+          exitRegisterConsentStep();
+        }
+        setPendingRegisterFieldErrors(null);
         showTenantInviteNotice(parsed.code, error);
         return;
       }
       if (parsed.code === SIGNUP_INVITATION_INVALID_CODE) {
-        setPendingRegisterConsent(null);
-        setRegisterConsentNotice(null);
-        setRegisterDraftPassword(values.password);
-        setPendingRegisterError(null);
+        if (!setError) {
+          setRegisterDraftPassword(values.password);
+          exitRegisterConsentStep();
+        }
+        setPendingRegisterFieldErrors(null);
         if (setError && !isInitialSetup && showInviteCodeInput) {
           setError(
             'inviteCode',
@@ -1910,22 +2035,45 @@ export function LoginPage({
         if (parsed.code === INITIAL_SETUP_ALREADY_DONE_CODE) {
           void queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
         }
-        setPendingRegisterConsent(null);
-        setRegisterConsentNotice(null);
-        setRegisterDraftPassword(values.password);
-        setPendingRegisterError(null);
+        if (!setError) {
+          setRegisterDraftPassword(values.password);
+          exitRegisterConsentStep();
+        }
+        setPendingRegisterFieldErrors(null);
         setRuntimeNotice({ text: formatError(error, m.common_unknownError()), tone: 'danger' });
         return;
       }
+      const mountedFields: readonly RegisterFieldName[] =
+        !isInitialSetup && showInviteCodeInput ? ['email', 'password', 'inviteCode'] : ['email', 'password'];
       if (!setError) {
-        setPendingRegisterConsent(null);
-        setRegisterConsentNotice(null);
+        const fieldErrors: RegisterFieldErrorMap = {};
+        const result = applyFormError(error, {
+          fields: mountedFields,
+          aliases: {
+            signup_invite_code: 'inviteCode',
+            invite_code: 'inviteCode',
+          },
+          setError: (field, fieldErr) => {
+            if (fieldErr.message) {
+              fieldErrors[field] = fieldErr.message;
+            }
+          },
+          fieldLabels: {
+            email: m.auth_emailLabel(),
+            password: m.auth_passwordLabel(),
+            signup_invite_code: m.auth_inviteCodeLabel(),
+            invite_code: m.auth_inviteCodeLabel(),
+          },
+          fallback: m.common_unknownError(),
+        });
+        if (result.summary) {
+          toast.error(result.summary);
+        }
         setRegisterDraftPassword(values.password);
-        setPendingRegisterError(error);
+        setPendingRegisterFieldErrors(Object.keys(fieldErrors).length > 0 ? fieldErrors : null);
+        exitRegisterConsentStep();
         return;
       }
-      const mountedFields: readonly ('email' | 'password' | 'inviteCode')[] =
-        !isInitialSetup && showInviteCodeInput ? ['email', 'password', 'inviteCode'] : ['email', 'password'];
       const result = applyFormError(error, {
         fields: mountedFields,
         aliases: {
@@ -1949,30 +2097,37 @@ export function LoginPage({
     }
   }
 
-  async function handleRegister(values: RegisterValues, setError: FormSetError<'email' | 'password' | 'inviteCode'>) {
+  const isRefreshingLegalDocs = awaitingLegalDocsRefresh || siteMetaQuery.isFetching;
+  const registerConsentPrimaryDisabled =
+    isRefreshingLegalDocs ||
+    staleLegalDocsPendingRefresh ||
+    (siteMetaQuery.isError && authCaps.requiredLegalDocuments.length === 0);
+
+  async function handleRegister(values: RegisterValues, setError: FormSetError<RegisterFieldName>) {
     if (busy) return;
-    setPendingRegisterError(null);
+    setPendingRegisterFieldErrors(null);
     setSharedEmail(values.email);
     setSharedInviteCode(values.inviteCode);
     if (authCaps.requiredLegalDocuments.length > 0) {
       setRegisterDraftPassword(values.password);
       setRegisterConsentNotice(null);
+      setStaleLegalDocsPendingRefresh(false);
       setPendingRegisterConsent(values);
+      pushStage('register-consent');
       return;
     }
     await executeRegisterSubmission(values, setError);
   }
 
   async function handleConfirmRegisterConsent() {
-    if (!pendingRegisterConsent || busy) return;
+    if (!pendingRegisterConsent || busy || registerConsentPrimaryDisabled) return;
     setRegisterConsentNotice(null);
     await executeRegisterSubmission(pendingRegisterConsent);
   }
 
   function handleCancelRegisterConsent() {
     if (busy) return;
-    setPendingRegisterConsent(null);
-    setRegisterConsentNotice(null);
+    exitRegisterConsentStep();
   }
 
   async function handlePasskeyLogin() {
@@ -2088,8 +2243,15 @@ export function LoginPage({
 
   function handleBackFromAlternateView() {
     setOtpChallengeId('');
+    setVerifiedOutcomeEmail('');
     if (readLoginStage(router.history.location.state) === 'code') {
       router.history.back();
+    } else if (searchParams.has('outcome')) {
+      const nextParams = new URLSearchParams(location.searchStr);
+      nextParams.delete('outcome');
+      const nextQuery = nextParams.toString();
+      const nextHref = nextQuery ? `${location.pathname}?${nextQuery}` : location.pathname;
+      router.history.replace(nextHref, router.history.location.state);
     }
     setRuntimeNotice(null);
     setAlternateViewState({ mode: 'closed' });
@@ -2109,6 +2271,7 @@ export function LoginPage({
       >
         {activeAlternateView.render({
           email: sharedEmail,
+          verifiedEmail: verifiedOutcomeEmail || undefined,
           onEmailChange: setSharedEmail,
           noticeText: notice?.text ?? null,
           onBackToLogin: handleBackFromAlternateView,
@@ -2117,7 +2280,7 @@ export function LoginPage({
     );
   }
 
-  const headline = pendingRegisterConsent
+  const headline = isRegisterConsentStep
     ? m.auth_signupCompleteTitle()
     : isCodeStep
       ? m.auth_otpCodeTitle()
@@ -2127,14 +2290,15 @@ export function LoginPage({
           ? m.auth_registerTitle()
           : m.auth_welcomeTitle();
 
-  const subtitle: ReactNode = pendingRegisterConsent ? (
-    <SignupIdentitySubtitle email={pendingRegisterConsent.email} />
-  ) : isCodeStep ? undefined : isInitialSetup ? (
-    m.auth_initialSetupSubtitle()
-  ) : viewMode === 'register' ? (
-    m.auth_registerSubtitle()
-  ) : undefined;
-  const unmaskSubtitle = !pendingRegisterConsent;
+  const subtitle: ReactNode =
+    isRegisterConsentStep && pendingRegisterConsent ? (
+      <SignupIdentitySubtitle email={pendingRegisterConsent.email} />
+    ) : isCodeStep ? undefined : isInitialSetup ? (
+      m.auth_initialSetupSubtitle()
+    ) : viewMode === 'register' ? (
+      m.auth_registerSubtitle()
+    ) : undefined;
+  const unmaskSubtitle = !isRegisterConsentStep;
 
   const showLoginHelpLink = !isInitialSetup;
   const loginHelpHref = ossPortalHref.loginHelp(returnTo !== '/' ? { return_to: returnTo } : undefined);
@@ -2161,6 +2325,7 @@ export function LoginPage({
       !event.altKey
     ) {
       event.preventDefault();
+      clearRegisterDraft();
       cancelPendingOtpSend();
       void navigate({ href });
     }
@@ -2210,7 +2375,9 @@ export function LoginPage({
           disabled={busy}
           className="login-quiet-btn cursor-pointer"
           onClick={() => {
+            clearRegisterDraft();
             cancelPendingOtpSend();
+            setVerifiedOutcomeEmail('');
             setRuntimeNotice(null);
             setAlternateViewState({ mode: 'selected', viewId: altView.id });
           }}
@@ -2275,10 +2442,10 @@ export function LoginPage({
         headline={headline}
         subtitle={subtitle}
         unmaskSubtitle={unmaskSubtitle}
-        noticeText={pendingRegisterConsent ? null : (notice?.text ?? null)}
+        noticeText={isRegisterConsentStep ? null : (notice?.text ?? null)}
         noticeTone={notice?.tone ?? 'warning'}
         noticeAction={
-          !pendingRegisterConsent && notice?.offerClearInvite && hasTenantInviteContext ? (
+          !isRegisterConsentStep && notice?.offerClearInvite && hasTenantInviteContext ? (
             <Button
               type="button"
               variant="secondary"
@@ -2300,7 +2467,7 @@ export function LoginPage({
           <InlineRefreshErrorBanner
             error={siteMetaQuery.error}
             fallback={m.auth_siteMetaLoadError()}
-            onRetry={() => void siteMetaQuery.refetch()}
+            onRetry={refetchSiteMeta}
             retrying={siteMetaQuery.isFetching}
             className="mb-3 w-full"
           />
@@ -2327,13 +2494,19 @@ export function LoginPage({
               </a>
             )}
           </div>
-        ) : pendingRegisterConsent ? (
+        ) : isRegisterConsentStep ? (
           <SignupConsentActions
             documents={authCaps.requiredLegalDocuments}
             notice={registerConsentNotice}
-            primaryLabel={m.auth_signupConsentAgreeSubmit()}
+            primaryLabel={
+              authCaps.requiredLegalDocuments.length > 0
+                ? m.auth_signupConsentAgreeSubmit()
+                : m.auth_signupCompleteSubmit()
+            }
             cancelLabel={m.common_cancel()}
             submitting={activeAction === 'register'}
+            refreshing={isRefreshingLegalDocs}
+            primaryDisabled={registerConsentPrimaryDisabled}
             onConfirm={() => void handleConfirmRegisterConsent()}
             onCancel={handleCancelRegisterConsent}
           />
@@ -2381,6 +2554,9 @@ export function LoginPage({
                   disabled={busy && activeAction !== 'send_otp'}
                   onValueChange={(tab) => {
                     cancelPendingOtpSend();
+                    if (tab !== 'password') {
+                      clearRegisterDraft();
+                    }
                     setUserLoginTab(tab);
                   }}
                   className="login-tabs"
@@ -2402,8 +2578,8 @@ export function LoginPage({
                 defaultEmail={sharedEmail}
                 defaultPassword={registerDraftPassword}
                 defaultInviteCode=""
-                pendingSubmitError={pendingRegisterError}
-                onClearPendingSubmitError={clearPendingRegisterError}
+                pendingFieldErrors={pendingRegisterFieldErrors}
+                onClearPendingFieldErrors={clearPendingRegisterFieldErrors}
                 busy={busy}
                 loading={activeAction === 'register'}
                 onEmailChange={setSharedEmail}
@@ -2474,8 +2650,8 @@ export function LoginPage({
             defaultEmail={sharedEmail}
             defaultPassword={registerDraftPassword}
             defaultInviteCode={sharedInviteCode}
-            pendingSubmitError={pendingRegisterError}
-            onClearPendingSubmitError={clearPendingRegisterError}
+            pendingFieldErrors={pendingRegisterFieldErrors}
+            onClearPendingFieldErrors={clearPendingRegisterFieldErrors}
             busy={busy}
             loading={activeAction === 'register'}
             onEmailChange={setSharedEmail}
@@ -2483,64 +2659,79 @@ export function LoginPage({
             onSubmitRegister={handleRegister}
             onSwitchToLogin={() => {
               setRuntimeNotice(null);
-              setRegisterDraftPassword('');
-              setPendingRegisterError(null);
+              clearRegisterDraft();
               setUserViewMode('login');
             }}
           />
         ) : showMethods ? (
           <div className="flex w-full flex-col gap-2.5">
-            <OAuthProviderButtons
-              providers={authCaps.oauthProviders}
-              providerDisplayNames={authCaps.oauthProviderDisplayNames}
-              returnTo={returnTo}
-              inviteToken={inviteTokenFromQuery}
-              signupInviteCode={sharedInviteCode.trim()}
-              disabled={busy}
-              primaryProvider={primaryOAuthProvider}
-              lastUsedProvider={lastUsedOAuthProvider}
-              onBeforeStart={cancelGoogleOneTap}
-              onNavigate={onOAuthNavigate}
-            />
-
-            <Button
-              type="button"
-              variant={isEmailPrimary ? 'primary' : 'secondary'}
-              size="md"
-              data-sentry-unmask=""
-              leadingIcon={<Mail size={18} aria-hidden="true" />}
-              disabled={busy}
-              onClick={() => void handleContinueWithEmail()}
-              className={cn('w-full gap-2.5', isEmailPrimary ? 'login-primary-btn' : 'login-oauth-btn')}
-            >
-              <span className={isEmailPrimary ? undefined : 'login-oauth-label'}>{m.auth_continueWithEmail()}</span>
-              {isEmailLastUsed && (
-                <span data-sentry-unmask="" className="login-last-used-badge">
-                  {m.auth_lastUsed()}
-                </span>
-              )}
-            </Button>
-
-            {authCaps.supportsPasskey && (
-              <Button
-                type="button"
-                variant={isPasskeyPrimary ? 'primary' : 'secondary'}
-                size="md"
-                data-sentry-unmask=""
-                loading={activeAction === 'passkey'}
-                leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
-                disabled={busy}
-                onClick={() => void handlePasskeyLogin()}
-                className={cn('w-full gap-2.5', isPasskeyPrimary ? 'login-primary-btn' : 'login-oauth-btn')}
-              >
-                <span className={isPasskeyPrimary ? undefined : 'login-oauth-label'}>{m.auth_signInWithPasskey()}</span>
-                {isPasskeyLastUsed && (
-                  <span data-sentry-unmask="" className="login-last-used-badge">
-                    {m.auth_lastUsed()}
+            {(() => {
+              const oauthButtons = (
+                <OAuthProviderButtons
+                  key="oauth"
+                  providers={authCaps.oauthProviders}
+                  providerDisplayNames={authCaps.oauthProviderDisplayNames}
+                  returnTo={returnTo}
+                  inviteToken={inviteTokenFromQuery}
+                  signupInviteCode={sharedInviteCode.trim()}
+                  disabled={busy}
+                  primaryProvider={primaryOAuthProvider}
+                  lastUsedProvider={lastUsedOAuthProvider}
+                  onBeforeStart={cancelGoogleOneTap}
+                  onNavigate={onOAuthNavigate}
+                />
+              );
+              const emailButton = (
+                <Button
+                  key="email"
+                  type="button"
+                  variant={isEmailPrimary ? 'primary' : 'secondary'}
+                  size="md"
+                  data-sentry-unmask=""
+                  leadingIcon={<Mail size={18} aria-hidden="true" />}
+                  disabled={busy}
+                  onClick={() => void handleContinueWithEmail()}
+                  className={cn('w-full gap-2.5', isEmailPrimary ? 'login-primary-btn' : 'login-oauth-btn')}
+                >
+                  <span className={isEmailPrimary ? undefined : 'login-oauth-label'}>{m.auth_continueWithEmail()}</span>
+                  {isEmailLastUsed && (
+                    <span data-sentry-unmask="" className="login-last-used-badge">
+                      {m.auth_lastUsed()}
+                    </span>
+                  )}
+                </Button>
+              );
+              const passkeyButton = authCaps.supportsPasskey ? (
+                <Button
+                  key="passkey"
+                  type="button"
+                  variant={isPasskeyPrimary ? 'primary' : 'secondary'}
+                  size="md"
+                  data-sentry-unmask=""
+                  loading={activeAction === 'passkey'}
+                  leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
+                  disabled={busy}
+                  onClick={() => void handlePasskeyLogin()}
+                  className={cn('w-full gap-2.5', isPasskeyPrimary ? 'login-primary-btn' : 'login-oauth-btn')}
+                >
+                  <span className={isPasskeyPrimary ? undefined : 'login-oauth-label'}>
+                    {m.auth_signInWithPasskey()}
                   </span>
-                )}
-              </Button>
-            )}
+                  {isPasskeyLastUsed && (
+                    <span data-sentry-unmask="" className="login-last-used-badge">
+                      {m.auth_lastUsed()}
+                    </span>
+                  )}
+                </Button>
+              ) : null;
+              if (isEmailPrimary) {
+                return [emailButton, oauthButtons, passkeyButton];
+              }
+              if (isPasskeyPrimary) {
+                return [passkeyButton, oauthButtons, emailButton];
+              }
+              return [oauthButtons, emailButton, passkeyButton];
+            })()}
 
             {hasFooterLinks && <div className="mt-1">{footerLinkButtons}</div>}
           </div>

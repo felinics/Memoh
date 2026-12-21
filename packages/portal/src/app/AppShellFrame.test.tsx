@@ -16,6 +16,10 @@ import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveLocale } from '#shared/i18n';
+import {
+  hasPendingConditionalPasskeyUpgrade,
+  markPendingConditionalPasskeyUpgrade,
+} from '#shared/session/conditionalPasskeyUpgrade';
 import { PORTAL_LOGOUT_STORAGE_KEY } from '#shared/session/sessionSync';
 import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { AppShellFrame, type AppShellFrameProps } from './AppShellFrame';
@@ -25,6 +29,9 @@ import { createSettingsRoutes } from './RoutePrimitives';
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   getMe: vi.fn<() => Promise<unknown>>(),
+  getMFAStatus: vi.fn<() => Promise<unknown>>(),
+  beginPasskeyRegistration: vi.fn<() => Promise<unknown>>(),
+  finishPasskeyRegistration: vi.fn<(req: unknown) => Promise<unknown>>(),
   listMyTenants: vi.fn<() => Promise<unknown>>(),
   getUnreadCount: vi.fn<() => Promise<unknown>>(),
   logout: vi.fn<() => Promise<unknown>>(),
@@ -32,7 +39,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
-  accountClient: { getMe: mocks.getMe },
+  accountClient: {
+    getMe: mocks.getMe,
+    getMFAStatus: mocks.getMFAStatus,
+    beginPasskeyRegistration: mocks.beginPasskeyRegistration,
+    finishPasskeyRegistration: mocks.finishPasskeyRegistration,
+  },
   tenantClient: { listMyTenants: mocks.listMyTenants },
   notificationClient: { getUnreadCount: mocks.getUnreadCount },
   authClient: { logout: mocks.logout },
@@ -112,6 +124,7 @@ function renderAppShellFrame(options?: {
 describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     setActiveLocale('en-US');
     setActiveTenantId('tenant_1');
     vi.clearAllMocks();
@@ -868,6 +881,214 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(within(mobileDialog).getByRole('option', { name: /Color mode/ })).toBeTruthy();
     } finally {
       matchMediaSpy.mockRestore();
+    }
+  });
+
+  it('runs deferred Conditional Creation on authenticated shell mount and opens RecoveryCodesDialog when initial recovery codes are issued', async () => {
+    class MockConditionalCredential {
+      readonly id = 'cred-shell-cc-1';
+      readonly rawId = new Uint8Array([1, 2, 3]).buffer;
+      readonly type = 'public-key';
+      readonly authenticatorAttachment = 'platform';
+      readonly response = {
+        clientDataJSON: new Uint8Array([4, 5]).buffer,
+        attestationObject: new Uint8Array([6, 7]).buffer,
+        getTransports: () => ['internal'],
+      };
+      static getClientCapabilities?: () => Promise<Record<string, boolean>>;
+      static isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean>;
+      getClientExtensionResults() {
+        return {};
+      }
+    }
+    MockConditionalCredential.getClientCapabilities = () => Promise.resolve({ conditionalCreate: true });
+    MockConditionalCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(true);
+
+    const originalPKC = window.PublicKeyCredential;
+    const originalCreds = navigator.credentials;
+    const createMock = vi
+      .fn<(opts?: CredentialCreationOptions & { readonly mediation?: string }) => Promise<Credential | null>>()
+      .mockResolvedValue(new MockConditionalCredential() as unknown as Credential);
+
+    Object.defineProperty(window, 'PublicKeyCredential', {
+      configurable: true,
+      writable: true,
+      value: MockConditionalCredential,
+    });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      writable: true,
+      value: { get: vi.fn<() => Promise<Credential | null>>(), create: createMock },
+    });
+
+    try {
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'passkey'],
+          features: ['iam.passkey'],
+        },
+      });
+      mocks.getMFAStatus.mockResolvedValueOnce({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 0,
+        recoveryCodesRemaining: 0,
+      });
+      mocks.beginPasskeyRegistration.mockResolvedValueOnce({
+        challengeId: 'chl_shell_cc_1',
+        optionsJson: JSON.stringify({
+          publicKey: {
+            challenge: 'AQID',
+            rp: { id: 'memoh.example', name: 'Memoh' },
+            user: { id: 'AYkKXayWd0u8zrMCCZqAVw', name: 'alice@example.com', displayName: 'Alice' },
+            pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          },
+        }),
+      });
+      mocks.finishPasskeyRegistration.mockResolvedValueOnce({
+        passkey: { id: 'pk_shell_1' },
+        recoveryCodes: ['ABCD-EFGH-1111', 'IJKL-MNOP-2222'],
+      });
+
+      markPendingConditionalPasskeyUpgrade('user_1');
+      renderAppShellFrame({ initialEntry: '/notifications' });
+
+      await waitFor(() => {
+        expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ mediation: 'conditional' }));
+        expect(mocks.finishPasskeyRegistration).toHaveBeenCalledWith(
+          expect.objectContaining({ challengeId: 'chl_shell_cc_1', nickname: '' }),
+        );
+      });
+
+      // Recovery codes must be shown in a non-dismissible dialog instead of being silently dropped,
+      // and PasskeyEnrollPrompt must remain suppressed while RecoveryCodesDialog is open.
+      expect(await screen.findByText('ABCD-EFGH-1111')).toBeTruthy();
+      expect(screen.getByText('IJKL-MNOP-2222')).toBeTruthy();
+      expect(hasPendingConditionalPasskeyUpgrade('user_1')).toBe(false);
+      expect(screen.queryByRole('button', { name: 'Set up passkey' })).toBeNull();
+      expect(mocks.getMFAStatus).toHaveBeenCalledTimes(1);
+
+      // Empty/blank userId fails closed as a no-op.
+      markPendingConditionalPasskeyUpgrade('');
+      markPendingConditionalPasskeyUpgrade(undefined);
+      expect(hasPendingConditionalPasskeyUpgrade()).toBe(false);
+      expect(hasPendingConditionalPasskeyUpgrade('user_1')).toBe(false);
+
+      // Logout clears any pending Conditional Creation marker so a subsequent OAuth/OTP login cannot consume it.
+      cleanup();
+      const user = userEvent.setup();
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password'],
+          features: [],
+        },
+      });
+      renderAppShellFrame({ initialEntry: '/notifications' });
+      const accountBtn = await screen.findByRole('button', { name: 'Alice' });
+      markPendingConditionalPasskeyUpgrade('user_1');
+      expect(hasPendingConditionalPasskeyUpgrade('user_1')).toBe(true);
+      await user.click(accountBtn);
+      await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+      await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+      await waitFor(() => {
+        expect(screen.getByTestId('login-route')).toBeTruthy();
+      });
+      expect(hasPendingConditionalPasskeyUpgrade('user_1')).toBe(false);
+
+      // Cross-tab session_ended clears any pending marker in sibling tabs as well.
+      cleanup();
+      renderAppShellFrame({ initialEntry: '/notifications' });
+      await screen.findByRole('button', { name: 'Alice' });
+      markPendingConditionalPasskeyUpgrade('user_1');
+      expect(hasPendingConditionalPasskeyUpgrade('user_1')).toBe(true);
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGOUT_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_ended',
+            eventId: 'evt-cc-logout-1',
+            senderId: 'other-tab',
+            reason: 'logout',
+            at: Date.now(),
+          }),
+        }),
+      );
+      await waitFor(() => {
+        expect(hasPendingConditionalPasskeyUpgrade('user_1')).toBe(false);
+      });
+
+      // Skips beginPasskeyRegistration when user already has a passkey enrolled.
+      cleanup();
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'passkey'],
+          features: ['iam.passkey'],
+        },
+      });
+      createMock.mockClear();
+      mocks.beginPasskeyRegistration.mockClear();
+      mocks.finishPasskeyRegistration.mockClear();
+      mocks.getMFAStatus.mockClear();
+      mocks.getMFAStatus.mockResolvedValue({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 1,
+        recoveryCodesRemaining: 10,
+      });
+
+      markPendingConditionalPasskeyUpgrade('user_1');
+      renderAppShellFrame({ initialEntry: '/notifications' });
+      await waitFor(() => {
+        expect(mocks.getMFAStatus).toHaveBeenCalled();
+        expect(hasPendingConditionalPasskeyUpgrade('user_1')).toBe(false);
+      });
+      expect(mocks.beginPasskeyRegistration).not.toHaveBeenCalled();
+      expect(createMock).not.toHaveBeenCalled();
+
+      // Ignores a pending marker belonging to a different user (never triggers conditional creation).
+      cleanup();
+      createMock.mockClear();
+      mocks.beginPasskeyRegistration.mockClear();
+      mocks.getMFAStatus.mockResolvedValue({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 1,
+        recoveryCodesRemaining: 10,
+      });
+      markPendingConditionalPasskeyUpgrade('user_other');
+      renderAppShellFrame({ initialEntry: '/notifications' });
+      expect(await screen.findByText('Alice')).toBeTruthy();
+      await waitFor(() => {
+        expect(hasPendingConditionalPasskeyUpgrade('user_other')).toBe(false);
+      });
+      expect(mocks.beginPasskeyRegistration).not.toHaveBeenCalled();
+      expect(createMock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: originalPKC,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: originalCreds,
+      });
     }
   });
 });

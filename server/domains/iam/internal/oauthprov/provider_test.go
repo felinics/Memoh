@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -444,6 +445,221 @@ func TestOIDCVerifyIDToken(t *testing.T) {
 	now = now.Add(20 * time.Minute)
 	if _, err := p.VerifyIDToken(t.Context(), validToken, "expected-nonce"); err == nil {
 		t.Fatal("expected VerifyIDToken to reject expired token")
+	}
+}
+
+func TestOIDCVerifyIDTokenClaimsAndBoundedJWKSCache(t *testing.T) {
+	t.Parallel()
+
+	rsaKey1, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey2, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRSAKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		jwksHits    atomic.Int32
+		serveSecond atomic.Bool
+	)
+	var srv *httptest.Server
+	srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			writeTestJSON(t, w, map[string]any{
+				"issuer":                                srv.URL,
+				"authorization_endpoint":                srv.URL + "/auth",
+				"token_endpoint":                        srv.URL + "/token",
+				"jwks_uri":                              srv.URL + "/jwks",
+				"id_token_signing_alg_values_supported": []string{oidc.RS256},
+			})
+		case "/jwks":
+			jwksHits.Add(1)
+			w.Header().Set("Cache-Control", "public, max-age=600")
+			k1 := rsaJWK("k-1", &rsaKey1.PublicKey)
+			k1["alg"] = oidc.RS256
+			keys := []map[string]any{k1}
+			if serveSecond.Load() {
+				k2 := rsaJWK("k-2", &rsaKey2.PublicKey)
+				k2["alg"] = oidc.RS256
+				keys = append(keys, k2)
+			}
+			writeTestJSON(t, w, map[string]any{"keys": keys})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	srv.Start()
+
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	p := NewOIDC(OIDCConfig{
+		Name:               "google",
+		Plane:              iamspi.IdentityPlaneCustomer,
+		Issuer:             srv.URL,
+		ClientID:           "google-cid",
+		RedirectURL:        "https://app.example.com/callback",
+		AuthoritativeEmail: true,
+		AllowsAutoLink:     true,
+		Now:                func() time.Time { return now },
+	})
+
+	signCustom := func(kid string, key *rsa.PrivateKey, claims map[string]any) string {
+		t.Helper()
+		hdrBytes, mErr := json.Marshal(map[string]any{"alg": oidc.RS256, "kid": kid, "typ": "JWT"})
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		claimsBytes, mErr := json.Marshal(claims)
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		b64 := base64.RawURLEncoding.EncodeToString
+		signingInput := b64(hdrBytes) + "." + b64(claimsBytes)
+		sum := sha256.Sum256([]byte(signingInput))
+		sig, sErr := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		if sErr != nil {
+			t.Fatal(sErr)
+		}
+		return signingInput + "." + b64(sig)
+	}
+
+	baseClaims := func() map[string]any {
+		return map[string]any{
+			"iss":            srv.URL,
+			"sub":            "sub-claims-1",
+			"aud":            "google-cid",
+			"nonce":          "nonce-ok",
+			"email":          "claims@example.com",
+			"email_verified": true,
+			"name":           "Claims User",
+			"jti":            "jti-abc-123",
+			"iat":            now.Unix(),
+			"exp":            now.Add(time.Hour).Unix(),
+		}
+	}
+
+	// 1. Valid token populates TokenID and TokenExpiry and caches JWKS with 1 hit.
+	validTok := signCustom("k-1", rsaKey1, baseClaims())
+	ident, err := p.VerifyIDToken(t.Context(), validTok, "nonce-ok")
+	if err != nil {
+		t.Fatalf("VerifyIDToken(valid) failed: %v", err)
+	}
+	if ident.TokenID != "jti-abc-123" || !ident.TokenExpiry.Equal(now.Add(time.Hour)) {
+		t.Fatalf("unexpected token metadata: id=%q exp=%v", ident.TokenID, ident.TokenExpiry)
+	}
+	if jwksHits.Load() != 1 {
+		t.Fatalf("jwksHits = %d, want 1", jwksHits.Load())
+	}
+
+	// 2. Forged signature targeting cached kid k-1 MUST fail without triggering any JWKS refetch.
+	forgedSigTok := signCustom("k-1", otherRSAKey, baseClaims())
+	for range 5 {
+		if _, verifyErr := p.VerifyIDToken(t.Context(), forgedSigTok, "nonce-ok"); verifyErr == nil {
+			t.Fatal("expected forged signature to be rejected")
+		}
+	}
+	if jwksHits.Load() != 1 {
+		t.Fatalf("forged signatures for cached kid triggered JWKS refetch: hits=%d, want 1", jwksHits.Load())
+	}
+
+	// 3. Unknown kid during 30s refresh cooldown MUST fail without refetching JWKS.
+	serveSecond.Store(true)
+	rotatedTok := signCustom("k-2", rsaKey2, baseClaims())
+	if _, verifyErr := p.VerifyIDToken(t.Context(), rotatedTok, "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected unknown kid during refresh cooldown to be rejected")
+	}
+	if jwksHits.Load() != 1 {
+		t.Fatalf("unknown kid within cooldown triggered JWKS refetch: hits=%d, want 1", jwksHits.Load())
+	}
+
+	// 4. After 30s cooldown elapses, unknown kid triggers exactly one JWKS refresh and succeeds.
+	now = now.Add(31 * time.Second)
+	if _, verifyErr := p.VerifyIDToken(t.Context(), rotatedTok, "nonce-ok"); verifyErr != nil {
+		t.Fatalf("VerifyIDToken(rotated after cooldown) failed: %v", verifyErr)
+	}
+	if jwksHits.Load() != 2 {
+		t.Fatalf("jwksHits after cooldown refresh = %d, want 2", jwksHits.Load())
+	}
+
+	// 4b. Algorithm mismatch targeting an already-cached kid MUST fail without triggering any JWKS refetch,
+	// even after the 30s refresh cooldown elapses.
+	now = now.Add(31 * time.Second)
+	hdrES, mErr := json.Marshal(map[string]any{"alg": oidc.ES256, "kid": "k-1", "typ": "JWT"})
+	if mErr != nil {
+		t.Fatal(mErr)
+	}
+	claimsRaw, mErr := json.Marshal(baseClaims())
+	if mErr != nil {
+		t.Fatal(mErr)
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	algMismatchTok := b64(hdrES) + "." + b64(claimsRaw) + "." + b64([]byte("forged-sig"))
+	if _, verifyErr := p.VerifyIDToken(t.Context(), algMismatchTok, "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected cached kid with mismatched alg to be rejected")
+	}
+	if jwksHits.Load() != 2 {
+		t.Fatalf("mismatched alg for cached kid triggered JWKS refetch: hits=%d, want 2", jwksHits.Load())
+	}
+
+	// 5. Multi-audience without azp, mismatched azp, non-string azp, and empty azp are rejected; matching azp succeeds.
+	multiNoAzp := baseClaims()
+	multiNoAzp["aud"] = []string{"google-cid", "other-cid"}
+	if _, verifyErr := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, multiNoAzp), "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected multi-audience token without azp to be rejected")
+	}
+	wrongAzp := baseClaims()
+	wrongAzp["azp"] = "evil-client"
+	if _, verifyErr := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, wrongAzp), "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected token with mismatched azp to be rejected")
+	}
+	nonStringAzp := baseClaims()
+	nonStringAzp["azp"] = 12345
+	if _, verifyErr := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, nonStringAzp), "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected token with non-string azp to be rejected")
+	}
+	emptyAzp := baseClaims()
+	emptyAzp["azp"] = ""
+	if _, verifyErr := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, emptyAzp), "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected token with empty string azp to be rejected")
+	}
+	multiValidAzp := baseClaims()
+	multiValidAzp["aud"] = []string{"google-cid", "other-cid"}
+	multiValidAzp["azp"] = "google-cid"
+	if _, verifyErr := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, multiValidAzp), "nonce-ok"); verifyErr != nil {
+		t.Fatalf("expected multi-audience token with matching azp to succeed, got %v", verifyErr)
+	}
+
+	// 6. Missing iat or future iat (> +5m) is rejected.
+	missingIat := baseClaims()
+	delete(missingIat, "iat")
+	if _, verifyErr := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, missingIat), "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected token without iat to be rejected")
+	}
+	futureIat := baseClaims()
+	futureIat["iat"] = now.Add(6 * time.Minute).Unix()
+	if _, verifyErr := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, futureIat), "nonce-ok"); verifyErr == nil {
+		t.Fatal("expected token with future iat to be rejected")
+	}
+
+	// 7. email_verified must be JSON boolean true (false or string "true" are fail-closed).
+	unverified := baseClaims()
+	unverified["email_verified"] = false
+	unvIdent, err := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, unverified), "nonce-ok")
+	if err != nil || unvIdent.EmailVerified || unvIdent.AuthoritativeEmail {
+		t.Fatalf("email_verified=false produced (%+v, %v), want both flags false", unvIdent, err)
+	}
+	stringVerified := baseClaims()
+	stringVerified["email_verified"] = "true"
+	strIdent, err := p.VerifyIDToken(t.Context(), signCustom("k-1", rsaKey1, stringVerified), "nonce-ok")
+	if err != nil || strIdent.EmailVerified || strIdent.AuthoritativeEmail {
+		t.Fatalf("email_verified=\"true\" string produced (%+v, %v), want both flags false", strIdent, err)
 	}
 }
 

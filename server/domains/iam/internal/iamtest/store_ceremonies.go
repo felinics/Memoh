@@ -38,6 +38,10 @@ type CeremonyRepo struct {
 	webAuthn          map[uuid.UUID]ports.WebAuthnChallenge
 	webAuthnFallback  *ports.WebAuthnChallenge
 	oauthStates       map[string]ports.OAuthState
+	oneTapNonces      map[[32]byte]time.Time
+	oneTapTokens      map[[32]byte]time.Time
+	otpContexts       map[uuid.UUID]ports.OTPChallengeContext
+	magicContexts     map[[32]byte]ports.OTPChallengeContext
 	mfaByDigest       map[[32]byte]domain.MFAChallengeRecord
 	mfaTries          map[[32]byte]int64
 	mfaCreateCount    int
@@ -77,6 +81,10 @@ func NewCeremonyRepo(now func() time.Time) *CeremonyRepo {
 		nowFn:          now,
 		webAuthn:       make(map[uuid.UUID]ports.WebAuthnChallenge),
 		oauthStates:    make(map[string]ports.OAuthState),
+		oneTapNonces:   make(map[[32]byte]time.Time),
+		oneTapTokens:   make(map[[32]byte]time.Time),
+		otpContexts:    make(map[uuid.UUID]ports.OTPChallengeContext),
+		magicContexts:  make(map[[32]byte]ports.OTPChallengeContext),
 		mfaByDigest:    make(map[[32]byte]domain.MFAChallengeRecord),
 		mfaTries:       make(map[[32]byte]int64),
 		signupByDigest: make(map[[32]byte]domain.SignupTicketRecord),
@@ -282,6 +290,117 @@ func (r *CeremonyRepo) ConsumeOAuthState(_ context.Context, plane, provider stri
 	return st, nil
 }
 
+func (r *CeremonyRepo) SaveOneTapNonce(_ context.Context, secretDigest []byte, ttl time.Duration) error {
+	if len(secretDigest) != 32 || ttl <= 0 {
+		return domain.FieldError("nonce", apperr.ViolationInvalidFormat, "valid one tap nonce digest and ttl are required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.oneTapNonces[[32]byte(secretDigest)] = r.nowUTC().Add(ttl)
+	return nil
+}
+
+func (r *CeremonyRepo) RefreshOneTapNonce(_ context.Context, secretDigest []byte, ttl time.Duration) (bool, error) {
+	if len(secretDigest) != 32 || ttl <= 0 {
+		return false, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	exp, ok := r.oneTapNonces[[32]byte(secretDigest)]
+	if !ok {
+		return false, nil
+	}
+	return exp.Sub(r.nowUTC()) > ttl/2, nil
+}
+
+func (r *CeremonyRepo) ConsumeOneTapNonce(_ context.Context, secretDigest []byte) (bool, error) {
+	if len(secretDigest) != 32 {
+		return false, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := [32]byte(secretDigest)
+	exp, ok := r.oneTapNonces[key]
+	if !ok {
+		return false, nil
+	}
+	delete(r.oneTapNonces, key)
+	if !exp.After(r.nowUTC()) {
+		return false, nil
+	}
+	return true, nil
+}
+
+func (r *CeremonyRepo) ClaimOneTapToken(_ context.Context, tokenDigest []byte, ttl time.Duration) (bool, error) {
+	if len(tokenDigest) != 32 || ttl <= 0 {
+		return false, domain.FieldError("credential", apperr.ViolationInvalidFormat, "valid one tap token digest and ttl are required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := [32]byte(tokenDigest)
+	now := r.nowUTC()
+	if exp, ok := r.oneTapTokens[key]; ok && exp.After(now) {
+		return false, nil
+	}
+	r.oneTapTokens[key] = now.Add(ttl)
+	return true, nil
+}
+
+func (r *CeremonyRepo) SaveOTPChallengeContext(
+	_ context.Context,
+	challengeID uuid.UUID,
+	magicTokenDigest []byte,
+	meta ports.OTPChallengeContext,
+	ttl time.Duration,
+) error {
+	if challengeID == uuid.Nil() || ttl <= 0 {
+		return domain.FieldError("challenge", apperr.ViolationInvalidFormat, "valid OTP challenge id and ttl are required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.otpContexts[challengeID] = meta
+	if len(magicTokenDigest) == 32 {
+		r.magicContexts[[32]byte(magicTokenDigest)] = meta
+	}
+	return nil
+}
+
+func (r *CeremonyRepo) GetOTPChallengeContext(_ context.Context, challengeID uuid.UUID) (ports.OTPChallengeContext, bool, error) {
+	if challengeID == uuid.Nil() {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	meta, ok := r.otpContexts[challengeID]
+	if !ok || (r.nowFn != nil && !meta.ExpiresAt.After(r.nowFn().UTC())) {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	return meta, true, nil
+}
+
+func (r *CeremonyRepo) GetMagicLinkContext(_ context.Context, magicTokenDigest []byte) (ports.OTPChallengeContext, bool, error) {
+	if len(magicTokenDigest) != 32 {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	meta, ok := r.magicContexts[[32]byte(magicTokenDigest)]
+	if !ok || (r.nowFn != nil && !meta.ExpiresAt.After(r.nowFn().UTC())) {
+		return ports.OTPChallengeContext{}, false, nil
+	}
+	return meta, true, nil
+}
+
+func (r *CeremonyRepo) DeleteOTPChallengeContext(_ context.Context, challengeID uuid.UUID, magicTokenDigest []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.otpContexts, challengeID)
+	if len(magicTokenDigest) == 32 {
+		delete(r.magicContexts, [32]byte(magicTokenDigest))
+	}
+	return nil
+}
+
 func (r *CeremonyRepo) SaveMFAChallenge(_ context.Context, ticketDigest []byte, challenge domain.MFAChallengeRecord, ttl time.Duration) error {
 	if len(ticketDigest) != 32 || ttl <= 0 {
 		return domain.FieldError("mfa_ticket", apperr.ViolationInvalidFormat, "valid MFA challenge digest and ttl are required")
@@ -411,6 +530,13 @@ func (r *CeremonyRepo) SignupTicketCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.signupByDigest)
+}
+
+func (r *CeremonyRepo) nowUTC() time.Time {
+	if r.nowFn != nil {
+		return r.nowFn().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (r *CeremonyRepo) fallbackWebAuthnChallenge(id uuid.UUID, purpose string) (ports.WebAuthnChallenge, error) {

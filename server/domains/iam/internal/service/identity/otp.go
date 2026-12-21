@@ -62,6 +62,7 @@ type VerifiedSignup struct {
 	UserDisplayName        string
 	TenantDisplayName      string
 	AuthMethod             string
+	SessionAssurance       shared.SessionAssurance
 	AcceptedLegalDocuments []public.LegalDocument
 	Validate               func(context.Context, db.Tx, string) error
 	Bind                   func(context.Context, db.Tx, public.User) error
@@ -95,13 +96,47 @@ func (s *Service) SendEmailOTP(ctx context.Context, in public.SendEmailOTPInput,
 		return public.SendEmailOTPResult{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate magic link token")
 	}
 	magicToken := magicLinkTokenPrefix + magicRand
+	magicDigest := crypto.SHA256Sum(magicToken)
+	savedContext, err := s.saveOTPChallengeContextIfNeeded(ctx, out.ChallengeID, magicDigest[:], in, out.ExpiresAt)
+	if err != nil {
+		return public.SendEmailOTPResult{}, err
+	}
+	created := false
 	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		return s.sendEmailOTPTx(txCtx, tx, out, email, code, magicToken, in, acceptLang, now)
+		var txErr error
+		created, txErr = s.sendEmailOTPTx(txCtx, tx, out, email, code, magicToken, magicDigest[:], in, acceptLang, now)
+		return txErr
 	})
+	if savedContext && (err != nil || !created) {
+		_ = s.ceremonies.DeleteOTPChallengeContext(ctx, out.ChallengeID, magicDigest[:])
+	}
 	if err != nil {
 		return public.SendEmailOTPResult{}, err
 	}
 	return out, nil
+}
+
+func (s *Service) saveOTPChallengeContextIfNeeded(
+	ctx context.Context,
+	challengeID uuid.UUID,
+	magicDigest []byte,
+	in public.SendEmailOTPInput,
+	expiresAt time.Time,
+) (bool, error) {
+	inviteToken := strings.TrimSpace(in.TenantInvitationToken)
+	signupInviteCode := strings.TrimSpace(in.SignupInviteCode)
+	if (inviteToken == "" && signupInviteCode == "") || s.ceremonies == nil {
+		return false, nil
+	}
+	meta := ports.OTPChallengeContext{
+		TenantInvitationToken: inviteToken,
+		SignupInviteCode:      signupInviteCode,
+		ExpiresAt:             expiresAt,
+	}
+	if err := s.ceremonies.SaveOTPChallengeContext(ctx, challengeID, magicDigest, meta, s.settings.OTPTTL); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Service) sendEmailOTPTx(
@@ -109,17 +144,18 @@ func (s *Service) sendEmailOTPTx(
 	tx db.GlobalTx,
 	out public.SendEmailOTPResult,
 	email, code, magicToken string,
+	magicDigest []byte,
 	in public.SendEmailOTPInput,
 	acceptLang string,
 	now time.Time,
-) error {
+) (bool, error) {
 	known, user, err := s.sessions.FindUser(ctx, tx, email)
 	if err != nil {
-		return err
+		return false, err
 	}
 	locale, suppressed, err := s.resolveSendOTPLocaleAndAdmission(ctx, tx, known, user, email, in, acceptLang, now)
 	if err != nil || suppressed {
-		return err
+		return false, err
 	}
 	challenge, err := domain.NewOTPChallenge(
 		out.ChallengeID, email, otpPurpose,
@@ -128,15 +164,14 @@ func (s *Service) sendEmailOTPTx(
 		locale, now,
 	)
 	if err != nil {
-		return err
+		return false, err
 	}
-	magicDigest := crypto.SHA256Sum(magicToken)
-	challenge.Record.MagicTokenSHA256 = magicDigest[:]
+	challenge.Record.MagicTokenSHA256 = magicDigest
 	if err := s.otp.CreateOTPChallenge(ctx, tx, challenge.Record); err != nil {
-		return err
+		return false, err
 	}
 	magicURL := strings.TrimRight(strings.TrimSpace(s.settings.FrontendBaseURL), "/") + s.settings.LoginMagicPathOrDefault() + "#" + magicToken
-	return s.mailer.EnqueueAuthOTPTx(ctx, tx, "send_email_otp", iamspi.AuthOTPMail{
+	if err := s.mailer.EnqueueAuthOTPTx(ctx, tx, "send_email_otp", iamspi.AuthOTPMail{
 		DedupKey:     otpDedupPrefix + out.ChallengeID.String(),
 		ToEmail:      email,
 		Locale:       locale,
@@ -144,7 +179,10 @@ func (s *Service) sendEmailOTPTx(
 		Code:         crypto.NewBearer(code),
 		MagicLinkURL: crypto.NewBearer(magicURL),
 		ValidMinutes: int(s.settings.OTPTTL / time.Minute),
-	})
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Service) resolveSendOTPLocaleAndAdmission(
@@ -229,17 +267,73 @@ func (s *Service) verifyEmailMagicLink(ctx context.Context, in public.VerifyEmai
 		return public.LoginResult{}, err
 	}
 	tokenDigest := crypto.SHA256Sum(token)
+	if err := s.hydrateMagicLinkAdmissionContext(ctx, tokenDigest[:], &in.TenantInvitationToken, &in.SignupInviteCode); err != nil {
+		return public.LoginResult{}, err
+	}
 	for range 2 {
 		decision, challengeID, err := s.verifyMagicLinkChallenge(ctx, in, tokenDigest[:])
 		if err != nil || decision.Email == "" {
+			if err == nil && isConsumedOTPOutcome(decision.Result.Outcome) {
+				s.clearOTPChallengeContext(ctx, challengeID, tokenDigest[:])
+			}
 			return decision.Result, err
 		}
 		result, err := s.ProvisionVerifiedUser(ctx, s.magicLinkSignup(in, challengeID, tokenDigest[:]), decision)
 		if !errors.Is(err, ErrConcurrentSignup) && !errors.Is(err, ErrAdmissionChanged) {
+			if err == nil {
+				s.clearOTPChallengeContext(ctx, challengeID, tokenDigest[:])
+			}
 			return result, err
 		}
 	}
 	return public.LoginResult{}, apperr.New(apperr.KindDependency, public.CodeAdmissionDenied, "admission changed; retry verification")
+}
+
+func (s *Service) hydrateMagicLinkAdmissionContext(ctx context.Context, tokenDigest []byte, inviteToken, signupInviteCode *string) error {
+	if s.ceremonies == nil || (strings.TrimSpace(*inviteToken) != "" && strings.TrimSpace(*signupInviteCode) != "") {
+		return nil
+	}
+	meta, found, err := s.ceremonies.GetMagicLinkContext(ctx, tokenDigest)
+	if err != nil || !found {
+		return err
+	}
+	if strings.TrimSpace(*inviteToken) == "" {
+		*inviteToken = strings.TrimSpace(meta.TenantInvitationToken)
+	}
+	if strings.TrimSpace(*signupInviteCode) == "" {
+		*signupInviteCode = strings.TrimSpace(meta.SignupInviteCode)
+	}
+	return nil
+}
+
+func (s *Service) hydrateOTPAdmissionContext(ctx context.Context, challengeID uuid.UUID, inviteToken, signupInviteCode *string) error {
+	if s.ceremonies == nil || (strings.TrimSpace(*inviteToken) != "" && strings.TrimSpace(*signupInviteCode) != "") {
+		return nil
+	}
+	meta, found, err := s.ceremonies.GetOTPChallengeContext(ctx, challengeID)
+	if err != nil || !found {
+		return err
+	}
+	if strings.TrimSpace(*inviteToken) == "" {
+		*inviteToken = strings.TrimSpace(meta.TenantInvitationToken)
+	}
+	if strings.TrimSpace(*signupInviteCode) == "" {
+		*signupInviteCode = strings.TrimSpace(meta.SignupInviteCode)
+	}
+	return nil
+}
+
+func (s *Service) clearOTPChallengeContext(ctx context.Context, challengeID uuid.UUID, magicTokenDigest []byte) {
+	if s.ceremonies == nil {
+		return
+	}
+	_ = s.ceremonies.DeleteOTPChallengeContext(ctx, challengeID, magicTokenDigest)
+}
+
+func isConsumedOTPOutcome(outcome public.AuthOutcome) bool {
+	return outcome == public.AuthOutcomeAuthenticated ||
+		outcome == public.AuthOutcomeMFARequired ||
+		outcome == public.AuthOutcomeSignupRequired
 }
 
 func (s *Service) verifyMagicLinkChallenge(ctx context.Context, in public.VerifyEmailMagicLinkInput, tokenDigest []byte) (LoginDecision, uuid.UUID, error) {
@@ -272,7 +366,7 @@ func (s *Service) verifyMagicLinkChallenge(ctx context.Context, in public.Verify
 			UserAgent:             in.UserAgent,
 		}
 		var decideErr error
-		out, decideErr = s.decideVerifiedLogin(txCtx, tx, row.EmailNormalized, row.Locale, otpIn)
+		out, decideErr = s.decideVerifiedLogin(txCtx, tx, row.EmailNormalized, row.Locale, otpIn, false)
 		return decideErr
 	})
 	if err != nil {
@@ -377,13 +471,22 @@ func (s *Service) verifyEmailOTP(ctx context.Context, in public.VerifyEmailOTPIn
 	if err := s.rates.LimitPublicRequest(ctx, rateLimitOTPVerify, in.ClientIP, in.Email); err != nil {
 		return public.LoginResult{}, err
 	}
+	if err := s.hydrateOTPAdmissionContext(ctx, in.ChallengeID, &in.TenantInvitationToken, &in.SignupInviteCode); err != nil {
+		return public.LoginResult{}, err
+	}
 	for range 2 {
 		decision, err := s.verifyLoginChallenge(ctx, in)
 		if err != nil || decision.Email == "" {
+			if err == nil && isConsumedOTPOutcome(decision.Result.Outcome) {
+				s.clearOTPChallengeContext(ctx, in.ChallengeID, nil)
+			}
 			return decision.Result, err
 		}
 		result, err := s.ProvisionVerifiedUser(ctx, s.otpSignup(in), decision)
 		if !errors.Is(err, ErrConcurrentSignup) && !errors.Is(err, ErrAdmissionChanged) {
+			if err == nil {
+				s.clearOTPChallengeContext(ctx, in.ChallengeID, nil)
+			}
 			return result, err
 		}
 	}
@@ -420,7 +523,7 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 			})
 		}
 		var decideErr error
-		out, decideErr = s.decideVerifiedLogin(txCtx, tx, row.EmailNormalized, row.Locale, in)
+		out, decideErr = s.decideVerifiedLogin(txCtx, tx, row.EmailNormalized, row.Locale, in, true)
 		return decideErr
 	})
 	if err != nil {
@@ -485,7 +588,13 @@ func (s *Service) finalizeVerifiedOTPDecision(ctx context.Context, out LoginDeci
 	return out, nil
 }
 
-func (s *Service) decideVerifiedLogin(ctx context.Context, tx db.GlobalTx, email, challengeLocale string, in public.VerifyEmailOTPInput) (LoginDecision, error) {
+func (s *Service) decideVerifiedLogin(
+	ctx context.Context,
+	tx db.GlobalTx,
+	email, challengeLocale string,
+	in public.VerifyEmailOTPInput,
+	consumeOnAdmissionPause bool,
+) (LoginDecision, error) {
 	if s.users != nil {
 		if err := s.users.LockAdmissionEmail(ctx, tx, email); err != nil {
 			return LoginDecision{}, err
@@ -503,6 +612,11 @@ func (s *Service) decideVerifiedLogin(ctx context.Context, tx db.GlobalTx, email
 		return LoginDecision{}, err
 	}
 	if decision.Email == "" {
+		if !consumeOnAdmissionPause {
+			// Preserve the paired OTP challenge when magic link verification pauses on admission
+			// so the 6-digit code in the same email remains usable.
+			return decision, nil
+		}
 		return decision, s.consumeChallenge(ctx, tx, in.ChallengeID)
 	}
 	if s.settings.RequireSignupConfirmation {
@@ -907,16 +1021,9 @@ func (s *Service) provisionInTenant(ctx context.Context, tx db.Tx, in VerifiedSi
 	}); pubErr != nil {
 		return public.LoginResult{}, pubErr
 	}
-	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, signupSessionAssurance(in.AuthMethod))
+	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, in.SessionAssurance)
 	result.Tenants = []public.Membership{membership}
 	return result, err
-}
-
-func signupSessionAssurance(authMethod string) shared.SessionAssurance {
-	if authMethod == primaryMethodOAuth {
-		return shared.AssuranceAAL1WithStepUp
-	}
-	return shared.AssuranceAAL1
 }
 
 func (s *Service) prepareSignupInTenant(

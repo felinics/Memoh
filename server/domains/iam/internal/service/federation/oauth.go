@@ -138,7 +138,7 @@ func (s *Service) finishOAuth(ctx context.Context, in public.OAuthCallbackInput)
 		meta.Linked = true
 		return meta, true, nil
 	}
-	out, err := s.completeCustomerOAuthLogin(ctx, provider, stateRow, ext, in.LoginClient)
+	out, err := s.completeCustomerOAuthLogin(ctx, provider, stateRow, ext, in.LoginClient, shared.AssuranceAAL1WithStepUp)
 	out.ReturnTo = stateRow.ReturnTo
 	out.Provider = provider.Name()
 	return out, true, err
@@ -317,9 +317,10 @@ func (s *Service) completeCustomerOAuthLogin(
 	stateRow ports.OAuthState,
 	ext iamspi.ExternalAuthIdentity,
 	client public.LoginClient,
+	assurance shared.SessionAssurance,
 ) (public.OAuthLogin, error) {
 	for range 2 {
-		out, decision, mfaGate, pendingLink, err := s.evaluateCustomerOAuthLogin(ctx, provider, stateRow, ext, client)
+		out, decision, mfaGate, pendingLink, err := s.evaluateCustomerOAuthLogin(ctx, provider, stateRow, ext, client, assurance)
 		if err != nil {
 			return public.OAuthLogin{}, err
 		}
@@ -348,10 +349,11 @@ func (s *Service) completeCustomerOAuthLogin(
 				ReturnTo:              stateRow.ReturnTo,
 				Client:                client,
 				PendingOAuth: &domain.PendingOAuthSignupRecord{
-					Provider:      provider.Name(),
-					Subject:       ext.Subject,
-					ProviderEmail: ext.Email,
-					EmailVerified: ext.EmailVerified,
+					Provider:          provider.Name(),
+					Subject:           ext.Subject,
+					ProviderEmail:     ext.Email,
+					EmailVerified:     ext.EmailVerified,
+					SkipInitialStepUp: assurance == shared.AssuranceAAL1,
 				},
 			})
 			if signupErr != nil {
@@ -359,7 +361,7 @@ func (s *Service) completeCustomerOAuthLogin(
 			}
 			return public.OAuthLogin{LoginResult: signupRes}, nil
 		}
-		loginRes, provErr := s.identitySvc.ProvisionVerifiedUser(ctx, s.oauthSignup(provider.Name(), stateRow, ext, client), decision)
+		loginRes, provErr := s.identitySvc.ProvisionVerifiedUser(ctx, s.oauthSignup(provider.Name(), stateRow, ext, client, assurance), decision)
 		if !errors.Is(provErr, identity.ErrConcurrentSignup) && !errors.Is(provErr, identity.ErrAdmissionChanged) {
 			return public.OAuthLogin{LoginResult: loginRes}, provErr
 		}
@@ -373,6 +375,7 @@ func (s *Service) evaluateCustomerOAuthLogin(
 	stateRow ports.OAuthState,
 	ext iamspi.ExternalAuthIdentity,
 	client public.LoginClient,
+	assurance shared.SessionAssurance,
 ) (public.OAuthLogin, identity.LoginDecision, factor.MFAGate, *ports.PendingOAuthLink, error) {
 	var (
 		out         public.OAuthLogin
@@ -388,7 +391,7 @@ func (s *Service) evaluateCustomerOAuthLogin(
 		}
 		existing, err := s.oauth.FindOAuthIdentity(txCtx, tx, provider.Name(), ext.Subject)
 		if err == nil {
-			res, gate, loginErr := s.loginExistingOAuthLink(txCtx, tx, existing, client, now)
+			res, gate, loginErr := s.loginExistingOAuthLink(txCtx, tx, existing, client, assurance, now)
 			out.LoginResult = res
 			mfaGate = gate
 			return loginErr
@@ -409,7 +412,7 @@ func (s *Service) evaluateCustomerOAuthLogin(
 			return err
 		}
 		if known {
-			res, linkRequired, gate, deferredLink, linkErr := s.loginMatchedEmailUser(txCtx, tx, provider, user, ext, client, now)
+			res, linkRequired, gate, deferredLink, linkErr := s.loginMatchedEmailUser(txCtx, tx, provider, user, ext, client, assurance, now)
 			out.LoginResult = res
 			out.LinkRequired = linkRequired
 			mfaGate = gate
@@ -431,6 +434,7 @@ func (s *Service) loginExistingOAuthLink(
 	tx db.GlobalTx,
 	existing ports.OAuthIdentity,
 	client public.LoginClient,
+	assurance shared.SessionAssurance,
 	now time.Time,
 ) (public.LoginResult, factor.MFAGate, error) {
 	user, err := s.sessions.LockActiveCustomer(ctx, tx, existing.UserID)
@@ -444,7 +448,7 @@ func (s *Service) loginExistingOAuthLink(
 	if err != nil || gate.Required() {
 		return public.LoginResult{}, gate, err
 	}
-	res, err := s.sessions.CompleteSessionLogin(ctx, tx, user, client, shared.AssuranceAAL1WithStepUp)
+	res, err := s.sessions.CompleteSessionLogin(ctx, tx, user, client, assurance)
 	return res, factor.MFAGate{}, err
 }
 
@@ -455,6 +459,7 @@ func (s *Service) loginMatchedEmailUser(
 	user public.User,
 	ext iamspi.ExternalAuthIdentity,
 	client public.LoginClient,
+	assurance shared.SessionAssurance,
 	now time.Time,
 ) (public.LoginResult, bool, factor.MFAGate, *ports.PendingOAuthLink, error) {
 	if !provider.AllowsAutoLink() || !provider.AuthoritativeEmail() || !ext.AuthoritativeEmail {
@@ -499,7 +504,7 @@ func (s *Service) loginMatchedEmailUser(
 	); alertErr != nil {
 		return public.LoginResult{}, false, factor.MFAGate{}, nil, alertErr
 	}
-	res, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, shared.AssuranceAAL1WithStepUp)
+	res, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, assurance)
 	return res, false, factor.MFAGate{}, nil, err
 }
 
@@ -508,6 +513,7 @@ func (s *Service) oauthSignup(
 	stateRow ports.OAuthState,
 	ext iamspi.ExternalAuthIdentity,
 	client public.LoginClient,
+	assurance shared.SessionAssurance,
 ) identity.VerifiedSignup {
 	return identity.VerifiedSignup{
 		Client:                client,
@@ -515,6 +521,7 @@ func (s *Service) oauthSignup(
 		SignupInviteCode:      stateRow.SignupInviteCode,
 		UserDisplayName:       ext.DisplayName,
 		AuthMethod:            primaryMethodOAuth,
+		SessionAssurance:      assurance,
 		Validate: func(ctx context.Context, tx db.Tx, _ string) error {
 			if err := s.oauth.LockOAuthSubject(ctx, tx, providerName, ext.Subject); err != nil {
 				return err

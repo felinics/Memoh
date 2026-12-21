@@ -160,6 +160,14 @@ type OAuthState struct {
 	ExpiresAt            time.Time  `json:"expires_at"`
 }
 
+// OTPChallengeContext holds ephemeral signup admission credentials bound to an email OTP / magic link challenge
+// in CeremonyStore so magic link redemption never carries sensitive tokens in URL query parameters.
+type OTPChallengeContext struct {
+	TenantInvitationToken string    `json:"tenant_invitation_token,omitempty"`
+	SignupInviteCode      string    `json:"signup_invite_code,omitempty"`
+	ExpiresAt             time.Time `json:"expires_at"`
+}
+
 // OAuthIdentity binds a provider subject to its owning customer.
 type OAuthIdentity struct {
 	public.OAuthIdentity

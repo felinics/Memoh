@@ -11,6 +11,7 @@ import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
 import { resetPortalTenantQueries } from '#shared/auth/tenantLifecycle';
 import { getMessages } from '#shared/i18n';
+import { clearPendingConditionalPasskeyUpgrade } from '#shared/session/conditionalPasskeyUpgrade';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import { broadcastPortalSessionEnded } from '#shared/session/sessionSync';
 import {
@@ -160,6 +161,7 @@ export function useLogoutMutation(options?: UseLogoutMutationOptions) {
     async onSuccess() {
       setActiveTenantId(null);
       clearPendingMfaChallenge();
+      clearPendingConditionalPasskeyUpgrade();
       resetLoginLocaleState('logout');
       setErrorTrackingPrincipal(null);
       qc.clear();

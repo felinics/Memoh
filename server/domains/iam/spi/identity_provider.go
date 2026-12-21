@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Supported identity provider planes and canonical callback hint keys.
@@ -45,6 +46,10 @@ type ExternalAuthIdentity struct {
 	AuthoritativeEmail bool
 	// Groups lists upstream directory group memberships returned by the provider.
 	Groups []string
+	// TokenID is the verified upstream ID token jti claim, when present.
+	TokenID string
+	// TokenExpiry is the verified upstream ID token expiration timestamp, when present.
+	TokenExpiry time.Time
 }
 
 // IdentityProvider abstracts an external OAuth2 or OIDC identity provider with explicit capability flags
