@@ -157,7 +157,7 @@ export function AuthShell({
         ref={sectionRef}
         data-keyboard-focus={keyboardFocus || undefined}
         className={cn(
-          'login-scope relative w-full motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
+          'login-scope relative w-full will-change-transform motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
           maxWidthClassName,
           exiting ? 'scale-[0.88] opacity-0' : 'scale-100 opacity-100',
         )}

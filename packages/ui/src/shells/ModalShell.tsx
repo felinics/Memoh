@@ -355,7 +355,7 @@ export function ModalShell({
               onOpenChange(false);
             }
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden px-2 py-[calc(8px_+_var(--desktop-modal-inset-y,0px))] sm:px-4 sm:py-[calc(16px_+_var(--desktop-modal-inset-y,0px))]"
+          className="ui-modal-viewport fixed inset-0 z-50 flex items-start justify-center overflow-hidden px-2 sm:px-4"
         >
           <BaseDialog.Popup
             finalFocus={finalFocus}

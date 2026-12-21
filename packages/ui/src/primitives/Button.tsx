@@ -18,10 +18,10 @@ export const buttonVariants = cva(
         dangerGhost: 'bg-transparent text-danger hover:bg-danger/10 active:bg-danger/15',
       },
       size: {
-        xs: 'h-7 gap-1 px-3 text-[12.5px]',
-        sm: 'h-8 gap-1.5 px-3.5 text-[13.5px]',
-        md: 'h-9 gap-2 px-4.5 text-[14px]',
-        lg: 'h-10 gap-2 px-5 text-[14.5px]',
+        xs: 'h-7 gap-1 px-3 text-[12.5px] leading-4',
+        sm: 'h-8 gap-1.5 px-3.5 text-[13.5px] leading-5',
+        md: 'h-9 gap-2 px-4.5 text-[14px] leading-5',
+        lg: 'h-10 gap-2 px-5 text-[14.5px] leading-5',
       },
       shape: {
         pill: 'rounded-full',

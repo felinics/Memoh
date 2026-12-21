@@ -4,6 +4,9 @@
   src: url('misans-vf/lib/MiSans.1.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+1f1e9-1f1f5, U+1f1f7-1f1ff, U+1f21a, U+1f232, U+1f234-1f237, U+1f250, U+1f251, U+1f300, U+1f302-1f308,
@@ -14,6 +17,9 @@
   src: url('misans-vf/lib/MiSans.2.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+fee3, U+fef3, U+ff03, U+ff04, U+ff07, U+ff0a, U+ff17-ff19, U+ff1c, U+ff1d, U+ff20-ff3a, U+ff3c, U+ff3e-ff5b,
@@ -26,6 +32,9 @@
   src: url('misans-vf/lib/MiSans.3.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+f0a7, U+f0b2, U+f0b7, U+f0c9, U+f0d8, U+f0da, U+f0dc, U+f0dd, U+f0e0, U+f0e6, U+f0eb, U+f0fc, U+f101, U+f104,
@@ -41,6 +50,9 @@
   src: url('misans-vf/lib/MiSans.4.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+9f3d, U+9f3e, U+9f41, U+9f4a, U+9f4b, U+9f51, U+9f52, U+9f61-9f63, U+9f66, U+9f67, U+9f80, U+9f81, U+9f83,
@@ -58,6 +70,9 @@
   src: url('misans-vf/lib/MiSans.5.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+9dfa, U+9e0a, U+9e11, U+9e1a, U+9e1e, U+9e20, U+9e22, U+9e28-9e2c, U+9e2e-9e33, U+9e35-9e3b, U+9e3e, U+9e40-9e44,
@@ -73,6 +88,9 @@
   src: url('misans-vf/lib/MiSans.6.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+9c3b, U+9c40, U+9c47-9c49, U+9c53, U+9c57, U+9c64, U+9c72, U+9c77, U+9c78, U+9c7b, U+9c7f, U+9c80, U+9c82, U+9c83,
@@ -88,6 +106,9 @@
   src: url('misans-vf/lib/MiSans.7.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+9a5f, U+9a62, U+9a65, U+9a69, U+9a6b, U+9a6e, U+9a75, U+9a77-9a7a, U+9a7d, U+9a80, U+9a83, U+9a85, U+9a87-9a8a,
@@ -105,6 +126,9 @@
   src: url('misans-vf/lib/MiSans.8.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+98c8, U+98cf-98d6, U+98da, U+98db, U+98dd, U+98e1, U+98e2, U+98e7-98ea, U+98ec, U+98ee, U+98ef, U+98f2, U+98f4,
@@ -121,6 +145,9 @@
   src: url('misans-vf/lib/MiSans.9.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+972a, U+972d, U+9730, U+973d, U+9742, U+9744, U+9748, U+9749, U+9750, U+9751, U+975a-975c, U+9763, U+9765, U+9766,
@@ -138,6 +165,9 @@
   src: url('misans-vf/lib/MiSans.10.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+95b9-95ca, U+95cc, U+95cd, U+95d4-95d6, U+95d8, U+95e1, U+95e2, U+95e9, U+95f0, U+95f1, U+95f3, U+95f6, U+95fc,
@@ -153,6 +183,9 @@
   src: url('misans-vf/lib/MiSans.11.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+94e7-94ec, U+94ee-94f1, U+94f3, U+94f5, U+94f7, U+94f9, U+94fb-94fd, U+94ff, U+9503, U+9504, U+9506, U+9507,
@@ -165,6 +198,9 @@
   src: url('misans-vf/lib/MiSans.12.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+9410-941a, U+941c-942b, U+942d, U+942e, U+9432, U+9433, U+9435, U+9438, U+943a, U+943e, U+9444, U+944a, U+9451,
@@ -176,6 +212,9 @@
   src: url('misans-vf/lib/MiSans.13.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+92b7, U+92b9, U+92c1, U+92c5, U+92c6, U+92c8, U+92cc, U+92d0, U+92d2, U+92e4, U+92ea, U+92ec, U+92ed, U+92f0,
@@ -190,6 +229,9 @@
   src: url('misans-vf/lib/MiSans.14.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+914c, U+914e-9150, U+9154, U+9157, U+915a, U+915d, U+915e, U+9161-9164, U+9169, U+9170, U+9172, U+9174, U+9179,
@@ -206,6 +248,9 @@
   src: url('misans-vf/lib/MiSans.15.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+8fe2-8fe5, U+8fe8, U+8fe9, U+8fee, U+8ff3, U+8ff4, U+8ff8, U+8ffa, U+9004, U+900b, U+9011, U+9015, U+9016, U+901e,
@@ -222,6 +267,9 @@
   src: url('misans-vf/lib/MiSans.16.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+8e2d-8e31, U+8e34, U+8e35, U+8e39, U+8e3a, U+8e3d, U+8e40-8e42, U+8e47, U+8e49-8e4b, U+8e50-8e53, U+8e59, U+8e5a,
@@ -238,6 +286,9 @@
   src: url('misans-vf/lib/MiSans.17.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+8caf, U+8cb0, U+8cb3, U+8cb4, U+8cb6-8cb9, U+8cbb-8cbd, U+8cbf-8cc4, U+8cc7, U+8cc8, U+8cca, U+8ccd, U+8cd1,
@@ -255,6 +306,9 @@
   src: url('misans-vf/lib/MiSans.18.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+8b5e, U+8b60, U+8b6c, U+8b6f, U+8b70, U+8b72, U+8b74, U+8b77, U+8b7d, U+8b80, U+8b83, U+8b8a, U+8b8c, U+8b90,
@@ -271,6 +325,9 @@
   src: url('misans-vf/lib/MiSans.19.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+8a02, U+8a03, U+8a07-8a0a, U+8a0e, U+8a0f, U+8a13, U+8a15-8a18, U+8a1a, U+8a1b, U+8a1d, U+8a1f, U+8a22, U+8a23,
@@ -288,6 +345,9 @@
   src: url('misans-vf/lib/MiSans.20.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+8869, U+886a, U+886e, U+886f, U+8872, U+8879, U+887d-887f, U+8882, U+8884-8886, U+8888, U+888f, U+8892, U+8893,
@@ -305,6 +365,9 @@
   src: url('misans-vf/lib/MiSans.21.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+86e4, U+86e6, U+86e9, U+86ed, U+86ef-86f4, U+86f8, U+86f9, U+86fb, U+86fe, U+8703, U+8706-870a, U+870d,
@@ -322,6 +385,9 @@
   src: url('misans-vf/lib/MiSans.22.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+8532, U+8534, U+8535, U+8538-853a, U+853c, U+8543, U+8545, U+8548, U+854e, U+8553, U+8556, U+8557, U+8559, U+855e,
@@ -339,6 +405,9 @@
   src: url('misans-vf/lib/MiSans.23.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+83b4, U+83b6, U+83b8, U+83ba, U+83bc, U+83bd, U+83bf, U+83c0, U+83c2, U+83c5, U+83c8, U+83c9, U+83cb, U+83d1,
@@ -356,6 +425,9 @@
   src: url('misans-vf/lib/MiSans.24.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+82a9-82ab, U+82ae, U+82b0, U+82b2, U+82b4-82b6, U+82bc, U+82be, U+82c0-82c2, U+82c4-82c8, U+82ca-82cc, U+82ce,
@@ -371,6 +443,9 @@
   src: url('misans-vf/lib/MiSans.25.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+814d, U+814e, U+8151, U+8153, U+8158-815a, U+815e, U+8160, U+8166-8169, U+816b, U+816d, U+8171, U+8173, U+8174,
@@ -387,6 +462,9 @@
   src: url('misans-vf/lib/MiSans.26.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7ffa, U+7ffe, U+8004, U+8006, U+800b, U+800e, U+8011, U+8012, U+8014, U+8016, U+8018, U+8019, U+801c, U+801e,
@@ -402,6 +480,9 @@
   src: url('misans-vf/lib/MiSans.27.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7ed7, U+7edb, U+7ee0-7ee2, U+7ee5, U+7ee6, U+7ee8, U+7eeb, U+7ef0-7ef2, U+7ef6, U+7efa, U+7efb, U+7efe,
@@ -417,6 +498,9 @@
   src: url('misans-vf/lib/MiSans.28.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7dc4, U+7dc7, U+7dc8, U+7dca-7dcd, U+7dcf, U+7dd1, U+7dd2, U+7dd4, U+7dd6-7dd8, U+7dda-7de0, U+7de2-7de6,
@@ -432,6 +516,9 @@
   src: url('misans-vf/lib/MiSans.29.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7ccc, U+7ccd, U+7cd7, U+7cdc, U+7cde, U+7ce0, U+7ce4, U+7ce5, U+7ce7, U+7ce8, U+7cec, U+7cf0, U+7cf5-7cf9, U+7cfc,
@@ -446,6 +533,9 @@
   src: url('misans-vf/lib/MiSans.30.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7bc3, U+7bc4, U+7bc6, U+7bc8-7bcc, U+7bd1, U+7bd3, U+7bd4, U+7bd9, U+7bda, U+7bdd, U+7be0, U+7be1, U+7be4-7be6,
@@ -461,6 +551,9 @@
   src: url('misans-vf/lib/MiSans.31.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7aca, U+7ad1, U+7ad2, U+7ada-7add, U+7ae1, U+7ae4, U+7ae6, U+7af4-7af7, U+7afa, U+7afb, U+7afd-7b0a, U+7b0c,
@@ -474,6 +567,9 @@
   src: url('misans-vf/lib/MiSans.32.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+797c, U+797e-7980, U+7982, U+7986, U+7987, U+7989-798e, U+7992, U+7994, U+7995, U+7997, U+7998, U+799a-799c,
@@ -490,6 +586,9 @@
   src: url('misans-vf/lib/MiSans.33.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+783e, U+7841-7844, U+7847-7849, U+784b, U+784c, U+784e-7854, U+7856, U+7857, U+7859, U+785a, U+7865, U+7869,
@@ -506,6 +605,9 @@
   src: url('misans-vf/lib/MiSans.34.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+770f, U+7712, U+7714, U+7716, U+7719-771b, U+771e, U+7721, U+7722, U+7726, U+7728, U+772b-7730, U+7732-7736,
@@ -521,6 +623,9 @@
   src: url('misans-vf/lib/MiSans.35.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+760a-760e, U+7610-7619, U+761b-761d, U+761f-7622, U+7625, U+7627-762a, U+762e-7630, U+7632-7635, U+7638-763a,
@@ -536,6 +641,9 @@
   src: url('misans-vf/lib/MiSans.36.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+74ef, U+74f4, U+74ff, U+7501, U+7503, U+7505, U+7508, U+750d, U+750f, U+7511, U+7513, U+7515, U+7517, U+7519,
@@ -551,6 +659,9 @@
   src: url('misans-vf/lib/MiSans.37.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+73e7-73ea, U+73ee-73f0, U+73f2, U+73f4, U+73f5, U+73f7, U+73f9, U+73fa, U+73fc, U+73fd, U+73ff-7402, U+7404,
@@ -566,6 +677,9 @@
   src: url('misans-vf/lib/MiSans.38.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+72dd-72df, U+72e1, U+72e5, U+72e6, U+72e8, U+72ef, U+72f0, U+72f2-72f4, U+72f6, U+72f7, U+72f9-72fb, U+72fd,
@@ -581,6 +695,9 @@
   src: url('misans-vf/lib/MiSans.39.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+719c, U+71a0, U+71a4, U+71a5, U+71a8, U+71af, U+71b1-71bc, U+71be, U+71c1, U+71c2, U+71c4, U+71c8-71cb,
@@ -597,6 +714,9 @@
   src: url('misans-vf/lib/MiSans.40.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7005, U+7006, U+7009, U+700b, U+700d, U+7015, U+7018, U+701b, U+701d-701f, U+7023, U+7026-7028, U+702c,
@@ -614,6 +734,9 @@
   src: url('misans-vf/lib/MiSans.41.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+6ed8, U+6ed9, U+6edb, U+6edd, U+6edf, U+6ee0, U+6ee2, U+6ee6, U+6eea, U+6eec, U+6eee, U+6eef, U+6ef2, U+6ef3,
@@ -629,6 +752,9 @@
   src: url('misans-vf/lib/MiSans.42.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+6dc3, U+6dc5, U+6dc6, U+6dc9, U+6dcc, U+6dcf, U+6dd2, U+6dd3, U+6dd6, U+6dd9-6dde, U+6de0, U+6de4, U+6de6,
@@ -645,6 +771,9 @@
   src: url('misans-vf/lib/MiSans.43.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+6cb2, U+6cb4, U+6cb5, U+6cb7, U+6cba, U+6cbc, U+6cbd, U+6cc1-6cc3, U+6cc5-6cc7, U+6cd0-6cd4, U+6cd6, U+6cd7,
@@ -660,6 +789,9 @@
   src: url('misans-vf/lib/MiSans.44.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+6b85, U+6b86, U+6b89, U+6b8d, U+6b91-6b93, U+6b95, U+6b97, U+6b98, U+6b9a, U+6b9b, U+6b9e, U+6ba1-6ba4, U+6ba9,
@@ -675,6 +807,9 @@
   src: url('misans-vf/lib/MiSans.45.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+6a01, U+6a06, U+6a09, U+6a0b, U+6a11, U+6a13, U+6a17-6a19, U+6a1b, U+6a1e, U+6a23, U+6a28, U+6a29, U+6a2b, U+6a2f,
@@ -691,6 +826,9 @@
   src: url('misans-vf/lib/MiSans.46.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+68e1, U+68e3, U+68e4, U+68e6-68ed, U+68ef, U+68f0, U+68f2, U+68f4, U+68f6, U+68f7, U+68f9, U+68fb-68fd,
@@ -706,6 +844,9 @@
   src: url('misans-vf/lib/MiSans.47.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+6792, U+6793, U+6796, U+6798, U+679e-67a1, U+67a5, U+67a7-67a9, U+67ac, U+67ad, U+67b0, U+67b1, U+67b3, U+67b5,
@@ -722,6 +863,9 @@
   src: url('misans-vf/lib/MiSans.48.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+663a, U+663b, U+663d, U+6641, U+6644, U+6645, U+6649, U+664c, U+664f, U+6654, U+6659, U+665b, U+665d, U+665e,
@@ -738,6 +882,9 @@
   src: url('misans-vf/lib/MiSans.49.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+64f8, U+64fa, U+64fc, U+64fe, U+64ff, U+6503, U+6509, U+650f, U+6514, U+6518, U+651c-651e, U+6522-6525,
@@ -754,6 +901,9 @@
   src: url('misans-vf/lib/MiSans.50.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+63bc, U+63be, U+63c0, U+63c3, U+63c4, U+63c6, U+63c8, U+63cd, U+63ce, U+63d1, U+63d6, U+63da, U+63db, U+63de,
@@ -769,6 +919,9 @@
   src: url('misans-vf/lib/MiSans.51.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+623b, U+623d, U+623e, U+6243, U+6246, U+6248, U+6249, U+624c, U+6255, U+6259, U+625e, U+6260, U+6261, U+6265,
@@ -785,6 +938,9 @@
   src: url('misans-vf/lib/MiSans.52.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+60fa, U+6100, U+6106, U+610d, U+610e, U+6112, U+6114, U+6115, U+6119, U+611c, U+6120, U+6122, U+6123, U+6126,
@@ -801,6 +957,9 @@
   src: url('misans-vf/lib/MiSans.53.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5fd1-5fd6, U+5fda-5fde, U+5fe1, U+5fe2, U+5fe4, U+5fe5, U+5fea, U+5fed, U+5fee, U+5ff1-5ff3, U+5ff6, U+5ff8,
@@ -817,6 +976,9 @@
   src: url('misans-vf/lib/MiSans.54.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5ea3-5ea5, U+5ea8, U+5eab, U+5eaf, U+5eb3, U+5eb5, U+5eb6, U+5eb9, U+5ebe, U+5ec1-5ec3, U+5ec6, U+5ec8, U+5ecb,
@@ -833,6 +995,9 @@
   src: url('misans-vf/lib/MiSans.55.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5d32-5d34, U+5d3c-5d3e, U+5d41-5d44, U+5d46-5d48, U+5d4a, U+5d4b, U+5d4e, U+5d50, U+5d52, U+5d55-5d58,
@@ -849,6 +1014,9 @@
   src: url('misans-vf/lib/MiSans.56.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5bf5, U+5bf6, U+5bfe, U+5c02, U+5c03, U+5c05, U+5c07-5c09, U+5c0b, U+5c0c, U+5c0e, U+5c10, U+5c12, U+5c13, U+5c15,
@@ -865,6 +1033,9 @@
   src: url('misans-vf/lib/MiSans.57.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5ab2, U+5ab4, U+5ab5, U+5ab7-5aba, U+5abd-5abf, U+5ac3, U+5ac4, U+5ac6-5ac8, U+5aca, U+5acb, U+5acd, U+5acf-5ad2,
@@ -880,6 +1051,9 @@
   src: url('misans-vf/lib/MiSans.58.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5981, U+598f, U+5997, U+5998, U+599a, U+599c, U+599d, U+59a0, U+59a1, U+59a3, U+59a4, U+59a7, U+59aa-59ad, U+59af,
@@ -896,6 +1070,9 @@
   src: url('misans-vf/lib/MiSans.59.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5831, U+583a, U+583d, U+583f-5842, U+5844-5846, U+5848, U+584a, U+584d, U+5852, U+5857, U+5859, U+585a, U+585c,
@@ -912,6 +1089,9 @@
   src: url('misans-vf/lib/MiSans.60.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+570a, U+570c, U+570d, U+570f, U+5712, U+5713, U+5718, U+5719, U+571c, U+571e, U+5725, U+5727, U+5729, U+572a,
@@ -927,6 +1107,9 @@
   src: url('misans-vf/lib/MiSans.61.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5605, U+5606, U+5608, U+560c, U+560d, U+560f, U+5614, U+5616, U+5617, U+561a, U+561c, U+561e, U+5621-5625, U+5627,
@@ -941,6 +1124,9 @@
   src: url('misans-vf/lib/MiSans.62.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5519, U+551b, U+551d, U+551e, U+5520, U+5522, U+5523, U+5526, U+5527, U+552a-552c, U+5530, U+5532-5535, U+5537,
@@ -955,6 +1141,9 @@
   src: url('misans-vf/lib/MiSans.63.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+53fb-5400, U+5402, U+5405-5407, U+540b, U+540f, U+5412, U+5414, U+5416, U+5418-541a, U+541d, U+5420-5423, U+5425,
@@ -970,6 +1159,9 @@
   src: url('misans-vf/lib/MiSans.64.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+52a2, U+52a6, U+52a7, U+52ac, U+52ad, U+52af, U+52b4, U+52b5, U+52b9, U+52bb, U+52bc, U+52be, U+52c1, U+52c5,
@@ -986,6 +1178,9 @@
   src: url('misans-vf/lib/MiSans.65.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5110, U+5113, U+5115, U+5117, U+5118, U+511a-511c, U+511e, U+511f, U+5121, U+5128, U+512b-512d, U+5131-5135,
@@ -1002,6 +1197,9 @@
   src: url('misans-vf/lib/MiSans.66.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+4fe3, U+4fe4, U+4fe6, U+4fe8, U+4feb-4fed, U+4ff3, U+4ff5, U+4ff6, U+4ff8, U+4ffe, U+5001, U+5005, U+5006, U+5009,
@@ -1018,6 +1216,9 @@
   src: url('misans-vf/lib/MiSans.67.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+4eb8, U+4eb9, U+4ebb-4ebe, U+4ec2-4ec4, U+4ec8, U+4ec9, U+4ecc, U+4ecf, U+4ed0, U+4ed2, U+4eda, U+4edb,
@@ -1033,6 +1234,9 @@
   src: url('misans-vf/lib/MiSans.68.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+3127-3129, U+3131, U+3134, U+3137, U+3139, U+3141, U+3142, U+3145, U+3147, U+3148, U+314b, U+314d, U+314e, U+315c,
@@ -1049,6 +1253,9 @@
   src: url('misans-vf/lib/MiSans.69.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+279c, U+279f-27a2, U+27a4, U+27a5, U+27a8, U+27b0, U+27b2, U+27b3, U+27b9, U+27e8, U+27e9, U+27f6, U+2800, U+28ec,
@@ -1064,6 +1271,9 @@
   src: url('misans-vf/lib/MiSans.70.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+2650-2655, U+2658, U+265a, U+265b, U+265d, U+265e, U+2660-266d, U+266f, U+267b, U+2688, U+2693-2696, U+2698,
@@ -1077,6 +1287,9 @@
   src: url('misans-vf/lib/MiSans.71.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+254b, U+2550, U+2551, U+2554, U+2557, U+255a, U+255b, U+255d, U+255f, U+2560, U+2562, U+2563, U+2565-2567, U+2569,
@@ -1090,6 +1303,9 @@
   src: url('misans-vf/lib/MiSans.72.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+23e9, U+23f0, U+23f3, U+2445, U+2449, U+2465-2471, U+2474-249b, U+24b8, U+24c2, U+24c7, U+24c9, U+24d0, U+24d2,
@@ -1101,6 +1317,9 @@
   src: url('misans-vf/lib/MiSans.73.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+207b-2083, U+208c-208e, U+2092, U+20a6, U+20a8-20ad, U+20af, U+20b1, U+20b4, U+20b5, U+20b8-20ba, U+20bd, U+20db,
@@ -1117,6 +1336,9 @@
   src: url('misans-vf/lib/MiSans.74.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+1d34, U+1d35, U+1d38-1d3a, U+1d3c, U+1d3f, U+1d40, U+1d49, U+1d4e, U+1d4f, U+1d52, U+1d55, U+1d5b, U+1d5e, U+1d9c,
@@ -1132,6 +1354,9 @@
   src: url('misans-vf/lib/MiSans.75.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+2ae-2b3, U+2b5-2bf, U+2c2, U+2c3, U+2c6-2d1, U+2d8-2da, U+2dc, U+2e1-2e3, U+2e5, U+2eb, U+2ee-2f0, U+2f2-2f7,
@@ -1144,6 +1369,9 @@
   src: url('misans-vf/lib/MiSans.76.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+176-17f, U+192, U+194, U+19a, U+19b, U+19d, U+1a0, U+1a1, U+1a3, U+1a4, U+1aa, U+1ac, U+1ad, U+1af-1bf, U+1d2,
@@ -1157,6 +1385,9 @@
   src: url('misans-vf/lib/MiSans.77.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+a1-a4, U+a6-a8, U+aa, U+ac, U+af, U+b1, U+b3-b6, U+b8-ba, U+bc-d6, U+d8-de, U+e6, U+eb, U+ee-f0, U+f5, U+f7, U+f8,
@@ -1169,6 +1400,9 @@
   src: url('misans-vf/lib/MiSans.78.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+221a, U+2264, U+2464, U+25a0, U+3008, U+4e10, U+512a, U+5152, U+5201, U+5241, U+5352, U+549a, U+54b2, U+54c6,
@@ -1191,6 +1425,9 @@
   src: url('misans-vf/lib/MiSans.79.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+161, U+926, U+928, U+939, U+93f, U+940, U+94d, U+e17, U+e22, U+e44, U+2463, U+25c7, U+25ce, U+2764, U+3009,
@@ -1213,6 +1450,9 @@
   src: url('misans-vf/lib/MiSans.80.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+10c, U+627-629, U+639, U+644, U+64a, U+203b, U+2265, U+2573, U+25b2, U+3448, U+3449, U+4e1e, U+4e5e, U+4f3a,
@@ -1235,6 +1475,9 @@
   src: url('misans-vf/lib/MiSans.81.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+60, U+631, U+2606, U+3014, U+3015, U+309c, U+33a1, U+4e52, U+4ec6, U+4f86, U+4f8d, U+4fde, U+4fef, U+500b, U+502a,
@@ -1257,6 +1500,9 @@
   src: url('misans-vf/lib/MiSans.82.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+2003, U+2193, U+2462, U+4e19, U+4e2b, U+4e36, U+4ea8, U+4ed1, U+4ed7, U+4f51, U+4f63, U+4f83, U+50e7, U+5112,
@@ -1279,6 +1525,9 @@
   src: url('misans-vf/lib/MiSans.83.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+5e, U+2190, U+250a, U+25bc, U+25cf, U+300f, U+4e56, U+4ea9, U+4f3d, U+4f6c, U+4f88, U+4fa8, U+4fcf, U+5029,
@@ -1301,6 +1550,9 @@
   src: url('misans-vf/lib/MiSans.84.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+b0, U+2191, U+2460, U+2461, U+25c6, U+300e, U+4e1b, U+4e7e, U+4ed5, U+4ef2, U+4f10, U+4f1e, U+4f50, U+4fa6,
@@ -1323,6 +1575,9 @@
   src: url('misans-vf/lib/MiSans.85.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+200b, U+2103, U+4e18, U+4e27, U+4e28, U+4e38, U+4e59, U+4e8f, U+4ead, U+4ec7, U+4fe9, U+503a, U+5085, U+5146,
@@ -1345,6 +1600,9 @@
   src: url('misans-vf/lib/MiSans.86.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+24, U+4e08, U+4e43, U+4e4f, U+4ef0, U+4f2a, U+507f, U+50ac, U+50bb, U+5151, U+51bb, U+51f6, U+51fd, U+5272,
@@ -1367,6 +1625,9 @@
   src: url('misans-vf/lib/MiSans.87.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+a5, U+2022, U+2192, U+2605, U+4e11, U+4e22, U+4e32, U+4f0d, U+4f0f, U+4f69, U+4ff1, U+50b2, U+5154, U+51dd,
@@ -1389,6 +1650,9 @@
   src: url('misans-vf/lib/MiSans.88.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+300c, U+300d, U+4e54, U+4e58, U+4e95, U+4ec1, U+4f2f, U+4f38, U+4fa3, U+4fca, U+503e, U+5141, U+5144, U+517c,
@@ -1411,6 +1675,9 @@
   src: url('misans-vf/lib/MiSans.89.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+4e4c, U+4e88, U+4ea1, U+4ea6, U+4ed3, U+4ed4, U+4eff, U+4f30, U+4fa7, U+4fc4, U+4fd7, U+500d, U+504f, U+5076,
@@ -1433,6 +1700,9 @@
   src: url('misans-vf/lib/MiSans.90.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+23, U+3d, U+4e01, U+4e39, U+4e73, U+4ecd, U+4ed9, U+4eea, U+4f0a, U+4f1f, U+4f5b, U+4fa0, U+4fc3, U+501f, U+50a8,
@@ -1455,6 +1725,9 @@
   src: url('misans-vf/lib/MiSans.91.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+26, U+3c, U+d7, U+4e4e, U+4e61, U+4e71, U+4ebf, U+4ee4, U+4f26, U+5012, U+51ac, U+51b0, U+51b2, U+51b7, U+5218,
@@ -1477,6 +1750,9 @@
   src: url('misans-vf/lib/MiSans.92.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+7e, U+2026, U+4e03, U+4e25, U+4e30, U+4e34, U+4e45, U+4e5d, U+4e89, U+4eae, U+4ed8, U+4f11, U+4f19, U+4f24,
@@ -1499,6 +1775,9 @@
   src: url('misans-vf/lib/MiSans.93.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+25, U+4e14, U+4e1d, U+4e3d, U+4e49, U+4e60, U+4e9a, U+4eb2, U+4ec5, U+4efd, U+4f3c, U+4f4f, U+4f8b, U+4fbf,
@@ -1521,6 +1800,9 @@
   src: url('misans-vf/lib/MiSans.94.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+2b, U+40, U+3000, U+300a, U+300b, U+4e16, U+4e66, U+4e70, U+4e91, U+4e92, U+4e94, U+4e9b, U+4ec0, U+4eca, U+4f01,
@@ -1543,6 +1825,9 @@
   src: url('misans-vf/lib/MiSans.95.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+4e, U+201c, U+201d, U+3010, U+3011, U+4e07, U+4e1c, U+4e24, U+4e3e, U+4e48, U+4e50, U+4e5f, U+4e8b, U+4e8c,
@@ -1565,6 +1850,9 @@
   src: url('misans-vf/lib/MiSans.96.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+d, U+3e, U+5f, U+7c, U+a0, U+a9, U+4e09-4e0b, U+4e0d, U+4e0e, U+4e13, U+4e1a, U+4e2a, U+4e3a, U+4e3b, U+4e4b,
@@ -1587,6 +1875,9 @@
   src: url('misans-vf/lib/MiSans.97.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+20-22, U+27-2a, U+2c-3b, U+3f, U+41-4d, U+4f-5d, U+61-7b, U+7d, U+ab, U+ae, U+b2, U+b7, U+bb, U+2013, U+2014,
@@ -1598,6 +1889,9 @@
   src: url('misans-vf/lib/MiSans.98.woff2') format('woff2-variations');
   font-weight: 150 450;
   size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range:
     U+df-e5, U+e7-ea, U+ec, U+ed, U+f1-f4, U+f6, U+f9, U+fa, U+fc, U+101, U+103, U+113, U+12b, U+148, U+14d, U+16b,

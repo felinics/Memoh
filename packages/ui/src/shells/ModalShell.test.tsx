@@ -29,6 +29,9 @@ describe('ModalShell', () => {
 
       const dialog = screen.getByRole('dialog');
       expect(dialog.getAttribute('data-mobile-layout')).toBe('false');
+      expect(dialog.parentElement?.className).toContain('ui-modal-viewport');
+      expect(dialog.parentElement?.className).toContain('items-start');
+      expect(dialog.parentElement?.className).not.toContain('items-center');
       expect(dialog.className).toContain('md:w-[min(960px,calc(100vw-32px))]');
       expect(dialog.className).toContain(
         'sm:h-[min(760px,calc(100dvh_-_48px_-_2_*_var(--desktop-modal-inset-y,0px)))]',

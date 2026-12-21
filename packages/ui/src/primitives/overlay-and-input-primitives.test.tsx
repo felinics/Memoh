@@ -205,6 +205,23 @@ describe('Composable overlay, file, scroll, tabs, and composer primitives', () =
         expect(screen.getByRole('heading', { name: 'Composer Dialog' })).toBeTruthy();
       });
     });
+
+    it('uses integer-floored top-anchored viewport class for placement="top"', () => {
+      render(
+        <DialogRoot open onOpenChange={() => {}}>
+          <DialogContent placement="top">
+            <DialogHeader>
+              <DialogTitle>Command Palette</DialogTitle>
+            </DialogHeader>
+          </DialogContent>
+        </DialogRoot>,
+      );
+
+      const viewport = document.querySelector('[data-slot="dialog-viewport"]');
+      expect(viewport?.className).toContain('ui-dialog-viewport-top');
+      expect(viewport?.className).toContain('items-start');
+      expect(viewport?.className).not.toContain('pt-[max(14vh');
+    });
   });
 
   describe('Tabs (underline and pill variants)', () => {
@@ -235,11 +252,13 @@ describe('Composable overlay, file, scroll, tabs, and composer primitives', () =
       const underlineList = screen.getByRole('tablist', { name: 'Underline tabs' });
       expect(underlineList.getAttribute('data-variant')).toBe('underline');
       expect(underlineList.className).toContain('border-b');
+      expect(screen.getByRole('tab', { name: 'First' }).className).toContain('leading-5');
 
       const pillList = screen.getByRole('tablist', { name: 'Pill tabs' });
       expect(pillList.getAttribute('data-variant')).toBe('pill');
       expect(pillList.className).toContain('rounded-full');
       expect(pillList.className).toContain('bg-segment-track');
+      expect(screen.getByRole('tab', { name: 'Alpha' }).className).toContain('leading-5');
 
       expect(container.querySelectorAll('[data-slot="tabs-indicator"]')).toHaveLength(2);
       expect(screen.getByText('First panel')).toBeTruthy();

@@ -345,7 +345,7 @@ export function SettingsOverlay({
                   onFocus={() => item.preload?.()}
                   onClick={() => handleActivateItem(item)}
                   className={cn(
-                    'group/nav flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-[14px] font-normal outline-none select-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset enabled:active:bg-rail-selected',
+                    'group/nav flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-[14px] leading-5 font-normal outline-none select-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset enabled:active:bg-rail-selected',
                     isActive
                       ? 'bg-rail-selected text-ink'
                       : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink focus-visible:bg-rail-hover',

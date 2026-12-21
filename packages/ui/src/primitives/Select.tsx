@@ -7,10 +7,10 @@ import { returnFocusOnKeyboard } from './focus';
 import { menuPanelClass, menuRowClass } from './Menu';
 
 const QUIET_TRIGGER_CLASS =
-  'inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-full pr-2 pl-2.5 text-right text-[13.5px] text-ink-2 outline-none select-none hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink data-[popup-open]:bg-hover data-[popup-open]:text-ink disabled:pointer-events-none disabled:opacity-45 data-[disabled]:pointer-events-none data-[disabled]:opacity-45 max-md:h-9 max-md:text-[14px]';
+  'inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-full pr-2 pl-2.5 text-right text-[13.5px] leading-5 text-ink-2 outline-none select-none hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink data-[popup-open]:bg-hover data-[popup-open]:text-ink disabled:pointer-events-none disabled:opacity-45 data-[disabled]:pointer-events-none data-[disabled]:opacity-45 max-md:h-9 max-md:text-[14px]';
 
 const DEFAULT_TRIGGER_CLASS =
-  'flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-control border border-control-border bg-control px-3 text-left text-[13.5px] text-ink outline-none select-none transition-colors hover:border-control-border-hover hover:bg-control-hover focus-visible:border-control-border-focus data-[popup-open]:border-control-border-focus data-[popup-open]:bg-control-hover disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 max-md:h-[var(--mobile-field-height,2.75rem)] max-md:text-[16px]';
+  'flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-control border border-control-border bg-control px-3 text-left text-[13.5px] leading-5 text-ink outline-none select-none transition-colors hover:border-control-border-hover hover:bg-control-hover focus-visible:border-control-border-focus data-[popup-open]:border-control-border-focus data-[popup-open]:bg-control-hover disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 max-md:h-[var(--mobile-field-height,2.75rem)] max-md:text-[16px] max-md:leading-6';
 
 export interface SelectOption<T extends string = string> {
   readonly value: T;

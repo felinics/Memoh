@@ -127,10 +127,10 @@ export function DialogContent({
       <BaseDialog.Viewport
         data-slot="dialog-viewport"
         className={cn(
-          'fixed inset-x-0 top-[var(--app-viewport-top,0px)] bottom-0 z-50 flex justify-center overflow-y-auto px-4 py-[calc(1rem_+_var(--desktop-modal-inset-y,0px))] max-md:h-[var(--app-viewport-height,100dvh)] max-md:px-3 max-md:py-[calc(0.75rem_+_var(--desktop-modal-inset-y,0px))]',
+          'fixed inset-x-0 top-[var(--app-viewport-top,0px)] bottom-0 z-50 flex justify-center overflow-y-auto px-4 max-md:h-[var(--app-viewport-height,100dvh)] max-md:px-3',
           placement === 'top'
-            ? 'items-start pt-[max(14vh,calc(1rem_+_var(--desktop-modal-inset-y,0px)))] max-md:items-center max-md:pt-[calc(0.75rem_+_var(--desktop-modal-inset-y,0px))]'
-            : 'items-center',
+            ? 'ui-dialog-viewport-top items-start pb-[calc(1rem_+_var(--desktop-modal-inset-y,0px))] max-md:items-center max-md:py-[calc(0.75rem_+_var(--desktop-modal-inset-y,0px))]'
+            : 'items-center py-[calc(1rem_+_var(--desktop-modal-inset-y,0px))] max-md:py-[calc(0.75rem_+_var(--desktop-modal-inset-y,0px))]',
           mobilePresentation === 'center' ? SHORT_VIEWPORT_VIEWPORT_CLASS : MD_SHORT_VIEWPORT_VIEWPORT_CLASS,
           mobilePresentation === 'sheet' && 'max-md:items-end max-md:overflow-hidden max-md:p-0',
           mobilePresentation === 'fullscreen' && 'max-md:items-stretch max-md:overflow-hidden max-md:p-0',

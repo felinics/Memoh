@@ -77,5 +77,9 @@ describe('AuthShell', () => {
     expect(collapse).not.toBeNull();
     expect(collapse?.hasAttribute('inert')).toBe(true);
     expect(collapse?.querySelector(':scope > div')?.childElementCount).toBe(0);
+
+    const section = container.querySelector('section.login-scope');
+    expect(section?.className).toContain('will-change-transform');
+    expect(section?.className).toContain('scale-100');
   });
 });

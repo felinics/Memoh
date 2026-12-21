@@ -307,6 +307,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(darkTab.hasAttribute('data-active')).toBe(true);
       expect(darkTab.getAttribute('aria-selected')).toBe('true');
       expect(darkTab.className).toContain('h-6');
+      expect(darkTab.className).toContain('leading-4');
       expect(lightTab.hasAttribute('data-active')).toBe(false);
     });
 
@@ -403,6 +404,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(trigger.getAttribute('data-slot')).toBe('select');
       expect(trigger.getAttribute('data-variant')).toBe('quiet');
       expect(trigger.className).toContain('h-7');
+      expect(trigger.className).toContain('leading-5');
       expect(trigger.className).toContain('rounded-full');
       expect(trigger.className).toContain('hover:bg-hover');
       expect(trigger.textContent).toContain('English');
@@ -432,6 +434,8 @@ describe('Stage 2 @memoh/ui primitives', () => {
 
       const trigger = screen.getByRole('combobox', { name: 'Team' });
       expect(trigger.textContent).toContain('Select a team');
+      expect(trigger.className).toContain('leading-5');
+      expect(trigger.className).toContain('max-md:leading-6');
       expect(trigger.className).toContain('border-danger');
       expect(trigger.querySelector('[data-placeholder]')).toBeTruthy();
     });
@@ -539,6 +543,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(popup?.className).toContain('menu-panel');
       expect(rename.className).toContain('h-[34px]');
       expect(rename.className).toContain('text-[14px]');
+      expect(rename.className).toContain('leading-5');
       expect(rename.className).toContain('data-[highlighted]:bg-hover-soft');
       expect(rename.className).toContain('[&:active:not([data-disabled])]:bg-press');
       expect(screen.getByTestId('rename-icon').parentElement?.className).toContain('text-ink/90');
@@ -605,6 +610,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
           <Button variant="danger" shape="rounded" size="sm" disabled>
             Delete
           </Button>
+          <Button size="xs">Compact</Button>
         </>,
       );
 
@@ -614,6 +620,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(secondaryBtn.className).toContain('bg-[color:var(--secondary-btn-bg,var(--raised))]');
       expect(secondaryBtn.className).toContain('px-4.5');
       expect(secondaryBtn.className).toContain('text-[14px]');
+      expect(secondaryBtn.className).toContain('leading-5');
       expect(secondaryBtn.className).toContain('focus-visible:ring-offset-2');
       expect(secondaryBtn.className).toContain('focus-visible:ring-offset-page');
 
@@ -621,6 +628,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(saveBtn.className).toContain('rounded-full');
       expect(saveBtn.className).toContain('px-5');
       expect(saveBtn.className).toContain('text-[14.5px]');
+      expect(saveBtn.className).toContain('leading-5');
       expect(saveBtn.className).toContain('hover:bg-action-hover');
       expect(saveBtn.className).toContain('active:bg-action-press');
       expect(saveBtn.className).toContain('disabled:pointer-events-none');
@@ -630,9 +638,15 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(deleteBtn.className).toContain('rounded-control');
       expect(deleteBtn.className).toContain('px-3.5');
       expect(deleteBtn.className).toContain('text-[13.5px]');
+      expect(deleteBtn.className).toContain('leading-5');
       expect(deleteBtn.className).toContain('hover:bg-action-hover');
       expect(deleteBtn.className).toContain('active:bg-action-press');
       expect(deleteBtn.hasAttribute('disabled')).toBe(true);
+
+      const compactBtn = screen.getByRole('button', { name: 'Compact' });
+      expect(compactBtn.className).toContain('h-7');
+      expect(compactBtn.className).toContain('text-[12.5px]');
+      expect(compactBtn.className).toContain('leading-4');
     });
   });
 

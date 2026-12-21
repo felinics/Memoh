@@ -304,7 +304,7 @@ export function NotificationsPanel({ resolveCategory, resolveChannel }: Notifica
                       data-sentry-unmask=""
                       onClick={() => handleFilterChange(option.value)}
                       className={cn(
-                        'cursor-pointer rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                        'cursor-pointer rounded-full px-2.5 py-0.5 text-[12px] leading-4 font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
                         active ? 'bg-selected text-ink' : 'text-ink-3 hover:bg-hover-soft hover:text-ink',
                       )}
                     >

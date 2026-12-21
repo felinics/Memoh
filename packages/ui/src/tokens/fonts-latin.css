@@ -1,1 +1,54 @@
 @import '@fontsource-variable/inter';
+
+/* Zero-network local CJK fallback tuned to match Inter Variable line metrics before or without MiSans VF.
+   Unicode ranges cover CJK ideographs, kana, and fullwidth forms while leaving all Latin ranges to Inter. */
+@font-face {
+  font-family: 'Memoh CJK Fallback';
+  src:
+    local('PingFangSC-Regular'), local('PingFang SC Regular'), local('HiraginoSansGB-W3'), local('Hiragino Sans GB W3'),
+    local('Microsoft YaHei UI'), local('Microsoft YaHei'), local('Noto Sans CJK SC'), local('Noto Sans CJK SC Regular'),
+    local('NotoSansCJKsc-Regular');
+  font-weight: 100 449;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+@font-face {
+  font-family: 'Memoh CJK Fallback';
+  src:
+    local('PingFangSC-Medium'), local('PingFang SC Medium'), local('HiraginoSansGB-W3'), local('Hiragino Sans GB W3'),
+    local('Microsoft YaHei UI'), local('Microsoft YaHei'), local('Noto Sans CJK SC Medium'),
+    local('NotoSansCJKsc-Medium'), local('Noto Sans CJK SC');
+  font-weight: 450 549;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+@font-face {
+  font-family: 'Memoh CJK Fallback';
+  src:
+    local('PingFangSC-Semibold'), local('PingFang SC Semibold'), local('HiraginoSansGB-W6'),
+    local('Hiragino Sans GB W6'), local('Microsoft YaHei UI Bold'), local('Microsoft YaHei Bold'),
+    local('Noto Sans CJK SC Bold'), local('NotoSansCJKsc-Bold'), local('Noto Sans CJK SC');
+  font-weight: 550 900;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}

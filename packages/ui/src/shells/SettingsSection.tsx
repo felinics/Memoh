@@ -264,7 +264,7 @@ export function SectionAction({
       aria-busy={loading || undefined}
       data-loading={loading ? 'true' : undefined}
       className={cn(
-        'flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[12px] text-ink-3 outline-none hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink disabled:pointer-events-none disabled:opacity-40',
+        'flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[12px] leading-4 text-ink-3 outline-none hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink disabled:pointer-events-none disabled:opacity-40',
         className,
       )}
       {...rest}

@@ -28,6 +28,7 @@ describe('SectionAction', () => {
 
     const idleButton = screen.getByRole('button', { name: /Reset defaults/i });
     expect(actionRef.current).toBeInstanceOf(HTMLButtonElement);
+    expect(idleButton.className).toContain('leading-4');
     expect(idleButton.hasAttribute('disabled')).toBe(false);
     expect(idleButton.getAttribute('aria-busy')).toBeNull();
     expect(idleButton.getAttribute('data-loading')).toBeNull();

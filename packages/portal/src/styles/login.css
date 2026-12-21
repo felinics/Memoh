@@ -117,6 +117,10 @@
   font-size: 14px;
 }
 
+.login-scope :is(.login-primary-btn, .login-oauth-btn) {
+  line-height: 20px;
+}
+
 .login-scope :is(.login-input, .login-secret-input, .login-textarea, .login-oauth-btn, [data-slot='input-otp-slot']) {
   background: var(--login-control);
   border: 1px solid var(--login-edge);

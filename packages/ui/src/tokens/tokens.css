@@ -159,11 +159,11 @@
     font-synthesis-weight: none;
 
     --ui-font-sans:
-      'Inter Variable', 'Inter', 'MiSans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Noto Sans SC',
-      system-ui, -apple-system, sans-serif;
+      'Inter Variable', 'Inter', 'MiSans', 'Memoh CJK Fallback', 'PingFang SC', 'Hiragino Sans GB',
+      'Microsoft YaHei UI', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
     --ui-font-mono:
-      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'MiSans', 'PingFang SC',
-      'Hiragino Sans GB', 'Microsoft YaHei UI', 'Noto Sans SC', monospace;
+      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'MiSans',
+      'Memoh CJK Fallback', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Noto Sans SC', monospace;
 
     /* Layout geometry */
     --header-h: 54px;
@@ -992,11 +992,34 @@
     transition: none;
   }
 
-  /* Dialog / AlertDialog popup: symmetric center scale + fade, immediately interruptible */
+  /* Desktop modal shell viewport: floor vertical centering offset to an integer CSS pixel
+     so odd viewport heights never land the modal popup on a .5px Y coordinate. */
+  .ui-modal-viewport {
+    padding-top: calc(8px + var(--desktop-modal-inset-y, 0px));
+    padding-top: round(down, calc(8px + var(--desktop-modal-inset-y, 0px)), 1px);
+    padding-bottom: calc(8px + var(--desktop-modal-inset-y, 0px));
+  }
+  @media (width >= 40rem) {
+    .ui-modal-viewport {
+      padding-top: max(calc(24px + var(--desktop-modal-inset-y, 0px)), calc((100dvh - 760px) / 2));
+      padding-top: round(down, max(calc(24px + var(--desktop-modal-inset-y, 0px)), calc((100dvh - 760px) / 2)), 1px);
+      padding-bottom: calc(16px + var(--desktop-modal-inset-y, 0px));
+    }
+  }
+
+  /* Top-anchored dialog viewport: floor 14vh offset to an integer CSS pixel on desktop. */
+  .ui-dialog-viewport-top {
+    padding-top: max(14vh, calc(1rem + var(--desktop-modal-inset-y, 0px)));
+    padding-top: round(down, max(14vh, calc(1rem + var(--desktop-modal-inset-y, 0px))), 1px);
+  }
+
+  /* Dialog / AlertDialog popup: symmetric center scale + fade, immediately interruptible.
+     Promoting the popup layer aligns fractional flex-center coordinates without blurring 1x edges. */
   .ui-dialog-popup {
     --secondary-btn-border: var(--control-border);
     --secondary-btn-border-hover: var(--control-border-hover);
     transform-origin: center;
+    will-change: transform;
     transition:
       transform 140ms var(--ease-out-expo),
       opacity 140ms var(--ease-out-expo);
@@ -1030,7 +1053,6 @@
       transition:
         transform 300ms var(--ease-drawer),
         opacity 180ms ease;
-      will-change: transform;
     }
     .ui-dialog-popup[data-mobile-presentation='sheet'][data-starting-style] {
       opacity: 1;

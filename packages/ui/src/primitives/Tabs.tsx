@@ -91,8 +91,8 @@ export function TabsTrigger({ className, children, ref, ...rest }: TabsTriggerPr
       className={cn(
         'relative z-[1] inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap outline-none select-none disabled:pointer-events-none disabled:opacity-40 data-[disabled]:pointer-events-none data-[disabled]:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0',
         variant === 'pill'
-          ? 'h-7 rounded-full px-3 text-[13.5px] font-[450] tracking-[-0.16px] text-segment-label hover:text-segment-label-hover data-[active]:text-ink focus-visible:shadow-[0_0_0_2px_var(--segment-track),0_0_0_4px_var(--accent)]'
-          : '-mb-px h-9 px-0.5 text-[13.5px] font-medium text-ink-3 hover:text-ink data-[active]:text-ink focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-accent',
+          ? 'h-7 rounded-full px-3 text-[13.5px] leading-5 font-[450] tracking-[-0.16px] text-segment-label hover:text-segment-label-hover data-[active]:text-ink focus-visible:shadow-[0_0_0_2px_var(--segment-track),0_0_0_4px_var(--accent)]'
+          : '-mb-px h-9 px-0.5 text-[13.5px] leading-5 font-medium text-ink-3 hover:text-ink data-[active]:text-ink focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-accent',
         className,
       )}
       {...rest}
@@ -136,7 +136,7 @@ export interface SegmentedTabsProps<T extends string = string> {
 }
 
 const TAB_SIZE_CLASS: Record<SegmentedTabsSize, string> = {
-  sm: 'h-6 px-2 text-[12.5px]',
+  sm: 'h-6 px-2 text-[12.5px] leading-4',
   md: 'h-7 px-3 text-[14px] leading-5',
   lg: 'h-8 gap-1.5 px-3 text-[14px] leading-5',
 };

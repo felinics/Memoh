@@ -8,7 +8,7 @@ export const menuPanelClass =
   'menu-panel surface-neutral-scope z-50 rounded-[var(--menu-radius)] border border-menu-border bg-raised p-[var(--menu-pad)] text-ink shadow-[var(--menu-shadow)] outline-none';
 
 export const menuRowClass =
-  'menu-item flex h-[34px] max-md:min-h-[var(--phone-menu-item-min-height,44px)] w-full cursor-pointer items-center gap-2.5 px-2.5 text-left text-[14px] text-ink outline-none select-none';
+  'menu-item flex h-[34px] max-md:min-h-[var(--phone-menu-item-min-height,44px)] w-full cursor-pointer items-center gap-2.5 px-2.5 text-left text-[14px] leading-5 text-ink outline-none select-none';
 
 export const menuSeparatorClass = 'mx-2 my-[var(--menu-pad)] h-px bg-line';
 
