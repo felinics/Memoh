@@ -117,11 +117,11 @@ type WorkerConfig struct {
 	// DrainTimeout bounds graceful worker shutdown while draining active jobs.
 	DrainTimeout time.Duration `json:"drain_timeout"`
 	// CompletedJobRetentionPeriod sets how long River retains completed jobs before pruning (defaults to 24h; -1 disables pruning).
-	CompletedJobRetentionPeriod time.Duration `json:"completed_job_retention_period,omitzero"`
+	CompletedJobRetentionPeriod time.Duration `json:"completed_job_retention_period,omitzero" doc:"Go duration string for retaining completed jobs before pruning (defaults to 24h; use '-1ns' in YAML to disable pruning)"`
 	// CancelledJobRetentionPeriod sets how long River retains cancelled jobs before pruning (0 uses River default 24h; -1 disables pruning).
-	CancelledJobRetentionPeriod time.Duration `json:"cancelled_job_retention_period,omitzero"`
+	CancelledJobRetentionPeriod time.Duration `json:"cancelled_job_retention_period,omitzero" doc:"Go duration string for retaining cancelled jobs before pruning (0s uses River default 24h; use '-1ns' in YAML to disable pruning)"`
 	// DiscardedJobRetentionPeriod sets how long River retains discarded jobs before pruning (0 uses River default 7d; -1 disables pruning).
-	DiscardedJobRetentionPeriod time.Duration `json:"discarded_job_retention_period,omitzero"`
+	DiscardedJobRetentionPeriod time.Duration `json:"discarded_job_retention_period,omitzero" doc:"Go duration string for retaining discarded jobs before pruning (0s uses River default 7d; use '-1ns' in YAML to disable pruning)"`
 	// MeterProvider optionally overrides the OTel MeterProvider used by worker middleware and fanout metrics.
 	MeterProvider metric.MeterProvider `json:"-"`
 	// TracerProvider optionally overrides the OTel TracerProvider used by worker middleware.

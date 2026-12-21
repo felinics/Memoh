@@ -613,7 +613,7 @@
   "error_code_iam_tenant_forbidden": "You do not have permission to manage this team.",
   "error_code_iam_last_owner": "A team must keep at least one active owner.",
   "error_code_iam_user_inactive": "This account is currently inactive.",
-  "error_code_iam_single_tenant_mode": "This action is not available in single-tenant deployments.",
+  "error_code_iam_single_tenant_mode": "Managing multiple teams is not enabled on this instance.",
   "error_code_iam_auth_method_disabled": "This sign-in method is disabled on this server.",
   "error_code_iam_signup_invitation_invalid": "This signup invitation code is invalid or has expired.",
   "error_code_iam_tenant_invite_signup_disabled": "New-account registration via team invitations is currently disabled.",

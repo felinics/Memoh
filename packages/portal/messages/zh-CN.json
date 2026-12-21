@@ -613,7 +613,7 @@
   "error_code_iam_tenant_forbidden": "你没有权限管理此团队。",
   "error_code_iam_last_owner": "团队必须至少保留一位有效的所有者。",
   "error_code_iam_user_inactive": "该账号当前不可用。",
-  "error_code_iam_single_tenant_mode": "单租户模式下不可执行此操作。",
+  "error_code_iam_single_tenant_mode": "当前实例未开启多团队功能，无法执行此操作。",
   "error_code_iam_auth_method_disabled": "当前实例未开启该登录方式。",
   "error_code_iam_signup_invitation_invalid": "注册邀请码无效或已过期。",
   "error_code_iam_tenant_invite_signup_disabled": "当前策略不允许通过团队邀请直接注册新账号。",

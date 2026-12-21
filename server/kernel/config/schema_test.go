@@ -16,8 +16,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 )
 
-const testDurationPattern = `^(?:[+-]?0|[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$`
-
 type opaqueMapConfig struct {
 	Driver       string         `json:"driver" doc:"Active driver name"`
 	DriverConfig map[string]any `json:"driver_config,omitzero" doc:"Opaque driver-specific configuration"`
@@ -46,31 +44,35 @@ type secretItem struct {
 }
 
 type publicItem struct {
-	Name    string        `json:"name"`
-	Timeout time.Duration `json:"timeout,omitzero"`
+	Name    string            `json:"name"`
+	Timeout time.Duration     `json:"timeout,omitzero"`
+	Labels  map[string]string `json:"labels,omitzero"`
 }
 
 type hardenedLeafConfig struct {
-	BoolFalse       bool          `json:"bool_false"`
-	BoolTrue        bool          `json:"bool_true"`
-	PtrBoolNil      *bool         `json:"ptr_bool_nil,omitzero"`
-	PtrBoolFalse    *bool         `json:"ptr_bool_false,omitzero"`
-	CountZero       int           `json:"count_zero"`
-	CountPos        int32         `json:"count_pos"`
-	UnsignedZero    uint          `json:"unsigned_zero"`
-	UnsignedPos     uint64        `json:"unsigned_pos"`
-	Ratio           float64       `json:"ratio"`
-	EmptyStr        string        `json:"empty_str,omitzero"`
-	NonEmptyStr     string        `json:"non_empty_str"`
-	EmptySlice      []string      `json:"empty_slice,omitzero"`
-	NonEmptySlice   []string      `json:"non_empty_slice"`
-	ZeroDuration    time.Duration `json:"zero_duration,omitzero"`
-	NonZeroDuration time.Duration `json:"non_zero_duration" doc:"Explicit duration field"`
-	ZeroTime        time.Time     `json:"zero_time,omitzero"`
-	NonZeroTime     time.Time     `json:"non_zero_time,omitzero"`
-	Secret          config.Secret `json:"secret,omitzero"`
-	SecretItems     []secretItem  `json:"secret_items,omitzero"`
-	PublicItems     []publicItem  `json:"public_items,omitzero"`
+	BoolFalse       bool                     `json:"bool_false"`
+	BoolTrue        bool                     `json:"bool_true"`
+	PtrBoolNil      *bool                    `json:"ptr_bool_nil,omitzero"`
+	PtrBoolFalse    *bool                    `json:"ptr_bool_false,omitzero"`
+	CountZero       int                      `json:"count_zero"`
+	CountPos        int32                    `json:"count_pos"`
+	UnsignedZero    uint                     `json:"unsigned_zero"`
+	UnsignedPos     uint64                   `json:"unsigned_pos"`
+	Ratio           float64                  `json:"ratio"`
+	EmptyStr        string                   `json:"empty_str,omitzero"`
+	NonEmptyStr     string                   `json:"non_empty_str"`
+	EmptySlice      []string                 `json:"empty_slice,omitzero"`
+	NonEmptySlice   []string                 `json:"non_empty_slice"`
+	EmptyMap        map[string]string        `json:"empty_map,omitzero"`
+	NonEmptyMap     map[string]string        `json:"non_empty_map"`
+	SecretMap       map[string]config.Secret `json:"secret_map,omitzero"`
+	ZeroDuration    time.Duration            `json:"zero_duration,omitzero"`
+	NonZeroDuration time.Duration            `json:"non_zero_duration" doc:"Explicit duration field"`
+	ZeroTime        time.Time                `json:"zero_time,omitzero"`
+	NonZeroTime     time.Time                `json:"non_zero_time,omitzero"`
+	Secret          config.Secret            `json:"secret,omitzero"`
+	SecretItems     []secretItem             `json:"secret_items,omitzero"`
+	PublicItems     []publicItem             `json:"public_items,omitzero"`
 }
 
 type sharedPoolDefaults struct {
@@ -136,6 +138,149 @@ type cyclicSliceElement struct {
 
 type cyclicSliceRoot struct {
 	Nodes []*cyclicSliceElement `json:"nodes,omitzero"`
+}
+
+type cyclicMap map[string]cyclicMap
+
+type cyclicMapRoot struct {
+	Graph cyclicMap `json:"graph,omitzero"`
+}
+
+type cyclicMapElement struct {
+	Name     string                       `json:"name"`
+	Children map[string]*cyclicMapElement `json:"children,omitzero"`
+}
+
+type cyclicMapElementRoot struct {
+	Nodes map[string]*cyclicMapElement `json:"nodes,omitzero"`
+}
+
+type mixedMountPeer struct {
+	Timeout time.Duration `json:"timeout"`
+	Enabled bool          `json:"enabled"`
+}
+
+type mixedSliceMountRoot struct {
+	Primary mixedMountPeer   `json:"primary"`
+	Peers   []mixedMountPeer `json:"peers,omitzero"`
+}
+
+type mixedMapMountRoot struct {
+	Primary mixedMountPeer            `json:"primary"`
+	Peers   map[string]mixedMountPeer `json:"peers,omitzero"`
+}
+
+type offsetZeroInner struct {
+	Label string `json:"label"`
+}
+
+type offsetZeroBox struct {
+	first offsetZeroInner
+	Alias *offsetZeroInner `json:"alias,omitzero"`
+}
+
+type offsetZeroRoot struct {
+	Box   *offsetZeroBox   `json:"box,omitzero"`
+	Boxes []*offsetZeroBox `json:"boxes,omitzero"`
+}
+
+type depthDeepInner struct {
+	Shared   string `json:"shared"`
+	DeepOnly string `json:"deep_only"`
+}
+
+type depthDeepWrapper struct {
+	depthDeepInner
+}
+
+type depthShallowWrapper struct {
+	Shared int `json:"shared"`
+}
+
+type depthPriorityRoot struct {
+	depthDeepWrapper
+	depthShallowWrapper
+}
+
+type collisionLeft struct {
+	Shared   string `json:"shared"`
+	LeftOnly string `json:"left_only"`
+}
+
+type collisionRight struct {
+	Shared    int    `json:"shared"`
+	RightOnly string `json:"right_only"`
+}
+
+type collisionDeepInner struct {
+	Shared string `json:"shared"`
+}
+
+type collisionDeepWrapper struct {
+	collisionDeepInner
+}
+
+type diamondBase struct {
+	Ambiguous string `json:"ambiguous"`
+}
+
+type diamondBranchA struct {
+	diamondBase
+	BranchA string `json:"branch_a"`
+}
+
+type diamondBranchB struct {
+	diamondBase
+	BranchB string `json:"branch_b"`
+}
+
+type diamondCollisionRoot struct {
+	diamondBranchA
+	diamondBranchB
+}
+
+type untaggedSameDepth struct {
+	Title string
+}
+
+type taggedSameDepth struct {
+	Label int `json:"Title"`
+}
+
+type tagPrecedenceUntaggedFirstRoot struct {
+	untaggedSameDepth
+	taggedSameDepth
+}
+
+type tagPrecedenceTaggedFirstRoot struct {
+	taggedSameDepth
+	untaggedSameDepth
+}
+
+type diamondUntaggedBase struct {
+	Value string
+}
+
+type diamondUntaggedBranchA struct {
+	diamondUntaggedBase
+}
+
+type diamondUntaggedBranchB struct {
+	diamondUntaggedBase
+}
+
+type diamondTaggedWinner struct {
+	Num int `json:"Value"`
+}
+
+type diamondTaggedWrapper struct {
+	diamondTaggedWinner
+}
+
+type diamondWithUniqueTaggedRoot struct {
+	diamondUntaggedBranchA
+	diamondUntaggedBranchB
+	diamondTaggedWrapper
 }
 
 type offlineRejectLoader struct{}
@@ -279,13 +424,20 @@ func TestBuildJSONSchemaDocumentIDDefaultsDurationAndUnsigned(t *testing.T) {
 		NonEmptyStr:     "memoh",
 		EmptySlice:      nil,
 		NonEmptySlice:   []string{"a", "b"},
+		EmptyMap:        map[string]string{},
+		NonEmptyMap:     map[string]string{"zeta": "last", "alpha": "first"},
+		SecretMap:       map[string]config.Secret{"v1": config.NewSecret(sentinel)},
 		ZeroDuration:    0,
 		NonZeroDuration: 5 * time.Second,
 		ZeroTime:        time.Time{},
 		NonZeroTime:     time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC),
 		Secret:          config.NewSecret(sentinel),
 		SecretItems:     []secretItem{{Name: "dev", Token: config.NewSecret(sentinel)}},
-		PublicItems:     []publicItem{{Name: "primary", Timeout: 250 * time.Millisecond}},
+		PublicItems: []publicItem{{
+			Name:    "primary",
+			Timeout: 250 * time.Millisecond,
+			Labels:  map[string]string{"env": "dev", "tier": "edge"},
+		}},
 	}
 
 	doc, err := config.BuildJSONSchemaDocument(schemaID, "Hardened Leaf Config", defaults)
@@ -337,6 +489,8 @@ func TestBuildJSONSchemaDocumentIDDefaultsDurationAndUnsigned(t *testing.T) {
 		"ptr_bool_nil",
 		"empty_str",
 		"empty_slice",
+		"empty_map",
+		"secret_map",
 		"zero_duration",
 		"zero_time",
 		"secret",
@@ -352,8 +506,17 @@ func TestBuildJSONSchemaDocumentIDDefaultsDurationAndUnsigned(t *testing.T) {
 	if !reflect.DeepEqual(nonEmptySlice["default"], []any{"a", "b"}) {
 		t.Fatalf("non_empty_slice default = %#v, want [a b]", nonEmptySlice["default"])
 	}
+	nonEmptyMap := mustRawProp(t, rawProps, "non_empty_map")
+	wantMapDefault := map[string]any{"alpha": "first", "zeta": "last"}
+	if !reflect.DeepEqual(nonEmptyMap["default"], wantMapDefault) {
+		t.Fatalf("non_empty_map default = %#v, want %#v", nonEmptyMap["default"], wantMapDefault)
+	}
 	publicItems := mustRawProp(t, rawProps, "public_items")
-	wantPublicItems := []any{map[string]any{"name": "primary", "timeout": "250ms"}}
+	wantPublicItems := []any{map[string]any{
+		"name":    "primary",
+		"timeout": "250ms",
+		"labels":  map[string]any{"env": "dev", "tier": "edge"},
+	}}
 	if !reflect.DeepEqual(publicItems["default"], wantPublicItems) {
 		t.Fatalf("public_items default = %#v, want %#v", publicItems["default"], wantPublicItems)
 	}
@@ -374,8 +537,9 @@ func TestBuildJSONSchemaDocumentIDDefaultsDurationAndUnsigned(t *testing.T) {
 
 	for _, fieldName := range []string{"zero_duration", "non_zero_duration"} {
 		prop := mustRawProp(t, rawProps, fieldName)
-		if prop["pattern"] != testDurationPattern {
-			t.Fatalf("duration property %q pattern = %v, want %q", fieldName, prop["pattern"], testDurationPattern)
+		pattern, ok := prop["pattern"].(string)
+		if !ok || pattern == "" {
+			t.Fatalf("duration property %q missing non-empty pattern, got %#v", fieldName, prop["pattern"])
 		}
 		if !reflect.DeepEqual(prop["examples"], []any{"5s", "250ms"}) {
 			t.Fatalf("duration property %q examples = %#v, want [5s 250ms]", fieldName, prop["examples"])
@@ -391,7 +555,7 @@ func TestBuildJSONSchemaDocumentIDDefaultsDurationAndUnsigned(t *testing.T) {
 	}
 
 	for _, validDur := range []string{
-		"0", "+0", "-0",
+		"0", "+0", "-0", "-1ns",
 		".5s", "-.5s", "+.5s", "1.s", "1h.5m", "+5s", "-5s",
 		"5s", "250ms", "1h30m", "500us", "500µs", "500μs", "1.5s",
 	} {
@@ -402,7 +566,7 @@ func TestBuildJSONSchemaDocumentIDDefaultsDurationAndUnsigned(t *testing.T) {
 			t.Fatalf("expected valid duration %q to pass schema validation, got %v", validDur, err)
 		}
 	}
-	for _, invalidDur := range []string{"", ".", ".s", "+.s", "-.s", "00", "5", "5秒", "30d", "abc"} {
+	for _, invalidDur := range []string{"", ".", ".s", "+.s", "-.s", "00", "5", "-1", "5秒", "30d", "abc"} {
 		if _, parseErr := time.ParseDuration(invalidDur); parseErr == nil {
 			t.Fatalf("sanity check: time.ParseDuration(%q) unexpectedly succeeded", invalidDur)
 		}
@@ -568,6 +732,320 @@ func TestBuildJSONSchemaDocumentNilPointerStructConflictAndShadowing(t *testing.
 		}
 		if doc.Properties["nodes"].Default != nil {
 			t.Fatalf("cyclic slice must omit default safely, got %#v", doc.Properties["nodes"].Default)
+		}
+	})
+
+	t.Run("cyclic_map_value_terminates_and_omits_default", func(t *testing.T) {
+		t.Parallel()
+		node := &cyclicMapElement{Name: "loop"}
+		node.Children = map[string]*cyclicMapElement{"self": node}
+		doc, err := config.BuildJSONSchemaDocument("", "Cyclic Map Value", cyclicMapElementRoot{
+			Nodes: map[string]*cyclicMapElement{"root": node},
+		})
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		if doc.Properties["nodes"].Default != nil {
+			t.Fatalf("cyclic map value must omit default safely, got %#v", doc.Properties["nodes"].Default)
+		}
+	})
+
+	t.Run("recursive_map_type_returns_error_without_overflow", func(t *testing.T) {
+		t.Parallel()
+		g := make(cyclicMap)
+		g["self"] = g
+		if _, err := config.BuildJSONSchemaDocument("", "Recursive Map Type", cyclicMapRoot{Graph: g}); err == nil {
+			t.Fatal("expected recursive non-struct map type to return error")
+		}
+	})
+}
+
+func TestBuildJSONSchemaDocumentSchemaIDValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		id   string
+	}{
+		{name: "whitespace_only", id: "   "},
+		{name: "leading_space", id: " https://example.com/a.schema.json"},
+		{name: "embedded_space", id: "https://example.com/a b.schema.json"},
+		{name: "control_newline", id: "https://example.com/a\n.schema.json"},
+		{name: "fragment", id: "https://example.com/a.schema.json#defs"},
+		{name: "empty_fragment", id: "https://example.com/a.schema.json#"},
+		{name: "bare_hash", id: "#"},
+		{name: "malformed_scheme", id: "://invalid"},
+		{name: "malformed_ipv6", id: "https://[::1/a.json"},
+		{name: "empty_authority", id: "https://"},
+		{name: "query_only", id: "?version=1"},
+	} {
+		t.Run("rejects_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := config.BuildJSONSchemaDocument(tc.id, "Bad ID", sampleCfg{}); err == nil {
+				t.Fatalf("BuildJSONSchemaDocument(%q) unexpectedly succeeded", tc.id)
+			}
+		})
+	}
+
+	for _, validID := range []string{
+		"",
+		"https://example.com/schemas/sample.schema.json",
+		"schemas/sample.schema.json",
+		"urn:memoh:config:sample",
+	} {
+		t.Run("accepts_"+validID, func(t *testing.T) {
+			t.Parallel()
+			doc, err := config.BuildJSONSchemaDocument(validID, "Valid ID", sampleCfg{})
+			if err != nil {
+				t.Fatalf("BuildJSONSchemaDocument(%q) failed: %v", validID, err)
+			}
+			if doc.ID != validID {
+				t.Fatalf("doc.ID = %q, want %q", doc.ID, validID)
+			}
+		})
+	}
+}
+
+func TestBuildJSONSchemaDocumentDirectAndCollectionMixedMount(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name           string
+		peers          []mixedMountPeer
+		wantSliceDef   bool
+		wantFirstTimer string
+	}{
+		{
+			name:         "nil_slice",
+			peers:        nil,
+			wantSliceDef: false,
+		},
+		{
+			name:           "differing_slice_element",
+			peers:          []mixedMountPeer{{Timeout: 10 * time.Second, Enabled: false}},
+			wantSliceDef:   true,
+			wantFirstTimer: "10s",
+		},
+		{
+			name:           "same_value_slice_element",
+			peers:          []mixedMountPeer{{Timeout: 5 * time.Second, Enabled: true}},
+			wantSliceDef:   true,
+			wantFirstTimer: "5s",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc, err := config.BuildJSONSchemaDocument("", "Mixed Slice Mount", mixedSliceMountRoot{
+				Primary: mixedMountPeer{Timeout: 5 * time.Second, Enabled: true},
+				Peers:   tc.peers,
+			})
+			if err != nil {
+				t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+			}
+			peerDefName := strings.TrimPrefix(doc.Properties["primary"].Ref, "#/$defs/")
+			peerProps := doc.Defs[peerDefName].Properties
+			for _, fieldName := range []string{"timeout", "enabled"} {
+				if peerProps[fieldName].Default != nil {
+					t.Fatalf("shared %s.%s must omit default when also mounted in slice, got %#v", peerDefName, fieldName, peerProps[fieldName].Default)
+				}
+			}
+			if !tc.wantSliceDef {
+				if doc.Properties["peers"].Default != nil {
+					t.Fatalf("nil peers slice must omit default, got %#v", doc.Properties["peers"].Default)
+				}
+				return
+			}
+			sliceDef, ok := doc.Properties["peers"].Default.([]any)
+			if !ok || len(sliceDef) != 1 {
+				t.Fatalf("expected 1-item peers default, got %#v", doc.Properties["peers"].Default)
+			}
+			firstItem, _ := sliceDef[0].(map[string]any)
+			if firstItem["timeout"] != tc.wantFirstTimer {
+				t.Fatalf("peers default[0].timeout = %#v, want %q", firstItem["timeout"], tc.wantFirstTimer)
+			}
+		})
+	}
+
+	t.Run("direct_and_map_mixed_mount", func(t *testing.T) {
+		t.Parallel()
+		doc, err := config.BuildJSONSchemaDocument("", "Mixed Map Mount", mixedMapMountRoot{
+			Primary: mixedMountPeer{Timeout: 5 * time.Second, Enabled: true},
+			Peers: map[string]mixedMountPeer{
+				"eu": {Timeout: 10 * time.Second, Enabled: false},
+			},
+		})
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		peerDefName := strings.TrimPrefix(doc.Properties["primary"].Ref, "#/$defs/")
+		peerProps := doc.Defs[peerDefName].Properties
+		for _, fieldName := range []string{"timeout", "enabled"} {
+			if peerProps[fieldName].Default != nil {
+				t.Fatalf("shared %s.%s must omit default when also mounted in map, got %#v", peerDefName, fieldName, peerProps[fieldName].Default)
+			}
+		}
+		wantMap := map[string]any{"eu": map[string]any{"timeout": "10s", "enabled": false}}
+		if !reflect.DeepEqual(doc.Properties["peers"].Default, wantMap) {
+			t.Fatalf("peers map default = %#v, want %#v", doc.Properties["peers"].Default, wantMap)
+		}
+	})
+}
+
+func TestBuildJSONSchemaDocumentOffsetZeroPointerNotFalseCycle(t *testing.T) {
+	t.Parallel()
+
+	box := &offsetZeroBox{first: offsetZeroInner{Label: "offset-zero-ok"}}
+	box.Alias = &box.first
+
+	doc, err := config.BuildJSONSchemaDocument("", "Offset Zero", offsetZeroRoot{
+		Box:   box,
+		Boxes: []*offsetZeroBox{box},
+	})
+	if err != nil {
+		t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+	}
+
+	boxDefName := strings.TrimPrefix(doc.Properties["box"].Ref, "#/$defs/")
+	innerDefName := strings.TrimPrefix(doc.Defs[boxDefName].Properties["alias"].Ref, "#/$defs/")
+	if got := doc.Defs[innerDefName].Properties["label"].Default; got != nil {
+		// Box is also mounted via Boxes []*offsetZeroBox, so $defs leaf omits default;
+		// verify the slice element itself did NOT drop the offset-zero Alias pointer.
+		t.Fatalf("expected mixed direct+slice mount to omit $defs leaf default, got %#v", got)
+	}
+	wantBoxes := []any{map[string]any{"alias": map[string]any{"label": "offset-zero-ok"}}}
+	if !reflect.DeepEqual(doc.Properties["boxes"].Default, wantBoxes) {
+		t.Fatalf("offset-zero pointer inside slice element was falsely flagged as cycle: got %#v, want %#v", doc.Properties["boxes"].Default, wantBoxes)
+	}
+
+	// Direct-only mount (without Boxes) must preserve offsetZeroInner.label default via Alias.
+	directDoc, err := config.BuildJSONSchemaDocument("", "Offset Zero Direct", struct {
+		Box *offsetZeroBox `json:"box"`
+	}{Box: box})
+	if err != nil {
+		t.Fatalf("BuildJSONSchemaDocument(direct) failed: %v", err)
+	}
+	directBoxDef := strings.TrimPrefix(directDoc.Properties["box"].Ref, "#/$defs/")
+	directInnerDef := strings.TrimPrefix(directDoc.Defs[directBoxDef].Properties["alias"].Ref, "#/$defs/")
+	if got := directDoc.Defs[directInnerDef].Properties["label"].Default; got != "offset-zero-ok" {
+		t.Fatalf("direct offset-zero pointer default = %#v, want %q", got, "offset-zero-ok")
+	}
+}
+
+func TestBuildJSONSchemaDocumentEmbeddedDepthPriorityShadowing(t *testing.T) {
+	t.Parallel()
+
+	var defaults depthPriorityRoot
+	defaults.depthDeepInner.Shared = "deep-shadowed"
+	defaults.DeepOnly = "kept-deep"
+	defaults.Shared = 42
+
+	doc, err := config.BuildJSONSchemaDocument("", "Depth Priority", defaults)
+	if err != nil {
+		t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+	}
+	sharedProp := doc.Properties["shared"]
+	if sharedProp == nil || sharedProp.Type != "integer" || sharedProp.Default != int64(42) {
+		t.Fatalf("shallower embedded field must shadow deeper embedded field: got %+v", sharedProp)
+	}
+	deepProp := doc.Properties["deep_only"]
+	if deepProp == nil || deepProp.Type != "string" || deepProp.Default != "kept-deep" {
+		t.Fatalf("non-shadowed deeper embedded field must remain promoted: got %+v", deepProp)
+	}
+}
+
+func TestBuildJSONSchemaDocumentSameDepthDominantFieldRules(t *testing.T) {
+	t.Parallel()
+
+	t.Run("same_depth_collision_cancels_out_and_blocks_deeper_field", func(t *testing.T) {
+		t.Parallel()
+		rootType := reflect.StructOf([]reflect.StructField{
+			{Name: "CollisionLeft", Type: reflect.TypeFor[collisionLeft](), Anonymous: true},
+			{Name: "CollisionRight", Type: reflect.TypeFor[collisionRight](), Anonymous: true},
+			{Name: "CollisionDeepWrapper", Type: reflect.TypeFor[collisionDeepWrapper](), Anonymous: true},
+		})
+		rootVal := reflect.New(rootType).Elem()
+		var deepWrap collisionDeepWrapper
+		deepWrap.Shared = "deep-must-not-resurrect"
+		rootVal.Field(0).Set(reflect.ValueOf(collisionLeft{Shared: "left", LeftOnly: "only-left"}))
+		rootVal.Field(1).Set(reflect.ValueOf(collisionRight{Shared: 7, RightOnly: "only-right"}))
+		rootVal.Field(2).Set(reflect.ValueOf(deepWrap))
+
+		doc, err := config.BuildJSONSchemaDocument("", "Same Depth Collision", rootVal.Interface())
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		if prop, exists := doc.Properties["shared"]; exists {
+			t.Fatalf("colliding same-depth field must cancel out without falling back to deeper level, got %+v", prop)
+		}
+		if prop := doc.Properties["left_only"]; prop == nil || prop.Default != "only-left" {
+			t.Fatalf("non-colliding left_only must remain promoted, got %+v", prop)
+		}
+		if prop := doc.Properties["right_only"]; prop == nil || prop.Default != "only-right" {
+			t.Fatalf("non-colliding right_only must remain promoted, got %+v", prop)
+		}
+	})
+
+	t.Run("diamond_embedding_at_same_depth_cancels_ambiguous_fields", func(t *testing.T) {
+		t.Parallel()
+		var defaults diamondCollisionRoot
+		defaults.diamondBranchA.Ambiguous = "from-a"
+		defaults.diamondBranchB.Ambiguous = "from-b"
+		defaults.BranchA = "a"
+		defaults.BranchB = "b"
+
+		doc, err := config.BuildJSONSchemaDocument("", "Diamond Collision", defaults)
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		if prop, exists := doc.Properties["ambiguous"]; exists {
+			t.Fatalf("diamond-embedded field at same depth must cancel out, got %+v", prop)
+		}
+		if prop := doc.Properties["branch_a"]; prop == nil || prop.Default != "a" {
+			t.Fatalf("unique branch_a must remain promoted, got %+v", prop)
+		}
+		if prop := doc.Properties["branch_b"]; prop == nil || prop.Default != "b" {
+			t.Fatalf("unique branch_b must remain promoted, got %+v", prop)
+		}
+	})
+
+	t.Run("explicit_json_tag_beats_untagged_field_at_same_depth", func(t *testing.T) {
+		t.Parallel()
+		var untaggedFirst tagPrecedenceUntaggedFirstRoot
+		untaggedFirst.Title = "untagged"
+		untaggedFirst.Label = 99
+		docA, err := config.BuildJSONSchemaDocument("", "Untagged First", untaggedFirst)
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument(untaggedFirst) failed: %v", err)
+		}
+		if prop := docA.Properties["Title"]; prop == nil || prop.Type != "integer" || prop.Default != int64(99) {
+			t.Fatalf("explicit json tag must beat untagged field declared earlier, got %+v", prop)
+		}
+
+		var taggedFirst tagPrecedenceTaggedFirstRoot
+		taggedFirst.Title = "untagged"
+		taggedFirst.Label = 88
+		docB, err := config.BuildJSONSchemaDocument("", "Tagged First", taggedFirst)
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument(taggedFirst) failed: %v", err)
+		}
+		if prop := docB.Properties["Title"]; prop == nil || prop.Type != "integer" || prop.Default != int64(88) {
+			t.Fatalf("explicit json tag must beat untagged field declared later, got %+v", prop)
+		}
+	})
+
+	t.Run("unique_explicit_tag_beats_diamond_untagged_at_same_depth", func(t *testing.T) {
+		t.Parallel()
+		var defaults diamondWithUniqueTaggedRoot
+		defaults.diamondUntaggedBranchA.Value = "a"
+		defaults.diamondUntaggedBranchB.Value = "b"
+		defaults.Num = 123
+
+		doc, err := config.BuildJSONSchemaDocument("", "Diamond Plus Unique Tag", defaults)
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		if prop := doc.Properties["Value"]; prop == nil || prop.Type != "integer" || prop.Default != int64(123) {
+			t.Fatalf("unique explicit json tag must beat untagged diamond at same depth, got %+v", prop)
 		}
 	})
 }

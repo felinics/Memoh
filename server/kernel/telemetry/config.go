@@ -75,9 +75,9 @@ type Config struct {
 	// InstanceID overrides the unique service instance identifier reported to OpenTelemetry.
 	InstanceID string `json:"instance_id,omitzero"`
 	// LogLevel sets the minimum structured log level (debug, info, warn, or error).
-	LogLevel string `json:"log_level"`
+	LogLevel string `json:"log_level" doc:"Minimum structured log level (debug, info, warn, or error)" schema:"enum=debug|info|warn|error"`
 	// LogFormat selects the structured log encoder (json or text).
-	LogFormat string `json:"log_format"`
+	LogFormat string `json:"log_format" doc:"Structured log encoder format (json or text)" schema:"enum=json|text"`
 	// AddSource includes caller file and line metadata in emitted log records.
 	AddSource bool `json:"add_source,omitzero"`
 	// OTLPEndpoint specifies the base OTLP HTTP collector endpoint when telemetry export is enabled.

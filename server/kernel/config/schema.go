@@ -4,9 +4,8 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
-	"math"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -79,48 +79,53 @@ type JSONSchema struct {
 	Defs map[string]*JSONSchema `json:"$defs,omitempty"`
 }
 
-type fieldDefaultKey struct {
-	owner reflect.Type
-	name  string
+type resolvedStructField struct {
+	field     reflect.StructField
+	owner     reflect.Type
+	jsonName  string
+	omitEmpty bool
+	omitZero  bool
+	index     []int
 }
 
-type fieldDefaultCandidate struct {
-	hasValue bool
-	value    any
+type structWalkNode struct {
+	typ   reflect.Type
+	index []int
 }
 
-type observedDefault struct {
-	seen     bool
-	conflict bool
-	hasValue bool
-	value    any
-	encoded  string
+type fieldCandidate struct {
+	resolved  resolvedStructField
+	tagged    bool
+	ambiguous bool
 }
 
-type structChild struct {
-	typ reflect.Type
-	val reflect.Value
-	ptr uintptr
-}
-
-type instanceEntry struct {
-	isStruct     bool
-	absentStruct reflect.Type
-	child        structChild
-	cand         fieldDefaultCandidate
+type structLevelState struct {
+	visited    map[reflect.Type]bool
+	seenNames  map[string]bool
+	candidates map[string][]fieldCandidate
+	names      []string
+	next       []structWalkNode
+	nextCount  map[reflect.Type]int
 }
 
 type schemaBuilder struct {
 	defs         map[string]*JSONSchema
 	building     map[reflect.Type]bool
+	inlineStack  map[reflect.Type]bool
 	typeDefNames map[reflect.Type]string
 	defaults     map[fieldDefaultKey]*observedDefault
+	absentSeen   map[reflect.Type]bool
 }
 
 // BuildJSONSchemaDocument reflects defaults into a complete Draft 2020-12 JSONSchema document
 // and derives non-secret field defaults from the provided default configuration struct instance.
+// When id is non-empty, it must be a valid fragment-free URI reference without whitespace.
 func BuildJSONSchemaDocument(id, title string, defaults any) (*JSONSchema, error) {
-	rootVal, err := unwrapStructValue(defaults)
+	validatedID, err := validateSchemaID(id)
+	if err != nil {
+		return nil, err
+	}
+	rootVal, rootKeys, err := unwrapStructValue(defaults)
 	if err != nil {
 		return nil, err
 	}
@@ -129,21 +134,27 @@ func BuildJSONSchemaDocument(id, title string, defaults any) (*JSONSchema, error
 	b := &schemaBuilder{
 		defs:         make(map[string]*JSONSchema),
 		building:     make(map[reflect.Type]bool),
+		inlineStack:  make(map[reflect.Type]bool),
 		typeDefNames: make(map[reflect.Type]string),
 		defaults:     make(map[fieldDefaultKey]*observedDefault),
+		absentSeen:   make(map[reflect.Type]bool),
 	}
 	b.assignDefNames(rootType)
-	if collectErr := b.collectStructDefaults(rootType, rootVal, make(map[uintptr]bool)); collectErr != nil {
+	visiting := make(map[visitKey]bool, len(rootKeys))
+	for _, key := range rootKeys {
+		visiting[key] = true
+	}
+	if collectErr := b.collectStructDefaults(rootType, rootVal, visiting); collectErr != nil {
 		return nil, collectErr
 	}
-	props, err := b.buildStructProperties(rootType, rootType)
+	props, err := b.buildStructProperties(rootType)
 	if err != nil {
 		return nil, err
 	}
 
 	doc := &JSONSchema{
 		Schema:               draft202012URI,
-		ID:                   strings.TrimSpace(id),
+		ID:                   validatedID,
 		Title:                title,
 		Type:                 schemaTypeObject,
 		AdditionalProperties: false,
@@ -183,173 +194,40 @@ func WriteJSONSchemaFile(dir, filename, id, title string, defaults any) error {
 	return nil
 }
 
-func (b *schemaBuilder) collectStructDefaults(ownerType reflect.Type, structVal reflect.Value, visiting map[uintptr]bool) error {
-	entries := make(map[string]instanceEntry)
-	collectInstanceEntries(structVal, entries, visiting)
-
-	for name, entry := range entries {
-		if entry.isStruct {
-			if entry.absentStruct != nil {
-				if err := b.collectAbsentStructDefaults(entry.absentStruct, make(map[reflect.Type]bool)); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := b.collectChildStructDefaults(entry.child, visiting); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := b.recordDefault(fieldDefaultKey{owner: ownerType, name: name}, entry.cand); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (b *schemaBuilder) collectAbsentStructDefaults(ownerType reflect.Type, seen map[reflect.Type]bool) error {
-	if ownerType == nil || seen[ownerType] {
-		return nil
-	}
-	seen[ownerType] = true
-
-	entries := make(map[string]instanceEntry)
-	collectAbsentStructEntries(ownerType, entries, make(map[reflect.Type]bool))
-	for name, entry := range entries {
-		if entry.isStruct {
-			if err := b.collectAbsentStructDefaults(entry.absentStruct, seen); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := b.recordDefault(fieldDefaultKey{owner: ownerType, name: name}, fieldDefaultCandidate{}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (b *schemaBuilder) collectChildStructDefaults(child structChild, visiting map[uintptr]bool) error {
-	if child.ptr != 0 {
-		if visiting[child.ptr] {
-			return nil
-		}
-		visiting[child.ptr] = true
-		defer delete(visiting, child.ptr)
-	}
-	return b.collectStructDefaults(child.typ, child.val, visiting)
-}
-
-func (b *schemaBuilder) recordDefault(key fieldDefaultKey, cand fieldDefaultCandidate) error {
-	encoded := ""
-	if cand.hasValue {
-		raw, err := json.Marshal(cand.value, json.Deterministic(true))
-		if err != nil {
-			return fmt.Errorf("encode default for %s.%s: %w", key.owner.Name(), key.name, err)
-		}
-		encoded = string(raw)
-	}
-
-	obs, exists := b.defaults[key]
-	if !exists {
-		b.defaults[key] = &observedDefault{
-			seen:     true,
-			hasValue: cand.hasValue,
-			value:    cand.value,
-			encoded:  encoded,
-		}
-		return nil
-	}
-	if obs.conflict {
-		return nil
-	}
-	if obs.hasValue != cand.hasValue || obs.encoded != encoded {
-		obs.conflict = true
-		obs.hasValue = false
-		obs.value = nil
-		obs.encoded = ""
-	}
-	return nil
-}
-
-func (b *schemaBuilder) lookupDefault(ownerType reflect.Type, jsonName string) (any, bool) {
-	obs, ok := b.defaults[fieldDefaultKey{owner: ownerType, name: jsonName}]
-	if !ok || !obs.seen || obs.conflict || !obs.hasValue {
-		return nil, false
-	}
-	return obs.value, true
-}
-
-func (b *schemaBuilder) buildStructProperties(ownerType, structType reflect.Type) (map[string]*JSONSchema, error) {
-	props := make(map[string]*JSONSchema)
-	for field := range structType.Fields() {
-		rawJSONTag := field.Tag.Get(tagJSON)
-		if rawJSONTag == "-" {
-			continue
-		}
-		jsonName, _, _ := strings.Cut(rawJSONTag, ",")
-		jsonName = strings.TrimSpace(jsonName)
-
-		if handled, err := b.mergeEmbeddedProperties(ownerType, field, jsonName, props); err != nil {
-			return nil, err
-		} else if handled {
-			continue
-		}
-		if !field.IsExported() {
-			continue
-		}
-
-		if jsonName == "" {
-			jsonName = field.Name
-		}
-
-		propSchema, err := b.buildFieldSchema(ownerType, structType, field, jsonName)
+func (b *schemaBuilder) buildStructProperties(structType reflect.Type) (map[string]*JSONSchema, error) {
+	fields := resolveStructFields(structType)
+	props := make(map[string]*JSONSchema, len(fields))
+	for _, rf := range fields {
+		propSchema, err := b.buildFieldSchema(structType, rf)
 		if err != nil {
 			return nil, err
 		}
-		props[jsonName] = propSchema
+		props[rf.jsonName] = propSchema
 	}
 	return props, nil
 }
 
-func (b *schemaBuilder) mergeEmbeddedProperties(ownerType reflect.Type, field reflect.StructField, jsonName string, props map[string]*JSONSchema) (bool, error) {
-	if !isEmbeddedStructField(field, jsonName) {
-		return false, nil
-	}
-	ft := unwrapPointers(field.Type)
-	embeddedProps, err := b.buildStructProperties(ownerType, ft)
+func (b *schemaBuilder) buildFieldSchema(ownerType reflect.Type, rf resolvedStructField) (*JSONSchema, error) {
+	propSchema, err := b.buildType(rf.field.Type)
 	if err != nil {
-		return false, err
-	}
-	for k, v := range embeddedProps {
-		if _, exists := props[k]; !exists {
-			props[k] = v
-		}
-	}
-	return true, nil
-}
-
-func (b *schemaBuilder) buildFieldSchema(ownerType, structType reflect.Type, field reflect.StructField, jsonName string) (*JSONSchema, error) {
-	propSchema, err := b.buildType(field.Type)
-	if err != nil {
-		return nil, fmt.Errorf("field %s.%s: %w", structType.Name(), field.Name, err)
+		return nil, fmt.Errorf("field %s.%s: %w", rf.owner.Name(), rf.field.Name, err)
 	}
 	propCopy := *propSchema
-	if doc := strings.TrimSpace(field.Tag.Get(tagDoc)); doc != "" {
+	if doc := strings.TrimSpace(rf.field.Tag.Get(tagDoc)); doc != "" {
 		propCopy.Description = doc
 	}
-	if tag, ok := field.Tag.Lookup(tagSchema); ok {
+	if tag, ok := rf.field.Tag.Lookup(tagSchema); ok {
 		values, found := strings.CutPrefix(tag, schemaEnumPrefix)
-		if !found || unwrapPointers(field.Type).Kind() != reflect.String {
-			return nil, fmt.Errorf("field %s.%s: schema tag must declare a string enum", structType.Name(), field.Name)
+		if !found || unwrapPointers(rf.field.Type).Kind() != reflect.String {
+			return nil, fmt.Errorf("field %s.%s: schema tag must declare a string enum", rf.owner.Name(), rf.field.Name)
 		}
 		propCopy.Enum = strings.Split(values, "|")
 		if slices.Contains(propCopy.Enum, "") {
-			return nil, fmt.Errorf("field %s.%s: schema enum contains an empty value", structType.Name(), field.Name)
+			return nil, fmt.Errorf("field %s.%s: schema enum contains an empty value", rf.owner.Name(), rf.field.Name)
 		}
 	}
-	if !propCopy.WriteOnly && propCopy.Ref == "" && !containsSecretType(field.Type, make(map[reflect.Type]bool)) {
-		if defVal, ok := b.lookupDefault(ownerType, jsonName); ok {
+	if !propCopy.WriteOnly && propCopy.Ref == "" && !containsSecretType(rf.field.Type, make(map[reflect.Type]bool)) {
+		if defVal, ok := b.lookupDefault(ownerType, rf.jsonName); ok {
 			propCopy.Default = defVal
 		}
 	}
@@ -398,7 +276,12 @@ func (b *schemaBuilder) buildType(t reflect.Type) (*JSONSchema, error) {
 func (b *schemaBuilder) buildCompositeType(t reflect.Type) (*JSONSchema, error) {
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
+		if b.inlineStack[t] {
+			return nil, fmt.Errorf("unsupported recursive collection type %v", t)
+		}
+		b.inlineStack[t] = true
 		elemSchema, err := b.buildType(t.Elem())
+		delete(b.inlineStack, t)
 		if err != nil {
 			return nil, err
 		}
@@ -410,7 +293,12 @@ func (b *schemaBuilder) buildCompositeType(t reflect.Type) (*JSONSchema, error) 
 		if unwrapPointers(t.Key()).Kind() != reflect.String {
 			return nil, fmt.Errorf("unsupported map key kind %s", t.Key().Kind())
 		}
+		if b.inlineStack[t] {
+			return nil, fmt.Errorf("unsupported recursive map type %v", t)
+		}
+		b.inlineStack[t] = true
 		valSchema, err := b.buildType(t.Elem())
+		delete(b.inlineStack, t)
 		if err != nil {
 			return nil, err
 		}
@@ -427,7 +315,7 @@ func (b *schemaBuilder) buildCompositeType(t reflect.Type) (*JSONSchema, error) 
 
 func (b *schemaBuilder) buildStructSchema(t reflect.Type) (*JSONSchema, error) {
 	if t.Name() == "" {
-		props, err := b.buildStructProperties(t, t)
+		props, err := b.buildStructProperties(t)
 		if err != nil {
 			return nil, err
 		}
@@ -441,7 +329,10 @@ func (b *schemaBuilder) buildStructSchema(t reflect.Type) (*JSONSchema, error) {
 	defName := b.defName(t)
 	if _, exists := b.defs[defName]; !exists && !b.building[t] {
 		b.building[t] = true
-		props, err := b.buildStructProperties(t, t)
+		prevInline := b.inlineStack
+		b.inlineStack = make(map[reflect.Type]bool)
+		props, err := b.buildStructProperties(t)
+		b.inlineStack = prevInline
 		delete(b.building, t)
 		if err != nil {
 			return nil, err
@@ -514,372 +405,185 @@ func (b *schemaBuilder) disambiguateGroup(base string, group []reflect.Type, use
 	}
 }
 
-func unwrapStructValue(defaults any) (reflect.Value, error) {
-	if defaults == nil {
-		return reflect.Value{}, errors.New("root config defaults must be a non-nil struct")
+func validateSchemaID(id string) (string, error) {
+	if id == "" {
+		return "", nil
 	}
-	v := reflect.ValueOf(defaults)
-	for v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return reflect.Value{}, fmt.Errorf("root config defaults must be a non-nil struct, got nil %v", v.Type())
-		}
-		v = v.Elem()
+	if strings.ContainsFunc(id, isSpaceOrControl) {
+		return "", fmt.Errorf("schema $id %q must not contain whitespace or control characters", id)
 	}
-	if v.Kind() != reflect.Struct {
-		return reflect.Value{}, fmt.Errorf("root config defaults must be a struct, got %v", v.Type())
+	if strings.ContainsRune(id, '#') {
+		return "", fmt.Errorf("schema $id %q must not contain a fragment", id)
 	}
-	return v, nil
+	parsed, err := url.Parse(id)
+	if err != nil {
+		return "", fmt.Errorf("invalid schema $id %q: %w", id, err)
+	}
+	if parsed.Scheme != "" && parsed.Host == "" && parsed.Path == "" && parsed.Opaque == "" {
+		return "", fmt.Errorf("invalid schema $id %q: missing authority or path", id)
+	}
+	if parsed.Scheme == "" && parsed.Host == "" && parsed.Path == "" {
+		return "", fmt.Errorf("invalid schema $id %q: missing URI path", id)
+	}
+	return id, nil
 }
 
-func collectInstanceEntries(structVal reflect.Value, entries map[string]instanceEntry, visiting map[uintptr]bool) {
-	structType := structVal.Type()
-	for i := range structType.NumField() {
-		field := structType.Field(i)
-		rawJSONTag := field.Tag.Get(tagJSON)
+func isSpaceOrControl(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r)
+}
+
+// resolveStructFields flattens exported JSON-tagged struct fields in breadth-first order
+// following Go encoding/json dominant-field rules: shallower fields shadow deeper ones,
+// explicit JSON tags beat untagged fields at the same depth, and remaining same-depth
+// collisions or diamond embeddings cancel out without falling back to deeper fields.
+func resolveStructFields(rootType reflect.Type) []resolvedStructField {
+	visited := make(map[reflect.Type]bool)
+	seenNames := make(map[string]bool)
+	var fields []resolvedStructField
+	current := []structWalkNode{{typ: rootType}}
+	currentCount := map[reflect.Type]int{rootType: 1}
+
+	for len(current) > 0 {
+		state := &structLevelState{
+			visited:    visited,
+			seenNames:  seenNames,
+			candidates: make(map[string][]fieldCandidate),
+			nextCount:  make(map[reflect.Type]int),
+		}
+		for _, node := range current {
+			if node.typ == nil || visited[node.typ] {
+				continue
+			}
+			visited[node.typ] = true
+			collectStructNodeFields(node, currentCount[node.typ], state)
+		}
+		for _, name := range state.names {
+			seenNames[name] = true
+			if winner, ok := resolveDominantCandidate(state.candidates[name]); ok {
+				fields = append(fields, winner)
+			}
+		}
+		current = state.next
+		currentCount = state.nextCount
+	}
+	return fields
+}
+
+func collectStructNodeFields(node structWalkNode, nodeCount int, state *structLevelState) {
+	for i := range node.typ.NumField() {
+		sf := node.typ.Field(i)
+		rawJSONTag := sf.Tag.Get(tagJSON)
 		if rawJSONTag == "-" {
 			continue
 		}
-		jsonName, _, _ := strings.Cut(rawJSONTag, ",")
-		jsonName = strings.TrimSpace(jsonName)
+		rawName, opts, _ := strings.Cut(rawJSONTag, ",")
+		jsonName := strings.TrimSpace(rawName)
+		idxPath := appendFieldIndex(node.index, i)
 
-		if isEmbeddedStructField(field, jsonName) {
-			mergeEmbeddedEntries(field.Type, structVal.Field(i), entries, visiting)
+		if isEmbeddedStructField(sf, jsonName) {
+			enqueueEmbeddedType(unwrapPointers(sf.Type), idxPath, nodeCount, state)
 			continue
 		}
-		if !field.IsExported() {
+		if !sf.IsExported() {
 			continue
 		}
+		tagged := jsonName != ""
 		if jsonName == "" {
-			jsonName = field.Name
+			jsonName = sf.Name
 		}
-		setDirectEntry(entries, jsonName, field.Type, structVal.Field(i))
+		if state.seenNames[jsonName] {
+			continue
+		}
+		if _, exists := state.candidates[jsonName]; !exists {
+			state.names = append(state.names, jsonName)
+		}
+		omitEmpty, omitZero := parseOmitTagOptions(opts)
+		state.candidates[jsonName] = append(state.candidates[jsonName], fieldCandidate{
+			resolved: resolvedStructField{
+				field:     sf,
+				owner:     node.typ,
+				jsonName:  jsonName,
+				omitEmpty: omitEmpty,
+				omitZero:  omitZero,
+				index:     idxPath,
+			},
+			tagged:    tagged,
+			ambiguous: nodeCount > 1,
+		})
 	}
 }
 
-func mergeEmbeddedEntries(fieldType reflect.Type, fieldVal reflect.Value, entries map[string]instanceEntry, visiting map[uintptr]bool) {
-	embedded := make(map[string]instanceEntry)
-	if embeddedVal, ptr, ok := derefStructField(fieldVal); ok {
-		if ptr == 0 || !visiting[ptr] {
-			if ptr != 0 {
-				visiting[ptr] = true
-				defer delete(visiting, ptr)
-			}
-			collectInstanceEntries(embeddedVal, embedded, visiting)
-		}
-	} else {
-		collectAbsentStructEntries(unwrapPointers(fieldType), embedded, make(map[reflect.Type]bool))
+func enqueueEmbeddedType(embType reflect.Type, idxPath []int, nodeCount int, state *structLevelState) {
+	if embType == nil || state.visited[embType] {
+		return
 	}
-	for k, v := range embedded {
-		if _, exists := entries[k]; !exists {
-			entries[k] = v
-		}
+	if state.nextCount[embType] == 0 {
+		state.next = append(state.next, structWalkNode{
+			typ:   embType,
+			index: idxPath,
+		})
 	}
+	state.nextCount[embType] += nodeCount
 }
 
-func collectAbsentStructEntries(structType reflect.Type, entries map[string]instanceEntry, seen map[reflect.Type]bool) {
-	if structType == nil || seen[structType] {
-		return
+func resolveDominantCandidate(candidates []fieldCandidate) (resolvedStructField, bool) {
+	if len(candidates) == 1 {
+		if candidates[0].ambiguous {
+			return resolvedStructField{}, false
+		}
+		return candidates[0].resolved, true
 	}
-	seen[structType] = true
-	defer delete(seen, structType)
-
-	for field := range structType.Fields() {
-		rawJSONTag := field.Tag.Get(tagJSON)
-		if rawJSONTag == "-" {
+	var winner fieldCandidate
+	taggedCount := 0
+	for _, c := range candidates {
+		if !c.tagged {
 			continue
 		}
-		jsonName, _, _ := strings.Cut(rawJSONTag, ",")
-		jsonName = strings.TrimSpace(jsonName)
-		if isEmbeddedStructField(field, jsonName) {
-			embedded := make(map[string]instanceEntry)
-			collectAbsentStructEntries(unwrapPointers(field.Type), embedded, seen)
-			for k, v := range embedded {
-				if _, exists := entries[k]; !exists {
-					entries[k] = v
-				}
-			}
-			continue
+		if c.ambiguous {
+			return resolvedStructField{}, false
 		}
-		if !field.IsExported() {
-			continue
-		}
-		if jsonName == "" {
-			jsonName = field.Name
-		}
-		ft := unwrapPointers(field.Type)
-		if ft.Kind() == reflect.Struct && ft != secretType && ft != timeType {
-			entries[jsonName] = instanceEntry{isStruct: true, absentStruct: ft}
-			continue
-		}
-		entries[jsonName] = instanceEntry{}
+		taggedCount++
+		winner = c
 	}
+	if taggedCount == 1 {
+		return winner.resolved, true
+	}
+	return resolvedStructField{}, false
 }
 
-func setDirectEntry(entries map[string]instanceEntry, jsonName string, fieldType reflect.Type, fieldVal reflect.Value) {
-	ft := unwrapPointers(fieldType)
-	if ft == secretType {
-		entries[jsonName] = instanceEntry{}
-		return
-	}
-	if ft.Kind() == reflect.Struct && ft != timeType {
-		if childVal, ptr, ok := derefStructField(fieldVal); ok {
-			entries[jsonName] = instanceEntry{
-				isStruct: true,
-				child:    structChild{typ: ft, val: childVal, ptr: ptr},
-			}
-		} else {
-			entries[jsonName] = instanceEntry{
-				isStruct:     true,
-				absentStruct: ft,
-			}
-		}
-		return
-	}
-	val, hasVal := extractDefaultValue(fieldVal)
-	entries[jsonName] = instanceEntry{
-		cand: fieldDefaultCandidate{hasValue: hasVal, value: val},
-	}
+func appendFieldIndex(base []int, fieldIdx int) []int {
+	out := make([]int, len(base)+1)
+	copy(out, base)
+	out[len(base)] = fieldIdx
+	return out
 }
 
 func isEmbeddedStructField(field reflect.StructField, jsonName string) bool {
 	if !field.Anonymous || jsonName != "" {
 		return false
 	}
-	ft := unwrapPointers(field.Type)
-	return ft.Kind() == reflect.Struct && ft != secretType && ft != timeType
+	return isNestedConfigStruct(unwrapPointers(field.Type))
 }
 
-func derefStructField(v reflect.Value) (reflect.Value, uintptr, bool) {
-	var ptr uintptr
-	for v.IsValid() && v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return reflect.Value{}, 0, false
-		}
-		ptr = v.Pointer()
-		v = v.Elem()
-	}
-	if !v.IsValid() || v.Kind() != reflect.Struct {
-		return reflect.Value{}, 0, false
-	}
-	return v, ptr, true
+func isNestedConfigStruct(t reflect.Type) bool {
+	return t != nil && t.Kind() == reflect.Struct && t != secretType && t != timeType
 }
 
-func unwrapValue(v reflect.Value) (reflect.Value, bool) {
-	for v.IsValid() && v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return reflect.Value{}, false
-		}
-		v = v.Elem()
-	}
-	return v, v.IsValid()
+func isCollectionKind(k reflect.Kind) bool {
+	return k == reflect.Slice || k == reflect.Array || k == reflect.Map
 }
 
-func extractDefaultValue(v reflect.Value) (any, bool) {
-	v, ok := unwrapValue(v)
-	if !ok {
-		return nil, false
-	}
-	if val, hasVal, handled := extractSpecialValue(v, true); handled {
-		return val, hasVal
-	}
-	if v.Kind() == reflect.Slice || v.Kind() == reflect.Array {
-		return extractSliceDefault(v)
-	}
-	return extractPrimitiveValue(v, true)
-}
-
-func extractElementValue(v reflect.Value, visiting map[uintptr]bool) (any, bool) {
-	var ptrs []uintptr
-	for v.IsValid() && v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return nil, false
-		}
-		ptr := v.Pointer()
-		if visiting[ptr] {
-			return nil, false
-		}
-		visiting[ptr] = true
-		ptrs = append(ptrs, ptr)
-		v = v.Elem()
-	}
-	defer func() {
-		for _, ptr := range ptrs {
-			delete(visiting, ptr)
-		}
-	}()
-	if !v.IsValid() {
-		return nil, false
-	}
-	if val, hasVal, handled := extractSpecialValue(v, false); handled {
-		return val, hasVal
-	}
-	switch v.Kind() {
-	case reflect.Slice, reflect.Array:
-		return extractSliceElements(v, visiting)
-	case reflect.Struct:
-		return extractStructElementMap(v, visiting)
-	default:
-		return extractPrimitiveValue(v, false)
-	}
-}
-
-func extractSpecialValue(v reflect.Value, omitZero bool) (any, bool, bool) {
-	switch v.Type() {
-	case secretType:
-		return nil, false, true
-	case durationType:
-		d := time.Duration(v.Int())
-		if omitZero && d == 0 {
-			return nil, false, true
-		}
-		return d.String(), true, true
-	case timeType:
-		ts, ok := reflect.TypeAssert[time.Time](v)
-		if !ok || (omitZero && ts.IsZero()) {
-			return nil, false, true
-		}
-		return ts.Format(time.RFC3339Nano), true, true
-	default:
-		return nil, false, false
-	}
-}
-
-func extractPrimitiveValue(v reflect.Value, omitEmptyString bool) (any, bool) {
-	switch v.Kind() {
-	case reflect.String:
-		s := v.String()
-		if omitEmptyString && s == "" {
-			return nil, false
-		}
-		return s, true
-	case reflect.Bool:
-		return v.Bool(), true
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return v.Int(), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return v.Uint(), true
-	case reflect.Float32, reflect.Float64:
-		f := v.Float()
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, false
-		}
-		return f, true
-	default:
-		return nil, false
-	}
-}
-
-func extractSliceDefault(v reflect.Value) (any, bool) {
-	if v.Len() == 0 || containsSecretType(v.Type(), make(map[reflect.Type]bool)) {
-		return nil, false
-	}
-	return extractSliceElements(v, make(map[uintptr]bool))
-}
-
-func extractSliceElements(v reflect.Value, visiting map[uintptr]bool) (any, bool) {
-	if v.Kind() == reflect.Slice && !v.IsNil() {
-		ptr := v.Pointer()
-		if visiting[ptr] {
-			return nil, false
-		}
-		visiting[ptr] = true
-		defer delete(visiting, ptr)
-	}
-	items := make([]any, 0, v.Len())
-	for i := range v.Len() {
-		item, ok := extractElementValue(v.Index(i), visiting)
-		if !ok {
-			return nil, false
-		}
-		items = append(items, item)
-	}
-	return items, true
-}
-
-func extractStructElementMap(v reflect.Value, visiting map[uintptr]bool) (map[string]any, bool) {
-	if containsSecretType(v.Type(), make(map[reflect.Type]bool)) {
-		return nil, false
-	}
-	out := make(map[string]any)
-	if !populateStructElementMap(v, out, visiting) {
-		return nil, false
-	}
-	return out, true
-}
-
-func populateStructElementMap(v reflect.Value, out map[string]any, visiting map[uintptr]bool) bool {
-	st := v.Type()
-	for i := range st.NumField() {
-		field := st.Field(i)
-		rawJSONTag := field.Tag.Get(tagJSON)
-		if rawJSONTag == "-" {
-			continue
-		}
-		jsonName, opts, _ := strings.Cut(rawJSONTag, ",")
-		jsonName = strings.TrimSpace(jsonName)
-		if isEmbeddedStructField(field, jsonName) {
-			if !mergeEmbeddedElementMap(v.Field(i), out, visiting) {
-				return false
-			}
-			continue
-		}
-		if !field.IsExported() {
-			continue
-		}
-		if jsonName == "" {
-			jsonName = field.Name
-		}
-		if !setElementMapField(v.Field(i), opts, jsonName, out, visiting) {
-			return false
-		}
-	}
-	return true
-}
-
-func mergeEmbeddedElementMap(fieldVal reflect.Value, out map[string]any, visiting map[uintptr]bool) bool {
-	embeddedVal, ptr, ok := derefStructField(fieldVal)
-	if !ok {
-		return true
-	}
-	if ptr != 0 {
-		if visiting[ptr] {
-			return false
-		}
-		visiting[ptr] = true
-		defer delete(visiting, ptr)
-	}
-	nested := make(map[string]any)
-	if !populateStructElementMap(embeddedVal, nested, visiting) {
-		return false
-	}
-	for k, val := range nested {
-		if _, exists := out[k]; !exists {
-			out[k] = val
-		}
-	}
-	return true
-}
-
-func setElementMapField(fv reflect.Value, opts, jsonName string, out map[string]any, visiting map[uintptr]bool) bool {
-	if hasOmitTagOption(opts) && fv.IsZero() {
-		return true
-	}
-	val, ok := extractElementValue(fv, visiting)
-	if !ok {
-		return fv.Kind() == reflect.Pointer && fv.IsNil()
-	}
-	out[jsonName] = val
-	return true
-}
-
-func hasOmitTagOption(opts string) bool {
+func parseOmitTagOptions(opts string) (bool, bool) {
+	var omitEmpty, omitZero bool
 	for opt := range strings.SplitSeq(opts, ",") {
 		switch strings.TrimSpace(opt) {
-		case "omitempty", "omitzero":
-			return true
+		case "omitempty":
+			omitEmpty = true
+		case "omitzero":
+			omitZero = true
 		}
 	}
-	return false
+	return omitEmpty, omitZero
 }
 
 func containsSecretType(t reflect.Type, seen map[reflect.Type]bool) bool {
@@ -890,26 +594,23 @@ func containsSecretType(t reflect.Type, seen map[reflect.Type]bool) bool {
 	if t == secretType {
 		return true
 	}
+	if seen[t] {
+		return false
+	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
+		seen[t] = true
 		return containsSecretType(t.Elem(), seen)
 	case reflect.Map:
+		seen[t] = true
 		return containsSecretType(t.Key(), seen) || containsSecretType(t.Elem(), seen)
 	case reflect.Struct:
-		if t == timeType || seen[t] {
+		if t == timeType {
 			return false
 		}
 		seen[t] = true
-		for field := range t.Fields() {
-			rawJSONTag := field.Tag.Get(tagJSON)
-			if rawJSONTag == "-" {
-				continue
-			}
-			jsonName, _, _ := strings.Cut(rawJSONTag, ",")
-			if !field.IsExported() && !isEmbeddedStructField(field, strings.TrimSpace(jsonName)) {
-				continue
-			}
-			if containsSecretType(field.Type, seen) {
+		for _, rf := range resolveStructFields(t) {
+			if containsSecretType(rf.field.Type, seen) {
 				return true
 			}
 		}
@@ -920,43 +621,25 @@ func containsSecretType(t reflect.Type, seen map[reflect.Type]bool) bool {
 }
 
 func collectNamedStructs(structType reflect.Type, seen map[reflect.Type]bool, order *[]reflect.Type) {
-	for field := range structType.Fields() {
-		rawJSONTag := field.Tag.Get(tagJSON)
-		if rawJSONTag == "-" {
-			continue
-		}
-		jsonName, _, _ := strings.Cut(rawJSONTag, ",")
-		jsonName = strings.TrimSpace(jsonName)
-
-		if isEmbeddedStructField(field, jsonName) {
-			collectNamedStructs(unwrapPointers(field.Type), seen, order)
-			continue
-		}
-		if !field.IsExported() {
-			continue
-		}
-		collectNamedType(field.Type, seen, order)
+	for _, rf := range resolveStructFields(structType) {
+		collectNamedType(rf.field.Type, seen, order)
 	}
 }
 
 func collectNamedType(t reflect.Type, seen map[reflect.Type]bool, order *[]reflect.Type) {
 	t = unwrapPointers(t)
-	if t == nil || t == secretType || t == durationType || t == timeType {
+	if t == nil || t == secretType || t == durationType || t == timeType || seen[t] {
 		return
 	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array, reflect.Map:
+		seen[t] = true
 		collectNamedType(t.Elem(), seen, order)
 	case reflect.Struct:
-		if t.Name() == "" {
-			collectNamedStructs(t, seen, order)
-			return
-		}
-		if seen[t] {
-			return
-		}
 		seen[t] = true
-		*order = append(*order, t)
+		if t.Name() != "" {
+			*order = append(*order, t)
+		}
 		collectNamedStructs(t, seen, order)
 	default:
 	}

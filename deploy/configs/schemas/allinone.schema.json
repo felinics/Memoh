@@ -351,13 +351,11 @@
       "additionalProperties": false,
       "properties": {
         "allow_tls12": {
-          "type": "boolean",
-          "default": false
+          "type": "boolean"
         },
         "dial_timeout": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
-          "default": "3s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -365,13 +363,11 @@
           ]
         },
         "disable_redirects": {
-          "type": "boolean",
-          "default": false
+          "type": "boolean"
         },
         "idle_conn_timeout": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
-          "default": "1m30s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -381,7 +377,6 @@
         "keep_alive": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
-          "default": "30s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -389,17 +384,14 @@
           ]
         },
         "max_idle_conns": {
-          "type": "integer",
-          "default": 100
+          "type": "integer"
         },
         "max_idle_conns_per_host": {
-          "type": "integer",
-          "default": 20
+          "type": "integer"
         },
         "response_header_timeout": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
-          "default": "10s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -409,7 +401,6 @@
         "timeout": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
-          "default": "10s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -419,7 +410,6 @@
         "tls_handshake_timeout": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
-          "default": "5s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -768,7 +758,7 @@
           "default": 365
         },
         "pat_rotation_grace_minutes": {
-          "description": "Default overlap minutes after PAT/API key rotation (0 = immediate cutover; nil defaults to 5)",
+          "description": "Default overlap minutes after PAT/API key rotation (0 = immediate cutover; omit to default to 5)",
           "type": "integer",
           "default": 5
         },
@@ -1205,7 +1195,7 @@
       "additionalProperties": false,
       "properties": {
         "cancelled_job_retention_period": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+          "description": "Go duration string for retaining cancelled jobs before pruning (0s uses River default 24h; use '-1ns' in YAML to disable pruning)",
           "type": "string",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
@@ -1214,7 +1204,7 @@
           ]
         },
         "completed_job_retention_period": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+          "description": "Go duration string for retaining completed jobs before pruning (defaults to 24h; use '-1ns' in YAML to disable pruning)",
           "type": "string",
           "default": "24h0m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -1228,7 +1218,7 @@
           "default": 8
         },
         "discarded_job_retention_period": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+          "description": "Go duration string for retaining discarded jobs before pruning (0s uses River default 7d; use '-1ns' in YAML to disable pruning)",
           "type": "string",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
@@ -1678,12 +1668,24 @@
           "type": "string"
         },
         "log_format": {
+          "description": "Structured log encoder format (json or text)",
           "type": "string",
-          "default": "json"
+          "default": "json",
+          "enum": [
+            "json",
+            "text"
+          ]
         },
         "log_level": {
+          "description": "Minimum structured log level (debug, info, warn, or error)",
           "type": "string",
-          "default": "info"
+          "default": "info",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
         },
         "otlp_endpoint": {
           "type": "string"

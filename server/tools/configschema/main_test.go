@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -18,8 +19,6 @@ import (
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 )
-
-const wantDurationPattern = `^(?:[+-]?0|[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$`
 
 type offlineSchemaLoader struct{}
 
@@ -88,14 +87,27 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if httpProps := doc.Defs["HttpkitServerConfig"].Properties; httpProps["addr"] == nil || httpProps["addr"].Default != nil || httpProps["read_header_timeout"].Default != "5s" {
 		t.Fatalf("expected shared HttpkitServerConfig to omit conflicting addr default and keep read_header_timeout=5s, got addr=%+v read_header_timeout=%+v", httpProps["addr"], httpProps["read_header_timeout"])
 	}
-	if eventsProps := doc.Defs["EventsConfig"].Properties; eventsProps["deliver_timeout"] == nil || eventsProps["deliver_timeout"].Type != "string" || eventsProps["deliver_timeout"].Pattern != wantDurationPattern {
-		t.Fatalf("expected EventsConfig deliver_timeout duration string property with pattern, got %+v", eventsProps)
+	if eventsProps := doc.Defs["EventsConfig"].Properties; eventsProps["deliver_timeout"] == nil || eventsProps["deliver_timeout"].Type != "string" || eventsProps["deliver_timeout"].Pattern == "" || len(eventsProps["deliver_timeout"].Examples) == 0 {
+		t.Fatalf("expected EventsConfig deliver_timeout duration string property with pattern and examples, got %+v", eventsProps)
 	}
-	if workerProps := doc.Defs["JobsWorkerConfig"].Properties; workerProps["event_deliver_timeout"] != nil {
+	if telemetryProps := doc.Defs["TelemetryConfig"].Properties; telemetryProps["log_level"] == nil || !slices.Equal(telemetryProps["log_level"].Enum, []string{"debug", "info", "warn", "error"}) || telemetryProps["log_level"].Default != "info" ||
+		telemetryProps["log_format"] == nil || !slices.Equal(telemetryProps["log_format"].Enum, []string{"json", "text"}) || telemetryProps["log_format"].Default != "json" {
+		t.Fatalf("expected TelemetryConfig log_level/log_format enums and defaults, got log_level=%+v log_format=%+v", telemetryProps["log_level"], telemetryProps["log_format"])
+	}
+	workerProps := doc.Defs["JobsWorkerConfig"].Properties
+	if workerProps["event_deliver_timeout"] != nil {
 		t.Fatalf("removed worker.event_deliver_timeout must not appear in OSS config schema, got %+v", workerProps["event_deliver_timeout"])
+	}
+	for _, retentionField := range []string{"completed_job_retention_period", "cancelled_job_retention_period", "discarded_job_retention_period"} {
+		if prop := workerProps[retentionField]; prop == nil || !strings.Contains(prop.Description, "-1ns") {
+			t.Fatalf("expected JobsWorkerConfig.%s description to document -1ns disable sentinel, got %+v", retentionField, prop)
+		}
 	}
 
 	iam := doc.Defs["IamConfig"].Properties
+	if grace := iam["pat_rotation_grace_minutes"]; grace == nil || grace.Type != "integer" || !strings.Contains(grace.Description, "omit to default to 5") || strings.Contains(grace.Description, "nil defaults to") {
+		t.Fatalf("expected IAM pat_rotation_grace_minutes integer schema with omit-to-default doc, got %+v", grace)
+	}
 	if pepper := iam["otp_pepper"]; pepper == nil || pepper.Type != "string" || !pepper.WriteOnly || pepper.Default != nil {
 		t.Fatalf("expected a write-only secret without default for IAM OTP pepper, got %+v", pepper)
 	}
@@ -194,10 +206,15 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 		compiled[filename] = sch
 	}
 
-	for _, relYAML := range []string{
-		filepath.Join("..", "..", "..", "deploy", "configs", "oss.yaml"),
-		filepath.Join("..", "..", "..", "deploy", "configs", "oss.selfhost.example.yaml"),
-	} {
+	configsDir := filepath.Join("..", "..", "..", "deploy", "configs")
+	shippedYAMLs := discoverShippedYAMLPaths(t, configsDir)
+	for _, requiredBase := range []string{"oss.yaml", "oss.selfhost.example.yaml"} {
+		if !slices.ContainsFunc(shippedYAMLs, func(p string) bool { return filepath.Base(p) == requiredBase }) {
+			t.Fatalf("required OSS config %q not discovered under %s (found: %v)", requiredBase, configsDir, shippedYAMLs)
+		}
+	}
+
+	for _, relYAML := range shippedYAMLs {
 		t.Run("valid_"+filepath.Base(relYAML), func(t *testing.T) {
 			t.Parallel()
 			rawYAML, err := os.ReadFile(relYAML)
@@ -210,6 +227,14 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("accepts_worker_retention_disable_sentinel", func(t *testing.T) {
+		t.Parallel()
+		val := decodeYAMLToJSONValue(t, []byte("env: local\nworker:\n  completed_job_retention_period: \"-1ns\"\n"))
+		if err := compiled["worker.schema.json"].Validate(val); err != nil {
+			t.Fatalf("expected worker.schema.json to accept -1ns retention sentinel, got %v", err)
+		}
+	})
 
 	counterexamples := []struct {
 		name       string
@@ -242,9 +267,29 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 			yamlBody:   "env: local\nworker:\n  rescue_stuck_jobs_after: \"30d\"\n",
 		},
 		{
+			name:       "invalid_duration_bare_minus_one",
+			schemaFile: "worker.schema.json",
+			yamlBody:   "env: local\nworker:\n  completed_job_retention_period: -1\n",
+		},
+		{
 			name:       "invalid_enum_transport_mode",
 			schemaFile: "allinone.schema.json",
 			yamlBody:   "env: local\nsecurity:\n  transport_mode: plaintext\n",
+		},
+		{
+			name:       "invalid_enum_log_level",
+			schemaFile: "allinone.schema.json",
+			yamlBody:   "env: local\ntelemetry:\n  log_level: verbose\n",
+		},
+		{
+			name:       "invalid_enum_log_format",
+			schemaFile: "api.schema.json",
+			yamlBody:   "env: local\ntelemetry:\n  log_format: xml\n",
+		},
+		{
+			name:       "null_pointer_int_field",
+			schemaFile: "api.schema.json",
+			yamlBody:   "env: local\niam:\n  pat_rotation_grace_minutes: null\n",
 		},
 	}
 
@@ -284,36 +329,101 @@ func assertOSSSchemaHygiene(t *testing.T, filename string, raw []byte) {
 	if doc["$id"] != wantID {
 		t.Fatalf("%s $id = %v, want %q", filename, doc["$id"], wantID)
 	}
-	assertNoSecretDefaultsOrRequired(t, filename, "$", doc)
+	defs, _ := doc["$defs"].(map[string]any)
+	assertNoSecretDefaultsOrRequired(t, filename, "$", doc, defs)
 }
 
-func assertNoSecretDefaultsOrRequired(t *testing.T, filename, path string, node map[string]any) {
+func assertNoSecretDefaultsOrRequired(t *testing.T, filename, nodePath string, node, defs map[string]any) {
 	t.Helper()
-	if writeOnly, _ := node["writeOnly"].(bool); writeOnly {
+	if nodeContainsWriteOnly(node, defs, make(map[string]bool)) {
 		if _, hasDefault := node["default"]; hasDefault {
-			t.Fatalf("%s at %s: writeOnly secret field must never emit default", filename, path)
+			t.Fatalf("%s at %s: secret-bearing schema node must never emit default", filename, nodePath)
 		}
 		if _, hasExamples := node["examples"]; hasExamples {
-			t.Fatalf("%s at %s: writeOnly secret field must never emit examples", filename, path)
+			t.Fatalf("%s at %s: secret-bearing schema node must never emit examples", filename, nodePath)
 		}
 	}
 	if _, hasRequired := node["required"]; hasRequired {
-		t.Fatalf("%s at %s: schema must not emit required array", filename, path)
+		t.Fatalf("%s at %s: schema must not emit required array", filename, nodePath)
 	}
 	for _, containerKey := range []string{"properties", "$defs"} {
 		children, _ := node[containerKey].(map[string]any)
 		for k, v := range children {
 			if child, ok := v.(map[string]any); ok {
-				assertNoSecretDefaultsOrRequired(t, filename, path+"."+containerKey+"."+k, child)
+				assertNoSecretDefaultsOrRequired(t, filename, nodePath+"."+containerKey+"."+k, child, defs)
 			}
 		}
 	}
 	if items, ok := node["items"].(map[string]any); ok {
-		assertNoSecretDefaultsOrRequired(t, filename, path+".items", items)
+		assertNoSecretDefaultsOrRequired(t, filename, nodePath+".items", items, defs)
 	}
 	if addProps, ok := node["additionalProperties"].(map[string]any); ok {
-		assertNoSecretDefaultsOrRequired(t, filename, path+".additionalProperties", addProps)
+		assertNoSecretDefaultsOrRequired(t, filename, nodePath+".additionalProperties", addProps, defs)
 	}
+}
+
+func nodeContainsWriteOnly(node, defs map[string]any, visiting map[string]bool) bool {
+	if node == nil {
+		return false
+	}
+	if writeOnly, _ := node["writeOnly"].(bool); writeOnly {
+		return true
+	}
+	if ref, _ := node["$ref"].(string); strings.HasPrefix(ref, "#/$defs/") {
+		defName := strings.TrimPrefix(ref, "#/$defs/")
+		if !visiting[defName] {
+			visiting[defName] = true
+			defer delete(visiting, defName)
+			if defNode, ok := defs[defName].(map[string]any); ok && nodeContainsWriteOnly(defNode, defs, visiting) {
+				return true
+			}
+		}
+	}
+	if props, ok := node["properties"].(map[string]any); ok {
+		for _, v := range props {
+			if child, ok := v.(map[string]any); ok && nodeContainsWriteOnly(child, defs, visiting) {
+				return true
+			}
+		}
+	}
+	if items, ok := node["items"].(map[string]any); ok && nodeContainsWriteOnly(items, defs, visiting) {
+		return true
+	}
+	if addProps, ok := node["additionalProperties"].(map[string]any); ok && nodeContainsWriteOnly(addProps, defs, visiting) {
+		return true
+	}
+	return false
+}
+
+func discoverShippedYAMLPaths(t *testing.T, dir string) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(dir, func(p string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if strings.HasPrefix(entry.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		lower := strings.ToLower(entry.Name())
+		if (!strings.HasSuffix(lower, ".yaml") && !strings.HasSuffix(lower, ".yml")) ||
+			strings.HasSuffix(lower, ".local.yaml") || strings.HasSuffix(lower, ".local.yml") {
+			return nil
+		}
+		paths = append(paths, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("discover YAML configs under %s: %v", dir, err)
+	}
+	slices.Sort(paths)
+	return paths
 }
 
 func compileOSSSchema(t *testing.T, schemaID string, raw []byte) *jsonschema.Schema {
@@ -345,6 +455,11 @@ func assertCompiledSchemaDefaultsValid(t *testing.T, label string, sch *jsonsche
 	if sch.Default != nil {
 		if err := sch.Validate(*sch.Default); err != nil {
 			t.Fatalf("%s (%s): default %#v failed validation against its own schema: %v", label, sch.Location, *sch.Default, err)
+		}
+	}
+	for i, example := range sch.Examples {
+		if err := sch.Validate(example); err != nil {
+			t.Fatalf("%s (%s): example[%d] %#v failed validation against its own schema: %v", label, sch.Location, i, example, err)
 		}
 	}
 	if sch.Ref != nil {

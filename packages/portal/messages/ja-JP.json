@@ -613,7 +613,7 @@
   "error_code_iam_tenant_forbidden": "このチームを管理する権限がありません。",
   "error_code_iam_last_owner": "チームには少なくとも1人の有効な所有者が必要です。",
   "error_code_iam_user_inactive": "このアカウントは現在利用できません。",
-  "error_code_iam_single_tenant_mode": "シングルテナント環境ではこの操作を利用できません。",
+  "error_code_iam_single_tenant_mode": "このインスタンスでは複数チーム機能が無効のため、この操作は利用できません。",
   "error_code_iam_auth_method_disabled": "このサインイン方法は現在のサーバーで無効になっています。",
   "error_code_iam_signup_invitation_invalid": "登録招待コードが無効または期限切れです。",
   "error_code_iam_tenant_invite_signup_disabled": "チーム招待からの新規アカウント登録は現在無効になっています。",

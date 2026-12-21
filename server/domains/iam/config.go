@@ -162,7 +162,7 @@ type Config struct {
 	FactorAlertTTLHours       int                      `json:"factor_alert_ttl_hours"`
 	DeviceCodeTTLMinutes      int                      `json:"device_code_ttl_minutes"`
 	DevicePollIntervalSeconds int32                    `json:"device_poll_interval_seconds"`
-	PATRotationGraceMinutes   *int                     `json:"pat_rotation_grace_minutes,omitempty" doc:"Default overlap minutes after PAT/API key rotation (0 = immediate cutover; nil defaults to 5)"`
+	PATRotationGraceMinutes   *int                     `json:"pat_rotation_grace_minutes,omitempty" doc:"Default overlap minutes after PAT/API key rotation (0 = immediate cutover; omit to default to 5)"`
 	PATMaxRotationGraceHours  int                      `json:"pat_max_rotation_grace_hours"`
 	PublicRateLimitPerIP      int64                    `json:"public_rate_limit_per_ip"`
 	PublicRateLimitPerEmail   int64                    `json:"public_rate_limit_per_email"`
