@@ -1,23 +1,20 @@
-import { zodResolver } from '@hookform/resolvers/zod';
 import type { Tenant } from '@memoh/api-sdk';
 import {
   Avatar,
   Badge,
   Button,
   FieldError,
-  InlineCopyText,
-  Input,
+  IconButton,
+  InlineInput,
   SectionAction,
   SettingsRow,
   SettingsSection,
   Skeleton,
 } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { Check, Pencil, Plus, X } from 'lucide-react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
-import { z } from 'zod';
 import { tenantClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTenantSlugTakenError } from '#shared/api/errors';
@@ -28,20 +25,17 @@ import { useMessages } from '#shared/i18n';
 import { useActiveTenantId } from '#shared/session/tenantStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
+const MAX_DISPLAY_NAME_LENGTH = 120;
 const TENANT_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])$/;
+const EDIT_TRIGGER_CLASS =
+  'shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 max-md:size-9';
 
-function createUpdateTenantSchema(messages: {
-  readonly required: string;
-  readonly maxLength: string;
-  readonly slugFormatError: string;
-}) {
-  return z.object({
-    displayName: z.string().trim().min(1, messages.required).max(120, messages.maxLength),
-    slug: z.string().trim().toLowerCase().regex(TENANT_SLUG_RE, messages.slugFormatError),
-  });
+function stopHandledEscape(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key === 'Escape' && event.defaultPrevented) {
+    event.stopPropagation();
+    event.nativeEvent.stopPropagation();
+  }
 }
-
-type UpdateTenantFormValues = z.infer<ReturnType<typeof createUpdateTenantSchema>>;
 
 export interface TenantInfoCardProps {
   readonly tenant: Tenant | undefined;
@@ -74,78 +68,187 @@ export function TenantInfoCard({
 
   const [createTenantOpen, setCreateTenantOpen] = useState(false);
 
-  const requiredError = m.error_violation_required();
-  const maxLengthError = m.error_violation_max_length_max({ max: '120' });
-  const slugFormatError = m.tenant_slugFormatError();
-  const updateTenantSchema = useMemo(
-    () => createUpdateTenantSchema({ required: requiredError, maxLength: maxLengthError, slugFormatError }),
-    [requiredError, maxLengthError, slugFormatError],
-  );
+  const [editingName, setEditingName] = useState<string | null>(null);
+  const [nameEditSessionKey, setNameEditSessionKey] = useState(0);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const nameSavingRef = useRef(false);
 
-  const updateForm = useForm<UpdateTenantFormValues>({
-    resolver: zodResolver(updateTenantSchema),
-    defaultValues: {
-      displayName: tenant?.displayName ?? '',
-      slug: tenant?.slug ?? '',
-    },
-  });
+  const [editingSlug, setEditingSlug] = useState<string | null>(null);
+  const [slugEditSessionKey, setSlugEditSessionKey] = useState(0);
+  const [slugError, setSlugError] = useState<string | null>(null);
+  const slugInputRef = useRef<HTMLInputElement>(null);
+  const slugSavingRef = useRef(false);
 
-  const watchedTenantName = useWatch({ control: updateForm.control, name: 'displayName' }) ?? '';
-  const watchedTenantSlug = useWatch({ control: updateForm.control, name: 'slug' }) ?? '';
+  const currentDisplayName = tenant?.displayName ?? '';
+  const currentSlug = tenant?.slug ?? '';
 
-  const trimmedTenantName = watchedTenantName.trim();
-  const normalizedTenantSlug = watchedTenantSlug.trim().toLowerCase();
-  const hasChanges =
-    Boolean(tenant) &&
-    (trimmedTenantName !== (tenant?.displayName ?? '') || normalizedTenantSlug !== (tenant?.slug ?? ''));
-
-  const updateTenantMutation = useMutation({
-    mutationFn: (values: UpdateTenantFormValues) => {
-      const payload: { displayName?: string; slug?: string } = {};
-      if (values.displayName !== (tenant?.displayName ?? '')) {
-        payload.displayName = values.displayName;
-      }
-      if (values.slug !== (tenant?.slug ?? '')) {
-        payload.slug = values.slug;
-      }
-      return tenantClient.updateTenant(payload);
-    },
+  const updateNameMutation = useMutation({
+    mutationFn: (input: { readonly nextName: string; readonly rawDraft: string }) =>
+      tenantClient.updateTenant({ displayName: input.nextName }),
     onSuccess() {
+      setNameError(null);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
       toast.success(m.common_saved());
     },
-    onError(mutationError) {
-      if (isTenantSlugTakenError(mutationError)) {
-        updateForm.setError('slug', { message: m.tenant_slugTakenError() });
-        return;
-      }
+    onError(mutationError, variables) {
+      let fieldMessage: string | null = null;
       const result = applyFormError(mutationError, {
-        fields: ['displayName', 'slug'] as const,
+        fields: ['displayName'] as const,
         aliases: { display_name: 'displayName' },
-        setError: updateForm.setError,
-        fieldLabels: { display_name: m.tenant_name(), slug: m.tenant_slug() },
+        setError(_field, err) {
+          fieldMessage = err.message ?? null;
+        },
+        fieldLabels: {
+          display_name: m.tenant_name(),
+        },
         fallback: m.common_unknownError(),
       });
+      const message = fieldMessage ?? result.summary ?? m.common_unknownError();
+      setNameError(message);
+      setEditingName(variables.rawDraft);
+      setNameEditSessionKey((prev) => prev + 1);
       if (result.summary) {
         toast.error(result.summary);
       }
     },
+    onSettled() {
+      nameSavingRef.current = false;
+    },
   });
 
-  const tenantLabel = (tenant?.displayName || tenant?.slug || '').trim();
+  const updateSlugMutation = useMutation({
+    mutationFn: (input: { readonly nextSlug: string; readonly rawDraft: string }) =>
+      tenantClient.updateTenant({ slug: input.nextSlug }),
+    onSuccess() {
+      setSlugError(null);
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
+      toast.success(m.common_saved());
+    },
+    onError(mutationError, variables) {
+      if (isTenantSlugTakenError(mutationError)) {
+        setSlugError(m.tenant_slugTakenError());
+        setEditingSlug(variables.rawDraft);
+        setSlugEditSessionKey((prev) => prev + 1);
+        return;
+      }
+      let fieldMessage: string | null = null;
+      const result = applyFormError(mutationError, {
+        fields: ['slug'] as const,
+        setError(_field, err) {
+          fieldMessage = err.message ?? null;
+        },
+        fieldLabels: {
+          slug: m.tenant_slug(),
+        },
+        fallback: m.common_unknownError(),
+      });
+      const message = fieldMessage ?? result.summary ?? m.common_unknownError();
+      setSlugError(message);
+      setEditingSlug(variables.rawDraft);
+      setSlugEditSessionKey((prev) => prev + 1);
+      if (result.summary) {
+        toast.error(result.summary);
+      }
+    },
+    onSettled() {
+      slugSavingRef.current = false;
+    },
+  });
+
+  function openCreateTenant() {
+    if (onOpenCreateTenant) {
+      onOpenCreateTenant();
+    } else {
+      setCreateTenantOpen(true);
+    }
+  }
+
+  function startEditingName() {
+    if (!canManageTenant || updateNameMutation.isPending) return;
+    setNameError(null);
+    setEditingName(currentDisplayName);
+    setNameEditSessionKey((prev) => prev + 1);
+  }
+
+  function handleCommitName(rawValue: string) {
+    if (nameSavingRef.current || updateNameMutation.isPending) return;
+    const trimmed = rawValue.trim();
+    if (trimmed.length === 0) {
+      setNameError(m.error_violation_required());
+      setEditingName(rawValue);
+      setNameEditSessionKey((prev) => prev + 1);
+      return;
+    }
+    if (trimmed.length > MAX_DISPLAY_NAME_LENGTH) {
+      setNameError(m.error_violation_max_length_max({ max: String(MAX_DISPLAY_NAME_LENGTH) }));
+      setEditingName(rawValue);
+      setNameEditSessionKey((prev) => prev + 1);
+      return;
+    }
+    if (trimmed === currentDisplayName.trim()) {
+      setNameError(null);
+      setEditingName(null);
+      return;
+    }
+    // InlineInput settles on blur or Enter. A failed save mounts a fresh input
+    // with the attempted draft so the user can correct it and retry.
+    nameSavingRef.current = true;
+    setNameError(null);
+    setEditingName(null);
+    updateNameMutation.mutate({ nextName: trimmed, rawDraft: rawValue });
+  }
+
+  function handleCancelName() {
+    setNameError(null);
+    setEditingName(null);
+  }
+
+  function startEditingSlug() {
+    if (!canManageTenant || updateSlugMutation.isPending) return;
+    setSlugError(null);
+    setEditingSlug(currentSlug);
+    setSlugEditSessionKey((prev) => prev + 1);
+  }
+
+  function handleCommitSlug(rawValue: string) {
+    if (slugSavingRef.current || updateSlugMutation.isPending) return;
+    const normalized = rawValue.trim().toLowerCase();
+    if (normalized === currentSlug.trim().toLowerCase()) {
+      setSlugError(null);
+      setEditingSlug(null);
+      return;
+    }
+    if (!TENANT_SLUG_RE.test(normalized)) {
+      setSlugError(m.tenant_slugFormatError());
+      setEditingSlug(rawValue);
+      setSlugEditSessionKey((prev) => prev + 1);
+      return;
+    }
+    slugSavingRef.current = true;
+    setSlugError(null);
+    setEditingSlug(null);
+    updateSlugMutation.mutate({ nextSlug: normalized, rawDraft: rawValue });
+  }
+
+  function handleCancelSlug() {
+    setSlugError(null);
+    setEditingSlug(null);
+  }
+
+  const effectiveDisplayName = updateNameMutation.isPending
+    ? updateNameMutation.variables.nextName
+    : currentDisplayName;
+  const effectiveSlug = updateSlugMutation.isPending ? updateSlugMutation.variables.nextSlug : currentSlug;
+  const identityName = (effectiveDisplayName || effectiveSlug).trim();
+  const isEditingName = canManageTenant && editingName !== null;
+  const isEditingSlug = canManageTenant && editingSlug !== null;
+
   const createTenantAction = multiTenant ? (
-    <SectionAction
-      data-sentry-unmask=""
-      onClick={() => {
-        if (onOpenCreateTenant) {
-          onOpenCreateTenant();
-        } else {
-          setCreateTenantOpen(true);
-        }
-      }}
-    >
-      <Plus size={13} />
+    <SectionAction data-sentry-unmask="" onClick={openCreateTenant}>
+      <Plus size={13} aria-hidden="true" />
       {m.tenant_createTenant()}
     </SectionAction>
   ) : undefined;
@@ -153,130 +256,177 @@ export function TenantInfoCard({
   return (
     <>
       {loading ? (
-        <SettingsSection title={m.tenant_infoSection()} action={createTenantAction}>
-          <SettingsRow className="py-3">
-            <div className="flex w-full items-center justify-between gap-3">
-              <div className="flex items-center gap-3.5">
-                <Skeleton className="size-9 rounded-[var(--radius-control)]" />
-                <div className="space-y-1.5">
-                  <Skeleton className="h-4 w-36" />
-                  <Skeleton className="h-3 w-28" />
-                </div>
+        <SettingsSection>
+          <SettingsRow summary>
+            <div className="flex min-w-0 flex-1 items-center gap-4">
+              <Skeleton className="size-14 shrink-0 rounded-xl" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <Skeleton className="h-4 w-36" />
+                <Skeleton className="h-3 w-28" />
               </div>
-              <Skeleton className="h-5 w-16 rounded-full" />
-            </div>
-          </SettingsRow>
-          <SettingsRow>
-            <div className="flex w-full items-center justify-between py-1">
-              <Skeleton className="h-4 w-24" />
-              <Skeleton className="h-9 w-56" />
-            </div>
-          </SettingsRow>
-          <SettingsRow>
-            <div className="flex w-full items-center justify-between py-1">
-              <Skeleton className="h-4 w-16" />
-              <Skeleton className="h-9 w-56" />
-            </div>
-          </SettingsRow>
-          <SettingsRow>
-            <div className="flex w-full items-center justify-between py-1">
-              <Skeleton className="h-4 w-20" />
-              <Skeleton className="h-4 w-44" />
             </div>
           </SettingsRow>
         </SettingsSection>
       ) : error ? (
-        <SettingsSection title={m.tenant_infoSection()} action={createTenantAction}>
+        <SettingsSection action={createTenantAction}>
           <QueryErrorState compact error={error} onRetry={onRetry} retrying={retrying} />
         </SettingsSection>
       ) : (
-        <form
-          noValidate
-          onSubmit={(event) =>
-            void updateForm.handleSubmit((values) => {
-              if (values.displayName === (tenant?.displayName ?? '') && values.slug === (tenant?.slug ?? '')) {
-                return;
-              }
-              updateTenantMutation.mutate(values);
-            })(event)
-          }
-        >
-          <SettingsSection
-            title={m.tenant_infoSection()}
-            action={createTenantAction}
-            footer={
-              canManageTenant ? (
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  data-sentry-unmask=""
-                  loading={updateTenantMutation.isPending}
-                  disabled={!hasChanges || !trimmedTenantName || !normalizedTenantSlug}
-                >
-                  {m.common_save()}
-                </Button>
-              ) : undefined
-            }
-          >
-            <SettingsRow className="py-3">
-              <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3.5">
-                  <Avatar shape="square" size="md" name={tenantLabel || undefined} />
-                  <div className="min-w-0">
-                    <div className="truncate text-[14.5px] font-medium text-ink">{tenantLabel || '—'}</div>
-                    <div className="mt-0.5 truncate font-mono text-[12px] text-ink-3">
-                      {tenant?.slug ? `@${tenant.slug}` : '—'}
-                    </div>
-                  </div>
+        <SettingsSection>
+          <SettingsRow summary stack="sm">
+            <div className="flex min-w-0 flex-1 items-center gap-4">
+              <Avatar shape="square" size="xl" name={identityName || undefined} />
+              <div className="min-w-0 flex-1">
+                <div className="flex h-8 items-center gap-1.5">
+                  {isEditingName ? (
+                    <>
+                      <div
+                        role="presentation"
+                        className="flex max-w-64 min-w-0 flex-1 max-md:max-w-none"
+                        onKeyDown={stopHandledEscape}
+                      >
+                        <InlineInput
+                          key={nameEditSessionKey}
+                          ref={nameInputRef}
+                          defaultValue={editingName}
+                          allowEmpty
+                          maxLength={MAX_DISPLAY_NAME_LENGTH}
+                          selectOnMount
+                          aria-label={m.tenant_name()}
+                          aria-invalid={Boolean(nameError)}
+                          variant="field"
+                          placeholder={m.tenant_name()}
+                          onCommit={handleCommitName}
+                          onCancel={handleCancelName}
+                        />
+                      </div>
+                      <IconButton
+                        label={m.common_confirm()}
+                        size="sm"
+                        className="max-md:size-9"
+                        disabled={updateNameMutation.isPending}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => handleCommitName(nameInputRef.current?.value ?? editingName)}
+                      >
+                        <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        label={m.common_cancel()}
+                        size="sm"
+                        quiet
+                        className="max-md:size-9"
+                        disabled={updateNameMutation.isPending}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={handleCancelName}
+                      >
+                        <X size={14} strokeWidth={1.75} aria-hidden="true" />
+                      </IconButton>
+                    </>
+                  ) : (
+                    <>
+                      <span className="truncate text-[14.5px] font-medium text-ink">{identityName || '—'}</span>
+                      {myRole && (
+                        <Badge tone="neutral" className="shrink-0" data-sentry-unmask="">
+                          {formatTenantRoleLabel(myRole, m)}
+                        </Badge>
+                      )}
+                      {canManageTenant && (
+                        <IconButton
+                          label={m.tenant_editName()}
+                          size="sm"
+                          quiet
+                          className={EDIT_TRIGGER_CLASS}
+                          disabled={updateNameMutation.isPending}
+                          onClick={startEditingName}
+                        >
+                          <Pencil size={13} strokeWidth={1.65} aria-hidden="true" />
+                        </IconButton>
+                      )}
+                    </>
+                  )}
                 </div>
-                <Badge tone="accent">{myRole ? formatTenantRoleLabel(myRole, m) : '—'}</Badge>
+                <FieldError message={nameError ?? undefined} />
+                <div className="flex min-h-7 items-center gap-1.5">
+                  {isEditingSlug ? (
+                    <>
+                      <div
+                        role="presentation"
+                        className="flex max-w-64 min-w-0 flex-1 max-md:max-w-none"
+                        onKeyDown={stopHandledEscape}
+                      >
+                        <InlineInput
+                          key={slugEditSessionKey}
+                          ref={slugInputRef}
+                          defaultValue={editingSlug}
+                          allowEmpty
+                          selectOnMount
+                          aria-label={m.tenant_slug()}
+                          aria-invalid={Boolean(slugError)}
+                          variant="field"
+                          className="font-mono text-[12.5px]"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          placeholder={m.tenant_slugPlaceholder()}
+                          onCommit={handleCommitSlug}
+                          onCancel={handleCancelSlug}
+                        />
+                      </div>
+                      <IconButton
+                        label={m.common_confirm()}
+                        size="sm"
+                        className="max-md:size-9"
+                        disabled={updateSlugMutation.isPending}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => handleCommitSlug(slugInputRef.current?.value ?? editingSlug)}
+                      >
+                        <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        label={m.common_cancel()}
+                        size="sm"
+                        quiet
+                        className="max-md:size-9"
+                        disabled={updateSlugMutation.isPending}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={handleCancelSlug}
+                      >
+                        <X size={14} strokeWidth={1.75} aria-hidden="true" />
+                      </IconButton>
+                    </>
+                  ) : (
+                    <>
+                      <span className="truncate font-mono text-[12.5px] text-ink-3 select-text">
+                        {effectiveSlug ? `@${effectiveSlug}` : '—'}
+                      </span>
+                      {canManageTenant && (
+                        <IconButton
+                          label={m.tenant_editSlug()}
+                          size="sm"
+                          quiet
+                          className={EDIT_TRIGGER_CLASS}
+                          disabled={updateSlugMutation.isPending}
+                          onClick={startEditingSlug}
+                        >
+                          <Pencil size={13} strokeWidth={1.65} aria-hidden="true" />
+                        </IconButton>
+                      )}
+                    </>
+                  )}
+                </div>
+                <FieldError message={slugError ?? undefined} />
               </div>
-            </SettingsRow>
-            <SettingsRow label={<span data-sentry-unmask="">{m.tenant_name()}</span>} stack="sm">
-              <div className="w-full sm:w-64">
-                <Input
-                  aria-label={m.tenant_name()}
-                  disabled={!canManageTenant || updateTenantMutation.isPending}
-                  aria-invalid={Boolean(updateForm.formState.errors.displayName)}
-                  {...updateForm.register('displayName')}
-                />
-                <FieldError message={updateForm.formState.errors.displayName?.message} />
+            </div>
+            {multiTenant && !isEditingName && !isEditingSlug && (
+              <div className="flex shrink-0 items-center sm:justify-end">
+                <Button variant="secondary" size="sm" data-sentry-unmask="" onClick={openCreateTenant}>
+                  <Plus size={14} aria-hidden="true" />
+                  {m.tenant_createTenant()}
+                </Button>
               </div>
-            </SettingsRow>
-            <SettingsRow label={<span data-sentry-unmask="">{m.tenant_slug()}</span>} stack="sm">
-              <div className="w-full sm:w-64">
-                <Input
-                  aria-label={m.tenant_slug()}
-                  className="font-mono text-[13px]"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder={m.tenant_slugPlaceholder()}
-                  disabled={!canManageTenant || updateTenantMutation.isPending}
-                  aria-invalid={Boolean(updateForm.formState.errors.slug)}
-                  {...updateForm.register('slug')}
-                />
-                <FieldError message={updateForm.formState.errors.slug?.message} />
-              </div>
-            </SettingsRow>
-            {tenant?.id && (
-              <SettingsRow label={<span data-sentry-unmask="">{m.tenant_id()}</span>}>
-                <InlineCopyText
-                  value={tenant.id}
-                  copyLabel={m.common_copy()}
-                  copiedLabel={m.common_copied()}
-                  onCopyResult={(ok) => {
-                    if (ok) toast.success(m.common_copied());
-                  }}
-                  className="max-w-[16rem] text-[12.5px] max-md:max-w-[12rem]"
-                >
-                  {tenant.id}
-                </InlineCopyText>
-              </SettingsRow>
             )}
-          </SettingsSection>
-        </form>
+          </SettingsRow>
+        </SettingsSection>
       )}
 
       {multiTenant && !onOpenCreateTenant && (

@@ -150,7 +150,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     expect(screen.getByTestId('hash').textContent).toBe('');
 
     // Main sidebar stays a clean sessions rail skeleton with zero legacy settings/admin tabs.
-    expect(screen.queryByRole('button', { name: 'Team & Members' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Team' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Account' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Home' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Notifications' })).toBeNull();
@@ -166,8 +166,8 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(screen.getByTestId('hash').textContent).toBe('');
     });
 
-    // Inside SettingsOverlay, switching to Tenant & Members updates canonical path to /settings/team.
-    const tenantTab = await screen.findByRole('button', { name: 'Team & Members' });
+    // Inside SettingsOverlay, switching to Team updates canonical path to /settings/team.
+    const tenantTab = await screen.findByRole('button', { name: 'Team' });
     await user.click(tenantTab);
 
     await waitFor(() => {
@@ -418,7 +418,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
     // Open SettingsOverlay and verify static sidebar group & item labels are unmasked.
     await user.click(settingsItem);
-    const tenantNavBtn = await screen.findByRole('button', { name: 'Team & Members' });
+    const tenantNavBtn = await screen.findByRole('button', { name: 'Team' });
     expect(tenantNavBtn.querySelector('[data-sentry-unmask]')).toBeTruthy();
   });
 
@@ -734,6 +734,138 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(
         mobileDialog.querySelector('[data-slot="modal-shell-mobile-stack"]')?.getAttribute('data-mobile-view'),
       ).toBe('index');
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
+  });
+
+  it('supports SettingsOverlay search across core and host-composed entries, quick-focus shortcuts, and mobile query retention', async () => {
+    const user = userEvent.setup();
+    const onHostAction = vi.fn<() => void>();
+    let isMobileViewport = false;
+    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+      matches: isMobileViewport,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+    try {
+      const { router } = renderAppShellFrame({
+        initialEntry: '/settings/account',
+        shellProps: {
+          settingsSearchEntries: ({ coreEntries }) => [
+            ...coreEntries,
+            {
+              id: 'host.route-entry',
+              sectionId: 'route',
+              label: 'Standalone Inbox Route',
+              sectionLabel: 'Workspace',
+              keywords: ['standalone inbox'],
+              destination: { kind: 'route', href: '/notifications?filter=unread' },
+            },
+            {
+              id: 'host.action-entry',
+              sectionId: 'action',
+              label: 'Launch Diagnostics',
+              sectionLabel: 'Tools',
+              keywords: ['diagnostics'],
+              destination: { kind: 'action', onSelect: onHostAction },
+            },
+          ],
+        },
+      });
+
+      const dialog = await screen.findByRole('dialog');
+      const searchInput = within(dialog).getByRole<HTMLInputElement>('combobox', { name: 'Search settings' });
+      expect(dialog.querySelector('kbd')).toBeNull();
+
+      // Quick-focus shortcut ignores already defaultPrevented events and never steals focus behind a child modal.
+      const preventedSlash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      preventedSlash.preventDefault();
+      window.dispatchEvent(preventedSlash);
+      expect(document.activeElement).not.toBe(searchInput);
+
+      const childModal = document.createElement('div');
+      childModal.setAttribute('role', 'dialog');
+      document.body.appendChild(childModal);
+      try {
+        fireEvent.keyDown(window, { key: '/' });
+        expect(document.activeElement).not.toBe(searchInput);
+      } finally {
+        childModal.remove();
+      }
+
+      // Quick-focus shortcut '/' focuses the search input when not in an editable field.
+      expect(document.activeElement).not.toBe(searchInput);
+      fireEvent.keyDown(window, { key: '/' });
+      expect(document.activeElement).toBe(searchInput);
+
+      // Search for password and select via Enter -> navigates to /settings/account?focus=account.security.password.
+      await user.type(searchInput, 'password');
+      const passwordOption = await within(dialog).findByRole('option', { name: /Local password/ });
+      expect(passwordOption.getAttribute('aria-selected')).toBe('true');
+      await user.keyboard('{Enter}');
+
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/settings/account');
+        expect(router.state.location.searchStr).toMatch(/^(?:\?focus=account\.security\.password)?$/);
+      });
+      expect(searchInput.value).toBe('');
+
+      // Cmd/Ctrl+K also focuses the search input from outside editable fields.
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      expect(document.activeElement).toBe(searchInput);
+
+      // Host action search entry invokes onSelect without closing settings.
+      await user.type(searchInput, 'diagnostics');
+      await user.click(await within(dialog).findByRole('option', { name: /Launch Diagnostics/ }));
+      expect(onHostAction).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+
+      // Host route search entry navigates out of settings and closes SettingsOverlay.
+      await user.type(searchInput, 'standalone inbox');
+      await user.click(await within(dialog).findByRole('option', { name: /Standalone Inbox Route/ }));
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/notifications');
+        expect(router.state.location.searchStr).toBe('?filter=unread');
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      cleanup();
+
+      // Mobile viewport: selecting a search match drills into detail and retains query when returning via Back.
+      isMobileViewport = true;
+      renderAppShellFrame({ initialEntry: '/notifications' });
+      const mobileAccountBtn = await screen.findByRole('button', { name: 'Settings' });
+      await user.click(mobileAccountBtn);
+
+      const mobileDialog = await screen.findByRole('dialog');
+      const mobileSearchInput = within(mobileDialog).getByRole<HTMLInputElement>('combobox', {
+        name: 'Search settings',
+      });
+      await user.type(mobileSearchInput, 'theme');
+      const themeOption = await within(mobileDialog).findByRole('option', { name: /Color mode/ });
+      await user.click(themeOption);
+
+      await waitFor(() => {
+        expect(
+          mobileDialog.querySelector('[data-slot="modal-shell-mobile-stack"]')?.getAttribute('data-mobile-view'),
+        ).toBe('detail');
+      });
+
+      await user.click(within(mobileDialog).getByRole('button', { name: 'Back' }));
+      await waitFor(() => {
+        expect(
+          mobileDialog.querySelector('[data-slot="modal-shell-mobile-stack"]')?.getAttribute('data-mobile-view'),
+        ).toBe('index');
+      });
+      expect(mobileSearchInput.value).toBe('theme');
+      expect(within(mobileDialog).getByRole('option', { name: /Color mode/ })).toBeTruthy();
     } finally {
       matchMediaSpy.mockRestore();
     }

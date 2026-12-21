@@ -396,27 +396,25 @@ describe('Account settings resilience and UX edge cases', () => {
   });
 
   it('preserves loaded ProfileCard and PasswordCard UI with InlineRefreshErrorBanner on background refetch error', async () => {
-    const user = userEvent.setup();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderAccountRoute('/settings/account', qc);
 
-    // Wait for initial Profile load.
-    const displayNameInput = await screen.findByLabelText<HTMLInputElement>('Display name');
-    expect(displayNameInput.value).toBe('Alice');
+    // Wait for initial Profile and Password cards to load on the single-scroll Account page.
+    expect(await screen.findByText('Alice')).toBeTruthy();
+    expect(await screen.findByLabelText('Current password')).toBeTruthy();
 
     // Trigger a failing background refetch of meQuery; ProfileCard stays visible with refresh banner.
     mocks.getMe.mockRejectedValueOnce(makeApiError('internal_error', 500, 'internal'));
     await qc.invalidateQueries({ queryKey: portalQueryKeys.me });
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>('Display name').value).toBe('Alice');
+    expect(screen.getByText('Alice')).toBeTruthy();
 
-    // Switch to Security tab: PasswordCard loads, then survives a failing background mfaQuery refetch.
-    await user.click(screen.getByRole('tab', { name: 'Security' }));
-    expect(await screen.findByLabelText('Current password')).toBeTruthy();
-
+    // Trigger a failing background refetch of mfaQuery; PasswordCard stays visible with refresh banner.
     mocks.getMFAStatus.mockRejectedValueOnce(makeApiError('internal_error', 500, 'internal'));
     await qc.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
-    expect(await screen.findAllByRole('button', { name: 'Retry' })).not.toHaveLength(0);
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThanOrEqual(2);
+    });
     expect(screen.getByLabelText('Current password')).toBeTruthy();
   });
 

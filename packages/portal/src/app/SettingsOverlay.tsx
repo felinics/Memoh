@@ -25,9 +25,9 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, Suspense, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { hasFeatureRoleAccess, isMultiTenantDeployment, type FeatureRoleGate } from '#shared/auth/capabilities';
-import { DEFAULT_SETTINGS_SECTION, type OssSettingsSection } from '#shared/deeplink/catalog';
+import { DEFAULT_SETTINGS_SECTION, type OssSettingsSection, type SettingsHrefQuery } from '#shared/deeplink/catalog';
 import { useMessages, type PortalMessages } from '#shared/i18n';
 import { SectionErrorBoundary } from '#shared/ui/SectionErrorBoundary';
 import {
@@ -37,6 +37,8 @@ import {
   LazyNotificationsPanel,
   LazyTenantSection,
 } from './RoutePrimitives';
+import { buildCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
+import { SettingsSearchCombobox } from './SettingsSearchList';
 
 export const CORE_SETTINGS_SECTION_IDS = [
   'team',
@@ -84,7 +86,11 @@ export interface SettingsOverlayProps {
   readonly capabilities?: SiteCapabilities;
   readonly currentRole?: string;
   readonly onClose: () => void;
-  readonly onSelectSection: (section: string) => void;
+  readonly onSelectSection: (section: string, query?: SettingsHrefQuery) => void;
+  /** Search entries indexed in the SettingsOverlay combobox. Defaults to core OSS entries when omitted. */
+  readonly searchEntries?: readonly SettingsSearchEntry[];
+  /** Invoked when a user selects a search result. Falls back to handling settings and action destinations. */
+  readonly onSelectSearchEntry?: (entry: SettingsSearchEntry) => void;
   /** Changing this key resets any caught section error boundary (for example on tenant switch). */
   readonly sectionResetKey?: string;
   /** Initial mobile drill-down stack view when the overlay opens (`'detail'` for deep-links, `'index'` for top-level entry). */
@@ -113,6 +119,20 @@ function isSettingsItemDenied(
 
 function isRenderableSection(item: SettingsNavItem): item is SettingsNavItem & { readonly render: () => ReactNode } {
   return typeof item.render === 'function' && !item.onSelect;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  return Boolean(target.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'));
 }
 
 export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNavGroup[] {
@@ -206,6 +226,8 @@ function SettingsAccessDeniedPanel({ onGoToAccount }: { readonly onGoToAccount: 
   );
 }
 
+const EMPTY_TENANTS: readonly TenantMembership[] = [];
+
 export function SettingsOverlay({
   open,
   section,
@@ -214,10 +236,12 @@ export function SettingsOverlay({
   currentRole,
   onClose,
   onSelectSection,
+  searchEntries,
+  onSelectSearchEntry,
   sectionResetKey,
   initialMobileView = 'detail',
   onPreloadSettings,
-  tenants = [],
+  tenants = EMPTY_TENANTS,
   activeTenantId = null,
   onSwitchTenant,
   onCreateTenant,
@@ -228,6 +252,8 @@ export function SettingsOverlay({
   const isMobile = useIsMobileViewport();
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [logoutPending, setLogoutPending] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const isLoggingOut = loggingOut || logoutPending;
   const multiTenant = isMultiTenantDeployment(capabilities);
   const showMobileTenantSwitcher = Boolean(onSwitchTenant) && multiTenant && tenants.length > 1;
@@ -263,6 +289,32 @@ export function SettingsOverlay({
   const visibleDesktopItems = visibleDesktopGroups.flatMap((group) => group.items);
   const renderableVisibleItems = visibleMobileItems.filter(isRenderableSection);
 
+  const defaultSearchEntries = useMemo(
+    () => buildCoreSettingsSearchEntries(m, { capabilities, currentRole, activeTenantId }),
+    [activeTenantId, capabilities, currentRole, m],
+  );
+  const eligibleSearchEntries = useMemo(() => {
+    const resolved = searchEntries ?? defaultSearchEntries;
+    const deniedSectionIds = new Set(
+      groups
+        .flatMap((group) => group.items)
+        .filter((item) => isSettingsItemDenied(item, capabilities, currentRole))
+        .map((item) => item.id),
+    );
+    if (deniedSectionIds.size === 0) {
+      return resolved;
+    }
+    return resolved.filter((entry) => {
+      if (entry.destination.kind === 'settings') {
+        return !deniedSectionIds.has(entry.sectionId) && !deniedSectionIds.has(entry.destination.section);
+      }
+      if (!entry.gate && deniedSectionIds.has(entry.sectionId)) {
+        return false;
+      }
+      return true;
+    });
+  }, [capabilities, currentRole, defaultSearchEntries, groups, searchEntries]);
+
   const preloadVisibleSections = useEffectEvent(() => {
     const itemsToPreload = isMobile ? visibleMobileItems : visibleDesktopItems;
     for (const item of itemsToPreload) {
@@ -285,14 +337,63 @@ export function SettingsOverlay({
   });
   if (open !== prevSync.open || normalizedSection !== prevSync.section) {
     const justOpened = open && !prevSync.open;
+    const justClosed = !open && prevSync.open;
     const sectionChangedWhileOpen = open && prevSync.open && normalizedSection !== prevSync.section;
     setPrevSync({ open, section: normalizedSection });
     if (justOpened) {
       setMobileView(initialMobileView);
+      setSearchQuery('');
+    } else if (justClosed) {
+      setSearchQuery('');
     } else if (sectionChangedWhileOpen) {
       setMobileView('detail');
     }
   }
+
+  const handleQuickFocusShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!open || confirmLogoutOpen || event.defaultPrevented) {
+      return;
+    }
+    if (event.isComposing || event.keyCode === 229) {
+      return;
+    }
+    const isSlash = event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey;
+    const isCmdK =
+      (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k';
+    if (!isSlash && !isCmdK) {
+      return;
+    }
+    if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) {
+      return;
+    }
+    const input = searchInputRef.current;
+    if (!input || input.disabled || input.closest('[inert], [aria-hidden="true"]')) {
+      return;
+    }
+    const activeDialog =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement.closest('[role="dialog"], [role="alertdialog"]')
+        : null;
+    if (activeDialog && !activeDialog.contains(input)) {
+      return;
+    }
+    const openDialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).filter(
+      (node) => !node.closest('[aria-hidden="true"], [inert]'),
+    );
+    const topDialog = openDialogs[openDialogs.length - 1];
+    if (topDialog && !topDialog.contains(input)) {
+      return;
+    }
+    event.preventDefault();
+    input.focus();
+    input.select();
+  });
+
+  useEffect(() => {
+    if (!open) return undefined;
+    window.addEventListener('keydown', handleQuickFocusShortcut);
+    return () => window.removeEventListener('keydown', handleQuickFocusShortcut);
+  }, [open]);
 
   const requestedItem = normalizedSection
     ? groups.flatMap((group) => group.items).find((item) => item.id === normalizedSection)
@@ -314,9 +415,13 @@ export function SettingsOverlay({
   const headerTitle = isDenied ? m.nav_settings() : (activeItem?.label ?? m.nav_settings());
   const hideVisibleTitle = !isDenied && activeItem?.id === 'about';
 
-  function handleSelectSection(nextSection: string) {
+  function handleSelectSection(nextSection: string, query?: SettingsHrefQuery) {
     setMobileView('detail');
-    onSelectSection(nextSection);
+    if (query !== undefined) {
+      onSelectSection(nextSection, query);
+    } else {
+      onSelectSection(nextSection);
+    }
   }
 
   function handleActivateItem(item: SettingsNavItem) {
@@ -327,8 +432,25 @@ export function SettingsOverlay({
     handleSelectSection(item.id);
   }
 
-  const sidebar = (
-    <div className="flex h-full flex-col overflow-y-auto px-3 py-3.5">
+  function handleSelectSearchEntry(entry: SettingsSearchEntry) {
+    if (entry.destination.kind === 'settings') {
+      setMobileView('detail');
+    }
+    if (onSelectSearchEntry) {
+      onSelectSearchEntry(entry);
+      return;
+    }
+    if (entry.destination.kind === 'settings') {
+      onSelectSection(entry.destination.section, entry.destination.query);
+      return;
+    }
+    if (entry.destination.kind === 'action') {
+      entry.destination.onSelect();
+    }
+  }
+
+  const desktopNavGroups = (
+    <>
       {visibleDesktopGroups.map((group, idx) => (
         <Fragment key={group.id}>
           {idx > 0 && <hr className="mx-2.5 my-2.5 h-px border-0 bg-line" />}
@@ -366,11 +488,25 @@ export function SettingsOverlay({
           </div>
         </Fragment>
       ))}
-    </div>
+    </>
   );
 
-  const mobileIndexContent = (
-    <div className="mx-auto flex w-full max-w-[580px] flex-col gap-4">
+  const sidebar = (
+    <SettingsSearchCombobox
+      entries={eligibleSearchEntries}
+      query={searchQuery}
+      onQueryChange={setSearchQuery}
+      onSelect={handleSelectSearchEntry}
+      capabilities={capabilities}
+      currentRole={currentRole}
+      mobile={false}
+      ref={searchInputRef}
+      idleContent={desktopNavGroups}
+    />
+  );
+
+  const mobileIndexSections = (
+    <>
       {showMobileTenantSwitcher && onSwitchTenant && (
         <div className="flex flex-col gap-1.5">
           <div className="px-4 text-[12px] font-medium text-ink-3" data-sentry-unmask="">
@@ -455,7 +591,22 @@ export function SettingsOverlay({
           </button>
         </GroupedCard>
       )}
-    </div>
+    </>
+  );
+
+  const mobileIndexContent = (
+    <SettingsSearchCombobox
+      entries={eligibleSearchEntries}
+      query={searchQuery}
+      onQueryChange={setSearchQuery}
+      onSelect={handleSelectSearchEntry}
+      capabilities={capabilities}
+      currentRole={currentRole}
+      mobile
+      ref={searchInputRef}
+      className="mx-auto flex w-full max-w-[580px] flex-col gap-4"
+      idleContent={mobileIndexSections}
+    />
   );
 
   return (

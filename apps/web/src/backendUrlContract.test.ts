@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   OSS_DEEP_LINK_ANCHORS,
-  inferAccountTabFromSearch,
   isOssSettingsSection,
   parseAccountSettingsSearch,
   parseAppearanceSettingsSearch,
@@ -195,22 +194,8 @@ describe('OSS backend URL contract against real createOssRouter', () => {
       }
 
       const hashAnchor = parsed.hash.replace(/^#/, '').trim();
-      if (hashAnchor) {
-        if (!(OSS_DEEP_LINK_ANCHORS as readonly string[]).includes(hashAnchor)) {
-          violations.push(`${rawUrl}: unknown OSS hash anchor "${hashAnchor}"`);
-        }
-        if (settingsPath.isSettingsRoute && settingsPath.section === 'account') {
-          const inferredTab = inferAccountTabFromSearch(parseAccountSettingsSearch(searchRecord), hashAnchor);
-          if (hashAnchor.startsWith('account.security.') && inferredTab !== 'security') {
-            violations.push(
-              `${rawUrl}: hash anchor "${hashAnchor}" did not resolve to account security tab (got "${inferredTab}")`,
-            );
-          } else if (hashAnchor === 'account.tokens' && inferredTab !== 'tokens') {
-            violations.push(
-              `${rawUrl}: hash anchor "${hashAnchor}" did not resolve to account tokens tab (got "${inferredTab}")`,
-            );
-          }
-        }
+      if (hashAnchor && !(OSS_DEEP_LINK_ANCHORS as readonly string[]).includes(hashAnchor)) {
+        violations.push(`${rawUrl}: unknown OSS hash anchor "${hashAnchor}"`);
       }
     }
 

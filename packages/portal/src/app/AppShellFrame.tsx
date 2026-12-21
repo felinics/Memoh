@@ -23,6 +23,7 @@ import { formatBadgeCount } from '#shared/lib/format';
 import { OfflineBanner } from './OfflineBanner';
 import { preloadCoreSettingsSections } from './RoutePrimitives';
 import { SettingsOverlay, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
+import { useCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { UserAccountMenu } from './UserAccountMenu';
 
 export interface AppShellSlotContext {
@@ -35,6 +36,10 @@ export interface AppShellSlotContext {
 
 export interface AppShellSettingsContext extends AppShellSlotContext {
   readonly coreGroups: readonly SettingsNavGroup[];
+}
+
+export interface AppShellSettingsSearchContext extends AppShellSlotContext {
+  readonly coreEntries: readonly SettingsSearchEntry[];
 }
 
 export interface AppShellFrameProps {
@@ -51,6 +56,13 @@ export interface AppShellFrameProps {
   readonly settingsGroups?:
     | readonly SettingsNavGroup[]
     | ((ctx: AppShellSettingsContext) => readonly SettingsNavGroup[]);
+  /**
+   * Search entries indexed inside SettingsOverlay.
+   * Defaults to core OSS settings search entries when omitted.
+   */
+  readonly settingsSearchEntries?:
+    | readonly SettingsSearchEntry[]
+    | ((ctx: AppShellSettingsSearchContext) => readonly SettingsSearchEntry[]);
   /** Optional host-composed overlay dialogs rendered alongside SettingsOverlay. */
   readonly extraOverlays?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
   /** Optional main region override; defaults to TanStack Router <Outlet />. */
@@ -107,6 +119,7 @@ export function AppShellFrame({
   userMenuItems,
   userMenuSupportItems,
   settingsGroups,
+  settingsSearchEntries,
   extraOverlays,
   children,
   onTenantChanged,
@@ -131,6 +144,7 @@ export function AppShellFrame({
   const switchTenant = useSwitchTenant({ onTenantChanged });
   const logoutMutation = useLogoutMutation({ onLoggedOut });
   const coreGroups = useCoreSettingsGroups();
+  const coreSearchEntries = useCoreSettingsSearchEntries({ capabilities, currentRole, activeTenantId });
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
@@ -184,6 +198,26 @@ export function AppShellFrame({
     typeof settingsGroups === 'function'
       ? settingsGroups({ ...slotContext, coreGroups })
       : (settingsGroups ?? coreGroups);
+
+  const resolvedSettingsSearchEntries =
+    typeof settingsSearchEntries === 'function'
+      ? settingsSearchEntries({ ...slotContext, coreEntries: coreSearchEntries })
+      : (settingsSearchEntries ?? coreSearchEntries);
+
+  function handleSelectSearchEntry(entry: SettingsSearchEntry) {
+    const dest = entry.destination;
+    if (dest.kind === 'settings') {
+      openSettings(dest.section, dest.query);
+      return;
+    }
+    if (dest.kind === 'route') {
+      setMobileNavPath(null);
+      setSettingsMobileInitialView('detail');
+      void navigate({ href: dest.href, replace: settingsOpen });
+      return;
+    }
+    dest.onSelect();
+  }
 
   const renderedTopBanners = typeof topBanners === 'function' ? topBanners(slotContext) : topBanners;
   const renderedUserMenuItems = typeof userMenuItems === 'function' ? userMenuItems(slotContext) : userMenuItems;
@@ -340,7 +374,9 @@ export function AppShellFrame({
         initialMobileView={settingsMobileInitialView}
         sectionResetKey={activeTenantId ?? ''}
         onClose={closeSettings}
-        onSelectSection={(next) => openSettings(next)}
+        onSelectSection={(next, query) => openSettings(next, query)}
+        searchEntries={resolvedSettingsSearchEntries}
+        onSelectSearchEntry={handleSelectSearchEntry}
         onPreloadSettings={onPreloadSettings}
         tenants={tenants}
         activeTenantId={activeTenantId}

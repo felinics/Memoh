@@ -139,4 +139,36 @@ describe('SettingsSection and SettingsRow layout', () => {
     fireEvent.click(rowLink);
     expect(onLinkClick).toHaveBeenCalledTimes(1);
   });
+
+  it('adds desktop vertical padding for top-aligned rows while preserving summary sizing and pad overrides', () => {
+    render(
+      <SettingsSection title="Storage">
+        <SettingsRow label="Default centered row" />
+        <SettingsRow align="start">
+          <div>Multi-line custom row</div>
+        </SettingsRow>
+        <SettingsRow align="start" pad="md:py-2">
+          <div>Custom padded row</div>
+        </SettingsRow>
+        <SettingsRow align="start" summary>
+          <div>Summary row</div>
+        </SettingsRow>
+      </SettingsSection>,
+    );
+
+    const centeredRow = screen.getByText('Default centered row').closest('.group\\/row');
+    expect(centeredRow?.className).not.toContain('md:py-3.5');
+
+    const topAlignedRow = screen.getByText('Multi-line custom row').closest('.group\\/row');
+    expect(topAlignedRow?.className).toContain('md:py-3.5');
+    expect(topAlignedRow?.className).toContain('md:has-[.settings-row-caption]:min-h-[72px]');
+
+    const customPaddedRow = screen.getByText('Custom padded row').closest('.group\\/row');
+    expect(customPaddedRow?.className).toContain('md:py-2');
+    expect(customPaddedRow?.className).not.toContain('md:py-3.5');
+
+    const summaryRow = screen.getByText('Summary row').closest('.group\\/row');
+    expect(summaryRow?.className).toContain('md:py-2.5');
+    expect(summaryRow?.className).not.toContain('md:py-3.5');
+  });
 });

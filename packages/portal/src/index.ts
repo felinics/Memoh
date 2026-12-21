@@ -1,7 +1,10 @@
+export { default as memohLogoUrl } from '#assets/memoh-logo.svg';
+
 export {
   AppShellFrame,
   type AppShellFrameProps,
   type AppShellSettingsContext,
+  type AppShellSettingsSearchContext,
   type AppShellSlotContext,
 } from './app/AppShellFrame';
 export { AuthGuard } from './app/AuthGuard';
@@ -54,6 +57,27 @@ export {
   type SettingsOverlayProps,
   type SettingsSectionDescriptor,
 } from './app/SettingsOverlay';
+export {
+  SettingsSearchCombobox,
+  SettingsSearchList,
+  getSettingsSearchOptionId,
+  type SettingsSearchComboboxProps,
+  type SettingsSearchListProps,
+} from './app/SettingsSearchList';
+export {
+  buildCoreSettingsSearchEntries,
+  computeHighlightRanges,
+  isSettingsSearchEntryAvailable,
+  normalizeSearchText,
+  searchSettingsEntries,
+  useCoreSettingsSearchEntries,
+  type BuildCoreSettingsSearchEntriesContext,
+  type SearchSettingsOptions,
+  type SettingsSearchDestination,
+  type SettingsSearchEntry,
+  type SettingsSearchMatch,
+  type TextHighlightRange,
+} from './app/settingsSearch';
 export { UserAccountMenu, type UserAccountMenuProps } from './app/UserAccountMenu';
 export { createPortalQueryClient, isPublicAuthPath, type CreatePortalQueryClientOptions } from './app/queryClient';
 
@@ -305,7 +329,6 @@ export {
   DEFAULT_SETTINGS_SECTION,
   DeepLinkAnchor,
   OSS_ACCOUNT_MODALS,
-  OSS_ACCOUNT_TABS,
   OSS_DEEP_LINK_ANCHORS,
   OSS_DEEP_LINK_CATALOG,
   OSS_LOGIN_HELP_TOPICS,
@@ -318,7 +341,6 @@ export {
   SETTINGS_PATH_PREFIX,
   buildDeepLinkUrl,
   buildHrefWithUpdatedSearch,
-  inferAccountTabFromSearch,
   inferNotificationsTabFromSearch,
   isOssSettingsSection,
   ossPortalHref,
@@ -353,7 +375,6 @@ export {
   type NotificationsSearch,
   type OptionalPortalLocation,
   type OssAccountModal,
-  type OssAccountTab,
   type OssDeepLinkAnchor,
   type OssNotificationsFilter,
   type OssNotificationsTab,

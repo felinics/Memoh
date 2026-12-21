@@ -191,7 +191,7 @@ export function MfaPage() {
     const action = {
       label: m.auth_recoveryCodesReminderAction(),
       onClick: () => {
-        void navigate({ href: ossPortalHref.settings('account', { tab: 'security', focus: 'account.security.mfa' }) });
+        void navigate({ href: ossPortalHref.settings('account', { focus: 'account.security.mfa' }) });
       },
     };
     if (remaining === 0) {

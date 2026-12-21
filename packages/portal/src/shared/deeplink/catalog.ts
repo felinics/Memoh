@@ -27,9 +27,6 @@ export type OssSettingsSection = (typeof OSS_SETTINGS_SECTIONS)[number];
 
 export const DEFAULT_SETTINGS_SECTION: OssSettingsSection = 'account';
 
-export const OSS_ACCOUNT_TABS = ['profile', 'security', 'tokens'] as const;
-export type OssAccountTab = (typeof OSS_ACCOUNT_TABS)[number];
-
 export const OSS_NOTIFICATIONS_TABS = ['inbox', 'preferences'] as const;
 export type OssNotificationsTab = (typeof OSS_NOTIFICATIONS_TABS)[number];
 
@@ -56,13 +53,15 @@ const NOTIFICATIONS_ANCHORS = ['notifications.inbox', 'notifications.preferences
 const ACCOUNT_ANCHORS = [
   'account.profile',
   'account.email',
+  'account.oauth',
+  'account.danger',
   'account.security.password',
   'account.security.mfa',
   'account.security.passkeys',
   'account.security.sessions',
   'account.tokens',
 ] as const;
-const TENANT_ANCHORS = ['team.general', 'team.members'] as const;
+const TENANT_ANCHORS = ['team.general', 'team.members', 'team.invitations', 'team.api-keys', 'team.lifecycle'] as const;
 const APPEARANCE_ANCHORS = ['appearance.theme', 'appearance.locale'] as const;
 
 export const OSS_DEEP_LINK_ANCHORS = [
@@ -89,7 +88,6 @@ export interface PortalSettingsSearch {
 }
 
 export interface AccountSettingsSearch {
-  readonly tab?: OssAccountTab;
   readonly modal?: OssAccountModal;
   readonly focus?: (typeof ACCOUNT_ANCHORS)[number];
   readonly team_id?: string;
@@ -254,14 +252,12 @@ function readPatternParam(value: unknown, pattern: RegExp): string | undefined {
 }
 
 export function parseAccountSettingsSearch(search: Record<string, unknown>): AccountSettingsSearch {
-  const tab = sanitizeEnumParam(search.tab, OSS_ACCOUNT_TABS);
   const modal = sanitizeEnumParam(search.modal, OSS_ACCOUNT_MODALS);
   const focus = sanitizeEnumParam(search.focus, ACCOUNT_ANCHORS);
   const tenantId = readSearchString(search.team_id);
   const error = readPatternParam(search.error, ERROR_CODE_PATTERN);
   const oauthLinked = readPatternParam(search.oauth_linked, PROVIDER_ID_PATTERN);
   return {
-    ...(tab !== undefined ? { tab } : {}),
     ...(modal !== undefined ? { modal } : {}),
     ...(focus !== undefined ? { focus } : {}),
     ...(tenantId !== undefined ? { team_id: tenantId } : {}),
@@ -312,15 +308,6 @@ export function parseLoginHelpSearch(search: Record<string, unknown>): LoginHelp
     ...(topic !== undefined ? { topic } : {}),
     ...(safeReturnTo && safeReturnTo !== '/' ? { return_to: safeReturnTo } : {}),
   };
-}
-
-export function inferAccountTabFromSearch(search: AccountSettingsSearch, hash?: string): OssAccountTab {
-  if (search.tab) return search.tab;
-  if (search.modal === 'mfa-setup') return 'security';
-  const targetAnchor = search.focus ?? hash?.replace(/^#/, '').trim();
-  if (targetAnchor?.startsWith('account.security.')) return 'security';
-  if (targetAnchor === 'account.tokens') return 'tokens';
-  return 'profile';
 }
 
 export function inferNotificationsTabFromSearch(search: NotificationsSearch, hash?: string): OssNotificationsTab {
@@ -514,7 +501,7 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
   {
     id: 'settings.account',
     path: PORTAL_ROUTE_PATHS.settingsAccount,
-    allowedParams: ['team_id', 'tab', 'modal', 'focus', 'error', 'oauth_linked'],
+    allowedParams: ['team_id', 'modal', 'focus', 'error', 'oauth_linked'],
     anchors: ACCOUNT_ANCHORS,
     modals: OSS_ACCOUNT_MODALS,
   },

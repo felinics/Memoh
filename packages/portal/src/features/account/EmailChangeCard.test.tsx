@@ -3,7 +3,7 @@ import { TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { MemohApiError, PendingEmailChangeSchema, UserSchema } from '@memoh/api-sdk';
 import { UiLabelsProvider } from '@memoh/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StepUpCanceledError } from '#shared/api/errors';
@@ -225,7 +225,8 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it('renders a labeled email row in ProfileCard only when email change card is disabled', () => {
+  it('renders a compact identity ProfileCard without outer heading or footer Save bar, supports inline edit, skips no-op submit, and keeps user PII masked', async () => {
+    const user = userEvent.setup();
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -237,23 +238,40 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       status: 'ACTIVE',
     });
 
-    const { rerender } = render(
+    render(
       <QueryClientProvider client={qc}>
-        <ProfileCard user={accountUser} showEmailRow={false} />
+        <ProfileCard user={accountUser} />
       </QueryClientProvider>,
     );
-    expect(screen.queryByText('Email')).toBeNull();
 
-    rerender(
-      <QueryClientProvider client={qc}>
-        <ProfileCard user={accountUser} showEmailRow />
-      </QueryClientProvider>,
-    );
-    expect(screen.getByText('Email')).toBeTruthy();
-    expect(screen.getAllByText('selfhost-oidc@example.com')).toHaveLength(1);
+    expect(screen.queryByRole('heading', { name: 'Profile' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+
+    const nameText = screen.getByText('Selfhost Owner');
+    const emailText = screen.getByText('selfhost-oidc@example.com');
+    expect(nameText.closest('[data-sentry-unmask]')).toBeNull();
+    expect(emailText.closest('[data-sentry-unmask]')).toBeNull();
+
+    // Enter edit mode, leave unchanged value -> no-op commit skips updateMyProfile.
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const input = screen.getByLabelText<HTMLInputElement>('Display name');
+    expect(input.value).toBe('Selfhost Owner');
+    expect(input.closest('[data-sentry-unmask]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(mocks.updateMyProfile).not.toHaveBeenCalled();
+
+    // Escape cancels without saving.
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const cancelInput = screen.getByLabelText<HTMLInputElement>('Display name');
+    await user.clear(cancelInput);
+    await user.type(cancelInput, 'Discarded Name{Escape}');
+    expect(screen.queryByLabelText('Display name')).toBeNull();
+    expect(screen.getByText('Selfhost Owner')).toBeTruthy();
+    expect(mocks.updateMyProfile).not.toHaveBeenCalled();
   });
 
-  it('saves displayName in ProfileCard without rendering a duplicate language selector', async () => {
+  it('saves displayName via inline edit and preserves draft with inline error on validation or save failure', async () => {
     const user = userEvent.setup();
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -265,12 +283,28 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       locale: 'en-US',
       status: 'ACTIVE',
     });
-    mocks.updateMyProfile.mockResolvedValueOnce({
-      user: create(UserSchema, {
-        ...accountUser,
-        displayName: 'Renamed Owner',
-      }),
-    });
+    mocks.updateMyProfile
+      .mockRejectedValueOnce(
+        new MemohApiError({
+          code: 'internal_error',
+          kind: 'internal',
+          status: 500,
+          message: 'RAW_PROFILE_ERROR',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: 'req_prof_500',
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      )
+      .mockResolvedValueOnce({
+        user: create(UserSchema, {
+          ...accountUser,
+          displayName: 'Renamed Owner',
+        }),
+      });
 
     render(
       <QueryClientProvider client={qc}>
@@ -278,16 +312,39 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.queryByRole('combobox')).toBeNull();
-    const displayNameInput = screen.getByLabelText('Display name');
-    await user.type(displayNameInput, 'Renamed Owner');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    // Failed save restores the attempted draft in edit mode with inline FieldError and toast.
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const firstInput = screen.getByLabelText<HTMLInputElement>('Display name');
+    await user.type(firstInput, 'Renamed Owner{Enter}');
 
     await waitFor(() => {
-      expect(mocks.updateMyProfile).toHaveBeenCalledWith({
-        displayName: 'Renamed Owner',
-      });
+      expect(mocks.updateMyProfile).toHaveBeenCalledWith({ displayName: 'Renamed Owner' });
     });
+    const restoredInput = await screen.findByLabelText<HTMLInputElement>('Display name');
+    expect(restoredInput.value).toBe('Renamed Owner');
+    expect(restoredInput.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('RAW_PROFILE_ERROR')).toBeNull();
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+
+    // Retrying with the restored draft succeeds cleanly.
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => {
+      expect(mocks.updateMyProfile).toHaveBeenCalledTimes(2);
+    });
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Values exceeding 120 characters stay in edit mode with a localized FieldError and skip RPC.
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const overlongInput = screen.getByLabelText<HTMLInputElement>('Display name');
+    fireEvent.change(overlongInput, { target: { value: 'a'.repeat(121) } });
+    fireEvent.keyDown(overlongInput, { key: 'Enter' });
+
+    const validationAlert = await screen.findByRole('alert');
+    expect(validationAlert.textContent).toBe(getMessages('en-US').error_violation_max_length_max({ max: '120' }));
+    expect(screen.getByLabelText<HTMLInputElement>('Display name').value).toBe('a'.repeat(121));
+    expect(mocks.updateMyProfile).toHaveBeenCalledTimes(2);
   });
 
   it('formats pending email change notice without stray space in ja-JP', async () => {
@@ -339,10 +396,11 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       </QueryClientProvider>,
     );
 
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
     const displayNameInput = screen.getByLabelText('Display name');
     await user.clear(displayNameInput);
     await user.type(displayNameInput, 'Alice Updated');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => {
       expect(mocks.signalCurrentPasskeyUserDetails).toHaveBeenCalledWith(

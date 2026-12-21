@@ -89,8 +89,7 @@ describe('Account and InvitePage loading states', () => {
     cleanup();
   });
 
-  it('shows ProfileCard and PasswordCard skeletons across Account tabs while meQuery and mfaQuery are pending', async () => {
-    const user = userEvent.setup();
+  it('shows ProfileCard and PasswordCard skeletons in AccountSection while meQuery and mfaQuery are pending', async () => {
     let resolveMe!: (val: unknown) => void;
     let resolveMfa!: (val: unknown) => void;
     mocks.getMe.mockImplementationOnce(
@@ -106,16 +105,28 @@ describe('Account and InvitePage loading states', () => {
         }),
     );
 
-    wrap(<AccountSection />);
+    const { container } = wrap(<AccountSection />);
 
-    // ProfileCard must not show unhydrated Save button while meQuery is pending.
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-    resolveMe({ user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', locale: 'en-US' } });
-    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
-
-    // Switch to Security tab while mfaQuery is still pending: PasswordCard must not render hasPassword=false.
-    await user.click(screen.getByRole('tab', { name: 'Security' }));
+    // ProfileCard must not show unhydrated Edit trigger while meQuery is pending.
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByText('User ID')).toBeNull();
+    // PasswordCard must not render hasPassword=false while mfaQuery is still pending.
     expect(screen.queryByRole('button', { name: 'Update password' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Set password' })).toBeNull();
+
+    resolveMe({ user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', locale: 'en-US' } });
+    expect(await screen.findByText('Alice')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy();
+
+    // Quiet User ID footer row renders below DangerZoneCard with unmasked label and masked InlineCopyText value.
+    const userIdLabel = screen.getByText('User ID');
+    const userIdValue = screen.getByText('usr_1');
+    const dangerAnchor = container.querySelector('[data-deeplink-anchor="account.danger"]');
+    expect(userIdLabel.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(userIdValue.closest('[data-sentry-unmask]')).toBeNull();
+    expect(userIdValue.closest('[data-slot="inline-copy-text"]')).toBeTruthy();
+    expect(dangerAnchor).toBeTruthy();
+    expect((dangerAnchor?.compareDocumentPosition(userIdLabel) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     resolveMfa({ hasPassword: true, totpEnabled: false, recoveryCodesRemaining: 0 });
 
@@ -123,8 +134,7 @@ describe('Account and InvitePage loading states', () => {
     expect(currentPasswordInput).toBeTruthy();
     expect(currentPasswordInput.closest('[data-sentry-block]')).toBeTruthy();
 
-    // Switch to Tokens tab and verify PersonalTokensCard mounts cleanly.
-    await user.click(screen.getByRole('tab', { name: 'Tokens' }));
+    // PersonalTokensCard mounts directly on the single-scroll Account page without tab switching.
     expect(await screen.findByText('Personal access tokens')).toBeTruthy();
   });
 

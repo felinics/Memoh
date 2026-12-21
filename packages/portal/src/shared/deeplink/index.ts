@@ -1,7 +1,6 @@
 export {
   DEFAULT_SETTINGS_SECTION,
   OSS_ACCOUNT_MODALS,
-  OSS_ACCOUNT_TABS,
   OSS_DEEP_LINK_ANCHORS,
   OSS_DEEP_LINK_CATALOG,
   OSS_LOGIN_HELP_TOPICS,
@@ -13,7 +12,6 @@ export {
   PUBLIC_SETTINGS_PATHS,
   SETTINGS_PATH_PREFIX,
   buildDeepLinkUrl,
-  inferAccountTabFromSearch,
   inferNotificationsTabFromSearch,
   isOssSettingsSection,
   ossPortalHref,
@@ -42,7 +40,6 @@ export {
   type NotificationsHrefQuery,
   type NotificationsSearch,
   type OssAccountModal,
-  type OssAccountTab,
   type OssDeepLinkAnchor,
   type OssNotificationsFilter,
   type OssNotificationsTab,

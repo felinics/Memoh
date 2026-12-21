@@ -104,7 +104,7 @@ describe('Tenant loading states', () => {
         }),
     );
 
-    wrap(<TenantSection />);
+    const { container } = wrap(<TenantSection />);
 
     // Wait for siteMeta to mount TenantLifecycleCard; Leave tenant must never appear while currentTenant is pending.
     await waitFor(() => {
@@ -112,6 +112,9 @@ describe('Tenant loading states', () => {
     });
     expect(screen.queryByRole('button', { name: 'Leave team' })).toBeNull();
     expect(screen.queryByLabelText('Team name')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit team name' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slug' })).toBeNull();
+    expect(screen.queryByText('Team ID')).toBeNull();
 
     resolveTenant({
       tenant: { id: ACTIVE_TENANT_ID, displayName: 'Acme Corp', slug: 'acme', status: 'ACTIVE' },
@@ -120,9 +123,45 @@ describe('Tenant loading states', () => {
 
     expect(await screen.findByRole('button', { name: 'Schedule team deletion' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Leave team' })).toBeNull();
-    expect(screen.getByLabelText<HTMLInputElement>('Team name').value).toBe('Acme Corp');
-    expect(screen.getByText('Team ID')).toBeTruthy();
-    expect(screen.getByText(ACTIVE_TENANT_ID)).toBeTruthy();
+    expect(screen.getByText('Acme Corp')).toBeTruthy();
+    expect(screen.getByText('@acme')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit team name' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit slug' })).toBeTruthy();
+    expect(screen.queryByLabelText('Team name')).toBeNull();
+
+    // Bottom Team ID row renders below TenantLifecycleCard with unmasked label and masked InlineCopyText value.
+    const teamIdLabel = screen.getByText('Team ID');
+    const teamIdValue = screen.getByText(ACTIVE_TENANT_ID);
+    const lifecycleAnchor = container.querySelector('[data-deeplink-anchor="team.lifecycle"]');
+    expect(teamIdLabel.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(teamIdValue.closest('[data-sentry-unmask]')).toBeNull();
+    expect(teamIdValue.closest('[data-slot="inline-copy-text"]')).toBeTruthy();
+    expect(lifecycleAnchor).toBeTruthy();
+    expect(
+      (lifecycleAnchor?.compareDocumentPosition(teamIdLabel) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('omits TenantInfoCard and the bottom Team ID row in single-tenant deployments', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password'],
+        features: [],
+      },
+    });
+    mocks.getCurrentTenant.mockResolvedValue({
+      tenant: { id: ACTIVE_TENANT_ID, displayName: 'Acme Corp', slug: 'acme', status: 'ACTIVE' },
+      myRole: 'OWNER',
+    });
+
+    wrap(<TenantSection />);
+
+    expect(await screen.findByText('Members')).toBeTruthy();
+    expect(screen.queryByText('Acme Corp')).toBeNull();
+    expect(screen.queryByText('@acme')).toBeNull();
+    expect(screen.queryByText('Team ID')).toBeNull();
+    expect(screen.queryByText(ACTIVE_TENANT_ID)).toBeNull();
   });
 
   it('disables member role Select and sibling actions while updating member role and keeps previous page on pagination', async () => {
@@ -328,6 +367,11 @@ describe('Tenant loading states', () => {
     expect(screen.queryByText('Members')).toBeNull();
     expect(screen.queryByText('Pending invitations')).toBeNull();
     expect(screen.queryByText('Team API keys')).toBeNull();
+    const teamIdLabel = screen.getByText('Team ID');
+    const teamIdValue = screen.getByText(ACTIVE_TENANT_ID);
+    expect(teamIdLabel.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(teamIdValue.closest('[data-sentry-unmask]')).toBeNull();
+    expect(teamIdValue.closest('[data-slot="inline-copy-text"]')).toBeTruthy();
   });
 
   it('hides TenantInfoCard and lifecycle management in single-tenant mode while preserving OWNER and ADMIN management actions', async () => {

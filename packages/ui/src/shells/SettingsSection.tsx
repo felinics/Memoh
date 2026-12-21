@@ -132,6 +132,7 @@ export function SettingsRow({
     'group/row relative flex w-full text-left text-[14px] text-ink',
     resolveRowLayoutClass(stack, align),
     settingsRowSize(summary ? 'summary' : stack === 'always' ? 'stacked' : 'standard'),
+    align === 'start' && !summary && 'md:py-3.5',
     pad,
     active && 'settings-row-active',
     disabled && 'pointer-events-none opacity-45',

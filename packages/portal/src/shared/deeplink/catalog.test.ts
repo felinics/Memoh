@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SETTINGS_SECTION,
   OSS_ACCOUNT_MODALS,
-  OSS_ACCOUNT_TABS,
   OSS_DEEP_LINK_ANCHORS,
   OSS_DEEP_LINK_CATALOG,
   OSS_LOGIN_HELP_TOPICS,
@@ -12,7 +11,6 @@ import {
   OSS_TENANT_MODALS,
   PORTAL_ROUTE_PATHS,
   buildDeepLinkUrl,
-  inferAccountTabFromSearch,
   inferNotificationsTabFromSearch,
   isOssSettingsSection,
   ossPortalHref,
@@ -28,7 +26,6 @@ import {
 describe('OSS deep-link catalog, parsers, and builders', () => {
   it('keeps route paths, sections, tabs, modals, anchors, and metadata catalog self-consistent', () => {
     expect(OSS_SETTINGS_SECTIONS).toEqual(['account', 'team', 'notifications', 'appearance', 'about']);
-    expect(OSS_ACCOUNT_TABS).toEqual(['profile', 'security', 'tokens']);
     expect(OSS_NOTIFICATIONS_TABS).toEqual(['inbox', 'preferences']);
     expect(OSS_NOTIFICATIONS_FILTERS).toEqual(['all', 'unread']);
     expect(OSS_TENANT_MODALS).toEqual(['invite', 'create-team']);
@@ -43,7 +40,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     ]);
     expect(PORTAL_ROUTE_PATHS.loginHelp).toBe('/login/help');
     expect(PORTAL_ROUTE_PATHS.loginMagic).toBe('/login/magic');
-    expect(OSS_DEEP_LINK_ANCHORS).toHaveLength(13);
+    expect(OSS_DEEP_LINK_ANCHORS).toHaveLength(18);
 
     const catalogIds = OSS_DEEP_LINK_CATALOG.map((entry) => entry.id);
     const catalogPaths = OSS_DEEP_LINK_CATALOG.map((entry) => entry.path);
@@ -65,6 +62,10 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       expect(catalogAnchors.has(anchor)).toBe(true);
     }
     expect(catalogAnchors.size).toBe(OSS_DEEP_LINK_ANCHORS.length);
+
+    const accountEntry = OSS_DEEP_LINK_CATALOG.find((entry) => entry.id === 'settings.account');
+    expect(accountEntry?.allowedParams).toEqual(['team_id', 'modal', 'focus', 'error', 'oauth_linked']);
+    expect(accountEntry?.allowedParams).not.toContain('tab');
 
     const catalogModals = new Set(OSS_DEEP_LINK_CATALOG.flatMap((entry) => entry.modals));
     for (const modal of [...OSS_ACCOUNT_MODALS, ...OSS_TENANT_MODALS]) {
@@ -97,7 +98,6 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
         focus: 'account.security.mfa',
       }),
     ).toEqual({
-      tab: 'security',
       modal: 'mfa-setup',
       focus: 'account.security.mfa',
     });
@@ -111,10 +111,16 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       error: 'access_denied',
     });
 
+    expect(parseAccountSettingsSearch({ focus: 'account.oauth' })).toEqual({ focus: 'account.oauth' });
+    expect(parseAccountSettingsSearch({ focus: 'account.danger' })).toEqual({ focus: 'account.danger' });
+
     expect(parseTenantSettingsSearch({ modal: 'invite', focus: 'team.members' })).toEqual({
       modal: 'invite',
       focus: 'team.members',
     });
+    expect(parseTenantSettingsSearch({ focus: 'team.invitations' })).toEqual({ focus: 'team.invitations' });
+    expect(parseTenantSettingsSearch({ focus: 'team.api-keys' })).toEqual({ focus: 'team.api-keys' });
+    expect(parseTenantSettingsSearch({ focus: 'team.lifecycle' })).toEqual({ focus: 'team.lifecycle' });
     expect(parseTenantSettingsSearch({ modal: 'delete-all', focus: 'account.profile' })).toEqual({});
 
     expect(
@@ -147,15 +153,6 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       }),
     ).toEqual({ tab: 'security', customParam: 'abc' });
 
-    expect(inferAccountTabFromSearch({ focus: 'account.security.passkeys' })).toBe('security');
-    expect(inferAccountTabFromSearch({ modal: 'mfa-setup' })).toBe('security');
-    expect(inferAccountTabFromSearch({ focus: 'account.tokens' })).toBe('tokens');
-    expect(inferAccountTabFromSearch({}, '#account.security.passkeys')).toBe('security');
-    expect(inferAccountTabFromSearch({}, 'account.security.password')).toBe('security');
-    expect(inferAccountTabFromSearch({}, 'account.security.sessions')).toBe('security');
-    expect(inferAccountTabFromSearch({}, '#account.tokens')).toBe('tokens');
-    expect(inferAccountTabFromSearch({ tab: 'profile' }, '#account.security.passkeys')).toBe('profile');
-    expect(inferAccountTabFromSearch({})).toBe('profile');
     expect(inferNotificationsTabFromSearch({ focus: 'notifications.preferences' })).toBe('preferences');
     expect(inferNotificationsTabFromSearch({}, '#notifications.preferences')).toBe('preferences');
     expect(inferNotificationsTabFromSearch({})).toBe('inbox');
@@ -165,11 +162,10 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(ossPortalHref.settings()).toBe('/settings/account');
     expect(
       ossPortalHref.settings('account', {
-        tab: 'security',
         modal: 'mfa-setup',
         focus: 'account.security.mfa',
       }),
-    ).toBe('/settings/account?tab=security&modal=mfa-setup&focus=account.security.mfa');
+    ).toBe('/settings/account?modal=mfa-setup&focus=account.security.mfa');
     expect(ossPortalHref.notifications({ tab: 'inbox', filter: 'unread' })).toBe(
       '/notifications?tab=inbox&filter=unread',
     );

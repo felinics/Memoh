@@ -2,12 +2,12 @@ import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import { MemohApiError, TenantSchema, type Tenant } from '@memoh/api-sdk';
 import { UiLabelsProvider } from '@memoh/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TENANT_SLUG_TAKEN_CODE } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { setActiveTenantId } from '#shared/session/tenantStore';
 import { TenantInfoCard, type TenantInfoCardProps } from './TenantInfoCard';
 
@@ -15,6 +15,15 @@ const mocks = vi.hoisted(() => ({
   updateTenant: vi.fn<(req: unknown) => Promise<unknown>>(),
   createTenant: vi.fn<(req: unknown) => Promise<unknown>>(),
   switchTenant: vi.fn<(tenantId: string) => void>(),
+  toastError: vi.fn<(msg: unknown) => void>(),
+  toastSuccess: vi.fn<(msg: unknown) => void>(),
+}));
+
+vi.mock('sonner', () => ({
+  toast: {
+    error: mocks.toastError,
+    success: mocks.toastSuccess,
+  },
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -90,7 +99,135 @@ describe('TenantInfoCard', () => {
     cleanup();
   });
 
-  it('normalizes and saves slug-only updates and invalidates tenant queries', async () => {
+  it('renders a single-row identity card without outer heading, open inputs, Save footer, or Team ID and keeps dynamic tenant data masked', () => {
+    renderCard();
+
+    expect(screen.queryByRole('heading', { name: 'Team details' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByLabelText('Team name')).toBeNull();
+    expect(screen.queryByLabelText('Slug')).toBeNull();
+    expect(screen.queryByText('Slug')).toBeNull();
+    expect(screen.queryByText('Team ID')).toBeNull();
+    expect(screen.queryByText('tnt_01j8examp1eteam1d000000001')).toBeNull();
+
+    const nameText = screen.getByText('Acme Corp');
+    const roleText = screen.getByText('Owner');
+    const slugText = screen.getByText('@01a2694a-0b81-7b47-abe8-1b5f38a6aae2');
+
+    expect(nameText.closest('[data-sentry-unmask]')).toBeNull();
+    expect(slugText.closest('[data-sentry-unmask]')).toBeNull();
+    expect(roleText.closest('[data-sentry-unmask]')).toBeTruthy();
+
+    expect(screen.getByRole('button', { name: 'Edit team name' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit slug' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create team' })).toBeTruthy();
+  });
+
+  it('renders a single-row loading skeleton matching ProfileCard', () => {
+    const { container } = renderCard({ loading: true, tenant: undefined });
+
+    expect(container.querySelectorAll('.ui-skeleton')).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Edit team name' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slug' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
+  });
+
+  it('supports inline displayName editing with Enter/Check commit, Escape cancel, no-op skip, and validation', async () => {
+    const user = userEvent.setup();
+    mocks.updateTenant.mockResolvedValue({
+      tenant: makeTenant({ displayName: 'Acme Labs' }),
+    });
+
+    const { invalidateSpy } = renderCard();
+
+    // Open inline editor -> Create team hides to give full width; unchanged confirm skips RPC.
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
+    const initialInput = screen.getByLabelText<HTMLInputElement>('Team name');
+    expect(initialInput.value).toBe('Acme Corp');
+    expect(initialInput.closest('[data-sentry-unmask]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Team name')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Create team' })).toBeTruthy();
+
+    // Escape cancels without saving and does not bubble a handled Escape to parent overlays.
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    const cancelInput = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(cancelInput);
+    await user.type(cancelInput, 'Discarded Team{Escape}');
+    expect(screen.queryByLabelText('Team name')).toBeNull();
+    expect(screen.getByText('Acme Corp')).toBeTruthy();
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
+
+    // Empty name stays in edit mode with localized required error and skips RPC.
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    const emptyInput = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(emptyInput);
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(getMessages('en-US').error_violation_required())).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Team name').getAttribute('aria-invalid')).toBe('true');
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
+
+    // Overlong name (> 120 chars) stays in edit mode with localized max-length error and skips RPC.
+    const overlongInput = screen.getByLabelText<HTMLInputElement>('Team name');
+    fireEvent.change(overlongInput, { target: { value: 'a'.repeat(121) } });
+    fireEvent.keyDown(overlongInput, { key: 'Enter' });
+    expect(await screen.findByText(getMessages('en-US').error_violation_max_length_max({ max: '120' }))).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Team name').value).toBe('a'.repeat(121));
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
+
+    // Valid name commits on Enter, invalidates tenant queries, and shows saved toast.
+    const validInput = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(validInput);
+    await user.type(validInput, '  Acme Labs  {Enter}');
+
+    await waitFor(() => {
+      expect(mocks.updateTenant).toHaveBeenCalledWith({ displayName: 'Acme Labs' });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: portalQueryKeys.currentTenant('tnt_01a2694a0b817b47abe81b5f38a6aae2'),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: portalQueryKeys.myTenants,
+    });
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves displayName draft with inline error and toast on API failure', async () => {
+    const user = userEvent.setup();
+    mocks.updateTenant.mockRejectedValueOnce(
+      new MemohApiError({
+        code: 'internal_error',
+        kind: 'internal',
+        status: 500,
+        message: 'RAW_BACKEND_ERROR',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: 'req_name_500',
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+    );
+
+    renderCard();
+
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    const input = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(input);
+    await user.type(input, 'Broken Name{Enter}');
+
+    const restored = await screen.findByLabelText<HTMLInputElement>('Team name');
+    expect(restored.value).toBe('Broken Name');
+    expect(restored.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('RAW_BACKEND_ERROR')).toBeNull();
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+  });
+
+  it('normalizes and saves inline slug updates and invalidates tenant queries', async () => {
     const user = userEvent.setup();
     mocks.updateTenant.mockResolvedValue({
       tenant: makeTenant({ slug: 'acme-cloud' }),
@@ -98,17 +235,33 @@ describe('TenantInfoCard', () => {
 
     const { invalidateSpy } = renderCard();
 
-    const saveButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
-    expect(saveButton.disabled).toBe(true);
-
+    await user.click(screen.getByRole('button', { name: 'Edit slug' }));
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
     const slugInput = screen.getByLabelText<HTMLInputElement>('Slug');
     expect(slugInput.value).toBe('01a2694a-0b81-7b47-abe8-1b5f38a6aae2');
+    expect(slugInput.closest('[data-sentry-unmask]')).toBeNull();
 
-    await user.clear(slugInput);
-    await user.type(slugInput, '  Acme-Cloud  ');
-    expect(saveButton.disabled).toBe(false);
+    // Unchanged slug closes silently without RPC and restores Create team action.
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Slug')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Create team' })).toBeTruthy();
 
-    await user.click(saveButton);
+    // Escape cancels slug edit without saving.
+    await user.click(screen.getByRole('button', { name: 'Edit slug' }));
+    const cancelSlugInput = screen.getByLabelText<HTMLInputElement>('Slug');
+    await user.clear(cancelSlugInput);
+    await user.type(cancelSlugInput, 'discarded-slug{Escape}');
+    expect(screen.queryByLabelText('Slug')).toBeNull();
+    expect(screen.getByText('@01a2694a-0b81-7b47-abe8-1b5f38a6aae2')).toBeTruthy();
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
+
+    // Trimmed & lowercased slug commits cleanly.
+    await user.click(screen.getByRole('button', { name: 'Edit slug' }));
+    const editInput = screen.getByLabelText<HTMLInputElement>('Slug');
+    await user.clear(editInput);
+    await user.type(editInput, '  Acme-Cloud  ');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => {
       expect(mocks.updateTenant).toHaveBeenCalledWith({ slug: 'acme-cloud' });
@@ -119,31 +272,7 @@ describe('TenantInfoCard', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: portalQueryKeys.myTenants,
     });
-  });
-
-  it('submits both displayName and slug when both fields change', async () => {
-    const user = userEvent.setup();
-    mocks.updateTenant.mockResolvedValue({
-      tenant: makeTenant({ displayName: 'Acme Labs', slug: 'acme-labs' }),
-    });
-
-    renderCard();
-
-    const nameInput = screen.getByLabelText<HTMLInputElement>('Team name');
-    const slugInput = screen.getByLabelText<HTMLInputElement>('Slug');
-
-    await user.clear(nameInput);
-    await user.type(nameInput, 'Acme Labs');
-    await user.clear(slugInput);
-    await user.type(slugInput, 'acme-labs');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => {
-      expect(mocks.updateTenant).toHaveBeenCalledWith({
-        displayName: 'Acme Labs',
-        slug: 'acme-labs',
-      });
-    });
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -152,35 +281,40 @@ describe('TenantInfoCard', () => {
     ['trailing hyphen', 'acme-'],
     ['underscore', 'acme_labs'],
     ['too long', 'a'.repeat(64)],
-  ])('rejects invalid slug (%s) before calling updateTenant', async (_label, invalidSlug) => {
+  ])('rejects invalid slug (%s), preserves draft, and skips updateTenant', async (_label, invalidSlug) => {
     const user = userEvent.setup();
     renderCard();
 
+    await user.click(screen.getByRole('button', { name: 'Edit slug' }));
     const slugInput = screen.getByLabelText<HTMLInputElement>('Slug');
-    const saveButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
 
     await user.clear(slugInput);
     await user.type(slugInput, invalidSlug);
-    await user.click(saveButton);
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
 
     expect(await screen.findByText('Use 2–63 lowercase letters, numbers, or interior hyphens.')).toBeTruthy();
-    expect(slugInput.getAttribute('aria-invalid')).toBe('true');
+    const restoredInput = screen.getByLabelText<HTMLInputElement>('Slug');
+    expect(restoredInput.value).toBe(invalidSlug);
+    expect(restoredInput.getAttribute('aria-invalid')).toBe('true');
     expect(mocks.updateTenant).not.toHaveBeenCalled();
   });
 
-  it('maps iam.tenant_slug_taken to an inline slug error on update', async () => {
+  it('maps iam.tenant_slug_taken to an inline slug error and preserves draft without extra toast', async () => {
     const user = userEvent.setup();
     mocks.updateTenant.mockRejectedValue(makeSlugTakenError());
 
     renderCard();
 
+    await user.click(screen.getByRole('button', { name: 'Edit slug' }));
     const slugInput = screen.getByLabelText<HTMLInputElement>('Slug');
     await user.clear(slugInput);
-    await user.type(slugInput, 'taken-tenant');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.type(slugInput, 'taken-tenant{Enter}');
 
     expect(await screen.findByText('This slug is already in use. Choose another one.')).toBeTruthy();
-    expect(slugInput.getAttribute('aria-invalid')).toBe('true');
+    const restoredInput = screen.getByLabelText<HTMLInputElement>('Slug');
+    expect(restoredInput.value).toBe('taken-tenant');
+    expect(restoredInput.getAttribute('aria-invalid')).toBe('true');
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   it('creates a tenant with displayName only and lets the backend derive the slug', async () => {
@@ -207,11 +341,43 @@ describe('TenantInfoCard', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.myTenants });
   });
 
-  it('renders disabled fields without Save action for non-manager members', () => {
+  it('keeps Create team reachable when current tenant query fails', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn<() => void>();
+    renderCard({
+      tenant: undefined,
+      error: new MemohApiError({
+        code: 'internal_error',
+        kind: 'internal',
+        status: 500,
+        message: 'RAW_ERR',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: 'req_err_1',
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: undefined,
+      }),
+      onRetry,
+    });
+
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByText('req_err_1')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Create team' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('renders read-only identity with @slug and role label without edit controls for MEMBER', () => {
     renderCard({ myRole: 'MEMBER', canManageTenant: false });
 
-    expect(screen.getByLabelText<HTMLInputElement>('Team name').disabled).toBe(true);
-    expect(screen.getByLabelText<HTMLInputElement>('Slug').disabled).toBe(true);
+    expect(screen.getByText('Acme Corp')).toBeTruthy();
+    expect(screen.getByText('Member')).toBeTruthy();
+    expect(screen.getByText('@01a2694a-0b81-7b47-abe8-1b5f38a6aae2')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Edit team name' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slug' })).toBeNull();
+    expect(screen.queryByLabelText('Team name')).toBeNull();
+    expect(screen.queryByLabelText('Slug')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

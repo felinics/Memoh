@@ -619,13 +619,13 @@ describe('MfaPage', () => {
       });
       expect(warningSpy).not.toHaveBeenCalled();
 
-      // Clicking the toast action navigates straight to Account -> Security -> MFA.
+      // Clicking the toast action navigates straight to Account -> MFA.
       const toastAction = infoSpy.mock.calls[0]?.[1]?.action;
       if (toastAction && typeof toastAction === 'object' && 'onClick' in toastAction) {
         Reflect.apply(toastAction.onClick, undefined, []);
       }
       const settingsRoute = await screen.findByTestId('home-route');
-      expect(settingsRoute.textContent).toBe('/settings/account?tab=security&focus=account.security.mfa');
+      expect(settingsRoute.textContent).toBe('/settings/account?focus=account.security.mfa');
 
       cleanup();
       infoSpy.mockClear();
