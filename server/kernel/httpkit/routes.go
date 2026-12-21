@@ -282,6 +282,49 @@ func (rt *Router) RegisterRedirect(spec RedirectSpec, perm authctx.Permission, h
 	})
 }
 
+// RegisterCeremonyCookies registers short-lived ceremony proof cookie names (never session or
+// authentication cookies) to be captured from an exact HTTP method and path before EdgeMiddleware
+// scrubs raw Cookie headers. Wildcard segments and trailing-slash prefixes are rejected.
+func (rt *Router) RegisterCeremonyCookies(method, path string, names ...string) {
+	if rt == nil {
+		panic("httpkit: RegisterCeremonyCookies requires a non-nil Router")
+	}
+	normMethod := strings.ToUpper(strings.TrimSpace(method))
+	if normMethod == "" {
+		panic("httpkit: RegisterCeremonyCookies requires a non-empty HTTP method")
+	}
+	normPath := strings.TrimSpace(path)
+	if normPath == "" || !strings.HasPrefix(normPath, "/") || strings.ContainsAny(normPath, "{}") || strings.HasSuffix(normPath, "/") {
+		panic(fmt.Sprintf("httpkit: RegisterCeremonyCookies requires an exact leading-slash path, got %q", path))
+	}
+	if len(names) == 0 {
+		panic("httpkit: RegisterCeremonyCookies requires at least one cookie name")
+	}
+	cleanNames := make([]string, 0, len(names))
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			panic("httpkit: RegisterCeremonyCookies requires non-empty cookie names")
+		}
+		if !slices.Contains(cleanNames, name) {
+			cleanNames = append(cleanNames, name)
+		}
+	}
+	pattern := normMethod + " " + normPath
+	rt.mu.Lock()
+	if rt.ceremonyCookies == nil {
+		rt.ceremonyCookies = make(map[string][]string)
+	}
+	existing := rt.ceremonyCookies[pattern]
+	for _, name := range cleanNames {
+		if !slices.Contains(existing, name) {
+			existing = append(existing, name)
+		}
+	}
+	rt.ceremonyCookies[pattern] = existing
+	rt.mu.Unlock()
+}
+
 // RegisterRawHTTP mounts a controlled native streaming or protocol HTTP endpoint with compile-time mandatory
 // authctx.Permission, automatic Authorize enforcement, and route metadata tracking.
 func (rt *Router) RegisterRawHTTP(spec RawRouteSpec, perm authctx.Permission, handler http.HandlerFunc) {

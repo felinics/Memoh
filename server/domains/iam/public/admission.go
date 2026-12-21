@@ -242,6 +242,8 @@ type LoginResult struct {
 	MFAMethods []string
 	// SignupTicket is the short-lived pre-signup ticket issued once for HttpOnly cookie transport when Outcome is AuthOutcomeSignupRequired.
 	SignupTicket string `json:"-"`
+	// AdmissionTicket is an optional short-lived ticket issued once for HttpOnly cookie transport when restricted signup admission pauses a verified identity.
+	AdmissionTicket string `json:"-"`
 	// RecoveryCodesRemaining reports how many unused recovery codes remain after completing an MFA challenge with a recovery code.
 	RecoveryCodesRemaining int32
 	// UsedRecoveryCode reports whether the MFA challenge was completed using a backup recovery code.

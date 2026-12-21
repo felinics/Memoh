@@ -1119,3 +1119,143 @@ func TestOAuthCallbackErrorRedirectsAndLinkSuccessParam(t *testing.T) {
 		})
 	}
 }
+
+func TestAdmissionTicketCookieIssuedOnlyOnVerifiedWaitlistOutcomes(t *testing.T) {
+	t.Parallel()
+
+	const rawTicket = "opaque_admission_ticket_1234567890abcdef123456"
+	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
+		ProviderName:  "github",
+		IdentityPlane: iamspi.IdentityPlaneCustomer,
+		Method:        http.MethodGet,
+		AuthEmail:     true,
+		AutoLink:      true,
+		Origins:       []string{"https://github.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name           string
+		tls            bool
+		wantCookieName string
+	}{
+		{"https_host_cookie", true, public.HostAdmissionTicketCookieName},
+		{"local_http_cookie", false, public.LocalAdmissionTicketCookieName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &stubTransportService{
+				loginResult: public.LoginResult{
+					Outcome:         public.AuthOutcomeWaitlistRequired,
+					AdmissionTicket: rawTicket,
+				},
+				completeSignupRes: public.CompleteSignupResult{
+					LoginResult: public.LoginResult{
+						Outcome:         public.AuthOutcomeWaitlistRequired,
+						AdmissionTicket: rawTicket,
+					},
+					ReturnTo: "/",
+				},
+				oauthResult: public.OAuthLogin{
+					LoginResult: public.LoginResult{
+						Outcome:         public.AuthOutcomeWaitlistRequired,
+						AdmissionTicket: rawTicket,
+					},
+					ReturnTo: "/",
+				},
+			}
+			h := transport.New(stub.services(providers), transport.Options{
+				FrontendBaseURL:      "https://app.example.com",
+				AdmissionTicketTTL:   15 * time.Minute,
+				LocalPasswordEnabled: true,
+			})
+			edgeCfg := httpkit.DefaultEdgeConfig()
+			edgeCfg.AllowLocalPlainHTTP = !tc.tls
+			opts := []rpckittest.Option{
+				rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
+				rpckittest.WithEdgeConfig(edgeCfg),
+			}
+			if tc.tls {
+				opts = append(opts, rpckittest.WithTLS())
+			}
+			srv := rpckittest.NewEdgeServer(t, h.RegisterPublic, opts...)
+			client := iamv1connect.NewAuthServiceClient(srv.ConnectClient())
+
+			assertTicketCookie := func(t *testing.T, setCookies []string) {
+				t.Helper()
+				res := &http.Response{Header: http.Header{httpkit.HeaderSetCookie: setCookies}}
+				var found *http.Cookie
+				for _, ck := range res.Cookies() {
+					if ck.Name == tc.wantCookieName {
+						found = ck
+					}
+				}
+				if found == nil || found.Value != rawTicket || !found.HttpOnly || found.SameSite != http.SameSiteLaxMode || found.Path != "/" || found.Secure != tc.tls || found.MaxAge != 900 {
+					t.Fatalf("unexpected admission ticket cookie %+v (all=%v)", found, res.Cookies())
+				}
+			}
+
+			// 1. VerifyEmailOTP sets admission ticket cookie.
+			otpCtx, otpInfo := connect.NewClientContext(t.Context())
+			otpResp, otpErr := client.VerifyEmailOTP(otpCtx, &iamv1.VerifyEmailOTPRequest{ChallengeId: public.NewChallengeID().String(), Email: "a@example.com", Code: "123456"})
+			if otpErr != nil || otpResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED {
+				t.Fatalf("VerifyEmailOTP = (%+v, %v)", otpResp, otpErr)
+			}
+			assertTicketCookie(t, otpInfo.ResponseHeader().Values(httpkit.HeaderSetCookie))
+
+			// 2. VerifyEmailMagicLink sets admission ticket cookie.
+			mlCtx, mlInfo := connect.NewClientContext(t.Context())
+			mlResp, mlErr := client.VerifyEmailMagicLink(mlCtx, &iamv1.VerifyEmailMagicLinkRequest{MagicToken: "mc_mlk_test"})
+			if mlErr != nil || mlResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED {
+				t.Fatalf("VerifyEmailMagicLink = (%+v, %v)", mlResp, mlErr)
+			}
+			assertTicketCookie(t, mlInfo.ResponseHeader().Values(httpkit.HeaderSetCookie))
+
+			// 3. CompleteGoogleOneTap sets admission ticket cookie.
+			otCtx, otInfo := connect.NewClientContext(t.Context())
+			otResp, otErr := client.CompleteGoogleOneTap(otCtx, &iamv1.CompleteGoogleOneTapRequest{Credential: "cred"})
+			if otErr != nil || otResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED {
+				t.Fatalf("CompleteGoogleOneTap = (%+v, %v)", otResp, otErr)
+			}
+			assertTicketCookie(t, otInfo.ResponseHeader().Values(httpkit.HeaderSetCookie))
+
+			// 4. CompleteSignup sets admission ticket cookie when admission tightens to WAITLIST_REQUIRED.
+			csCtx, csInfo := connect.NewClientContext(t.Context())
+			csResp, csErr := client.CompleteSignup(csCtx, &iamv1.CompleteSignupRequest{})
+			if csErr != nil || csResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED {
+				t.Fatalf("CompleteSignup = (%+v, %v)", csResp, csErr)
+			}
+			assertTicketCookie(t, csInfo.ResponseHeader().Values(httpkit.HeaderSetCookie))
+
+			// 5. RegisterWithPassword MUST NEVER set an admission ticket cookie even if result carries one.
+			pwCtx, pwInfo := connect.NewClientContext(t.Context())
+			pwResp, pwErr := client.RegisterWithPassword(pwCtx, &iamv1.RegisterWithPasswordRequest{Email: "a@example.com", Password: "strong password"})
+			if pwErr != nil || pwResp.GetOutcome() != iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED {
+				t.Fatalf("RegisterWithPassword = (%+v, %v)", pwResp, pwErr)
+			}
+			for _, ck := range (&http.Response{Header: http.Header{httpkit.HeaderSetCookie: pwInfo.ResponseHeader().Values(httpkit.HeaderSetCookie)}}).Cookies() {
+				if ck.Name == public.HostAdmissionTicketCookieName || ck.Name == public.LocalAdmissionTicketCookieName {
+					t.Fatalf("RegisterWithPassword unexpectedly set admission ticket cookie: %+v", ck)
+				}
+			}
+
+			// 6. OAuth callback 303 redirect sets admission ticket cookie alongside redirect to WAITLIST_REQUIRED.
+			noRedirect := &http.Client{
+				Transport:     srv.Client().Transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL()+transport.CustomerOAuthPath+"/github/callback?state=st1&code=cd1", nil)
+			res, doErr := noRedirect.Do(req)
+			if doErr != nil {
+				t.Fatal(doErr)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusSeeOther {
+				t.Fatalf("OAuth callback status = %d, want 303", res.StatusCode)
+			}
+			assertTicketCookie(t, res.Header.Values(httpkit.HeaderSetCookie))
+		})
+	}
+}

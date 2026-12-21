@@ -236,7 +236,7 @@ func (s *Service) evaluatePasswordRegistration(
 			return knownErr
 		}
 		var decErr error
-		decision, decErr = s.DecideVerifiedSignup(txCtx, tx, email, inviteToken, signupInviteCode, displayName, locale)
+		decision, decErr = s.decideUnverifiedSignup(txCtx, tx, email, inviteToken, signupInviteCode, displayName, locale)
 		return decErr
 	})
 	return decision, err

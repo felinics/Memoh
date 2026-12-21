@@ -332,6 +332,9 @@ func (s *Service) completeCustomerOAuthLogin(
 			return public.OAuthLogin{LoginResult: mfaRes}, nil
 		}
 		if decision.Email == "" {
+			if decision.VerifiedAdmissionEmail != "" {
+				out.AdmissionTicket = s.identitySvc.IssueAdmissionTicketIfEligible(ctx, decision)
+			}
 			return out, nil
 		}
 		if s.identitySvc.RequiresSignupConfirmation() {

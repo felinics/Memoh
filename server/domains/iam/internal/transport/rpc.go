@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	defaultMFATicketTTL    = time.Duration(shared.DefaultFactorChallengeTTLMinutes) * time.Minute
-	defaultSignupTicketTTL = time.Duration(shared.DefaultSignupTicketTTLMinutes) * time.Minute
-	defaultOneTapNonceTTL  = time.Duration(shared.DefaultOAuthStateTTLMinutes) * time.Minute
+	defaultMFATicketTTL       = time.Duration(shared.DefaultFactorChallengeTTLMinutes) * time.Minute
+	defaultSignupTicketTTL    = time.Duration(shared.DefaultSignupTicketTTLMinutes) * time.Minute
+	defaultOneTapNonceTTL     = time.Duration(shared.DefaultOAuthStateTTLMinutes) * time.Minute
+	defaultAdmissionTicketTTL = 15 * time.Minute
 
 	serviceNameAuth       = "AuthService"
 	serviceNameAccount    = "AccountService"
@@ -172,6 +173,7 @@ type Options struct {
 	MFATicketTTL             time.Duration
 	SignupTicketTTL          time.Duration
 	OneTapNonceTTL           time.Duration
+	AdmissionTicketTTL       time.Duration
 	FrontendBaseURL          string
 	CustomerAuthorizeOrigins []string
 	LoginPath                string
@@ -269,6 +271,13 @@ func (o Options) oneTapNonceTTL() time.Duration {
 		return o.OneTapNonceTTL
 	}
 	return defaultOneTapNonceTTL
+}
+
+func (o Options) admissionTicketTTL() time.Duration {
+	if o.AdmissionTicketTTL > 0 {
+		return o.AdmissionTicketTTL
+	}
+	return defaultAdmissionTicketTTL
 }
 
 func (o Options) loginPath() string {

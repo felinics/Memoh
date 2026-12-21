@@ -14,13 +14,16 @@ import (
 // changed between primary challenge verification and atomic user/tenant provisioning, triggering a bounded retry.
 var ErrSignupAdmissionChanged = errors.New("iam spi: signup admission changed during provisioning")
 
-// RestrictedSignupInput carries verified prospective user context for evaluating restricted signup admission
+// RestrictedSignupInput carries prospective user context for evaluating restricted signup admission
 // when OpenSignup is false and no allowed tenant invitation matched.
 type RestrictedSignupInput struct {
 	// Policy is the effective admission policy resolved inside the active transaction.
 	Policy iampub.AdmissionPolicy
 	// EmailNormalized is the canonical normalized email address of the prospective user.
 	EmailNormalized string
+	// EmailVerified reports whether the caller proved email ownership (for example via email OTP,
+	// magic link, or verified external identity provider) prior to admission evaluation.
+	EmailVerified bool
 	// DisplayName is the optional caller- or provider-supplied display name.
 	DisplayName string
 	// Locale is the resolved BCP-47 locale tag for the prospective user.
@@ -93,4 +96,26 @@ type SignupAdmissionHook interface {
 	FinalizeSignupInTenantTx(ctx context.Context, tx db.Tx, emailNormalized string, now time.Time) error
 	// EraseCustomerAdmissionTx erases any email-keyed admission records for userID and emailNormalized during account erasure.
 	EraseCustomerAdmissionTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, emailNormalized string) error
+}
+
+// AdmissionTicketInput carries verified prospective user context for minting a short-lived
+// post-transaction admission ticket when restricted signup pauses a verified identity.
+type AdmissionTicketInput struct {
+	// Outcome holds the non-authenticated AuthOutcome returned by DecideRestrictedSignupTx.
+	Outcome iampub.AuthOutcome
+	// EmailNormalized is the canonical normalized verified email address.
+	EmailNormalized string
+	// DisplayName is the optional caller- or provider-supplied display name.
+	DisplayName string
+	// Locale is the resolved BCP-47 locale tag for the prospective user.
+	Locale string
+}
+
+// AdmissionTicketIssuer is an optional interface implemented alongside SignupAdmissionHook
+// to issue a short-lived opaque ticket outside PostgreSQL transactions when restricted signup
+// pauses a verified email identity.
+type AdmissionTicketIssuer interface {
+	// IssueAdmissionTicket persists a short-lived ticket outside any database transaction and returns
+	// its raw opaque token once for HttpOnly cookie transport, or "" when no ticket applies.
+	IssueAdmissionTicket(ctx context.Context, in AdmissionTicketInput) (string, error)
 }

@@ -63,3 +63,66 @@ func TestCrossSiteRedirectCeremonyIsolation(t *testing.T) {
 		t.Fatalf("unrelated route status=%d, callback calls=%d", got, calls)
 	}
 }
+
+func TestRegisterCeremonyCookiesConnectProcedureIsolation(t *testing.T) {
+	t.Parallel()
+	router := httpkit.NewRouter()
+	const (
+		procAllowed = "/example.v1.Service/GetContext"
+		procOther   = "/example.v1.Service/Other"
+	)
+	var seenAllowed, seenOther string
+	var seenAllowedOK, seenOtherOK bool
+	router.MountConnectProcedures("/example.v1.Service/", []string{procAllowed, procOther}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" {
+			t.Error("raw Cookie header reached ConnectRPC handler")
+		}
+		if _, ok := httpkit.CeremonyCookie(r.Context(), "session"); ok {
+			t.Error("non-allowlisted session cookie leaked into ceremony context")
+		}
+		v, ok := httpkit.CeremonyCookie(r.Context(), "ticket")
+		if r.URL.Path == procAllowed {
+			seenAllowed, seenAllowedOK = v, ok
+		} else {
+			seenOther, seenOtherOK = v, ok
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	router.RegisterCeremonyCookies(http.MethodPost, procAllowed, "ticket")
+
+	edge := httpkit.EdgeMiddleware(router, httpkit.DefaultEdgeConfig(), nil, nil)
+	send := func(path, cookieHeader string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+path, nil)
+		req.Header.Set("Cookie", cookieHeader)
+		rec := httptest.NewRecorder()
+		edge.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := send(procAllowed, "session=secret; ticket=valid-123"); code != http.StatusOK || !seenAllowedOK || seenAllowed != "valid-123" {
+		t.Fatalf("allowed procedure: code=%d ok=%t val=%q", code, seenAllowedOK, seenAllowed)
+	}
+	if code := send(procOther, "session=secret; ticket=valid-123"); code != http.StatusOK || seenOtherOK || seenOther != "" {
+		t.Fatalf("sibling procedure leaked ceremony cookie: code=%d ok=%t val=%q", code, seenOtherOK, seenOther)
+	}
+	// Duplicate cookie names must be ignored rather than binding ambiguously.
+	seenAllowed, seenAllowedOK = "", false
+	if code := send(procAllowed, "ticket=one; ticket=two"); code != http.StatusOK || seenAllowedOK {
+		t.Fatalf("duplicate ceremony cookie was accepted: code=%d ok=%t val=%q", code, seenAllowedOK, seenAllowed)
+	}
+}
+
+func TestRegisterCeremonyCookiesRejectsNonExactPath(t *testing.T) {
+	t.Parallel()
+	router := httpkit.NewRouter()
+	for _, bad := range []string{"", "no-slash", "/prefix/", "/items/{id}"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("expected panic for invalid path %q", bad)
+				}
+			}()
+			router.RegisterCeremonyCookies(http.MethodPost, bad, "ticket")
+		}()
+	}
+}

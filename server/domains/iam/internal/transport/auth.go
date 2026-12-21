@@ -183,6 +183,7 @@ func (h *AuthHandler) RegisterWithPassword(
 		resp.Tenants = login.GetTenants()
 		resp.ActiveTenantId = login.GetActiveTenantId()
 	case public.AuthOutcomeWaitlistRequired:
+		// Password registration does not verify email ownership and must never issue an admission ticket cookie.
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
 	case public.AuthOutcomeInviteRequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED
@@ -473,27 +474,26 @@ func (h *AuthHandler) CompleteSignup(ctx context.Context, req *iamv1.CompleteSig
 		}
 		return nil, err
 	}
+	defer clearSignupTicketCookie(ctx, h.options)
 	resp := &iamv1.CompleteSignupResponse{ReturnTo: out.ReturnTo}
 	switch out.Outcome {
 	case public.AuthOutcomeAuthenticated:
 		login, loginErr := h.authenticatedLogin(ctx, out.LoginResult)
 		if loginErr != nil {
-			clearSignupTicketCookie(ctx, h.options)
 			return nil, loginErr
 		}
-		clearSignupTicketCookie(ctx, h.options)
 		resp.Outcome = login.GetOutcome()
 		resp.User = login.GetUser()
 		resp.Tenants = login.GetTenants()
 		resp.ActiveTenantId = login.GetActiveTenantId()
 	case public.AuthOutcomeWaitlistRequired:
-		clearSignupTicketCookie(ctx, h.options)
+		if strings.TrimSpace(out.AdmissionTicket) != "" {
+			setAdmissionTicketCookie(ctx, h.options, out.AdmissionTicket)
+		}
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
 	case public.AuthOutcomeInviteRequired:
-		clearSignupTicketCookie(ctx, h.options)
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED
 	default:
-		clearSignupTicketCookie(ctx, h.options)
 		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid signup completion outcome")
 	}
 	return resp, nil
@@ -533,6 +533,9 @@ func (h *AuthHandler) buildPrimaryLoginResponse(ctx context.Context, out public.
 		setSignupTicketCookie(ctx, h.options, out.SignupTicket)
 	case public.AuthOutcomeWaitlistRequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
+		if strings.TrimSpace(out.AdmissionTicket) != "" {
+			setAdmissionTicketCookie(ctx, h.options, out.AdmissionTicket)
+		}
 	case public.AuthOutcomeInviteRequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED
 	default:

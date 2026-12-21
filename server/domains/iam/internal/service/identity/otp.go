@@ -42,16 +42,19 @@ var (
 
 // LoginDecision holds the outcome of verifying a primary login proof prior to provisioning.
 type LoginDecision struct {
-	Email                     string
-	Locale                    string
-	FallbackDisplayName       string
-	Invite                    public.TenantInvitation
-	AdmissionGrantID          uuid.UUID
-	MFAGate                   factor.MFAGate
-	Result                    public.LoginResult
-	SingleTenantBootstrap     bool
-	SingleTenantJoinTenantID  public.TenantID
-	RequireSignupConfirmation bool
+	Email                        string
+	Locale                       string
+	FallbackDisplayName          string
+	Invite                       public.TenantInvitation
+	AdmissionGrantID             uuid.UUID
+	MFAGate                      factor.MFAGate
+	Result                       public.LoginResult
+	SingleTenantBootstrap        bool
+	SingleTenantJoinTenantID     public.TenantID
+	RequireSignupConfirmation    bool
+	VerifiedAdmissionEmail       string
+	VerifiedAdmissionDisplayName string
+	VerifiedAdmissionLocale      string
 }
 
 // VerifiedSignup describes callbacks for atomically provisioning a newly verified customer identity.
@@ -585,6 +588,9 @@ func (s *Service) finalizeVerifiedOTPDecision(ctx context.Context, out LoginDeci
 		}
 		return LoginDecision{Result: signupRes}, nil
 	}
+	if out.Email == "" && out.VerifiedAdmissionEmail != "" {
+		out.Result.AdmissionTicket = s.IssueAdmissionTicketIfEligible(ctx, out)
+	}
 	return out, nil
 }
 
@@ -668,6 +674,26 @@ func (s *Service) DecideVerifiedSignup(
 	tx db.GlobalTx,
 	email, token, signupInviteCode, displayName, locale string,
 ) (LoginDecision, error) {
+	return s.decideSignup(ctx, tx, email, token, signupInviteCode, displayName, locale, true)
+}
+
+// decideUnverifiedSignup evaluates signup admission for flows that have not proved email ownership
+// (such as local password registration), ensuring restricted hooks never treat the email as verified
+// or issue a verified admission ticket.
+func (s *Service) decideUnverifiedSignup(
+	ctx context.Context,
+	tx db.GlobalTx,
+	email, token, signupInviteCode, displayName, locale string,
+) (LoginDecision, error) {
+	return s.decideSignup(ctx, tx, email, token, signupInviteCode, displayName, locale, false)
+}
+
+func (s *Service) decideSignup(
+	ctx context.Context,
+	tx db.GlobalTx,
+	email, token, signupInviteCode, displayName, locale string,
+	emailVerified bool,
+) (LoginDecision, error) {
 	token = strings.TrimSpace(token)
 	signupInviteCode = strings.TrimSpace(signupInviteCode)
 	now := s.clock.Now()
@@ -697,7 +723,34 @@ func (s *Service) DecideVerifiedSignup(
 	}
 
 	// 3–4. Signup admission grant (approved waitlist or signup invitation code) or restricted fallback.
-	return s.decideRestrictedSignup(ctx, tx, policy, email, token, signupInviteCode, displayName, locale, invite, singleTenantDefaultTenant, now)
+	return s.decideRestrictedSignup(ctx, tx, policy, email, token, signupInviteCode, displayName, locale, invite, singleTenantDefaultTenant, now, emailVerified)
+}
+
+// IssueAdmissionTicketIfEligible mints a short-lived opaque admission ticket outside any PostgreSQL
+// transaction when a verified signup was paused by restricted admission and the configured hook
+// implements iamspi.AdmissionTicketIssuer. Transient store errors degrade gracefully.
+func (s *Service) IssueAdmissionTicketIfEligible(ctx context.Context, decision LoginDecision) string {
+	if decision.VerifiedAdmissionEmail == "" || s.signupAdmission == nil {
+		return ""
+	}
+	issuer, ok := s.signupAdmission.(iamspi.AdmissionTicketIssuer)
+	if !ok || issuer == nil {
+		return ""
+	}
+	ticket, err := issuer.IssueAdmissionTicket(ctx, iamspi.AdmissionTicketInput{
+		Outcome:         decision.Result.Outcome,
+		EmailNormalized: decision.VerifiedAdmissionEmail,
+		DisplayName:     decision.VerifiedAdmissionDisplayName,
+		Locale:          decision.VerifiedAdmissionLocale,
+	})
+	if err != nil {
+		s.logger.WarnContext(ctx, "iam admission ticket issuance failed",
+			slog.String("outcome", string(decision.Result.Outcome)),
+			slog.Any("error", err),
+		)
+		return ""
+	}
+	return strings.TrimSpace(ticket)
 }
 
 func (s *Service) resolveSingleTenantSignupContext(
@@ -751,49 +804,57 @@ func (s *Service) decideRestrictedSignup(
 	invite public.TenantInvitation,
 	singleTenantDefaultTenant public.TenantID,
 	now time.Time,
+	emailVerified bool,
 ) (LoginDecision, error) {
-	if s.signupAdmission != nil {
-		dec, err := s.signupAdmission.DecideRestrictedSignupTx(ctx, tx, iamspi.RestrictedSignupInput{
-			Policy:                        policy,
-			EmailNormalized:               email,
-			DisplayName:                   displayName,
-			Locale:                        locale,
-			SignupInviteCode:              signupInviteCode,
-			TenantInvitationTokenProvided: token != "",
-			TenantInvitationMatched:       !invite.ID.IsZero(),
-			Now:                           now,
-		})
-		if err != nil {
-			return LoginDecision{}, err
+	if s.signupAdmission == nil {
+		if signupInviteCode != "" {
+			return LoginDecision{}, domain.SignupInvitationInvalid()
 		}
-		if !dec.Allowed {
-			return LoginDecision{Result: public.LoginResult{Outcome: dec.Outcome}}, nil
+		if !invite.ID.IsZero() && !policy.AllowTenantInviteSignup {
+			return LoginDecision{}, domain.TenantInviteSignupDisabled()
 		}
-		if token != "" && invite.ID.IsZero() {
-			return LoginDecision{}, domain.InvitationUnavailable()
+		if policy.WaitlistEnabled {
+			return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeWaitlistRequired}}, nil
 		}
-		out := LoginDecision{
-			Email:               email,
-			Locale:              locale,
-			FallbackDisplayName: dec.FallbackDisplayName,
-			Invite:              invite,
-			AdmissionGrantID:    dec.GrantID,
-		}
-		if invite.ID.IsZero() && !singleTenantDefaultTenant.IsZero() {
-			out.SingleTenantJoinTenantID = singleTenantDefaultTenant
+		return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeInviteRequired}}, nil
+	}
+	dec, err := s.signupAdmission.DecideRestrictedSignupTx(ctx, tx, iamspi.RestrictedSignupInput{
+		Policy:                        policy,
+		EmailNormalized:               email,
+		EmailVerified:                 emailVerified,
+		DisplayName:                   displayName,
+		Locale:                        locale,
+		SignupInviteCode:              signupInviteCode,
+		TenantInvitationTokenProvided: token != "",
+		TenantInvitationMatched:       !invite.ID.IsZero(),
+		Now:                           now,
+	})
+	if err != nil {
+		return LoginDecision{}, err
+	}
+	if !dec.Allowed {
+		out := LoginDecision{Result: public.LoginResult{Outcome: dec.Outcome}}
+		if emailVerified {
+			out.VerifiedAdmissionEmail = email
+			out.VerifiedAdmissionDisplayName = displayName
+			out.VerifiedAdmissionLocale = locale
 		}
 		return out, nil
 	}
-	if signupInviteCode != "" {
-		return LoginDecision{}, domain.SignupInvitationInvalid()
+	if token != "" && invite.ID.IsZero() {
+		return LoginDecision{}, domain.InvitationUnavailable()
 	}
-	if !invite.ID.IsZero() && !policy.AllowTenantInviteSignup {
-		return LoginDecision{}, domain.TenantInviteSignupDisabled()
+	out := LoginDecision{
+		Email:               email,
+		Locale:              locale,
+		FallbackDisplayName: dec.FallbackDisplayName,
+		Invite:              invite,
+		AdmissionGrantID:    dec.GrantID,
 	}
-	if policy.WaitlistEnabled {
-		return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeWaitlistRequired}}, nil
+	if invite.ID.IsZero() && !singleTenantDefaultTenant.IsZero() {
+		out.SingleTenantJoinTenantID = singleTenantDefaultTenant
 	}
-	return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeInviteRequired}}, nil
+	return out, nil
 }
 
 func (s *Service) otpSignup(in public.VerifyEmailOTPInput) VerifiedSignup {

@@ -242,6 +242,9 @@ func (s *Service) provisionConsumedSignup(
 			return public.CompleteSignupResult{}, decErr
 		}
 		if decision.Email == "" {
+			if decision.VerifiedAdmissionEmail != "" {
+				decision.Result.AdmissionTicket = s.IssueAdmissionTicketIfEligible(ctx, decision)
+			}
 			return public.CompleteSignupResult{
 				LoginResult: decision.Result,
 				ReturnTo:    returnTo,

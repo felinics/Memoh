@@ -518,18 +518,26 @@ func TestRegisterWithPasswordWaitlistDoesNotPolluteExistingUser(t *testing.T) {
 		t.Fatalf("waitlist entries after existing-user registration = %v, want 0", entries)
 	}
 
-	// Brand-new email under WAITLIST returns WAITLIST_REQUIRED and persists a WAITING entry via SignupAdmissionHook.
+	// Brand-new email under WAITLIST returns WAITLIST_REQUIRED and persists an unverified WAITING entry
+	// via SignupAdmissionHook without ever issuing a verified admission ticket.
+	h.admission.SetAdmissionTicket("opaque_ticket_should_never_issue", nil)
 	prospect, err := h.identitySvc.RegisterWithPassword(ctx, public.RegisterWithPasswordInput{
 		Email:       "prospect@example.com",
 		Password:    "prospect strong passphrase",
 		DisplayName: "Prospect",
 		Client:      public.LoginClient{ClientIP: "198.51.100.32"},
 	})
-	if err != nil || prospect.Outcome != public.AuthOutcomeWaitlistRequired || prospect.SessionToken != "" {
-		t.Fatalf("new user RegisterWithPassword under WAITLIST = (%+v, %v), want WAITLIST_REQUIRED", prospect, err)
+	if err != nil || prospect.Outcome != public.AuthOutcomeWaitlistRequired || prospect.SessionToken != "" || prospect.AdmissionTicket != "" {
+		t.Fatalf("new user RegisterWithPassword under WAITLIST = (%+v, %v), want WAITLIST_REQUIRED without ticket", prospect, err)
 	}
 	if entries := h.admission.EnqueuedEmails(); len(entries) != 1 || entries[0] != "prospect@example.com" {
 		t.Fatalf("waitlist entries after prospect registration = %v", entries)
+	}
+	if inputs := h.admission.EnqueuedInputs(); len(inputs) != 1 || inputs[0].EmailVerified {
+		t.Fatalf("expected unverified restricted signup input for password registration, got %+v", inputs)
+	}
+	if issued := h.admission.IssuedAdmissionTickets(); len(issued) != 0 {
+		t.Fatalf("RegisterWithPassword must never issue an admission ticket, got %+v", issued)
 	}
 }
 

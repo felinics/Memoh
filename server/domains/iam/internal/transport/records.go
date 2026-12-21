@@ -385,6 +385,27 @@ func clearOneTapNonceCookie(ctx context.Context, opts Options) {
 	}
 }
 
+func admissionTicketCookies(ctx context.Context, opts Options, ticket string) []*http.Cookie {
+	local := httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP
+	ttl := opts.admissionTicketTTL()
+	activeName := public.AdmissionTicketCookieName(local)
+	cookies := []*http.Cookie{newMFATicketCookie(activeName, local, ticket, ttl)}
+	if local && activeName != public.HostAdmissionTicketCookieName {
+		cookies = append(cookies, newMFATicketCookie(public.HostAdmissionTicketCookieName, false, "", ttl))
+	}
+	return cookies
+}
+
+func setAdmissionTicketCookie(ctx context.Context, opts Options, ticket string) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return
+	}
+	for _, cookie := range admissionTicketCookies(ctx, opts, ticket) {
+		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
+	}
+}
+
 func hasAppErrCode(err error, codes ...string) bool {
 	ae, ok := errors.AsType[*apperr.Error](err)
 	return ok && slices.Contains(codes, ae.Code)

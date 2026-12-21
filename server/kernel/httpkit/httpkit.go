@@ -5,6 +5,7 @@ package httpkit
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -338,11 +339,16 @@ func (rt *Router) captureCeremonyCookies(ctx context.Context, r *http.Request) c
 	_, pattern := rt.mux.Handler(r)
 	rt.mu.RLock()
 	names := rt.ceremonyCookies[pattern]
+	if len(names) == 0 && r.URL != nil {
+		names = rt.ceremonyCookies[r.Method+" "+r.URL.Path]
+	}
 	rt.mu.RUnlock()
 	if len(names) == 0 {
 		return ctx
 	}
-	values := make(map[string]string, len(names))
+	existing, _ := ctx.Value(ceremonyCookiesKey{}).(map[string]string)
+	values := make(map[string]string, len(existing)+len(names))
+	maps.Copy(values, existing)
 	for _, name := range names {
 		// Ambiguous duplicates must not bind a ceremony.
 		if cookies := r.CookiesNamed(name); len(cookies) == 1 {

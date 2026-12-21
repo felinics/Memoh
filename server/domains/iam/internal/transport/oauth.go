@@ -158,6 +158,9 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 		response.Cookies = append(response.Cookies, signupTicketCookies(ctx, o.options, out.SignupTicket)...)
 	case out.Outcome == public.AuthOutcomeWaitlistRequired || out.Outcome == public.AuthOutcomeInviteRequired:
 		response.Location = base + o.restrictedSignupRedirect(string(out.Outcome), out.ReturnTo)
+		if out.Outcome == public.AuthOutcomeWaitlistRequired && strings.TrimSpace(out.AdmissionTicket) != "" {
+			response.Cookies = append(response.Cookies, admissionTicketCookies(ctx, o.options, out.AdmissionTicket)...)
+		}
 	case out.Outcome == public.AuthOutcomeAuthenticated && public.IsSessionTokenShape(out.SessionToken):
 		backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTenantUUIDFromLogin(out.LoginResult))
 		response.Location = base + weburl.SanitizeReturnTo(out.ReturnTo)

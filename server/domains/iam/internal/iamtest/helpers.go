@@ -18,11 +18,12 @@ import (
 const defaultAuthorizeOrigin = "https://idp.example.com"
 
 var (
-	_ public.NegativeCache       = (*FakeNegativeCache)(nil)
-	_ ports.WebAuthnProvider     = (*FakeWebAuthnProvider)(nil)
-	_ iamspi.IdentityProvider    = (*StubIdentityProvider)(nil)
-	_ iamspi.OutboundMailer      = (*FakeOutboundMailer)(nil)
-	_ iamspi.SignupAdmissionHook = (*FakeSignupAdmissionHook)(nil)
+	_ public.NegativeCache         = (*FakeNegativeCache)(nil)
+	_ ports.WebAuthnProvider       = (*FakeWebAuthnProvider)(nil)
+	_ iamspi.IdentityProvider      = (*StubIdentityProvider)(nil)
+	_ iamspi.OutboundMailer        = (*FakeOutboundMailer)(nil)
+	_ iamspi.SignupAdmissionHook   = (*FakeSignupAdmissionHook)(nil)
+	_ iamspi.AdmissionTicketIssuer = (*FakeSignupAdmissionHook)(nil)
 )
 
 // FakeNegativeCache is a thread-safe in-memory NegativeCache tracking cache hits.
@@ -77,14 +78,18 @@ type FakeOutboundMailer struct {
 
 // FakeSignupAdmissionHook is a thread-safe configurable iamspi.SignupAdmissionHook for unit tests.
 type FakeSignupAdmissionHook struct {
-	mu               sync.Mutex
-	policyOverride   *public.AdmissionPolicy
-	redirectPath     string
-	approvedEmails   map[string]iamspi.TenantSignupPrepared
-	validInviteCodes map[string]uuid.UUID
-	enqueuedEmails   []string
-	convertedEmails  []string
-	erasedEmails     []string
+	mu                     sync.Mutex
+	policyOverride         *public.AdmissionPolicy
+	redirectPath           string
+	approvedEmails         map[string]iamspi.TenantSignupPrepared
+	validInviteCodes       map[string]uuid.UUID
+	enqueuedEmails         []string
+	enqueuedInputs         []iamspi.RestrictedSignupInput
+	convertedEmails        []string
+	erasedEmails           []string
+	admissionTicket        string
+	admissionTicketErr     error
+	issuedAdmissionTickets []iamspi.AdmissionTicketInput
 }
 
 // NewFakeNegativeCache constructs an initialized FakeNegativeCache.
@@ -359,6 +364,28 @@ func (h *FakeSignupAdmissionHook) EnqueuedEmails() []string {
 	return append([]string(nil), h.enqueuedEmails...)
 }
 
+// EnqueuedInputs returns all RestrictedSignupInput payloads recorded via DecideRestrictedSignupTx under waitlist_enabled.
+func (h *FakeSignupAdmissionHook) EnqueuedInputs() []iamspi.RestrictedSignupInput {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]iamspi.RestrictedSignupInput(nil), h.enqueuedInputs...)
+}
+
+// SetAdmissionTicket configures the raw ticket (and optional error) returned by IssueAdmissionTicket.
+func (h *FakeSignupAdmissionHook) SetAdmissionTicket(ticket string, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.admissionTicket = ticket
+	h.admissionTicketErr = err
+}
+
+// IssuedAdmissionTickets returns all AdmissionTicketInput payloads passed to IssueAdmissionTicket.
+func (h *FakeSignupAdmissionHook) IssuedAdmissionTickets() []iamspi.AdmissionTicketInput {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]iamspi.AdmissionTicketInput(nil), h.issuedAdmissionTickets...)
+}
+
 // ConvertedEmails returns all emails finalized via FinalizeSignupInTenantTx.
 func (h *FakeSignupAdmissionHook) ConvertedEmails() []string {
 	h.mu.Lock()
@@ -433,6 +460,7 @@ func (h *FakeSignupAdmissionHook) DecideRestrictedSignupTx(_ context.Context, _ 
 	}
 	if in.Policy.WaitlistEnabled {
 		h.enqueuedEmails = append(h.enqueuedEmails, in.EmailNormalized)
+		h.enqueuedInputs = append(h.enqueuedInputs, in)
 		return iamspi.RestrictedSignupDecision{Outcome: public.AuthOutcomeWaitlistRequired}, nil
 	}
 	return iamspi.RestrictedSignupDecision{Outcome: public.AuthOutcomeInviteRequired}, nil
@@ -467,4 +495,18 @@ func (h *FakeSignupAdmissionHook) EraseCustomerAdmissionTx(_ context.Context, _ 
 	delete(h.approvedEmails, emailNormalized)
 	h.erasedEmails = append(h.erasedEmails, emailNormalized)
 	return nil
+}
+
+// IssueAdmissionTicket records the verified admission ticket request and returns the configured ticket.
+func (h *FakeSignupAdmissionHook) IssueAdmissionTicket(_ context.Context, in iamspi.AdmissionTicketInput) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.issuedAdmissionTickets = append(h.issuedAdmissionTickets, in)
+	if h.admissionTicketErr != nil {
+		return "", h.admissionTicketErr
+	}
+	if in.Outcome != public.AuthOutcomeWaitlistRequired {
+		return "", nil
+	}
+	return h.admissionTicket, nil
 }
